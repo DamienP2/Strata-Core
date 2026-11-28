@@ -50,6 +50,7 @@ pub struct Event {
 #[derive(Default)]
 struct Watch {
     since: Option<i64>,
+    level: Option<Level>,
     /// Les détails du début (repris à la fin : « silence sur 7-8 » … « revenu sur 7-8 »).
     args: Value,
 }
@@ -113,6 +114,7 @@ impl History {
         match (on, w.since) {
             (true, None) => {
                 w.since = Some(t);
+                w.level = Some(level);
                 w.args = args.clone();
                 self.event(t, level, code, args);
             }
@@ -130,6 +132,15 @@ impl History {
             }
             _ => {}
         }
+    }
+
+    /// Les défauts en cours (le plus grave d'abord) : code, niveau, depuis quand (s), détails.
+    pub fn active(&self, now: i64) -> Vec<Value> {
+        let mut v: Vec<(&&'static str, &Watch)> = self.watches.iter().filter(|(_, w)| w.since.is_some()).collect();
+        v.sort_by_key(|(_, w)| if w.level == Some(Level::Error) { 0 } else { 1 });
+        v.into_iter()
+            .map(|(code, w)| json!({ "code": code, "level": w.level, "s": ((now - w.since.unwrap_or(now)) as f64 / 1000.0).round(), "args": w.args }))
+            .collect()
     }
 
     pub fn clear_events(&mut self) {

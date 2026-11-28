@@ -10,6 +10,7 @@
 //!   continuent sans personne devant (jusqu'au redémarrage du Core ou à l'arrêt).
 pub mod audio;
 pub mod history;
+pub mod live;
 pub mod video;
 
 use history::{History, Level};
@@ -150,6 +151,10 @@ struct Session {
 #[derive(Default)]
 pub struct Analyzer {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// L'image et le son en temps réel (MP4 fragmenté pour le navigateur).
+    pub monitors: live::Monitors,
+    /// Les canaux en solo de chaque source (le reste : le mixage).
+    pub solos: live::Solos,
 }
 
 impl Analyzer {
@@ -194,6 +199,7 @@ impl Analyzer {
     }
 
     pub fn stop_all(&self) {
+        self.monitors.stop_all();
         for s in self.sessions.lock().unwrap().drain().map(|(_, s)| s) {
             s.stop.store(true, Ordering::Relaxed);
         }
@@ -686,6 +692,9 @@ pub fn routes() -> Router<Shared> {
         .route("/api/analyze/preview.jpg", get(preview))
         .route("/api/analyze/listen", get(listen))
         .route("/api/analyze/history", get(history_of))
+        .route("/api/analyze/live.mp4", get(live_mp4))
+        .route("/api/analyze/solo", post(set_solo))
+        .route("/api/analyze/overview", get(overview))
         .route("/api/analyze/watch", post(watch))
         .route("/api/analyze/events/clear", post(clear_events))
 }
@@ -701,6 +710,11 @@ struct Pick {
     /// La surveillance continue : `1` la met, `0` l'enlève.
     #[serde(default)]
     on: String,
+    /// L'image en temps réel : sa largeur (pixels).
+    w: Option<u32>,
+    /// `0` : l'image sans le son (la mosaïque).
+    #[serde(default)]
+    audio: String,
 }
 
 /// `1-2` → [0, 1] ; `3` → [2] ; `1,3` → [0, 2].
@@ -743,6 +757,8 @@ async fn state(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
             *session.group.lock().unwrap() = Some(g);
         }
         let mut v = session.snap.lock().unwrap().clone();
+        v["alarms"] = json!(session.history.lock().unwrap().active(now_ms()));
+        v["solo"] = json!(s2.analyzer.solos.lock().unwrap().get(&src.key).cloned().unwrap_or_default());
         v["source"] = json!(src);
         if src.kind == "2110" || src.kind == "audio" {
             v["ip"] = ip_view(&s2, &src);
@@ -827,6 +843,118 @@ async fn clear_events(State(s): State<Shared>, CurrentUser(me): CurrentUser, Que
     })
     .await??;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// L'image et le son de la source en temps réel : l'en-tête MP4 puis les fragments, à partir
+/// de la prochaine image clé (un lecteur en retard saute jusqu'à la suivante).
+async fn live_mp4(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Pick>) -> ApiResult<impl IntoResponse> {
+    use tokio::sync::broadcast::error::RecvError;
+    require(me.admin)?;
+    let s2 = s.clone();
+    let width = q.w.unwrap_or(960).clamp(160, 1920);
+    let audio = q.audio != "0";
+    let viewer = blocking(move || {
+        let src = find(&s2, &q.source)?;
+        // L'analyse tourne aussi (niveaux, alarmes) tant qu'on regarde.
+        let _ = s2.analyzer.session(src.clone(), mxl(&s2)?, s2.clone());
+        Ok::<_, (StatusCode, String)>(s2.analyzer.monitors.watch(src, width, audio, mxl(&s2)?, s2.analyzer.solos.clone()))
+    })
+    .await??;
+    // L'en-tête arrive quand ffmpeg a démarré (et que la source est là).
+    let mut joined = None;
+    for _ in 0..80 {
+        if let Some(j) = viewer.0.channel.join() {
+            joined = Some(j);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let Some((init, codecs, gen, rx)) = joined else {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "no picture yet".into()));
+    };
+    struct St {
+        rx: tokio::sync::broadcast::Receiver<crate::streams::live::Frag>,
+        init: Option<axum::body::Bytes>,
+        gen: u64,
+        synced: bool,
+        _viewer: live::Viewer,
+    }
+    let start = St { rx, init: Some(init), gen, synced: false, _viewer: viewer };
+    let body = futures_util::stream::unfold(start, |mut st| async move {
+        if let Some(i) = st.init.take() {
+            return Some((Ok::<_, std::io::Error>(i), st));
+        }
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(5), st.rx.recv()).await {
+                Ok(Ok(f)) if f.gen != st.gen => return None,
+                Ok(Ok(f)) => {
+                    if !st.synced && !f.key {
+                        continue;
+                    }
+                    st.synced = true;
+                    return Some((Ok(f.data), st));
+                }
+                Ok(Err(RecvError::Lagged(_))) => st.synced = false,
+                Ok(Err(RecvError::Closed)) | Err(_) => return None,
+            }
+        }
+    });
+    Ok((
+        [
+            (header::CONTENT_TYPE, "video/mp4".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+            (header::HeaderName::from_static("x-codecs"), codecs),
+        ],
+        axum::body::Body::from_stream(body),
+    ))
+}
+
+/// Les canaux en solo d'une source (`solo=1,3`, vide : le mixage) : l'écoute change aussitôt.
+async fn set_solo(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Pick>) -> ApiResult<StatusCode> {
+    require(me.admin)?;
+    let solo: Vec<usize> = q.solo.split(',').filter_map(|x| x.trim().parse().ok()).filter(|c| (1..=64).contains(c)).collect();
+    s.analyzer.solos.lock().unwrap().insert(q.source.clone(), solo);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Toutes les sources d'un coup d'œil (la mosaïque) : format, niveaux, sonie, timecode, calage,
+/// défauts en cours. Les sources sont analysées tant que la mosaïque les regarde.
+async fn overview(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let v = blocking(move || {
+        let mxl = mxl(&s2)?;
+        let t = now_ms();
+        let list: Vec<Value> = sources(&s2)
+            .into_iter()
+            .take(16)
+            .map(|src| {
+                let session = s2.analyzer.session(src.clone(), mxl.clone(), s2.clone());
+                let snap = session.snap.lock().unwrap().clone();
+                let mut tc = snap["data"]["timecode"].clone();
+                if src.kind == "sdi" && src.way == "in" {
+                    if let Some(c) = s2.captures.list().into_iter().find(|c| format!("sdi/{}/{}", c.card, c.connector) == src.key).and_then(|c| c.timecode) {
+                        tc = json!(c);
+                    }
+                }
+                let levels: Vec<Value> = snap["audio"]["levels"].as_array().map(|l| l.iter().map(|x| x["peak"].clone()).collect()).unwrap_or_default();
+                json!({
+                    "source": src,
+                    "format": snap["format"],
+                    "picture": !snap["video"].is_null(),
+                    "levels": levels,
+                    "integrated": snap["audio"]["loudness"]["integrated"],
+                    "timecode": tc,
+                    "lipsync": snap["lipsync"]["offset"],
+                    "alarms": session.history.lock().unwrap().active(t),
+                    "watched": session.pinned.load(Ordering::Relaxed),
+                })
+            })
+            .collect();
+        Ok::<_, (StatusCode, String)>(json!({ "sources": list }))
+    })
+    .await??;
+    Ok(Json(v))
 }
 
 async fn reset(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Pick>) -> ApiResult<StatusCode> {
