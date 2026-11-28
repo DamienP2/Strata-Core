@@ -8,6 +8,7 @@
 //! - Une destination déjà écrite par une appli n'est pas prise : le générateur le dit.
 pub mod picture;
 pub mod sound;
+pub mod text;
 
 use axum::{
     extract::{Path as UrlPath, State},
@@ -499,18 +500,22 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
             frame.fill(x, height - 14 * s, x + 6 * s, height - 8 * s, picture::grey(1.0));
         }
         // L'éclair reste blanc partout : c'est lui que l'analyseur cherche.
+        let white = picture::grey(1.0);
         if !ident.is_empty() && (!flash || avsync) {
-            let y = if avsync { height / 6 } else { height / 2 - 4 * s };
-            picture::label_centred(&mut frame, y, &ident, s);
+            let px = (height / 15).max(14) as u32;
+            let y = if avsync { height / 7 } else { height / 2 - px as usize / 2 };
+            text::plate_centred(&mut frame, width / 2, y, text::Face::Sans, px, &ident, white);
         }
         if g.burn_tc && (!flash || avsync) {
-            picture::label_centred(&mut frame, height - 28 * s, &format!("TC {tc}"), s);
+            let px = (height / 16).max(14) as u32;
+            text::plate_centred(&mut frame, width / 2, height - height / 5, text::Face::Mono, px, &tc.to_string(), white);
         }
         if g.clock && (!flash || avsync) {
             let t = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::get(&w.timezone).unwrap_or(jiff::tz::TimeZone::UTC));
-            let text = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
-            let x = width.saturating_sub(picture::text_width(&text, s) + 8 * s);
-            picture::label(&mut frame, x, 8 * s, &text, s);
+            let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
+            let px = (height / 22).max(12) as u32;
+            let (tw, _) = text::measure(text::Face::Mono, px, &clock);
+            text::plate(&mut frame, width.saturating_sub(tw + width / 20), height / 20, text::Face::Mono, px, &clock, white);
         }
         vw.write_uyvy(&frame.data, frame.stride())?;
         // Le son de cette image, posé à son instant (calage exact) ; silence pendant l'éclair.

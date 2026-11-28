@@ -167,15 +167,29 @@ fn avsync(w: usize, h: usize) -> Frame {
         let c = if k == 0 { grey(1.0) } else { grey(0.6) };
         f.fill(x.saturating_sub(s / 2), sc.y.saturating_sub(len), x + s.max(2) / 2 + 1, sc.y, c);
     }
-    let ty = sc.y + 3 * s;
-    label(&mut f, sc.x0, ty, "-500 MS", s);
-    label(&mut f, sc.x1.saturating_sub(text_width("+500 MS", s)), ty, "+500 MS", s);
-    label_centred(&mut f, ty, "0", s);
-    // Les deux sens, en entier s'ils tiennent côte à côte (sinon en court : en SD).
-    let (early, late) = if 2 * text_width("SON EN AVANCE", s) + 8 * s <= sc.x1 - sc.x0 { ("SON EN AVANCE", "SON EN RETARD") } else { ("< AVANCE", "RETARD >") };
-    let ly = sc.y.saturating_sub(sc.tick * 2 + 12 * s);
-    label(&mut f, sc.x0, ly, early, s);
-    label(&mut f, sc.x1.saturating_sub(text_width(late, s)), ly, late, s);
+    use super::text::{draw, measure, Face};
+    let white = grey(0.92);
+    let px = (h / 30).max(11) as u32;
+    let ty = sc.y + 2 * s;
+    // Les graduations chiffrées tous les 100 ms.
+    for k in (-500i32..=500).step_by(100) {
+        let x = sc.x0 + (sc.x1 - sc.x0) * (k + 500) as usize / 1000;
+        let t = if k == 0 { "0".to_string() } else { format!("{k:+}") };
+        let (tw, _) = measure(Face::Mono, px, &t);
+        draw(&mut f, x.saturating_sub(tw / 2), ty, Face::Mono, px, &t, if k == 0 { grey(1.0) } else { grey(0.7) });
+    }
+    draw(&mut f, sc.x1 + s * 3, ty, Face::Mono, px, "ms", grey(0.6));
+    // Les deux sens, de part et d'autre du 0, au-dessus de l'échelle.
+    let lp = (h / 24).max(12) as u32;
+    let (early, late) = ("←  SON EN AVANCE", "SON EN RETARD  →");
+    let ly = sc.y.saturating_sub(sc.tick * 2 + lp as usize + 2 * s);
+    let (lw, _) = measure(Face::Sans, lp, late);
+    let (ew, _) = measure(Face::Sans, lp, early);
+    let mid = (sc.x0 + sc.x1) / 2;
+    if ew + lw + 8 * s < sc.x1 - sc.x0 {
+        draw(&mut f, mid.saturating_sub(ew + 4 * s), ly, Face::Sans, lp, early, white);
+        draw(&mut f, mid + 4 * s, ly, Face::Sans, lp, late, white);
+    }
     f
 }
 
@@ -222,118 +236,9 @@ fn zoneplate(w: usize, h: usize) -> Frame {
     f
 }
 
-// ---------- Le texte incrusté ----------
-
-/// Une police 5 × 7 (une ligne par octet, bit 4 à gauche).
-fn glyph(c: char) -> [u8; 7] {
-    match c {
-        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
-        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
-        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
-        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
-        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
-        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
-        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
-        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
-        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
-        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
-        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
-        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
-        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
-        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
-        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
-        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
-        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
-        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
-        'N' => [0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11],
-        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
-        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
-        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
-        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
-        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
-        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A],
-        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
-        'Y' => [0x11, 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04],
-        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
-        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
-        ';' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08],
-        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
-        ',' => [0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08],
-        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
-        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
-        '/' => [0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10],
-        '·' => [0x00, 0x00, 0x00, 0x0C, 0x0C, 0x00, 0x00],
-        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
-        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
-        '#' => [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A],
-        '%' => [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03],
-        '\'' | '’' => [0x0C, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00],
-        '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
-        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
-        '?' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04],
-        '<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
-        '>' => [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
-        _ => [0; 7],
-    }
-}
-
-/// Une lettre accentuée ou en minuscule ramenée à ce que la police connaît.
-fn plain(c: char) -> char {
-    let u = c.to_uppercase().next().unwrap_or(c);
-    match u {
-        'À' | 'Â' | 'Ä' | 'Á' | 'Ã' => 'A',
-        'É' | 'È' | 'Ê' | 'Ë' => 'E',
-        'Î' | 'Ï' | 'Í' => 'I',
-        'Ô' | 'Ö' | 'Ó' | 'Õ' => 'O',
-        'Ù' | 'Û' | 'Ü' | 'Ú' => 'U',
-        'Ç' => 'C',
-        'Ñ' => 'N',
-        'Ÿ' => 'Y',
-        _ => u,
-    }
-}
-
-/// La taille d'un point de la police pour cette hauteur d'image.
+/// L'épaisseur d'un trait des mires pour cette hauteur d'image.
 pub fn scale(h: usize) -> usize {
     (h / 135).max(2)
-}
-
-/// La largeur d'un texte (en pixels) à cette échelle.
-pub fn text_width(text: &str, s: usize) -> usize {
-    text.chars().count() * 6 * s
-}
-
-/// Un texte blanc sur un pavé noir, son coin haut gauche en (x, y).
-pub fn label(f: &mut Frame, x: usize, y: usize, text: &str, s: usize) {
-    let (tw, th) = (text_width(text, s), 7 * s);
-    let pad = 2 * s;
-    f.fill(x.saturating_sub(pad), y.saturating_sub(pad), x + tw + pad - s, y + th + pad, grey(0.0));
-    for (i, c) in text.chars().enumerate() {
-        let g = glyph(plain(c));
-        for (row, bits) in g.iter().enumerate() {
-            for col in 0..5 {
-                if bits & (0x10 >> col) != 0 {
-                    let px = x + (i * 6 + col) * s;
-                    let py = y + row * s;
-                    f.fill(px, py, px + s, py + s, grey(1.0));
-                }
-            }
-        }
-    }
-}
-
-/// Un texte centré horizontalement, à la hauteur `y`.
-pub fn label_centred(f: &mut Frame, y: usize, text: &str, s: usize) {
-    let x = f.w.saturating_sub(text_width(text, s)) / 2;
-    label(f, x, y, text, s);
 }
 
 #[cfg(test)]
@@ -360,14 +265,5 @@ mod tests {
         let b = pattern("bars75", 700, 10, "");
         assert_eq!(b.data[1], ycc(0.75, 0.75, 0.75)[0]);
         assert_eq!(b.data[699 * 2 - 1], ycc(0.0, 0.0, 0.75)[0]);
-    }
-
-    #[test]
-    fn text_is_drawn() {
-        let mut f = Frame::new(400, 100, grey(0.5));
-        label(&mut f, 10, 10, "TC 10:00", 2);
-        assert!(f.data.as_chunks::<2>().0.iter().any(|c| c[1] == 235));
-        assert!(f.data.as_chunks::<2>().0.iter().any(|c| c[1] == 16));
-        assert_eq!(plain('é'), 'E');
     }
 }

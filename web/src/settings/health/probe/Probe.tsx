@@ -10,7 +10,7 @@ import { api } from '../../../api';
 import { friendly } from '../../../errors';
 import { usePoll } from '../../../poll';
 import { useLive } from './live';
-import { targets, useScopes, WAVE_SIZE, VEC_SIZE, type WaveMode } from './scopes';
+import { useScopes, type WaveMode } from './scopes';
 
 // ---------- Les données du Core ----------
 
@@ -106,8 +106,6 @@ const hm = (ms: number) => {
   const d = new Date(ms);
   return `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 };
-/** −60 à 0 dBFS en hauteur (%). */
-const pct = (db: number) => Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
 const list = (v: unknown) => (Array.isArray(v) ? v.join(', ') : String(v ?? ''));
 
 // Les bits d'état de l'historique (analyze/history.rs).
@@ -224,11 +222,19 @@ export function Probe() {
   const over = usePoll<Overview>(view === 'mosaic' ? '/api/analyze/overview' : null, 800);
   const [solo, setSolo] = useState<number[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
+  // La surveillance continue : le clic compte aussitôt, le serveur confirme à la relecture.
+  const [watching, setWatching] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (watching !== null && hist?.watched === watching) setWatching(null);
+  }, [hist?.watched, watching]);
   useEffect(() => {
     setSolo(st?.solo ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src?.key, JSON.stringify(st?.solo)]);
-  useEffect(() => setCursor(null), [src?.key]);
+  useEffect(() => {
+    setCursor(null);
+    setWatching(null);
+  }, [src?.key]);
   if (!list0) return null;
   if (!list0.mxl) return <p className="core-warn">{t('MXL is not available: the probe needs it.')}</p>;
   if (!src) return <p className="st-muted">{t('No source on this server')}</p>;
@@ -240,6 +246,7 @@ export function Probe() {
   const channels = st?.audio?.levels.length ?? 0;
   const hearing = sound.muted ? t('MUTED') : solo.filter((c) => c <= channels).length ? `SOLO ${solo.filter((c) => c <= channels).join(',')}` : channels ? `MIX 1-${channels}` : '—';
   const watch = async (on: boolean) => {
+    setWatching(on);
     await api('POST', `/api/analyze/watch?source=${enc(src.key)}&on=${on ? 1 : 0}`).catch((e) => console.warn(friendly(e)));
   };
   return (
@@ -293,7 +300,7 @@ export function Probe() {
         </label>
         {view !== 'mosaic' && (
           <label className="pr-check">
-            <input type="checkbox" checked={!!hist?.watched} onChange={(e) => void watch(e.target.checked)} />
+            <input type="checkbox" checked={watching ?? !!hist?.watched} onChange={(e) => void watch(e.target.checked)} />
             {t('Continuous watch')}
           </label>
         )}
@@ -331,10 +338,13 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
   const waveOver = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<WaveMode>('Y');
   const [scale, setScale] = useState<0.75 | 1>(0.75);
+  const [gain, setGain] = useState(1);
+  const [vcolor, setVcolor] = useState(false);
+  const [zoom, setZoom] = useState<1 | 2>(1);
   const [ov, setOv] = useState({ zones: true, levels: true, infos: true, wave: false });
   const live = useLive(video, `/api/analyze/live.mp4?source=${enc(src.key)}&w=960`, p.sound);
   const hasVideo = !!src.video;
-  useScopes(video, wave, vec, mode, hasVideo && live.state === 'playing', ov.wave ? waveOver : undefined);
+  useScopes(video, wave, vec, { mode, scale, gain, color: vcolor, zoom }, hasVideo && live.state === 'playing', ov.wave ? waveOver : undefined);
   const a = st?.audio;
   const levels = a?.levels ?? [];
   const lo = a?.loudness;
@@ -386,14 +396,14 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
                 <div className="pr-safe t" aria-hidden="true" />
               </>
             )}
-            {hasVideo && ov.wave && <canvas ref={waveOver} className="pr-wave-over" width={WAVE_SIZE.w} height={WAVE_SIZE.h} aria-hidden="true" />}
+            {hasVideo && ov.wave && <canvas ref={waveOver} className="pr-wave-over" aria-hidden="true" />}
             {hasVideo && ov.infos && (
               <>
                 <div className="pr-ov mono tl">
                   {src.label} · {t(KIND[src.kind])}
                   {st?.format ? ` · ${st.format}` : ''}
                 </div>
-                <div className="pr-ov mono tr big">{st?.data?.timecode ?? '--:--:--:--'}</div>
+                {st?.data?.timecode && <div className="pr-ov mono tr big">{st.data.timecode}</div>}
                 {tags.length > 0 && (
                   <div className="pr-ov mono bl">
                     {tags.map((x) => (
@@ -447,45 +457,41 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
                   ))}
                 </div>
               </div>
-              <div className="pr-scope">
-                <canvas ref={wave} width={WAVE_SIZE.w} height={WAVE_SIZE.h} role="img" aria-label={t('Waveform')} />
-                <div className="pr-grat" aria-hidden="true">
-                  {[100, 75, 50, 25, 0].map((g) => (
-                    <span key={g} style={{ bottom: `${g}%` }}>
-                      {g}
-                    </span>
-                  ))}
-                </div>
+              <canvas ref={wave} className="pr-wave" role="img" aria-label={t('Waveform')} />
+              <div className="pr-sfoot">
+                <label className="pr-gain">
+                  {t('Intensity')}
+                  <input type="range" min={0.4} max={2.5} step={0.05} value={gain} onChange={(e) => setGain(Number(e.target.value))} />
+                </label>
+                <span className="pr-grow" />
+                <span className="mono">{t('% and mV · legal limits dashed')}</span>
               </div>
             </section>
             <section className="pr-pn" aria-label={t('Vectorscope')}>
               <div className="pr-ph">
                 {t('Vectorscope')}
                 <span className="pr-grow" />
-                <div className="pr-tg" role="group" aria-label={t('Scale')}>
+                <div className="pr-tg" role="group" aria-label={t('Targets')}>
                   {([0.75, 1] as const).map((m) => (
                     <button key={m} type="button" className={scale === m ? 'on' : ''} aria-pressed={scale === m} onClick={() => setScale(m)}>
                       {m * 100} %
                     </button>
                   ))}
                 </div>
-                <span className={`pr-note mono ${(st?.video?.gamut ?? 0) > 1 ? 'a' : 'g'}`}>GAMUT {fmt(st?.video?.gamut ?? null)} %</span>
+                <div className="pr-tg" role="group" aria-label={t('Trace')}>
+                  <button type="button" className={vcolor ? 'on' : ''} aria-pressed={vcolor} onClick={() => setVcolor(!vcolor)} title={t('The trace in the colours of the picture')}>
+                    {t('Colour')}
+                  </button>
+                  <button type="button" className={zoom === 2 ? 'on' : ''} aria-pressed={zoom === 2} onClick={() => setZoom(zoom === 2 ? 1 : 2)} title={t('Magnify the centre (low saturations)')}>
+                    ×2
+                  </button>
+                </div>
               </div>
-              <div className="pr-vec">
-                <canvas ref={vec} width={VEC_SIZE} height={VEC_SIZE} role="img" aria-label={t('Vectorscope')} />
-                <svg viewBox="0 0 1 1" aria-hidden="true">
-                  <circle cx="0.5" cy="0.5" r="0.46" fill="none" stroke="#1d2a22" strokeWidth="0.006" />
-                  <path d="M0.5 0.04V0.96M0.04 0.5H0.96" stroke="#141d18" strokeWidth="0.005" />
-                  <path d="M0.5 0.5L0.18 0.14" stroke="#6a5a3a" strokeWidth="0.005" strokeDasharray="0.02 0.02" />
-                  {targets(scale).map((g) => (
-                    <g key={g.name}>
-                      <rect x={g.x - 0.025} y={g.y - 0.025} width="0.05" height="0.05" fill="none" stroke="#4d5a52" strokeWidth="0.006" />
-                      <text x={g.x + 0.035} y={g.y - 0.03} fill="#5f6b63" fontSize="0.045" fontFamily="JetBrains Mono, monospace">
-                        {g.name}
-                      </text>
-                    </g>
-                  ))}
-                </svg>
+              <canvas ref={vec} className="pr-vecc" role="img" aria-label={t('Vectorscope')} />
+              <div className="pr-sfoot">
+                <span className={`mono ${(st?.video?.gamut ?? 0) > 1 ? 'a' : 'g'}`}>GAMUT {fmt(st?.video?.gamut ?? null)} %</span>
+                <span className="pr-grow" />
+                <span className="mono">{t('BT.709 · skin line dashed')}</span>
               </div>
             </section>
           </div>
@@ -505,38 +511,67 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
   );
 }
 
-/** Les vumètres par-dessus l'image (ou en grand pour le son seul), avec le casque de chaque canal. */
-function Meters({ levels, solo, onSolo, big, silent }: { levels: { peak: number }[]; solo: number[]; onSolo: (c: number) => void; big?: boolean; silent: number[] }) {
+/** La place d'un niveau (dBFS) sur l'échelle des vumètres (0 à 1) : plus fine en haut, comme
+ * une échelle de crête (−60 à −40 : un quart, −40 à −20 : un bon tiers, −20 à 0 : le reste). */
+const dbPos = (db: number) => {
+  if (!Number.isFinite(db) || db <= -60) return 0;
+  if (db >= 0) return 1;
+  if (db >= -20) return 0.6 + ((db + 20) / 20) * 0.4;
+  if (db >= -40) return 0.25 + ((db + 40) / 20) * 0.35;
+  return ((db + 60) / 20) * 0.25;
+};
+const SCALE = [0, -3, -6, -9, -12, -18, -24, -30, -40, -50, -60];
+const LED = (() => {
+  const a = (dbPos(-9) * 100).toFixed(1);
+  const r = (dbPos(-1) * 100).toFixed(1);
+  return `linear-gradient(to top, #1fcf6e 0%, #2fd27a ${a}%, #ffb020 ${a}%, #ffb020 ${r}%, #ff4458 ${r}%)`;
+})();
+
+/** Les vumètres par-dessus l'image (ou en grand pour le son seul) : barres à LED, crête
+ * maintenue 2 s avec sa valeur, voyant OVER (au-delà de −0,5 dBFS, tenu 3 s), repère −18 dBFS
+ * (alignement EBU), et le casque de chaque canal. */
+function Meters({ levels, solo, onSolo, big, silent }: { levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; big?: boolean; silent: number[] }) {
   const hold = useRef<{ v: number; at: number }[]>([]);
+  const over = useRef<number[]>([]);
   const now = Date.now();
   levels.forEach((l, i) => {
     const h = hold.current[i];
     if (!h || l.peak >= h.v || now - h.at > 2000) hold.current[i] = { v: l.peak, at: now };
+    if (l.peak > -0.5) over.current[i] = now;
   });
   return (
     <div className={big ? 'pr-meters big' : 'pr-meters'} role="group" aria-label={t('Levels per channel')}>
+      <div className="pr-mscale mono" aria-hidden="true">
+        {SCALE.filter((d) => big || ![-3, -50].includes(d)).map((d) => (
+          <span key={d} className={d === -18 ? 'ref' : ''} style={{ bottom: `${dbPos(d) * 100}%` }}>
+            {d}
+          </span>
+        ))}
+      </div>
       {levels.map((l, i) => {
         const c = i + 1;
         const on = solo.includes(c);
         const dead = silent.includes(c);
+        const hv = hold.current[i]?.v ?? -120;
+        const isOver = now - (over.current[i] ?? 0) < 3000;
         return (
-          <div key={i} className="pr-vu">
-            <div className={dead ? 'pr-vu-b dead' : 'pr-vu-b'} title={`${fmt(l.peak)} dBFS`}>
-              <div className="pr-vu-f" style={{ height: `${pct(l.peak)}%` }} />
-              <div className="pr-vu-p" style={{ bottom: `${pct(hold.current[i]?.v ?? -120)}%` }} />
+          <div key={i} className="pr-ch">
+            <span className={`pr-pk mono ${hv > -1 ? 'r' : hv > -9 ? 'a' : ''}`}>{hv <= -60 ? '−∞' : fmt(hv, big ? 1 : 0)}</span>
+            <i className={isOver ? 'pr-over on' : 'pr-over'} title="OVER" />
+            <div className={dead ? 'pr-vbar dead' : 'pr-vbar'} title={`${fmt(l.peak)} dBFS`}>
+              <div className="pr-ledbar" style={{ background: LED }} />
+              <div className="pr-cover" style={{ height: `${(1 - dbPos(l.peak)) * 100}%` }} />
+              {l.rms != null && <div className="pr-rms" style={{ bottom: `${dbPos(l.rms) * 100}%` }} />}
+              <div className="pr-hold" style={{ bottom: `${dbPos(hv) * 100}%` }} />
+              <div className="pr-ref18" style={{ bottom: `${dbPos(-18) * 100}%` }} />
             </div>
-            <span className={on || dead ? 'a' : ''}>{c}</span>
+            <span className={on || dead ? 'pr-chn a' : 'pr-chn'}>{c}</span>
             <button type="button" className={on ? 'pr-solo on' : 'pr-solo'} aria-pressed={on} title={on ? t('Back to the mix') : t('Hear alone in the headphones')} aria-label={t('Channel {n}: hear alone in the headphones', { n: c })} onClick={() => onSolo(c)}>
               <Headphones size={10} />
             </button>
           </div>
         );
       })}
-      <div className="pr-vu-scale mono" aria-hidden="true">
-        {[0, -9, -18, -30, -60].map((d) => (
-          <span key={d}>{d}</span>
-        ))}
-      </div>
     </div>
   );
 }
@@ -949,7 +984,9 @@ function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][nu
         {x.levels.length > 0 && (
           <div className={hasVideo ? 'pr-mini-vu' : 'pr-mini-vu big'} aria-hidden="true">
             {x.levels.map((db, i) => (
-              <i key={i} style={{ height: `${pct(db)}%` }} />
+              <i key={i} style={{ background: LED }}>
+                <b style={{ height: `${(1 - dbPos(db)) * 100}%` }} />
+              </i>
             ))}
           </div>
         )}

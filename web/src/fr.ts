@@ -1412,4 +1412,11 @@ export const fr: Record<string, string> = {
   '{name} does not arrive over the network: no network measure for this source.': '{name} n’arrive pas par le réseau : pas de mesure réseau pour cette source.',
   '{name}: the details of the network stream are in Hardware › Network streams.': '{name} : le détail du flux réseau est dans Matériel › Flux réseau.',
   '{n} sources · {f} at fault': '{n} sources · {f} en défaut',
+  '% and mV · legal limits dashed': '% et mV · limites légales en pointillé',
+  'BT.709 · skin line dashed': 'BT.709 · ligne des carnations en pointillé',
+  'Intensity': 'Intensité',
+  'Magnify the centre (low saturations)': 'Agrandir le centre (faibles saturations)',
+  'Targets': 'Cibles',
+  'The trace in the colours of the picture': 'La trace dans les couleurs de l’image',
+  'Trace': 'Trace',
 };
