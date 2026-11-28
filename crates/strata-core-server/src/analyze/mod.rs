@@ -10,6 +10,7 @@
 pub mod audio;
 pub mod history;
 pub mod live;
+pub mod ondemand;
 pub mod video;
 
 use history::{History, Level};
@@ -120,9 +121,94 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     for g in testgen.generators.iter().filter(|g| g.target == "mxl") {
         v.push(plain(format!("testgen/{}", g.id), g.name.clone(), "mxl", "out", format!("testgen/{}", g.id)));
     }
+    // Les sources NDI du réseau, reçues par la sonde quand on les regarde.
+    for name in ondemand::ndi_names() {
+        let key = format!("ndi-in/{name}");
+        v.push(plain(key.clone(), name, "ndi", "in", key));
+    }
+    // Les flux audio annoncés (AES67, Dante en AES67) : reçus par la sonde aussi.
+    for h in s.sap.heard().into_iter().filter(|h| h.channels.is_some() && !h.group.is_empty()) {
+        let key = format!("aes67/{}:{}", h.group, h.port);
+        let label = if h.name.is_empty() { format!("{}:{}", h.group, h.port) } else { h.name.clone() };
+        v.push(Source { key: key.clone(), label, kind: "audio", way: "in", video: None, audio: vec![crate::streams::audio_of(&key)], data: None });
+    }
+    // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
+    v.extend(app_flows(s, &v));
     // Ce qui est reçu d'abord (ce qu'on vérifie le plus souvent).
     v.sort_by_key(|s| s.way != "in");
     v
+}
+
+/// L'identifiant MXL d'un flux de source : son nom Strata, ou `uuid:<id>` (un flux d'appli).
+pub fn flow_of(name: &str) -> strata_mxl::Uuid {
+    name.strip_prefix("uuid:").and_then(|u| u.parse().ok()).unwrap_or_else(|| strata_mxl::flow_id(name))
+}
+
+/// Les flux MXL actifs que les applis écrivent et qu'aucune source connue ne couvre, groupés
+/// comme MXL les groupe (l'étiquette de groupe : une image et ses sons).
+fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
+    let Some(mxl) = crate::hardware::mxl_of(s) else { return Vec::new() };
+    let mut seen: std::collections::HashSet<strata_mxl::Uuid> = std::collections::HashSet::new();
+    for k in known {
+        seen.extend(k.video.iter().chain(k.audio.iter()).chain(k.data.iter()).map(|n| flow_of(n)));
+    }
+    let Ok(dir) = std::fs::read_dir(mxl.domain()) else { return Vec::new() };
+    // groupe → (étiquette, image, sons)
+    let mut groups: std::collections::BTreeMap<String, (String, Option<String>, Vec<String>)> = Default::default();
+    for e in dir.flatten() {
+        let path = e.path();
+        let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".mxl-flow")).and_then(|n| n.parse::<strata_mxl::Uuid>().ok())
+        else {
+            continue;
+        };
+        if seen.contains(&id) || !mxl.is_active(id) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(path.join("flow_def.json")) else { continue };
+        let Ok(def) = serde_json::from_str::<Value>(&text) else { continue };
+        let label = def["label"].as_str().unwrap_or("").to_string();
+        let group = def["tags"]["urn:x-nmos:tag:grouphint/v1.0"][0]
+            .as_str()
+            .map(|g| g.split(':').next().unwrap_or(g).to_string())
+            .filter(|g| !g.is_empty())
+            .unwrap_or_else(|| label.clone());
+        let entry = groups.entry(group.clone()).or_insert_with(|| (group.clone(), None, Vec::new()));
+        match def["format"].as_str() {
+            Some("urn:x-nmos:format:video") if def["media_type"] == "video/v210" => entry.1 = Some(format!("uuid:{id}")),
+            Some("urn:x-nmos:format:audio") => entry.2.push(format!("uuid:{id}")),
+            _ => {}
+        }
+    }
+    groups
+        .into_values()
+        .filter(|(_, v, a)| v.is_some() || !a.is_empty())
+        .map(|(label, video, audio)| {
+            let first = video.clone().or_else(|| audio.first().cloned()).unwrap_or_default();
+            Source {
+                key: format!("mxl/{}", first.trim_start_matches("uuid:")),
+                label,
+                kind: if video.is_some() { "mxl" } else { "audio" },
+                way: "app",
+                video,
+                audio,
+                data: None,
+            }
+        })
+        .collect()
+}
+
+/// Une source que la sonde reçoit elle-même : la recevoir (encore) tant qu'on la regarde.
+fn keep_receiving(app: &Shared, src: &Source) {
+    let Some(mxl) = crate::hardware::mxl_of(app) else { return };
+    let want = if let Some(name) = src.key.strip_prefix("ndi-in/") {
+        ondemand::Want::Ndi(name.to_string())
+    } else if src.key.starts_with("aes67/") {
+        let Some(h) = app.sap.heard().into_iter().find(|h| format!("aes67/{}:{}", h.group, h.port) == src.key) else { return };
+        ondemand::Want::Aes67 { sdp: h.sdp, channels: h.channels.unwrap_or(2) }
+    } else {
+        return;
+    };
+    app.analyzer.ondemand.touch(&src.key, want, mxl, &app.data_dir);
 }
 
 // ---------- Les sessions ----------
@@ -148,6 +234,8 @@ pub struct Analyzer {
     pub monitors: live::Monitors,
     /// Les canaux en solo de chaque source (le reste : le mixage).
     pub solos: live::Solos,
+    /// Les sources reçues par la sonde elle-même (NDI, AES67).
+    pub ondemand: ondemand::OnDemand,
 }
 
 impl Analyzer {
@@ -192,6 +280,7 @@ impl Analyzer {
 
     pub fn stop_all(&self) {
         self.monitors.stop_all();
+        self.ondemand.stop_all();
         for s in self.sessions.lock().unwrap().drain().map(|(_, s)| s) {
             s.stop.store(true, Ordering::Relaxed);
         }
@@ -316,9 +405,9 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
     let video_flow = src.video.as_deref().and_then(|n| n.strip_prefix("2110/")).map(str::to_string);
     drop(hw);
     s.history.lock().unwrap().event(now_ms(), Level::Info, "started", json!({ "source": src.label }));
-    let vid = src.video.as_deref().map(strata_mxl::flow_id);
-    let aids: Vec<strata_mxl::Uuid> = src.audio.iter().map(|a| strata_mxl::flow_id(a)).collect();
-    let did = src.data.as_deref().map(strata_mxl::flow_id);
+    let vid = src.video.as_deref().map(flow_of);
+    let aids: Vec<strata_mxl::Uuid> = src.audio.iter().map(|a| flow_of(a)).collect();
+    let did = src.data.as_deref().map(flow_of);
     let mut vr: Option<strata_mxl::VideoReader> = None;
     let mut ars: Vec<Option<strata_mxl::AudioReader>> = aids.iter().map(|_| None).collect();
     let mut dr: Option<strata_mxl::DataReader> = None;
@@ -333,6 +422,12 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
     let (mut last_sig, mut still_since): (Option<video::Signature>, Option<Instant>) = (None, None);
     let (mut last_head, mut was_flash) = (None, false);
     let mut flashes: VecDeque<u64> = VecDeque::new();
+    // Les éclairs vus (candidats) : un éclair ne compte que s'il revient une seconde après le
+    // précédent, comme celui de la mire (une image réelle n'a pas ce rythme).
+    let mut candidates: VecDeque<u64> = VecDeque::new();
+    // La dernière mesure brute de chaque canal : une mesure ne compte que si elle confirme la
+    // précédente (à 2 ms près) ; la mire donne deux fois la même valeur, un programme jamais.
+    let mut raw: Vec<Option<f64>> = Vec::new();
     let mut edges: Vec<Edges> = Vec::new();
     let mut per_channel: Vec<Option<f64>> = Vec::new();
     let mut lip: VecDeque<f64> = VecDeque::new();
@@ -347,6 +442,7 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
         // Les flux, revus chaque seconde.
         if checked.elapsed() >= Duration::from_secs(1) {
             checked = Instant::now();
+            keep_receiving(app, src);
             if let Some(id) = vid {
                 if !mxl.is_active(id) {
                     vr = None;
@@ -400,12 +496,25 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
             if head != last_head {
                 last_head = head;
                 let stride = strata_mxl::v210_stride(v.width);
-                let row = v.grain_lines() as usize / 2;
-                if let Some(l) = r.with_latest(period * 3, |a, _| video::luma_at(&a[row * stride..(row + 1) * stride], v.width as usize / 2)) {
-                    let flash = l > 800;
+                let lines = v.grain_lines() as usize;
+                let (w, cx) = (v.width as usize, v.width as usize / 2);
+                // L'éclair de la mire : une plage blanche au centre (le carré de la Synchro AV,
+                // l'image blanche du Calage), pas un point clair : neuf points, tous au blanc.
+                let white = r.with_latest(period * 3, |a, _| {
+                    let at = |row: usize, x: usize| video::luma_at(&a[row * stride..(row + 1) * stride], x);
+                    let (dy, dx) = (lines / 20, w / 24);
+                    [lines / 2 - dy, lines / 2, lines / 2 + dy].iter().all(|&row| [cx - dx, cx, cx + dx].iter().all(|&x| at(row, x) > 800))
+                });
+                if let Some(flash) = white {
                     if flash && !was_flash {
                         if let Some(at) = r.last_frame_audio_index() {
-                            flashes.push_back(at);
+                            if candidates.iter().any(|c| (at.abs_diff(*c) as i64 - 48_000).abs() <= 1_200) {
+                                flashes.push_back(at);
+                            }
+                            candidates.push_back(at);
+                            while candidates.len() > 4 {
+                                candidates.pop_front();
+                            }
                         }
                     }
                     was_flash = flash;
@@ -478,8 +587,15 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
                 break;
             }
             flashes.pop_front();
+            raw.resize(edges.len(), None);
             for (c, e) in edges.iter().enumerate() {
-                if let Some(o) = e.offset(at) {
+                let o = e.offset(at);
+                let confirmed = match (o, raw[c]) {
+                    (Some(o), Some(p)) => (o - p).abs() <= 2.0,
+                    _ => false,
+                };
+                raw[c] = o;
+                if let (Some(o), true) = (o, confirmed) {
                     per_channel[c] = Some(o);
                     if c == 0 {
                         lip.push_back(o);
@@ -548,9 +664,10 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
                     "clipping": levels.iter().map(|l| l.peak > -0.1).collect::<Vec<_>>(),
                 })),
                 "lipsync": {
-                    "offset": lip.back(),
+                    "offset": lip.back().filter(|_| lip_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(5))),
                     "history": lip,
-                    "channels": per_channel,
+                    // Plus de mire depuis 5 s : plus de valeurs (elles ne disent plus rien).
+                    "channels": if lip_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { per_channel.clone() } else { vec![None; per_channel.len()] },
                     "detected": lip_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
                 },
                 "data": {
@@ -730,6 +847,13 @@ async fn state(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
         }
         let mut v = session.snap.lock().unwrap().clone();
         v["alarms"] = json!(session.history.lock().unwrap().active(now_ms()));
+        // La réception : celle de la sonde (NDI, AES67) ou celle d'un flux réseau (sa réserve).
+        if let Some(r) = s2.analyzer.ondemand.status(&src.key) {
+            v["receiver"] = json!(r);
+        }
+        if let Some(id) = src.key.strip_prefix("stream-in/") {
+            v["stream"] = json!(s2.streams.input_status(id));
+        }
         v["solo"] = json!(s2.analyzer.solos.lock().unwrap().get(&src.key).cloned().unwrap_or_default());
         v["source"] = json!(src);
         if src.kind == "2110" || src.kind == "audio" {
@@ -948,7 +1072,7 @@ async fn preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q)
         let src = find(&s2, &q.source).map_err(|e| e.1)?;
         let flow = src.video.ok_or("no picture")?;
         let mxl = crate::hardware::mxl_of(&s2).ok_or("no MXL")?;
-        s2.previews.jpeg(&format!("analyze/{flow}"), || crate::hardware::preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None })
+        s2.previews.jpeg(&format!("analyze/{flow}"), || crate::hardware::preview::Feed::Mxl { mxl, id: flow_of(&flow), reader: None })
     })
     .await?
     .map_err(|e| (StatusCode::NOT_FOUND, e))?;

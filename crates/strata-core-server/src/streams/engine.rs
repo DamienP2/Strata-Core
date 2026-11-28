@@ -55,6 +55,11 @@ pub struct InputStatus {
     pub error: Option<String>,
     /// Depuis quand (ms) dans cet état.
     pub since: u64,
+    /// La réserve anti-gigue : ce qu'elle tient (ms), les images répétées faute d'arrivée et
+    /// celles sautées pour rattraper (depuis le démarrage de la réception).
+    pub buffer_ms: u32,
+    pub repeated: u64,
+    pub dropped: u64,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -460,7 +465,11 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>) -
         Some((kind, _)) => a.extend(["-hwaccel".into(), kind.clone()]),
         None => {}
     }
-    a.extend(["-fflags", "+genpts+discardcorrupt", "-i"].map(String::from));
+    // Comme LiveCut : les paquets abîmés sont gardés (pas de +discardcorrupt) — une image à
+    // quelques paquets perdus se décode avec une petite tache, là où une image jetée laissait les
+    // suivantes sans leur référence (saccades, mosaïque jusqu'à la prochaine image clé) ; et une
+    // grande file d'entrée, pour que la réception n'attende jamais le décodage.
+    a.extend(["-fflags", "+genpts", "-thread_queue_size", "4096", "-i"].map(String::from));
     a.push(url);
     // L'image : à la cadence et à la taille voulues, en v210.
     let rate = format!("{}/{}", v.rate.0, v.rate.1.max(1));
@@ -484,6 +493,10 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>) -
     }
     a
 }
+
+/// La réserve des images reçues par le réseau avant leur écriture dans MXL (ms) : de quoi lisser
+/// la gigue du réseau et du décodeur.
+const JITTER_MS: u64 = 300;
 
 fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, InputStatus>>) {
     let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
@@ -586,53 +599,126 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 }
             }
         });
-        let started = Instant::now();
         let mut reformat = false;
         let (mut frames, mut window, mut window_start) = (0u64, 0u64, Instant::now());
         let mut last_frame = Instant::now();
         let mut acc = 0u64;
-        let _ = started;
+        // La mémoire anti-gigue : les images décodées arrivent par à-coups (le réseau, le
+        // décodeur) ; elles attendent ici et partent vers MXL une par période, à cadence fixe.
+        let period = Duration::from_secs_f64(v.rate.1.max(1) as f64 / v.rate.0.max(1) as f64);
+        let fps = (v.rate.0 as f64 / v.rate.1.max(1) as f64).max(1.0);
+        let target = ((JITTER_MS as f64 / 1000.0) * fps).ceil().max(3.0) as usize;
+        let mut jb: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
+        let mut primed = false;
+        let mut last_written: Option<Vec<u8>> = None;
+        let mut starving = 0u32;
+        let (mut repeated, mut dropped) = (0u64, 0u64);
+        // Au démarrage, le décodeur rend d'un coup ce qu'il a lu pendant son analyse de la
+        // source : ce trop-plein est jeté d'un seul geste et ne compte pas comme un rattrapage.
+        let mut warm_until: Option<Instant> = None;
+        let mut next = Instant::now();
         loop {
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            match rx.recv_timeout(Duration::from_millis(500)) {
+            // Ce qui arrive du décodeur jusqu'à la prochaine échéance.
+            let wait = if primed { next.saturating_duration_since(Instant::now()) } else { Duration::from_millis(500) };
+            match rx.recv_timeout(wait.min(Duration::from_millis(500))) {
                 Ok(frame) => {
-                    // Le son de cette image (du silence s'il n'y en a pas, ou pas encore).
-                    acc += 48_000 * v.rate.1.max(1) as u64;
-                    let n = (acc / v.rate.0.max(1) as u64) as usize;
-                    acc %= v.rate.0.max(1) as u64;
-                    let mut pcm: Vec<f32> = {
-                        let mut q = queue.lock().unwrap();
-                        let take = (n * 2).min(q.len());
-                        q.drain(..take).collect()
-                    };
-                    // Une image qui arrive trop en avance (rattrapage après un à-coup de la source)
-                    // est jetée : MXL ne garde que 200 ms, on reste près de maintenant. Son son est
-                    // gardé, posé à la suite du précédent.
-                    let Some(vw) = vw.as_mut() else { continue };
-                    if vw.ahead() >= if v.interlaced { 4 } else { 2 } {
-                        pcm.resize(n * 2, 0.0);
-                        let _ = aw.write_interleaved(&pcm);
-                        let _ = back_tx.send(frame);
-                        continue;
-                    }
-                    let _ = vw.write_v210(&frame, stride);
-                    let _ = back_tx.send(frame);
-                    pcm.resize(n * 2, 0.0);
-                    let _ = match vw.last_frame_audio_index() {
-                        Some(at) => aw.write_at(at, &pcm),
-                        None => aw.write_interleaved(&pcm),
-                    };
-                    frames += 1;
-                    window += 1;
+                    jb.push_back(frame);
                     last_frame = Instant::now();
-                    if frames == 1 {
-                        failures = 0;
+                    while let Ok(f) = rx.try_recv() {
+                        jb.push_back(f);
+                    }
+                    if !primed && jb.len() >= target {
+                        primed = true;
+                        next = Instant::now();
+                        warm_until.get_or_insert(Instant::now() + Duration::from_secs(10));
+                    }
+                    if !primed || Instant::now() < next {
+                        continue;
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if primed && Instant::now() >= next {
+                next += period;
+                // Très en retard (la machine a calé) : on repart de maintenant.
+                if Instant::now().saturating_duration_since(next) > Duration::from_secs(1) {
+                    next = Instant::now() + period;
+                }
+                // Le son de cette image : 48 000 × durée, au fil des fractions.
+                acc += 48_000 * v.rate.1.max(1) as u64;
+                let n = (acc / v.rate.0.max(1) as u64) as usize;
+                acc %= v.rate.0.max(1) as u64;
+                // Trop d'avance accumulée (la source a envoyé plus vite) : une image et son son
+                // sautés, pour revenir à la profondeur voulue sans laisser la latence grossir.
+                let warming = warm_until.is_some_and(|t| Instant::now() < t);
+                if warming && jb.len() > target * 2 {
+                    let extra = jb.len() - target;
+                    for f in jb.drain(..extra) {
+                        let _ = back_tx.send(f);
+                    }
+                    let mut q = queue.lock().unwrap();
+                    let drop = (n * 2 * extra).min(q.len());
+                    q.drain(..drop);
+                } else if jb.len() > target * 2 {
+                    if let Some(f) = jb.pop_front() {
+                        let _ = back_tx.send(f);
+                        dropped += 1;
+                    }
+                    let mut q = queue.lock().unwrap();
+                    let drop = (n * 2).min(q.len());
+                    q.drain(..drop);
+                }
+                let fresh = match jb.pop_front() {
+                    Some(f) => {
+                        starving = 0;
+                        if let Some(old) = last_written.replace(f) {
+                            let _ = back_tx.send(old);
+                        }
+                        true
+                    }
+                    None => {
+                        // Plus rien en réserve : l'image d'avant repart (la cadence tient), et
+                        // après une seconde sans image on attend de nouveau la réserve.
+                        starving += 1;
+                        repeated += 1;
+                        if starving as f64 > fps {
+                            primed = false;
+                        }
+                        false
+                    }
+                };
+                let mut pcm: Vec<f32> = {
+                    let mut q = queue.lock().unwrap();
+                    // Le son trop en avance sur l'image en réserve est rattrapé ; en retard, du
+                    // silence comble (sans jamais décaler le reste).
+                    let want = (jb.len() + 1) * n * 2;
+                    if q.len() > want + 2 * 9_600 {
+                        let extra = q.len() - want - 9_600;
+                        q.drain(..extra);
+                    }
+                    let take = (n * 2).min(q.len());
+                    q.drain(..take).collect()
+                };
+                pcm.resize(n * 2, 0.0);
+                let Some(vw) = vw.as_mut() else { continue };
+                if let Some(f) = last_written.as_ref() {
+                    let _ = vw.write_v210(f, stride);
+                }
+                let _ = match vw.last_frame_audio_index() {
+                    Some(at) => aw.write_at(at, &pcm),
+                    None => aw.write_interleaved(&pcm),
+                };
+                if fresh {
+                    frames += 1;
+                    window += 1;
+                    if frames == 1 {
+                        failures = 0;
+                    }
+                }
             }
             // Plus rien depuis 10 s (source figée) : on relance.
             if frames > 0 && last_frame.elapsed() > Duration::from_secs(10) {
@@ -640,7 +726,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 break;
             }
             if window_start.elapsed() >= Duration::from_secs(1) {
-                let fps = window as f64 / window_start.elapsed().as_secs_f64();
+                let measured = window as f64 / window_start.elapsed().as_secs_f64();
                 let log = p.log.lock().unwrap().clone();
                 // En « auto » : la source est connue ; une autre cadence ou un autre balayage que
                 // ce qui s'écrit fait relancer ffmpeg au bon format (sans désentrelacer pour rien).
@@ -657,9 +743,12 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 let has_audio = audio && heard.load(Ordering::Relaxed);
                 set(&|s| {
                     s.frames = frames;
-                    s.fps = (fps * 10.0).round() / 10.0;
+                    s.fps = (measured * 10.0).round() / 10.0;
                     s.source = log.streams.clone();
                     s.audio = has_audio;
+                    s.buffer_ms = (jb.len() as f64 * 1000.0 / fps) as u32;
+                    s.repeated = repeated;
+                    s.dropped = dropped;
                     if frames > 0 && last_frame.elapsed() < Duration::from_secs(2) {
                         set_state(s, State::Running, |s| (&mut s.state, &mut s.since));
                         s.error = None;

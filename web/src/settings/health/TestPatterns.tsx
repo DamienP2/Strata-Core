@@ -1,7 +1,7 @@
 // Réglages › Santé › Mires et analyse. Générateur · envoyé : des mires (image, son, timecode)
 // envoyées par le Core vers une sortie SDI, un flux ST 2110, une destination NDI, un flux réseau ou
 // un flux MXL pour les applis. Analyseur · reçu : vérifier n'importe quelle source.
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, TvMinimal } from 'lucide-react';
 import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../../api';
@@ -245,6 +245,8 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
         </>
       }
     >
+      <div className="core-gen-edit">
+      <div className="core-gen-form">
       <FieldGrid two>
         <Field label={t('Name')}>
           <input value={v.name} placeholder={t('Control room test pattern')} onChange={(e) => set('name', e.target.value)} />
@@ -320,6 +322,58 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
         <Switch checked={v.tonePerChannel} onChange={(x) => set('tonePerChannel', x)} label={t('One frequency per channel (channel n at n times the tone)')} />
         {target?.kind === '2110' && <Switch checked={v.atc} onChange={(x) => set('atc', x)} label={t('House timecode in the data flow (ATC)')} />}
       </div>
+      </div>
+      <aside className="core-gen-preview" aria-label={t('Preview')}>
+        <Still g={v} />
+        <p className="st-muted">{t('The picture as it will go out, at the format of its destination. The test pattern changes as you set it.')}</p>
+      </aside>
+      </div>
     </Modal>
+  );
+}
+
+/** L'aperçu d'un réglage pas encore enregistré : une image rendue par le Core (la même que
+ *  celle qui partira), refaite à chaque changement et toutes les 2 s (timecode, heure). */
+function Still({ g }: { g: Generator }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const body = JSON.stringify(g);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((x) => x + 1), 2000);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => {
+    let dead = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/testgen/still.jpg', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body });
+        if (!res.ok) throw new Error(await res.text());
+        const blob = await res.blob();
+        if (dead) return;
+        setError(null);
+        setUrl((old) => {
+          if (old) URL.revokeObjectURL(old);
+          return URL.createObjectURL(blob);
+        });
+      } catch (e) {
+        if (!dead) setError(friendly(e));
+      }
+    }, 250);
+    return () => {
+      dead = true;
+      clearTimeout(timer);
+    };
+  }, [body, tick]);
+  useEffect(() => () => {
+    setUrl((old) => {
+      if (old) URL.revokeObjectURL(old);
+      return null;
+    });
+  }, []);
+  return (
+    <div className="core-gen-still">
+      {url ? <img src={url} alt={t('Preview of the test pattern')} /> : <span className="st-muted">{error ?? t('Loading…')}</span>}
+    </div>
   );
 }

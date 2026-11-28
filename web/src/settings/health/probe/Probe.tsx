@@ -18,7 +18,7 @@ interface Source {
   key: string;
   label: string;
   kind: 'sdi' | '2110' | 'audio' | 'stream' | 'ndi' | 'mxl';
-  way: 'in' | 'out';
+  way: 'in' | 'out' | 'app';
   video?: string | null;
   audio: string[];
   data?: string | null;
@@ -60,6 +60,8 @@ interface State {
   data?: { timecode?: string | null; captions: boolean; afd?: number | null; scte104?: string | null };
   alarms?: Alarm[];
   solo?: number[];
+  receiver?: { state: string; format?: string | null; frames: number; fps: number; channels: number; repeated: number; error?: string | null } | null;
+  stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number } | null;
   ip?: {
     redundant: boolean;
     ptp: { running: boolean; locked: boolean; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; domain: number; message?: string | null };
@@ -95,6 +97,22 @@ type View = 'inst' | 'mosaic' | 'net' | 'hist';
 
 const enc = encodeURIComponent;
 const KIND: Record<Source['kind'], string> = { sdi: 'SDI', '2110': 'ST 2110', audio: 'ST 2110-30', stream: 'Network stream', ndi: 'NDI', mxl: 'MXL' };
+/** Le type d'une source, tel qu'on le range dans la liste. */
+const typeOf = (s: Source) => (s.key.startsWith('aes67/') ? 'AES67' : s.key.startsWith('ndi-in/') || s.kind === 'ndi' ? 'NDI' : t(KIND[s.kind]));
+const ORDER: string[] = ['sdi', '2110', 'audio', 'aes67', 'ndi', 'stream', 'mxl'];
+const WAYS: Source['way'][] = ['in', 'out', 'app'];
+/** Les sources rangées par type (puis reçues, émises, des applications), dans l'ordre du menu. */
+function sourceGroups(sources: Source[]): [string, Source[]][] {
+  const rank = (s: Source) => (s.key.startsWith('aes67/') ? 3 : ORDER.indexOf(s.kind)) * 10 + WAYS.indexOf(s.way);
+  const out = new Map<string, Source[]>();
+  for (const s of [...sources].sort((a, b) => rank(a) - rank(b))) {
+    const way = s.way === 'app' ? t('From applications') : s.way === 'in' ? t('Received') : t('Sent');
+    const label = `${typeOf(s)} — ${way}`;
+    if (!out.has(label)) out.set(label, []);
+    out.get(label)!.push(s);
+  }
+  return [...out];
+}
 const fmt = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? '—' : `${v < 0 ? '−' : ''}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 const sgn = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : '+'}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 const p2 = (n: number) => String(n).padStart(2, '0');
@@ -255,10 +273,14 @@ export function Probe() {
         <label className="pr-src">
           <span className="sr-only">{t('Source')}</span>
           <select className="pr-sel mono" value={src.key} onChange={(e) => setKey(e.target.value)}>
-            {sources.map((s) => (
-              <option key={s.key} value={s.key}>
-                {`${s.way === 'in' ? t('Received') : t('Sent')} ▸ ${s.label} · ${t(KIND[s.kind])}`}
-              </option>
+            {sourceGroups(sources).map(([label, list]) => (
+              <optgroup key={label} label={label}>
+                {list.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
@@ -1011,8 +1033,77 @@ function Tile({ x, live, listening, sound, onOpen }: { x: Overview['sources'][nu
 
 // ---------- Réseau ----------
 
+/** La réception d'un flux réseau (décodé par le Core) ou d'une source NDI / AES67 ouverte
+ *  pour la sonde : l'état, le débit d'images, la réserve anti-gigue et ses rattrapages. */
+function Reception({ src, st, hist }: { src: Source; st: State; hist: History | null }) {
+  const s = st.stream;
+  const r = st.receiver;
+  const state = s?.state ?? r?.state ?? '—';
+  const ok = state === 'running';
+  const repeated = s?.repeated ?? r?.repeated ?? 0;
+  return (
+    <div className="pr-col">
+      <div className="pr-row">
+        <section className="pr-pn pr-ptp" aria-label={t('Reception')}>
+          <div className="pr-ph">
+            {t('Reception · {name}', { name: src.label })}
+            <span className="pr-grow" />
+            <span className="pr-led">
+              <i className={ok ? 'g' : s?.error || r?.error ? 'r' : 'a'} />
+              {ok ? t('RECEIVING') : state.toUpperCase()}
+            </span>
+          </div>
+          <div className="pr-kv mono">
+            <span>{t('Format')}</span>
+            <b>{s?.format ?? r?.format ?? '—'}</b>
+            <span>{t('Pictures per second')}</span>
+            <b>{fmt(s?.fps ?? r?.fps, 2)}</b>
+            <span>{t('Pictures received')}</span>
+            <b>{(s?.frames ?? r?.frames ?? 0).toLocaleString()}</b>
+            {s && (
+              <>
+                <span>{t('Anti-jitter buffer')}</span>
+                <b>{`${fmt(s.bufferMs, 0)} ms`}</b>
+                <span>{t('Decoder')}</span>
+                <b>{s.decoder ?? '—'}</b>
+                <span>{t('Restarts')}</span>
+                <b className={s.restarts ? 'a' : ''}>{s.restarts}</b>
+              </>
+            )}
+            {r && (
+              <>
+                <span>{t('Sound channels')}</span>
+                <b>{r.channels || '—'}</b>
+              </>
+            )}
+            <span>{t('Pictures repeated (late)')}</span>
+            <b className={repeated ? 'a' : 'g'}>{repeated.toLocaleString()}</b>
+            {s && (
+              <>
+                <span>{t('Pictures dropped (catching up)')}</span>
+                <b className={s.dropped ? 'a' : 'g'}>{s.dropped.toLocaleString()}</b>
+              </>
+            )}
+          </div>
+          {s && s.source.length > 0 && (
+            <div className="pr-src-lines mono">
+              {s.source.map((l) => (
+                <div key={l}>{l}</div>
+              ))}
+            </div>
+          )}
+          {(s?.error || r?.error) && <p className="pr-none">{friendly(s?.error ?? r?.error ?? '')}</p>}
+          {r && <p className="pr-none">{t('Received for the probe only, while it is open: it stops by itself 20 s after the probe is left.')}</p>}
+        </section>
+        <HistoryPanel hist={hist} big cursor={null} setCursor={() => {}} />
+      </div>
+    </div>
+  );
+}
+
 function Network({ src, st, hist }: { src: Source; st: State | null; hist: History | null }) {
   const ip = st?.ip;
+  if (!ip && (st?.stream || st?.receiver)) return <Reception src={src} st={st} hist={hist} />;
   if (!ip) {
     return (
       <section className="pr-pn">

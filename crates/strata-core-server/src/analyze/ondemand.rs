@@ -1,0 +1,373 @@
+//! Les sources que la sonde reçoit elle-même, à la demande : les sources NDI vues sur le réseau
+//! (image pleine qualité et son) et les flux audio AES67 / Dante annoncés par SAP. Reçues tant
+//! que la sonde les regarde (ou les surveille), écrites en MXL comme les autres sources, puis
+//! arrêtées 20 s après.
+//!
+//! - NDI : l'image passe par une petite réserve (4 images) et part vers MXL à cadence fixe, le
+//!   son suit au rythme des images : pas d'à-coups même si le réseau en a.
+//! - AES67 : ffmpeg lit le flux d'après son SDP (RTP L24/L16) et rend du float32.
+use serde::Serialize;
+use std::{
+    collections::{HashMap, VecDeque},
+    io::Read,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
+};
+
+use strata_mxl::{Mxl, Video};
+
+use crate::hardware::ndi;
+use crate::streams::ffmpeg;
+
+/// Plus regardée depuis : arrêtée.
+const IDLE: Duration = Duration::from_secs(20);
+
+/// Ce que la sonde doit recevoir.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Want {
+    Ndi(String),
+    Aes67 { sdp: String, channels: u16 },
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RxStatus {
+    pub state: String,
+    pub format: Option<String>,
+    pub frames: u64,
+    pub fps: f64,
+    pub channels: u32,
+    pub repeated: u64,
+    pub error: Option<String>,
+}
+
+struct Rx {
+    want: Want,
+    stop: AtomicBool,
+    last: Mutex<Instant>,
+    status: Mutex<RxStatus>,
+    done: AtomicBool,
+}
+
+#[derive(Default)]
+pub struct OnDemand {
+    map: Mutex<HashMap<String, Arc<Rx>>>,
+}
+
+impl OnDemand {
+    /// La source est regardée : reçue (lancée au besoin) au moins 20 s encore.
+    pub fn touch(&self, key: &str, want: Want, mxl: Arc<Mxl>, data_dir: &std::path::Path) {
+        let mut map = self.map.lock().unwrap();
+        map.retain(|_, r| !r.done.load(Ordering::Relaxed));
+        if let Some(r) = map.get(key).filter(|r| r.want == want) {
+            *r.last.lock().unwrap() = Instant::now();
+            return;
+        }
+        if let Some(old) = map.remove(key) {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        let rx = Arc::new(Rx {
+            want,
+            stop: AtomicBool::new(false),
+            last: Mutex::new(Instant::now()),
+            status: Mutex::new(RxStatus { state: "starting".into(), ..Default::default() }),
+            done: AtomicBool::new(false),
+        });
+        let (r2, k2, dir) = (rx.clone(), key.to_string(), data_dir.to_path_buf());
+        let _ = std::thread::Builder::new().name(format!("probe-in-{k2}")).spawn(move || {
+            match r2.want.clone() {
+                Want::Ndi(name) => run_ndi(&r2, &k2, &name, &mxl),
+                Want::Aes67 { sdp, channels } => run_aes67(&r2, &k2, &sdp, channels, &mxl, &dir),
+            }
+            r2.done.store(true, Ordering::Relaxed);
+        });
+        map.insert(key.to_string(), rx);
+    }
+
+    pub fn status(&self, key: &str) -> Option<RxStatus> {
+        self.map.lock().unwrap().get(key).map(|r| r.status.lock().unwrap().clone())
+    }
+
+    pub fn stop_all(&self) {
+        for r in self.map.lock().unwrap().drain().map(|(_, r)| r) {
+            r.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Rx {
+    fn over(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.last.lock().unwrap().elapsed() > IDLE
+    }
+
+    fn set(&self, f: impl FnOnce(&mut RxStatus)) {
+        f(&mut self.status.lock().unwrap());
+    }
+}
+
+/// Les sources NDI vues sur le réseau, tenues à jour par un fil (la recherche NDI attend :
+/// jamais dans une requête).
+pub fn ndi_names() -> Vec<String> {
+    static CACHE: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        let c = Arc::new(Mutex::new(Vec::new()));
+        let c2 = c.clone();
+        let _ = std::thread::Builder::new().name("ndi-find".into()).spawn(move || loop {
+            match ndi::sources(1500) {
+                Ok(list) => *c2.lock().unwrap() = list,
+                // Pas de bibliothèque NDI : rien à chercher, on réessaie de temps en temps.
+                Err(_) => std::thread::sleep(Duration::from_secs(25)),
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        c
+    });
+    cache.lock().unwrap().clone()
+}
+
+fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
+    let vid = strata_mxl::flow_id(key);
+    let aid = strata_mxl::flow_id(&crate::streams::audio_of(key));
+    let label = format!("NDI {name} (Strata Core)");
+    while !rx.over() {
+        let mut recv = match ndi::FullReceiver::open(name) {
+            Ok(r) => r,
+            Err(e) => {
+                rx.set(|s| {
+                    s.state = "error".into();
+                    s.error = Some(e.clone());
+                });
+                std::thread::sleep(Duration::from_secs(3));
+                continue;
+            }
+        };
+        rx.set(|s| {
+            s.state = "waiting".into();
+            s.error = None;
+        });
+        let mut vw: Option<(strata_mxl::VideoWriter, Video)> = None;
+        let mut aw: Option<(strata_mxl::AudioWriter, usize)> = None;
+        let mut frames: VecDeque<Vec<u8>> = VecDeque::new();
+        let mut audio: VecDeque<f32> = VecDeque::new();
+        let mut last: Option<Vec<u8>> = None;
+        let (mut written, mut repeated, mut window, mut window_start) = (0u64, 0u64, 0u64, Instant::now());
+        let mut next = Instant::now();
+        let mut primed = false;
+        let mut acc = 0u64;
+        let mut heard = Instant::now();
+        while !rx.over() {
+            // Ce qui arrive, jusqu'à la prochaine échéance.
+            let wait = if primed { next.saturating_duration_since(Instant::now()).as_millis().min(40) as u32 } else { 40 };
+            match recv.capture(wait) {
+                ndi::Capture::Video { width, height, rate, uyvy } => {
+                    heard = Instant::now();
+                    let v = Video { width, height, rate, interlaced: false };
+                    if vw.as_ref().is_none_or(|(_, cur)| *cur != v) {
+                        drop(vw.take());
+                        match mxl.video_writer(vid, &label, &v) {
+                            Ok(w) => vw = Some((w, v)),
+                            Err(e) => {
+                                rx.set(|s| s.error = Some(e.clone()));
+                                continue;
+                            }
+                        }
+                        frames.clear();
+                        primed = false;
+                        rx.set(|s| s.format = Some(crate::streams::engine::format_name(&v)));
+                    }
+                    frames.push_back(uyvy);
+                    while frames.len() > 12 {
+                        frames.pop_front();
+                    }
+                    if !primed && frames.len() >= 4 {
+                        primed = true;
+                        next = Instant::now();
+                    }
+                }
+                ndi::Capture::Audio { rate, channels, pcm } => {
+                    heard = Instant::now();
+                    if rate == 48_000 && channels > 0 {
+                        if aw.as_ref().is_none_or(|(_, c)| *c != channels) {
+                            drop(aw.take());
+                            aw = mxl.audio_writer(aid, &label, channels as u32).ok().map(|w| (w, channels));
+                            audio.clear();
+                            rx.set(|s| s.channels = channels as u32);
+                        }
+                        audio.extend(pcm);
+                        let max = 48_000 * channels;
+                        while audio.len() > max {
+                            audio.pop_front();
+                        }
+                    }
+                }
+                ndi::Capture::Nothing => {}
+            }
+            if heard.elapsed() > Duration::from_secs(5) {
+                rx.set(|s| s.state = "waiting".into());
+            }
+            let Some((w, v)) = vw.as_mut() else { continue };
+            if !primed || Instant::now() < next {
+                continue;
+            }
+            let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
+            next += period;
+            if Instant::now().saturating_duration_since(next) > Duration::from_secs(1) {
+                next = Instant::now() + period;
+            }
+            match frames.pop_front() {
+                Some(f) => {
+                    last = Some(f);
+                    window += 1;
+                }
+                None => repeated += 1,
+            }
+            if frames.len() > 8 {
+                frames.pop_front();
+            }
+            if let Some(f) = last.as_ref() {
+                let _ = w.write_uyvy(f, v.width as usize * 2);
+                written += 1;
+            }
+            // Le son de cette image.
+            acc += 48_000 * v.rate.1 as u64;
+            let n = (acc / v.rate.0.max(1) as u64) as usize;
+            acc %= v.rate.0.max(1) as u64;
+            if let Some((a, ch)) = aw.as_mut() {
+                let want = n * *ch;
+                let mut pcm: Vec<f32> = audio.drain(..want.min(audio.len())).collect();
+                pcm.resize(want, 0.0);
+                let _ = match w.last_frame_audio_index() {
+                    Some(at) => a.write_at(at, &pcm),
+                    None => a.write_interleaved(&pcm),
+                };
+            }
+            if window_start.elapsed() >= Duration::from_secs(1) {
+                let fps = window as f64 / window_start.elapsed().as_secs_f64();
+                rx.set(|s| {
+                    s.state = if heard.elapsed() < Duration::from_secs(2) { "running".into() } else { "waiting".into() };
+                    s.frames = written;
+                    s.fps = (fps * 10.0).round() / 10.0;
+                    s.repeated = repeated;
+                });
+                window = 0;
+                window_start = Instant::now();
+            }
+        }
+    }
+    rx.set(|s| s.state = "stopped".into());
+}
+
+fn run_aes67(rx: &Rx, key: &str, sdp: &str, channels: u16, mxl: &Mxl, data_dir: &std::path::Path) {
+    let aid = strata_mxl::flow_id(&crate::streams::audio_of(key));
+    let ch = channels.max(1) as usize;
+    let dir = data_dir.join("tmp");
+    let _ = std::fs::create_dir_all(&dir);
+    let file = dir.join(format!("sap-{}.sdp", strata_mxl::flow_id(key)));
+    if std::fs::write(&file, sdp).is_err() {
+        rx.set(|s| s.error = Some("cannot write the SDP".into()));
+        return;
+    }
+    let label = format!("AES67 {key} (Strata Core)");
+    let mut aw = match mxl.audio_writer(aid, &label, ch as u32) {
+        Ok(w) => w,
+        Err(e) => {
+            rx.set(|s| s.error = Some(e));
+            return;
+        }
+    };
+    rx.set(|s| s.channels = ch as u32);
+    while !rx.over() {
+        let args: Vec<String> = [
+            "-protocol_whitelist",
+            "file,udp,rtp",
+            "-thread_queue_size",
+            "1024",
+            "-i",
+            &file.to_string_lossy(),
+            "-map",
+            "0:a:0",
+            "-c:a",
+            "pcm_f32le",
+            "-ar",
+            "48000",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut p = match ffmpeg::spawn(&args, false, true, ffmpeg::Fd3::None) {
+            Ok(p) => p,
+            Err(e) => {
+                rx.set(|s| s.error = Some(e.clone()));
+                std::thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+        };
+        let Some(mut out) = p.child.stdout.take() else { break };
+        // Le flux lu par un fil (la lecture bloque) ; ici, l'écriture et l'arrêt.
+        let (tx, rxq) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+        let reader = std::thread::spawn(move || {
+            let mut buf = vec![0u8; 480 * 4 * 64];
+            loop {
+                match out.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if tx.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        let mut carry: Vec<u8> = Vec::new();
+        let (mut samples, mut window_start) = (0u64, Instant::now());
+        rx.set(|s| {
+            s.state = "waiting".into();
+            s.error = None;
+        });
+        loop {
+            if rx.over() {
+                break;
+            }
+            match rxq.recv_timeout(Duration::from_millis(500)) {
+                Ok(b) => {
+                    carry.extend_from_slice(&b);
+                    let whole = carry.len() / (4 * ch) * (4 * ch);
+                    let pcm: Vec<f32> = carry[..whole].as_chunks::<4>().0.iter().map(|x| f32::from_le_bytes(*x)).collect();
+                    carry.drain(..whole);
+                    samples += (pcm.len() / ch) as u64;
+                    let _ = aw.write_interleaved(&pcm);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if window_start.elapsed() >= Duration::from_secs(1) {
+                let got = samples;
+                rx.set(|s| {
+                    s.state = if got > 0 { "running".into() } else { "waiting".into() };
+                    s.frames = got;
+                    s.format = Some(format!("{ch} ch · 48 kHz"));
+                });
+                samples = 0;
+                window_start = Instant::now();
+            }
+        }
+        p.stop();
+        let _ = reader.join();
+        if !rx.over() {
+            let why = p.log.lock().unwrap().last_error();
+            rx.set(|s| {
+                s.state = "error".into();
+                s.error = why.clone();
+            });
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    }
+    let _ = std::fs::remove_file(&file);
+    rx.set(|s| s.state = "stopped".into());
+}

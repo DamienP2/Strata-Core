@@ -156,8 +156,8 @@ struct Readers {
 
 impl Readers {
     fn new(src: &Source) -> Readers {
-        let aids: Vec<Uuid> = src.audio.iter().map(|a| strata_mxl::flow_id(a)).collect();
-        Readers { vid: src.video.as_deref().map(strata_mxl::flow_id), audio: aids.iter().map(|_| None).collect(), aids, video: None }
+        let aids: Vec<Uuid> = src.audio.iter().map(|a| super::flow_of(a)).collect();
+        Readers { vid: src.video.as_deref().map(super::flow_of), audio: aids.iter().map(|_| None).collect(), aids, video: None }
     }
 
     fn refresh(&mut self, mxl: &Mxl) {
@@ -284,6 +284,7 @@ fn encode(m: &Monitor, width: u32, audio: bool, video: Option<Video>, readers: &
     let mut pool: Vec<Arc<Vec<u8>>> = (0..3).map(|_| Arc::new(Vec::new())).collect();
     let mut last: Option<Arc<Vec<u8>>> = None;
     let mut audio_at: Option<u64> = None;
+    let mut next_grain: Option<u64> = None;
     let mut acc = 0u64;
     let mut buf = Vec::new();
     let mut next = Instant::now();
@@ -304,16 +305,39 @@ fn encode(m: &Monitor, width: u32, audio: bool, video: Option<Video>, readers: &
             }
         }
         if let (Some(r), Some(v)) = (readers.video.as_ref(), video.as_ref()) {
-            let slot = pool.iter_mut().find(|b| Arc::strong_count(b) == 1 && !last.as_ref().is_some_and(|l| Arc::ptr_eq(b, l)));
-            if let Some(b) = slot {
-                if r.latest_into(period * 3, Arc::get_mut(b).expect("only owner")) {
-                    last = Some(b.clone());
-                    if let Some(at) = r.last_frame_audio_index() {
-                        // Le son suit l'image ; recalé s'il a dérivé.
-                        if audio_at.is_none_or(|a| a.abs_diff(at) > 4_800) {
-                            audio_at = Some(at);
-                        }
+            // Les images une par une, dans l'ordre, à quelques images derrière l'écrivain :
+            // chacune montrée une fois (ni doublée ni sautée quand les deux horloges se
+            // croisent), le son lu à l'instant exact de chacune.
+            let (gn, gd) = r.grain_rate();
+            let per = if v.interlaced { 2 } else { 1 };
+            if let Some(head) = r.head() {
+                let behind = per * LAG_FRAMES;
+                let lead = |h: u64| (h.saturating_sub(behind)) / per * per;
+                match next_grain {
+                    // Trop loin derrière (l'encodeur a calé) ou devant l'écrivain (la source
+                    // s'est arrêtée puis a repris) : on se recale.
+                    Some(g) if g + per * 4 * LAG_FRAMES < head || g > head + per * 2 * LAG_FRAMES => next_grain = Some(lead(head)),
+                    None => next_grain = Some(lead(head)),
+                    _ => {}
+                }
+            }
+            if let Some(g) = next_grain {
+                let slot = pool.iter_mut().find(|b| Arc::strong_count(b) == 1 && !last.as_ref().is_some_and(|l| Arc::ptr_eq(b, l)));
+                let mut got = false;
+                if let Some(b) = slot {
+                    if r.grain_into(g, Arc::get_mut(b).expect("only owner")) {
+                        last = Some(b.clone());
+                        got = true;
                     }
+                }
+                if got || r.head().is_some_and(|h| h >= g + 2 * per) {
+                    // Le son de cette image : à l'instant de son premier grain.
+                    audio_at = Some((g as u128 * 48_000 * gd as u128 / gn.max(1) as u128) as u64);
+                    next_grain = Some(g + per);
+                } else {
+                    // Pas encore écrite (on a rattrapé l'écrivain) : on l'attend, l'image d'avant
+                    // reste, sans son pour cette période.
+                    audio_at = None;
                 }
             }
             let frame = last.clone().unwrap_or_else(|| Arc::new(black(v)));
@@ -327,7 +351,7 @@ fn encode(m: &Monitor, width: u32, audio: bool, video: Option<Video>, readers: &
             acc += 48_000 * rate.1;
             let n = (acc / rate.0) as usize;
             acc %= rate.0;
-            if audio_at.is_none() || video.is_none() {
+            if video.is_none() {
                 // Son seul : 100 ms derrière ce qui est écrit, à la suite.
                 if let Some(w) = readers.written() {
                     if audio_at.is_none_or(|a| w.abs_diff(a) > 9_600) {
@@ -337,8 +361,10 @@ fn encode(m: &Monitor, width: u32, audio: bool, video: Option<Video>, readers: &
             }
             let solo = solos.lock().unwrap().get(&m.source.key).cloned().unwrap_or_default();
             let pcm = audio_at.and_then(|at| readers.stereo(at, n, &solo, &mut buf)).unwrap_or_else(|| vec![0f32; n * 2]);
-            if let Some(a) = audio_at.as_mut() {
-                *a += n as u64;
+            if video.is_none() {
+                if let Some(a) = audio_at.as_mut() {
+                    *a += n as u64;
+                }
             }
             let bytes: Vec<u8> = pcm.iter().flat_map(|x| x.to_le_bytes()).collect();
             if let Err(mpsc::TrySendError::Disconnected(_)) = atx.try_send(bytes) {
@@ -370,6 +396,10 @@ fn encode(m: &Monitor, width: u32, audio: bool, video: Option<Video>, readers: &
     let _ = reader_thread.join();
     result
 }
+
+/// Les images de retard de la sonde sur l'écrivain : de quoi ne jamais lire une image pas
+/// encore écrite (son son est posé juste après elle).
+const LAG_FRAMES: u64 = 3;
 
 /// Une image noire v210.
 fn black(v: &Video) -> Vec<u8> {

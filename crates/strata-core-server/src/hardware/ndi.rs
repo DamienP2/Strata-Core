@@ -176,7 +176,22 @@ struct RecvFns {
     create: unsafe extern "C" fn(*const RecvCreate) -> Instance,
     capture: unsafe extern "C" fn(Instance, *mut VideoFrame, *mut c_void, *mut c_void, u32) -> i32,
     free_video: unsafe extern "C" fn(Instance, *const VideoFrame),
+    /// `NDIlib_recv_free_audio_v2` : la réception du son (la sonde).
+    free_audio: Option<unsafe extern "C" fn(Instance, *const AudioFrameV2)>,
     destroy: unsafe extern "C" fn(Instance),
+}
+
+/// `NDIlib_audio_frame_v2_t` : du float planaire.
+#[repr(C)]
+struct AudioFrameV2 {
+    sample_rate: i32,
+    no_channels: i32,
+    no_samples: i32,
+    timecode: i64,
+    p_data: *mut f32,
+    channel_stride_in_bytes: i32,
+    p_metadata: *const c_char,
+    timestamp: i64,
 }
 
 // Les fonctions de la bibliothèque s'appellent de n'importe quel fil.
@@ -220,6 +235,7 @@ fn load() -> Result<Lib, String> {
                         create: *lib.get(b"NDIlib_recv_create_v3\0").ok()?,
                         capture: *lib.get(b"NDIlib_recv_capture_v2\0").ok()?,
                         free_video: *lib.get(b"NDIlib_recv_free_video_v2\0").ok()?,
+                        free_audio: lib.get(b"NDIlib_recv_free_audio_v2\0").ok().map(|f| *f),
                         destroy: *lib.get(b"NDIlib_recv_destroy\0").ok()?,
                     })
                 })(),
@@ -399,6 +415,140 @@ impl Receiver {
 }
 
 impl Drop for Receiver {
+    fn drop(&mut self) {
+        if let Some(f) = lib().ok().and_then(|l| l.recv.as_ref()) {
+            // SAFETY : créé par `open`, détruit une fois.
+            unsafe { (f.destroy)(self.inst) };
+        }
+    }
+}
+
+/// Ce qu'un récepteur pleine qualité rend.
+pub enum Capture {
+    /// Une image UYVY (`w × 2` octets par ligne) et sa cadence.
+    Video {
+        width: u32,
+        height: u32,
+        rate: (u32, u32),
+        uyvy: Vec<u8>,
+    },
+    /// Du son entrelacé (float32), sa fréquence et ses canaux.
+    Audio {
+        rate: u32,
+        channels: usize,
+        pcm: Vec<f32>,
+    },
+    Nothing,
+}
+
+/// Un récepteur NDI pleine qualité (la sonde) : l'image en UYVY (BGRA converti pour une source
+/// avec transparence), images entières, à la cadence de la source, et le son.
+pub struct FullReceiver {
+    inst: Instance,
+    _name: std::ffi::CString,
+}
+
+unsafe impl Send for FullReceiver {}
+
+impl FullReceiver {
+    pub fn open(source: &str) -> Result<FullReceiver, String> {
+        let r = lib()?;
+        let f = r.recv.as_ref().ok_or("this NDI library cannot receive")?;
+        let name = std::ffi::CString::new(source).map_err(|_| "bad source name")?;
+        let create = RecvCreate {
+            source: Source { p_ndi_name: name.as_ptr(), p_url_address: std::ptr::null() },
+            // UYVY_BGRA : UYVY, ou BGRA si la source a de la transparence.
+            color_format: 1,
+            // La plus haute qualité.
+            bandwidth: 100,
+            allow_video_fields: false,
+            p_ndi_recv_name: c"Strata Core probe".as_ptr(),
+        };
+        // SAFETY : la structure vit le temps de l'appel ; le nom reste à nous.
+        let inst = unsafe { (f.create)(&create) };
+        if inst.is_null() {
+            return Err("NDI cannot receive this source".into());
+        }
+        Ok(FullReceiver { inst, _name: name })
+    }
+
+    /// La prochaine chose reçue (attend au plus `wait_ms`).
+    pub fn capture(&mut self, wait_ms: u32) -> Capture {
+        let Some(f) = lib().ok().and_then(|l| l.recv.as_ref()) else { return Capture::Nothing };
+        // SAFETY : des structures remplies par NDI, rendues ci-dessous.
+        let mut v: VideoFrame = unsafe { std::mem::zeroed() };
+        let mut a: AudioFrameV2 = unsafe { std::mem::zeroed() };
+        let want_audio = f.free_audio.is_some();
+        let kind = unsafe {
+            (f.capture)(
+                self.inst,
+                &mut v,
+                if want_audio { &mut a as *mut AudioFrameV2 as *mut c_void } else { std::ptr::null_mut() },
+                std::ptr::null_mut(),
+                wait_ms,
+            )
+        };
+        match kind {
+            1 => {
+                let (w, h, stride) = (v.xres.max(0) as u32, v.yres.max(0) as u32, v.line_stride.max(0) as usize);
+                let mut out = Capture::Nothing;
+                if w > 0 && h > 0 && !v.p_data.is_null() {
+                    // SAFETY : `stride × h` octets, valides jusqu'à free_video.
+                    let data = unsafe { std::slice::from_raw_parts(v.p_data, stride * h as usize) };
+                    let rate = (v.frame_rate_n.max(1) as u32, v.frame_rate_d.max(1) as u32);
+                    let line = w as usize * 2;
+                    let mut uyvy = Vec::with_capacity(line * h as usize);
+                    if v.fourcc == FOURCC_UYVY && stride >= line {
+                        for y in 0..h as usize {
+                            uyvy.extend_from_slice(&data[y * stride..y * stride + line]);
+                        }
+                    } else if stride >= w as usize * 4 {
+                        // BGRA / BGRX : en UYVY (BT.709, niveaux légaux).
+                        for y in 0..h as usize {
+                            let row = &data[y * stride..y * stride + w as usize * 4];
+                            for px in row.as_chunks::<8>().0 {
+                                let yuv = |b: u8, g: u8, r: u8| {
+                                    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+                                    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                                    (16.0 + 219.0 * y, 128.0 + 224.0 * (b - y) / 1.8556, 128.0 + 224.0 * (r - y) / 1.5748)
+                                };
+                                let (y0, cb0, cr0) = yuv(px[0], px[1], px[2]);
+                                let (y1, cb1, cr1) = yuv(px[4], px[5], px[6]);
+                                uyvy.extend_from_slice(&[((cb0 + cb1) / 2.0) as u8, y0 as u8, ((cr0 + cr1) / 2.0) as u8, y1 as u8]);
+                            }
+                        }
+                    }
+                    if uyvy.len() == line * h as usize {
+                        out = Capture::Video { width: w, height: h, rate, uyvy };
+                    }
+                }
+                unsafe { (f.free_video)(self.inst, &v) };
+                out
+            }
+            2 => {
+                let (ch, n) = (a.no_channels.max(0) as usize, a.no_samples.max(0) as usize);
+                let mut pcm = Vec::with_capacity(ch * n);
+                if ch > 0 && n > 0 && !a.p_data.is_null() {
+                    let stride = (a.channel_stride_in_bytes.max(0) as usize) / 4;
+                    // SAFETY : `ch` canaux de `stride` floats, valides jusqu'à free_audio.
+                    let data = unsafe { std::slice::from_raw_parts(a.p_data, stride * ch) };
+                    for k in 0..n {
+                        for c in 0..ch {
+                            pcm.push(data[c * stride + k]);
+                        }
+                    }
+                }
+                if let Some(free) = f.free_audio {
+                    unsafe { free(self.inst, &a) };
+                }
+                Capture::Audio { rate: a.sample_rate.max(0) as u32, channels: ch, pcm }
+            }
+            _ => Capture::Nothing,
+        }
+    }
+}
+
+impl Drop for FullReceiver {
     fn drop(&mut self) {
         if let Some(f) = lib().ok().and_then(|l| l.recv.as_ref()) {
             // SAFETY : créé par `open`, détruit une fois.

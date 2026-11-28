@@ -514,6 +514,27 @@ impl VideoReader {
         Some(self.read_at.load(std::sync::atomic::Ordering::Relaxed)).filter(|v| *v != u64::MAX)
     }
 
+    /// L'image qui commence au grain `first` copiée dans `out`, trames entrelacées remises
+    /// ensemble. Faux si elle n'est pas (encore, ou plus) entière dans MXL.
+    pub fn grain_into(&self, first: u64, out: &mut Vec<u8>) -> bool {
+        let stride = v210_stride(self.video.width);
+        let lines = self.video.grain_lines() as usize;
+        let height = self.video.height as usize;
+        self.with_grain(first, |a, b| {
+            out.resize(stride * height, 0);
+            match b {
+                None => out[..a.len()].copy_from_slice(a),
+                Some(b) => {
+                    for y in 0..lines {
+                        out[(2 * y) * stride..(2 * y + 1) * stride].copy_from_slice(&a[y * stride..(y + 1) * stride]);
+                        out[(2 * y + 1) * stride..(2 * y + 2) * stride].copy_from_slice(&b[y * stride..(y + 1) * stride]);
+                    }
+                }
+            }
+        })
+        .is_some()
+    }
+
     /// L'image la plus récente copiée dans `out` (réutilisé : pas d'allocation à chaque image),
     /// trames entrelacées remises ensemble. Faux si rien n'a été écrit depuis `fresh`.
     pub fn latest_into(&self, fresh: Duration, out: &mut Vec<u8>) -> bool {

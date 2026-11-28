@@ -426,6 +426,101 @@ fn run_gen(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<GenStatus>) 
 
 type Setter<'a> = &'a dyn Fn(&dyn Fn(&mut GenStatus));
 
+/// Ce qui dessine une image de mire : la mire (calculée une fois), puis ce qui change à chaque
+/// image (éclair, curseur, repère, identification, timecode, heure). Le même pour l'antenne et
+/// pour l'aperçu de la fenêtre de réglage.
+pub struct Painter {
+    base: picture::Frame,
+    width: usize,
+    height: usize,
+    s: usize,
+    ident: String,
+    av: picture::AvScale,
+    pattern: String,
+    per_second: u64,
+    marker: bool,
+    burn_tc: bool,
+    clock: bool,
+}
+
+impl Painter {
+    pub fn new(g: &Generator, v: &strata_mxl::Video) -> Painter {
+        let (width, height) = (v.width as usize, v.height as usize);
+        let format_name = crate::streams::engine::format_name(v);
+        Painter {
+            base: picture::pattern(&g.pattern, width, height, &g.color),
+            width,
+            height,
+            s: picture::scale(height),
+            ident: g.ident.replace("{name}", &g.name).replace("{format}", &format_name),
+            av: picture::av_scale(width, height),
+            pattern: g.pattern.clone(),
+            per_second: (v.rate.0.max(1) as u64).div_ceil(v.rate.1.max(1) as u64),
+            marker: g.marker,
+            burn_tc: g.burn_tc,
+            clock: g.clock,
+        }
+    }
+
+    /// L'image `n` (son timecode : `frames` dans la seconde, `tc` en texte ; l'heure `clock`).
+    /// Vrai si c'est l'image de l'éclair (le son s'y coupe ou y bipe).
+    pub fn paint(&self, frame: &mut picture::Frame, frames: u8, tc: &str, clock: &str, n: u64) -> bool {
+        let (width, height, s) = (self.width, self.height, self.s);
+        let avsync = self.pattern == "avsync";
+        // La mire de calage : un éclair blanc la première image de chaque seconde.
+        let flash = (self.pattern == "lipsync" || avsync) && frames == 0;
+        if flash && !avsync {
+            frame.fill(0, 0, width, height, picture::grey(1.0));
+        } else {
+            frame.data.copy_from_slice(&self.base.data);
+        }
+        if avsync {
+            // Le curseur : au 0 à l'éclair, à droite après (le son qui arrive en retard), à
+            // gauche avant.
+            let t = frames as i64 * 1000 / self.per_second.max(1) as i64;
+            let rel = if t < 500 { t } else { t - 1000 };
+            let av = &self.av;
+            let x = av.x0 as i64 + (av.x1 - av.x0) as i64 * (rel + 500) / 1000;
+            let x = x.max(0) as usize;
+            frame.fill(x.saturating_sub(s), av.y.saturating_sub(av.tick * 4), x + s, av.y + av.tick * 2, picture::ycc(1.0, 0.8, 0.0));
+            if flash {
+                // L'éclair : un carré blanc au centre (là où l'analyseur regarde).
+                let half = height / 8;
+                frame.fill(width / 2 - half, height / 2 - half, width / 2 + half, height / 2 + half, picture::grey(1.0));
+            }
+        }
+        if self.pattern == "lipsync" && !flash {
+            // Un trait qui avance d'un bord à l'autre en une seconde : on voit où en est l'éclair.
+            let x = width * frames as usize / self.per_second.max(1) as usize;
+            frame.fill(x, height / 3, x + 2 * s, height * 2 / 3, picture::grey(0.9));
+        }
+        if self.marker && !flash {
+            // Un carré qui fait l'aller en deux secondes, en bas : une image figée se voit.
+            let period = 2 * self.per_second;
+            let pos = (n % period) as usize;
+            let x = (width - 6 * s) * pos / period as usize;
+            frame.fill(x, height - 14 * s, x + 6 * s, height - 8 * s, picture::grey(1.0));
+        }
+        // L'éclair reste blanc partout : c'est lui que l'analyseur cherche.
+        let white = picture::grey(1.0);
+        if !self.ident.is_empty() && (!flash || avsync) {
+            let px = (height / 15).max(14) as u32;
+            let y = if avsync { height / 7 } else { height / 2 - px as usize / 2 };
+            text::plate_centred(frame, width / 2, y, text::Face::Sans, px, &self.ident, white);
+        }
+        if self.burn_tc && (!flash || avsync) {
+            let px = (height / 16).max(14) as u32;
+            text::plate_centred(frame, width / 2, height - height / 5, text::Face::Mono, px, tc, white);
+        }
+        if self.clock && (!flash || avsync) {
+            let px = (height / 22).max(12) as u32;
+            let (tw, _) = text::measure(text::Face::Mono, px, clock);
+            text::plate(frame, width.saturating_sub(tw + width / 20), height / 20, text::Face::Mono, px, clock, white);
+        }
+        flash
+    }
+}
+
 fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let g = &w.gen;
     let v = w.video;
@@ -448,16 +543,9 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         (Some((id, _)), true) if !mxl.is_active(*id) => Some(mxl.data_writer(*id, &label, grains)?),
         _ => None,
     };
-    let (width, height) = (v.width as usize, v.height as usize);
-    let base = picture::pattern(&g.pattern, width, height, &g.color);
-    let mut frame = picture::Frame::new(width, height, picture::grey(0.0));
-    let s = picture::scale(height);
-    let format_name = crate::streams::engine::format_name(&v);
-    let ident = g.ident.replace("{name}", &g.name).replace("{format}", &format_name);
-    let av = picture::av_scale(width, height);
-    let avsync = g.pattern == "avsync";
+    let painter = Painter::new(g, &v);
+    let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
     let (num, den) = (v.rate.0.max(1) as u64, v.rate.1.max(1) as u64);
-    let per_second = num.div_ceil(den);
     let start = Instant::now();
     let mut acc = 0u64;
     let mut tick = Instant::now();
@@ -466,57 +554,9 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
             break;
         }
         let tc = strata_core::timecode::house_timecode(now_unix_ns(), &w.house, &w.timezone, w.tai_offset);
-        // La mire de calage : un éclair blanc la première image de chaque seconde.
-        let flash = (g.pattern == "lipsync" || avsync) && tc.frames == 0;
-        if flash && !avsync {
-            frame.fill(0, 0, width, height, picture::grey(1.0));
-        } else {
-            frame.data.copy_from_slice(&base.data);
-        }
-        if avsync {
-            // Le curseur : au 0 à l'éclair, à droite après (le son qui arrive en retard), à gauche
-            // avant.
-            let t = tc.frames as i64 * 1000 / per_second.max(1) as i64;
-            let rel = if t < 500 { t } else { t - 1000 };
-            let x = av.x0 as i64 + (av.x1 - av.x0) as i64 * (rel + 500) / 1000;
-            let x = x.max(0) as usize;
-            frame.fill(x.saturating_sub(s), av.y.saturating_sub(av.tick * 4), x + s, av.y + av.tick * 2, picture::ycc(1.0, 0.8, 0.0));
-            if flash {
-                // L'éclair : un carré blanc au centre (là où l'analyseur regarde).
-                let half = height / 8;
-                frame.fill(width / 2 - half, height / 2 - half, width / 2 + half, height / 2 + half, picture::grey(1.0));
-            }
-        }
-        if g.pattern == "lipsync" && !flash {
-            // Un trait qui avance d'un bord à l'autre en une seconde : on voit où en est l'éclair.
-            let x = width * tc.frames as usize / per_second.max(1) as usize;
-            frame.fill(x, height / 3, x + 2 * s, height * 2 / 3, picture::grey(0.9));
-        }
-        if g.marker && !flash {
-            // Un carré qui fait l'aller en deux secondes, en bas : une image figée se voit.
-            let period = 2 * per_second;
-            let pos = (n % period) as usize;
-            let x = (width - 6 * s) * pos / period as usize;
-            frame.fill(x, height - 14 * s, x + 6 * s, height - 8 * s, picture::grey(1.0));
-        }
-        // L'éclair reste blanc partout : c'est lui que l'analyseur cherche.
-        let white = picture::grey(1.0);
-        if !ident.is_empty() && (!flash || avsync) {
-            let px = (height / 15).max(14) as u32;
-            let y = if avsync { height / 7 } else { height / 2 - px as usize / 2 };
-            text::plate_centred(&mut frame, width / 2, y, text::Face::Sans, px, &ident, white);
-        }
-        if g.burn_tc && (!flash || avsync) {
-            let px = (height / 16).max(14) as u32;
-            text::plate_centred(&mut frame, width / 2, height - height / 5, text::Face::Mono, px, &tc.to_string(), white);
-        }
-        if g.clock && (!flash || avsync) {
-            let t = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::get(&w.timezone).unwrap_or(jiff::tz::TimeZone::UTC));
-            let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
-            let px = (height / 22).max(12) as u32;
-            let (tw, _) = text::measure(text::Face::Mono, px, &clock);
-            text::plate(&mut frame, width.saturating_sub(tw + width / 20), height / 20, text::Face::Mono, px, &clock, white);
-        }
+        let t = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::get(&w.timezone).unwrap_or(jiff::tz::TimeZone::UTC));
+        let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
+        let flash = painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n);
         vw.write_uyvy(&frame.data, frame.stride())?;
         // Le son de cette image, posé à son instant (calage exact) ; silence pendant l'éclair.
         acc += sound::RATE * den;
@@ -554,7 +594,10 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
 // ---------- L'API ----------
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/testgen", get(read).put(write)).route("/api/testgen/{id}/preview.jpg", get(preview))
+    Router::new()
+        .route("/api/testgen", get(read).put(write))
+        .route("/api/testgen/{id}/preview.jpg", get(preview))
+        .route("/api/testgen/still.jpg", axum::routing::post(still))
 }
 
 fn view(s: &crate::state::AppState) -> Value {
@@ -598,6 +641,33 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     tracing::info!("test patterns changed by {}", me.username);
     Ok(Json(v))
+}
+
+/// L'aperçu d'un réglage pas encore enregistré (la fenêtre de réglage) : une image de la mire
+/// telle qu'elle partira, au format de sa destination, au timecode et à l'heure de maintenant.
+async fn still(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g): Json<Generator>) -> ApiResult<impl IntoResponse> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let jpeg = blocking(move || {
+        let hw = HardwareConfig::load(&s2.data_dir);
+        let timezone = s2.config.load().timezone.clone();
+        let forced = flows_of(&g, &hw).ok().and_then(|f| f.format);
+        let v = forced
+            .or_else(|| crate::hardware::parse_format(&g.format).map(|(w, h, r, i)| Video { width: w, height: h, rate: r, interlaced: i }))
+            .unwrap_or_else(|| crate::streams::house_video(&hw));
+        let painter = Painter::new(&g, &v);
+        let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
+        let tc = strata_core::timecode::house_timecode(now_unix_ns(), &hw.clock.house, &timezone, hw.ptp.tai_offset);
+        let t = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::get(&timezone).unwrap_or(jiff::tz::TimeZone::UTC));
+        let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
+        // Pas l'image de l'éclair (on verrait du blanc) : une image dans la seconde.
+        let frames = if tc.frames == 0 { 1 } else { tc.frames };
+        painter.paint(&mut frame, frames, &tc.to_string(), &clock, frames as u64);
+        crate::hardware::capture::jpeg_of_rows(&frame.data, v.width, v.height, frame.stride(), 960)
+    })
+    .await?
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "no-store")], jpeg))
 }
 
 async fn preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<impl IntoResponse> {

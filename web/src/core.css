@@ -540,3 +540,14 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .pr-table td { color: var(--pr-hi); text-align: right; padding: 5px 8px; border-bottom: 1px solid #151820; }
 .pr-table th:first-child, .pr-table td:first-child { text-align: left; }
 .pr-ptp { flex: 1 1 300px; }
+
+/* La fenêtre de réglage d'un générateur : le réglage à gauche, l'aperçu à droite. */
+.st-modal.wide:has(.core-gen-edit) { width: min(1240px, 96vw); max-width: 96vw; }
+.core-gen-edit { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+.core-gen-form { flex: 3 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.core-gen-preview { flex: 2 1 380px; min-width: 0; position: sticky; top: 0; display: flex; flex-direction: column; gap: 8px; }
+.core-gen-preview p { margin: 0; font-size: 12px; }
+.core-gen-still { aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; display: grid; place-items: center; border: 1px solid var(--line); }
+.core-gen-still img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+.pr .pr-src-lines { margin: 10px 12px 12px; padding-top: 8px; border-top: 1px solid var(--pr-line, #262b33); font-size: 11px; color: var(--pr-dim, #8a93a0); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
