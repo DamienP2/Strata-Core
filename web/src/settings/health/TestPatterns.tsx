@@ -9,7 +9,7 @@ import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
 import { Preview, Tile } from '../hardware/Inputs';
 
-const Analyzer = lazy(() => import('./Analyzer').then((m) => ({ default: m.Analyzer })));
+const Probe = lazy(() => import('./probe/Probe').then((m) => ({ default: m.Probe })));
 
 export interface Generator {
   id: string;
@@ -122,7 +122,7 @@ export function TestPatternsPage() {
       <SubTabs<'generator' | 'analyzer'>
         items={[
           { id: 'generator', label: t('Generator · sent'), count: gens.length },
-          { id: 'analyzer', label: t('Analyzer · received') },
+          { id: 'analyzer', label: t('Probe') },
         ]}
         value={tab}
         onChange={setTab}
@@ -195,7 +195,7 @@ export function TestPatternsPage() {
         ))}
       {tab === 'analyzer' && (
         <Suspense fallback={null}>
-          <Analyzer />
+          <Probe />
         </Suspense>
       )}
       {editing && data && (

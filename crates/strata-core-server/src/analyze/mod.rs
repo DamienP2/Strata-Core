@@ -3,9 +3,8 @@
 //! mires) analysée par le Core pendant qu'on la regarde — scopes, son, sonie R128, calage
 //! image/son, données — et écoutée dans le navigateur (tous les canaux, ou ceux en solo).
 //!
-//! - Une session par source, lancée à la première demande, arrêtée 15 s après la dernière (et
-//!   sans personne qui écoute).
-//! - L'écoute : du PCM 16 bits stéréo 48 kHz en flux HTTP continu (le navigateur le joue).
+//! - Une session par source, lancée à la première demande, arrêtée 15 s après la dernière.
+//! - L'écoute : le flux temps réel (live.rs), image et son ensemble dans une balise vidéo.
 //! - Surveillée en continu (`watch`) : la session ne s'arrête plus, son historique et son journal
 //!   continuent sans personne devant (jusqu'au redémarrage du Core ou à l'arrêt).
 pub mod audio;
@@ -128,11 +127,6 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
 
 // ---------- Les sessions ----------
 
-struct Listener {
-    solo: Vec<usize>,
-    tx: tokio::sync::mpsc::Sender<axum::body::Bytes>,
-}
-
 struct Session {
     source: Source,
     stop: AtomicBool,
@@ -141,7 +135,6 @@ struct Session {
     reset: AtomicBool,
     /// Les canaux de la sonie demandés (0 = le premier) ; None : 1-2 (ou 1).
     group: Mutex<Option<Vec<usize>>>,
-    listeners: Mutex<Vec<Listener>>,
     done: AtomicBool,
     history: Mutex<History>,
     /// Surveillée en continu : pas d'arrêt faute de regard.
@@ -175,7 +168,6 @@ impl Analyzer {
             snap: Mutex::new(json!({ "starting": true })),
             reset: AtomicBool::new(false),
             group: Mutex::new(None),
-            listeners: Mutex::new(Vec::new()),
             done: AtomicBool::new(false),
             history: Mutex::new(History::default()),
             pinned: AtomicBool::new(false),
@@ -349,12 +341,7 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
     let mut buf = Vec::new();
     while !s.stop.load(Ordering::Relaxed) {
         let idle = s.seen.lock().unwrap().elapsed() > Duration::from_secs(15);
-        let listening = {
-            let mut l = s.listeners.lock().unwrap();
-            l.retain(|x| !x.tx.is_closed());
-            !l.is_empty()
-        };
-        if idle && !listening && !s.pinned.load(Ordering::Relaxed) {
+        if idle && !s.pinned.load(Ordering::Relaxed) {
             break;
         }
         // Les flux, revus chaque seconde.
@@ -479,17 +466,6 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
                             for (c, e) in edges.iter_mut().enumerate() {
                                 e.push(p + k as u64, chunk[k * total + c]);
                             }
-                        }
-                        // L'écoute.
-                        let ls = s.listeners.lock().unwrap();
-                        for l in ls.iter() {
-                            let mut out = Vec::with_capacity(n * 4);
-                            for f in chunk.chunks_exact(total) {
-                                let (a, b) = listen_mix(f, &l.solo);
-                                out.extend_from_slice(&((a * 32767.0) as i16).to_le_bytes());
-                                out.extend_from_slice(&((b * 32767.0) as i16).to_le_bytes());
-                            }
-                            let _ = l.tx.try_send(axum::body::Bytes::from(out));
                         }
                     }
                     pos = Some(p + n as u64);
@@ -677,9 +653,6 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
         }
         std::thread::sleep(Duration::from_millis(8));
     }
-    for l in s.listeners.lock().unwrap().drain(..) {
-        drop(l.tx);
-    }
 }
 
 // ---------- L'API ----------
@@ -690,7 +663,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/analyze/state", get(state))
         .route("/api/analyze/reset", post(reset))
         .route("/api/analyze/preview.jpg", get(preview))
-        .route("/api/analyze/listen", get(listen))
         .route("/api/analyze/history", get(history_of))
         .route("/api/analyze/live.mp4", get(live_mp4))
         .route("/api/analyze/solo", post(set_solo))
@@ -981,24 +953,6 @@ async fn preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q)
     .await?
     .map_err(|e| (StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*jpeg).clone()))
-}
-
-/// L'écoute : du PCM 16 bits stéréo à 48 kHz, en continu. `solo` : les canaux écoutés seuls
-/// (`1,3`) ; vide : tous.
-async fn listen(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Pick>) -> ApiResult<impl IntoResponse> {
-    require(me.admin)?;
-    let solo: Vec<usize> = q.solo.split(',').filter_map(|x| x.trim().parse::<usize>().ok()).filter(|c| (1..=64).contains(c)).map(|c| c - 1).collect();
-    let (tx, rx) = tokio::sync::mpsc::channel::<axum::body::Bytes>(64);
-    let s2 = s.clone();
-    blocking(move || {
-        let src = find(&s2, &q.source)?;
-        let session = s2.analyzer.session(src, mxl(&s2)?, s2.clone());
-        session.listeners.lock().unwrap().push(Listener { solo, tx });
-        Ok::<_, (StatusCode, String)>(())
-    })
-    .await??;
-    let body = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (Ok::<_, std::io::Error>(b), rx)) });
-    Ok(([(header::CONTENT_TYPE, "audio/L16; rate=48000; channels=2"), (header::CACHE_CONTROL, "no-store")], axum::body::Body::from_stream(body)))
 }
 
 #[cfg(test)]
