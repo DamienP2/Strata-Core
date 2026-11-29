@@ -1485,4 +1485,12 @@ export const fr: Record<string, string> = {
   'The best (highest bit rate)': 'La meilleure (plus haut débit)',
   'Variant received': 'Variante reçue',
   'Variant {n}': 'Variante {n}',
+  'A dial on colour bars, from −500 ms (sound early, on the left) to +500 ms (sound late, on the right): the needle crosses 0 at the top when the beep sounds on every channel and the centre turns white. By eye, read on the dial where the needle is when you hear the beep; the analyzer measures each channel.': 'Un cadran sur des barres, de −500 ms (son en avance, à gauche) à +500 ms (son en retard, à droite) : l’aiguille passe au 0, en haut, quand le bip sonne sur tous les canaux, et le centre s’allume en blanc. À l’œil, on lit sur le cadran où est l’aiguille quand on entend le bip ; l’analyseur mesure chaque canal.',
+  'Format info': 'Infos de format',
+  'No overlay.': 'Aucune incrustation.',
+  'Text': 'Texte',
+  'The picture as it will go out, at the format of its destination. Drag a text to move it, its corner to resize it.': 'L’image telle qu’elle partira, au format de sa destination. Tirez un texte pour le déplacer, son coin pour l’agrandir.',
+  'Time': 'Heure',
+  'Sync dial': 'Cadran de synchro',
+  'Burnt-in texts': 'Incrustations',
 };

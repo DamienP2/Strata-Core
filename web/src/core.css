@@ -563,3 +563,18 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .pr .pr-dd:hover { background: #151925; border-color: var(--pr-dim2); }
 .pr .pr-dd .st-dd-label { font-weight: 600; }
 .pr .pr-dd-mini { width: auto; height: 20px; padding: 0 5px 0 7px; font: 10px var(--mono, 'JetBrains Mono', monospace); background: #10131a; border-color: var(--pr-line2); color: var(--pr-hi); }
+
+/* L'aperçu du générateur : les incrustations se tirent et s'agrandissent par leur coin. */
+.core-gen-still { position: relative; }
+.core-gen-boxes { position: absolute; inset: 0; }
+.core-gen-box { position: absolute; border: 1px dashed rgba(255, 255, 255, 0.55); border-radius: 4px; cursor: move; touch-action: none; }
+.core-gen-box:hover { border-color: rgba(255, 255, 255, 0.9); }
+.core-gen-box.on { border: 1.5px solid var(--accent, #8aa8ff); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }
+.core-gen-handle { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px; background: var(--accent, #8aa8ff); cursor: nwse-resize; touch-action: none; }
+.core-gen-overlays { display: flex; flex-direction: column; gap: 6px; }
+.core-gen-ovhead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.core-gen-ovrow { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; border: 1px solid transparent; }
+.core-gen-ovrow.on { border-color: var(--line-2); background: var(--panel-2); }
+.core-gen-ovrow input:not([type='range']) { flex: 1; min-width: 0; height: 28px; font-size: 12px; }
+.core-gen-ovrow input[type='range'] { width: 90px; }
+.core-gen-ovkind { width: 64px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }

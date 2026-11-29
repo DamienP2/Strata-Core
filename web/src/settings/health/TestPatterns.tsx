@@ -29,6 +29,28 @@ export interface Generator {
   channelIdent: boolean;
   tonePerChannel: boolean;
   atc: boolean;
+  /** Les incrustations placées librement ; absentes : celles des anciens réglages. */
+  overlays?: Overlay[] | null;
+}
+
+/** Une incrustation : texte (`{name}`, `{format}`), timecode maison ou heure ; centrée en (x, y)
+ *  (part de l'image), haute de `size` (part de la hauteur). */
+export interface Overlay {
+  kind: 'text' | 'timecode' | 'clock';
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+}
+
+/** Les incrustations d'un générateur : les siennes, ou celles de ses anciens réglages (comme le Core). */
+function overlaysOf(g: Generator): Overlay[] {
+  if (g.overlays) return g.overlays;
+  const v: Overlay[] = [];
+  if (g.ident) v.push({ kind: 'text', text: g.ident, x: 0.5, y: g.pattern === 'avsync' ? 0.18 : 0.5, size: 1 / 15 });
+  if (g.burnTc) v.push({ kind: 'timecode', text: '', x: 0.5, y: 0.83, size: 1 / 16 });
+  if (g.clock) v.push({ kind: 'clock', text: '', x: 0.88, y: 0.08, size: 1 / 22 });
+  return v;
 }
 
 interface GenStatus {
@@ -64,6 +86,7 @@ const PATTERNS: [string, string][] = [
   ['black', 'Black'],
   ['lipsync', 'Lip sync'],
   ['avsync', 'AV sync (per channel)'],
+  ['syncdial', 'Sync dial'],
 ];
 const TONES: [string, string][] = [
   ['1k', '1 kHz'],
@@ -215,8 +238,11 @@ export function TestPatternsPage() {
 }
 
 function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view: View; busy: boolean; onClose: () => void; onSave: (v: Generator) => void }) {
-  const [v, setV] = useState<Generator>(value);
+  const [v, setV] = useState<Generator>(() => ({ ...value, overlays: overlaysOf(value) }));
   const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV({ ...v, [k]: x });
+  const [sel, setSel] = useState<number | null>(null);
+  const overlays = v.overlays ?? [];
+  const setOverlays = (o: Overlay[]) => setV((cur) => ({ ...cur, overlays: o }));
   const target = view.targets.find((x) => x.target === v.target);
   const forcedFormat = target?.format ?? null;
   const forcedChannels = target?.channels ?? null;
@@ -263,9 +289,6 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
             <Dropdown value={v.format} options={[{ value: '', label: t('As the destination (else the default format)') }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
           )}
         </Field>
-        <Field label={t('Identification')} hint={t('Shown on the picture. {name} and {format} are replaced. Empty: none.')}>
-          <input value={v.ident} maxLength={48} placeholder="{name} · {format}" onChange={(e) => set('ident', e.target.value)} />
-        </Field>
       </FieldGrid>
       <Field label={t('Picture')} group>
         <div className="core-chips">
@@ -282,10 +305,9 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
         </Field>
       )}
       {v.pattern === 'lipsync' && <p className="st-muted core-note">{t('A white flash and a cut in the tone once a second, at the same instant: the analyzer measures the lip sync with it.')}</p>}
+      {v.pattern === 'syncdial' && <p className="st-muted core-note">{t('A dial on colour bars, from −500 ms (sound early, on the left) to +500 ms (sound late, on the right): the needle crosses 0 at the top when the beep sounds on every channel and the centre turns white. By eye, read on the dial where the needle is when you hear the beep; the analyzer measures each channel.')}</p>}
       {v.pattern === 'avsync' && <p className="st-muted core-note">{t('A cursor sweeps a ±500 ms scale and reaches 0 at the white flash, with a short beep on every channel at the same instant: by eye, the cursor shows where the beep is heard; the analyzer measures each channel.')}</p>}
       <div className="core-switches">
-        <Switch checked={v.burnTc} onChange={(x) => set('burnTc', x)} label={t('House timecode burnt in')} />
-        <Switch checked={v.clock} onChange={(x) => set('clock', x)} label={t('Server time')} />
         <Switch checked={v.marker} onChange={(x) => set('marker', x)} label={t('Moving marker (a frozen picture shows)')} />
       </div>
       <Field label={t('Sound')} group>
@@ -319,8 +341,9 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
       </div>
       </div>
       <aside className="core-gen-preview" aria-label={t('Preview')}>
-        <Still g={v} />
-        <p className="st-muted">{t('The picture as it will go out, at the format of its destination. The test pattern changes as you set it.')}</p>
+        <Still g={v} overlays={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
+        <p className="st-muted">{t('The picture as it will go out, at the format of its destination. Drag a text to move it, its corner to resize it.')}</p>
+        <OverlayList list={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
       </aside>
       </div>
     </Modal>
@@ -329,7 +352,7 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
 
 /** L'aperçu d'un réglage pas encore enregistré : une image rendue par le Core (la même que
  *  celle qui partira), refaite à chaque changement et toutes les 2 s (timecode, heure). */
-function Still({ g }: { g: Generator }) {
+function Still({ g, overlays, sel, setSel, onChange }: { g: Generator; overlays: Overlay[]; sel: number | null; setSel: (i: number | null) => void; onChange: (o: Overlay[]) => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const body = JSON.stringify(g);
@@ -369,6 +392,120 @@ function Still({ g }: { g: Generator }) {
   return (
     <div className="core-gen-still">
       {url ? <img src={url} alt={t('Preview of the test pattern')} /> : <span className="st-muted">{error ?? t('Loading…')}</span>}
+      <OverlayBoxes list={overlays} sel={sel} setSel={setSel} onChange={onChange} />
+    </div>
+  );
+}
+
+const SAMPLE: Record<Overlay['kind'], string> = { text: '', timecode: '00:00:00:00', clock: '00:00:00' };
+let measurer: CanvasRenderingContext2D | null = null;
+/** La largeur d'un texte (px) dans la police que le Core utilise, pour la boîte de l'aperçu. */
+function textWidth(o: Overlay, px: number): number {
+  measurer ??= document.createElement('canvas').getContext('2d');
+  if (!measurer) return px * 6;
+  measurer.font = o.kind === 'text' ? `600 ${px}px Inter, system-ui, sans-serif` : `700 ${px}px "JetBrains Mono", monospace`;
+  return measurer.measureText(o.kind === 'text' ? o.text || ' ' : SAMPLE[o.kind]).width;
+}
+
+/** Les incrustations sur l'aperçu : on les déplace en les tirant, on les agrandit par leur coin. */
+function OverlayBoxes({ list, sel, setSel, onChange }: { list: Overlay[]; sel: number | null; setSel: (i: number | null) => void; onChange: (o: Overlay[]) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [drag, setDrag] = useState<{ i: number; o: Overlay } | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const start = (e: React.PointerEvent, i: number, resize: boolean) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSel(i);
+    const o0 = list[i];
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    let cur = o0;
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - x0) / Math.max(1, size.w);
+      const dy = (ev.clientY - y0) / Math.max(1, size.h);
+      cur = resize ? { ...o0, size: Math.min(0.3, Math.max(0.015, o0.size + dy)) } : { ...o0, x: Math.min(1, Math.max(0, o0.x + dx)), y: Math.min(1, Math.max(0, o0.y + dy)) };
+      setDrag({ i, o: cur });
+    };
+    const up = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      setDrag(null);
+      onChange(list.map((x, k) => (k === i ? cur : x)));
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+  };
+  return (
+    <div ref={box} className="core-gen-boxes" onPointerDown={() => setSel(null)}>
+      {size.h > 0 &&
+        list.map((o0, i) => {
+          const o = drag?.i === i ? drag.o : o0;
+          const px = o.size * size.h;
+          const w = textWidth(o, px) + px * 0.67;
+          return (
+            <div
+              key={i}
+              className={`core-gen-box${sel === i ? ' on' : ''}`}
+              style={{ left: o.x * size.w - w / 2, top: o.y * size.h - px * 0.62, width: w, height: px * 1.24 }}
+              title={o.kind === 'text' ? o.text : o.kind === 'timecode' ? t('House timecode') : t('Server time')}
+              onPointerDown={(e) => start(e, i, false)}
+            >
+              <i className="core-gen-handle" onPointerDown={(e) => start(e, i, true)} />
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
+/** La liste des incrustations : leur texte, leur taille, et de quoi en ajouter ou en retirer. */
+function OverlayList({ list, sel, setSel, onChange }: { list: Overlay[]; sel: number | null; setSel: (i: number | null) => void; onChange: (o: Overlay[]) => void }) {
+  const add = (o: Overlay) => {
+    onChange([...list, o]);
+    setSel(list.length);
+  };
+  const put = (i: number, o: Partial<Overlay>) => onChange(list.map((x, k) => (k === i ? { ...x, ...o } : x)));
+  const KIND: Record<Overlay['kind'], string> = { text: t('Text'), timecode: t('Timecode'), clock: t('Time') };
+  return (
+    <div className="core-gen-overlays">
+      <div className="core-gen-ovhead">
+        <strong>{t('Burnt-in texts')}</strong>
+        <span className="core-grow" />
+        <button type="button" className="st-btn small" disabled={list.length >= 12} onClick={() => add({ kind: 'text', text: '{name}', x: 0.5, y: 0.15, size: 0.06 })}>
+          <Plus size={13} /> {t('Text')}
+        </button>
+        <button type="button" className="st-btn small" disabled={list.length >= 12} onClick={() => add({ kind: 'timecode', text: '', x: 0.5, y: 0.85, size: 0.06 })}>
+          <Plus size={13} /> {t('Timecode')}
+        </button>
+        <button type="button" className="st-btn small" disabled={list.length >= 12} onClick={() => add({ kind: 'clock', text: '', x: 0.88, y: 0.08, size: 0.045 })}>
+          <Plus size={13} /> {t('Time')}
+        </button>
+        <button type="button" className="st-btn small" disabled={list.length >= 12} onClick={() => add({ kind: 'text', text: '{format} · YCbCr 4:2:2 10 bits', x: 0.2, y: 0.9, size: 0.035 })}>
+          <Plus size={13} /> {t('Format info')}
+        </button>
+      </div>
+      {list.length === 0 && <p className="st-muted">{t('No overlay.')}</p>}
+      {list.map((o, i) => (
+        <div key={i} className={`core-gen-ovrow${sel === i ? ' on' : ''}`} onFocus={() => setSel(i)} onClick={() => setSel(i)}>
+          <span className="core-gen-ovkind">{KIND[o.kind]}</span>
+          {o.kind === 'text' ? (
+            <input value={o.text} maxLength={80} placeholder="{name} · {format}" onChange={(e) => put(i, { text: e.target.value })} aria-label={t('Text')} />
+          ) : (
+            <span className="st-muted core-grow">{o.kind === 'timecode' ? t('House timecode') : t('Server time')}</span>
+          )}
+          <input type="range" min={1.5} max={30} step={0.5} value={Math.round(o.size * 200) / 2} onChange={(e) => put(i, { size: Number(e.target.value) / 100 })} aria-label={t('Size')} title={t('Size')} />
+          <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => onChange(list.filter((_, k) => k !== i))}>
+            <Trash2 size={13} />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

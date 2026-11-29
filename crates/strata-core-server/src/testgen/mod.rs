@@ -741,7 +741,7 @@ async fn still(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g): J
         // Pas l'image de l'éclair (on verrait du blanc) : une image dans la seconde.
         let frames = if tc.frames == 0 { 1 } else { tc.frames };
         painter.paint(&mut frame, frames, &tc.to_string(), &clock, frames as u64);
-        crate::hardware::capture::jpeg_of_rows(&frame.data, v.width, v.height, frame.stride(), 960)
+        crate::hardware::capture::jpeg(&frame.data, v.width, v.height, frame.stride(), 960)
     })
     .await?
     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
