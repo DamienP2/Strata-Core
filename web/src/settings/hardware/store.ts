@@ -9,6 +9,8 @@ import { friendly } from '../../errors';
 export type Port = 'in' | 'out' | 'both';
 export type Fn = 'unused' | 'input' | 'output';
 
+export type TcRate = '25' | '29.97' | '30' | '24' | '23.98';
+
 export interface DetectedCard {
   id: string;
   modelName: string;
@@ -166,7 +168,7 @@ export interface NmosStatus {
 export interface ClockSettings {
   source: 'ptp' | 'ntp';
   ntpServers: string[];
-  house: { offset: 'local' | 'utc' | 'fixed'; fixedMinutes: number; dropFrame: boolean; dailyJam: string };
+  house: { rate: TcRate; offset: 'local' | 'utc' | 'fixed'; fixedMinutes: number; dropFrame: boolean; dailyJam: string };
 }
 
 export interface Snapshot {

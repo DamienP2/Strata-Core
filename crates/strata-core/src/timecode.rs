@@ -3,7 +3,8 @@
 //! Quand l'heure du serveur est tenue par le PTP (SMPTE ST 2059), tous les serveurs calculent le
 //! même timecode, à l'image près, sans câble LTC : c'est l'heure du jour (locale, UTC ou décalée),
 //! comptée en images **au format de chaque flux** (25 images/s pour du 1080i50 ou du 1080p50,
-//! 29,97 pour du 1080i59.94…) : il n'y a pas de cadence propre au site.
+//! 29,97 pour du 1080i59.94…). Sans synchro externe (ni PTP ni référence), c'est la **cadence
+//! interne** du serveur qui compte.
 //!
 //! - **Cadences entières** (25, 30, 24) : les images tombent sur les secondes ; le timecode est
 //!   l'heure du jour en images.
@@ -97,11 +98,14 @@ pub enum TcOffset {
     Fixed,
 }
 
-/// Le timecode maison : réglé dans *Matériel › Horloge*, lu par les applis. Il n'a pas de
-/// cadence : chaque flux le compte à la sienne.
+/// Le timecode maison : réglé dans *Matériel › Synchro*, lu par les applis. Avec une synchro
+/// externe (PTP, référence), chaque flux le compte à sa cadence ; sans, à la cadence interne.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HouseClock {
+    /// La cadence interne : celle du serveur quand il n'a pas de synchro externe (ni PTP ni
+    /// référence sur une carte SDI). Sans effet sinon.
+    pub rate: TcRate,
     pub offset: TcOffset,
     /// Le décalage sur UTC en minutes (avec `Fixed`).
     pub fixed_minutes: i32,
@@ -113,7 +117,7 @@ pub struct HouseClock {
 
 impl Default for HouseClock {
     fn default() -> Self {
-        HouseClock { offset: TcOffset::Local, fixed_minutes: 0, drop_frame: true, daily_jam: "00:00".into() }
+        HouseClock { rate: TcRate::R25, offset: TcOffset::Local, fixed_minutes: 0, drop_frame: true, daily_jam: "00:00".into() }
     }
 }
 

@@ -31,14 +31,15 @@ pub struct WantedOut {
     pub device: Option<u32>,
     /// Le décalage du genlock (lignes), si la carte suit sa référence.
     pub genlock: Option<i32>,
-    /// Le format du noir quand rien n'arrive (1080i50, en attendant le flux de l'appli).
+    /// Le format du noir quand rien n'arrive (le noir d'attente, en attendant le flux de l'appli).
     pub idle: Video,
 }
 
 /// Les sorties à tenir d'après les réglages et les cartes présentes.
 pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulated: bool) -> Vec<WantedOut> {
-    // Le noir tenu tant qu'aucune appli n'envoie : 1080i50 ; ensuite, le format du flux de l'appli.
-    let i = crate::streams::idle_video();
+    // Le noir tenu tant qu'aucune appli n'envoie (cadence interne sans synchro externe, 1080i50
+    // sinon) ; ensuite, le format du flux de l'appli.
+    let i = cfg.idle_video();
     let idle = Video { width: i.width, height: i.height, rate: i.rate, interlaced: i.interlaced };
     let mut out = Vec::new();
     for c in &cfg.cards {

@@ -439,13 +439,32 @@ impl HardwareConfig {
         (f.display_name(n), format!("{}:{what}", f.name))
     }
 
-    /// La vidéo d'un flux : son format (vide : 1080i50, le format proposé par défaut).
+    /// La vidéo d'un flux : son format (vide : le format par défaut, voir `idle_video`).
     pub fn video_of(&self, f: &Flow) -> Option<(u32, u32, (u32, u32), bool)> {
         if f.format.trim().is_empty() {
-            Some((1920, 1080, (25, 1), true))
+            let v = self.idle_video();
+            Some((v.width, v.height, v.rate, v.interlaced))
         } else {
             parse_format(&f.format)
         }
+    }
+
+    /// La cadence interne, quand elle compte : sans synchro externe, c'est-à-dire ni PTP (l'heure
+    /// suit les serveurs NTP) ni référence suivie par une carte SDI (genlock). None : la synchro
+    /// est externe, chaque flux suit sa propre cadence.
+    pub fn internal_rate(&self) -> Option<strata_core::timecode::TcRate> {
+        let external = self.clock.source == clock::TimeSource::Ptp || self.cards.iter().any(|c| c.genlock);
+        (!external).then_some(self.clock.house.rate)
+    }
+
+    /// Le format du noir tenu tant que rien n'arrive (une sortie qu'aucune appli n'alimente
+    /// encore, une source dont le format n'est pas encore connu), et d'un flux sans format :
+    /// en 1080 à la cadence interne sans synchro externe (entrelacé à 25 et 29,97), 1080i50
+    /// sinon. Dès qu'un flux arrive, c'est son format qui compte.
+    pub fn idle_video(&self) -> strata_mxl::Video {
+        let (n, d) = self.internal_rate().map_or((25, 1), |r| r.ratio());
+        let interlaced = matches!((n, d), (25, 1) | (30000, 1001));
+        strata_mxl::Video { width: 1920, height: 1080, rate: (n as u32, d as u32), interlaced }
     }
 
     /// Les adresses des deux ports média (en DPDK, celles réglées : le noyau ne les voit plus).

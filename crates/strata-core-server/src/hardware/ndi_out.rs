@@ -121,13 +121,13 @@ pub struct Status {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
     pub out: NdiOutput,
-    /// Le format du noir quand rien n'arrive (1080i50, en attendant le flux de l'appli).
+    /// Le format du noir quand rien n'arrive (le noir d'attente, en attendant le flux de l'appli).
     pub idle: Video,
 }
 
 /// Les destinations à tenir d'après les réglages.
 pub fn wanted(cfg: &super::HardwareConfig) -> Vec<Wanted> {
-    let idle = crate::streams::idle_video();
+    let idle = cfg.idle_video();
     cfg.ndi_outputs.iter().filter(|o| o.enabled).map(|o| Wanted { out: o.clone(), idle }).collect()
 }
 

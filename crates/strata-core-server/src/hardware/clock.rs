@@ -298,9 +298,10 @@ pub fn now_ns() -> i128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128)
 }
 
-/// Le timecode maison à cet instant, pour l'affichage (qui le fait avancer de lui-même). Il n'a
-/// pas de cadence à lui : il est donné aux deux cadences de timecode des formats de diffusion,
-/// 25 (formats à 50 Hz) et 29,97 (formats à 59,94 Hz).
+/// Le timecode maison à cet instant, pour l'affichage (qui le fait avancer de lui-même). Sans
+/// synchro externe, à la cadence interne ; avec (PTP, référence), chaque flux le compte à sa
+/// cadence : il est donné aux deux cadences des formats de diffusion, 25 (50 Hz) et 29,97
+/// (59,94 Hz).
 pub fn house_now(cfg: &HardwareConfig, tz: &str) -> Value {
     let now = now_ns();
     let h = &cfg.clock.house;
@@ -316,10 +317,16 @@ pub fn house_now(cfg: &HardwareConfig, tz: &str) -> Value {
             "dropFrame": tc.drop_frame,
         })
     };
+    let internal = cfg.internal_rate();
+    let rates = match internal {
+        Some(r) => vec![at(r)],
+        None => vec![at(TcRate::R25), at(TcRate::R2997)],
+    };
     json!({
         "unixMs": (now / 1_000_000) as u64,
         "utcOffset": strata_core::timecode::utc_offset(h, tz, (now / 1_000_000_000) as i64),
-        "rates": [at(TcRate::R25), at(TcRate::R2997)],
+        "internal": internal.is_some(),
+        "rates": rates,
     })
 }
 

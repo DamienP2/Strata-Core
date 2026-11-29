@@ -391,7 +391,7 @@ pub fn reconcile(s: &crate::state::AppState) {
         let video = flows
             .format
             .or_else(|| crate::hardware::parse_format(&g.format).map(|(w, h, r, i)| Video { width: w, height: h, rate: r, interlaced: i }))
-            .unwrap_or_else(crate::streams::idle_video);
+            .unwrap_or_else(|| hw.idle_video());
         wanted.push(Wanted { gen: g.clone(), flows, video, house: hw.clock.house.clone(), timezone: timezone.clone(), tai_offset: hw.ptp.tai_offset });
     }
     s.testgen.apply(wanted, problems, crate::hardware::mxl_of(s));
@@ -653,7 +653,7 @@ async fn still(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g): J
         let forced = flows_of(&g, &hw).ok().and_then(|f| f.format);
         let v = forced
             .or_else(|| crate::hardware::parse_format(&g.format).map(|(w, h, r, i)| Video { width: w, height: h, rate: r, interlaced: i }))
-            .unwrap_or_else(crate::streams::idle_video);
+            .unwrap_or_else(|| hw.idle_video());
         let painter = Painter::new(&g, &v);
         let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
         let tc =

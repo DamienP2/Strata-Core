@@ -665,7 +665,7 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
     });
     onClose();
   };
-  const formats = [{ value: '', label: '1080i50' }, ...FORMATS.filter((x) => x !== '1080i50').map((x) => ({ value: x, label: x }))];
+  const formats = [{ value: '', label: t('Default format (1080i50, or the internal rate without external sync)') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
   return (
     <Modal
       wide

@@ -260,7 +260,7 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
           {forcedFormat ? (
             <input value={forcedFormat} disabled />
           ) : (
-            <Dropdown value={v.format} options={[{ value: '', label: t('As the destination (else 1080i50)') }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
+            <Dropdown value={v.format} options={[{ value: '', label: t('As the destination (else the default format)') }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
           )}
         </Field>
         <Field label={t('Identification')} hint={t('Shown on the picture. {name} and {format} are replaced. Empty: none.')}>

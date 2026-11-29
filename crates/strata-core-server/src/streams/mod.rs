@@ -427,13 +427,6 @@ fn gpu_encoder() -> Option<(String, Option<String>)> {
     .clone()
 }
 
-/// Le format du noir tenu tant que rien n'arrive (une sortie qu'aucune appli n'alimente encore,
-/// une source dont le format n'est pas encore connu) : 1080i50. Dès qu'un flux arrive, c'est
-/// son format qui compte.
-pub fn idle_video() -> strata_mxl::Video {
-    strata_mxl::Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true }
-}
-
 /// Tient les flux réseau en accord avec leurs réglages (bloquant).
 pub fn reconcile(s: &crate::state::AppState) {
     // Coupés (Réglages › Fonctions) : rien ne tourne.
@@ -447,6 +440,7 @@ pub fn reconcile(s: &crate::state::AppState) {
     let needs_gpu = cfg.inputs.iter().any(|i| i.enabled) || cfg.outputs.iter().any(|o| o.enabled && matches!(o.encoder.as_str(), "auto" | "vaapi"));
     let env = mxl.map(|mxl| engine::Env {
         mxl,
+        idle: crate::hardware::HardwareConfig::load(&s.data_dir).idle_video(),
         hls_dir: s.data_dir.join("streams").join("hls"),
         live: s.streams.live.clone(),
         gpu: if needs_gpu { gpu_encoder() } else { None },

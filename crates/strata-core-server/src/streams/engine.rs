@@ -118,10 +118,12 @@ fn video_of(name: &str) -> Option<Video> {
 
 // ---------- Le moteur ----------
 
-/// Ce qui ne dépend pas d'un flux : MXL, où ranger le HLS, l'encodeur du GPU.
+/// Ce qui ne dépend pas d'un flux : MXL, le noir d'attente, où ranger le HLS, l'encodeur du GPU.
 #[derive(Clone)]
 pub struct Env {
     pub mxl: Arc<Mxl>,
+    /// Le format du noir d'attente (cadence interne sans synchro externe, 1080i50 sinon).
+    pub idle: Video,
     pub hls_dir: PathBuf,
     /// Les flux HTML5 servis par le Core.
     pub live: Arc<super::live::Hubs>,
@@ -213,11 +215,11 @@ impl Engine {
         *self.problem.lock().unwrap() = problem;
         // Ce qu'on veut : les entrées actives, les sorties qui ont une destination active.
         let wanted_in: Vec<(InputCfg, Video)> = match &env {
-            Some(_) => cfg.inputs.iter().filter(|i| i.enabled).map(|i| (i.clone(), super::idle_video())).collect(),
+            Some(e) => cfg.inputs.iter().filter(|i| i.enabled).map(|i| (i.clone(), e.idle)).collect(),
             None => Vec::new(),
         };
         let wanted_out: Vec<(OutputCfg, Video)> = match &env {
-            Some(_) => cfg.outputs.iter().filter(|o| o.enabled && !o.url.is_empty()).map(|o| (o.clone(), super::idle_video())).collect(),
+            Some(e) => cfg.outputs.iter().filter(|o| o.enabled && !o.url.is_empty()).map(|o| (o.clone(), e.idle)).collect(),
             None => Vec::new(),
         };
         // D'abord arrêtées : une entrée changée libère son port d'écoute (RTMP, SRT en écoute), une
@@ -510,8 +512,8 @@ const JITTER_MS: u64 = 300;
 fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, InputStatus>>) {
     let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
     // Écrite dans le format d'origine de la source (taille, cadence, balayage), dès qu'il est
-    // connu : rien n'est mis à l'échelle ni recadencé. En attendant, un noir 1080i50.
-    let mut v = super::idle_video();
+    // connu : rien n'est mis à l'échelle ni recadencé. En attendant, le noir d'attente.
+    let mut v = env.idle;
     set(&|s| s.format = Some(format_name(&v)));
     let vid = strata_mxl::flow_id(&input_flow(&c.id));
     let aid = strata_mxl::flow_id(&audio_of(&input_flow(&c.id)));
@@ -781,14 +783,14 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             match env.mxl.video_writer(vid, &c.name, &v) {
                 Ok(w) => vw = Some(w),
                 // Dit dans l'état (sinon l'entrée resterait « en attente », sans image ni erreur),
-                // puis repris en noir 1080i50.
+                // puis repris en noir d'attente.
                 Err(e) => {
                     tracing::warn!("network input {}: {e}", c.name);
                     set(&|s| {
                         set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
                         s.error = Some(format!("MXL refuses the format of this source ({e})"));
                     });
-                    v = super::idle_video();
+                    v = env.idle;
                     vw = env.mxl.video_writer(vid, &c.name, &v).ok();
                     pause(stop, Duration::from_secs(2));
                 }
@@ -1019,7 +1021,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
         let reader = if env.mxl.is_active(vid) { env.mxl.video_reader(vid).ok() } else { None };
         let feed = match &reader {
             Some(r) => r.video,
-            None => video_of(&c.format).unwrap_or_else(super::idle_video),
+            None => video_of(&c.format).unwrap_or(env.idle),
         };
         let target = target_of(c, &feed);
         set(&|s| {
