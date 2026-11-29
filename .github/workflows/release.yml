@@ -72,6 +72,8 @@ jobs:
 
       - name: MXL (libmxl.so, embarquée dans l'archive du Core)
         run: |
+          # Les miroirs Ubuntu refusent parfois une connexion : apt réessaie plutôt que d'échouer.
+          echo 'Acquire::Retries "6"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
           sudo apt-get update -q
           sudo apt-get install -y -q libclang-dev ninja-build
           git clone -q https://github.com/microsoft/vcpkg.git /tmp/vcpkg
@@ -89,7 +91,9 @@ jobs:
 
       - name: MTL et DPDK (ST 2110, embarqués dans l'archive du Core sous lib/mtl)
         run: |
-          sudo apt-get install -y -q meson ninja-build python3-pyelftools libnuma-dev libjson-c-dev libpcap-dev libssl-dev libxdp-dev libbpf-dev systemtap-sdt-dev pkg-config nasm cmake
+          pkgs="meson ninja-build python3-pyelftools libnuma-dev libjson-c-dev libpcap-dev libssl-dev libxdp-dev libbpf-dev systemtap-sdt-dev pkg-config nasm cmake"
+          # Trois essais (un miroir indisponible quelques minutes ne fait pas échouer la release).
+          for i in 1 2 3; do sudo apt-get install -y -q $pkgs && break; [ "$i" = 3 ] && exit 1; sleep 60; sudo apt-get update -q; done
           sudo scripts/build-mtl.sh /tmp/mtl-work /tmp/mtl-out
           ls /tmp/mtl-out/lib/mtl
           test -f /tmp/mtl-out/lib/mtl/lib/libst_plugin_st22_svt_jpeg_xs.so
