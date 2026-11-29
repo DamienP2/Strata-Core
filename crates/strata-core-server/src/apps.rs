@@ -179,7 +179,17 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
         // Les réglages réseau de NDI, les mêmes pour toutes les applis (Matériel › NDI).
         ("NDI_CONFIG_DIR", crate::hardware::ndi::config_dir(data_dir).display().to_string()),
     ];
-    Some(Launch { program, args: run.args.clone(), cwd: a.dir.clone(), env: env.into_iter().map(|(k, v)| (k.to_string(), v)).collect(), port: m.port })
+    let mut env: Vec<(String, String)> = env.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    // MXL : le même domaine et la même bibliothèque que le Core (celle de son archive, à côté de
+    // son programme), pour que l'appli lise et écrive les mêmes flux.
+    env.push(("STRATA_MXL_DOMAIN".into(), strata_mxl::domain().display().to_string()));
+    let lib = std::env::var_os("STRATA_MXL_LIB")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("../lib/libmxl.so.1"))).filter(|p| p.exists()));
+    if let Some(lib) = lib {
+        env.push(("STRATA_MXL_LIB".into(), lib.display().to_string()));
+    }
+    Some(Launch { program, args: run.args.clone(), cwd: a.dir.clone(), env, port: m.port })
 }
 
 /// Met les applis lancées en accord avec les applis actives : lance celles qui doivent tourner,

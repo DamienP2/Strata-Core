@@ -84,6 +84,8 @@ ces variables :
 | `STRATA_CORE_URL` | `http://127.0.0.1:8080` | l'API du Core, sur la machine |
 | `STRATA_CORE_VERSION` | `0.3.0` | |
 | `STRATA_SERVER_NAME` | `Régie A` | le nom d'usage du serveur |
+| `STRATA_MXL_DOMAIN` | `/dev/shm/mxl` | le domaine MXL du Core |
+| `STRATA_MXL_LIB` | `/opt/strata/lib/libmxl.so.1` | la bibliothèque MXL du Core (si elle est à côté de son programme) |
 
 - **Arrêt** : `SIGTERM` à son groupe de processus, `SIGKILL` 10 s plus tard. L'appli doit finir
   proprement sur `SIGTERM` (fermer ses fichiers, ses entrées).
