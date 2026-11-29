@@ -1506,4 +1506,6 @@ export const fr: Record<string, string> = {
   'VIDEO': 'VIDÉO',
   'PROGRAMME': 'PROGRAMME',
   'No EPG in the stream': 'Pas d’EPG dans le flux',
+  'Free · black and silence': 'Libre · noir et silence',
+  'an app': 'une appli',
 };

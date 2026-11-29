@@ -1080,6 +1080,16 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
                     },
                     Direction::Input => json!({ "reception": s2.previews.flow_status(&flow_key(&cfg, f)) }),
                 };
+                // Un flux envoyé : l'appli qui écrit son flux MXL, même quand MTL l'envoie.
+                if f.direction == Direction::Output && s2.st2110.active() {
+                    if let Some(m) = mxl_of(&s2) {
+                        if let Value::Object(extra) = published_mxl(&m, out_flow(&format!("2110/{}", f.id))) {
+                            for (k, x) in extra {
+                                v[k] = x;
+                            }
+                        }
+                    }
+                }
                 v["id"] = json!(f.id);
                 v
             })

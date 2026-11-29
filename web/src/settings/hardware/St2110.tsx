@@ -34,7 +34,7 @@ interface FlowIo {
 }
 
 interface FlowsState {
-  flows: { id: string; io?: FlowIo | null }[];
+  flows: { id: string; io?: FlowIo | null; sending?: boolean; appName?: string | null }[];
   io?: { active: boolean; problem?: string | null };
 }
 
@@ -168,6 +168,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
               redundant={redundant}
               house={house}
               ioOf={ioOf}
+              senderOf={(id) => io?.flows.find((x) => x.id === id)}
               nmosOn={draft.nmos?.enabled ?? false}
               onEdit={(add) => setEditing({ dir: tab, group: g.id, add })}
               onDelete={() => void remove(g.id, g.flows[0].name)}
@@ -233,6 +234,7 @@ function GroupCard({
   redundant,
   house,
   ioOf,
+  senderOf,
   nmosOn,
   onEdit,
   onDelete,
@@ -243,6 +245,8 @@ function GroupCard({
   redundant: boolean;
   house: string;
   ioOf: (id: string) => FlowIo | null;
+  /** Un flux envoyé : l'appli qui écrit son flux MXL. */
+  senderOf: (id: string) => { sending?: boolean; appName?: string | null } | undefined;
   nmosOn: boolean;
   onEdit: (add?: Flow['essence']) => void;
   onDelete: () => void;
@@ -290,9 +294,10 @@ function GroupCard({
           ) : null
         ) : (
           <>
-            <span className="st-muted st-mono" title={t('The MXL flow an app writes to')}>
-              ← 2110/{flows.find((f) => f.essence === 'video')?.id ?? head.id}
-            </span>
+            {(() => {
+              const w = senderOf(flows.find((f) => f.essence === 'video')?.id ?? head.id);
+              return w?.sending ? <Badge tone="accent">{t('Sent by {app}', { app: w.appName || t('an app') })}</Badge> : <Badge>{t('Free · black and silence')}</Badge>;
+            })()}
             {nmosOn && <Badge>{head.nmosAddresses ? t('NMOS · addresses by the controller') : 'NMOS'}</Badge>}
           </>
         )}
