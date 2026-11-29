@@ -1,6 +1,8 @@
-//! Le catalogue des applis Strata (Bibliothèque) : les dépôts connus (`catalog.json`, dans le Core),
-//! et pour chacun ce que GitHub en dit — sa description, sa dernière release qui accepte ce Core —
-//! et s'il est déjà installé ici. L'installation passe par l'installateur habituel.
+//! Le catalogue des applis Strata (Bibliothèque) : les dépôts connus (`catalog.json`, dans le Core)
+//! et ceux trouvés tout seuls — tout dépôt `StrataApp-*` du propriétaire du dépôt du Core (son nom,
+//! son icône lus dans sa `strata-app.toml`) —, et pour chacun ce que GitHub en dit — sa
+//! description, sa dernière release qui accepte ce Core — et s'il est déjà installé ici.
+//! L'installation passe par l'installateur habituel.
 //!
 //! GitHub limite les appels sans clé (60 par heure) : les réponses sont gardées une heure, et la
 //! clé d'une appli installée (ou celle du dépôt du Core) sert quand il y en a une.
@@ -40,6 +42,66 @@ pub fn entries() -> Vec<Entry> {
     serde_json::from_str(include_str!("../catalog.json")).expect("catalog.json")
 }
 
+/// Le préfixe des dépôts d'applis trouvés tout seuls.
+pub const PREFIX: &str = "StrataApp-";
+
+/// Les dépôts `StrataApp-*` de `owner` (ses dépôts publics, et ceux que la clé laisse voir) :
+/// nom et icône d'après leur `strata-app.toml`, sinon d'après le nom du dépôt.
+fn discover(api: &str, owner: &str, key: &str) -> Vec<Entry> {
+    let a = agent();
+    let mut found = Vec::new();
+    for page in 1..=5 {
+        let url = format!("{api}/users/{owner}/repos?per_page=100&page={page}");
+        let Some(list) = gh_get(&a, &url, owner, key, "application/vnd.github+json")
+            .ok()
+            .and_then(|mut r| r.body_mut().with_config().limit(8 << 20).read_to_vec().ok())
+            .and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).ok())
+        else {
+            break;
+        };
+        let n = list.len();
+        for r in list {
+            let (Some(full), Some(name)) = (r["full_name"].as_str(), r["name"].as_str()) else { continue };
+            if r["archived"].as_bool() == Some(true) || !name.to_ascii_lowercase().starts_with(&PREFIX.to_ascii_lowercase()) {
+                continue;
+            }
+            let short = &name[PREFIX.len()..];
+            let mut e =
+                Entry { repo: full.to_string(), name: short.to_string(), icon: String::new(), summary: r["description"].as_str().unwrap_or("").to_string() };
+            if let Some(toml) = app_toml(&a, api, full, key) {
+                if let Some(n) = toml.get("name").and_then(|v| v.as_str()) {
+                    e.name = n.to_string();
+                }
+                if let Some(i) = toml.get("icon").and_then(|v| v.as_str()) {
+                    e.icon = i.to_string();
+                }
+            }
+            found.push(e);
+        }
+        if n < 100 {
+            break;
+        }
+    }
+    found
+}
+
+/// La fiche `strata-app.toml` d'un dépôt (sa branche par défaut).
+fn app_toml(a: &ureq::Agent, api: &str, repo: &str, key: &str) -> Option<toml::Table> {
+    let mut r = gh_get(a, &format!("{api}/repos/{repo}/contents/strata-app.toml"), repo, key, "application/vnd.github.raw+json").ok()?;
+    let text = r.body_mut().with_config().limit(1 << 16).read_to_string().ok()?;
+    text.parse::<toml::Table>().ok()
+}
+
+/// Les applis du catalogue : celles de `catalog.json`, puis celles trouvées (sans doublon).
+pub fn merged(mut known: Vec<Entry>, found: Vec<Entry>) -> Vec<Entry> {
+    for f in found {
+        if !known.iter().any(|k| k.repo.eq_ignore_ascii_case(&f.repo)) {
+            known.push(f);
+        }
+    }
+    known
+}
+
 /// Ce que GitHub dit d'un dépôt.
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -52,8 +114,8 @@ struct Remote {
     error: Option<String>,
 }
 
-/// (quand, ce que GitHub a dit de chaque dépôt).
-type Looked = (Instant, Vec<(String, Remote)>);
+/// (quand, les applis du catalogue, ce que GitHub a dit de chaque dépôt).
+type Looked = (Instant, Vec<Entry>, Vec<(String, Remote)>);
 static CACHE: Mutex<Option<Looked>> = Mutex::new(None);
 
 fn look(api: &str, repo: &str, key: &str) -> Remote {
@@ -79,14 +141,18 @@ struct Ask {
 
 async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Ask>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let list = entries();
-    let cached = CACHE.lock().unwrap().as_ref().filter(|(at, _)| !q.refresh && at.elapsed() < KEEP).map(|(at, v)| (*at, v.clone()));
+    let cached = CACHE.lock().unwrap().as_ref().filter(|(at, _, _)| !q.refresh && at.elapsed() < KEEP).map(|(at, l, v)| (*at, l.clone(), v.clone()));
     let sources = s.installer.sources();
-    let (checked_at, remote) = match cached {
+    let (checked_at, list, remote) = match cached {
         Some(c) => c,
         None => {
             let api = s.installer.api();
             let core_key = s.installer.core_key();
+            // Les dépôts StrataApp-* du propriétaire du dépôt du Core.
+            let owner = s.config.load().updates.core_repo.split('/').next().unwrap_or("DamienP2").to_string();
+            let (api2, key2) = (api.clone(), core_key.clone());
+            let found = blocking(move || discover(&api2, &owner, &key2)).await?;
+            let list = merged(entries(), found);
             let wanted: Vec<(String, String)> = list
                 .iter()
                 .map(|e| {
@@ -107,8 +173,8 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
             })
             .await?;
             let now = Instant::now();
-            *CACHE.lock().unwrap() = Some((now, remote.clone()));
-            (now, remote)
+            *CACHE.lock().unwrap() = Some((now, list.clone(), remote.clone()));
+            (now, list, remote)
         }
     };
     let apps = s.apps.list();
@@ -141,6 +207,55 @@ pub fn routes() -> Router<Shared> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn found_apps_join_the_known_ones() {
+        let e = |repo: &str, name: &str| Entry { repo: repo.into(), name: name.into(), icon: String::new(), summary: String::new() };
+        let all = merged(vec![e("DamienP2/Strata-Cut", "LiveCut")], vec![e("DamienP2/StrataApp-Probe", "Strata Probe"), e("damienp2/strata-cut", "dup")]);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].name, "Strata Probe");
+    }
+
+    /// Un faux GitHub : la liste des dépôts du propriétaire, et la fiche d'une appli.
+    #[test]
+    fn strata_app_repositories_are_found() {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten().take(4) {
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                let mut first = String::new();
+                r.read_line(&mut first).unwrap();
+                let mut line = String::new();
+                while r.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                let body = if path.starts_with("/users/DamienP2/repos") {
+                    r#"[{"full_name":"DamienP2/StrataApp-Probe","name":"StrataApp-Probe","description":"La sonde"},{"full_name":"DamienP2/Strata-Core","name":"Strata-Core"},{"full_name":"DamienP2/StrataApp-Old","name":"StrataApp-Old","archived":true}]"#.to_string()
+                } else if path == "/repos/DamienP2/StrataApp-Probe/contents/strata-app.toml" {
+                    "id = \"probe\"\nname = \"Strata Probe\"\nicon = \"activity\"\n".to_string()
+                } else {
+                    String::new()
+                };
+                let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+                let mut c = c;
+                let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let found = discover(&api, "DamienP2", "");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(
+            (found[0].repo.as_str(), found[0].name.as_str(), found[0].icon.as_str(), found[0].summary.as_str()),
+            ("DamienP2/StrataApp-Probe", "Strata Probe", "activity", "La sonde")
+        );
+    }
+}
+
+#[cfg(test)]
+mod catalog_file {
     #[test]
     fn the_catalog_reads() {
         let e = super::entries();

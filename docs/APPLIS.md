@@ -485,9 +485,12 @@ cacher : l'appli refuse elle-même ce qui n'est pas permis.
 ## Le catalogue de la Bibliothèque
 
 La Bibliothèque montre les applis Strata connues du Core (`crates/strata-core-server/catalog.json` :
-dépôt, nom, icône) avec, pour chacune, la description du dépôt sur GitHub, sa dernière release qui
+dépôt, nom, icône) et **celles qu'il trouve tout seul** : tout dépôt `StrataApp-<Nom>` du propriétaire
+du dépôt du Core (`DamienP2`), non archivé, avec le nom et l'icône de sa `strata-app.toml` (branche
+par défaut). Une nouvelle appli n'a donc rien à demander au Core : un dépôt `StrataApp-*` qui publie
+une release suffit. Pour chacune, la description du dépôt sur GitHub, sa dernière release qui
 accepte ce Core, et si elle est déjà installée ; « Installer » passe par l'installation habituelle.
 Une appli apparaît comme installable dès que son dépôt publie une release au format décrit plus haut.
-GitHub est relu toutes les heures (bouton « Actualiser » pour le faire tout de suite). Une nouvelle
-appli : l'ajouter à `catalog.json` (elle arrive avec la version suivante du Core) ; en attendant,
-« Installer une appli » accepte n'importe quel dépôt.
+GitHub est relu toutes les heures (bouton « Actualiser » pour le faire tout de suite). Une appli dont le dépôt ne
+suit pas ce nom : l'ajouter à `catalog.json` (elle arrive avec la version suivante du Core) ; en
+attendant, « Installer une appli » accepte n'importe quel dépôt.
