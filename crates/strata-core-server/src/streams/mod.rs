@@ -14,6 +14,7 @@
 pub mod api;
 pub mod engine;
 pub mod ffmpeg;
+pub mod hls;
 pub mod live;
 
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,9 @@ pub struct ProtoOpts {
     pub hls_list_size: u8,
     /// Délai sans données avant d'abandonner et de réessayer (s ; 10 par défaut).
     pub timeout_s: u32,
+    /// HLS (entrée) : la variante reçue, son rang dans le master playlist ; vide : celle au plus
+    /// haut débit.
+    pub hls_variant: String,
 }
 
 impl ProtoOpts {

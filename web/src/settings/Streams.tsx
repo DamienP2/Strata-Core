@@ -1,7 +1,7 @@
 // Réglages › Matériel › Flux réseau, en deux onglets : les sources (SRT, RTMP, RTSP, HLS, UDP…) que
 // le Core reçoit et met en MXL pour les applis, et les destinations qu'il encode et envoie (YouTube,
 // un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Cast, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
@@ -38,6 +38,7 @@ interface Input {
 
 /** Les réglages propres au protocole (vide ou 0 : par défaut). */
 interface ProtoOpts {
+  hlsVariant?: string;
   srtMode?: string;
   srtLatencyMs?: number;
   srtPassphrase?: string;
@@ -552,6 +553,51 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   );
 }
 
+interface HlsVariantInfo {
+  index: number;
+  bandwidth: number;
+  resolution?: string | null;
+  frameRate?: number | null;
+  codecs?: string | null;
+  name?: string | null;
+}
+
+/** La variante d'un flux HLS : celles du master playlist (lu par le Core), la meilleure par défaut. */
+function HlsVariant({ url, value, onChange }: { url: string; value: string; onChange: (v: string) => void }) {
+  const [list, setList] = useState<HlsVariantInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let dead = false;
+    setList(null);
+    setError(null);
+    const timer = setTimeout(() => {
+      api<{ variants: HlsVariantInfo[] }>('GET', `/api/streams/hls-variants?url=${encodeURIComponent(url)}`)
+        .then((r) => !dead && setList(r.variants))
+        .catch((e) => !dead && setError(friendly(e)));
+    }, 500);
+    return () => {
+      dead = true;
+      clearTimeout(timer);
+    };
+  }, [url]);
+  const label = (x: HlsVariantInfo) => [x.name, x.resolution, x.frameRate ? `${Math.round(x.frameRate * 100) / 100} i/s` : null, x.bandwidth ? `${(x.bandwidth / 1e6).toFixed(1)} Mb/s` : null].filter(Boolean).join(' · ');
+  if (error) return <p className="st-muted core-note">{t('The HLS playlist cannot be read: {why}', { why: error })}</p>;
+  if (!list) return <p className="st-muted core-note">{t('Reading the HLS playlist…')}</p>;
+  if (list.length === 0) return <p className="st-muted core-note">{t('A single HLS stream (no variants).')}</p>;
+  return (
+    <Field label={t('Variant received')} group>
+      <Dropdown
+        value={value}
+        options={[
+          { value: '', label: t('The best (highest bit rate)'), sub: label(list.reduce((a, b) => (b.bandwidth > a.bandwidth ? b : a))) },
+          ...list.map((x) => ({ value: String(x.index), label: label(x) || t('Variant {n}', { n: x.index + 1 }), sub: x.codecs ?? undefined })),
+        ]}
+        onChange={onChange}
+      />
+    </Field>
+  );
+}
+
 function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boolean; onClose: () => void; onSave: (v: Input) => void }) {
   const [v, setV] = useState<Input>(value);
   const set = <K extends keyof Input>(k: K, x: Input[K]) => setV({ ...v, [k]: x });
@@ -577,6 +623,7 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
         <input value={v.name} placeholder={t('Studio camera')} onChange={(e) => set('name', e.target.value)} />
       </Field>
       <ProtoFields url={v.url} opts={v.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
+      {/^https?:\/\//.test(v.url) && v.url.includes('.m3u8') && <HlsVariant url={v.url} value={v.opts?.hlsVariant ?? ''} onChange={(x) => set('opts', { ...(v.opts ?? {}), hlsVariant: x })} />}
       <Field label={t('State')} group hint={t('Written in MXL in its original format (size, rate, scan): nothing is scaled or converted.')}>
         <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('Received')} />
       </Field>

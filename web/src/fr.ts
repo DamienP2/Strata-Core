@@ -1479,4 +1479,10 @@ export const fr: Record<string, string> = {
   'Set by hand (former)': 'Réglée à la main (ancienne)',
   '{app} can open it again.': '{app} pourra la rouvrir.',
   'Default format': 'Format par défaut',
+  'A single HLS stream (no variants).': 'Un seul flux HLS (pas de variantes).',
+  'Reading the HLS playlist…': 'Lecture du playlist HLS…',
+  'The HLS playlist cannot be read: {why}': 'Le playlist HLS ne se lit pas : {why}',
+  'The best (highest bit rate)': 'La meilleure (plus haut débit)',
+  'Variant received': 'Variante reçue',
+  'Variant {n}': 'Variante {n}',
 };

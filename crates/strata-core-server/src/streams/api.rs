@@ -36,6 +36,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/streams", get(read).put(write))
         .route("/api/streams/inputs/{id}/preview.jpg", get(input_preview))
         .route("/api/streams/outputs/{id}/preview.jpg", get(output_preview))
+        .route("/api/streams/hls-variants", get(hls_variants))
         .route("/api/streams/app/outputs", get(app_list))
         .route("/api/streams/app/outputs/{id}", post(app_put).delete(app_delete))
         .route("/hls/{id}/{file}", get(hls))
@@ -316,6 +317,21 @@ fn app_view(s: &Shared, o: &OutputCfg) -> Value {
         "servedUrl": served_url(o),
         "status": s.streams.output_status(&o.id),
     })
+}
+
+#[derive(Deserialize)]
+struct UrlQuery {
+    url: String,
+}
+
+/// Les variantes d'un master playlist HLS (pour choisir celle à recevoir).
+async fn hls_variants(CurrentUser(me): CurrentUser, Query(q): Query<UrlQuery>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    if !q.url.starts_with("http://") && !q.url.starts_with("https://") {
+        return Err(bad("an http(s) address"));
+    }
+    let list = blocking(move || super::hls::variants(&q.url)).await?.map_err(bad)?;
+    Ok(Json(json!({ "variants": list })))
 }
 
 async fn app_list(

@@ -1,13 +1,14 @@
 // La sonde en temps réel : le MP4 fragmenté du Core (/api/analyze/live.mp4) joué dans une balise
 // vidéo par MediaSource, comme LiveCut. Le son part tout seul : les navigateurs le refusent tant
 // qu'on n'a rien touché à la page, la vidéo démarre alors muette et le son revient au premier
-// clic ou à la première touche. Le retard reste vers 0,25 s du direct (lecture un peu plus ou un
-// peu moins vite, un saut seulement après un vrai trou).
+// clic ou à la première touche. La lecture est toujours à vitesse normale (jamais accélérée : le
+// son ne saute pas) ; elle se recale d'un saut seulement si le retard reste au-dessus de 1,5 s
+// pendant plusieurs secondes (un vrai trou), pas pour un paquet arrivé en retard.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
 export type LiveState = 'connecting' | 'playing' | 'waiting';
 
-const TARGET = 0.25;
+const TARGET = 0.5;
 
 export function useLive(video: RefObject<HTMLVideoElement | null>, url: string | null, sound: { muted: boolean; volume: number }): { state: LiveState; lag: number | null; blocked: boolean } {
   const [state, setState] = useState<LiveState>('connecting');
@@ -90,6 +91,10 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
       if (dead) return;
       const sb = ms.addSourceBuffer(mime);
       const queue: Uint8Array[] = [];
+      // Le plus petit retard sur les 4 dernières secondes : c'est lui qui dit si la latence a
+      // vraiment grossi (le retard instantané monte et descend avec les paquets).
+      let lowest = Infinity;
+      let since = performance.now();
       const pump = () => {
         if (sb.updating || !queue.length) return;
         try {
@@ -108,10 +113,20 @@ export function useLive(video: RefObject<HTMLVideoElement | null>, url: string |
             return;
           }
           const l = end - v.currentTime;
-          if (v.currentTime < s0 || l > 1.5) {
+          lowest = Math.min(lowest, l);
+          const now = performance.now();
+          let jump = v.currentTime < s0 || l > 6;
+          if (now - since > 4000) {
+            jump ||= lowest > 1.5;
+            lowest = Infinity;
+            since = now;
+          }
+          if (jump) {
             v.currentTime = Math.max(s0, end - TARGET);
-            v.playbackRate = 1;
-          } else v.playbackRate = l > TARGET + 0.3 ? 1.08 : l > TARGET + 0.1 ? 1.03 : l < TARGET - 0.15 ? 0.97 : 1;
+            lowest = Infinity;
+            since = now;
+          }
+          v.playbackRate = 1;
           setLag(Math.round(l * 1000) / 1000);
           if (v.paused && l > 0.1) start();
           setState('playing');

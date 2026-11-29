@@ -463,7 +463,8 @@ pub fn proto_args(url: &str, o: &crate::streams::ProtoOpts, output: bool) -> Vec
     a
 }
 
-pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>) -> Vec<String> {
+/// `program` : la variante HLS reçue (son programme ffmpeg) ; None : le premier flux.
+pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, program: Option<usize>) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let sch = scheme(&c.url).unwrap_or("");
     a.extend(proto_args(&c.url, &c.opts, false));
@@ -493,14 +494,18 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>) -
     } else {
         format!("yadif=mode=send_frame:deint=interlaced,fps={rate}:start_time=0,scale={}:{},setsar=1", v.width, v.height)
     };
-    a.extend(["-map", "0:v:0", "-vf"].map(String::from));
+    let pick = |kind: &str| match program {
+        Some(p) => format!("0:p:{p}:{kind}:0"),
+        None => format!("0:{kind}:0"),
+    };
+    a.extend(["-map".to_string(), pick("v"), "-vf".to_string()]);
     a.push(vf);
     a.extend(["-c:v", "v210", "-f", "rawvideo", "pipe:1"].map(String::from));
     if audio {
         a.extend(
             [
                 "-map",
-                "0:a:0?",
+                &format!("{}?", pick("a")),
                 "-ac",
                 "2",
                 "-ar",
@@ -515,7 +520,7 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>) -
                 "f32le",
                 "pipe:3",
             ]
-            .map(String::from),
+            .map(|x| x.to_string()),
         );
     }
     if c.relay && c.relay_port != 0 {
@@ -550,6 +555,19 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     };
     let mut audio = true;
     let mut hw = hw_decode(env);
+    // Un flux HLS à plusieurs variantes : celle choisie, sinon celle au plus haut débit.
+    let hls = matches!(scheme(&c.url), Some("http" | "https")) && c.url.contains(".m3u8");
+    let program = if hls {
+        match super::hls::variants(&c.url) {
+            Ok(list) => super::hls::pick(&list, &c.opts.hls_variant),
+            Err(e) => {
+                tracing::info!("network input {}: cannot read the HLS playlist ({e}): first variant", c.name);
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut failures = 0u32;
     while !stop.load(Ordering::Relaxed) {
         set(&|s| {
@@ -569,7 +587,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         });
         let stride = strata_mxl::v210_stride(v.width);
         let frame_bytes = stride * v.height as usize;
-        let mut p = match ffmpeg::spawn(&input_args(c, &v, audio, hw.as_ref()), false, true, if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None }) {
+        let mut p = match ffmpeg::spawn(&input_args(c, &v, audio, hw.as_ref(), program), false, true, if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None })
+        {
             Ok(p) => p,
             Err(e) => {
                 set(&|s| {
@@ -633,7 +652,14 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // décodeur) ; elles attendent ici et partent vers MXL une par période, à cadence fixe.
         let period = Duration::from_secs_f64(v.rate.1.max(1) as f64 / v.rate.0.max(1) as f64);
         let fps = (v.rate.0 as f64 / v.rate.1.max(1) as f64).max(1.0);
-        let target = ((JITTER_MS as f64 / 1000.0) * fps).ceil().max(3.0) as usize;
+        // La profondeur visée : 300 ms au départ, agrandie à chaque disette (une source qui
+        // arrive par paquets d'une seconde a besoin d'une seconde de réserve), jusqu'à 2 s.
+        let mut target = ((JITTER_MS as f64 / 1000.0) * fps).ceil().max(3.0) as usize;
+        let max_target = (2.0 * fps).ceil() as usize;
+        // Le plus bas de la réserve sur les dernières secondes : une image n'est sautée que si
+        // la réserve reste trop pleine (la source va plus vite que nous, la latence a grossi),
+        // jamais pour un paquet arrivé d'un coup (la réserve redescend toute seule).
+        let (mut win_min, mut win_start, mut low) = (usize::MAX, Instant::now(), 0usize);
         let mut jb: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
         let mut primed = false;
         // Le son dû à des images déjà parties (sautées, ou écrites avant que leur son n'arrive) :
@@ -692,13 +718,21 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     owed += count - d;
                 };
                 let warming = warm_until.is_some_and(|t| Instant::now() < t);
+                win_min = win_min.min(jb.len());
+                if win_start.elapsed() >= Duration::from_secs(4) {
+                    low = win_min;
+                    win_min = usize::MAX;
+                    win_start = Instant::now();
+                }
                 if warming && jb.len() > target * 2 {
                     let extra = jb.len() - target;
                     for f in jb.drain(..extra) {
                         let _ = back_tx.send(f);
                     }
                     skip_audio(n * 2 * extra);
-                } else if jb.len() > target * 2 {
+                } else if low > target * 2 || jb.len() > max_target * 3 {
+                    // Une image (et son son) de trop, pas plus d'une par mesure : invisible.
+                    low = 0;
                     if let Some(f) = jb.pop_front() {
                         let _ = back_tx.send(f);
                         dropped += 1;
@@ -716,6 +750,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     None => {
                         // Plus rien en réserve : l'image d'avant repart (la cadence tient), et
                         // après une seconde sans image on attend de nouveau la réserve.
+                        if starving == 0 && primed {
+                            target = (target * 3 / 2).min(max_target);
+                        }
                         starving += 1;
                         repeated += 1;
                         if starving as f64 > fps {
@@ -775,7 +812,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // La source est connue : un autre format que ce qui s'écrit fait relancer ffmpeg
                 // à son format d'origine.
                 if !reformat {
-                    if let Some(want) = log.streams.iter().find(|d| d.starts_with("Video:")).and_then(|d| source_video(d)) {
+                    if let Some(want) = log.streams.iter().filter(|d| d.starts_with("Video:")).nth(program.unwrap_or(0)).and_then(|d| source_video(d)) {
                         if want != v {
                             tracing::info!("network input {}: the source is {}, written as such", c.name, format_name(&want));
                             v = want;
@@ -1470,36 +1507,36 @@ mod tests {
     fn input_commands() {
         let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
         let c = InputCfg { id: "a".into(), url: "rtmp://0.0.0.0:1935/live/a".into(), relay: true, relay_port: 20000, ..Default::default() };
-        let a = input_args(&c, &v, true, None).join(" ");
+        let a = input_args(&c, &v, true, None, None).join(" ");
         assert!(a.starts_with("-listen 1 "));
         assert!(a.contains("fps=25/1:start_time=0,scale=1920:1080:interl=-1,setfield=tff"));
         assert!(a.contains("-c:v v210 -f rawvideo pipe:1"));
         assert!(a.contains("aresample=async=1000:first_pts=0 -c:a pcm_f32le -flush_packets 1 -f f32le pipe:3"));
         assert!(a.ends_with("udp://127.0.0.1:20000?pkt_size=1316"));
         let c = InputCfg { url: "srt://10.0.0.1:9000".into(), ..Default::default() };
-        let a = input_args(&c, &Video { interlaced: false, rate: (50, 1), ..v }, false, None).join(" ");
+        let a = input_args(&c, &Video { interlaced: false, rate: (50, 1), ..v }, false, None, None).join(" ");
         assert!(a.starts_with("-mode caller -fflags"));
         assert!(a.contains("yadif=mode=send_frame:deint=interlaced,fps=50/1"));
         assert!(!a.contains("pipe:3") && !a.contains("udp://"));
         let cuda = ("cuda".to_string(), None);
-        assert!(input_args(&c, &v, false, Some(&cuda)).join(" ").starts_with("-mode caller -hwaccel cuda -fflags"));
+        assert!(input_args(&c, &v, false, Some(&cuda), None).join(" ").starts_with("-mode caller -hwaccel cuda -fflags"));
         // Les réglages de chaque protocole, en options (jamais dans l'adresse).
         let o = crate::streams::ProtoOpts { srt_latency_ms: 200, srt_passphrase: "0123456789ab".into(), srt_key_len: 32, ..Default::default() };
         let c = InputCfg { url: "srt://:9000".into(), opts: o, ..Default::default() };
-        let a = input_args(&c, &v, false, None).join(" ");
+        let a = input_args(&c, &v, false, None, None).join(" ");
         assert!(a.starts_with("-mode listener -latency 200000 -passphrase 0123456789ab -pbkeylen 32 -fflags"), "{a}");
         let o = crate::streams::ProtoOpts { local_address: "10.1.0.2".into(), sources: "10.1.0.9".into(), ..Default::default() };
         let c = InputCfg { url: "udp://@239.1.1.1:5000".into(), opts: o, ..Default::default() };
-        let a = input_args(&c, &v, false, None).join(" ");
+        let a = input_args(&c, &v, false, None, None).join(" ");
         assert!(a.starts_with("-localaddr 10.1.0.2 -sources 10.1.0.9 -buffer_size 8388608 -fifo_size 44620 -overrun_nonfatal 1"), "{a}");
         let c = InputCfg {
             url: "rtsp://cam/stream".into(),
             opts: crate::streams::ProtoOpts { rtsp_transport: "udp".into(), ..Default::default() },
             ..Default::default()
         };
-        assert!(input_args(&c, &v, false, None).join(" ").starts_with("-rtsp_transport udp -timeout 10000000"));
+        assert!(input_args(&c, &v, false, None, None).join(" ").starts_with("-rtsp_transport udp -timeout 10000000"));
         let c = InputCfg { url: "https://x/index.m3u8".into(), ..Default::default() };
-        assert!(input_args(&c, &v, false, None).join(" ").starts_with("-re -rw_timeout 10000000"));
+        assert!(input_args(&c, &v, false, None, None).join(" ").starts_with("-re -rw_timeout 10000000"));
         let mut bad = crate::streams::ProtoOpts { srt_passphrase: "short".into(), ..Default::default() };
         assert!(bad.check("x").is_err());
     }
