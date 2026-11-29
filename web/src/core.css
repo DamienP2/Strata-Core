@@ -608,3 +608,8 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .pr .pr-epg-now .mono { font-size: 12px; color: var(--pr-dim); white-space: nowrap; }
 .pr .pr-epg-now > i { position: absolute; left: 0; bottom: 0; height: 2px; background: #d1b25a; border-radius: 1px; }
 .pr .pr-epg-next { font-size: 12px; color: var(--pr-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Les réglages : le texte se sélectionne et se copie (adresses, identifiants, journaux…). Les
+   applis gardent leur interface non sélectionnable ; les boutons et menus restent des contrôles. */
+.core-settings .st-page-main, body:has(.core-settings) .st-modal, body:has(.core-settings) .st-dd-list { user-select: text; -webkit-user-select: text; }
+.core-settings :is(button, [role='button'], [role='tab'], .st-btn, .st-dd-btn, .st-switch, .core-chip, summary), body:has(.core-settings) .st-modal :is(button, .st-btn, .st-dd-btn, .core-chip) { user-select: none; -webkit-user-select: none; }

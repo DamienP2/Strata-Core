@@ -169,7 +169,7 @@ export function Settings({ path }: { path: string }) {
     </>
   );
   return (
-    <SidePage nav={nav}>
+    <SidePage nav={nav} className="core-settings">
       <Suspense fallback={null}>{page}</Suspense>
     </SidePage>
   );
