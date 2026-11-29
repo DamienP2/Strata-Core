@@ -98,9 +98,11 @@ function formatOf(f: Flow, house: string): string {
 
 // ---------- La page ----------
 
-export function St2110Page() {
+/** ST 2110 : `only` montre une partie seule (flux reçus, flux envoyés, ou Matériel : ports média, NMOS). */
+export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } = {}) {
   const hw = useHardware();
-  const [tab, setTab] = useState<'input' | 'output' | 'settings'>('input');
+  const [tab0, setTab] = useState<'input' | 'output' | 'settings'>('input');
+  const tab = only ?? tab0;
   const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
   const io = usePoll<FlowsState>('/api/hardware/flows');
@@ -121,16 +123,22 @@ export function St2110Page() {
   };
   return (
     <>
-      <PageHead title="ST 2110" />
+      <PageHead title={only === 'input' ? t('ST 2110 sources') : only === 'output' ? t('ST 2110 destinations') : only === 'settings' ? t('ST 2110 media network') : 'ST 2110'}>
+        {only && only !== 'settings' && (
+          <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: only, group: null })}>
+            <Plus size={14} /> {only === 'input' ? t('New received flow') : t('New sent flow')}
+          </button>
+        )}
+      </PageHead>
       <Header cap={cap} clock={clock} redundant={redundant} flows={draft.flows} ioOf={ioOf} />
       {io?.io?.problem && <p className="core-warn">{friendly(io.io.problem)}</p>}
-      <SubTabs<'input' | 'output' | 'settings'>
+      {!only && <SubTabs<'input' | 'output' | 'settings'>
         items={[
           { id: 'input', label: t('Inputs · receivers'), count: ins.length },
           { id: 'output', label: t('Outputs · senders'), count: outs.length },
           { id: 'settings', label: t('Settings') },
         ]}
-        value={tab}
+        value={tab0}
         onChange={setTab}
       >
         {tab !== 'settings' && (
@@ -138,7 +146,7 @@ export function St2110Page() {
             <Plus size={14} /> {tab === 'input' ? t('New received flow') : t('New sent flow')}
           </button>
         )}
-      </SubTabs>
+      </SubTabs>}
       {tab === 'settings' && (
         <>
           <MediaPortsCard draft={draft} />
@@ -854,7 +862,8 @@ interface SapHeard {
 
 /** Matériel › Dante : les flux audio AES67 annoncés (Dante, consoles), à recevoir d'un clic ;
  *  l'annonce des nôtres pour Dante Controller. */
-export function DantePage() {
+/** Dante (AES67) : `only` montre les flux annoncés sur le réseau (sources) ou nos annonces (destinations). */
+export function DantePage({ only }: { only?: 'sources' | 'destinations' } = {}) {
   const hw = useHardware();
   const sap = usePoll<{ heard: SapHeard[]; announced: string[]; listening: string[]; error?: string | null }>('/api/hardware/sap', 2000);
   if (!hw) return null;
@@ -882,14 +891,27 @@ export function DantePage() {
         enabled: true,
       } as Flow);
     });
-    toast(t('Flow added (ST 2110 › Inputs): save to receive it'));
+    toast(t('Flow added (Sources › ST 2110): save to receive it'));
   };
   return (
     <>
-      <PageHead title="Dante" />
-      <Card icon={<Radio size={16} />} title={t('Flows announced on the network')} actions={<Switch checked={announce} onChange={(v) => editHw((x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} label={t('Announce our audio flows (SAP)')} />}>
-        {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
-        {announce && sap && <p className="st-muted core-note">{sap.announced.length ? t('Announced: {list}', { list: sap.announced.join(', ') }) : t('No audio flow sent to announce.')}</p>}
+      <PageHead title={only === 'sources' ? t('Dante sources') : only === 'destinations' ? t('Dante destinations') : 'Dante'} />
+      {only !== 'sources' && (
+        <Card icon={<Radio size={16} />} title={t('Our audio flows on the network')} actions={<Switch checked={announce} onChange={(v) => editHw((x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} label={t('Announce our audio flows (SAP)')} />}>
+          {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
+          <p className="st-muted core-note">
+            {!announce
+              ? t('Not announced: Dante devices in AES67 mode do not see our audio flows (they can still be received by their address).')
+              : sap && sap.announced.length
+                ? t('Announced: {list}', { list: sap.announced.join(', ') })
+                : t('No audio flow sent to announce.')}
+          </p>
+          <p className="st-muted core-note">{t('The audio flows sent are set in Destinations › ST 2110.')}</p>
+        </Card>
+      )}
+      {only !== 'destinations' && (
+      <Card icon={<Radio size={16} />} title={t('Flows announced on the network')}>
+        {only === 'sources' && sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
         {!sap ? null : sap.heard.length === 0 ? (
           <p className="st-muted">{t('No flow announced on the network yet (Dante devices in AES67 mode announce theirs every 30 s).')}</p>
         ) : (
@@ -932,6 +954,7 @@ export function DantePage() {
           </table>
         )}
       </Card>
+      )}
       <HwSaveBar />
     </>
   );

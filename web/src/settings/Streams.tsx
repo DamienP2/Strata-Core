@@ -353,14 +353,16 @@ function proto(url: string): string {
   return s === 'HTTPS' || s === 'HTTP' ? 'HLS / HTTP' : s;
 }
 
-export function StreamsPage() {
+/** Flux réseau : `only` montre les sources ou les destinations seules. */
+export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}) {
   const data = usePoll<StreamsView>('/api/streams');
   // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
   // positions peuvent changer pendant qu'un dialogue est ouvert.
   const [editIn, setEditIn] = useState<Input | null>(null);
   const [editOut, setEditOut] = useState<Output | null>(null);
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState<'sources' | 'destinations'>('sources');
+  const [tab0, setTab] = useState<'sources' | 'destinations'>('sources');
+  const tab = only ?? tab0;
   // La dernière lecture : ce qu'on enregistre après un dialogue (pas celle d'avant le dialogue).
   const latest = useRef(data);
   latest.current = data;
@@ -385,15 +387,21 @@ export function StreamsPage() {
 
   return (
     <>
-      <PageHead title={t('Network streams')} sub={data.ffmpeg ? `ffmpeg ${data.ffmpeg}` : undefined} />
+      <PageHead title={only === 'sources' ? t('Network stream sources') : only === 'destinations' ? t('Network stream destinations') : t('Network streams')} sub={data.ffmpeg ? `ffmpeg ${data.ffmpeg}` : undefined}>
+        {only === 'sources' && (
+          <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
+            <Plus size={14} /> {t('New source')}
+          </button>
+        )}
+      </PageHead>
       {data.problem && <p className="core-warn">{friendly(data.problem)}</p>}
 
-      <SubTabs<'sources' | 'destinations'>
+      {!only && <SubTabs<'sources' | 'destinations'>
         items={[
           { id: 'sources', label: t('Sources · received'), count: data.inputs.length },
           { id: 'destinations', label: t('Destinations · sent'), count: data.outputs.length },
         ]}
-        value={tab}
+        value={tab0}
         onChange={setTab}
       >
         {tab === 'sources' ? (
@@ -405,7 +413,7 @@ export function StreamsPage() {
             <Plus size={14} /> {t('New destination')}
           </button>
         )}
-      </SubTabs>
+      </SubTabs>}
 
       {tab === 'sources' &&
         (data.inputs.length === 0 ? (

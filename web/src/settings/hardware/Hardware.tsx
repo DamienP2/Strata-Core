@@ -178,7 +178,8 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
   );
 }
 
-export function SdiPage() {
+/** SDI : `only` montre une partie seule (les cartes et leurs connecteurs, les entrées, les sorties). */
+export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}) {
   const hw = useHardware();
   if (!hw) return null;
   const [snap, draft] = hw;
@@ -192,19 +193,19 @@ export function SdiPage() {
       : `${tn(dl.cards.length, '{n} card', '{n} cards')} · ${tn(connectors, '{n} connector', '{n} connectors')}${dl.version ? ` · Desktop Video ${dl.version}` : ''}${dl.fake ? ` · ${t('simulated')}` : ''}`;
   return (
     <>
-      <PageHead title={t('SDI cards')} sub={sub}>
+      <PageHead title={only === 'inputs' ? t('SDI sources') : only === 'outputs' ? t('SDI destinations') : t('SDI cards')} sub={sub}>
         <Rescan />
       </PageHead>
-      {dl.cards.length === 0 ? (
+      {only !== 'inputs' && only !== 'outputs' && (dl.cards.length === 0 ? (
         <div className="core-empty">
           <Empty icon={MonitorPlay} text={dl.driver ? t('No DeckLink card') : t('No DeckLink card: Blackmagic Desktop Video is not installed (the installer can set it up).')} />
         </div>
       ) : (
         dl.cards.map((d) => <SdiCard key={d.id} d={d} snap={snap} draft={draft} />)
-      )}
-      <InputsCard cfg={snap.config} />
-      <OutputsCard cfg={snap.config} />
-      {absent.map((c) => (
+      ))}
+      {(!only || only === 'inputs') && <InputsCard cfg={snap.config} />}
+      {(!only || only === 'outputs') && <OutputsCard cfg={snap.config} />}
+      {only !== 'inputs' && only !== 'outputs' && absent.map((c) => (
         <Card
           key={c.id}
           icon={<MonitorPlay size={16} />}

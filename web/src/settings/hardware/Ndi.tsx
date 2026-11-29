@@ -32,9 +32,11 @@ interface OutputsView {
   sendError?: string | null;
 }
 
-export function NdiPage() {
+/** NDI : `only` montre une partie seule (Sources, Destinations, ou Matériel : la bibliothèque et le réseau NDI). */
+export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'settings' } = {}) {
   const hw = useHardware();
-  const [tab, setTab] = useState<'sources' | 'destinations'>('sources');
+  const [tab0, setTab] = useState<'sources' | 'destinations'>('sources');
+  const tab = only ?? tab0;
   const [editing, setEditing] = useState<NdiOutput | null>(null);
   const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
   if (!hw) return null;
@@ -43,13 +45,13 @@ export function NdiPage() {
   const newOutput: NdiOutput = { id: '', name: '', enabled: true, source: '', groups: '' };
   return (
     <>
-      <PageHead title="NDI" sub={snap.ndi.path ? `${t('NDI library')}${snap.ndi.version ? ` · ${snap.ndi.version}` : ''}` : t('NDI library not installed')} />
-      <SubTabs<'sources' | 'destinations'>
+      <PageHead title={only === 'sources' ? t('NDI sources') : only === 'destinations' ? t('NDI destinations') : 'NDI'} sub={snap.ndi.path ? `${t('NDI library')}${snap.ndi.version ? ` · ${snap.ndi.version}` : ''}` : t('NDI library not installed')} />
+      {!only && <SubTabs<'sources' | 'destinations'>
         items={[
           { id: 'sources', label: t('Sources · received') },
           { id: 'destinations', label: t('Destinations · sent'), count: outs.length },
         ]}
-        value={tab}
+        value={tab0}
         onChange={setTab}
       >
         {tab === 'destinations' && (
@@ -57,10 +59,12 @@ export function NdiPage() {
             <Plus size={14} /> {t('New destination')}
           </button>
         )}
-      </SubTabs>
+      </SubTabs>}
 
-      {tab === 'sources' && (
+      {(tab === 'sources' || tab === 'settings') && (
         <>
+          {tab !== 'sources' || !only ? (
+          <>
           <Card icon={<Radio size={16} />} title={t('NDI library')}>
             {snap.ndi.path ? (
               <div className="core-service">
@@ -84,7 +88,9 @@ export function NdiPage() {
               </Field>
             </FieldGrid>
           </Card>
-          {snap.ndi.path && <NdiSources />}
+          </>
+          ) : null}
+          {tab === 'sources' && (snap.ndi.path ? <NdiSources /> : <p className="core-warn">{t('The NDI library (libndi) is not installed: the installer sets it up, after its licence is accepted.')}</p>)}
         </>
       )}
 

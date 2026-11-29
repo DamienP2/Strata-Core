@@ -62,7 +62,8 @@ export function Settings({ path }: { path: string }) {
   const app = appId ? apps?.find((a) => a.id === appId) : undefined;
 
   let page: React.ReactNode = null;
-  const hardware = ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge'];
+  const kinds = ['sdi', 'st2110', 'ndi', 'flux', 'dante'];
+  const hardware = ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', ...kinds.map((k) => `sources/${k}`), ...kinds.map((k) => `destinations/${k}`)];
   const health = ['mires', 'sonde', 'ressources', 'journal', 'alertes', 'snmp'];
   const fixed = [...hardware, ...health, 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
   if (path === 'serveur') page = <Overview apps={apps} />;
@@ -70,11 +71,20 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'https') page = <Https />;
   else if (path === 'serveurs') page = <Servers />;
   else if (path === 'fonctions') page = <FeaturesPage />;
-  else if (path === 'sdi') page = <SdiPage />;
-  else if (path === 'ndi') page = <NdiPage />;
-  else if (path === 'st2110') page = <St2110Page />;
-  else if (path === 'dante') page = <DantePage />;
-  else if (path === 'flux') page = <StreamsPage />;
+  // Sources et destinations, par type ; le matériel (cartes SDI, réseau média 2110, NDI) à part.
+  else if (path === 'sources/sdi') page = <SdiPage only="inputs" />;
+  else if (path === 'destinations/sdi') page = <SdiPage only="outputs" />;
+  else if (path === 'sources/st2110') page = <St2110Page only="input" />;
+  else if (path === 'destinations/st2110') page = <St2110Page only="output" />;
+  else if (path === 'sources/ndi') page = <NdiPage only="sources" />;
+  else if (path === 'destinations/ndi') page = <NdiPage only="destinations" />;
+  else if (path === 'sources/flux' || path === 'flux') page = <StreamsPage only="sources" />;
+  else if (path === 'destinations/flux') page = <StreamsPage only="destinations" />;
+  else if (path === 'sources/dante' || path === 'dante') page = <DantePage only="sources" />;
+  else if (path === 'destinations/dante') page = <DantePage only="destinations" />;
+  else if (path === 'sdi') page = <SdiPage only="cards" />;
+  else if (path === 'ndi') page = <NdiPage only="settings" />;
+  else if (path === 'st2110') page = <St2110Page only="settings" />;
   else if (path === 'reseau') page = <NetworkPage />;
   else if (path === 'horloge') page = <ClockPage />;
   else if (path === 'gpu') page = <GpuPage />;
@@ -92,6 +102,17 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'annuaire') page = <Directory />;
   else if (apps && app) page = <AppPage app={app} core={core} job={jobs.find((j) => j.app === app.id)} setActive={setActive} restart={restart} reload={reload} />;
   else if (apps) page = <Library apps={apps} jobs={jobs} setActive={setActive} reload={reload} dismiss={dismiss} />;
+
+  // Les types de sources et de destinations, dans le même ordre des deux côtés.
+  const typeItems = (side: 'sources' | 'destinations') => (
+    <>
+      <NavItem icon={MonitorPlay} label="SDI" on={path === `${side}/sdi`} onClick={() => navigate(`/reglages/${side}/sdi`)} />
+      {featureOn(features, 'st2110') && <NavItem icon={Waves} label="ST 2110" on={path === `${side}/st2110`} onClick={() => navigate(`/reglages/${side}/st2110`)} />}
+      {featureOn(features, 'ndi') && <NavItem icon={Radio} label="NDI" on={path === `${side}/ndi`} onClick={() => navigate(`/reglages/${side}/ndi`)} />}
+      {featureOn(features, 'streams') && <NavItem icon={Cast} label={t('Network streams')} on={path === `${side}/flux` || (side === 'sources' && path === 'flux')} onClick={() => navigate(`/reglages/${side}/flux`)} />}
+      {featureOn(features, 'dante') && <NavItem icon={AudioLines} label="Dante" on={path === `${side}/dante` || (side === 'sources' && path === 'dante')} onClick={() => navigate(`/reglages/${side}/dante`)} />}
+    </>
+  );
 
   const nav = (
     <>
@@ -114,13 +135,19 @@ export function Settings({ path }: { path: string }) {
         ))}
       </div>
       <div>
-        <NavSection title={t('Hardware')} />
+        <NavSection title={t('Sources')} />
+        {typeItems('sources')}
+      </div>
+      <div>
+        <NavSection title={t('Destinations')} />
+        {typeItems('destinations')}
+      </div>
+      <div>
+        <NavSection title={t('Hardware and sync')} />
         <NavItem icon={MonitorPlay} label={t('SDI cards')} on={path === 'sdi'} onClick={() => navigate('/reglages/sdi')} />
-        {featureOn(features, 'ndi') && <NavItem icon={Radio} label="NDI" on={path === 'ndi'} onClick={() => navigate('/reglages/ndi')} />}
-        {featureOn(features, 'dante') && <NavItem icon={AudioLines} label="Dante" on={path === 'dante'} onClick={() => navigate('/reglages/dante')} />}
-        {featureOn(features, 'st2110') && <NavItem icon={Waves} label="ST 2110" on={path === 'st2110'} onClick={() => navigate('/reglages/st2110')} />}
-        {featureOn(features, 'streams') && <NavItem icon={Cast} label={t('Network streams')} on={path === 'flux'} onClick={() => navigate('/reglages/flux')} />}
         <NavItem icon={Ethernet} label={t('Network')} on={path === 'reseau'} onClick={() => navigate('/reglages/reseau')} />
+        {featureOn(features, 'st2110') && <NavItem icon={Waves} label={t('ST 2110 media network')} on={path === 'st2110'} onClick={() => navigate('/reglages/st2110')} />}
+        {featureOn(features, 'ndi') && <NavItem icon={Radio} label={t('NDI network')} on={path === 'ndi'} onClick={() => navigate('/reglages/ndi')} />}
         <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} />
         <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} />
       </div>

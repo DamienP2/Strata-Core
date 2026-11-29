@@ -14,7 +14,14 @@ export function useHardware(): [Snapshot, HwConfig] | null {
 }
 
 /** Les pages qui partagent ces réglages : on passe de l'une à l'autre sans perdre les changements. */
-const HW_PAGES = ['/reglages/sdi', '/reglages/ndi', '/reglages/st2110', '/reglages/reseau', '/reglages/horloge'];
+const HW_PAGES = [
+  '/reglages/sdi',
+  '/reglages/ndi',
+  '/reglages/st2110',
+  '/reglages/reseau',
+  '/reglages/horloge',
+  ...['sdi', 'st2110', 'ndi', 'dante'].flatMap((k) => [`/reglages/sources/${k}`, `/reglages/destinations/${k}`]),
+];
 const leave = { keeps: (to: string) => HW_PAGES.includes(to.split(/[?#]/)[0]), onDiscard: discardHw };
 
 export function HwSaveBar() {

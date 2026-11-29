@@ -1182,7 +1182,7 @@ function Network({ src, st, hist }: { src: Source; st: State | null; hist: Histo
     return (
       <section className="pr-pn">
         <div className="pr-ph">{t('Network')}</div>
-        <p className="pr-none">{src.kind === 'stream' ? t('{name}: the details of the network stream are in Hardware › Network streams.', { name: src.label }) : t('{name} does not arrive over the network: no network measure for this source.', { name: src.label })}</p>
+        <p className="pr-none">{src.kind === 'stream' ? t('{name}: the details of the network stream are in Sources › Network streams.', { name: src.label }) : t('{name} does not arrive over the network: no network measure for this source.', { name: src.label })}</p>
       </section>
     );
   }
