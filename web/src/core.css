@@ -613,3 +613,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
    applis gardent leur interface non sélectionnable ; les boutons et menus restent des contrôles. */
 .core-settings .st-page-main, body:has(.core-settings) .st-modal, body:has(.core-settings) .st-dd-list { user-select: text; -webkit-user-select: text; }
 .core-settings :is(button, [role='button'], [role='tab'], .st-btn, .st-dd-btn, .st-switch, .core-chip, summary), body:has(.core-settings) .st-modal :is(button, .st-btn, .st-dd-btn, .core-chip) { user-select: none; -webkit-user-select: none; }
+.pr-cc-text { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; z-index: 2; pointer-events: none; }
+.pr-cc-text span { background: rgba(0, 0, 0, .82); color: #fff; font: 600 18px 'JetBrains Mono', monospace; padding: 1px 8px; white-space: pre; }
+.pr-cc-text span.dim { font-size: 11px; color: #c9ccd6; }

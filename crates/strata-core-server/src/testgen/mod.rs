@@ -77,6 +77,9 @@ pub struct Generator {
     pub tone_per_channel: bool,
     /// Le timecode maison en ATC (flux de données d'un groupe ST 2110).
     pub atc: bool,
+    /// Des sous-titres de test CEA-608 (CDP, ST 334-1) dans ce flux de données : l'heure, une
+    /// ligne toutes les 2 s, en roll-up.
+    pub test_captions: bool,
     /// Les incrustations, placées et dimensionnées librement. Absentes : celles des anciens
     /// réglages (`ident`, `burn_tc`, `clock`) à leur place habituelle.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,6 +147,7 @@ impl Default for Generator {
             channel_ident: false,
             tone_per_channel: false,
             atc: true,
+            test_captions: false,
             overlays: None,
         }
     }
@@ -617,10 +621,14 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         ));
     }
     let grains = if v.interlaced { (v.rate.0 * 2, v.rate.1) } else { v.rate };
-    let mut data = match (&w.flows.data, g.atc) {
+    let mut data = match (&w.flows.data, g.atc || g.test_captions) {
         (Some((id, _)), true) if !mxl.is_active(*id) => Some(mxl.data_writer(*id, &label, grains)?),
         _ => None,
     };
+    let mut cc = g.test_captions.then(crate::captions::Encoder::default);
+    let cdp_rate = crate::captions::cdp_rate(v.rate);
+    let mut cc_line = Instant::now() - Duration::from_secs(10);
+    let mut cc_count = 0u32;
     let painter = Painter::new(g, &v);
     let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
     let (num, den) = (v.rate.0.max(1) as u64, v.rate.1.max(1) as u64);
@@ -647,12 +655,24 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
             }
         }
         if let Some(d) = data.as_mut() {
-            let p = strata_mxl::anc::atc_packet(tc.hours, tc.minutes, tc.seconds, tc.frames, tc.drop_frame);
+            let mut packets = Vec::new();
+            if g.atc {
+                packets.push(strata_mxl::anc::atc_packet(tc.hours, tc.minutes, tc.seconds, tc.frames, tc.drop_frame));
+            }
+            if let Some(e) = cc.as_mut() {
+                // Une ligne toutes les 2 s : l'heure, et une phrase avec des accents.
+                if cc_line.elapsed() >= Duration::from_secs(2) {
+                    cc_line = Instant::now();
+                    cc_count += 1;
+                    e.line(&if cc_count % 2 == 1 { format!("STRATA {clock}") } else { "Sous-titres de test à l'écran".to_string() });
+                }
+                packets.push(e.cdp(cdp_rate, n as u16));
+            }
             if v.interlaced {
-                d.write(std::slice::from_ref(&p), 2)?;
+                d.write(&packets, 2)?;
                 d.write(&[], 3)?;
             } else {
-                d.write(std::slice::from_ref(&p), 0)?;
+                d.write(&packets, 0)?;
             }
         }
         if tick.elapsed() >= Duration::from_secs(1) {

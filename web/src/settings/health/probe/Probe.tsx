@@ -76,7 +76,7 @@ interface State {
     gonio: [number, number][];
   } | null;
   lipsync?: { offset?: number | null; detected: boolean; channels?: (number | null)[] };
-  data?: { timecode?: string | null; captions: boolean; afd?: number | null; scte104?: string | null };
+  data?: { timecode?: string | null; captions: boolean; ccText?: string[]; afd?: number | null; scte104?: string | null };
   alarms?: Alarm[];
   solo?: number[];
   /** Les niveaux par tranches de 20 ms, datés (e : index MXL qui suit la tranche ; p : crête dB ; m : moyenne des carrés). */
@@ -526,7 +526,11 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
                 ))}
               </div>
             )}
-            {cc && st?.data?.captions && <div className="pr-ov mono cc">CC · CEA-708</div>}
+            {cc && st?.data?.captions && (
+              <div className="pr-cc-text" aria-live="polite">
+                {(st.data.ccText ?? []).length ? st.data.ccText!.map((l, i) => <span key={i}>{l}</span>) : <span className="dim">CC · CEA-608/708</span>}
+              </div>
+            )}
             {(ov.levels || !hasVideo) && levels.length > 0 && <Meters levels={levels} solo={p.solo} onSolo={p.onSolo} big={!hasVideo} silent={(has(st?.alarms, 'silence')?.args?.channels as number[]) ?? []} />}
           </div>
         </section>

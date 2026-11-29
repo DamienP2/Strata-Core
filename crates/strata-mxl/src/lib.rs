@@ -961,7 +961,8 @@ impl DataReader {
             return None;
         }
         let i = match self.next {
-            Some(n) if n <= head && head - n <= 3 => n,
+            // Jusqu'à une seconde de retard rattrapée (les sous-titres se lisent paquet par paquet).
+            Some(n) if n <= head && head - n <= 64 => n,
             Some(n) if n == head + 1 => return None,
             _ => head,
         };

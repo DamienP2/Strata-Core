@@ -457,6 +457,8 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
     let mut lip: VecDeque<f64> = VecDeque::new();
     let mut lip_seen: Option<Instant> = None;
     let (mut tc, mut captions, mut afd, mut scte): (Option<String>, Option<Instant>, Option<u8>, Option<String>) = (None, None, None, None);
+    // Les sous-titres CEA-608 (CC1) décodés, comme à l'écran.
+    let mut cc = crate::captions::Decoder::default();
     let mut buf = Vec::new();
     while !s.stop.load(Ordering::Relaxed) {
         let idle = s.seen.lock().unwrap().elapsed() > Duration::from_secs(15);
@@ -643,7 +645,7 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
         }
         // Les données (2110-40) : timecode, sous-titres, AFD, SCTE-104.
         if let Some(d) = dr.as_mut() {
-            for _ in 0..8 {
+            for _ in 0..128 {
                 let Some((packets, _)) = d.next_grain() else { break };
                 for p in &packets {
                     match (p.did, p.sdid) {
@@ -652,7 +654,12 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
                                 tc = Some(format!("{h:02}:{mi:02}:{se:02}{}{fr:02}", if df { ';' } else { ':' }));
                             }
                         }
-                        (0x61, 0x01) | (0x61, 0x02) => captions = Some(Instant::now()),
+                        (0x61, 0x01) | (0x61, 0x02) => {
+                            captions = Some(Instant::now());
+                            for (a, b) in crate::captions::field1_pairs(p.sdid, &p.udw) {
+                                cc.push(a, b);
+                            }
+                        }
                         (0x41, 0x05) => afd = p.udw.first().map(|b| (b >> 3) & 0x0f),
                         (0x41, 0x07) => scte = Some(jiff::Timestamp::now().strftime("%H:%M:%S").to_string()),
                         _ => {}
@@ -704,6 +711,7 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
                 "data": {
                     "timecode": tc,
                     "captions": captions.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
+                    "ccText": if captions.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { cc.text() } else { Vec::new() },
                     "afd": afd,
                     "scte104": scte,
                 },

@@ -11,6 +11,7 @@ pub mod api;
 pub mod apps;
 pub mod auth;
 pub mod backup;
+pub mod captions;
 pub mod catalog;
 pub mod cli;
 pub mod cluster;

@@ -101,8 +101,8 @@ de tous) ; le reste à faire.
 | ST 299-1 | 1 à 16 canaux audio en HD-SDI | partiel (son SDI lu par la carte) |
 | OP-42 / EN 300 706 | télétexte, sous-titres VBI (SD-SDI) | à faire |
 | ST 12-1, ST 12-2 | timecode | fait |
-| ST 334-1 | sous-titres CEA-708 (CDP) | partiel (présence détectée ; décodage à faire) |
-| CEA-608 | sous-titres | partiel (présence détectée ; décodage à faire) |
+| ST 334-1 | sous-titres CEA-708 (CDP) | partiel (CDP lu, champ 608 décodé ; services DTVCC 708 à faire) |
+| CEA-608 | sous-titres | fait (roll-up, pop-on, paint-on ; texte incrusté dans la sonde ; sous-titres de test dans le générateur) |
 | ST 352 | identification du signal | à faire |
 | ST 2010 | SCTE 104 | partiel (présence détectée) |
 | ST 2016-1, ST 2016-3 | AFD et barres | partiel (AFD lu) |
@@ -135,11 +135,11 @@ de tous) ; le reste à faire.
 | Élément | État |
 |---|---|
 | Image en temps réel | fait |
-| Bandeau vidéo : transport, codec, format, HDR (auto, SDR, HLG, PQ, S-Log3), espace couleur | à faire |
+| Bandeau vidéo : transport, codec, format, HDR (auto, SDR, HLG, PQ, S-Log3), espace couleur | partiel (transport, format, choix manuel de la courbe et du gamut) ; lecture automatique à faire |
 | Bandeau son : canaux, fréquence | partiel |
 | Bandeau ANC : présence | partiel |
-| Vumètres RMS et crête, avec maintien | partiel (à caler sur le son entendu) |
-| Tone mapping, fausses couleurs, LUT (PQ → sRGB…), sous-titres incrustés, plein écran | à faire |
+| Vumètres RMS et crête, avec maintien | fait (calés sur le son entendu) |
+| Tone mapping, fausses couleurs, LUT (PQ → sRGB…), sous-titres incrustés, plein écran | fait (sous-titres : CEA-608) |
 | Sonie (EBU R128, ITU-R BS.1770), goniomètre, crête vraie | fait |
-| EPG des flux TS (service, programme en cours et suivant) | à faire |
+| EPG des flux TS (service, programme en cours et suivant) | fait |
 | Journal des événements, enregistrement PCAP | partiel (journal) ; PCAP à faire |

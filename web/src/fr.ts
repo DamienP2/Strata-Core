@@ -1513,4 +1513,5 @@ export const fr: Record<string, string> = {
   'Rejected': 'Rejetés',
   'Wrong SSRC · wrong payload type': 'Mauvais SSRC · mauvais type de charge',
   'min / max': 'min · max',
+  'Test captions in the data flow (CEA-608): the time, a line every 2 s': 'Sous-titres de test dans le flux de données (CEA-608) : l’heure, une ligne toutes les 2 s',
 };

@@ -29,6 +29,8 @@ export interface Generator {
   channelIdent: boolean;
   tonePerChannel: boolean;
   atc: boolean;
+  /** Des sous-titres de test CEA-608 dans le flux de données (ST 2110-40). */
+  testCaptions?: boolean;
   /** Les incrustations placées librement ; absentes : celles des anciens réglages. */
   overlays?: Overlay[] | null;
 }
@@ -338,6 +340,7 @@ function Editor({ value, view, busy, onClose, onSave }: { value: Generator; view
         <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Channel identification (channel n cut n times every 4 s)')} />
         <Switch checked={v.tonePerChannel} onChange={(x) => set('tonePerChannel', x)} label={t('One frequency per channel (channel n at n times the tone)')} />
         {target?.kind === '2110' && <Switch checked={v.atc} onChange={(x) => set('atc', x)} label={t('House timecode in the data flow (ATC)')} />}
+        {target?.kind === '2110' && <Switch checked={!!v.testCaptions} onChange={(x) => set('testCaptions', x)} label={t('Test captions in the data flow (CEA-608): the time, a line every 2 s')} />}
       </div>
       </div>
       <aside className="core-gen-preview" aria-label={t('Preview')}>
