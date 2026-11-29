@@ -557,6 +557,7 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
   const set = <K extends keyof Input>(k: K, x: Input[K]) => setV({ ...v, [k]: x });
   return (
     <Modal
+      wide
       title={value.name ? t('Edit {name}', { name: value.name }) : t('New input')}
       icon={<ArrowDownToLine size={16} />}
       onClose={onClose}

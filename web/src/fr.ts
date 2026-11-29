@@ -1478,4 +1478,5 @@ export const fr: Record<string, string> = {
   'Sent by {app}': 'Envoyée par {app}',
   'Set by hand (former)': 'Réglée à la main (ancienne)',
   '{app} can open it again.': '{app} pourra la rouvrir.',
+  'Default format': 'Format par défaut',
 };

@@ -673,7 +673,7 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
     });
     onClose();
   };
-  const formats = [{ value: '', label: t('Default format (1080i50, or the internal rate without external sync)') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
+  const formats = [{ value: '', label: t('Default format') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
   return (
     <Modal
       wide
@@ -755,6 +755,7 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
       <div className="core-ess">
         <div className={`core-ess-row head ${redundant ? '' : 'one'}`}>
           <span>{t('Essence')}</span>
+          <span>{t('Settings')}</span>
           <span>{redundant ? t('Red · IP · port') : t('IP · port')}</span>
           {redundant && <span>{t('Blue (2022-7) · IP · port')}</span>}
           <span />
@@ -763,7 +764,10 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
           <div key={i} className={`core-ess-row ${redundant ? '' : 'one'}`}>
             <span className="core-flux-kind">
               <b>{e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio')}</b>
-              {e.essence === 'audio' ? (
+              <span className="st-muted">{e.essence === 'video' ? (codec === 'jpegxs' ? '2110-22' : '2110-20') : e.essence === 'data' ? '2110-40' : '2110-30'}</span>
+            </span>
+            <span className="core-ess-set">
+              {e.essence === 'audio' && (
                 <span className="core-ess-audio">
                   <Dropdown value={String(e.channels)} options={['1', '2', '4', '6', '8', '16'].map((x) => ({ value: x, label: t('{n} ch', { n: x }) }))} onChange={(v) => setEss(i, { channels: Number(v) })} />
                   <Dropdown
@@ -779,8 +783,6 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
                     }}
                   />
                 </span>
-              ) : (
-                <span className="st-muted">{e.essence === 'video' ? (codec === 'jpegxs' ? '2110-22' : '2110-20') : '2110-40'}</span>
               )}
               {e.essence !== 'video' && <input className="core-ess-label" value={e.label} onChange={(x) => setEss(i, { label: x.target.value })} placeholder={t('name (optional)')} aria-label={t('Name of this essence')} />}
             </span>
