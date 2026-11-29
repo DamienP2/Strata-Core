@@ -491,6 +491,22 @@ Rien ne bloque : sans `access`, ou si l'appli ne répond pas en 1,5 s (arrêtée
 elle est **montrée** ; de même pour les applis d'un membre qui ne répond pas. Le cockpit ne fait que
 cacher : l'appli refuse elle-même ce qui n'est pas permis.
 
+## Les groupes et les comptes
+
+Une appli donne ses droits aux groupes du Core (et montre qui a fait quoi) : elle en lit la liste
+sur la machine, sans session (ou un administrateur) :
+
+```
+GET $STRATA_CORE_URL/api/people/shared
+→ {"groups": [{"id": "g1", "name": "Réalisation"}, …],
+   "users": [{"id": "u1", "username": "ann", "name": "Ann Lévy", "admin": false,
+              "groups": ["g1"], "disabled": false}, …]}
+```
+
+Ni mot de passe ni réglage personnel : l'identifiant, le nom, les groupes. La personne qui fait
+une requête est toujours celle des en-têtes `X-Strata-*` ; cette liste ne sert qu'à montrer les
+groupes et les noms.
+
 ## Ce que l'appli garde pour elle
 
 - **Les droits** : qui peut faire quoi dans ses écrans, par groupe ou par personne, en s'appuyant sur

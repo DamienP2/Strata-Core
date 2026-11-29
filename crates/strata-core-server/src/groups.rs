@@ -4,21 +4,23 @@
 //! Un compte local est mis dans ses groupes à la main ; un compte de l'annuaire (SSO) reçoit, à chaque
 //! connexion, les groupes du Core associés à ses groupes de l'annuaire.
 use axum::{
-    extract::{Path as UrlPath, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Path as UrlPath, State},
+    http::{HeaderMap, StatusCode},
     routing::get,
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
 use crate::{
     api::{bad, require, ApiResult},
-    auth::CurrentUser,
+    auth::{CurrentUser, MaybeUser},
+    guard,
     state::Shared,
 };
 
@@ -151,7 +153,31 @@ impl Groups {
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/groups", get(list).post(create)).route("/api/groups/{id}", axum::routing::patch(update).delete(remove))
+    Router::new()
+        .route("/api/groups", get(list).post(create))
+        .route("/api/groups/{id}", axum::routing::patch(update).delete(remove))
+        .route("/api/people/shared", get(shared))
+}
+
+/// Les groupes et les comptes, pour les applis (depuis la machine, ou un administrateur) : une
+/// appli donne ses droits aux groupes du Core et montre qui a fait quoi. Ni mot de passe, ni
+/// réglage : l'identifiant, le nom, les groupes, administrateur ou non, désactivé ou non.
+async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, MaybeUser(user): MaybeUser) -> ApiResult<Json<Value>> {
+    if !(guard::this_machine(peer, &headers) || user.is_some_and(|u| u.admin)) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    let mut groups = s.groups.list();
+    groups.sort_by_key(|g| g.name.to_lowercase());
+    let mut users = s.auth.users();
+    users.sort_by_key(|u| u.username.to_lowercase());
+    Ok(Json(json!({
+        "groups": groups.iter().map(|g| json!({"id": g.id, "name": g.name})).collect::<Vec<_>>(),
+        "users": users.iter().map(|u| json!({
+            "id": u.id, "username": u.username,
+            "name": if u.display_name.is_empty() { &u.username } else { &u.display_name },
+            "admin": u.admin, "groups": u.groups, "disabled": u.disabled,
+        })).collect::<Vec<_>>(),
+    })))
 }
 
 fn refused(e: String) -> (StatusCode, String) {
