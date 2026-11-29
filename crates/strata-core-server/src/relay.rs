@@ -197,6 +197,8 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     if let Some(u) = user {
         identity(s, h, u);
     }
+    // Le cockpit, pour un lien « Retour » ou « Se déconnecter » de l'appli.
+    set(h, "x-strata-cockpit", back);
     if let Some(peer) = peer {
         let ip = guard::plain_ip(peer.ip()).to_string();
         // Derrière un relais de cette machine, la chaîne qu'il a commencée continue.

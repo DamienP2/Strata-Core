@@ -131,6 +131,7 @@ L'appli reçoit les requêtes **telles que le navigateur les a envoyées** (chem
 | `X-Strata-Groups` | les identifiants de ses groupes, séparés par des virgules |
 | `X-Strata-Group-Names` | leurs noms, chacun encodé en pourcentage, séparés par des virgules |
 | `X-Strata-Lang` / `X-Strata-Theme` | ses choix (`fr`, `dark`…), vides s'il n'en a pas fait |
+| `X-Strata-Cockpit` | l'adresse du cockpit, telle que le navigateur la voit (lien « Retour », déconnexion : `<cockpit>?logout=1`) |
 | `X-Forwarded-For` / `-Proto` / `-Host` | l'adresse du navigateur, `http`/`https`, le nom demandé |
 
 Garanties du Core :

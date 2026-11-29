@@ -353,7 +353,18 @@ function App() {
   );
 }
 
-loadAuth().catch((e) => {
+// Une appli renvoie ici pour se déconnecter (`<cockpit>?logout=1`) : la session se ferme.
+async function start() {
+  const url = new URL(location.href);
+  if (url.searchParams.get('logout') === '1') {
+    url.searchParams.delete('logout');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+    await api('POST', '/api/auth/logout').catch(() => {});
+  }
+  await loadAuth();
+}
+
+start().catch((e) => {
   useApp.setState({ auth: { needsSetup: false, user: null, serverName: '', timezone: 'Europe/Paris', version: '', sso: null, localAccounts: 'all' }, connected: false });
   if (e instanceof ApiError) toast(message(e), 'error');
 });
