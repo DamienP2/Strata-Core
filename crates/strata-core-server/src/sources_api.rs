@@ -16,10 +16,9 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 
 use crate::{
-    analyze,
     api::{blocking, ApiResult},
     auth::MaybeUser,
-    guard,
+    guard, sources,
     state::Shared,
 };
 
@@ -44,7 +43,7 @@ async fn list(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr
     allowed(peer, &headers, user.is_some_and(|u| u.admin))?;
     let s2 = s.clone();
     let v = blocking(move || {
-        let list: Vec<Value> = analyze::sources(&s2)
+        let list: Vec<Value> = sources::sources(&s2)
             .into_iter()
             .map(|src| {
                 let mut v = json!(src);
@@ -74,13 +73,13 @@ async fn status(
     allowed(peer, &headers, user.is_some_and(|u| u.admin))?;
     let s2 = s.clone();
     let v = blocking(move || {
-        let src = analyze::sources(&s2).into_iter().find(|x| x.key == q.source).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
-        analyze::keep_receiving(&s2, &src);
+        let src = sources::sources(&s2).into_iter().find(|x| x.key == q.source).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
+        sources::keep_receiving(&s2, &src);
         let mut v = json!({ "source": src, "ptp": s2.clock.read().ptp });
         if src.kind == "2110" || src.kind == "audio" {
-            v["ip"] = analyze::ip_view(&s2, &src);
+            v["ip"] = sources::ip_view(&s2, &src);
         }
-        if let Some(r) = s2.analyzer.ondemand.status(&src.key) {
+        if let Some(r) = s2.ondemand.status(&src.key) {
             v["receiver"] = json!(r);
         }
         if let Some(id) = src.key.strip_prefix("stream-in/") {

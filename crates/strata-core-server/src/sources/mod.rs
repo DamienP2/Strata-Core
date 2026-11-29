@@ -1,0 +1,202 @@
+//! Les sources du serveur, pour les applis (`/api/sources`, voir sources_api.rs) : ce qu'on peut
+//! lire en MXL, la réception à la demande des sources NDI et AES67 du réseau, et l'état IP d'un
+//! flux ST 2110. La sonde et le générateur de mire sont dans l'appli Strata Probe.
+pub mod ondemand;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::{
+    hardware::{Direction, Essence, Function, HardwareConfig},
+    state::Shared,
+};
+
+/// Une source du serveur.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub key: String,
+    pub label: String,
+    /// `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `mxl`.
+    pub kind: &'static str,
+    /// Reçue (`in`) ou envoyée (`out`).
+    pub way: &'static str,
+    pub video: Option<String>,
+    pub audio: Vec<String>,
+    pub data: Option<String>,
+}
+
+fn group_of(f: &crate::hardware::Flow) -> &str {
+    if f.group.is_empty() {
+        &f.id
+    } else {
+        &f.group
+    }
+}
+
+/// Les sources du serveur.
+pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
+    let hw = HardwareConfig::load(&s.data_dir);
+    let streams = crate::streams::StreamsConfig::load(&s.data_dir);
+    let mut v = Vec::new();
+    let plain = |key: String, label: String, kind: &'static str, way: &'static str, base: String| Source {
+        key,
+        label,
+        kind,
+        way,
+        audio: vec![crate::streams::audio_of(&base)],
+        video: Some(base),
+        data: None,
+    };
+    for c in &hw.cards {
+        for (i, k) in c.connectors.iter().enumerate() {
+            let name = if k.name.is_empty() { format!("{} · SDI {}", c.name, i + 1) } else { format!("{} · SDI {} · {}", c.name, i + 1, k.name) };
+            match k.function {
+                Function::Input => v.push(plain(format!("sdi/{}/{}", c.id, i + 1), name, "sdi", "in", format!("sdi/{}/{}", c.id, i + 1))),
+                Function::Output => v.push(plain(format!("sdi-out/{}/{}", c.id, i + 1), name, "sdi", "out", format!("sdi-out/{}/{}", c.id, i + 1))),
+                Function::Unused => {}
+            }
+        }
+    }
+    // Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul.
+    let mut seen = std::collections::HashSet::new();
+    for f in hw.flows.iter().filter(|f| f.enabled) {
+        let (g, dir) = (group_of(f).to_string(), f.direction);
+        if !seen.insert((g.clone(), dir == Direction::Input)) {
+            continue;
+        }
+        let members: Vec<_> = hw.flows.iter().filter(|x| x.enabled && x.direction == dir && group_of(x) == g).collect();
+        let video = members.iter().find(|x| x.essence == Essence::Video);
+        let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
+        v.push(Source {
+            key: format!("2110{}/{g}", if dir == Direction::Input { "in" } else { "out" }),
+            label,
+            kind: if video.is_some() { "2110" } else { "audio" },
+            way: if dir == Direction::Input { "in" } else { "out" },
+            video: video.map(|x| format!("2110/{}", x.id)),
+            audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
+            data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
+        });
+    }
+    for i in &streams.inputs {
+        v.push(plain(format!("stream-in/{}", i.id), i.name.clone(), "stream", "in", crate::streams::input_flow(&i.id)));
+    }
+    for o in streams.outputs.iter().filter(|o| o.source.trim().is_empty()) {
+        v.push(plain(format!("stream-out/{}", o.id), o.name.clone(), "stream", "out", crate::streams::output_flow(&o.id)));
+    }
+    for o in hw.ndi_outputs.iter().filter(|o| o.source.is_empty()) {
+        v.push(plain(format!("ndi-out/{}", o.id), o.name.clone(), "ndi", "out", o.flow()));
+    }
+    // Les sources NDI du réseau, reçues par le Core quand une appli les regarde.
+    for name in ondemand::ndi_names() {
+        let key = format!("ndi-in/{name}");
+        v.push(plain(key.clone(), name, "ndi", "in", key));
+    }
+    // Les flux audio annoncés (AES67, Dante en AES67) : reçus à la demande aussi.
+    for h in s.sap.heard().into_iter().filter(|h| h.channels.is_some() && !h.group.is_empty()) {
+        let key = format!("aes67/{}:{}", h.group, h.port);
+        let label = if h.name.is_empty() { format!("{}:{}", h.group, h.port) } else { h.name.clone() };
+        v.push(Source { key: key.clone(), label, kind: "audio", way: "in", video: None, audio: vec![crate::streams::audio_of(&key)], data: None });
+    }
+    // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
+    v.extend(app_flows(s, &v));
+    // Ce qui est reçu d'abord (ce qu'on vérifie le plus souvent).
+    v.sort_by_key(|s| s.way != "in");
+    v
+}
+
+/// L'identifiant MXL d'un flux de source : son nom Strata, ou `uuid:<id>` (un flux d'appli).
+pub fn flow_of(name: &str) -> strata_mxl::Uuid {
+    name.strip_prefix("uuid:").and_then(|u| u.parse().ok()).unwrap_or_else(|| strata_mxl::flow_id(name))
+}
+
+/// Les flux MXL actifs que les applis écrivent et qu'aucune source connue ne couvre, groupés
+/// comme MXL les groupe (l'étiquette de groupe : une image et ses sons).
+fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
+    let Some(mxl) = crate::hardware::mxl_of(s) else { return Vec::new() };
+    let mut seen: std::collections::HashSet<strata_mxl::Uuid> = std::collections::HashSet::new();
+    for k in known {
+        seen.extend(k.video.iter().chain(k.audio.iter()).chain(k.data.iter()).map(|n| flow_of(n)));
+    }
+    let Ok(dir) = std::fs::read_dir(mxl.domain()) else { return Vec::new() };
+    // groupe → (étiquette, image, sons)
+    let mut groups: std::collections::BTreeMap<String, (String, Option<String>, Vec<String>)> = Default::default();
+    for e in dir.flatten() {
+        let path = e.path();
+        let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".mxl-flow")).and_then(|n| n.parse::<strata_mxl::Uuid>().ok())
+        else {
+            continue;
+        };
+        if seen.contains(&id) || !mxl.is_active(id) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(path.join("flow_def.json")) else { continue };
+        let Ok(def) = serde_json::from_str::<Value>(&text) else { continue };
+        let label = def["label"].as_str().unwrap_or("").to_string();
+        let group = def["tags"]["urn:x-nmos:tag:grouphint/v1.0"][0]
+            .as_str()
+            .map(|g| g.split(':').next().unwrap_or(g).to_string())
+            .filter(|g| !g.is_empty())
+            .unwrap_or_else(|| label.clone());
+        let entry = groups.entry(group.clone()).or_insert_with(|| (group.clone(), None, Vec::new()));
+        match def["format"].as_str() {
+            Some("urn:x-nmos:format:video") if def["media_type"] == "video/v210" => entry.1 = Some(format!("uuid:{id}")),
+            Some("urn:x-nmos:format:audio") => entry.2.push(format!("uuid:{id}")),
+            _ => {}
+        }
+    }
+    groups
+        .into_values()
+        .filter(|(_, v, a)| v.is_some() || !a.is_empty())
+        .map(|(label, video, audio)| {
+            let first = video.clone().or_else(|| audio.first().cloned()).unwrap_or_default();
+            Source {
+                key: format!("mxl/{}", first.trim_start_matches("uuid:")),
+                label,
+                kind: if video.is_some() { "mxl" } else { "audio" },
+                way: "app",
+                video,
+                audio,
+                data: None,
+            }
+        })
+        .collect()
+}
+
+/// Une source que le Core ne reçoit qu'à la demande (NDI, AES67) : la recevoir (encore) tant
+/// qu'une appli la regarde.
+pub(crate) fn keep_receiving(app: &Shared, src: &Source) {
+    let Some(mxl) = crate::hardware::mxl_of(app) else { return };
+    let want = if let Some(name) = src.key.strip_prefix("ndi-in/") {
+        ondemand::Want::Ndi(name.to_string())
+    } else if src.key.starts_with("aes67/") {
+        let Some(h) = app.sap.heard().into_iter().find(|h| format!("aes67/{}:{}", h.group, h.port) == src.key) else { return };
+        ondemand::Want::Aes67 { sdp: h.sdp, channels: h.channels.unwrap_or(2) }
+    } else {
+        return;
+    };
+    app.ondemand.touch(&src.key, want, mxl, &app.data_dir);
+}
+
+/// Le détail IP d'une source ST 2110 : chaque flux du groupe (paquets, pertes par réseau,
+/// latence de l'émetteur), et l'horloge PTP du serveur.
+pub(crate) fn ip_view(s: &crate::state::AppState, src: &Source) -> Value {
+    let hw = HardwareConfig::load(&s.data_dir);
+    let names: Vec<&String> = src.video.iter().chain(src.audio.iter()).chain(src.data.iter()).collect();
+    let flows: Vec<Value> = names
+        .iter()
+        .filter_map(|n| n.strip_prefix("2110/"))
+        .filter_map(|id| hw.flows.iter().find(|f| f.id == id))
+        .map(|f| {
+            json!({
+                "id": f.id,
+                "name": f.name,
+                "essence": f.essence,
+                "red": f.red.to_string(),
+                "blue": f.blue.map(|b| b.to_string()),
+                "io": s.st2110.status_of(&f.id),
+            })
+        })
+        .collect();
+    json!({ "flows": flows, "ptp": s.clock.read().ptp, "redundant": hw.network.media_mode == crate::hardware::MediaMode::Redundant })
+}

@@ -67,6 +67,5 @@ strata-mtl.workspace = true
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk", "network"] }
 jiff = "1"
 rustls-platform-verifier = "0.7"
-ab_glyph = "0.2"
 
 [dev-dependencies]

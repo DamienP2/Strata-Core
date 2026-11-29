@@ -117,7 +117,7 @@ de tous) ; le reste à faire.
 | ST 2116 | S-ADM sur ST 2110-31 | à faire |
 | ST 2127-2, ST 2127-10 | métadonnées rapides ST 2110-41 | à faire |
 
-## Générateur de mires
+## Générateur de mires (appli Strata Probe)
 
 | Format | État |
 |---|---|
@@ -130,7 +130,7 @@ de tous) ; le reste à faire.
 | ST 2110-31 : PCM 24 bits en sous-trames AES3 (AM824), 2 à 40 canaux, mot d'état valide | à faire |
 | ST 2110-40 : timecode ST 12-1, depuis l'heure PTP (heure locale, fuseau réglable) | fait |
 
-## Sonde : instruments et vues
+## Sonde : instruments et vues (appli Strata Probe)
 
 | Élément | État |
 |---|---|

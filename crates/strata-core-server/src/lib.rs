@@ -6,12 +6,10 @@
 //! santé, mises à jour, plusieurs serveurs.
 pub mod access;
 pub mod alerts;
-pub mod analyze;
 pub mod api;
 pub mod apps;
 pub mod auth;
 pub mod backup;
-pub mod captions;
 pub mod catalog;
 pub mod cli;
 pub mod cluster;
@@ -30,13 +28,13 @@ pub mod relay;
 pub mod resources;
 pub mod server;
 pub mod snmp;
+pub mod sources;
 pub mod sources_api;
 pub mod sso;
 pub mod state;
 pub mod storage;
 pub mod streams;
 pub mod supervisor;
-pub mod testgen;
 pub mod tls;
 pub mod updates;
 pub mod users;
@@ -293,8 +291,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
         s2.st2110.stop_all();
         s2.playouts.stop_all();
         s2.ndi_outputs.stop_all();
-        s2.testgen.stop_all();
-        s2.analyzer.stop_all();
+        s2.ondemand.stop_all();
         s2.captures.stop_all();
     })
     .await;
