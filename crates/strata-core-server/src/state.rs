@@ -61,6 +61,8 @@ pub struct AppState {
     pub mxl: std::sync::OnceLock<Result<Arc<strata_mxl::Mxl>, String>>,
     /// Les relevés des ressources (Santé).
     pub resources: crate::resources::Resources,
+    /// Ce que le Core et chaque appli prennent sur les disques (Ce serveur › Disques).
+    pub disk_usage: crate::disks::Usage,
     /// Les alertes (Santé).
     pub alerts: crate::alerts::Alerts,
     /// Le SNMP : ses réglages, l'agent.
@@ -112,6 +114,7 @@ impl AppState {
             port_meter: Default::default(),
             mtl: Default::default(),
             resources: Default::default(),
+            disk_usage: Default::default(),
             alerts: crate::alerts::Alerts::new(&data_dir),
             snmp_settings: Mutex::new(crate::snmp::SnmpSettings::load(&data_dir)),
             snmp: Default::default(),

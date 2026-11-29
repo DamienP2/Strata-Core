@@ -21,6 +21,8 @@ pub const MEDIA_HELPER: &str = "/usr/lib/strata/strata-media-setup";
 pub const MEDIA_UNIT: &str = "/etc/systemd/system/strata-media.service";
 /// Les adresses IP des interfaces (en root, relancé par le Core).
 pub const NET_UNIT: &str = "/etc/systemd/system/strata-net.service";
+/// Agrandir un volume de données (en root, relancé par le Core : Ce serveur › Disques).
+pub const DISKS_UNIT: &str = "/etc/systemd/system/strata-disks.service";
 /// Le compte du service relance chrony et ptp4l (Matériel › Horloge).
 pub const POLKIT: &str = "/etc/polkit-1/rules.d/50-strata-core.rules";
 /// Les réglages que le Core écrit pour le système.

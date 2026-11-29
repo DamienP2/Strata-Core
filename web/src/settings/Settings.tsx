@@ -2,7 +2,7 @@
 // (vue d'ensemble, nom et adresses, HTTPS), Applis (la Bibliothèque, puis une page par appli installée)
 // et Personnes (Utilisateurs, Groupes, Annuaire). Les autres sections viendront avec leurs briques
 // Matériel (Cartes SDI, NDI, ST 2110, Réseau, GPU, Horloge) ; Santé (Ressources, Journal, Alertes, SNMP).
-import { Activity, Archive, AudioLines, BellRing, Cast, Clock, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
+import { Activity, Archive, AudioLines, BellRing, Cast, Clock, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, Disc, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { appIcon } from '../icons';
@@ -15,6 +15,7 @@ import { Addresses, Https, Overview } from './Server';
 import { Updates } from './Updates';
 import { Backups } from './Backups';
 import { StoragePage } from './Storage';
+import { DisksPage } from './Disks';
 import { Servers } from './Servers';
 import { FeaturesPage, featureOn, loadFeatures, useFeatures } from './Features';
 // Le matériel (et three.js, pour ses cartes en 3D) n'est chargé qu'en ouvrant ses pages.
@@ -63,7 +64,7 @@ export function Settings({ path }: { path: string }) {
   const kinds = ['sdi', 'st2110', 'ndi', 'flux', 'dante'];
   const hardware = ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', ...kinds.map((k) => `sources/${k}`), ...kinds.map((k) => `destinations/${k}`)];
   const health = ['ressources', 'journal', 'alertes', 'snmp'];
-  const fixed = [...hardware, ...health, 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  const fixed = [...hardware, ...health, 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
   if (path === 'serveur') page = <Overview apps={apps} />;
   else if (path === 'adresses') page = <Addresses />;
   else if (path === 'https') page = <Https />;
@@ -93,6 +94,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
   else if (path === 'stockage') page = <StoragePage />;
+  else if (path === 'disques') page = <DisksPage />;
   else if (path === 'utilisateurs') page = <Users />;
   else if (path === 'groupes') page = <Groups />;
   else if (path === 'annuaire') page = <Directory />;
@@ -121,7 +123,8 @@ export function Settings({ path }: { path: string }) {
         <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
         <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending || undefined} />
         <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
-        <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage'} onClick={() => navigate('/reglages/stockage')} />
+        <NavItem icon={Disc} label={t('Disks')} on={path === 'disques'} onClick={() => navigate('/reglages/disques')} />
+        <NavItem icon={HardDrive} label={t('Storage servers')} on={path === 'stockage'} onClick={() => navigate('/reglages/stockage')} />
       </div>
       <div>
         <NavSection title={t('Apps')} />

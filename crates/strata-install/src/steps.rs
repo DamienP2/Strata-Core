@@ -379,14 +379,16 @@ fn core_unit() -> String {
 }
 
 const POLKIT_RULE: &str = "// Strata Core : le compte du service relance chrony et ptp4l (Matériel › Horloge), et\n\
-// strata-media (hugepages et ports DPDK du ST 2110), strata-net (adresses IP, Matériel › Réseau).\n\
+// strata-media (hugepages et ports DPDK du ST 2110), strata-net (adresses IP, Matériel › Réseau),\n\
+// strata-disks (agrandir un volume de données, Ce serveur › Disques).\n\
 polkit.addRule(function (action, subject) {\n\
   if (action.id == \"org.freedesktop.systemd1.manage-units\" && subject.user == \"strata\") {\n\
     var unit = action.lookup(\"unit\");\n\
     var verb = action.lookup(\"verb\");\n\
     var ok = verb == \"start\" || verb == \"stop\" || verb == \"restart\";\n\
     if (ok && (unit == \"chrony.service\" || unit == \"strata-ptp4l.service\" || unit == \"strata-media.service\" ||\n\
-        unit == \"strata-net.service\" || unit == \"strata-net-revert.timer\" || unit == \"strata-net-revert.service\")) return polkit.Result.YES;\n\
+        unit == \"strata-net.service\" || unit == \"strata-net-revert.timer\" || unit == \"strata-net-revert.service\" ||\n\
+        unit == \"strata-disks.service\")) return polkit.Result.YES;\n\
   }\n\
 });\n";
 
@@ -405,7 +407,8 @@ const MTL_PKGS: [&str; 5] = ["libnuma1", "libjson-c5", "libxdp1", "libbpf1", "li
 fn system_pkgs(ndi: bool) -> Vec<String> {
     // smbclient, curl et ssh-keyscan : les serveurs de stockage (SMB, FTP, WebDAV, SFTP).
     // nodejs : le moteur JavaScript que yt-dlp demande pour YouTube.
-    let mut pkgs = vec!["chrony", "linuxptp", "ethtool", "polkitd", "ffmpeg", "smbclient", "curl", "openssh-client", "nodejs"];
+    // cloud-guest-utils (growpart) et lvm2 : agrandir un volume de données (Ce serveur › Disques).
+    let mut pkgs = vec!["chrony", "linuxptp", "ethtool", "polkitd", "ffmpeg", "smbclient", "curl", "openssh-client", "nodejs", "cloud-guest-utils", "lvm2"];
     pkgs.extend(MTL_PKGS);
     if ndi {
         pkgs.push("avahi-daemon");
@@ -617,6 +620,11 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     let net = ctx.core_plain(&["net-unit"]).unwrap_or_default();
     if !net.trim().is_empty() {
         ctx.write(paths::NET_UNIT, &net, 0o644)?;
+    }
+    // Agrandir un volume de données (un Core plus ancien n'a pas ce service).
+    let disks = ctx.core_plain(&["disks-unit"]).unwrap_or_default();
+    if !disks.trim().is_empty() {
+        ctx.write(paths::DISKS_UNIT, &disks, 0o644)?;
     }
     // Le Core réécrit ce fichier ; il doit le pouvoir.
     if !ctx.p(paths::CHRONY).exists() {
@@ -973,7 +981,17 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 Ok("arrêté".into())
             }));
             v.push(step("Fichiers du système", false, |ctx, _| {
-                for f in [paths::UNIT, paths::PTP_UNIT, paths::MEDIA_UNIT, paths::NET_UNIT, paths::POLKIT, paths::LINK, paths::CHRONY, paths::SYSCTL] {
+                for f in [
+                    paths::UNIT,
+                    paths::PTP_UNIT,
+                    paths::MEDIA_UNIT,
+                    paths::NET_UNIT,
+                    paths::DISKS_UNIT,
+                    paths::POLKIT,
+                    paths::LINK,
+                    paths::CHRONY,
+                    paths::SYSCTL,
+                ] {
                     let _ = std::fs::remove_file(ctx.p(f));
                 }
                 // Les adresses réglées par Strata : les interfaces reviennent à la configuration d'Ubuntu.

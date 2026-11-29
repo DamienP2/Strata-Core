@@ -44,6 +44,10 @@ enum Cmd {
     NetSetup,
     /// Remet les adresses d'avant le dernier changement (lancé en root, minuteur de 2 min).
     NetRevert,
+    /// Le service strata-disks (posé par l'installateur).
+    DisksUnit,
+    /// Agrandit un volume de données (lancé en root par strata-disks.service).
+    DisksSetup,
     /// Hugepages et ports DPDK pour le ST 2110 (lancé en root par strata-media.service).
     MediaSetup {
         /// Le compte du service, à qui donner les ports DPDK.
@@ -86,6 +90,11 @@ fn main() -> anyhow::Result<()> {
             print!("{}", strata_core_server::hardware::ip::UNIT);
             Ok(())
         }
+        Some(Cmd::DisksUnit) => {
+            print!("{}", strata_core_server::disks::UNIT);
+            Ok(())
+        }
+        Some(Cmd::DisksSetup) => strata_core_server::disks::setup().map_err(|e| anyhow::anyhow!(e)),
         Some(Cmd::NetSetup) => strata_core_server::hardware::ip::setup().map_err(|e| anyhow::anyhow!(e)),
         Some(Cmd::NetRevert) => strata_core_server::hardware::ip::revert().map_err(|e| anyhow::anyhow!(e)),
         Some(Cmd::MediaSetup { user }) => strata_core_server::hardware::media::setup(&user).map_err(|e| anyhow::anyhow!(e)),
