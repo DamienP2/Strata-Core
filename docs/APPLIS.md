@@ -294,6 +294,37 @@ En C ou C++ : `mxlCreateInstance`, `mxlCreateFlowReader` / `mxlCreateFlowWriter`
 `mxlFlowReaderGetGrain`, `mxlFlowWriterOpenGrain` / `mxlFlowWriterCommitGrain` (dépôt
 `dmf-mxl/mxl`). Les applis tournent sous le compte du Core : elles ont accès au domaine.
 
+## Les sources du serveur
+
+Une appli qui regarde « n'importe quelle source » (Strata Probe, Multiview) n'a pas à refaire la
+liste : le Core la donne, avec les flux MXL de chacune. Depuis la machine, sans session (ou un
+administrateur) :
+
+```
+GET $STRATA_CORE_URL/api/sources
+→ {"mxl": "/dev/shm/mxl", "sources": [{"key": "2110in/retour", "label": "Retour", "kind": "2110",
+   "way": "in", "video": "2110/rvid", "audio": ["2110/rson"], "data": "2110/ranc", "onDemand": false}, …]}
+```
+
+- `kind` : `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `mxl` ; `way` : `in` (reçue),
+  `out` (envoyée), `app` (écrite par une autre appli).
+- `video`, `audio`, `data` : les noms des flux MXL ; l'identifiant MXL est `strata_mxl::flow_id(nom)`,
+  ou l'UUID après `uuid:` (un flux d'appli).
+- `onDemand` : une source NDI ou AES67 du réseau, que le Core ne reçoit que si on la regarde.
+
+L'état d'une source, à demander au moins toutes les 20 s tant qu'on la regarde (c'est aussi ce qui
+garde une source `onDemand` reçue) :
+
+```
+GET $STRATA_CORE_URL/api/sources/status?source=2110in/retour
+→ {"source": {…}, "ptp": {…}, "ip": {"flows": [{"id", "name", "essence", "red", "blue", "io": {…}}],
+   "redundant": true}, "receiver": {…}, "stream": {…}, "timecode": "10:02:11:04"}
+```
+
+`ip` (flux ST 2110 : paquets, pertes par réseau, débit, paquets par seconde, délai RTP → arrivée),
+`receiver` (source reçue à la demande), `stream` (flux réseau reçu : débit, EPG, variante HLS) et
+`timecode` (entrée SDI) ne sont là que pour les sources concernées.
+
 ## Les flux réseau (SRT, RTMP, HLS…)
 
 Le Core reçoit et envoie les flux réseau lui-même (*Réglages › Matériel › Flux réseau*, avec

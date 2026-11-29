@@ -198,7 +198,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
 }
 
 /// Une source que la sonde reçoit elle-même : la recevoir (encore) tant qu'on la regarde.
-fn keep_receiving(app: &Shared, src: &Source) {
+pub(crate) fn keep_receiving(app: &Shared, src: &Source) {
     let Some(mxl) = crate::hardware::mxl_of(app) else { return };
     let want = if let Some(name) = src.key.strip_prefix("ndi-in/") {
         ondemand::Want::Ndi(name.to_string())
@@ -927,7 +927,7 @@ async fn state(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
 
 /// Le détail IP d'une source ST 2110 : chaque flux du groupe (paquets, pertes par réseau,
 /// latence de l'émetteur), et l'horloge PTP du serveur.
-fn ip_view(s: &crate::state::AppState, src: &Source) -> Value {
+pub(crate) fn ip_view(s: &crate::state::AppState, src: &Source) -> Value {
     let hw = HardwareConfig::load(&s.data_dir);
     let names: Vec<&String> = src.video.iter().chain(src.audio.iter()).chain(src.data.iter()).collect();
     let flows: Vec<Value> = names

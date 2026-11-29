@@ -30,6 +30,7 @@ pub mod relay;
 pub mod resources;
 pub mod server;
 pub mod snmp;
+pub mod sources_api;
 pub mod sso;
 pub mod state;
 pub mod storage;
