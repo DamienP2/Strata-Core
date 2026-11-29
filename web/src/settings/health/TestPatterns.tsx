@@ -3,7 +3,7 @@
 // un flux MXL pour les applis. Analyseur · reçu : vérifier n'importe quelle source.
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, TvMinimal } from 'lucide-react';
-import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
@@ -93,8 +93,20 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
+/** Santé › Sonde : vérifier n'importe quelle source ou flux. */
+export function ProbePage() {
+  return (
+    <>
+      <PageHead title={t('Probe')} sub={t('Check any source, or any flow an app sends: picture, sound, timing, network.')} />
+      <Suspense fallback={null}>
+        <Probe />
+      </Suspense>
+    </>
+  );
+}
+
+/** Santé › Générateur de mire : des mires (image, son, timecode) vers un flux MXL ou une sortie de test. */
 export function TestPatternsPage() {
-  const [tab, setTab] = useState<'generator' | 'analyzer'>('generator');
   const data = usePoll<View>('/api/testgen', 2000);
   const latest = useRef<View | null>(null);
   latest.current = data;
@@ -118,24 +130,13 @@ export function TestPatternsPage() {
 
   return (
     <>
-      <PageHead title={t('Test patterns and analysis')} sub={t('Send test signals to any output, and check any source.')} />
-      <SubTabs<'generator' | 'analyzer'>
-        items={[
-          { id: 'generator', label: t('Generator · sent'), count: gens.length },
-          { id: 'analyzer', label: t('Probe') },
-        ]}
-        value={tab}
-        onChange={setTab}
-      >
-        {tab === 'generator' && (
-          <button type="button" className="st-btn primary" onClick={() => setEditing({ ...fresh, name: '' })}>
-            <Plus size={14} /> {t('New generator')}
-          </button>
-        )}
-      </SubTabs>
-      {tab === 'generator' && data && !data.mxl && <p className="core-warn">{t('MXL is not available: the test patterns need it.')}</p>}
-      {tab === 'generator' &&
-        (gens.length === 0 ? (
+      <PageHead title={t('Test pattern generator')} sub={t('Test patterns (picture, sound, timecode) as an MXL flow for the apps, or on an output for a test.')}>
+        <button type="button" className="st-btn primary" onClick={() => setEditing({ ...fresh, name: '' })}>
+          <Plus size={14} /> {t('New generator')}
+        </button>
+      </PageHead>
+      {data && !data.mxl && <p className="core-warn">{t('MXL is not available: the test patterns need it.')}</p>}
+      {(gens.length === 0 ? (
           <Empty icon={TvMinimal} text={t('No test pattern generator')} />
         ) : (
           <div className="core-inputs">
@@ -193,11 +194,6 @@ export function TestPatternsPage() {
             })}
           </div>
         ))}
-      {tab === 'analyzer' && (
-        <Suspense fallback={null}>
-          <Probe />
-        </Suspense>
-      )}
       {editing && data && (
         <Editor
           value={editing}

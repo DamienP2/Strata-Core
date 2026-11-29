@@ -1434,4 +1434,7 @@ export const fr: Record<string, string> = {
   'Restarts': 'Redémarrages',
   'Sound channels': 'Canaux de son',
   'The picture as it will go out, at the format of its destination. The test pattern changes as you set it.': 'L’image telle qu’elle partira, au format de sa destination. La mire change à mesure que vous la réglez.',
+  'Check any source, or any flow an app sends: picture, sound, timing, network.': 'Vérifier n’importe quelle source, ou n’importe quel flux envoyé par une appli : image, son, calage, réseau.',
+  'Test pattern generator': 'Générateur de mire',
+  'Test patterns (picture, sound, timecode) as an MXL flow for the apps, or on an output for a test.': 'Des mires (image, son, timecode) en flux MXL pour les applis, ou sur une sortie pour un essai.',
 };
