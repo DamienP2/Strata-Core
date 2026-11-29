@@ -35,6 +35,9 @@ pub struct NdiOutput {
     pub source: String,
     /// Les groupes NDI de la source, séparés par des virgules ; vide : le groupe public.
     pub groups: String,
+    /// L'appli qui a ouvert cette destination (par l'API des applis) ; aucune : réglée ici.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 impl NdiOutput {

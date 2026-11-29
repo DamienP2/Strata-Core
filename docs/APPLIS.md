@@ -156,12 +156,21 @@ GET $STRATA_CORE_URL/api/hardware/shared
 NDI : le Core donne `NDI_CONFIG_DIR` à l'appli qu'il lance ; la bibliothèque NDI y lit l'interface,
 le serveur de découverte et le nom de machine, les mêmes pour toutes les applis.
 
-Destinations NDI : plutôt que d'ouvrir un émetteur NDI elle-même, une appli peut écrire ses images et
-son son dans les flux MXL d'une destination de `ndiOutputs` ; le Core les envoie en NDI (UYVY 8 bits,
-cadencé par NDI, son float plan par plan, calé sur l'image comme pour les flux réseau), avec du noir
-quand rien n'arrive. Une destination peut aussi envoyer un flux du serveur (entrée SDI, ST 2110,
-flux réseau) sans appli. Sans bibliothèque NDI, rien ne part et la page le dit ; le reste du Core
-tourne normalement.
+Destinations NDI : plutôt que d'ouvrir un émetteur NDI elle-même, une appli ouvre une destination
+NDI du Core et écrit ses images et son son dans les flux MXL qu'il lui donne ; le Core les envoie en
+NDI (UYVY 8 bits, cadencé par NDI, son float plan par plan, calé sur l'image comme pour les flux
+réseau), avec du noir quand rien n'arrive. C'est l'appli qui les crée (les Réglages les montrent,
+avec l'appli qui envoie, et peuvent les couper) :
+
+```
+POST   /api/hardware/ndi/app/outputs/<id>   {"app": "livecut", "name": "Programme", "groups": ""}
+       → {"id": "livecut-<id>", "mxlFlow": "…", "audioFlow": "…", "status": {…}}
+GET    /api/hardware/ndi/app/outputs?app=livecut
+DELETE /api/hardware/ndi/app/outputs/<id>?app=livecut
+```
+
+Depuis le serveur lui-même (boucle locale) ou un administrateur ; l'appli doit être active. Sans
+bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne normalement.
 
 ## Le timecode maison
 

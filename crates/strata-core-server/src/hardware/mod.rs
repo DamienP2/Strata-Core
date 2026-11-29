@@ -763,6 +763,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/ndi/sources", get(ndi_sources))
         .route("/api/hardware/ndi/{source}/preview.jpg", get(ndi_preview))
         .route("/api/hardware/ndi/outputs", get(ndi_outputs))
+        .route("/api/hardware/ndi/app/outputs", get(ndi_app_list))
+        .route("/api/hardware/ndi/app/outputs/{id}", axum::routing::post(ndi_app_put).delete(ndi_app_delete))
         .route("/api/hardware/ndi/outputs/{id}/preview.jpg", get(ndi_output_preview))
         .route("/api/hardware/shared", get(shared))
         .route("/api/hardware/inputs", get(inputs))
@@ -1377,6 +1379,143 @@ async fn ndi_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlP
 }
 
 /// Les destinations NDI : réglages, état, et les flux du serveur qu'elles peuvent envoyer.
+// ---------- Les destinations NDI des applis ----------
+//
+// Une appli ouvre elle-même ses sources NDI : elle écrit ses images et son son dans les flux MXL
+// que le Core lui donne, le Core les envoie en NDI. Les Réglages les montrent (état, récepteurs)
+// et peuvent les couper, sans les créer.
+
+#[derive(Deserialize)]
+struct NdiAppQuery {
+    app: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NdiAppOutput {
+    app: String,
+    /// Le nom de la source NDI ; vide : celui de l'appli et l'identifiant.
+    #[serde(default)]
+    name: String,
+    #[serde(default = "yes")]
+    enabled: bool,
+    #[serde(default)]
+    groups: String,
+}
+
+fn ndi_app_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, app: &str) -> ApiResult<()> {
+    if !(guard::this_machine(peer, headers) || admin) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    if !s.apps.get(app).is_some_and(|a| a.active) {
+        return Err(bad(format!("no active app: {app}")));
+    }
+    Ok(())
+}
+
+fn ndi_app_view(s: &Shared, o: &ndi_out::NdiOutput) -> Value {
+    json!({
+        "id": o.id,
+        "name": o.name,
+        "enabled": o.enabled,
+        "groups": o.groups,
+        "mxlFlow": out_flow(&o.flow()).to_string(),
+        "audioFlow": out_flow(&crate::streams::audio_of(&o.flow())).to_string(),
+        "status": s.ndi_outputs.status_of(&o.id),
+    })
+}
+
+async fn ndi_app_list(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    axum::extract::Query(q): axum::extract::Query<NdiAppQuery>,
+) -> ApiResult<Json<Value>> {
+    ndi_app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &q.app)?;
+    let cfg = HardwareConfig::load(&s.data_dir);
+    let list: Vec<Value> = cfg.ndi_outputs.iter().filter(|o| o.app.as_deref() == Some(q.app.as_str())).map(|o| ndi_app_view(&s, o)).collect();
+    Ok(Json(json!({ "outputs": list })))
+}
+
+/// Ouvre (ou change) une source NDI de l'appli : `<appli>-<id>`, ses flux MXL à écrire en retour.
+async fn ndi_app_put(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    UrlPath(id): UrlPath<String>,
+    Json(b): Json<NdiAppOutput>,
+) -> ApiResult<Json<Value>> {
+    ndi_app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &b.app)?;
+    let s2 = s.clone();
+    let v = blocking(move || {
+        let oid = format!("{}-{id}", b.app).to_ascii_lowercase();
+        {
+            let _w = write_lock();
+            let mut cfg = HardwareConfig::load(&s2.data_dir);
+            if let Some(o) = cfg.ndi_outputs.iter().find(|o| o.id == oid) {
+                if o.app.as_deref() != Some(b.app.as_str()) {
+                    return Err(bad(format!("the NDI destination {oid} belongs to someone else")));
+                }
+            }
+            let name = if b.name.trim().is_empty() { format!("{} {id}", b.app) } else { b.name.trim().to_string() };
+            let o = ndi_out::NdiOutput {
+                id: oid.clone(),
+                name,
+                enabled: b.enabled,
+                source: String::new(),
+                groups: b.groups.trim().to_string(),
+                app: Some(b.app.clone()),
+            };
+            match cfg.ndi_outputs.iter_mut().find(|x| x.id == oid) {
+                Some(x) => *x = o,
+                None => cfg.ndi_outputs.push(o),
+            }
+            let (cards, _, _) = decklink::detect();
+            cfg.check(&cards).map_err(bad)?;
+            strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
+                .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
+        }
+        reconcile_inputs(&s2);
+        let cfg = HardwareConfig::load(&s2.data_dir);
+        let o = cfg.ndi_outputs.iter().find(|o| o.id == oid).ok_or_else(|| bad("not saved"))?;
+        Ok::<_, (StatusCode, String)>(ndi_app_view(&s2, o))
+    })
+    .await??;
+    Ok(Json(v))
+}
+
+async fn ndi_app_delete(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    UrlPath(id): UrlPath<String>,
+    axum::extract::Query(q): axum::extract::Query<NdiAppQuery>,
+) -> ApiResult<Json<Value>> {
+    ndi_app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &q.app)?;
+    let s2 = s.clone();
+    blocking(move || {
+        let oid = format!("{}-{id}", q.app).to_ascii_lowercase();
+        {
+            let _w = write_lock();
+            let mut cfg = HardwareConfig::load(&s2.data_dir);
+            let before = cfg.ndi_outputs.len();
+            cfg.ndi_outputs.retain(|o| !(o.id == oid && o.app.as_deref() == Some(q.app.as_str())));
+            if cfg.ndi_outputs.len() == before {
+                return Err((StatusCode::NOT_FOUND, format!("no NDI destination {oid}")));
+            }
+            strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
+                .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
+        }
+        reconcile_inputs(&s2);
+        Ok::<_, (StatusCode, String)>(())
+    })
+    .await??;
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn ndi_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();

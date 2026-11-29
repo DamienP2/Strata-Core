@@ -1472,4 +1472,10 @@ export const fr: Record<string, string> = {
   'Sources': 'Sources',
   'The audio flows sent are set in Destinations › ST 2110.': 'Les flux audio envoyés se règlent dans Destinations › ST 2110.',
   '{name}: the details of the network stream are in Sources › Network streams.': '{name} : le détail du flux réseau est dans Sources › Flux réseau.',
+  'Cut': 'Coupée',
+  'No NDI destination: the apps open their own NDI sources.': 'Aucune destination NDI : les applis ouvrent elles-mêmes leurs sources NDI.',
+  'No network output: the apps open theirs (LiveCut for a live stream, for example).': 'Aucune sortie réseau : les applis ouvrent les leurs (LiveCut pour un direct, par exemple).',
+  'Sent by {app}': 'Envoyée par {app}',
+  'Set by hand (former)': 'Réglée à la main (ancienne)',
+  '{app} can open it again.': '{app} pourra la rouvrir.',
 };

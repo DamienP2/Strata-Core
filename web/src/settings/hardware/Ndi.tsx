@@ -2,8 +2,8 @@
 // réseau NDI et les sources vues (avec leur aperçu). Destinations · envoyées : les flux du serveur
 // que le Core envoie en NDI (celui qu'une appli écrit, ou une entrée SDI, ST 2110, réseau).
 import { useState } from 'react';
-import { Network as NetIcon, Pencil, Plus, Radio, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, SubTabs, Switch, confirmDialog, t, tn } from '@strata/ui';
+import { Network as NetIcon, Radio, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
+import { Badge, Card, Dropdown, Empty, Field, FieldGrid, PageHead, SubTabs, Switch, confirmDialog, t, tn } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { HwSaveBar, useHardware } from './common';
@@ -37,12 +37,10 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const hw = useHardware();
   const [tab0, setTab] = useState<'sources' | 'destinations'>('sources');
   const tab = only ?? tab0;
-  const [editing, setEditing] = useState<NdiOutput | null>(null);
   const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
   if (!hw) return null;
   const [snap, draft] = hw;
   const outs = draft.ndiOutputs ?? [];
-  const newOutput: NdiOutput = { id: '', name: '', enabled: true, source: '', groups: '' };
   return (
     <>
       <PageHead title={only === 'sources' ? t('NDI sources') : only === 'destinations' ? t('NDI destinations') : 'NDI'} sub={snap.ndi.path ? `${t('NDI library')}${snap.ndi.version ? ` · ${snap.ndi.version}` : ''}` : t('NDI library not installed')} />
@@ -53,13 +51,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
         ]}
         value={tab0}
         onChange={setTab}
-      >
-        {tab === 'destinations' && (
-          <button type="button" className="st-btn primary" onClick={() => setEditing(newOutput)}>
-            <Plus size={14} /> {t('New destination')}
-          </button>
-        )}
-      </SubTabs>}
+      />}
 
       {(tab === 'sources' || tab === 'settings') && (
         <>
@@ -100,15 +92,14 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {view?.on && view.sendError && outs.some((o) => o.enabled) && <p className="core-warn">{t('Nothing is sent in NDI: {why}', { why: friendly(view.sendError) })}</p>}
           {view && !view.mxl && outs.length > 0 && <p className="core-warn">{t('MXL is not available: the NDI destinations need it.')}</p>}
           {outs.length === 0 ? (
-            <Empty icon={Send} text={t('No NDI destination')} />
+            <Empty icon={Send} text={t('No NDI destination: the apps open their own NDI sources.')} />
           ) : (
             <div className="core-inputs">
               {outs.map((o) => {
                 const live = view?.outputs.find((x) => x.id === o.id);
                 // Le statut n'est juste que pour ce qui est enregistré (pas un brouillon renommé).
                 const st = live && live.name === o.name ? live.status : null;
-                const src = o.source ? (view?.sources.find((s) => s.flow === o.source)?.label ?? o.source) : t('An app');
-                const sub = [src, st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
+                const sub = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
                 return (
                   <Tile
                     key={o.id || o.name}
@@ -116,7 +107,8 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                     head={
                       <>
                         <strong className="core-input-wire">{o.name}</strong>
-                        {!o.enabled ? <Badge>{t('Off')}</Badge> : stateBadge(st)}
+                        <Badge tone="accent">{o.app ? t('Sent by {app}', { app: o.app }) : t('Set by hand (former)')}</Badge>
+                        {!o.enabled ? <Badge>{t('Cut')}</Badge> : stateBadge(st)}
                       </>
                     }
                     sub={sub}
@@ -133,9 +125,6 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                         )}
                         <span className="core-stream-actions">
                           <Switch checked={o.enabled} onChange={(on) => editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? { ...y, enabled: on } : y))))} />
-                          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditing(o)}>
-                            <Pencil size={14} />
-                          </button>
                           <button
                             type="button"
                             className="st-icon-btn ghost"
@@ -159,24 +148,6 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
         </>
       )}
 
-      {editing && (
-        <OutputEditor
-          value={editing}
-          sources={view?.sources ?? []}
-          taken={outs.filter((o) => o.id !== editing.id).map((o) => o.id)}
-          onClose={() => setEditing(null)}
-          onSave={(v) => {
-            editHw((x) => {
-              const list = [...(x.ndiOutputs ?? [])];
-              const k = editing.id ? list.findIndex((y) => y.id === editing.id) : -1;
-              if (k < 0) list.push(v);
-              else list[k] = v;
-              x.ndiOutputs = list;
-            });
-            setEditing(null);
-          }}
-        />
-      )}
       <HwSaveBar />
     </>
   );
@@ -193,66 +164,6 @@ function stateBadge(st: OutStatus | null | undefined) {
     default:
       return <Badge>{st ? t('Starting…') : t('Not saved')}</Badge>;
   }
-}
-
-/** Un identifiant d'après le nom : « Caméra 2 » → « camera-2 ». */
-function slug(name: string, taken: string[]): string {
-  const base =
-    name
-      .normalize('NFD')
-      .replace(/[̀-ͯ]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 40) || 'ndi';
-  let id = base;
-  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
-  return id;
-}
-
-function OutputEditor({ value, sources, taken, onClose, onSave }: { value: NdiOutput; sources: OutputsView['sources']; taken: string[]; onClose: () => void; onSave: (v: NdiOutput) => void }) {
-  const [v, setV] = useState<NdiOutput>(value);
-  const set = <K extends keyof NdiOutput>(k: K, x: NdiOutput[K]) => setV({ ...v, [k]: x });
-  const name = v.name.trim();
-  const valid = name && !/[()]/.test(name);
-  return (
-    <Modal
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New NDI destination')}
-      icon={<Send size={16} />}
-      onClose={onClose}
-      onSubmit={() => valid && onSave({ ...v, name, id: v.id || slug(name, taken) })}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={!valid}>
-            {t('OK')}
-          </button>
-        </>
-      }
-    >
-      <FieldGrid>
-        <Field label={t('NDI name')} hint={t('Receivers see “MACHINE (name)”. No brackets.')}>
-          <input value={v.name} placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
-        </Field>
-        <Field label={t('What is sent')} group>
-          <Dropdown
-            value={v.source}
-            options={[
-              { value: '', label: t('An app (writes the stream in MXL)') },
-              ...sources.filter((s) => !s.output || s.output !== value.id).map((s) => ({ value: s.flow, label: s.kind === 'app' || s.kind === 'ndi' ? t('Same stream as {name}', { name: s.label }) : s.label })),
-            ]}
-            onChange={(x) => set('source', x)}
-          />
-        </Field>
-        <Field label={t('NDI groups')} hint={t('Separated by commas. Empty: the public group.')}>
-          <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
-        </Field>
-        <Switch checked={v.enabled} onChange={(on) => set('enabled', on)} label={t('Sent')} />
-      </FieldGrid>
-    </Modal>
-  );
 }
 
 function NdiSources() {

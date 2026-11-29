@@ -119,6 +119,8 @@ export interface NdiOutput {
   source: string;
   /** Groupes NDI, séparés par des virgules ; vide : le groupe public. */
   groups: string;
+  /** L'appli qui l'a ouverte (API des applis). */
+  app?: string;
 }
 
 export interface HwConfig {
