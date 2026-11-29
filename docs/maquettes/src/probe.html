@@ -1,0 +1,1162 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strata Probe</title>
+<style>
+/*CSS*/
+
+/* ---------- Maquette de l'appli Probe (préfixe pb-) ---------- */
+:root { --pb-rail: 52px; --pb-left: clamp(480px, 34vw, 660px); --pb-bar: 40px;
+  --s-vp: #fde047; --s-vs: #4ade80; --s-ap: #7dd3fc; --s-as: #f9a8d4; --scope: #36d97a; }
+:root[data-theme='light'] { --s-vp: #a16207; --s-vs: #15803d; --s-ap: #0369a1; --s-as: #be185d; }
+body { background: var(--bg); }
+.pb-app { display: flex; flex-direction: column; height: 100%; }
+.st-topbar { position: relative; }
+.pb-back { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); background: none; border: 0; cursor: pointer; padding: 4px 8px 4px 2px; border-radius: 6px; font-size: 13px; }
+.pb-back:hover { background: var(--panel-2); color: var(--text); }
+.pb-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; pointer-events: none; white-space: nowrap; }
+.pb-title .st-badge { font-weight: 600; }
+.pb-ptp { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-2); padding: 4px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.pb-ptp b { font-family: var(--mono); font-weight: 500; color: var(--text); font-size: 12px; }
+.pb-body { flex: 1; min-height: 0; display: flex; }
+
+/* Rail */
+.pb-rail { width: var(--pb-rail); flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.pb-rail button { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; position: relative; }
+.pb-rail button:hover { background: var(--panel-2); color: var(--text); }
+.pb-rail button.on { background: var(--accent-soft); color: var(--accent-2); }
+.pb-rail button.on::before { content: ''; position: absolute; left: -7px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
+.pb-rail .st-spacer { flex: 1; }
+.pb-rail-sep { width: 24px; height: 1px; background: var(--line); margin: 4px 0; }
+
+/* Vue sonde */
+.pb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pb-split { flex: 1; min-height: 0; display: flex; }
+.pb-left { width: var(--pb-left); flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); min-height: 0; }
+.pb-right { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+
+.pb-lhead { display: flex; align-items: center; gap: 12px; padding: 12px 14px 10px; }
+.pb-lhead h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pb-legs { display: inline-flex; border: 1px solid var(--line-2); border-radius: 7px; overflow: hidden; position: relative; }
+.pb-legs button { border: 0; background: var(--panel-2); color: var(--text-2); padding: 5px 16px; font-size: 12px; cursor: pointer; border-right: 1px solid var(--line-2); }
+.pb-legs button:last-child { border-right: 0; }
+.pb-legs button.on { background: var(--accent-soft); color: var(--accent-2); font-weight: 600; }
+.pb-legs button.live::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--pvw); margin-left: 6px; vertical-align: 1px; }
+.pb-legs button:disabled { opacity: 0.4; cursor: default; }
+
+.pb-band { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 10px; padding: 0 14px 8px; }
+.pb-band > div { min-width: 0; }
+.pb-band label { display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--accent); margin-bottom: 3px; }
+.pb-band label svg { opacity: 0.7; }
+.pb-band .v { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; }
+.pb-chip { font-size: 10.5px; padding: 0 5px; border: 1px solid var(--line-2); border-radius: 4px; color: var(--text-2); line-height: 16px; }
+.pb-chip.hdr { border-color: color-mix(in srgb, var(--warn) 55%, transparent); color: var(--warn); }
+
+.pb-screen { position: relative; display: flex; background: #000; }
+.pb-screen .pic { position: relative; flex: 1; min-width: 0; aspect-ratio: 16 / 9; }
+.pb-screen canvas.pic-c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pb-cc { position: absolute; left: 12%; right: 12%; bottom: 9%; display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; }
+.pb-cc span { background: rgba(0, 0, 0, 0.82); color: #fff; font-family: var(--mono); font-size: 13px; padding: 1px 6px; }
+.pb-lost { position: absolute; inset: 0; display: grid; place-items: center; color: #ff8aa0; font-weight: 600; font-size: 14px; gap: 6px; align-content: center; text-align: center; }
+.pb-lost small { color: #8a90ad; font-weight: 400; font-size: 12px; }
+.pb-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
+.pb-screen:hover .pb-tools { opacity: 1; }
+.pb-tools button { height: 24px; padding: 0 7px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(11, 12, 18, 0.72); color: #e6e8f2; font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.pb-tools button.on { background: rgba(143, 163, 255, 0.85); color: #0b1236; border-color: transparent; }
+
+/* Vumètres verticaux (à droite de l'image et dans l'onglet Son) */
+.pb-meters { display: flex; gap: 6px; padding: 8px 8px 6px 6px; background: #07080c; }
+.pb-scale { position: relative; width: 16px; font-size: 9.5px; color: #8a90ad; font-family: var(--mono); }
+.pb-scale span { position: absolute; right: 2px; transform: translateY(-50%); }
+.pb-bars { display: flex; gap: 2px; }
+.pb-bar { position: relative; width: 6px; background: #161925; border-radius: 1px; overflow: hidden; }
+.pb-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, #22c55e 0%, #22c55e 70%, #d9e04a 84%, #f5a524 92%, #ff3b5c 100%); background-size: 100% var(--h); background-position: bottom; }
+.pb-bar b { position: absolute; left: 0; right: 0; height: 2px; background: #e6e8f2; }
+.pb-meters .pb-lay { font-size: 9.5px; color: #8a90ad; text-align: center; margin-top: 3px; }
+
+.pb-tc { text-align: center; padding: 6px 0 8px; background: #000; }
+.pb-tc span { font-family: var(--mono); font-size: 22px; letter-spacing: 0.02em; color: #e6e8f2; background: #12141d; padding: 1px 10px; border-radius: 4px; }
+.pb-listen { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.pb-listen .who { flex: 1; min-width: 0; font-size: 14px; color: var(--text); }
+.pb-listen .who em { font-style: normal; color: var(--text-3); margin-left: 6px; font-size: 13px; }
+.pb-listen .st-btn { min-height: 34px; }
+.pb-listen .spk { min-width: 120px; justify-content: center; }
+.pb-lfoot { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.pb-mini h3 { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.pb-ev { display: flex; gap: 8px; font-size: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); color: var(--text-2); }
+.pb-ev time { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); flex: none; }
+
+/* Onglets de droite */
+.pb-tabs { display: flex; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+.pb-tabs button { flex: 1; border: 0; background: none; padding: 13px 8px 11px; color: var(--text-2); font-size: 13.5px; font-weight: 500; cursor: pointer; border-bottom: 2px solid transparent; display: inline-flex; justify-content: center; align-items: center; gap: 7px; }
+.pb-tabs button:hover { color: var(--text); }
+.pb-tabs button.on { color: var(--accent-2); border-bottom-color: var(--accent); }
+.pb-tabs .n { font-size: 10.5px; min-width: 16px; padding: 0 4px; line-height: 16px; border-radius: 8px; background: var(--warn-fill); color: #1a1205; font-weight: 700; }
+.pb-sub { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 10px 14px 6px; flex: none; position: relative; }
+.pb-sub .right { position: absolute; right: 14px; top: 10px; display: flex; gap: 8px; align-items: center; }
+.pb-sub .left { position: absolute; left: 14px; top: 10px; display: flex; gap: 8px; align-items: center; }
+.pb-pane { flex: 1; min-height: 0; overflow: auto; padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+
+/* Graphiques empilés (Réseau › Timing) */
+.pb-charts { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.pb-chart { flex: 1; min-height: 64px; display: flex; gap: 0; position: relative; }
+.pb-chart canvas { flex: 1; min-width: 0; height: 100%; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.pb-chart .ax { width: 26px; flex: none; writing-mode: vertical-rl; font-size: 10.5px; color: var(--text-3); text-align: center; white-space: nowrap; overflow: hidden; padding-left: 4px; }
+.pb-sec { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 6px 0 0; }
+.pb-legend { display: flex; justify-content: center; gap: 16px; font-size: 12px; color: var(--text-2); padding: 4px 0 0; flex-wrap: wrap; }
+.pb-legend span { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.pb-legend span.off { opacity: 0.4; }
+.pb-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.pb-legend .txt { color: var(--text-3); cursor: pointer; }
+.pb-tip { position: absolute; pointer-events: none; z-index: 5; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow-tip); padding: 7px 9px; font-size: 11.5px; min-width: 160px; }
+.pb-tip div { display: flex; align-items: center; gap: 6px; }
+.pb-tip div b { margin-left: auto; font-family: var(--mono); font-weight: 500; padding-left: 10px; }
+.pb-tip header { color: var(--text-3); margin-bottom: 4px; font-family: var(--mono); }
+
+/* Instruments plein cadre */
+.pb-scope { flex: 1; min-height: 0; position: relative; background: #050608; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.pb-scope canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pb-scope .ctl { position: absolute; right: 10px; bottom: 8px; display: flex; gap: 10px; align-items: flex-end; }
+.pb-knob { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 9.5px; color: #8a90ad; }
+.pb-knob button { width: 26px; height: 22px; border-radius: 5px; border: 1px solid #323750; background: #181b26; color: #a3a8bf; display: grid; place-items: center; cursor: pointer; }
+.pb-knob button:hover { color: #e6e8f2; }
+.pb-foot { display: flex; justify-content: center; gap: 14px; padding: 8px 0 0; flex: none; }
+
+/* Son */
+.pb-groups { display: flex; gap: 10px; flex: none; align-items: flex-start; }
+.pb-group { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 0 8px; cursor: pointer; }
+.pb-group.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.pb-group header { font-size: 12.5px; font-weight: 600; padding: 7px 12px; text-align: center; border-bottom: 1px solid var(--line); color: var(--text); }
+.pb-group.on header { color: var(--accent-2); }
+.pb-group .pb-meters { background: transparent; padding: 8px 12px 0 8px; }
+.pb-group .pb-bar { width: 14px; background: var(--panel-3); }
+.pb-group .pb-bars { gap: 3px; }
+.pb-chn { display: flex; gap: 3px; margin-left: 22px; padding: 0 12px 0 0; }
+.pb-chn span { width: 14px; font-size: 8.5px; color: var(--text-3); text-align: center; overflow: visible; white-space: nowrap; }
+.pb-solo { display: flex; gap: 3px; margin: 5px 0 0 22px; }
+.pb-solo button { width: 14px; height: 14px; padding: 0; font-size: 8.5px; border-radius: 2px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text-3); cursor: pointer; }
+.pb-solo button.on { background: var(--warn-fill); color: #1a1205; border-color: transparent; }
+.pb-lay2 { margin: 4px 0 0 22px; font-size: 10px; color: var(--text-3); text-align: center; border-top: 1px solid var(--line-2); padding-top: 2px; }
+.pb-apanel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pb-apanel > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.pb-apanel > header h2 { margin: 0; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.pb-apanel .body { flex: 1; min-height: 0; padding: 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+.pb-facts { display: flex; gap: 36px; flex-wrap: wrap; }
+.pb-facts div { display: flex; flex-direction: column; gap: 2px; }
+.pb-facts label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.pb-facts span { font-size: 13px; }
+.pb-insts { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+.pb-inst { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.pb-inst h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.pb-inst h4 small { display: block; font-size: 9.5px; font-weight: 500; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; text-align: center; }
+.pb-inst canvas { display: block; }
+.pb-loud { display: flex; gap: 12px; align-items: center; }
+.pb-loud .read { display: flex; flex-direction: column; gap: 8px; min-width: 116px; }
+.pb-loud .read label { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.pb-loud .read b { font-family: var(--mono); font-size: 22px; font-weight: 500; color: var(--t-green); display: flex; align-items: baseline; gap: 6px; }
+.pb-loud .read b small { font-size: 10px; color: var(--text-3); line-height: 1.15; }
+.pb-loud .wins { display: flex; flex-direction: column; gap: 4px; }
+
+/* Synchro AV */
+.pb-sync { width: 100%; border-collapse: collapse; font-size: 12px; }
+.pb-sync th { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); text-align: left; padding: 6px 8px; }
+.pb-sync td { padding: 0 8px; height: 30px; border-top: 1px solid var(--line); color: var(--text-2); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+.pb-sync td.src { font-family: var(--font); font-size: 12px; color: var(--text); border-left: 3px solid var(--c); }
+.pb-sync td.tl { width: 62%; position: relative; padding: 0; }
+.pb-sync .axis { position: relative; height: 22px; }
+.pb-sync .axis span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--text-3); top: 4px; }
+.pb-sync .grid { position: absolute; inset: 0; background-image: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 10%); }
+.pb-sync .zero { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-3); left: 50%; }
+.pb-mark { position: absolute; top: 50%; transform: translate(-100%, -50%); background: color-mix(in srgb, var(--pvw-fill) 82%, black); color: #fff; font-size: 11px; font-family: var(--mono); padding: 1px 8px 1px 6px; border-radius: 4px 0 0 4px; white-space: nowrap; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%); padding-right: 12px; }
+.pb-mark.lead { transform: translate(0, -50%); border-radius: 0 4px 4px 0; clip-path: polygon(7px 0, 100% 0, 100% 100%, 7px 100%, 0 50%); padding: 1px 6px 1px 12px; }
+.pb-mark.warn { background: color-mix(in srgb, var(--warn-fill) 85%, black); }
+.pb-mark.anc { background: #4f63e6; }
+
+/* Cartes d'état */
+.pb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.pb-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 12.5px; }
+.pb-kv dt { color: var(--text-3); }
+.pb-kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.pb-big { display: flex; align-items: baseline; gap: 8px; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pb-big small { font-size: 12px; font-weight: 500; color: var(--text-3); }
+
+/* Barre des sources */
+.pb-srcbar { height: var(--pb-bar); flex: none; display: flex; align-items: stretch; border-top: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
+.pb-srcbar button.s { border: 0; background: none; color: var(--text-2); padding: 0 16px; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; border-top: 2px solid transparent; }
+.pb-srcbar button.s:hover { background: var(--panel-2); color: var(--text); }
+.pb-srcbar button.s.on { background: var(--panel-3); color: var(--accent-2); border-top-color: var(--accent); }
+.pb-srcbar button.s small { font-size: 10px; color: var(--text-3); font-weight: 600; letter-spacing: 0.04em; }
+.pb-srcbar .add { border: 0; background: none; color: var(--text-3); padding: 0 12px; cursor: pointer; display: grid; place-items: center; }
+.pb-srcbar .add:hover { color: var(--text); background: var(--panel-2); }
+
+/* Choix d'une source (façon LiveCut) */
+.pb-pop { position: fixed; z-index: 60; width: 380px; max-height: 70vh; display: flex; flex-direction: column; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-float); }
+.pb-pop .search { padding: 10px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; color: var(--text-3); }
+.pb-pop .search input { flex: 1; border: 0; background: none; padding: 4px 0; }
+.pb-pop .list { overflow: auto; padding: 6px; }
+.pb-pop h5 { margin: 8px 8px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-3); }
+.pb-pop .opt { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.pb-pop .opt:hover { background: var(--panel-3); }
+.pb-pop .opt .ico { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: var(--panel-3); color: var(--accent-2); flex: none; }
+.pb-pop .opt .t { flex: 1; min-width: 0; }
+.pb-pop .opt .t b { display: block; font-weight: 500; font-size: 13px; }
+.pb-pop .opt .t small { color: var(--text-3); font-size: 11.5px; }
+.pb-pop .opt .pin { color: var(--accent-2); }
+
+/* Mosaïque */
+.pb-mosaic { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; align-content: start; }
+.pb-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer; }
+.pb-tile:hover { border-color: var(--line-2); }
+.pb-tile.bad { border-color: color-mix(in srgb, var(--live) 60%, transparent); }
+.pb-tile .img { display: flex; background: #000; }
+.pb-tile .img canvas { flex: 1; min-width: 0; aspect-ratio: 16 / 9; display: block; }
+.pb-tile .img .pb-meters { padding: 6px 5px; gap: 0; }
+.pb-tile .img .pb-bar { width: 4px; }
+.pb-tile footer { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12.5px; }
+.pb-tile footer b { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Pages simples (historique, réglages) */
+.pb-page { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
+.pb-page h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.pb-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* Générateur */
+.pb-gens { display: flex; flex-direction: column; gap: 6px; }
+.pb-gen { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
+.pb-gen.on { border-color: var(--accent); background: var(--accent-soft); }
+.pb-gen .t { flex: 1; min-width: 0; }
+.pb-gen .t b { display: block; font-weight: 600; font-size: 13px; }
+.pb-gen .t small { color: var(--text-3); font-size: 11.5px; }
+.pb-ov { position: absolute; border: 1.5px dashed var(--accent); border-radius: 3px; cursor: move; }
+.pb-ov.sel { border-style: solid; background: rgba(143, 163, 255, 0.08); }
+.pb-ov .h { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px; background: var(--accent); cursor: nwse-resize; }
+.pb-ov .lbl { position: absolute; left: -1px; top: -18px; font-size: 10px; background: var(--accent); color: var(--on-accent); padding: 0 5px; border-radius: 3px 3px 0 0; white-space: nowrap; }
+.pb-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+.pb-line { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 12px; min-height: 32px; }
+.pb-line > label { color: var(--text-2); font-size: 12.5px; }
+.pb-line select, .pb-line input:not([type='checkbox']) { width: 100%; min-height: 32px; }
+.pb-patterns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pb-patterns button { border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 6px; cursor: pointer; color: var(--text-2); font-size: 11.5px; display: flex; flex-direction: column; gap: 5px; }
+.pb-patterns button.on { border-color: var(--accent); color: var(--accent-2); background: var(--accent-soft); }
+.pb-patterns canvas { width: 100%; aspect-ratio: 16 / 9; border-radius: 4px; display: block; }
+.pb-note { font-size: 11.5px; color: var(--text-3); display: flex; gap: 6px; align-items: flex-start; }
+.pb-note svg { flex: none; margin-top: 1px; }
+
+/* Bandeau de la maquette */
+.mk-ribbon { position: fixed; right: 10px; bottom: 50px; z-index: 80; font-size: 11px; color: var(--text-3); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="mk-ribbon">Maquette Strata Probe : données simulées</div>
+<script>
+const ICONS = /*ICONS*/{};
+const F_PATH = '/*F*/';
+const ic = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+/* ---------- Données simulées ---------- */
+const CH51 = ['L', 'R', 'C', 'LFE', 'Ls', 'Rs'];
+const CH71 = ['L', 'R', 'C', 'LFE', 'Lss', 'Rss', 'Lrs', 'Rrs'];
+const SOURCES = [
+  { id: 'lip', name: 'Mire Lipsync', kind: '2110', video: '2110 1080i50', chips: ['Rec. 709', 'SDR'], audio: '2110 6 can. 48 kHz', anc: '2110 TC, CC, AFD', groups: [{ name: 'Mire Lipsync', ch: CH51, lay: '5.1' }], st: 'ok', legs: true, pattern: 'dial', cc: true },
+  { id: 'cam1', name: 'Caméra 1', kind: 'SDI', video: 'SDI 1080i50', chips: ['Rec. 709', 'SDR'], audio: 'SDI 8 can. 48 kHz', anc: 'SDI TC', groups: [{ name: 'Micros 1-2', ch: ['1', '2'], lay: 'stéréo' }, { name: 'Ambiance 3-8', ch: ['3', '4', '5', '6', '7', '8'], lay: '6 mono' }], st: 'ok', legs: false, pattern: 'scene' },
+  { id: 'cam2', name: 'Caméra 2', kind: 'SDI', video: 'SDI 1080i50', chips: ['Rec. 709', 'SDR'], audio: 'SDI 2 can. 48 kHz', anc: 'SDI TC', groups: [{ name: 'Caméra 2', ch: ['L', 'R'], lay: 'stéréo' }], st: 'warn', legs: false, pattern: 'scene2' },
+  { id: 'hdr', name: 'Retour HDR PQ', kind: '2110', video: '2110 2160p50', chips: ['Rec. 2020', 'HDR PQ'], audio: '2110 8 can. 48 kHz', anc: '2110 TC', groups: [{ name: 'Retour HDR', ch: CH71, lay: '7.1' }], st: 'ok', legs: true, pattern: 'hdr' },
+  { id: 'xs', name: 'JPEG XS 4K', kind: '2110-22', video: 'JPEG XS 2160p50', chips: ['Rec. 709', 'SDR'], audio: '2110 2 can. 48 kHz', anc: '—', groups: [{ name: 'JPEG XS', ch: ['L', 'R'], lay: 'stéréo' }], st: 'ok', legs: true, pattern: 'bars' },
+  { id: 'info', name: 'Chaîne info', kind: 'UDP', video: 'TS H.264 1080i50', chips: ['Rec. 709', 'SDR'], audio: 'TS AAC 2 can. 48 kHz', anc: 'TS EPG', groups: [{ name: 'Chaîne info', ch: ['L', 'R'], lay: 'stéréo' }], st: 'ok', legs: false, pattern: 'scene', epg: true },
+  { id: 'ndi', name: 'Régie NDI', kind: 'NDI', video: 'NDI 1080p50', chips: ['Rec. 709', 'SDR'], audio: 'NDI 2 can. 48 kHz', anc: '—', groups: [{ name: 'Régie NDI', ch: ['L', 'R'], lay: 'stéréo' }], st: 'ok', legs: false, pattern: 'ramp' },
+  { id: 'hls', name: 'Replay HLS', kind: 'HLS', video: 'HLS H.264 720p50', chips: ['Rec. 709', 'SDR'], audio: 'HLS AAC 2 can. 48 kHz', anc: '—', groups: [{ name: 'Replay HLS', ch: ['L', 'R'], lay: 'stéréo' }], st: 'bad', legs: false, pattern: 'lost' },
+];
+// Toutes les sources que le Core propose (le « + » de la barre du bas).
+const CORE = {
+  'ST 2110': [['Mire Lipsync', '1080i50 · 5.1 · ANC'], ['Retour HDR PQ', '2160p50 · 7.1'], ['JPEG XS 4K', '2160p50 · stéréo'], ['Plateau B', '1080i50 · stéréo'], ['Retour régie 2', '1080i50 · 16 can.']],
+  'SDI': [['Caméra 1', 'Carte 1 · entrée 1'], ['Caméra 2', 'Carte 1 · entrée 2'], ['Caméra 3', 'Carte 1 · entrée 3']],
+  'NDI': [['Régie NDI', 'REGIE-PC (Sortie 1)'], ['Habillage', 'CG-01 (Programme)']],
+  'Flux réseau': [['Chaîne info', 'UDP 239.1.1.10:5000'], ['Replay HLS', 'HLS · master.m3u8'], ['Contribution SRT', 'SRT · écoute :9000']],
+  'Dante / AES67': [['Console son', '8 can. · 48 kHz']],
+};
+const KIND_ICON = { '2110': 'network', '2110-22': 'network', 'SDI': 'cable', 'NDI': 'radio', 'UDP': 'globe', 'HLS': 'globe', 'ST 2110': 'network', 'Flux réseau': 'globe', 'Dante / AES67': 'audio-lines' };
+
+const S = { view: 'probe', tab: 'audio', sub: { network: 'timing', video: 'waveform', audio: 'audio', anc: 'list' }, src: 'lip', leg: 'auto', mute: false, dim: false, solo: new Set(), group: 0, range: '30s', hidden: new Set(), wfScale: 'IRE', wfMode: 'Y', loudWin: '30 s', gen: 0, genTab: 'image', ovSel: 0, theme: 'dark', hover: null, pattern: 'syncdial' };
+const src = () => SOURCES.find((s) => s.id === S.src);
+
+/* ---------- Horloge, timecode, son simulés ---------- */
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+function tc(now) {
+  const d = new Date(now);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}:${pad(Math.floor(d.getMilliseconds() / 40))}`;
+}
+// Un bip par seconde, au passage de l'aiguille en haut du cadran.
+const beep = (now) => now % 1000 < 80;
+const lv = {}; // niveaux par canal : { v, peak, t }
+function level(key, i, now, base) {
+  const o = (lv[key + i] ||= { v: -60, peak: -60, pt: 0 });
+  const s = src();
+  let target;
+  if (s.pattern === 'lost') target = -90;
+  else if (s.pattern === 'dial') target = beep(now) ? -18 + (i === 3 ? -6 : 0) : -60;
+  else target = base - 4 + 10 * Math.sin(now / (700 + i * 130) + i) * Math.sin(now / 2300 + i * 2) + (Math.random() - 0.5) * 5;
+  o.v = target > o.v ? target : Math.max(target, o.v - 0.35); // montée franche, retombée lente
+  if (o.v > o.peak || now - o.pt > 1500) { o.peak = o.v; o.pt = now; }
+  return o;
+}
+const dbToFrac = (db) => Math.max(0, Math.min(1, 1 - -db / 60));
+
+/* ---------- Images (mires et scènes simulées) ---------- */
+function drawPattern(ctx, w, h, kind, now, opts = {}) {
+  ctx.save();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  if (kind === 'lost') { ctx.restore(); return; }
+  if (kind === 'dial' || kind === 'syncdial' || kind === 'bars75' || kind === 'bars') {
+    const bars = kind === 'bars' ? ['#ebebeb', '#ebeb10', '#10ebeb', '#10eb10', '#eb10eb', '#eb1010', '#1010eb'] : ['#bfbfbf', '#bfbf10', '#10bfbf', '#10bf10', '#bf10bf', '#bf1010', '#1010bf'];
+    const bw = w / 7;
+    bars.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(Math.floor(i * bw), 0, Math.ceil(bw), h * 0.67); });
+    ['#1010bf', '#101010', '#bf10bf', '#101010', '#10bfbf', '#101010', '#bfbfbf'].forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(Math.floor(i * bw), h * 0.67, Math.ceil(bw), h * 0.08); });
+    const g = ctx.createLinearGradient(0, 0, w, 0);
+    g.addColorStop(0, '#000'); g.addColorStop(1, '#fff');
+    ctx.fillStyle = g; ctx.fillRect(0, h * 0.75, w * 0.72, h * 0.12);
+    ctx.fillStyle = '#101010'; ctx.fillRect(w * 0.72, h * 0.75, w * 0.28, h * 0.25);
+    ['#050505', '#101010', '#1c1c1c'].forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(w * (0.76 + i * 0.07), h * 0.8, w * 0.06, h * 0.14); });
+    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0, h * 0.87, w * 0.72, h * 0.13);
+  }
+  if (kind === 'dial' || kind === 'syncdial') drawDial(ctx, w * 0.33, h * 0.5, h * 0.36, now);
+  if (kind === 'scene' || kind === 'scene2') {
+    const sky = ctx.createLinearGradient(0, 0, 0, h * 0.55);
+    sky.addColorStop(0, kind === 'scene' ? '#5d8fc9' : '#c98a5d'); sky.addColorStop(1, kind === 'scene' ? '#cfe2f2' : '#f2dccf');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h * 0.55);
+    ctx.fillStyle = '#fff6d0'; ctx.beginPath(); ctx.arc(w * 0.78, h * 0.18, h * 0.07, 0, 7); ctx.fill();
+    for (let k = 0; k < 3; k++) {
+      ctx.fillStyle = ['#3c6b3a', '#2f5a2e', '#22461f'][k];
+      ctx.beginPath(); ctx.moveTo(0, h);
+      for (let x = 0; x <= w; x += 8) ctx.lineTo(x, h * (0.42 + k * 0.06) + Math.sin(x / w * (5 + k * 3) + k) * h * 0.05);
+      ctx.lineTo(w, h); ctx.fill();
+    }
+    const water = ctx.createLinearGradient(0, h * 0.66, 0, h);
+    water.addColorStop(0, '#2c5578'); water.addColorStop(1, '#0d2236');
+    ctx.fillStyle = water; ctx.fillRect(0, h * 0.66, w, h * 0.34);
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1;
+    for (let r = 0; r < 14; r++) {
+      const y = h * 0.68 + r * h * 0.024, off = (now / 40 + r * 37) % w;
+      ctx.beginPath(); ctx.moveTo(off - 60, y); ctx.lineTo(off, y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo((off + w / 2) % w - 40, y + 3); ctx.lineTo((off + w / 2) % w, y + 3); ctx.stroke();
+    }
+    // un bateau qui avance
+    const bx = ((now / 30) % (w + 120)) - 60;
+    ctx.fillStyle = '#e8e2d0'; ctx.fillRect(bx, h * 0.7, w * 0.08, h * 0.03);
+    ctx.fillStyle = '#7a2a1a'; ctx.fillRect(bx + w * 0.02, h * 0.63, w * 0.006, h * 0.07);
+  }
+  if (kind === 'hdr') {
+    const g = ctx.createRadialGradient(w * 0.5, h * 0.5, 0, w * 0.5, h * 0.5, w * 0.6);
+    g.addColorStop(0, '#9fe8ff'); g.addColorStop(0.25, '#2a6fd6'); g.addColorStop(1, '#060a24');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    ctx.lineWidth = 1;
+    for (let k = 0; k < 60; k++) {
+      ctx.strokeStyle = `rgba(${150 + k * 1.5},${200 + (k % 5) * 10},255,${0.12 + (k % 7) * 0.03})`;
+      ctx.beginPath();
+      for (let a = 0; a < 6.3; a += 0.1) {
+        const r = (0.1 + k * 0.012) * w * (1 + 0.15 * Math.sin(a * 3 + now / 900 + k));
+        const x = w / 2 + Math.cos(a + now / 4000) * r, y = h / 2 + Math.sin(a + now / 4000) * r * 0.55;
+        a === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+  if (kind === 'ramp') {
+    for (let i = 0; i < 4; i++) {
+      const g = ctx.createLinearGradient(0, 0, w, 0);
+      g.addColorStop(0, '#000'); g.addColorStop(1, ['#fff', '#f00', '#0f0', '#00f'][i]);
+      ctx.fillStyle = g; ctx.fillRect(0, (i * h) / 4, w, h / 4);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(w * 0.06, h * 0.06, w * 0.3, h * 0.12);
+    ctx.fillStyle = '#fff'; ctx.font = `600 ${h * 0.06}px Inter`; ctx.fillText('RÉGIE-PC', w * 0.08, h * 0.145);
+  }
+  // Incrustations du générateur (texte, horloge, infos)
+  if (opts.overlays) {
+    for (const o of opts.overlays) {
+      const x = o.x * w, y = o.y * h, fs = o.size * h;
+      const text = o.kind === 'clock' ? tc(now) : o.kind === 'info' ? '1080i50 SDR · YCbCr 4:2:2 10 bits · 48 kHz 24 bits' : o.text;
+      ctx.font = `${o.kind === 'clock' ? '500' : '600'} ${fs}px ${o.kind === 'clock' ? 'ui-monospace, monospace' : 'Inter'}`;
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(x, y, tw + fs * 0.6, fs * 1.35);
+      ctx.fillStyle = '#fff'; ctx.fillText(text, x + fs * 0.3, y + fs * 1.02);
+      o._w = (tw + fs * 0.6) / w; o._h = (fs * 1.35) / h;
+    }
+  }
+  ctx.restore();
+}
+// Le cadran de synchro (dessin propre à Strata) : l'aiguille fait un tour de -500 à +500 ms ;
+// le bip sonne quand elle passe en haut, où le secteur s'allume.
+function drawDial(ctx, cx, cy, R, now) {
+  const ms = now % 1000, rel = ms < 500 ? ms : ms - 1000;
+  const a0 = -Math.PI / 2;
+  ctx.save();
+  ctx.fillStyle = '#0c0d12'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+  // graduations : -500 → +500 ms sur 300°
+  const span = (Math.PI * 5) / 6;
+  ctx.strokeStyle = '#e6e8f2';
+  for (let t = -500; t <= 500; t += 20) {
+    const a = a0 + (t / 500) * span, long = t % 100 === 0;
+    ctx.lineWidth = long ? 2 : 1;
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * R * (long ? 0.8 : 0.86), cy + Math.sin(a) * R * (long ? 0.8 : 0.86)); ctx.lineTo(cx + Math.cos(a) * R * 0.94, cy + Math.sin(a) * R * 0.94); ctx.stroke();
+  }
+  ctx.fillStyle = '#a3a8bf'; ctx.font = `600 ${R * 0.075}px Inter`; ctx.textAlign = 'center';
+  ctx.fillText('SON EN AVANCE', cx - R * 0.4, cy + R * 0.5);
+  ctx.fillText('SON EN RETARD', cx + R * 0.4, cy + R * 0.5);
+  // secteur du bip
+  const flash = Math.abs(rel) < 40;
+  ctx.fillStyle = flash ? '#8fa3ff' : '#1f2331';
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R * 0.74, a0 - 0.18, a0 + 0.18); ctx.fill();
+  // disque central
+  ctx.fillStyle = flash ? '#ffffff' : '#bfbfbf'; ctx.beginPath(); ctx.arc(cx, cy, R * 0.3, 0, 7); ctx.fill();
+  ctx.fillStyle = '#0c0d12'; ctx.font = `800 ${R * 0.13}px Inter`; ctx.fillText('STRATA', cx, cy + R * 0.045);
+  // aiguille
+  const a = a0 + (rel / 500) * span;
+  ctx.strokeStyle = '#ff3b5c'; ctx.lineWidth = Math.max(2, R * 0.025);
+  ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * R * 0.32, cy + Math.sin(a) * R * 0.32); ctx.lineTo(cx + Math.cos(a) * R * 0.95, cy + Math.sin(a) * R * 0.95); ctx.stroke();
+  ctx.restore();
+}
+const PROBE_OVERLAYS = [
+  { kind: 'text', text: 'Mire de synchro AV', x: 0.56, y: 0.47, size: 0.045 },
+  { kind: 'text', text: '1080i50', x: 0.56, y: 0.535, size: 0.045 },
+  { kind: 'clock', x: 0.56, y: 0.61, size: 0.045 },
+  { kind: 'info', x: 0.02, y: 0.03, size: 0.03 },
+];
+
+/* ---------- Gabarit ---------- */
+function brand() {
+  return `<div class="st-brand"><span class="st-brand-lockup"><svg class="st-brand-f-lead" viewBox="93.8 -0.2 52.3 52.95" width="23.7" height="24" aria-hidden="true"><path fill="currentColor" d="${F_PATH}"/></svg><span class="st-brand-name">Strata</span><span class="st-brand-module">Probe</span></span></div>`;
+}
+const RAIL = [['probe', 'monitor', 'Sonde'], ['mosaic', 'layout-grid', 'Mosaïque'], ['gen', 'radio-tower', 'Générateur de mire'], ['history', 'history', 'Historique']];
+function shell() {
+  const s = src();
+  const title = S.view === 'probe' ? `<span class="st-dot ${s.st}"></span>${esc(s.name)}<span class="st-badge">${s.kind}</span>` : { mosaic: 'Mosaïque', gen: 'Générateur de mire', history: 'Historique', settings: 'Réglages' }[S.view];
+  return `<div class="pb-app">
+  <nav class="st-topbar">${brand()}
+    ${S.view === 'probe' ? `<button class="pb-back" data-view="mosaic">${ic('chevron-left')} Sources</button>` : ''}
+    <div class="pb-title">${title}</div>
+    <div class="st-spacer"></div>
+    <span class="pb-ptp" title="Horloge PTP du Core">${ic('clock', 13)} PTP verrouillé <b id="ptp-tc">--:--:--:--</b></span>
+    <button class="st-icon-btn ghost" data-theme title="Thème">${ic(S.theme === 'dark' ? 'sun' : 'moon')}</button>
+    <button class="st-user-btn named"><span class="st-avatar">DP</span><span class="st-user-name">damien</span></button>
+  </nav>
+  <div class="pb-body">
+    <aside class="pb-rail">${RAIL.map(([v, i, t]) => `<button class="${S.view === v ? 'on' : ''}" data-view="${v}" title="${t}">${ic(i, 19)}</button>`).join('')}
+      <div class="st-spacer"></div><div class="pb-rail-sep"></div>
+      <button class="${S.view === 'settings' ? 'on' : ''}" data-view="settings" title="Réglages">${ic('wrench', 18)}</button>
+    </aside>
+    <main class="pb-main">${main()}</main>
+  </div></div>`;
+}
+function main() {
+  if (S.view === 'probe') return `<div class="pb-split"><section class="pb-left">${leftCol()}</section><section class="pb-right">${rightCol()}</section></div>${srcBar()}`;
+  if (S.view === 'mosaic') return mosaic() + srcBar();
+  if (S.view === 'gen') return genView();
+  if (S.view === 'history') return history();
+  return settings();
+}
+
+/* ---------- Colonne de gauche : image, bandeau, vumètres, écoute ---------- */
+function metersHTML(id, chans, opts = {}) {
+  const ticks = [0, 6, 12, 20, 30, 40, 50, 60];
+  return `<div class="pb-meters" ${opts.style || ''}><div><div style="display:flex;gap:4px;height:${opts.h || '100%'}">
+    <div class="pb-scale">${ticks.map((t) => `<span style="top:${(t / 60) * 100}%">${t}</span>`).join('')}</div>
+    <div class="pb-bars" data-meters="${id}" data-n="${chans}">${Array.from({ length: chans }, () => '<div class="pb-bar"><i></i><b></b></div>').join('')}</div>
+  </div>${opts.lay ? `<div class="pb-lay">${opts.lay}</div>` : ''}</div></div>`;
+}
+function leftCol() {
+  const s = src();
+  const g = s.groups[S.group] || s.groups[0];
+  const nch = s.groups.reduce((n, x) => n + x.ch.length, 0);
+  const legs = s.legs ? ['auto', 'Auto', 'primary', 'Primaire', 'secondary', 'Secondaire'] : ['auto', 'Auto'];
+  return `<div class="pb-lhead"><h1>${esc(s.name)}</h1>
+    <div class="pb-legs" title="Patte reçue (ST 2022-7)">${[['auto', 'Auto'], ['primary', 'Primaire'], ['secondary', 'Secondaire']].map(([k, l]) => `<button data-leg="${k}" class="${S.leg === k ? 'on' : ''} ${s.legs && k !== 'auto' ? 'live' : ''}" ${!s.legs && k !== 'auto' ? 'disabled' : ''}>${l}</button>`).join('')}</div></div>
+  <div class="pb-band">
+    <div><label>Vidéo ${ic('info', 11)}</label><div class="v"><span class="st-dot ${s.st === 'bad' ? 'bad' : 'ok'}"></span>${s.video}${s.chips.map((c) => `<span class="pb-chip ${/HDR/.test(c) ? 'hdr' : ''}">${c}</span>`).join('')}</div></div>
+    <div><label>Son ${ic('info', 11)}</label><div class="v"><span class="st-dot ${s.st === 'bad' ? 'bad' : 'ok'}"></span>${s.audio}</div></div>
+    <div><label>Anc. ${ic('info', 11)}</label><div class="v">${s.anc === '—' ? '<span style="color:var(--text-3)">—</span>' : `<span class="st-dot ok"></span>${s.anc}`}</div></div>
+  </div>
+  <div class="pb-screen st-dark">
+    <div class="pic"><canvas class="pic-c" id="pic"></canvas>
+      ${s.cc ? '<div class="pb-cc" id="cc"></div>' : ''}
+      ${s.pattern === 'lost' ? '<div class="pb-lost">' + ic('circle-alert', 22) + 'Signal perdu<small>Liste de lecture injoignable depuis 00:41</small></div>' : ''}
+      <div class="pb-tools"><button title="Ramène une source HDR sur un écran SDR">T.Map</button><button>F.Color</button><button>LUT</button><button class="on">CC</button><button title="Plein écran">${ic('maximize-2', 12)}</button></div>
+    </div>
+    ${metersHTML('pic', nch, { lay: s.groups.length > 1 ? nch + ' can.' : g.lay })}
+  </div>
+  ${s.pattern === 'dial' ? '<div class="pb-tc st-dark"><span id="anc-tc">--:--:--:--</span></div>' : ''}
+  <div class="pb-listen">
+    <div class="who">${esc(g.name)}<em>${g.ch.length > 2 ? `1-${g.ch.length} (${g.lay})` : g.ch.length === 2 ? '1+2' : '1'}</em></div>
+    <button class="st-btn ${S.dim ? 'on' : ''}" data-dim>DIM</button>
+    <button class="st-btn spk ${S.mute ? '' : 'on'}" data-mute title="${S.mute ? 'Écouter' : 'Couper le son'}">${ic(S.mute ? 'volume-x' : 'volume-2', 18)}</button>
+  </div>
+  <div class="pb-lfoot">${leftFoot()}</div>`;
+}
+// Sous l'écoute : l'EPG des flux TS, les sous-titres, sinon les derniers événements de la source.
+function leftFoot() {
+  const s = src();
+  let h = '';
+  if (s.epg) h += `<div class="pb-mini"><h3>${ic('tv', 12)} EPG · Chaîne info</h3>
+    <div class="pb-ev"><time>13:00</time><span style="color:var(--text)"><b>Le journal</b> · en cours, jusqu'à 13:30</span></div>
+    <div class="pb-ev"><time>13:30</time><span>Le débat · suivant</span></div></div>`;
+  h += `<div class="pb-mini"><h3>${ic('bell', 12)} Derniers événements</h3>${(EVENTS[s.id] || EVENTS.def).slice(0, 4).map((e) => `<div class="pb-ev"><time>${e[0]}</time><span class="st-badge ${e[1]}">${{ ok: 'Retour', warn: 'Alerte', bad: 'Erreur', '': 'Info' }[e[1]]}</span><span>${e[2]}</span></div>`).join('')}</div>`;
+  return h;
+}
+const EVENTS = {
+  lip: [['11:24:02', 'ok', 'Patte secondaire revenue'], ['11:23:58', 'warn', 'Patte secondaire : 12 paquets perdus (récupérés par 2022-7)'], ['10:02:11', '', 'Sous-titres CEA-608 détectés'], ['09:58:40', '', 'Réception démarrée']],
+  cam2: [['11:20:15', 'warn', 'Son : silence sur les canaux 1-2 depuis 30 s'], ['11:01:03', '', 'Format : 1080i50']],
+  hls: [['00:41:12', 'bad', 'Liste de lecture injoignable (HTTP 503)'], ['00:40:55', 'warn', 'Variante 720p : segments en retard']],
+  def: [['09:58:40', '', 'Réception démarrée'], ['09:58:41', 'ok', 'Signal présent']],
+};
+
+/* ---------- Colonne de droite ---------- */
+const TABS = [['status', 'État'], ['network', 'Réseau'], ['packets', 'Flux de paquets'], ['video', 'Vidéo'], ['audio', 'Son'], ['anc', 'Ancillaire']];
+function rightCol() {
+  const s = src();
+  const warn = s.st === 'warn' || s.st === 'bad' ? 1 : 0;
+  return `<div class="pb-tabs">${TABS.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}${k === 'status' && warn ? '<span class="n">1</span>' : ''}</button>`).join('')}</div>${tabBody()}`;
+}
+function seg(key, opts, cur, cls = '') {
+  return `<div class="st-segmented ${cls}">${opts.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-set="${key}" data-val="${k}">${l}</button>`).join('')}</div>`;
+}
+function tabsRow(key, opts) {
+  return `<div class="st-tabs">${opts.map(([k, l]) => `<button class="${S.sub[key] === k ? 'on' : ''}" data-sub="${key}" data-val="${k}">${l}</button>`).join('')}</div>`;
+}
+function tabBody() {
+  const s = src();
+  switch (S.tab) {
+    case 'status': return statusTab();
+    case 'network': {
+      const sub = S.sub.network;
+      const row = `<div class="pb-sub">${tabsRow('network', [['flows', 'Flux'], ['capture', 'Capture'], ['timing', 'Timing']])}${sub === 'timing' ? `<div class="right">${seg('range', [['5m', '5 min'], ['30s', '30 s']], S.range)}</div>` : ''}</div>`;
+      if (sub === 'flows') return row + `<div class="pb-pane">${flowsTable()}</div>`;
+      if (sub === 'capture') return row + `<div class="pb-pane">${captureCard()}</div>`;
+      return row + `<div class="pb-pane" style="overflow:hidden">${timingCharts()}</div>`;
+    }
+    case 'packets': return `<div class="pb-sub">${tabsRow('packets', [['iat', 'Écart entre paquets'], ['frame', 'Paquets par image']])}</div><div class="pb-pane" style="overflow:hidden">${packetsView()}</div>`;
+    case 'video': return videoTab();
+    case 'audio': return audioTab();
+    case 'anc': return ancTab();
+  }
+  return '';
+}
+
+/* État */
+function statusTab() {
+  const s = src();
+  const bad = s.st === 'bad';
+  return `<div class="pb-pane" style="padding-top:14px">
+  ${s.st !== 'ok' ? `<div class="st-card" style="border-color:color-mix(in srgb, var(--${bad ? 'live' : 'warn'}) 50%, transparent)"><header style="color:var(--${bad ? 't-red' : 'warn'})">${ic('triangle-alert')}<h2>${bad ? 'Signal perdu : liste de lecture injoignable (HTTP 503)' : 'Son : silence sur les canaux 1-2 depuis 30 s'}</h2><div class="st-spacer"></div><span class="st-muted">${bad ? 'depuis 00:41:12' : 'depuis 11:20:15'}</span></header></div>` : ''}
+  <div class="pb-cards">
+    <div class="st-card"><header>${ic('video')}<h2>Vidéo</h2><div class="st-spacer"></div><span class="st-badge ${bad ? 'bad' : 'ok'}">${bad ? 'Absente' : 'Présente'}</span></header><div class="st-card-body"><dl class="pb-kv">
+      <dt>Format</dt><dd>${s.video.split(' ').slice(-1)[0]}</dd><dt>Échantillonnage</dt><dd>YCbCr 4:2:2 10 bits</dd><dt>Couleur</dt><dd>${s.chips.join(' · ')}</dd><dt>Transport</dt><dd>${{ '2110': 'ST 2110-20', '2110-22': 'ST 2110-22 (JPEG XS)', SDI: 'SDI 3G niveau A', UDP: 'MPEG-TS sur UDP', NDI: 'NDI', HLS: 'HLS' }[s.kind]}</dd></dl></div></div>
+    <div class="st-card"><header>${ic('audio-lines')}<h2>Son</h2><div class="st-spacer"></div><span class="st-badge ${bad ? 'bad' : s.st === 'warn' ? 'warn' : 'ok'}">${bad ? 'Absent' : s.st === 'warn' ? 'Silence' : 'Présent'}</span></header><div class="st-card-body"><dl class="pb-kv">
+      <dt>Canaux</dt><dd>${s.groups.map((g) => g.lay).join(' + ')}</dd><dt>Fréquence</dt><dd>48 kHz · 24 bits</dd><dt>Sonie intégrée</dt><dd>-23,4 LUFS</dd><dt>Crête vraie</dt><dd>-6,1 dBTP</dd></dl></div></div>
+    <div class="st-card"><header>${ic('timer')}<h2>Synchro son / image</h2></header><div class="st-card-body"><div class="pb-big">${s.pattern === 'dial' ? '-1,5 <small>ms · son en avance</small>' : '— <small>pas de mire de synchro</small>'}</div><span class="st-muted">Mesurée sur la mire de synchro (bip et éclair).</span></div></div>
+    <div class="st-card"><header>${ic('network')}<h2>Réception</h2></header><div class="st-card-body"><dl class="pb-kv">
+      <dt>Débit</dt><dd>${s.kind === '2110' ? '1,24 Gb/s' : s.kind === 'UDP' ? '8,2 Mb/s' : '—'}</dd><dt>Paquets perdus (primaire)</dt><dd>0</dd><dt>Paquets perdus (secondaire)</dt><dd>${s.legs ? '12' : '—'}</dd><dt>Perdus après 2022-7</dt><dd>${s.legs ? '0' : '—'}</dd><dt>Délai RTP → arrivée</dt><dd>${s.kind.startsWith('2110') ? '618 µs (580 – 702)' : '—'}</dd></dl></div></div>
+    <div class="st-card"><header>${ic('clock')}<h2>Horloge</h2></header><div class="st-card-body"><dl class="pb-kv">
+      <dt>PTP</dt><dd>verrouillé · domaine 127</dd><dt>Grand maître</dt><dd class="st-mono">08:00:11:ff:fe:21:e4:7c</dd><dt>Décalage</dt><dd>±38 ns</dd><dt>Timecode reçu</dt><dd>${s.anc.includes('TC') ? 'ATC · LTC' : '—'}</dd></dl></div></div>
+    <div class="st-card"><header>${ic('captions')}<h2>Données</h2></header><div class="st-card-body"><dl class="pb-kv">
+      <dt>Sous-titres</dt><dd>${s.cc ? 'CEA-608 (CDP)' : '—'}</dd><dt>AFD</dt><dd>${s.cc ? '1000 · 16:9 plein cadre' : '—'}</dd><dt>SCTE 104</dt><dd>—</dd><dt>EPG</dt><dd>${s.epg ? 'Le journal → Le débat' : '—'}</dd></dl></div></div>
+  </div></div>`;
+}
+
+/* Réseau */
+function flowsTable() {
+  const s = src();
+  if (s.kind === 'UDP') return `<table class="st-table"><thead><tr><th>PID</th><th>Type</th><th class="r">Débit</th><th class="r">Erreurs CC</th><th>État</th></tr></thead><tbody>
+    ${[['0x0000', 'PAT', '15 kb/s', 0], ['0x1000', 'PMT', '15 kb/s', 0], ['0x0100', 'Vidéo H.264', '7,6 Mb/s', 0], ['0x0101', 'Son AAC (fra)', '128 kb/s', 0], ['0x0012', 'EIT (EPG)', '30 kb/s', 0], ['0x1FFF', 'Bourrage', '410 kb/s', 0]].map((r) => `<tr><td class="st-mono">${r[0]}</td><td>${r[1]}</td><td class="r st-num">${r[2]}</td><td class="r st-num">${r[3]}</td><td><span class="st-badge ok">OK</span></td></tr>`).join('')}</tbody></table>
+    <div class="pb-note">${ic('info', 13)} Pour un flux TS : les PID et leurs erreurs de continuité. Mesures ETR 290 (priorités 1 et 2) prévues.</div>`;
+  const rows = [['Vidéo', 'Primaire', '239.10.1.1:20000', '1 240,3', '108 412', 0, 'vp'], ['Vidéo', 'Secondaire', '239.20.1.1:20000', '1 240,3', '108 412', 12, 'vs'], ['Son', 'Primaire', '239.10.1.2:20002', '3,5', '1 000', 0, 'ap'], ['Son', 'Secondaire', '239.20.1.2:20002', '3,5', '1 000', 0, 'as'], ['Données', 'Primaire', '239.10.1.3:20004', '0,1', '50', 0, 'vp']];
+  return `<table class="st-table"><thead><tr><th>Flux</th><th>Patte</th><th>Adresse</th><th class="r">Débit (Mb/s)</th><th class="r">Paquets/s</th><th class="r">Perdus</th><th class="r">Rejetés</th><th>DSCP</th><th>TTL</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td><span style="display:inline-flex;align-items:center;gap:7px"><i style="width:8px;height:8px;border-radius:50%;background:var(--s-${r[6]})"></i>${r[0]}</span></td><td>${r[1]}</td><td class="st-mono">${r[2]}</td><td class="r st-num">${r[3]}</td><td class="r st-num">${r[4]}</td><td class="r st-num">${r[5] ? `<span class="st-badge warn">${r[5]}</span>` : '0'}</td><td class="r st-num">0</td><td>AF41</td><td>63</td></tr>`).join('')}</tbody></table>`;
+}
+function captureCard() {
+  return `<div class="st-card" style="max-width:760px"><header>${ic('download')}<h2>Capture des paquets (PCAP)</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Flux</label><select><option>Tous les flux de la source</option><option>Vidéo primaire</option><option>Son primaire</option></select></div>
+    <div class="pb-line"><label>Durée</label><div class="st-row">${seg('capdur', [['1', '1 s'], ['5', '5 s'], ['30', '30 s'], ['trig', 'Sur alarme']], '5')}</div></div>
+    <div class="pb-line"><label>Taille maximale</label><select><option>500 Mo</option><option>2 Go</option></select></div>
+    <div class="st-row"><button class="st-btn primary">${ic('circle-dot', 14)} Démarrer la capture</button><span class="st-muted">Le fichier s'ouvre dans Wireshark.</span></div>
+  </div></div>
+  <table class="st-table" style="max-width:760px"><thead><tr><th>Capture</th><th>Début</th><th class="r">Taille</th><th></th></tr></thead><tbody>
+    <tr><td>mire-lipsync-alarme.pcap</td><td class="st-mono">11:23:57</td><td class="r st-num">412 Mo</td><td class="r"><button class="st-btn small ghost">${ic('download', 13)} Télécharger</button></td></tr>
+    <tr><td>mire-lipsync-5s.pcap</td><td class="st-mono">10:14:02</td><td class="r st-num">780 Mo</td><td class="r"><button class="st-btn small ghost">${ic('download', 13)} Télécharger</button></td></tr></tbody></table>`;
+}
+const SERIES = [['vp', 'Vidéo primaire'], ['vs', 'Vidéo secondaire'], ['ap', 'Son primaire'], ['as', 'Son secondaire']];
+const CHARTS = [
+  { id: 'delay', ax: 'Délai RTP → arrivée (µs)', min: 0, max: 800, f: (k, t, i) => [620, 640, 120, 142][k] + Math.sin(t / 900 + k) * 6 + (Math.random() - 0.5) * 10 },
+  { id: 'align', ax: 'Alignement RTP (µs)', min: -20, max: 20, f: (k, t) => (k < 2 ? 0 : 0.5) + (Math.random() - 0.5) * 0.6 },
+  { id: 'freq', ax: 'Écart de fréquence RTP (ppm)', min: -10, max: 10, f: (k, t, i) => (Math.random() - 0.5) * 1.6 + (i % 97 === 0 && k === 2 ? 8 : 0) },
+  { id: 'fpt', ax: 'Premier paquet (µs)', min: 0, max: 800, f: (k, t) => [705, 712, 64, 70][k] + (Math.random() - 0.5) * 6 },
+  { id: 'margin', ax: 'Marge FPT (µs)', min: 18, max: 20, f: (k, t) => (k < 2 ? 19 + Math.sin(t / 1300) * 0.08 + (Math.random() - 0.5) * 0.12 : NaN) },
+];
+const VRX = [
+  { id: 'vrx', ax: 'VRX (paquets)', min: 0, max: 8, f: (k, t, i) => (k < 2 ? 4.5 + ((i * 7) % 11) / 11 - (k ? 0.3 : 0) : NaN), band: [0, 6] },
+  { id: 'under', ax: 'Débordements VRX', min: -1, max: 1, f: (k) => (k < 2 ? 0 : NaN) },
+];
+const hist = {};
+function timingCharts() {
+  const ch = (c) => `<div class="pb-chart" data-chart="${c.id}"><canvas></canvas><div class="ax">${c.ax}</div></div>`;
+  return `<div class="pb-charts">${CHARTS.map(ch).join('')}
+    <div class="pb-sec">Tampon de réception virtuel</div>${VRX.map(ch).join('')}</div>
+    <div class="pb-legend">${SERIES.map(([k, l]) => `<span data-series="${k}" class="${S.hidden.has(k) ? 'off' : ''}"><i style="background:var(--s-${k})"></i>${l}</span>`).join('')}</div>`;
+}
+function packetsView() {
+  return `<div class="pb-charts"><div class="pb-chart" data-chart="pk1" style="flex:1.4"><canvas></canvas><div class="ax">${S.sub.packets === 'frame' ? 'Paquets par ligne d\'image' : 'Écart entre paquets (µs)'}</div></div></div>
+  <div class="pb-legend">${SERIES.map(([k, l]) => `<span data-series="${k}" class="${S.hidden.has(k) ? 'off' : ''}"><i style="background:var(--s-${k})"></i>${l}</span>`).join('')}</div>
+  <div class="pb-cards" style="flex:none"><div class="st-card"><div class="st-card-body"><dl class="pb-kv"><dt>Écart moyen</dt><dd>9,22 µs</dd><dt>Min / max</dt><dd>7,4 / 31,8 µs</dd></dl></div></div>
+  <div class="st-card"><div class="st-card-body"><dl class="pb-kv"><dt>Profil d'émetteur</dt><dd><span class="st-badge ok">Étroit (N)</span></dd><dt>CMAX mesuré</dt><dd>4 (limite 16)</dd></dl></div></div>
+  <div class="st-card"><div class="st-card-body"><dl class="pb-kv"><dt>Rafales &gt; 4 paquets</dt><dd>0</dd><dt>Paquets hors ordre</dt><dd>0</dd></dl></div></div></div>`;
+}
+
+/* Vidéo */
+function videoTab() {
+  const sub = S.sub.video;
+  const foot = sub === 'waveform' ? `<div class="pb-foot">${seg('wfScale', [['IRE', 'IRE'], ['Valeur', 'Valeur'], ['Nits', 'Nits']], S.wfScale)}${seg('wfMode', [['Y', 'Y'], ['CbCr', 'CbCr'], ['YCbCr', 'YCbCr'], ['RGB', 'RGB']], S.wfMode)}</div>` : sub === 'cie' ? `<div class="pb-foot">${seg('gamut', [['709', 'Rec. 709'], ['2020', 'Rec. 2020'], ['p3', 'P3-D65']], '709')}</div>` : `<div class="pb-foot">${seg('vzoom', [['1', '×1'], ['2', '×2'], ['5', '×5']], '1')}</div>`;
+  return `<div class="pb-sub">${tabsRow('video', [['waveform', 'Forme d\'onde'], ['vector', 'Vectorscope'], ['diamond', 'Diamant'], ['cie', 'Chromaticité CIE']])}</div>
+  <div class="pb-pane" style="overflow:hidden"><div class="pb-scope st-dark"><canvas id="scope"></canvas>
+    <div class="ctl">${['Plancher', 'Gain', 'Grille', 'Couleurs'].map((l, i) => `<div class="pb-knob">${l}<button>${ic(['arrow-down-to-line', 'sun-medium', 'grid-3x3', 'palette'][i], 13)}</button></div>`).join('')}<div class="pb-knob">&nbsp;<button title="Plein écran">${ic('maximize-2', 13)}</button></div></div>
+  </div>${foot}</div>`;
+}
+
+/* Son */
+function audioTab() {
+  const s = src();
+  const g = s.groups[S.group] || s.groups[0];
+  const groups = s.groups.map((gr, gi) => `<div class="pb-group ${gi === S.group ? 'on' : ''}" data-group="${gi}"><header>${esc(gr.name)}</header>
+    ${metersHTML('g' + gi, gr.ch.length, { h: '190px' })}
+    <div class="pb-chn">${gr.ch.map((c) => `<span>${c}</span>`).join('')}</div>
+    <div class="pb-solo">${gr.ch.map((c, i) => `<button class="${S.solo.has(gi + ':' + i) ? 'on' : ''}" data-solo="${gi}:${i}" title="Écouter seul">S</button>`).join('')}</div>
+    <div class="pb-lay2" style="width:${gr.ch.length * 17 - 3}px">${gr.lay}</div></div>`).join('');
+  const mode = S.sub.audio;
+  return `<div class="pb-pane" style="padding-top:12px"><div class="pb-groups">${groups}</div>
+  <div class="pb-apanel"><header><h2>${esc(g.name)} <span style="color:var(--text-3)">${ic(S.mute ? 'volume-x' : 'volume-2', 18)}</span></h2><div class="st-spacer"></div>${tabsRow('audio', [['audio', 'Son'], ['sync', 'Synchro']])}</header>
+  <div class="body">${mode === 'sync' ? syncView() : soundView(g)}</div></div></div>`;
+}
+function soundView(g) {
+  const s = src();
+  const multi = g.ch.length > 2;
+  return `<div class="st-row" style="gap:10px">${seg('listen', [['mute', 'Muet'], ['all', `1-${g.ch.length}${multi ? ` (${g.lay})` : ''}`], ...(multi ? [['12', 'L+R'], ['dmx', 'Mixage stéréo']] : [])], S.mute ? 'mute' : 'all')}</div>
+  <div class="pb-facts"><div><label>Transport</label><span>${{ '2110': 'ST 2110-30 (AES67)', '2110-22': 'ST 2110-30 (AES67)', SDI: 'SDI (ST 299-1)', UDP: 'TS · AAC-LC', NDI: 'NDI', HLS: 'HLS · AAC-LC' }[s.kind]}</span></div><div><label>Canaux</label><span>${g.ch.length}</span></div><div><label>Fréquence</label><span>48 kHz</span></div><div><label>Débit</label><span>${s.kind === '2110' ? (g.ch.length * 1.152).toFixed(2).replace('.', ',') + ' Mb/s' : '128 kb/s'}</span></div></div>
+  <div class="pb-insts">
+    <div class="pb-inst"><h4>${multi ? `Salle ${g.lay}` : 'Goniomètre'}<small>${multi ? 'RMS' : 'Phase'}</small></h4><canvas id="room" width="260" height="260" style="width:260px;height:260px"></canvas></div>
+    <div class="pb-inst"><h4>Sonie<small>EBU R128</small></h4><div class="pb-loud"><canvas id="loud" width="270" height="270" style="width:270px;height:270px"></canvas>
+      <div class="read"><div><label>Momentanée</label><b id="lm">-23<small>-21 max<br>-38 min</small></b></div><div><label>Court terme</label><b id="ls">-24<small>-22 max<br>-31 min</small></b></div><div><label>Intégrée</label><b>-23,4 <small>LUFS</small></b></div>
+        <div class="st-row"><span class="st-muted">Échelle</span><span>EBU +9</span></div><button class="st-btn small danger">${ic('rotate-ccw', 13)} Remettre à zéro</button></div>
+      <div class="wins">${['15 s', '30 s', '3 min'].map((w) => `<button class="st-btn small ${S.loudWin === w ? 'on' : 'ghost'}" data-set="loudWin" data-val="${w}">${w}</button>`).join('')}</div></div></div>
+  </div>`;
+}
+function syncView() {
+  const s = src();
+  if (s.pattern !== 'dial') return `<div class="st-empty" style="padding:30px;text-align:center;color:var(--text-3)">${ic('timer', 28)}<p>La synchro son / image se mesure sur une mire de synchro (bip et éclair).<br>Envoyez-en une sur cette source depuis le générateur de mire.</p></div>`;
+  const ch = s.groups[0].ch;
+  const ax = [-10, -7.5, -5, -2.5, 0, 2.5, 5, 7.5, 10];
+  const pos = (ms) => 50 + (ms / 10) * 50;
+  const rows = [['Vidéo', 'var(--s-vp)', '0 ms', '40 ms', '—', null], ['Données (ANC)', 'var(--s-ap)', '0 ns', '898,8 µs', '—', [-0.9, '-0,90 ms / -2', 'anc']]].concat(ch.map((c, i) => [`CH${i} ${c}`, 'var(--s-vs)', i === 1 ? '60,56 ms' : '58,44 ms', i === 1 ? '60,63 ms' : '58,51 ms', i === 1 ? '2,9 k' : '2,8 k', i === 1 ? [0.64, '+0,64 ms / +31', ''] : [-1.49, '-1,49 ms / -71', '']]));
+  return `<div class="st-row" style="justify-content:flex-end;gap:10px"><span class="st-muted">Plage</span><select style="width:110px"><option>±10 ms</option><option>±40 ms</option><option>±200 ms</option></select><button class="st-btn small ghost">${ic('plus', 13)} Ajouter une source</button></div>
+  <table class="pb-sync"><thead><tr><th>Source</th><th>RTP ${ic('info', 10)}</th><th>Temps ${ic('info', 10)}</th><th>Images</th><th class="tl"><div class="axis">${ax.map((a) => `<span style="left:${pos(a)}%">${a > 0 ? '+' : ''}${String(a).replace('.', ',')} ms</span>`).join('')}</div></th></tr></thead><tbody>
+  ${rows.map((r) => `<tr><td class="src" style="--c:${r[1]}">${r[0]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td class="tl"><div class="grid"></div><div class="zero"></div>${r[5] ? `<span class="pb-mark ${r[5][0] > 0 ? 'lead' : ''} ${r[5][2]}" style="left:${pos(r[5][0])}%">${r[5][1]}</span>` : ''}</td></tr>`).join('')}</tbody></table>
+  <div class="pb-legend"><span class="txt">Tout</span><span class="txt">Aucun</span><span><i style="background:var(--s-vp)"></i>Vidéo</span><span><i style="background:var(--s-vs)"></i>Son</span><span><i style="background:var(--s-ap)"></i>Données</span></div>
+  <div class="pb-note">${ic('info', 13)} Écart de chaque canal par rapport à l'image, mesuré sur le bip et l'éclair de la mire (en ms et en échantillons). À gauche du zéro : le son est en avance.</div>`;
+}
+
+/* Ancillaire */
+function ancTab() {
+  const s = src();
+  if (s.anc === '—') return `<div class="pb-pane"><div style="padding:40px;text-align:center;color:var(--text-3)">${ic('captions', 28)}<p>Aucune donnée ancillaire sur cette source.</p></div></div>`;
+  if (s.epg) return `<div class="pb-pane" style="padding-top:14px"><div class="st-card"><header>${ic('tv')}<h2>EPG · Chaîne info</h2><div class="st-spacer"></div><span class="st-muted">EIT présent / suivant</span></header><div class="st-card-body">
+    <div class="pb-kv" style="grid-template-columns:90px 1fr"><dt>13:00 – 13:30</dt><dd style="text-align:left"><b>Le journal</b><br><span class="st-muted">L'essentiel de l'actualité de la mi-journée.</span></dd><dt>13:30 – 14:15</dt><dd style="text-align:left"><b>Le débat</b><br><span class="st-muted">Deux invités, un sujet.</span></dd></div></div></div></div>`;
+  const rows = [['60h / 60h', 'Timecode ATC (ST 12-2)', '9', '50', 'tc'], ['61h / 01h', 'Sous-titres CEA-708 (CDP)', '9', '50', 'cc'], ['41h / 05h', 'AFD et barres (ST 2016-3)', '11', '50', '1000 · 16:9 plein cadre'], ['41h / 07h', 'SCTE 104', '—', '0', '—']];
+  return `<div class="pb-sub">${tabsRow('anc', [['list', 'Paquets'], ['cc', 'Sous-titres']])}</div><div class="pb-pane">
+  ${S.sub.anc === 'cc' ? `<div class="st-card"><header>${ic('captions')}<h2>Sous-titres CEA-608 · CC1</h2><div class="st-spacer"></div><span class="st-badge ok">Roll-up 2 lignes</span></header><div class="st-card-body"><div class="st-dark" style="background:#000;border-radius:8px;padding:22px;display:flex;flex-direction:column;align-items:center;gap:4px" id="cc-big"></div></div></div>` :
+  `<table class="st-table"><thead><tr><th>DID / SDID</th><th>Type</th><th class="r">Ligne</th><th class="r">Paquets/s</th><th>Dernière valeur</th></tr></thead><tbody>
+  ${rows.map((r) => `<tr class="${r[3] === '0' ? 'dim' : ''}"><td class="st-mono">${r[0]}</td><td>${r[1]}</td><td class="r st-num">${r[2]}</td><td class="r st-num">${r[3]}</td><td class="st-mono" ${r[4] === 'tc' ? 'id="anc-tc2"' : r[4] === 'cc' ? 'id="anc-cc"' : ''}>${r[4] === 'tc' || r[4] === 'cc' ? '' : r[4]}</td></tr>`).join('')}</tbody></table>`}</div>`;
+}
+
+/* Barre des sources */
+function srcBar() {
+  return `<div class="pb-srcbar">${SOURCES.map((s) => `<button class="s ${S.view === 'probe' && s.id === S.src ? 'on' : ''}" data-src="${s.id}"><span class="st-dot ${s.st}"></span>${esc(s.name)}<small>${s.kind}</small></button>`).join('')}<button class="add" data-pick title="Ajouter une source du Core">${ic('plus')}</button></div>`;
+}
+function picker(anchor) {
+  $('.pb-pop')?.remove();
+  const r = anchor.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'pb-pop';
+  el.style.left = Math.min(r.left, innerWidth - 390) + 'px';
+  el.style.bottom = innerHeight - r.top + 6 + 'px';
+  const pinned = new Set(SOURCES.map((s) => s.name));
+  el.innerHTML = `<div class="search">${ic('search')}<input placeholder="Chercher une source du Core…"></div><div class="list">${Object.entries(CORE).map(([k, list]) => `<h5>${k}</h5>${list.map(([n, d]) => `<div class="opt"><span class="ico">${ic(KIND_ICON[k], 15)}</span><span class="t"><b>${n}</b><small>${d}</small></span>${pinned.has(n) ? `<span class="pin">${ic('check')}</span>` : ''}</div>`).join('')}`).join('')}</div>`;
+  document.body.appendChild(el);
+  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!el.contains(e.target)) { el.remove(); document.removeEventListener('mousedown', off); } }), 0);
+}
+
+/* ---------- Mosaïque ---------- */
+function mosaic() {
+  return `<div class="pb-mosaic">${SOURCES.map((s) => `<div class="pb-tile ${s.st === 'bad' ? 'bad' : ''}" data-open="${s.id}"><div class="img st-dark"><canvas data-thumb="${s.id}" width="384" height="216"></canvas>${metersHTML('t' + s.id, Math.min(8, s.groups.reduce((n, g) => n + g.ch.length, 0)))}</div>
+    <footer><span class="st-dot ${s.st}"></span><b>${esc(s.name)}</b><span class="st-badge">${s.video.split(' ').slice(-1)[0]}</span><span class="st-badge">${s.kind}</span></footer></div>`).join('')}</div>`;
+}
+
+/* ---------- Historique ---------- */
+function history() {
+  const all = [['11:24:02', 'Mire Lipsync', 'ok', 'Patte secondaire revenue'], ['11:23:58', 'Mire Lipsync', 'warn', 'Patte secondaire : 12 paquets perdus (récupérés par 2022-7)'], ['11:20:15', 'Caméra 2', 'warn', 'Son : silence sur les canaux 1-2 depuis 30 s'], ['10:02:11', 'Mire Lipsync', '', 'Sous-titres CEA-608 détectés'], ['09:58:40', 'Mire Lipsync', '', 'Réception démarrée'], ['00:41:12', 'Replay HLS', 'bad', 'Liste de lecture injoignable (HTTP 503)'], ['00:40:55', 'Replay HLS', 'warn', 'Variante 720p : segments en retard'], ['00:12:09', 'Retour HDR PQ', '', 'Métadonnées HDR : PQ, Rec. 2020']];
+  return `<div class="pb-page"><h1>Historique</h1>
+  <div class="pb-toolbar">${seg('hf', [['all', 'Tout'], ['bad', 'Erreurs'], ['warn', 'Alertes'], ['info', 'Infos']], 'all')}<select style="width:200px"><option>Toutes les sources</option>${SOURCES.map((s) => `<option>${s.name}</option>`).join('')}</select><select style="width:160px"><option>Dernières 24 h</option><option>7 jours</option><option>30 jours</option></select><div class="st-spacer"></div><button class="st-btn">${ic('download', 14)} Exporter (CSV)</button></div>
+  <table class="st-table"><thead><tr><th style="width:110px">Heure</th><th style="width:180px">Source</th><th style="width:100px">Niveau</th><th>Événement</th><th></th></tr></thead><tbody>
+  ${all.map((e) => `<tr><td class="st-mono">${e[0]}</td><td>${e[1]}</td><td><span class="st-badge ${e[2]}">${{ ok: 'Retour', warn: 'Alerte', bad: 'Erreur', '': 'Info' }[e[2]]}</span></td><td>${e[3]}</td><td class="r">${e[2] === 'warn' && e[1] === 'Mire Lipsync' ? `<button class="st-btn small ghost">${ic('download', 13)} PCAP</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ---------- Réglages ---------- */
+function settings() {
+  return `<div class="pb-page"><h1>Réglages</h1><div class="pb-form">
+  <div class="st-card"><header>${ic('bell')}<h2>Seuils d'alarme</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Silence</label><select><option>après 10 s sous -60 dBFS</option><option>après 30 s</option></select></div>
+    <div class="pb-line"><label>Image figée</label><select><option>après 5 s</option><option>après 10 s</option></select></div>
+    <div class="pb-line"><label>Noir</label><select><option>après 5 s</option></select></div>
+    <div class="pb-line"><label>Synchro son / image</label><select><option>au-delà de ±20 ms</option><option>au-delà de ±40 ms</option></select></div>
+    <div class="pb-line"><label>Sonie</label><select><option>EBU R128 : -23 ±1 LU</option><option>ATSC A/85 : -24 ±2 LU</option></select></div>
+    <div class="pb-line"><label>Alertes du Core</label><label class="st-switch"><input type="checkbox" checked> Envoyer aussi les alarmes au Core (e-mail, webhook, SNMP)</label></div></div></div>
+  <div class="st-card"><header>${ic('volume-2')}<h2>Écoute</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Atténuation DIM</label><select><option>-20 dB</option><option>-12 dB</option></select></div>
+    <div class="pb-line"><label>Mixage réduit</label><select><option>Lo/Ro, sans LFE</option><option>Lt/Rt</option></select></div>
+    <div class="pb-line"><label>Échelle des vumètres</label><select><option>dBFS (0 à -60)</option><option>EBU +9</option></select></div></div></div>
+  <div class="st-card"><header>${ic('history')}<h2>Historique et captures</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Garder l'historique</label><select><option>30 jours</option><option>90 jours</option></select></div>
+    <div class="pb-line"><label>Capture sur alarme</label><label class="st-switch"><input type="checkbox" checked> 5 s de PCAP autour de chaque erreur réseau</label></div>
+    <div class="pb-line"><label>Stockage des captures</label><select><option>Serveur de stockage : NAS-Régie</option><option>Disque local</option></select></div></div></div>
+  </div></div>`;
+}
+
+/* ---------- Générateur ---------- */
+const GENS = [
+  { name: 'Mire Lipsync', out: '2110 · mire (239.10.1.1)', on: true, pattern: 'syncdial', overlays: PROBE_OVERLAYS.map((o) => ({ ...o })) },
+  { name: 'Mire NDI', out: 'NDI · STRATA (Mire)', on: false, pattern: 'bars75', overlays: [{ kind: 'text', text: 'STRATA · Mire NDI', x: 0.05, y: 0.06, size: 0.05 }, { kind: 'clock', x: 0.62, y: 0.86, size: 0.05 }] },
+  { name: 'Barres SDI 4', out: 'SDI · carte 1 sortie 4', on: true, pattern: 'bars', overlays: [] },
+];
+const PATTERNS = [['syncdial', 'Cadran de synchro'], ['bars75', 'Barres 75 %'], ['bars', 'Barres 100 %'], ['ramp', 'Rampes'], ['scene', 'Image fixe'], ['hdr', 'HDR (PQ)'], ['lost', 'Noir'], ['scene2', 'Image fixe 2']];
+function genView() {
+  const g = GENS[S.gen];
+  return `<div class="pb-split"><section class="pb-left">
+    <div class="pb-lhead"><h1>${esc(g.name)}</h1><span class="st-badge ${g.on ? 'ok' : ''}">${g.on ? 'En émission' : 'Arrêté'}</span><button class="st-btn small ${g.on ? 'danger' : 'primary'}" data-gen-toggle>${ic(g.on ? 'square' : 'play', 13)} ${g.on ? 'Arrêter' : 'Démarrer'}</button></div>
+    <div class="pb-band"><div><label>Vidéo</label><div class="v"><span class="st-dot ${g.on ? 'ok' : ''}"></span>1080i50<span class="pb-chip">Rec. 709</span><span class="pb-chip">SDR</span></div></div><div><label>Son</label><div class="v"><span class="st-dot ${g.on ? 'ok' : ''}"></span>6 can. · bip 1 kHz</div></div><div><label>Anc.</label><div class="v"><span class="st-dot ${g.on ? 'ok' : ''}"></span>TC, CC test</div></div></div>
+    <div class="pb-screen st-dark"><div class="pic" id="gen-pic"><canvas class="pic-c" id="pic"></canvas>${g.overlays.map((o, i) => `<div class="pb-ov ${S.ovSel === i ? 'sel' : ''}" data-ov="${i}"><span class="lbl">${{ text: 'Texte', clock: 'Horloge', info: 'Infos du format', timecode: 'Timecode' }[o.kind]}</span><span class="h"></span></div>`).join('')}</div></div>
+    <div class="pb-listen"><div class="who">Sortie<em>${esc(g.out)}</em></div><button class="st-btn" data-view="probe">${ic('monitor', 15)} Voir dans la sonde</button></div>
+    <div class="pb-lfoot"><div class="pb-mini"><h3>${ic('radio-tower', 12)} Générateurs</h3><div class="pb-gens">${GENS.map((x, i) => `<div class="pb-gen ${i === S.gen ? 'on' : ''}" data-gen="${i}"><span class="st-dot ${x.on ? 'ok' : ''}"></span><span class="t"><b>${esc(x.name)}</b><small>${esc(x.out)}</small></span></div>`).join('')}
+      <button class="st-btn ghost" style="justify-content:center">${ic('plus', 14)} Nouveau générateur</button></div></div></div>
+  </section><section class="pb-right">
+    <div class="pb-tabs">${[['image', 'Image'], ['overlays', 'Incrustations'], ['sound', 'Son'], ['data', 'Données'], ['output', 'Sortie']].map(([k, l]) => `<button class="${S.genTab === k ? 'on' : ''}" data-gentab="${k}">${l}</button>`).join('')}</div>
+    <div class="pb-pane" style="padding-top:14px">${genTab(g)}</div>
+  </section></div>`;
+}
+function genTab(g) {
+  if (S.genTab === 'image') return `<div class="st-card"><header>${ic('palette')}<h2>Mire</h2></header><div class="st-card-body"><div class="pb-patterns">${PATTERNS.map(([k, l]) => `<button class="${g.pattern === k ? 'on' : ''}" data-pattern="${k}"><canvas data-pat="${k}" width="192" height="108"></canvas>${l}</button>`).join('')}</div></div></div>
+  <div class="st-card"><header>${ic('monitor')}<h2>Format</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Format</label><select><option>1080i50</option><option>1080p50</option><option>720p50</option><option>2160p50</option></select></div>
+    <div class="pb-line"><label>Couleur</label><select><option>Rec. 709 · SDR</option><option>Rec. 2020 · HDR PQ</option><option>Rec. 2020 · HDR HLG</option></select></div>
+    <div class="pb-note">${ic('info', 13)} La cadence suit la synchro du Core (PTP). Sans synchro externe, la cadence interne s'applique.</div></div></div>`;
+  if (S.genTab === 'overlays') return `<div class="st-card"><header>${ic('type')}<h2>Incrustations</h2><div class="st-spacer"></div><button class="st-btn small">${ic('plus', 13)} Ajouter</button></header><div class="st-card-body">
+    <div class="pb-note">${ic('move', 13)} Déplacez et redimensionnez chaque incrustation directement sur l'image, à gauche.</div>
+    <table class="st-table"><thead><tr><th>Type</th><th>Contenu</th><th class="r">Taille</th><th></th></tr></thead><tbody>${g.overlays.map((o, i) => `<tr class="${S.ovSel === i ? '' : ''}"><td>${{ text: 'Texte libre', clock: 'Horloge (heure PTP)', info: 'Infos du format', timecode: 'Timecode' }[o.kind]}</td><td>${o.kind === 'text' ? `<input value="${esc(o.text)}" style="width:100%">` : '<span class="st-muted">automatique</span>'}</td><td class="r st-num">${Math.round(o.size * 1000) / 10} %</td><td class="r"><button class="st-icon-btn ghost">${ic('trash-2', 14)}</button></td></tr>`).join('')}</tbody></table></div></div>`;
+  if (S.genTab === 'sound') return `<div class="st-card"><header>${ic('audio-lines')}<h2>Son</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Canaux</label><select><option>6 (5.1)</option><option>2 (stéréo)</option><option>8 (7.1)</option><option>16</option></select></div>
+    <div class="pb-line"><label>Signal</label><select><option>Bip 1 kHz calé sur le cadran (1 par seconde)</option><option>Ton continu 1 kHz</option><option>Identification des canaux (voix)</option><option>Silence</option></select></div>
+    <div class="pb-line"><label>Niveau</label><select><option>-18 dBFS</option><option>-20 dBFS</option></select></div>
+    <div class="pb-line"><label>Décalage volontaire</label><select><option>0 ms</option><option>+40 ms (son en retard)</option><option>-40 ms (son en avance)</option></select></div></div></div>`;
+  if (S.genTab === 'data') return `<div class="st-card"><header>${ic('captions')}<h2>Données (ST 2110-40)</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Timecode ATC</label><label class="st-switch"><input type="checkbox" checked> Depuis l'heure PTP (fuseau du Core)</label></div>
+    <div class="pb-line"><label>Sous-titres de test</label><label class="st-switch"><input type="checkbox" checked> CEA-608 roll-up, une ligne toutes les 2 s</label></div>
+    <div class="pb-line"><label>AFD</label><select><option>Aucun</option><option>1000 · 16:9 plein cadre</option></select></div></div></div>`;
+  return `<div class="st-card"><header>${ic('send')}<h2>Sortie</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Vers</label>${seg('gout', [['2110', 'ST 2110'], ['sdi', 'SDI'], ['ndi', 'NDI']], '2110')}</div>
+    <div class="pb-line"><label>Flux 2110</label><select><option>mire · vidéo 239.10.1.1, son 239.10.1.2, données 239.10.1.3</option></select></div>
+    <div class="pb-note">${ic('info', 13)} Les flux 2110 envoyés se créent dans le Core (Destinations › ST 2110) ; le générateur choisit l'un d'eux.</div></div></div>`;
+}
+
+/* ---------- Rendu et interactions ---------- */
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  $('#root').innerHTML = shell();
+  bindDrag();
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, [data-open], [data-group], [data-gen], [data-series], .pb-gen');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.view) { S.view = d.view; }
+  else if (d.tab) { S.tab = d.tab; }
+  else if (d.sub) { S.sub[d.sub] = d.val; }
+  else if (d.set) { if (d.set === 'listen') S.mute = d.val === 'mute'; else S[d.set] = d.val; }
+  else if (d.src) { S.src = d.src; S.group = 0; S.leg = 'auto'; S.view = 'probe'; }
+  else if (d.open) { S.src = d.open; S.group = 0; S.view = 'probe'; }
+  else if (d.leg) { S.leg = d.leg; }
+  else if (d.mute !== undefined) { S.mute = !S.mute; }
+  else if (d.dim !== undefined) { S.dim = !S.dim; }
+  else if (d.theme !== undefined) { S.theme = S.theme === 'dark' ? 'light' : 'dark'; }
+  else if (d.solo) { S.solo.has(d.solo) ? S.solo.delete(d.solo) : S.solo.add(d.solo); }
+  else if (d.group) { S.group = +d.group; }
+  else if (d.series) { S.hidden.has(d.series) ? S.hidden.delete(d.series) : S.hidden.add(d.series); }
+  else if (d.pick !== undefined) { picker(t); return; }
+  else if (d.gen) { S.gen = +d.gen; S.ovSel = 0; }
+  else if (d.gentab) { S.genTab = d.gentab; }
+  else if (d.pattern) { GENS[S.gen].pattern = d.pattern; }
+  else if (d.genToggle !== undefined) { GENS[S.gen].on = !GENS[S.gen].on; }
+  else return;
+  render();
+});
+// Incrustations : glisser pour déplacer, la poignée pour redimensionner.
+function bindDrag() {
+  const box = $('#gen-pic');
+  if (!box) return;
+  box.addEventListener('mousedown', (e) => {
+    const ov = e.target.closest('.pb-ov');
+    if (!ov) return;
+    const g = GENS[S.gen], o = g.overlays[+ov.dataset.ov];
+    S.ovSel = +ov.dataset.ov;
+    $$('.pb-ov').forEach((x) => x.classList.toggle('sel', x === ov));
+    const r = box.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, ox = o.x, oy = o.y, os = o.size;
+    const resize = e.target.classList.contains('h');
+    const move = (m) => {
+      const dx = (m.clientX - x0) / r.width, dy = (m.clientY - y0) / r.height;
+      if (resize) o.size = Math.max(0.02, Math.min(0.2, os + dy * 0.75));
+      else { o.x = Math.max(0, Math.min(0.95, ox + dx)); o.y = Math.max(0, Math.min(0.95, oy + dy)); }
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+}
+// Survol des graphiques : une ligne commune à tous, les valeurs dans une bulle.
+document.addEventListener('mousemove', (e) => {
+  const c = e.target.closest('.pb-chart canvas');
+  if (!c) { if (S.hover) { S.hover = null; $('.pb-tip')?.remove(); } return; }
+  const r = c.getBoundingClientRect();
+  S.hover = { f: (e.clientX - r.left) / r.width, chart: c.parentElement.dataset.chart, x: e.clientX, y: e.clientY };
+});
+
+/* ---------- Animation ---------- */
+function fit(c) {
+  const dpr = devicePixelRatio || 1, w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  return [w, h, dpr];
+}
+const off = document.createElement('canvas'); off.width = 320; off.height = 180;
+const offCtx = off.getContext('2d', { willReadFrequently: true });
+let lastScope = 0, lastChart = 0, tickN = 0;
+function curPattern() { return S.view === 'gen' ? GENS[S.gen].pattern : src().pattern; }
+function curOverlays() { return S.view === 'gen' ? GENS[S.gen].overlays : src().pattern === 'dial' ? PROBE_OVERLAYS : null; }
+const CC_LINES = ['STRATA', 'Sous-titres de test à l\'écran'];
+function ccText(now) {
+  const n = Math.floor(now / 2000);
+  const line = (k) => (k % 2 ? CC_LINES[1] : `STRATA ${tc(k * 2000).slice(0, 8)}`);
+  return [line(n - 1), line(n)];
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const wall = Date.now();
+  $('#ptp-tc') && ($('#ptp-tc').textContent = tc(wall));
+  $('#anc-tc') && ($('#anc-tc').textContent = tc(wall - 40));
+  $('#anc-tc2') && ($('#anc-tc2').textContent = tc(wall - 40));
+  const cc = ccText(wall);
+  for (const id of ['cc', 'cc-big']) { const el = $('#' + id); if (el) el.innerHTML = cc.map((l) => `<span ${id === 'cc-big' ? 'style="font-size:18px"' : ''}>${esc(l)}</span>`).join(''); }
+  $('#anc-cc') && ($('#anc-cc').textContent = cc[1]);
+  // Image
+  const pic = $('#pic');
+  if (pic) {
+    const [w, h] = fit(pic);
+    const ctx = pic.getContext('2d');
+    drawPattern(ctx, w, h, curPattern(), wall, { overlays: curOverlays() });
+    if (S.view === 'gen') {
+      GENS[S.gen].overlays.forEach((o, i) => { const el = $(`.pb-ov[data-ov="${i}"]`); if (el) Object.assign(el.style, { left: o.x * 100 + '%', top: o.y * 100 + '%', width: (o._w || 0.2) * 100 + '%', height: (o._h || 0.05) * 100 + '%' }); });
+    }
+  }
+  // Vumètres
+  for (const el of $$('[data-meters]')) {
+    const key = el.dataset.meters;
+    const base = key.startsWith('t') ? -26 : -22;
+    [...el.children].forEach((bar, i) => {
+      const o = level(key.startsWith('g') || key === 'pic' ? 'main' : key, key.startsWith('g') ? +key.slice(1) * 10 + i : i, wall, base);
+      const H = bar.clientHeight;
+      bar.style.setProperty('--h', H + 'px');
+      bar.firstChild.style.height = dbToFrac(o.v) * 100 + '%';
+      bar.lastChild.style.bottom = dbToFrac(o.peak) * 100 + '%';
+    });
+  }
+  tickN++;
+  if (now - lastScope > 220) { lastScope = now; drawScopes(wall); }
+  if (now - lastChart > 100) { lastChart = now; drawCharts(wall); }
+  // Mosaïque
+  if (S.view === 'mosaic' && tickN % 3 === 0) for (const c of $$('[data-thumb]')) drawPattern(c.getContext('2d'), c.width, c.height, SOURCES.find((s) => s.id === c.dataset.thumb).pattern, wall, { overlays: c.dataset.thumb === 'lip' ? PROBE_OVERLAYS : null });
+  if (S.view === 'gen' && S.genTab === 'image' && tickN % 6 === 0) for (const c of $$('[data-pat]')) drawPattern(c.getContext('2d'), c.width, c.height, c.dataset.pat, wall);
+}
+
+/* Instruments vidéo et son */
+function drawScopes(now) {
+  const kind = curPattern();
+  drawPattern(offCtx, 320, 180, kind, now, { overlays: curOverlays() });
+  const scope = $('#scope');
+  if (scope) {
+    const [w, h, dpr] = fit(scope);
+    const ctx = scope.getContext('2d');
+    const img = offCtx.getImageData(0, 0, 320, 180).data;
+    ctx.fillStyle = '#050608'; ctx.fillRect(0, 0, w, h);
+    const sub = S.sub.video;
+    if (sub === 'waveform') waveform(ctx, w, h, dpr, img);
+    else if (sub === 'vector') vector(ctx, w, h, dpr, img);
+    else if (sub === 'diamond') diamond(ctx, w, h, dpr, img);
+    else cie(ctx, w, h, dpr, img);
+  }
+  const room = $('#room');
+  if (room) { const g = src().groups[S.group] || src().groups[0]; g.ch.length > 2 ? drawRoom(room, g, now) : drawGonio(room, now); }
+  const loud = $('#loud');
+  if (loud) drawLoud(loud, now);
+}
+function plotDensity(ctx, w, h, buf, bw, bh, color) {
+  // buf : densité bw×bh → image de la même taille, agrandie avec lissage (rendu « phosphore »)
+  const t = document.createElement('canvas'); t.width = bw; t.height = bh;
+  const tc2 = t.getContext('2d'), id = tc2.createImageData(bw, bh);
+  const [r, g, b] = color;
+  for (let i = 0; i < bw * bh; i++) {
+    const v = buf[i];
+    if (!v) continue;
+    const a = Math.min(1, 0.3 + Math.log2(1 + v) / 4.5);
+    id.data[i * 4] = r; id.data[i * 4 + 1] = g; id.data[i * 4 + 2] = b; id.data[i * 4 + 3] = 255 * a;
+  }
+  tc2.putImageData(id, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(t, 0, 0, w, h);
+}
+function waveform(ctx, w, h, dpr, img) {
+  const padL = 40 * dpr, padB = 24 * dpr, padT = 22 * dpr, padR = 14 * dpr;
+  const W = w - padL - padR, H = h - padT - padB;
+  const parade = S.wfMode !== 'Y';
+  const comps = S.wfMode === 'RGB' ? [[0, [255, 80, 80]], [1, [80, 255, 120]], [2, [100, 150, 255]]] : S.wfMode === 'YCbCr' ? [[3, [54, 217, 122]], [4, [100, 150, 255]], [5, [255, 110, 150]]] : S.wfMode === 'CbCr' ? [[4, [100, 150, 255]], [5, [255, 110, 150]]] : [[3, [54, 217, 122]]];
+  const bh = 256, bw = parade ? Math.floor(320 / comps.length) : 320;
+  const scope = ctx.createImageData(1, 1);
+  comps.forEach(([ci, col], n) => {
+    const buf = new Uint16Array(bw * bh);
+    for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) {
+      const o = (y * 320 + x) * 4, R = img[o] / 255, G = img[o + 1] / 255, B = img[o + 2] / 255;
+      const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+      const v = [R, G, B, Y, (B - Y) / 1.8556 + 0.5, (R - Y) / 1.5748 + 0.5][ci];
+      const yy = Math.max(0, Math.min(bh - 1, Math.round((1 - (v * 0.86 + 0.0625 * 0.0)) * (bh - 1) * 0.9 + bh * 0.05)));
+      buf[yy * bw + Math.floor((x / 320) * bw)]++;
+    }
+    const segW = W / comps.length;
+    ctx.save(); ctx.translate(padL + n * segW, padT);
+    const tmp = document.createElement('canvas'); tmp.width = Math.round(parade ? segW : W); tmp.height = Math.round(H);
+    plotDensity(tmp.getContext('2d'), tmp.width, tmp.height, buf, bw, bh, col);
+    ctx.drawImage(tmp, 0, 0);
+    ctx.restore();
+  });
+  // graticule
+  ctx.strokeStyle = 'rgba(163,168,191,0.18)'; ctx.fillStyle = '#8a90ad'; ctx.lineWidth = 1; ctx.font = `${10 * dpr}px Inter`;
+  const labels = S.wfScale === 'Nits' ? ['0', '20', '50', '100', '200', '400', '1000'] : S.wfScale === 'Valeur' ? ['64', '', '', '', '', '', '', '', '', '', '940'] : ['0', '10', '20', '30', '40', '50', '60', '70', '80', '90', '100'];
+  const n = labels.length - 1;
+  for (let i = 0; i <= n; i++) {
+    const y = padT + H * 0.95 - (i / n) * H * 0.9;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    if (labels[i]) { ctx.textAlign = 'right'; ctx.fillText(labels[i], padL - 6 * dpr, y + 3 * dpr); }
+  }
+  ctx.textAlign = 'center';
+  for (let i = 0; i <= 10; i++) { const x = padL + (i / 10) * W; ctx.fillText(Math.round(i * 192) + 'px', x, padT - 8 * dpr); }
+  if (parade) { ctx.strokeStyle = 'rgba(163,168,191,0.35)'; for (let i = 1; i < comps.length; i++) { const x = padL + (i * W) / comps.length; ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + H); ctx.stroke(); } }
+}
+function vector(ctx, w, h, dpr, img) {
+  const S2 = Math.min(w, h) * 0.86, cx = w / 2, cy = h / 2, R = S2 / 2;
+  const bw = 200, buf = new Uint16Array(bw * bw);
+  for (let i = 0; i < 320 * 180; i++) {
+    const R0 = img[i * 4] / 255, G = img[i * 4 + 1] / 255, B = img[i * 4 + 2] / 255, Y = 0.2126 * R0 + 0.7152 * G + 0.0722 * B;
+    const cb = (B - Y) / 1.8556, cr = (R0 - Y) / 1.5748;
+    const x = Math.round((cb + 0.5) * (bw - 1)), y = Math.round((0.5 - cr) * (bw - 1));
+    if (x >= 0 && y >= 0 && x < bw && y < bw) buf[y * bw + x]++;
+  }
+  const tmp = document.createElement('canvas'); tmp.width = Math.round(S2); tmp.height = Math.round(S2);
+  plotDensity(tmp.getContext('2d'), tmp.width, tmp.height, buf, bw, bw, [54, 217, 122]);
+  ctx.drawImage(tmp, cx - R, cy - R);
+  ctx.strokeStyle = 'rgba(163,168,191,0.3)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+  // cibles des barres 75 %
+  ctx.font = `600 ${10 * dpr}px Inter`; ctx.fillStyle = '#a3a8bf'; ctx.textAlign = 'center';
+  [['R', 0.75, 0, 0], ['Mg', 0.75, 0, 0.75], ['B', 0, 0, 0.75], ['Cy', 0, 0.75, 0.75], ['G', 0, 0.75, 0], ['Yl', 0.75, 0.75, 0]].forEach(([l, r, g, b]) => {
+    const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b, cb = (b - Y) / 1.8556, cr = (r - Y) / 1.5748;
+    const x = cx + cb * 2 * R, y = cy - cr * 2 * R;
+    ctx.strokeRect(x - 7 * dpr, y - 7 * dpr, 14 * dpr, 14 * dpr);
+    ctx.fillText(l, x, y - 11 * dpr);
+  });
+  // ligne des tons chair
+  ctx.strokeStyle = 'rgba(253,186,116,0.4)'; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(-2.15) * R, cy + Math.sin(-2.15) * R); ctx.stroke();
+}
+function diamond(ctx, w, h, dpr, img) {
+  const H2 = h * 0.44, cx = w / 2;
+  const bw = 160, top = new Uint16Array(bw * bw), bot = new Uint16Array(bw * bw);
+  for (let i = 0; i < 320 * 180; i++) {
+    const R = img[i * 4] / 255, G = img[i * 4 + 1] / 255, B = img[i * 4 + 2] / 255;
+    let x = Math.round(((B - G) / 2 + 0.5) * (bw - 1)), y = Math.round((1 - (B + G) / 2) * (bw - 1));
+    top[y * bw + x]++;
+    x = Math.round(((R - G) / 2 + 0.5) * (bw - 1)); y = Math.round(((R + G) / 2) * (bw - 1));
+    bot[y * bw + x]++;
+  }
+  [[top, h / 2 - H2], [bot, h / 2]].forEach(([buf, y0]) => {
+    const tmp = document.createElement('canvas'); tmp.width = Math.round(H2); tmp.height = Math.round(H2);
+    plotDensity(tmp.getContext('2d'), tmp.width, tmp.height, buf, bw, bw, [54, 217, 122]);
+    ctx.drawImage(tmp, cx - H2 / 2, y0);
+  });
+  ctx.strokeStyle = 'rgba(163,168,191,0.4)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(cx, h / 2 - H2); ctx.lineTo(cx + H2 / 2, h / 2 - H2 / 2); ctx.lineTo(cx, h / 2); ctx.lineTo(cx - H2 / 2, h / 2 - H2 / 2); ctx.closePath();
+  ctx.moveTo(cx, h / 2); ctx.lineTo(cx + H2 / 2, h / 2 + H2 / 2); ctx.lineTo(cx, h / 2 + H2); ctx.lineTo(cx - H2 / 2, h / 2 + H2 / 2); ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = '#8a90ad'; ctx.font = `${10 * dpr}px Inter`; ctx.textAlign = 'center';
+  ctx.fillText('B', cx + H2 / 2 + 12 * dpr, h / 2 - H2 / 2); ctx.fillText('G', cx - H2 / 2 - 12 * dpr, h / 2 - H2 / 2); ctx.fillText('R', cx + H2 / 2 + 12 * dpr, h / 2 + H2 / 2); ctx.fillText('G', cx - H2 / 2 - 12 * dpr, h / 2 + H2 / 2);
+  ctx.fillText('Hors gamut : 0,0 %', cx, h - 10 * dpr);
+}
+function cie(ctx, w, h, dpr, img) {
+  const L = [[0.175, 0.005], [0.172, 0.005], [0.166, 0.009], [0.144, 0.03], [0.124, 0.058], [0.091, 0.133], [0.045, 0.295], [0.008, 0.538], [0.014, 0.75], [0.074, 0.834], [0.155, 0.806], [0.229, 0.754], [0.302, 0.692], [0.373, 0.624], [0.444, 0.555], [0.512, 0.487], [0.575, 0.424], [0.627, 0.372], [0.666, 0.334], [0.692, 0.308], [0.735, 0.265]];
+  const pad = 40 * dpr, S2 = Math.min(w - 2 * pad, (h - 2 * pad) / 0.9);
+  const X = (x) => (w - S2 * 0.8) / 2 + x * S2, Y = (y) => h - pad - y * S2;
+  ctx.strokeStyle = 'rgba(163,168,191,0.15)'; ctx.lineWidth = 1; ctx.fillStyle = '#8a90ad'; ctx.font = `${10 * dpr}px Inter`;
+  for (let i = 0; i <= 8; i++) { ctx.beginPath(); ctx.moveTo(X(i / 10), Y(0)); ctx.lineTo(X(i / 10), Y(0.9)); ctx.stroke(); ctx.fillText((i / 10).toFixed(1), X(i / 10) - 6 * dpr, Y(0) + 14 * dpr); }
+  for (let i = 0; i <= 9; i++) { ctx.beginPath(); ctx.moveTo(X(0), Y(i / 10)); ctx.lineTo(X(0.8), Y(i / 10)); ctx.stroke(); }
+  const grd = ctx.createLinearGradient(X(0), 0, X(0.75), 0);
+  grd.addColorStop(0, 'rgba(80,120,255,0.18)'); grd.addColorStop(0.3, 'rgba(60,220,140,0.18)'); grd.addColorStop(0.7, 'rgba(240,220,60,0.15)'); grd.addColorStop(1, 'rgba(255,70,70,0.18)');
+  ctx.fillStyle = grd; ctx.strokeStyle = 'rgba(230,232,242,0.7)';
+  ctx.beginPath(); L.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)))); ctx.closePath(); ctx.fill(); ctx.stroke();
+  const tri = (pts, col, lbl) => { ctx.strokeStyle = col; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)))); ctx.closePath(); ctx.stroke(); ctx.fillStyle = col; ctx.fillText(lbl, X(pts[0][0]) + 6 * dpr, Y(pts[0][1])); };
+  tri([[0.708, 0.292], [0.17, 0.797], [0.131, 0.046]], 'rgba(253,186,116,0.8)', 'Rec. 2020');
+  tri([[0.64, 0.33], [0.3, 0.6], [0.15, 0.06]], 'rgba(143,163,255,0.9)', 'Rec. 709');
+  const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  ctx.fillStyle = 'rgba(54,217,122,0.5)';
+  for (let i = 0; i < 320 * 180; i += 7) {
+    const r = lin(img[i * 4] / 255), g = lin(img[i * 4 + 1] / 255), b = lin(img[i * 4 + 2] / 255);
+    const x = 0.4124 * r + 0.3576 * g + 0.1805 * b, y = 0.2126 * r + 0.7152 * g + 0.0722 * b, z = 0.0193 * r + 0.1192 * g + 0.9505 * b, s = x + y + z;
+    if (s < 0.01) continue;
+    ctx.fillRect(X(x / s), Y(y / s), 1.5 * dpr, 1.5 * dpr);
+  }
+  ctx.fillStyle = '#e6e8f2'; ctx.beginPath(); ctx.arc(X(0.3127), Y(0.329), 3 * dpr, 0, 7); ctx.fill(); ctx.fillStyle = '#8a90ad'; ctx.fillText('D65', X(0.3127) + 6 * dpr, Y(0.329) + 3 * dpr);
+}
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function drawRoom(c, g, now) {
+  const ctx = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2 + 6, R = W * 0.4;
+  ctx.clearRect(0, 0, W, W);
+  const pos = g.ch.length === 8 ? { L: -30, R: 30, C: 0, Lss: -90, Rss: 90, Lrs: -150, Rrs: 150 } : { L: -30, R: 30, C: 0, Ls: -110, Rs: 110 };
+  const keys = Object.keys(pos).sort((a, b) => ((pos[a] + 360) % 360) - ((pos[b] + 360) % 360));
+  ctx.strokeStyle = css('--line-2'); ctx.lineWidth = 1;
+  [1, 0.66, 0.33].forEach((k) => { ctx.beginPath(); keys.forEach((n, i) => { const a = ((pos[n] - 90) * Math.PI) / 180; const x = cx + Math.cos(a) * R * k, y = cy + Math.sin(a) * R * k; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.stroke(); });
+  ctx.fillStyle = 'rgba(34,197,94,0.55)'; ctx.strokeStyle = '#22c55e';
+  ctx.beginPath();
+  keys.forEach((n, i) => { const ci = g.ch.indexOf(n); const o = lv['main' + ci] || { v: -60 }; const k = Math.max(0.08, dbToFrac(o.v) * 1.15); const a = ((pos[n] - 90) * Math.PI) / 180; const x = cx + Math.cos(a) * R * Math.min(1, k), y = cy + Math.sin(a) * R * Math.min(1, k); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = css('--text-3'); ctx.font = '11px Inter'; ctx.textAlign = 'center';
+  keys.forEach((n) => { const a = ((pos[n] - 90) * Math.PI) / 180; ctx.fillText(n, cx + Math.cos(a) * (R + 14), cy + Math.sin(a) * (R + 14) + 4); });
+  const lfe = lv['main' + g.ch.indexOf('LFE')] || { v: -60 };
+  ctx.fillText('LFE', cx, cy + 4); ctx.fillStyle = '#22c55e'; ctx.fillRect(cx - 14, cy + 10, 28 * dbToFrac(lfe.v), 3);
+}
+function drawGonio(c, now) {
+  const ctx = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, R = W * 0.42;
+  ctx.clearRect(0, 0, W, W);
+  ctx.strokeStyle = css('--line-2'); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
+  ctx.moveTo(cx - R * 0.7, cy - R * 0.7); ctx.lineTo(cx + R * 0.7, cy + R * 0.7); ctx.moveTo(cx + R * 0.7, cy - R * 0.7); ctx.lineTo(cx - R * 0.7, cy + R * 0.7); ctx.stroke();
+  ctx.fillStyle = css('--text-3'); ctx.font = '11px Inter'; ctx.textAlign = 'center';
+  ctx.fillText('M', cx, cy - R - 6); ctx.fillText('L', cx - R * 0.74, cy - R * 0.74); ctx.fillText('R', cx + R * 0.74, cy - R * 0.74); ctx.fillText('+S', cx - R - 10, cy + 4); ctx.fillText('-S', cx + R + 10, cy + 4);
+  const o = lv.main0 || { v: -60 };
+  const amp = dbToFrac(o.v) * R * 0.9;
+  ctx.fillStyle = 'rgba(54,217,122,0.7)';
+  for (let i = 0; i < 400; i++) { const m = (Math.random() - 0.5) * 2 * amp, s = (Math.random() - 0.5) * amp * 0.35; ctx.fillRect(cx + s - 1, cy - m - 1, 2, 2); }
+  // corrélation
+  ctx.fillStyle = css('--panel-3'); ctx.fillRect(cx - R, W - 12, 2 * R, 4); ctx.fillStyle = '#22c55e'; ctx.fillRect(cx + R * 0.82, W - 14, 3, 8);
+  ctx.fillStyle = css('--text-3'); ctx.fillText('-1', cx - R - 10, W - 7); ctx.fillText('+1', cx + R + 10, W - 7);
+}
+const loudHist = Array.from({ length: 120 }, (_, i) => -24.5 + Math.sin(i / 9) * 2.5 + (Math.random() - 0.5) * 2);
+function drawLoud(c, now) {
+  const ctx = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, R = W * 0.44;
+  ctx.clearRect(0, 0, W, W);
+  if (Math.random() < 0.3) { loudHist.shift(); loudHist.push(-24.5 + Math.sin(now / 3000) * 2.5 + (Math.random() - 0.5) * 2); }
+  const rr = (l) => R * Math.max(0, Math.min(1, (l + 50) / 50));
+  ctx.strokeStyle = css('--line-2'); ctx.lineWidth = 1;
+  [-41, -32, -23, -14].forEach((l) => { ctx.beginPath(); ctx.arc(cx, cy, rr(l), 0, 7); ctx.stroke(); });
+  ctx.fillStyle = css('--text-3'); ctx.font = '10px Inter'; ctx.textAlign = 'center';
+  [-41, -32, -23, -14].forEach((l) => ctx.fillText(String(l), cx, cy - rr(l) + 11));
+  // historique (radar) : la plage cible -24/-22 en vert, au-delà en orange
+  const n = loudHist.length;
+  loudHist.forEach((l, i) => {
+    const a0 = -Math.PI / 2 + (i / n) * Math.PI * 2, a1 = a0 + (Math.PI * 2) / n + 0.01;
+    ctx.fillStyle = l > -22 ? 'rgba(245,165,36,0.75)' : 'rgba(34,197,94,0.7)';
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, rr(l), a0, a1); ctx.closePath(); ctx.fill();
+  });
+  ctx.strokeStyle = css('--text'); ctx.lineWidth = 1.5;
+  const a = -Math.PI / 2 + ((n - 1) / n) * Math.PI * 2;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); ctx.stroke();
+  // anneau momentané
+  const m = loudHist[n - 1] + (Math.random() - 0.5) * 3;
+  ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(cx, cy, R + 7, -Math.PI / 2, -Math.PI / 2 + Math.max(0, (m + 50) / 59) * Math.PI * 1.5); ctx.stroke();
+  ctx.fillStyle = css('--panel'); ctx.beginPath(); ctx.arc(cx, cy, 10, 0, 7); ctx.fill();
+  const lm = $('#lm'); if (lm) lm.firstChild.nodeValue = Math.round(m) + ' ';
+  const ls = $('#ls'); if (ls) ls.firstChild.nodeValue = Math.round(loudHist[n - 1]) + ' ';
+}
+
+/* Graphiques réseau */
+function drawCharts(now) {
+  const els = $$('.pb-chart');
+  if (!els.length) { $('.pb-tip')?.remove(); return; }
+  const N = S.range === '5m' ? 300 : 300;
+  const tipRows = [];
+  for (const el of els) {
+    const id = el.dataset.chart;
+    const def = [...CHARTS, ...VRX].find((c) => c.id === id) || { min: 0, max: 40, f: (k, t, i) => (k === 0 ? 9.2 + (i % 13 === 0 ? 12 : 0) + Math.random() * 1.5 : k === 1 ? 9.4 + Math.random() * 1.5 : k === 2 ? 30 + Math.random() * 4 : 31 + Math.random() * 4) };
+    let H = hist[id];
+    if (!H) { H = hist[id] = { i: 0, s: SERIES.map(() => []) }; for (let j = 0; j < N - 1; j++) { for (let k = 0; k < 4; k++) H.s[k].push(def.f(k, now - (N - j) * 100, H.i)); H.i++; } }
+    const step = S.range === '5m' ? 1 : 1;
+    for (let k = 0; k < 4; k++) { H.s[k].push(def.f(k, now, H.i)); if (H.s[k].length > N) H.s[k].shift(); }
+    H.i++;
+    const c = el.querySelector('canvas');
+    const [w, h, dpr] = fit(c);
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    const padR = 34 * dpr, padT = 6 * dpr, padB = 6 * dpr, W = w - padR, Hh = h - padT - padB;
+    const Y = (v) => padT + Hh - ((v - def.min) / (def.max - def.min)) * Hh;
+    // grille et graduations
+    ctx.strokeStyle = css('--line'); ctx.lineWidth = 1; ctx.fillStyle = css('--text-3'); ctx.font = `${9.5 * dpr}px Inter`; ctx.textAlign = 'left';
+    const ticks = 4;
+    for (let i = 0; i <= ticks; i++) { const v = def.min + ((def.max - def.min) * i) / ticks; const y = Y(v); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.fillText(String(Math.round(v * 10) / 10), W + 5 * dpr, y + 3 * dpr); }
+    for (let i = 1; i < 6; i++) { const x = (i / 6) * W; ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + Hh); ctx.stroke(); }
+    if (def.band) { ctx.fillStyle = 'rgba(34,197,94,0.06)'; ctx.fillRect(0, Y(def.band[1]), W, Y(def.band[0]) - Y(def.band[1])); }
+    SERIES.forEach(([k], si) => {
+      if (S.hidden.has(k)) return;
+      const arr = H.s[si];
+      ctx.strokeStyle = css('--s-' + k); ctx.lineWidth = 1.5 * dpr; ctx.beginPath();
+      let started = false;
+      arr.forEach((v, i) => { if (Number.isNaN(v)) return; const x = W - ((arr.length - 1 - i) / (N - 1)) * W; const y = Math.max(padT, Math.min(padT + Hh, Y(v))); started ? ctx.lineTo(x, y) : (ctx.moveTo(x, y), (started = true)); });
+      ctx.stroke();
+    });
+    if (S.hover) {
+      const x = S.hover.f * w;
+      if (x < W) {
+        ctx.strokeStyle = css('--text-2'); ctx.lineWidth = 1; ctx.setLineDash([3 * dpr, 3 * dpr]); ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); ctx.setLineDash([]);
+        if (S.hover.chart === id) {
+          const idx = Math.round((x / W) * (N - 1)) - (N - H.s[0].length);
+          SERIES.forEach(([k, l], si) => { const v = H.s[si][idx]; if (v !== undefined && !Number.isNaN(v) && !S.hidden.has(k)) tipRows.push([k, l, v]); });
+          tipRows.title = def.ax || '';
+          tipRows.ago = Math.round((1 - x / W) * (S.range === '5m' ? 300 : 30) * 10) / 10;
+        }
+      }
+    }
+  }
+  let tip = $('.pb-tip');
+  if (S.hover && tipRows.length) {
+    if (!tip) { tip = document.createElement('div'); tip.className = 'pb-tip'; document.body.appendChild(tip); }
+    tip.innerHTML = `<header>il y a ${String(tipRows.ago).replace('.', ',')} s · ${esc(tipRows.title.replace(/ \(.*/, ''))}</header>${tipRows.map(([k, l, v]) => `<div><i style="width:8px;height:8px;border-radius:50%;background:var(--s-${k})"></i>${l}<b>${(Math.round(v * 100) / 100).toLocaleString('fr-FR')}</b></div>`).join('')}`;
+    tip.style.left = Math.min(S.hover.x + 14, innerWidth - 220) + 'px';
+    tip.style.top = S.hover.y + 14 + 'px';
+  } else tip?.remove();
+}
+
+render();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
