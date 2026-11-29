@@ -60,7 +60,7 @@ impl Frame {
 }
 
 /// Les mires.
-pub const PATTERNS: &[&str] = &["bars75", "bars100", "smpte", "ramp", "checker", "zoneplate", "solid", "black", "lipsync", "avsync"];
+pub const PATTERNS: &[&str] = &["bars75", "bars100", "smpte", "ramp", "checker", "zoneplate", "solid", "black", "lipsync", "avsync", "syncdial"];
 
 /// La mire de base (sans ce qui change d'une image à l'autre). `color` : la couleur unie (#RRGGBB).
 pub fn pattern(name: &str, w: usize, h: usize, color: &str) -> Frame {
@@ -78,6 +78,12 @@ pub fn pattern(name: &str, w: usize, h: usize, color: &str) -> Frame {
         // La mire de calage : un fond gris sombre, l'éclair blanc vient image par image.
         "lipsync" => Frame::new(w, h, grey(0.2)),
         "avsync" => avsync(w, h),
+        // Le cadran de synchro sur des barres à 75 %.
+        "syncdial" => {
+            let mut f = bars(w, h, 0.75);
+            super::dial::Dial::new(w, h).draw_base(&mut f);
+            f
+        }
         _ => bars(w, h, 0.75),
     }
 }

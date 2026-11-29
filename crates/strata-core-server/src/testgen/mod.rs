@@ -6,6 +6,7 @@
 //!
 //! - Réglages dans `testgen.json` ; un fil par générateur actif, tenu en accord avec eux.
 //! - Une destination déjà écrite par une appli n'est pas prise : le générateur le dit.
+pub mod dial;
 pub mod picture;
 pub mod sound;
 pub mod text;
@@ -76,6 +77,51 @@ pub struct Generator {
     pub tone_per_channel: bool,
     /// Le timecode maison en ATC (flux de données d'un groupe ST 2110).
     pub atc: bool,
+    /// Les incrustations, placées et dimensionnées librement. Absentes : celles des anciens
+    /// réglages (`ident`, `burn_tc`, `clock`) à leur place habituelle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlays: Option<Vec<Overlay>>,
+}
+
+/// Une incrustation : un texte (`{name}` et `{format}` y sont remplacés), le timecode maison ou
+/// l'heure du serveur, centré en (`x`, `y`) (part de la largeur et de la hauteur, 0 à 1), haut de
+/// `size` (part de la hauteur de l'image).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Overlay {
+    /// `text`, `timecode`, `clock`.
+    pub kind: String,
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Overlay { kind: "text".into(), text: String::new(), x: 0.5, y: 0.5, size: 0.06 }
+    }
+}
+
+impl Generator {
+    /// Les incrustations : celles réglées, ou celles des anciens réglages.
+    pub fn overlays(&self) -> Vec<Overlay> {
+        if let Some(o) = &self.overlays {
+            return o.clone();
+        }
+        let mut v = Vec::new();
+        if !self.ident.is_empty() {
+            let y = if self.pattern == "avsync" { 0.18 } else { 0.5 };
+            v.push(Overlay { kind: "text".into(), text: self.ident.clone(), x: 0.5, y, size: 1.0 / 15.0 });
+        }
+        if self.burn_tc {
+            v.push(Overlay { kind: "timecode".into(), text: String::new(), x: 0.5, y: 0.83, size: 1.0 / 16.0 });
+        }
+        if self.clock {
+            v.push(Overlay { kind: "clock".into(), text: String::new(), x: 0.88, y: 0.08, size: 1.0 / 22.0 });
+        }
+        v
+    }
 }
 
 impl Default for Generator {
@@ -98,6 +144,7 @@ impl Default for Generator {
             channel_ident: false,
             tone_per_channel: false,
             atc: true,
+            overlays: None,
         }
     }
 }
@@ -159,6 +206,20 @@ impl TestgenConfig {
             }
             g.level = g.level.clamp(-60.0, 0.0);
             g.channels = g.channels.clamp(1, 16);
+            if let Some(list) = g.overlays.as_mut() {
+                if list.len() > 12 {
+                    return Err(format!("{}: 12 overlays at most", g.name));
+                }
+                for o in list.iter_mut() {
+                    if !matches!(o.kind.as_str(), "text" | "timecode" | "clock") {
+                        return Err(format!("{}: unknown overlay {}", g.name, o.kind));
+                    }
+                    o.text = o.text.trim().chars().take(80).collect();
+                    o.x = o.x.clamp(0.0, 1.0);
+                    o.y = o.y.clamp(0.0, 1.0);
+                    o.size = o.size.clamp(0.015, 0.3);
+                }
+            }
         }
         Ok(())
     }
@@ -434,13 +495,13 @@ pub struct Painter {
     width: usize,
     height: usize,
     s: usize,
-    ident: String,
     av: picture::AvScale,
     pattern: String,
     per_second: u64,
     marker: bool,
-    burn_tc: bool,
-    clock: bool,
+    /// Les incrustations, textes résolus (`{name}`, `{format}`).
+    overlays: Vec<Overlay>,
+    dial: Option<dial::Dial>,
 }
 
 impl Painter {
@@ -452,13 +513,17 @@ impl Painter {
             width,
             height,
             s: picture::scale(height),
-            ident: g.ident.replace("{name}", &g.name).replace("{format}", &format_name),
             av: picture::av_scale(width, height),
             pattern: g.pattern.clone(),
             per_second: (v.rate.0.max(1) as u64).div_ceil(v.rate.1.max(1) as u64),
             marker: g.marker,
-            burn_tc: g.burn_tc,
-            clock: g.clock,
+            overlays: g
+                .overlays()
+                .into_iter()
+                .map(|o| Overlay { text: o.text.replace("{name}", &g.name).replace("{format}", &format_name), ..o })
+                .filter(|o| o.kind != "text" || !o.text.is_empty())
+                .collect(),
+            dial: (g.pattern == "syncdial").then(|| dial::Dial::new(width, height)),
         }
     }
 
@@ -467,9 +532,10 @@ impl Painter {
     pub fn paint(&self, frame: &mut picture::Frame, frames: u8, tc: &str, clock: &str, n: u64) -> bool {
         let (width, height, s) = (self.width, self.height, self.s);
         let avsync = self.pattern == "avsync";
+        let syncdial = self.dial.is_some();
         // La mire de calage : un éclair blanc la première image de chaque seconde.
-        let flash = (self.pattern == "lipsync" || avsync) && frames == 0;
-        if flash && !avsync {
+        let flash = (self.pattern == "lipsync" || avsync || syncdial) && frames == 0;
+        if flash && self.pattern == "lipsync" {
             frame.fill(0, 0, width, height, picture::grey(1.0));
         } else {
             frame.data.copy_from_slice(&self.base.data);
@@ -489,33 +555,40 @@ impl Painter {
                 frame.fill(width / 2 - half, height / 2 - half, width / 2 + half, height / 2 + half, picture::grey(1.0));
             }
         }
+        if let Some(d) = &self.dial {
+            // L'aiguille : au 0 à l'éclair, à droite après (le son qui arrive en retard).
+            let t = frames as i64 * 1000 / self.per_second.max(1) as i64;
+            let rel = if t < 500 { t } else { t - 1000 };
+            d.paint(frame, rel as f32, flash);
+        }
         if self.pattern == "lipsync" && !flash {
             // Un trait qui avance d'un bord à l'autre en une seconde : on voit où en est l'éclair.
             let x = width * frames as usize / self.per_second.max(1) as usize;
             frame.fill(x, height / 3, x + 2 * s, height * 2 / 3, picture::grey(0.9));
         }
-        if self.marker && !flash {
+        if self.marker && (!flash || syncdial) {
             // Un carré qui fait l'aller en deux secondes, en bas : une image figée se voit.
             let period = 2 * self.per_second;
             let pos = (n % period) as usize;
             let x = (width - 6 * s) * pos / period as usize;
             frame.fill(x, height - 14 * s, x + 6 * s, height - 8 * s, picture::grey(1.0));
         }
-        // L'éclair reste blanc partout : c'est lui que l'analyseur cherche.
+        // L'éclair plein écran reste blanc partout : c'est lui que l'analyseur cherche.
+        if flash && self.pattern == "lipsync" {
+            return flash;
+        }
         let white = picture::grey(1.0);
-        if !self.ident.is_empty() && (!flash || avsync) {
-            let px = (height / 15).max(14) as u32;
-            let y = if avsync { height / 7 } else { height / 2 - px as usize / 2 };
-            text::plate_centred(frame, width / 2, y, text::Face::Sans, px, &self.ident, white);
-        }
-        if self.burn_tc && (!flash || avsync) {
-            let px = (height / 16).max(14) as u32;
-            text::plate_centred(frame, width / 2, height - height / 5, text::Face::Mono, px, tc, white);
-        }
-        if self.clock && (!flash || avsync) {
-            let px = (height / 22).max(12) as u32;
-            let (tw, _) = text::measure(text::Face::Mono, px, clock);
-            text::plate(frame, width.saturating_sub(tw + width / 20), height / 20, text::Face::Mono, px, clock, white);
+        for o in &self.overlays {
+            let (face, value) = match o.kind.as_str() {
+                "timecode" => (text::Face::Mono, tc),
+                "clock" => (text::Face::Mono, clock),
+                _ => (text::Face::Sans, o.text.as_str()),
+            };
+            let px = ((o.size * height as f32) as u32).max(10);
+            let (tw, th) = text::measure(face, px, value);
+            let x = ((o.x * width as f32) as usize).saturating_sub(tw / 2).min(width.saturating_sub(tw));
+            let y = ((o.y * height as f32) as usize).saturating_sub(th / 2).min(height.saturating_sub(th));
+            text::plate(frame, x, y, face, px, value, white);
         }
         flash
     }
@@ -536,7 +609,12 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
             continue;
         }
         let aw = mxl.audio_writer(*id, &label, *ch)?;
-        audio.push((aw, sound::Sound::new(&g.tone, g.level, *ch as usize, g.channel_ident).beeping(g.pattern == "avsync").per_channel(g.tone_per_channel)));
+        audio.push((
+            aw,
+            sound::Sound::new(&g.tone, g.level, *ch as usize, g.channel_ident)
+                .beeping(g.pattern == "avsync" || g.pattern == "syncdial")
+                .per_channel(g.tone_per_channel),
+        ));
     }
     let grains = if v.interlaced { (v.rate.0 * 2, v.rate.1) } else { v.rate };
     let mut data = match (&w.flows.data, g.atc) {
