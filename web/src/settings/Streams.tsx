@@ -2,7 +2,7 @@
 // le Core reçoit et met en MXL pour les applis, et les destinations qu'il encode et envoie (YouTube,
 // un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, Cast, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, Cast, ExternalLink, MonitorPlay, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -101,8 +101,21 @@ interface Output {
   status?: OutputStatus | null;
 }
 
+/** Les réglages des directs YouTube (cookies, client, PO Token, proxy). */
+interface YoutubeCfg {
+  cookies: string;
+  client: string;
+  poToken: string;
+  visitorData: string;
+  proxy: string;
+}
+const NO_YOUTUBE: YoutubeCfg = { cookies: '', client: '', poToken: '', visitorData: '', proxy: '' };
+
 interface StreamsView {
   ffmpeg?: string | null;
+  /** yt-dlp (les directs YouTube), s'il est sur le serveur. */
+  ytdlp?: string | null;
+  youtube?: YoutubeCfg;
   problem?: string | null;
   inputs: Input[];
   outputs: Output[];
@@ -113,11 +126,13 @@ interface StreamsView {
 const MASK = '••••••••';
 
 type Net = 'srt' | 'rtmp' | 'rtmps' | 'rtsp' | 'https' | 'udp' | 'rtp' | 'rist';
-/** `hls` et `html5` : servis par le Core (pas d'adresse). */
-type Kind = Net | 'hls' | 'html5';
+/** `hls` et `html5` : servis par le Core (pas d'adresse) ; `youtube` : une page de direct lue par yt-dlp. */
+type Kind = Net | 'hls' | 'html5' | 'youtube';
 const SERVED: Kind[] = ['hls', 'html5'];
 const NET_LABEL: Record<Net, string> = { srt: 'SRT', rtmp: 'RTMP', rtmps: 'RTMPS', rtsp: 'RTSP', https: 'HLS', udp: 'UDP (TS)', rtp: 'RTP (TS)', rist: 'RIST' };
-const kindLabel = (k: Kind) => (k === 'hls' ? t('HLS served by the Core') : k === 'html5' ? t('HTML5 (browser source)') : NET_LABEL[k]);
+const kindLabel = (k: Kind) => (k === 'hls' ? t('HLS served by the Core') : k === 'html5' ? t('HTML5 (browser source)') : k === 'youtube' ? 'YouTube' : NET_LABEL[k]);
+/** Une page YouTube (un direct), lue par yt-dlp. */
+const isYoutube = (url: string) => /^https?:\/\/([^/?#]*\.)?(youtube\.com|youtu\.be)([/?#:]|$)/i.test(url.trim());
 const PLACEHOLDER: Record<Net, [string, string]> = {
   srt: ['srt://10.0.0.12:9000  ·  srt://:9000', 'srt://cdn.example:9000'],
   rtmp: ['rtmp://server/live/stream  ·  rtmp://0.0.0.0:1935/live/cam', 'rtmp://a.rtmp.youtube.com/live2'],
@@ -131,6 +146,7 @@ const PLACEHOLDER: Record<Net, [string, string]> = {
 
 function kindOf(url: string): Kind | null {
   if (url === 'hls' || url === 'html5') return url;
+  if (isYoutube(url)) return 'youtube';
   const s = url.split('://')[0]?.toLowerCase();
   if (s === 'http') return 'https';
   return (Object.keys(NET_LABEL) as Net[]).includes(s as Net) ? (s as Net) : null;
@@ -139,6 +155,8 @@ function kindOf(url: string): Kind | null {
 /** Change le protocole d'une adresse (garde le reste). */
 function withKind(url: string, k: Kind): string {
   if (SERVED.includes(k)) return k;
+  if (k === 'youtube') return isYoutube(url) ? url : 'https://www.youtube.com/';
+  if (isYoutube(url)) return `${k}://`;
   const rest = url.includes('://') ? url.slice(url.indexOf('://') + 3) : '';
   return `${k}://${rest}`;
 }
@@ -206,10 +224,18 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
           </Field>
         ) : (
           <Field label={t('Address')}>
-            <input className="st-mono" value={url} placeholder={kind ? PLACEHOLDER[kind as Net][output ? 1 : 0] : 'srt://…'} onChange={(e) => onUrl(e.target.value)} />
+            <input
+              className="st-mono"
+              value={url}
+              placeholder={kind === 'youtube' ? 'https://www.youtube.com/watch?v=…  ·  https://www.youtube.com/@chaine/live' : kind ? PLACEHOLDER[kind as Net][output ? 1 : 0] : 'srt://…'}
+              onChange={(e) => onUrl(e.target.value)}
+            />
           </Field>
         )}
       </FieldGrid>
+      {kind === 'youtube' && (
+        <p className="st-muted core-note">{t('The page of a live (a video, or a channel’s /live): read by yt-dlp before each start, in its best quality up to 1080p. If YouTube refuses this server, give it an account’s cookies in the YouTube settings.')}</p>
+      )}
       {kind === 'hls' && (
         <FieldGrid two>
           {num('hlsSegmentS', t('Segment length'), 's', 30, '2')}
@@ -292,14 +318,15 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
   );
 }
 
-const IN_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'rtsp', 'https', 'udp', 'rtp', 'rist'];
+const IN_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'rtsp', 'https', 'youtube', 'udp', 'rtp', 'rist'];
 const enc = encodeURIComponent;
 
 /** Ce qui est enregistré : les réglages seuls, sans l'état. */
 function clean(v: StreamsView) {
   return {
-    inputs: v.inputs.map(({ id, name, url, enabled, format, relay, relayPort }) => ({ id, name, url, enabled, format, relay, relayPort })),
+    inputs: v.inputs.map(({ id, name, url, enabled, format, relay, relayPort, opts }) => ({ id, name, url, enabled, format, relay, relayPort, opts })),
     outputs: v.outputs.map(({ id, name, enabled, source, format, videoKbps, audioKbps, encoder, url, key, opts, path, background, app }) => ({ id, name, enabled, source, format, videoKbps, audioKbps, encoder, url, key, opts, path, background, app })),
+    youtube: v.youtube ?? NO_YOUTUBE,
   };
 }
 
@@ -345,6 +372,7 @@ function codec(desc: string): string {
 function proto(url: string): string {
   if (url === 'hls') return 'HLS';
   if (url === 'html5') return 'HTML5';
+  if (isYoutube(url)) return 'YouTube';
   const s = url.split('://')[0]?.toUpperCase() ?? '';
   return s === 'HTTPS' || s === 'HTTP' ? 'HLS / HTTP' : s;
 }
@@ -355,6 +383,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
   // positions peuvent changer pendant qu'un dialogue est ouvert.
   const [editIn, setEditIn] = useState<Input | null>(null);
+  const [yt, setYt] = useState(false);
   const [saving, setSaving] = useState(false);
   const [tab0, setTab] = useState<'sources' | 'destinations'>('sources');
   const tab = only ?? tab0;
@@ -383,9 +412,14 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     <>
       <PageHead title={only === 'sources' ? t('Network stream sources') : only === 'destinations' ? t('Network stream destinations') : t('Network streams')} sub={data.ffmpeg ? `ffmpeg ${data.ffmpeg}` : undefined}>
         {only === 'sources' && (
-          <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
-            <Plus size={14} /> {t('New source')}
+          <>
+          <button type="button" className="st-btn" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
+            <MonitorPlay size={14} /> YouTube
           </button>
+            <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
+              <Plus size={14} /> {t('New source')}
+            </button>
+          </>
         )}
       </PageHead>
       {data.problem && <p className="core-warn">{friendly(data.problem)}</p>}
@@ -399,9 +433,14 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         onChange={setTab}
       >
         {tab === 'sources' ? (
-          <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
-            <Plus size={14} /> {t('New source')}
+          <>
+          <button type="button" className="st-btn" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
+            <MonitorPlay size={14} /> YouTube
           </button>
+            <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
+              <Plus size={14} /> {t('New source')}
+            </button>
+          </>
         ) : null}
       </SubTabs>}
 
@@ -549,7 +588,97 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           }}
         />
       )}
+      {yt && (
+        <YoutubeEditor
+          value={{ ...NO_YOUTUBE, ...(data.youtube ?? {}) }}
+          ytdlp={data.ytdlp ?? null}
+          busy={saving}
+          onClose={() => setYt(false)}
+          onSave={async (y) => {
+            const cur = latest.current ?? data;
+            if (await save({ ...cur, youtube: y })) setYt(false);
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** Les clients dont yt-dlp peut se faire passer, avec ce qu'ils permettent. */
+const YT_CLIENTS: { value: string; label: string; sub: string }[] = [
+  { value: '', label: 'Automatic', sub: 'yt-dlp’s choice (advised to begin with)' },
+  { value: 'tv', label: 'TV', sub: 'A television’s app: often let through without a PO Token' },
+  { value: 'web_safari', label: 'Web (Safari)', sub: 'Safari on a computer: lives in HLS' },
+  { value: 'mweb', label: 'Mobile web', sub: 'The mobile site: works with a PO Token' },
+  { value: 'web', label: 'Web', sub: 'The computer site: needs a PO Token today' },
+  { value: 'ios', label: 'iOS', sub: 'The iPhone app' },
+  { value: 'android_vr', label: 'Android VR', sub: 'The headsets’ app: no account' },
+];
+
+/** Ce que yt-dlp utilise pour que YouTube laisse ce serveur lire ses directs. */
+function YoutubeEditor({ value, ytdlp, busy, onClose, onSave }: { value: YoutubeCfg; ytdlp: string | null; busy: boolean; onClose: () => void; onSave: (v: YoutubeCfg) => void }) {
+  const [y, setY] = useState<YoutubeCfg>(value);
+  const set = (p: Partial<YoutubeCfg>) => setY({ ...y, ...p });
+  const importCookies = (file: File | undefined) => {
+    if (file) void file.text().then((text) => set({ cookies: text }));
+  };
+  return (
+    <Modal
+      wide
+      title={t('YouTube lives')}
+      icon={<MonitorPlay size={16} />}
+      onClose={onClose}
+      onSubmit={() => onSave(y)}
+      footer={
+        <>
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={busy}>
+            {t('OK')}
+          </button>
+        </>
+      }
+    >
+      {!ytdlp && <p className="core-warn">{t('yt-dlp is not on this server: run the installer again (it puts it in the data folder and keeps it up to date).')}</p>}
+      <Field
+        label={t('Cookies of a signed-in account')}
+        group
+        hint={t('The most effective: YouTube lets a signed-in account through. In a private window, sign in to YouTube (an account made for this), export its cookies.txt (extension “Get cookies.txt LOCALLY”), close the window and import the file here.')}
+      >
+        {y.cookies === MASK ? (
+          <span className="st-badge ok">{t('Cookies saved')}</span>
+        ) : (
+          <textarea rows={4} className="st-mono" value={y.cookies} spellCheck={false} placeholder="# Netscape HTTP Cookie File" onChange={(e) => set({ cookies: e.target.value })} />
+        )}
+        <div className="st-row">
+          <label className="st-btn small">
+            {t('Import cookies.txt')}
+            <input type="file" accept=".txt,text/plain" hidden onChange={(e) => importCookies(e.target.files?.[0])} />
+          </label>
+          {!!y.cookies && (
+            <button type="button" className="st-btn small ghost" onClick={() => set({ cookies: '' })}>
+              {t('Remove')}
+            </button>
+          )}
+        </div>
+      </Field>
+      <Field label={t('YouTube client')} group hint={t('The application yt-dlp passes for. YouTube treats them differently: when it refuses one, another may be let through.')}>
+        <Dropdown value={y.client} options={YT_CLIENTS.map((c) => ({ value: c.value, label: t(c.label), sub: t(c.sub) }))} onChange={(v) => set({ client: v })} />
+      </Field>
+      <FieldGrid two>
+        <Field label={t('PO Token')} hint={t('Given as is, or as “web.gvs+TOKEN”. Made in a browser where YouTube plays; lasts a few hours to a few days.')}>
+          <input type="password" className="st-mono" value={y.poToken} autoComplete="off" placeholder={t('Optional')} spellCheck={false} onFocus={(e) => y.poToken === MASK && e.target.select()} onChange={(e) => set({ poToken: e.target.value })} />
+        </Field>
+        <Field label={t('Visitor data')} hint={t('Only without cookies.')}>
+          <input className="st-mono" value={y.visitorData} placeholder={t('Optional')} spellCheck={false} onChange={(e) => set({ visitorData: e.target.value })} />
+        </Field>
+      </FieldGrid>
+      <Field label={t('Proxy')} hint={t('YouTube refuses some addresses (data centres especially): through a proxy, it sees another one. For YouTube only.')}>
+        <input className="st-mono" value={y.proxy} placeholder="socks5://user:password@host:1080" spellCheck={false} onFocus={(e) => y.proxy === MASK && e.target.select()} onChange={(e) => set({ proxy: e.target.value })} />
+      </Field>
+      <p className="st-muted">{t('The settings apply from the next reading of each live.')}</p>
+    </Modal>
   );
 }
 

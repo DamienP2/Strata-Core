@@ -404,7 +404,8 @@ const MTL_PKGS: [&str; 5] = ["libnuma1", "libjson-c5", "libxdp1", "libbpf1", "li
 /// ffmpeg (les flux réseau) et ce qu'il faut à MTL (ST 2110).
 fn system_pkgs(ndi: bool) -> Vec<String> {
     // smbclient, curl et ssh-keyscan : les serveurs de stockage (SMB, FTP, WebDAV, SFTP).
-    let mut pkgs = vec!["chrony", "linuxptp", "ethtool", "polkitd", "ffmpeg", "smbclient", "curl", "openssh-client"];
+    // nodejs : le moteur JavaScript que yt-dlp demande pour YouTube.
+    let mut pkgs = vec!["chrony", "linuxptp", "ethtool", "polkitd", "ffmpeg", "smbclient", "curl", "openssh-client", "nodejs"];
     pkgs.extend(MTL_PKGS);
     if ndi {
         pkgs.push("avahi-daemon");
@@ -454,6 +455,19 @@ fn system_packages(ctx: &Ctx, pkgs: &[String], say: &dyn Fn(String)) -> Result<S
         }
     }
     Ok(pkgs.join(", "))
+}
+
+/// yt-dlp (les directs YouTube du Core) : le programme autonome dans le dossier de données, que le
+/// Core garde à jour chaque jour.
+fn ytdlp(ctx: &Ctx, say: &dyn Fn(String)) -> Result<String, String> {
+    say("téléchargement de yt-dlp…".into());
+    let dir = format!("{}/bin", paths::DATA);
+    let dst = format!("{dir}/yt-dlp");
+    ctx.run("mkdir", &["-p", &ctx.p(&dir).display().to_string()])?;
+    let out = ctx.p(&dst).display().to_string();
+    ctx.run("curl", &["-fsSL", "--retry", "3", "-o", &out, "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"])?;
+    ctx.run("chmod", &["755", &out])?;
+    Ok(dst)
 }
 
 // ---------- Les étapes ----------
@@ -886,6 +900,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     ctx.core(&["app", "install", &app, "--activate"], None).map(|o| o.lines().next().unwrap_or_default().to_string())
                 }));
             }
+            v.push(step("yt-dlp (directs YouTube)", true, |ctx, say| ytdlp(ctx, say)));
             v.push(step("Droits sur les données", false, |ctx, _| ctx.chown(paths::DATA, true).map(|_| paths::DATA.to_string())));
             if plan.firewall {
                 v.push(step("Pare-feu", true, |ctx, _| firewall(ctx)));
@@ -917,6 +932,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 let pkgs = plan.vaapi.clone();
                 v.push(step("Pilotes VA-API (Intel, AMD)", true, move |ctx, say| vaapi(ctx, &pkgs, say)));
             }
+            v.push(step("yt-dlp (directs YouTube)", true, |ctx, say| ytdlp(ctx, say)));
             v.push(step("Droits sur les données", false, |ctx, _| ctx.chown(paths::DATA, true).map(|_| paths::DATA.to_string())));
             v.push(step("Redémarrage du service", false, |ctx, _| start(ctx, true)));
         }

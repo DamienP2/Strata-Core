@@ -568,6 +568,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     let mut want_epg = false;
     let epg: Arc<Mutex<Option<super::epg::Epg>>> = Arc::new(Mutex::new(None));
     let hls = matches!(scheme(&c.url), Some("http" | "https")) && c.url.contains(".m3u8");
+    let page = super::web::is_page(&c.url);
+    let data_dir = env.hls_dir.parent().and_then(|d| d.parent()).map(|d| d.to_path_buf()).unwrap_or_default();
     let mut failures = 0u32;
     while !stop.load(Ordering::Relaxed) {
         set(&|s| {
@@ -606,14 +608,58 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             let (e, st) = (epg.clone(), epg_stop.clone());
             std::thread::spawn(move || super::epg::follow(&f, e, st))
         });
-        let mut p = match ffmpeg::spawn(
-            &input_args(c, &v, audio, hw.as_ref(), program, epg_fifo.as_deref()),
-            false,
-            true,
-            if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None },
-        ) {
+        // Un direct YouTube : la page lue par yt-dlp à chaque départ (l'adresse du flux expire).
+        let mut args = input_args(c, &v, audio, hw.as_ref(), program, epg_fifo.as_deref());
+        let mut piped: Option<std::process::Child> = None;
+        if page {
+            let y = super::StreamsConfig::load(&data_dir).youtube;
+            match super::web::resolve(&data_dir, &c.url, &y, stop) {
+                Ok(src) => {
+                    let (pre, url) = super::web::input(&src);
+                    let mut cc = c.clone();
+                    cc.url = url;
+                    args = input_args(&cc, &v, audio, hw.as_ref(), program, epg_fifo.as_deref());
+                    // Les en-têtes de la page (ou le format du tube) juste avant `-i`.
+                    if let Some(i) = args.iter().position(|a| a == "-i") {
+                        args.splice(i..i, pre);
+                    }
+                    if src == super::web::Source::Piped {
+                        match super::web::pipe_command(&data_dir, &c.url, &y).spawn() {
+                            Ok(ch) => piped = Some(ch),
+                            Err(e) => {
+                                set(&|s| {
+                                    set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
+                                    s.error = Some(format!("cannot start yt-dlp: {e}"));
+                                });
+                                pause(stop, Duration::from_secs(30));
+                                continue;
+                            }
+                        }
+                    }
+                }
+                Err(why) => {
+                    let bot = why == super::web::BOT || why == super::web::BOT_COOKIES;
+                    set(&|s| {
+                        set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
+                        s.error = Some(why.clone());
+                    });
+                    epg_stop.store(true, Ordering::Relaxed);
+                    if let Some(t) = epg_thread {
+                        let _ = t.join();
+                    }
+                    // YouTube qui bloque ce serveur : pas de nouvel essai avant 5 min (il bloquerait plus longtemps).
+                    pause(stop, Duration::from_secs(if bot { 300 } else { 30 }));
+                    continue;
+                }
+            }
+        }
+        let mut p = match ffmpeg::spawn(&args, piped.is_some(), true, if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None }) {
             Ok(p) => p,
             Err(e) => {
+                if let Some(mut ch) = piped.take() {
+                    let _ = ch.kill();
+                    let _ = ch.wait();
+                }
                 set(&|s| {
                     set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
                     s.error = Some(e.clone());
@@ -621,6 +667,13 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 pause(stop, Duration::from_secs(10));
                 continue;
             }
+        };
+        // yt-dlp → ffmpeg : le MPEG-TS recopié tel quel.
+        let pipe_thread = match (piped.as_mut().and_then(|ch| ch.stdout.take()), p.child.stdin.take()) {
+            (Some(mut from), Some(mut to)) => Some(std::thread::spawn(move || {
+                let _ = std::io::copy(&mut from, &mut to);
+            })),
+            _ => None,
         };
         // Le son : mis de côté tel qu'il vient (une source TS le livre par paquets de plusieurs
         // centaines de ms, et le décodeur le rend avant l'image), puis écrit en MXL avec l'image
@@ -877,6 +930,13 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             }
         }
         p.stop();
+        if let Some(mut ch) = piped.take() {
+            let _ = ch.kill();
+            let _ = ch.wait();
+        }
+        if let Some(t) = pipe_thread {
+            let _ = t.join();
+        }
         let _ = reader.join();
         if let Some(t) = audio_thread {
             let _ = t.join();

@@ -93,6 +93,7 @@ ensemble.
 | | Faire | Attendu |
 | --- | --- | --- |
 | 7.1 | Entrée SRT (ou RTMP, HLS, RTSP) | Image et son dans l'aperçu ; reprise seule après une coupure de la source |
+| 7.1 bis | Entrée YouTube (l'adresse d'un direct, ou le /live d'une chaîne) | Image et son dans l'aperçu ; « the live has not started » pour un direct à venir ; avec les cookies d'un compte si YouTube demande de prouver qu'on n'est pas un robot |
 | 7.2 | Sortie SRT encodée d'une entrée ; la lire avec VLC ou ffplay | Image et son ; noir et silence quand rien n'arrive |
 | 7.3 | NDI : sources de la régie listées | Les sources NDI visibles |
 

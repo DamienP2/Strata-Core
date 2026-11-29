@@ -1,6 +1,6 @@
 //! Les flux réseau du serveur, tenus par le Core (Réglages › Flux réseau) :
 //!
-//! - **Entrées** (SRT, RTMP, RTSP, HLS, UDP/RTP en TS, RIST) : décodées par ffmpeg, écrites en MXL
+//! - **Entrées** (SRT, RTMP, RTSP, HLS, UDP/RTP en TS, RIST, directs YouTube lus par yt-dlp) : décodées par ffmpeg, écrites en MXL
 //!   (`stream-in/<id>` : l'image en v210 ; `stream-in/<id>/audio` : le son, float32 48 kHz). Les
 //!   applis les lisent comme une entrée SDI. Le flux d'origine est aussi remis tel quel en local
 //!   (TS sur `udp://127.0.0.1:<port>`) pour une appli qui enregistre ou relaie sans décoder.
@@ -17,6 +17,7 @@ pub mod epg;
 pub mod ffmpeg;
 pub mod hls;
 pub mod live;
+pub mod web;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -262,6 +263,9 @@ impl OutputCfg {
 pub struct StreamsConfig {
     pub inputs: Vec<InputCfg>,
     pub outputs: Vec<OutputCfg>,
+    /// Les réglages des directs YouTube (cookies, client, proxy).
+    #[serde(default)]
+    pub youtube: web::Youtube,
 }
 
 /// Le premier port du relais local des entrées.
@@ -434,6 +438,9 @@ fn gpu_encoder() -> Option<(String, Option<String>)> {
 
 /// Tient les flux réseau en accord avec leurs réglages (bloquant).
 pub fn reconcile(s: &crate::state::AppState) {
+    // yt-dlp (directs YouTube) gardé à jour, une fois lancé pour toute la vie du Core.
+    static YTDLP: std::sync::Once = std::sync::Once::new();
+    YTDLP.call_once(|| web::keep_updated(s.data_dir.clone()));
     // Coupés (Réglages › Fonctions) : rien ne tourne.
     let cfg = if s.features.on(crate::features::STREAMS) { StreamsConfig::load(&s.data_dir) } else { StreamsConfig::default() };
     let mxl = match s.mxl.get() {
@@ -484,7 +491,13 @@ pub fn write_lock() -> std::sync::MutexGuard<'static, ()> {
 /// `passphrase` SRT, clé de diffusion).
 pub fn redacted(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
-    let rest = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    // Les identifiants sont avant l'hôte (`user:pass@host`), jamais dans le chemin (le `@` d'une
+    // chaîne YouTube, `/@chaine/live`, y reste).
+    let auth_end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let rest = match rest[..auth_end].rfind('@') {
+        Some(i) => &rest[i + 1..],
+        None => rest,
+    };
     let (host, has_query) = match rest.split_once('?') {
         Some((h, _)) => (h, true),
         None => (rest, false),
@@ -498,6 +511,15 @@ pub fn redacted(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_for_the_journal() {
+        assert_eq!(redacted("rtsp://user:secret@cam.local/stream"), "rtsp://cam.local/stream");
+        assert_eq!(redacted("srt://10.0.0.1:9000?passphrase=abc"), "srt://10.0.0.1:9000?…");
+        assert_eq!(redacted("rtmp://a.rtmp.youtube.com/live2/KEY"), "rtmp://a.rtmp.youtube.com/live2");
+        assert_eq!(redacted("https://www.youtube.com/@chaine/live"), "https://www.youtube.com/@chaine/live");
+        assert_eq!(redacted("https://www.youtube.com/watch?v=abc"), "https://www.youtube.com/watch?…");
+    }
 
     #[test]
     fn settings_are_checked_and_completed() {
@@ -518,6 +540,7 @@ mod tests {
                 ],
                 ..Default::default()
             }],
+            ..Default::default()
         };
         c.check().unwrap();
         assert_eq!(c.inputs[0].id, "studio-a");

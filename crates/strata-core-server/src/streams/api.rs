@@ -92,8 +92,12 @@ fn view(s: &Shared, cfg: &StreamsConfig) -> Value {
             v
         })
         .collect();
+    let mut youtube = cfg.youtube.clone();
+    youtube.mask(MASK);
     json!({
         "ffmpeg": s.streams.ffmpeg().ok(),
+        "ytdlp": super::web::found(&s.data_dir),
+        "youtube": youtube,
         "problem": s.streams.problem(),
         "inputs": inputs,
         "outputs": outputs,
@@ -209,6 +213,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
         cfg.split_old_outputs();
         keep_app_outputs(&mut cfg, &old);
         keep_keys(&mut cfg, &old);
+        cfg.youtube.keep(&old.youtube, MASK);
         cfg.check().map_err(bad)?;
         cfg.save(&s2.data_dir).map_err(bad)?;
         tracing::info!("network streams set by {}", me.username);
