@@ -11,6 +11,7 @@ import { friendly } from '../../../errors';
 import { usePoll } from '../../../poll';
 import { useLive } from './live';
 import { useScopes, type WaveMode } from './scopes';
+import { useGrade, type Gamut, type Transfer } from './grade';
 
 // ---------- Les données du Core ----------
 
@@ -381,6 +382,12 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
   const [vcolor, setVcolor] = useState(false);
   const [zoom, setZoom] = useState<1 | 2>(1);
   const [ov, setOv] = useState({ zones: true, levels: true, infos: true, wave: false });
+  const [transfer, setTransfer] = useState<Transfer>('sdr');
+  const [gamut, setGamut] = useState<Gamut>('709');
+  const [toneMap, setToneMap] = useState(true);
+  const [falseColor, setFalseColor] = useState(false);
+  const [cc, setCc] = useState(true);
+  const graded = useRef<HTMLCanvasElement>(null);
   const live = useLive(video, `/api/analyze/live.mp4?source=${enc(src.key)}&w=960`, p.sound);
   const hasVideo = !!src.video;
   useScopes(video, wave, vec, { mode, scale, gain, color: vcolor, zoom }, hasVideo && live.state === 'playing', ov.wave ? waveOver : undefined);
@@ -393,12 +400,14 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
   const lipOn = lip?.detected && lip.offset != null;
   const lipCls = !lipOn ? 'o' : Math.abs(lip!.offset!) <= 1 ? 'g' : Math.abs(lip!.offset!) <= 5 ? 'a' : 'r';
   const full = () => void video.current?.parentElement?.requestFullscreen?.().catch(() => {});
+  const gradeOn = useGrade(video, graded, { transfer, gamut, toneMap, falseColor }, hasVideo && live.state === 'playing');
   const tags = [st?.data?.captions ? 'CC 708' : null, st?.data?.afd != null ? `AFD ${st.data.afd}` : null, st?.data?.scte104 ? `SCTE-104 ${st.data.scte104}` : null].filter(Boolean) as string[];
   const alarms = (st?.alarms ?? []).filter((x) => x.level !== 'info');
   return (
     <div className="pr-col">
       <div className="pr-row">
         <section className="pr-pn pr-picture" aria-label={t('Live picture')}>
+          <SpecBand src={src} st={st} channels={levels.length} transfer={transfer} setTransfer={setTransfer} gamut={gamut} setGamut={setGamut} />
           <div className="pr-ph">
             {hasVideo ? t('Picture') : t('Levels · {n} channels', { n: levels.length })}
             <span className="pr-note mono">
@@ -422,14 +431,32 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
                 ))}
               </div>
             )}
-            {hasVideo && (
-              <button type="button" className="pr-ib" title={t('Full screen')} onClick={full}>
-                <Maximize size={13} />
-              </button>
-            )}
           </div>
           <div className={hasVideo ? 'pr-frame' : 'pr-frame audio'}>
             <video ref={video} playsInline className={hasVideo ? '' : 'pr-hidden'} />
+            {hasVideo && <canvas ref={graded} className={gradeOn ? 'pr-graded' : 'pr-graded off'} aria-hidden="true" />}
+            {hasVideo && (
+              <div className="pr-tools" role="toolbar" aria-label={t('Picture tools')}>
+                <button type="button" className={toneMap ? 'on' : ''} aria-pressed={toneMap} onClick={() => setToneMap(!toneMap)} title={t('Tone mapping of an HDR source to an SDR screen')}>
+                  <b>T.Map</b>
+                  <small>{toneMap ? 'ON' : 'OFF'}</small>
+                </button>
+                <button type="button" className={falseColor ? 'on' : ''} aria-pressed={falseColor} onClick={() => setFalseColor(!falseColor)} title={t('False colours: exposure read in colour bands')}>
+                  <b>F.Color</b>
+                  <small>{falseColor ? 'ON' : 'OFF'}</small>
+                </button>
+                <span className="pr-tool-info" title={t('Applied by the tone mapping')}>
+                  <b>LUT</b>
+                  <small>{transfer === 'sdr' ? (gamut === '2020' ? '2020 → 709' : '—') : `${TRANSFER_NAME[transfer]} → sRGB`}</small>
+                </span>
+                <button type="button" className={`pr-cc${cc ? ' on' : ''}${st?.data?.captions ? ' live' : ''}`} aria-pressed={cc} onClick={() => setCc(!cc)} title={st?.data?.captions ? t('Captions present (CEA-708)') : t('No captions in the source')}>
+                  CC
+                </button>
+                <button type="button" onClick={full} title={t('Full screen')} aria-label={t('Full screen')}>
+                  <Maximize size={18} />
+                </button>
+              </div>
+            )}
             {hasVideo && live.state !== 'playing' && <div className="pr-empty mono">{live.state === 'connecting' ? t('Connecting…') : t('No picture')}</div>}
             {hasVideo && ov.zones && (
               <>
@@ -481,6 +508,7 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
                 ))}
               </div>
             )}
+            {cc && st?.data?.captions && <div className="pr-ov mono cc">CC · CEA-708</div>}
             {(ov.levels || !hasVideo) && levels.length > 0 && <Meters levels={levels} solo={p.solo} onSolo={p.onSolo} big={!hasVideo} silent={(has(st?.alarms, 'silence')?.args?.channels as number[]) ?? []} />}
           </div>
         </section>
@@ -630,6 +658,59 @@ function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>, st: St
     return () => cancelAnimationFrame(id);
   }, [on, video]);
   return lv;
+}
+
+const TRANSFER_NAME: Record<Transfer, string> = { sdr: 'SDR', hlg: 'HLG', pq: 'PQ', slog3: 'S-Log3' };
+
+/** Le transport, le codec et le format d'une source, en bref (« IP 2110-20 1080i50 », « SRT H.264 720p25 »). */
+function videoSpec(src: Source, st: State | null): string {
+  const codec = (() => {
+    const line = st?.stream?.source.find((l) => l.startsWith('Video:')) ?? '';
+    const m = /Video:\s*([a-z0-9]+)/i.exec(line)?.[1]?.toLowerCase();
+    return m === 'h264' ? 'H.264' : m === 'hevc' ? 'HEVC' : m === 'mpeg2video' ? 'MPEG-2' : m ? m.toUpperCase() : '';
+  })();
+  const transport = { sdi: 'SDI', '2110': 'IP 2110-20', audio: 'IP', stream: codec ? `STREAM ${codec}` : 'STREAM', ndi: 'NDI', mxl: 'MXL' }[src.kind];
+  return [transport, st?.format].filter(Boolean).join(' ');
+}
+
+/** Le bandeau au-dessus de l'image : la vidéo (transport, format, HDR, espace couleur), le son
+ *  (canaux, fréquence), les données (ANC). Le point vert : présent. */
+function SpecBand({ src, st, channels, transfer, setTransfer, gamut, setGamut }: { src: Source; st: State | null; channels: number; transfer: Transfer; setTransfer: (v: Transfer) => void; gamut: Gamut; setGamut: (v: Gamut) => void }) {
+  const hasPic = !!st?.video;
+  const hasSound = channels > 0;
+  const anc = !!(st?.data?.timecode || st?.data?.captions || st?.data?.afd != null || st?.data?.scte104);
+  const audioTransport = src.key.startsWith('aes67/') ? 'AES67' : { sdi: 'SDI', '2110': 'IP 2110-30', audio: 'IP 2110-30', stream: 'STREAM', ndi: 'NDI', mxl: 'MXL' }[src.kind];
+  return (
+    <div className="pr-spec" role="group" aria-label={t('Signal')}>
+      {src.video && (
+        <div className="pr-spec-b">
+          <span className="pr-spec-h">{t('VIDEO')}</span>
+          <div className="pr-spec-v">
+            <i className={hasPic ? 'g' : 'o'} />
+            <span className="mono">{videoSpec(src, st) || '—'}</span>
+            <Dropdown className="pr-chip" value={transfer} options={(['sdr', 'hlg', 'pq', 'slog3'] as Transfer[]).map((x) => ({ value: x, label: x === 'sdr' ? 'SDR' : `HDR ${TRANSFER_NAME[x]}` }))} onChange={setTransfer} title={t('Transfer curve of the source')} />
+            <Dropdown className="pr-chip" value={gamut} options={(['601', '709', '2020'] as Gamut[]).map((x) => ({ value: x, label: `Rec. ${x}` }))} onChange={setGamut} title={t('Colour space of the source')} />
+          </div>
+        </div>
+      )}
+      {src.audio.length > 0 && (
+        <div className="pr-spec-b">
+          <span className="pr-spec-h">{t('AUDIO')}</span>
+          <div className="pr-spec-v">
+            <i className={hasSound ? 'g' : 'o'} />
+            <span className="mono">{`${audioTransport} ${channels ? t('{n} ch', { n: channels }) : ''} 48kHz`.replace(/\s+/g, ' ')}</span>
+          </div>
+        </div>
+      )}
+      <div className="pr-spec-b">
+        <span className="pr-spec-h">ANC</span>
+        <div className="pr-spec-v">
+          <i className={anc ? 'g' : 'o'} />
+          <span className="mono">{anc ? [st?.data?.timecode ? 'TC' : null, st?.data?.captions ? 'CC' : null, st?.data?.afd != null ? 'AFD' : null, st?.data?.scte104 ? 'SCTE-104' : null].filter(Boolean).join(' · ') : '—'}</span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function Meters({ levels, solo, onSolo, big, silent }: { levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; big?: boolean; silent: number[] }) {

@@ -555,19 +555,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     };
     let mut audio = true;
     let mut hw = hw_decode(env);
-    // Un flux HLS à plusieurs variantes : celle choisie, sinon celle au plus haut débit.
     let hls = matches!(scheme(&c.url), Some("http" | "https")) && c.url.contains(".m3u8");
-    let program = if hls {
-        match super::hls::variants(&c.url) {
-            Ok(list) => super::hls::pick(&list, &c.opts.hls_variant),
-            Err(e) => {
-                tracing::info!("network input {}: cannot read the HLS playlist ({e}): first variant", c.name);
-                None
-            }
-        }
-    } else {
-        None
-    };
     let mut failures = 0u32;
     while !stop.load(Ordering::Relaxed) {
         set(&|s| {
@@ -585,6 +573,19 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             s.decoder = Some(decoder.clone());
             s.format = Some(format_name(&v));
         });
+        // Un flux HLS à plusieurs variantes : celle choisie, sinon celle au plus haut débit
+        // (le playlist relu à chaque départ : la source peut n'être apparue qu'après).
+        let program = if hls {
+            match super::hls::variants(&c.url) {
+                Ok(list) => super::hls::pick(&list, &c.opts.hls_variant),
+                Err(e) => {
+                    tracing::info!("network input {}: cannot read the HLS playlist ({e}): first variant", c.name);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let stride = strata_mxl::v210_stride(v.width);
         let frame_bytes = stride * v.height as usize;
         let mut p = match ffmpeg::spawn(&input_args(c, &v, audio, hw.as_ref(), program), false, true, if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None })
