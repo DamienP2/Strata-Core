@@ -8,7 +8,7 @@
 /*CSS*/
 
 /* ---------- Maquette de l'appli Probe (préfixe pb-) ---------- */
-:root { --pb-rail: 52px; --pb-left: clamp(480px, 34vw, 660px); --pb-bar: 40px;
+:root { --pb-rail: 52px; --pb-left: clamp(560px, 47vw, 1100px); --pb-bar: 40px;
   --s-vp: #fde047; --s-vs: #4ade80; --s-ap: #7dd3fc; --s-as: #f9a8d4; --scope: #36d97a; }
 :root[data-theme='light'] { --s-vp: #a16207; --s-vs: #15803d; --s-ap: #0369a1; --s-as: #be185d; }
 body { background: var(--bg); }
@@ -84,7 +84,7 @@ body { background: var(--bg); }
 .pb-listen .st-btn { min-height: 34px; }
 .pb-listen .spk { min-width: 120px; justify-content: center; }
 .pb-lfoot { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
-.pb-mini h3 { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.pb-mini h3 { margin: 0 0 4px; min-height: 26px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
 .pb-ev { display: flex; gap: 8px; font-size: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); color: var(--text-2); }
 .pb-ev time { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); flex: none; }
 
@@ -143,6 +143,7 @@ body { background: var(--bg); }
 .pb-apanel > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .pb-apanel > header h2 { margin: 0; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .pb-apanel .body { flex: 1; min-height: 0; padding: 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+.pb-apanel { min-height: 420px; }
 .pb-facts { display: flex; gap: 36px; flex-wrap: wrap; }
 .pb-facts div { display: flex; flex-direction: column; gap: 2px; }
 .pb-facts label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
@@ -153,7 +154,7 @@ body { background: var(--bg); }
 .pb-inst h4 small { display: block; font-size: 9.5px; font-weight: 500; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; text-align: center; }
 .pb-inst canvas { display: block; }
 .pb-loud { display: flex; gap: 12px; align-items: center; }
-.pb-loud .read { display: flex; flex-direction: column; gap: 8px; min-width: 116px; }
+.pb-loud .read { display: flex; flex-direction: column; gap: 8px; min-width: 104px; }
 .pb-loud .read label { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
 .pb-loud .read b { font-family: var(--mono); font-size: 22px; font-weight: 500; color: var(--t-green); display: flex; align-items: baseline; gap: 6px; }
 .pb-loud .read b small { font-size: 10px; color: var(--text-3); line-height: 1.15; }
@@ -206,12 +207,12 @@ body { background: var(--bg); }
 .pb-pop .opt .pin { color: var(--accent-2); }
 
 /* Mosaïque */
-.pb-mosaic { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; align-content: start; }
-.pb-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer; }
+.pb-mosaic { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: minmax(220px, 1fr); gap: 10px; }
+.pb-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; min-height: 0; }
 .pb-tile:hover { border-color: var(--line-2); }
 .pb-tile.bad { border-color: color-mix(in srgb, var(--live) 60%, transparent); }
-.pb-tile .img { display: flex; background: #000; }
-.pb-tile .img canvas { flex: 1; min-width: 0; aspect-ratio: 16 / 9; display: block; }
+.pb-tile .img { display: flex; background: #000; flex: 1; min-height: 0; }
+.pb-tile .img canvas { flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 .pb-tile .img .pb-meters { padding: 6px 5px; gap: 0; }
 .pb-tile .img .pb-bar { width: 4px; }
 .pb-tile footer { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12.5px; }
@@ -233,7 +234,7 @@ body { background: var(--bg); }
 .pb-ov.sel { border-style: solid; background: rgba(143, 163, 255, 0.08); }
 .pb-ov .h { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px; background: var(--accent); cursor: nwse-resize; }
 .pb-ov .lbl { position: absolute; left: -1px; top: -18px; font-size: 10px; background: var(--accent); color: var(--on-accent); padding: 0 5px; border-radius: 3px 3px 0 0; white-space: nowrap; }
-.pb-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+.pb-form { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; align-items: start; }
 .pb-line { display: grid; grid-template-columns: 170px 1fr; align-items: center; gap: 12px; min-height: 32px; }
 .pb-line > label { color: var(--text-2); font-size: 12.5px; }
 .pb-line select, .pb-line input:not([type='checkbox']) { width: 100%; min-height: 32px; }
@@ -243,6 +244,55 @@ body { background: var(--bg); }
 .pb-patterns canvas { width: 100%; aspect-ratio: 16 / 9; border-radius: 4px; display: block; }
 .pb-note { font-size: 11.5px; color: var(--text-3); display: flex; gap: 6px; align-items: flex-start; }
 .pb-note svg { flex: none; margin-top: 1px; }
+
+/* Poignée entre les deux colonnes */
+.pb-gutter { width: 6px; margin: 0 -3px; flex: none; cursor: col-resize; position: relative; z-index: 3; }
+.pb-gutter::after { content: ''; position: absolute; left: 2px; top: 50%; width: 2px; height: 36px; margin-top: -18px; border-radius: 2px; background: var(--line-2); opacity: 0; transition: opacity 0.15s; }
+.pb-gutter:hover::after, .pb-gutter.drag::after { opacity: 1; background: var(--accent); }
+/* Chiffres clés sous l'écoute */
+.pb-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pb-kpi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; min-width: 0; }
+.pb-kpi label { display: block; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.pb-kpi b { display: block; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
+.pb-kpi b small { font-size: 11px; font-weight: 500; color: var(--text-3); margin-left: 3px; }
+.pb-kpi.ok b { color: var(--t-green); } .pb-kpi.warn b { color: var(--warn); }
+.pb-evs { flex: 1; min-height: 60px; overflow: auto; }
+/* Son : haut et instruments qui occupent la largeur */
+.pb-atop { display: flex; gap: 10px; flex: none; align-items: stretch; }
+.pb-hist { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pb-hist header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; font-weight: 600; }
+.pb-hist header .st-muted { font-weight: 400; }
+.pb-hist .cv { flex: 1; min-height: 0; position: relative; }
+.pb-hist canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pb-insts3 { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1.7fr 1fr; gap: 12px; }
+.pb-insts3 .pb-inst { min-height: 0; align-items: stretch; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.pb-insts3 .pb-inst h4 { text-align: center; }
+.pb-insts3 .cvw { flex: 1; min-width: 0; min-height: 220px; position: relative; }
+.pb-insts3 .cvw canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pb-insts3 .pb-loud { flex: 1; min-height: 0; align-items: stretch; }
+.pb-insts3 .pb-loud .read { justify-content: center; }
+.pb-tp { display: flex; flex-direction: column; gap: 7px; font-size: 11.5px; }
+.pb-tp .r { display: grid; grid-template-columns: 34px 1fr 56px; gap: 8px; align-items: center; }
+.pb-tp .r span { color: var(--text-3); }
+.pb-tp .r b { font-family: var(--mono); font-weight: 500; text-align: right; font-size: 11.5px; }
+.pb-tp .bar { height: 7px; border-radius: 4px; background: var(--panel-3); position: relative; overflow: hidden; }
+.pb-tp .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: #22c55e; }
+.pb-tp .corr i { background: var(--accent); }
+.pb-tp h5 { margin: 6px 0 0; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+/* Grilles qui remplissent */
+.pb-g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.pb-g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.pb-span2 { grid-column: span 2; }
+.pb-strip { display: grid; grid-template-columns: 70px 1fr; gap: 6px 12px; align-items: center; font-size: 11.5px; color: var(--text-3); }
+.pb-strip .seg { display: flex; height: 14px; border-radius: 4px; overflow: hidden; background: var(--pvw-fill); opacity: 0.85; }
+.pb-strip .seg i { display: block; height: 100%; }
+.pb-hours { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); margin-left: 82px; }
+.pb-afd { aspect-ratio: 16 / 9; background: #000; border-radius: 6px; position: relative; display: grid; place-items: center; color: #8a90ad; font-size: 11px; }
+.pb-afd i { position: absolute; inset: 8% 4%; border: 1.5px dashed #8fa3ff; border-radius: 3px; }
+.pb-bigtc { font-family: var(--mono); font-size: 34px; text-align: center; letter-spacing: 0.02em; }
+.pb-hbars { display: flex; align-items: flex-end; gap: 4px; height: 90px; }
+.pb-hbars div { flex: 1; display: flex; flex-direction: column-reverse; gap: 1px; height: 100%; }
+.pb-hbars i { display: block; border-radius: 2px; }
 
 /* Bandeau de la maquette */
 .mk-ribbon { position: fixed; right: 10px; bottom: 50px; z-index: 80; font-size: 11px; color: var(--text-3); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; pointer-events: none; }
@@ -454,7 +504,7 @@ function shell() {
   </div></div>`;
 }
 function main() {
-  if (S.view === 'probe') return `<div class="pb-split"><section class="pb-left">${leftCol()}</section><section class="pb-right">${rightCol()}</section></div>${srcBar()}`;
+  if (S.view === 'probe') return `<div class="pb-split"><section class="pb-left">${leftCol()}</section><div class="pb-gutter" title="Glisser pour agrandir l'image"></div><section class="pb-right">${rightCol()}</section></div>${srcBar()}`;
   if (S.view === 'mosaic') return mosaic() + srcBar();
   if (S.view === 'gen') return genView();
   if (S.view === 'history') return history();
@@ -500,15 +550,17 @@ function leftCol() {
 // Sous l'écoute : l'EPG des flux TS, les sous-titres, sinon les derniers événements de la source.
 function leftFoot() {
   const s = src();
-  let h = '';
+  const lost = s.st === 'bad';
+  const kpi = (cls, l, v, u) => `<div class="pb-kpi ${cls}"><label>${l}</label><b>${v}<small>${u}</small></b></div>`;
+  let h = `<div class="pb-kpis">${kpi(lost ? '' : 'ok', 'Sonie intégrée', lost ? '—' : '-23,4', 'LUFS')}${kpi(s.pattern === 'dial' ? 'ok' : '', 'Synchro AV', s.pattern === 'dial' ? '-1,5' : '—', 'ms')}${kpi(s.legs ? 'warn' : 'ok', 'Paquets perdus', s.legs ? '12' : '0', s.legs ? 'récupérés' : '')}${kpi('', 'Débit', { '2110': '1,24', '2110-22': '0,21', SDI: '—', UDP: '8,2', NDI: '142', HLS: '—' }[s.kind], { '2110': 'Gb/s', '2110-22': 'Gb/s', UDP: 'Mb/s', NDI: 'Mb/s' }[s.kind] || '')}</div>`;
   if (s.epg) h += `<div class="pb-mini"><h3>${ic('tv', 12)} EPG · Chaîne info</h3>
     <div class="pb-ev"><time>13:00</time><span style="color:var(--text)"><b>Le journal</b> · en cours, jusqu'à 13:30</span></div>
     <div class="pb-ev"><time>13:30</time><span>Le débat · suivant</span></div></div>`;
-  h += `<div class="pb-mini"><h3>${ic('bell', 12)} Derniers événements</h3>${(EVENTS[s.id] || EVENTS.def).slice(0, 4).map((e) => `<div class="pb-ev"><time>${e[0]}</time><span class="st-badge ${e[1]}">${{ ok: 'Retour', warn: 'Alerte', bad: 'Erreur', '': 'Info' }[e[1]]}</span><span>${e[2]}</span></div>`).join('')}</div>`;
+  h += `<div class="pb-mini pb-evs"><h3>${ic('bell', 12)} Derniers événements <span class="st-spacer"></span><button class="st-btn small ghost" data-view="history">Tout l'historique</button></h3>${(EVENTS[s.id] || EVENTS.def).map((e) => `<div class="pb-ev"><time>${e[0]}</time><span class="st-badge ${e[1]}">${{ ok: 'Retour', warn: 'Alerte', bad: 'Erreur', '': 'Info' }[e[1]]}</span><span>${e[2]}</span></div>`).join('')}</div>`;
   return h;
 }
 const EVENTS = {
-  lip: [['11:24:02', 'ok', 'Patte secondaire revenue'], ['11:23:58', 'warn', 'Patte secondaire : 12 paquets perdus (récupérés par 2022-7)'], ['10:02:11', '', 'Sous-titres CEA-608 détectés'], ['09:58:40', '', 'Réception démarrée']],
+  lip: [['11:24:02', 'ok', 'Patte secondaire revenue'], ['11:23:58', 'warn', 'Patte secondaire : 12 paquets perdus (récupérés par 2022-7)'], ['10:41:30', '', 'Sonie : retour dans la cible (-23 LUFS)'], ['10:39:12', 'warn', 'Sonie : -19 LUFS pendant 30 s'], ['10:02:11', '', 'Sous-titres CEA-608 détectés'], ['09:58:41', 'ok', 'PTP verrouillé (domaine 127)'], ['09:58:40', '', 'Réception démarrée']],
   cam2: [['11:20:15', 'warn', 'Son : silence sur les canaux 1-2 depuis 30 s'], ['11:01:03', '', 'Format : 1080i50']],
   hls: [['00:41:12', 'bad', 'Liste de lecture injoignable (HTTP 503)'], ['00:40:55', 'warn', 'Variante 720p : segments en retard']],
   def: [['09:58:40', '', 'Réception démarrée'], ['09:58:41', 'ok', 'Signal présent']],
@@ -534,7 +586,7 @@ function tabBody() {
     case 'network': {
       const sub = S.sub.network;
       const row = `<div class="pb-sub">${tabsRow('network', [['flows', 'Flux'], ['capture', 'Capture'], ['timing', 'Timing']])}${sub === 'timing' ? `<div class="right">${seg('range', [['5m', '5 min'], ['30s', '30 s']], S.range)}</div>` : ''}</div>`;
-      if (sub === 'flows') return row + `<div class="pb-pane">${flowsTable()}</div>`;
+      if (sub === 'flows') return row + `<div class="pb-pane" style="overflow:hidden">${flowsTable()}<div class="pb-sec">Débit par flux</div><div class="pb-charts"><div class="pb-chart" data-chart="rate"><canvas></canvas><div class="ax">Débit (Mb/s)</div></div><div class="pb-chart" data-chart="loss"><canvas></canvas><div class="ax">Paquets perdus / s</div></div></div><div class="pb-legend">${SERIES.map(([k, l]) => `<span data-series="${k}" class="${S.hidden.has(k) ? 'off' : ''}"><i style="background:var(--s-${k})"></i>${l}</span>`).join('')}</div></div>`;
       if (sub === 'capture') return row + `<div class="pb-pane">${captureCard()}</div>`;
       return row + `<div class="pb-pane" style="overflow:hidden">${timingCharts()}</div>`;
     }
@@ -564,7 +616,11 @@ function statusTab() {
       <dt>PTP</dt><dd>verrouillé · domaine 127</dd><dt>Grand maître</dt><dd class="st-mono">08:00:11:ff:fe:21:e4:7c</dd><dt>Décalage</dt><dd>±38 ns</dd><dt>Timecode reçu</dt><dd>${s.anc.includes('TC') ? 'ATC · LTC' : '—'}</dd></dl></div></div>
     <div class="st-card"><header>${ic('captions')}<h2>Données</h2></header><div class="st-card-body"><dl class="pb-kv">
       <dt>Sous-titres</dt><dd>${s.cc ? 'CEA-608 (CDP)' : '—'}</dd><dt>AFD</dt><dd>${s.cc ? '1000 · 16:9 plein cadre' : '—'}</dd><dt>SCTE 104</dt><dd>—</dd><dt>EPG</dt><dd>${s.epg ? 'Le journal → Le débat' : '—'}</dd></dl></div></div>
-  </div></div>`;
+  </div>
+  <div class="st-card" style="flex:1;min-height:200px"><header>${ic('history')}<h2>Dernières 24 h</h2><div class="st-spacer"></div><span class="st-muted">vert : normal · orange : alerte · rouge : erreur</span></header><div class="st-card-body">
+    <div class="pb-strip">${[['Vidéo', bad ? [[96, 3, 'live']] : []], ['Son', s.st === 'warn' ? [[93, 7, 'warn']] : [[44, 1.5, 'warn']]], ['Réseau', s.legs ? [[20, 0.6, 'warn'], [97.5, 0.6, 'warn']] : bad ? [[96, 3, 'live']] : []], ['Horloge', []], ['Données', []]].map(([l, segs]) => `<span>${l}</span><div class="seg" style="position:relative">${segs.map(([x, w, c]) => `<i style="position:absolute;left:${x}%;width:${Math.max(w, 0.6)}%;background:var(--${c === 'live' ? 'live' : 'warn-fill'})"></i>`).join('')}</div>`).join('')}</div>
+    <div class="pb-hours">${['12:00', '15:00', '18:00', '21:00', '00:00', '03:00', '06:00', '09:00', 'maintenant'].map((h) => `<span>${h}</span>`).join('')}</div>
+  </div></div></div>`;
 }
 
 /* Réseau */
@@ -578,15 +634,19 @@ function flowsTable() {
     ${rows.map((r) => `<tr><td><span style="display:inline-flex;align-items:center;gap:7px"><i style="width:8px;height:8px;border-radius:50%;background:var(--s-${r[6]})"></i>${r[0]}</span></td><td>${r[1]}</td><td class="st-mono">${r[2]}</td><td class="r st-num">${r[3]}</td><td class="r st-num">${r[4]}</td><td class="r st-num">${r[5] ? `<span class="st-badge warn">${r[5]}</span>` : '0'}</td><td class="r st-num">0</td><td>AF41</td><td>63</td></tr>`).join('')}</tbody></table>`;
 }
 function captureCard() {
-  return `<div class="st-card" style="max-width:760px"><header>${ic('download')}<h2>Capture des paquets (PCAP)</h2></header><div class="st-card-body">
+  return `<div class="pb-g2"><div class="st-card"><header>${ic('download')}<h2>Capture des paquets (PCAP)</h2></header><div class="st-card-body">
     <div class="pb-line"><label>Flux</label><select><option>Tous les flux de la source</option><option>Vidéo primaire</option><option>Son primaire</option></select></div>
     <div class="pb-line"><label>Durée</label><div class="st-row">${seg('capdur', [['1', '1 s'], ['5', '5 s'], ['30', '30 s'], ['trig', 'Sur alarme']], '5')}</div></div>
+    <div class="pb-line"><label>Filtre</label><input placeholder="ex. : udp port 20000"></div>
     <div class="pb-line"><label>Taille maximale</label><select><option>500 Mo</option><option>2 Go</option></select></div>
+    <div class="pb-line"><label>Enregistrer sur</label><select><option>Serveur de stockage : NAS-Régie</option><option>Disque local</option></select></div>
     <div class="st-row"><button class="st-btn primary">${ic('circle-dot', 14)} Démarrer la capture</button><span class="st-muted">Le fichier s'ouvre dans Wireshark.</span></div>
   </div></div>
-  <table class="st-table" style="max-width:760px"><thead><tr><th>Capture</th><th>Début</th><th class="r">Taille</th><th></th></tr></thead><tbody>
-    <tr><td>mire-lipsync-alarme.pcap</td><td class="st-mono">11:23:57</td><td class="r st-num">412 Mo</td><td class="r"><button class="st-btn small ghost">${ic('download', 13)} Télécharger</button></td></tr>
-    <tr><td>mire-lipsync-5s.pcap</td><td class="st-mono">10:14:02</td><td class="r st-num">780 Mo</td><td class="r"><button class="st-btn small ghost">${ic('download', 13)} Télécharger</button></td></tr></tbody></table>`;
+  <div class="st-card"><header>${ic('history')}<h2>Captures</h2><div class="st-spacer"></div><span class="st-muted">1,2 Go sur 20 Go</span></header><div class="st-card-body" style="padding:0">
+  <table class="st-table" style="border:0;border-radius:0 0 12px 12px"><thead><tr><th>Capture</th><th>Début</th><th class="r">Taille</th><th></th></tr></thead><tbody>
+    ${[['mire-lipsync-alarme.pcap', '11:23:57', '412 Mo', 'Sur alarme'], ['mire-lipsync-5s.pcap', '10:14:02', '780 Mo', ''], ['retour-hdr-1s.pcap', '09:02:40', '156 Mo', ''], ['camera-2-alarme.pcap', 'hier 18:12', '96 Mo', 'Sur alarme']].map((r) => `<tr><td>${r[0]}${r[3] ? ` <span class="st-badge warn">${r[3]}</span>` : ''}</td><td class="st-mono">${r[1]}</td><td class="r st-num">${r[2]}</td><td class="r"><button class="st-icon-btn ghost" title="Télécharger">${ic('download', 14)}</button></td></tr>`).join('')}</tbody></table></div></div></div>
+  <div class="st-card" style="flex:1"><header>${ic('info')}<h2>Capture automatique</h2></header><div class="st-card-body"><div class="pb-note">${ic('info', 13)} Sur chaque erreur réseau (paquets perdus, rafale, saut d'horodatage), Probe garde les 5 secondes autour de l'événement. Elles apparaissent ici et dans l'historique.</div>
+  <div class="pb-g3"><div class="pb-kpi"><label>Captures sur alarme</label><b>2<small>24 h</small></b></div><div class="pb-kpi"><label>Fenêtre</label><b>±2,5<small>s</small></b></div><div class="pb-kpi"><label>Rétention</label><b>7<small>jours</small></b></div></div></div></div>`;
 }
 const SERIES = [['vp', 'Vidéo primaire'], ['vs', 'Vidéo secondaire'], ['ap', 'Son primaire'], ['as', 'Son secondaire']];
 const CHARTS = [
@@ -595,6 +655,10 @@ const CHARTS = [
   { id: 'freq', ax: 'Écart de fréquence RTP (ppm)', min: -10, max: 10, f: (k, t, i) => (Math.random() - 0.5) * 1.6 + (i % 97 === 0 && k === 2 ? 8 : 0) },
   { id: 'fpt', ax: 'Premier paquet (µs)', min: 0, max: 800, f: (k, t) => [705, 712, 64, 70][k] + (Math.random() - 0.5) * 6 },
   { id: 'margin', ax: 'Marge FPT (µs)', min: 18, max: 20, f: (k, t) => (k < 2 ? 19 + Math.sin(t / 1300) * 0.08 + (Math.random() - 0.5) * 0.12 : NaN) },
+];
+const EXTRA = [
+  { id: 'rate', ax: 'Débit (Mb/s)', min: 0, max: 1400, f: (k) => (k < 2 ? 1240 + (Math.random() - 0.5) * 4 : 3.5 + (Math.random() - 0.5) * 0.1) },
+  { id: 'loss', ax: 'Paquets perdus / s', min: 0, max: 15, f: (k, t, i) => (k === 1 && i % 140 === 70 ? 12 : 0) },
 ];
 const VRX = [
   { id: 'vrx', ax: 'VRX (paquets)', min: 0, max: 8, f: (k, t, i) => (k < 2 ? 4.5 + ((i * 7) % 11) / 11 - (k ? 0.3 : 0) : NaN), band: [0, 6] },
@@ -635,21 +699,28 @@ function audioTab() {
     <div class="pb-solo">${gr.ch.map((c, i) => `<button class="${S.solo.has(gi + ':' + i) ? 'on' : ''}" data-solo="${gi}:${i}" title="Écouter seul">S</button>`).join('')}</div>
     <div class="pb-lay2" style="width:${gr.ch.length * 17 - 3}px">${gr.lay}</div></div>`).join('');
   const mode = S.sub.audio;
-  return `<div class="pb-pane" style="padding-top:12px"><div class="pb-groups">${groups}</div>
+  return `<div class="pb-pane" style="padding-top:12px"><div class="pb-atop"><div class="pb-groups">${groups}</div>
+  <div class="st-card pb-hist"><header>${ic('activity', 14)} Sonie court terme<span class="st-muted">· 10 dernières minutes · cible -23 LUFS ±1</span><div class="st-spacer"></div><span class="st-muted">Crête vraie max <b style="color:var(--text)">-6,1 dBTP</b></span></header><div class="cv"><canvas id="lhist"></canvas></div></div></div>
   <div class="pb-apanel"><header><h2>${esc(g.name)} <span style="color:var(--text-3)">${ic(S.mute ? 'volume-x' : 'volume-2', 18)}</span></h2><div class="st-spacer"></div>${tabsRow('audio', [['audio', 'Son'], ['sync', 'Synchro']])}</header>
   <div class="body">${mode === 'sync' ? syncView() : soundView(g)}</div></div></div>`;
 }
 function soundView(g) {
   const s = src();
   const multi = g.ch.length > 2;
-  return `<div class="st-row" style="gap:10px">${seg('listen', [['mute', 'Muet'], ['all', `1-${g.ch.length}${multi ? ` (${g.lay})` : ''}`], ...(multi ? [['12', 'L+R'], ['dmx', 'Mixage stéréo']] : [])], S.mute ? 'mute' : 'all')}</div>
-  <div class="pb-facts"><div><label>Transport</label><span>${{ '2110': 'ST 2110-30 (AES67)', '2110-22': 'ST 2110-30 (AES67)', SDI: 'SDI (ST 299-1)', UDP: 'TS · AAC-LC', NDI: 'NDI', HLS: 'HLS · AAC-LC' }[s.kind]}</span></div><div><label>Canaux</label><span>${g.ch.length}</span></div><div><label>Fréquence</label><span>48 kHz</span></div><div><label>Débit</label><span>${s.kind === '2110' ? (g.ch.length * 1.152).toFixed(2).replace('.', ',') + ' Mb/s' : '128 kb/s'}</span></div></div>
-  <div class="pb-insts">
-    <div class="pb-inst"><h4>${multi ? `Salle ${g.lay}` : 'Goniomètre'}<small>${multi ? 'RMS' : 'Phase'}</small></h4><canvas id="room" width="260" height="260" style="width:260px;height:260px"></canvas></div>
-    <div class="pb-inst"><h4>Sonie<small>EBU R128</small></h4><div class="pb-loud"><canvas id="loud" width="270" height="270" style="width:270px;height:270px"></canvas>
+  return `<div class="st-row" style="gap:24px;flex-wrap:wrap">${seg('listen', [['mute', 'Muet'], ['all', `1-${g.ch.length}${multi ? ` (${g.lay})` : ''}`], ...(multi ? [['12', 'L+R'], ['dmx', 'Mixage stéréo']] : [])], S.mute ? 'mute' : 'all')}
+  <div class="pb-facts"><div><label>Transport</label><span>${{ '2110': 'ST 2110-30 (AES67)', '2110-22': 'ST 2110-30 (AES67)', SDI: 'SDI (ST 299-1)', UDP: 'TS · AAC-LC', NDI: 'NDI', HLS: 'HLS · AAC-LC' }[s.kind]}</span></div><div><label>Canaux</label><span>${g.ch.length}</span></div><div><label>Fréquence</label><span>48 kHz</span></div><div><label>Débit</label><span>${s.kind === '2110' ? (g.ch.length * 1.152).toFixed(2).replace('.', ',') + ' Mb/s' : '128 kb/s'}</span></div></div></div>
+  <div class="pb-insts3">
+    <div class="pb-inst"><h4>${multi ? `Salle ${g.lay}` : 'Goniomètre'}<small>${multi ? 'RMS' : 'Phase'}</small></h4><div class="cvw"><canvas id="room" class="sq"></canvas></div></div>
+    <div class="pb-inst"><h4>Sonie<small>EBU R128</small></h4><div class="pb-loud"><div class="cvw"><canvas id="loud" class="sq"></canvas></div>
       <div class="read"><div><label>Momentanée</label><b id="lm">-23<small>-21 max<br>-38 min</small></b></div><div><label>Court terme</label><b id="ls">-24<small>-22 max<br>-31 min</small></b></div><div><label>Intégrée</label><b>-23,4 <small>LUFS</small></b></div>
-        <div class="st-row"><span class="st-muted">Échelle</span><span>EBU +9</span></div><button class="st-btn small danger">${ic('rotate-ccw', 13)} Remettre à zéro</button></div>
-      <div class="wins">${['15 s', '30 s', '3 min'].map((w) => `<button class="st-btn small ${S.loudWin === w ? 'on' : 'ghost'}" data-set="loudWin" data-val="${w}">${w}</button>`).join('')}</div></div></div>
+        <div class="st-row"><span class="st-muted">Échelle</span><span>EBU +9</span></div>
+        <div class="st-row" style="gap:4px">${['15 s', '30 s', '3 min'].map((w) => `<button class="st-btn small ${S.loudWin === w ? 'on' : 'ghost'}" data-set="loudWin" data-val="${w}">${w}</button>`).join('')}</div>
+        <button class="st-btn small danger">${ic('rotate-ccw', 13)} Remettre à zéro</button></div></div></div>
+    <div class="pb-inst"><h4>Crête vraie et phase<small>dBTP · corrélation</small></h4><div class="pb-tp" id="tp">
+      ${g.ch.map((c, i) => `<div class="r"><span>${c}</span><div class="bar"><i data-tp="${i}"></i></div><b data-tpv="${i}">—</b></div>`).join('')}
+      <h5>Corrélation</h5>
+      ${(multi ? [['L/R', 0.86], ['Ls/Rs', 0.71]] : [['L/R', 0.82]]).map(([l, v]) => `<div class="r corr"><span>${l}</span><div class="bar"><i style="left:50%;width:${v * 50}%"></i></div><b>+${String(v).replace('.', ',')}</b></div>`).join('')}
+    </div></div>
   </div>`;
 }
 function syncView() {
@@ -669,16 +740,25 @@ function syncView() {
 /* Ancillaire */
 function ancTab() {
   const s = src();
-  if (s.anc === '—') return `<div class="pb-pane"><div style="padding:40px;text-align:center;color:var(--text-3)">${ic('captions', 28)}<p>Aucune donnée ancillaire sur cette source.</p></div></div>`;
-  if (s.epg) return `<div class="pb-pane" style="padding-top:14px"><div class="st-card"><header>${ic('tv')}<h2>EPG · Chaîne info</h2><div class="st-spacer"></div><span class="st-muted">EIT présent / suivant</span></header><div class="st-card-body">
-    <div class="pb-kv" style="grid-template-columns:90px 1fr"><dt>13:00 – 13:30</dt><dd style="text-align:left"><b>Le journal</b><br><span class="st-muted">L'essentiel de l'actualité de la mi-journée.</span></dd><dt>13:30 – 14:15</dt><dd style="text-align:left"><b>Le débat</b><br><span class="st-muted">Deux invités, un sujet.</span></dd></div></div></div></div>`;
+  if (s.anc === '—') return `<div class="pb-pane" style="padding-top:14px"><div class="pb-g3">
+    <div class="st-card"><header>${ic('captions')}<h2>Sous-titres</h2></header><div class="st-card-body"><span class="st-muted">Aucun sous-titre sur cette source.</span></div></div>
+    <div class="st-card"><header>${ic('clock')}<h2>Timecode</h2></header><div class="st-card-body"><span class="st-muted">Aucun timecode reçu ; Probe date les événements avec l'heure PTP du Core.</span></div></div>
+    <div class="st-card"><header>${ic('monitor')}<h2>AFD</h2></header><div class="st-card-body"><span class="st-muted">Aucun AFD.</span></div></div></div>
+    <div class="st-card" style="flex:1"><header>${ic('info')}<h2>Données ancillaires</h2></header><div class="st-card-body"><div class="pb-note">${ic('info', 13)} ${s.kind === 'NDI' ? 'Une source NDI ne porte pas de données ancillaires ; les métadonnées NDI (XML) apparaîtront ici.' : 'Cette source ne porte pas de données ancillaires.'}</div></div></div></div>`;
+  if (s.epg) return `<div class="pb-pane" style="padding-top:14px"><div class="pb-g2"><div class="st-card"><header>${ic('tv')}<h2>EPG · Chaîne info</h2><div class="st-spacer"></div><span class="st-muted">EIT présent / suivant</span></header><div class="st-card-body">
+    <div class="pb-kv" style="grid-template-columns:90px 1fr"><dt>13:00 – 13:30</dt><dd style="text-align:left"><b>Le journal</b><br><span class="st-muted">L'essentiel de l'actualité de la mi-journée.</span></dd><dt>13:30 – 14:15</dt><dd style="text-align:left"><b>Le débat</b><br><span class="st-muted">Deux invités, un sujet.</span></dd></div></div></div>
+    <div class="st-card"><header>${ic('captions')}<h2>Service</h2></header><div class="st-card-body"><dl class="pb-kv"><dt>Nom du service</dt><dd>Chaîne info</dd><dt>Fournisseur</dt><dd>Diffuseur</dd><dt>Programme</dt><dd>1 (PMT 0x1000)</dd><dt>Télétexte</dt><dd>—</dd></dl></div></div></div>
+    <div class="st-card" style="flex:1"><header>${ic('history')}<h2>Programmes vus aujourd'hui</h2></header><div class="st-card-body">${[['12:30', 'Le point'], ['12:00', 'Midi info'], ['11:30', 'L\'invité'], ['11:00', 'Le direct']].map((r) => `<div class="pb-ev"><time>${r[0]}</time><span>${r[1]}</span></div>`).join('')}</div></div></div>`;
   const rows = [['60h / 60h', 'Timecode ATC (ST 12-2)', '9', '50', 'tc'], ['61h / 01h', 'Sous-titres CEA-708 (CDP)', '9', '50', 'cc'], ['41h / 05h', 'AFD et barres (ST 2016-3)', '11', '50', '1000 · 16:9 plein cadre'], ['41h / 07h', 'SCTE 104', '—', '0', '—']];
-  return `<div class="pb-sub">${tabsRow('anc', [['list', 'Paquets'], ['cc', 'Sous-titres']])}</div><div class="pb-pane">
-  ${S.sub.anc === 'cc' ? `<div class="st-card"><header>${ic('captions')}<h2>Sous-titres CEA-608 · CC1</h2><div class="st-spacer"></div><span class="st-badge ok">Roll-up 2 lignes</span></header><div class="st-card-body"><div class="st-dark" style="background:#000;border-radius:8px;padding:22px;display:flex;flex-direction:column;align-items:center;gap:4px" id="cc-big"></div></div></div>` :
-  `<table class="st-table"><thead><tr><th>DID / SDID</th><th>Type</th><th class="r">Ligne</th><th class="r">Paquets/s</th><th>Dernière valeur</th></tr></thead><tbody>
-  ${rows.map((r) => `<tr class="${r[3] === '0' ? 'dim' : ''}"><td class="st-mono">${r[0]}</td><td>${r[1]}</td><td class="r st-num">${r[2]}</td><td class="r st-num">${r[3]}</td><td class="st-mono" ${r[4] === 'tc' ? 'id="anc-tc2"' : r[4] === 'cc' ? 'id="anc-cc"' : ''}>${r[4] === 'tc' || r[4] === 'cc' ? '' : r[4]}</td></tr>`).join('')}</tbody></table>`}</div>`;
+  return `<div class="pb-pane" style="padding-top:14px">
+  <table class="st-table"><thead><tr><th>DID / SDID</th><th>Type</th><th class="r">Ligne</th><th class="r">Paquets/s</th><th>Dernière valeur</th></tr></thead><tbody>
+  ${rows.map((r) => `<tr class="${r[3] === '0' ? 'dim' : ''}"><td class="st-mono">${r[0]}</td><td>${r[1]}</td><td class="r st-num">${r[2]}</td><td class="r st-num">${r[3]}</td><td class="st-mono" ${r[4] === 'tc' ? 'id="anc-tc2"' : r[4] === 'cc' ? 'id="anc-cc"' : ''}>${r[4] === 'tc' || r[4] === 'cc' ? '' : r[4]}</td></tr>`).join('')}</tbody></table>
+  <div class="pb-g3" style="flex:1">
+    <div class="st-card"><header>${ic('captions')}<h2>Sous-titres · CC1</h2><div class="st-spacer"></div><span class="st-badge ok">Roll-up 2 lignes</span></header><div class="st-card-body"><div class="st-dark" style="background:#000;border-radius:8px;padding:22px 10px;display:flex;flex-direction:column;align-items:center;gap:4px;min-height:110px;justify-content:flex-end" id="cc-big"></div><span class="st-muted">CEA-608 dans le CDP (ST 334-1) · CC2 à CC4 vides</span></div></div>
+    <div class="st-card"><header>${ic('clock')}<h2>Timecode</h2></header><div class="st-card-body"><div class="pb-bigtc" id="anc-tc3">--:--:--:--</div><dl class="pb-kv"><dt>Source</dt><dd>ATC LTC (ST 12-2)</dd><dt>Écart avec l'heure PTP</dt><dd>-1 image</dd><dt>Discontinuités</dt><dd>0 depuis 09:58</dd></dl></div></div>
+    <div class="st-card"><header>${ic('monitor')}<h2>AFD</h2></header><div class="st-card-body"><div class="pb-afd st-dark"><i></i>Image active 16:9</div><dl class="pb-kv"><dt>Code</dt><dd>1000 · plein cadre</dd><dt>Barres</dt><dd>aucune</dd></dl></div></div>
+  </div></div>`;
 }
-
 /* Barre des sources */
 function srcBar() {
   return `<div class="pb-srcbar">${SOURCES.map((s) => `<button class="s ${S.view === 'probe' && s.id === S.src ? 'on' : ''}" data-src="${s.id}"><span class="st-dot ${s.st}"></span>${esc(s.name)}<small>${s.kind}</small></button>`).join('')}<button class="add" data-pick title="Ajouter une source du Core">${ic('plus')}</button></div>`;
@@ -704,9 +784,11 @@ function mosaic() {
 
 /* ---------- Historique ---------- */
 function history() {
-  const all = [['11:24:02', 'Mire Lipsync', 'ok', 'Patte secondaire revenue'], ['11:23:58', 'Mire Lipsync', 'warn', 'Patte secondaire : 12 paquets perdus (récupérés par 2022-7)'], ['11:20:15', 'Caméra 2', 'warn', 'Son : silence sur les canaux 1-2 depuis 30 s'], ['10:02:11', 'Mire Lipsync', '', 'Sous-titres CEA-608 détectés'], ['09:58:40', 'Mire Lipsync', '', 'Réception démarrée'], ['00:41:12', 'Replay HLS', 'bad', 'Liste de lecture injoignable (HTTP 503)'], ['00:40:55', 'Replay HLS', 'warn', 'Variante 720p : segments en retard'], ['00:12:09', 'Retour HDR PQ', '', 'Métadonnées HDR : PQ, Rec. 2020']];
+  const all = [['11:24:02', 'Mire Lipsync', 'ok', 'Patte secondaire revenue'], ['11:23:58', 'Mire Lipsync', 'warn', 'Patte secondaire : 12 paquets perdus (récupérés par 2022-7)'], ['11:20:15', 'Caméra 2', 'warn', 'Son : silence sur les canaux 1-2 depuis 30 s'], ['10:02:11', 'Mire Lipsync', '', 'Sous-titres CEA-608 détectés'], ['09:58:40', 'Mire Lipsync', '', 'Réception démarrée'], ['00:41:12', 'Replay HLS', 'bad', 'Liste de lecture injoignable (HTTP 503)'], ['00:40:55', 'Replay HLS', 'warn', 'Variante 720p : segments en retard'], ['00:12:09', 'Retour HDR PQ', '', 'Métadonnées HDR : PQ, Rec. 2020'], ['23:48:20', 'Chaîne info', '', 'EPG : Le direct → Le journal de la nuit'], ['22:15:03', 'Caméra 1', 'warn', 'Image figée pendant 6 s'], ['21:02:44', 'JPEG XS 4K', 'ok', 'Flux revenu'], ['21:02:31', 'JPEG XS 4K', 'bad', 'Flux absent (aucun paquet depuis 2 s)'], ['18:12:09', 'Caméra 2', 'warn', 'Sonie : -17 LUFS pendant 45 s']];
   return `<div class="pb-page"><h1>Historique</h1>
   <div class="pb-toolbar">${seg('hf', [['all', 'Tout'], ['bad', 'Erreurs'], ['warn', 'Alertes'], ['info', 'Infos']], 'all')}<select style="width:200px"><option>Toutes les sources</option>${SOURCES.map((s) => `<option>${s.name}</option>`).join('')}</select><select style="width:160px"><option>Dernières 24 h</option><option>7 jours</option><option>30 jours</option></select><div class="st-spacer"></div><button class="st-btn">${ic('download', 14)} Exporter (CSV)</button></div>
+  <div class="pb-g3"><div class="st-card pb-span2"><header>${ic('activity')}<h2>Événements par heure</h2><div class="st-spacer"></div><span class="st-muted">24 h</span></header><div class="st-card-body"><div class="pb-hbars">${Array.from({ length: 24 }, (_, i) => { const b = i === 12 ? 2 : 0, w = [0, 1, 3, 0, 0, 1, 0, 0, 0, 2, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2, 1][i], n = (i * 7) % 5; return `<div title="${i}h">${n ? `<i style="height:${n * 9}%;background:var(--line-2)"></i>` : ''}${w ? `<i style="height:${w * 14}%;background:var(--warn-fill)"></i>` : ''}${b ? `<i style="height:${b * 14}%;background:var(--live)"></i>` : ''}</div>`; }).join('')}</div><div class="pb-hours" style="margin-left:0"><span>12:00</span><span>18:00</span><span>00:00</span><span>06:00</span><span>maintenant</span></div></div></div>
+  <div class="st-card"><header>${ic('bell')}<h2>Bilan 24 h</h2></header><div class="st-card-body"><div class="pb-g2"><div class="pb-kpi"><label>Erreurs</label><b style="color:var(--t-red)">2</b></div><div class="pb-kpi warn"><label>Alertes</label><b>11</b></div><div class="pb-kpi"><label>Sources touchées</label><b>4<small>sur 8</small></b></div><div class="pb-kpi ok"><label>Disponibilité</label><b>99,7<small>%</small></b></div></div></div></div></div>
   <table class="st-table"><thead><tr><th style="width:110px">Heure</th><th style="width:180px">Source</th><th style="width:100px">Niveau</th><th>Événement</th><th></th></tr></thead><tbody>
   ${all.map((e) => `<tr><td class="st-mono">${e[0]}</td><td>${e[1]}</td><td><span class="st-badge ${e[2]}">${{ ok: 'Retour', warn: 'Alerte', bad: 'Erreur', '': 'Info' }[e[2]]}</span></td><td>${e[3]}</td><td class="r">${e[2] === 'warn' && e[1] === 'Mire Lipsync' ? `<button class="st-btn small ghost">${ic('download', 13)} PCAP</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -729,6 +811,8 @@ function settings() {
     <div class="pb-line"><label>Garder l'historique</label><select><option>30 jours</option><option>90 jours</option></select></div>
     <div class="pb-line"><label>Capture sur alarme</label><label class="st-switch"><input type="checkbox" checked> 5 s de PCAP autour de chaque erreur réseau</label></div>
     <div class="pb-line"><label>Stockage des captures</label><select><option>Serveur de stockage : NAS-Régie</option><option>Disque local</option></select></div></div></div>
+  <div class="st-card"><header>${ic('layout-grid')}<h2>Sources suivies</h2><div class="st-spacer"></div><button class="st-btn small">${ic('plus', 13)} Ajouter</button></header><div class="st-card-body" style="padding:0">
+    <table class="st-table" style="border:0;border-radius:0 0 12px 12px"><tbody>${SOURCES.map((x) => `<tr><td style="width:20px;color:var(--text-3)">${ic('grip-vertical', 14)}</td><td><span class="st-dot ${x.st}"></span> ${esc(x.name)}</td><td><span class="st-badge">${x.kind}</span></td><td class="r"><label class="st-switch" style="justify-content:flex-end"><input type="checkbox" checked> Alarmes</label></td></tr>`).join('')}</tbody></table></div></div>
   </div></div>`;
 }
 
@@ -747,36 +831,37 @@ function genView() {
     <div class="pb-screen st-dark"><div class="pic" id="gen-pic"><canvas class="pic-c" id="pic"></canvas>${g.overlays.map((o, i) => `<div class="pb-ov ${S.ovSel === i ? 'sel' : ''}" data-ov="${i}"><span class="lbl">${{ text: 'Texte', clock: 'Horloge', info: 'Infos du format', timecode: 'Timecode' }[o.kind]}</span><span class="h"></span></div>`).join('')}</div></div>
     <div class="pb-listen"><div class="who">Sortie<em>${esc(g.out)}</em></div><button class="st-btn" data-view="probe">${ic('monitor', 15)} Voir dans la sonde</button></div>
     <div class="pb-lfoot"><div class="pb-mini"><h3>${ic('radio-tower', 12)} Générateurs</h3><div class="pb-gens">${GENS.map((x, i) => `<div class="pb-gen ${i === S.gen ? 'on' : ''}" data-gen="${i}"><span class="st-dot ${x.on ? 'ok' : ''}"></span><span class="t"><b>${esc(x.name)}</b><small>${esc(x.out)}</small></span></div>`).join('')}
-      <button class="st-btn ghost" style="justify-content:center">${ic('plus', 14)} Nouveau générateur</button></div></div></div>
+      <button class="st-btn ghost" style="justify-content:center">${ic('plus', 14)} Nouveau générateur</button></div></div>
+    <div class="pb-kpis">${[['ok', 'En émission depuis', g.on ? '2 h 14' : '—', ''], ['', 'Images émises', g.on ? '402 118' : '—', ''], ['', 'Débit', g.on ? '1,24' : '—', g.on ? 'Gb/s' : ''], ['', 'Erreurs d\'envoi', g.on ? '0' : '—', '']].map(([c, l, v, u]) => `<div class="pb-kpi ${g.on ? c : ''}"><label>${l}</label><b>${v}<small>${u}</small></b></div>`).join('')}</div>
+    <div class="pb-mini pb-evs"><h3>${ic('radio', 12)} Reçu par</h3>${g.on ? [['Strata Probe', 'sonde · Mire Lipsync'], ['Multiview', 'régie 1 · case 4'], ['Récepteur NMOS', 'IS-05 · baie B']].map(([a, b]) => `<div class="pb-ev"><span class="st-dot ok"></span><span style="color:var(--text)">${a}</span><span>${b}</span></div>`).join('') : '<div class="pb-ev"><span>Rien n\'est émis.</span></div>'}</div></div>
   </section><section class="pb-right">
-    <div class="pb-tabs">${[['image', 'Image'], ['overlays', 'Incrustations'], ['sound', 'Son'], ['data', 'Données'], ['output', 'Sortie']].map(([k, l]) => `<button class="${S.genTab === k ? 'on' : ''}" data-gentab="${k}">${l}</button>`).join('')}</div>
-    <div class="pb-pane" style="padding-top:14px">${genTab(g)}</div>
+    <div class="pb-pane" style="padding-top:14px">${genCards(g)}</div>
   </section></div>`;
 }
-function genTab(g) {
-  if (S.genTab === 'image') return `<div class="st-card"><header>${ic('palette')}<h2>Mire</h2></header><div class="st-card-body"><div class="pb-patterns">${PATTERNS.map(([k, l]) => `<button class="${g.pattern === k ? 'on' : ''}" data-pattern="${k}"><canvas data-pat="${k}" width="192" height="108"></canvas>${l}</button>`).join('')}</div></div></div>
+function genCards(g) {
+  return `<div class="st-card"><header>${ic('palette')}<h2>Mire</h2></header><div class="st-card-body"><div class="pb-patterns">${PATTERNS.map(([k, l]) => `<button class="${g.pattern === k ? 'on' : ''}" data-pattern="${k}"><canvas data-pat="${k}" width="192" height="108"></canvas>${l}</button>`).join('')}</div></div></div>
+  <div class="pb-g2">
   <div class="st-card"><header>${ic('monitor')}<h2>Format</h2></header><div class="st-card-body">
     <div class="pb-line"><label>Format</label><select><option>1080i50</option><option>1080p50</option><option>720p50</option><option>2160p50</option></select></div>
     <div class="pb-line"><label>Couleur</label><select><option>Rec. 709 · SDR</option><option>Rec. 2020 · HDR PQ</option><option>Rec. 2020 · HDR HLG</option></select></div>
-    <div class="pb-note">${ic('info', 13)} La cadence suit la synchro du Core (PTP). Sans synchro externe, la cadence interne s'applique.</div></div></div>`;
-  if (S.genTab === 'overlays') return `<div class="st-card"><header>${ic('type')}<h2>Incrustations</h2><div class="st-spacer"></div><button class="st-btn small">${ic('plus', 13)} Ajouter</button></header><div class="st-card-body">
-    <div class="pb-note">${ic('move', 13)} Déplacez et redimensionnez chaque incrustation directement sur l'image, à gauche.</div>
-    <table class="st-table"><thead><tr><th>Type</th><th>Contenu</th><th class="r">Taille</th><th></th></tr></thead><tbody>${g.overlays.map((o, i) => `<tr class="${S.ovSel === i ? '' : ''}"><td>${{ text: 'Texte libre', clock: 'Horloge (heure PTP)', info: 'Infos du format', timecode: 'Timecode' }[o.kind]}</td><td>${o.kind === 'text' ? `<input value="${esc(o.text)}" style="width:100%">` : '<span class="st-muted">automatique</span>'}</td><td class="r st-num">${Math.round(o.size * 1000) / 10} %</td><td class="r"><button class="st-icon-btn ghost">${ic('trash-2', 14)}</button></td></tr>`).join('')}</tbody></table></div></div>`;
-  if (S.genTab === 'sound') return `<div class="st-card"><header>${ic('audio-lines')}<h2>Son</h2></header><div class="st-card-body">
-    <div class="pb-line"><label>Canaux</label><select><option>6 (5.1)</option><option>2 (stéréo)</option><option>8 (7.1)</option><option>16</option></select></div>
-    <div class="pb-line"><label>Signal</label><select><option>Bip 1 kHz calé sur le cadran (1 par seconde)</option><option>Ton continu 1 kHz</option><option>Identification des canaux (voix)</option><option>Silence</option></select></div>
-    <div class="pb-line"><label>Niveau</label><select><option>-18 dBFS</option><option>-20 dBFS</option></select></div>
-    <div class="pb-line"><label>Décalage volontaire</label><select><option>0 ms</option><option>+40 ms (son en retard)</option><option>-40 ms (son en avance)</option></select></div></div></div>`;
-  if (S.genTab === 'data') return `<div class="st-card"><header>${ic('captions')}<h2>Données (ST 2110-40)</h2></header><div class="st-card-body">
-    <div class="pb-line"><label>Timecode ATC</label><label class="st-switch"><input type="checkbox" checked> Depuis l'heure PTP (fuseau du Core)</label></div>
-    <div class="pb-line"><label>Sous-titres de test</label><label class="st-switch"><input type="checkbox" checked> CEA-608 roll-up, une ligne toutes les 2 s</label></div>
-    <div class="pb-line"><label>AFD</label><select><option>Aucun</option><option>1000 · 16:9 plein cadre</option></select></div></div></div>`;
-  return `<div class="st-card"><header>${ic('send')}<h2>Sortie</h2></header><div class="st-card-body">
+    <div class="pb-note">${ic('info', 13)} La cadence suit la synchro du Core (PTP). Sans synchro externe, la cadence interne s'applique.</div></div></div>
+  <div class="st-card"><header>${ic('send')}<h2>Sortie</h2></header><div class="st-card-body">
     <div class="pb-line"><label>Vers</label>${seg('gout', [['2110', 'ST 2110'], ['sdi', 'SDI'], ['ndi', 'NDI']], '2110')}</div>
-    <div class="pb-line"><label>Flux 2110</label><select><option>mire · vidéo 239.10.1.1, son 239.10.1.2, données 239.10.1.3</option></select></div>
-    <div class="pb-note">${ic('info', 13)} Les flux 2110 envoyés se créent dans le Core (Destinations › ST 2110) ; le générateur choisit l'un d'eux.</div></div></div>`;
+    <div class="pb-line"><label>Flux 2110</label><select><option>mire · 239.10.1.1 / .2 / .3</option></select></div>
+    <div class="pb-note">${ic('info', 13)} Les flux 2110 envoyés se créent dans le Core (Destinations › ST 2110) ; le générateur choisit l'un d'eux.</div></div></div>
+  <div class="st-card"><header>${ic('audio-lines')}<h2>Son</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Canaux</label><select><option>6 (5.1)</option><option>2 (stéréo)</option><option>8 (7.1)</option><option>16</option></select></div>
+    <div class="pb-line"><label>Signal</label><select><option>Bip 1 kHz calé sur le cadran</option><option>Ton continu 1 kHz</option><option>Identification des canaux (voix)</option><option>Silence</option></select></div>
+    <div class="pb-line"><label>Niveau</label><select><option>-18 dBFS</option><option>-20 dBFS</option></select></div>
+    <div class="pb-line"><label>Décalage volontaire</label><select><option>0 ms</option><option>+40 ms (son en retard)</option><option>-40 ms (son en avance)</option></select></div></div></div>
+  <div class="st-card"><header>${ic('captions')}<h2>Données (ST 2110-40)</h2></header><div class="st-card-body">
+    <div class="pb-line"><label>Timecode ATC</label><label class="st-switch"><input type="checkbox" checked> Depuis l'heure PTP</label></div>
+    <div class="pb-line"><label>Sous-titres de test</label><label class="st-switch"><input type="checkbox" checked> CEA-608, une ligne / 2 s</label></div>
+    <div class="pb-line"><label>AFD</label><select><option>Aucun</option><option>1000 · 16:9 plein cadre</option></select></div></div></div>
+  </div>
+  <div class="st-card"><header>${ic('type')}<h2>Incrustations</h2><div class="st-spacer"></div><span class="st-muted">Déplacez et redimensionnez-les sur l'image, à gauche</span><button class="st-btn small">${ic('plus', 13)} Ajouter</button></header><div class="st-card-body" style="padding:0">
+    <table class="st-table" style="border:0;border-radius:0 0 12px 12px"><thead><tr><th>Type</th><th>Contenu</th><th class="r">Position</th><th class="r">Taille</th><th></th></tr></thead><tbody>${g.overlays.length ? g.overlays.map((o, i) => `<tr><td>${{ text: 'Texte libre', clock: 'Horloge (heure PTP)', info: 'Infos du format', timecode: 'Timecode' }[o.kind]}</td><td>${o.kind === 'text' ? `<input value="${esc(o.text)}" style="width:100%">` : '<span class="st-muted">automatique</span>'}</td><td class="r st-num st-muted">${Math.round(o.x * 100)} %, ${Math.round(o.y * 100)} %</td><td class="r st-num">${Math.round(o.size * 1000) / 10} %</td><td class="r"><button class="st-icon-btn ghost">${ic('trash-2', 14)}</button></td></tr>`).join('') : '<tr><td colspan="5" class="st-muted">Aucune incrustation.</td></tr>'}</tbody></table></div></div>`;
 }
-
 /* ---------- Rendu et interactions ---------- */
 function render() {
   document.documentElement.dataset.theme = S.theme;
@@ -830,6 +915,17 @@ function bindDrag() {
     e.preventDefault();
   });
 }
+// La poignée entre les colonnes : glisser pour agrandir ou réduire l'image.
+document.addEventListener('mousedown', (e) => {
+  const g = e.target.closest('.pb-gutter');
+  if (!g) return;
+  const left = g.previousElementSibling, x0 = e.clientX, w0 = left.getBoundingClientRect().width;
+  g.classList.add('drag');
+  const move = (m) => document.documentElement.style.setProperty('--pb-left', Math.max(420, Math.min(innerWidth - 640, w0 + m.clientX - x0)) + 'px');
+  const up = () => { g.classList.remove('drag'); removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+  e.preventDefault();
+});
 // Survol des graphiques : une ligne commune à tous, les valeurs dans une bulle.
 document.addEventListener('mousemove', (e) => {
   const c = e.target.closest('.pb-chart canvas');
@@ -861,6 +957,7 @@ function frame(now) {
   $('#ptp-tc') && ($('#ptp-tc').textContent = tc(wall));
   $('#anc-tc') && ($('#anc-tc').textContent = tc(wall - 40));
   $('#anc-tc2') && ($('#anc-tc2').textContent = tc(wall - 40));
+  $('#anc-tc3') && ($('#anc-tc3').textContent = tc(wall - 40));
   const cc = ccText(wall);
   for (const id of ['cc', 'cc-big']) { const el = $('#' + id); if (el) el.innerHTML = cc.map((l) => `<span ${id === 'cc-big' ? 'style="font-size:18px"' : ''}>${esc(l)}</span>`).join(''); }
   $('#anc-cc') && ($('#anc-cc').textContent = cc[1]);
@@ -891,7 +988,7 @@ function frame(now) {
   if (now - lastChart > 100) { lastChart = now; drawCharts(wall); }
   // Mosaïque
   if (S.view === 'mosaic' && tickN % 3 === 0) for (const c of $$('[data-thumb]')) drawPattern(c.getContext('2d'), c.width, c.height, SOURCES.find((s) => s.id === c.dataset.thumb).pattern, wall, { overlays: c.dataset.thumb === 'lip' ? PROBE_OVERLAYS : null });
-  if (S.view === 'gen' && S.genTab === 'image' && tickN % 6 === 0) for (const c of $$('[data-pat]')) drawPattern(c.getContext('2d'), c.width, c.height, c.dataset.pat, wall);
+  if (S.view === 'gen' && tickN % 6 === 0) for (const c of $$('[data-pat]')) drawPattern(c.getContext('2d'), c.width, c.height, c.dataset.pat, wall);
 }
 
 /* Instruments vidéo et son */
@@ -914,6 +1011,15 @@ function drawScopes(now) {
   if (room) { const g = src().groups[S.group] || src().groups[0]; g.ch.length > 2 ? drawRoom(room, g, now) : drawGonio(room, now); }
   const loud = $('#loud');
   if (loud) drawLoud(loud, now);
+  const lh = $('#lhist');
+  if (lh) drawLoudHist(lh);
+  for (const el of $$('[data-tp]')) {
+    const o = lv['main' + el.dataset.tp] || { peak: -60 };
+    const tp = Math.min(-1, o.peak + 3);
+    el.style.width = dbToFrac(tp) * 100 + '%';
+    el.style.background = tp > -3 ? 'var(--live)' : tp > -9 ? 'var(--warn-fill)' : '#22c55e';
+    const v = $(`[data-tpv="${el.dataset.tp}"]`); if (v) v.textContent = o.peak > -59 ? tp.toFixed(1).replace('.', ',') : '—';
+  }
 }
 function plotDensity(ctx, w, h, buf, bw, bh, color) {
   // buf : densité bw×bh → image de la même taille, agrandie avec lissage (rendu « phosphore »)
@@ -1038,10 +1144,19 @@ function cie(ctx, w, h, dpr, img) {
   }
   ctx.fillStyle = '#e6e8f2'; ctx.beginPath(); ctx.arc(X(0.3127), Y(0.329), 3 * dpr, 0, 7); ctx.fill(); ctx.fillStyle = '#8a90ad'; ctx.fillText('D65', X(0.3127) + 6 * dpr, Y(0.329) + 3 * dpr);
 }
+// Un canevas à la taille de sa boîte : le carré centré qu'on y dessine.
+function sq(c) {
+  const [, , dpr] = fit(c);
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, c.clientWidth, c.clientHeight);
+  const W = Math.min(c.clientWidth, c.clientHeight);
+  ctx.translate((c.clientWidth - W) / 2, (c.clientHeight - W) / 2);
+  return { ctx, W };
+}
 function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
 function drawRoom(c, g, now) {
-  const ctx = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2 + 6, R = W * 0.4;
-  ctx.clearRect(0, 0, W, W);
+  const { ctx, W } = sq(c); const cx = W / 2, cy = W / 2 + 6, R = W * 0.38;
   const pos = g.ch.length === 8 ? { L: -30, R: 30, C: 0, Lss: -90, Rss: 90, Lrs: -150, Rrs: 150 } : { L: -30, R: 30, C: 0, Ls: -110, Rs: 110 };
   const keys = Object.keys(pos).sort((a, b) => ((pos[a] + 360) % 360) - ((pos[b] + 360) % 360));
   ctx.strokeStyle = css('--line-2'); ctx.lineWidth = 1;
@@ -1056,8 +1171,7 @@ function drawRoom(c, g, now) {
   ctx.fillText('LFE', cx, cy + 4); ctx.fillStyle = '#22c55e'; ctx.fillRect(cx - 14, cy + 10, 28 * dbToFrac(lfe.v), 3);
 }
 function drawGonio(c, now) {
-  const ctx = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, R = W * 0.42;
-  ctx.clearRect(0, 0, W, W);
+  const { ctx, W } = sq(c); const cx = W / 2, cy = W / 2 - 6, R = W * 0.4;
   ctx.strokeStyle = css('--line-2'); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
   ctx.moveTo(cx - R * 0.7, cy - R * 0.7); ctx.lineTo(cx + R * 0.7, cy + R * 0.7); ctx.moveTo(cx + R * 0.7, cy - R * 0.7); ctx.lineTo(cx - R * 0.7, cy + R * 0.7); ctx.stroke();
@@ -1073,8 +1187,7 @@ function drawGonio(c, now) {
 }
 const loudHist = Array.from({ length: 120 }, (_, i) => -24.5 + Math.sin(i / 9) * 2.5 + (Math.random() - 0.5) * 2);
 function drawLoud(c, now) {
-  const ctx = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, R = W * 0.44;
-  ctx.clearRect(0, 0, W, W);
+  const { ctx, W } = sq(c); const cx = W / 2, cy = W / 2, R = W * 0.42;
   if (Math.random() < 0.3) { loudHist.shift(); loudHist.push(-24.5 + Math.sin(now / 3000) * 2.5 + (Math.random() - 0.5) * 2); }
   const rr = (l) => R * Math.max(0, Math.min(1, (l + 50) / 50));
   ctx.strokeStyle = css('--line-2'); ctx.lineWidth = 1;
@@ -1099,6 +1212,28 @@ function drawLoud(c, now) {
   const ls = $('#ls'); if (ls) ls.firstChild.nodeValue = Math.round(loudHist[n - 1]) + ' ';
 }
 
+const loudLong = Array.from({ length: 600 }, (_, i) => -23.3 + Math.sin(i / 40) * 1.2 + Math.sin(i / 7) * 0.6 + (i > 380 && i < 410 ? 4 : 0) + (Math.random() - 0.5) * 0.8);
+function drawLoudHist(c) {
+  const [w, h, dpr] = fit(c);
+  const ctx = c.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h);
+  loudLong.shift(); loudLong.push(loudHist[loudHist.length - 1] + 1);
+  const padL = 34 * dpr, padR = 8 * dpr, padT = 8 * dpr, padB = 18 * dpr, W = w - padL - padR, H = h - padT - padB;
+  const Y = (l) => padT + H - ((l + 36) / 24) * H;
+  ctx.fillStyle = 'rgba(34,197,94,0.10)'; ctx.fillRect(padL, Y(-22), W, Y(-24) - Y(-22));
+  ctx.strokeStyle = css('--line'); ctx.fillStyle = css('--text-3'); ctx.font = `${9.5 * dpr}px Inter`; ctx.lineWidth = 1;
+  [-36, -30, -23, -18, -12].forEach((l) => { const y = Y(l); ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + W, y); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(String(l), padL - 5 * dpr, y + 3 * dpr); });
+  ctx.textAlign = 'center';
+  ['-10 min', '-8', '-6', '-4', '-2', 'maintenant'].forEach((t, i) => ctx.fillText(t, padL + (i / 5) * W, h - 4 * dpr));
+  ctx.lineWidth = 1.6 * dpr; ctx.beginPath();
+  loudLong.forEach((l, i) => { const x = padL + (i / (loudLong.length - 1)) * W, y = Y(l); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.strokeStyle = '#22c55e'; ctx.stroke();
+  // passages hors cible en orange
+  ctx.strokeStyle = '#f5a524'; ctx.beginPath(); let on = false;
+  loudLong.forEach((l, i) => { const x = padL + (i / (loudLong.length - 1)) * W, y = Y(l); if (l > -22) { on ? ctx.lineTo(x, y) : ctx.moveTo(x, y); on = true; } else on = false; });
+  ctx.stroke();
+}
+
 /* Graphiques réseau */
 function drawCharts(now) {
   const els = $$('.pb-chart');
@@ -1107,7 +1242,7 @@ function drawCharts(now) {
   const tipRows = [];
   for (const el of els) {
     const id = el.dataset.chart;
-    const def = [...CHARTS, ...VRX].find((c) => c.id === id) || { min: 0, max: 40, f: (k, t, i) => (k === 0 ? 9.2 + (i % 13 === 0 ? 12 : 0) + Math.random() * 1.5 : k === 1 ? 9.4 + Math.random() * 1.5 : k === 2 ? 30 + Math.random() * 4 : 31 + Math.random() * 4) };
+    const def = [...CHARTS, ...VRX, ...EXTRA].find((c) => c.id === id) || { min: 0, max: 40, f: (k, t, i) => (k === 0 ? 9.2 + (i % 13 === 0 ? 12 : 0) + Math.random() * 1.5 : k === 1 ? 9.4 + Math.random() * 1.5 : k === 2 ? 30 + Math.random() * 4 : 31 + Math.random() * 4) };
     let H = hist[id];
     if (!H) { H = hist[id] = { i: 0, s: SERIES.map(() => []) }; for (let j = 0; j < N - 1; j++) { for (let k = 0; k < 4; k++) H.s[k].push(def.f(k, now - (N - j) * 100, H.i)); H.i++; } }
     const step = S.range === '5m' ? 1 : 1;
