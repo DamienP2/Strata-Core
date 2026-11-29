@@ -484,18 +484,38 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>) -
     a.push(url);
     // L'image : à la cadence et à la taille voulues, en v210.
     let rate = format!("{}/{}", v.rate.0, v.rate.1.max(1));
+    // Image et son partent du même instant (le début de la source) : la première image est
+    // répétée, ou le son précédé de silence, jusqu'à t = 0. L'image n et le son de l'image n
+    // sont ainsi au même rang dans leurs sorties, quel que soit l'ordre dans lequel le décodeur
+    // les rend (la vidéo sort toujours plus tard que le son).
     let vf = if v.interlaced {
-        format!("fps={rate},scale={}:{}:interl=-1,setfield=tff,setsar=1", v.width, v.height)
+        format!("fps={rate}:start_time=0,scale={}:{}:interl=-1,setfield=tff,setsar=1", v.width, v.height)
     } else {
-        format!("yadif=mode=send_frame:deint=interlaced,fps={rate},scale={}:{},setsar=1", v.width, v.height)
+        format!("yadif=mode=send_frame:deint=interlaced,fps={rate}:start_time=0,scale={}:{},setsar=1", v.width, v.height)
     };
     a.extend(["-map", "0:v:0", "-vf"].map(String::from));
     a.push(vf);
     a.extend(["-c:v", "v210", "-f", "rawvideo", "pipe:1"].map(String::from));
     if audio {
         a.extend(
-            ["-map", "0:a:0?", "-ac", "2", "-ar", "48000", "-af", "aresample=async=1000", "-c:a", "pcm_f32le", "-flush_packets", "1", "-f", "f32le", "pipe:3"]
-                .map(String::from),
+            [
+                "-map",
+                "0:a:0?",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-af",
+                "aresample=async=1000:first_pts=0",
+                "-c:a",
+                "pcm_f32le",
+                "-flush_packets",
+                "1",
+                "-f",
+                "f32le",
+                "pipe:3",
+            ]
+            .map(String::from),
         );
     }
     if c.relay && c.relay_port != 0 {
@@ -560,10 +580,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 continue;
             }
         };
-        // Le son : lu à part, écrit en MXL tel qu'il vient.
         // Le son : mis de côté tel qu'il vient (une source TS le livre par paquets de plusieurs
-        // centaines de ms), puis écrit en MXL au rythme des images, une image de son à la fois :
-        // il reste calé sur l'image.
+        // centaines de ms, et le décodeur le rend avant l'image), puis écrit en MXL avec l'image
+        // de même rang : l'image n et le son de l'image n partent ensemble, calés à l'échantillon.
         let heard = Arc::new(AtomicBool::new(false));
         let queue: Arc<Mutex<std::collections::VecDeque<f32>>> = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let audio_thread = p.fd3.take().map(|mut f| {
@@ -580,8 +599,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                             let whole = carry.len() - carry.len() % 4;
                             let mut q = queue.lock().unwrap();
                             q.extend(carry[..whole].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)));
-                            // Plus de 2 s d'avance : le plus ancien est jeté.
-                            let max = 2 * 48_000 * 2;
+                            // Plus de 10 s d'avance (une source sans image) : le plus ancien est jeté.
+                            let max = 10 * 48_000 * 2;
                             if q.len() > max {
                                 let extra = q.len() - max;
                                 q.drain(..extra);
@@ -617,6 +636,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         let target = ((JITTER_MS as f64 / 1000.0) * fps).ceil().max(3.0) as usize;
         let mut jb: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
         let mut primed = false;
+        // Le son dû à des images déjà parties (sautées, ou écrites avant que leur son n'arrive) :
+        // jeté à son arrivée, pour que chaque image garde le son de son rang.
+        let mut owed = 0usize;
         let mut last_written: Option<Vec<u8>> = None;
         let mut starving = 0u32;
         let (mut repeated, mut dropped) = (0u64, 0u64);
@@ -661,23 +683,27 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 acc %= v.rate.0.max(1) as u64;
                 // Trop d'avance accumulée (la source a envoyé plus vite) : une image et son son
                 // sautés, pour revenir à la profondeur voulue sans laisser la latence grossir.
+                // Le son d'une image sautée l'est aussi ; celui qui n'est pas encore arrivé le
+                // sera à son arrivée (`owed`) : le rang de l'image et du son reste le même.
+                let mut skip_audio = |count: usize| {
+                    let mut q = queue.lock().unwrap();
+                    let d = count.min(q.len());
+                    q.drain(..d);
+                    owed += count - d;
+                };
                 let warming = warm_until.is_some_and(|t| Instant::now() < t);
                 if warming && jb.len() > target * 2 {
                     let extra = jb.len() - target;
                     for f in jb.drain(..extra) {
                         let _ = back_tx.send(f);
                     }
-                    let mut q = queue.lock().unwrap();
-                    let drop = (n * 2 * extra).min(q.len());
-                    q.drain(..drop);
+                    skip_audio(n * 2 * extra);
                 } else if jb.len() > target * 2 {
                     if let Some(f) = jb.pop_front() {
                         let _ = back_tx.send(f);
                         dropped += 1;
                     }
-                    let mut q = queue.lock().unwrap();
-                    let drop = (n * 2).min(q.len());
-                    q.drain(..drop);
+                    skip_audio(n * 2);
                 }
                 let fresh = match jb.pop_front() {
                     Some(f) => {
@@ -698,17 +724,28 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                         false
                     }
                 };
-                let mut pcm: Vec<f32> = {
+                // Le son de l'image écrite : celui de même rang. Une image répétée (rien n'est
+                // arrivé) part avec du silence, sans prendre le son de l'image suivante.
+                let mut pcm: Vec<f32> = if fresh {
                     let mut q = queue.lock().unwrap();
-                    // Le son trop en avance sur l'image en réserve est rattrapé ; en retard, du
-                    // silence comble (sans jamais décaler le reste).
-                    let want = (jb.len() + 1) * n * 2;
-                    if q.len() > want + 2 * 9_600 {
-                        let extra = q.len() - want - 9_600;
-                        q.drain(..extra);
+                    if owed > 0 {
+                        let d = owed.min(q.len());
+                        q.drain(..d);
+                        owed -= d;
                     }
                     let take = (n * 2).min(q.len());
-                    q.drain(..take).collect()
+                    let got: Vec<f32> = q.drain(..take).collect();
+                    // Pas encore arrivé : du silence à la place, et le retardataire sera jeté.
+                    if audio && heard.load(Ordering::Relaxed) {
+                        owed += n * 2 - take;
+                        // Plus de 2 s de son manquant : la source n'en envoie plus, on repart à zéro.
+                        if owed > 2 * 48_000 * 2 {
+                            owed = 0;
+                        }
+                    }
+                    got
+                } else {
+                    Vec::new()
                 };
                 pcm.resize(n * 2, 0.0);
                 let Some(vw) = vw.as_mut() else { continue };
@@ -1435,9 +1472,9 @@ mod tests {
         let c = InputCfg { id: "a".into(), url: "rtmp://0.0.0.0:1935/live/a".into(), relay: true, relay_port: 20000, ..Default::default() };
         let a = input_args(&c, &v, true, None).join(" ");
         assert!(a.starts_with("-listen 1 "));
-        assert!(a.contains("fps=25/1,scale=1920:1080:interl=-1,setfield=tff"));
+        assert!(a.contains("fps=25/1:start_time=0,scale=1920:1080:interl=-1,setfield=tff"));
         assert!(a.contains("-c:v v210 -f rawvideo pipe:1"));
-        assert!(a.contains("-c:a pcm_f32le -flush_packets 1 -f f32le pipe:3"));
+        assert!(a.contains("aresample=async=1000:first_pts=0 -c:a pcm_f32le -flush_packets 1 -f f32le pipe:3"));
         assert!(a.ends_with("udp://127.0.0.1:20000?pkt_size=1316"));
         let c = InputCfg { url: "srt://10.0.0.1:9000".into(), ..Default::default() };
         let a = input_args(&c, &Video { interlaced: false, rate: (50, 1), ..v }, false, None).join(" ");

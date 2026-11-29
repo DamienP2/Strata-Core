@@ -80,6 +80,57 @@ impl TruePeak {
     }
 }
 
+/// Les niveaux de tous les canaux sur 20 ms, datés : `end` est l'index MXL (48 kHz) qui suit le
+/// dernier échantillon. Le navigateur montre celui du son qu'il joue, à l'échantillon près.
+#[derive(Clone)]
+pub struct LevelFrame {
+    pub end: u64,
+    /// Crête (dBFS) par canal.
+    pub peak: Vec<f32>,
+    /// Moyenne des carrés (linéaire) par canal : le RMS se fait sur plusieurs tranches.
+    pub ms: Vec<f32>,
+}
+
+/// Les échantillons d'une tranche de niveaux (20 ms).
+pub const FRAME: usize = 960;
+
+/// Découpe le son en tranches de 20 ms et en rend les niveaux.
+#[derive(Default)]
+pub struct Framer {
+    n: usize,
+    peak: Vec<f32>,
+    sq: Vec<f64>,
+}
+
+impl Framer {
+    /// `pcm` entrelacé à `channels` canaux, son premier échantillon à l'index `at`.
+    pub fn push(&mut self, at: u64, pcm: &[f32], channels: usize, out: &mut impl FnMut(LevelFrame)) {
+        if channels == 0 {
+            return;
+        }
+        if self.peak.len() != channels {
+            *self = Framer { n: 0, peak: vec![0.0; channels], sq: vec![0.0; channels] };
+        }
+        for (k, s) in pcm.chunks_exact(channels).enumerate() {
+            for (c, x) in s.iter().enumerate() {
+                self.peak[c] = self.peak[c].max(x.abs());
+                self.sq[c] += (*x as f64) * (*x as f64);
+            }
+            self.n += 1;
+            if self.n == FRAME {
+                out(LevelFrame {
+                    end: at + k as u64 + 1,
+                    peak: self.peak.iter().map(|p| db(*p)).collect(),
+                    ms: self.sq.iter().map(|q| (q / FRAME as f64) as f32).collect(),
+                });
+                self.n = 0;
+                self.peak.iter_mut().for_each(|p| *p = 0.0);
+                self.sq.iter_mut().for_each(|q| *q = 0.0);
+            }
+        }
+    }
+}
+
 /// Le niveau d'un canal sur le dernier intervalle.
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Level {

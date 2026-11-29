@@ -10,7 +10,7 @@
 //!   sans relancer l'encodeur.
 //! - Sans image (son seul) : un flux de son seul.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::Write,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -37,6 +37,11 @@ pub struct Monitor {
     stop: AtomicBool,
     done: AtomicBool,
     source: Source,
+    /// L'horloge du flux envoyé : (temps dans le flux, en s ; index MXL à 48 kHz du son à cet
+    /// instant). Le navigateur en tire l'index du son qu'il joue, pour caler les vumètres.
+    clock: Mutex<VecDeque<(f64, u64)>>,
+    /// Le son est dans le flux.
+    with_audio: bool,
 }
 
 /// Quelqu'un regarde : l'encodeur tourne tant qu'il en reste un.
@@ -76,6 +81,8 @@ impl Monitors {
             stop: AtomicBool::new(false),
             done: AtomicBool::new(false),
             source: src,
+            clock: Mutex::new(VecDeque::new()),
+            with_audio: audio,
         });
         let m2 = m.clone();
         let _ = std::thread::Builder::new().name(format!("probe-{key}")).spawn(move || {
@@ -85,6 +92,16 @@ impl Monitors {
         });
         map.insert(key, m.clone());
         Viewer(m)
+    }
+
+    /// L'horloge du flux de cette source qu'on écoute (avec le son), ses derniers points.
+    pub fn clock_of(&self, source: &str) -> Vec<(f64, u64)> {
+        let map = self.map.lock().unwrap();
+        map.values()
+            .filter(|m| m.source.key == source && m.with_audio && !m.done.load(Ordering::Relaxed))
+            .map(|m| m.clock.lock().unwrap().iter().rev().take(8).rev().copied().collect::<Vec<_>>())
+            .find(|c| !c.is_empty())
+            .unwrap_or_default()
     }
 
     pub fn stop_all(&self) {
@@ -289,6 +306,10 @@ fn encode(m: &Monitor, width: u32, audio: bool, video: Option<Video>, readers: &
     let mut buf = Vec::new();
     let mut next = Instant::now();
     let mut checked = Instant::now();
+    // Le son envoyé depuis le début de ce flux (en échantillons) : le temps du flux.
+    let mut sent = 0u64;
+    let mut ticks = 0u32;
+    m.clock.lock().unwrap().clear();
     let result: Result<(), String>;
     loop {
         if m.finished() {
@@ -359,6 +380,18 @@ fn encode(m: &Monitor, width: u32, audio: bool, video: Option<Video>, readers: &
                     }
                 }
             }
+            // Un point de l'horloge du flux, cinq fois par seconde.
+            if let Some(at) = audio_at {
+                ticks += 1;
+                if ticks % 10 == 1 {
+                    let mut c = m.clock.lock().unwrap();
+                    c.push_back((sent as f64 / 48_000.0, at));
+                    while c.len() > 64 {
+                        c.pop_front();
+                    }
+                }
+            }
+            sent += n as u64;
             let solo = solos.lock().unwrap().get(&m.source.key).cloned().unwrap_or_default();
             let pcm = audio_at.and_then(|at| readers.stereo(at, n, &solo, &mut buf)).unwrap_or_else(|| vec![0f32; n * 2]);
             if video.is_none() {

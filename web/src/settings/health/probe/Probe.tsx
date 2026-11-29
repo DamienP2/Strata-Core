@@ -60,6 +60,10 @@ interface State {
   data?: { timecode?: string | null; captions: boolean; afd?: number | null; scte104?: string | null };
   alarms?: Alarm[];
   solo?: number[];
+  /** Les niveaux par tranches de 20 ms, datés (e : index MXL qui suit la tranche ; p : crête dB ; m : moyenne des carrés). */
+  frames?: { e: number; p: number[]; m: number[] }[];
+  /** L'horloge du flux joué : [temps dans le flux (s), index MXL du son à cet instant]. */
+  clock?: [number, number][];
   receiver?: { state: string; format?: string | null; frames: number; fps: number; channels: number; repeated: number; error?: string | null } | null;
   stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number } | null;
   ip?: {
@@ -368,7 +372,9 @@ function Instruments(p: { src: Source; st: State | null; hist: History | null; s
   const hasVideo = !!src.video;
   useScopes(video, wave, vec, { mode, scale, gain, color: vcolor, zoom }, hasVideo && live.state === 'playing', ov.wave ? waveOver : undefined);
   const a = st?.audio;
-  const levels = a?.levels ?? [];
+  // Les vumètres suivent le son joué par le lecteur (à l'échantillon près) ; sinon, la mesure du Core.
+  const played = usePlayedLevels(video, st, live.state === 'playing');
+  const levels = played ?? a?.levels ?? [];
   const lo = a?.loudness;
   const lip = st?.lipsync;
   const lipOn = lip?.detected && lip.offset != null;
@@ -552,6 +558,67 @@ const LED = (() => {
 /** Les vumètres par-dessus l'image (ou en grand pour le son seul) : barres à LED, crête
  * maintenue 2 s avec sa valeur, voyant OVER (au-delà de −0,5 dBFS, tenu 3 s), repère −18 dBFS
  * (alignement EBU), et le casque de chaque canal. */
+type Frame = { e: number; p: number[]; m: number[] };
+
+/** Les niveaux du son que le lecteur joue en ce moment : la tranche de 20 ms en cours de lecture
+ *  (index MXL tiré du temps du lecteur et de l'horloge du flux donnée par le Core). Crête : cette
+ *  tranche et la précédente ; RMS : les 300 dernières ms. Null : pas d'horloge (pas de son dans le flux, lecture arrêtée). */
+function usePlayedLevels(video: React.RefObject<HTMLVideoElement | null>, st: State | null, on: boolean): { peak: number; rms: number }[] | null {
+  const buf = useRef<Frame[]>([]);
+  const clock = useRef<[number, number][]>([]);
+  const [lv, setLv] = useState<{ peak: number; rms: number }[] | null>(null);
+  useEffect(() => {
+    const f = st?.frames ?? [];
+    const last = buf.current.length ? buf.current[buf.current.length - 1].e : -1;
+    // Une autre source ou un flux recommencé (index en arrière) : on repart de zéro.
+    if (f.length && f[f.length - 1].e < last - 48_000 * 10) buf.current = [];
+    const top = buf.current.length ? buf.current[buf.current.length - 1].e : -1;
+    for (const x of f) if (x.e > top) buf.current.push(x);
+    if (buf.current.length > 400) buf.current.splice(0, buf.current.length - 400);
+    clock.current = st?.clock ?? [];
+  }, [st]);
+  useEffect(() => {
+    if (!on) {
+      setLv(null);
+      return;
+    }
+    let id = 0;
+    const tick = () => {
+      id = requestAnimationFrame(tick);
+      const v = video.current;
+      const c = clock.current;
+      const b = buf.current;
+      if (!v || !c.length || !b.length) return setLv(null);
+      const t = v.currentTime;
+      let pt = c[0];
+      for (const x of c) if (x[0] <= t) pt = x;
+      const idx = pt[1] + (t - pt[0]) * 48_000;
+      // La tranche en cours de lecture : la première qui finit après l'instant joué.
+      let k = b.findIndex((f) => f.e > idx);
+      if (k < 0 && idx - b[b.length - 1].e < 9_600) k = b.length - 1;
+      // Le son joué est plus vieux que ce qu'on a (ou pas encore arrivé) : la mesure du Core.
+      if (k < 0 || b[k].e - idx > 1_920) return setLv(null);
+      const ch = b[k].p.length;
+      const out: { peak: number; rms: number }[] = [];
+      for (let c2 = 0; c2 < ch; c2++) {
+        const peak = Math.max(b[k].p[c2], k > 0 ? (b[k - 1].p[c2] ?? -120) : -120);
+        let sum = 0;
+        let cnt = 0;
+        for (let i = Math.max(0, k - 14); i <= k; i++) {
+          sum += b[i].m[c2] ?? 0;
+          cnt++;
+        }
+        const ms = sum / Math.max(1, cnt);
+        out.push({ peak, rms: ms > 1e-12 ? 10 * Math.log10(ms) : -120 });
+      }
+      setLv(out);
+    };
+    tick();
+    return () => cancelAnimationFrame(id);
+  }, [on, video]);
+  return lv;
+}
+
 function Meters({ levels, solo, onSolo, big, silent }: { levels: { peak: number; rms?: number }[]; solo: number[]; onSolo: (c: number) => void; big?: boolean; silent: number[] }) {
   const hold = useRef<{ v: number; at: number }[]>([]);
   const over = useRef<number[]>([]);

@@ -225,7 +225,13 @@ struct Session {
     history: Mutex<History>,
     /// Surveillée en continu : pas d'arrêt faute de regard.
     pinned: AtomicBool,
+    /// Les niveaux des dernières secondes, par tranches de 20 ms datées (vumètres calés sur le son
+    /// que joue le navigateur).
+    frames: Mutex<VecDeque<audio::LevelFrame>>,
 }
+
+/// Les tranches de niveaux gardées (6 s).
+const KEPT_FRAMES: usize = 300;
 
 #[derive(Default)]
 pub struct Analyzer {
@@ -259,6 +265,7 @@ impl Analyzer {
             done: AtomicBool::new(false),
             history: Mutex::new(History::default()),
             pinned: AtomicBool::new(false),
+            frames: Mutex::new(VecDeque::new()),
         });
         let s2 = s.clone();
         let _ = std::thread::Builder::new().name(format!("analyze-{}", src.key)).spawn(move || {
@@ -307,10 +314,26 @@ struct Edges {
     beeps: VecDeque<u64>,
     /// La part du temps où le canal sonne (lissée).
     tonal: f32,
+    /// Un bip qui commence : son premier échantillon non nul et les 30 ms qui suivent. Son début
+    /// est le premier échantillon qui atteint le quart de son niveau : un son codé (AAC, MPEG)
+    /// étale un peu d'énergie avant le bip (pré-écho), qu'on ne prend pas pour son début.
+    pending: Option<(u64, Vec<f32>)>,
 }
+
+/// Les échantillons regardés après le début d'un bip (30 ms).
+const ONSET_SPAN: usize = 1_440;
 
 impl Edges {
     fn push(&mut self, at: u64, x: f32) {
+        if let Some((start, buf)) = self.pending.as_mut() {
+            buf.push(x);
+            if buf.len() >= ONSET_SPAN {
+                let peak = buf.iter().fold(0f32, |m, v| m.max(v.abs()));
+                let first = buf.iter().position(|v| v.abs() >= peak * 0.25).unwrap_or(0);
+                self.beeps.push_back(*start + first as u64);
+                self.pending = None;
+            }
+        }
         if x.abs() < 1e-5 {
             if self.zero_run == 0 {
                 self.zero_start = at;
@@ -322,8 +345,8 @@ impl Edges {
             }
             self.tonal *= 0.999_98;
         } else {
-            if self.zero_run >= 240 {
-                self.beeps.push_back(at);
+            if self.zero_run >= 240 && self.pending.is_none() {
+                self.pending = Some((at, vec![x]));
             }
             self.zero_run = 0;
             self.sounding = true;
@@ -429,6 +452,7 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
     // précédente (à 2 ms près) ; la mire donne deux fois la même valeur, un programme jamais.
     let mut raw: Vec<Option<f64>> = Vec::new();
     let mut edges: Vec<Edges> = Vec::new();
+    let mut framer = audio::Framer::default();
     let mut per_channel: Vec<Option<f64>> = Vec::new();
     let mut lip: VecDeque<f64> = VecDeque::new();
     let mut lip_seen: Option<Instant> = None;
@@ -566,6 +590,13 @@ fn run(s: &Session, mxl: &Mxl, app: &Shared) {
                     }
                     if ok {
                         m.push(&chunk);
+                        framer.push(p, &chunk, total, &mut |f| {
+                            let mut q = s.frames.lock().unwrap();
+                            q.push_back(f);
+                            while q.len() > KEPT_FRAMES {
+                                q.pop_front();
+                            }
+                        });
                         // Les repères de chaque canal (calage canal par canal).
                         if edges.len() != total {
                             edges = (0..total).map(|_| Edges { tonal: 1.0, ..Edges::default() }).collect();
@@ -854,6 +885,20 @@ async fn state(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
         if let Some(id) = src.key.strip_prefix("stream-in/") {
             v["stream"] = json!(s2.streams.input_status(id));
         }
+        // Les niveaux des 2 dernières secondes, datés, et l'horloge du flux joué par le navigateur
+        // (temps du lecteur → index MXL) : les vumètres montrent le son qu'on entend.
+        {
+            let q = session.frames.lock().unwrap();
+            let last = q.back().map_or(0, |f| f.end);
+            let r = |x: f32| (x * 10.0).round() / 10.0;
+            let frames: Vec<Value> = q
+                .iter()
+                .filter(|f| f.end + 96_000 > last)
+                .map(|f| json!({ "e": f.end, "p": f.peak.iter().map(|x| r(*x)).collect::<Vec<_>>(), "m": f.ms.iter().map(|x| (x * 1e6).round() / 1e6).collect::<Vec<_>>() }))
+                .collect();
+            v["frames"] = json!(frames);
+        }
+        v["clock"] = json!(s2.analyzer.monitors.clock_of(&src.key));
         v["solo"] = json!(s2.analyzer.solos.lock().unwrap().get(&src.key).cloned().unwrap_or_default());
         v["source"] = json!(src);
         if src.kind == "2110" || src.kind == "audio" {
