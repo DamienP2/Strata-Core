@@ -4,8 +4,8 @@
 // l'image affichée, la sonie, la phase, le spectre, le calage, l'historique et le journal ; la
 // mosaïque de toutes les sources ; le réseau ; l'historique détaillé.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Headphones, Maximize, RotateCcw, Volume2, VolumeX } from 'lucide-react';
-import { t } from '@strata/ui';
+import { AudioLines, Boxes, Cast, Download, Headphones, Maximize, MonitorPlay, Radio, RotateCcw, Volume2, VolumeX, Waves } from 'lucide-react';
+import { Dropdown, t, type DropOption } from '@strata/ui';
 import { api } from '../../../api';
 import { friendly } from '../../../errors';
 import { usePoll } from '../../../poll';
@@ -117,6 +117,30 @@ function sourceGroups(sources: Source[]): [string, Source[]][] {
   }
   return [...out];
 }
+/** L'icône d'une source, selon son type. */
+function kindIcon(s: Source) {
+  if (s.key.startsWith('aes67/') || s.kind === 'audio') return <AudioLines size={14} />;
+  if (s.kind === 'sdi') return <MonitorPlay size={14} />;
+  if (s.kind === '2110') return <Waves size={14} />;
+  if (s.kind === 'ndi') return <Radio size={14} />;
+  if (s.kind === 'stream') return <Cast size={14} />;
+  return <Boxes size={14} />;
+}
+
+/** Le menu des sources : rangées par type, le nom seul, une icône, ce qu'elles portent. */
+function sourceOptions(sources: Source[], watched: string[]): DropOption[] {
+  return sourceGroups(sources).flatMap(([group, list]) =>
+    list.map((s) => ({
+      value: s.key,
+      label: s.label,
+      group,
+      icon: kindIcon(s),
+      sub: s.video ? (s.audio.length ? t('Picture and sound') : t('Picture')) : t('Sound only'),
+      note: watched.includes(s.key) ? t('watched') : undefined,
+    })),
+  );
+}
+
 const fmt = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? '—' : `${v < 0 ? '−' : ''}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 const sgn = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : '+'}${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 const p2 = (n: number) => String(n).padStart(2, '0');
@@ -274,20 +298,9 @@ export function Probe() {
   return (
     <div className="pr">
       <div className="pr-bar">
-        <label className="pr-src">
-          <span className="sr-only">{t('Source')}</span>
-          <select className="pr-sel mono" value={src.key} onChange={(e) => setKey(e.target.value)}>
-            {sourceGroups(sources).map(([label, list]) => (
-              <optgroup key={label} label={label}>
-                {list.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
+        <div className="pr-src">
+          <Dropdown className="pr-dd" value={src.key} options={sourceOptions(sources, list0?.watched ?? [])} onChange={setKey} title={t('Source')} />
+        </div>
         <div className="pr-tabs" role="tablist" aria-label={t('Views')}>
           {(
             [
@@ -683,13 +696,7 @@ function Loudness({ st, loud, setLoud, source }: { st: State | null; loud: strin
     <section className="pr-pn" aria-label={t('Loudness · EBU R128')}>
       <div className="pr-ph">
         {t('Loudness R128')}
-        <select className="pr-mini mono" value={loud || lo?.channels.join('-') || ''} onChange={(e) => setLoud(e.target.value)} aria-label={t('Measured on')}>
-          {groups(n).map((g) => (
-            <option key={g.value} value={g.value}>
-              {g.label}
-            </option>
-          ))}
-        </select>
+        <Dropdown className="pr-dd-mini" value={loud || lo?.channels.join('-') || ''} options={groups(n)} onChange={setLoud} title={t('Measured on')} />
         <span className="pr-grow" />
         <button type="button" className="pr-ib" title={t('Reset')} onClick={() => void api('POST', `/api/analyze/reset?source=${enc(source)}`).catch(() => {})}>
           <RotateCcw size={12} />

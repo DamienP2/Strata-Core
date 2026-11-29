@@ -1451,4 +1451,6 @@ export const fr: Record<string, string> = {
   'External sync: each flow counts it at its own rate.': 'Synchro externe : chaque flux le compte à sa propre cadence.',
   'Used only without external sync (PTP or REF on an SDI card): black on idle outputs, timecode, default format.': 'Utilisée seulement sans synchro externe (PTP, ou REF sur une carte SDI) : noir des sorties au repos, timecode, format par défaut.',
   'The server follows an external sync (PTP or REF): no internal rate, each flow keeps its own.': 'Le serveur suit une synchro externe (PTP ou REF) : pas de cadence interne, chaque flux garde la sienne.',
+  'Picture and sound': 'Image et son',
+  'watched': 'surveillée',
 };

@@ -555,3 +555,9 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 /* Le timecode maison aux deux cadences de diffusion. */
 .core-clock-rates { display: flex; flex-wrap: wrap; gap: 12px 40px; }
 .core-clock-rate { display: flex; flex-direction: column; gap: 2px; }
+
+/* Les menus de la sonde : ceux de LiveCut, à la taille de la barre. */
+.pr .pr-dd { width: 300px; max-width: 100%; height: 30px; font-size: 13px; background: #10131a; border-color: var(--pr-line2); color: var(--pr-hi); }
+.pr .pr-dd:hover { background: #151925; border-color: var(--pr-dim2); }
+.pr .pr-dd .st-dd-label { font-weight: 600; }
+.pr .pr-dd-mini { width: auto; height: 20px; padding: 0 5px 0 7px; font: 10px var(--mono, 'JetBrains Mono', monospace); background: #10131a; border-color: var(--pr-line2); color: var(--pr-hi); }
