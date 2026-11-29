@@ -311,7 +311,7 @@ function App() {
   return (
     <div className="st-app">
       <TopBar
-        module={inSettings ? t('Settings') : 'Core'}
+        module="Core"
         start={<Launcher data={data ?? empty} onOpen={open} onCockpit={() => navigate('/')} />}
         end={
           <>
