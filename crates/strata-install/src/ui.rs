@@ -968,7 +968,7 @@ fn draw(f: &mut Frame, app: &App) {
                 f,
                 body,
                 "Le pare-feu",
-                "Si ufw est actif, le cockpit a besoin des ports 80 (HTTP) et 443 (HTTPS) ; NMOS, de 3212 et de mDNS (5353/udp) ; SNMP, de 161/udp.",
+                "Si ufw est actif, le cockpit a besoin des ports 80 (HTTP) et 443 (HTTPS) ; NMOS, de 3212 et de mDNS (5353/udp) ; SNMP, de 161/udp ; les applis par adresse IP, de 18000 à 18999.",
             );
             choices(
                 f,

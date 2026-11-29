@@ -432,7 +432,13 @@ async fn beat_of(s: &AppState) -> Beat {
     let mut apps = Vec::new();
     for a in s.apps.list().into_iter().filter(|a| a.active && a.compatible) {
         let up = crate::supervisor::answers(a.manifest.port).await;
-        apps.push(BeatApp { url: cfg.app_url_at(&a.manifest.id, host.as_deref()), id: a.manifest.id, name: a.manifest.name, icon: a.manifest.icon, up });
+        apps.push(BeatApp {
+            url: cfg.app_url_at(&a.manifest.id, a.manifest.port, host.as_deref()),
+            id: a.manifest.id,
+            name: a.manifest.name,
+            icon: a.manifest.icon,
+            up,
+        });
     }
     Beat { name: cfg.name.clone(), version: strata_core::VERSION.into(), apps, problems: s.alerts.active().len() }
 }

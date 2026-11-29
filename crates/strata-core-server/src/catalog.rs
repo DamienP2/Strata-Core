@@ -2,6 +2,7 @@
 //! et ceux trouvés tout seuls — tout dépôt `StrataApp-*` du propriétaire du dépôt du Core (son nom,
 //! son icône lus dans sa `strata-app.toml`) —, et pour chacun ce que GitHub en dit — sa
 //! description, sa dernière release qui accepte ce Core — et s'il est déjà installé ici.
+//! N'y figurent que les applis installables (une release qui accepte ce Core) ou déjà installées.
 //! L'installation passe par l'installateur habituel.
 //!
 //! GitHub limite les appels sans clé (60 par heure) : les réponses sont gardées une heure, et la
@@ -180,12 +181,16 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
     let apps = s.apps.list();
     let out: Vec<Value> = list
         .iter()
-        .map(|e| {
+        .filter_map(|e| {
             let r = remote.iter().find(|(repo, _)| repo == &e.repo).map(|(_, r)| r.clone()).unwrap_or_default();
             // Installée : venue de ce dépôt, ou du même identifiant.
             let id = sources.iter().find(|(_, src)| src.repo.eq_ignore_ascii_case(&e.repo)).map(|(id, _)| id.clone()).or(r.app.clone());
             let installed = id.as_deref().and_then(|id| apps.iter().find(|a| a.manifest.id == id));
-            json!({
+            // Seulement ce qu'on peut installer (une release qui accepte ce Core), ou déjà là.
+            if r.version.is_none() && installed.is_none() {
+                return None;
+            }
+            Some(json!({
                 "repo": e.repo,
                 "name": e.name,
                 "icon": e.icon,
@@ -195,7 +200,7 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
                 "error": r.error,
                 "installed": installed.map(|a| a.manifest.version.to_string()),
                 "active": installed.is_some_and(|a| a.active),
-            })
+            }))
         })
         .collect();
     Ok(Json(json!({ "apps": out, "checkedSecsAgo": checked_at.elapsed().as_secs() })))

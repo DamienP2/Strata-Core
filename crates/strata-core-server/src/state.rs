@@ -39,6 +39,8 @@ pub struct AppState {
     /// L'analyseur (Santé › Mires et analyse).
     /// Les sources reçues à la demande (NDI, AES67) pour les applis.
     pub ondemand: crate::sources::ondemand::OnDemand,
+    /// Les ports des applis, pour un accès par adresse IP.
+    pub app_ports: crate::appports::AppPorts,
     /// Les aperçus des réglages (entrées, sorties, flux), seulement pendant qu'on regarde.
     pub previews: crate::hardware::preview::Previews,
     /// Les flux ST 2110 reçus et envoyés par le Core (MTL).
@@ -99,6 +101,7 @@ impl AppState {
             playouts: Default::default(),
             ndi_outputs: Default::default(),
             ondemand: Default::default(),
+            app_ports: Default::default(),
             previews: Default::default(),
             mxl: Default::default(),
             st2110: Default::default(),

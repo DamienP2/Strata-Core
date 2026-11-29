@@ -230,7 +230,9 @@ function returnTo(): { local: string } | { app: string } | null {
   try {
     const u = new URL(nextParam, location.origin);
     if (u.origin === location.origin) return { local: u.pathname + u.search };
-    const ours = u.hostname.endsWith(`.${location.hostname}`) && !u.hostname.slice(0, -location.hostname.length - 1).includes('.');
+    // Une appli : un sous-domaine du cockpit, ou la même adresse sur un autre port (accès par
+    // adresse IP, sans DNS).
+    const ours = (u.hostname.endsWith(`.${location.hostname}`) && !u.hostname.slice(0, -location.hostname.length - 1).includes('.')) || (u.hostname === location.hostname && u.port !== location.port);
     if (ours && (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password) return { app: u.href };
   } catch {
     /* adresse illisible */

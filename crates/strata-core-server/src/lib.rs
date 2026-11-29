@@ -7,6 +7,7 @@
 pub mod access;
 pub mod alerts;
 pub mod api;
+pub mod appports;
 pub mod apps;
 pub mod auth;
 pub mod backup;
@@ -236,6 +237,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     // Les applis actives : lancées maintenant, puis tenues en accord avec la Bibliothèque. Le
     // certificat fait par Strata : renouvelé quand il le faut.
     apps::reconcile(&s).await;
+    appports::reconcile(&s).await;
     open_mxl(&s).await;
     reconcile_inputs(&s).await;
     resources::start(&s);
@@ -253,7 +255,11 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
                 // Chaque tâche à part : une panique dans l'une est notée, et le gardien continue
                 // (sinon les applis, les entrées et le certificat ne seraient plus tenus).
                 let s2 = s.clone();
-                step("apps", async move { apps::reconcile(&s2).await }).await;
+                step("apps", async move {
+                    apps::reconcile(&s2).await;
+                    appports::reconcile(&s2).await;
+                })
+                .await;
                 let s2 = s.clone();
                 step("inputs", async move { reconcile_inputs(&s2).await }).await;
                 let s2 = s.clone();
@@ -278,6 +284,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     };
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(stop(s.clone())).await?;
     keeper.abort();
+    s.app_ports.stop_all();
     s.supervisor.stop_all().await;
     let s2 = s.clone();
     let _ = tokio::task::spawn_blocking(move || nmos::stop(&s2)).await;

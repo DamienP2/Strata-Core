@@ -166,12 +166,36 @@ impl ServerConfig {
     }
 
     /// L'adresse d'une appli vue depuis une requête arrivée par `host` : avec son port s'il en a un
-    /// (`http://livecut.strata01.local:8080/`), pour un Core qui n'écoute pas sur 80 ou 443.
-    pub fn app_url_at(&self, id: &str, host: Option<&str>) -> String {
+    /// (`http://livecut.strata01.local:8080/`), pour un Core qui n'écoute pas sur 80 ou 443. Arrivé
+    /// par une adresse IP (ou un nom qui n'est pas celui du serveur) : le port de l'appli sur
+    /// cette adresse (`http://10.0.0.20:18101/`), sans DNS (voir appports.rs).
+    pub fn app_url_at(&self, id: &str, app_port: u16, host: Option<&str>) -> String {
+        if let (Some(name), Some(port)) = (self.by_address(host), ip_port(app_port)) {
+            return format!("{}://{}:{port}/", self.scheme(), bracket(&name));
+        }
         match host_port(host) {
             Some(port) => format!("{}://{id}.{}:{port}/", self.scheme(), self.dns_name),
             None => self.app_url(id),
         }
+    }
+
+    /// Arrivé par un nom qui n'est ni celui du serveur ni l'un de ses sous-domaines (une adresse
+    /// IP, un nom court) : ce nom, sans le port. Les sous-domaines des applis n'y existent sans
+    /// doute pas.
+    pub fn by_address(&self, host: Option<&str>) -> Option<String> {
+        let name = host_name(host?).to_ascii_lowercase();
+        let dns = self.dns_name.to_ascii_lowercase();
+        if name.is_empty() || (!dns.is_empty() && (name == dns || name.ends_with(&format!(".{dns}")))) {
+            return None;
+        }
+        Some(name)
+    }
+
+    /// L'adresse du cockpit pour qui arrive par `host` sur le port d'une appli : la même adresse,
+    /// au port du cockpit (`core_port`).
+    pub fn core_url_by_address(&self, name: &str, core_port: u16) -> String {
+        let port = if matches!((self.scheme(), core_port), ("http", 80) | ("https", 443)) { String::new() } else { format!(":{core_port}") };
+        format!("{}://{}{port}/", self.scheme(), bracket(name))
     }
 
     /// L'adresse du cockpit vue depuis une requête arrivée par `host`.
@@ -209,6 +233,34 @@ impl ServerConfig {
 }
 
 /// Le port d'un `Host` (`strata01.local:8080` → 8080), sauf 80 et 443.
+/// L'écart entre le port interne d'une appli et celui où le Core la sert par adresse IP.
+pub const IP_PORT_OFFSET: u16 = 10_000;
+
+/// Le port d'une appli par adresse IP (port interne + 10 000), s'il existe.
+pub fn ip_port(app_port: u16) -> Option<u16> {
+    app_port.checked_add(IP_PORT_OFFSET)
+}
+
+/// `10.0.0.5:8080` → `10.0.0.5` ; `[fe80::1]:8080` → `fe80::1`.
+fn host_name(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or("");
+    }
+    match host.rsplit_once(':') {
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    }
+}
+
+/// Une adresse IPv6 entre crochets dans une URL.
+fn bracket(name: &str) -> String {
+    if name.contains(':') {
+        format!("[{name}]")
+    } else {
+        name.to_string()
+    }
+}
+
 fn host_port(host: Option<&str>) -> Option<u16> {
     let host = host?;
     if host.ends_with(']') {
@@ -232,9 +284,16 @@ mod tests {
         assert_eq!(c.cookie_domain(Some("10.0.0.20:8080")), None);
         assert_eq!(c.cookie_domain(Some("evilstrata01.regie.exemple.fr")), None);
         assert_eq!(c.cookie_domain(None), None);
-        assert_eq!(c.app_url_at("livecut", Some("10.0.0.20:8080")), "https://livecut.strata01.regie.exemple.fr:8080/");
-        assert_eq!(c.app_url_at("livecut", Some("strata01.regie.exemple.fr:443")), "https://livecut.strata01.regie.exemple.fr/");
-        assert_eq!(c.app_url_at("livecut", Some("[::1]")), "https://livecut.strata01.regie.exemple.fr/");
+        assert_eq!(c.app_url_at("livecut", 8101, Some("strata01.regie.exemple.fr:8080")), "https://livecut.strata01.regie.exemple.fr:8080/");
+        assert_eq!(c.app_url_at("livecut", 8101, Some("strata01.regie.exemple.fr:443")), "https://livecut.strata01.regie.exemple.fr/");
+        assert_eq!(c.app_url_at("livecut", 8101, Some("probe.strata01.regie.exemple.fr")), "https://livecut.strata01.regie.exemple.fr/");
+        // Par adresse IP, ou un nom court : le port de l'appli sur cette adresse.
+        assert_eq!(c.app_url_at("livecut", 8101, Some("10.0.0.20:8080")), "https://10.0.0.20:18101/");
+        assert_eq!(c.app_url_at("livecut", 8101, Some("[::1]")), "https://[::1]:18101/");
+        assert_eq!(c.app_url_at("livecut", 8101, Some("strata01")), "https://strata01:18101/");
+        assert_eq!(c.app_url_at("livecut", 60000, Some("10.0.0.20")), "https://livecut.strata01.regie.exemple.fr/");
+        assert_eq!(c.core_url_by_address("10.0.0.20", 8080), "https://10.0.0.20:8080/");
+        assert_eq!(c.core_url_by_address("10.0.0.20", 443), "https://10.0.0.20/");
         assert_eq!(c.core_url_at(Some("livecut.strata01.regie.exemple.fr:8090")), "https://strata01.regie.exemple.fr:8090/");
         let app = "https://livecut.strata01.regie.exemple.fr:8090/rushes?x=1";
         assert_eq!(c.safe_return(Some(app)), app);

@@ -100,6 +100,21 @@ ces variables :
 Aujourd'hui, ce sont des processus enfants du Core. L'installateur en fera des services systemd
 (`strata-app@<id>`), qui survivront à un redémarrage du Core.
 
+## Sans DNS : par adresse IP
+
+Le sous-domaine (`livecut.<serveur>`) demande une entrée DNS. Sans elle, chaque appli active est
+aussi servie par le Core sur **son port + 10 000**, à l'adresse du serveur : `http://10.0.0.5:18101/`
+pour une appli sur 8101. Tout ce qui arrive sur ce port part vers l'appli, avec les mêmes garanties
+qu'un sous-domaine (session du cockpit, en-têtes `X-Strata-*`, chemins publics). En HTTPS si le
+cockpit l'est (le certificat doit alors contenir l'adresse IP), en clair sinon.
+
+- Arrivé au cockpit par une adresse IP (ou un nom court qui n'est pas celui du serveur), ses
+  liens vers les applis prennent ce chemin ; par le nom du serveur, le sous-domaine.
+- La session suit : un cookie n'est pas cloisonné par port.
+- Pour l'appli, rien ne change : elle reçoit les mêmes requêtes. Elle ne doit pas supposer son nom
+  d'hôte (elle utilise des adresses relatives ou `X-Forwarded-Host`).
+- Le pare-feu : l'installateur ouvre 18000 à 18999 (applis sur les ports 8000 à 8999).
+
 ## Les requêtes relayées
 
 L'appli reçoit les requêtes **telles que le navigateur les a envoyées** (chemin, méthode, corps,

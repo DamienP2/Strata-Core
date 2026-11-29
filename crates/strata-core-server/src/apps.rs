@@ -228,7 +228,7 @@ pub async fn app_json(s: &Shared, a: &Installed, cfg: &ServerConfig, at: Option<
         "requires": m.requires.core.to_string(),
         "compatible": a.compatible,
         "active": a.active,
-        "url": cfg.app_url_at(&m.id, at),
+        "url": cfg.app_url_at(&m.id, m.port, at),
         "public": m.relay.public,
         "run": run,
         // D'où elle vient (sans sa clé, jamais envoyée au navigateur).
@@ -317,7 +317,7 @@ async fn cockpit(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
     let mut instances = Vec::new();
     for a in &local {
         let up = answers(a.manifest.port).await;
-        instances.push(json!({"app": a.manifest.id, "server": me_id, "url": cfg.app_url_at(&a.manifest.id, host(&headers)), "up": up}));
+        instances.push(json!({"app": a.manifest.id, "server": me_id, "url": cfg.app_url_at(&a.manifest.id, a.manifest.port, host(&headers)), "up": up}));
     }
     let mut servers = vec![
         json!({"id": me_id, "name": cfg.name, "host": hostname(), "up": true, "alerts": s.alerts.active().len(), "master": true, "url": cfg.core_url_at(host(&headers))}),

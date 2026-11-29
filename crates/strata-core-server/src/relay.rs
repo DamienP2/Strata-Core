@@ -41,6 +41,10 @@ pub fn client() -> HttpClient {
     Client::builder(TokioExecutor::new()).pool_idle_timeout(Duration::from_secs(30)).build(c)
 }
 
+/// Arrivée sur le port d'une appli (accès par adresse IP, appports.rs) : tout part vers elle.
+#[derive(Clone, Debug)]
+pub struct AppPort(pub String);
+
 /// L'appli demandée par le nom : `livecut.strata01.regie.fr[:8080]` → `livecut`.
 pub fn app_of_host(dns_name: &str, host: &str) -> Option<String> {
     let name = host.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h).to_ascii_lowercase();
@@ -52,20 +56,23 @@ pub fn app_of_host(dns_name: &str, host: &str) -> Option<String> {
 /// Le relais, avant tout le reste : une requête pour une appli ne voit jamais l'API du Core.
 pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let cfg = s.config.load();
-    let Some(id) = auth::host(req.headers()).and_then(|h| app_of_host(&cfg.dns_name, h)) else {
+    let by_port = req.extensions().get::<AppPort>().map(|a| a.0.clone());
+    let Some(id) = by_port.clone().or_else(|| auth::host(req.headers()).and_then(|h| app_of_host(&cfg.dns_name, h))) else {
         return next.run(req).await;
     };
+    // Par adresse IP : le cockpit est à la même adresse, sur son port.
+    let cockpit = by_port.is_some().then(|| cfg.by_address(auth::host(req.headers())).map(|n| cfg.core_url_by_address(&n, s.core_port()))).flatten();
     let token = auth::token_from(req.headers());
     let user = token.as_deref().and_then(|t| s.auth.user_for_token(t)).filter(|u| !u.disabled);
     let fr = speaks_french(user.as_ref(), req.headers());
-    let back = cfg.core_url_at(auth::host(req.headers()));
+    let back = cockpit.clone().unwrap_or_else(|| cfg.core_url_at(auth::host(req.headers())));
     let Some(app) = s.apps.get(&id).filter(|a| a.active && a.compatible) else {
         let text = if fr { "Cette appli n’est pas disponible sur ce serveur." } else { "This app is not available on this server." };
         return answer(&req, StatusCode::NOT_FOUND, fr, &id, text, &back, false);
     };
     let public = app.manifest.relay.is_public(req.uri().path());
     if user.is_none() && !public {
-        return sign_in_first(&cfg, &req);
+        return sign_in_first(&cfg, &req, cockpit.as_deref());
     }
     // Tout changement de protocole est vérifié comme un WebSocket.
     let upgrading =
@@ -79,17 +86,18 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
 }
 
 /// Sans session : une page renvoie à la connexion du cockpit (qui ramène ici), le reste reçoit 401.
-fn sign_in_first(cfg: &ServerConfig, req: &Request) -> Response {
+fn sign_in_first(cfg: &ServerConfig, req: &Request, cockpit: Option<&str>) -> Response {
     if !wants_page(req) {
         return (StatusCode::UNAUTHORIZED, "login required").into_response();
     }
     let host = auth::host(req.headers()).unwrap_or_default();
     let here = format!("{}://{host}{}", cfg.scheme(), req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/"));
     // Membre d'un cockpit : la connexion passe par le maître (qui revient aussitôt).
+    let core = cockpit.map(str::to_string).unwrap_or_else(|| cfg.core_url_at(Some(host)));
     if cfg.member_url.is_some() {
-        return Redirect::to(&format!("{}api/cluster/login?next={}", cfg.core_url_at(Some(host)), enc(&here))).into_response();
+        return Redirect::to(&format!("{core}api/cluster/login?next={}", enc(&here))).into_response();
     }
-    Redirect::to(&format!("{}?next={}", cfg.core_url_at(Some(host)), enc(&here))).into_response()
+    Redirect::to(&format!("{core}?next={}", enc(&here))).into_response()
 }
 
 /// Une page demandée par le navigateur (et pas une requête de son code ou un WebSocket) ?

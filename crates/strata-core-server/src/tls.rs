@@ -120,6 +120,16 @@ impl Tls {
         *self.http.lock().unwrap()
     }
 
+    /// Ce que servent les écoutes (le même routeur partout).
+    pub fn router(&self) -> Option<Router> {
+        self.router.get().cloned()
+    }
+
+    /// Le certificat servi, s'il y en a un (pour les ports des applis).
+    pub fn certs(&self) -> Option<Arc<ArcSwapOption<CertifiedKey>>> {
+        self.current.load().is_some().then(|| self.current.clone())
+    }
+
     pub fn listening(&self) -> Listening {
         self.status.lock().unwrap().clone()
     }
@@ -322,7 +332,7 @@ pub async fn apply(s: &Shared) {
     match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => {
             let port = l.local_addr().map(|a| a.port()).unwrap_or(addr.port());
-            let handle = tokio::spawn(accept(l, router, s.tls.current.clone()));
+            let handle = tokio::spawn(accept(l, router, Some(s.tls.current.clone()), None));
             *s.tls.listener.lock().unwrap() = Some((addr, handle));
             *s.tls.status.lock().unwrap() = Listening { port: Some(port), error: None };
             tracing::info!("HTTPS on {}", SocketAddr::new(ip, port));
@@ -335,38 +345,57 @@ pub async fn apply(s: &Shared) {
     }
 }
 
-/// Accepte les connexions HTTPS et les sert comme les autres (WebSocket compris).
-async fn accept(listener: tokio::net::TcpListener, router: Router, certs: Arc<ArcSwapOption<CertifiedKey>>) {
-    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("TLS versions")
-        .with_no_client_auth()
-        .with_cert_resolver(Arc::new(Resolver(certs)));
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+/// Accepte les connexions et les sert comme les autres (WebSocket compris) : en HTTPS avec
+/// `certs`, en clair sans. `app` : le port d'une appli (accès par adresse IP), tout ce qui y
+/// arrive part vers elle.
+pub async fn accept(listener: tokio::net::TcpListener, router: Router, certs: Option<Arc<ArcSwapOption<CertifiedKey>>>, app: Option<String>) {
+    let acceptor = certs.map(|certs| {
+        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("TLS versions")
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(Resolver(certs)));
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tokio_rustls::TlsAcceptor::from(Arc::new(config))
+    });
     loop {
         let Ok((tcp, peer)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
-        let (acceptor, router) = (acceptor.clone(), router.clone());
+        let (acceptor, router, app) = (acceptor.clone(), router.clone(), app.clone());
         tokio::spawn(async move {
-            let Ok(Ok(tls)) = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await else { return };
+            let secure = acceptor.is_some();
             let svc = hyper::service::service_fn(move |mut req: Request<hyper::body::Incoming>| {
                 let router = router.clone();
                 let ext = req.extensions_mut();
                 ext.insert(ConnectInfo(peer));
-                ext.insert(OverTls);
-                req.headers_mut().insert("x-forwarded-proto", HeaderValue::from_static("https"));
+                if let Some(id) = &app {
+                    ext.insert(crate::relay::AppPort(id.clone()));
+                }
+                if secure {
+                    ext.insert(OverTls);
+                    req.headers_mut().insert("x-forwarded-proto", HeaderValue::from_static("https"));
+                }
                 async move {
                     let mut res = router.oneshot(req.map(Body::new)).await?;
                     // Servi en HTTPS : le navigateur ne repassera plus en clair (un an). Le
                     // certificat est celui de Strata ou de l'entreprise, jamais un essai.
-                    res.headers_mut().insert("strict-transport-security", HeaderValue::from_static("max-age=31536000"));
+                    if secure {
+                        res.headers_mut().insert("strict-transport-security", HeaderValue::from_static("max-age=31536000"));
+                    }
                     Ok::<_, std::convert::Infallible>(res)
                 }
             });
-            let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(tls), svc).with_upgrades().await;
+            match acceptor {
+                Some(acceptor) => {
+                    let Ok(Ok(tls)) = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await else { return };
+                    let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(tls), svc).with_upgrades().await;
+                }
+                None => {
+                    let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(tcp), svc).with_upgrades().await;
+                }
+            }
         });
     }
 }

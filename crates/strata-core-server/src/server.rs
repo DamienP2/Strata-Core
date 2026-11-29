@@ -55,7 +55,7 @@ fn addresses(s: &Shared, cfg: &ServerConfig, at: Option<&str>) -> Vec<Value> {
     let core = cfg.core_url_at(at);
     let mut out = vec![json!({"label": "Cockpit", "url": core}), json!({"label": "Settings", "url": format!("{core}reglages")})];
     for a in s.apps.list().into_iter().filter(|a| a.active) {
-        out.push(json!({"label": a.manifest.name, "url": cfg.app_url_at(&a.manifest.id, at), "app": a.manifest.id}));
+        out.push(json!({"label": a.manifest.name, "url": cfg.app_url_at(&a.manifest.id, a.manifest.port, at), "app": a.manifest.id}));
     }
     out
 }
