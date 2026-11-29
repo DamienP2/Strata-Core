@@ -48,6 +48,17 @@ interface IoStatus {
   unrecovered: number;
   legs: { packets: number; lost: number }[];
   rtpLateUs?: number | null;
+  rtpLateMinUs?: number | null;
+  rtpLateMaxUs?: number | null;
+  mbps?: number | null;
+  mbpsMin?: number | null;
+  mbpsMax?: number | null;
+  pps?: number | null;
+  ppsMin?: number | null;
+  ppsMax?: number | null;
+  wrongSsrc?: number;
+  wrongPt?: number;
+  redundant?: number;
   error?: string | null;
 }
 
@@ -1330,6 +1341,11 @@ function Network({ src, st, hist }: { src: Source; st: State | null; hist: Histo
                 {ip.redundant && <th scope="col">{t('Missing blue')}</th>}
                 {ip.redundant && <th scope="col">{t('Lost')}</th>}
                 <th scope="col">{t('RTP → arrival')}</th>
+                <th scope="col">{t('min / max')}</th>
+                <th scope="col">{t('Bit rate')}</th>
+                <th scope="col">{t('min / max')}</th>
+                <th scope="col">{t('Packets/s')}</th>
+                <th scope="col">{t('Rejected')}</th>
               </tr>
             </thead>
             <tbody>
@@ -1348,6 +1364,13 @@ function Network({ src, st, hist }: { src: Source; st: State | null; hist: Histo
                     {ip.redundant && <td>{io ? (io.legs[1]?.lost ?? 0).toLocaleString() : '—'}</td>}
                     {ip.redundant && <td className={io?.unrecovered ? 'r' : 'g'}>{io ? io.unrecovered.toLocaleString() : '—'}</td>}
                     <td>{us(io?.rtpLateUs)}</td>
+                    <td className="dim">{io?.rtpLateMinUs != null ? `${us(io.rtpLateMinUs)} · ${us(io.rtpLateMaxUs)}` : '—'}</td>
+                    <td>{io?.mbps != null ? `${fmt(io.mbps, 1)} Mb/s` : '—'}</td>
+                    <td className="dim">{io?.mbpsMin != null ? `${fmt(io.mbpsMin, 1)} · ${fmt(io.mbpsMax, 1)}` : '—'}</td>
+                    <td title={io?.ppsMin != null ? `min ${io.ppsMin} · max ${io.ppsMax}` : undefined}>{io?.pps != null ? Math.round(io.pps).toLocaleString() : '—'}</td>
+                    <td className={(io?.wrongSsrc ?? 0) + (io?.wrongPt ?? 0) > 0 ? 'a' : ''} title={t('Wrong SSRC · wrong payload type')}>
+                      {io ? `${(io.wrongSsrc ?? 0).toLocaleString()} · ${(io.wrongPt ?? 0).toLocaleString()}` : '—'}
+                    </td>
                   </tr>
                 );
               })}

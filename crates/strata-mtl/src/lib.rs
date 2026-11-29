@@ -301,12 +301,27 @@ pub struct RxStats {
     pub unrecovered: u64,
     /// Par patte (rouge, bleue) : paquets reçus, manquants.
     pub legs: [(u64, u64); 2],
+    /// Par patte : octets reçus.
+    pub bytes: [u64; 2],
+    /// Paquets rejetés : mauvais SSRC, mauvais type de charge utile ; doublons 2022-7 écartés.
+    pub wrong_ssrc: u64,
+    pub wrong_pt: u64,
+    pub redundant: u64,
 }
 
 impl RxStats {
     #[cfg(mtl_shim)]
-    fn of(o: [u64; 7]) -> RxStats {
-        RxStats { received: o[0], lost: o[1], unrecovered: o[2], legs: [(o[3], o[4]), (o[5], o[6])] }
+    fn of(o: [u64; 12]) -> RxStats {
+        RxStats {
+            received: o[0],
+            lost: o[1],
+            unrecovered: o[2],
+            legs: [(o[3], o[4]), (o[5], o[6])],
+            bytes: [o[7], o[8]],
+            wrong_ssrc: o[9],
+            wrong_pt: o[10],
+            redundant: o[11],
+        }
     }
 }
 
@@ -689,7 +704,7 @@ impl Rx {
     pub fn stats(&self) -> RxStats {
         #[cfg(mtl_shim)]
         {
-            let mut o = [0u64; 7];
+            let mut o = [0u64; 12];
             // SAFETY: open session; `o` holds the 7 counters the shim writes.
             unsafe { ffi::smtl_rx_stats(self.h, o.as_mut_ptr()) };
             RxStats::of(o)
@@ -1427,7 +1442,7 @@ impl ARx {
     pub fn stats(&self) -> RxStats {
         #[cfg(mtl_shim)]
         {
-            let mut o = [0u64; 7];
+            let mut o = [0u64; 12];
             // SAFETY: open session; `o` holds the 7 counters the shim writes.
             unsafe { affi::smtl_arx_stats(self.h, o.as_mut_ptr()) };
             RxStats::of(o)
@@ -1700,7 +1715,7 @@ impl DRx {
     pub fn stats(&self) -> RxStats {
         #[cfg(mtl_shim)]
         {
-            let mut o = [0u64; 7];
+            let mut o = [0u64; 12];
             // SAFETY: open session; `o` holds the 7 counters the shim writes.
             unsafe { dffi::smtl_drx_stats(self.h, o.as_mut_ptr()) };
             RxStats::of(o)

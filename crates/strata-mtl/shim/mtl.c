@@ -343,7 +343,8 @@ void smtl_rx_put(void *rx, void *frame) {
     p_st20p_rx_put_frame((st20p_rx_handle)rx, (struct st_frame *)frame);
 }
 
-// Reçus, perdus (avant 2022-7), perdus pour de bon (après 2022-7), puis par patte : reçus, perdus.
+// Reçus, perdus (avant 2022-7), perdus pour de bon (après 2022-7), par patte : reçus, perdus ;
+// puis les octets de chaque patte, les rejetés (SSRC, type de charge), les doublons 2022-7.
 void smtl_rx_stats(void *rx, uint64_t *out) {
     struct st20_rx_user_stats st;
     memset(&st, 0, sizeof(st));
@@ -354,7 +355,11 @@ void smtl_rx_stats(void *rx, uint64_t *out) {
         for (int i = 0; i < 2 && i < MTL_SESSION_PORT_MAX; i++) {
             out[3 + 2 * i] = st.common.port[i].packets;
             out[4 + 2 * i] = st.common.port[i].lost_packets;
+            out[7 + i] = st.common.port[i].bytes;
         }
+        out[9] = st.common.stat_pkts_wrong_ssrc_dropped;
+        out[10] = st.common.stat_pkts_wrong_pt_dropped;
+        out[11] = st.common.stat_pkts_redundant;
     }
 }
 
@@ -522,7 +527,8 @@ void smtl_arx_put(void *rx, void *frame) {
     p_st30p_rx_put_frame((st30p_rx_handle)rx, (struct st30_frame *)frame);
 }
 
-// Reçus, perdus (avant 2022-7), perdus pour de bon (après 2022-7), puis par patte : reçus, perdus.
+// Reçus, perdus (avant 2022-7), perdus pour de bon (après 2022-7), par patte : reçus, perdus ;
+// puis les octets de chaque patte, les rejetés (SSRC, type de charge), les doublons 2022-7.
 void smtl_arx_stats(void *rx, uint64_t *out) {
     struct st30_rx_user_stats st;
     memset(&st, 0, sizeof(st));
@@ -533,7 +539,11 @@ void smtl_arx_stats(void *rx, uint64_t *out) {
         for (int i = 0; i < 2 && i < MTL_SESSION_PORT_MAX; i++) {
             out[3 + 2 * i] = st.common.port[i].packets;
             out[4 + 2 * i] = st.common.port[i].lost_packets;
+            out[7 + i] = st.common.port[i].bytes;
         }
+        out[9] = st.common.stat_pkts_wrong_ssrc_dropped;
+        out[10] = st.common.stat_pkts_wrong_pt_dropped;
+        out[11] = st.common.stat_pkts_redundant;
     }
 }
 
@@ -692,7 +702,8 @@ int smtl_drx_get(void *rx, smtl_anc *out, int max, int *field) {
     return n;
 }
 
-// Reçus, perdus (avant 2022-7), perdus pour de bon (après 2022-7), puis par patte : reçus, perdus.
+// Reçus, perdus (avant 2022-7), perdus pour de bon (après 2022-7), par patte : reçus, perdus ;
+// puis les octets de chaque patte, les rejetés (SSRC, type de charge), les doublons 2022-7.
 void smtl_drx_stats(void *rx, uint64_t *out) {
     struct st40_rx_user_stats st;
     memset(&st, 0, sizeof(st));
@@ -703,7 +714,11 @@ void smtl_drx_stats(void *rx, uint64_t *out) {
         for (int i = 0; i < 2 && i < MTL_SESSION_PORT_MAX; i++) {
             out[3 + 2 * i] = st.common.port[i].packets;
             out[4 + 2 * i] = st.common.port[i].lost_packets;
+            out[7 + i] = st.common.port[i].bytes;
         }
+        out[9] = st.common.stat_pkts_wrong_ssrc_dropped;
+        out[10] = st.common.stat_pkts_wrong_pt_dropped;
+        out[11] = st.common.stat_pkts_redundant;
     }
 }
 

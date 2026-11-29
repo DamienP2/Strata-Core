@@ -1508,4 +1508,9 @@ export const fr: Record<string, string> = {
   'No EPG in the stream': 'Pas d’EPG dans le flux',
   'Free · black and silence': 'Libre · noir et silence',
   'an app': 'une appli',
+  'Bit rate': 'Débit',
+  'Packets/s': 'Paquets/s',
+  'Rejected': 'Rejetés',
+  'Wrong SSRC · wrong payload type': 'Mauvais SSRC · mauvais type de charge',
+  'min / max': 'min · max',
 };

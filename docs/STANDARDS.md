@@ -35,13 +35,13 @@ L'ordre des sections ne dit pas l'ordre de réalisation : il se décide au fur e
 
 | Mesure | État |
 |---|---|
-| Erreurs RTP : moyenne, min / max | partiel (paquets perdus, non récupérés) |
-| IAT (écart entre paquets) : moyenne, min / max | à faire |
-| Débit : moyenne, min / max | à faire |
-| Délai PTP : moyenne, min / max | partiel (écart RTP → arrivée, moyenne) |
-| Débit de paquets moyen | à faire |
-| DSCP (QoS) par flux | à faire |
-| TTL des paquets par flux | à faire |
+| Erreurs RTP : paquets manquants par patte, perdus après 2022-7, rejetés (SSRC, type de charge) | fait |
+| IAT (écart entre paquets) : moyenne, min / max | partiel : débit de paquets (moyenne, min / max) ; l'écart paquet par paquet n'est pas remonté par MTL (DPDK) |
+| Débit : moyenne, min / max | fait |
+| Délai RTP → arrivée (horloge PTP) : moyenne, min / max | fait |
+| Débit de paquets moyen | fait |
+| DSCP (QoS) par flux | à faire (non remonté par MTL : demande une lecture des en-têtes IP) |
+| TTL des paquets par flux | à faire (même raison) |
 
 ## Formats vidéo
 

@@ -57,7 +57,25 @@ pub struct IoStatus {
     /// Reçu : l'avance moyenne de l'horodatage RTP sur l'arrivée (µs, la latence de l'émetteur) ;
     /// None : l'émetteur n'est pas sur la même horloge (posé à l'arrivée).
     pub rtp_late_us: Option<f64>,
+    /// Reçu : le plus petit et le plus grand de cette avance depuis l'ouverture (µs).
+    pub rtp_late_min_us: Option<f64>,
+    pub rtp_late_max_us: Option<f64>,
+    /// Reçu : débit (Mb/s, toutes pattes) et débit de paquets (paquets/s) de la dernière seconde,
+    /// avec le plus bas et le plus haut depuis l'ouverture.
+    pub mbps: Option<f64>,
+    pub mbps_min: Option<f64>,
+    pub mbps_max: Option<f64>,
+    pub pps: Option<f64>,
+    pub pps_min: Option<f64>,
+    pub pps_max: Option<f64>,
+    /// Reçu : paquets rejetés (SSRC, type de charge utile), doublons 2022-7 écartés.
+    pub wrong_ssrc: u64,
+    pub wrong_pt: u64,
+    pub redundant: u64,
     pub error: Option<String>,
+    /// La lecture précédente des compteurs (instant, octets, paquets) : les débits.
+    #[serde(skip)]
+    prev: Option<(std::time::Instant, u64, u64)>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Default)]
@@ -73,6 +91,39 @@ impl IoStatus {
         self.lost = st.lost;
         self.unrecovered = st.unrecovered;
         self.legs = st.legs.iter().take(legs).map(|&(packets, lost)| LegIo { packets, lost }).collect();
+        self.wrong_ssrc = st.wrong_ssrc;
+        self.wrong_pt = st.wrong_pt;
+        self.redundant = st.redundant;
+        // Les débits : l'écart des compteurs depuis la lecture précédente.
+        let now = std::time::Instant::now();
+        let bytes: u64 = st.bytes.iter().take(legs.max(1)).sum();
+        let pkts: u64 = st.legs.iter().take(legs.max(1)).map(|l| l.0).sum();
+        if let Some((t, b0, p0)) = self.prev {
+            let dt = now.duration_since(t).as_secs_f64();
+            if dt >= 0.2 && bytes >= b0 && pkts >= p0 && (bytes > 0 || pkts > 0) {
+                let mbps = (bytes - b0) as f64 * 8.0 / dt / 1e6;
+                let pps = (pkts - p0) as f64 / dt;
+                let r = |x: f64| (x * 100.0).round() / 100.0;
+                self.mbps = Some(r(mbps));
+                self.pps = Some(pps.round());
+                if mbps > 0.0 {
+                    self.mbps_min = Some(r(self.mbps_min.map_or(mbps, |m| m.min(mbps))));
+                    self.mbps_max = Some(r(self.mbps_max.map_or(mbps, |m| m.max(mbps))));
+                    self.pps_min = Some(self.pps_min.map_or(pps, |m| m.min(pps)).round());
+                    self.pps_max = Some(self.pps_max.map_or(pps, |m| m.max(pps)).round());
+                }
+            }
+        }
+        self.prev = Some((now, bytes, pkts));
+    }
+
+    /// L'avance RTP → arrivée : la moyenne, et le plus petit et le plus grand vus.
+    fn late(&mut self, avg: Option<f64>, range: Option<(f64, f64)>) {
+        self.rtp_late_us = avg;
+        if let Some((lo, hi)) = range {
+            self.rtp_late_min_us = Some(self.rtp_late_min_us.map_or(lo, |m| m.min(lo)));
+            self.rtp_late_max_us = Some(self.rtp_late_max_us.map_or(hi, |m| m.max(hi)));
+        }
     }
 }
 
@@ -583,11 +634,13 @@ pub(crate) struct RtpTime {
     misses: u32,
     /// L'avance moyenne de l'horodatage sur l'arrivée (ticks), lissée.
     late: Option<f64>,
+    /// Le plus petit et le plus grand de cette avance depuis la dernière lecture (ticks).
+    range: Option<(i64, i64)>,
 }
 
 impl RtpTime {
     pub(crate) fn new(clock: u32) -> RtpTime {
-        RtpTime { clock: clock as i64, shift: None, misses: 0, late: None }
+        RtpTime { clock: clock as i64, shift: None, misses: 0, late: None, range: None }
     }
 
     /// L'instant (ticks TAI) d'un horodatage RTP, `now` : maintenant en ticks. None : pas la même
@@ -598,6 +651,13 @@ impl RtpTime {
             return None;
         }
         self.late.map(|l| l * 1e6 / self.clock as f64)
+    }
+
+    /// Le plus petit et le plus grand de l'avance depuis la dernière lecture (µs), remis à zéro.
+    pub(crate) fn take_range_us(&mut self) -> Option<(f64, f64)> {
+        let (lo, hi) = self.range.take()?;
+        let us = |t: i64| t as f64 * 1e6 / self.clock as f64;
+        Some((us(lo), us(hi)))
     }
 
     pub(crate) fn ticks(&mut self, rtp: u32, now: u64) -> Option<u64> {
@@ -618,6 +678,7 @@ impl RtpTime {
         }
         self.misses = 0;
         self.late = Some(self.late.map_or(late as f64, |l| l * 0.95 + late as f64 * 0.05));
+        self.range = Some(self.range.map_or((late, late), |(lo, hi)| (lo.min(late), hi.max(late))));
         Some((now as i64 + d - shift) as u64)
     }
 }
@@ -647,12 +708,12 @@ fn receive_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop
         };
         if last.elapsed() >= Duration::from_secs(1) || !got {
             let st = rx.stats();
-            let late = clock.late_us();
+            let (late, range) = (clock.late_us(), clock.take_range_us());
             set(&|s| {
                 s.state = if got { IoState::Running } else { IoState::Idle };
                 s.frames = blocks;
                 s.count(st, f.legs.len());
-                s.rtp_late_us = late;
+                s.late(late, range);
                 s.error = None;
             });
             last = Instant::now();
@@ -928,12 +989,12 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
         };
         if last.elapsed() >= Duration::from_secs(1) || !got {
             let st = rx.counters();
-            let late = clock.late_us();
+            let (late, range) = (clock.late_us(), clock.take_range_us());
             set(&|s| {
                 s.state = if got { IoState::Running } else { IoState::Idle };
                 s.frames = frames;
                 s.count(st, f.legs.len());
-                s.rtp_late_us = late;
+                s.late(late, range);
                 s.error = None;
             });
             last = Instant::now();
