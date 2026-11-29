@@ -602,3 +602,9 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .pr-tools > .pr-cc.on.live { border-color: #f0c040; color: #f0c040; }
 .pr-ov.cc { left: 50%; bottom: 64px; transform: translateX(-50%); }
 .pr-frame:has(.pr-tools) .pr-ov.br, .pr-frame:has(.pr-tools) .pr-ov.bl { bottom: 62px; }
+.pr .pr-epg { min-width: 220px; max-width: 360px; }
+.pr .pr-epg-now { position: relative; display: flex; align-items: baseline; gap: 8px; font-size: 14px; color: var(--pr-hi); padding-bottom: 4px; min-width: 0; }
+.pr .pr-epg-now b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .pr-epg-now .mono { font-size: 12px; color: var(--pr-dim); white-space: nowrap; }
+.pr .pr-epg-now > i { position: absolute; left: 0; bottom: 0; height: 2px; background: #d1b25a; border-radius: 1px; }
+.pr .pr-epg-next { font-size: 12px; color: var(--pr-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

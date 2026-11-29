@@ -13,6 +13,7 @@
 //! Les réglages sont dans `streams.json` (droits 0600 : les clés de diffusion).
 pub mod api;
 pub mod engine;
+pub mod epg;
 pub mod ffmpeg;
 pub mod hls;
 pub mod live;

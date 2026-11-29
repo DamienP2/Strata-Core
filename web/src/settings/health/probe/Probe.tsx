@@ -25,6 +25,13 @@ interface Source {
   data?: string | null;
 }
 
+interface EpgEvent {
+  name: string;
+  text: string;
+  start: number;
+  duration: number;
+}
+
 interface Alarm {
   code: string;
   level: 'warn' | 'error' | 'info';
@@ -66,7 +73,7 @@ interface State {
   /** L'horloge du flux joué : [temps dans le flux (s), index MXL du son à cet instant]. */
   clock?: [number, number][];
   receiver?: { state: string; format?: string | null; frames: number; fps: number; channels: number; repeated: number; error?: string | null } | null;
-  stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number } | null;
+  stream?: { state: string; source: string[]; format?: string | null; frames: number; fps: number; audio: boolean; decoder?: string | null; restarts: number; error?: string | null; bufferMs: number; repeated: number; dropped: number; service?: string | null; provider?: string | null; epg?: { now?: EpgEvent | null; next?: EpgEvent | null } | null } | null;
   ip?: {
     redundant: boolean;
     ptp: { running: boolean; locked: boolean; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; domain: number; message?: string | null };
@@ -675,6 +682,40 @@ function videoSpec(src: Source, st: State | null): string {
 
 /** Le bandeau au-dessus de l'image : la vidéo (transport, format, HDR, espace couleur), le son
  *  (canaux, fréquence), les données (ANC). Le point vert : présent. */
+/** L'heure d'un événement de l'EPG (« 13:00 »), dans le fuseau du navigateur. */
+const epgTime = (unix: number) => new Date(unix * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** Le service d'un flux TS et son EPG : le programme en cours (et sa progression), le suivant. */
+function EpgBlock({ stream }: { stream: NonNullable<State['stream']> }) {
+  const now = stream.epg?.now;
+  const next = stream.epg?.next;
+  const pct = now ? Math.min(100, Math.max(0, ((Date.now() / 1000 - now.start) / Math.max(1, now.duration)) * 100)) : 0;
+  return (
+    <div className="pr-spec-b pr-epg">
+      <span className="pr-spec-h">
+        {t('PROGRAMME')}
+        {stream.service ? ` · ${stream.service}` : ''}
+      </span>
+      {now ? (
+        <div className="pr-epg-now" title={now.text}>
+          <span className="mono">{`${epgTime(now.start)}–${epgTime(now.start + now.duration)}`}</span>
+          <b>{now.name}</b>
+          <i style={{ width: `${pct}%` }} />
+        </div>
+      ) : (
+        <div className="pr-epg-now">
+          <span className="st-muted">{t('No EPG in the stream')}</span>
+        </div>
+      )}
+      {next && (
+        <div className="pr-epg-next" title={next.text}>
+          <span className="mono">{epgTime(next.start)}</span> {next.name}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SpecBand({ src, st, channels, transfer, setTransfer, gamut, setGamut }: { src: Source; st: State | null; channels: number; transfer: Transfer; setTransfer: (v: Transfer) => void; gamut: Gamut; setGamut: (v: Gamut) => void }) {
   const hasPic = !!st?.video;
   const hasSound = channels > 0;
@@ -702,6 +743,7 @@ function SpecBand({ src, st, channels, transfer, setTransfer, gamut, setGamut }:
           </div>
         </div>
       )}
+      {(st?.stream?.service || st?.stream?.epg) && <EpgBlock stream={st.stream} />}
       <div className="pr-spec-b">
         <span className="pr-spec-h">ANC</span>
         <div className="pr-spec-v">

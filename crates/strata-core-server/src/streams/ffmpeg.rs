@@ -48,6 +48,10 @@ pub struct Log {
     pub streams: Vec<String>,
     /// Les dernières erreurs.
     pub errors: Vec<String>,
+    /// Le nom du service et du fournisseur (flux TS), et la présence d'un EPG (tables EIT).
+    pub service: Option<String>,
+    pub provider: Option<String>,
+    pub epg: bool,
     /// Dans la description des sorties (leurs flux ne sont pas ceux de la source).
     in_output: bool,
 }
@@ -79,9 +83,20 @@ impl Log {
         } else if text.starts_with("Output #") {
             self.in_output = true;
         }
+        if !self.in_output {
+            let t = text.trim_start();
+            if let Some(v) = t.strip_prefix("service_name").and_then(|r| r.split_once(':')).map(|(_, v)| v.trim()) {
+                self.service.get_or_insert_with(|| v.to_string());
+            } else if let Some(v) = t.strip_prefix("service_provider").and_then(|r| r.split_once(':')).map(|(_, v)| v.trim()) {
+                self.provider.get_or_insert_with(|| v.to_string());
+            }
+        }
         // Les flux de l'entrée, une fois.
         if let Some(st) = text.trim_start().strip_prefix("Stream #0:") {
             if let Some((_, desc)) = st.split_once(": ") {
+                if !self.in_output && desc.starts_with("Data: epg") {
+                    self.epg = true;
+                }
                 if !self.in_output && self.streams.len() < 8 && (desc.starts_with("Video:") || desc.starts_with("Audio:")) {
                     self.streams.push(desc.to_string());
                 }

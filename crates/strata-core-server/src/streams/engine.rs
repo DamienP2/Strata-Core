@@ -60,6 +60,10 @@ pub struct InputStatus {
     pub buffer_ms: u32,
     pub repeated: u64,
     pub dropped: u64,
+    /// Flux TS : le nom du service, son fournisseur, et l'EPG (programme en cours, suivant).
+    pub service: Option<String>,
+    pub provider: Option<String>,
+    pub epg: Option<super::epg::Epg>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -463,8 +467,9 @@ pub fn proto_args(url: &str, o: &crate::streams::ProtoOpts, output: bool) -> Vec
     a
 }
 
-/// `program` : la variante HLS reçue (son programme ffmpeg) ; None : le premier flux.
-pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, program: Option<usize>) -> Vec<String> {
+/// `program` : la variante HLS reçue (son programme ffmpeg) ; None : le premier flux. `epg` : la
+/// file nommée où écrire les tables EIT d'un flux TS (son EPG).
+pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, program: Option<usize>, epg: Option<&std::path::Path>) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let sch = scheme(&c.url).unwrap_or("");
     a.extend(proto_args(&c.url, &c.opts, false));
@@ -523,6 +528,10 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
             .map(|x| x.to_string()),
         );
     }
+    if let Some(f) = epg {
+        a.extend(["-map", "0:d?", "-c", "copy", "-f", "data", "-y"].map(String::from));
+        a.push(f.display().to_string());
+    }
     if c.relay && c.relay_port != 0 {
         a.extend(["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-f", "mpegts"].map(String::from));
         a.push(format!("udp://127.0.0.1:{}?pkt_size=1316", c.relay_port));
@@ -555,6 +564,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     };
     let mut audio = true;
     let mut hw = hw_decode(env);
+    // L'EPG (flux TS) : demandé à ffmpeg dès qu'il a vu des tables EIT dans la source.
+    let mut want_epg = false;
+    let epg: Arc<Mutex<Option<super::epg::Epg>>> = Arc::new(Mutex::new(None));
     let hls = matches!(scheme(&c.url), Some("http" | "https")) && c.url.contains(".m3u8");
     let mut failures = 0u32;
     while !stop.load(Ordering::Relaxed) {
@@ -588,8 +600,18 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         };
         let stride = strata_mxl::v210_stride(v.width);
         let frame_bytes = stride * v.height as usize;
-        let mut p = match ffmpeg::spawn(&input_args(c, &v, audio, hw.as_ref(), program), false, true, if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None })
-        {
+        let epg_fifo = if want_epg { env.hls_dir.parent().and_then(|d| super::epg::fifo(d, &c.id)) } else { None };
+        let epg_stop = Arc::new(AtomicBool::new(false));
+        let epg_thread = epg_fifo.clone().map(|f| {
+            let (e, st) = (epg.clone(), epg_stop.clone());
+            std::thread::spawn(move || super::epg::follow(&f, e, st))
+        });
+        let mut p = match ffmpeg::spawn(
+            &input_args(c, &v, audio, hw.as_ref(), program, epg_fifo.as_deref()),
+            false,
+            true,
+            if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None },
+        ) {
             Ok(p) => p,
             Err(e) => {
                 set(&|s| {
@@ -646,6 +668,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             }
         });
         let mut reformat = false;
+        let mut restart = false;
         let (mut frames, mut window, mut window_start) = (0u64, 0u64, Instant::now());
         let mut last_frame = Instant::now();
         let mut acc = 0u64;
@@ -822,8 +845,18 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                         }
                     }
                 }
+                if log.epg && !want_epg {
+                    tracing::info!("network input {}: EPG (EIT) found, read too", c.name);
+                    want_epg = true;
+                    restart = true;
+                    break;
+                }
                 let has_audio = audio && heard.load(Ordering::Relaxed);
+                let guide = epg.lock().unwrap().clone();
                 set(&|s| {
+                    s.service = log.service.clone();
+                    s.provider = log.provider.clone();
+                    s.epg = guide.clone();
                     s.frames = frames;
                     s.fps = (measured * 10.0).round() / 10.0;
                     s.source = log.streams.clone();
@@ -848,8 +881,15 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         if let Some(t) = audio_thread {
             let _ = t.join();
         }
+        epg_stop.store(true, Ordering::Relaxed);
+        if let Some(t) = epg_thread {
+            let _ = t.join();
+        }
         if stop.load(Ordering::Relaxed) {
             break;
+        }
+        if restart {
+            continue;
         }
         // Le format de la source vient d'être connu : le flux MXL est recréé à ce format.
         if reformat {
@@ -1508,36 +1548,36 @@ mod tests {
     fn input_commands() {
         let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
         let c = InputCfg { id: "a".into(), url: "rtmp://0.0.0.0:1935/live/a".into(), relay: true, relay_port: 20000, ..Default::default() };
-        let a = input_args(&c, &v, true, None, None).join(" ");
+        let a = input_args(&c, &v, true, None, None, None).join(" ");
         assert!(a.starts_with("-listen 1 "));
         assert!(a.contains("fps=25/1:start_time=0,scale=1920:1080:interl=-1,setfield=tff"));
         assert!(a.contains("-c:v v210 -f rawvideo pipe:1"));
         assert!(a.contains("aresample=async=1000:first_pts=0 -c:a pcm_f32le -flush_packets 1 -f f32le pipe:3"));
         assert!(a.ends_with("udp://127.0.0.1:20000?pkt_size=1316"));
         let c = InputCfg { url: "srt://10.0.0.1:9000".into(), ..Default::default() };
-        let a = input_args(&c, &Video { interlaced: false, rate: (50, 1), ..v }, false, None, None).join(" ");
+        let a = input_args(&c, &Video { interlaced: false, rate: (50, 1), ..v }, false, None, None, None).join(" ");
         assert!(a.starts_with("-mode caller -fflags"));
         assert!(a.contains("yadif=mode=send_frame:deint=interlaced,fps=50/1"));
         assert!(!a.contains("pipe:3") && !a.contains("udp://"));
         let cuda = ("cuda".to_string(), None);
-        assert!(input_args(&c, &v, false, Some(&cuda), None).join(" ").starts_with("-mode caller -hwaccel cuda -fflags"));
+        assert!(input_args(&c, &v, false, Some(&cuda), None, None).join(" ").starts_with("-mode caller -hwaccel cuda -fflags"));
         // Les réglages de chaque protocole, en options (jamais dans l'adresse).
         let o = crate::streams::ProtoOpts { srt_latency_ms: 200, srt_passphrase: "0123456789ab".into(), srt_key_len: 32, ..Default::default() };
         let c = InputCfg { url: "srt://:9000".into(), opts: o, ..Default::default() };
-        let a = input_args(&c, &v, false, None, None).join(" ");
+        let a = input_args(&c, &v, false, None, None, None).join(" ");
         assert!(a.starts_with("-mode listener -latency 200000 -passphrase 0123456789ab -pbkeylen 32 -fflags"), "{a}");
         let o = crate::streams::ProtoOpts { local_address: "10.1.0.2".into(), sources: "10.1.0.9".into(), ..Default::default() };
         let c = InputCfg { url: "udp://@239.1.1.1:5000".into(), opts: o, ..Default::default() };
-        let a = input_args(&c, &v, false, None, None).join(" ");
+        let a = input_args(&c, &v, false, None, None, None).join(" ");
         assert!(a.starts_with("-localaddr 10.1.0.2 -sources 10.1.0.9 -buffer_size 8388608 -fifo_size 44620 -overrun_nonfatal 1"), "{a}");
         let c = InputCfg {
             url: "rtsp://cam/stream".into(),
             opts: crate::streams::ProtoOpts { rtsp_transport: "udp".into(), ..Default::default() },
             ..Default::default()
         };
-        assert!(input_args(&c, &v, false, None, None).join(" ").starts_with("-rtsp_transport udp -timeout 10000000"));
+        assert!(input_args(&c, &v, false, None, None, None).join(" ").starts_with("-rtsp_transport udp -timeout 10000000"));
         let c = InputCfg { url: "https://x/index.m3u8".into(), ..Default::default() };
-        assert!(input_args(&c, &v, false, None, None).join(" ").starts_with("-re -rw_timeout 10000000"));
+        assert!(input_args(&c, &v, false, None, None, None).join(" ").starts_with("-re -rw_timeout 10000000"));
         let mut bad = crate::streams::ProtoOpts { srt_passphrase: "short".into(), ..Default::default() };
         assert!(bad.check("x").is_err());
     }

@@ -1504,4 +1504,6 @@ export const fr: Record<string, string> = {
   'Tone mapping of an HDR source to an SDR screen': 'Tone mapping d’une source HDR vers un écran SDR',
   'Transfer curve of the source': 'Courbe de transfert de la source',
   'VIDEO': 'VIDÉO',
+  'PROGRAMME': 'PROGRAMME',
+  'No EPG in the stream': 'Pas d’EPG dans le flux',
 };
