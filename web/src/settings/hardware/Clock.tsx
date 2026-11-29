@@ -8,7 +8,7 @@ import { api } from '../../api';
 import { friendly, pollError } from '../../errors';
 import { useMounted, useRepeat } from '../../poll';
 import { HwSaveBar, useHardware } from './common';
-import { editHw, type ApplyStep, type HouseRate } from './store';
+import { editHw, type ApplyStep } from './store';
 
 interface Check {
   code: string;
@@ -20,7 +20,7 @@ interface ClockStatus {
   ntp: { tool?: string | null; synced?: boolean | null; enabled?: boolean | null; source?: string | null; offsetMs?: number | null };
   ptp: { running: boolean; message?: string | null; domain: number; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; locked: boolean; setsClock: boolean };
   checkedAt: number;
-  house: { timecode: string; frame: number; unixMs: number; fps: number; nominal: number; dropFrame: boolean; utcOffset: number };
+  house: { unixMs: number; utcOffset: number; rates: HouseTc[] };
   timezone: string;
   checks: Check[];
   files: { chrony: string; ptp4l?: string | null; ptp4lUnit?: string | null; ptpInterface?: string | null; phc?: string | null };
@@ -42,8 +42,18 @@ function tcOf(frame: number, nominal: number, df: boolean): string {
   return `${p(Math.floor(f / (3600 * nominal)))}:${p(Math.floor(f / (60 * nominal)) % 60)}:${p(Math.floor(f / nominal) % 60)}${drop ? ';' : ':'}${p(f % nominal)}`;
 }
 
+/** Le timecode maison compté à une cadence (25, 29,97). */
+interface HouseTc {
+  rate: string;
+  timecode: string;
+  frame: number;
+  fps: number;
+  nominal: number;
+  dropFrame: boolean;
+}
+
 /** Le timecode maison qui avance de lui-même entre deux lectures du serveur. */
-function LiveTc({ house }: { house: ClockStatus['house'] }) {
+function LiveTc({ house }: { house: HouseTc }) {
   const el = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const at = performance.now();
@@ -58,14 +68,6 @@ function LiveTc({ house }: { house: ClockStatus['house'] }) {
   }, [house]);
   return <span ref={el} className="core-clock-tc" />;
 }
-
-const RATES: { value: HouseRate; label: string }[] = [
-  { value: '25', label: '25 (50 Hz)' },
-  { value: '29.97', label: '29,97 (59,94 Hz)' },
-  { value: '30', label: '30 (60 Hz)' },
-  { value: '24', label: '24' },
-  { value: '23.98', label: '23,98' },
-];
 
 function utcText(sec: number) {
   if (sec === 0) return 'UTC';
@@ -88,10 +90,8 @@ const CHECK_TEXT: Record<string, string> = {
   twoClockSetters: 'phc2sys and chrony both set the clock: stop phc2sys',
   refLocked: '{card}: REF locked ({format}), outputs genlocked',
   refLockedNoGenlock: '{card}: REF locked ({format}), genlock off',
-  refWrongRate: '{card}: the REF is {format}, not at the house rate ({house})',
   refMissing: '{card}: no REF, the outputs are not genlocked',
   refMissingNoGenlock: '{card}: no REF (genlock off)',
-  inputWrongRate: '{input}: {format} is not at the house rate ({house})',
   inputTcMatches: '{input}: its timecode is the house one',
   inputTcOff: '{input}: its timecode is {frames} frames off the house one',
   inputNoTc: '{input}: no timecode in the signal',
@@ -230,7 +230,6 @@ export function ClockPage() {
   const ptp = st?.ptp;
   const ntp = st?.ntp;
   const c = draft.clock;
-  const ntsc = c.house.rate === '29.97' || c.house.rate === '23.98';
   const ptpNic = snap.nics.find((n) => n.name === draft.network.ptp);
   const ptpBadge = !ptp ? null : ptp.locked ? <Badge tone="ok">{t('Locked')}</Badge> : ptp.running ? <Badge tone="warn">{t('Not locked')}</Badge> : <Badge>{t('Not running')}</Badge>;
   const line = (label: string, value: React.ReactNode) => (
@@ -244,7 +243,7 @@ export function ClockPage() {
     c.house.offset === 'utc' ? 'UTC' : c.house.offset === 'fixed' ? (st ? utcText(st.house.utcOffset) : '') : st ? t('local time ({zone}, {utc})', { zone: st.timezone, utc: utcText(st.house.utcOffset) }) : '';
   return (
     <>
-      <PageHead title={t('Clock')} sub={ptp?.locked && ntp?.source === 'PTP' ? t('PTP locked') : ntp?.synced ? t('NTP synchronised') : t('Not synchronised')}>
+      <PageHead title={t('Synchro')} sub={ptp?.locked && ntp?.source === 'PTP' ? t('PTP locked') : ntp?.synced ? t('NTP synchronised') : t('Not synchronised')}>
         <button type="button" className="st-btn" disabled={busy} onClick={() => void read()}>
           <RefreshCw size={14} /> {t('Read again')}
         </button>
@@ -252,9 +251,16 @@ export function ClockPage() {
 
       <Card icon={<Timer size={16} />} title={t('House timecode')}>
         <div className="core-clock">
-          {st ? <LiveTc house={st.house} /> : <span className="core-clock-tc">--:--:--:--</span>}
+          <div className="core-clock-rates">
+            {(st?.house.rates ?? [{ rate: '25' }, { rate: '29.97' }]).map((h) => (
+              <div key={h.rate} className="core-clock-rate">
+                {'frame' in h ? <LiveTc house={h as HouseTc} /> : <span className="core-clock-tc">--:--:--:--</span>}
+                <span className="st-muted">{h.rate === '25' ? t('Formats at 50 Hz (25 frames)') : t('Formats at 59.94 Hz (29.97 frames)')}</span>
+              </div>
+            ))}
+          </div>
           <div className="core-clock-sub">
-            <span>{t('House rate')} {RATES.find((r) => r.value === (snap.config.clock.house.rate ?? '25'))?.label}</span>
+            <span>{t('Each flow counts it at its own rate.')}</span>
             <span>{offsetText}</span>
             <span className={ntp?.source === 'PTP' ? 'ok' : ntp?.synced ? '' : 'bad'}>{from}</span>
           </div>
@@ -285,11 +291,8 @@ export function ClockPage() {
         </Card>
       </div>
 
-      <Card icon={<Timer size={16} />} title={t('Rate and timecode')}>
+      <Card icon={<Timer size={16} />} title={t('Timecode')}>
         <div className="core-clock-form">
-          <Field label={t('House rate')} group>
-            <Segmented<HouseRate> value={c.house.rate} options={RATES} onChange={(v) => editHw((x) => void (x.clock.house.rate = v))} />
-          </Field>
           <Field
             label={
               <>
@@ -316,18 +319,14 @@ export function ClockPage() {
               )}
             </div>
           </Field>
-          {ntsc && (
-            <FieldGrid two>
-              {c.house.rate === '29.97' && (
-                <Field label={t('Drop frame')} group>
-                  <Switch checked={c.house.dropFrame} onChange={(v) => editHw((x) => void (x.clock.house.dropFrame = v))} label={t('Drop frame (29.97 DF)')} />
-                </Field>
-              )}
-              <Field label={t('Daily jam')} hint="HH:MM">
-                <input className="st-mono" value={c.house.dailyJam} placeholder="00:00" onChange={(e) => editHw((x) => void (x.clock.house.dailyJam = e.target.value))} />
-              </Field>
-            </FieldGrid>
-          )}
+          <FieldGrid two>
+            <Field label={t('Drop frame (formats at 59.94 Hz)')} group>
+              <Switch checked={c.house.dropFrame} onChange={(v) => editHw((x) => void (x.clock.house.dropFrame = v))} label={t('Drop frame (29.97 DF)')} />
+            </Field>
+            <Field label={t('Daily jam (formats at 59.94 Hz)')} hint="HH:MM">
+              <input className="st-mono" value={c.house.dailyJam} placeholder="00:00" onChange={(e) => editHw((x) => void (x.clock.house.dailyJam = e.target.value))} />
+            </Field>
+          </FieldGrid>
         </div>
       </Card>
 

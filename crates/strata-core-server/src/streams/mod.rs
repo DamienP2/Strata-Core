@@ -30,8 +30,9 @@ pub struct InputCfg {
     /// RTMP sur `0.0.0.0` : le Core attend qu'on lui pousse le flux.
     pub url: String,
     pub enabled: bool,
-    /// La vidéo écrite en MXL (« 1080i50 ») ; vide : comme la source (sa cadence et son balayage,
-    /// en 1080) ; `house` : le format maison.
+    /// Ancien réglage (format imposé à l'écriture), ignoré : la source est toujours écrite en MXL
+    /// dans son format d'origine (sa taille, sa cadence, son balayage).
+    #[serde(skip_serializing)]
     pub format: String,
     /// Le flux d'origine remis en local (`udp://127.0.0.1:<relay_port>`, en TS).
     pub relay: bool,
@@ -343,9 +344,6 @@ impl StreamsConfig {
             if scheme(&i.url).is_none() {
                 return Err(format!("{}: not a stream address (srt://, rtmp://, rtsp://, http(s)://, udp://, rtp://, rist://)", i.name));
             }
-            if !matches!(i.format.trim(), "" | "house") && crate::hardware::parse_format(&i.format).is_none() {
-                return Err(format!("{}: unknown format {}", i.name, i.format));
-            }
             let label = i.name.clone();
             i.opts.check(&label)?;
             if i.relay_port != 0 && !ports.insert(i.relay_port) {
@@ -429,11 +427,11 @@ fn gpu_encoder() -> Option<(String, Option<String>)> {
     .clone()
 }
 
-/// Le format maison en 1080 : entrelacé à 25 et 29,97 images/s, progressif sinon.
-pub fn house_video(hw: &crate::hardware::HardwareConfig) -> strata_mxl::Video {
-    let (n, d) = hw.clock.house.rate.ratio();
-    let interlaced = matches!((n, d), (25, 1) | (30000, 1001));
-    strata_mxl::Video { width: 1920, height: 1080, rate: (n as u32, d as u32), interlaced }
+/// Le format du noir tenu tant que rien n'arrive (une sortie qu'aucune appli n'alimente encore,
+/// une source dont le format n'est pas encore connu) : 1080i50. Dès qu'un flux arrive, c'est
+/// son format qui compte.
+pub fn idle_video() -> strata_mxl::Video {
+    strata_mxl::Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true }
 }
 
 /// Tient les flux réseau en accord avec leurs réglages (bloquant).
@@ -449,7 +447,6 @@ pub fn reconcile(s: &crate::state::AppState) {
     let needs_gpu = cfg.inputs.iter().any(|i| i.enabled) || cfg.outputs.iter().any(|o| o.enabled && matches!(o.encoder.as_str(), "auto" | "vaapi"));
     let env = mxl.map(|mxl| engine::Env {
         mxl,
-        house: house_video(&crate::hardware::HardwareConfig::load(&s.data_dir)),
         hls_dir: s.data_dir.join("streams").join("hls"),
         live: s.streams.live.clone(),
         gpu: if needs_gpu { gpu_encoder() } else { None },

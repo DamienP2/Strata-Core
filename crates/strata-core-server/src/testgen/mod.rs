@@ -391,7 +391,7 @@ pub fn reconcile(s: &crate::state::AppState) {
         let video = flows
             .format
             .or_else(|| crate::hardware::parse_format(&g.format).map(|(w, h, r, i)| Video { width: w, height: h, rate: r, interlaced: i }))
-            .unwrap_or_else(|| crate::streams::house_video(&hw));
+            .unwrap_or_else(crate::streams::idle_video);
         wanted.push(Wanted { gen: g.clone(), flows, video, house: hw.clock.house.clone(), timezone: timezone.clone(), tai_offset: hw.ptp.tai_offset });
     }
     s.testgen.apply(wanted, problems, crate::hardware::mxl_of(s));
@@ -553,7 +553,7 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let tc = strata_core::timecode::house_timecode(now_unix_ns(), &w.house, &w.timezone, w.tai_offset);
+        let tc = strata_core::timecode::house_timecode(now_unix_ns(), &w.house, strata_core::timecode::TcRate::of_rate(v.rate), &w.timezone, w.tai_offset);
         let t = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::get(&w.timezone).unwrap_or(jiff::tz::TimeZone::UTC));
         let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
         let flash = painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n);
@@ -617,7 +617,6 @@ fn view(s: &crate::state::AppState) -> Value {
     json!({
         "generators": gens,
         "targets": targets(&hw, &streams),
-        "house": crate::streams::engine::format_name(&crate::streams::house_video(&hw)),
         "mxl": crate::hardware::mxl_of(s).is_some(),
     })
 }
@@ -654,10 +653,11 @@ async fn still(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g): J
         let forced = flows_of(&g, &hw).ok().and_then(|f| f.format);
         let v = forced
             .or_else(|| crate::hardware::parse_format(&g.format).map(|(w, h, r, i)| Video { width: w, height: h, rate: r, interlaced: i }))
-            .unwrap_or_else(|| crate::streams::house_video(&hw));
+            .unwrap_or_else(crate::streams::idle_video);
         let painter = Painter::new(&g, &v);
         let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
-        let tc = strata_core::timecode::house_timecode(now_unix_ns(), &hw.clock.house, &timezone, hw.ptp.tai_offset);
+        let tc =
+            strata_core::timecode::house_timecode(now_unix_ns(), &hw.clock.house, strata_core::timecode::TcRate::of_rate(v.rate), &timezone, hw.ptp.tai_offset);
         let t = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::get(&timezone).unwrap_or(jiff::tz::TimeZone::UTC));
         let clock = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
         // Pas l'image de l'éclair (on verrait du blanc) : une image dans la seconde.

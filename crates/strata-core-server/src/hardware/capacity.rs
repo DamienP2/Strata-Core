@@ -111,8 +111,6 @@ pub struct FormatRoom {
 #[serde(rename_all = "camelCase")]
 pub struct Capacity {
     pub redundant: bool,
-    /// Le format maison (en 1080), pour le résumé « encore N flux ».
-    pub house: Option<String>,
     pub headroom: f64,
     pub ports: Vec<PortLoad>,
     pub formats: Vec<FormatRoom>,
@@ -227,23 +225,14 @@ pub fn evaluate(s: &AppState) -> Capacity {
             percent,
         });
     }
-    let formats = room(&cfg, redundant, &ports);
-    let house = cfg.video_of(&Flow { format: String::new(), ..blank() }).map(crate::nmos::sdp::format_name);
-    Capacity { redundant, house, headroom: HEADROOM, ports, formats }
+    let formats = room(redundant, &ports);
+    Capacity { redundant, headroom: HEADROOM, ports, formats }
 }
 
 /// Combien de flux de chaque format tiennent encore.
-fn room(cfg: &HardwareConfig, redundant: bool, ports: &[PortLoad]) -> Vec<FormatRoom> {
+fn room(redundant: bool, ports: &[PortLoad]) -> Vec<FormatRoom> {
     let mut list: Vec<(String, f64)> = Vec::new();
-    // Le format maison d'abord (en 1080).
-    let house = cfg.video_of(&Flow { format: String::new(), ..blank() });
     let names = ["1080i50", "1080i59.94", "1080p50", "1080p59.94", "720p50", "720p59.94", "2160p50", "2160p59.94"];
-    if let Some((w, h, r, i)) = house {
-        let name = super::super::nmos::sdp::format_name((w, h, r, i));
-        if !names.contains(&name.as_str()) {
-            list.push((name, video_mbps(w, h, r)));
-        }
-    }
     for n in names {
         if let Some((w, h, r, _)) = parse_format(n) {
             list.push((n.to_string(), video_mbps(w, h, r)));
@@ -273,10 +262,6 @@ fn room(cfg: &HardwareConfig, redundant: bool, ports: &[PortLoad]) -> Vec<Format
         .collect()
 }
 
-fn blank() -> Flow {
-    serde_json::from_value(serde_json::json!({ "name": "", "red": "239.0.0.1:5004" })).expect("a flow with defaults")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,8 +283,7 @@ mod tests {
     #[test]
     fn room_in_both_modes() {
         let port = |free: f64| PortLoad { free: Some(Both { rx: free, tx: free }), ..Default::default() };
-        let cfg = HardwareConfig::default();
-        let one = |redundant: bool, ports: &[PortLoad]| room(&cfg, redundant, ports).into_iter().find(|f| f.name == "1080p50").unwrap().rx;
+        let one = |redundant: bool, ports: &[PortLoad]| room(redundant, ports).into_iter().find(|f| f.name == "1080p50").unwrap().rx;
         // 25 Gb/s à 90 % : 10 flux 1080p50 par port.
         assert_eq!(one(true, &[port(22500.0), port(22500.0)]), Some(10));
         assert_eq!(one(true, &[port(22500.0), port(4500.0)]), Some(2));

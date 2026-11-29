@@ -122,7 +122,7 @@ export function Settings({ path }: { path: string }) {
         {featureOn(features, 'streams') && <NavItem icon={Cast} label={t('Network streams')} on={path === 'flux'} onClick={() => navigate('/reglages/flux')} />}
         <NavItem icon={Ethernet} label={t('Network')} on={path === 'reseau'} onClick={() => navigate('/reglages/reseau')} />
         <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} />
-        <NavItem icon={Clock} label={t('Clock')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} />
+        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} />
       </div>
       <div>
         <NavSection title={t('Health')} />

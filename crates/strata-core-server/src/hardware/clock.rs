@@ -20,7 +20,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use strata_core::timecode::{house_timecode, HouseClock, HouseRate, Timecode};
+use strata_core::timecode::{house_timecode, HouseClock, TcRate, Timecode};
 
 use super::{capture, decklink, net, sync::SyncStatus, HardwareConfig};
 
@@ -298,20 +298,28 @@ pub fn now_ns() -> i128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128)
 }
 
-/// Le timecode maison à cet instant, pour l'affichage (qui le fait avancer de lui-même).
+/// Le timecode maison à cet instant, pour l'affichage (qui le fait avancer de lui-même). Il n'a
+/// pas de cadence à lui : il est donné aux deux cadences de timecode des formats de diffusion,
+/// 25 (formats à 50 Hz) et 29,97 (formats à 59,94 Hz).
 pub fn house_now(cfg: &HardwareConfig, tz: &str) -> Value {
     let now = now_ns();
     let h = &cfg.clock.house;
-    let tc = house_timecode(now, h, tz, cfg.ptp.tai_offset);
-    let (num, den) = h.rate.ratio();
+    let at = |rate: TcRate| {
+        let tc = house_timecode(now, h, rate, tz, cfg.ptp.tai_offset);
+        let (num, den) = rate.ratio();
+        json!({
+            "rate": rate.name(),
+            "timecode": tc.to_string(),
+            "frame": tc.frame_of_day(rate.nominal()),
+            "fps": num as f64 / den as f64,
+            "nominal": rate.nominal(),
+            "dropFrame": tc.drop_frame,
+        })
+    };
     json!({
-        "timecode": tc.to_string(),
-        "frame": tc.frame_of_day(h.rate.nominal()),
         "unixMs": (now / 1_000_000) as u64,
-        "fps": num as f64 / den as f64,
-        "nominal": h.rate.nominal(),
-        "dropFrame": tc.drop_frame,
         "utcOffset": strata_core::timecode::utc_offset(h, tz, (now / 1_000_000_000) as i64),
+        "rates": [at(TcRate::R25), at(TcRate::R2997)],
     })
 }
 
@@ -339,39 +347,29 @@ fn check(code: &'static str, level: Level, params: Value) -> Check {
 }
 
 /// La cadence d'un format (« 1080i50 », « 525i59.94 », « 720p25 »).
-fn rate_of_format(f: &str) -> Option<HouseRate> {
+fn rate_of_format(f: &str) -> Option<TcRate> {
     // La cadence suit la dernière lettre : 1080i50, 720p25, 1080psf25.
     let i = f.rfind(['i', 'p', 'f'])?;
     let v: f64 = f[i + 1..].parse().ok()?;
-    HouseRate::of_fps(v)
+    TcRate::of_fps(v)
 }
 
-fn rate_name(r: HouseRate) -> &'static str {
-    match r {
-        HouseRate::R25 => "25",
-        HouseRate::R2997 => "29.97",
-        HouseRate::R30 => "30",
-        HouseRate::R24 => "24",
-        HouseRate::R2398 => "23.98",
-    }
-}
-
-/// L'écart entre le timecode d'une entrée et le timecode maison, en images (None : pas de timecode).
-fn input_gap(share: &Path, cfg: &HardwareConfig, tz: &str) -> Option<i64> {
+/// L'écart entre le timecode d'une entrée et le timecode maison compté à sa cadence, en images
+/// (None : pas de timecode).
+fn input_gap(share: &Path, cfg: &HardwareConfig, rate: TcRate, tz: &str) -> Option<i64> {
     let mut r = strata_share::Reader::observe(share).ok()?;
     let mut tc = None;
     let f = r.latest_with(|f, _| tc = f.info.timecode)?;
     let t = tc?;
-    let nominal = cfg.clock.house.rate.nominal();
+    let nominal = rate.nominal();
     let theirs = Timecode { hours: t.hours, minutes: t.minutes, seconds: t.seconds, frames: t.frames, drop_frame: t.drop_frame };
-    let ours = house_timecode(f.captured_ns as i128, &cfg.clock.house, tz, cfg.ptp.tai_offset);
+    let ours = house_timecode(f.captured_ns as i128, &cfg.clock.house, rate, tz, cfg.ptp.tai_offset);
     Some(Timecode { drop_frame: ours.drop_frame, ..theirs }.frames_from(&ours, nominal))
 }
 
 pub fn checks(cfg: &HardwareConfig, st: &SyncStatus, cards: &[decklink::DetectedCard], inputs: &[capture::Status], tz: &str) -> Vec<Check> {
     use Level::*;
     let mut out = Vec::new();
-    let house = cfg.clock.house.rate;
     let ptp_iface = cfg.network.ptp.trim();
     let from_ptp = st.ntp.source.as_deref() == Some("PTP");
 
@@ -412,16 +410,11 @@ pub fn checks(cfg: &HardwareConfig, st: &SyncStatus, cards: &[decklink::Detected
         let genlock = c.is_some_and(|c| c.genlock);
         match (d.reference_locked, &d.reference_format) {
             (Some(true), fmt) => {
-                let rate = fmt.as_deref().and_then(rate_of_format);
-                if rate.is_some_and(|r| r != house) {
-                    out.push(check("refWrongRate", Bad, json!({"card": name, "format": fmt, "house": rate_name(house)})));
-                } else {
-                    out.push(check(
-                        if genlock { "refLocked" } else { "refLockedNoGenlock" },
-                        if genlock { Ok } else { Info },
-                        json!({"card": name, "format": fmt}),
-                    ));
-                }
+                out.push(check(
+                    if genlock { "refLocked" } else { "refLockedNoGenlock" },
+                    if genlock { Ok } else { Info },
+                    json!({"card": name, "format": fmt}),
+                ));
             }
             (Some(false), _) => {
                 out.push(check(if genlock { "refMissing" } else { "refMissingNoGenlock" }, if genlock { Bad } else { Info }, json!({"card": name})))
@@ -430,7 +423,7 @@ pub fn checks(cfg: &HardwareConfig, st: &SyncStatus, cards: &[decklink::Detected
         }
     }
 
-    // Les entrées SDI : leur cadence, leur timecode.
+    // Les entrées SDI : leur timecode, comparé au timecode maison compté à leur cadence.
     for i in inputs {
         let card = cfg.cards.iter().find(|c| c.id == i.card);
         let wire = card.and_then(|c| c.connectors.get(i.connector as usize - 1)).map(|k| k.name.as_str()).filter(|n| !n.is_empty());
@@ -438,13 +431,8 @@ pub fn checks(cfg: &HardwareConfig, st: &SyncStatus, cards: &[decklink::Detected
         if i.signal != Some(true) {
             continue;
         }
-        if let Some(r) = i.format.as_deref().and_then(rate_of_format) {
-            if r != house {
-                out.push(check("inputWrongRate", Warn, json!({"input": name, "format": i.format, "house": rate_name(house)})));
-                continue;
-            }
-        }
-        match input_gap(&i.share, cfg, tz) {
+        let rate = i.format.as_deref().and_then(rate_of_format).unwrap_or_default();
+        match input_gap(&i.share, cfg, rate, tz) {
             Some(0) => out.push(check("inputTcMatches", Ok, json!({"input": name}))),
             Some(g) => out.push(check("inputTcOff", Warn, json!({"input": name, "frames": g}))),
             None => out.push(check("inputNoTc", Info, json!({"input": name}))),
@@ -471,11 +459,11 @@ mod tests {
 
     #[test]
     fn formats_have_a_rate() {
-        assert_eq!(rate_of_format("625i50"), Some(HouseRate::R25));
-        assert_eq!(rate_of_format("1080i59.94"), Some(HouseRate::R2997));
-        assert_eq!(rate_of_format("720p25"), Some(HouseRate::R25));
-        assert_eq!(rate_of_format("1080p23.98"), Some(HouseRate::R2398));
-        assert_eq!(rate_of_format("1080psf25"), Some(HouseRate::R25));
+        assert_eq!(rate_of_format("625i50"), Some(TcRate::R25));
+        assert_eq!(rate_of_format("1080i59.94"), Some(TcRate::R2997));
+        assert_eq!(rate_of_format("720p25"), Some(TcRate::R25));
+        assert_eq!(rate_of_format("1080p23.98"), Some(TcRate::R2398));
+        assert_eq!(rate_of_format("1080psf25"), Some(TcRate::R25));
         assert_eq!(rate_of_format("pal "), None);
     }
 }

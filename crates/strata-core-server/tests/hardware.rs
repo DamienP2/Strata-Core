@@ -236,7 +236,7 @@ async fn hardware_settings_and_what_apps_read() {
     // L'horloge : PTP par ens2f0, NTP en secours ; enregistrer écrit les fichiers du système.
     let (_, h) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
     let mut cfg = h["config"].clone();
-    assert_eq!(cfg["clock"]["house"], json!({"rate": "25", "offset": "local", "fixedMinutes": 0, "dropFrame": true, "dailyJam": "00:00"}));
+    assert_eq!(cfg["clock"]["house"], json!({"offset": "local", "fixedMinutes": 0, "dropFrame": true, "dailyJam": "00:00"}));
     cfg["network"]["ptp"] = json!("ens2f0");
     cfg["clock"]["ntpServers"] = json!([" 10.0.0.1 ", "NTP.regie.lan"]);
     let (st, v) = call(&srv.remote, "PUT", "/api/hardware", host, c, Some(cfg.clone())).await;
@@ -271,8 +271,10 @@ async fn hardware_settings_and_what_apps_read() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["ptp"]["domain"], 127);
     assert_eq!(v["ntp"]["source"], "PTP");
-    let tc = v["house"]["timecode"].as_str().unwrap();
-    assert_eq!((tc.len(), v["house"]["fps"].as_f64()), (11, Some(25.0)), "{tc}");
+    // Aux deux cadences de diffusion : chaque flux compte le timecode maison à la sienne.
+    let tc = v["house"]["rates"][0]["timecode"].as_str().unwrap();
+    assert_eq!((tc.len(), v["house"]["rates"][0]["fps"].as_f64()), (11, Some(25.0)), "{tc}");
+    assert_eq!(v["house"]["rates"][1]["rate"], "29.97");
     assert_eq!(v["timezone"], "Europe/Paris");
     assert_eq!(v["checks"][0]["code"], "timeFromPtp");
     assert_eq!(v["checks"][0]["level"], "ok");
@@ -291,6 +293,6 @@ async fn hardware_settings_and_what_apps_read() {
 
     // Les applis lisent le timecode maison.
     let (_, v) = call(&srv.local, "GET", "/api/hardware/shared", "127.0.0.1:8080", None, None).await;
-    assert_eq!(v["clock"]["house"]["rate"], "25");
+    assert_eq!(v["clock"]["house"]["offset"], "local");
     assert_eq!(v["clock"]["timezone"], "Europe/Paris");
 }

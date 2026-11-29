@@ -162,12 +162,11 @@ export interface NmosStatus {
   links: Record<string, { peer?: string | null }>;
 }
 
-export type HouseRate = '25' | '29.97' | '30' | '24' | '23.98';
 
 export interface ClockSettings {
   source: 'ptp' | 'ntp';
   ntpServers: string[];
-  house: { rate: HouseRate; offset: 'local' | 'utc' | 'fixed'; fixedMinutes: number; dropFrame: boolean; dailyJam: string };
+  house: { offset: 'local' | 'utc' | 'fixed'; fixedMinutes: number; dropFrame: boolean; dailyJam: string };
 }
 
 export interface Snapshot {

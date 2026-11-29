@@ -294,7 +294,6 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
 const IN_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'rtsp', 'https', 'udp', 'rtp', 'rist'];
 const OUT_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'udp', 'rtp', 'rist', 'hls', 'html5'];
 const enc = encodeURIComponent;
-const FORMATS = ['1080i50', '1080i59.94', '1080p25', '1080p50', '1080p59.94', '720p50', '720p59.94', '2160p25', '2160p50'];
 const OUT_FORMATS = ['1080p25', '1080p50', '1080p59.94', '720p50', '720p59.94', '2160p25', '2160p50'];
 
 /** Ce qui est enregistré : les réglages seuls, sans l'état. */
@@ -591,18 +590,9 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
         <input value={v.name} placeholder={t('Studio camera')} onChange={(e) => set('name', e.target.value)} />
       </Field>
       <ProtoFields url={v.url} opts={v.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
-      <FieldGrid two>
-        <Field label={t('Video written in MXL')} group>
-          <Dropdown
-            value={v.format}
-            options={[{ value: '', label: t('As the source (in 1080)') }, { value: 'house', label: t('House format') }, ...FORMATS.map((x) => ({ value: x, label: x }))]}
-            onChange={(x) => set('format', x)}
-          />
-        </Field>
-        <Field label={t('State')} group>
-          <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('Received')} />
-        </Field>
-      </FieldGrid>
+      <Field label={t('State')} group hint={t('Written in MXL in its original format (size, rate, scan): nothing is scaled or converted.')}>
+        <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('Received')} />
+      </Field>
       <Switch checked={v.relay} onChange={(x) => set('relay', x)} label={t('Also pass the original stream on, locally (for an app that records or relays it without decoding)')} />
     </Modal>
   );

@@ -118,11 +118,10 @@ fn video_of(name: &str) -> Option<Video> {
 
 // ---------- Le moteur ----------
 
-/// Ce qui ne dépend pas d'un flux : MXL, le format maison, où ranger le HLS, l'encodeur du GPU.
+/// Ce qui ne dépend pas d'un flux : MXL, où ranger le HLS, l'encodeur du GPU.
 #[derive(Clone)]
 pub struct Env {
     pub mxl: Arc<Mxl>,
-    pub house: Video,
     pub hls_dir: PathBuf,
     /// Les flux HTML5 servis par le Core.
     pub live: Arc<super::live::Hubs>,
@@ -214,11 +213,11 @@ impl Engine {
         *self.problem.lock().unwrap() = problem;
         // Ce qu'on veut : les entrées actives, les sorties qui ont une destination active.
         let wanted_in: Vec<(InputCfg, Video)> = match &env {
-            Some(e) => cfg.inputs.iter().filter(|i| i.enabled).map(|i| (i.clone(), e.house)).collect(),
+            Some(_) => cfg.inputs.iter().filter(|i| i.enabled).map(|i| (i.clone(), super::idle_video())).collect(),
             None => Vec::new(),
         };
         let wanted_out: Vec<(OutputCfg, Video)> = match &env {
-            Some(e) => cfg.outputs.iter().filter(|o| o.enabled && !o.url.is_empty()).map(|o| (o.clone(), e.house)).collect(),
+            Some(_) => cfg.outputs.iter().filter(|o| o.enabled && !o.url.is_empty()).map(|o| (o.clone(), super::idle_video())).collect(),
             None => Vec::new(),
         };
         // D'abord arrêtées : une entrée changée libère son port d'écoute (RTMP, SRT en écoute), une
@@ -310,8 +309,8 @@ fn backoff(n: u32) -> Duration {
 /// Les options de ffmpeg pour une entrée : la source, l'image (v210 sur stdout), le son
 /// (float32 sur le fd 3), le relais local.
 /// La vidéo à écrire en MXL pour une source (« Video: h264 (High), yuv420p(tv, bt709, top first),
-/// 1920x1080, 25 fps… ») : en 1080, à sa cadence, entrelacée si elle l'est. None : cadence
-/// inconnue (on garde le format maison).
+/// 1920x1080, 25 fps… ») : sa taille, sa cadence, entrelacée si elle l'est. None : cadence
+/// inconnue (le noir d'attente reste).
 pub fn source_video(desc: &str) -> Option<Video> {
     let interlaced = desc.contains("top first") || desc.contains("bottom first");
     let fps: f64 = desc.split(", ").find_map(|p| p.strip_suffix(" fps")).and_then(|x| x.trim().parse().ok())?;
@@ -339,7 +338,17 @@ pub fn source_video(desc: &str) -> Option<Video> {
     } else {
         format!("1080p{}", name(r))
     };
-    video_of(&f)
+    let v = video_of(&f)?;
+    // La taille de la source (« 1280x720 »), paire : le v210 va par paires de pixels.
+    let size = desc.split([',', ' ']).find_map(|p| {
+        let (w, h) = p.trim().split_once('x')?;
+        let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
+        (w >= 16 && h >= 16 && w <= 8192 && h <= 4320).then_some((w & !1, h & !1))
+    });
+    Some(match size {
+        Some((width, height)) => Video { width, height, ..v },
+        None => v,
+    })
 }
 
 /// Le décodage par le GPU : `cuda` (NVIDIA) ou `vaapi` et son nœud de rendu.
@@ -500,13 +509,9 @@ const JITTER_MS: u64 = 300;
 
 fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, InputStatus>>) {
     let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
-    // « auto » (vide) : la cadence et le balayage de la source, en 1080, dès qu'ils sont connus
-    // (le format maison en attendant) ; « house » : le format maison ; sinon le format demandé.
-    let auto = c.format.trim().is_empty();
-    let mut v = match c.format.trim() {
-        "" | "house" => env.house,
-        f => video_of(f).unwrap_or(env.house),
-    };
+    // Écrite dans le format d'origine de la source (taille, cadence, balayage), dès qu'il est
+    // connu : rien n'est mis à l'échelle ni recadencé. En attendant, un noir 1080i50.
+    let mut v = super::idle_video();
     set(&|s| s.format = Some(format_name(&v)));
     let vid = strata_mxl::flow_id(&input_flow(&c.id));
     let aid = strata_mxl::flow_id(&audio_of(&input_flow(&c.id)));
@@ -728,9 +733,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             if window_start.elapsed() >= Duration::from_secs(1) {
                 let measured = window as f64 / window_start.elapsed().as_secs_f64();
                 let log = p.log.lock().unwrap().clone();
-                // En « auto » : la source est connue ; une autre cadence ou un autre balayage que
-                // ce qui s'écrit fait relancer ffmpeg au bon format (sans désentrelacer pour rien).
-                if auto && !reformat {
+                // La source est connue : un autre format que ce qui s'écrit fait relancer ffmpeg
+                // à son format d'origine.
+                if !reformat {
                     if let Some(want) = log.streams.iter().find(|d| d.starts_with("Video:")).and_then(|d| source_video(d)) {
                         if want != v {
                             tracing::info!("network input {}: the source is {}, written as such", c.name, format_name(&want));
@@ -776,14 +781,14 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             match env.mxl.video_writer(vid, &c.name, &v) {
                 Ok(w) => vw = Some(w),
                 // Dit dans l'état (sinon l'entrée resterait « en attente », sans image ni erreur),
-                // puis repris au format maison.
+                // puis repris en noir 1080i50.
                 Err(e) => {
                     tracing::warn!("network input {}: {e}", c.name);
                     set(&|s| {
                         set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
-                        s.error = Some(format!("MXL refuses the format of this source ({e}): written in the house format"));
+                        s.error = Some(format!("MXL refuses the format of this source ({e})"));
                     });
-                    v = env.house;
+                    v = super::idle_video();
                     vw = env.mxl.video_writer(vid, &c.name, &v).ok();
                     pause(stop, Duration::from_secs(2));
                 }
@@ -1014,7 +1019,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
         let reader = if env.mxl.is_active(vid) { env.mxl.video_reader(vid).ok() } else { None };
         let feed = match &reader {
             Some(r) => r.video,
-            None => video_of(&c.format).unwrap_or(env.house),
+            None => video_of(&c.format).unwrap_or_else(super::idle_video),
         };
         let target = target_of(c, &feed);
         set(&|s| {
@@ -1467,7 +1472,13 @@ mod tests {
         let i = source_video("Video: h264 (High), yuv420p(tv, bt709, top first), 1920x1080, 25 fps, 50 tbr, 90k tbn").unwrap();
         assert_eq!(format_name(&i), "1080i50");
         let n = source_video("Video: h264 (Main), yuv420p(tv, bt709), 1280x720, 59.94 fps, 59.94 tbr").unwrap();
-        assert_eq!(format_name(&n), "1080p59.94");
+        assert_eq!(format_name(&n), "720p59.94");
+        // Telle quelle : ni mise à l'échelle ni recadencée.
+        let s = source_video(
+            "Video: h264 (Constrained Baseline) ([27][0][0][0] / 0x001B), yuv420p(progressive), 1280x720 [SAR 1:1 DAR 16:9], 25 fps, 25 tbr, 90k tbn",
+        )
+        .unwrap();
+        assert_eq!((s.width, s.height, s.rate, s.interlaced), (1280, 720, (25, 1), false));
         assert!(source_video("Video: h264, yuv420p, 1920x1080").is_none());
     }
 

@@ -297,10 +297,9 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     }
     let mut flows = Vec::new();
     let mut bad = Vec::new();
-    // Deux images de la cadence maison : le temps qu'une image et son son soient écrits par
-    // l'appli avant de partir.
-    let (hn, hd) = cfg.clock.house.rate.ratio();
-    let lead_ns = 2_000_000_000u64 * hd / hn.max(1);
+    // 80 ms (deux images à 25 images/s) : le temps qu'une image et son son soient écrits par
+    // l'appli avant de partir. Le même pour tous les flux, pour qu'image et son restent calés.
+    let lead_ns = 80_000_000u64;
     for f in video {
         let kind = if f.essence == Essence::Audio {
             Kind::Audio(strata_mtl::Audio { channels: f.channels.clamp(1, 64), bits: f.bits, ptime_us: f.ptime_us, frame_ms: 10 })

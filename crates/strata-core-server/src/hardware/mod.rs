@@ -439,12 +439,10 @@ impl HardwareConfig {
         (f.display_name(n), format!("{}:{what}", f.name))
     }
 
-    /// La vidéo d'un flux : son format, ou sinon le format maison en 1080.
+    /// La vidéo d'un flux : son format (vide : 1080i50, le format proposé par défaut).
     pub fn video_of(&self, f: &Flow) -> Option<(u32, u32, (u32, u32), bool)> {
         if f.format.trim().is_empty() {
-            let (n, d) = self.clock.house.rate.ratio();
-            let interlaced = matches!((n, d), (25, 1) | (30000, 1001));
-            Some((1920, 1080, (n as u32, d as u32), interlaced))
+            Some((1920, 1080, (25, 1), true))
         } else {
             parse_format(&f.format)
         }

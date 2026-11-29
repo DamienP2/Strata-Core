@@ -1437,4 +1437,12 @@ export const fr: Record<string, string> = {
   'Check any source, or any flow an app sends: picture, sound, timing, network.': 'Vérifier n’importe quelle source, ou n’importe quel flux envoyé par une appli : image, son, calage, réseau.',
   'Test pattern generator': 'Générateur de mire',
   'Test patterns (picture, sound, timecode) as an MXL flow for the apps, or on an output for a test.': 'Des mires (image, son, timecode) en flux MXL pour les applis, ou sur une sortie pour un essai.',
+  'As the destination (else 1080i50)': 'Celui de la destination (sinon 1080i50)',
+  'Daily jam (formats at 59.94 Hz)': 'Recalage quotidien (formats à 59,94 Hz)',
+  'Drop frame (formats at 59.94 Hz)': 'Drop frame (formats à 59,94 Hz)',
+  'Each flow counts it at its own rate.': 'Chaque flux le compte à sa propre cadence.',
+  'Formats at 50 Hz (25 frames)': 'Formats à 50 Hz (25 images)',
+  'Formats at 59.94 Hz (29.97 frames)': 'Formats à 59,94 Hz (29,97 images)',
+  'Synchro': 'Synchro',
+  'Written in MXL in its original format (size, rate, scan): nothing is scaled or converted.': 'Écrit en MXL dans son format d’origine (taille, cadence, balayage) : rien n’est mis à l’échelle ni converti.',
 };

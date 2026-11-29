@@ -556,21 +556,13 @@ fn background(connector: u32) -> Vec<u8> {
 const TONE: f32 = 0.125_892_54;
 
 fn simulate(writer: &mut Sink, connector: u32, p: &Pattern, stop: &AtomicBool, status: &Mutex<Status>) {
-    use strata_core::timecode::{house_timecode, HouseRate};
+    use strata_core::timecode::{house_timecode, TcRate};
     let bg = background(connector);
     let mut frame = bg.clone();
-    let (num, den) = p.house.rate.ratio();
+    // Une caméra simulée en 720p25.
+    let (num, den) = (25u64, 1u64);
     let period = Duration::from_nanos(1_000_000_000 * den / num);
-    let format = format!(
-        "720p{}",
-        match p.house.rate {
-            HouseRate::R25 => "25",
-            HouseRate::R2997 => "29.97",
-            HouseRate::R30 => "30",
-            HouseRate::R24 => "24",
-            HouseRate::R2398 => "23.98",
-        }
-    );
+    let format = "720p25".to_string();
     let start = Instant::now();
     let mut meter = Meter::new();
     {
@@ -590,7 +582,7 @@ fn simulate(writer: &mut Sink, connector: u32, p: &Pattern, stop: &AtomicBool, s
         fill(&mut frame, x.saturating_sub(120), H * 2 / 3 + 90, 120.min(x), H / 3 - 120, (235, 128, 128));
         // Le timecode maison, comme une caméra calée sur le leader.
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128);
-        let t = house_timecode(now, &p.house, &p.timezone, p.tai_offset);
+        let t = house_timecode(now, &p.house, TcRate::R25, &p.timezone, p.tai_offset);
         let tc = Timecode { hours: t.hours, minutes: t.minutes, seconds: t.seconds, frames: t.frames, drop_frame: t.drop_frame, field_mark: false };
         let info =
             FrameInfo { width: W, height: H, stride: W * 2, format: Format::Uyvy, rate: (num as u32, den as u32), interlaced: false, timecode: Some(tc) };

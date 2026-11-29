@@ -151,7 +151,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | `ndiOutputs` | les destinations NDI qu'une appli alimente (Réglages › NDI › Destinations) : `id`, `name` (la source NDI), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
 | `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non |
-| `clock` | d'où le serveur prend l'heure (`ptp` ou `ntp`), le timecode maison (`house` : cadence, heure locale / UTC / décalage, drop frame, recalage quotidien) et le fuseau du serveur |
+| `clock` | d'où le serveur prend l'heure (`ptp` ou `ntp`), le timecode maison (`house` : heure locale / UTC / décalage, drop frame et recalage quotidien des formats à 59,94 Hz) et le fuseau du serveur |
 
 NDI : le Core donne `NDI_CONFIG_DIR` à l'appli qu'il lance ; la bibliothèque NDI y lit l'interface,
 le serveur de découverte et le nom de machine, les mêmes pour toutes les applis.
@@ -170,19 +170,25 @@ leader ont la même heure. Le timecode maison s'en **calcule** : une appli n'a b
 ni de lire le timecode d'une entrée. Avec `clock` de `/api/hardware/shared` :
 
 ```rust
-use strata_core::timecode::{house_timecode, HouseClock};
+use strata_core::timecode::{house_timecode, HouseClock, TcRate};
 
 let house: HouseClock = serde_json::from_value(shared["clock"]["house"].clone())?;
 let tz = shared["clock"]["timezone"].as_str().unwrap_or("UTC");
 let tai = shared["ptp"]["taiOffset"].as_u64().unwrap_or(37) as u32;
 let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i128;
-let tc = house_timecode(now, &house, tz, tai); // 13:53:20:08
+// À la cadence du flux qu'il date : 1080i50 ou 1080p50 → 25 ; 1080i59.94 → 29,97.
+let tc = house_timecode(now, &house, TcRate::of_rate((50, 1)), tz, tai); // 13:53:20:08
 ```
+
+Il n'y a pas de cadence propre au site : le timecode maison est une heure, que chaque flux compte
+à sa cadence. Le format (720p50, 1080i50, 2160p50…) est celui de chaque flux ; la synchro (PTP,
+référence) est commune.
 
 - Aux cadences entières (25, 30, 24), c'est l'heure du jour comptée en images.
 - En 29,97 et 23,98, le timecode compte les images depuis le **recalage quotidien** (SMPTE ST
   2059-1), en drop frame si réglé ; leurs instants sont alignés sur l'époque PTP.
-- *Réglages › Matériel › Horloge* compare le timecode de chaque entrée SDI à celui de la maison.
+- *Réglages › Matériel › Synchro* compare le timecode de chaque entrée SDI à celui de la maison,
+  compté à la cadence de l'entrée.
 
 ## Les flux vidéo : MXL
 
@@ -229,7 +235,7 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
 - **Calage image/son (ST 2110)** : l'image et le son restent calés comme l'appli les a écrits
   dans MXL (son posé à l'instant de l'image, `last_frame_audio_index`). À l'envoi, chaque image
   et chaque bloc de son porte comme horodatage RTP son instant dans MXL plus une avance fixe, la
-  même pour tous les flux (deux images de la cadence maison) ; à la réception, chacun est posé
+  même pour tous les flux (80 ms) ; à la réception, chacun est posé
   dans MXL à l'instant de son horodatage (PTP, ST 2059), pas à son arrivée. Un émetteur sur une
   autre horloge : posé à l'arrivée. Mesuré en boucle (mire et bip coupé, `strata-core test bars
   2110/<vidéo> --audio 2110/<son>` puis `strata-core test sync 2110/<vidéo reçue> 2110/<son

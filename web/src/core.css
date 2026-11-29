@@ -551,3 +551,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-gen-still img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
 .pr .pr-src-lines { margin: 10px 12px 12px; padding-top: 8px; border-top: 1px solid var(--pr-line, #262b33); font-size: 11px; color: var(--pr-dim, #8a93a0); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+
+/* Le timecode maison aux deux cadences de diffusion. */
+.core-clock-rates { display: flex; flex-wrap: wrap; gap: 12px 40px; }
+.core-clock-rate { display: flex; flex-direction: column; gap: 2px; }

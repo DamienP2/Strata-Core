@@ -113,7 +113,8 @@ export function St2110Page() {
   const ins = groupsOf(draft.flows, 'input');
   const outs = groupsOf(draft.flows, 'output');
   const ioOf = (id: string) => (io?.io?.active ? io.flows.find((x) => x.id === id)?.io ?? null : null);
-  const house = cap?.house ?? '';
+  // Un flux sans format est en 1080i50.
+  const house = '1080i50';
   const remove = async (group: string, name: string) => {
     if (!(await confirmDialog({ title: t('Delete the flow {name}?', { name }), message: t('Its video, audios and ANC are removed.'), confirm: t('Delete'), danger: true }))) return;
     editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== group)));
@@ -186,8 +187,8 @@ export function St2110Page() {
 /** Sous le titre : les flux conseillés, l'horloge PTP, la redondance 2022-7. */
 function Header({ cap, clock, redundant, flows, ioOf }: { cap: Capacity | null; clock: ClockState | null; redundant: boolean; flows: Flow[]; ioOf: (id: string) => FlowIo | null }) {
   const room = (name?: string | null) => cap?.formats.find((f) => f.name === name)?.total;
-  const house = cap?.house;
-  const uhd = house?.startsWith('1080') ? house.replace('1080', '2160') : null;
+  const house = '1080i50';
+  const uhd = '2160p50';
   const ptp = clock?.ptp;
   // 2022-7 : chaque flux reçu en marche a-t-il ses deux pattes ?
   const running = flows.filter((f) => f.direction === 'input' && f.blue && ioOf(f.id)?.state === 'running');
@@ -664,7 +665,7 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
     });
     onClose();
   };
-  const formats = [{ value: '', label: t('House format') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
+  const formats = [{ value: '', label: '1080i50' }, ...FORMATS.filter((x) => x !== '1080i50').map((x) => ({ value: x, label: x }))];
   return (
     <Modal
       wide
