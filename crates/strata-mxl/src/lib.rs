@@ -293,9 +293,14 @@ impl VideoWriter {
     /// sur l'impair qui suit.
     fn next_index(&mut self, first_field: bool, want: Option<u64>) -> u64 {
         let now = self.inst.get_current_index(&self.rate);
+        // Plus de 2 s d'avance sur l'heure (des images écrites d'affilée après des à-coups, sans
+        // horodatage de la source) : retour à l'heure. Le son suit : il est posé à l'index de
+        // son image (`last_frame_audio_index`).
+        let ahead = 2 * (self.rate.numerator.max(1) as u64) / (self.rate.denominator.max(1) as u64);
         let mut i = match (want, self.last) {
             (Some(w), Some(l)) if w > l => w,
             (Some(w), None) => w,
+            (None, Some(l)) if now <= l && l + 1 > now + ahead => now,
             (_, Some(l)) if now <= l => l + 1,
             _ => now,
         };
@@ -611,22 +616,27 @@ impl AudioWriter {
     }
 
     /// Des échantillons entrelacés posés à partir de l'index `start` (celui d'une image : le son
-    /// reste calé sur elle).
+    /// reste calé sur elle), tel quel : jamais recalé sur l'heure (l'image ne l'est pas non plus,
+    /// et le son doit rester à l'index de son image).
     pub fn write_at(&mut self, start: u64, pcm: &[f32]) -> Result<(), String> {
-        self.next = Some(start);
-        self.write_interleaved(pcm)
+        self.write_from(start, pcm)
     }
 
-    /// Des échantillons entrelacés (`channels` par instant). Posés à la suite des précédents (une
-    /// source qui livre son son par paquets écrit un peu en avance : c'est voulu) ; recalés sur
-    /// maintenant s'ils s'en écartent de plus d'une seconde (source arrêtée puis reprise).
+    /// Des échantillons entrelacés (`channels` par instant), un son sans image. Posés à la suite
+    /// des précédents (une source qui livre son son par paquets écrit un peu en avance : c'est
+    /// voulu) ; recalés sur maintenant s'ils s'en écartent de plus d'une seconde (source arrêtée
+    /// puis reprise).
     pub fn write_interleaved(&mut self, pcm: &[f32]) -> Result<(), String> {
-        let n_total = pcm.len() / self.channels.max(1);
         let now = self.inst.get_current_index(&AUDIO_RATIONAL);
         let start = match self.next {
             Some(n) if n.abs_diff(now) < AUDIO_RATE as u64 => n,
             _ => now,
         };
+        self.write_from(start, pcm)
+    }
+
+    fn write_from(&mut self, start: u64, pcm: &[f32]) -> Result<(), String> {
+        let n_total = pcm.len() / self.channels.max(1);
         let mut done = 0;
         while done < n_total {
             let n = (n_total - done).min(self.max);

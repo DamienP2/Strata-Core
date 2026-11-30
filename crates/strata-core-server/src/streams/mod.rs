@@ -3,7 +3,8 @@
 //! - **Entrées** (SRT, RTMP, RTSP, HLS, UDP/RTP en TS, RIST, directs YouTube lus par yt-dlp) : décodées par ffmpeg, écrites en MXL
 //!   (`stream-in/<id>` : l'image en v210 ; `stream-in/<id>/audio` : le son, float32 48 kHz). Les
 //!   applis les lisent comme une entrée SDI. Le flux d'origine est aussi remis tel quel en local
-//!   (TS sur `udp://127.0.0.1:<port>`) pour une appli qui enregistre ou relaie sans décoder.
+//!   (TS sur `tcp://127.0.0.1:<port>`, une copie pour chaque appli) pour une appli qui enregistre
+//!   ou relaie sans décoder.
 //! - **Destinations** (les sorties) : chacune indépendante. Le Core lit un flux MXL (celui qu'une
 //!   appli écrit, `stream-out/<id>`, ou une entrée du serveur), l'encode (GPU si possible) et
 //!   l'envoie à une adresse (RTMP(S), SRT, UDP, RIST, HLS ou lecteur HTML5 servis par le Core).
@@ -14,6 +15,7 @@
 pub mod api;
 pub mod engine;
 pub mod epg;
+pub mod fanout;
 pub mod ffmpeg;
 pub mod hls;
 pub mod live;
@@ -37,7 +39,8 @@ pub struct InputCfg {
     /// dans son format d'origine (sa taille, sa cadence, son balayage).
     #[serde(skip_serializing)]
     pub format: String,
-    /// Le flux d'origine remis en local (`udp://127.0.0.1:<relay_port>`, en TS) : toujours (une
+    /// Le flux d'origine remis en local (`tcp://127.0.0.1:<relay_port>`, en TS, à chaque appli qui
+    /// s'y connecte) : toujours (une
     /// appli enregistre ou relaie une entrée réseau telle qu'elle est reçue, sans la décoder).
     /// Gardé dans le fichier pour les anciennes versions ; mis à vrai au chargement.
     pub relay: bool,

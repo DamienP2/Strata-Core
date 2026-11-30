@@ -543,11 +543,34 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
 /// la gigue du réseau et du décodeur.
 const JITTER_MS: u64 = 300;
 
+/// Le format d'une entrée vu la dernière fois (`streams-formats.json`).
+fn known_format(path: &std::path::Path, id: &str) -> Option<Video> {
+    let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let f = &all[id];
+    let n = |k: &str| f[k].as_u64().map(|x| x as u32);
+    let v = Video { width: n("width")?, height: n("height")?, rate: (n("rateNum")?, n("rateDen")?.max(1)), interlaced: f["interlaced"].as_bool()? };
+    (v.width > 0 && v.height > 0 && v.rate.0 > 0).then_some(v)
+}
+
+/// Garde le format d'une entrée pour son prochain départ.
+fn remember_format(path: &std::path::Path, id: &str, v: &Video) {
+    let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    all[id] = serde_json::json!({ "width": v.width, "height": v.height, "rateNum": v.rate.0, "rateDen": v.rate.1, "interlaced": v.interlaced });
+    let tmp = path.with_extension("json.new");
+    if std::fs::write(&tmp, all.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
 fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, InputStatus>>) {
     let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
     // Écrite dans le format d'origine de la source (taille, cadence, balayage), dès qu'il est
     // connu : rien n'est mis à l'échelle ni recadencé. En attendant, le noir d'attente.
-    let mut v = env.idle;
+    // Le format vu la dernière fois : la lecture y démarre directement (sinon elle partirait
+    // au noir d'attente puis se relancerait au format de la source, et le relais du flux
+    // d'origine s'interromprait quelques secondes : les applis le croiraient arrêté).
+    let formats = env.hls_dir.parent().and_then(|d| d.parent()).map(|d| d.join("streams-formats.json")).unwrap_or_default();
+    let mut v = known_format(&formats, &c.id).unwrap_or(env.idle);
     set(&|s| s.format = Some(format_name(&v)));
     let vid = strata_mxl::flow_id(&input_flow(&c.id));
     let aid = strata_mxl::flow_id(&audio_of(&input_flow(&c.id)));
@@ -562,6 +585,28 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             return;
         }
     };
+    // Le relais du flux d'origine : servi en TCP à chaque appli qui le veut ; ffmpeg en envoie la
+    // copie sur un port interne (`relayed`, l'entrée vue par ffmpeg).
+    let fanout = if c.relay && c.relay_port != 0 {
+        match super::fanout::Fanout::start(c.relay_port, &c.name) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                tracing::warn!("network input {}: no relay of the original stream ({e})", c.name);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let relayed = {
+        let mut x = c.clone();
+        match &fanout {
+            Some(f) => x.relay_port = f.internal,
+            None => x.relay = false,
+        }
+        x
+    };
+    let c = &relayed;
     let mut audio = true;
     let mut hw = hw_decode(env);
     // L'EPG (flux TS) : demandé à ffmpeg dès qu'il a vu des tables EIT dans la source.
@@ -746,6 +791,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         let mut owed = 0usize;
         let mut last_written: Option<Vec<u8>> = None;
         let mut starving = 0u32;
+        // Les images retenues d'affilée parce que leur son n'était pas encore là.
+        let mut held_for_sound = 0u32;
         let (mut repeated, mut dropped) = (0u64, 0u64);
         // Au démarrage, le décodeur rend d'un coup ce qu'il a lu pendant son analyse de la
         // source : ce trop-plein est jeté d'un seul geste et ne compte pas comme un rattrapage.
@@ -818,26 +865,44 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     }
                     skip_audio(n * 2);
                 }
-                let fresh = match jb.pop_front() {
-                    Some(f) => {
-                        starving = 0;
-                        if let Some(old) = last_written.replace(f) {
-                            let _ = back_tx.send(old);
+                // Le son de la prochaine image pas encore arrivé (une source qui livre son et image
+                // par morceaux séparés : YouTube, HLS) : l'image d'avant repart, et l'image attend
+                // son son, une seconde au plus. Plutôt qu'un silence glissé à sa place et son son
+                // jeté à son arrivée (une micro-coupure).
+                let sound_late = audio && heard.load(Ordering::Relaxed) && !jb.is_empty() && {
+                    let q = queue.lock().unwrap();
+                    q.len() < owed + n * 2
+                };
+                if sound_late && last_written.is_some() && (held_for_sound as f64) < fps {
+                    held_for_sound += 1;
+                } else {
+                    held_for_sound = 0;
+                }
+                let fresh = if held_for_sound > 0 {
+                    repeated += 1;
+                    false
+                } else {
+                    match jb.pop_front() {
+                        Some(f) => {
+                            starving = 0;
+                            if let Some(old) = last_written.replace(f) {
+                                let _ = back_tx.send(old);
+                            }
+                            true
                         }
-                        true
-                    }
-                    None => {
-                        // Plus rien en réserve : l'image d'avant repart (la cadence tient), et
-                        // après une seconde sans image on attend de nouveau la réserve.
-                        if starving == 0 && primed {
-                            target = (target * 3 / 2).min(max_target);
+                        None => {
+                            // Plus rien en réserve : l'image d'avant repart (la cadence tient), et
+                            // après une seconde sans image on attend de nouveau la réserve.
+                            if starving == 0 && primed {
+                                target = (target * 3 / 2).min(max_target);
+                            }
+                            starving += 1;
+                            repeated += 1;
+                            if starving as f64 > fps {
+                                primed = false;
+                            }
+                            false
                         }
-                        starving += 1;
-                        repeated += 1;
-                        if starving as f64 > fps {
-                            primed = false;
-                        }
-                        false
                     }
                 };
                 // Le son de l'image écrite : celui de même rang. Une image répétée (rien n'est
@@ -965,6 +1030,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         }
         // Le format de la source vient d'être connu : le flux MXL est recréé à ce format.
         if reformat {
+            remember_format(&formats, &c.id, &v);
             // L'ancien écrivain lâché d'abord : MXL recrée alors le flux au nouveau format.
             drop(vw.take());
             match env.mxl.video_writer(vid, &c.name, &v) {
@@ -1614,6 +1680,21 @@ fn set_nonblocking(w: &impl std::os::fd::AsRawFd) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_input_starts_in_its_last_format() {
+        let dir = std::env::temp_dir().join(format!("strata-formats-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("streams-formats.json");
+        assert!(known_format(&path, "tf1").is_none());
+        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        remember_format(&path, "tf1", &v);
+        remember_format(&path, "m6", &Video { width: 1280, height: 720, rate: (50, 1), interlaced: false });
+        assert_eq!(known_format(&path, "tf1"), Some(v));
+        assert_eq!(known_format(&path, "m6").map(|v| v.rate), Some((50, 1)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

@@ -352,7 +352,8 @@ ffmpeg) : une appli ne parle jamais SRT ou RTMP, elle lit et écrit des flux MXL
   (`mxlFlow`, v210 en 1080, à la cadence et au balayage de la source par défaut : une source progressive reste progressive ; ou au format réglé) et son son (`audioFlow`, float32
   48 kHz stéréo ; du silence si la source n'en a pas). Le son est calé sur l'image : l'échantillon
   d'une image est à l'instant de son grain. `relay` (si réglé) : le flux d'origine, tel quel, en
-  MPEG-TS sur `udp://127.0.0.1:<port>`, pour enregistrer ou relayer sans décoder.
+  MPEG-TS sur `tcp://127.0.0.1:<port>` (chaque appli qui s'y connecte en reçoit une copie), pour
+  enregistrer ou relayer sans décoder.
 - **Les destinations** : chacune indépendante (un flux, un encodage, une adresse). Une appli
   déclare la sienne, puis écrit son image et son son en MXL ; le Core l'encode (NVENC ou VA-API si
   le serveur a un GPU, sinon x264) et l'envoie. Sans image depuis une seconde : du noir et du

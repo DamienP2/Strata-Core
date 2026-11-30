@@ -72,7 +72,7 @@ fn view(s: &Shared, cfg: &StreamsConfig) -> Value {
             let mut v = serde_json::to_value(&shown).unwrap_or_default();
             v["mxlFlow"] = json!(mxl_id(&input_flow(&i.id)));
             v["audioFlow"] = json!(mxl_id(&audio_of(&input_flow(&i.id))));
-            v["relayUrl"] = if i.relay && i.relay_port != 0 { json!(format!("udp://127.0.0.1:{}", i.relay_port)) } else { Value::Null };
+            v["relayUrl"] = if i.relay && i.relay_port != 0 { json!(format!("tcp://127.0.0.1:{}", i.relay_port)) } else { Value::Null };
             v["status"] = json!(s.streams.input_status(&i.id));
             v
         })
@@ -145,7 +145,7 @@ pub fn shared(s: &crate::state::AppState) -> Value {
                 "name": i.name,
                 "mxlFlow": mxl_id(&input_flow(&i.id)),
                 "audioFlow": mxl_id(&audio_of(&input_flow(&i.id))),
-                "relay": if i.relay && i.relay_port != 0 { json!(format!("udp://127.0.0.1:{}", i.relay_port)) } else { Value::Null },
+                "relay": if i.relay && i.relay_port != 0 { json!(format!("tcp://127.0.0.1:{}", i.relay_port)) } else { Value::Null },
                 "format": st.as_ref().and_then(|x| x.format.clone()),
                 "live": st.as_ref().is_some_and(|x| x.state == super::engine::State::Running),
             })
