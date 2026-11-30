@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Réglages Strata</title>
+<style>
+/*CSS*/
+
+/* ---------- Maquette des réglages unifiés (préfixe mq-) ---------- */
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); padding-bottom: 44px; box-sizing: border-box; }
+.mq-root { height: 100%; }
+
+/* Variante A : un rail d'icônes (le Core, puis chaque appli) devant le menu. */
+.st-side-page.mq-a { grid-template-columns: 60px 240px minmax(0, 1fr); }
+.mq-rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0; background: var(--bg); border-right: 1px solid var(--line); }
+.mq-rail button { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 11px; background: var(--panel-2); color: var(--text-2); cursor: pointer; }
+.mq-rail button:hover { background: var(--panel-3); color: var(--text); }
+.mq-rail button.on { background: var(--accent-soft); color: var(--accent-2); box-shadow: 0 0 0 1px var(--accent) inset; }
+.mq-rail button.on::before { content: ''; position: absolute; left: -10px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--accent); }
+.mq-rail button .st-dot { position: absolute; right: 3px; bottom: 3px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--bg); }
+.mq-rail .mq-core { background: none; color: var(--text); }
+.mq-rail-sep { width: 24px; height: 1px; background: var(--line); margin: 2px 0; }
+.mq-rail .st-spacer { flex: 1; }
+
+/* Variante B : un sélecteur en tête du menu. */
+.mq-scope { position: relative; margin: -6px 0 8px; }
+.mq-scope-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel-2); color: var(--text); cursor: pointer; text-align: left; font: inherit; }
+.mq-scope-btn:hover { border-color: var(--text-3); }
+.mq-scope-btn .core-app-icon { width: 30px; height: 30px; border-radius: 8px; }
+.mq-scope-btn b { display: block; font-size: 13px; }
+.mq-scope-btn small { display: block; font-size: 11px; color: var(--text-3); }
+.mq-scope .st-menu { width: 100%; box-sizing: border-box; }
+.mq-scope .st-menu-item small { margin-left: auto; color: var(--text-3); font-weight: 400; font-size: 11px; }
+
+/* Tête du menu d'une appli */
+.mq-apphead { display: flex; align-items: center; gap: 10px; padding: 0 10px 10px; }
+.mq-apphead .core-app-icon { width: 32px; height: 32px; border-radius: 9px; }
+.mq-apphead b { display: block; font-size: 14px; }
+.mq-apphead small { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); }
+.mq-tag { margin-left: auto; font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 4px; line-height: 15px; }
+
+/* Bandeau « réglage déclaré par l'appli » */
+.mq-declared { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 600; color: var(--text-3); text-transform: none; letter-spacing: 0; margin-left: 8px; }
+.mq-declared svg { width: 11px; height: 11px; }
+
+.mq-note { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text-2); font-size: 12.5px; }
+.mq-note > svg { color: var(--accent-2); flex: none; }
+.mq-note a { color: var(--accent-2); cursor: pointer; text-decoration: none; font-weight: 600; white-space: nowrap; }
+.mq-note .st-spacer { flex: 1; }
+
+.mq-usage { display: flex; flex-direction: column; gap: 6px; }
+.mq-usage-top { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.mq-usage-top b { font-size: 18px; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.mq-bar-track { position: relative; height: 10px; border-radius: 5px; background: var(--panel-3); overflow: hidden; display: flex; }
+.mq-bar-track i { display: block; height: 100%; }
+.mq-bar-track .lim { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); border-radius: 1px; }
+
+.mq-ddbtn { justify-content: space-between; }
+.mq-dd { position: relative; }
+.mq-dd .st-dd-list { position: absolute; top: calc(100% + 4px); left: 0; right: 0; max-width: none; display: none; }
+.mq-dd.open .st-dd-list { display: block; }
+.mq-dd .st-dd-opt small { margin-left: auto; font: 11px var(--mono); color: var(--text-3); }
+.mq-dd .st-dd-opt.off { opacity: .45; }
+
+.mq-limit { display: flex; align-items: center; gap: 12px; }
+.mq-limit input[type='number'] { width: 120px; }
+.mq-limit .st-muted { font-size: 12px; }
+
+.mq-matrix { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mq-matrix th { font-size: 11.5px; font-weight: 600; color: var(--text-2); padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
+.mq-matrix th:first-child { text-align: left; }
+.mq-matrix td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: center; }
+.mq-matrix td:first-child { text-align: left; color: var(--text); }
+.mq-matrix tr.grp td { background: var(--panel-2); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); text-align: left; padding: 6px 8px; }
+.mq-matrix input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.mq-matrix td small { display: block; font-size: 11.5px; color: var(--text-3); }
+
+.mq-servers { display: flex; flex-direction: column; }
+.mq-server { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.mq-server:last-child { border-bottom: 0; }
+.mq-server .core-app-icon { width: 32px; height: 32px; border-radius: 8px; background: var(--panel-3); color: var(--text-2); }
+.mq-server b { display: block; font-size: 13px; }
+.mq-server small { display: block; font-size: 11.5px; color: var(--text-3); font-family: var(--mono); }
+.mq-server .st-spacer { flex: 1; }
+
+.mq-appusers { display: flex; flex-direction: column; }
+.mq-appuser { display: grid; grid-template-columns: 26px 1fr 1.2fr 150px 110px 18px; gap: 12px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
+.mq-appuser:hover { background: var(--panel-2); }
+.mq-appuser:last-child { border-bottom: 0; }
+.mq-appuser .core-app-icon { width: 26px; height: 26px; border-radius: 7px; }
+.mq-appuser .st-mono { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mq-appuser .mq-bar-track { height: 6px; }
+.mq-appuser .num { text-align: right; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.mq-appuser > svg { color: var(--text-3); }
+
+.mq-lib { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.mq-lib .st-card-body { flex-direction: row; align-items: center; gap: 12px; }
+.mq-lib b { display: block; }
+.mq-lib small { color: var(--text-3); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+
+.mq-placeholder { padding: 40px; text-align: center; color: var(--text-3); border: 1px dashed var(--line-2); border-radius: 12px; }
+
+/* Vue « dans l'appli » : le rail de l'appli et son engrenage en bas à gauche. */
+.mq-appview { height: 100%; display: flex; flex-direction: column; }
+.mq-appbody { flex: 1; min-height: 0; display: flex; }
+.mq-arail { width: 52px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.mq-arail button { position: relative; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+.mq-arail button:hover { background: var(--panel-2); color: var(--text); }
+.mq-arail button.on { background: var(--accent-soft); color: var(--accent-2); }
+.mq-arail .st-spacer { flex: 1; }
+.mq-arail .mq-gear { color: var(--text-2); }
+.mq-arail .mq-gear .mq-out { position: absolute; right: 3px; top: 3px; width: 10px; height: 10px; color: var(--accent-2); }
+.mq-appmain { flex: 1; display: grid; place-items: center; background: var(--page-bg); color: var(--text-3); }
+.mq-appmain > div { text-align: center; max-width: 520px; line-height: 1.6; }
+.mq-appmain b { color: var(--text); }
+.mq-pulse { animation: mq-pulse 1.4s ease-in-out infinite; }
+@keyframes mq-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); } 50% { box-shadow: 0 0 0 6px transparent; } }
+.mq-redirect { position: fixed; inset: 0 0 44px 0; display: none; place-items: center; background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: blur(3px); z-index: 30; }
+.mq-redirect.on { display: grid; }
+.mq-redirect > div { padding: 18px 22px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: var(--shadow-float); display: flex; gap: 12px; align-items: center; font-size: 13px; }
+.mq-redirect code { font: 12px var(--mono); color: var(--accent-2); }
+
+/* Barre de la maquette (hors produit) */
+.mq-ctl { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 14px; background: #050608; border-top: 1px solid #23262f; color: #c9ccd6; font: 12px Inter, system-ui, sans-serif; z-index: 40; }
+.mq-ctl b { color: #fff; font-weight: 600; }
+.mq-ctl .seg { display: inline-flex; border: 1px solid #2b2f3a; border-radius: 7px; overflow: hidden; }
+.mq-ctl .seg button { border: 0; background: #12141a; color: #aab; padding: 5px 11px; cursor: pointer; font: inherit; border-right: 1px solid #2b2f3a; }
+.mq-ctl .seg button:last-child { border-right: 0; }
+.mq-ctl .seg button.on { background: #2b3350; color: #fff; }
+.mq-ctl .sp { flex: 1; }
+.mq-ctl .hint { color: #8a8fa3; }
+</style>
+</head>
+<body>
+<div class="mq-root" id="root"></div>
+<div class="mq-redirect" id="redirect"></div>
+<div class="mq-ctl" id="ctl"></div>
+<div id="st-tip" class="st-tip" role="tooltip"></div>
+<script>
+const ICONS = /*ICONS*/{};
+const F_PATH = '/*F*/';
+const ic = (n, s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const F = (s = 22) => `<svg viewBox="93.8 -0.2 52.3 52.95" width="${s}" height="${s}" aria-hidden="true"><path fill="currentColor" d="${F_PATH}"/></svg>`;
+
+// ---------- Données de la maquette ----------
+const GROUPS = ['Réalisation', 'Rédaction web', 'Technique', 'Invités'];
+const VOLUMES = [
+  { mount: '/', fs: 'ext4', dev: '/dev/nvme0n1p2', total: 480, free: 391, label: 'Disque système' },
+  { mount: '/srv/media', fs: 'xfs', dev: '/dev/md0', total: 7300, free: 4680, label: 'Grappe média' },
+];
+const SERVERS = [
+  { id: 'nas', name: 'NAS rédaction', kind: 'Partage SMB', addr: '//nas-redac/clips', icon: 'hard-drive', used: ['LiveCut › Envois de clips'] },
+  { id: 'sftp', name: 'Archives', kind: 'SFTP', addr: 'sftp://archives.local/strata', icon: 'server', used: ['Sauvegardes du Core', 'LiveCut › Envois de clips'] },
+  { id: 'web', name: 'Médiathèque web', kind: 'WebDAV', addr: 'https://media.local/dav/', icon: 'globe', used: [] },
+];
+const CORE_DESTS = ['YouTube · chaîne principale', 'Facebook · page', 'Encodeur régie (SRT)', 'Twitch'];
+
+const APPS = [
+  {
+    id: 'livecut', name: 'Strata LiveCut', short: 'LiveCut', icon: 'scissors', state: 'ok', version: '0.1.5', cpu: '6 %', mem: '1,2 Go', since: '3 j 4 h',
+    perms: [
+      ['Enregistrements', [['Voir les sources et le direct', [1, 1, 1, 1]], ['Programmer des enregistrements', [1, 0, 1, 0]], ['Vider une boucle', [0, 0, 1, 0]]]],
+      ['Clips', [['Créer des clips', [1, 1, 0, 0]], ['Partager des clips', [1, 1, 0, 0]], ['Envoyer vers un serveur de stockage', [1, 1, 0, 0]], ['Supprimer les clips des autres', [1, 0, 0, 0]]]],
+    ],
+    scopes: 'sources',
+    storage: [
+      { id: 'loops', name: 'Enregistrements', sub: 'Les boucles des sources et ce que les créneaux programmés ont enregistré.', icon: 'radio', local: true, vol: '/srv/media', used: 2140, limit: 4000, keep: ['Garder les enregistrements programmés', '30 jours'] },
+      { id: 'clips', name: 'Clips', sub: 'Les clips fabriqués, avant et après leur envoi.', icon: 'film', local: true, vol: '/srv/media', used: 386, limit: 1000, keep: ['Garder les clips', '90 jours'] },
+    ],
+    sends: { title: 'Envois de clips', on: ['nas', 'sftp'] },
+    own: [
+      { id: 'lecture', name: 'Lecture', icon: 'monitor-play' },
+      { id: 'garde', name: 'Garde-fou', icon: 'gauge' },
+    ],
+  },
+  {
+    id: 'restream', name: 'Strata Restream', short: 'Restream', icon: 'radio', state: 'ok', version: '0.1.1', cpu: '11 %', mem: '640 Mo', since: '3 j 4 h',
+    perms: [['Diffusion', [['Voir les sources', [1, 1, 1, 0]], ['Lancer et arrêter un live', [1, 1, 0, 0]], ['Créer une destination ponctuelle', [1, 0, 0, 0]]]]],
+    scopes: 'sources',
+    storage: [],
+    own: [{ id: 'diffusion', name: 'Diffusion', icon: 'cast' }],
+  },
+  {
+    id: 'probe', name: 'Strata Probe', short: 'Probe', icon: 'activity', state: 'warn', version: '0.1.4', cpu: '3 %', mem: '310 Mo', since: '2 h',
+    perms: [['Analyse', [['Utiliser la sonde', [1, 1, 1, 1]], ['Utiliser le générateur', [1, 0, 1, 0]], ['Envoyer une mire vers une destination', [0, 0, 1, 0]]]]],
+    scopes: null,
+    storage: [{ id: 'captures', name: 'Captures', sub: 'Images et extraits enregistrés depuis la sonde.', icon: 'camera', local: false, vol: '/', used: 2.4, limit: 20, keep: ['Garder les captures', '7 jours'] }],
+    own: [{ id: 'sonde', name: 'Sonde', icon: 'activity' }],
+  },
+];
+
+// ---------- État ----------
+const S = { variant: 'A', theme: 'dark', view: 'settings', scope: 'core', page: 'disques', menu: false, dd: null };
+const app = () => APPS.find((a) => a.id === S.scope);
+const go = (scope, page) => { S.scope = scope; S.page = page; S.menu = false; S.dd = null; S.view = 'settings'; render(); document.querySelector('.st-page-main')?.scrollTo(0, 0); };
+const fmt = (go) => (go >= 1000 ? `${(go / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} To` : `${go.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go`);
+const appColor = { livecut: 'var(--accent)', restream: '#22c3a6', probe: '#e0a63a' };
+
+// ---------- Morceaux ----------
+const item = (icon, label, on, act, extra = '') => `<div class="st-side-item ${on ? 'on' : ''}" role="link" tabindex="0" data-act="${act}">${ic(icon)}<span class="st-grow">${label}</span>${extra}</div>`;
+const section = (title, extra = '') => `<div class="st-side-section"><span class="st-grow">${title}</span>${extra}</div>`;
+const card = (icon, title, body, head = '') => `<section class="st-card"><header>${ic(icon)}<h2>${title}</h2><div class="st-spacer"></div>${head}</header><div class="st-card-body">${body}</div></section>`;
+const field = (label, inner, hint = '') => `<label class="st-field"><span class="st-field-label">${label}</span>${inner}${hint ? `<span class="st-field-hint">${hint}</span>` : ''}</label>`;
+const declared = (a) => `<span class="mq-declared" data-tip="Réglage déclaré par ${a.short} et affiché par le Core">${ic('puzzle')}${a.short}</span>`;
+const head = (title, sub, right = '') => `<div class="st-page-head"><div><h1>${title}</h1>${sub ? `<p class="st-muted">${sub}</p>` : ''}</div><div class="st-spacer"></div>${right}</div>`;
+const dd = (id, label, detail, opts) => `<div class="mq-dd ${S.dd === id ? 'open' : ''}"><button type="button" class="st-dd-btn mq-ddbtn" data-dd="${id}"><span class="st-dd-label">${label}</span>${detail ? `<span class="st-dd-detail">${detail}</span>` : ''}${ic('chevron-down', 14)}</button><div class="st-dd-list rich">${opts}</div></div>`;
+const switchEl = (label, on) => `<label class="st-switch"><input type="checkbox" ${on ? 'checked' : ''}>${label}</label>`;
+
+// ---------- Menu de gauche ----------
+function coreNav() {
+  const p = S.page;
+  const lib = S.variant === 'B' ? `${section('Applis')}${item('layout-grid', 'Bibliothèque', p === 'bibliotheque', 'core:bibliotheque', `<span class="st-count">${APPS.length}</span>`)}` : '';
+  return `
+  <div>${section('Ce serveur')}
+    ${item('layout-dashboard', 'Vue d’ensemble', p === 'serveur', 'core:serveur')}
+    ${item('globe', 'Nom et adresses', p === 'adresses', 'core:adresses')}
+    ${item('lock', 'HTTPS', p === 'https', 'core:https')}
+    ${item('server', 'Serveurs', p === 'serveurs', 'core:serveurs')}
+    ${item('toggle-right', 'Fonctions', p === 'fonctions', 'core:fonctions')}
+    ${item('cloud-download', 'Mises à jour', p === 'maj', 'core:maj')}
+    ${item('archive', 'Sauvegardes', p === 'sauvegardes', 'core:sauvegardes')}
+  </div>
+  <div>${section('Stockage')}
+    ${item('disc', 'Disques', p === 'disques', 'core:disques')}
+    ${item('hard-drive', 'Serveurs de stockage', p === 'stockage', 'core:stockage', `<span class="st-count">${SERVERS.length}</span>`)}
+  </div>
+  ${lib ? `<div>${lib}</div>` : ''}
+  <div>${section('Sources')}${['SDI', 'ST 2110', 'NDI', 'Flux réseau', 'Dante'].map((n, i) => item(['monitor-play', 'waves', 'radio', 'cast', 'audio-lines'][i], n, false, 'core:x')).join('')}</div>
+  <div>${section('Destinations')}${['SDI', 'ST 2110', 'NDI', 'Flux réseau', 'Dante'].map((n, i) => item(['monitor-play', 'waves', 'radio', 'cast', 'audio-lines'][i], n, false, 'core:x')).join('')}</div>
+  <div>${section('Matériel et synchro')}${[['monitor-play', 'Cartes SDI'], ['ethernet-port', 'Réseau'], ['gpu', 'GPU'], ['clock', 'Synchro']].map(([i, n]) => item(i, n, false, 'core:x')).join('')}</div>
+  <div>${section('Santé')}${[['activity', 'Ressources'], ['scroll-text', 'Journal'], ['bell-ring', 'Alertes'], ['network', 'SNMP']].map(([i, n]) => item(i, n, false, 'core:x')).join('')}</div>
+  <div>${section('Personnes')}${[['users', 'Utilisateurs'], ['users-round', 'Groupes'], ['key-round', 'Annuaire']].map(([i, n]) => item(i, n, false, 'core:x')).join('')}</div>`;
+}
+
+function appNav(a, withHead) {
+  const p = S.page;
+  return `
+  ${withHead ? '' : '<!--'}<div class="mq-apphead"><span class="core-app-icon">${ic(a.icon, 18)}</span><div><b>${a.name}</b><small><span class="st-dot ${a.state}"></span>${a.state === 'ok' ? 'En marche' : 'Redémarrée il y a 2 h'} · ${a.version}</small></div></div>${withHead ? '' : '-->'}
+  <div>${section('Commun à toutes les applis')}
+    ${item('layout-dashboard', 'Vue d’ensemble', p === 'apercu', `${a.id}:apercu`)}
+    ${item('shield-check', 'Accès et droits', p === 'acces', `${a.id}:acces`)}
+    ${a.storage.length || a.sends ? item('hard-drive', 'Stockage', p === 'stockage', `${a.id}:stockage`) : ''}
+  </div>
+  <div>${section(`Propre à ${a.short}`, `<span class="mq-tag" data-tip="Sections déclarées par l’appli, affichées par le Core avec ses composants">déclaré</span>`)}
+    ${a.own.map((o) => item(o.icon, o.name, p === o.id, `${a.id}:${o.id}`)).join('')}
+  </div>
+  <div style="margin-top:auto;padding-top:16px">${item('external-link', `Ouvrir ${a.short}`, false, `open:${a.id}`)}</div>`;
+}
+
+function scopeSelector() {
+  const a = app();
+  const cur = a ? `<span class="core-app-icon">${ic(a.icon, 16)}</span><span class="st-grow"><b>${a.name}</b><small>Réglages de l’appli</small></span>` : `<span class="core-app-icon">${F(16)}</span><span class="st-grow"><b>Strata Core</b><small>Réglages du serveur</small></span>`;
+  return `<div class="mq-scope"><button type="button" class="mq-scope-btn" data-act="menu">${cur}${ic('chevrons-up-down', 14)}</button>
+  ${S.menu ? `<div class="st-menu">
+    <button class="st-menu-item" data-act="core:disques">${F(16)} Strata Core <small>serveur</small></button>
+    <div class="st-menu-sep"></div><div class="st-menu-note">Applis installées</div>
+    ${APPS.map((x) => `<button class="st-menu-item" data-act="${x.id}:apercu">${ic(x.icon)} ${x.name} <small><span class="st-dot ${x.state}"></span> ${x.version}</small></button>`).join('')}
+    <div class="st-menu-sep"></div>
+    <button class="st-menu-item" data-act="core:bibliotheque">${ic('layout-grid')} Bibliothèque <small>installer</small></button>
+  </div>` : ''}</div>`;
+}
+
+function rail() {
+  return `<aside class="mq-rail">
+    <button class="mq-core ${S.scope === 'core' && S.page !== 'bibliotheque' ? 'on' : ''}" data-act="core:disques" data-tip="Strata Core · réglages du serveur">${F(22)}</button>
+    <div class="mq-rail-sep"></div>
+    ${APPS.map((a) => `<button class="${S.scope === a.id ? 'on' : ''}" data-act="${a.id}:apercu" data-tip="${a.name} · ${a.version}">${ic(a.icon, 19)}<span class="st-dot ${a.state}"></span></button>`).join('')}
+    <div class="mq-rail-sep"></div>
+    <button class="${S.page === 'bibliotheque' ? 'on' : ''}" data-act="core:bibliotheque" data-tip="Bibliothèque : installer une appli">${ic('plus', 18)}</button>
+  </aside>`;
+}
+
+// ---------- Pages du Core ----------
+function coreDisques() {
+  const spaces = APPS.flatMap((a) => a.storage.map((s) => ({ a, s })));
+  const vol = (v) => {
+    const mine = spaces.filter((x) => x.s.vol === v.mount);
+    const others = v.total - v.free - mine.reduce((n, x) => n + x.s.used, 0) - (v.mount === '/' ? 0.3 : 0);
+    const segs = [...mine.map((x) => `<i style="width:${(x.s.used / v.total) * 100}%;background:${appColor[x.a.id]}" title="${x.a.short} · ${x.s.name} · ${fmt(x.s.used)}"></i>`), `<i class="others" style="width:${(others / v.total) * 100}%"></i>`].join('');
+    const legend = [...mine.map((x) => `<span><i style="background:${appColor[x.a.id]}"></i>${x.a.short} · ${x.s.name} <b>${fmt(x.s.used)}</b></span>`), `<span><i class="others"></i>Système et autres fichiers <b>${fmt(Math.max(0, others))}</b></span>`, `<span><i class="free"></i>Libre <b>${fmt(v.free)}</b></span>`].join('');
+    return `<section class="st-card"><header>${ic('hard-drive')}<h2><span class="st-mono">${v.mount}</span><span class="st-badge ${v.mount === '/srv/media' ? 'accent' : ''}">${v.label}</span></h2><div class="st-spacer"></div><span class="st-muted st-mono">${v.dev} · ${v.fs}</span></header>
+      <div class="st-card-body"><div class="core-disk-bar">${segs}</div><div class="core-disk-legend">${legend}<span class="st-spacer"></span><span class="st-muted">${fmt(v.total - v.free)} utilisés sur ${fmt(v.total)}</span></div>
+      <div class="core-disk-phys"><span>${v.mount === '/' ? 'Disque nvme0n1 · 512 Go' : 'RAID 6 · 4 disques de 2,4 To'}</span><span class="st-muted">Tout le disque est utilisé.</span></div></div></section>`;
+  };
+  const rows = spaces.map(({ a, s }) => {
+    const pct = Math.min(100, (s.used / s.limit) * 100);
+    return `<div class="mq-appuser" data-act="${a.id}:stockage"><span class="core-app-icon">${ic(a.icon, 14)}</span><span><b>${a.short}</b> · ${s.name}</span><span class="st-mono">${s.vol === '/' ? '/var/lib/strata/apps' : `${s.vol}/strata`}/${a.id}/${s.id}</span><span class="mq-bar-track"><i style="width:${pct}%;background:${appColor[a.id]}"></i></span><span class="num">${fmt(s.used)} / ${fmt(s.limit)}</span>${ic('chevron-right', 14)}</div>`;
+  }).join('');
+  return `${head('Disques', 'Les volumes de ce serveur et ce qui prend leur place. Le Core crée les dossiers des applis et leur donne une limite.')}
+    ${VOLUMES.map(vol).join('')}
+    ${card('folder-lock', 'Dossiers des applis', `<div class="mq-appusers">${rows}</div><span class="st-field-hint">Une appli n’écrit que dans les dossiers que le Core lui a donnés. Cliquer une ligne ouvre le stockage de l’appli.</span>`)}`;
+}
+
+function coreStockage() {
+  return `${head('Serveurs de stockage', 'NAS, SFTP, FTP, WebDAV ou dossier de ce serveur. Les sauvegardes du Core et les applis peuvent y envoyer des fichiers ; le Core fait la copie.', `<button class="st-btn primary">${ic('plus')} Nouveau serveur de stockage</button>`)}
+    ${card('hard-drive', 'Serveurs', `<div class="mq-servers">${SERVERS.map((s) => `<div class="mq-server"><span class="core-app-icon">${ic(s.icon, 16)}</span><div><b>${s.name} <span class="st-badge">${s.kind}</span></b><small>${s.addr}</small></div><div class="st-spacer"></div>
+      <div class="core-chips">${s.used.length ? s.used.map((u) => `<span class="st-badge accent">${u}</span>`).join('') : '<span class="st-muted" style="font-size:12px">Utilisé par personne</span>'}</div><span class="st-dot ok"></span><button class="st-btn small ghost">${ic('pencil', 14)}</button></div>`).join('')}</div>`)}`;
+}
+
+function coreBibliotheque() {
+  return `${head('Bibliothèque', 'Les applis installées sur ce serveur et celles qu’on peut ajouter.')}
+    <div class="mq-lib">${APPS.map((a) => `<section class="st-card"><div class="st-card-body"><span class="core-app-icon">${ic(a.icon, 18)}</span><div class="st-grow"><b>${a.name}</b><small><span class="st-dot ${a.state}"></span>${a.version}</small></div><button class="st-btn small" data-act="${a.id}:apercu">${ic('settings', 14)} Réglages</button></div></section>`).join('')}
+    <section class="st-card"><div class="st-card-body"><span class="core-app-icon" style="background:var(--panel-3);color:var(--text-2)">${ic('presentation', 18)}</span><div class="st-grow"><b>Strata CG</b><small>Pas installée</small></div><button class="st-btn small primary">${ic('download', 14)} Installer</button></div></section></div>`;
+}
+
+// ---------- Pages d'une appli ----------
+function appApercu(a) {
+  return `<div class="core-apphead"><span class="core-app-icon big">${ic(a.icon, 26)}</span><div><h1>${a.name}</h1><p class="st-muted st-mono">https://${a.id}.regie-b.local/</p></div><div class="st-spacer"></div><button class="st-btn" data-act="open:${a.id}">${ic('external-link')} Ouvrir</button></div>
+    ${card('server', 'Service', `<div class="core-service"><span class="st-badge ${a.state === 'ok' ? 'ok' : 'warn'}">${a.state === 'ok' ? 'En marche' : 'Redémarrée'}</span><span class="st-muted">depuis ${a.since} · processeur ${a.cpu} · mémoire ${a.mem}</span><div class="st-spacer"></div>${switchEl('Active', true)}<button class="st-btn small">${ic('rotate-ccw', 14)} Redémarrer</button></div>`)}
+    ${card('cloud', 'Version et mises à jour', `<div class="st-grid">${field('Version installée', `<input readonly value="${a.version}">`)}${field('Dernière version', `<input readonly value="${a.version}">`, 'À jour · vérifié il y a 1 h')}${field('Versions du Core acceptées', '<input readonly value="&gt;=0.5, &lt;1">')}</div>`)}
+    ${card('scroll-text', 'Journal', `<div class="core-log" style="height:140px"><div class="core-log-line"><span class="core-log-t">09:12:04</span><span>listening on 127.0.0.1:8101</span></div><div class="core-log-line core"><span class="core-log-t">09:12:04</span><span>Core : dossiers donnés (enregistrements, clips), limites envoyées</span></div><div class="core-log-line"><span class="core-log-t">09:12:05</span><span>3 sources du Core, 2 enregistrements programmés</span></div></div>`)}
+    ${card('trash', 'Désinstaller', `<div class="core-service"><span class="st-muted">Ses données et ses dossiers sont gardés, sauf si vous demandez le contraire.</span><div class="st-spacer"></div><button class="st-btn danger">${ic('trash', 14)} Désinstaller</button></div>`)}`;
+}
+
+function appAcces(a) {
+  const matrix = a.perms.map(([g, rows]) => `<tr class="grp"><td colspan="${GROUPS.length + 1}">${g}</td></tr>${rows.map(([n, v]) => `<tr><td>${n}</td>${v.map((x) => `<td><input type="checkbox" ${x ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}`).join('');
+  const scope = a.scopes ? card('monitor-play', 'Sources visibles', `<table class="mq-matrix"><thead><tr><th>Source du Core</th>${GROUPS.map((g) => `<th>${g}</th>`).join('')}</tr></thead><tbody>
+      ${[['France 24 (direct)', 'Flux réseau · HLS'], ['Plateau A', 'SDI · entrée 1'], ['Caméra tourelle', 'NDI']].map(([n, k], i) => `<tr><td>${n}<small>${k}</small></td>${GROUPS.map((_, j) => `<td><input type="checkbox" ${(i + j) % 3 !== 2 ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}
+    </tbody></table><span class="st-field-hint">Les sources viennent du Core : ${a.short} les déclare comme périmètre de ses droits, le Core les liste.</span>`) : '';
+  return `${head('Accès et droits', `Qui voit ${a.short} dans le cockpit et ce que chaque groupe du Core peut y faire. Les comptes et les groupes se gèrent dans Strata Core › Personnes.`)}
+    ${card('eye', 'Qui voit l’appli', `<div class="core-chips">${GROUPS.map((g, i) => `<button class="core-chip ${i < 3 ? 'on' : ''}">${g}</button>`).join('')}</div><span class="st-field-hint">Les administrateurs du serveur la voient toujours.</span>`)}
+    ${card('key-round', `Droits${declared(a)}`, `<table class="mq-matrix"><thead><tr><th>Droit</th>${GROUPS.map((g) => `<th>${g}</th>`).join('')}</tr></thead><tbody>${matrix}</tbody></table><span class="st-field-hint">La liste des droits est déclarée par l’appli ; le Core l’affiche et transmet à l’appli ceux de la personne connectée.</span>`)}
+    ${scope}`;
+}
+
+function spaceCard(a, s) {
+  const pct = Math.min(100, (s.used / s.limit) * 100);
+  const v = VOLUMES.find((x) => x.mount === s.vol);
+  const folder = `${s.vol === '/' ? '/var/lib/strata/apps' : `${s.vol}/strata`}/${a.id}/${s.id}`;
+  const opts = `<div><div class="st-dd-group">Disques de ce serveur</div>${VOLUMES.map((x) => `<div class="st-dd-opt ${x.mount === s.vol ? 'on' : ''}">${ic(x.mount === s.vol ? 'check' : 'disc', 14)}${x.mount} <small>${fmt(x.free)} libres</small></div>`).join('')}</div>
+    <div><div class="st-dd-group">Serveurs de stockage</div>${SERVERS.map((x) => `<div class="st-dd-opt ${s.local ? 'off' : ''}">${ic(x.icon, 14)}${x.name} <small>${s.local ? 'disque local seulement' : x.kind}</small></div>`).join('')}</div>`;
+  return `<section class="st-card"><header>${ic(s.icon)}<h2>${s.name}</h2>${s.local ? '<span class="st-badge" data-tip="L’appli écrit en continu : un disque de ce serveur est demandé">Disque local</span>' : ''}<div class="st-spacer"></div><span class="st-muted">${fmt(s.used)} sur ${fmt(s.limit)}</span></header>
+    <div class="st-card-body">
+      <span class="st-muted" style="font-size:12.5px">${s.sub}</span>
+      <div class="mq-usage"><div class="mq-bar-track"><i style="width:${pct}%;background:${appColor[a.id]}"></i></div></div>
+      <div class="st-grid two">
+        ${field('Emplacement', dd(`${a.id}-${s.id}`, s.vol === '/' ? 'Disque système' : `${s.vol}`, `${fmt(v.free)} libres`, opts), `Dossier donné par le Core : <span class="st-mono">${folder}</span>`)}
+        ${field('Limite', `<div class="mq-limit">${switchEl('Limiter', true)}<input type="number" value="${s.limit}"><span class="st-muted">Go</span></div>`, `Au-delà, ${a.short} libère sa place (les plus anciens fichiers d’abord).`)}
+      </div>
+      ${s.keep ? `<div class="st-grid two">${field(`${s.keep[0]}${declared(a)}`, dd(`${a.id}-${s.id}-keep`, s.keep[1], '', `<div>${['Toujours', '7 jours', '30 jours', '90 jours', '1 an'].map((k) => `<div class="st-dd-opt ${k === s.keep[1] ? 'on' : ''}">${k}</div>`).join('')}</div>`))}</div>` : ''}
+    </div></section>`;
+}
+
+function appStockage(a) {
+  const sends = a.sends ? `<section class="st-card"><header>${ic('upload')}<h2>${a.sends.title}</h2><div class="st-spacer"></div><button class="st-btn small" data-act="core:stockage">${ic('settings', 14)} Gérer les serveurs de stockage</button></header>
+    <div class="st-card-body"><span class="st-muted" style="font-size:12.5px">Les serveurs de stockage du Core vers lesquels ${a.short} peut envoyer. ${a.short} confie le fichier au Core, qui fait la copie et donne la progression.</span>
+    <div class="mq-servers">${SERVERS.map((s) => `<div class="mq-server"><span class="core-app-icon">${ic(s.icon, 16)}</span><div><b>${s.name} <span class="st-badge">${s.kind}</span></b><small>${s.addr}</small></div><div class="st-spacer"></div>${switchEl('Permis', a.sends.on.includes(s.id))}</div>`).join('')}</div></div></section>` : '';
+  return `${head('Stockage', `Où ${a.short} a le droit d’écrire, et combien.`)}
+    <div class="mq-note">${ic('info')}<span>Les disques du serveur, leurs volumes et leur extension se gèrent dans Strata Core.</span><span class="st-spacer"></span><a data-act="core:disques">Strata Core › Disques ${ic('arrow-right', 13)}</a></div>
+    ${a.storage.map((s) => spaceCard(a, s)).join('')}
+    ${sends}`;
+}
+
+function appOwn(a, id) {
+  const o = a.own.find((x) => x.id === id);
+  let body = '';
+  if (id === 'lecture') body = card('monitor-play', `Live montré dans l’appli${declared(a)}`, `<div class="st-grid two">${field('Retard derrière la source', dd('lc-delay', 'Aucun', '≈ 7 s', '<div><div class="st-dd-opt on">Aucun</div><div class="st-dd-opt">+ 5 s</div><div class="st-dd-opt">+ 10 s</div></div>'), 'Plus de retard : moins de pauses quand le réseau est irrégulier.')}${field('Live dans l’appli', switchEl('Montré', true))}</div>`);
+  if (id === 'garde') body = card('gauge', `Garde-fou des ressources${declared(a)}`, `<span class="st-muted" style="font-size:12.5px">Un enregistrement lancé à la main est refusé s’il emmène le serveur au-delà de ces limites ; ce qui tourne déjà continue.</span><div class="st-grid">${field('Processeur', '<div class="mq-limit"><input type="number" value="85"><span class="st-muted">%</span></div>')}${field('Mémoire', '<div class="mq-limit"><input type="number" value="90"><span class="st-muted">%</span></div>')}${field('Débit des flux', '<div class="mq-limit"><input type="number" value="0"><span class="st-muted">Mb/s</span></div>', '0 : pas de limite.')}</div>`);
+  if (id === 'diffusion') body = card('cast', `Destinations du Core utilisées${declared(a)}`, `<span class="st-muted" style="font-size:12.5px">Les destinations (RTMP, SRT…) sont celles du Core : Restream n’en garde plus de liste à lui.</span><div class="mq-servers">${CORE_DESTS.map((d, i) => `<div class="mq-server"><span class="core-app-icon">${ic('cast', 16)}</span><div><b>${d}</b><small>Strata Core › Destinations › Flux réseau</small></div><div class="st-spacer"></div>${switchEl('Utilisable', i !== 3)}</div>`).join('')}</div>`)
+    + card('key-round', `Clés de diffusion${declared(a)}`, `${field('Clé du flux', dd('rs-key', 'Donnée à chaque live', '', '<div><div class="st-dd-opt on">Donnée à chaque live</div><div class="st-dd-opt">Fixe (réglée dans le Core)</div></div>'))}`);
+  if (id === 'sonde') body = card('activity', `Sonde${declared(a)}`, `<div class="st-grid two">${field('Historique gardé', dd('pb-h', '24 heures', '', '<div><div class="st-dd-opt">1 heure</div><div class="st-dd-opt on">24 heures</div><div class="st-dd-opt">7 jours</div></div>'))}${field('Sous-titres', switchEl('Décodés et incrustés', true))}</div>`);
+  return `${head(o.name, `Réglages propres à ${a.short}. ${a.short} décrit ces champs ; le Core les affiche avec ses composants et les lui renvoie.`)}${body}`;
+}
+
+function page() {
+  const a = app();
+  if (!a) {
+    if (S.page === 'disques') return coreDisques();
+    if (S.page === 'stockage') return coreStockage();
+    if (S.page === 'bibliotheque') return coreBibliotheque();
+    return `${head('Page existante', '')}<div class="mq-placeholder">Cette page du Core ne change pas.</div>`;
+  }
+  if (S.page === 'apercu') return appApercu(a);
+  if (S.page === 'acces') return appAcces(a);
+  if (S.page === 'stockage') return appStockage(a);
+  return appOwn(a, S.page);
+}
+
+// ---------- Vues ----------
+const topbar = (module, gearOn = true) => `<nav class="st-topbar"><div class="st-launcher"><button type="button" class="st-launcher-btn" title="Applis">${ic('grid-3x3')}</button></div>
+  <div class="st-brand"><span class="st-brand-lockup">${F(24)}<span class="st-brand-name">Strata</span><span class="st-brand-module">${module}</span></span></div><div class="st-spacer"></div>
+  <button type="button" class="st-help" title="Aide">${ic('circle-question-mark')}</button>
+  ${gearOn ? `<button type="button" class="st-help on" title="Réglages">${ic('settings')}</button>` : ''}
+  <div class="st-user"><button type="button" class="st-user-btn named"><span class="st-avatar">D</span><span class="st-user-name">damien</span>${ic('chevron-down')}</button></div></nav>`;
+
+function settingsView() {
+  const a = app();
+  const nav = `${S.variant === 'B' ? scopeSelector() : ''}${a ? appNav(a, S.variant === 'A') : coreNav()}`;
+  return `<div class="st-app">${topbar('Core')}<div class="st-content"><div class="st-side-page st-page core-settings ${S.variant === 'A' ? 'mq-a' : ''}">
+    ${S.variant === 'A' ? rail() : ''}<aside class="st-side-nav">${nav}</aside>
+    <main class="st-page-main"><div class="st-page-inner wide">${page()}</div></main></div></div></div>`;
+}
+
+function appView() {
+  const a = APPS.find((x) => x.id === S.openApp) || APPS[0];
+  const items = a.id === 'livecut' ? ['calendar-clock', 'scissors', 'clapperboard'] : a.id === 'restream' ? ['radio', 'cast'] : ['activity', 'layout-grid', 'audio-waveform'];
+  return `<div class="mq-appview">${topbar(a.short, false)}<div class="mq-appbody"><nav class="mq-arail">
+    ${items.map((n, i) => `<button class="${i === 0 ? 'on' : ''}">${ic(n, 18)}</button>`).join('')}<div class="st-spacer"></div>
+    <button class="mq-gear mq-pulse" data-act="redirect:${a.id}" data-tip="Réglages de ${a.short} (dans Strata Core)">${ic('settings', 18)}<span class="mq-out">${ic('arrow-up-right', 10)}</span></button></nav>
+    <div class="mq-appmain"><div><b>${a.name}</b><br>L’interface de l’appli. Pour un administrateur, l’engrenage en bas à gauche n’ouvre plus de pages dans l’appli : il renvoie vers <b>Strata Core › Réglages › ${a.short}</b>. Les autres ne le voient pas.</div></div></div></div>`;
+}
+
+function ctl() {
+  return `<b>Maquette · réglages Core + applis</b>
+    <span class="seg">${['A', 'B'].map((v) => `<button class="${S.variant === v ? 'on' : ''}" data-ctl="variant:${v}">${v === 'A' ? 'A · rail d’icônes' : 'B · sélecteur'}</button>`).join('')}</span>
+    <span class="seg"><button class="${S.view === 'settings' ? 'on' : ''}" data-ctl="view:settings">Réglages du Core</button><button class="${S.view === 'app' ? 'on' : ''}" data-ctl="view:app">Dans l’appli</button></span>
+    <span class="seg"><button class="${S.theme === 'dark' ? 'on' : ''}" data-ctl="theme:dark">Sombre</button><button class="${S.theme === 'light' ? 'on' : ''}" data-ctl="theme:light">Clair</button></span>
+    <span class="sp"></span><span class="hint">Tout est cliquable : rail ou sélecteur, Disques › Dossiers des applis, Stockage d’une appli, engrenage dans l’appli.</span>`;
+}
+
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  document.getElementById('root').innerHTML = S.view === 'settings' ? settingsView() : appView();
+  document.getElementById('ctl').innerHTML = ctl();
+}
+
+// ---------- Interactions ----------
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-ctl]');
+  if (c) {
+    const [k, v] = c.dataset.ctl.split(':');
+    if (k === 'view' && v === 'app') S.openApp = S.openApp || (app()?.id ?? 'livecut');
+    S[k] = v; S.menu = false; render(); return;
+  }
+  const d = e.target.closest('[data-dd]');
+  if (d) { e.preventDefault(); S.dd = S.dd === d.dataset.dd ? null : d.dataset.dd; render(); return; }
+  const t = e.target.closest('[data-act]');
+  if (!t) { if (S.menu || S.dd) { S.menu = false; S.dd = null; render(); } return; }
+  const [k, v] = t.dataset.act.split(':');
+  if (k === 'menu') { S.menu = !S.menu; render(); return; }
+  if (k === 'open') { S.openApp = v; S.view = 'app'; render(); return; }
+  if (k === 'redirect') {
+    const r = document.getElementById('redirect');
+    r.innerHTML = `<div>${ic('arrow-up-right')} Vers Strata Core <code>/reglages/applis/${v}</code></div>`;
+    r.classList.add('on');
+    setTimeout(() => { r.classList.remove('on'); go(v, 'apercu'); }, 900);
+    return;
+  }
+  if (v === 'x') { go('core', 'x'); return; }
+  go(k, v);
+});
+// Infobulles
+const tip = document.getElementById('st-tip');
+document.addEventListener('mouseover', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { tip.classList.remove('on'); return; }
+  tip.textContent = t.dataset.tip;
+  const r = t.getBoundingClientRect();
+  tip.style.transform = `translate(${Math.min(innerWidth - 310, r.left)}px, ${r.bottom + 6}px)`;
+  tip.classList.add('on');
+});
+render();
+</script>
+</body>
+</html>
