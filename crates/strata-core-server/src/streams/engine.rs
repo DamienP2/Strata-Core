@@ -543,6 +543,54 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
 /// la gigue du réseau et du décodeur.
 const JITTER_MS: u64 = 300;
 
+/// Le son décodé (stéréo entrelacée), repéré par sa position depuis le début de la lecture : le
+/// son de chaque image se retrouve à coup sûr, même arrivé en retard, coupé ou en trop.
+#[derive(Default)]
+struct Sound {
+    q: std::collections::VecDeque<f32>,
+    /// La position du premier échantillon gardé.
+    start: u64,
+}
+
+impl Sound {
+    /// Plus de 10 s d'avance sur l'image (une image qui ne vient plus) : le plus ancien est jeté.
+    const MAX: usize = 10 * 48_000 * 2;
+
+    fn push(&mut self, pcm: impl Iterator<Item = f32>) {
+        self.q.extend(pcm);
+        if self.q.len() > Self::MAX {
+            let extra = self.q.len() - Self::MAX;
+            self.q.drain(..extra);
+            self.start += extra as u64;
+        }
+    }
+
+    /// La position qui suit le dernier échantillon arrivé.
+    fn end(&self) -> u64 {
+        self.start + self.q.len() as u64
+    }
+
+    /// Le son de `a..b` : ce qui précède est jeté (son image est passée) ; ce qui n'est pas là
+    /// (pas encore arrivé, ou jeté) est du silence.
+    fn take(&mut self, a: u64, b: u64) -> Vec<f32> {
+        let len = b.saturating_sub(a) as usize;
+        if self.start < a {
+            let d = ((a - self.start) as usize).min(self.q.len());
+            self.q.drain(..d);
+            self.start += d as u64;
+        }
+        let mut out = Vec::with_capacity(len);
+        if self.start >= a && self.start < b {
+            out.resize((self.start - a) as usize, 0.0);
+            let k = ((b - self.start) as usize).min(self.q.len());
+            out.extend(self.q.drain(..k));
+            self.start += k as u64;
+        }
+        out.resize(len, 0.0);
+        out
+    }
+}
+
 /// Le format d'une entrée vu la dernière fois (`streams-formats.json`).
 fn known_format(path: &std::path::Path, id: &str) -> Option<Video> {
     let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
@@ -726,7 +774,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // centaines de ms, et le décodeur le rend avant l'image), puis écrit en MXL avec l'image
         // de même rang : l'image n et le son de l'image n partent ensemble, calés à l'échantillon.
         let heard = Arc::new(AtomicBool::new(false));
-        let queue: Arc<Mutex<std::collections::VecDeque<f32>>> = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let queue: Arc<Mutex<Sound>> = Arc::default();
         let audio_thread = p.fd3.take().map(|mut f| {
             let (heard, queue) = (heard.clone(), queue.clone());
             std::thread::spawn(move || {
@@ -740,13 +788,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                             carry.extend_from_slice(&buf[..n]);
                             let whole = carry.len() - carry.len() % 4;
                             let mut q = queue.lock().unwrap();
-                            q.extend(carry[..whole].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)));
-                            // Plus de 10 s d'avance (une source sans image) : le plus ancien est jeté.
-                            let max = 10 * 48_000 * 2;
-                            if q.len() > max {
-                                let extra = q.len() - max;
-                                q.drain(..extra);
-                            }
+                            q.push(carry[..whole].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)));
                             carry.drain(..whole);
                         }
                     }
@@ -786,13 +828,17 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         let (mut win_min, mut win_start, mut low) = (usize::MAX, Instant::now(), 0usize);
         let mut jb: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
         let mut primed = false;
-        // Le son dû à des images déjà parties (sautées, ou écrites avant que leur son n'arrive) :
-        // jeté à son arrivée, pour que chaque image garde le son de son rang.
-        let mut owed = 0usize;
+        // Le rang de la prochaine image sortie de la réserve (écrite ou sautée) : l'image de rang
+        // k prend le son de son instant, `sound_at(k)..sound_at(k + 1)`, toujours, quoi qu'il
+        // arrive au son (en retard, coupé, en trop) : rien ne peut les décaler.
+        let mut rank = 0u64;
+        let sound_at = |k: u64| 2 * (k as u128 * 48_000 * v.rate.1.max(1) as u128 / v.rate.0.max(1) as u128) as u64;
         let mut last_written: Option<Vec<u8>> = None;
         let mut starving = 0u32;
-        // Les images retenues d'affilée parce que leur son n'était pas encore là.
+        // Les images retenues d'affilée parce que leur son n'était pas encore là ; et si l'on attend
+        // encore le son (pas après une seconde d'attente vaine : un son coupé n'arrête pas l'image).
         let mut held_for_sound = 0u32;
+        let mut wait_sound = true;
         let (mut repeated, mut dropped) = (0u64, 0u64);
         // Au démarrage, le décodeur rend d'un coup ce qu'il a lu pendant son analyse de la
         // source : ce trop-plein est jeté d'un seul geste et ne compte pas comme un rattrapage.
@@ -833,16 +879,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 acc += 48_000 * v.rate.1.max(1) as u64;
                 let n = (acc / v.rate.0.max(1) as u64) as usize;
                 acc %= v.rate.0.max(1) as u64;
-                // Trop d'avance accumulée (la source a envoyé plus vite) : une image et son son
-                // sautés, pour revenir à la profondeur voulue sans laisser la latence grossir.
-                // Le son d'une image sautée l'est aussi ; celui qui n'est pas encore arrivé le
-                // sera à son arrivée (`owed`) : le rang de l'image et du son reste le même.
-                let mut skip_audio = |count: usize| {
-                    let mut q = queue.lock().unwrap();
-                    let d = count.min(q.len());
-                    q.drain(..d);
-                    owed += count - d;
-                };
+                // Trop d'avance accumulée (la source a envoyé plus vite) : une image sautée (son
+                // son avec elle : il est avant le rang suivant), pour revenir à la profondeur
+                // voulue sans laisser la latence grossir.
                 let warming = warm_until.is_some_and(|t| Instant::now() < t);
                 win_min = win_min.min(jb.len());
                 if win_start.elapsed() >= Duration::from_secs(4) {
@@ -855,27 +894,32 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     for f in jb.drain(..extra) {
                         let _ = back_tx.send(f);
                     }
-                    skip_audio(n * 2 * extra);
+                    rank += extra as u64;
                 } else if low > target * 2 || jb.len() > max_target * 3 {
                     // Une image (et son son) de trop, pas plus d'une par mesure : invisible.
                     low = 0;
                     if let Some(f) = jb.pop_front() {
                         let _ = back_tx.send(f);
                         dropped += 1;
+                        rank += 1;
                     }
-                    skip_audio(n * 2);
                 }
                 // Le son de la prochaine image pas encore arrivé (une source qui livre son et image
                 // par morceaux séparés : YouTube, HLS) : l'image d'avant repart, et l'image attend
                 // son son, une seconde au plus. Plutôt qu'un silence glissé à sa place et son son
                 // jeté à son arrivée (une micro-coupure).
-                let sound_late = audio && heard.load(Ordering::Relaxed) && !jb.is_empty() && {
-                    let q = queue.lock().unwrap();
-                    q.len() < owed + n * 2
-                };
-                if sound_late && last_written.is_some() && (held_for_sound as f64) < fps {
+                let sound_late = audio && heard.load(Ordering::Relaxed) && !jb.is_empty() && queue.lock().unwrap().end() < sound_at(rank + 1);
+                if !sound_late {
+                    wait_sound = true;
+                }
+                if sound_late && wait_sound && last_written.is_some() && (held_for_sound as f64) < fps {
                     held_for_sound += 1;
                 } else {
+                    // Une seconde sans son : il est coupé ; l'image repart, avec du silence, jusqu'à
+                    // ce qu'il revienne.
+                    if held_for_sound > 0 && sound_late {
+                        wait_sound = false;
+                    }
                     held_for_sound = 0;
                 }
                 let fresh = if held_for_sound > 0 {
@@ -885,6 +929,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     match jb.pop_front() {
                         Some(f) => {
                             starving = 0;
+                            rank += 1;
                             if let Some(old) = last_written.replace(f) {
                                 let _ = back_tx.send(old);
                             }
@@ -905,29 +950,10 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                         }
                     }
                 };
-                // Le son de l'image écrite : celui de même rang. Une image répétée (rien n'est
-                // arrivé) part avec du silence, sans prendre le son de l'image suivante.
-                let mut pcm: Vec<f32> = if fresh {
-                    let mut q = queue.lock().unwrap();
-                    if owed > 0 {
-                        let d = owed.min(q.len());
-                        q.drain(..d);
-                        owed -= d;
-                    }
-                    let take = (n * 2).min(q.len());
-                    let got: Vec<f32> = q.drain(..take).collect();
-                    // Pas encore arrivé : du silence à la place, et le retardataire sera jeté.
-                    if audio && heard.load(Ordering::Relaxed) {
-                        owed += n * 2 - take;
-                        // Plus de 2 s de son manquant : la source n'en envoie plus, on repart à zéro.
-                        if owed > 2 * 48_000 * 2 {
-                            owed = 0;
-                        }
-                    }
-                    got
-                } else {
-                    Vec::new()
-                };
+                // Le son de l'image écrite : celui de son rang (ce qui en manque : du silence ; s'il
+                // arrive plus tard, il est jeté). Une image répétée (rien n'est arrivé) part avec
+                // du silence, sans prendre le son de l'image suivante.
+                let mut pcm: Vec<f32> = if fresh { queue.lock().unwrap().take(sound_at(rank - 1), sound_at(rank)) } else { Vec::new() };
                 pcm.resize(n * 2, 0.0);
                 let Some(vw) = vw.as_mut() else { continue };
                 if let Some(f) = last_written.as_ref() {
@@ -1696,6 +1722,36 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn each_picture_keeps_the_sound_of_its_instant() {
+        let mut s = Sound::default();
+        // Le son de l'image 0 arrive : pris tel quel.
+        s.push((0..4).map(|x| x as f32));
+        assert_eq!(s.take(0, 4), vec![0.0, 1.0, 2.0, 3.0]);
+        // Celui de l'image 1 en retard : du silence ; arrivé ensuite avec celui de l'image 2, il
+        // est jeté et l'image 2 garde le sien.
+        assert_eq!(s.take(4, 8), vec![0.0; 4]);
+        s.push((4..12).map(|x| x as f32));
+        assert_eq!(s.take(8, 12), vec![8.0, 9.0, 10.0, 11.0]);
+        // Un long retard (plusieurs secondes) ne décale rien non plus.
+        for k in 3..1000u64 {
+            assert_eq!(s.take(4 * k, 4 * k + 4), vec![0.0; 4]);
+        }
+        s.push((12..4008).map(|x| x as f32));
+        assert_eq!(s.take(4000, 4004), vec![4000.0, 4001.0, 4002.0, 4003.0]);
+        assert_eq!(s.end(), 4008);
+    }
+
+    #[test]
+    fn sound_far_ahead_is_cut_without_moving_the_rest() {
+        let mut s = Sound::default();
+        s.push(std::iter::repeat_n(1.0, Sound::MAX + 10));
+        assert_eq!(s.start, 10);
+        // Le début jeté : du silence là, puis le son à sa place.
+        assert_eq!(s.take(8, 12), vec![0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(s.start, 12);
+    }
 
     #[test]
     fn input_commands() {
