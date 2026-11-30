@@ -406,7 +406,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     }
   };
   const idsOf = (d: StreamsView) => [...d.inputs.map((x) => x.id), ...d.outputs.map((x) => x.id)];
-  const newInput: Input = { id: '', name: '', url: '', enabled: true, format: '', relay: false, relayPort: 0 };
+  const newInput: Input = { id: '', name: '', url: '', enabled: true, format: '', relay: true, relayPort: 0 };
 
   return (
     <>

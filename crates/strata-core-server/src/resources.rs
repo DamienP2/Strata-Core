@@ -127,13 +127,18 @@ impl Resources {
         let sys = &mut inner.sys;
         sys.refresh_cpu_usage();
         sys.refresh_memory();
-        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cpu().with_memory());
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cpu().with_memory().without_tasks());
         inner.disks.refresh(true);
         inner.nets.refresh(true);
 
-        // Ce que prend chaque programme : un processus et ses descendants.
+        // Ce que prend chaque programme : un processus et ses descendants. Les fils d'exécution
+        // ne sont pas des processus (sysinfo les listerait sinon, chacun avec la mémoire de tout
+        // le programme : 58 « processus » et 13 Go pour une appli qui en prend 220 Mo).
         let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
         for (pid, p) in sys.processes() {
+            if p.thread_kind().is_some() {
+                continue;
+            }
             if let Some(parent) = p.parent() {
                 children.entry(parent).or_default().push(*pid);
             }
