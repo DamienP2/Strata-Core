@@ -34,6 +34,8 @@ struct Job {
     state: &'static str,
     error: Option<String>,
     bytes: u64,
+    /// The name it got there (another one with `exists: rename`), or `skipped`.
+    name: String,
     at: Instant,
 }
 
@@ -55,6 +57,9 @@ struct SendReq {
     dir: String,
     #[serde(default)]
     name: String,
+    /// A file of that name already there: `rename` (another name, the default), `replace`, `skip`.
+    #[serde(default)]
+    exists: String,
 }
 
 pub fn routes() -> Router<Shared> {
@@ -108,16 +113,42 @@ async fn send(
         let jobs = g.get_or_insert_with(HashMap::new);
         // Les envois finis depuis plus d'un jour sont oubliés.
         jobs.retain(|_, j| !(matches!(j.state, "done" | "error") && j.at.elapsed() > Duration::from_secs(86_400)));
-        jobs.insert(id.clone(), Job { app: app.clone(), state: "queued", error: None, bytes, at: Instant::now() });
+        jobs.insert(id.clone(), Job { app: app.clone(), state: "queued", error: None, bytes, name: name.clone(), at: Instant::now() });
     }
     let slots = SLOTS.get_or_init(|| Arc::new(Semaphore::new(2))).clone();
     let data_dir = s.data_dir.clone();
     let job = id.clone();
     let dir = b.dir.trim_matches('/').to_string();
+    let b_exists = if b.exists.is_empty() { "rename".to_string() } else { b.exists.clone() };
     tokio::spawn(async move {
         let _slot = slots.acquire_owned().await;
         set(&job, |j| j.state = "running");
         let t = crate::storage::Transfer::new(&target, &data_dir);
+        // A file of that name already there: another name, replaced, or not sent.
+        let mut name = name;
+        if b_exists != "replace" {
+            if let Ok(Some(there)) = t.entries(&dir).await {
+                let taken = |n: &str| there.iter().any(|(x, _)| x == n);
+                if taken(&name) {
+                    if b_exists == "skip" {
+                        set(&job, |j| {
+                            j.state = "done";
+                            j.name = "skipped".into();
+                            j.at = Instant::now();
+                        });
+                        return;
+                    }
+                    let (stem, ext) = match name.rsplit_once('.') {
+                        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+                        _ => (name.clone(), String::new()),
+                    };
+                    if let Some(free) = (2..1000).map(|i| format!("{stem} ({i}){ext}")).find(|n| !taken(n)) {
+                        name = free;
+                    }
+                }
+            }
+        }
+        set(&job, |j| j.name = name.clone());
         let result = t.put(&file, &dir, &name).await;
         match &result {
             Ok(()) => tracing::info!("{app}: {} sent to {}", name, target.name),
@@ -137,5 +168,5 @@ async fn status(ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, 
         return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
     }
     let j = JOBS.lock().unwrap().as_ref().and_then(|m| m.get(&job).cloned()).filter(|j| j.app == app).ok_or((StatusCode::NOT_FOUND, "no such send".into()))?;
-    Ok(Json(json!({ "state": j.state, "error": j.error, "bytes": j.bytes })))
+    Ok(Json(json!({ "state": j.state, "error": j.error, "bytes": j.bytes, "name": j.name })))
 }

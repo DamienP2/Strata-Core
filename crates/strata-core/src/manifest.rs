@@ -93,6 +93,9 @@ pub struct AppManifest {
     /// Elle envoie des fichiers vers les serveurs de stockage du Core (lesquels : ses réglages).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sends: Option<SendsDecl>,
+    /// Elle envoie des sources vers les destinations réseau du Core (lesquelles : ses réglages).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<OutputsDecl>,
     /// Ses droits, que le Core donne aux groupes et lui transmet (`X-Strata-Rights`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rights: Vec<RightDecl>,
@@ -119,6 +122,12 @@ pub struct StorageDecl {
 /// `[sends]` : elle envoie des fichiers vers les serveurs de stockage du Core.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SendsDecl {
+    pub name: String,
+}
+
+/// `[outputs]` : elle envoie des sources vers les destinations réseau du Core.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct OutputsDecl {
     pub name: String,
 }
 

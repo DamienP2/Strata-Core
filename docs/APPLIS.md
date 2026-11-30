@@ -565,7 +565,7 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
   `<données>/app-storage/<appli>/<espace>`) ;
 - `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
   `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, sources, visible, guard}`
-  — `limit` en octets, 0 : pas de limite. **L'appli tient sa limite** (elle sait quoi effacer en
+  — `limit` en octets (la limite réglée en Go de 1024³ octets), 0 : pas de limite. **L'appli tient sa limite** (elle sait quoi effacer en
   premier) ; le Core mesure l'occupation (Disques › Dossiers des applis).
 
 Un dossier qui change de place : le Core relance l'appli, qui reçoit le nouveau ; les fichiers déjà
@@ -581,6 +581,26 @@ GET  $STRATA_CORE_URL/api/apps/<id>/sends/<envoi>  → {"state": "queued|running
 
 Le fichier doit être dans un des dossiers de l'appli (ses espaces, `STRATA_APP_DATA`). Le Core fait la
 copie (SMB, SFTP, FTP/FTPS, WebDAV, dossier), deux envois à la fois.
+
+### Destinations réseau : `[outputs]`
+
+```toml
+[outputs]               # elle envoie des sources vers les destinations réseau du Core
+name = "Destinations"
+```
+
+Les destinations (adresse, clé, encodage) se règlent dans le Core (Destinations › Flux réseau) ;
+Réglages › l'appli › Destinations dit lesquelles elle peut utiliser. Depuis la machine :
+
+```
+GET  $STRATA_CORE_URL/api/apps/<id>/destinations
+→ {"destinations": [{id, name, enabled, source, url (sans clé), hasKey, format, videoKbps, audioKbps, status}]}
+POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/start  {"source": "<flux du serveur>", "key": "<clé de ce live>"}
+POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/stop
+```
+
+`source` : un flux du serveur ou un flux MXL écrit par l'appli ; `key` (facultative) remplace la
+clé réglée dans le Core (une clé donnée à chaque live).
 
 ### Ses réglages propres : `settings`
 
@@ -601,7 +621,7 @@ langue).
 ```
 
 Types : `switch`, `number` (`min`, `max`, `step`, `unit`), `select` (`options`), `text`, `secret`
-(`placeholder`). Un champ avec `space` est montré avec cet espace dans Stockage (la conservation),
+(`placeholder`), `sources` (une liste ordonnée de clés de sources du Core). Un champ avec `space` est montré avec cet espace dans Stockage (la conservation),
 pas dans sa section. Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 

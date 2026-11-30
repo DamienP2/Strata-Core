@@ -1620,4 +1620,10 @@ export const fr: Record<string, string> = {
   'Now: {v} %': 'Maintenant\u00a0: {v} %',
   'Now: {v} Mb/s · 0: no limit': 'Maintenant\u00a0: {v} Mb/s · 0\u00a0: pas de limite',
   'Space limit': 'Limite',
+  'The network destinations of the Core {app} may send to. Their address, key and encoding are set in the Core.': 'Les destinations réseau du Core vers lesquelles {app} peut envoyer. Leur adresse, leur clé et leur encodage se règlent dans le Core.',
+  'Destinations of the Core': 'Destinations du Core',
+  'Manage the destinations': 'Gérer les destinations',
+  'No network destination yet: add one in Destinations › Network streams.': 'Pas encore de destination réseau\u00a0: ajoutez-en une dans Destinations › Flux réseau.',
+  Usable: 'Utilisable',
+  '+ Add a source': '+ Ajouter une source',
 };

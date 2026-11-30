@@ -2,13 +2,13 @@
 // une appli installée. Le menu d'une appli : ce qui est commun à toutes (Vue d'ensemble, Accès et
 // droits, Stockage), puis ses sections à elle (qu'elle décrit et que le Core affiche).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronsUpDown, HardDrive, LayoutDashboard, LayoutGrid, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Cast, ChevronsUpDown, HardDrive, LayoutDashboard, LayoutGrid, ShieldCheck } from 'lucide-react';
 import { FigaroF, NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { appIcon } from '../icons';
 import { navigate } from '../router';
 import { AppPage, serviceTone, type AppInfo } from './Library';
 import type { Job } from './Install';
-import { AccessPage, OwnSectionPage, StoragePageOfApp, ownSections, sectionIcon, useConf, useOwnSettings } from './AppSettings';
+import { AccessPage, OutputsPageOfApp, OwnSectionPage, StoragePageOfApp, ownSections, sectionIcon, useConf, useOwnSettings } from './AppSettings';
 
 /** Le sélecteur : le Core, chaque appli installée, la Bibliothèque. */
 export function ScopeSelect({ apps, current }: { apps: AppInfo[]; current: AppInfo | null }) {
@@ -103,6 +103,7 @@ export function AppScope({ app, section, apps, core, job, setActive, restart, re
         <NavItem icon={LayoutDashboard} label={t('Overview')} on={section === ''} onClick={() => to('')} />
         <NavItem icon={ShieldCheck} label={t('Access and rights')} on={section === 'acces'} onClick={() => to('acces')} />
         {hasStorage && <NavItem icon={HardDrive} label={t('Storage')} on={section === 'stockage'} onClick={() => to('stockage')} />}
+        {m?.outputs && <NavItem icon={Cast} label={m.outputs.name || t('Destinations')} on={section === 'destinations'} onClick={() => to('destinations')} />}
       </div>
       {(own.length > 0 || (m?.settings && !declared) || error) && (
         <div>
@@ -125,10 +126,11 @@ export function AppScope({ app, section, apps, core, job, setActive, restart, re
   if (section === '') page = <AppPage app={app} core={core} job={job} setActive={setActive} restart={restart} reload={reload} />;
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'acces') page = <AccessPage id={app.id} appName={app.name} view={view} reload={reloadConf} />;
+  else if (section === 'destinations') page = <OutputsPageOfApp id={app.id} appName={app.name} view={view} reload={reloadConf} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={app.name} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
   else {
     const s = own.find((x) => x.id === section);
-    if (s && doc) page = <OwnSectionPage key={s.id} id={app.id} appName={app.name} section={s} doc={doc} setDoc={setDoc} />;
+    if (s && doc) page = <OwnSectionPage key={s.id} id={app.id} appName={app.name} section={s} doc={doc} setDoc={setDoc} sources={view?.sources} />;
   }
   return (
     <SidePage nav={nav} className="core-settings">

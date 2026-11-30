@@ -48,6 +48,7 @@ interface Manifest {
   settings?: string;
   storage?: StorageDecl[];
   sends?: { name: string } | null;
+  outputs?: { name: string } | null;
   rights?: RightDecl[];
   scopes?: { sources?: boolean };
 }
@@ -61,6 +62,7 @@ interface AppConf {
   sources: Record<string, string[]>;
   storage: Record<string, Space>;
   sends: string[];
+  outputs: string[];
 }
 interface Volume {
   mount: string;
@@ -85,6 +87,7 @@ export interface ConfView {
   spaces: SpaceView[];
   volumes: Volume[];
   servers: { id: string; name: string; kind: string; address: string }[];
+  outputs: { id: string; name: string; url: string }[];
   groups: { id: string; name: string }[];
   sources: { key: string; label: string; kind: string }[];
 }
@@ -93,7 +96,8 @@ export interface ConfView {
 
 export interface SettingField {
   key: string;
-  type: 'switch' | 'number' | 'select' | 'text' | 'secret';
+  /** `sources` : une liste ordonnée de sources du Core (leurs clés). */
+  type: 'switch' | 'number' | 'select' | 'text' | 'secret' | 'sources';
   label: string;
   hint?: string;
   value: unknown;
@@ -185,9 +189,37 @@ export function useOwnSettings(id: string, declared: boolean) {
   return { doc, error, setDoc };
 }
 
+type SourceRef = { key: string; label: string; kind: string };
+
+/** Des sources du Core, dans un ordre : retirées d'un clic, ajoutées par la liste. */
+function SourcesField({ value, onChange, sources }: { value: string[]; onChange: (v: string[]) => void; sources: SourceRef[] }) {
+  const label = (k: string) => sources.find((s) => s.key === k)?.label ?? k;
+  const left = sources.filter((s) => !value.includes(s.key));
+  return (
+    <div className="core-sources-field">
+      <div className="core-chips">
+        {value.length === 0 && <span className="st-muted">{t('None')}</span>}
+        {value.map((k, i) => (
+          <span key={k} className="core-chip on core-chip-x">
+            <span className="st-muted">{i + 1}</span> {label(k)}
+            <button type="button" aria-label={t('Remove')} onClick={() => onChange(value.filter((x) => x !== k))}>
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      {left.length > 0 && (
+        <Dropdown value="" placeholder={t('+ Add a source')} options={left.map((s) => ({ value: s.key, label: s.label, note: s.kind }))} onChange={(k) => onChange([...value, k])} />
+      )}
+    </div>
+  );
+}
+
 /** Un réglage tel que l'appli l'a décrit. */
-function OwnField({ f, value, onChange }: { f: SettingField; value: unknown; onChange: (v: unknown) => void }) {
+function OwnField({ f, value, onChange, sources = [] }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; sources?: SourceRef[] }) {
   switch (f.type) {
+    case 'sources':
+      return <SourcesField value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} sources={sources} />;
     case 'switch':
       return <Switch checked={!!value} onChange={onChange} label={f.label} />;
     case 'number':
@@ -207,7 +239,7 @@ function OwnField({ f, value, onChange }: { f: SettingField; value: unknown; onC
 }
 
 /** Un champ et son libellé (un interrupteur porte son libellé lui-même). */
-function OwnFieldRow({ f, value, onChange, by }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string }) {
+function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string; sources?: SourceRef[] }) {
   const label = (
     <>
       {f.type === 'switch' ? '' : f.label}
@@ -216,7 +248,7 @@ function OwnFieldRow({ f, value, onChange, by }: { f: SettingField; value: unkno
   );
   return (
     <Field label={label} hint={f.hint}>
-      <OwnField f={f} value={value} onChange={onChange} />
+      <OwnField f={f} value={value} onChange={onChange} sources={sources} />
     </Field>
   );
 }
@@ -244,7 +276,7 @@ function useEdits(id: string, doc: SettingsDoc | null, setDoc: (d: SettingsDoc) 
 }
 
 /** Une section de réglages propres à l'appli. */
-export function OwnSectionPage({ id, appName, section, doc, setDoc }: { id: string; appName: string; section: SettingSection; doc: SettingsDoc; setDoc: (d: SettingsDoc) => void }) {
+export function OwnSectionPage({ id, appName, section, doc, setDoc, sources }: { id: string; appName: string; section: SettingSection; doc: SettingsDoc; setDoc: (d: SettingsDoc) => void; sources?: SourceRef[] }) {
   const e = useEdits(id, doc, setDoc);
   const Icon = sectionIcon(section.icon);
   return (
@@ -259,7 +291,7 @@ export function OwnSectionPage({ id, appName, section, doc, setDoc }: { id: stri
             {c.description && <p className="st-muted core-note">{c.description}</p>}
             <FieldGrid two={fields.length > 1 && fields.length % 3 !== 0}>
               {fields.map((f) => (
-                <OwnFieldRow key={f.key} f={f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} />
+                <OwnFieldRow key={f.key} f={f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} sources={sources} />
               ))}
             </FieldGrid>
           </Card>
@@ -424,6 +456,8 @@ export function AccessPage({ id, appName, view, reload }: { id: string; appName:
 
 // ---------- Stockage ----------
 
+/** Un Go des limites : 1024³ octets (comme les tailles montrées). */
+const GB = 1024 ** 3;
 const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
 export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
@@ -488,7 +522,7 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
               disabled: !!d.local,
             })),
         ];
-        const limit = sp.limitGb * 1e9;
+        const limit = sp.limitGb * GB;
         const bytes = sv.bytes ?? 0;
         const fields = spaceFields(d.id);
         const moved = place !== (view.conf.storage[d.id]?.place ?? '');
@@ -514,10 +548,10 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
               </Field>
               <Field label={t('Space limit')} hint={sp.limitGb > 0 ? t('Past it, {app} frees its space (the oldest files first).', { app: appName }) : t('All the space of the volume ({free} free).', { free: formatBytes(sv.free) })}>
                 <div className="core-limit">
-                  <Switch checked={sp.limitGb > 0} label={t('Limit')} onChange={(on) => setSpace(d.id, { limitGb: on ? Math.max(1, Math.round(Math.max(bytes, sv.total / 2) / 1e9)) : 0 })} />
+                  <Switch checked={sp.limitGb > 0} label={t('Limit')} onChange={(on) => setSpace(d.id, { limitGb: on ? Math.max(1, Math.round(Math.max(bytes, sv.total / 2) / GB)) : 0 })} />
                   {sp.limitGb > 0 && (
                     <>
-                      <NumberField value={sp.limitGb} min={1} max={Math.max(1, Math.floor(sv.total / 1e9))} step={10} onChange={(v) => setSpace(d.id, { limitGb: Math.max(1, Math.round(v)) })} />
+                      <NumberField value={sp.limitGb} min={1} max={Math.max(1, Math.floor(sv.total / GB))} step={10} onChange={(v) => setSpace(d.id, { limitGb: Math.max(1, Math.round(v)) })} />
                       <span className="st-muted">{t('GB')}</span>
                     </>
                   )}
@@ -576,6 +610,64 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
           e.discard();
         }}
       />
+    </>
+  );
+}
+
+// ---------- Destinations ----------
+
+export function OutputsPageOfApp({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<void> }) {
+  const m = view.manifest;
+  const [conf, setConf] = useState<AppConf>(view.conf);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setConf(view.conf), [view]);
+  const dirty = JSON.stringify(conf) !== JSON.stringify(view.conf);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api('PUT', `/api/apps/${id}/conf`, conf);
+      await reload();
+      toast(t('Settings saved'));
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      <PageHead title={m.outputs?.name ?? t('Destinations')} sub={t('The network destinations of the Core {app} may send to. Their address, key and encoding are set in the Core.', { app: appName })} />
+      <Card
+        icon={<Cast size={16} />}
+        title={t('Destinations of the Core')}
+        actions={
+          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/destinations/flux')}>
+            <Cog size={13} /> {t('Manage the destinations')}
+          </button>
+        }
+      >
+        {(view.outputs ?? []).length === 0 ? (
+          <Empty icon={Cast} text={t('No network destination yet: add one in Destinations › Network streams.')} />
+        ) : (
+          <div className="core-rows">
+            {view.outputs.map((o) => (
+              <div key={o.id} className="core-row-line">
+                <Cast size={16} />
+                <div className="st-grow">
+                  <b>{o.name}</b>
+                  <small className="st-mono">{o.url}</small>
+                </div>
+                <Switch
+                  checked={(conf.outputs ?? []).includes(o.id)}
+                  label={t('Usable')}
+                  onChange={(on) => setConf((c) => ({ ...c, outputs: on ? [...(c.outputs ?? []), o.id] : (c.outputs ?? []).filter((x) => x !== o.id) }))}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setConf(view.conf)} />
     </>
   );
 }

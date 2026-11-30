@@ -39,6 +39,9 @@ pub fn routes() -> Router<Shared> {
         .route("/api/streams/hls-variants", get(hls_variants))
         .route("/api/streams/app/outputs", get(app_list))
         .route("/api/streams/app/outputs/{id}", post(app_put).delete(app_delete))
+        .route("/api/apps/{app}/destinations", get(dest_list))
+        .route("/api/apps/{app}/destinations/{id}/start", post(dest_start))
+        .route("/api/apps/{app}/destinations/{id}/stop", post(dest_stop))
         .route("/hls/{id}/{file}", get(hls))
         .route("/output/{*path}", get(output_page))
         .route("/live/output.js", get(output_js))
@@ -560,4 +563,116 @@ mod tests {
         keep_keys(&mut changed, &old);
         assert_eq!(changed.outputs[0].key, "new");
     }
+}
+
+// ---------- Les destinations du Core qu'une appli utilise (`[outputs]` de sa fiche) ----------
+//
+// Réglées dans le Core (Destinations › Flux réseau : adresse, clé, encodage) ; l'appli en reçoit
+// celles que ses réglages permettent (Réglages › l'appli › Destinations), y envoie une source du
+// serveur (`start {source, key?}`) et l'arrête (`stop`).
+
+fn dest_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, app: &str, id: Option<&str>) -> ApiResult<()> {
+    app_allowed(s, peer, headers, admin, app)?;
+    if s.apps.get(app).is_none_or(|a| a.manifest.outputs.is_none()) {
+        return Err(bad("this app does not declare [outputs]"));
+    }
+    if let Some(id) = id {
+        if !crate::appconf::get(&s.data_dir, app).outputs.iter().any(|x| x == id) {
+            return Err((StatusCode::FORBIDDEN, "this destination is not allowed for this app (its settings in Strata Core)".into()));
+        }
+    }
+    Ok(())
+}
+
+fn dest_view(s: &Shared, o: &OutputCfg) -> Value {
+    json!({
+        "id": o.id,
+        "name": o.name,
+        "enabled": o.enabled,
+        "source": o.source,
+        "url": super::redacted(&o.url),
+        "hasKey": !o.key.is_empty(),
+        "format": o.format,
+        "videoKbps": o.video_kbps,
+        "audioKbps": o.audio_kbps,
+        "status": s.streams.output_status(&o.id),
+    })
+}
+
+async fn dest_list(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    UrlPath(app): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, None)?;
+    let allowed = crate::appconf::get(&s.data_dir, &app).outputs;
+    let cfg = StreamsConfig::load(&s.data_dir);
+    let list: Vec<Value> = cfg.outputs.iter().filter(|o| o.app.is_none() && allowed.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
+    Ok(Json(json!({ "destinations": list })))
+}
+
+#[derive(Deserialize)]
+struct DestStart {
+    source: String,
+    /// La clé de ce live (donnée à chaque live) ; vide : celle réglée dans le Core.
+    #[serde(default)]
+    key: String,
+}
+
+async fn dest_start(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    UrlPath((app, id)): UrlPath<(String, String)>,
+    Json(b): Json<DestStart>,
+) -> ApiResult<Json<Value>> {
+    dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, Some(&id))?;
+    let source = b.source.trim().to_string();
+    if source.is_empty() || source.contains(char::is_whitespace) {
+        return Err(bad("give a source of the server"));
+    }
+    let s2 = s.clone();
+    blocking(move || {
+        let _w = super::write_lock();
+        let mut cfg = StreamsConfig::load(&s2.data_dir);
+        let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;
+        o.source = source.clone();
+        if !b.key.trim().is_empty() {
+            o.key = b.key.trim().to_string();
+        }
+        o.enabled = true;
+        cfg.check().map_err(bad)?;
+        cfg.save(&s2.data_dir).map_err(bad)?;
+        super::reconcile(&s2);
+        tracing::info!("{app}: {source} sent to the destination {id}");
+        let o = cfg.outputs.iter().find(|x| x.id == id).cloned().unwrap_or_default();
+        Ok(Json(dest_view(&s2, &o)))
+    })
+    .await?
+}
+
+async fn dest_stop(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    UrlPath((app, id)): UrlPath<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, Some(&id))?;
+    let s2 = s.clone();
+    blocking(move || {
+        let _w = super::write_lock();
+        let mut cfg = StreamsConfig::load(&s2.data_dir);
+        let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;
+        o.enabled = false;
+        cfg.save(&s2.data_dir).map_err(bad)?;
+        super::reconcile(&s2);
+        tracing::info!("{app}: the destination {id} stopped");
+        let o = cfg.outputs.iter().find(|x| x.id == id).cloned().unwrap_or_default();
+        Ok(Json(dest_view(&s2, &o)))
+    })
+    .await?
 }

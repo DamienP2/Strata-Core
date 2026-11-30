@@ -30,6 +30,9 @@ use crate::{
     state::Shared,
 };
 
+/// Un Go des limites : 1024³ octets, comme les tailles montrées partout.
+const GB: f64 = 1_073_741_824.0;
+
 /// La place et la limite d'un espace de stockage.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -55,6 +58,8 @@ pub struct AppConf {
     pub storage: BTreeMap<String, Space>,
     /// Les serveurs de stockage permis pour les envois.
     pub sends: Vec<String>,
+    /// Les destinations réseau du Core qu'elle peut utiliser (`[outputs]`).
+    pub outputs: Vec<String>,
 }
 
 fn path_of(data_dir: &Path) -> PathBuf {
@@ -341,7 +346,7 @@ pub fn all_spaces(s: &Shared) -> Vec<Value> {
             out.push(json!({
                 "app": a.manifest.id, "appName": a.manifest.name, "icon": a.manifest.icon,
                 "space": d.id, "name": d.name, "dir": dir, "mount": crate::disks::mount_of(&dir),
-                "bytes": size_of(&dir), "limit": (sp.limit_gb * 1e9) as u64,
+                "bytes": size_of(&dir), "limit": (sp.limit_gb * GB) as u64,
             }));
         }
     }
@@ -361,7 +366,7 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
             if let Err(e) = ensure_folder(&dir) {
                 tracing::warn!("{}: {}: {e}", m.id, dir.display());
             }
-            (d.id.clone(), json!({ "dir": dir, "limit": (sp.limit_gb * 1e9) as u64, "local": d.local, "place": sp.place }))
+            (d.id.clone(), json!({ "dir": dir, "limit": (sp.limit_gb * GB) as u64, "local": d.local, "place": sp.place }))
         })
         .collect();
     let targets = crate::storage::load(&s.data_dir);
@@ -447,8 +452,12 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             "spaces": spaces,
             "volumes": volumes,
             "servers": targets.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address() })).collect::<Vec<_>>(),
+            "outputs": if m.outputs.is_some() {
+                crate::streams::StreamsConfig::load(&s2.data_dir).outputs.iter().filter(|o| o.app.is_none()).map(|o| json!({ "id": o.id, "name": o.name, "url": crate::streams::redacted(&o.url) })).collect::<Vec<_>>()
+            } else { Vec::new() },
             "groups": s2.groups.list().iter().map(|g| json!({ "id": g.id, "name": g.name })).collect::<Vec<_>>(),
-            "sources": if m.scopes.sources { crate::sources::sources(&s2).iter().filter(|x| x.way == "in").map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>() } else { Vec::new() },
+            // Les sources reçues du serveur (droits par source, réglages de type `sources`).
+            "sources": crate::sources::sources(&s2).iter().filter(|x| x.way == "in").map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>(),
         })
     })
     .await?;
@@ -527,7 +536,7 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
             let dir = folder(&s.data_dir, &m.id, &d.id, &sp.place);
             let mount = if sp.place.starts_with("server:") || sp.place.is_empty() { crate::disks::mount_of(&dir) } else { sp.place.clone() };
             if let Some((total, _)) = crate::disks::space(Path::new(&mount)) {
-                if sp.limit_gb * 1e9 > total as f64 {
+                if sp.limit_gb * GB > total as f64 {
                     return Err(format!("{}: the limit is more than the volume holds", d.name));
                 }
             }
@@ -536,6 +545,13 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     if m.sends.is_none() {
         b.sends.clear();
     }
+    if m.outputs.is_none() {
+        b.outputs.clear();
+    }
+    let known = crate::streams::StreamsConfig::load(&s.data_dir);
+    b.outputs.retain(|id| known.outputs.iter().any(|o| o.id == *id && o.app.is_none()));
+    b.outputs.sort();
+    b.outputs.dedup();
     b.sends.retain(|id| targets.iter().any(|t| t.id == *id));
     b.sends.sort();
     b.sends.dedup();
