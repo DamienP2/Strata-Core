@@ -52,6 +52,10 @@ pub struct Log {
     pub service: Option<String>,
     pub provider: Option<String>,
     pub epg: bool,
+    /// Les sauts d'horodatage de la source que ffmpeg a recousus (« timestamp discontinuity » :
+    /// une source coupée puis reprise, un encodeur relancé, une pub insérée). Il les recoud
+    /// autrement pour l'image et pour le son : passé un saut, les deux ne sont plus calés.
+    pub discontinuities: u32,
     /// Dans la description des sorties (leurs flux ne sont pas ceux de la source).
     in_output: bool,
 }
@@ -72,6 +76,9 @@ impl Log {
                 self.progress.insert(k.to_string(), v.to_string());
                 return;
             }
+        }
+        if line.contains("timestamp discontinuity") {
+            self.discontinuities += 1;
         }
         // `-loglevel level+info` : « [info] … », « [error] … ».
         let (level, text) = match line.strip_prefix('[').and_then(|l| l.split_once("] ")) {

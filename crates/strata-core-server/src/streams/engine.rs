@@ -566,6 +566,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     let mut hw = hw_decode(env);
     // L'EPG (flux TS) : demandé à ffmpeg dès qu'il a vu des tables EIT dans la source.
     let mut want_epg = false;
+    // La dernière relance pour un saut d'horodatage : pas plus d'une toutes les 20 s.
+    let mut resynced: Option<Instant> = None;
     let epg: Arc<Mutex<Option<super::epg::Epg>>> = Arc::new(Mutex::new(None));
     let hls = matches!(scheme(&c.url), Some("http" | "https")) && c.url.contains(".m3u8");
     let page = super::web::is_page(&c.url);
@@ -901,6 +903,16 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 if log.epg && !want_epg {
                     tracing::info!("network input {}: EPG (EIT) found, read too", c.name);
                     want_epg = true;
+                    restart = true;
+                    break;
+                }
+                // Un saut d'horodatage dans la source (coupure puis reprise, encodeur relancé) :
+                // ffmpeg le recoud autrement pour l'image et pour le son, et le son se décale
+                // (jusqu'à plusieurs secondes, pour de bon). On relance la lecture : elle repart
+                // calée. Une coupure d'une ou deux secondes plutôt qu'un décalage permanent.
+                if log.discontinuities > 0 && frames > 0 && resynced.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
+                    tracing::warn!("network input {}: timestamp jump in the source, read again to keep sound and picture together", c.name);
+                    resynced = Some(Instant::now());
                     restart = true;
                     break;
                 }
