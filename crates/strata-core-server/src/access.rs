@@ -43,7 +43,7 @@ impl Who {
         }
     }
 
-    fn headers(&self) -> Vec<(&'static str, String)> {
+    pub fn headers(&self) -> Vec<(&'static str, String)> {
         vec![
             ("x-strata-user-id", self.id.clone()),
             ("x-strata-user", enc(&self.username)),
@@ -114,8 +114,12 @@ pub async fn allowed(app: &Installed, who: &Who) -> bool {
     }
 }
 
-/// Parmi ces applis, celles permises à cette personne (questions posées en même temps).
-pub async fn filter(apps: Vec<Installed>, who: &Who) -> Vec<Installed> {
+/// Parmi ces applis, celles permises à cette personne : celles que ses groupes voient (réglé dans le
+/// Core), puis celles qui disent oui (questions posées en même temps).
+pub async fn filter(data_dir: &std::path::Path, apps: Vec<Installed>, who: &Who) -> Vec<Installed> {
+    let confs = crate::appconf::all(data_dir);
+    let apps: Vec<Installed> =
+        apps.into_iter().filter(|a| confs.get(&a.manifest.id).is_none_or(|c| crate::appconf::visible_to(c, who.admin, &who.groups))).collect();
     let checks = futures_util::future::join_all(apps.iter().map(|a| allowed(a, who))).await;
     apps.into_iter().zip(checks).filter(|(_, ok)| *ok).map(|(a, _)| a).collect()
 }

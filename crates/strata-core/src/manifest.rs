@@ -17,7 +17,26 @@
 //!
 //! [relay]             # facultatif
 //! public = ["/output/"]  # chemins servis sans connexion (sorties pour un mélangeur…)
+//!
+//! [[storage]]         # facultatif : un espace où elle écrit ; le Core lui donne son dossier
+//! id = "clips"
+//! name = "Clips"
+//! local = true        # écriture continue : un disque de ce serveur seulement
+//!
+//! [sends]             # facultatif : elle envoie des fichiers vers les serveurs de stockage du Core
+//! name = "Envois de clips"
+//!
+//! [[rights]]          # facultatif : ses droits, donnés aux groupes du Core dans ses réglages
+//! id = "clips.create"
+//! group = "Clips"
+//! name = "Créer des clips"
+//!
+//! [scopes]            # facultatif : ses droits peuvent être limités par source du Core
+//! sources = true
 //! ```
+//!
+//! `settings = "/strata/settings"` (avant les tables) : où elle décrit ses réglages propres, que le
+//! Core affiche dans ses réglages et lui renvoie.
 //!
 //! Le contrat complet (variables d'environnement, en-têtes d'identité) : docs/APPLIS.md.
 use semver::{Version, VersionReq};
@@ -64,6 +83,72 @@ pub struct AppManifest {
     /// `{"access": true|false}` (ou 403). Le cockpit ne montre que les applis permises.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<String>,
+    /// Où l'appli décrit ses réglages propres (`/strata/settings`) : `GET` les sections, leurs champs
+    /// et leurs valeurs ; `PUT` les valeurs changées. Le Core les affiche dans ses réglages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
+    /// Les espaces où elle écrit : le Core crée leur dossier, en choisit la place et la limite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storage: Vec<StorageDecl>,
+    /// Elle envoie des fichiers vers les serveurs de stockage du Core (lesquels : ses réglages).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sends: Option<SendsDecl>,
+    /// Ses droits, que le Core donne aux groupes et lui transmet (`X-Strata-Rights`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rights: Vec<RightDecl>,
+    #[serde(default)]
+    pub scopes: Scopes,
+}
+
+/// Un espace où l'appli écrit (`[[storage]]`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StorageDecl {
+    /// Minuscules, chiffres, tirets : il donne la variable `STRATA_STORAGE_<ID>` et le dossier.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Écriture continue (des boucles…) : un disque de ce serveur seulement, jamais un dossier monté.
+    #[serde(default)]
+    pub local: bool,
+    /// La clé d'un de ses réglages propres (la durée de conservation) montré avec cet espace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<String>,
+}
+
+/// `[sends]` : elle envoie des fichiers vers les serveurs de stockage du Core.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SendsDecl {
+    pub name: String,
+}
+
+/// Un droit de l'appli (`[[rights]]`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RightDecl {
+    /// Minuscules, chiffres, `.`, `-`, `_` (`clips.create`).
+    pub id: String,
+    pub name: String,
+    /// Le groupe de droits où il est rangé (« Clips »).
+    #[serde(default)]
+    pub group: String,
+    /// Donné à tous les groupes tant qu'on n'a rien réglé.
+    #[serde(default)]
+    pub default: bool,
+}
+
+/// `[scopes]` : ce par quoi ses droits peuvent être limités.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Scopes {
+    /// Par source du Core (`X-Strata-Sources`).
+    #[serde(default)]
+    pub sources: bool,
+}
+
+/// Un identifiant court : minuscules, chiffres et `extra`.
+fn valid_key(s: &str, extra: &str) -> bool {
+    (1..=48).contains(&s.len())
+        && s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || extra.contains(c))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -140,6 +225,29 @@ impl AppManifest {
         }
         if let Some(p) = self.relay.public.iter().find(|p| !p.starts_with('/') || p.len() < 2 || p.contains("..")) {
             return Err(format!("[relay] public paths start with / and are not / alone: {p:?}"));
+        }
+        if let Some(p) = &self.settings {
+            if !p.starts_with('/') || p.contains(['?', '#', ' ']) || p.contains("..") {
+                return Err("settings must be a path (/strata/settings)".into());
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for st in &self.storage {
+            if !valid_key(&st.id, "-") || !seen.insert(st.id.as_str()) {
+                return Err(format!("[[storage]] ids are unique, lower-case letters, digits and dashes: {:?}", st.id));
+            }
+            if st.name.trim().is_empty() {
+                return Err(format!("[[storage]] {} needs a name", st.id));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for r in &self.rights {
+            if !valid_key(&r.id, ".-_") || !seen.insert(r.id.as_str()) {
+                return Err(format!("[[rights]] ids are unique, lower-case letters, digits, . - _: {:?}", r.id));
+            }
+            if r.name.trim().is_empty() {
+                return Err(format!("[[rights]] {} needs a name", r.id));
+            }
         }
         Ok(())
     }
@@ -222,6 +330,22 @@ core = ">=0.1, <1"
         assert!(m.relay.is_public("/health/live"));
         assert!(AppManifest::parse(&text.replace("\"/health\"", "\"/\""), "t").is_err(), "/ alone would open everything");
         assert!(AppManifest::parse(&text.replace("bin/livecut", " "), "t").is_err());
+    }
+
+    #[test]
+    fn declarations() {
+        let text = format!("settings = \"/strata/settings\"\n{LIVECUT}\n[[storage]]\nid = \"loops\"\nname = \"Enregistrements\"\nlocal = true\nkeep = \"programmedKeepDays\"\n\n[[storage]]\nid = \"clips\"\nname = \"Clips\"\n\n[sends]\nname = \"Envois\"\n\n[[rights]]\nid = \"clips.create\"\ngroup = \"Clips\"\nname = \"Créer des clips\"\ndefault = true\n\n[scopes]\nsources = true\n");
+        let m = AppManifest::parse(&text, "t").unwrap();
+        assert_eq!(m.settings.as_deref(), Some("/strata/settings"));
+        assert_eq!(m.storage.len(), 2);
+        assert!(m.storage[0].local && !m.storage[1].local);
+        assert_eq!(m.storage[0].keep.as_deref(), Some("programmedKeepDays"));
+        assert_eq!(m.sends.as_ref().unwrap().name, "Envois");
+        assert!(m.rights[0].default);
+        assert!(m.scopes.sources);
+        assert!(AppManifest::parse(&text.replace("\"clips\"", "\"loops\""), "t").is_err(), "two spaces with one id");
+        assert!(AppManifest::parse(&text.replace("clips.create", "Clips Create"), "t").is_err(), "bad right id");
+        assert!(AppManifest::parse(LIVECUT, "t").unwrap().storage.is_empty());
     }
 
     #[test]

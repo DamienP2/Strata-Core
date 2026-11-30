@@ -508,11 +508,126 @@ Ni mot de passe ni réglage personnel : l'identifiant, le nom, les groupes. La p
 une requête est toujours celle des en-têtes `X-Strata-*` ; cette liste ne sert qu'à montrer les
 groupes et les noms.
 
-## Ce que l'appli garde pour elle
+## Les réglages d'une appli : tous dans le Core
 
-- **Les droits** : qui peut faire quoi dans ses écrans, par groupe ou par personne, en s'appuyant sur
-  `X-Strata-Groups` et `X-Strata-User-Id`. Un administrateur des serveurs n'a pas tous les droits dans
-  les applis pour autant ; c'est à l'appli d'en décider.
+Une appli installée sur un Core n'est pas un logiciel autonome : **elle n'a pas de pages de
+réglages à elle**. Tout se règle dans le Core (Réglages, sélecteur en tête du menu › l'appli) ; dans
+l'appli, le lien « Réglages » (administrateurs seulement) renvoie à `<Core>/reglages/applis/<id>`
+(l'adresse du Core est dans `X-Strata-Cockpit`). Ce que le Core sait déjà faire (comptes, groupes,
+sources, destinations, disques, serveurs de stockage, garde-fou des ressources), l'appli ne le refait
+pas : elle le **déclare** dans sa fiche, le Core le règle et le lui transmet.
+
+Le menu d'une appli dans le Core : **Vue d'ensemble**, **Accès et droits**, **Stockage** (si elle
+déclare des espaces ou des envois), puis **ses sections à elle** (qu'elle décrit).
+
+### Accès et droits : `[[rights]]`, `[scopes]`
+
+```toml
+[[rights]]
+id = "clips.create"     # minuscules, chiffres, . - _
+group = "Clips"         # le groupe de droits où il est rangé à l'écran
+name = "Créer des clips"
+default = true          # donné à tous les groupes tant qu'on n'a rien réglé
+
+[scopes]
+sources = true          # ses droits peuvent être limités par source du Core
+```
+
+Le Core montre une grille groupes × droits, et (avec `sources`) une grille groupes × sources. Sur
+chaque requête relayée :
+
+- `X-Strata-Rights` : les droits de la personne dans cette appli, séparés par des virgules
+  (un administrateur du serveur a tous les droits) ;
+- `X-Strata-Sources` : `*` (toutes), ou les clés des sources permises (encodées en %), séparées par
+  des virgules.
+
+« Qui voit l'appli » (des groupes, ou tout le monde) est réglé dans le Core : le cockpit la cache aux
+autres, et le relais leur refuse l'appli.
+
+### Stockage : `[[storage]]`, `[sends]`
+
+```toml
+[[storage]]
+id = "loops"            # donne STRATA_STORAGE_LOOPS
+name = "Enregistrements"
+description = "Les boucles des sources."
+local = true            # écriture continue : un disque de ce serveur, jamais un dossier monté
+
+[sends]                 # elle envoie des fichiers vers les serveurs de stockage du Core
+name = "Envois de clips"
+```
+
+Pour chaque espace, le Core choisit la place (un volume de ce serveur, ou un serveur de stockage de
+type « dossier du serveur » si l'espace n'est pas `local`), **crée le dossier** (au compte du
+service, par `strata-folders` quand le volume n'est pas à lui) et donne une **limite** :
+
+- au lancement : `STRATA_STORAGE_<ID>` = le dossier (sans place choisie :
+  `<données>/app-storage/<appli>/<espace>`) ;
+- `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
+  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, sources, visible, guard}`
+  — `limit` en octets, 0 : pas de limite. **L'appli tient sa limite** (elle sait quoi effacer en
+  premier) ; le Core mesure l'occupation (Disques › Dossiers des applis).
+
+Un dossier qui change de place : le Core relance l'appli, qui reçoit le nouveau ; les fichiers déjà
+écrits restent dans l'ancien.
+
+Envoyer un fichier vers un serveur de stockage permis (Réglages › l'appli › Stockage) :
+
+```
+POST $STRATA_CORE_URL/api/apps/<id>/sends  {"server": "<id>", "file": "/chemin/absolu", "dir": "clips/2026", "name": "a.mp4"}
+→ {"id": "<envoi>"}
+GET  $STRATA_CORE_URL/api/apps/<id>/sends/<envoi>  → {"state": "queued|running|done|error", "error": null, "bytes": 123}
+```
+
+Le fichier doit être dans un des dossiers de l'appli (ses espaces, `STRATA_APP_DATA`). Le Core fait la
+copie (SMB, SFTP, FTP/FTPS, WebDAV, dossier), deux envois à la fois.
+
+### Ses réglages propres : `settings`
+
+`settings = "/strata/settings"` (en haut de la fiche, avant les tables). Le Core appelle ce chemin
+avec l'identité de l'administrateur (`X-Strata-*`, dont `X-Strata-Lang` : les libellés sont dans sa
+langue).
+
+`GET` renvoie les sections, leurs cartes et leurs champs, avec les valeurs :
+
+```json
+{"sections": [{"id": "lecture", "name": "Lecture", "icon": "monitor-play", "description": "…",
+  "cards": [{"title": "Live montré dans l'appli", "icon": "monitor-play", "description": "…", "fields": [
+    {"key": "delay", "type": "select", "label": "Retard derrière la source", "hint": "…", "value": "0",
+     "options": [{"value": "0", "label": "Aucun"}, {"value": "5", "label": "+ 5 s"}]},
+    {"key": "live", "type": "switch", "label": "Live montré", "value": true},
+    {"key": "keepClips", "type": "select", "label": "Garder les clips", "space": "clips", "value": "90", "options": […]}
+  ]}]}]}
+```
+
+Types : `switch`, `number` (`min`, `max`, `step`, `unit`), `select` (`options`), `text`, `secret`
+(`placeholder`). Un champ avec `space` est montré avec cet espace dans Stockage (la conservation),
+pas dans sa section. Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
+`scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
+
+`PUT` reçoit `{"values": {"<key>": <valeur>, …}}` (seulement les champs changés) et renvoie le
+document à jour, ou une erreur `4xx` avec `{"error": "…"}` (montrée telle quelle). L'appli garde ses
+réglages elle-même ; le Core ne les enregistre pas.
+
+Quand le Core change ce qu'il règle pour l'appli (droits, places, limites, envois), il appelle
+`POST <port>/strata/changed` : l'appli relit `/api/apps/<id>/runtime`.
+
+### Le garde-fou des ressources
+
+Le même pour toutes les applis (Santé › Ressources). Avant de lancer à la main quelque chose de lourd
+(un enregistrement, un live), l'appli demande :
+
+```
+GET $STRATA_CORE_URL/api/guard
+→ {"enabled": true, "ok": false, "over": [{"what": "cpu", "value": 93, "max": 90}], "cpu": 93, "memory": 40, "outMbps": 12.5, "limits": {…}}
+```
+
+`ok: false` : elle refuse en disant pourquoi (`what` : `cpu`, `memory`, `out`). Ce qui tourne déjà
+continue ; ce qui est programmé démarre quand même.
+
+### Ce que l'appli garde pour elle
+
+- Ses réglages propres (décrits au Core, enregistrés par elle).
 - Son interface, construite avec `@strata/ui` (le paquet `strata-ui-<version>.tgz` des releases du
   Core).
 

@@ -380,7 +380,8 @@ fn core_unit() -> String {
 
 const POLKIT_RULE: &str = "// Strata Core : le compte du service relance chrony et ptp4l (Matériel › Horloge), et\n\
 // strata-media (hugepages et ports DPDK du ST 2110), strata-net (adresses IP, Matériel › Réseau),\n\
-// strata-disks (agrandir un volume de données, Ce serveur › Disques).\n\
+// strata-disks (agrandir un volume de données, Ce serveur › Disques), strata-folders (les dossiers\n\
+// des applis sur un volume de données).\n\
 polkit.addRule(function (action, subject) {\n\
   if (action.id == \"org.freedesktop.systemd1.manage-units\" && subject.user == \"strata\") {\n\
     var unit = action.lookup(\"unit\");\n\
@@ -388,7 +389,7 @@ polkit.addRule(function (action, subject) {\n\
     var ok = verb == \"start\" || verb == \"stop\" || verb == \"restart\";\n\
     if (ok && (unit == \"chrony.service\" || unit == \"strata-ptp4l.service\" || unit == \"strata-media.service\" ||\n\
         unit == \"strata-net.service\" || unit == \"strata-net-revert.timer\" || unit == \"strata-net-revert.service\" ||\n\
-        unit == \"strata-disks.service\")) return polkit.Result.YES;\n\
+        unit == \"strata-disks.service\" || unit == \"strata-folders.service\")) return polkit.Result.YES;\n\
   }\n\
 });\n";
 
@@ -625,6 +626,11 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     let disks = ctx.core_plain(&["disks-unit"]).unwrap_or_default();
     if !disks.trim().is_empty() {
         ctx.write(paths::DISKS_UNIT, &disks, 0o644)?;
+    }
+    // Les dossiers des applis sur un volume de données (un Core plus ancien n'a pas ce service).
+    let folders = ctx.core_plain(&["folders-unit"]).unwrap_or_default();
+    if !folders.trim().is_empty() {
+        ctx.write(paths::FOLDERS_UNIT, &folders, 0o644)?;
     }
     // Le Core réécrit ce fichier ; il doit le pouvoir.
     if !ctx.p(paths::CHRONY).exists() {
@@ -987,6 +993,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     paths::MEDIA_UNIT,
                     paths::NET_UNIT,
                     paths::DISKS_UNIT,
+                    paths::FOLDERS_UNIT,
                     paths::POLKIT,
                     paths::LINK,
                     paths::CHRONY,

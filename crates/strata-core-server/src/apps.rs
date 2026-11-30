@@ -180,6 +180,8 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
         ("NDI_CONFIG_DIR", crate::hardware::ndi::config_dir(data_dir).display().to_string()),
     ];
     let mut env: Vec<(String, String)> = env.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    // Ses dossiers (créés par le Core, à la place et avec la limite de ses réglages).
+    env.extend(crate::appconf::storage_env(data_dir, m));
     // MXL : le même domaine et la même bibliothèque que le Core (celle de son archive, à côté de
     // son programme), pour que l'appli lise et écrive les mêmes flux.
     env.push(("STRATA_MXL_DOMAIN".into(), strata_mxl::domain().display().to_string()));
@@ -322,7 +324,7 @@ async fn cockpit(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
     let me_id = s.cluster.id.clone();
     let who = crate::access::Who::of(&s, &me);
     let local: Vec<Installed> = s.apps.list().into_iter().filter(|a| a.active && a.compatible).collect();
-    let (local, permitted) = tokio::join!(crate::access::filter(local, &who), crate::cluster::members_access(&s, &who));
+    let (local, permitted) = tokio::join!(crate::access::filter(&s.data_dir, local, &who), crate::cluster::members_access(&s, &who));
     let mut apps: Vec<Value> = local.iter().map(|a| json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon})).collect();
     let mut instances = Vec::new();
     for a in &local {

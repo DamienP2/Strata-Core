@@ -1,6 +1,8 @@
 # Intégration d'une appli au Core — proposition
 
-Statut : **proposition, à valider** (maquette : `docs/maquettes/reglages.html`).
+Statut : **validé** — navigation **B** (sélecteur en tête du menu), destinations du Core pour Restream,
+garde-fou des ressources dans le Core. Le contrat détaillé : `docs/APPLIS.md` (« Les réglages d'une
+appli : tous dans le Core »). Maquette : `docs/maquettes/reglages.html`.
 
 ## Le principe
 

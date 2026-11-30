@@ -345,7 +345,7 @@ pub struct CopyState {
     pub sent: Vec<String>,
 }
 
-fn copy_settings(data_dir: &Path) -> CopySettings {
+pub fn copy_settings(data_dir: &Path) -> CopySettings {
     strata_core::files::read_json(&data_dir.join("backup-copy.json")).unwrap_or_default()
 }
 

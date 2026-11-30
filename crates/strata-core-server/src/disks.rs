@@ -80,7 +80,7 @@ pub fn space(path: &Path) -> Option<(u64, u64)> {
 
 /// Les volumes montés qui tiennent des données : (point de montage, périphérique, système de
 /// fichiers), un par périphérique (le chemin le plus court s'il est monté deux fois).
-fn mounts(text: &str) -> Vec<(String, String, String)> {
+pub fn mounts(text: &str) -> Vec<(String, String, String)> {
     let mut seen: Vec<(String, String, String)> = Vec::new();
     for line in text.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -251,6 +251,10 @@ fn view(s: &Shared) -> Value {
     let data_mount = mount_of(&s.data_dir);
     let apps_mount = mount_of(&s.data_dir.join("app-data"));
     let names: HashMap<String, String> = s.apps.list().into_iter().map(|a| (a.manifest.id.clone(), a.manifest.name.clone())).collect();
+    // Les dossiers que le Core a donnés aux applis (Réglages › une appli › Stockage).
+    let spaces = crate::appconf::all_spaces(s);
+    let in_data: u64 =
+        spaces.iter().filter(|x| x["dir"].as_str().is_some_and(|d| Path::new(d).starts_with(&s.data_dir))).filter_map(|x| x["bytes"].as_u64()).sum();
     let disks: Vec<Value> = mounts(&text)
         .into_iter()
         .filter_map(|(mount, device, fs)| {
@@ -261,7 +265,7 @@ fn view(s: &Shared) -> Value {
             // Ce que le Core et ses applis prennent ici.
             let mut users: Vec<Value> = Vec::new();
             if mount == data_mount {
-                users.push(json!({"id": "core", "name": "Strata Core", "bytes": sizes.get("core").copied().unwrap_or(0)}));
+                users.push(json!({"id": "core", "name": "Strata Core", "bytes": sizes.get("core").copied().unwrap_or(0).saturating_sub(in_data)}));
             }
             if mount == apps_mount {
                 let mut apps: Vec<(&String, &u64)> = sizes.iter().filter(|(k, _)| k.as_str() != "core").collect();
@@ -269,6 +273,9 @@ fn view(s: &Shared) -> Value {
                 for (id, bytes) in apps {
                     users.push(json!({"id": id, "name": names.get(id).cloned().unwrap_or_else(|| id.clone()), "bytes": bytes}));
                 }
+            }
+            for x in spaces.iter().filter(|x| x["mount"] == mount.as_str()) {
+                users.push(json!({"id": format!("{}/{}", x["app"].as_str().unwrap_or(""), x["space"].as_str().unwrap_or("")), "app": x["app"], "name": format!("{} · {}", x["appName"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or("")), "bytes": x["bytes"].as_u64().unwrap_or(0)}));
             }
             Some(json!({
                 "mount": mount, "device": device, "fs": fs, "total": total, "free": free,
@@ -278,7 +285,7 @@ fn view(s: &Shared) -> Value {
             }))
         })
         .collect();
-    json!({ "disks": disks, "canExtend": Path::new("/etc/systemd/system/strata-disks.service").exists() })
+    json!({ "disks": disks, "spaces": spaces, "canExtend": Path::new("/etc/systemd/system/strata-disks.service").exists() })
 }
 
 pub fn routes() -> Router<Shared> {

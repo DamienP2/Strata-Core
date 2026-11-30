@@ -2,11 +2,13 @@
 // chaque appli), le disque physique dessous et la place qu'il garde sans s'en servir, qu'un clic
 // donne au volume (LVM, ou la dernière partition et son système de fichiers).
 import { useState } from 'react';
-import { HardDrive, Maximize2 } from 'lucide-react';
+import { ChevronRight, FolderLock, HardDrive, Maximize2 } from 'lucide-react';
 import { Badge, Card, Empty, PageHead, confirmDialog, formatBytes, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { usePoll } from '../poll';
+import { appIcon } from '../icons';
+import { navigate } from '../router';
 
 interface Physical {
   disk: string;
@@ -22,6 +24,19 @@ interface DiskUser {
   id: string;
   name: string;
   bytes: number;
+}
+
+/** Un dossier donné à une appli (Réglages › une appli › Stockage). */
+interface AppSpace {
+  app: string;
+  appName: string;
+  icon: string;
+  space: string;
+  name: string;
+  dir: string;
+  mount: string;
+  bytes: number | null;
+  limit: number;
 }
 
 interface Disk {
@@ -40,7 +55,7 @@ const TONES = ['var(--accent)', 'var(--t-green)', 'var(--t-orange)', 'var(--t-pi
 const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
 export function DisksPage() {
-  const data = usePoll<{ disks: Disk[]; canExtend: boolean }>('/api/disks', 5000);
+  const data = usePoll<{ disks: Disk[]; spaces: AppSpace[]; canExtend: boolean }>('/api/disks', 5000);
   const [busy, setBusy] = useState<string | null>(null);
   const extend = async (d: Disk) => {
     const p = d.physical;
@@ -67,7 +82,7 @@ export function DisksPage() {
   if (!data) return <PageHead title={t('Disks')} />;
   return (
     <>
-      <PageHead title={t('Disks')} sub={t('The data volumes of this server and what takes their space. Each app limits what it uses in its own settings.')} />
+      <PageHead title={t('Disks')} sub={t('The data volumes of this server and what takes their space. The Core makes the folders of the apps and gives them a limit.')} />
       {data.disks.length === 0 && <Empty icon={HardDrive} text={t('No data volume found')} />}
       <div className="core-disks">
         {data.disks.map((d) => {
@@ -138,6 +153,33 @@ export function DisksPage() {
           );
         })}
       </div>
+      {(data.spaces?.length ?? 0) > 0 && (
+        <Card icon={<FolderLock size={16} />} title={t('Folders of the apps')}>
+          <div className="core-rows">
+            {data.spaces.map((x) => {
+              const Icon = appIcon(x.icon);
+              const bytes = x.bytes ?? 0;
+              return (
+                <div key={`${x.app}/${x.space}`} className="core-row-line click core-space-row" role="link" tabIndex={0} onClick={() => navigate(`/reglages/applis/${x.app}/stockage`)}>
+                  <span className="core-app-icon">
+                    <Icon size={14} />
+                  </span>
+                  <span className="core-space-name">
+                    <b>{x.appName}</b> · {x.name}
+                  </span>
+                  <span className="st-mono core-space-dir">{x.dir}</span>
+                  <span className="core-space-bar">
+                    <i style={{ width: `${x.limit > 0 ? pct(bytes, x.limit) : 0}%` }} />
+                  </span>
+                  <span className="core-space-num">{x.bytes === null ? '…' : x.limit > 0 ? `${formatBytes(bytes)} / ${formatBytes(x.limit)}` : formatBytes(bytes)}</span>
+                  <ChevronRight size={14} />
+                </div>
+              );
+            })}
+          </div>
+          <span className="st-field-hint">{t('An app writes only in the folders the Core gave it.')}</span>
+        </Card>
+      )}
     </>
   );
 }

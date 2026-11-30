@@ -7,8 +7,11 @@
 pub mod access;
 pub mod alerts;
 pub mod api;
+pub mod appconf;
+pub mod appguard;
 pub mod appports;
 pub mod apps;
+pub mod appsend;
 pub mod auth;
 pub mod backup;
 pub mod catalog;

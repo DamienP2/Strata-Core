@@ -21,6 +21,8 @@ export interface StorageTarget {
   password: string;
   tls: string;
   address?: string;
+  /** Qui s'en sert : les sauvegardes du Core, les envois des applis. */
+  usedBy?: { id: string; name: string; what?: string | null }[];
 }
 
 const MASKED = '••••••••';
@@ -145,6 +147,15 @@ function Row({ x, onEdit, reload }: { x: StorageTarget; onEdit: () => void; relo
     <tr>
       <td>
         <strong>{x.name}</strong>
+        {(x.usedBy?.length ?? 0) > 0 && (
+          <div className="core-used-by">
+            {x.usedBy!.map((u) => (
+              <Badge key={u.id} tone="accent">
+                {u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}
+              </Badge>
+            ))}
+          </div>
+        )}
       </td>
       <td>
         <Badge>{t(KIND_TAG[x.kind])}</Badge>

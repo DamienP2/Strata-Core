@@ -5,6 +5,7 @@ import { Badge, Card, PageHead, formatBytes, formatDuration, locale, t } from '@
 import { usePoll } from '../../poll';
 import { UseBar, type Gpu } from '../hardware/Gpu';
 import { LineChart } from './LineChart';
+import { GuardCard } from './Guard';
 
 interface Use {
   id: string;
@@ -213,6 +214,7 @@ export function ResourcesPage() {
           </div>
         </Card>
       </div>
+      <GuardCard />
     </>
   );
 }

@@ -48,6 +48,10 @@ enum Cmd {
     DisksUnit,
     /// Agrandit un volume de données (lancé en root par strata-disks.service).
     DisksSetup,
+    /// Le service strata-folders (posé par l'installateur).
+    FoldersUnit,
+    /// Crée le dossier d'une appli sur un volume de données (lancé en root par strata-folders.service).
+    FoldersSetup,
     /// Hugepages et ports DPDK pour le ST 2110 (lancé en root par strata-media.service).
     MediaSetup {
         /// Le compte du service, à qui donner les ports DPDK.
@@ -95,6 +99,11 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Cmd::DisksSetup) => strata_core_server::disks::setup().map_err(|e| anyhow::anyhow!(e)),
+        Some(Cmd::FoldersUnit) => {
+            print!("{}", strata_core_server::appconf::FOLDERS_UNIT);
+            Ok(())
+        }
+        Some(Cmd::FoldersSetup) => strata_core_server::appconf::folders_setup().map_err(|e| anyhow::anyhow!(e)),
         Some(Cmd::NetSetup) => strata_core_server::hardware::ip::setup().map_err(|e| anyhow::anyhow!(e)),
         Some(Cmd::NetRevert) => strata_core_server::hardware::ip::revert().map_err(|e| anyhow::anyhow!(e)),
         Some(Cmd::MediaSetup { user }) => strata_core_server::hardware::media::setup(&user).map_err(|e| anyhow::anyhow!(e)),

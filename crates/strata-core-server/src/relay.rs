@@ -82,6 +82,13 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
     }
     // Une adresse publique ne dit pas qui est connecté.
     let user = if public { None } else { user };
+    // Les groupes qui voient l'appli (réglé dans le Core).
+    if let Some(u) = &user {
+        if !crate::appconf::visible_to(&crate::appconf::get(&s.data_dir, &id), u.admin, &u.groups) {
+            let text = if fr { "Cette appli ne vous est pas ouverte." } else { "This app is not open to you." };
+            return answer(&req, StatusCode::FORBIDDEN, fr, &id, text, &back, false);
+        }
+    }
     forward(&s, &app, user.as_ref(), token.as_deref(), req, fr, &back).await
 }
 
@@ -196,6 +203,10 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     }
     if let Some(u) = user {
         identity(s, h, u);
+        // Ses droits dans cette appli (réglés dans le Core).
+        for (k, v) in crate::appconf::headers_for(&s.data_dir, &app.manifest, u) {
+            set(h, k, &v);
+        }
     }
     // Le cockpit, pour un lien « Retour » ou « Se déconnecter » de l'appli.
     set(h, "x-strata-cockpit", back);

@@ -1,0 +1,667 @@
+//! Ce que le Core règle pour chaque appli (Réglages › une appli) : qui la voit, ses droits par
+//! groupe, les sources permises par groupe, la place et la limite de ses espaces de stockage, les
+//! serveurs de stockage vers lesquels elle peut envoyer. Gardé dans `<données>/app-config.json`.
+//!
+//! L'appli déclare ce qui existe (`[[storage]]`, `[sends]`, `[[rights]]`, `[scopes]` dans sa fiche) ;
+//! le Core en garde les réglages et les lui transmet : ses dossiers au lancement
+//! (`STRATA_STORAGE_<ID>`), le tout par `GET /api/apps/{id}/runtime`, et les droits de la personne
+//! connectée sur chaque requête relayée (`X-Strata-Rights`, `X-Strata-Sources`).
+use axum::{
+    extract::{ConnectInfo, Path as UrlPath, State},
+    http::{HeaderMap, StatusCode},
+    routing, Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime},
+};
+use strata_core::manifest::AppManifest;
+
+use crate::{
+    api::{bad, blocking, require, ApiResult},
+    apps::Installed,
+    auth::{CurrentUser, MaybeUser, User},
+    guard,
+    state::Shared,
+};
+
+/// La place et la limite d'un espace de stockage.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Space {
+    /// "" : le disque des données du Core ; "/srv/media" : un volume de ce serveur ;
+    /// "server:<id>" : le dossier d'un serveur de stockage de type « dossier du serveur ».
+    pub place: String,
+    /// Go ; 0 : pas de limite.
+    pub limit_gb: f64,
+}
+
+/// Les réglages d'une appli gardés par le Core.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppConf {
+    /// Les groupes qui voient l'appli ; vide : tout le monde.
+    pub visible: Vec<String>,
+    /// Les droits donnés, par groupe ; un groupe absent a les droits `default` de la fiche.
+    pub rights: BTreeMap<String, Vec<String>>,
+    /// Les sources permises, par groupe (les clés des sources du Core) ; absent ou `*` : toutes.
+    pub sources: BTreeMap<String, Vec<String>>,
+    /// Par espace déclaré.
+    pub storage: BTreeMap<String, Space>,
+    /// Les serveurs de stockage permis pour les envois.
+    pub sends: Vec<String>,
+}
+
+fn path_of(data_dir: &Path) -> PathBuf {
+    data_dir.join("app-config.json")
+}
+
+type Cache = Option<(Option<SystemTime>, Instant, BTreeMap<String, AppConf>)>;
+static CACHE: Mutex<Cache> = Mutex::new(None);
+
+/// Tous les réglages (relus quand le fichier change ; le relais les consulte à chaque requête).
+pub fn all(data_dir: &Path) -> BTreeMap<String, AppConf> {
+    let path = path_of(data_dir);
+    let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let mut g = CACHE.lock().unwrap();
+    if let Some((was, at, map)) = g.as_ref() {
+        if *was == stamp && at.elapsed() < Duration::from_secs(2) {
+            return map.clone();
+        }
+    }
+    let map: BTreeMap<String, AppConf> = strata_core::files::read_json(&path).unwrap_or_default();
+    *g = Some((stamp, Instant::now(), map.clone()));
+    map
+}
+
+pub fn get(data_dir: &Path, app: &str) -> AppConf {
+    all(data_dir).remove(app).unwrap_or_default()
+}
+
+fn save(data_dir: &Path, app: &str, conf: &AppConf) -> Result<(), String> {
+    static EDIT: Mutex<()> = Mutex::new(());
+    let _one = EDIT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = all(data_dir);
+    map.insert(app.to_string(), conf.clone());
+    strata_core::files::write_json(&path_of(data_dir), &map, false).map_err(|e| format!("cannot save the apps' settings: {e}"))?;
+    *CACHE.lock().unwrap() = None;
+    Ok(())
+}
+
+// ---------- Droits ----------
+
+/// Les droits d'une personne dans une appli : tous pour un administrateur ; sinon ceux de ses groupes
+/// (les droits `default` pour un groupe jamais réglé).
+pub fn rights_of(m: &AppManifest, conf: &AppConf, admin: bool, groups: &[String]) -> Vec<String> {
+    if admin {
+        return m.rights.iter().map(|r| r.id.clone()).collect();
+    }
+    let defaults: Vec<String> = m.rights.iter().filter(|r| r.default).map(|r| r.id.clone()).collect();
+    let mut out: Vec<String> = Vec::new();
+    for g in groups {
+        let given = conf.rights.get(g).unwrap_or(&defaults);
+        for r in given {
+            if m.rights.iter().any(|d| d.id == *r) && !out.contains(r) {
+                out.push(r.clone());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Les sources permises : `None` toutes (administrateur, groupe sans limite), sinon leurs clés.
+pub fn sources_of(conf: &AppConf, admin: bool, groups: &[String]) -> Option<Vec<String>> {
+    if admin {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for g in groups {
+        match conf.sources.get(g) {
+            None => return None,
+            Some(list) if list.iter().any(|k| k == "*") => return None,
+            Some(list) => {
+                for k in list {
+                    if !out.contains(k) {
+                        out.push(k.clone());
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// La personne voit-elle l'appli ? (Les administrateurs toujours.)
+pub fn visible_to(conf: &AppConf, admin: bool, groups: &[String]) -> bool {
+    admin || conf.visible.is_empty() || groups.iter().any(|g| conf.visible.contains(g))
+}
+
+/// Les en-têtes de droits pour l'appli (`X-Strata-Rights`, `X-Strata-Sources`), si elle en déclare.
+pub fn headers_for(data_dir: &Path, m: &AppManifest, u: &User) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if m.rights.is_empty() && !m.scopes.sources {
+        return out;
+    }
+    let conf = get(data_dir, &m.id);
+    if !m.rights.is_empty() {
+        out.push(("x-strata-rights", rights_of(m, &conf, u.admin, &u.groups).join(",")));
+    }
+    if m.scopes.sources {
+        let v = match sources_of(&conf, u.admin, &u.groups) {
+            None => "*".to_string(),
+            Some(list) => list.iter().map(|k| crate::sso::enc(k)).collect::<Vec<_>>().join(","),
+        };
+        out.push(("x-strata-sources", v));
+    }
+    out
+}
+
+// ---------- Stockage ----------
+
+/// Le volume des données du Core (là où vont les espaces sans place choisie).
+fn data_mount(data_dir: &Path) -> String {
+    crate::disks::mount_of(data_dir)
+}
+
+/// Le dossier d'un espace, selon sa place.
+pub fn folder(data_dir: &Path, app: &str, space: &str, place: &str) -> PathBuf {
+    if let Some(id) = place.strip_prefix("server:") {
+        if let Some(t) = crate::storage::find(data_dir, id).filter(|t| t.kind == "dir") {
+            return Path::new(&t.path).join("strata").join(app).join(space);
+        }
+    } else if !place.is_empty() && place != data_mount(data_dir) {
+        return Path::new(place).join("strata").join(app).join(space);
+    }
+    data_dir.join("app-storage").join(app).join(space)
+}
+
+/// Les espaces d'une appli : (déclaration, réglage, dossier).
+pub fn spaces(data_dir: &Path, m: &AppManifest) -> Vec<(strata_core::manifest::StorageDecl, Space, PathBuf)> {
+    let conf = get(data_dir, &m.id);
+    m.storage
+        .iter()
+        .map(|d| {
+            let sp = conf.storage.get(&d.id).cloned().unwrap_or_default();
+            let dir = folder(data_dir, &m.id, &d.id, &sp.place);
+            (d.clone(), sp, dir)
+        })
+        .collect()
+}
+
+/// `STRATA_STORAGE_LOOPS` pour l'espace `loops`.
+pub fn env_name(space: &str) -> String {
+    format!("STRATA_STORAGE_{}", space.to_ascii_uppercase().replace('-', "_"))
+}
+
+/// Les variables des dossiers, données à l'appli au lancement (les dossiers sont créés avant).
+pub fn storage_env(data_dir: &Path, m: &AppManifest) -> Vec<(String, String)> {
+    spaces(data_dir, m)
+        .into_iter()
+        .map(|(d, _, dir)| {
+            if let Err(e) = ensure_folder(&dir) {
+                tracing::warn!("{}: {}: {e}", m.id, dir.display());
+            }
+            (env_name(&d.id), dir.display().to_string())
+        })
+        .collect()
+}
+
+const FOLDERS_REQUEST: &str = "/etc/strata/folders.json";
+const FOLDERS_OUTCOME: &str = "/run/strata-folders.json";
+
+/// Le service `strata-folders` (posé par l'installateur) : crée un dossier d'appli sur un volume où
+/// le compte du service ne peut pas écrire, et le lui donne.
+pub const FOLDERS_UNIT: &str = "[Unit]\n\
+Description=Strata: creates the folder of an app on a data volume\n\
+\n\
+[Service]\n\
+Type=oneshot\n\
+ExecStart=/usr/lib/strata/strata-media-setup folders-setup\n";
+
+#[derive(Serialize, Deserialize, Default)]
+struct FoldersRequest {
+    paths: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct FoldersOutcome {
+    ok: bool,
+    error: Option<String>,
+}
+
+/// Un dossier d'appli acceptable : absolu, sans détour, sous un dossier `strata` ou `app-storage`.
+fn folder_ok(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    p.is_absolute() && !s.contains("/../") && !s.ends_with("/..") && !s.contains("/./") && (s.contains("/strata/") || s.contains("/app-storage/"))
+}
+
+/// Crée le dossier ; s'il est sur un volume où le service ne peut pas écrire, le demande au service root.
+pub fn ensure_folder(dir: &Path) -> Result<(), String> {
+    if dir.is_dir() && writable(dir) {
+        return Ok(());
+    }
+    if std::fs::create_dir_all(dir).is_ok() && writable(dir) {
+        return Ok(());
+    }
+    if !folder_ok(dir) {
+        return Err("not a folder for an app".into());
+    }
+    if !Path::new("/etc/systemd/system/strata-folders.service").exists() {
+        return Err("the service cannot write there: run the installer again (it sets up the service that creates the apps' folders)".into());
+    }
+    let _ = std::fs::remove_file(FOLDERS_OUTCOME);
+    let req = FoldersRequest { paths: vec![dir.display().to_string()] };
+    std::fs::write(FOLDERS_REQUEST, serde_json::to_string_pretty(&req).unwrap_or_default()).map_err(|e| format!("cannot write {FOLDERS_REQUEST}: {e}"))?;
+    let failed = crate::hardware::clock::run_for("systemctl", &["restart", "strata-folders"], Duration::from_secs(30));
+    let outcome: Option<FoldersOutcome> = std::fs::read_to_string(FOLDERS_OUTCOME).ok().and_then(|t| serde_json::from_str(&t).ok());
+    match (outcome, failed) {
+        (Some(o), _) if o.ok => Ok(()),
+        (Some(o), _) => Err(o.error.unwrap_or("the folder could not be created".into())),
+        (None, Some(e)) => Err(format!("strata-folders: {e}")),
+        (None, None) => Err("strata-folders gave no outcome".into()),
+    }
+}
+
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(".strata-write-test");
+    let ok = std::fs::write(&probe, b"ok").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}
+
+/// Côté root (`strata-core folders-setup`) : crée les dossiers demandés, au compte du service (le
+/// propriétaire de `/etc/strata`), seulement sous un volume de données et un dossier `strata`.
+pub fn folders_setup() -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let r: FoldersRequest = std::fs::read_to_string(FOLDERS_REQUEST).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let owner = std::fs::metadata("/etc/strata").map_err(|e| format!("/etc/strata: {e}"))?;
+    let (uid, gid) = (owner.uid(), owner.gid());
+    let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
+    let mut result = Ok(());
+    for p in &r.paths {
+        let path = Path::new(p);
+        let on_data = mounts.iter().any(|(m, _, _)| path.starts_with(m));
+        if !folder_ok(path) || !on_data {
+            result = Err(format!("{p}: not a folder for an app"));
+            break;
+        }
+        // Chaque niveau à partir de `strata` est au service (le reste existe déjà).
+        let base = p.find("/strata/").map(|i| &p[..i + "/strata".len()]).unwrap_or(p);
+        if let Err(e) = std::fs::create_dir_all(path) {
+            result = Err(format!("{p}: {e}"));
+            break;
+        }
+        let mut cur = PathBuf::from(base);
+        let rest = path.strip_prefix(base).unwrap_or(Path::new(""));
+        let _ = std::os::unix::fs::chown(&cur, Some(uid), Some(gid));
+        for c in rest.components() {
+            cur.push(c);
+            let _ = std::os::unix::fs::chown(&cur, Some(uid), Some(gid));
+        }
+    }
+    let o = FoldersOutcome { ok: result.is_ok(), error: result.clone().err() };
+    let _ = std::fs::write(FOLDERS_OUTCOME, serde_json::to_string_pretty(&o).unwrap_or_default());
+    result
+}
+
+/// La taille des dossiers, mesurée en tâche de fond (gardée une minute).
+static SIZES: Mutex<Option<HashMap<PathBuf, (Instant, u64)>>> = Mutex::new(None);
+static MEASURING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub fn size_of(dir: &Path) -> Option<u64> {
+    let known = SIZES.lock().unwrap().as_ref().and_then(|m| m.get(dir).copied());
+    let stale = known.is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(60));
+    if stale {
+        let mut busy = MEASURING.lock().unwrap();
+        if !busy.contains(&dir.to_path_buf()) {
+            busy.push(dir.to_path_buf());
+            let d = dir.to_path_buf();
+            std::thread::spawn(move || {
+                let n = crate::disks::dir_size(&d);
+                SIZES.lock().unwrap().get_or_insert_with(HashMap::new).insert(d.clone(), (Instant::now(), n));
+                MEASURING.lock().unwrap().retain(|x| *x != d);
+            });
+        }
+    }
+    known.map(|(_, n)| n)
+}
+
+/// Les espaces de toutes les applis, pour Disques : (appli, nom de l'appli, espace, nom, dossier,
+/// volume, octets, limite en octets).
+pub fn all_spaces(s: &Shared) -> Vec<Value> {
+    let mut out = Vec::new();
+    for a in s.apps.list() {
+        for (d, sp, dir) in spaces(&s.data_dir, &a.manifest) {
+            out.push(json!({
+                "app": a.manifest.id, "appName": a.manifest.name, "icon": a.manifest.icon,
+                "space": d.id, "name": d.name, "dir": dir, "mount": crate::disks::mount_of(&dir),
+                "bytes": size_of(&dir), "limit": (sp.limit_gb * 1e9) as u64,
+            }));
+        }
+    }
+    out
+}
+
+// ---------- Ce que voit l'appli ----------
+
+/// Tout ce que le Core règle pour l'appli, tel qu'elle le lit.
+pub fn runtime(s: &Shared, a: &Installed) -> Value {
+    let m = &a.manifest;
+    let conf = get(&s.data_dir, &m.id);
+    let storage: serde_json::Map<String, Value> = spaces(&s.data_dir, m)
+        .into_iter()
+        .map(|(d, sp, dir)| {
+            // Une appli lancée à part n'est pas passée par le lancement : ses dossiers sont faits ici.
+            if let Err(e) = ensure_folder(&dir) {
+                tracing::warn!("{}: {}: {e}", m.id, dir.display());
+            }
+            (d.id.clone(), json!({ "dir": dir, "limit": (sp.limit_gb * 1e9) as u64, "local": d.local, "place": sp.place }))
+        })
+        .collect();
+    let targets = crate::storage::load(&s.data_dir);
+    let sends: Vec<Value> = if m.sends.is_some() {
+        conf.sends
+            .iter()
+            .filter_map(|id| targets.iter().find(|t| t.id == *id))
+            .map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address() }))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    json!({
+        "app": m.id,
+        "storage": storage,
+        "sends": sends,
+        "visible": conf.visible,
+        "rights": m.rights.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+        "grants": s.groups.list().iter().map(|g| (g.id.clone(), json!(rights_of(m, &conf, false, std::slice::from_ref(&g.id))))).collect::<serde_json::Map<_, _>>(),
+        "sources": conf.sources,
+        "guard": crate::appguard::status(s),
+    })
+}
+
+// ---------- API ----------
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/apps/{id}/runtime", routing::get(runtime_api))
+        .route("/api/apps/{id}/conf", routing::get(conf_api).put(put_conf))
+        .route("/api/apps/{id}/settings", routing::get(settings_get).put(settings_put))
+}
+
+fn app_of(s: &Shared, id: &str) -> ApiResult<Installed> {
+    s.apps.get(id).ok_or((StatusCode::NOT_FOUND, "no such app".into()))
+}
+
+/// Pour l'appli elle-même (depuis la machine) ou un administrateur.
+async fn runtime_api(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    if !(guard::this_machine(peer, &headers) || user.is_some_and(|u| u.admin)) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    let a = app_of(&s, &id)?;
+    let s2 = s.clone();
+    Ok(Json(blocking(move || runtime(&s2, &a)).await?))
+}
+
+/// Les réglages de l'appli et ce qu'il faut pour les montrer (Réglages › une appli).
+async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let a = app_of(&s, &id)?;
+    let s2 = s.clone();
+    let out = blocking(move || {
+        let m = &a.manifest;
+        let conf = get(&s2.data_dir, &m.id);
+        let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
+        let data = data_mount(&s2.data_dir);
+        let volumes: Vec<Value> = mounts
+            .iter()
+            .map(|(mnt, dev, fs)| {
+                let (total, free) = crate::disks::space(Path::new(mnt)).unwrap_or((0, 0));
+                json!({ "mount": mnt, "device": dev, "fs": fs, "total": total, "free": free, "data": *mnt == data })
+            })
+            .collect();
+        let targets = crate::storage::load(&s2.data_dir);
+        let spaces: Vec<Value> = spaces(&s2.data_dir, m)
+            .into_iter()
+            .map(|(d, sp, dir)| {
+                let mount = crate::disks::mount_of(&dir);
+                let (total, free) = crate::disks::space(&dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
+                json!({ "decl": d, "conf": sp, "dir": dir, "mount": mount, "bytes": size_of(&dir), "total": total, "free": free })
+            })
+            .collect();
+        json!({
+            "manifest": m,
+            "conf": conf,
+            "spaces": spaces,
+            "volumes": volumes,
+            "servers": targets.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address() })).collect::<Vec<_>>(),
+            "groups": s2.groups.list().iter().map(|g| json!({ "id": g.id, "name": g.name })).collect::<Vec<_>>(),
+            "sources": if m.scopes.sources { crate::sources::sources(&s2).iter().filter(|x| x.way == "in").map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>() } else { Vec::new() },
+        })
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(mut b): Json<AppConf>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let a = app_of(&s, &id)?;
+    let s2 = s.clone();
+    let who = me.username.clone();
+    let restart = blocking(move || -> Result<bool, String> {
+        let m = &a.manifest;
+        let old = get(&s2.data_dir, &m.id);
+        clean(&s2, m, &mut b)?;
+        // Les nouveaux dossiers existent avant que l'appli les reçoive.
+        let mut moved = false;
+        for d in &m.storage {
+            let sp = b.storage.get(&d.id).cloned().unwrap_or_default();
+            let was = old.storage.get(&d.id).cloned().unwrap_or_default();
+            let dir = folder(&s2.data_dir, &m.id, &d.id, &sp.place);
+            if folder(&s2.data_dir, &m.id, &d.id, &was.place) != dir {
+                ensure_folder(&dir)?;
+                moved = true;
+            }
+        }
+        save(&s2.data_dir, &m.id, &b)?;
+        tracing::info!("{}: settings changed by {who}", m.id);
+        Ok(moved)
+    })
+    .await?
+    .map_err(bad)?;
+    // Un dossier qui change : l'appli est relancée pour le recevoir.
+    if restart && s.supervisor.running().contains(&id) {
+        s.supervisor.stop(&id).await;
+        crate::apps::reconcile(&s).await;
+    }
+    notify(&s, &id);
+    Ok(Json(json!({ "ok": true, "restarted": restart })))
+}
+
+/// Garde ce que la fiche déclare ; vérifie les places et les limites.
+fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
+    let groups: Vec<String> = s.groups.list().into_iter().map(|g| g.id).collect();
+    b.visible.retain(|g| groups.contains(g));
+    b.rights.retain(|g, _| groups.contains(g));
+    for list in b.rights.values_mut() {
+        list.retain(|r| m.rights.iter().any(|d| d.id == *r));
+        list.sort();
+        list.dedup();
+    }
+    if !m.scopes.sources {
+        b.sources.clear();
+    }
+    b.sources.retain(|g, _| groups.contains(g));
+    b.storage.retain(|k, _| m.storage.iter().any(|d| d.id == *k));
+    let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
+    let targets = crate::storage::load(&s.data_dir);
+    for d in &m.storage {
+        let Some(sp) = b.storage.get_mut(&d.id) else { continue };
+        if !sp.limit_gb.is_finite() || sp.limit_gb < 0.0 {
+            sp.limit_gb = 0.0;
+        }
+        sp.limit_gb = sp.limit_gb.round().min(1e6);
+        if let Some(id) = sp.place.strip_prefix("server:") {
+            if d.local {
+                return Err(format!("{}: a disk of this server only (it writes without a pause)", d.name));
+            }
+            if !targets.iter().any(|t| t.id == id && t.kind == "dir") {
+                return Err(format!("{}: only a storage server that is a folder of this server", d.name));
+            }
+        } else if !sp.place.is_empty() && !mounts.iter().any(|(mnt, _, _)| *mnt == sp.place) {
+            return Err(format!("{}: not a data volume of this server", d.name));
+        }
+        if sp.limit_gb > 0.0 {
+            let dir = folder(&s.data_dir, &m.id, &d.id, &sp.place);
+            let mount = if sp.place.starts_with("server:") || sp.place.is_empty() { crate::disks::mount_of(&dir) } else { sp.place.clone() };
+            if let Some((total, _)) = crate::disks::space(Path::new(&mount)) {
+                if sp.limit_gb * 1e9 > total as f64 {
+                    return Err(format!("{}: the limit is more than the volume holds", d.name));
+                }
+            }
+        }
+    }
+    if m.sends.is_none() {
+        b.sends.clear();
+    }
+    b.sends.retain(|id| targets.iter().any(|t| t.id == *id));
+    b.sends.sort();
+    b.sends.dedup();
+    Ok(())
+}
+
+/// Dit à l'appli que ses réglages ont changé (`POST <port>/strata/changed`, sans attendre).
+pub fn notify(s: &Shared, id: &str) {
+    let Some(a) = s.apps.get(id) else { return };
+    if !s.supervisor.running().contains(&id.to_string()) && a.manifest.run.is_some() {
+        return;
+    }
+    let port = a.manifest.port;
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(2))).http_status_as_error(false).build().into();
+        let _ = agent.post(&format!("http://127.0.0.1:{port}/strata/changed")).send_empty();
+    });
+}
+
+// ---------- Réglages propres à l'appli ----------
+
+/// Relaie vers l'appli (`settings` de sa fiche), avec l'identité de l'administrateur.
+fn ask_app(a: &Installed, who: &crate::access::Who, body: Option<Value>) -> Result<(u16, Value), String> {
+    let path = a.manifest.settings.clone().ok_or("this app has no settings of its own")?;
+    let url = format!("http://127.0.0.1:{}{}", a.manifest.port, path);
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).http_status_as_error(false).build().into();
+    let headers = who.headers();
+    let res = match body {
+        None => {
+            let mut req = agent.get(&url);
+            for (k, v) in &headers {
+                req = req.header(*k, v);
+            }
+            req.call()
+        }
+        Some(b) => {
+            let mut req = agent.put(&url).header("content-type", "application/json");
+            for (k, v) in &headers {
+                req = req.header(*k, v);
+            }
+            req.send(serde_json::to_vec(&b).unwrap_or_default().as_slice())
+        }
+    };
+    let mut res = res.map_err(|_| "the app does not answer".to_string())?;
+    let status = res.status().as_u16();
+    let v: Value = res.body_mut().read_to_vec().ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+    Ok((status, v))
+}
+
+async fn settings_get(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let a = app_of(&s, &id)?;
+    let who = crate::access::Who::of(&s, &me);
+    let (status, v) = blocking(move || ask_app(&a, &who, None)).await?.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    if status >= 400 {
+        return Err((StatusCode::BAD_GATEWAY, v["error"].as_str().unwrap_or("the app refused").to_string()));
+    }
+    Ok(Json(v))
+}
+
+async fn settings_put(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let a = app_of(&s, &id)?;
+    let who = crate::access::Who::of(&s, &me);
+    let (status, v) = blocking(move || ask_app(&a, &who, Some(b))).await?.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    if status >= 400 {
+        let msg = v["error"].as_str().unwrap_or("the app refused these settings").to_string();
+        return Err((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), msg));
+    }
+    tracing::info!("{id}: its own settings changed by {}", me.username);
+    Ok(Json(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest() -> AppManifest {
+        AppManifest::parse(
+            "id = \"livecut\"\nname = \"LiveCut\"\nversion = \"0.1.0\"\nport = 8101\n[requires]\ncore = \">=0.1\"\n\
+             [[rights]]\nid = \"view\"\nname = \"Voir\"\ndefault = true\n[[rights]]\nid = \"clips.create\"\nname = \"Créer\"\n[scopes]\nsources = true\n",
+            "t",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn rights_by_group() {
+        let m = manifest();
+        let mut conf = AppConf::default();
+        // Jamais réglé : les droits par défaut.
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into()]), vec!["view"]);
+        assert_eq!(rights_of(&m, &conf, true, &[]), vec!["view", "clips.create"]);
+        assert!(rights_of(&m, &conf, false, &[]).is_empty(), "no group, no right");
+        conf.rights.insert("g1".into(), vec!["clips.create".into(), "gone".into()]);
+        conf.rights.insert("g2".into(), vec![]);
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into()]), vec!["clips.create"]);
+        assert!(rights_of(&m, &conf, false, &["g2".into()]).is_empty());
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into(), "g3".into()]), vec!["clips.create", "view"]);
+    }
+
+    #[test]
+    fn sources_and_visibility() {
+        let mut conf = AppConf::default();
+        assert_eq!(sources_of(&conf, false, &["g1".into()]), None);
+        conf.sources.insert("g1".into(), vec!["sdi-1".into()]);
+        conf.sources.insert("g2".into(), vec!["*".into()]);
+        assert_eq!(sources_of(&conf, false, &["g1".into()]), Some(vec!["sdi-1".to_string()]));
+        assert_eq!(sources_of(&conf, false, &["g1".into(), "g2".into()]), None);
+        assert_eq!(sources_of(&conf, false, &[]), Some(vec![]));
+        assert_eq!(sources_of(&conf, true, &[]), None);
+        assert!(visible_to(&conf, false, &[]));
+        conf.visible = vec!["g1".into()];
+        assert!(visible_to(&conf, false, &["g1".into()]));
+        assert!(!visible_to(&conf, false, &["g2".into()]));
+        assert!(visible_to(&conf, true, &[]));
+    }
+
+    #[test]
+    fn folders() {
+        let d = Path::new("/var/lib/strata");
+        assert_eq!(folder(d, "livecut", "clips", ""), PathBuf::from("/var/lib/strata/app-storage/livecut/clips"));
+        assert_eq!(folder(d, "livecut", "clips", "/srv/media"), PathBuf::from("/srv/media/strata/livecut/clips"));
+        assert_eq!(env_name("raw-loops"), "STRATA_STORAGE_RAW_LOOPS");
+        assert!(folder_ok(Path::new("/srv/media/strata/livecut/clips")));
+        assert!(!folder_ok(Path::new("/srv/media/strata/../etc")));
+        assert!(!folder_ok(Path::new("/etc/passwd")));
+    }
+}

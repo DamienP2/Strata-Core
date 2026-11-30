@@ -635,7 +635,28 @@ pub fn routes() -> Router<Shared> {
 
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    Ok(Json(Value::Array(load(&s.data_dir).iter().map(Target::public).collect())))
+    // Qui s'en sert : les sauvegardes du Core, les envois des applis.
+    let backups = crate::backup::copy_settings(&s.data_dir).target;
+    let confs = crate::appconf::all(&s.data_dir);
+    let apps = s.apps.list();
+    let list = load(&s.data_dir)
+        .iter()
+        .map(|t| {
+            let mut v = t.public();
+            let mut used: Vec<Value> = Vec::new();
+            if backups == t.id {
+                used.push(json!({ "id": "backups", "name": "backups" }));
+            }
+            for a in &apps {
+                if a.manifest.sends.is_some() && confs.get(&a.manifest.id).is_some_and(|c| c.sends.contains(&t.id)) {
+                    used.push(json!({ "id": a.manifest.id, "name": a.manifest.name, "what": a.manifest.sends.as_ref().map(|x| x.name.clone()) }));
+                }
+            }
+            v["usedBy"] = Value::Array(used);
+            v
+        })
+        .collect();
+    Ok(Json(Value::Array(list)))
 }
 
 /// Le mot de passe gardé quand la page l'envoie masqué, pour le même serveur et compte seulement.

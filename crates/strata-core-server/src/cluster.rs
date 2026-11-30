@@ -421,7 +421,7 @@ async fn access(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Res
         return s.cluster.signed(StatusCode::BAD_REQUEST, json!({ "error": "bad request" }));
     };
     let local: Vec<_> = s.apps.list().into_iter().filter(|a| a.active && a.compatible).collect();
-    let ok = crate::access::filter(local, &ask.who).await;
+    let ok = crate::access::filter(&s.data_dir, local, &ask.who).await;
     s.cluster.signed(StatusCode::OK, json!({ "apps": ok.iter().map(|a| a.manifest.id.clone()).collect::<Vec<_>>() }))
 }
 

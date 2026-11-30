@@ -5,9 +5,9 @@
 import { Activity, Archive, AudioLines, BellRing, Cast, Clock, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, Disc, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
-import { appIcon } from '../icons';
 import { navigate } from '../router';
-import { AppPage, Library, serviceTone, useApps } from './Library';
+import { Library, useApps } from './Library';
+import { AppScope, ScopeSelect } from './AppScope';
 import { Directory } from './Directory';
 import { Groups } from './Groups';
 import { Users } from './Users';
@@ -57,8 +57,12 @@ export function Settings({ path }: { path: string }) {
   useEffect(() => {
     void loadFeatures();
   }, []);
-  const appId = path.startsWith('applis/') ? path.slice('applis/'.length) : null;
+  // `applis/<id>` et `applis/<id>/<section>` : les réglages d'une appli.
+  const [appId, appSection] = path.startsWith('applis/') ? [path.split('/')[1], path.split('/').slice(2).join('/')] : [null, ''];
   const app = appId ? apps?.find((a) => a.id === appId) : undefined;
+  if (apps && app) {
+    return <AppScope app={app} section={appSection} apps={apps} core={core} job={jobs.find((j) => j.app === app.id)} setActive={setActive} restart={restart} reload={reload} />;
+  }
 
   let page: React.ReactNode = null;
   const kinds = ['sdi', 'st2110', 'ndi', 'flux', 'dante'];
@@ -98,7 +102,6 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'utilisateurs') page = <Users />;
   else if (path === 'groupes') page = <Groups />;
   else if (path === 'annuaire') page = <Directory />;
-  else if (apps && app) page = <AppPage app={app} core={core} job={jobs.find((j) => j.app === app.id)} setActive={setActive} restart={restart} reload={reload} />;
   else if (apps) page = <Library apps={apps} jobs={jobs} setActive={setActive} reload={reload} dismiss={dismiss} />;
 
   // Les types de sources et de destinations, dans le même ordre des deux côtés.
@@ -114,6 +117,7 @@ export function Settings({ path }: { path: string }) {
 
   const nav = (
     <>
+      <ScopeSelect apps={apps ?? []} current={null} />
       <div>
         <NavSection title={t('This server')} />
         <NavItem icon={LayoutDashboard} label={t('Overview')} on={path === 'serveur'} onClick={() => navigate('/reglages/serveur')} />
@@ -123,15 +127,15 @@ export function Settings({ path }: { path: string }) {
         <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
         <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending || undefined} />
         <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
+      </div>
+      <div>
+        <NavSection title={t('Storage')} />
         <NavItem icon={Disc} label={t('Disks')} on={path === 'disques'} onClick={() => navigate('/reglages/disques')} />
         <NavItem icon={HardDrive} label={t('Storage servers')} on={path === 'stockage'} onClick={() => navigate('/reglages/stockage')} />
       </div>
       <div>
         <NavSection title={t('Apps')} />
         <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={apps?.length} />
-        {apps?.map((a) => (
-          <NavItem key={a.id} icon={appIcon(a.icon)} label={a.name} on={a.id === appId} onClick={() => navigate(`/reglages/applis/${a.id}`)} status={serviceTone(a)} />
-        ))}
       </div>
       <div>
         <NavSection title={t('Sources')} />
