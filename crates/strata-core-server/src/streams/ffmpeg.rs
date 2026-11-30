@@ -56,8 +56,40 @@ pub struct Log {
     /// une source coupée puis reprise, un encodeur relancé, une pub insérée). Il les recoud
     /// autrement pour l'image et pour le son : passé un saut, les deux ne sont plus calés.
     pub discontinuities: u32,
+    /// Les pistes image et son de l'entrée, dans l'ordre, avec leur programme (flux TS à plusieurs
+    /// programmes : l'image et le son doivent venir du même).
+    pub tracks: Vec<Track>,
     /// Dans la description des sorties (leurs flux ne sont pas ceux de la source).
     in_output: bool,
+    /// Le programme dont ffmpeg décrit les flux.
+    program: Option<u32>,
+}
+
+/// Une piste image ou son de l'entrée.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Track {
+    pub program: Option<u32>,
+    pub video: bool,
+    pub desc: String,
+}
+
+impl Log {
+    /// Les programmes de l'entrée qui ont une image.
+    pub fn programs(&self) -> Vec<u32> {
+        let mut p: Vec<u32> = self.tracks.iter().filter(|t| t.video).filter_map(|t| t.program).collect();
+        p.dedup();
+        p
+    }
+
+    /// La première image du programme (ou de l'entrée).
+    pub fn video_of(&self, program: Option<u32>) -> Option<&str> {
+        self.tracks.iter().find(|t| t.video && (program.is_none() || t.program == program)).map(|t| t.desc.as_str())
+    }
+
+    /// Le programme a du son.
+    pub fn has_audio(&self, program: Option<u32>) -> bool {
+        self.tracks.iter().any(|t| !t.video && (program.is_none() || t.program == program))
+    }
 }
 
 impl Log {
@@ -81,14 +113,28 @@ impl Log {
             self.discontinuities += 1;
         }
         // `-loglevel level+info` : « [info] … », « [error] … ».
+        // Le niveau vient parfois après le contexte : « [out#1/f32le @ 0x…] [error] … ».
+        let levels = ["info", "error", "fatal", "warning", "panic"];
         let (level, text) = match line.strip_prefix('[').and_then(|l| l.split_once("] ")) {
-            Some((lvl, rest)) if ["info", "error", "fatal", "warning", "panic"].contains(&lvl) => (lvl, rest),
+            Some((lvl, rest)) if levels.contains(&lvl) => (lvl, rest),
+            Some((_, rest)) => match rest.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+                Some((lvl, t)) if levels.contains(&lvl) => (lvl, t),
+                _ => ("info", line),
+            },
             _ => ("info", line),
         };
         if text.starts_with("Input #") {
             self.in_output = false;
         } else if text.starts_with("Output #") {
             self.in_output = true;
+        }
+        if !self.in_output {
+            let t = text.trim_start();
+            if let Some(id) = t.strip_prefix("Program ").and_then(|r| r.trim().parse().ok()) {
+                self.program = Some(id);
+            } else if t.starts_with("No Program") {
+                self.program = None;
+            }
         }
         if !self.in_output {
             let t = text.trim_start();
@@ -104,8 +150,12 @@ impl Log {
                 if !self.in_output && desc.starts_with("Data: epg") {
                     self.epg = true;
                 }
-                if !self.in_output && self.streams.len() < 8 && (desc.starts_with("Video:") || desc.starts_with("Audio:")) {
+                let media = desc.starts_with("Video:") || desc.starts_with("Audio:");
+                if !self.in_output && self.streams.len() < 8 && media {
                     self.streams.push(desc.to_string());
+                }
+                if !self.in_output && media && self.tracks.len() < 64 {
+                    self.tracks.push(Track { program: self.program, video: desc.starts_with("Video:"), desc: desc.to_string() });
                 }
             }
             return;
@@ -235,5 +285,41 @@ mod tests {
         assert_eq!(l.num("bitrate"), Some(6012.3));
         assert_eq!(l.num("speed"), Some(1.0));
         assert_eq!(l.last_error().unwrap(), "Connection to srt://10.0.0.1:9000 failed: Connection refused");
+        assert_eq!(l.tracks.len(), 2);
+        assert!(l.has_audio(None) && l.programs().is_empty());
+    }
+
+    #[test]
+    fn programs_of_a_multi_programme_stream() {
+        let mut l = Log::default();
+        for line in [
+            "[info] Input #0, mpegts, from 'udp://239.1.1.1:1234':",
+            "[info]   Program 101",
+            "[info]     Metadata:",
+            "[info]       service_name    : A",
+            "[info]   Stream #0:0[0x100]: Video: h264 (High), yuv420p, 1280x720, 25 fps",
+            "[info]   Stream #0:2[0x102]: Audio: aac (LC), 48000 Hz, stereo, fltp",
+            "[info]   Program 102",
+            "[info]   Stream #0:1[0x101]: Audio: aac (LC), 48000 Hz, stereo, fltp",
+            "[info]   Stream #0:3[0x103]: Video: h264 (High), yuv420p, 1920x1080, 25 fps",
+            "[info]   Program 103",
+            "[info]   Stream #0:4[0x104]: Audio: mp2, 48000 Hz, stereo, fltp",
+            "[info] Output #0, rawvideo, to 'pipe:1':",
+            "[info]   Stream #0:0: Video: v210, yuv422p10le, 1280x720, 25 fps",
+        ] {
+            l.take(line);
+        }
+        assert_eq!(l.programs(), vec![101, 102]);
+        assert!(l.video_of(Some(102)).unwrap().contains("1920x1080"));
+        assert!(l.has_audio(Some(101)) && l.has_audio(Some(103)) && !l.has_audio(Some(104)));
+        assert_eq!(l.tracks.len(), 5);
+    }
+
+    #[test]
+    fn errors_after_their_context() {
+        let mut l = Log::default();
+        l.take("[out#1/f32le @ 0x5572a4648440] [error] Output file does not contain any stream");
+        l.take("[h264 @ 0x1] [error] no frame!");
+        assert!(l.errors.iter().any(|e| e.contains("does not contain any stream")), "{:?}", l.errors);
     }
 }

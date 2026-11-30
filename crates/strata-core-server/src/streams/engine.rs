@@ -64,6 +64,11 @@ pub struct InputStatus {
     pub service: Option<String>,
     pub provider: Option<String>,
     pub epg: Option<super::epg::Epg>,
+    /// Flux TS à plusieurs programmes : celui lu (son image et son son).
+    pub program: Option<u32>,
+    /// L'écart entre le son et l'image à la sortie du décodeur (ms ; positif : le son arrive
+    /// en avance). Au-delà de quelques secondes, la lecture est reprise.
+    pub drift_ms: Option<i64>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -600,10 +605,31 @@ fn known_format(path: &std::path::Path, id: &str) -> Option<Video> {
     (v.width > 0 && v.height > 0 && v.rate.0 > 0).then_some(v)
 }
 
+/// Le programme lu d'un flux TS à plusieurs programmes, vu la dernière fois.
+fn known_program(path: &std::path::Path, id: &str) -> Option<u32> {
+    let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    all[id]["program"].as_u64().map(|p| p as u32)
+}
+
+/// Garde le programme lu (ou l'oublie).
+fn remember_program(path: &std::path::Path, id: &str, program: Option<u32>) {
+    let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    if !all[id].is_object() {
+        all[id] = serde_json::json!({});
+    }
+    all[id]["program"] = serde_json::json!(program);
+    let tmp = path.with_extension("json.new");
+    if std::fs::write(&tmp, all.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
 /// Garde le format d'une entrée pour son prochain départ.
 fn remember_format(path: &std::path::Path, id: &str, v: &Video) {
     let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
-    all[id] = serde_json::json!({ "width": v.width, "height": v.height, "rateNum": v.rate.0, "rateDen": v.rate.1, "interlaced": v.interlaced });
+    let program = all[id]["program"].clone();
+    all[id] =
+        serde_json::json!({ "width": v.width, "height": v.height, "rateNum": v.rate.0, "rateDen": v.rate.1, "interlaced": v.interlaced, "program": program });
     let tmp = path.with_extension("json.new");
     if std::fs::write(&tmp, all.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, path);
@@ -655,7 +681,17 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         x
     };
     let c = &relayed;
+    // Le son demandé à ffmpeg : seulement suspendu pour une source qui n'en a pas (elle le
+    // dit) ; repris dès que la source en montre un. Jamais coupé pour de bon.
     let mut audio = true;
+    // Flux TS à plusieurs programmes : celui dont on lit l'image et le son (le premier qui a
+    // une image), gardé pour les prochains départs.
+    let mut ts_program = known_program(&formats, &c.id);
+    // La surveillance : son absent alors que la source en a, son et image écartés dans le
+    // décodeur. Une reprise de la lecture au plus par période (doublée à chaque fois, remise à
+    // zéro quand tout va bien).
+    let mut heal_every = Duration::from_secs(30);
+    let mut healed: Option<Instant> = None;
     let mut hw = hw_decode(env);
     // L'EPG (flux TS) : demandé à ffmpeg dès qu'il a vu des tables EIT dans la source.
     let mut want_epg = false;
@@ -693,8 +729,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 }
             }
         } else {
-            None
+            ts_program.map(|p| p as usize)
         };
+        set(&|s| s.program = ts_program);
         let stride = strata_mxl::v210_stride(v.width);
         let frame_bytes = stride * v.height as usize;
         let epg_fifo = if want_epg { env.hls_dir.parent().and_then(|d| super::epg::fifo(d, &c.id)) } else { None };
@@ -832,6 +869,11 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // k prend le son de son instant, `sound_at(k)..sound_at(k + 1)`, toujours, quoi qu'il
         // arrive au son (en retard, coupé, en trop) : rien ne peut les décaler.
         let mut rank = 0u64;
+        // Les images rendues par le décodeur, et la surveillance du son : la dernière position
+        // du son vue, depuis quand elle n'avance plus, depuis quand le son et l'image s'écartent.
+        let mut received = 0u64;
+        let begun = Instant::now();
+        let (mut sound_end, mut sound_still, mut apart): (u64, Option<Instant>, Option<Instant>) = (0, None, None);
         let sound_at = |k: u64| 2 * (k as u128 * 48_000 * v.rate.1.max(1) as u128 / v.rate.0.max(1) as u128) as u64;
         let mut last_written: Option<Vec<u8>> = None;
         let mut starving = 0u32;
@@ -853,9 +895,11 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             match rx.recv_timeout(wait.min(Duration::from_millis(500))) {
                 Ok(frame) => {
                     jb.push_back(frame);
+                    received += 1;
                     last_frame = Instant::now();
                     while let Ok(f) = rx.try_recv() {
                         jb.push_back(f);
+                        received += 1;
                     }
                     if !primed && jb.len() >= target {
                         primed = true;
@@ -982,13 +1026,92 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // La source est connue : un autre format que ce qui s'écrit fait relancer ffmpeg
                 // à son format d'origine.
                 if !reformat {
-                    if let Some(want) = log.streams.iter().filter(|d| d.starts_with("Video:")).nth(program.unwrap_or(0)).and_then(|d| source_video(d)) {
+                    let video = if hls {
+                        log.streams.iter().filter(|d| d.starts_with("Video:")).nth(program.unwrap_or(0)).map(String::as_str)
+                    } else {
+                        log.video_of(ts_program)
+                    };
+                    if let Some(want) = video.and_then(source_video) {
                         if want != v {
                             tracing::info!("network input {}: the source is {}, written as such", c.name, format_name(&want));
                             v = want;
                             reformat = true;
                             break;
                         }
+                    }
+                }
+                // Flux TS à plusieurs programmes : l'image et le son pris dans le même (le premier
+                // qui a une image), gardé pour les prochains départs ; un programme qui n'existe
+                // plus est oublié.
+                if !hls {
+                    let programs = log.programs();
+                    let pick = match ts_program {
+                        None if programs.len() > 1 => programs.first().copied(),
+                        Some(p) if !log.tracks.is_empty() && !programs.contains(&p) => programs.first().copied(),
+                        _ => ts_program,
+                    };
+                    if pick != ts_program {
+                        tracing::info!(
+                            "network input {}: several programmes, programme {} read (its picture and its sound)",
+                            c.name,
+                            pick.map_or("-".into(), |p| p.to_string())
+                        );
+                        ts_program = pick;
+                        remember_program(&formats, &c.id, pick);
+                        restart = true;
+                        break;
+                    }
+                }
+                // Le son suspendu alors que la source en a un : repris. Une source sans son est
+                // aussi regardée de nouveau de temps en temps (un son ajouté en cours de route).
+                let look_again = frames > 0 && begun.elapsed() > Duration::from_secs(60) && healed.is_none_or(|t| t.elapsed() >= heal_every);
+                if !audio && (log.has_audio(ts_program) || look_again) {
+                    tracing::info!("network input {}: looking for the sound of the source again", c.name);
+                    if look_again {
+                        if healed.is_some() {
+                            heal_every = (heal_every * 2).min(Duration::from_secs(600));
+                        }
+                        healed = Some(Instant::now());
+                    }
+                    audio = true;
+                    restart = true;
+                    break;
+                }
+                // La surveillance du son (une source qui a du son) : plus rien du décodeur depuis
+                // 10 s alors que l'image vient, ou son et image écartés de plus de 4 s depuis
+                // 20 s : la lecture est reprise (son et image repartent ensemble).
+                if audio && frames > 0 && log.has_audio(ts_program) && last_frame.elapsed() < Duration::from_secs(2) {
+                    let end = queue.lock().unwrap().end();
+                    if end != sound_end {
+                        sound_end = end;
+                        sound_still = None;
+                    } else {
+                        sound_still.get_or_insert_with(Instant::now);
+                    }
+                    let drift = (end as i64 - sound_at(received) as i64) * 1000 / 96_000;
+                    set(&|s| s.drift_ms = heard.load(Ordering::Relaxed).then_some(drift));
+                    if drift.abs() > 4_000 && heard.load(Ordering::Relaxed) {
+                        apart.get_or_insert_with(Instant::now);
+                    } else {
+                        apart = None;
+                    }
+                    let mute = sound_still.is_some_and(|t| t.elapsed() >= Duration::from_secs(10));
+                    let split = apart.is_some_and(|t| t.elapsed() >= Duration::from_secs(20));
+                    if !mute && !split && healed.is_none_or(|t| t.elapsed() > heal_every * 2) {
+                        heal_every = Duration::from_secs(30);
+                    }
+                    if (mute || split) && healed.is_none_or(|t| t.elapsed() >= heal_every) {
+                        if mute {
+                            tracing::warn!("network input {}: no sound from the decoder for 10 s although the source has some: read again", c.name);
+                        } else {
+                            tracing::warn!("network input {}: sound and picture {:.1} s apart in the decoder: read again", c.name, drift as f64 / 1000.0);
+                        }
+                        if healed.is_some() {
+                            heal_every = (heal_every * 2).min(Duration::from_secs(600));
+                        }
+                        healed = Some(Instant::now());
+                        restart = true;
+                        break;
                     }
                 }
                 if log.epg && !want_epg {
@@ -1085,7 +1208,10 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             hw = None;
             continue;
         }
+        // Pas de son dans la source (ou pas encore vu) : la lecture repart sans, et le reprend
+        // dès que la source en montre un (voir plus haut).
         if audio && (errors.contains("does not contain any stream") || errors.contains("matches no streams")) {
+            tracing::info!("network input {}: no sound in the source for now", c.name);
             audio = false;
             continue;
         }
@@ -1722,6 +1848,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_programme_read_is_kept_with_the_format() {
+        let dir = std::env::temp_dir().join(format!("strata-prog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("streams-formats.json");
+        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        assert_eq!(known_program(&path, "mpts"), None);
+        remember_program(&path, "mpts", Some(101));
+        remember_format(&path, "mpts", &v);
+        assert_eq!((known_program(&path, "mpts"), known_format(&path, "mpts")), (Some(101), Some(v)));
+        remember_program(&path, "mpts", None);
+        assert_eq!((known_program(&path, "mpts"), known_format(&path, "mpts")), (None, Some(v)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn each_picture_keeps_the_sound_of_its_instant() {
