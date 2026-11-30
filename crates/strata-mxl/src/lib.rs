@@ -122,6 +122,17 @@ impl Mxl {
 
     /// Crée (ou reprend) le flux audio `id` (float32, 48 kHz, `channels` canaux).
     pub fn audio_writer(&self, id: Uuid, label: &str, channels: u32) -> Result<AudioWriter, String> {
+        // Un ancien flux de ce nom, sans écrivain, à un autre nombre de canaux : effacé d'abord
+        // (sinon MXL le rendrait tel quel, et les canaux en trop seraient perdus).
+        let old_channels = self
+            .inst
+            .get_flow_def(&id.to_string())
+            .ok()
+            .and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok())
+            .and_then(|v| v["channel_count"].as_u64());
+        if !self.is_active(id) && old_channels.is_some_and(|c| c != channels as u64) {
+            self.collect();
+        }
         let def = audio_flow_def(id, label, channels);
         let (w, _, _) = self.inst.create_flow_writer(&def, None).map_err(|e| format!("cannot create the MXL flow {id}: {e}"))?;
         let samples = w.to_samples_writer().map_err(|e| e.to_string())?;
