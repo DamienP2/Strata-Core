@@ -37,7 +37,9 @@ pub struct InputCfg {
     /// dans son format d'origine (sa taille, sa cadence, son balayage).
     #[serde(skip_serializing)]
     pub format: String,
-    /// Le flux d'origine remis en local (`udp://127.0.0.1:<relay_port>`, en TS).
+    /// Le flux d'origine remis en local (`udp://127.0.0.1:<relay_port>`, en TS) : toujours (une
+    /// appli enregistre ou relaie une entrée réseau telle qu'elle est reçue, sans la décoder).
+    /// Gardé dans le fichier pour les anciennes versions ; mis à vrai au chargement.
     pub relay: bool,
     /// Son port (donné par le Core quand il manque).
     pub relay_port: u16,
@@ -279,7 +281,34 @@ impl StreamsConfig {
     pub fn load(data_dir: &Path) -> StreamsConfig {
         let mut c: StreamsConfig = std::fs::read_to_string(Self::path(data_dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         c.split_old_outputs();
+        // Une entrée d'avant le relais systématique : son relais et son port, gardés.
+        if c.give_relays() {
+            let _ = c.save(data_dir);
+        }
         c
+    }
+
+    /// Chaque entrée remet son flux d'origine en local, sur un port à elle (les suivants libres à
+    /// partir de `RELAY_BASE`, un sur deux). Vrai si quelque chose a changé.
+    pub fn give_relays(&mut self) -> bool {
+        let mut changed = false;
+        let mut ports: std::collections::HashSet<u16> = self.inputs.iter().map(|i| i.relay_port).filter(|p| *p != 0).collect();
+        let mut next = RELAY_BASE;
+        for i in &mut self.inputs {
+            if !i.relay {
+                i.relay = true;
+                changed = true;
+            }
+            if i.relay_port == 0 {
+                while ports.contains(&next) {
+                    next += 2;
+                }
+                i.relay_port = next;
+                ports.insert(next);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// L'ancien format : une sortie à plusieurs destinations devient une sortie par destination
@@ -406,17 +435,8 @@ impl StreamsConfig {
                 o.background.clear();
             }
         }
-        // Les relais sans port : les suivants libres.
-        let mut next = RELAY_BASE;
-        for i in &mut self.inputs {
-            if i.relay && i.relay_port == 0 {
-                while ports.contains(&next) {
-                    next += 2;
-                }
-                i.relay_port = next;
-                ports.insert(next);
-            }
-        }
+        // Chaque entrée remet son flux d'origine en local ; celles sans port : les suivants libres.
+        self.give_relays();
         Ok(())
     }
 }
@@ -546,6 +566,7 @@ mod tests {
         assert_eq!(c.inputs[0].id, "studio-a");
         assert_eq!(c.inputs[0].name, "studio-a");
         assert_eq!((c.inputs[0].relay_port, c.inputs[1].relay_port), (20000, 20002));
+        assert!(c.inputs.iter().all(|i| i.relay));
         let o = &c.outputs[0];
         assert_eq!((o.video_kbps, o.encoder.as_str()), (300, "auto"));
         assert_eq!(c.outputs.len(), 2);
@@ -563,5 +584,21 @@ mod tests {
         let mut bad = c.clone();
         bad.outputs[0].url = "http://x".into();
         assert!(bad.check().is_err());
+    }
+
+    #[test]
+    fn every_input_passes_its_stream_on() {
+        let mut c = StreamsConfig {
+            inputs: vec![
+                InputCfg { id: "a".into(), url: "udp://@239.1.1.1:5000".into(), relay: true, relay_port: 20000, ..Default::default() },
+                InputCfg { id: "b".into(), url: "srt://10.0.0.1:9000".into(), ..Default::default() },
+                InputCfg { id: "c".into(), url: "https://x/live.m3u8".into(), relay_port: 20004, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert!(c.give_relays());
+        assert!(c.inputs.iter().all(|i| i.relay));
+        assert_eq!(c.inputs.iter().map(|i| i.relay_port).collect::<Vec<_>>(), vec![20000, 20002, 20004]);
+        assert!(!c.give_relays());
     }
 }

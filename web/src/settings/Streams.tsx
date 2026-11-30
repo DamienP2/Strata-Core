@@ -756,7 +756,6 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
       <Field label={t('State')} group hint={t('Written in MXL in its original format (size, rate, scan): nothing is scaled or converted.')}>
         <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('Received')} />
       </Field>
-      <Switch checked={v.relay} onChange={(x) => set('relay', x)} label={t('Also pass the original stream on, locally (for an app that records or relays it without decoding)')} />
     </Modal>
   );
 }
