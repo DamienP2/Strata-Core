@@ -571,6 +571,9 @@ mod tests {
 // celles que ses réglages permettent (Réglages › l'appli › Destinations), y envoie une source du
 // serveur (`start {source, key?}`) et l'arrête (`stop`).
 
+/// Les destinations dont la clé a été donnée pour un live (oubliée à son arrêt).
+static LIVE_KEYS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 fn dest_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, app: &str, id: Option<&str>) -> ApiResult<()> {
     app_allowed(s, peer, headers, admin, app)?;
     if s.apps.get(app).is_none_or(|a| a.manifest.outputs.is_none()) {
@@ -642,6 +645,10 @@ async fn dest_start(
         o.source = source.clone();
         if !b.key.trim().is_empty() {
             o.key = b.key.trim().to_string();
+            let mut keys = LIVE_KEYS.lock().unwrap();
+            if !keys.contains(&id) {
+                keys.push(id.clone());
+            }
         }
         o.enabled = true;
         cfg.check().map_err(bad)?;
@@ -668,6 +675,11 @@ async fn dest_stop(
         let mut cfg = StreamsConfig::load(&s2.data_dir);
         let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;
         o.enabled = false;
+        // Une clé donnée pour ce live seulement : oubliée.
+        if LIVE_KEYS.lock().unwrap().contains(&id) {
+            o.key.clear();
+            LIVE_KEYS.lock().unwrap().retain(|x| *x != id);
+        }
         cfg.save(&s2.data_dir).map_err(bad)?;
         super::reconcile(&s2);
         tracing::info!("{app}: the destination {id} stopped");
