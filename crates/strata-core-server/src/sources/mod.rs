@@ -43,6 +43,10 @@ pub struct Source {
     /// toutes (entrée SDI, ST 2110, NDI, mire). Une appli le prend au lieu d'encoder elle-même.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
+    /// L'aperçu 540p de son relais (même forme d'adresse), quand le Core encode la source : les
+    /// mêmes images aux mêmes instants, à recopier à côté de l'enregistrement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
 }
 
 /// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
@@ -130,6 +134,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         data: None,
         enabled: true,
         relay: None,
+        proxy: None,
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
@@ -167,6 +172,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
             enabled: true,
             relay: None,
+            proxy: None,
         });
     }
     // Les mires : des sources comme les autres (actives quand elles tournent).
@@ -203,6 +209,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             data: None,
             enabled: true,
             relay: None,
+            proxy: None,
         });
     }
     let given = meta::load(&s.data_dir);
@@ -227,6 +234,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             data: None,
             enabled: true,
             relay: None,
+            proxy: None,
         });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
@@ -252,6 +260,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
                 streams.inputs.iter().find(|i| i.id == id && i.enabled && i.relay && i.relay_port != 0).map(|i| format!("tcp://127.0.0.1:{}", i.relay_port));
         } else if relay::eligible(src) {
             src.relay = s.relays.url(&s.data_dir, &src.key);
+            src.proxy = s.relays.proxy_url(&s.data_dir, &src.key);
         }
     }
     // Ce qui est reçu d'abord (ce qu'on vérifie le plus souvent).
@@ -321,6 +330,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 data: None,
                 enabled: true,
                 relay: None,
+                proxy: None,
             }
         })
         .collect()

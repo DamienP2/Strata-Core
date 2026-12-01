@@ -59,6 +59,11 @@ pub struct Log {
     /// Les pistes image et son de l'entrée, dans l'ordre, avec leur programme (flux TS à plusieurs
     /// programmes : l'image et le son doivent venir du même).
     pub tracks: Vec<Track>,
+    /// Ce que les filtres de surveillance disent de l'image et du son (`blackdetect`,
+    /// `freezedetect`, `silencedetect`) : noire, figée, muet, en ce moment.
+    pub black: bool,
+    pub frozen: bool,
+    pub silent: bool,
     /// Dans la description des sorties (leurs flux ne sont pas ceux de la source).
     in_output: bool,
     /// Le programme dont ffmpeg décrit les flux.
@@ -111,6 +116,20 @@ impl Log {
         }
         if line.contains("timestamp discontinuity") {
             self.discontinuities += 1;
+        }
+        // Les filtres de surveillance : un début, une fin.
+        for (mark, flag, on) in [
+            ("lavfi.black_start=", 0, true),
+            ("lavfi.black_end=", 0, false),
+            ("freeze_start:", 1, true),
+            ("freeze_end:", 1, false),
+            ("silence_start:", 2, true),
+            ("silence_end:", 2, false),
+        ] {
+            if line.contains(mark) {
+                *[&mut self.black, &mut self.frozen, &mut self.silent][flag] = on;
+                return;
+            }
         }
         // `-loglevel level+info` : « [info] … », « [error] … ».
         // Le niveau vient parfois après le contexte : « [out#1/f32le @ 0x…] [error] … ».

@@ -8,6 +8,11 @@
 //! du relais (`tcp://127.0.0.1:<port>`, MPEG-TS, comme celui des flux réseau) et s'arrête quand la
 //! dernière est partie depuis un moment.
 //!
+//! Le même encodeur sort aussi l'aperçu de la source (540p, léger, pour les lecteurs des pages),
+//! sur un second relais : les mêmes images aux mêmes instants que le flux pleine qualité, donc une
+//! appli le recopie tel quel à côté de son enregistrement au lieu de décoder celui-ci pour refaire
+//! le sien. Il porte la surveillance de l'image et du son (noir, gel, silence), dite dans l'état.
+//!
 //! Les images sont lues une à une, dans l'ordre, deux derrière l'écrivain, chacune avec le son de
 //! son instant : l'encodeur compte le temps en images et en échantillons, le son reste donc sur
 //! son image, et le temps du flux est celui de la source (rien de sauté, rien de compté deux
@@ -63,10 +68,15 @@ pub struct Status {
     pub kbps: f64,
     pub fps: f64,
     pub error: Option<String>,
+    /// Ce que montre l'image et ce qu'on entend, en ce moment (surveillés sur l'aperçu).
+    pub black: bool,
+    pub frozen: bool,
+    pub silent: bool,
 }
 
 struct Run {
     port: u16,
+    proxy: u16,
     stop: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
 }
@@ -89,6 +99,11 @@ impl Relays {
     /// L'adresse du relais d'une source (son port lui est donné à la première demande).
     pub fn url(&self, data_dir: &Path, key: &str) -> Option<String> {
         Some(format!("tcp://127.0.0.1:{}", self.port(data_dir, key)?))
+    }
+
+    /// L'adresse de son aperçu (540p), encodé avec lui.
+    pub fn proxy_url(&self, data_dir: &Path, key: &str) -> Option<String> {
+        Some(format!("tcp://127.0.0.1:{}", self.port(data_dir, &format!("{key}#proxy"))?))
     }
 
     fn port(&self, data_dir: &Path, key: &str) -> Option<u16> {
@@ -123,19 +138,32 @@ impl Relays {
             if run.contains_key(&src.key) {
                 continue;
             }
-            let Some(port) = self.port(&app.data_dir, &src.key) else { continue };
+            let (Some(port), Some(proxy)) = (self.port(&app.data_dir, &src.key), self.port(&app.data_dir, &format!("{}#proxy", src.key))) else { continue };
             let stop = Arc::new(AtomicBool::new(false));
             let status = Arc::new(Mutex::new(Status { state: "idle", ..Default::default() }));
             let (a, key, st, sp, nv) = (app.clone(), src.key.clone(), status.clone(), stop.clone(), self.nvenc_failed.clone());
-            if std::thread::Builder::new().name(format!("relay-{port}")).spawn(move || serve(&a, &key, port, &sp, &st, &nv)).is_ok() {
-                run.insert(src.key.clone(), Run { port, stop, status });
+            if std::thread::Builder::new().name(format!("relay-{port}")).spawn(move || serve(&a, &key, (port, proxy), &sp, &st, &nv)).is_ok() {
+                run.insert(src.key.clone(), Run { port, proxy, stop, status });
             }
         }
     }
 
     /// Le port des relais en service (pour l'état).
-    pub fn ports(&self) -> Vec<(String, u16)> {
-        self.run.lock().unwrap().iter().map(|(k, r)| (k.clone(), r.port)).collect()
+    pub fn ports(&self) -> Vec<(String, u16, u16)> {
+        self.run.lock().unwrap().iter().map(|(k, r)| (k.clone(), r.port, r.proxy)).collect()
+    }
+}
+
+/// Les deux relais d'une source : le flux pleine qualité et son aperçu.
+struct Outs {
+    main: Fanout,
+    proxy: Fanout,
+}
+
+impl Outs {
+    /// Les applis qui lisent l'un ou l'autre.
+    fn clients(&self) -> usize {
+        self.main.clients() + self.proxy.clients()
     }
 }
 
@@ -153,10 +181,10 @@ enum End {
 }
 
 /// Le relais d'une source : à l'écoute tant qu'elle est voulue, encodée tant qu'une appli lit.
-fn serve(app: &crate::state::Shared, key: &str, port: u16, stop: &AtomicBool, status: &Mutex<Status>, nvenc_failed: &AtomicBool) {
+fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &AtomicBool, status: &Mutex<Status>, nvenc_failed: &AtomicBool) {
     let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap());
     let fanout = loop {
-        match Fanout::start(port, key) {
+        match Fanout::start(ports.0, key).and_then(|main| Ok(Outs { main, proxy: Fanout::start(ports.1, key)? })) {
             Ok(f) => break f,
             Err(e) => {
                 set(&|s| {
@@ -286,9 +314,22 @@ fn open(app: &crate::state::Shared, key: &str) -> Result<Open, String> {
     })
 }
 
-/// La ligne de commande de l'encodeur : v210 sur stdin, float32 sur le fd 3, un MPEG-TS vers le
-/// port interne du relais. L'entrelacement est gardé ; chaque paire de canaux est une piste.
-pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, internal: u16) -> Vec<String> {
+/// L'image de l'aperçu : légère, et surveillée (une image noire, une image figée : leur début et
+/// leur fin dans le journal de ffmpeg).
+const PROXY_VIDEO: &str = "yadif=deint=interlaced,scale=-2:'min(540,ih)',format=yuv420p,blackdetect=d=1:pic_th=0.98,metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,freezedetect=n=-60dB:d=2";
+
+/// Le MPEG-TS des deux sorties, avec le même décalage fixe d'horodatage : laissé à lui-même, chaque
+/// multiplexeur décale les siens de ce qu'il faut pour n'en avoir aucun négatif (les images B du
+/// flux, l'amorce du son de l'aperçu : pas la même valeur), et la même image n'aurait plus le même
+/// instant des deux côtés.
+const TS: [&str; 10] = ["-avoid_negative_ts", "disabled", "-output_ts_offset", "1", "-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1"];
+
+/// La ligne de commande de l'encodeur : v210 sur stdin, float32 sur le fd 3, deux MPEG-TS vers les
+/// ports internes des relais. Le flux pleine qualité garde l'entrelacement ; l'aperçu est en 540p
+/// progressif, sans images B (lu à faible retard). Chaque paire de canaux est une piste dans les
+/// deux. Les deux sorties viennent des mêmes images : mêmes instants, une image clé par seconde
+/// aux mêmes images.
+pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u16) -> Vec<String> {
     let s = |x: &[&str]| x.iter().map(|y| y.to_string()).collect::<Vec<String>>();
     // Des entrées brutes dont la forme est donnée : rien à analyser (sinon ffmpeg lit des Mo de
     // son avant de partir pendant que l'image attend, et tout se bloque).
@@ -313,10 +354,23 @@ pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, internal: u16) -> V
         "-i",
         "pipe:3",
     ]));
-    let vf = if v.interlaced { "setfield=tff,format=yuv420p" } else { "format=yuv420p" };
+    // L'image, deux fois : telle quelle (4:2:0, entrelacement gardé) et en aperçu.
+    let full = if v.interlaced { "setfield=tff,format=yuv420p" } else { "format=yuv420p" };
+    let mut graph = vec![format!("[0:v]split=2[m][p];[m]{full}[mv];[p]{PROXY_VIDEO}[pv]")];
+    // Le son : chaque paire une piste (un canal seul : une piste), pour le flux et pour l'aperçu ;
+    // la première piste de l'aperçu est écoutée (silence).
+    let pairs = (n / 2).max(1);
+    for k in 0..pairs {
+        let pick = if n >= 2 { format!("pan=stereo|c0=c{}|c1=c{},", 2 * k, 2 * k + 1) } else { String::new() };
+        let heard = if k == 0 { "[h];[h]silencedetect=n=-60dB:d=2" } else { "" };
+        graph.push(format!("[1:a]{pick}asplit=2[a{k}]{heard}[b{k}]"));
+    }
+    a.extend(s(&["-filter_threads", "2", "-filter_complex", &graph.join(";")]));
     // Une image clé par seconde : une appli qui se connecte a une image en une seconde au plus.
-    let gop = ((v.rate.0 as f64 / v.rate.1.max(1) as f64).round() as u32).clamp(1, 120);
-    a.extend(s(&["-filter_threads", "1", "-map", "0:v", "-vf", vf]));
+    let gop = ((v.rate.0 as f64 / v.rate.1.max(1) as f64).round() as u32).clamp(1, 120).to_string();
+    let keys = ["-g", gop.as_str(), "-keyint_min", gop.as_str(), "-sc_threshold", "0"];
+    // 1. Le flux pleine qualité.
+    a.extend(s(&["-map", "[mv]"]));
     let (k, buf) = (format!("{VIDEO_KBPS}k"), format!("{}k", VIDEO_KBPS * 2));
     if nvenc {
         // Le GPU : les processeurs sont laissés. Qualité constante (≈ CRF 20 de x264) sous le plafond.
@@ -344,23 +398,49 @@ pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, internal: u16) -> V
         let threads = crate::streams::engine::encode_threads("x264").to_string();
         a.extend(s(&["-c:v", "libx264", "-threads", &threads, "-preset", "superfast", "-crf", "20", "-maxrate", &k, "-bufsize", &buf]));
     }
-    a.extend(s(&["-g", &gop.to_string(), "-keyint_min", &gop.to_string(), "-sc_threshold", "0"]));
+    a.extend(s(&keys));
     if v.interlaced {
         a.extend(s(&["-flags", "+ildct+ilme", "-top", "1"]));
     }
     // Les en-têtes avant chaque image clé : une appli prend le flux en route.
     a.extend(s(&["-bsf:v", "dump_extra=freq=keyframe"]));
-    if n >= 2 {
-        let graph: Vec<String> = (0..n / 2).map(|k| format!("[1:a]pan=stereo|c0=c{}|c1=c{}[a{k}]", 2 * k, 2 * k + 1)).collect();
-        a.extend(s(&["-filter_complex", &graph.join(";")]));
-        for k in 0..n / 2 {
-            a.extend(s(&["-map", &format!("[a{k}]")]));
-        }
-    } else {
-        a.extend(s(&["-map", "1:a"]));
+    for k in 0..pairs {
+        a.extend(s(&["-map", &format!("[a{k}]")]));
     }
-    a.extend(s(&["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1"]));
-    a.push(format!("udp://127.0.0.1:{internal}?pkt_size=1316"));
+    a.extend(s(&["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]));
+    a.extend(s(&TS));
+    a.push(format!("udp://127.0.0.1:{main}?pkt_size=1316"));
+    // 2. L'aperçu : toujours par le processeur (léger ; les encodages du GPU sont comptés).
+    a.extend(s(&[
+        "-map",
+        "[pv]",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "veryfast",
+        "-tune",
+        "zerolatency",
+        "-profile:v",
+        "main",
+        "-bf",
+        "0",
+        "-b:v",
+        "1200k",
+        "-maxrate",
+        "1600k",
+        "-bufsize",
+        "2400k",
+    ]));
+    a.extend(s(&keys));
+    a.extend(s(&["-bsf:v", "dump_extra=freq=keyframe"]));
+    for k in 0..pairs {
+        a.extend(s(&["-map", &format!("[b{k}]")]));
+    }
+    a.extend(s(&["-c:a", "aac", "-b:a", "128k", "-ar", "48000"]));
+    a.extend(s(&TS));
+    a.push(format!("udp://127.0.0.1:{proxy}?pkt_size=1316"));
     a
 }
 
@@ -393,13 +473,13 @@ fn writer(mut w: impl Write + Send + 'static, rx: mpsc::Receiver<Arc<Vec<u8>>>, 
 }
 
 /// Encode la source vers le relais tant qu'une appli lit.
-fn encode(app: &crate::state::Shared, key: &str, fanout: &Fanout, nvenc: bool, stop: &AtomicBool, set: Setter) -> End {
+fn encode(app: &crate::state::Shared, key: &str, fanout: &Outs, nvenc: bool, stop: &AtomicBool, set: Setter) -> End {
     let mut r = match open(app, key) {
         Ok(r) => r,
         Err(e) => return End::Failed(e),
     };
     let v = r.video;
-    let mut p = match ffmpeg::spawn(&encoder_args(&v, r.channels, nvenc, fanout.internal), true, false, ffmpeg::Fd3::Write) {
+    let mut p = match ffmpeg::spawn(&encoder_args(&v, r.channels, nvenc, fanout.main.internal, fanout.proxy.internal), true, false, ffmpeg::Fd3::Write) {
         Ok(p) => p,
         Err(e) => return End::Failed(e),
     };
@@ -437,7 +517,7 @@ fn pump(
     app: &crate::state::Shared,
     key: &str,
     r: &mut Open,
-    fanout: &Fanout,
+    fanout: &Outs,
     p: &mut ffmpeg::Proc,
     vtx: &mpsc::SyncSender<Arc<Vec<u8>>>,
     atx: &mpsc::SyncSender<Arc<Vec<u8>>>,
@@ -508,6 +588,7 @@ fn pump(
                 s.kbps = log.num("bitrate").unwrap_or(0.0);
                 s.fps = log.num("fps").unwrap_or(0.0);
                 s.error = None;
+                (s.black, s.frozen, s.silent) = (log.black, log.frozen, log.silent);
             });
             // Une source reçue à la demande (NDI) reste demandée tant qu'on l'encode.
             if asked.elapsed() > Duration::from_secs(5) {
@@ -669,16 +750,26 @@ mod tests {
 
     #[test]
     fn the_encoder_keeps_the_source_as_it_is() {
-        let a = encoder_args(&video(true), 4, false, 40000).join(" ");
+        let a = encoder_args(&video(true), 4, false, 40000, 40002).join(" ");
         assert!(a.starts_with("-probesize 32 -analyzeduration 0 -thread_queue_size 64 -f v210 -video_size 1920x1080 -framerate 25/1 -i pipe:0"), "{a}");
-        // Entrelacé gardé, qualité constante sous le plafond, une image clé par seconde.
-        assert!(a.contains("-vf setfield=tff,format=yuv420p -c:v libx264"), "{a}");
-        assert!(a.contains("-crf 20 -maxrate 25000k -bufsize 50000k -g 25 -keyint_min 25 -sc_threshold 0 -flags +ildct+ilme -top 1"), "{a}");
-        // Deux paires : deux pistes.
-        assert!(a.contains("[1:a]pan=stereo|c0=c0|c1=c1[a0];[1:a]pan=stereo|c0=c2|c1=c3[a1] -map [a0] -map [a1]"), "{a}");
-        assert!(a.ends_with("-f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40000?pkt_size=1316"), "{a}");
-        let n = encoder_args(&video(false), 2, true, 40000).join(" ");
-        assert!(n.contains("-vf format=yuv420p -c:v h264_nvenc -threads 2 -preset p4") && !n.contains("libx264") && !n.contains("ildct"), "{n}");
+        // L'image deux fois : entrelacée telle quelle, et l'aperçu désentrelacé en 540p, surveillé.
+        assert!(
+            a.contains("[0:v]split=2[m][p];[m]setfield=tff,format=yuv420p[mv];[p]yadif=deint=interlaced,scale=-2:'min(540,ih)',format=yuv420p,blackdetect="),
+            "{a}"
+        );
+        // Deux paires : deux pistes dans chaque sortie ; la première de l'aperçu est écoutée.
+        assert!(a.contains("[1:a]pan=stereo|c0=c0|c1=c1,asplit=2[a0][h];[h]silencedetect=n=-60dB:d=2[b0];[1:a]pan=stereo|c0=c2|c1=c3,asplit=2[a1][b1]"), "{a}");
+        // Le flux : qualité constante sous le plafond, une image clé par seconde, entrelacé.
+        assert!(a.contains("-map [mv] -c:v libx264"), "{a}");
+        assert!(a.contains("-crf 20 -maxrate 25000k -bufsize 50000k -g 25 -keyint_min 25 -sc_threshold 0 -flags +ildct+ilme -top 1 -bsf:v dump_extra=freq=keyframe -map [a0] -map [a1] -c:a aac -b:a 192k -ar 48000 -avoid_negative_ts disabled -output_ts_offset 1 -f mpegts"), "{a}");
+        assert!(a.contains("-flush_packets 1 udp://127.0.0.1:40000?pkt_size=1316 -map [pv] -c:v libx264 -threads 2 -preset veryfast -tune zerolatency -profile:v main -bf 0 -b:v 1200k"), "{a}");
+        // L'aperçu : les mêmes images clés, ses pistes à 128k.
+        assert!(a.ends_with("-g 25 -keyint_min 25 -sc_threshold 0 -bsf:v dump_extra=freq=keyframe -map [b0] -map [b1] -c:a aac -b:a 128k -ar 48000 -avoid_negative_ts disabled -output_ts_offset 1 -f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40002?pkt_size=1316"), "{a}");
+        let n = encoder_args(&video(false), 2, true, 40000, 40002).join(" ");
+        assert!(n.contains("[m]format=yuv420p[mv]") && n.contains("-map [mv] -c:v h264_nvenc -threads 2 -preset p4") && !n.contains("ildct"), "{n}");
+        // Un seul canal : une piste, sans répartition.
+        let m = encoder_args(&video(false), 1, false, 40000, 40002).join(" ");
+        assert!(m.contains("[1:a]asplit=2[a0][h];[h]silencedetect=n=-60dB:d=2[b0]") && !m.contains("pan="), "{m}");
     }
 
     #[test]
@@ -690,6 +781,8 @@ mod tests {
         let a = r.url(&dir, "sdi/A/1").unwrap();
         let b = r.url(&dir, "pattern/bars").unwrap();
         assert_eq!((a.as_str(), b.as_str()), ("tcp://127.0.0.1:21000", "tcp://127.0.0.1:21001"));
+        // L'aperçu d'une source a son port à lui.
+        assert_eq!(r.proxy_url(&dir, "sdi/A/1").unwrap(), "tcp://127.0.0.1:21002");
         // Relu du fichier : les mêmes.
         let again = Relays::default();
         assert_eq!(again.url(&dir, "pattern/bars").unwrap(), b);
@@ -711,6 +804,7 @@ mod tests {
             data: None,
             enabled,
             relay: None,
+            proxy: None,
         };
         assert!(eligible(&src("sdi", "in", true, true)) && eligible(&src("pattern", "in", true, true)) && eligible(&src("ndi", "in", true, true)));
         assert!(!eligible(&src("stream", "in", true, true)), "a network stream has its own relay");

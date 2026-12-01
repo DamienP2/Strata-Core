@@ -346,7 +346,15 @@ GET $STRATA_CORE_URL/api/sources
   prend ce relais** au lieu de lire le MXL et d'encoder elle-même ; le MXL reste pour ce qui a
   besoin des images brutes (mesures, mélange). `relayStatus` dans l'état de la source
   (`/api/sources/status`) : `state` (`idle`, `starting`, `running`, `error`), `encoder`, `format`,
-  `clients`.
+  `clients`, et ce que le Core voit et entend de la source en ce moment : `black`, `frozen`,
+  `silent`.
+- `proxy` (quand le Core encode le relais) : l'aperçu de la source, sorti du même encodeur sur un
+  second port (`tcp://127.0.0.1:<port>`, MPEG-TS) : H.264 540p progressif sans images B, à
+  1,2 Mb/s, une piste AAC par paire de canaux. **Les mêmes images aux mêmes instants que `relay`**
+  (mêmes horodatages, une image clé par seconde aux mêmes images) : une appli le recopie tel quel
+  à côté de ce qu'elle enregistre (en fragments pour son lecteur) au lieu de décoder le flux
+  pleine qualité pour refaire le sien. Un flux réseau n'a pas de `proxy` : son relais est le flux
+  d'origine, que le Core n'encode pas.
 - `label` : le libellé donné à la source dans le Core (Réglages › Flux › Sources), sinon `name`, son
   nom d'origine ; `logo` (s'il y en a un) : son logo, une petite image en `data:image/…;base64,…`
   (PNG, WebP ou JPEG, 128 px au plus). Une appli montre la source sous ce libellé, avec ce logo.
