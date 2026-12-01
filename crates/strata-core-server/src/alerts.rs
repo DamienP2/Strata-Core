@@ -410,6 +410,18 @@ fn look(s: &AppState) -> Vec<Problem> {
                     say(format!("{label} : signal revenu"), format!("{label}: signal back")),
                 );
             }
+            // Une source qui n'est pas calée sur la même REF que la carte : elle glisse.
+            if let Some(t) = i.timing.as_ref().filter(|t| t.synchronous == Some(false)) {
+                let d = t.drift_ppm.unwrap_or(0.0);
+                push(
+                    format!("input-sync:{}:{}", i.card, i.connector),
+                    "hardware",
+                    now,
+                    false,
+                    say(format!("{label} : pas synchrone de la REF (dérive {d:.1} ppm)"), format!("{label}: not synchronous with the REF (drift {d:.1} ppm)")),
+                    say(format!("{label} : de nouveau synchrone de la REF"), format!("{label}: synchronous with the REF again")),
+                );
+            }
         }
     }
 

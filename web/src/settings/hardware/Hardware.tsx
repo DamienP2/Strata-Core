@@ -9,7 +9,7 @@ import { friendly } from '../../errors';
 import { HwSaveBar, useHardware } from './common';
 import { Meter } from '../health/Resources';
 import { TagInput } from '../TagInput';
-import { InputsCard, OutputsCard, Preview, type InputStatus, type OutputStatus } from './Inputs';
+import { InputsCard, OutputsCard, Preview, SyncBadge, type InputStatus, type OutputStatus } from './Inputs';
 import { usePoll } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { printedOf } from './decklink';
@@ -146,6 +146,7 @@ function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard;
         <span className="core-sdi-pills">
           {pill}
           {fn === 'input' && k.autoSince && <Badge tone="accent">AUTO</Badge>}
+          {fn === 'input' && <SyncBadge s={ins?.find((x) => x.card === d.id && x.connector === n)?.timing} />}
         </span>
         {note && <small>{note}</small>}
       </span>

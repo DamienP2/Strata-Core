@@ -215,6 +215,7 @@ mod ffi {
         pub fn dl_output_push_av(h: *mut c_void, pic: *const u8, stride: c_int, pcm: *const i32, frames: c_int) -> c_int;
         pub fn dl_output_wait(h: *mut c_void, timeout_ms: c_int, frames: *mut u64) -> c_int;
         pub fn dl_reference_locked(h: *mut c_void) -> c_int;
+        pub fn dl_output_clock(h: *mut c_void, out: *mut i64) -> c_int;
         pub fn dl_output_close(h: *mut c_void);
         pub fn dl_input_open(index: c_int, mode: u32, err: *mut c_char, errlen: c_int) -> *mut c_void;
         pub fn dl_input_take(
@@ -229,6 +230,7 @@ mod ffi {
         ) -> i64;
         pub fn dl_input_signal(h: *mut c_void) -> c_int;
         pub fn dl_input_mode(h: *mut c_void) -> u32;
+        pub fn dl_input_timing(h: *mut c_void, out: *mut i64) -> c_int;
         pub fn dl_input_wait(h: *mut c_void, seq: u64, timeout_ms: c_int) -> c_int;
         pub fn dl_input_timecode(h: *mut c_void, out: *mut c_int, count: *mut u64) -> c_int;
         pub fn dl_input_audio(h: *mut c_void, out: *mut i32, cap: i64, channels: *mut c_int, last: *mut i64) -> i64;
@@ -602,6 +604,19 @@ impl OutputHandle {
         #[cfg(not(decklink_shim))]
         None
     }
+
+    /// The output's frame grid on the card's hardware clock: (now, time into the current
+    /// frame, frame duration), in µs. With genlock, the grid follows the reference.
+    pub fn clock(&self) -> Option<(i64, i64, i64)> {
+        #[cfg(decklink_shim)]
+        {
+            let mut v = [0i64; 3];
+            // SAFETY: open handle; 3 values written.
+            (unsafe { ffi::dl_output_clock(self.raw, v.as_mut_ptr()) } == 1).then_some((v[0], v[1], v[2]))
+        }
+        #[cfg(not(decklink_shim))]
+        None
+    }
 }
 
 impl Drop for OutputHandle {
@@ -829,6 +844,39 @@ impl InputHandle {
         #[cfg(not(decklink_shim))]
         None
     }
+
+    /// When the frames came, on the card's hardware clock (None before the first one).
+    pub fn timing(&self) -> Option<InputTiming> {
+        #[cfg(decklink_shim)]
+        {
+            let mut v = [0i64; 5];
+            // SAFETY: open handle; 5 values written.
+            (unsafe { ffi::dl_input_timing(self.raw, v.as_mut_ptr()) } == 1).then_some(InputTiming {
+                frames: v[0].max(0) as u64,
+                last_us: v[1],
+                period_us: v[2],
+                worst_gap_us: v[3],
+                skipped: v[4].max(0) as u64,
+            })
+        }
+        #[cfg(not(decklink_shim))]
+        None
+    }
+}
+
+/// When an input's frames came, on the card's hardware clock (µs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputTiming {
+    /// Frames timestamped since the input opened.
+    pub frames: u64,
+    /// The newest one.
+    pub last_us: i64,
+    /// A frame's duration.
+    pub period_us: i64,
+    /// The largest gap to the period since the last call (signed: late is positive).
+    pub worst_gap_us: i64,
+    /// Frames the card skipped.
+    pub skipped: u64,
 }
 
 impl Drop for InputHandle {

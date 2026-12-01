@@ -24,6 +24,55 @@ export interface InputStatus {
   share: string;
   /** Le flux MXL de l'entrée (ce que lisent les applis), quand MXL est là. */
   mxlFlow?: string | null;
+  /** Son synchronisme, mesuré sur l'horloge matérielle de la carte. */
+  timing?: SyncTiming | null;
+}
+
+export interface SyncTiming {
+  synchronous?: boolean | null;
+  against: 'ref' | 'card';
+  phaseUs?: number | null;
+  phaseLines?: number | null;
+  driftPpm?: number | null;
+  jitterUs: number;
+  skipped: number;
+}
+
+const num = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',');
+
+/** Le synchronisme d'une entrée en une pastille : synchrone de la REF (et sa phase), ou sa dérive. */
+export function SyncBadge({ s }: { s?: SyncTiming | null }) {
+  if (!s) return null;
+  const phase = s.phaseLines != null ? `${s.phaseLines > 0 ? '+' : ''}${num(s.phaseLines)} ${s.phaseLines === 1 || s.phaseLines === -1 ? t('line') : t('lines')}` : '';
+  const title = [
+    s.phaseUs != null ? `${t('Phase')} : ${s.phaseUs > 0 ? '+' : ''}${num(s.phaseUs)} µs` : '',
+    s.driftPpm != null ? `${t('Drift')} : ${num(s.driftPpm, 2)} ppm` : '',
+    `${t('Largest gap between two frames')} : ${s.jitterUs} µs`,
+    s.skipped ? t('{n} frames skipped', { n: s.skipped }) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (s.against === 'card')
+    return (
+      <Badge>
+        <span title={`${t('No output of this card locked to the REF: measured against the card clock.')} ${title}`}>{s.driftPpm != null ? `${t('Clock')} ${num(s.driftPpm, 1)} ppm` : t('Measuring…')}</span>
+      </Badge>
+    );
+  if (s.synchronous == null)
+    return (
+      <Badge>
+        <span title={title}>{t('Measuring…')}</span>
+      </Badge>
+    );
+  return s.synchronous ? (
+    <Badge tone="ok">
+      <span title={title}>{[t('Synchronous with the REF'), phase].filter(Boolean).join(' · ')}</span>
+    </Badge>
+  ) : (
+    <Badge tone="warn">
+      <span title={title}>{t('Not synchronous · {d} ppm', { d: num(s.driftPpm ?? 0, 1) })}</span>
+    </Badge>
+  );
 }
 
 /** Ce qu'une appli envoie sur une sortie (SDI ou flux ST 2110 sortant). */
@@ -190,6 +239,7 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
           <strong>SDI {i.connector}</strong>
           <span className="core-input-wire">{wire || card}</span>
           {status}
+          <SyncBadge s={i.timing} />
         </>
       }
       sub={wire ? card : undefined}

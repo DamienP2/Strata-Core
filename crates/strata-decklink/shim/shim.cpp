@@ -579,6 +579,11 @@ class Input final : public IDeckLinkInputCallback {
     std::vector<int32_t> audio;
     int audio_channels = 0;
     int64_t audio_last = 0;
+    // When the frames came, on the card's hardware clock (µs): how many, the
+    // newest, its duration, the largest gap to the expected period since the
+    // last dl_input_timing, and the frames the card skipped (stream time).
+    int64_t t_n = 0, t_last = 0, t_dur = 0, t_jit = 0, s_last = -1;
+    uint64_t t_missed = 0;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, LPVOID *ppv) override {
         if (!ppv) {
@@ -655,6 +660,32 @@ class Input final : public IDeckLinkInputCallback {
             }
             arrived.notify_all();
             return S_OK;
+        }
+        // When it came (hardware clock), and the frames skipped before it.
+        {
+            BMDTimeValue ht = 0, hd = 0, st = 0, sd = 0;
+            if (f->GetHardwareReferenceTimestamp(1000000, &ht, &hd) == S_OK && hd > 0) {
+                bool has_st = f->GetStreamTime(&st, &sd, 1000000) == S_OK && sd > 0;
+                std::lock_guard<std::mutex> lk(m);
+                if (t_n > 0) {
+                    int64_t dev = (int64_t)(ht - t_last) - (int64_t)hd;
+                    if (dev > -(int64_t)hd / 2 && dev < (int64_t)hd / 2 && (dev < 0 ? -dev : dev) > (t_jit < 0 ? -t_jit : t_jit)) {
+                        t_jit = dev;
+                    }
+                }
+                if (has_st && s_last >= 0) {
+                    int64_t k = ((int64_t)st - s_last + (int64_t)sd / 2) / (int64_t)sd;
+                    if (k > 1) {
+                        t_missed += (uint64_t)(k - 1);
+                    }
+                }
+                if (has_st) {
+                    s_last = (int64_t)st;
+                }
+                t_n++;
+                t_last = (int64_t)ht;
+                t_dur = (int64_t)hd;
+            }
         }
         // Its timecode, whatever the picture: RP188 (VITC1, LTC, VITC2), else VITC.
         {
@@ -1188,6 +1219,21 @@ int dl_reference_locked(void *h) {
     return -1;
 }
 
+// The output's frame grid on the card's hardware clock (µs): now, the time
+// into the current frame, the frame duration. 1 when the card gives it.
+int dl_output_clock(void *h, int64_t *out) {
+    com_init();
+    Output *o = (Output *)h;
+    BMDTimeValue hw = 0, in_frame = 0, per = 0;
+    if (!o->out || o->out->GetHardwareReferenceClock(1000000, &hw, &in_frame, &per) != S_OK || per <= 0) {
+        return 0;
+    }
+    out[0] = (int64_t)hw;
+    out[1] = (int64_t)in_frame;
+    out[2] = (int64_t)per;
+    return 1;
+}
+
 void dl_output_close(void *h) {
     com_init();
     Output *o = (Output *)h;
@@ -1313,6 +1359,21 @@ int dl_input_wait(void *h, uint64_t seq, int timeout_ms) {
     return in->arrived.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return in->seq != seq || in->signal == 0; })
                ? 1
                : 0;
+}
+
+// The timing of the frames (µs, the card's hardware clock): count, newest,
+// duration, largest gap to the period since the last call (then reset), and
+// frames skipped. 1 once a frame came.
+int dl_input_timing(void *h, int64_t *out) {
+    Input *in = (Input *)h;
+    std::lock_guard<std::mutex> lk(in->m);
+    out[0] = in->t_n;
+    out[1] = in->t_last;
+    out[2] = in->t_dur;
+    out[3] = in->t_jit;
+    out[4] = (int64_t)in->t_missed;
+    in->t_jit = 0;
+    return in->t_n > 0 ? 1 : 0;
 }
 
 // The BMDDisplayMode captured: the detected one once the card saw the signal.

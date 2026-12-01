@@ -240,6 +240,12 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
         let (o, v) = out.as_ref().unwrap();
         if let Some(locked) = o.reference_locked() {
             super::decklink::note_reference(&w.card, locked);
+            // Calée sur la REF : sa grille d'images sert de repère aux entrées de la carte.
+            if locked && w.genlock.is_some() {
+                if let Some(c) = o.clock() {
+                    super::decklink::note_grid(&w.card, c);
+                }
+            }
         }
         // Une image de la carte : la plus récente du flux, sinon (au-delà d'une seconde) du noir.
         o.wait(Duration::from_millis(200), v);
@@ -401,6 +407,14 @@ mod decklink_out {
         pub fn reference_locked(&self) -> Option<bool> {
             match self {
                 Out::Card(o) => o.reference_locked(),
+                Out::Simulated { .. } => None,
+            }
+        }
+
+        /// La grille des images sur l'horloge matérielle de la carte (µs).
+        pub fn clock(&self) -> Option<(i64, i64, i64)> {
+            match self {
+                Out::Card(o) => o.clock(),
                 Out::Simulated { .. } => None,
             }
         }

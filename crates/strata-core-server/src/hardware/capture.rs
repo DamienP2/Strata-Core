@@ -112,6 +112,116 @@ pub struct Status {
     pub share: PathBuf,
     /// Le flux MXL de l'entrée (avec MXL).
     pub mxl_flow: Option<String>,
+    /// Son synchronisme, mesuré sur l'horloge matérielle de la carte (une vraie carte).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<SyncTiming>,
+}
+
+/// Le synchronisme d'une entrée : où arrivent ses images par rapport à la grille de la REF (celle
+/// des sorties de la carte calées dessus), et si elles y restent.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTiming {
+    /// Synchrone de la REF (sa phase ne bouge pas) ; None : pas de repère (aucune sortie de la
+    /// carte calée sur la REF), ou pas encore assez mesuré.
+    pub synchronous: Option<bool>,
+    /// `ref` : mesurée contre la grille de la REF ; `card` : contre l'horloge de la carte.
+    pub against: &'static str,
+    /// L'écart de ses images à la grille de la REF (µs ; positif : en retard), et en lignes.
+    pub phase_us: Option<f64>,
+    pub phase_lines: Option<f64>,
+    /// Sa dérive (ppm) : nulle pour une source synchrone.
+    pub drift_ppm: Option<f64>,
+    /// Le plus grand écart d'une image à la période, sur la dernière seconde (µs).
+    pub jitter_us: i64,
+    /// Images que la carte a sautées depuis l'ouverture.
+    pub skipped: u64,
+}
+
+/// Les lignes d'une image entière (pour la phase en lignes).
+fn total_lines(height: u32) -> f64 {
+    match height {
+        2160 => 2250.0,
+        1080 => 1125.0,
+        720 => 750.0,
+        576 => 625.0,
+        480 | 486 => 525.0,
+        h => h as f64 * 1.04,
+    }
+}
+
+/// La mesure du synchronisme, refaite chaque seconde sur les 10 dernières.
+#[derive(Default)]
+struct SyncMeter {
+    /// (horloge de la carte, images, phase dépliée) de chaque seconde.
+    history: std::collections::VecDeque<(i64, u64, Option<f64>)>,
+    last_phase: Option<f64>,
+    unwrap: f64,
+    at: Option<Instant>,
+}
+
+impl SyncMeter {
+    /// `period` : la durée exacte d'une image (µs) ; `grid` : la grille de la REF sur la carte.
+    fn update(&mut self, t: strata_decklink::InputTiming, period: f64, height: u32, grid: Option<(i64, i64)>) -> Option<SyncTiming> {
+        if self.at.is_some_and(|a| a.elapsed() < Duration::from_secs(1)) {
+            return None;
+        }
+        self.at = Some(Instant::now());
+        // La phase : où tombe l'image dans la grille de la REF, ramenée à ±½ image.
+        let grid = grid.filter(|(_, per)| (*per as f64 - period).abs() < 2.0);
+        let phase = grid.map(|(start, _)| {
+            let p = (t.last_us - start) as f64 % period;
+            let p = if p < 0.0 { p + period } else { p };
+            if p > period / 2.0 {
+                p - period
+            } else {
+                p
+            }
+        });
+        // Dépliée : une source qui dérive fait un tour d'image sans saut.
+        let unwrapped = phase.map(|p| {
+            if let Some(prev) = self.last_phase {
+                let d = p - prev;
+                if d > period / 2.0 {
+                    self.unwrap -= period;
+                } else if d < -period / 2.0 {
+                    self.unwrap += period;
+                }
+            }
+            self.last_phase = Some(p);
+            p + self.unwrap
+        });
+        if phase.is_none() {
+            self.last_phase = None;
+            self.unwrap = 0.0;
+        }
+        self.history.push_back((t.last_us, t.frames, unwrapped));
+        while self.history.len() > 11 {
+            self.history.pop_front();
+        }
+        let (t0, n0, ph0) = *self.history.front()?;
+        let dt = (t.last_us - t0) as f64;
+        let enough = dt >= 4e6;
+        let drift = if let (Some(a), Some(b), true) = (ph0, unwrapped, enough) {
+            Some((b - a) / dt * 1e6)
+        } else if enough && t.frames > n0 && grid.is_none() {
+            // Sans repère : contre l'horloge de la carte (la durée mesurée de ses images).
+            Some((dt / ((t.frames - n0) as f64 * period) - 1.0) * 1e6)
+        } else {
+            None
+        };
+        let line = period / total_lines(height);
+        let round = |v: f64, k: f64| (v * k).round() / k;
+        Some(SyncTiming {
+            synchronous: if grid.is_some() { drift.map(|d| d.abs() < 1.0) } else { None },
+            against: if grid.is_some() { "ref" } else { "card" },
+            phase_us: phase.map(|p| round(p, 10.0)),
+            phase_lines: phase.map(|p| round(p / line, 10.0)),
+            drift_ppm: drift.map(|d| round(d, 100.0)),
+            jitter_us: t.worst_gap_us,
+            skipped: t.skipped,
+        })
+    }
 }
 
 struct Running {
@@ -422,6 +532,7 @@ fn gcd(a: u64, b: u64) -> u64 {
 
 /// Une vraie entrée DeckLink.
 fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Status>) {
+    let card = status.lock().unwrap().card.clone();
     while !stop.load(Ordering::Relaxed) {
         // 1080i50 par défaut ; une carte qui détecte le format suit le signal d'elle-même.
         let input = match strata_decklink::InputHandle::open(device, 1920, 1080, (25, 1), true) {
@@ -446,6 +557,7 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
         let mut buf = Vec::new();
         let mut seq = 0u64;
         let mut meter = Meter::new();
+        let mut sync = SyncMeter::default();
         let mut refused: Option<String> = None;
         // Le son de chaque image, dans des tampons gardés (pas 120 Ko alloués par image).
         let (mut audio_raw, mut audio_pcm): (Vec<i32>, Vec<f32>) = (Vec::new(), Vec::new());
@@ -492,10 +604,15 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                     if let Some((ch, last)) = input.audio_into(&mut audio_raw, &mut audio_pcm) {
                         let _ = writer.publish_audio(&audio_pcm, ch, last);
                     }
+                    // Son synchronisme (une fois par seconde).
+                    let timing = input.timing().and_then(|tm| sync.update(tm, 1e6 * den as f64 / num as f64, h, super::decklink::ref_grid(&card)));
                     if published {
                         meter.tick(true, writer, status, |s| {
                             s.format = Some(m.name.clone());
                             s.timecode = tc.as_ref().map(tc_text);
+                            if let Some(t) = timing {
+                                s.timing = Some(t);
+                            }
                         });
                     }
                 }
@@ -506,6 +623,7 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                 s.signal = signal;
                 if signal == Some(false) {
                     s.fps = 0.0;
+                    s.timing = None;
                 }
                 if refused.is_some() || s.error.as_deref().is_some_and(|e| e.contains(" not shared: ")) {
                     s.error = refused.clone();
@@ -722,5 +840,58 @@ mod tests {
         caps.stop_all();
         assert!(caps.list().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    /// Douze secondes d'images à 25 i/s, chacune `late` µs plus tard que la grille de la REF
+    /// (plus `drift` µs par seconde).
+    fn run(late: f64, drift_per_s: f64, grid: bool) -> SyncTiming {
+        let mut m = SyncMeter::default();
+        let mut out = None;
+        for s in 0..12i64 {
+            m.at = None;
+            let frames = (s as u64 + 1) * 25;
+            let last = 1_000_000_000 + s * 1_000_000 + (late + drift_per_s * s as f64) as i64;
+            let t = strata_decklink::InputTiming { frames, last_us: last, period_us: 40_000, worst_gap_us: 3, skipped: 0 };
+            out = m.update(t, 40_000.0, 1080, grid.then_some((1_000_000_000, 40_000)));
+        }
+        out.unwrap()
+    }
+
+    #[test]
+    fn a_source_on_the_same_ref_keeps_its_phase() {
+        let t = run(320.0, 0.0, true);
+        assert_eq!(t.synchronous, Some(true));
+        assert_eq!(t.against, "ref");
+        assert_eq!(t.phase_us, Some(320.0));
+        assert_eq!(t.phase_lines, Some(9.0), "320 µs at 35.6 µs a line (1125 lines in 40 ms)");
+    }
+
+    #[test]
+    fn a_free_running_source_drifts() {
+        // 40 µs par seconde : 40 ppm.
+        let t = run(0.0, 40.0, true);
+        assert_eq!(t.synchronous, Some(false));
+        assert!((t.drift_ppm.unwrap() - 40.0).abs() < 0.5, "{:?}", t.drift_ppm);
+    }
+
+    #[test]
+    fn a_drift_across_the_frame_edge_is_unwrapped() {
+        // Partie juste avant le bord de l'image : la phase passe de +½ à −½ image sans saut.
+        let t = run(19_800.0, 50.0, true);
+        assert!((t.drift_ppm.unwrap() - 50.0).abs() < 0.5, "{:?}", t.drift_ppm);
+    }
+
+    #[test]
+    fn without_an_output_on_the_ref_only_the_card_clock_is_known() {
+        let t = run(0.0, 0.0, false);
+        assert_eq!(t.synchronous, None);
+        assert_eq!(t.against, "card");
+        assert_eq!(t.phase_us, None);
+        assert_eq!(t.drift_ppm, Some(0.0));
     }
 }

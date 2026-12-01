@@ -1718,4 +1718,11 @@ export const fr: Record<string, string> = {
   'reduced NDI': 'NDI réduit',
   '{n} threads': '{n} fils',
   'Waiting for the REF': 'En attente de la REF',
+  line: 'ligne',
+  Drift: 'Dérive',
+  'Largest gap between two frames': 'Plus grand écart entre deux images',
+  '{n} frames skipped': '{n} images sautées',
+  'No output of this card locked to the REF: measured against the card clock.': 'Aucune sortie de cette carte n\u2019est calée sur la REF : mesuré contre l\u2019horloge de la carte.',
+  'Synchronous with the REF': 'Synchrone de la REF',
+  'Not synchronous · {d} ppm': 'Pas synchrone · {d} ppm',
 };

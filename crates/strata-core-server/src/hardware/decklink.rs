@@ -233,6 +233,24 @@ pub fn note_reference(card: &str, locked: bool) {
     m.get_or_insert_with(Default::default).insert(card.to_string(), (std::time::Instant::now(), locked));
 }
 
+/// La grille des images d'une sortie calée sur la REF, sur l'horloge matérielle de la carte :
+/// le début d'une image (µs) et leur durée, et quand on l'a lue.
+type Grids = std::collections::HashMap<String, (i64, i64, std::time::Instant)>;
+static GRID: std::sync::Mutex<Option<Grids>> = std::sync::Mutex::new(None);
+
+/// Une sortie de la carte, calée sur la REF, lit sa grille : (maintenant, temps dans l'image,
+/// durée d'une image), en µs sur l'horloge matérielle de la carte.
+pub fn note_grid(card: &str, (now, in_frame, per): (i64, i64, i64)) {
+    let mut m = GRID.lock().unwrap_or_else(|e| e.into_inner());
+    m.get_or_insert_with(Default::default).insert(card.to_string(), (now - in_frame, per, std::time::Instant::now()));
+}
+
+/// La grille de la REF sur la carte (début d'une image, durée), lue il y a moins de 3 s.
+pub fn ref_grid(card: &str) -> Option<(i64, i64)> {
+    let m = GRID.lock().unwrap_or_else(|e| e.into_inner());
+    m.as_ref()?.get(card).filter(|(_, _, at)| at.elapsed() < std::time::Duration::from_secs(3)).map(|(s, p, _)| (*s, *p))
+}
+
 /// La référence lue par une sortie de la carte il y a moins de 5 s.
 fn live_reference(card: &str) -> Option<bool> {
     let m = LIVE_REF.lock().unwrap_or_else(|e| e.into_inner());
