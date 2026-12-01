@@ -624,9 +624,8 @@ fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &str) -> Resul
     let view = if let Some(n) = id.strip_prefix("ndi:") {
         let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n && o.app.is_none()).ok_or("no such NDI destination")?;
         o.source = flow.to_string();
-        if !flow.is_empty() {
-            o.enabled = true;
-        }
+        // Lancée par l'appli, arrêtée avec elle.
+        o.enabled = !flow.is_empty();
         json!({ "id": id, "name": o.name, "kind": "ndi", "enabled": !flow.is_empty(), "source": flow, "url": format!("NDI · {}", o.name), "hasKey": true })
     } else if let Some(rest) = id.strip_prefix("sdi:") {
         let (card, n) = rest.rsplit_once('/').ok_or("no such SDI output")?;
@@ -764,6 +763,8 @@ async fn dest_stop(
         let mut cfg = StreamsConfig::load(&s2.data_dir);
         let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;
         o.enabled = false;
+        // Rendue : elle attend que l'appli la relance.
+        o.source.clear();
         // Une clé donnée pour ce live seulement : oubliée.
         if LIVE_KEYS.lock().unwrap().contains(&id) {
             o.key.clear();

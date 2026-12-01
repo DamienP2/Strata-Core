@@ -415,7 +415,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   };
   const idsOf = (d: StreamsView) => [...d.inputs.map((x) => x.id), ...d.outputs.map((x) => x.id)];
   const newInput: Input = { id: '', name: '', url: '', enabled: true, format: '', relay: true, relayPort: 0 };
-  const newOutput: Output = { id: '', name: '', enabled: true, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' };
+  const newOutput: Output = { id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' };
   const addOut = (
     <button type="button" className="st-btn primary" onClick={() => setEditOut(newOutput)}>
       <Plus size={14} /> {t('New destination')}
@@ -540,7 +540,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                       <strong className="core-input-wire">{o.name}</strong>
                       {o.app && <Badge tone="accent">{t('Sent by {app}', { app: o.app })}</Badge>}
                       {!o.enabled ? (
-                        <Badge>{t('Cut')}</Badge>
+                        <Badge>{o.app ? t('Cut') : t('Ready: started by an app')}</Badge>
                       ) : ds && ds.state !== 'running' ? (
                         stateBadge(ds.state, '')
                       ) : (
@@ -567,14 +567,14 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                             <Pencil size={14} />
                           </button>
                         )}
-                        <Switch
+                        {(o.app || o.enabled) && <Switch
                           checked={o.enabled}
                           label={o.enabled ? t('On air') : t('Cut')}
                           onChange={async (on) => {
                             const cur = latest.current ?? data;
                             await save({ ...cur, outputs: cur.outputs.map((y) => (y.id === o.id ? { ...y, enabled: on } : y)) });
                           }}
-                        />
+                        />}
                         <button
                           type="button"
                           className="st-icon-btn ghost"
@@ -894,7 +894,6 @@ function OutputEditor({ value, sources, busy, onClose, onSave }: { value: Output
         <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
         <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
       </FieldGrid>
-      <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('On air')} />
     </Modal>
   );
 }

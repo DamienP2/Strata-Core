@@ -1747,4 +1747,5 @@ export const fr: Record<string, string> = {
   '{app} sees only these sources, for everyone who uses it.': '{app} ne voit que ces sources, pour tous ceux qui l\u2019utilisent.',
   'No network destination yet: add one (the apps may also open theirs).': 'Pas encore de destination réseau : ajoutez-en une (les applis peuvent aussi ouvrir les leurs).',
   'No NDI destination yet: add one (the apps may also open theirs).': 'Pas encore de destination NDI : ajoutez-en une (les applis peuvent aussi ouvrir les leurs).',
+  'Ready: started by an app': 'Prête : lancée par une appli',
 };

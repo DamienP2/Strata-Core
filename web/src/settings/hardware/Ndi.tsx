@@ -43,7 +43,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   if (!hw) return null;
   const [snap, draft] = hw;
   const outs = draft.ndiOutputs ?? [];
-  const newOutput: NdiOutput = { id: '', name: '', enabled: true, source: '', groups: '' };
+  const newOutput: NdiOutput = { id: '', name: '', enabled: false, source: '', groups: '' };
   const addOut = (
     <button type="button" className="st-btn primary" onClick={() => setEditing(newOutput)}>
       <Plus size={14} /> {t('New destination')}
@@ -120,7 +120,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                       <>
                         <strong className="core-input-wire">{o.name}</strong>
                         {o.app && <Badge tone="accent">{t('Sent by {app}', { app: o.app })}</Badge>}
-                        {!o.enabled ? <Badge>{t('Cut')}</Badge> : stateBadge(st)}
+                        {!o.enabled ? <Badge>{o.app ? t('Cut') : t('Ready: started by an app')}</Badge> : stateBadge(st)}
                       </>
                     }
                     sub={sub}
@@ -141,7 +141,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                               <Pencil size={14} />
                             </button>
                           )}
-                          <Switch checked={o.enabled} onChange={(on) => editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? { ...y, enabled: on } : y))))} />
+                          {(o.app || o.enabled) && <Switch checked={o.enabled} onChange={(on) => editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? { ...y, enabled: on } : y))))} />}
                           <button
                             type="button"
                             className="st-icon-btn ghost"
@@ -311,7 +311,6 @@ function OutputEditor({ value, sources, taken, onClose, onSave }: { value: NdiOu
         <Field label={t('NDI groups')} hint={t('Separated by commas. Empty: the public group.')}>
           <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
         </Field>
-        <Switch checked={v.enabled} onChange={(on) => set('enabled', on)} label={t('Sent')} />
       </FieldGrid>
     </Modal>
   );

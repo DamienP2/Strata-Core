@@ -131,7 +131,9 @@ pub struct Wanted {
 /// Les destinations à tenir d'après les réglages.
 pub fn wanted(cfg: &super::HardwareConfig) -> Vec<Wanted> {
     let idle = cfg.idle_video();
-    cfg.ndi_outputs.iter().filter(|o| o.enabled).map(|o| Wanted { out: o.clone(), idle }).collect()
+    // Une destination réglée dans le Core sans rien à envoyer attend qu'une appli la lance
+    // (Restream : « Go live ») : elle n'envoie pas de noir en attendant.
+    cfg.ndi_outputs.iter().filter(|o| o.enabled && (o.app.is_some() || !o.source.trim().is_empty())).map(|o| Wanted { out: o.clone(), idle }).collect()
 }
 
 struct Running {
