@@ -1217,6 +1217,19 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             hw = None;
             continue;
         }
+        // Le programme TS retenu n'est plus dans la source (elle a changé) : rien ne correspond, et
+        // la lecture échouerait à chaque départ. Oublié : elle repart sur le premier programme, son
+        // son compris.
+        if !hls
+            && ts_program.is_some()
+            && (errors.contains("matches no streams") || errors.contains("Error opening output") || errors.contains("Invalid argument"))
+        {
+            tracing::info!("network input {}: programme {} no longer in the source, the first one read", c.name, ts_program.unwrap_or(0));
+            ts_program = None;
+            remember_program(&formats, &c.id, None);
+            audio = true;
+            continue;
+        }
         // Pas de son dans la source (ou pas encore vu) : la lecture repart sans, et le reprend
         // dès que la source en montre un (voir plus haut).
         if audio && (errors.contains("does not contain any stream") || errors.contains("matches no streams")) {

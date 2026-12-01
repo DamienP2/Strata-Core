@@ -455,7 +455,7 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             "outputs": if m.outputs.is_some() { crate::streams::api::app_destinations(&s2) } else { Vec::new() },
             "groups": s2.groups.list().iter().map(|g| json!({ "id": g.id, "name": g.name })).collect::<Vec<_>>(),
             // Les sources reçues du serveur (droits par source, réglages de type `sources`).
-            "sources": crate::sources::sources(&s2).iter().filter(|x| x.way == "in").map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>(),
+            "sources": crate::sources::sources(&s2).iter().filter(|x| x.way == "in" && x.enabled).map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>(),
         })
     })
     .await?;

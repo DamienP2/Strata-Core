@@ -8,8 +8,8 @@ import { navigate } from '../router';
 import { remember } from '../remember';
 import { AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
-import { AppSourcesPage } from './AppSources';
-import { AccessPage, OutputsPageOfApp, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
+import { AccessTab, RightsPage } from './AppAccess';
+import { OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -28,7 +28,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const { doc, error, setDoc } = useOwnSettings(app.id, declared);
   const own = ownSections(doc);
   const m = view?.manifest;
-  const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends);
+  const hasStorage = !!m && (m.storage?.length ?? 0) > 0;
   const to = (s: string) => {
     remember(`app.${app.id}`, s);
     navigate(`/reglages/applis/${app.id}${s ? `/${s}` : ''}`);
@@ -36,10 +36,9 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   // Les pages de l'appli, en onglets : les communes, puis les siennes.
   const tabs: { id: string; label: string }[] = [
     { id: '', label: t('Overview') },
-    { id: 'acces', label: t('Access and rights') },
-    { id: 'sources', label: t('Sources') },
+    ...((m?.rights?.length ?? 0) > 0 ? [{ id: 'droits', label: t('Rights') }] : []),
+    { id: 'acces', label: t('Access') },
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
-    ...(m?.outputs ? [{ id: 'destinations', label: m.outputs.name || t('Destinations') }] : []),
     ...own.map((x) => ({ id: x.id, label: x.name })),
   ];
   const AIcon = appIcon(app.icon);
@@ -75,10 +74,9 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   );
   let page: React.ReactNode = null;
   if (section === '') page = <AppPage app={app} core={core} job={job} setActive={setActive} restart={restart} reload={reload} />;
-  else if (section === 'sources') page = <AppSourcesPage id={app.id} appName={app.name} />;
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
-  else if (section === 'acces') page = <AccessPage id={app.id} appName={app.name} view={view} reload={reloadConf} />;
-  else if (section === 'destinations') page = <OutputsPageOfApp id={app.id} appName={app.name} view={view} reload={reloadConf} />;
+  else if (section === 'droits') page = <RightsPage id={app.id} appName={app.name} view={view} reload={reloadConf} />;
+  else if (section === 'acces') page = <AccessTab id={app.id} appName={app.name} view={view} reload={reloadConf} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={app.name} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
   else {
     const s = own.find((x) => x.id === section);

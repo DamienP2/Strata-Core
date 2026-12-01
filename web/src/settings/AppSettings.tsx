@@ -1,15 +1,13 @@
 // Réglages › une appli : ce que le Core règle pour elle (Accès et droits, Stockage) et ses réglages
 // propres, qu'elle décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
 // Le contrat : docs/APPLIS.md (« Les réglages d'une appli »).
-import { useEffect, useMemo, useState, type ComponentType } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import {
   Activity,
   ArrowRight,
-  Cable,
   Cast,
   Clock,
   Disc,
-  Eye,
   Film,
   FolderLock,
   Gauge,
@@ -23,7 +21,7 @@ import {
   SlidersHorizontal,
   Upload,
 } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, formatBytes, t, toast, type DropOption } from '@strata/ui';
+import { Badge, Card, Dropdown, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, formatBytes, t, toast, type DropOption } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
@@ -37,7 +35,7 @@ interface StorageDecl {
   local?: boolean;
   keep?: string;
 }
-interface RightDecl {
+export interface RightDecl {
   id: string;
   name: string;
   group?: string;
@@ -57,7 +55,7 @@ interface Space {
   place: string;
   limitGb: number;
 }
-interface AppConf {
+export interface AppConf {
   visible: string[];
   rights: Record<string, string[]>;
   sources: Record<string, string[]>;
@@ -305,156 +303,6 @@ export function OwnSectionPage({ id, appName, section, doc, setDoc, sources }: {
 
 // ---------- Accès et droits ----------
 
-export function AccessPage({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<void> }) {
-  const m = view.manifest;
-  const [conf, setConf] = useState<AppConf>(view.conf);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => setConf(view.conf), [view]);
-  const dirty = JSON.stringify(conf) !== JSON.stringify(view.conf);
-  const rights = m.rights ?? [];
-  const defaults = rights.filter((r) => r.default).map((r) => r.id);
-  const given = (g: string) => conf.rights[g] ?? defaults;
-  const toggle = (g: string, r: string) =>
-    setConf((c) => {
-      const cur = c.rights[g] ?? defaults;
-      return { ...c, rights: { ...c.rights, [g]: cur.includes(r) ? cur.filter((x) => x !== r) : [...cur, r] } };
-    });
-  const allSources = (g: string) => !conf.sources[g] || conf.sources[g].includes('*');
-  const toggleSource = (g: string, key: string) =>
-    setConf((c) => {
-      const cur = !c.sources[g] || c.sources[g].includes('*') ? view.sources.map((s) => s.key) : c.sources[g];
-      const next = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
-      return { ...c, sources: { ...c.sources, [g]: next.length === view.sources.length ? ['*'] : next } };
-    });
-  const groupsOf = useMemo(() => {
-    const out: { name: string; list: RightDecl[] }[] = [];
-    for (const r of rights) {
-      const name = r.group ?? '';
-      const g = out.find((x) => x.name === name);
-      if (g) g.list.push(r);
-      else out.push({ name, list: [r] });
-    }
-    return out;
-  }, [rights]);
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api('PUT', `/api/apps/${id}/conf`, conf);
-      await reload();
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-  const visibleAll = conf.visible.length === 0;
-  return (
-    <>
-      <PageHead title={t('Access and rights')} sub={t('Who sees {app} and what each group of the Core can do in it. Accounts and groups are managed in People.', { app: appName })} />
-      <Card icon={<Eye size={16} />} title={t('Who sees the app')}>
-        {view.groups.length === 0 ? (
-          <p className="st-muted core-note">{t('No group yet: everyone signed in sees the app. Groups are made in People › Groups.')}</p>
-        ) : (
-          <>
-            <div className="core-chips">
-              <button type="button" className={`core-chip ${visibleAll ? 'on' : ''}`} onClick={() => setConf((c) => ({ ...c, visible: [] }))}>
-                {t('Everyone')}
-              </button>
-              {view.groups.map((g) => {
-                const on = conf.visible.includes(g.id);
-                return (
-                  <button key={g.id} type="button" className={`core-chip ${on ? 'on' : ''}`} onClick={() => setConf((c) => ({ ...c, visible: on ? c.visible.filter((x) => x !== g.id) : [...c.visible, g.id] }))}>
-                    {g.name}
-                  </button>
-                );
-              })}
-            </div>
-            <span className="st-field-hint">{t('The server’s administrators always see it.')}</span>
-          </>
-        )}
-      </Card>
-      {rights.length > 0 && (
-        <Card icon={<KeyRound size={16} />} title={<>{t('Rights')}<span className="core-declared">{appName}</span></>}>
-          {view.groups.length === 0 ? (
-            <p className="st-muted core-note">{t('No group yet: make groups in People › Groups, then give them rights here. Administrators have every right.')}</p>
-          ) : (
-            <div className="core-matrix-wrap">
-              <table className="core-matrix">
-                <thead>
-                  <tr>
-                    <th>{t('Right')}</th>
-                    {view.groups.map((g) => (
-                      <th key={g.id}>{g.name}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {groupsOf.map((grp) => [
-                    grp.name ? (
-                      <tr key={`g-${grp.name}`} className="grp">
-                        <td colSpan={view.groups.length + 1}>{grp.name}</td>
-                      </tr>
-                    ) : null,
-                    ...grp.list.map((r) => (
-                      <tr key={r.id}>
-                        <td>{r.name}</td>
-                        {view.groups.map((g) => (
-                          <td key={g.id}>
-                            <input type="checkbox" checked={given(g.id).includes(r.id)} onChange={() => toggle(g.id, r.id)} aria-label={`${r.name} · ${g.name}`} />
-                          </td>
-                        ))}
-                      </tr>
-                    )),
-                  ])}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <span className="st-field-hint">{t('The rights are declared by the app; the Core gives them to the groups and tells the app those of the person signed in. Administrators have every right.')}</span>
-        </Card>
-      )}
-      {m.scopes?.sources && view.groups.length > 0 && (
-        <Card icon={<MonitorPlay size={16} />} title={t('Sources it can use')}>
-          {view.sources.length === 0 ? (
-            <p className="st-muted core-note">{t('No source on this server yet.')}</p>
-          ) : (
-            <div className="core-matrix-wrap">
-              <table className="core-matrix">
-                <thead>
-                  <tr>
-                    <th>{t('Source of the Core')}</th>
-                    {view.groups.map((g) => (
-                      <th key={g.id}>{g.name}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {view.sources.map((s) => (
-                    <tr key={s.key}>
-                      <td>
-                        {s.label}
-                        <small>{s.kind}</small>
-                      </td>
-                      {view.groups.map((g) => (
-                        <td key={g.id}>
-                          <input type="checkbox" checked={allSources(g.id) || conf.sources[g.id].includes(s.key)} onChange={() => toggleSource(g.id, s.key)} aria-label={`${s.label} · ${g.name}`} />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <span className="st-field-hint">{t('A group sees only these sources in {app}; a new source is given to the groups that have them all.', { app: appName })}</span>
-        </Card>
-      )}
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setConf(view.conf)} />
-    </>
-  );
-}
-
 // ---------- Stockage ----------
 
 /** Un Go des limites : 1024³ octets (comme les tailles montrées). */
@@ -462,7 +310,6 @@ const GB = 1024 ** 3;
 const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
 export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
-  const m = view.manifest;
   const [conf, setConf] = useState<AppConf>(view.conf);
   const [saving, setSaving] = useState(false);
   useEffect(() => setConf(view.conf), [view]);
@@ -569,39 +416,6 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
           </Card>
         );
       })}
-      {m.sends && (
-        <Card
-          icon={<Upload size={16} />}
-          title={m.sends.name}
-          actions={
-            <button type="button" className="st-btn small" onClick={() => navigate('/reglages/stockage')}>
-              <Cog size={13} /> {t('Manage the storage servers')}
-            </button>
-          }
-        >
-          <p className="st-muted core-note">{t('The storage servers of the Core {app} may send to. {app} hands the file to the Core, which copies it.', { app: appName })}</p>
-          {view.servers.length === 0 ? (
-            <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />
-          ) : (
-            <div className="core-rows">
-              {view.servers.map((s) => (
-                <div key={s.id} className="core-row-line">
-                  <HardDrive size={16} />
-                  <div className="st-grow">
-                    <b>{s.name}</b> <Badge>{s.kind.toUpperCase()}</Badge>
-                    <small className="st-mono">{s.address}</small>
-                  </div>
-                  <Switch
-                    checked={conf.sends.includes(s.id)}
-                    label={t('Allowed')}
-                    onChange={(on) => setConf((c) => ({ ...c, sends: on ? [...c.sends, s.id] : c.sends.filter((x) => x !== s.id) }))}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      )}
       <SaveBar
         dirty={confDirty || e.dirty}
         saving={saving || e.saving}
@@ -617,58 +431,3 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
 
 // ---------- Destinations ----------
 
-export function OutputsPageOfApp({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<void> }) {
-  const m = view.manifest;
-  const [conf, setConf] = useState<AppConf>(view.conf);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => setConf(view.conf), [view]);
-  const dirty = JSON.stringify(conf) !== JSON.stringify(view.conf);
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api('PUT', `/api/apps/${id}/conf`, conf);
-      await reload();
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <>
-      <PageHead title={m.outputs?.name ?? t('Destinations')} sub={t('The destinations of the Core {app} may send to: network streams, NDI and SDI outputs. They are set in the Core.', { app: appName })} />
-      <Card
-        icon={<Cast size={16} />}
-        title={t('Destinations of the Core')}
-        actions={
-          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/destinations')}>
-            <Cog size={13} /> {t('Manage the destinations')}
-          </button>
-        }
-      >
-        {(view.outputs ?? []).length === 0 ? (
-          <Empty icon={Cast} text={t('No destination yet: add one in Destinations (network streams, NDI, SDI outputs).')} />
-        ) : (
-          <div className="core-rows">
-            {view.outputs.map((o) => (
-              <div key={o.id} className="core-row-line">
-                {o.kind === 'ndi' ? <Radio size={16} /> : o.kind === 'sdi' ? <Cable size={16} /> : <Cast size={16} />}
-                <div className="st-grow">
-                  <b>{o.name}</b>
-                  <small className="st-mono">{o.kind === 'ndi' ? 'NDI' : o.kind === 'sdi' ? t('SDI output') : o.url}</small>
-                </div>
-                <Switch
-                  checked={(conf.outputs ?? []).includes(o.id)}
-                  label={t('Usable')}
-                  onChange={(on) => setConf((c) => ({ ...c, outputs: on ? [...(c.outputs ?? []), o.id] : (c.outputs ?? []).filter((x) => x !== o.id) }))}
-                />
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setConf(view.conf)} />
-    </>
-  );
-}
