@@ -28,6 +28,7 @@ const st2110 = () => import('./hardware/St2110');
 const St2110Page = lazy(() => st2110().then((m) => ({ default: m.St2110Page })));
 const DantePage = lazy(() => st2110().then((m) => ({ default: m.DantePage })));
 const PatternsPage = lazy(() => import('./Patterns').then((m) => ({ default: m.PatternsPage })));
+const SourcesAll = lazy(() => import('./SourcesAll').then((m) => ({ default: m.SourcesAll })));
 const NetworkPage = lazy(() => hw().then((m) => ({ default: m.NetworkPage })));
 const ClockPage = lazy(() => hw().then((m) => ({ default: m.ClockPage })));
 const StreamsPage = lazy(() => import('./Streams').then((m) => ({ default: m.StreamsPage })));
@@ -75,7 +76,7 @@ export function Settings({ path }: { path: string }) {
   // L'onglet laissé de chaque côté (Sources : les mires en plus), retrouvé en y revenant.
   const lastKind = (side: 'sources' | 'destinations') => {
     const k = recall(`flux.${side}`, firstKind);
-    return flowKinds.some((x) => x.key === k) || (side === 'sources' && k === 'mires') ? k : firstKind;
+    return flowKinds.some((x) => x.key === k) || (side === 'sources' && (k === 'mires' || k === 'toutes')) ? k : side === 'sources' ? 'toutes' : firstKind;
   };
   useEffect(() => {
     const m = /^(sources|destinations)\/([a-z0-9]+)$/.exec(path);
@@ -151,6 +152,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'sources' || path === 'destinations') toFirst = true;
   else if (path === 'sources/sdi') page = <SdiPage only="inputs" />;
   else if (path === 'sources/mires') page = <PatternsPage />;
+  else if (path === 'sources/toutes') page = <SourcesAll />;
   else if (path === 'destinations/sdi') page = <SdiPage only="outputs" />;
   else if (path === 'sources/st2110') page = <St2110Page only="input" />;
   else if (path === 'destinations/st2110') page = <St2110Page only="output" />;
@@ -187,7 +189,7 @@ export function Settings({ path }: { path: string }) {
 
   return (
     <SidePage nav={nav} className={`core-settings${flow ? " core-flow" : ""}`}>
-      {flow && <FlowTabs side={side} kind={kind} kinds={side === 'sources' ? [...flowKinds, { key: 'mires', label: t('Test patterns') }] : flowKinds} />}
+      {flow && <FlowTabs side={side} kind={kind} kinds={side === 'sources' ? [{ key: 'toutes', label: t('All') }, ...flowKinds, { key: 'mires', label: t('Test patterns') }] : flowKinds} />}
       {toFirst && <Redirect to={`/reglages/${side}/${lastKind(side)}`} />}
       <Suspense fallback={null}>{page}</Suspense>
     </SidePage>

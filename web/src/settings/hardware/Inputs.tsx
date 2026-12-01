@@ -13,7 +13,7 @@ export interface InputStatus {
   card: string;
   connector: number;
   simulated: boolean;
-  state: 'opening' | 'capturing' | 'error';
+  state: 'opening' | 'capturing' | 'error' | 'off';
   error?: string | null;
   signal?: boolean | null;
   format?: string | null;
@@ -166,7 +166,9 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
   const { wire, card } = wireOf(cfg, i.card, i.connector);
   const live = i.state === 'capturing' && i.signal !== false && i.frames > 0;
   const status =
-    i.state === 'error' ? (
+    i.state === 'off' ? (
+      <Badge>{t('Off')}</Badge>
+    ) : i.state === 'error' ? (
       <Badge tone="bad">{t('Error')}</Badge>
     ) : i.signal === false ? (
       <Badge tone="warn">{t('No signal')}</Badge>
@@ -178,7 +180,7 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
   return (
     <Tile
       pic={
-        <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : t('No picture')}>
+        <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Off') : t('No picture')}>
           <Tc tc={i.timecode} />
           {i.simulated && <span className="core-input-sim">{t('test pattern')}</span>}
         </Preview>

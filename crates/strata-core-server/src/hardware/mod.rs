@@ -926,6 +926,17 @@ async fn inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRes
         cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1)).is_some_and(|k| k.function == Function::Input)
     };
     let mut list: Vec<_> = s.captures.list().into_iter().filter(|i| i.simulated || is_input(&i.card, i.connector)).collect();
+    // Les entrées coupées (Sources) : montrées, pour les rallumer.
+    let off = crate::sources::inactive_sdi(&s.data_dir);
+    for c in &cfg.cards {
+        for (i, k) in c.connectors.iter().enumerate() {
+            let n = i as u32 + 1;
+            if k.function == Function::Input && off.contains(&format!("sdi/{}/{n}", c.id)) && !list.iter().any(|x| x.card == c.id && x.connector == n) {
+                list.push(capture::Status { card: c.id.clone(), connector: n, state: capture::CaptureState::Off, ..Default::default() });
+            }
+        }
+    }
+    list.sort_by(|a, b| (&a.card, a.connector).cmp(&(&b.card, b.connector)));
     for r in list.iter_mut().flat_map(|i| i.readers.iter_mut()) {
         r.name = s.apps.get(&r.app).map(|a| a.manifest.name);
     }

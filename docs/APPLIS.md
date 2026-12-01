@@ -318,6 +318,13 @@ Une appli qui regarde « n'importe quelle source » (Strata Probe, Multiview) n'
 liste : le Core la donne, avec les flux MXL de chacune. Depuis la machine, sans session (ou un
 administrateur) :
 
+**Sources actives.** Seules les sources *actives* dans le Core sont listées : une source active est
+écrite en MXL en permanence (les sources NDI et AES67 découvertes sont coupées tant qu'un
+administrateur ne les active pas). Une appli se nomme avec l'en-tête `X-Strata-App: $STRATA_APP_ID`
+sur ses appels au Core : elle ne voit alors que les sources que son quota permet (*Réglages › son
+appli › Sources*), et `/api/sources/status` répond `429` (avec la raison) quand elle lit déjà son
+maximum de sources. `GET /api/guard` compte aussi son quota de cœurs (`over[].what = "appCores"`).
+
 ```
 GET $STRATA_CORE_URL/api/sources
 → {"mxl": "/dev/shm/mxl", "sources": [{"key": "2110in/retour", "label": "Retour", "kind": "2110",

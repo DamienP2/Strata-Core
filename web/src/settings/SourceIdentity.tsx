@@ -1,8 +1,9 @@
-// Le libellé et le logo d'une source, donnés dans le Core et repris par les applis.
+// Ce qu'on donne à une source dans le Core : active ou non (une source active est écrite en MXL en
+// permanence et offerte aux applis), son libellé et son logo (repris par les applis), ses plafonds.
 import { useEffect, useState } from 'react';
-import { ImagePlus, Pencil, Tag } from 'lucide-react';
-import { Field, Modal, t, toast } from '@strata/ui';
-import { api } from '../api';
+import { ImagePlus, SlidersHorizontal } from 'lucide-react';
+import { Dropdown, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { ApiError, api } from '../api';
 import { friendly } from '../errors';
 
 export interface SourceInfo {
@@ -10,6 +11,53 @@ export interface SourceInfo {
   label: string;
   name: string;
   logo?: string;
+  kind: string;
+  way: string;
+  enabled: boolean;
+  onDemand?: boolean;
+}
+
+export interface Limits {
+  decode: '' | 'cpu' | 'gpu';
+  threads: number;
+  maxHeight: number;
+  maxFps: number;
+  bandwidth: '' | 'low';
+}
+
+const NO_LIMITS: Limits = { decode: '', threads: 0, maxHeight: 0, maxFps: 0, bandwidth: '' };
+
+/** Une source qu'on active et coupe d'ici (les autres : là où on les règle). */
+export function switchable(key: string): boolean {
+  return /^(sdi|ndi-in|aes67|stream-in|pattern)\//.test(key);
+}
+
+/** Active ou coupe une source. Au-delà du garde-fou, le dit et propose de passer outre. */
+export async function setEnabled(key: string, enabled: boolean): Promise<boolean> {
+  try {
+    await api('PUT', '/api/sources/enabled', { key, enabled });
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 409)) {
+      toast(friendly(e), 'error');
+      return false;
+    }
+    const go = await confirmDialog({
+      title: t('Not enough room for this source'),
+      message: `${e.message}. ${t('Turn it on anyway? What already runs may suffer.')}`,
+      confirm: t('Turn on anyway'),
+      danger: true,
+    });
+    if (!go) return false;
+    try {
+      await api('PUT', '/api/sources/enabled', { key, enabled, force: true });
+    } catch (e2) {
+      toast(friendly(e2), 'error');
+      return false;
+    }
+  }
+  await load(true);
+  toast(enabled ? t('Source on: the apps see it') : t('Source off: the apps no longer see it'));
+  return true;
 }
 
 // Une seule lecture de /api/sources pour toutes les tuiles de la page, relue après un changement.
@@ -19,7 +67,7 @@ const listeners = new Set<() => void>();
 
 function load(force = false): Promise<void> {
   if (loading && !force) return loading;
-  loading = api<{ sources: SourceInfo[] }>('GET', '/api/sources')
+  loading = api<{ sources: SourceInfo[] }>('GET', '/api/sources?all=1')
     .then((r) => {
       known = new Map(r.sources.map((s) => [s.key, s]));
       listeners.forEach((f) => f());
@@ -30,7 +78,7 @@ function load(force = false): Promise<void> {
   return loading;
 }
 
-function useSource(key: string): SourceInfo | undefined {
+export function useSource(key: string): SourceInfo | undefined {
   const [, tick] = useState(0);
   useEffect(() => {
     const f = () => tick((n) => n + 1);
@@ -85,10 +133,21 @@ async function shrink(file: File): Promise<string> {
   }
 }
 
-function IdentityModal({ s, onClose }: { s: SourceInfo; onClose: () => void }) {
+/** Les réglages d'une source : son libellé et son logo, ses plafonds. */
+export function SourceModal({ s, onClose, onSaved }: { s: SourceInfo; onClose: () => void; onSaved?: () => void }) {
   const [label, setLabel] = useState(s.label === s.name ? '' : s.label);
   const [logo, setLogo] = useState(s.logo ?? '');
+  const [limits, setLimits] = useState<Limits | null>(null);
   const [busy, setBusy] = useState(false);
+  const stream = s.key.startsWith('stream-in/');
+  const ndi = s.key.startsWith('ndi-in/');
+  const capped = stream || ndi;
+  useEffect(() => {
+    if (!capped) return;
+    api<{ sources: { key: string; limits: Limits }[] }>('GET', '/api/sources/usage')
+      .then((r) => setLimits({ ...NO_LIMITS, ...(r.sources.find((x) => x.key === s.key)?.limits ?? {}) }))
+      .catch(() => setLimits({ ...NO_LIMITS }));
+  }, [s.key, capped]);
   const pick = async (f: File | undefined) => {
     if (!f) return;
     try {
@@ -101,8 +160,10 @@ function IdentityModal({ s, onClose }: { s: SourceInfo; onClose: () => void }) {
     setBusy(true);
     try {
       await api('PUT', '/api/sources/meta', { key: s.key, label, logo });
+      if (capped && limits) await api('PUT', '/api/sources/limits', { key: s.key, limits });
       await load(true);
       toast(t('Saved'));
+      onSaved?.();
       onClose();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -110,11 +171,14 @@ function IdentityModal({ s, onClose }: { s: SourceInfo; onClose: () => void }) {
       setBusy(false);
     }
   };
+  const lim = (k: keyof Limits, v: string | number) => setLimits((x) => (x ? { ...x, [k]: v } : x));
+  const heights = [0, 2160, 1080, 720, 540, 360];
+  const rates = [0, 60, 50, 30, 25];
   return (
     <Modal
       wide
-      title={t('Label and logo')}
-      icon={<Pencil size={16} />}
+      title={s.label}
+      icon={<SlidersHorizontal size={16} />}
       onClose={onClose}
       onSubmit={() => void save()}
       footer={
@@ -128,42 +192,118 @@ function IdentityModal({ s, onClose }: { s: SourceInfo; onClose: () => void }) {
         </>
       }
     >
-      <p className="st-muted">{t('The apps (LiveCut, Probe…) show the source under this label, with this logo.')}</p>
-      <Field label={t('Label in the apps')} hint={t('Empty: its own name, {name}.', { name: s.name })}>
-        <input value={label} maxLength={80} placeholder={s.name} onChange={(e) => setLabel(e.target.value)} />
-      </Field>
-      <Field label={t('Logo')} hint={t('PNG, JPEG, WebP or SVG: it is reduced to 128 pixels.')}>
-        <div className="st-row core-src-logo-pick">
-          <SourceLogo s={{ label: label || s.name, logo }} size={56} />
-          <label className="st-btn small">
-            <ImagePlus size={14} /> {logo ? t('Change…') : t('Choose…')}
-            <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => void pick(e.target.files?.[0])} />
-          </label>
-          {logo && (
-            <button type="button" className="st-btn small ghost" onClick={() => setLogo('')}>
-              {t('Remove')}
-            </button>
-          )}
-        </div>
-      </Field>
+      <FieldGrid>
+        <Field label={t('Label in the apps')} hint={t('Empty: its own name, {name}.', { name: s.name })}>
+          <input value={label} maxLength={80} placeholder={s.name} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <Field label={t('Logo')}>
+          <div className="st-row core-src-logo-pick">
+            <SourceLogo s={{ label: label || s.name, logo }} size={40} />
+            <label className="st-btn small">
+              <ImagePlus size={14} /> {logo ? t('Change…') : t('Choose…')}
+              <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => void pick(e.target.files?.[0])} />
+            </label>
+            {logo && (
+              <button type="button" className="st-btn small ghost" onClick={() => setLogo('')}>
+                {t('Remove')}
+              </button>
+            )}
+          </div>
+        </Field>
+      </FieldGrid>
+      {capped && limits && (
+        <>
+          <h3 className="core-src-h">{t('Limits')}</h3>
+          <FieldGrid>
+            {stream && (
+              <Field label={t('Decoding')}>
+                <Segmented<Limits['decode']>
+                  value={limits.decode}
+                  options={[
+                    { value: '', label: t('Best') },
+                    { value: 'gpu', label: 'GPU' },
+                    { value: 'cpu', label: 'CPU' },
+                  ]}
+                  onChange={(v) => lim('decode', v)}
+                />
+              </Field>
+            )}
+            {stream && (
+              <Field label={t('Decoding threads')}>
+                <Dropdown<string>
+                  value={String(limits.threads)}
+                  options={[0, 1, 2, 4, 8].map((n) => ({ value: String(n), label: n ? String(n) : t('No limit') }))}
+                  onChange={(v) => lim('threads', Number(v))}
+                />
+              </Field>
+            )}
+            {stream && (
+              <Field label={t('Picture height at most')}>
+                <Dropdown<string>
+                  value={String(limits.maxHeight)}
+                  options={heights.map((h) => ({ value: String(h), label: h ? `${h} p` : t('As received') }))}
+                  onChange={(v) => lim('maxHeight', Number(v))}
+                />
+              </Field>
+            )}
+            <Field label={t('Frames per second at most')}>
+              <Dropdown<string>
+                value={String(limits.maxFps)}
+                options={rates.map((r) => ({ value: String(r), label: r ? String(r) : t('As received') }))}
+                onChange={(v) => lim('maxFps', Number(v))}
+              />
+            </Field>
+            {ndi && (
+              <Field label={t('NDI bandwidth')}>
+                <Segmented<Limits['bandwidth']>
+                  value={limits.bandwidth}
+                  options={[
+                    { value: '', label: t('Full quality') },
+                    { value: 'low', label: t('Reduced stream') },
+                  ]}
+                  onChange={(v) => lim('bandwidth', v)}
+                />
+              </Field>
+            )}
+          </FieldGrid>
+        </>
+      )}
     </Modal>
   );
 }
 
-/** Le libellé et le logo d'une source dans sa tuile, avec de quoi les changer. */
+/** L'interrupteur d'une source : active (écrite en MXL, offerte aux applis) ou non. */
+export function SourceSwitch({ s, onChanged }: { s: SourceInfo; onChanged?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Switch
+      checked={s.enabled}
+      disabled={busy}
+      title={s.enabled ? t('On: written in MXL all the time, seen by the apps') : t('Off: the apps do not see it')}
+      onChange={async (v) => {
+        setBusy(true);
+        if (await setEnabled(s.key, v)) onChanged?.();
+        setBusy(false);
+      }}
+    />
+  );
+}
+
+/** Une source dans sa tuile : active ou non, son libellé et son logo, de quoi la régler. */
 export function SourceIdentity({ k }: { k: string }) {
   const s = useSource(k);
   const [editing, setEditing] = useState(false);
   if (!s) return null;
   const renamed = s.label !== s.name;
   return (
-    <div className="core-src-id">
+    <div className={`core-src-id${s.enabled ? '' : ' off'}`}>
+      {switchable(s.key) && <SourceSwitch s={s} />}
       <SourceLogo s={s} size={28} />
-      <span className="st-grow">{renamed && <b title={t('Label in the apps')}>{s.label}</b>}</span>
-      <button type="button" className="st-btn small ghost" title={t('Label and logo')} aria-label={t('Label and logo')} onClick={() => setEditing(true)}>
-        <Tag size={14} />
+      <span className="st-grow">{renamed ? <b title={t('Label in the apps')}>{s.label}</b> : !s.enabled && <small className="st-muted">{t('Off')}</small>}</span>
+      <button type="button" className="st-btn small ghost" title={t('Settings of the source')} aria-label={t('Settings of the source')} onClick={() => setEditing(true)}>
+        <SlidersHorizontal size={14} />
       </button>
-      {editing && <IdentityModal s={s} onClose={() => setEditing(false)} />}
+      {editing && <SourceModal s={s} onClose={() => setEditing(false)} />}
     </div>
   );
 }

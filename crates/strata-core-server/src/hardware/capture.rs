@@ -75,6 +75,8 @@ pub enum CaptureState {
     Opening,
     Capturing,
     Error,
+    /// Coupée (Sources) : pas captée.
+    Off,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]

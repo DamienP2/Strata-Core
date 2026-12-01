@@ -15,6 +15,13 @@ import { MediaPortsCard, NmosCard, PortsLoad, nicOptions } from './Hardware';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
+import { SourceSwitch, useSource } from '../SourceIdentity';
+
+/** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
+function Aes67Switch({ k }: { k: string }) {
+  const s = useSource(k);
+  return s ? <SourceSwitch s={s} /> : null;
+}
 
 type Dir = 'input' | 'output';
 
@@ -926,6 +933,7 @@ export function DantePage({ only }: { only?: 'sources' | 'destinations' } = {}) 
           <table className="st-table">
             <thead>
               <tr>
+                <th title={t('A source on is received by the Core all the time and seen by the apps')}>{t('Source')}</th>
                 <th>{t('Flow')}</th>
                 <th>IP</th>
                 <th>{t('Port')}</th>
@@ -937,6 +945,7 @@ export function DantePage({ only }: { only?: 'sources' | 'destinations' } = {}) 
             <tbody>
               {sap.heard.map((h) => (
                 <tr key={`${h.origin}-${h.group}-${h.port}`}>
+                  <td>{h.channels ? <Aes67Switch k={`aes67/${h.group}:${h.port}`} /> : null}</td>
                   <td>
                     <strong>{h.name || '—'}</strong>
                     <div className="st-muted st-mono">{h.origin}</div>

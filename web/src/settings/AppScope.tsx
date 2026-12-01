@@ -8,6 +8,7 @@ import { navigate } from '../router';
 import { remember } from '../remember';
 import { AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
+import { AppSourcesPage } from './AppSources';
 import { AccessPage, OutputsPageOfApp, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
@@ -36,6 +37,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const tabs: { id: string; label: string }[] = [
     { id: '', label: t('Overview') },
     { id: 'acces', label: t('Access and rights') },
+    { id: 'sources', label: t('Sources') },
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
     ...(m?.outputs ? [{ id: 'destinations', label: m.outputs.name || t('Destinations') }] : []),
     ...own.map((x) => ({ id: x.id, label: x.name })),
@@ -73,6 +75,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   );
   let page: React.ReactNode = null;
   if (section === '') page = <AppPage app={app} core={core} job={job} setActive={setActive} restart={restart} reload={reload} />;
+  else if (section === 'sources') page = <AppSourcesPage id={app.id} appName={app.name} />;
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'acces') page = <AccessPage id={app.id} appName={app.name} view={view} reload={reloadConf} />;
   else if (section === 'destinations') page = <OutputsPageOfApp id={app.id} appName={app.name} view={view} reload={reloadConf} />;
