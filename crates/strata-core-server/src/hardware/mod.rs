@@ -829,7 +829,11 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     let tz = s.config.load().timezone.clone();
     // Les connecteurs libres écoutent (avec MXL : le Core tient les entrées et les sorties).
     let listen = mxl_of(s).is_some();
-    s.captures.reconcile(capture::wanted(&cfg, &detected, simulated, &tz, listen));
+    // Une entrée rendue inactive (Sources) n'est pas captée.
+    let off = crate::sources::inactive_sdi(&s.data_dir);
+    s.captures.reconcile(
+        capture::wanted(&cfg, &detected, simulated, &tz, listen).into_iter().filter(|w| !off.contains(&format!("sdi/{}/{}", w.card, w.connector))).collect(),
+    );
     if listen {
         promote_listened(s, &cfg);
     }

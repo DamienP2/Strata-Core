@@ -1,8 +1,11 @@
 //! Les sources du serveur, pour les applis (`/api/sources`, voir sources_api.rs) : ce qu'on peut
 //! lire en MXL, la réception à la demande des sources NDI et AES67 du réseau, et l'état IP d'un
 //! flux ST 2110. La sonde et le générateur de mire sont dans l'appli Strata Probe.
+pub mod cost;
 pub mod meta;
 pub mod ondemand;
+pub mod quota;
+pub mod usage;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -31,6 +34,61 @@ pub struct Source {
     pub video: Option<String>,
     pub audio: Vec<String>,
     pub data: Option<String>,
+    /// Active : écrite en MXL en permanence, offerte aux applis. Inactive : elle n'existe pas
+    /// pour les applis (seul le Core la montre, pour l'activer).
+    pub enabled: bool,
+}
+
+/// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
+/// reçue par le Core (en permanence) une fois active.
+pub fn discovered(key: &str) -> bool {
+    key.starts_with("ndi-in/") || key.starts_with("aes67/")
+}
+
+/// Une source dont l'état actif est gardé dans `source-meta.json` (les autres ont le leur :
+/// un flux réseau, une mire, un flux ST 2110).
+pub fn state_in_meta(key: &str) -> bool {
+    discovered(key) || key.starts_with("sdi/")
+}
+
+/// L'appli qui appelle le Core (`X-Strata-App`, son `STRATA_APP_ID`), si elle se nomme.
+pub fn app_of(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get("x-strata-app")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+}
+
+/// Le format qu'une source écrit en ce moment (« 1080i50 »), s'il est connu.
+pub fn format_now(s: &crate::state::AppState, key: &str) -> Option<String> {
+    if let Some(rest) = key.strip_prefix("sdi/") {
+        return s.captures.list().into_iter().find(|c| format!("{}/{}", c.card, c.connector) == rest).and_then(|c| c.format);
+    }
+    if let Some(id) = key.strip_prefix("stream-in/") {
+        return s.streams.input_status(id).and_then(|x| x.format);
+    }
+    if let Some(id) = key.strip_prefix("pattern/") {
+        return s.patterns.status_of(id).and_then(|x| x.format);
+    }
+    s.ondemand.status(key).and_then(|x| x.format)
+}
+
+/// Ce que coûte (ou coûterait) une source active, sous ses plafonds.
+pub fn cost_of(s: &crate::state::AppState, src: &Source, limits: &meta::Limits) -> cost::Cost {
+    static GPU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let gpu = *GPU.get_or_init(|| crate::streams::gpu_encoder().is_some());
+    cost::estimate(src, format_now(s, &src.key).as_deref(), limits, gpu)
+}
+
+/// Les sources actives : celles que voient les applis.
+pub fn active(s: &crate::state::AppState) -> Vec<Source> {
+    sources(s).into_iter().filter(|x| x.enabled).collect()
+}
+
+/// Les entrées SDI rendues inactives (leur capture ne tourne pas).
+pub fn inactive_sdi(data_dir: &std::path::Path) -> std::collections::HashSet<String> {
+    meta::load(data_dir).into_iter().filter(|(k, m)| k.starts_with("sdi/") && m.enabled == Some(false)).map(|(k, _)| k).collect()
 }
 
 fn group_of(f: &crate::hardware::Flow) -> &str {
@@ -56,6 +114,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         audio: vec![crate::streams::audio_of(&base)],
         video: Some(base),
         data: None,
+        enabled: true,
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
@@ -91,14 +150,15 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             video: video.map(|x| format!("2110/{}", x.id)),
             audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
             data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
+            enabled: true,
         });
     }
-    // Les mires en marche : des sources comme les autres.
-    for g in crate::patterns::PatternsConfig::load(&s.data_dir).generators.iter().filter(|g| g.enabled) {
-        v.push(plain(format!("pattern/{}", g.id), g.name.clone(), "pattern", "in", crate::patterns::flow(&g.id)));
+    // Les mires : des sources comme les autres (actives quand elles tournent).
+    for g in &crate::patterns::PatternsConfig::load(&s.data_dir).generators {
+        v.push(Source { enabled: g.enabled, ..plain(format!("pattern/{}", g.id), g.name.clone(), "pattern", "in", crate::patterns::flow(&g.id)) });
     }
     for i in &streams.inputs {
-        v.push(plain(format!("stream-in/{}", i.id), i.name.clone(), "stream", "in", crate::streams::input_flow(&i.id)));
+        v.push(Source { enabled: i.enabled, ..plain(format!("stream-in/{}", i.id), i.name.clone(), "stream", "in", crate::streams::input_flow(&i.id)) });
     }
     for o in streams.outputs.iter().filter(|o| o.source.trim().is_empty()) {
         v.push(plain(format!("stream-out/{}", o.id), o.name.clone(), "stream", "out", crate::streams::output_flow(&o.id)));
@@ -125,13 +185,39 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             video: None,
             audio: vec![crate::streams::audio_of(&key)],
             data: None,
+            enabled: true,
+        });
+    }
+    let given = meta::load(&s.data_dir);
+    // Les sources du réseau actives mais plus vues (une source NDI éteinte, une annonce SAP qui
+    // manque) : toujours là pour les applis, reçues dès qu'elles reviennent.
+    for (key, m) in given.iter().filter(|(k, m)| discovered(k) && m.enabled == Some(true)) {
+        if v.iter().any(|x| &x.key == key) {
+            continue;
+        }
+        let name = key.split_once('/').map(|x| x.1).unwrap_or(key).to_string();
+        let (kind, video) = if key.starts_with("ndi-in/") { ("ndi", Some(key.clone())) } else { ("audio", None) };
+        let name = sdp_name(&m.sdp).unwrap_or(name);
+        v.push(Source {
+            key: key.clone(),
+            name: name.clone(),
+            label: name,
+            logo: None,
+            kind,
+            way: "in",
+            video,
+            audio: vec![crate::streams::audio_of(key)],
+            data: None,
+            enabled: true,
         });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
     v.extend(app_flows(s, &v));
-    // Le libellé et le logo donnés dans le Core.
-    let given = meta::load(&s.data_dir);
+    // Ce qu'on a donné dans le Core : libellé, logo, état.
     for src in &mut v {
+        if state_in_meta(&src.key) {
+            src.enabled = given.get(&src.key).and_then(|m| m.enabled).unwrap_or(!discovered(&src.key));
+        }
         if let Some(m) = given.get(&src.key) {
             if !m.label.is_empty() {
                 src.label = m.label.clone();
@@ -144,6 +230,11 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     // Ce qui est reçu d'abord (ce qu'on vérifie le plus souvent).
     v.sort_by_key(|s| s.way != "in");
     v
+}
+
+/// Le nom d'un flux d'après son SDP (`s=`).
+fn sdp_name(sdp: &str) -> Option<String> {
+    sdp.lines().find_map(|l| l.strip_prefix("s=")).map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && x != "-")
 }
 
 /// L'identifiant MXL d'un flux de source : son nom Strata, ou `uuid:<id>` (un flux d'appli).
@@ -201,24 +292,57 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 video,
                 audio,
                 data: None,
+                enabled: true,
             }
         })
         .collect()
 }
 
-/// Une source que le Core ne reçoit qu'à la demande (NDI, AES67) : la recevoir (encore) tant
-/// qu'une appli la regarde.
+/// Une source du réseau que le Core reçoit lui-même (NDI, AES67) : la recevoir (encore). Une
+/// source inactive n'est reçue que regardée dans le Core (un aperçu), le temps qu'on la regarde.
 pub(crate) fn keep_receiving(app: &Shared, src: &Source) {
     let Some(mxl) = crate::hardware::mxl_of(app) else { return };
     let want = if let Some(name) = src.key.strip_prefix("ndi-in/") {
         ondemand::Want::Ndi(name.to_string())
     } else if src.key.starts_with("aes67/") {
-        let Some(h) = app.sap.heard().into_iter().find(|h| format!("aes67/{}:{}", h.group, h.port) == src.key) else { return };
-        ondemand::Want::Aes67 { sdp: h.sdp, channels: h.channels.unwrap_or(2) }
+        match app.sap.heard().into_iter().find(|h| format!("aes67/{}:{}", h.group, h.port) == src.key) {
+            Some(h) => ondemand::Want::Aes67 { sdp: h.sdp, channels: h.channels.unwrap_or(2) },
+            // L'annonce manque : le SDP gardé à l'activation.
+            None => {
+                let sdp = meta::load(&app.data_dir).get(&src.key).map(|m| m.sdp.clone()).unwrap_or_default();
+                if sdp.is_empty() {
+                    return;
+                }
+                let channels = crate::hardware::sap::channels_of(&sdp).unwrap_or(2);
+                ondemand::Want::Aes67 { sdp, channels }
+            }
+        }
     } else {
         return;
     };
-    app.ondemand.touch(&src.key, want, mxl, &app.data_dir);
+    let limits = meta::load(&app.data_dir).get(&src.key).map(|m| m.limits.clone()).unwrap_or_default();
+    app.ondemand.touch(&src.key, want, limits, !src.enabled, mxl, &app.data_dir);
+}
+
+/// Les sources actives reçues à la demande (NDI, AES67) le sont en permanence ; les autres sont
+/// arrêtées. Toutes les 5 s, pour toute la vie du Core.
+pub fn keep_active(app: &Shared) {
+    let a = app.clone();
+    let _ = std::thread::Builder::new().name("sources-on".into()).spawn(move || loop {
+        if a.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        usage::sample();
+        let all = sources(&a);
+        for src in all.iter().filter(|x| discovered(&x.key)) {
+            if src.enabled {
+                keep_receiving(&a, src);
+            }
+        }
+        // Inactives : plus reçues (sauf un aperçu demandé dans le Core, qui s'arrête seul).
+        a.ondemand.keep_only(|k| all.iter().any(|x| x.key == k && x.enabled));
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    });
 }
 
 /// Le détail IP d'une source ST 2110 : chaque flux du groupe (paquets, pertes par réseau,

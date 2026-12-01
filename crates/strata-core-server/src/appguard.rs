@@ -44,8 +44,9 @@ pub fn load(data_dir: &Path) -> Guard {
     strata_core::files::read_json(&path_of(data_dir)).unwrap_or_default()
 }
 
-/// Ce qui dépasse, avec la mesure et la limite.
-pub fn status(s: &AppState) -> Value {
+/// Ce qui dépasse, avec la mesure et la limite. `app` : l'appli qui demande (son quota de cœurs,
+/// Sources › quotas, compte aussi).
+pub fn status(s: &AppState, app: Option<&str>) -> Value {
     let g = load(&s.data_dir);
     let now = s.resources.now();
     let cpu = now.as_ref().map(|n| n.cpu).unwrap_or(0.0);
@@ -64,6 +65,14 @@ pub fn status(s: &AppState) -> Value {
         }
         if g.max_out_mbps > 0 && out > g.max_out_mbps as f64 {
             over.push(json!({ "what": "out", "value": out.round(), "max": g.max_out_mbps }));
+        }
+    }
+    // Le quota de l'appli : les cœurs qu'elle prend (elle et ses programmes).
+    if let Some(app) = app {
+        let q = crate::sources::quota::of(&s.data_dir, app);
+        let used = now.as_ref().and_then(|n| n.uses.iter().find(|u| u.id == app).map(|u| u.cores)).unwrap_or(0.0);
+        if q.max_cores > 0.0 && used > q.max_cores {
+            over.push(json!({ "what": "appCores", "value": (used * 10.0).round() / 10.0, "max": q.max_cores }));
         }
     }
     json!({
@@ -91,7 +100,7 @@ async fn get_status(
     if !(guard::this_machine(peer, &headers) || user.is_some()) {
         return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
     }
-    Ok(Json(status(&s)))
+    Ok(Json(status(&s, crate::sources::app_of(&headers).as_deref())))
 }
 
 async fn put_guard(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut g): Json<Guard>) -> ApiResult<Json<Value>> {
@@ -101,5 +110,5 @@ async fn put_guard(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(m
     g.max_out_mbps = g.max_out_mbps.min(400_000);
     strata_core::files::write_json(&path_of(&s.data_dir), &g, false).map_err(|e| bad(format!("cannot save the guard: {e}")))?;
     tracing::info!("resources' guard changed by {}", me.username);
-    Ok(Json(status(&s)))
+    Ok(Json(status(&s, None)))
 }

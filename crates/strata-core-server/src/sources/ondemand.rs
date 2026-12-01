@@ -1,7 +1,7 @@
-//! Les sources que la sonde reçoit elle-même, à la demande : les sources NDI vues sur le réseau
-//! (image pleine qualité et son) et les flux audio AES67 / Dante annoncés par SAP. Reçues tant
-//! que la sonde les regarde (ou les surveille), écrites en MXL comme les autres sources, puis
-//! arrêtées 20 s après.
+//! Les sources du réseau que le Core reçoit lui-même : les sources NDI (image pleine qualité, ou
+//! le flux réduit, et son) et les flux audio AES67 / Dante annoncés par SAP. Une source active est
+//! reçue en permanence (`keep_active`) ; une source inactive regardée dans le Core (un aperçu)
+//! l'est le temps qu'on la regarde, puis arrêtée 20 s après. Écrites en MXL comme les autres.
 //!
 //! - NDI : l'image passe par une petite réserve (4 images) et part vers MXL à cadence fixe, le
 //!   son suit au rythme des images : pas d'à-coups même si le réseau en a.
@@ -46,6 +46,9 @@ pub struct RxStatus {
 
 struct Rx {
     want: Want,
+    limits: super::meta::Limits,
+    /// Regardée dans le Core sans être active : arrêtée seule une fois plus regardée.
+    peek: AtomicBool,
     stop: AtomicBool,
     last: Mutex<Instant>,
     status: Mutex<RxStatus>,
@@ -58,12 +61,16 @@ pub struct OnDemand {
 }
 
 impl OnDemand {
-    /// La source est regardée : reçue (lancée au besoin) au moins 20 s encore.
-    pub fn touch(&self, key: &str, want: Want, mxl: Arc<Mxl>, data_dir: &std::path::Path) {
+    /// La source est voulue : reçue (lancée au besoin) au moins 20 s encore. `peek` : seulement
+    /// regardée dans le Core (elle n'est pas active).
+    pub fn touch(&self, key: &str, want: Want, limits: super::meta::Limits, peek: bool, mxl: Arc<Mxl>, data_dir: &std::path::Path) {
         let mut map = self.map.lock().unwrap();
         map.retain(|_, r| !r.done.load(Ordering::Relaxed));
-        if let Some(r) = map.get(key).filter(|r| r.want == want) {
+        if let Some(r) = map.get(key).filter(|r| r.want == want && r.limits == limits) {
             *r.last.lock().unwrap() = Instant::now();
+            if !peek {
+                r.peek.store(false, Ordering::Relaxed);
+            }
             return;
         }
         if let Some(old) = map.remove(key) {
@@ -71,6 +78,8 @@ impl OnDemand {
         }
         let rx = Arc::new(Rx {
             want,
+            limits,
+            peek: AtomicBool::new(peek),
             stop: AtomicBool::new(false),
             last: Mutex::new(Instant::now()),
             status: Mutex::new(RxStatus { state: "starting".into(), ..Default::default() }),
@@ -78,6 +87,8 @@ impl OnDemand {
         });
         let (r2, k2, dir) = (rx.clone(), key.to_string(), data_dir.to_path_buf());
         let _ = std::thread::Builder::new().name(format!("probe-in-{k2}")).spawn(move || {
+            // Ce qu'elle prend (Sources › Consommation).
+            let _use = super::usage::this_thread(&k2);
             match r2.want.clone() {
                 Want::Ndi(name) => run_ndi(&r2, &k2, &name, &mxl),
                 Want::Aes67 { sdp, channels } => run_aes67(&r2, &k2, &sdp, channels, &mxl, &dir),
@@ -89,6 +100,18 @@ impl OnDemand {
 
     pub fn status(&self, key: &str) -> Option<RxStatus> {
         self.map.lock().unwrap().get(key).map(|r| r.status.lock().unwrap().clone())
+    }
+
+    /// Arrête ce qui n'est plus voulu (sauf un aperçu en cours dans le Core, qui s'arrête seul).
+    pub fn keep_only(&self, keep: impl Fn(&str) -> bool) {
+        let mut map = self.map.lock().unwrap();
+        map.retain(|k, r| {
+            let ok = keep(k) || r.peek.load(Ordering::Relaxed);
+            if !ok {
+                r.stop.store(true, Ordering::Relaxed);
+            }
+            ok
+        });
     }
 
     pub fn stop_all(&self) {
@@ -133,7 +156,7 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
     let aid = strata_mxl::flow_id(&crate::streams::audio_of(key));
     let label = format!("NDI {name} (Strata Core)");
     while !rx.over() {
-        let mut recv = match ndi::FullReceiver::open(name) {
+        let mut recv = match ndi::FullReceiver::open(name, rx.limits.bandwidth == "low") {
             Ok(r) => r,
             Err(e) => {
                 rx.set(|s| {
@@ -164,6 +187,8 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
             match recv.capture(wait) {
                 ndi::Capture::Video { width, height, rate, uyvy } => {
                     heard = Instant::now();
+                    // Une cadence plafonnée : écrite plus lentement (des images sautées).
+                    let rate = rx.limits.apply(Video { width, height, rate, interlaced: false }).rate;
                     let v = Video { width, height, rate, interlaced: false };
                     if vw.as_ref().is_none_or(|(_, cur)| *cur != v) {
                         drop(vw.take());
@@ -224,7 +249,10 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
                 }
                 None => repeated += 1,
             }
-            if frames.len() > 8 {
+            // La réserve tenue courte (plus courte encore quand la cadence est plafonnée : les
+            // images en trop sont sautées).
+            let keep = if rx.limits.max_fps > 0 { 2 } else { 8 };
+            while frames.len() > keep {
                 frames.pop_front();
             }
             if let Some(f) = last.as_ref() {
@@ -308,6 +336,7 @@ fn run_aes67(rx: &Rx, key: &str, sdp: &str, channels: u16, mxl: &Mxl, data_dir: 
                 continue;
             }
         };
+        let _use = super::usage::process(key, p.child.id());
         let Some(mut out) = p.child.stdout.take() else { break };
         // Le flux lu par un fil (la lecture bloque) ; ici, l'écriture et l'arrêt.
         let (tx, rxq) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);

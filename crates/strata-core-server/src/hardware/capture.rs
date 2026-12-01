@@ -329,6 +329,7 @@ fn start(w: Wanted, mxl: Option<Arc<strata_mxl::Mxl>>) -> Running {
         std::thread::Builder::new()
             .name(format!("sdi-{}", w.connector))
             .spawn(move || {
+                let _use = crate::sources::usage::this_thread(&format!("sdi/{}/{}", w.card, w.connector));
                 let fail = |e: String| {
                     let mut s = status.lock().unwrap();
                     s.state = CaptureState::Error;

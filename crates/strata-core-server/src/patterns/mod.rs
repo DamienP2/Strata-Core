@@ -154,7 +154,7 @@ impl PatternsConfig {
         strata_core::files::read_json(&file(data_dir)).unwrap_or_default()
     }
 
-    fn save(&self, data_dir: &Path) -> std::io::Result<()> {
+    pub(crate) fn save(&self, data_dir: &Path) -> std::io::Result<()> {
         strata_core::files::write_json(&file(data_dir), self, false)
     }
 
@@ -285,7 +285,13 @@ impl Engine {
             let stop = Arc::new(AtomicBool::new(false));
             let thread = {
                 let (w, status, stop, mxl) = (w.clone(), status.clone(), stop.clone(), mxl.clone());
-                std::thread::Builder::new().name(format!("pattern-{}", w.gen.id)).spawn(move || run_gen(&w, &mxl, &stop, &status)).ok()
+                std::thread::Builder::new()
+                    .name(format!("pattern-{}", w.gen.id))
+                    .spawn(move || {
+                        let _use = crate::sources::usage::this_thread(&format!("pattern/{}", w.gen.id));
+                        run_gen(&w, &mxl, &stop, &status)
+                    })
+                    .ok()
             };
             run.insert(w.gen.id.clone(), Running { wanted: w, stop, status, thread });
         }

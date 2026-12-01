@@ -48,6 +48,10 @@ pub struct InputCfg {
     pub relay_port: u16,
     /// Les réglages propres au protocole.
     pub opts: ProtoOpts,
+    /// Ses plafonds (gardés avec la source, dans `source-meta.json`) : remis à chaque mise en
+    /// accord ; un changement relance la réception.
+    #[serde(skip)]
+    pub limits: crate::sources::meta::Limits,
 }
 
 /// Les réglages propres à chaque protocole (passés à ffmpeg en options, jamais dans l'adresse).
@@ -447,7 +451,7 @@ impl StreamsConfig {
 /// L'encodeur du GPU, cherché une fois : `nvenc`, ou `vaapi` et son nœud de rendu.
 static GPU: std::sync::OnceLock<Option<(String, Option<String>)>> = std::sync::OnceLock::new();
 
-fn gpu_encoder() -> Option<(String, Option<String>)> {
+pub(crate) fn gpu_encoder() -> Option<(String, Option<String>)> {
     GPU.get_or_init(|| {
         let gpus = crate::hardware::gpu::detect();
         let h264 = |g: &&crate::hardware::gpu::Gpu| g.ready && g.encode.iter().any(|c| c == "h264");
@@ -465,7 +469,11 @@ pub fn reconcile(s: &crate::state::AppState) {
     static YTDLP: std::sync::Once = std::sync::Once::new();
     YTDLP.call_once(|| web::keep_updated(s.data_dir.clone()));
     // Coupés (Réglages › Fonctions) : rien ne tourne.
-    let cfg = if s.features.on(crate::features::STREAMS) { StreamsConfig::load(&s.data_dir) } else { StreamsConfig::default() };
+    let mut cfg = if s.features.on(crate::features::STREAMS) { StreamsConfig::load(&s.data_dir) } else { StreamsConfig::default() };
+    let given = crate::sources::meta::load(&s.data_dir);
+    for i in &mut cfg.inputs {
+        i.limits = given.get(&format!("stream-in/{}", i.id)).map(|m| m.limits.clone()).unwrap_or_default();
+    }
     let mxl = match s.mxl.get() {
         Some(Ok(m)) => Ok(m.clone()),
         Some(Err(e)) => Err(e.clone()),

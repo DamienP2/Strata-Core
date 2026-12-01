@@ -491,6 +491,10 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
     // quelques paquets perdus se décode avec une petite tache, là où une image jetée laissait les
     // suivantes sans leur référence (saccades, mosaïque jusqu'à la prochaine image clé) ; et une
     // grande file d'entrée, pour que la réception n'attende jamais le décodage.
+    // Les fils du décodeur, plafonnés (Sources › plafonds).
+    if c.limits.threads > 0 {
+        a.extend(["-threads".to_string(), c.limits.threads.to_string()]);
+    }
     a.extend(["-fflags", "+genpts", "-thread_queue_size", "4096", "-i"].map(String::from));
     a.push(url);
     // L'image : à la cadence et à la taille voulues, en v210.
@@ -638,13 +642,16 @@ fn remember_format(path: &std::path::Path, id: &str, v: &Video) {
 
 fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, InputStatus>>) {
     let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
+    let key = format!("stream-in/{}", c.id);
+    let _use = crate::sources::usage::this_thread(&key);
     // Écrite dans le format d'origine de la source (taille, cadence, balayage), dès qu'il est
     // connu : rien n'est mis à l'échelle ni recadencé. En attendant, le noir d'attente.
     // Le format vu la dernière fois : la lecture y démarre directement (sinon elle partirait
     // au noir d'attente puis se relancerait au format de la source, et le relais du flux
     // d'origine s'interromprait quelques secondes : les applis le croiraient arrêté).
     let formats = env.hls_dir.parent().and_then(|d| d.parent()).map(|d| d.join("streams-formats.json")).unwrap_or_default();
-    let mut v = known_format(&formats, &c.id).unwrap_or(env.idle);
+    // Sous ses plafonds (Sources : taille, cadence), s'il en a.
+    let mut v = c.limits.apply(known_format(&formats, &c.id).unwrap_or(env.idle));
     set(&|s| s.format = Some(format_name(&v)));
     let vid = strata_mxl::flow_id(&input_flow(&c.id));
     let aid = strata_mxl::flow_id(&audio_of(&input_flow(&c.id)));
@@ -692,7 +699,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     // zéro quand tout va bien).
     let mut heal_every = Duration::from_secs(30);
     let mut healed: Option<Instant> = None;
-    let mut hw = hw_decode(env);
+    // Le décodage : au mieux, ou imposé (Sources › plafonds).
+    let mut hw = if c.limits.decode == "cpu" { None } else { hw_decode(env) };
     // L'EPG (flux TS) : demandé à ffmpeg dès qu'il a vu des tables EIT dans la source.
     let mut want_epg = false;
     // La dernière relance pour un saut d'horodatage : pas plus d'une toutes les 20 s.
@@ -800,6 +808,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 continue;
             }
         };
+        let _ffmpeg_use = crate::sources::usage::process(&key, p.child.id());
         // yt-dlp → ffmpeg : le MPEG-TS recopié tel quel.
         let pipe_thread = match (piped.as_mut().and_then(|ch| ch.stdout.take()), p.child.stdin.take()) {
             (Some(mut from), Some(mut to)) => Some(std::thread::spawn(move || {
@@ -1031,7 +1040,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     } else {
                         log.video_of(ts_program)
                     };
-                    if let Some(want) = video.and_then(source_video) {
+                    if let Some(want) = video.and_then(source_video).map(|w| c.limits.apply(w)) {
                         if want != v {
                             tracing::info!("network input {}: the source is {}, written as such", c.name, format_name(&want));
                             v = want;

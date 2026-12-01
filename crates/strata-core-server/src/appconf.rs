@@ -387,7 +387,7 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         "rights": m.rights.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
         "grants": s.groups.list().iter().map(|g| (g.id.clone(), json!(rights_of(m, &conf, false, std::slice::from_ref(&g.id))))).collect::<serde_json::Map<_, _>>(),
         "sources": conf.sources,
-        "guard": crate::appguard::status(s),
+        "guard": crate::appguard::status(s, None),
     })
 }
 

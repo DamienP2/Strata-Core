@@ -376,6 +376,14 @@ fn announce_loop(s: &crate::state::AppState, ifaces: &[Ipv4Addr], stop: &AtomicB
     s.sap.announced.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+/// Le nombre de canaux d'un flux audio d'après son SDP.
+pub fn channels_of(sdp_text: &str) -> Option<u16> {
+    match sdp::parse(sdp_text).ok()?.media {
+        sdp::Media::Audio { channels, .. } => Some(channels),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

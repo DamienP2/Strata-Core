@@ -246,6 +246,8 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     open_mxl(&s).await;
     reconcile_inputs(&s).await;
     resources::start(&s);
+    // Les sources actives du réseau (NDI, AES67) reçues en permanence ; ce que prend chacune.
+    sources::keep_active(&s);
     alerts::start(&s);
     snmp::apply(&s).await;
     nmos::apply(&s).await;

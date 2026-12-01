@@ -451,7 +451,8 @@ pub struct FullReceiver {
 unsafe impl Send for FullReceiver {}
 
 impl FullReceiver {
-    pub fn open(source: &str) -> Result<FullReceiver, String> {
+    /// `low` : le flux réduit de la source (bien plus léger), au lieu de la pleine qualité.
+    pub fn open(source: &str, low: bool) -> Result<FullReceiver, String> {
         let r = lib()?;
         let f = r.recv.as_ref().ok_or("this NDI library cannot receive")?;
         let name = std::ffi::CString::new(source).map_err(|_| "bad source name")?;
@@ -459,8 +460,8 @@ impl FullReceiver {
             source: Source { p_ndi_name: name.as_ptr(), p_url_address: std::ptr::null() },
             // UYVY_BGRA : UYVY, ou BGRA si la source a de la transparence.
             color_format: 1,
-            // La plus haute qualité.
-            bandwidth: 100,
+            // La plus haute qualité, ou le flux réduit.
+            bandwidth: if low { 0 } else { 100 },
             allow_video_fields: false,
             p_ndi_recv_name: c"Strata Core probe".as_ptr(),
         };
