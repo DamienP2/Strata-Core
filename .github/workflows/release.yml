@@ -120,6 +120,7 @@ jobs:
           cp -a /tmp/mtl-out/lib/mtl "build/$NAME/lib/mtl"
           cp README.md "build/$NAME/"
           cp packages/ui/src/styles/fonts/OFL.txt "build/$NAME/OFL-Inter.txt"
+          cp crates/strata-core-server/assets/fonts/OFL.txt "build/$NAME/OFL-polices-des-mires.txt"
           "build/$NAME/strata-core" --version
           tar -C build -czf "dist/$NAME.tar.gz" "$NAME"
 
