@@ -47,6 +47,8 @@ pub struct AppState {
     pub st2110: crate::hardware::st2110io::Engine,
     /// Les flux réseau (SRT, RTMP, HLS…) reçus et envoyés par le Core.
     pub streams: crate::streams::engine::Engine,
+    /// Les mires (des sources du Core).
+    pub patterns: crate::patterns::Engine,
     /// NMOS (IS-04, IS-05) : l'API du nœud et son annonce.
     pub nmos: crate::nmos::Nmos,
     /// Les fonctions activées ou coupées (Réglages › Fonctions).
@@ -108,6 +110,7 @@ impl AppState {
             mxl: Default::default(),
             st2110: Default::default(),
             streams: Default::default(),
+            patterns: Default::default(),
             nmos: Default::default(),
             features: crate::features::Features::load(&data_dir),
             sap: Default::default(),

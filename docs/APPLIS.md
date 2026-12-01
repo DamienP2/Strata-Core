@@ -324,7 +324,7 @@ GET $STRATA_CORE_URL/api/sources
    "way": "in", "video": "2110/rvid", "audio": ["2110/rson"], "data": "2110/ranc", "onDemand": false}, …]}
 ```
 
-- `kind` : `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `mxl` ; `way` : `in` (reçue),
+- `kind` : `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `pattern` (une mire du Core), `mxl` ; `way` : `in` (reçue),
   `out` (envoyée), `app` (écrite par une autre appli).
 - `video`, `audio`, `data` : les noms des flux MXL ; l'identifiant MXL est `strata_mxl::flow_id(nom)`,
   ou l'UUID après `uuid:` (un flux d'appli).

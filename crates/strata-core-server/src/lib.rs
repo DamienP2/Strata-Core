@@ -27,6 +27,7 @@ pub mod health;
 pub mod install;
 pub mod logs;
 pub mod nmos;
+pub mod patterns;
 pub mod prefs;
 pub mod recette;
 pub mod relay;
@@ -299,6 +300,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     let _ = tokio::task::spawn_blocking(move || {
         hardware::stop_reconciling(&s2);
         s2.streams.stop_all();
+        s2.patterns.stop_all();
         s2.st2110.stop_all();
         s2.playouts.stop_all();
         s2.ndi_outputs.stop_all();

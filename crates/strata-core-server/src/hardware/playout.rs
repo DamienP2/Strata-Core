@@ -33,6 +33,8 @@ pub struct WantedOut {
     pub genlock: Option<i32>,
     /// Le format du noir quand rien n'arrive (le noir d'attente, en attendant le flux de l'appli).
     pub idle: Video,
+    /// Le flux MXL envoyé : celui qu'une appli écrit (`sdi-out/<carte>/<n>`) ou la source choisie.
+    pub flow: String,
 }
 
 /// Les sorties à tenir d'après les réglages et les cartes présentes.
@@ -56,6 +58,7 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
                 device: (!simulated).then_some(device),
                 genlock: c.genlock.then_some(c.genlock_offset),
                 idle,
+                flow: k.out_flow(&c.id, i + 1),
             });
         }
     }
@@ -198,10 +201,10 @@ fn start(w: WantedOut, mxl: Arc<Mxl>) -> Running {
 }
 
 fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
-    let id = strata_mxl::flow_id(&format!("sdi-out/{}/{}", w.card, w.connector));
+    let id = crate::sources::flow_of(&w.flow);
     let mut follow = strata_mxl::Follow::new(id);
     // Son son (float32 48 kHz) : embarqué dans la sortie, image par image, calé sur elle.
-    let aid = strata_mxl::flow_id(&format!("sdi-out/{}/{}/audio", w.card, w.connector));
+    let aid = crate::sources::flow_of(&crate::streams::audio_of(&w.flow));
     let mut sound = Sound::default();
     let mut out: Option<(decklink_out::Out, Video)> = None;
     let mut last_new = Instant::now() - Duration::from_secs(10);

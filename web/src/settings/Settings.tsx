@@ -27,6 +27,7 @@ const NdiPage = lazy(() => hw().then((m) => ({ default: m.NdiPage })));
 const st2110 = () => import('./hardware/St2110');
 const St2110Page = lazy(() => st2110().then((m) => ({ default: m.St2110Page })));
 const DantePage = lazy(() => st2110().then((m) => ({ default: m.DantePage })));
+const PatternsPage = lazy(() => import('./Patterns').then((m) => ({ default: m.PatternsPage })));
 const NetworkPage = lazy(() => hw().then((m) => ({ default: m.NetworkPage })));
 const ClockPage = lazy(() => hw().then((m) => ({ default: m.ClockPage })));
 const StreamsPage = lazy(() => import('./Streams').then((m) => ({ default: m.StreamsPage })));
@@ -139,6 +140,7 @@ export function Settings({ path }: { path: string }) {
   // Les flux : Sources et Destinations, un onglet par type (sans type : le premier).
   else if (path === 'sources' || path === 'destinations') toFirst = true;
   else if (path === 'sources/sdi') page = <SdiPage only="inputs" />;
+  else if (path === 'sources/mires') page = <PatternsPage />;
   else if (path === 'destinations/sdi') page = <SdiPage only="outputs" />;
   else if (path === 'sources/st2110') page = <St2110Page only="input" />;
   else if (path === 'destinations/st2110') page = <St2110Page only="output" />;
@@ -175,7 +177,7 @@ export function Settings({ path }: { path: string }) {
 
   return (
     <SidePage nav={nav} className="core-settings">
-      {flow && <FlowTabs side={side} kind={kind} kinds={flowKinds} />}
+      {flow && <FlowTabs side={side} kind={kind} kinds={side === 'sources' ? [...flowKinds, { key: 'mires', label: t('Test patterns') }] : flowKinds} />}
       {toFirst && <Redirect to={`/reglages/${side}/${firstKind}`} />}
       <Suspense fallback={null}>{page}</Suspense>
     </SidePage>

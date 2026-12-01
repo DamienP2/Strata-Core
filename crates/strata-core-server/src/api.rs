@@ -46,6 +46,7 @@ pub fn router() -> Router<Shared> {
         .merge(crate::streams::api::routes())
         .merge(crate::health::routes())
         .merge(crate::sources_api::routes())
+        .merge(crate::patterns::routes())
         .merge(crate::resources::routes())
         .merge(crate::alerts::routes())
         .merge(crate::snmp::routes())

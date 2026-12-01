@@ -24,7 +24,10 @@ use crate::{
 };
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/sources", get(list)).route("/api/sources/status", get(status)).route("/api/sources/meta", put(set_meta))
+    Router::new()
+        .route("/api/sources", get(list))
+        .route("/api/sources/status", get(status))
+        .route("/api/sources/meta", put(set_meta))
         .route("/api/sources/preview.jpg", get(preview))
 }
 

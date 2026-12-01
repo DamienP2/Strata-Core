@@ -24,7 +24,7 @@ pub struct Source {
     /// Le logo donné dans le Core (`data:image/…`), s'il y en a un.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
-    /// `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `mxl`.
+    /// `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `pattern` (une mire du Core), `mxl`.
     pub kind: &'static str,
     /// Reçue (`in`) ou envoyée (`out`).
     pub way: &'static str,
@@ -62,7 +62,11 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             let name = if k.name.is_empty() { format!("{} · SDI {}", c.name, i + 1) } else { format!("{} · SDI {} · {}", c.name, i + 1, k.name) };
             match k.function {
                 Function::Input => v.push(plain(format!("sdi/{}/{}", c.id, i + 1), name, "sdi", "in", format!("sdi/{}/{}", c.id, i + 1))),
-                Function::Output => v.push(plain(format!("sdi-out/{}/{}", c.id, i + 1), name, "sdi", "out", format!("sdi-out/{}/{}", c.id, i + 1))),
+                // Une sortie qui envoie une source du serveur n'en est pas une autre.
+                Function::Output if k.source.trim().is_empty() => {
+                    v.push(plain(format!("sdi-out/{}/{}", c.id, i + 1), name, "sdi", "out", format!("sdi-out/{}/{}", c.id, i + 1)))
+                }
+                Function::Output => {}
                 Function::Unused => {}
             }
         }
@@ -88,6 +92,10 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
             data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
         });
+    }
+    // Les mires en marche : des sources comme les autres.
+    for g in crate::patterns::PatternsConfig::load(&s.data_dir).generators.iter().filter(|g| g.enabled) {
+        v.push(plain(format!("pattern/{}", g.id), g.name.clone(), "pattern", "in", crate::patterns::flow(&g.id)));
     }
     for i in &streams.inputs {
         v.push(plain(format!("stream-in/{}", i.id), i.name.clone(), "stream", "in", crate::streams::input_flow(&i.id)));

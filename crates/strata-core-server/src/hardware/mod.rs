@@ -107,6 +107,21 @@ pub struct Connector {
     /// À quoi il est relié (« Mélangeur clé 3 »).
     pub name: String,
     pub function: Function,
+    /// Une sortie : ce qui part. Vide, le flux `sdi-out/<carte>/<n>` qu'une appli écrit ; sinon un
+    /// flux du serveur (`pattern/<id>`, `sdi/<carte>/<n>`, `stream-in/<id>`…).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+}
+
+impl Connector {
+    /// Le flux MXL envoyé par la sortie `n` (1…) de la carte `card`.
+    pub fn out_flow(&self, card: &str, n: usize) -> String {
+        if self.source.trim().is_empty() {
+            format!("sdi-out/{card}/{n}")
+        } else {
+            self.source.trim().to_string()
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -772,6 +787,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/decklink/profile", axum::routing::post(decklink_profile))
         .route("/api/hardware/outputs", get(outputs))
         .route("/api/hardware/outputs/{card}/{n}/preview.jpg", get(output_preview))
+        .route("/api/hardware/outputs/{card}/{n}/source", axum::routing::put(set_output_source))
         .route("/api/hardware/flows", get(flows))
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
@@ -839,6 +855,7 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     // NDI coupé (Réglages › Fonctions) : aucune destination.
     let ndi_wanted = if s.features.on(crate::features::NDI) { ndi_out::wanted(&cfg) } else { Vec::new() };
     s.ndi_outputs.reconcile(ndi_wanted, mxl_of(s));
+    crate::patterns::reconcile(s);
     crate::streams::reconcile(s);
 }
 
@@ -959,6 +976,47 @@ fn published(path: &Path, s: &crate::state::AppState) -> Value {
     })
 }
 
+#[derive(serde::Deserialize)]
+struct OutputSource {
+    /// Vide : le flux qu'une appli écrit ; sinon un flux du serveur (`pattern/<id>`…).
+    source: String,
+}
+
+/// Ce que part sur une sortie SDI : le flux d'une appli, ou une source du serveur.
+async fn set_output_source(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath((card, n)): UrlPath<(String, u32)>,
+    Json(o): Json<OutputSource>,
+) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let source = o.source.trim().to_string();
+    if source.len() > 200 || !source.chars().all(|c| c.is_ascii_alphanumeric() || "-_/:.".contains(c)) {
+        return Err(bad("bad source"));
+    }
+    let s2 = s.clone();
+    blocking(move || {
+        let _w = write_lock();
+        let mut cfg = HardwareConfig::load(&s2.data_dir);
+        let k = cfg
+            .cards
+            .iter_mut()
+            .find(|c| c.id == card)
+            .and_then(|c| c.connectors.get_mut((n as usize).saturating_sub(1)))
+            .filter(|k| k.function == Function::Output)
+            .ok_or_else(|| bad("no such output"))?;
+        let what = if source.is_empty() { "the flow of the apps".to_string() } else { source.clone() };
+        k.source = source;
+        strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false).map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
+        drop(_w);
+        tracing::info!("SDI output {card}/{n} sends {what} (set by {})", me.username);
+        reconcile_inputs(&s2);
+        Ok::<_, (StatusCode, String)>(())
+    })
+    .await??;
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Les sorties SDI réglées sur les cartes présentes, et ce que les applis y envoient.
 async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
@@ -974,17 +1032,20 @@ async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRe
                     continue;
                 }
                 let mut v = match mxl_of(&s2) {
-                    Some(m) => published_mxl(&m, out_flow(&format!("sdi-out/{}/{}", c.id, i + 1))),
+                    Some(m) => published_mxl(&m, crate::sources::flow_of(&k.out_flow(&c.id, i + 1))),
                     None => published(&strata_share::sdi_out_path(&c.id, i as u32 + 1), &s2),
                 };
                 v["card"] = json!(c.id);
                 v["connector"] = json!(i + 1);
+                v["source"] = json!(k.source);
                 // Avec MXL, le Core tient la sortie : ce qui part sur le câble.
                 v["playout"] = json!(s2.playouts.status_of(&c.id, i as u32 + 1));
                 out.push(v);
             }
         }
-        json!({ "outputs": out })
+        // Ce qu'une sortie peut envoyer au lieu du flux d'une appli : les flux du serveur.
+        let sources = crate::streams::api::sources(&s2, &crate::streams::StreamsConfig::load(&s2.data_dir));
+        json!({ "outputs": out, "sources": sources })
     })
     .await?;
     Ok(Json(v))
@@ -993,10 +1054,16 @@ async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRe
 async fn output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath((card, n)): UrlPath<(String, u32)>) -> ApiResult<impl IntoResponse> {
     require(me.admin)?;
     let s2 = s.clone();
-    let key = format!("out/{card}/{n}");
+    let flow = HardwareConfig::load(&s.data_dir)
+        .cards
+        .iter()
+        .find(|c| c.id == card)
+        .and_then(|c| c.connectors.get((n as usize).saturating_sub(1)))
+        .map_or_else(|| format!("sdi-out/{card}/{n}"), |k| k.out_flow(&card, n as usize));
+    let key = format!("out/{card}/{n}/{flow}");
     let jpeg = blocking(move || {
         s2.previews.jpeg(&key, || match mxl_of(&s2) {
-            Some(mxl) => preview::Feed::Mxl { mxl, id: out_flow(&format!("sdi-out/{card}/{n}")), reader: None },
+            Some(mxl) => preview::Feed::Mxl { mxl, id: crate::sources::flow_of(&flow), reader: None },
             None => preview::Feed::share(strata_share::sdi_out_path(&card, n)),
         })
     })
@@ -1754,7 +1821,7 @@ mod tests {
             cards: vec![Card {
                 id: duo.id.clone(),
                 name: " Plateau ".into(),
-                connectors: vec![Connector { name: "Caméra 1".into(), function: Function::Input }],
+                connectors: vec![Connector { name: "Caméra 1".into(), function: Function::Input, source: String::new() }],
                 ..Card::default()
             }],
             flows: vec![flow("Régie", "239.1.0.1:5004", Some("239.2.0.1:5004")), flow("Son", "239.1.0.2:5004", Some("239.2.0.2:5004"))],

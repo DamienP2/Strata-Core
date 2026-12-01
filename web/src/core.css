@@ -684,3 +684,4 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-src-logo { flex: none; border-radius: 7px; object-fit: contain; background: #fff; }
 .core-src-logo.empty { display: grid; place-items: center; background: var(--panel-3); color: var(--text-3); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; }
 .core-src-logo-pick { align-items: center; gap: 12px; }
+.core-out-source { display: flex; align-items: center; gap: 10px; margin-top: 6px; } .core-out-source > :last-child { flex: 1; min-width: 0; }

@@ -108,9 +108,15 @@ fn view(s: &Shared, cfg: &StreamsConfig) -> Value {
     })
 }
 
-/// Les flux du serveur qu'une sortie peut envoyer : entrées réseau, SDI, ST 2110 reçus.
+/// Les flux du serveur qu'une sortie peut envoyer : mires, entrées réseau, SDI, ST 2110 reçus.
 pub(crate) fn sources(s: &Shared, cfg: &StreamsConfig) -> Vec<Value> {
-    let mut v: Vec<Value> = cfg.inputs.iter().map(|i| json!({"flow": input_flow(&i.id), "label": i.name, "kind": "stream"})).collect();
+    let mut v: Vec<Value> = crate::patterns::PatternsConfig::load(&s.data_dir)
+        .generators
+        .iter()
+        .filter(|g| g.enabled)
+        .map(|g| json!({"flow": crate::patterns::flow(&g.id), "label": g.name, "kind": "pattern"}))
+        .collect();
+    v.extend(cfg.inputs.iter().map(|i| json!({"flow": input_flow(&i.id), "label": i.name, "kind": "stream"})));
     let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
     for c in &hw.cards {
         for (n, k) in c.connectors.iter().enumerate() {

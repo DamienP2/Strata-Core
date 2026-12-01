@@ -3,7 +3,8 @@
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Cable, MonitorUp } from 'lucide-react';
-import { Badge, Card, t } from '@strata/ui';
+import { Badge, Card, Dropdown, t, toast } from '@strata/ui';
+import { api } from '../../api';
 import { usePageVisible, usePoll } from '../../poll';
 import { SourceIdentity } from '../SourceIdentity';
 import { friendly } from '../../errors';
@@ -39,6 +40,8 @@ interface Sent {
 interface OutputStatus extends Sent {
   card: string;
   connector: number;
+  /** Une source du serveur envoyée au lieu du flux d'une appli (`pattern/<id>`…). */
+  source?: string;
   /** Avec MXL, le Core tient la sortie : ce qui part sur le câble. */
   playout?: { state: 'opening' | 'playing' | 'black' | 'error'; format?: string | null; error?: string | null; simulated: boolean; audio?: boolean } | null;
 }
@@ -221,8 +224,16 @@ function sentApps(s: Partial<Sent>) {
 
 /** Les sorties SDI : ce que les applis y envoient. */
 export function OutputsCard({ cfg }: { cfg: HwConfig }) {
-  const r = usePoll<{ outputs: OutputStatus[] }>('/api/hardware/outputs');
+  const r = usePoll<{ outputs: OutputStatus[]; sources?: { flow: string; label: string; kind: string }[] }>('/api/hardware/outputs');
   if (!r || r.outputs.length === 0) return null;
+  const choices = [{ value: '', label: t('What the apps send') }, ...(r.sources ?? []).map((x) => ({ value: x.flow, label: x.kind === 'pattern' ? `${t('Test pattern')} · ${x.label}` : x.label }))];
+  const setSource = async (o: OutputStatus, source: string) => {
+    try {
+      await api('PUT', `/api/hardware/outputs/${enc(o.card)}/${o.connector}/source`, { source });
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
   return (
     <Card icon={<MonitorUp size={16} />} title={t('Outputs')}>
       <div className="core-inputs">
@@ -245,7 +256,15 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
               }
               sub={[wire ? card : '', o.playout?.state === 'black' ? t('black on the output') : '', o.playout?.state === 'playing' ? (o.playout.audio ? t('with sound') : t('no sound')) : ''].filter(Boolean).join(' · ') || undefined}
               error={o.playout?.error}
-              foot={sentApps(o)}
+              foot={
+                <>
+                  <div className="core-out-source">
+                    <span className="st-muted">{t('Sends')}</span>
+                    <Dropdown value={o.source ?? ''} options={choices} onChange={(v) => void setSource(o, v)} />
+                  </div>
+                  {!o.source && sentApps(o)}
+                </>
+              }
             />
           );
         })}
