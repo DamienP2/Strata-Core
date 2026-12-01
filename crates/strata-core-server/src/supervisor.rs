@@ -236,6 +236,10 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
             cmd.pre_exec(|| {
                 const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
                 let _ = libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, CLOSE_RANGE_CLOEXEC);
+                // Sous le Core : ce qui reçoit les sources et tient l'antenne (les fils du Core, ses
+                // ffmpeg) passe avant le travail des applis quand le processeur manque. Leurs
+                // propres enfants en héritent.
+                let _ = libc::setpriority(libc::PRIO_PROCESS, 0, APP_NICE);
                 Ok(())
             });
         }
@@ -434,6 +438,9 @@ mod tests {
         s.stop("ghost").await;
     }
 }
+
+/// La priorité des applis (et de leurs enfants) : un cran sous le Core.
+const APP_NICE: libc::c_int = 5;
 
 // Les capacités Linux (linux/capability.h, linux/prctl.h).
 pub(crate) const PR_CAP_AMBIENT: libc::c_int = 47;

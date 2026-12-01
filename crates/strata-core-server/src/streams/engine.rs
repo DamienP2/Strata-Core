@@ -498,10 +498,10 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
     // quelques paquets perdus se décode avec une petite tache, là où une image jetée laissait les
     // suivantes sans leur référence (saccades, mosaïque jusqu'à la prochaine image clé) ; et une
     // grande file d'entrée, pour que la réception n'attende jamais le décodage.
-    // Les fils du décodeur, plafonnés (Sources › plafonds).
-    if c.limits.threads > 0 {
-        a.extend(["-threads".to_string(), c.limits.threads.to_string()]);
-    }
+    // Les fils du décodeur : plafonnés (Sources › plafonds), sinon 4 au plus (de quoi décoder de
+    // l'UHD ; sans borne, ffmpeg en ouvre un par cœur et par filtre).
+    let threads = if c.limits.threads > 0 { c.limits.threads as usize } else { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(4) };
+    a.extend(["-threads".to_string(), threads.to_string(), "-filter_threads".to_string(), "2".to_string()]);
     a.extend(["-fflags", "+genpts", "-thread_queue_size", "4096", "-i"].map(String::from));
     a.push(url);
     // L'image : à la cadence et à la taille voulues, en v210.
@@ -1271,6 +1271,16 @@ fn encoder_of(c: &OutputCfg, env: &Env) -> (String, Option<String>) {
 
 /// Les options de l'encodeur : v210 sur stdin et float32 sur le fd 3 (à la cadence `feed`), un
 /// MPEG-TS sur stdout (`target` : ce qui part).
+/// Les fils d'un encodeur : le GPU fait le travail (2 suffisent pour l'alimenter) ; x264 en prend
+/// jusqu'à 6, de quoi tenir du 1080p50, sans dépasser la moitié de la machine.
+pub fn encode_threads(encoder: &str) -> usize {
+    if encoder == "nvenc" || encoder == "vaapi" {
+        return 2;
+    }
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    (cores / 2).clamp(2, 6)
+}
+
 pub fn encoder_args(c: &OutputCfg, feed: &Video, target: &Video, encoder: &str, node: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     if encoder == "vaapi" {
@@ -1339,6 +1349,9 @@ pub fn encoder_args(c: &OutputCfg, feed: &Video, target: &Video, encoder: &str, 
             a.extend(["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "high", "-sc_threshold", "0"].map(String::from));
         }
     }
+    // Des fils bornés : sans cela chaque ffmpeg en ouvre autant que la machine a de cœurs (pour
+    // l'encodeur et pour chaque filtre), et vingt ffmpeg se marchent dessus.
+    a.extend(["-threads".into(), encode_threads(encoder).to_string(), "-filter_threads".into(), "2".into()]);
     a.extend(["-b:v".into(), v.clone(), "-maxrate".into(), v, "-bufsize".into(), buf, "-g".into(), gop.clone(), "-keyint_min".into(), gop]);
     // Les en-têtes avant chaque image clé : une destination peut prendre le flux en route.
     a.extend(["-bsf:v", "dump_extra=freq=keyframe"].map(String::from));
@@ -1440,17 +1453,143 @@ fn black_v210(v: &Video) -> Vec<u8> {
     line.repeat(v.height as usize)
 }
 
+/// Ce qui fait qu'un encodeur donne le même flux : la source, la forme et les débits demandés, le
+/// choix d'encodeur. Les sorties qui s'accordent là-dessus (le même programme vers plusieurs
+/// plateformes) partagent un encodeur : chacune n'a plus que son envoi.
+type HubKey = (String, String, u32, u32, String);
+
+fn hub_key(c: &OutputCfg) -> HubKey {
+    (source_of(c), c.format.clone(), c.video_kbps, c.audio_kbps, c.encoder.clone())
+}
+
+/// Le canal d'une sortie : le TS de l'encodeur, par morceaux.
+type TsSender = mpsc::SyncSender<Arc<Vec<u8>>>;
+
+/// Ce qu'un encodeur partagé dit de lui (repris dans l'état de chacune de ses sorties).
+#[derive(Clone, Default)]
+struct HubInfo {
+    encoder: Option<String>,
+    format: Option<String>,
+    live: bool,
+    frames: u64,
+    fps: f64,
+    kbps: f64,
+    audio_missing: u64,
+    error: Option<String>,
+}
+
+/// Un encodeur et les sorties qui prennent son flux.
+struct Hub {
+    key: HubKey,
+    /// (id de la sortie, son canal) : le TS de l'encodeur est recopié à chacune.
+    subs: Mutex<Vec<(String, TsSender)>>,
+    info: Mutex<HubInfo>,
+    /// Plus aucune sortie : l'encodeur s'arrête.
+    stop: AtomicBool,
+    /// Faux une fois son fil terminé (une sortie qui le tenait encore en reprend un autre).
+    alive: AtomicBool,
+}
+
+static HUBS: Mutex<Vec<Arc<Hub>>> = Mutex::new(Vec::new());
+
+/// L'encodeur de cette sortie (lancé si aucune sortie pareille ne tourne), la sortie inscrite.
+fn join_hub(c: &OutputCfg, env: &Env, tx: TsSender) -> Arc<Hub> {
+    let key = hub_key(c);
+    let mut hubs = HUBS.lock().unwrap();
+    if let Some(h) = hubs.iter().find(|h| h.key == key && h.alive.load(Ordering::Relaxed)) {
+        h.subs.lock().unwrap().push((c.id.clone(), tx));
+        tracing::info!("network output {}: shares the encoder of {}", c.name, h.subs.lock().unwrap().first().map(|s| s.0.clone()).unwrap_or_default());
+        return h.clone();
+    }
+    let hub = Arc::new(Hub {
+        key,
+        subs: Mutex::new(vec![(c.id.clone(), tx)]),
+        info: Mutex::new(HubInfo::default()),
+        stop: AtomicBool::new(false),
+        alive: AtomicBool::new(true),
+    });
+    hubs.push(hub.clone());
+    let (h, c, env) = (hub.clone(), c.clone(), env.clone());
+    if std::thread::Builder::new().name(format!("enc-{}", c.id)).spawn(move || run_hub(&h, &c, &env)).is_err() {
+        hub.alive.store(false, Ordering::Relaxed);
+        hubs.retain(|x| !Arc::ptr_eq(x, &hub));
+    }
+    hub
+}
+
+/// Une sortie : son envoi, branché sur l'encodeur de son flux (partagé avec les sorties pareilles).
 fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, OutputStatus>>) {
     let set = |f: &dyn Fn(&mut OutputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
-    let src = source_of(c);
-    let (vid, aid) = (strata_mxl::flow_id(&src), strata_mxl::flow_id(&audio_of(&src)));
     let hls_dir = env.hls_dir.join(&c.id);
     if c.url == "hls" {
         let _ = std::fs::create_dir_all(&hls_dir);
     }
+    let d = c.target();
+    while !stop.load(Ordering::Relaxed) {
+        let (tx, rx) = mpsc::sync_channel::<Arc<Vec<u8>>>(512);
+        let hub = join_hub(c, env, tx);
+        let dstop = Arc::new(AtomicBool::new(false));
+        let dstatus: Arc<Mutex<Vec<DestStatus>>> = Arc::new(Mutex::new(vec![DestStatus { id: "d1".into(), ..Default::default() }]));
+        let live = (d.url == "html5").then(|| env.live.channel(&c.id));
+        let thread = {
+            let (d, dstop, dstatus, dir) = (d.clone(), dstop.clone(), dstatus.clone(), hls_dir.clone());
+            std::thread::Builder::new().name(format!("dest-{}", c.id)).spawn(move || run_destination(&d, &dir, live, rx, &dstop, &dstatus, 0)).ok()
+        };
+        // L'état de la sortie : celui de son encodeur et celui de son envoi.
+        while !stop.load(Ordering::Relaxed) && hub.alive.load(Ordering::Relaxed) {
+            let i = hub.info.lock().unwrap().clone();
+            let ds = dstatus.lock().unwrap().clone();
+            set(&|s| {
+                s.encoder = i.encoder.clone();
+                s.format = i.format.clone();
+                s.frames = i.frames;
+                s.fps = i.fps;
+                s.kbps = i.kbps;
+                s.live = i.live;
+                s.audio_missing = i.audio_missing;
+                s.destinations = ds.clone();
+                match &i.error {
+                    Some(e) => {
+                        set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
+                        s.error = Some(e.clone());
+                    }
+                    None => {
+                        let any = ds.iter().any(|d| d.state == State::Running);
+                        set_state(s, if any { State::Running } else { State::Starting }, |s| (&mut s.state, &mut s.since));
+                        s.error = None;
+                    }
+                }
+            });
+            pause(stop, Duration::from_millis(250));
+        }
+        // Désinscrite : l'encodeur s'arrête de lui-même s'il n'a plus personne.
+        hub.subs.lock().unwrap().retain(|s| s.0 != c.id);
+        dstop.store(true, Ordering::Relaxed);
+        if let Some(t) = thread {
+            let _ = t.join();
+        }
+    }
+}
+
+/// L'encodeur d'un flux, tant qu'une sortie le prend.
+fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
+    let set = |f: &dyn Fn(&mut HubInfo)| f(&mut hub.info.lock().unwrap());
+    let src = source_of(c);
+    let (vid, aid) = (strata_mxl::flow_id(&src), strata_mxl::flow_id(&audio_of(&src)));
     let (mut encoder, mut node) = encoder_of(c, env);
     let mut failures = 0u32;
-    while !stop.load(Ordering::Relaxed) {
+    loop {
+        // Plus aucune sortie : retiré sous le verrou des encodeurs (une sortie qui arrive au même
+        // moment s'inscrit avant, ou en lance un autre).
+        {
+            let mut hubs = HUBS.lock().unwrap();
+            if hub.subs.lock().unwrap().is_empty() {
+                hub.alive.store(false, Ordering::Relaxed);
+                hubs.retain(|x| !Arc::ptr_eq(x, hub));
+                return;
+            }
+        }
+        hub.stop.store(false, Ordering::Relaxed);
         // La forme de ce qu'on donne à l'encodeur : celle de la source si elle est là.
         let reader = if env.mxl.is_active(vid) { env.mxl.video_reader(vid).ok() } else { None };
         let feed = match &reader {
@@ -1461,14 +1600,11 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
         set(&|s| {
             s.encoder = Some(encoder.clone());
             s.format = Some(format_name(&target));
-            if s.state != State::Error {
-                set_state(s, State::Starting, |s| (&mut s.state, &mut s.since));
-            }
         });
         let started = Instant::now();
-        let r = feed_encoder(c, env, &feed, &target, &encoder, node.as_deref(), reader, vid, aid, &hls_dir, stop, &set);
-        if stop.load(Ordering::Relaxed) {
-            break;
+        let r = feed_encoder(c, env, &feed, &target, &encoder, node.as_deref(), reader, vid, aid, hub, &set);
+        if hub.stop.load(Ordering::Relaxed) {
+            continue;
         }
         match r {
             // La source a changé de forme : on reprend aussitôt.
@@ -1481,24 +1617,15 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
                     continue;
                 }
                 failures += 1;
-                set(&|s| {
-                    set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
-                    s.error = Some(e.clone());
-                });
-                pause(stop, backoff(failures));
+                set(&|s| s.error = Some(e.clone()));
+                pause(&hub.stop, backoff(failures));
             }
         }
     }
 }
 
-/// Change l'état d'une sortie.
-type OutSetter<'a> = &'a dyn Fn(&dyn Fn(&mut OutputStatus));
-
-/// Une destination en marche : son ffmpeg reçoit le TS par un canal.
-struct DestRun {
-    tx: mpsc::SyncSender<Arc<Vec<u8>>>,
-    thread: Option<JoinHandle<()>>,
-}
+/// Change ce qu'un encodeur dit de lui.
+type OutSetter<'a> = &'a dyn Fn(&dyn Fn(&mut HubInfo));
 
 #[allow(clippy::too_many_arguments)]
 fn feed_encoder(
@@ -1511,28 +1638,17 @@ fn feed_encoder(
     mut reader: Option<strata_mxl::VideoReader>,
     vid: strata_mxl::Uuid,
     aid: strata_mxl::Uuid,
-    hls_dir: &Path,
-    stop: &AtomicBool,
+    hub: &Arc<Hub>,
     set: OutSetter,
 ) -> Result<(), String> {
+    let stop = &hub.stop;
     let mut p = ffmpeg::spawn(&encoder_args(c, feed, target, encoder, node), true, true, ffmpeg::Fd3::Write)?;
     let stdin = p.child.stdin.take().ok_or("no encoder input")?;
     let audio_out = p.fd3.take().ok_or("no encoder audio input")?;
     let stdout = p.child.stdout.take().ok_or("no encoder output")?;
-    // Les destinations, chacune avec son ffmpeg.
-    let dstop = Arc::new(AtomicBool::new(false));
-    let dstatus: Arc<Mutex<Vec<DestStatus>>> = Arc::new(Mutex::new(vec![DestStatus { id: "d1".into(), ..Default::default() }]));
-    let mut dests: Vec<DestRun> = Vec::new();
-    for (i, d) in [c.target()].iter().enumerate() {
-        let (tx, rx) = mpsc::sync_channel::<Arc<Vec<u8>>>(512);
-        let live = (d.url == "html5").then(|| env.live.channel(&c.id));
-        let (d, dstop, dstatus, dir) = (d.clone(), dstop.clone(), dstatus.clone(), hls_dir.to_path_buf());
-        let thread = std::thread::Builder::new().name(format!("dest-{}", d.id)).spawn(move || run_destination(&d, &dir, live, rx, &dstop, &dstatus, i)).ok();
-        dests.push(DestRun { tx, thread });
-    }
-    // Le TS de l'encodeur, recopié à chaque destination ; une destination en retard perd ses
+    // Le TS de l'encodeur, recopié à chaque sortie inscrite ; une sortie en retard perd ses
     // paquets, pas les autres.
-    let senders: Vec<mpsc::SyncSender<Arc<Vec<u8>>>> = dests.iter().map(|d| d.tx.clone()).collect();
+    let subs = hub.clone();
     let fanout = std::thread::spawn(move || {
         let mut out = stdout;
         let mut buf = vec![0u8; 188 * 64];
@@ -1541,8 +1657,8 @@ fn feed_encoder(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let chunk = Arc::new(buf[..n].to_vec());
-                    for s in &senders {
-                        let _ = s.try_send(chunk.clone());
+                    for s in subs.subs.lock().unwrap().iter() {
+                        let _ = s.1.try_send(chunk.clone());
                     }
                 }
             }
@@ -1592,6 +1708,11 @@ fn feed_encoder(
         // chaque image.
         if checked.elapsed() >= Duration::from_millis(500) {
             checked = Instant::now();
+            // Plus aucune sortie ne prend ce flux.
+            if hub.subs.lock().unwrap().is_empty() {
+                stop.store(true, Ordering::Relaxed);
+                break;
+            }
             if env.mxl.is_active(vid) {
                 if reader.as_ref().is_none_or(|r| env.mxl.stale(vid, r.stamp)) {
                     drop(reader.take());
@@ -1678,16 +1799,12 @@ fn feed_encoder(
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
             let log = p.log.lock().unwrap().clone();
-            let ds = dstatus.lock().unwrap().clone();
             set(&|s| {
                 s.frames = frames;
                 s.fps = log.num("fps").unwrap_or(0.0);
                 s.kbps = log.num("bitrate").unwrap_or(0.0);
                 s.live = live;
                 s.audio_missing = missing;
-                s.destinations = ds.clone();
-                let any = ds.iter().any(|d| d.state == State::Running);
-                set_state(s, if any { State::Running } else { State::Starting }, |s| (&mut s.state, &mut s.since));
                 s.error = None;
             });
         }
@@ -1706,13 +1823,6 @@ fn feed_encoder(
     let _ = vwriter.join();
     let _ = awriter.join();
     let _ = fanout.join();
-    dstop.store(true, Ordering::Relaxed);
-    for d in dests {
-        drop(d.tx);
-        if let Some(t) = d.thread {
-            let _ = t.join();
-        }
-    }
     result
 }
 
@@ -1935,16 +2045,17 @@ mod tests {
         assert!(a.ends_with("udp://127.0.0.1:20000?pkt_size=1316"));
         let c = InputCfg { url: "srt://10.0.0.1:9000".into(), ..Default::default() };
         let a = input_args(&c, &Video { interlaced: false, rate: (50, 1), ..v }, false, None, None, None).join(" ");
-        assert!(a.starts_with("-mode caller -fflags"));
+        // Des fils bornés (4 au plus, moins sur une petite machine).
+        assert!(a.starts_with("-mode caller -threads ") && a.contains(" -filter_threads 2 -fflags"), "{a}");
         assert!(a.contains("yadif=mode=send_frame:deint=interlaced,fps=50/1"));
         assert!(!a.contains("pipe:3") && !a.contains("udp://"));
         let cuda = ("cuda".to_string(), None);
-        assert!(input_args(&c, &v, false, Some(&cuda), None, None).join(" ").starts_with("-mode caller -hwaccel cuda -fflags"));
+        assert!(input_args(&c, &v, false, Some(&cuda), None, None).join(" ").starts_with("-mode caller -hwaccel cuda -threads "));
         // Les réglages de chaque protocole, en options (jamais dans l'adresse).
         let o = crate::streams::ProtoOpts { srt_latency_ms: 200, srt_passphrase: "0123456789ab".into(), srt_key_len: 32, ..Default::default() };
         let c = InputCfg { url: "srt://:9000".into(), opts: o, ..Default::default() };
         let a = input_args(&c, &v, false, None, None, None).join(" ");
-        assert!(a.starts_with("-mode listener -latency 200000 -passphrase 0123456789ab -pbkeylen 32 -fflags"), "{a}");
+        assert!(a.starts_with("-mode listener -latency 200000 -passphrase 0123456789ab -pbkeylen 32 -threads "), "{a}");
         let o = crate::streams::ProtoOpts { local_address: "10.1.0.2".into(), sources: "10.1.0.9".into(), ..Default::default() };
         let c = InputCfg { url: "udp://@239.1.1.1:5000".into(), opts: o, ..Default::default() };
         let a = input_args(&c, &v, false, None, None, None).join(" ");

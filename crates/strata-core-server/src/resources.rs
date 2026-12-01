@@ -143,7 +143,8 @@ impl Resources {
                 children.entry(parent).or_default().push(*pid);
             }
         }
-        let tree = |root: Pid, deep: bool| -> Use {
+        // `skip` : les processus dont la descendance est comptée ailleurs (les applis, sous le Core).
+        let tree = |root: Pid, skip: &[Pid]| -> Use {
             let mut u = Use::default();
             let mut todo = vec![root];
             while let Some(pid) = todo.pop() {
@@ -152,16 +153,17 @@ impl Resources {
                     u.memory += p.memory();
                     u.processes += 1;
                 }
-                if deep {
-                    todo.extend(children.get(&pid).into_iter().flatten().copied());
-                }
+                todo.extend(children.get(&pid).into_iter().flatten().copied().filter(|c| !skip.contains(c)));
             }
             u.cores = (u.cores * 100.0).round() / 100.0;
             u
         };
-        let mut uses = vec![Use { id: "core".into(), ..tree(Pid::from_u32(std::process::id()), false) }];
+        // Le Core : lui et ce qu'il lance pour lui-même (les ffmpeg qui reçoivent, encodent et
+        // envoient), sans les applis.
+        let app_pids: Vec<Pid> = apps.iter().map(|(_, pid)| Pid::from_u32(*pid)).collect();
+        let mut uses = vec![Use { id: "core".into(), ..tree(Pid::from_u32(std::process::id()), &app_pids) }];
         for (id, pid) in apps {
-            uses.push(Use { id: id.clone(), ..tree(Pid::from_u32(*pid), true) });
+            uses.push(Use { id: id.clone(), ..tree(Pid::from_u32(*pid), &[]) });
         }
 
         let data = data_dir.canonicalize().unwrap_or_else(|_| data_dir.to_path_buf());
