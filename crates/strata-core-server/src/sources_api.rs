@@ -7,7 +7,8 @@
 //! AES67) est reçue par le Core tant qu'une appli demande son état (au moins toutes les 20 s).
 use axum::{
     extract::{ConnectInfo, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
+    response::IntoResponse,
     routing::{get, put},
     Json, Router,
 };
@@ -24,6 +25,7 @@ use crate::{
 
 pub fn routes() -> Router<Shared> {
     Router::new().route("/api/sources", get(list)).route("/api/sources/status", get(status)).route("/api/sources/meta", put(set_meta))
+        .route("/api/sources/preview.jpg", get(preview))
 }
 
 fn allowed(peer: SocketAddr, headers: &HeaderMap, admin: bool) -> ApiResult<()> {
@@ -111,4 +113,29 @@ async fn set_meta(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g)
     let s2 = s.clone();
     blocking(move || sources::meta::set(&s2.data_dir, &g.key, g.meta).map_err(bad)).await??;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// L'image d'une source, même quand personne ne l'enregistre (une vignette dans les applis) :
+/// lue dans son flux MXL, petite, partagée entre ceux qui la demandent.
+async fn preview(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    Query(q): Query<Pick>,
+) -> ApiResult<impl IntoResponse> {
+    allowed(peer, &headers, user.is_some_and(|u| u.admin))?;
+    let s2 = s.clone();
+    let j = blocking(move || {
+        let src = sources::sources(&s2).into_iter().find(|x| x.key == q.source).ok_or("no such source")?;
+        let video = src.video.clone().ok_or("no picture")?;
+        if on_demand(&src.key) {
+            sources::keep_receiving(&s2, &src);
+        }
+        let mxl = crate::hardware::mxl_of(&s2).ok_or("no MXL")?;
+        s2.previews.jpeg(&format!("source/{}", src.key), || crate::hardware::preview::Feed::Mxl { mxl, id: sources::flow_of(&video), reader: None })
+    })
+    .await?
+    .map_err(|e: String| (StatusCode::NOT_FOUND, e))?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*j).clone()))
 }

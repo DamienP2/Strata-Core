@@ -329,6 +329,16 @@ GET $STRATA_CORE_URL/api/sources
 - `video`, `audio`, `data` : les noms des flux MXL ; l'identifiant MXL est `strata_mxl::flow_id(nom)`,
   ou l'UUID après `uuid:` (un flux d'appli).
 - `onDemand` : une source NDI ou AES67 du réseau, que le Core ne reçoit que si on la regarde.
+- `label` : le libellé donné à la source dans le Core (Réglages › Flux › Sources), sinon `name`, son
+  nom d'origine ; `logo` (s'il y en a un) : son logo, une petite image en `data:image/…;base64,…`
+  (PNG, WebP ou JPEG, 128 px au plus). Une appli montre la source sous ce libellé, avec ce logo.
+
+L'image d'une source maintenant, enregistrée ou non (une vignette), lue dans son flux MXL et
+partagée entre ceux qui la demandent :
+
+```
+GET $STRATA_CORE_URL/api/sources/preview.jpg?source=stream-in/tf1
+```
 
 L'état d'une source, à demander au moins toutes les 20 s tant qu'on la regarde (c'est aussi ce qui
 garde une source `onDemand` reçue) :
