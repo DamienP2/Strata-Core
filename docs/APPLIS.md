@@ -353,8 +353,14 @@ GET $STRATA_CORE_URL/api/sources
   1,2 Mb/s, une piste AAC par paire de canaux. **Les mêmes images aux mêmes instants que `relay`**
   (mêmes horodatages, une image clé par seconde aux mêmes images) : une appli le recopie tel quel
   à côté de ce qu'elle enregistre (en fragments pour son lecteur) au lieu de décoder le flux
-  pleine qualité pour refaire le sien. Un flux réseau n'a pas de `proxy` : son relais est le flux
-  d'origine, que le Core n'encode pas.
+  pleine qualité pour refaire le sien. **Un flux réseau a aussi son `proxy`** : le Core, qui le
+  décode déjà pour le publier en MXL, en sort l'aperçu 540p une fois pour toutes les applis, avec
+  les horodatages du flux d'origine (chaque image de l'aperçu porte l'instant de la même image dans
+  `relay`) ; ses images clés tombent toutes les secondes, pas forcément sur celles du flux
+  d'origine. Il est fait tant que le flux est reçu, et `relayStatus` ne donne alors que `state`,
+  `black`, `frozen` et `silent`. Sans `proxy` : un flux à plusieurs programmes ou à variantes dont
+  on a choisi un programme (le relais porte tous les programmes, l'aperçu n'en montrerait qu'un),
+  et un flux sans relais.
 - `label` : le libellé donné à la source dans le Core (Réglages › Flux › Sources), sinon `name`, son
   nom d'origine ; `logo` (s'il y en a un) : son logo, une petite image en `data:image/…;base64,…`
   (PNG, WebP ou JPEG, 128 px au plus). Une appli montre la source sous ce libellé, avec ce logo.

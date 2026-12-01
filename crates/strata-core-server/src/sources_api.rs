@@ -141,6 +141,13 @@ async fn status(
             v["relayStatus"] = json!(r);
         }
         if let Some(id) = src.key.strip_prefix("stream-in/") {
+            // Un flux réseau dont le Core sort l'aperçu : ce qu'il y voit et entend, sous la même
+            // forme que pour une source qu'il encode.
+            if let Some(st) = s2.streams.input_status(id).filter(|st| st.proxy) {
+                let running = st.state == crate::streams::engine::State::Running;
+                v["relayStatus"] =
+                    json!({ "state": if running { "running" } else { "starting" }, "black": st.black, "frozen": st.frozen, "silent": st.silent });
+            }
             v["stream"] = json!(s2.streams.input_status(id));
         }
         if src.kind == "sdi" && src.way == "in" {

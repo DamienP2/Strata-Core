@@ -66,6 +66,12 @@ pub struct InputStatus {
     pub epg: Option<super::epg::Epg>,
     /// Flux TS à plusieurs programmes : celui lu (son image et son son).
     pub program: Option<u32>,
+    /// Son aperçu 540p est servi (à côté de son relais).
+    pub proxy: bool,
+    /// Ce que montre l'image et ce qu'on entend, en ce moment (surveillés sur l'aperçu).
+    pub black: bool,
+    pub frozen: bool,
+    pub silent: bool,
     /// L'écart entre le son et l'image à la sortie du décodeur (ms ; positif : le son arrive
     /// en avance). Au-delà de quelques secondes, la lecture est reprise.
     pub drift_ms: Option<i64>,
@@ -549,8 +555,37 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
         a.push(f.display().to_string());
     }
     if c.relay && c.relay_port != 0 {
-        a.extend(["-map", "0:v?", "-map", "0:a?", "-c", "copy", "-f", "mpegts"].map(String::from));
+        // L'aperçu de la source, à côté de son relais : la même image (décodée une fois, pour MXL
+        // et pour lui) en 540p sans images B, chaque piste son en AAC, avec les horodatages de la
+        // source (`passthrough` : rien n'est recadencé) et le même décalage fixe que le relais.
+        // Une appli le recopie à côté de son enregistrement du relais : mêmes instants. Pas pour
+        // un flux à plusieurs programmes ou variantes (le relais les porte tous : la première
+        // image du relais n'est pas forcément celle qu'on décode).
+        let proxy = c.proxy_port != 0 && program.is_none();
+        a.extend(["-map", "0:v?", "-map", "0:a?", "-c", "copy"].map(String::from));
+        if proxy {
+            a.extend(crate::sources::relay::TS.map(String::from));
+        } else {
+            a.extend(["-f", "mpegts"].map(String::from));
+        }
         a.push(format!("udp://127.0.0.1:{}?pkt_size=1316", c.relay_port));
+        if proxy {
+            const SOUND: &str = "aresample=async=1:min_hard_comp=0.1";
+            a.extend(["-map", "0:v:0?", "-vf", crate::sources::relay::PROXY_VIDEO, "-fps_mode", "passthrough"].map(String::from));
+            // La base de temps du flux (1/90000) pour l'encodeur : à 1/cadence (son défaut), il
+            // arrondit chaque instant à la grille des images, et l'aperçu s'écarte du relais.
+            a.extend(["-enc_time_base:v", "1:90000"].map(String::from));
+            a.extend(["-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-tune", "zerolatency", "-profile:v", "main", "-bf", "0"].map(String::from));
+            a.extend(
+                ["-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))", "-b:v", "1200k", "-maxrate", "1600k", "-bufsize", "2400k"]
+                    .map(String::from),
+            );
+            // Chaque piste son du relais, dans le même ordre ; la première est écoutée (silence).
+            a.extend(["-map", "0:a?", "-filter:a", SOUND, "-filter:a:0", &format!("{SOUND},silencedetect=n=-60dB:d=2")].map(String::from));
+            a.extend(["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000", "-max_interleave_delta", "1000000"].map(String::from));
+            a.extend(crate::sources::relay::TS.map(String::from));
+            a.push(format!("udp://127.0.0.1:{}?pkt_size=1316", c.proxy_port));
+        }
     }
     a
 }
@@ -686,12 +721,18 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     } else {
         None
     };
+    // Son aperçu, servi de même (seulement avec le relais : il se recopie à côté de lui).
+    let proxy_fanout = match (&fanout, c.proxy_port) {
+        (Some(_), p) if p != 0 => super::fanout::Fanout::start(p, &c.name).map_err(|e| tracing::warn!("network input {}: no preview relay ({e})", c.name)).ok(),
+        _ => None,
+    };
     let relayed = {
         let mut x = c.clone();
         match &fanout {
             Some(f) => x.relay_port = f.internal,
             None => x.relay = false,
         }
+        x.proxy_port = proxy_fanout.as_ref().map_or(0, |f| f.internal);
         x
     };
     let c = &relayed;
@@ -746,7 +787,11 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         } else {
             ts_program.map(|p| p as usize)
         };
-        set(&|s| s.program = ts_program);
+        let with_proxy = c.proxy_port != 0 && program.is_none();
+        set(&|s| {
+            s.program = ts_program;
+            s.proxy = with_proxy;
+        });
         let stride = strata_mxl::v210_stride(v.width);
         let frame_bytes = stride * v.height as usize;
         let epg_fifo = if want_epg { env.hls_dir.parent().and_then(|d| super::epg::fifo(d, &c.id)) } else { None };
@@ -1151,6 +1196,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 set(&|s| {
                     s.service = log.service.clone();
                     s.provider = log.provider.clone();
+                    (s.black, s.frozen, s.silent) = (log.black, log.frozen, log.silent);
                     s.epg = guide.clone();
                     s.frames = frames;
                     s.fps = (measured * 10.0).round() / 10.0;
@@ -2049,6 +2095,17 @@ mod tests {
         assert!(a.starts_with("-mode caller -threads ") && a.contains(" -filter_threads 2 -fflags"), "{a}");
         assert!(a.contains("yadif=mode=send_frame:deint=interlaced,fps=50/1"));
         assert!(!a.contains("pipe:3") && !a.contains("udp://"));
+        // Son aperçu, quand le Core lui a donné un port : le relais et lui avec le même décalage
+        // d'horodatage, la même image décodée (540p, sans images B, cadence de la source gardée),
+        // chaque piste son en AAC ; jamais pour un flux à plusieurs programmes.
+        let p = InputCfg { url: "udp://@239.1.1.1:5000".into(), relay: true, relay_port: 40000, proxy_port: 40002, ..Default::default() };
+        let a = input_args(&p, &v, true, None, None, None).join(" ");
+        assert!(a.contains("-map 0:v? -map 0:a? -c copy -avoid_negative_ts disabled -output_ts_offset 1 -f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40000?pkt_size=1316 -map 0:v:0? -vf yadif=deint=interlaced,scale=-2:'min(540,ih)'"), "{a}");
+        assert!(a.contains("-fps_mode passthrough -enc_time_base:v 1:90000 -c:v libx264 -threads 2 -preset veryfast -tune zerolatency -profile:v main -bf 0 -force_key_frames"), "{a}");
+        assert!(a.contains("-map 0:a? -filter:a aresample=async=1:min_hard_comp=0.1 -filter:a:0 aresample=async=1:min_hard_comp=0.1,silencedetect=n=-60dB:d=2 -c:a aac -b:a 128k"), "{a}");
+        assert!(a.ends_with("-output_ts_offset 1 -f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40002?pkt_size=1316"), "{a}");
+        let multi = input_args(&p, &v, true, None, Some(2), None).join(" ");
+        assert!(multi.ends_with("-map 0:v? -map 0:a? -c copy -f mpegts udp://127.0.0.1:40000?pkt_size=1316"), "{multi}");
         let cuda = ("cuda".to_string(), None);
         assert!(input_args(&c, &v, false, Some(&cuda), None, None).join(" ").starts_with("-mode caller -hwaccel cuda -threads "));
         // Les réglages de chaque protocole, en options (jamais dans l'adresse).

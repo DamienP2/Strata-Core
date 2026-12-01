@@ -103,7 +103,12 @@ impl Relays {
 
     /// L'adresse de son aperçu (540p), encodé avec lui.
     pub fn proxy_url(&self, data_dir: &Path, key: &str) -> Option<String> {
-        Some(format!("tcp://127.0.0.1:{}", self.port(data_dir, &format!("{key}#proxy"))?))
+        Some(format!("tcp://127.0.0.1:{}", self.proxy_port(data_dir, key)?))
+    }
+
+    /// Le port de l'aperçu d'une source (celui d'un flux réseau sort de son ffmpeg de réception).
+    pub fn proxy_port(&self, data_dir: &Path, key: &str) -> Option<u16> {
+        self.port(data_dir, &format!("{key}#proxy"))
     }
 
     fn port(&self, data_dir: &Path, key: &str) -> Option<u16> {
@@ -316,13 +321,13 @@ fn open(app: &crate::state::Shared, key: &str) -> Result<Open, String> {
 
 /// L'image de l'aperçu : légère, et surveillée (une image noire, une image figée : leur début et
 /// leur fin dans le journal de ffmpeg).
-const PROXY_VIDEO: &str = "yadif=deint=interlaced,scale=-2:'min(540,ih)',format=yuv420p,blackdetect=d=1:pic_th=0.98,metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,freezedetect=n=-60dB:d=2";
+pub(crate) const PROXY_VIDEO: &str = "yadif=deint=interlaced,scale=-2:'min(540,ih)',format=yuv420p,blackdetect=d=1:pic_th=0.98,metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,freezedetect=n=-60dB:d=2";
 
 /// Le MPEG-TS des deux sorties, avec le même décalage fixe d'horodatage : laissé à lui-même, chaque
 /// multiplexeur décale les siens de ce qu'il faut pour n'en avoir aucun négatif (les images B du
 /// flux, l'amorce du son de l'aperçu : pas la même valeur), et la même image n'aurait plus le même
 /// instant des deux côtés.
-const TS: [&str; 10] = ["-avoid_negative_ts", "disabled", "-output_ts_offset", "1", "-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1"];
+pub(crate) const TS: [&str; 10] = ["-avoid_negative_ts", "disabled", "-output_ts_offset", "1", "-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1"];
 
 /// La ligne de commande de l'encodeur : v210 sur stdin, float32 sur le fd 3, deux MPEG-TS vers les
 /// ports internes des relais. Le flux pleine qualité garde l'entrelacement ; l'aperçu est en 540p

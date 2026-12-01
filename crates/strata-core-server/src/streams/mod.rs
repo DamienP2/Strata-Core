@@ -46,6 +46,10 @@ pub struct InputCfg {
     pub relay: bool,
     /// Son port (donné par le Core quand il manque).
     pub relay_port: u16,
+    /// Le port de son aperçu 540p (donné par le Core, pas un réglage) : sorti du même ffmpeg que
+    /// le relais, avec les mêmes horodatages. 0 : pas d'aperçu.
+    #[serde(skip)]
+    pub proxy_port: u16,
     /// Les réglages propres au protocole.
     pub opts: ProtoOpts,
     /// Ses plafonds (gardés avec la source, dans `source-meta.json`) : remis à chaque mise en
@@ -473,6 +477,8 @@ pub fn reconcile(s: &crate::state::AppState) {
     let given = crate::sources::meta::load(&s.data_dir);
     for i in &mut cfg.inputs {
         i.limits = given.get(&format!("stream-in/{}", i.id)).map(|m| m.limits.clone()).unwrap_or_default();
+        // Son aperçu, à côté de son relais (les applis le recopient au lieu de refaire le leur).
+        i.proxy_port = if i.relay && i.relay_port != 0 { s.relays.proxy_port(&s.data_dir, &format!("stream-in/{}", i.id)).unwrap_or(0) } else { 0 };
     }
     let mxl = match s.mxl.get() {
         Some(Ok(m)) => Ok(m.clone()),

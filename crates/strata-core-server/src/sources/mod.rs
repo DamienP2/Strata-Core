@@ -258,6 +258,10 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         if let Some(id) = src.key.strip_prefix("stream-in/") {
             src.relay =
                 streams.inputs.iter().find(|i| i.id == id && i.enabled && i.relay && i.relay_port != 0).map(|i| format!("tcp://127.0.0.1:{}", i.relay_port));
+            // Son aperçu, quand le ffmpeg qui la reçoit le sort (pas un flux à plusieurs programmes).
+            if src.relay.is_some() && s.streams.input_status(id).is_some_and(|st| st.proxy) {
+                src.proxy = s.relays.proxy_url(&s.data_dir, &src.key);
+            }
         } else if relay::eligible(src) {
             src.relay = s.relays.url(&s.data_dir, &src.key);
             src.proxy = s.relays.proxy_url(&s.data_dir, &src.key);
