@@ -336,6 +336,17 @@ GET $STRATA_CORE_URL/api/sources
 - `video`, `audio`, `data` : les noms des flux MXL ; l'identifiant MXL est `strata_mxl::flow_id(nom)`,
   ou l'UUID après `uuid:` (un flux d'appli).
 - `onDemand` : une source NDI ou AES67 du réseau, que le Core ne reçoit que si on la regarde.
+- `relay` (si la source en a un) : son flux encodé, servi par le Core à toutes les applis
+  (`tcp://127.0.0.1:<port>`, MPEG-TS ; chaque appli qui se connecte en reçoit une copie). Pour un
+  flux réseau, c'est le flux d'origine, tel qu'il arrive (jamais réencodé). Pour une entrée SDI, un
+  flux ST 2110, une source NDI ou une mire, c'est un H.264 pleine qualité que le Core encode **une
+  fois pour toutes les applis** (par le GPU s'il y en a un) : entrelacement gardé, une image clé par
+  seconde, une piste AAC par paire de canaux. L'encodeur part à la première appli connectée et
+  s'arrête 30 s après le départ de la dernière. **Une appli qui enregistre ou envoie une source
+  prend ce relais** au lieu de lire le MXL et d'encoder elle-même ; le MXL reste pour ce qui a
+  besoin des images brutes (mesures, mélange). `relayStatus` dans l'état de la source
+  (`/api/sources/status`) : `state` (`idle`, `starting`, `running`, `error`), `encoder`, `format`,
+  `clients`.
 - `label` : le libellé donné à la source dans le Core (Réglages › Flux › Sources), sinon `name`, son
   nom d'origine ; `logo` (s'il y en a un) : son logo, une petite image en `data:image/…;base64,…`
   (PNG, WebP ou JPEG, 128 px au plus). Une appli montre la source sous ce libellé, avec ce logo.

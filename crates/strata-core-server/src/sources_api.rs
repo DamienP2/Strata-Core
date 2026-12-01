@@ -136,6 +136,10 @@ async fn status(
         if let Some(r) = s2.ondemand.status(&src.key) {
             v["receiver"] = json!(r);
         }
+        // Le relais encodé par le Core : qui le lit, avec quel encodeur.
+        if let Some(r) = s2.relays.status(&src.key) {
+            v["relayStatus"] = json!(r);
+        }
         if let Some(id) = src.key.strip_prefix("stream-in/") {
             v["stream"] = json!(s2.streams.input_status(id));
         }

@@ -23,6 +23,7 @@ pub struct Fanout {
     /// Le port interne où ffmpeg envoie la copie du flux.
     pub internal: u16,
     stop: Arc<AtomicBool>,
+    clients: Clients,
 }
 
 impl Fanout {
@@ -77,7 +78,14 @@ impl Fanout {
                 }
             });
         }
-        Ok(Fanout { internal, stop })
+        Ok(Fanout { internal, stop, clients })
+    }
+}
+
+impl Fanout {
+    /// Les applis connectées (celles parties sont retirées au paquet suivant).
+    pub fn clients(&self) -> usize {
+        self.clients.lock().unwrap().len()
     }
 }
 

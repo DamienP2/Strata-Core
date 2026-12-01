@@ -82,6 +82,7 @@ mod tests {
             audio: vec!["a".into()],
             data: None,
             enabled: true,
+            relay: None,
         }
     }
 

@@ -39,6 +39,8 @@ pub struct AppState {
     /// L'analyseur (Santé › Mires et analyse).
     /// Les sources reçues à la demande (NDI, AES67) pour les applis.
     pub ondemand: crate::sources::ondemand::OnDemand,
+    /// Le flux H.264 de chaque source lue en MXL, encodé une fois pour toutes les applis.
+    pub relays: crate::sources::relay::Relays,
     /// Les ports des applis, pour un accès par adresse IP.
     pub app_ports: crate::appports::AppPorts,
     /// Les aperçus des réglages (entrées, sorties, flux), seulement pendant qu'on regarde.
@@ -105,6 +107,7 @@ impl AppState {
             playouts: Default::default(),
             ndi_outputs: Default::default(),
             ondemand: Default::default(),
+            relays: Default::default(),
             app_ports: Default::default(),
             previews: Default::default(),
             mxl: Default::default(),

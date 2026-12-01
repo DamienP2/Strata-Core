@@ -5,6 +5,7 @@ pub mod cost;
 pub mod meta;
 pub mod ondemand;
 pub mod quota;
+pub mod relay;
 pub mod usage;
 
 use serde::Serialize;
@@ -37,6 +38,11 @@ pub struct Source {
     /// Active : écrite en MXL en permanence, offerte aux applis. Inactive : elle n'existe pas
     /// pour les applis (seul le Core la montre, pour l'activer).
     pub enabled: bool,
+    /// Son flux encodé, servi à toutes les applis (`tcp://127.0.0.1:<port>`, MPEG-TS) : le flux
+    /// d'origine d'un flux réseau, sinon le H.264 pleine qualité que le Core encode une fois pour
+    /// toutes (entrée SDI, ST 2110, NDI, mire). Une appli le prend au lieu d'encoder elle-même.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
 }
 
 /// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
@@ -123,6 +129,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         video: Some(base),
         data: None,
         enabled: true,
+        relay: None,
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
@@ -159,6 +166,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
             data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
             enabled: true,
+            relay: None,
         });
     }
     // Les mires : des sources comme les autres (actives quand elles tournent).
@@ -194,6 +202,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             audio: vec![crate::streams::audio_of(&key)],
             data: None,
             enabled: true,
+            relay: None,
         });
     }
     let given = meta::load(&s.data_dir);
@@ -217,6 +226,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             audio: vec![crate::streams::audio_of(key)],
             data: None,
             enabled: true,
+            relay: None,
         });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
@@ -233,6 +243,15 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             if !m.logo.is_empty() {
                 src.logo = Some(m.logo.clone());
             }
+        }
+    }
+    // Le flux encodé de chacune : celui d'origine d'un flux réseau, sinon celui du Core.
+    for src in &mut v {
+        if let Some(id) = src.key.strip_prefix("stream-in/") {
+            src.relay =
+                streams.inputs.iter().find(|i| i.id == id && i.enabled && i.relay && i.relay_port != 0).map(|i| format!("tcp://127.0.0.1:{}", i.relay_port));
+        } else if relay::eligible(src) {
+            src.relay = s.relays.url(&s.data_dir, &src.key);
         }
     }
     // Ce qui est reçu d'abord (ce qu'on vérifie le plus souvent).
@@ -301,6 +320,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 audio,
                 data: None,
                 enabled: true,
+                relay: None,
             }
         })
         .collect()
@@ -349,6 +369,9 @@ pub fn keep_active(app: &Shared) {
         }
         // Inactives : plus reçues (sauf un aperçu demandé dans le Core, qui s'arrête seul).
         a.ondemand.keep_only(|k| all.iter().any(|x| x.key == k && x.enabled));
+        // Un relais à l'écoute pour chaque source qu'une appli peut vouloir encodée.
+        let wanted: Vec<Source> = all.iter().filter(|x| relay::eligible(x)).cloned().collect();
+        a.relays.keep(&a, &wanted);
         std::thread::sleep(std::time::Duration::from_secs(5));
     });
 }

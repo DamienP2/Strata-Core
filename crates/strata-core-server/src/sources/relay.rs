@@ -1,0 +1,719 @@
+//! Le flux H.264 pleine qualité d'une source lue en MXL (entrée SDI, flux ST 2110, source NDI,
+//! mire), encodé UNE fois par le Core et servi à toutes les applis qui le veulent.
+//!
+//! Un flux réseau a déjà son relais (le flux d'origine, tel qu'il arrive : jamais réencodé). Les
+//! autres sources n'existent qu'en images brutes : sans ce relais, chaque appli les encodait pour
+//! elle (LiveCut pour sa boucle, Restream pour son direct), puis redécodait son propre encodage.
+//! Ici le Core le fait pour toutes : l'encodeur part quand une première appli se connecte au port
+//! du relais (`tcp://127.0.0.1:<port>`, MPEG-TS, comme celui des flux réseau) et s'arrête quand la
+//! dernière est partie depuis un moment.
+//!
+//! Les images sont lues une à une, dans l'ordre, deux derrière l'écrivain, chacune avec le son de
+//! son instant : l'encodeur compte le temps en images et en échantillons, le son reste donc sur
+//! son image, et le temps du flux est celui de la source (rien de sauté, rien de compté deux
+//! fois). Une image perdue (le lecteur en retard) est la précédente, répétée ; une source qui
+//! n'écrit plus est sa dernière image, muette, puis abandonnée après 10 s (l'encodeur repart).
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::Write,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+use serde::Serialize;
+use strata_mxl::{AudioReader, Mxl, Uuid, Video, VideoReader};
+
+use super::Source;
+use crate::streams::{fanout::Fanout, ffmpeg};
+
+/// Le premier port des relais des sources (ceux des flux réseau partent de 20000).
+const FIRST_PORT: u16 = 21000;
+const LAST_PORT: u16 = 21999;
+/// Le plafond de débit de l'image (Mb/s) : une qualité constante en dessous.
+const VIDEO_KBPS: u32 = 25_000;
+/// Images de retard sur l'écrivain MXL (le son d'une image est posé juste après elle).
+const LAG_FRAMES: u64 = 2;
+/// Canaux de son au plus (une entrée SDI en porte 16) : par paires, une piste chacune.
+const MAX_CHANNELS: usize = 16;
+/// Plus personne ne lit depuis ce temps : l'encodeur s'arrête.
+const IDLE: Duration = Duration::from_secs(30);
+
+/// Une source qui a un relais encodé par le Core : reçue, avec une image, et sans flux d'origine
+/// à redonner (les flux réseau ont le leur).
+pub fn eligible(src: &Source) -> bool {
+    src.enabled && src.way == "in" && src.video.is_some() && matches!(src.kind, "sdi" | "2110" | "ndi" | "pattern")
+}
+
+/// Où en est le relais d'une source.
+#[derive(Serialize, Clone, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    /// `idle` (personne ne lit), `starting`, `running`, `error`.
+    pub state: &'static str,
+    /// `nvenc` ou `x264`.
+    pub encoder: Option<&'static str>,
+    /// « 1080i50 ».
+    pub format: Option<String>,
+    /// Les applis qui le lisent.
+    pub clients: usize,
+    pub kbps: f64,
+    pub fps: f64,
+    pub error: Option<String>,
+}
+
+struct Run {
+    port: u16,
+    stop: Arc<AtomicBool>,
+    status: Arc<Mutex<Status>>,
+}
+
+/// Les relais en service, et le port de chaque source (gardé d'un démarrage à l'autre : les
+/// applis retrouvent le même).
+#[derive(Default)]
+pub struct Relays {
+    run: Mutex<HashMap<String, Run>>,
+    ports: Mutex<Option<BTreeMap<String, u16>>>,
+    /// NVENC a refusé (pilote, sessions épuisées, entrelacé) : x264 jusqu'au redémarrage.
+    nvenc_failed: Arc<AtomicBool>,
+}
+
+fn ports_path(data_dir: &Path) -> std::path::PathBuf {
+    data_dir.join("relay-ports.json")
+}
+
+impl Relays {
+    /// L'adresse du relais d'une source (son port lui est donné à la première demande).
+    pub fn url(&self, data_dir: &Path, key: &str) -> Option<String> {
+        Some(format!("tcp://127.0.0.1:{}", self.port(data_dir, key)?))
+    }
+
+    fn port(&self, data_dir: &Path, key: &str) -> Option<u16> {
+        let mut g = self.ports.lock().unwrap();
+        let map = g.get_or_insert_with(|| strata_core::files::read_json(&ports_path(data_dir)).unwrap_or_default());
+        if let Some(p) = map.get(key) {
+            return Some(*p);
+        }
+        let port = (FIRST_PORT..=LAST_PORT).find(|p| !map.values().any(|x| x == p))?;
+        map.insert(key.to_string(), port);
+        if let Err(e) = strata_core::files::write_json(&ports_path(data_dir), map, false) {
+            tracing::warn!("relay-ports.json: {e}");
+        }
+        Some(port)
+    }
+
+    pub fn status(&self, key: &str) -> Option<Status> {
+        self.run.lock().unwrap().get(key).map(|r| r.status.lock().unwrap().clone())
+    }
+
+    /// Tient un relais à l'écoute pour chaque source voulue ; les autres s'arrêtent.
+    pub fn keep(&self, app: &crate::state::Shared, wanted: &[Source]) {
+        let mut run = self.run.lock().unwrap();
+        run.retain(|key, r| {
+            let keep = wanted.iter().any(|s| &s.key == key);
+            if !keep {
+                r.stop.store(true, Ordering::Relaxed);
+            }
+            keep
+        });
+        for src in wanted {
+            if run.contains_key(&src.key) {
+                continue;
+            }
+            let Some(port) = self.port(&app.data_dir, &src.key) else { continue };
+            let stop = Arc::new(AtomicBool::new(false));
+            let status = Arc::new(Mutex::new(Status { state: "idle", ..Default::default() }));
+            let (a, key, st, sp, nv) = (app.clone(), src.key.clone(), status.clone(), stop.clone(), self.nvenc_failed.clone());
+            if std::thread::Builder::new().name(format!("relay-{port}")).spawn(move || serve(&a, &key, port, &sp, &st, &nv)).is_ok() {
+                run.insert(src.key.clone(), Run { port, stop, status });
+            }
+        }
+    }
+
+    /// Le port des relais en service (pour l'état).
+    pub fn ports(&self) -> Vec<(String, u16)> {
+        self.run.lock().unwrap().iter().map(|(k, r)| (k.clone(), r.port)).collect()
+    }
+}
+
+/// Change l'état du relais.
+type Setter<'a> = &'a dyn Fn(&dyn Fn(&mut Status));
+
+/// Comment un encodage s'est terminé.
+enum End {
+    Stopped,
+    /// Plus personne ne lit.
+    Idle,
+    /// La source a changé de forme : on repart aussitôt.
+    FormatChanged,
+    Failed(String),
+}
+
+/// Le relais d'une source : à l'écoute tant qu'elle est voulue, encodée tant qu'une appli lit.
+fn serve(app: &crate::state::Shared, key: &str, port: u16, stop: &AtomicBool, status: &Mutex<Status>, nvenc_failed: &AtomicBool) {
+    let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap());
+    let fanout = loop {
+        match Fanout::start(port, key) {
+            Ok(f) => break f,
+            Err(e) => {
+                set(&|s| {
+                    s.state = "error";
+                    s.error = Some(e.clone());
+                });
+                // Le port encore tenu par l'ancien fil (une source coupée puis remise) : il se libère.
+                if pause(stop, Duration::from_secs(2)) {
+                    return;
+                }
+            }
+        }
+    };
+    let mut failures = 0u32;
+    while !stop.load(Ordering::Relaxed) {
+        if fanout.clients() == 0 {
+            set(&|s| {
+                if s.state != "error" {
+                    s.state = "idle";
+                }
+                s.clients = 0;
+                s.kbps = 0.0;
+                s.fps = 0.0;
+            });
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
+        set(&|s| {
+            s.state = "starting";
+            s.error = None;
+        });
+        let nvenc = !nvenc_failed.load(Ordering::Relaxed) && crate::streams::gpu_encoder().is_some_and(|g| g.0 == "nvenc");
+        let started = Instant::now();
+        match encode(app, key, &fanout, nvenc, stop, &set) {
+            End::Stopped => break,
+            End::Idle => {
+                tracing::info!("relay of {key}: nobody reads it any more, the encoder stops");
+                failures = 0;
+            }
+            End::FormatChanged => failures = 0,
+            End::Failed(e) => {
+                if nvenc && started.elapsed() < Duration::from_secs(5) {
+                    tracing::warn!("relay of {key}: NVENC failed ({e}), x264 from now on");
+                    nvenc_failed.store(true, Ordering::Relaxed);
+                    continue;
+                }
+                failures += 1;
+                tracing::warn!("relay of {key}: {e}");
+                set(&|s| {
+                    s.state = "error";
+                    s.error = Some(e.clone());
+                });
+                if pause(stop, Duration::from_secs((1 << failures.min(4)) as u64)) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Attend ; vrai si l'arrêt est demandé entre-temps.
+fn pause(stop: &AtomicBool, d: Duration) -> bool {
+    let end = Instant::now() + d;
+    while Instant::now() < end {
+        if stop.load(Ordering::Relaxed) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    stop.load(Ordering::Relaxed)
+}
+
+/// La source ouverte en MXL, dans la forme qu'elle a.
+struct Open {
+    label: String,
+    video: Video,
+    /// Les canaux encodés (2, muets, pour une source sans son).
+    channels: usize,
+    silent: bool,
+    mxl: Arc<Mxl>,
+    vid: Uuid,
+    aids: Vec<Uuid>,
+    vreader: VideoReader,
+    areaders: Vec<Option<AudioReader>>,
+}
+
+/// Trouve la source et attend son image (8 s ; une source reçue à la demande est demandée d'abord).
+fn open(app: &crate::state::Shared, key: &str) -> Result<Open, String> {
+    let source = super::sources(app).into_iter().find(|s| s.key == key && s.enabled).ok_or("this source is off or gone")?;
+    super::keep_receiving(app, &source);
+    let mxl = crate::hardware::mxl_of(app).ok_or("MXL is not available on this server")?;
+    let vid = super::flow_of(source.video.as_deref().ok_or("this source has no picture")?);
+    let aids: Vec<Uuid> = source.audio.iter().map(|a| super::flow_of(a)).collect();
+    let start = Instant::now();
+    let vreader = loop {
+        if mxl.is_active(vid) {
+            if let Ok(r) = mxl.video_reader(vid) {
+                if r.head().is_some() {
+                    break r;
+                }
+            }
+        }
+        if start.elapsed() > Duration::from_secs(8) {
+            return Err("nothing received from this source".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    // Son son arrive un instant après son image (créé au premier son reçu) : attendu quelques
+    // secondes, sinon l'encodage partirait muet et repartirait dès que le son est là.
+    let wait = Instant::now();
+    while !aids.is_empty() && !aids.iter().any(|id| mxl.is_active(*id)) && wait.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let areaders: Vec<Option<AudioReader>> = aids.iter().map(|id| mxl.is_active(*id).then(|| mxl.audio_reader(*id).ok()).flatten()).collect();
+    let total: usize = areaders.iter().flatten().map(|r| r.channels).sum();
+    let silent = total == 0;
+    Ok(Open {
+        label: source.label,
+        video: vreader.video,
+        channels: if silent { 2 } else { total.min(MAX_CHANNELS) },
+        silent,
+        mxl,
+        vid,
+        aids,
+        vreader,
+        areaders,
+    })
+}
+
+/// La ligne de commande de l'encodeur : v210 sur stdin, float32 sur le fd 3, un MPEG-TS vers le
+/// port interne du relais. L'entrelacement est gardé ; chaque paire de canaux est une piste.
+pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, internal: u16) -> Vec<String> {
+    let s = |x: &[&str]| x.iter().map(|y| y.to_string()).collect::<Vec<String>>();
+    // Des entrées brutes dont la forme est donnée : rien à analyser (sinon ffmpeg lit des Mo de
+    // son avant de partir pendant que l'image attend, et tout se bloque).
+    let mut a = s(&["-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-f", "v210", "-video_size"]);
+    a.push(format!("{}x{}", v.width, v.height));
+    a.extend(["-framerate".to_string(), format!("{}/{}", v.rate.0, v.rate.1.max(1))]);
+    a.extend(s(&["-i", "pipe:0"]));
+    let n = channels.max(1);
+    a.extend(s(&[
+        "-probesize",
+        "32",
+        "-analyzeduration",
+        "0",
+        "-thread_queue_size",
+        "1024",
+        "-f",
+        "f32le",
+        "-ar",
+        "48000",
+        "-ac",
+        &n.to_string(),
+        "-i",
+        "pipe:3",
+    ]));
+    let vf = if v.interlaced { "setfield=tff,format=yuv420p" } else { "format=yuv420p" };
+    // Une image clé par seconde : une appli qui se connecte a une image en une seconde au plus.
+    let gop = ((v.rate.0 as f64 / v.rate.1.max(1) as f64).round() as u32).clamp(1, 120);
+    a.extend(s(&["-filter_threads", "1", "-map", "0:v", "-vf", vf]));
+    let (k, buf) = (format!("{VIDEO_KBPS}k"), format!("{}k", VIDEO_KBPS * 2));
+    if nvenc {
+        // Le GPU : les processeurs sont laissés. Qualité constante (≈ CRF 20 de x264) sous le plafond.
+        a.extend(s(&[
+            "-c:v",
+            "h264_nvenc",
+            "-threads",
+            "2",
+            "-preset",
+            "p4",
+            "-profile:v",
+            "high",
+            "-rc",
+            "vbr",
+            "-cq",
+            "21",
+            "-b:v",
+            "0",
+            "-maxrate",
+            &k,
+            "-bufsize",
+            &buf,
+        ]));
+    } else {
+        let threads = crate::streams::engine::encode_threads("x264").to_string();
+        a.extend(s(&["-c:v", "libx264", "-threads", &threads, "-preset", "superfast", "-crf", "20", "-maxrate", &k, "-bufsize", &buf]));
+    }
+    a.extend(s(&["-g", &gop.to_string(), "-keyint_min", &gop.to_string(), "-sc_threshold", "0"]));
+    if v.interlaced {
+        a.extend(s(&["-flags", "+ildct+ilme", "-top", "1"]));
+    }
+    // Les en-têtes avant chaque image clé : une appli prend le flux en route.
+    a.extend(s(&["-bsf:v", "dump_extra=freq=keyframe"]));
+    if n >= 2 {
+        let graph: Vec<String> = (0..n / 2).map(|k| format!("[1:a]pan=stereo|c0=c{}|c1=c{}[a{k}]", 2 * k, 2 * k + 1)).collect();
+        a.extend(s(&["-filter_complex", &graph.join(";")]));
+        for k in 0..n / 2 {
+            a.extend(s(&["-map", &format!("[a{k}]")]));
+        }
+    } else {
+        a.extend(s(&["-map", "1:a"]));
+    }
+    a.extend(s(&["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1"]));
+    a.push(format!("udp://127.0.0.1:{internal}?pkt_size=1316"));
+    a
+}
+
+/// Une image noire v210.
+fn black(v: &Video) -> Vec<u8> {
+    let stride = strata_mxl::v210_stride(v.width);
+    let uyvy: Vec<u8> = (0..v.width as usize * 2).map(|i| if i % 2 == 0 { 128 } else { 16 }).collect();
+    let mut line = vec![0u8; stride];
+    strata_mxl::uyvy_to_v210(&uyvy, &mut line, v.width as usize);
+    line.repeat(v.height as usize)
+}
+
+fn format_name(v: &Video) -> String {
+    let fps = v.rate.0 as f64 / v.rate.1.max(1) as f64;
+    let shown = if v.interlaced { fps * 2.0 } else { fps };
+    format!("{}{}{}", v.height, if v.interlaced { "i" } else { "p" }, (shown * 100.0).round() / 100.0)
+}
+
+/// Un fil qui écrit dans un tube de ffmpeg ce qu'il reçoit (jusqu'à la fin du canal, ou le tube
+/// cassé : l'encodeur s'est arrêté).
+fn writer(mut w: impl Write + Send + 'static, rx: mpsc::Receiver<Arc<Vec<u8>>>, broken: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        for buf in rx {
+            if w.write_all(buf.as_slice()).is_err() {
+                broken.store(true, Ordering::Relaxed);
+                return;
+            }
+        }
+    });
+}
+
+/// Encode la source vers le relais tant qu'une appli lit.
+fn encode(app: &crate::state::Shared, key: &str, fanout: &Fanout, nvenc: bool, stop: &AtomicBool, set: Setter) -> End {
+    let mut r = match open(app, key) {
+        Ok(r) => r,
+        Err(e) => return End::Failed(e),
+    };
+    let v = r.video;
+    let mut p = match ffmpeg::spawn(&encoder_args(&v, r.channels, nvenc, fanout.internal), true, false, ffmpeg::Fd3::Write) {
+        Ok(p) => p,
+        Err(e) => return End::Failed(e),
+    };
+    let (Some(stdin), Some(fd3)) = (p.child.stdin.take(), p.fd3.take()) else {
+        p.stop();
+        return End::Failed("no encoder input".into());
+    };
+    tracing::info!(
+        "relay of {key}: encoding {} with {} ({} sound channel(s))",
+        format_name(&v),
+        if nvenc { "NVENC" } else { "x264" },
+        if r.silent { 0 } else { r.channels }
+    );
+    set(&|s| {
+        s.encoder = Some(if nvenc { "nvenc" } else { "x264" });
+        s.format = Some(format_name(&v));
+    });
+    let broken = Arc::new(AtomicBool::new(false));
+    // Une seconde d'images et de son d'avance sur l'encodeur : un moment de charge est absorbé.
+    let (vtx, vrx) = mpsc::sync_channel::<Arc<Vec<u8>>>(25);
+    let (atx, arx) = mpsc::sync_channel::<Arc<Vec<u8>>>(250);
+    writer(stdin, vrx, broken.clone());
+    writer(fd3, arx, broken.clone());
+    let end = pump(app, key, &mut r, fanout, &mut p, &vtx, &atx, &broken, stop, set);
+    drop(vtx);
+    drop(atx);
+    p.stop();
+    end
+}
+
+/// Passe les images et le son de la source à l'encodeur, jusqu'à l'arrêt, la fin de l'encodeur, la
+/// perte de la source, son changement de forme, ou le départ de la dernière appli.
+#[allow(clippy::too_many_arguments)]
+fn pump(
+    app: &crate::state::Shared,
+    key: &str,
+    r: &mut Open,
+    fanout: &Fanout,
+    p: &mut ffmpeg::Proc,
+    vtx: &mpsc::SyncSender<Arc<Vec<u8>>>,
+    atx: &mpsc::SyncSender<Arc<Vec<u8>>>,
+    broken: &AtomicBool,
+    stop: &AtomicBool,
+    set: Setter,
+) -> End {
+    let v = r.video;
+    let per: u64 = if v.interlaced { 2 } else { 1 };
+    let (gn, gd) = r.vreader.grain_rate();
+    let second = (gn / gd.max(1)).max(1);
+    // L'instant d'un grain, en échantillons à 48 kHz (là où le Core a posé son son).
+    let at = |g: u64| (g as u128 * 48_000 * gd as u128 / gn.max(1) as u128) as u64;
+    let ch = r.channels;
+    // L'image envoyée en dernier (partagée avec le fil d'écriture : pas de copie de 5 Mo par
+    // image), et quelques tampons lus tour à tour.
+    let mut picture = Arc::new(black(&v));
+    let mut pool: Vec<Arc<Vec<u8>>> = Vec::new();
+    let mut pcm = Vec::new();
+    let mut next: Option<u64> = None;
+    let mut last_written = Instant::now();
+    let mut last_head: Option<u64> = None;
+    // L'écrivain arrêté : l'heure de la prochaine image tenue (notre horloge).
+    let mut next_held: Option<Instant> = None;
+    let frame = Duration::from_secs_f64(per as f64 * gd as f64 / gn.max(1) as f64);
+    let mut checked = Instant::now();
+    let mut asked = Instant::now();
+    let mut last_client = Instant::now();
+    let (mut repeated, mut silent, mut resynced) = (0u64, 0u64, 0u64);
+    let mut last_report = Instant::now();
+    let failed = |p: &ffmpeg::Proc| End::Failed(p.log.lock().unwrap().last_error().unwrap_or_else(|| "the encoder stopped".into()));
+    // Vers un fil d'écriture, en attendant la place (rien n'est jeté : une image et son son vont ensemble).
+    let send = |tx: &mpsc::SyncSender<Arc<Vec<u8>>>, mut item: Arc<Vec<u8>>| -> bool {
+        loop {
+            match tx.try_send(item) {
+                Ok(()) => return true,
+                Err(mpsc::TrySendError::Disconnected(_)) => return false,
+                Err(mpsc::TrySendError::Full(back)) => {
+                    if stop.load(Ordering::Relaxed) || broken.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    item = back;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    };
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return End::Stopped;
+        }
+        if broken.load(Ordering::Relaxed) || !p.running() {
+            return failed(p);
+        }
+        // Deux fois par seconde : les lecteurs, les flux recréés (une autre forme, la source revenue).
+        if checked.elapsed() >= Duration::from_millis(500) {
+            checked = Instant::now();
+            let clients = fanout.clients();
+            if clients > 0 {
+                last_client = Instant::now();
+            } else if last_client.elapsed() > IDLE {
+                return End::Idle;
+            }
+            let log = p.log.lock().unwrap().clone();
+            set(&|s| {
+                s.state = "running";
+                s.clients = clients;
+                s.kbps = log.num("bitrate").unwrap_or(0.0);
+                s.fps = log.num("fps").unwrap_or(0.0);
+                s.error = None;
+            });
+            // Une source reçue à la demande (NDI) reste demandée tant qu'on l'encode.
+            if asked.elapsed() > Duration::from_secs(5) {
+                asked = Instant::now();
+                match super::sources(app).into_iter().find(|s| s.key == key && s.enabled) {
+                    Some(src) => super::keep_receiving(app, &src),
+                    None => return End::Failed("this source is off or gone".into()),
+                }
+            }
+            if !r.mxl.is_active(r.vid) || r.mxl.stale(r.vid, r.vreader.stamp) {
+                if let Some(now) = r.mxl.video_of(r.vid) {
+                    if now != v {
+                        return End::FormatChanged;
+                    }
+                    if let Ok(nr) = r.mxl.video_reader(r.vid) {
+                        r.vreader = nr;
+                    }
+                }
+            }
+            for (i, id) in r.aids.iter().enumerate() {
+                if !r.mxl.is_active(*id) {
+                    r.areaders[i] = None;
+                } else if r.areaders[i].as_ref().is_none_or(|a| r.mxl.stale(*id, a.stamp)) {
+                    r.areaders[i] = r.mxl.audio_reader(*id).ok();
+                }
+            }
+            let total: usize = r.areaders.iter().flatten().map(|a| a.channels).sum();
+            // Du son finalement, ou d'autres canaux : l'encodage repart avec.
+            if (r.silent && total > 0) || (!r.silent && total.min(MAX_CHANNELS) > ch) {
+                return End::FormatChanged;
+            }
+            if last_report.elapsed() > Duration::from_secs(60) {
+                last_report = Instant::now();
+                if repeated + silent + resynced > 0 {
+                    tracing::warn!(
+                        "relay of {}: the last minute, {repeated} picture(s) gone before they were read (the one before repeated), {silent} without their sound in time (silence), {resynced} jump(s) back onto the writer",
+                        r.label
+                    );
+                }
+                (repeated, silent, resynced) = (0, 0, 0);
+            }
+        }
+        let Some(head) = r.vreader.head() else {
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        };
+        if last_head != Some(head) {
+            last_head = Some(head);
+            last_written = Instant::now();
+        }
+        // Le temps du flux est celui de la source : une image et son son par grain, grain après
+        // grain, au rythme de l'écrivain. Recalé sur lui seulement au départ ou sur une vraie
+        // rupture (plus d'une seconde d'écart : la source est repartie ailleurs).
+        let lead = |h: u64| h.saturating_sub(per * LAG_FRAMES) / per * per;
+        // L'écrivain écrit (sa tête avance), ou il s'est arrêté depuis plus de trois images.
+        let alive = last_written.elapsed() < frame * (LAG_FRAMES as u32 + 3);
+        let g = match next {
+            Some(g) if g + second < head || (alive && g > head + second) => {
+                resynced += 1;
+                lead(head)
+            }
+            Some(g) => g,
+            None => lead(head),
+        };
+        next = Some(g);
+        // Le grain et les suivants sont écrits ; ou l'écrivain s'est arrêté : la dernière image
+        // continue, muette, une par durée d'image à notre horloge (aucun temps perdu ni compté deux fois).
+        let written = head >= g + per * LAG_FRAMES;
+        let stalled = if written || alive {
+            next_held = None;
+            false
+        } else {
+            let due = *next_held.get_or_insert_with(Instant::now);
+            if Instant::now() >= due {
+                next_held = Some(due + frame);
+                true
+            } else {
+                false
+            }
+        };
+        if last_written.elapsed() > Duration::from_secs(10) {
+            return End::Failed("the source sends no more pictures".into());
+        }
+        if !written && !stalled {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        let (a0, a1) = (at(g), at(g + per));
+        // Son son : attendu jusqu'à quatre images de plus (un son qui vient par paquets) plutôt
+        // que remplacé par du silence.
+        let behind = r.areaders.iter().flatten().filter_map(|a| a.written()).min().is_some_and(|w| w + 1 < a1);
+        if written && behind && head < g + per * (LAG_FRAMES + 4) {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        if written {
+            // Un tampon libre (aucun tant que l'encodeur les tient tous : un de plus, jusqu'à la
+            // taille du canal et les deux lus et tenus).
+            if !pool.iter().any(|b| Arc::strong_count(b) == 1) && pool.len() < 28 {
+                pool.push(Arc::new(Vec::new()));
+            }
+            let got = match pool.iter_mut().find(|b| Arc::strong_count(b) == 1) {
+                Some(b) => {
+                    let buf = Arc::get_mut(b).expect("only owner");
+                    if r.vreader.grain_into(g, buf) {
+                        picture = b.clone();
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            };
+            if !got {
+                // Partie de MXL avant d'être lue : la précédente, avec le son de cet instant.
+                repeated += 1;
+            }
+        }
+        // Chaque flux de son côte à côte, de l'instant du grain au suivant.
+        let n = (a1 - a0) as usize;
+        let mut frame_pcm = vec![0f32; n * ch];
+        let mut base = 0;
+        let mut missing = false;
+        for a in r.areaders.iter().flatten() {
+            if base >= ch {
+                break;
+            }
+            let take = a.channels.min(ch - base);
+            if written && a.read_at(a0, n, &mut pcm) {
+                for k in 0..n {
+                    frame_pcm[k * ch + base..k * ch + base + take].copy_from_slice(&pcm[k * a.channels..k * a.channels + take]);
+                }
+            } else {
+                missing = true;
+            }
+            base += a.channels;
+        }
+        if written && missing {
+            silent += 1;
+        }
+        let mut bytes = Vec::with_capacity(n * ch * 4);
+        for x in &frame_pcm {
+            bytes.extend_from_slice(&x.to_le_bytes());
+        }
+        if !send(vtx, picture.clone()) || !send(atx, Arc::new(bytes)) {
+            return if stop.load(Ordering::Relaxed) { End::Stopped } else { failed(p) };
+        }
+        next = Some(g + per);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video(interlaced: bool) -> Video {
+        Video { width: 1920, height: 1080, rate: (25, 1), interlaced }
+    }
+
+    #[test]
+    fn the_encoder_keeps_the_source_as_it_is() {
+        let a = encoder_args(&video(true), 4, false, 40000).join(" ");
+        assert!(a.starts_with("-probesize 32 -analyzeduration 0 -thread_queue_size 64 -f v210 -video_size 1920x1080 -framerate 25/1 -i pipe:0"), "{a}");
+        // Entrelacé gardé, qualité constante sous le plafond, une image clé par seconde.
+        assert!(a.contains("-vf setfield=tff,format=yuv420p -c:v libx264"), "{a}");
+        assert!(a.contains("-crf 20 -maxrate 25000k -bufsize 50000k -g 25 -keyint_min 25 -sc_threshold 0 -flags +ildct+ilme -top 1"), "{a}");
+        // Deux paires : deux pistes.
+        assert!(a.contains("[1:a]pan=stereo|c0=c0|c1=c1[a0];[1:a]pan=stereo|c0=c2|c1=c3[a1] -map [a0] -map [a1]"), "{a}");
+        assert!(a.ends_with("-f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40000?pkt_size=1316"), "{a}");
+        let n = encoder_args(&video(false), 2, true, 40000).join(" ");
+        assert!(n.contains("-vf format=yuv420p -c:v h264_nvenc -threads 2 -preset p4") && !n.contains("libx264") && !n.contains("ildct"), "{n}");
+    }
+
+    #[test]
+    fn each_source_keeps_its_port() {
+        let dir = std::env::temp_dir().join(format!("strata-relay-ports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = Relays::default();
+        let a = r.url(&dir, "sdi/A/1").unwrap();
+        let b = r.url(&dir, "pattern/bars").unwrap();
+        assert_eq!((a.as_str(), b.as_str()), ("tcp://127.0.0.1:21000", "tcp://127.0.0.1:21001"));
+        // Relu du fichier : les mêmes.
+        let again = Relays::default();
+        assert_eq!(again.url(&dir, "pattern/bars").unwrap(), b);
+        assert_eq!(again.url(&dir, "sdi/A/1").unwrap(), a);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_received_pictures_without_a_stream_of_their_own() {
+        let src = |kind: &'static str, way: &'static str, video: bool, enabled: bool| Source {
+            key: "k".into(),
+            label: "k".into(),
+            name: "k".into(),
+            logo: None,
+            kind,
+            way,
+            video: video.then(|| "v".to_string()),
+            audio: vec![],
+            data: None,
+            enabled,
+            relay: None,
+        };
+        assert!(eligible(&src("sdi", "in", true, true)) && eligible(&src("pattern", "in", true, true)) && eligible(&src("ndi", "in", true, true)));
+        assert!(!eligible(&src("stream", "in", true, true)), "a network stream has its own relay");
+        assert!(!eligible(&src("sdi", "out", true, true)) && !eligible(&src("audio", "in", false, true)) && !eligible(&src("sdi", "in", true, false)));
+    }
+}
