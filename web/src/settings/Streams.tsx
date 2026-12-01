@@ -455,6 +455,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
               return (
                 <Tile
                   key={x.id}
+                  source={x.id ? `stream-in/${x.id}` : undefined}
                   pic={<Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} />}
                   head={
                     <>

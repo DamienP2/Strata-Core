@@ -208,6 +208,7 @@ function NdiSources() {
             return (
               <Tile
                 key={name}
+                source={`ndi-in/${name}`}
                 pic={<Preview src={`/api/hardware/ndi/${enc(name)}/preview.jpg`} on empty={t('No picture')} />}
                 head={<strong>{m ? m[2] : name}</strong>}
                 sub={m ? m[1] : undefined}

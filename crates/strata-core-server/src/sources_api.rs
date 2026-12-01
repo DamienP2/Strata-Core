@@ -8,7 +8,7 @@
 use axum::{
     extract::{ConnectInfo, Query, State},
     http::{HeaderMap, StatusCode},
-    routing::get,
+    routing::{get, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -16,14 +16,14 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 
 use crate::{
-    api::{blocking, ApiResult},
-    auth::MaybeUser,
+    api::{bad, blocking, require, ApiResult},
+    auth::{CurrentUser, MaybeUser},
     guard, sources,
     state::Shared,
 };
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/sources", get(list)).route("/api/sources/status", get(status))
+    Router::new().route("/api/sources", get(list)).route("/api/sources/status", get(status)).route("/api/sources/meta", put(set_meta))
 }
 
 fn allowed(peer: SocketAddr, headers: &HeaderMap, admin: bool) -> ApiResult<()> {
@@ -93,4 +93,22 @@ async fn status(
     })
     .await??;
     Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct GiveMeta {
+    key: String,
+    #[serde(flatten)]
+    meta: sources::meta::Meta,
+}
+
+/// Donne un libellé et un logo à une source (un administrateur) : les applis les reprennent.
+async fn set_meta(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g): Json<GiveMeta>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    if g.key.is_empty() || g.key.len() > 512 {
+        return Err(bad("no source"));
+    }
+    let s2 = s.clone();
+    blocking(move || sources::meta::set(&s2.data_dir, &g.key, g.meta).map_err(bad)).await??;
+    Ok(Json(json!({ "ok": true })))
 }

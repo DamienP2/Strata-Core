@@ -1,6 +1,7 @@
 //! Les sources du serveur, pour les applis (`/api/sources`, voir sources_api.rs) : ce qu'on peut
 //! lire en MXL, la réception à la demande des sources NDI et AES67 du réseau, et l'état IP d'un
 //! flux ST 2110. La sonde et le générateur de mire sont dans l'appli Strata Probe.
+pub mod meta;
 pub mod ondemand;
 
 use serde::Serialize;
@@ -16,7 +17,13 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     pub key: String,
+    /// Le libellé donné dans le Core, sinon son nom d'origine.
     pub label: String,
+    /// Son nom d'origine (la carte et le connecteur, le nom du flux…).
+    pub name: String,
+    /// Le logo donné dans le Core (`data:image/…`), s'il y en a un.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
     /// `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `mxl`.
     pub kind: &'static str,
     /// Reçue (`in`) ou envoyée (`out`).
@@ -41,7 +48,9 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     let mut v = Vec::new();
     let plain = |key: String, label: String, kind: &'static str, way: &'static str, base: String| Source {
         key,
+        name: label.clone(),
         label,
+        logo: None,
         kind,
         way,
         audio: vec![crate::streams::audio_of(&base)],
@@ -70,7 +79,9 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
         v.push(Source {
             key: format!("2110{}/{g}", if dir == Direction::Input { "in" } else { "out" }),
+            name: label.clone(),
             label,
+            logo: None,
             kind: if video.is_some() { "2110" } else { "audio" },
             way: if dir == Direction::Input { "in" } else { "out" },
             video: video.map(|x| format!("2110/{}", x.id)),
@@ -96,10 +107,32 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     for h in s.sap.heard().into_iter().filter(|h| h.channels.is_some() && !h.group.is_empty()) {
         let key = format!("aes67/{}:{}", h.group, h.port);
         let label = if h.name.is_empty() { format!("{}:{}", h.group, h.port) } else { h.name.clone() };
-        v.push(Source { key: key.clone(), label, kind: "audio", way: "in", video: None, audio: vec![crate::streams::audio_of(&key)], data: None });
+        v.push(Source {
+            key: key.clone(),
+            name: label.clone(),
+            label,
+            logo: None,
+            kind: "audio",
+            way: "in",
+            video: None,
+            audio: vec![crate::streams::audio_of(&key)],
+            data: None,
+        });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
     v.extend(app_flows(s, &v));
+    // Le libellé et le logo donnés dans le Core.
+    let given = meta::load(&s.data_dir);
+    for src in &mut v {
+        if let Some(m) = given.get(&src.key) {
+            if !m.label.is_empty() {
+                src.label = m.label.clone();
+            }
+            if !m.logo.is_empty() {
+                src.logo = Some(m.logo.clone());
+            }
+        }
+    }
     // Ce qui est reçu d'abord (ce qu'on vérifie le plus souvent).
     v.sort_by_key(|s| s.way != "in");
     v
@@ -152,7 +185,9 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
             let first = video.clone().or_else(|| audio.first().cloned()).unwrap_or_default();
             Source {
                 key: format!("mxl/{}", first.trim_start_matches("uuid:")),
+                name: label.clone(),
                 label,
+                logo: None,
                 kind: if video.is_some() { "mxl" } else { "audio" },
                 way: "app",
                 video,

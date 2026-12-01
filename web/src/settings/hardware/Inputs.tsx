@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Cable, MonitorUp } from 'lucide-react';
 import { Badge, Card, t } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
+import { SourceIdentity } from '../SourceIdentity';
 import { friendly } from '../../errors';
 import type { HwConfig } from './store';
 
@@ -125,10 +126,19 @@ function Apps({ label, none, names }: { label: string; none: string; names: stri
   );
 }
 
-export function Tile({ head, sub, pic, error, foot }: { head: ReactNode; sub?: string; pic: ReactNode; error?: string | null; foot: ReactNode }) {
+export function Tile({ head, sub, pic, error, foot, source }: {
+  head: ReactNode;
+  sub?: string;
+  pic: ReactNode;
+  error?: string | null;
+  foot: ReactNode;
+  /** La clé de la source (`sdi/…`, `stream-in/…`) : son libellé et son logo pour les applis. */
+  source?: string;
+}) {
   return (
     <div className="core-input">
       {pic}
+      {source && <SourceIdentity k={source} />}
       <div className="core-input-head">{head}</div>
       {sub && <div className="st-muted core-input-card">{sub}</div>}
       {error && <div className="core-warn">{friendly(error)}</div>}
@@ -180,18 +190,8 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
       }
       sub={wire ? card : undefined}
       error={i.error}
-      foot={
-        i.mxlFlow ? (
-          <div className="core-input-readers">
-            <span className="core-input-app">MXL</span>
-            <span className="st-muted st-mono core-input-flow" title={i.mxlFlow}>
-              {i.mxlFlow}
-            </span>
-          </div>
-        ) : (
-          <Apps label={t('Read by')} none={t('No app reads it')} names={[...new Set(i.readers.map((r) => r.name || r.app || t('a program')))]} />
-        )
-      }
+      source={`sdi/${i.card}/${i.connector}`}
+      foot={<Apps label={t('Read by')} none={t('No app reads it')} names={[...new Set(i.readers.map((r) => r.name || r.app || t('a program')))]} />}
     />
   );
 }

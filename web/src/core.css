@@ -675,3 +675,12 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-chip-x button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 50%; }
 .core-chip-x button:hover { background: var(--panel-3); }
 .core-apphead + .core-ptabs { margin-top: 16px; }
+
+/* Le libellé et le logo d'une source (repris par les applis) */
+.core-src-id { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 0 2px; border-bottom: 1px solid var(--line); }
+.core-src-id b { font-size: 12.5px; color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-src-id small { display: block; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-src-id .st-grow { min-width: 0; }
+.core-src-logo { flex: none; border-radius: 7px; object-fit: contain; background: #fff; }
+.core-src-logo.empty { display: grid; place-items: center; background: var(--panel-3); color: var(--text-3); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; }
+.core-src-logo-pick { align-items: center; gap: 12px; }
