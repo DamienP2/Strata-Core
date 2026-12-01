@@ -535,13 +535,11 @@ l'appli, le lien « Réglages » (administrateurs seulement) renvoie à `<Core>/
 sources, destinations, disques, serveurs de stockage, garde-fou des ressources), l'appli ne le refait
 pas : elle le **déclare** dans sa fiche, le Core le règle et le lui transmet.
 
-Le menu d'une appli dans le Core : **Vue d'ensemble**, **Accès et droits**, **Stockage** (si elle
+Le menu d'une appli dans le Core : **Vue d'ensemble**, **Droits**, **Accès**, **Stockage** (si elle
 déclare des espaces ou des envois), puis **ses sections à elle** (qu'elle décrit).
 
 ### Accès et droits : `[[rights]]`, `[scopes]`
 
-# ou, pour toute l'appli (pas par groupe) :
-# app_sources = true   # ses sources se choisissent dans son onglet Accès du Core
 ```toml
 [[rights]]
 id = "clips.create"     # minuscules, chiffres, . - _
@@ -550,10 +548,14 @@ name = "Créer des clips"
 default = true          # donné à tous les groupes tant qu'on n'a rien réglé
 
 [scopes]
-sources = true          # ses droits peuvent être limités par source du Core
+sources = true          # ses droits peuvent être limités par source du Core, groupe par groupe
+# ou, pour toute l'appli (pas par groupe) :
+# app_sources = true    # ses sources se choisissent dans son onglet Accès du Core
 ```
 
-Le Core montre une grille groupes × droits, et (avec `sources`) une grille groupes × sources. Sur
+Le Core montre, groupe par groupe, les droits (onglet Droits) et l'accès à l'appli et (avec
+`sources`) ses sources (onglet Accès) ; avec `app_sources`, une seule liste de sources pour toute
+l'appli, qui ne voit alors que celles-là dans `/api/sources`. Sur
 chaque requête relayée :
 
 - `X-Strata-Rights` : les droits de la personne dans cette appli, séparés par des virgules
