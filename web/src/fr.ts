@@ -1676,4 +1676,5 @@ export const fr: Record<string, string> = {
   'No network destination yet: add one in Destinations › Network streams.': 'Pas encore de destination réseau\u00a0: ajoutez-en une dans Destinations › Flux réseau.',
   Usable: 'Utilisable',
   '+ Add a source': '+ Ajouter une source',
+  lines: 'lignes',
 };

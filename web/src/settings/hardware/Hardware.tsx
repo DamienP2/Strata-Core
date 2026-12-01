@@ -1,7 +1,7 @@
 // Réglages › Matériel : Cartes SDI, NDI, ST 2110, Réseau, Horloge. Les réglages sont partagés par
 // les cinq pages (store.ts) et enregistrés d'un coup.
-import { Suspense, lazy, useEffect, useState } from 'react';
-import { Activity, Cable, Clock, Gauge, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Cable, Gauge, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, Field, FieldGrid, InfoTip, Modal, NumberField, PageHead, Segmented, Switch, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
 import { navigate } from '../../router';
 import { api, movedTo } from '../../api';
@@ -67,54 +67,42 @@ function profileLabel(p: string, perPair: boolean): string {
 }
 
 /** Le mode des connecteurs d'une carte (profils Desktop Video) : chacun à part, ou par paires
- *  (une entrée et sa sortie). Un choix par profil, avec son dessin. */
+ *  (une entrée et sa sortie). */
 function DuplexChoice({ d }: { d: DetectedCard }) {
   const [busy, setBusy] = useState(false);
   if (d.profiles.length < 2 || !d.profile) return null;
   const perPair = !/8k/i.test(d.modelName);
   const order = ['4dhd', '2dhd', '1dhd', '2dfd', '1dfd'];
   const profiles = [...d.profiles].sort((a, b) => order.indexOf(a) - order.indexOf(b));
-  const pick = async (p: string) => {
-    if (p === d.profile || busy) return;
-    const ok = await confirmDialog({
-      title: t('Change the connector mode?'),
-      message: t('The captures of this card stop for a few seconds. In pairs, each pair is one input and its output (loop-through, or fill and key): the second connector of a pair can no longer be an input.'),
-      confirm: t('Change'),
-    });
-    if (!ok) return;
-    setBusy(true);
-    try {
-      await api('POST', '/api/hardware/decklink/profile', { card: d.id, profile: p });
-      await loadHw();
-      toast(t('Connector mode changed'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setBusy(false);
+  const several = (k: string) => profiles.filter((p) => p.endsWith(k)).length > 1;
+  const label = (p: string) => {
+    const pairs = p.endsWith('dfd');
+    // Le nom court ; le détail seulement quand deux modes du même genre existent (8K Pro).
+    return several(pairs ? 'dfd' : 'dhd') ? profileLabel(p, perPair) : pairs ? t('In pairs') : t('Independent');
   };
   return (
-    <div className="core-sdi-choices" role="radiogroup" aria-label={t('Connector layout')}>
-      {profiles.map((p) => {
-        const pairs = p.endsWith('dfd');
-        const on = p === d.profile;
-        return (
-          <button key={p} type="button" role="radio" aria-checked={on} className={`core-sdi-choice${on ? ' on' : ''}`} disabled={busy} onClick={() => void pick(p)}>
-            <b>{pairs ? t('In pairs') : t('Independent')}</b>
-            <svg width="120" height="22" viewBox="0 0 200 34" aria-hidden="true">
-              {pairs ? (
-                <>
-                  <g fill="none" stroke="currentColor"><rect x="8" y="5" width="74" height="24" rx="12" /><rect x="108" y="5" width="74" height="24" rx="12" /></g>
-                  <g fill="currentColor"><circle cx="24" cy="17" r="8" /><circle cx="66" cy="17" r="8" /><circle cx="124" cy="17" r="8" /><circle cx="166" cy="17" r="8" /></g>
-                </>
-              ) : (
-                <g fill="currentColor"><circle cx="20" cy="17" r="9" /><circle cx="70" cy="17" r="9" /><circle cx="120" cy="17" r="9" /><circle cx="170" cy="17" r="9" /></g>
-              )}
-            </svg>
-            {profileLabel(p, perPair) !== (pairs ? t('In pairs') : t('Independent')) && <small>{profileLabel(p, perPair)}</small>}
-          </button>
-        );
-      })}
-    </div>
+    <Segmented<string>
+      value={d.profile}
+      options={profiles.map((p) => ({ value: p, label: label(p), disabled: busy }))}
+      onChange={async (p) => {
+        if (p === d.profile || busy) return;
+        const ok = await confirmDialog({
+          title: t('Change the connector mode?'),
+          message: t('The captures of this card stop for a few seconds. In pairs, each pair is one input and its output (loop-through, or fill and key): the second connector of a pair can no longer be an input.'),
+          confirm: t('Change'),
+        });
+        if (!ok) return;
+        setBusy(true);
+        try {
+          await api('POST', '/api/hardware/decklink/profile', { card: d.id, profile: p });
+          await loadHw();
+          toast(t('Connector mode changed'));
+        } catch (e) {
+          toast(friendly(e), 'error');
+        }
+        setBusy(false);
+      }}
+    />
   );
 }
 
@@ -181,22 +169,6 @@ interface RefState {
   jitter: number[];
 }
 
-/** La forme d'une référence (tri-level ou black burst) sur 380 × 110, décalée de `phase`. */
-function refShape(kind: RefState['kind'], phase: number): string {
-  const pts: string[] = [];
-  for (let x = 0; x <= 380; x += 2) {
-    const u = (((x + phase) % 127) + 127) % 127;
-    let y = 55;
-    if (kind === 'triLevel') {
-      if (u >= 60 && u < 70) y = 85;
-      else if (u >= 70 && u < 80) y = 25;
-    } else if (u >= 55 && u < 75) y = 92;
-    else if (u >= 80 && u < 92) y = 55 + 14 * Math.sin((u - 80) * 2.2);
-    pts.push(`${x},${y.toFixed(1)}`);
-  }
-  return pts.join(' ');
-}
-
 function since(ms?: number | null): string {
   if (!ms) return '—';
   const d = new Date(ms);
@@ -205,49 +177,157 @@ function since(ms?: number | null): string {
   return mins < 60 ? `${hm} (${mins} min)` : `${hm} (${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')})`;
 }
 
-/** La référence de la carte : sa forme (d'après le format détecté), la gigue mesurée des sorties
- *  calées, depuis quand elle est calée, ses pertes de calage. */
+/** Le signal de référence autour de son top de synchro (0H), en mV, à l'instant `us` (µs) :
+ *  tri-level HD (−300 / +300 mV, 0,59 µs chaque) ou black burst SD (top −300 mV de 4,7 µs, puis
+ *  la salve de sous-porteuse ±150 mV). */
+function refLevel(kind: RefState['kind'], us: number): number {
+  if (kind === 'triLevel') {
+    if (us >= -0.593 && us < 0) return -300;
+    if (us >= 0 && us < 0.593) return 300;
+    return 0;
+  }
+  if (us >= -2.35 && us < 2.35) return -300;
+  if (us >= 5.6 && us < 7.85) return 150 * Math.sin((us - 5.6) * 2 * Math.PI * 4.43);
+  return 0;
+}
+
+/** Un oscilloscope de la référence, dessiné à chaque image : le graticule, les niveaux attendus
+ *  et leurs tolérances, le top de synchro centré (0H), une trace qui rémane comme un tube. La
+ *  carte ne transmet pas le signal analogique : la trace suit le format qu'elle détecte et
+ *  bouge de la gigue mesurée des sorties calées. */
+function RefScope({ r }: { r: RefState }) {
+  const box = useRef<HTMLCanvasElement>(null);
+  const live = useRef(r);
+  live.current = r;
+  useEffect(() => {
+    const cv = box.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let raf = 0;
+    let last = 0;
+    const draw = (now: number) => {
+      raf = requestAnimationFrame(draw);
+      if (still && now - last < 500) return;
+      last = now;
+      const dpr = devicePixelRatio || 1;
+      const w = cv.clientWidth;
+      const h = cv.clientHeight;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const st = live.current;
+      const present = st.locked === true;
+      const tri = st.kind !== 'blackBurst';
+      const span = tri ? 4 : 16; // µs de part et d'autre de 0H
+      const x = (us: number) => ((us + span) / (2 * span)) * w;
+      const y = (mv: number) => h / 2 - (mv / 400) * (h / 2 - 10);
+      // Rémanence : l'image d'avant s'efface doucement.
+      ctx.fillStyle = 'rgba(4, 6, 9, 0.28)';
+      ctx.fillRect(0, 0, w, h);
+      // Graticule : 10 divisions, sous-graduations sur les axes.
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(120, 140, 170, 0.16)';
+      ctx.beginPath();
+      for (let i = 1; i < 10; i++) {
+        ctx.moveTo(Math.round((i * w) / 10) + 0.5, 0);
+        ctx.lineTo(Math.round((i * w) / 10) + 0.5, h);
+      }
+      for (let mv = -300; mv <= 300; mv += 100) {
+        ctx.moveTo(0, Math.round(y(mv)) + 0.5);
+        ctx.lineTo(w, Math.round(y(mv)) + 0.5);
+      }
+      ctx.stroke();
+      // Les niveaux attendus et leur tolérance (±10 %).
+      const levels = tri ? [-300, 0, 300] : [-300, 0];
+      for (const mv of levels) {
+        ctx.fillStyle = 'rgba(95, 212, 154, 0.07)';
+        ctx.fillRect(0, y(mv + 30), w, y(mv - 30) - y(mv + 30));
+        ctx.strokeStyle = 'rgba(95, 212, 154, 0.35)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(0, Math.round(y(mv)) + 0.5);
+        ctx.lineTo(w, Math.round(y(mv)) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // 0H : le point de calage, au centre.
+      ctx.strokeStyle = 'rgba(245, 165, 36, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x(0)) + 0.5, 0);
+      ctx.lineTo(Math.round(x(0)) + 0.5, h);
+      ctx.stroke();
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.fillStyle = 'rgba(160, 170, 190, 0.75)';
+      for (const mv of [300, 0, -300]) ctx.fillText(`${mv > 0 ? '+' : ''}${mv} mV`, 6, y(mv) - 4);
+      ctx.fillText('0H', x(0) + 5, 12);
+      ctx.fillText(`${span} µs`, w - 44, h - 6);
+      // La trace : la forme attendue, la gigue mesurée en décalage, un peu de bruit.
+      const jit = st.jitter.length ? st.jitter[st.jitter.length - 1] : 0;
+      const shift = present && st.genlock ? (jit / 1000) * (Math.random() - 0.5) * 2 : 0;
+      ctx.strokeStyle = present ? '#5fd49a' : 'rgba(150, 160, 180, 0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.shadowColor = present ? 'rgba(95, 212, 154, 0.6)' : 'transparent';
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      for (let px = 0; px <= w; px += 1) {
+        const us = (px / w) * 2 * span - span + shift;
+        const mv = (present ? refLevel(st.kind, us) : 0) + (Math.random() - 0.5) * (present ? 6 : 14);
+        if (px === 0) ctx.moveTo(px, y(mv));
+        else ctx.lineTo(px, y(mv));
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      if (!present) {
+        ctx.font = '600 13px Inter, system-ui, sans-serif';
+        ctx.fillStyle = '#f5a524';
+        ctx.textAlign = 'center';
+        ctx.fillText(t('No signal on REF IN'), w / 2, h / 2 - 14);
+        ctx.textAlign = 'start';
+      }
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return <canvas ref={box} className="core-sdi-scope" role="img" aria-label={r.locked ? t('Shape of the reference') : t('No signal on REF IN')} />;
+}
+
+/** La référence de la carte : l'oscilloscope, la gigue des sorties calées, depuis quand elle est
+ *  calée, ses pertes de calage. */
 function RefPanel({ d }: { d: DetectedCard }) {
   const r = usePoll<RefState>(`/api/hardware/sdi/${encodeURIComponent(d.id)}/reference`, 1000);
-  const [phase, setPhase] = useState(0);
-  useEffect(() => {
-    const i = setInterval(() => setPhase((p) => (p + 3) % 127), 120);
-    return () => clearInterval(i);
-  }, []);
   if (!r) return null;
   const present = r.locked === true;
   const live = present && r.genlock && r.jitter.length > 0;
   const worst = r.jitter.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-  const scale = Math.max(5, worst);
-  const jit = r.jitter.length ? r.jitter : [0];
   const kind = r.kind === 'triLevel' ? 'Tri-level' : r.kind === 'blackBurst' ? 'Black burst' : '';
   return (
-    <Card icon={<Activity size={16} />} title={t('Reference (REF IN)')} actions={<span className="st-mono st-muted">{present ? [kind, r.format].filter(Boolean).join(' · ') : t('absent')}</span>}>
-      <svg className="core-sdi-scope" viewBox="0 0 380 110" role="img" aria-label={present ? t('Shape of the reference') : t('No signal on REF IN')}>
-        <g className="grid">
-          <line x1="0" y1="25" x2="380" y2="25" /><line x1="0" y1="55" x2="380" y2="55" /><line x1="0" y1="85" x2="380" y2="85" />
-          <line x1="76" y1="0" x2="76" y2="110" /><line x1="152" y1="0" x2="152" y2="110" /><line x1="228" y1="0" x2="228" y2="110" /><line x1="304" y1="0" x2="304" y2="110" />
-        </g>
-        {present ? <polyline className="ref" points={refShape(r.kind, phase)} /> : <line className="flat" x1="0" y1="55" x2="380" y2="55" />}
-        <text x="6" y="14">{r.kind === 'triLevel' ? '±300 mV' : '−300 mV'}</text>
-        {!present && <text className="none" x="190" y="50" textAnchor="middle">{t('No signal on REF IN')}</text>}
-      </svg>
-      <small className="st-muted">{t('Drawn from the format the card detects: the card does not pass the analogue signal on.')}</small>
-      <div className="core-sdi-jhead">
-        <span className="core-sdi-lbl">{t('Steadiness of the locked outputs')}</span>
-        <span className={`st-mono ${live ? 'core-ok' : 'st-muted'}`}>{live ? `±${Math.max(1, Math.round(worst))} µs` : !r.genlock ? t('no genlock') : !present ? t('no reference') : t('no output running')}</span>
-      </div>
-      <svg className="core-sdi-scope small" viewBox="0 0 380 46" role="img" aria-label={t('Jitter of the outputs')}>
-        <line className="mid" x1="0" y1="23" x2="380" y2="23" />
-        <polyline className="jit" points={jit.map((v, k) => `${jit.length > 1 ? (k * 380) / (jit.length - 1) : 0},${(23 - (live ? (v / scale) * 18 : 0)).toFixed(1)}`).join(' ')} />
-      </svg>
+    <section className="core-sdi-ref" aria-label={t('Reference (REF IN)')}>
+      <header>
+        <b>REF IN</b>
+        <span className="st-mono">{present ? [kind, r.format].filter(Boolean).join(' · ') : t('absent')}</span>
+        <span className="st-grow" />
+        <Badge tone={present ? 'ok' : 'warn'}>{present ? t('REF locked') : t('REF absent')}</Badge>
+      </header>
+      <RefScope r={r} />
       <dl className="core-sdi-dl">
-        <dt>{present ? t('Locked since') : t('Absent since')}</dt>
-        <dd className="st-mono">{since(r.since)}</dd>
-        <dt>{t('Losses of lock')}</dt>
-        <dd className="st-mono">{t('{n} in 24 h', { n: r.losses })}</dd>
+        <div>
+          <dt>{t('Jitter of the outputs')}</dt>
+          <dd className={`st-mono ${live ? 'core-ok' : ''}`}>{live ? `±${Math.max(1, Math.round(worst))} µs` : !r.genlock ? t('no genlock') : !present ? '—' : t('no output running')}</dd>
+        </div>
+        <div>
+          <dt>{present ? t('Locked since') : t('Absent since')}</dt>
+          <dd className="st-mono">{since(r.since)}</dd>
+        </div>
+        <div>
+          <dt>{t('Losses of lock')}</dt>
+          <dd className="st-mono">{t('{n} in 24 h', { n: r.losses })}</dd>
+        </div>
       </dl>
-    </Card>
+    </section>
   );
 }
 
@@ -263,49 +343,47 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
   const jack = m?.jack ?? (d.connectors > 4 ? 'din' : 'bnc');
   const reference = m?.reference ?? d.hasReference;
   const functions = c.connectors.map((k) => k.function);
-  const sync = !c.genlock ? { tone: '', label: t('Internal clock') } : d.referenceLocked ? { tone: 'ok', label: t('REF locked') } : { tone: 'bad', label: t('REF absent') };
   return (
     <div className="core-sdi">
-      <div className="core-sdi-main">
-        <div className="core-sdi-top">
-          <div className="core-sdi-3d">
-            <Suspense fallback={<div className="core-hw-card3d" style={{ aspectRatio: '1.6' }} />}>
-              <DeckLink3D model={d.modelName} jack={jack} order={order} reference={reference} functions={functions} genlock={c.genlock} sel={sel} onPick={setSel} />
-            </Suspense>
-          </div>
-          <div className="core-sdi-id">
-            <input className="core-sdi-name" value={c.name} placeholder={d.modelName} aria-label={t('Card name')} onChange={(e) => editCard(d, (x) => void (x.name = e.target.value))} />
-            <small className="st-mono st-muted">{[d.modelName, snap.decklink.version ? `Desktop Video ${snap.decklink.version}` : '', d.interface?.toUpperCase()].filter(Boolean).join(' · ')}</small>
-            <DuplexChoice d={d} />
-          </div>
+      <div className="core-sdi-top">
+        <div className="core-sdi-3d">
+          <Suspense fallback={<div className="core-hw-card3d" style={{ aspectRatio: '1.6' }} />}>
+            <DeckLink3D model={d.modelName} jack={jack} order={order} reference={reference} functions={functions} genlock={c.genlock} sel={sel} onPick={setSel} />
+          </Suspense>
         </div>
-        <Card icon={<MonitorPlay size={16} />} title={t('Connectors')}>
-          <div className="core-sdi-rows">
-            {c.connectors.map((k, i) => (
-              <PortRow key={i} d={d} i={i} k={k} printed={printedOf(d.modelName, order, i + 1)} ins={ins?.inputs} outs={outs?.outputs} sel={sel === i} onSel={() => setSel(i)} />
-            ))}
-          </div>
-        </Card>
-      </div>
-      <aside className="core-sdi-side">
-        <Card icon={<Clock size={16} />} title={t('Sync of the outputs')} actions={<Badge tone={sync.tone as 'ok' | 'bad' | undefined}>{sync.label}</Badge>}>
-          <Segmented<'internal' | 'genlock'>
-            value={c.genlock ? 'genlock' : 'internal'}
-            options={[
-              { value: 'internal', label: t('Internal clock') },
-              { value: 'genlock', label: t('Locked to REF'), disabled: !reference },
-            ]}
-            onChange={(v) => editCard(d, (x) => void (x.genlock = v === 'genlock'))}
-          />
-          {c.genlock && (
-            <div className="core-service">
-              <span className="st-muted">{t('Offset (lines)')}</span>
-              <NumberField value={c.genlockOffset} min={-2000} max={2000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
+        <div className="core-sdi-side">
+          <div className="core-sdi-set">
+            <input className="core-sdi-name" value={c.name} placeholder={d.modelName} aria-label={t('Card name')} onChange={(e) => editCard(d, (x) => void (x.name = e.target.value))} />
+            <div className="core-sdi-line">
+              <span>{t('Connectors')}</span>
+              <DuplexChoice d={d} />
             </div>
-          )}
-        </Card>
-        {reference && <RefPanel d={d} />}
-      </aside>
+            <div className="core-sdi-line">
+              <span>{t('Outputs')}</span>
+              <Segmented<'internal' | 'genlock'>
+                value={c.genlock ? 'genlock' : 'internal'}
+                options={[
+                  { value: 'internal', label: t('Internal clock') },
+                  { value: 'genlock', label: t('Locked to REF'), disabled: !reference },
+                ]}
+                onChange={(v) => editCard(d, (x) => void (x.genlock = v === 'genlock'))}
+              />
+              {c.genlock && (
+                <span className="core-sdi-offset">
+                  <NumberField value={c.genlockOffset} min={-2000} max={2000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
+                  <small className="st-muted">{t('lines')}</small>
+                </span>
+              )}
+            </div>
+          </div>
+          {reference && <RefPanel d={d} />}
+        </div>
+      </div>
+      <section className="core-sdi-ports" aria-label={t('Connectors')}>
+        {c.connectors.map((k, i) => (
+          <PortRow key={i} d={d} i={i} k={k} printed={printedOf(d.modelName, order, i + 1)} ins={ins?.inputs} outs={outs?.outputs} sel={sel === i} onSel={() => setSel(i)} />
+        ))}
+      </section>
     </div>
   );
 }
