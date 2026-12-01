@@ -47,7 +47,7 @@ export interface Card {
   id: string;
   name: string;
   modelName: string;
-  connectors: { name: string; function: Fn }[];
+  connectors: { name: string; function: Fn; source?: string; autoSince?: number | null; quiet?: boolean }[];
   genlock: boolean;
   genlockOffset: number;
 }

@@ -111,6 +111,13 @@ pub struct Connector {
     /// flux du serveur (`pattern/<id>`, `sdi/<carte>/<n>`, `stream-in/<id>`…).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
+    /// Passé en entrée tout seul (un signal est arrivé sur un connecteur libre) : quand (ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_since: Option<i64>,
+    /// Mis en libre à la main alors qu'un signal arrivait : n'y repasse en entrée qu'après que
+    /// ce signal s'en est allé.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 impl Connector {
@@ -788,6 +795,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/outputs", get(outputs))
         .route("/api/hardware/outputs/{card}/{n}/preview.jpg", get(output_preview))
         .route("/api/hardware/outputs/{card}/{n}/source", axum::routing::put(set_output_source))
+        .route("/api/hardware/sdi/{card}/reference", get(card_reference))
         .route("/api/hardware/flows", get(flows))
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
@@ -819,7 +827,12 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     let cfg = HardwareConfig::load(&s.data_dir);
     let (detected, _, simulated) = decklink::detect();
     let tz = s.config.load().timezone.clone();
-    s.captures.reconcile(capture::wanted(&cfg, &detected, simulated, &tz));
+    // Les connecteurs libres écoutent (avec MXL : le Core tient les entrées et les sorties).
+    let listen = mxl_of(s).is_some();
+    s.captures.reconcile(capture::wanted(&cfg, &detected, simulated, &tz, listen));
+    if listen {
+        promote_listened(s, &cfg);
+    }
     s.playouts.reconcile(playout::wanted(&cfg, &detected, simulated));
     let mtl = match s.mtl.get() {
         Some(Ok(_)) => Ok(()),
@@ -859,10 +872,56 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     crate::streams::reconcile(s);
 }
 
+/// Un connecteur libre qui reçoit un signal passe en entrée (sauf s'il a été mis en libre à la
+/// main pendant ce signal : il attend que le signal s'en aille).
+fn promote_listened(s: &crate::state::AppState, cfg: &HardwareConfig) {
+    let caps = s.captures.list();
+    let free =
+        |card: &str, n: u32| cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1)).filter(|k| k.function == Function::Unused);
+    let mut promote = Vec::new();
+    let mut unquiet = Vec::new();
+    for c in caps.iter().filter(|c| !c.simulated) {
+        let Some(k) = free(&c.card, c.connector) else { continue };
+        let live = c.signal == Some(true) && c.frames > 0;
+        if live && !k.quiet {
+            promote.push((c.card.clone(), c.connector, c.format.clone()));
+        } else if !live && k.quiet && c.signal == Some(false) {
+            unquiet.push((c.card.clone(), c.connector));
+        }
+    }
+    if promote.is_empty() && unquiet.is_empty() {
+        return;
+    }
+    let _w = write_lock();
+    let mut cfg = HardwareConfig::load(&s.data_dir);
+    let now = crate::logs::now_ms();
+    for c in cfg.cards.iter_mut() {
+        for (i, k) in c.connectors.iter_mut().enumerate().filter(|(_, k)| k.function == Function::Unused) {
+            let n = i as u32 + 1;
+            if let Some((_, _, fmt)) = promote.iter().find(|(card, m, _)| *card == c.id && *m == n) {
+                k.function = Function::Input;
+                k.auto_since = Some(now);
+                tracing::info!("{} · SDI {n}: a signal arrived ({}), now an input", c.name, fmt.as_deref().unwrap_or("?"));
+            }
+            if unquiet.iter().any(|(card, m)| *card == c.id && *m == n) {
+                k.quiet = false;
+            }
+        }
+    }
+    if let Err(e) = strata_core::files::write_json(&HardwareConfig::path(&s.data_dir), &cfg, false) {
+        tracing::warn!("hardware.json: {e}");
+    }
+}
+
 /// Les entrées captées : signal, format, images par seconde, applis qui les lisent.
 async fn inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let mut list = s.captures.list();
+    // Les connecteurs libres à l'écoute ne sont pas des entrées.
+    let cfg = HardwareConfig::load(&s.data_dir);
+    let is_input = |card: &str, n: u32| {
+        cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1)).is_some_and(|k| k.function == Function::Input)
+    };
+    let mut list: Vec<_> = s.captures.list().into_iter().filter(|i| i.simulated || is_input(&i.card, i.connector)).collect();
     for r in list.iter_mut().flat_map(|i| i.readers.iter_mut()) {
         r.name = s.apps.get(&r.app).map(|a| a.manifest.name);
     }
@@ -974,6 +1033,32 @@ fn published(path: &Path, s: &crate::state::AppState) -> Value {
         "format": f.map(|f| capture::format_name(&f.info)),
         "timecode": f.and_then(|f| f.info.timecode).map(|t| capture::tc_text(&t)),
     })
+}
+
+/// La référence d'une carte : présente, son format, calée depuis quand, ses pertes de calage
+/// sur 24 h, et la gigue mesurée de ses sorties (µs, une valeur par seconde).
+async fn card_reference(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(card): UrlPath<String>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let v = blocking(move || {
+        let (cards, _, simulated) = decklink::detect();
+        let d = cards.iter().find(|c| c.id == card).ok_or((StatusCode::NOT_FOUND, "no such card".to_string()))?;
+        let genlock = HardwareConfig::load(&s2.data_dir).cards.iter().find(|c| c.id == card).is_some_and(|c| c.genlock);
+        let (since, losses) = decklink::reference_history(&card);
+        Ok::<_, (StatusCode, String)>(json!({
+            "hasReference": d.has_reference,
+            "locked": d.reference_locked,
+            "kind": d.reference_kind,
+            "format": d.reference_format,
+            "since": since,
+            "losses": losses,
+            "genlock": genlock,
+            "jitter": decklink::jitter(&card),
+            "simulated": simulated,
+        }))
+    })
+    .await??;
+    Ok(Json(v))
 }
 
 #[derive(serde::Deserialize)]
@@ -1344,6 +1429,26 @@ struct WriteQuery {
 
 /// Qui a connecté chaque flux reçu en dernier : le compte qui en change les adresses ici ; sinon
 /// ce qui était noté (NMOS, ou un réglage d'avant). Ce que la page envoie n'est pas cru.
+/// Un connecteur mis en libre à la main : il ne repasse pas en entrée sur le signal qu'il reçoit
+/// déjà. Un connecteur qui n'est plus une entrée oublie qu'il l'était devenu tout seul.
+fn note_free_by_hand(cfg: &mut HardwareConfig, before: &HardwareConfig) {
+    for c in cfg.cards.iter_mut() {
+        let old = before.cards.iter().find(|o| o.id == c.id);
+        for (i, k) in c.connectors.iter_mut().enumerate() {
+            let was = old.and_then(|o| o.connectors.get(i)).map(|o| o.function);
+            if k.function == Function::Unused && was.is_some_and(|w| w != Function::Unused) {
+                k.quiet = true;
+            }
+            if k.function != Function::Input {
+                k.auto_since = None;
+            }
+            if k.function != Function::Unused {
+                k.quiet = false;
+            }
+        }
+    }
+}
+
 fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
     for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Input) {
         let old = before.flows.iter().find(|o| o.id == f.id && o.direction == Direction::Input);
@@ -1384,6 +1489,7 @@ async fn write(
             }
             let before = HardwareConfig::load(&s2.data_dir);
             note_who_set(&mut cfg, &before, &who);
+            note_free_by_hand(&mut cfg, &before);
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
                 .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
             before
@@ -1754,6 +1860,23 @@ async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAd
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_connector_freed_by_hand_waits_for_its_signal_to_go() {
+        let card = |f: Function, auto: Option<i64>| HardwareConfig {
+            cards: vec![Card { id: "c".into(), connectors: vec![Connector { function: f, auto_since: auto, ..Default::default() }], ..Default::default() }],
+            ..Default::default()
+        };
+        let before = card(Function::Input, Some(5));
+        let mut now = card(Function::Unused, Some(5));
+        note_free_by_hand(&mut now, &before);
+        let k = &now.cards[0].connectors[0];
+        assert!(k.quiet, "freed by hand: no promotion on the signal it has");
+        assert_eq!(k.auto_since, None, "no longer an input: no longer auto");
+        let mut again = card(Function::Input, None);
+        note_free_by_hand(&mut again, &now);
+        assert!(!again.cards[0].connectors[0].quiet);
+    }
+
     fn flow(name: &str, red: &str, blue: Option<&str>) -> Flow {
         Flow {
             id: String::new(),
@@ -1821,7 +1944,7 @@ mod tests {
             cards: vec![Card {
                 id: duo.id.clone(),
                 name: " Plateau ".into(),
-                connectors: vec![Connector { name: "Caméra 1".into(), function: Function::Input, source: String::new() }],
+                connectors: vec![Connector { name: "Caméra 1".into(), function: Function::Input, ..Default::default() }],
                 ..Card::default()
             }],
             flows: vec![flow("Régie", "239.1.0.1:5004", Some("239.2.0.1:5004")), flow("Son", "239.1.0.2:5004", Some("239.2.0.2:5004"))],

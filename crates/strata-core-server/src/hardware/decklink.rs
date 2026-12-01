@@ -467,7 +467,80 @@ pub fn detect() -> (Vec<DetectedCard>, Option<String>, bool) {
     }
     let seen = detect_now();
     *cache = Some((std::time::Instant::now(), seen.clone()));
+    for c in seen.0.iter().filter(|c| c.has_reference) {
+        if let Some(l) = c.reference_locked {
+            note_reference_state(&c.id, l);
+        }
+    }
     seen
+}
+
+/// L'histoire de la référence d'une carte : calée depuis quand, ses pertes de calage.
+#[derive(Default)]
+struct RefHistory {
+    locked: Option<bool>,
+    /// Depuis quand elle est dans cet état (ms).
+    since: i64,
+    /// Les pertes de calage (ms), les 24 dernières heures.
+    losses: std::collections::VecDeque<i64>,
+}
+
+static REF_HISTORY: std::sync::Mutex<Option<std::collections::HashMap<String, RefHistory>>> = std::sync::Mutex::new(None);
+
+fn note_reference_state(card: &str, locked: bool) {
+    let now = crate::logs::now_ms();
+    let mut m = REF_HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    let h = m.get_or_insert_with(Default::default).entry(card.to_string()).or_default();
+    if h.locked != Some(locked) {
+        if h.locked == Some(true) && !locked {
+            h.losses.push_back(now);
+        }
+        h.locked = Some(locked);
+        h.since = now;
+    }
+    while h.losses.front().is_some_and(|t| now - t > 24 * 3600 * 1000) {
+        h.losses.pop_front();
+    }
+}
+
+/// Depuis quand la référence de la carte est dans son état (ms) et ses pertes sur 24 h.
+pub fn reference_history(card: &str) -> (Option<i64>, usize) {
+    let m = REF_HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    m.as_ref().and_then(|m| m.get(card)).map_or((None, 0), |h| (Some(h.since), h.losses.len()))
+}
+
+/// La gigue des sorties d'une carte : l'écart de chaque image à sa période, le plus grand de
+/// chaque seconde (µs), sur 60 s.
+/// Par carte : la seconde en cours, son plus grand écart, et les secondes passées.
+type Jitters = std::collections::HashMap<String, (u64, f32, std::collections::VecDeque<f32>)>;
+static JITTER: std::sync::Mutex<Option<Jitters>> = std::sync::Mutex::new(None);
+
+/// Une image d'une sortie de la carte, `dev_us` après (ou avant) sa période.
+pub fn note_tick(card: &str, dev_us: f32) {
+    let sec = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut m = JITTER.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, worst, list) = m.get_or_insert_with(Default::default).entry(card.to_string()).or_insert((sec, 0.0, Default::default()));
+    if *at != sec {
+        list.push_back(*worst);
+        while list.len() > 60 {
+            list.pop_front();
+        }
+        *at = sec;
+        *worst = 0.0;
+    }
+    if dev_us.abs() > worst.abs() {
+        *worst = dev_us;
+    }
+}
+
+/// La gigue mesurée des sorties de la carte (vide : aucune sortie en marche ces 5 s).
+pub fn jitter(card: &str) -> Vec<f32> {
+    let sec = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let m = JITTER.lock().unwrap_or_else(|e| e.into_inner());
+    match m.as_ref().and_then(|m| m.get(card)) {
+        Some((at, _, list)) if sec.saturating_sub(*at) <= 5 => list.iter().copied().collect(),
+        _ => Vec::new(),
+    }
 }
 
 type Detected = (Vec<DetectedCard>, Option<String>, bool);

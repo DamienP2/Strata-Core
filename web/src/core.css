@@ -699,3 +699,51 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-hw-signal { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .core-hw-signal .core-input-pic { width: 88px; flex: none; border-radius: 5px; }
 .core-hw-signal .core-input-pic > span { display: none; }
+
+/* ---------- Cartes SDI : un onglet par carte ---------- */
+.core-ptabs .st-dot { margin-right: 2px; }
+.core-ptabs button small { font-size: 10.5px; color: var(--text-3); font-weight: 600; }
+.core-ptabs-fill { flex: 1; }
+.core-ptabs > .st-btn { align-self: center; margin: 4px 4px 4px 0; }
+.core-sdi { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
+.core-sdi-main, .core-sdi-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.core-sdi-top { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.core-sdi-3d { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.core-sdi-3d .core-hw-card3d { border: 0; }
+.core-sdi-id { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 4px; }
+.core-sdi-name { background: none; border: 0; border-bottom: 1px dashed var(--line-2); border-radius: 0; color: var(--text); font-size: 18px; font-weight: 600; padding: 0 0 3px; height: auto; }
+.core-sdi-name:focus { outline: none; border-bottom-color: var(--accent); }
+.core-sdi-choices { display: flex; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
+.core-sdi-choice { flex: 1; min-width: 150px; border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); color: var(--text-3); display: flex; flex-direction: column; gap: 6px; text-align: left; cursor: pointer; font: inherit; }
+.core-sdi-choice b { font-size: 12.5px; color: var(--text); }
+.core-sdi-choice small { font-size: 11px; color: var(--text-3); }
+.core-sdi-choice.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-2); }
+.core-sdi-choice:disabled { opacity: 0.6; cursor: progress; }
+.core-sdi-rows { margin: -4px -16px -16px; }
+.core-sdi-row { display: grid; grid-template-columns: 70px 112px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 16px; border-top: 1px solid var(--line); cursor: pointer; }
+.core-sdi-row:first-child { border-top: 0; }
+.core-sdi-row:hover, .core-sdi-row.sel { background: var(--panel-2); }
+.core-sdi-n { display: flex; flex-direction: column; }
+.core-sdi-n b { font-size: 13px; }
+.core-sdi-n small { font-size: 11px; color: var(--text-3); }
+.core-sdi-pic { width: 112px; aspect-ratio: 16 / 9; border-radius: 5px; background: #050607; border: 1px solid var(--line); overflow: hidden; display: block; }
+.core-sdi-pic .core-input-pic { width: 100%; height: 100%; border: 0; border-radius: 0; font-size: 10px; }
+.core-sdi-state { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.core-sdi-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.core-sdi-state small { font-size: 11.5px; color: var(--text-3); }
+.core-sdi-side .st-card-body { display: flex; flex-direction: column; gap: 10px; }
+.core-sdi-scope { width: 100%; display: block; background: #06080c; border: 1px solid var(--line); border-radius: 6px; }
+.core-sdi-scope .grid line, .core-sdi-scope .mid { stroke: #1b2130; }
+.core-sdi-scope .ref { fill: none; stroke: #5fd49a; stroke-width: 2; }
+.core-sdi-scope .flat { stroke: #5a6078; stroke-width: 1.5; }
+.core-sdi-scope .jit { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.core-sdi-scope text { fill: #5a6078; font: 10px var(--mono, monospace); }
+.core-sdi-scope text.none { fill: #f5a524; font: 13px Inter, system-ui, sans-serif; }
+.core-sdi-jhead { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; }
+.core-sdi-jhead > :last-child { margin-left: auto; font-size: 12px; }
+.core-sdi-lbl { font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.core-ok { color: var(--ok, #5fd49a); }
+.core-sdi-dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 2px 0 0; font-size: 12px; }
+.core-sdi-dl dt { color: var(--text-3); }
+.core-sdi-dl dd { margin: 0; }
+@media (max-width: 1250px) { .core-sdi { grid-template-columns: minmax(0, 1fr); } .core-sdi-top { grid-template-columns: minmax(0, 1fr); } }
