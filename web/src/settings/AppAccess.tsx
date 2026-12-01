@@ -264,15 +264,6 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
   const appWide = !!m.sends || !!m.outputs || scoped || appSrc;
   return (
     <>
-      <Card title={t('Who sees the app')}>
-        <label className="acc-line acc-everyone">
-          <span>
-            <b>{t('Everyone signed in')}</b>
-            <small className="st-muted">{t('Accounts without a group too. The server’s administrators always see it.')}</small>
-          </span>
-          <Switch checked={everyone} onChange={(on) => setConf((c) => ({ ...c, visible: on ? [] : view.groups.map((g) => g.id) }))} />
-        </label>
-      </Card>
       {view.groups.length === 0 ? (
         !everyone && <NoGroups />
       ) : scoped && group ? (
@@ -323,7 +314,6 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
           />
         </div>
       )}
-      {view.groups.length > 0 && everyone && <p className="st-muted acc-foot">{t('Everyone sees the app: the switches of the groups say which keep it if you turn this off.')}</p>}
       {appWide && <h3 className="acc-section">{t('For the whole app')}</h3>}
       {m.sends && (
         <Card

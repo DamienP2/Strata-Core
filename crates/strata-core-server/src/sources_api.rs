@@ -252,6 +252,11 @@ async fn set_enabled(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json
                 }
             })
             .map_err(bad)?;
+            // Coupée alors qu'elle n'est plus vue : elle est retirée (son libellé, son logo, ses
+            // plafonds avec).
+            if !e.enabled && sources::discovered(key) && !sources::seen(&s2, key) {
+                sources::meta::update(&s2.data_dir, key, |m| *m = Default::default()).map_err(bad)?;
+            }
             if key.starts_with("sdi/") {
                 crate::hardware::reconcile_inputs(&s2);
             } else if e.enabled {

@@ -13,6 +13,7 @@ import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
 import { editHw, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
+import { useSources } from '../SourceIdentity';
 
 const enc = encodeURIComponent;
 
@@ -238,6 +239,9 @@ function NdiSources() {
     if (mounted()) setLooking(false);
   };
   useRepeat('ndi', 10000, (alive) => look(alive));
+  // Les sources NDI activées un jour mais plus vues : grisées, à couper pour les retirer.
+  const all = useSources();
+  const gone = sources === null ? [] : (all ?? []).filter((s) => s.key.startsWith('ndi-in/') && s.enabled && !sources.includes(s.key.slice('ndi-in/'.length)));
   return (
     <Card
       icon={<Search size={16} />}
@@ -251,10 +255,34 @@ function NdiSources() {
       {error && <p className="core-warn">{error}</p>}
       {sources === null ? (
         <span className="st-muted">{t('Looking…')}</span>
-      ) : sources.length === 0 ? (
+      ) : sources.length === 0 && gone.length === 0 ? (
         <span className="st-muted">{t('No source seen')}</span>
       ) : (
         <div className="core-inputs">
+          {gone.map((s) => {
+            const name = s.key.slice('ndi-in/'.length);
+            const m = /^(.*?) \((.*)\)$/.exec(name);
+            return (
+              <div key={s.key} className="core-ndi-gone" title={t('No longer seen on the network: turn it off to remove it.')}>
+                <Tile
+                  source={s.key}
+                  pic={
+                    <div className="core-input-pic core-ndi-gone-pic">
+                      <span>{t('Source gone')}</span>
+                    </div>
+                  }
+                  head={
+                    <>
+                      <strong>{m ? m[2] : name}</strong>
+                      <Badge tone="warn">{t('Gone')}</Badge>
+                    </>
+                  }
+                  sub={m ? m[1] : undefined}
+                  foot={<span className="st-muted core-ndi-gone-note">{t('On but no longer seen: received again as soon as it comes back. Turn it off to remove it.')}</span>}
+                />
+              </div>
+            );
+          })}
           {sources.map((name) => {
             const m = /^(.*?) \((.*)\)$/.exec(name);
             return (

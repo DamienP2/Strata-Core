@@ -865,3 +865,8 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-dst-card-icon { color: var(--accent); }
 .acc-line.off { opacity: .6; }
 @media (max-width: 720px) { .core-dst { grid-template-columns: 1fr; } .core-dst-cards { grid-template-columns: 1fr; } }
+
+/* Sources NDI activées mais plus vues : grisées, à couper pour les retirer. */
+.core-ndi-gone > .core-input > :not(.core-src-id) { opacity: .5; }
+.core-ndi-gone-pic { background: repeating-linear-gradient(135deg, #0a0b0d 0 10px, #101216 10px 20px); }
+.core-ndi-gone-note { font-size: var(--fs-12); }

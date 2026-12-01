@@ -45,6 +45,14 @@ pub fn discovered(key: &str) -> bool {
     key.starts_with("ndi-in/") || key.starts_with("aes67/")
 }
 
+/// Une source du réseau vue en ce moment (une source NDI annoncée, un flux SAP entendu).
+pub fn seen(s: &crate::state::AppState, key: &str) -> bool {
+    if let Some(name) = key.strip_prefix("ndi-in/") {
+        return ondemand::ndi_names().iter().any(|n| n == name);
+    }
+    s.sap.heard().iter().any(|h| format!("aes67/{}:{}", h.group, h.port) == key)
+}
+
 /// Une source dont l'état actif est gardé dans `source-meta.json` (les autres ont le leur :
 /// un flux réseau, une mire, un flux ST 2110).
 pub fn state_in_meta(key: &str) -> bool {

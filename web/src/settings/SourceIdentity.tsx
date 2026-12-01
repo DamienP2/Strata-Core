@@ -91,6 +91,20 @@ export function useSource(key: string): SourceInfo | undefined {
   return known?.get(key);
 }
 
+/** Toutes les sources du serveur (même lecture que les tuiles). */
+export function useSources(): SourceInfo[] | null {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const f = () => tick((n) => n + 1);
+    listeners.add(f);
+    if (!known) void load();
+    return () => {
+      listeners.delete(f);
+    };
+  }, []);
+  return known ? [...known.values()] : null;
+}
+
 /** Le logo d'une source, ou ses initiales. */
 export function SourceLogo({ s, size = 32 }: { s?: Pick<SourceInfo, 'label' | 'logo'>; size?: number }) {
   const style = { width: size, height: size };

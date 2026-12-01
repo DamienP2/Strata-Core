@@ -1760,4 +1760,8 @@ export const fr: Record<string, string> = {
   'Nothing until {app} starts it': 'Rien tant que {app} ne la lance pas',
   'Choose a source': 'Choisir une source',
   'Free: add it to the Access of an app for the app to use it.': 'Libre : ajoutez-la aux Accès d\u2019une appli pour qu\u2019elle l\u2019utilise.',
+  'No longer seen on the network: turn it off to remove it.': 'N\u2019est plus vue sur le réseau : coupez-la pour la retirer.',
+  'Source gone': 'Source disparue',
+  'Gone': 'Disparue',
+  'On but no longer seen: received again as soon as it comes back. Turn it off to remove it.': 'Activée mais plus vue : reçue de nouveau dès son retour. Coupez-la pour la retirer.',
 };
