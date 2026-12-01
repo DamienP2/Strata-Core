@@ -1,87 +1,20 @@
 // Les réglages en deux niveaux : un sélecteur en tête du menu passe du Core (Réglages du serveur) à
 // une appli installée. Le menu d'une appli : ce qui est commun à toutes (Vue d'ensemble, Accès et
 // droits, Stockage), puis ses sections à elle (qu'elle décrit et que le Core affiche).
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Cast, ChevronsUpDown, HardDrive, LayoutDashboard, LayoutGrid, ShieldCheck } from 'lucide-react';
-import { FigaroF, NavItem, NavSection, SidePage, t } from '@strata/ui';
+import { ArrowUpRight } from 'lucide-react';
+import { SidePage, t } from '@strata/ui';
 import { appIcon } from '../icons';
 import { navigate } from '../router';
-import { AppPage, serviceTone, type AppInfo } from './Library';
+import { AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
-import { AccessPage, OutputsPageOfApp, OwnSectionPage, StoragePageOfApp, ownSections, sectionIcon, useConf, useOwnSettings } from './AppSettings';
-
-/** Le sélecteur : le Core, chaque appli installée, la Bibliothèque. */
-export function ScopeSelect({ apps, current }: { apps: AppInfo[]; current: AppInfo | null }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('mousedown', away);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
-  const go = (to: string) => {
-    setOpen(false);
-    navigate(to);
-  };
-  const Icon = current ? appIcon(current.icon) : null;
-  return (
-    <div className="core-scope" ref={box}>
-      <button type="button" className={`core-scope-btn ${open ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="core-app-icon">{Icon ? <Icon size={16} /> : <FigaroF height={16} />}</span>
-        <span className="st-grow">
-          <b>{current ? current.name : 'Strata Core'}</b>
-          <small>{current ? t('Settings of the app') : t('Settings of the server')}</small>
-        </span>
-        <ChevronsUpDown size={14} />
-      </button>
-      {open && (
-        <div className="st-menu core-scope-menu" role="menu">
-          <button type="button" role="menuitem" className={`st-menu-item ${current ? '' : 'on'}`} onClick={() => go('/reglages/serveur')}>
-            <FigaroF height={15} /> Strata Core <small>{t('server')}</small>
-          </button>
-          {apps.length > 0 && (
-            <>
-              <div className="st-menu-sep" />
-              <div className="st-menu-note">{t('Installed apps')}</div>
-            </>
-          )}
-          {apps.map((a) => {
-            const AIcon = appIcon(a.icon);
-            const tone = serviceTone(a);
-            return (
-              <button key={a.id} type="button" role="menuitem" className={`st-menu-item ${current?.id === a.id ? 'on' : ''}`} onClick={() => go(`/reglages/applis/${a.id}`)}>
-                <AIcon size={15} /> {a.name}
-                <small>
-                  {tone && <span className={`st-dot ${tone}`} />} {a.version}
-                </small>
-              </button>
-            );
-          })}
-          <div className="st-menu-sep" />
-          <button type="button" role="menuitem" className="st-menu-item" onClick={() => go('/reglages/bibliotheque')}>
-            <LayoutGrid size={15} /> {t('Library')} <small>{t('install')}</small>
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
+import { AccessPage, OutputsPageOfApp, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
-export function AppScope({ app, section, apps, core, job, setActive, restart, reload }: {
+export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
   app: AppInfo;
   section: string;
-  apps: AppInfo[];
+  /** Le menu des réglages (le même partout : l'appli y est, avec les autres). */
+  nav: React.ReactNode;
   core: string;
   job?: Job;
   setActive: (a: AppInfo, on: boolean) => void;
@@ -95,31 +28,43 @@ export function AppScope({ app, section, apps, core, job, setActive, restart, re
   const m = view?.manifest;
   const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends);
   const to = (s: string) => navigate(`/reglages/applis/${app.id}${s ? `/${s}` : ''}`);
-  const nav = (
+  // Les pages de l'appli, en onglets : les communes, puis les siennes.
+  const tabs: { id: string; label: string }[] = [
+    { id: '', label: t('Overview') },
+    { id: 'acces', label: t('Access and rights') },
+    ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
+    ...(m?.outputs ? [{ id: 'destinations', label: m.outputs.name || t('Destinations') }] : []),
+    ...own.map((x) => ({ id: x.id, label: x.name })),
+  ];
+  const AIcon = appIcon(app.icon);
+  const head = (
     <>
-      <ScopeSelect apps={apps} current={app} />
-      <div>
-        <NavSection title={t('Common to every app')} />
-        <NavItem icon={LayoutDashboard} label={t('Overview')} on={section === ''} onClick={() => to('')} />
-        <NavItem icon={ShieldCheck} label={t('Access and rights')} on={section === 'acces'} onClick={() => to('acces')} />
-        {hasStorage && <NavItem icon={HardDrive} label={t('Storage')} on={section === 'stockage'} onClick={() => to('stockage')} />}
-        {m?.outputs && <NavItem icon={Cast} label={m.outputs.name || t('Destinations')} on={section === 'destinations'} onClick={() => to('destinations')} />}
-      </div>
-      {(own.length > 0 || (m?.settings && !declared) || error) && (
+      <div className="core-apphead">
+        <span className={`core-app-icon big ${app.active ? '' : 'off'}`}>
+          <AIcon size={26} />
+        </span>
         <div>
-          <NavSection title={t('Own to {app}', { app: app.name })} />
-          {own.map((s) => (
-            <NavItem key={s.id} icon={sectionIcon(s.icon)} label={s.name} on={section === s.id} onClick={() => to(s.id)} />
-          ))}
-          {m?.settings && !declared && <p className="core-nav-note">{t('Shown once the app runs.')}</p>}
-          {declared && error && <p className="core-nav-note">{t('The app does not answer: its own settings cannot be shown.')}</p>}
+          <h1>{app.name}</h1>
+          <p className="st-muted st-mono">
+            {app.version} · {app.url}
+          </p>
         </div>
-      )}
-      {app.active && app.run.answers && (
-        <div className="core-nav-bottom">
-          <NavItem icon={ArrowUpRight} label={t('Open {app}', { app: app.name })} on={false} onClick={() => window.open(app.url, '_blank', 'noopener')} />
-        </div>
-      )}
+        <div className="st-spacer" />
+        {app.active && (
+          <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
+            <ArrowUpRight size={14} /> {t('Open')}
+          </button>
+        )}
+      </div>
+      <div className="core-ptabs" role="tablist" aria-label={t('Pages of {app}', { app: app.name })}>
+        {tabs.map((x) => (
+          <button key={x.id || 'overview'} type="button" role="tab" aria-selected={section === x.id} className={section === x.id ? 'on' : ''} onClick={() => to(x.id)}>
+            {x.label}
+          </button>
+        ))}
+      </div>
+      {m?.settings && !declared && <p className="st-muted core-ptabs-note">{t('Its own settings are shown once the app runs.')}</p>}
+      {declared && error && <p className="st-muted core-ptabs-note">{t('The app does not answer: its own settings cannot be shown.')}</p>}
     </>
   );
   let page: React.ReactNode = null;
@@ -134,6 +79,7 @@ export function AppScope({ app, section, apps, core, job, setActive, restart, re
   }
   return (
     <SidePage nav={nav} className="core-settings">
+      {head}
       {page}
     </SidePage>
   );

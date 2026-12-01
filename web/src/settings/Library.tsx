@@ -114,7 +114,7 @@ export function useApps() {
   return { apps, core, jobs, reload, setActive, restart, dismiss };
 }
 
-const open = (a: AppInfo) => openAppTab(a.url, `${a.id}@local`);
+export const open = (a: AppInfo) => openAppTab(a.url, `${a.id}@local`);
 
 /** Ce que fait son service, en une pastille. */
 function ServiceBadge({ a }: { a: AppInfo }) {
@@ -331,7 +331,6 @@ export function AppPage({ app: a, core, job, setActive, restart, reload }: {
   restart: (a: AppInfo) => Promise<void>;
   reload: () => Promise<void>;
 }) {
-  const Icon = appIcon(a.icon);
   const [restarting, setRestarting] = useState(false);
   const [sending, setSending] = useState(false);
   // L'état du service bouge tout seul (démarrage, relance) : relu toutes les 2 s.
@@ -340,21 +339,6 @@ export function AppPage({ app: a, core, job, setActive, restart, reload }: {
   const since = r.since ? formatDuration(Date.now() / 1000 - r.since) : '';
   return (
     <>
-      <div className="core-apphead">
-        <span className={`core-app-icon big ${a.active ? '' : 'off'}`}>
-          <Icon size={26} />
-        </span>
-        <div>
-          <h1>{a.name}</h1>
-          <p className="st-muted st-mono">{a.url}</p>
-        </div>
-        <div className="st-spacer" />
-        {a.active && (
-          <button type="button" className="st-btn primary" disabled={!r.answers} onClick={() => open(a)}>
-            <ArrowUpRight size={14} /> {t('Open')}
-          </button>
-        )}
-      </div>
       <Card icon={<Power size={16} />} title={t('State')}>
         <div className="st-row">
           <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} label={t('Active')} />

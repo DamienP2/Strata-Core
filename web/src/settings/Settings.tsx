@@ -2,12 +2,13 @@
 // (vue d'ensemble, nom et adresses, HTTPS), Applis (la Bibliothèque, puis une page par appli installée)
 // et Personnes (Utilisateurs, Groupes, Annuaire). Les autres sections viendront avec leurs briques
 // Matériel (Cartes SDI, NDI, ST 2110, Réseau, GPU, Horloge) ; Santé (Ressources, Journal, Alertes, SNMP).
-import { Activity, Archive, AudioLines, BellRing, Cast, Clock, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, Disc, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
+import { Activity, Archive, BellRing, Clock, LogIn, LogOut, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, Disc, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { navigate } from '../router';
 import { Library, useApps } from './Library';
-import { AppScope, ScopeSelect } from './AppScope';
+import { AppScope } from './AppScope';
+import { appIcon } from '../icons';
 import { Directory } from './Directory';
 import { Groups } from './Groups';
 import { Users } from './Users';
@@ -60,21 +61,83 @@ export function Settings({ path }: { path: string }) {
   // `applis/<id>` et `applis/<id>/<section>` : les réglages d'une appli.
   const [appId, appSection] = path.startsWith('applis/') ? [path.split('/')[1], path.split('/').slice(2).join('/')] : [null, ''];
   const app = appId ? apps?.find((a) => a.id === appId) : undefined;
+  // Les types de sources et de destinations (les onglets des pages Flux), dans le même ordre des deux côtés.
+  const flowKinds: { key: string; label: string }[] = [
+    { key: 'sdi', label: 'SDI' },
+    ...(featureOn(features, 'st2110') ? [{ key: 'st2110', label: 'ST 2110' }] : []),
+    ...(featureOn(features, 'ndi') ? [{ key: 'ndi', label: 'NDI' }] : []),
+    ...(featureOn(features, 'streams') ? [{ key: 'flux', label: t('Network streams') }] : []),
+    ...(featureOn(features, 'dante') ? [{ key: 'dante', label: 'Dante' }] : []),
+  ];
+  const firstKind = flowKinds[0]?.key ?? 'sdi';
+  const fixed = isFixed(path);
+  const nav = (
+    <>
+      <div>
+        <NavSection title={t('This server')} />
+        <NavItem icon={LayoutDashboard} label={t('Overview')} on={path === 'serveur'} onClick={() => navigate('/reglages/serveur')} />
+        <NavItem icon={Globe} label={t('Name and addresses')} on={path === 'adresses'} onClick={() => navigate('/reglages/adresses')} />
+        <NavItem icon={Lock} label="HTTPS" on={path === 'https'} onClick={() => navigate('/reglages/https')} />
+        <NavItem icon={ServersIcon} label={t('Servers')} on={path === 'serveurs'} onClick={() => navigate('/reglages/serveurs')} />
+        <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
+        <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending || undefined} />
+        <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
+      </div>
+      <div>
+        <NavSection title={t('Storage')} />
+        <NavItem icon={Disc} label={t('Disks')} on={path === 'disques'} onClick={() => navigate('/reglages/disques')} />
+        <NavItem icon={HardDrive} label={t('Storage servers')} on={path === 'stockage'} onClick={() => navigate('/reglages/stockage')} />
+      </div>
+      <div>
+        <NavSection title={t('Flows')} />
+        <NavItem icon={LogIn} label={t('Sources')} on={path === 'sources' || path.startsWith('sources/') || path === 'flux' || path === 'dante'} onClick={() => navigate(`/reglages/sources/${firstKind}`)} />
+        <NavItem icon={LogOut} label={t('Destinations')} on={path === 'destinations' || path.startsWith('destinations/')} onClick={() => navigate(`/reglages/destinations/${firstKind}`)} />
+      </div>
+      <div>
+        <NavSection title={t('Apps')} />
+        <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={apps?.length} />
+        {(apps ?? []).map((a) => (
+          <NavItem key={a.id} icon={appIcon(a.icon)} label={a.name} on={appId === a.id} onClick={() => navigate(`/reglages/applis/${a.id}`)} />
+        ))}
+      </div>
+      <div>
+        <NavSection title={t('Hardware and sync')} />
+        <NavItem icon={MonitorPlay} label={t('SDI cards')} on={path === 'sdi'} onClick={() => navigate('/reglages/sdi')} />
+        <NavItem icon={Ethernet} label={t('Network')} on={path === 'reseau'} onClick={() => navigate('/reglages/reseau')} />
+        {featureOn(features, 'st2110') && <NavItem icon={Waves} label={t('ST 2110 media network')} on={path === 'st2110'} onClick={() => navigate('/reglages/st2110')} />}
+        {featureOn(features, 'ndi') && <NavItem icon={Radio} label={t('NDI network')} on={path === 'ndi'} onClick={() => navigate('/reglages/ndi')} />}
+        <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} />
+        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} />
+      </div>
+      <div>
+        <NavSection title={t('Health')} />
+        <NavItem icon={Activity} label={t('Resources')} on={path === 'ressources'} onClick={() => navigate('/reglages/ressources')} />
+        <NavItem icon={ScrollText} label={t('Journal')} on={path === 'journal'} onClick={() => navigate('/reglages/journal')} />
+        <NavItem icon={BellRing} label={t('Alerts')} on={path === 'alertes'} onClick={() => navigate('/reglages/alertes')} count={problems || undefined} />
+        <NavItem icon={SnmpIcon} label="SNMP" on={path === 'snmp'} onClick={() => navigate('/reglages/snmp')} />
+      </div>
+      <div>
+        <NavSection title={t('People')} />
+        <NavItem icon={UsersIcon} label={t('Users')} on={path === 'utilisateurs'} onClick={() => navigate('/reglages/utilisateurs')} />
+        <NavItem icon={UsersRound} label={t('Groups')} on={path === 'groupes'} onClick={() => navigate('/reglages/groupes')} />
+        <NavItem icon={KeyRound} label={t('Directory')} on={path === 'annuaire'} onClick={() => navigate('/reglages/annuaire')} />
+      </div>
+    </>
+  );
   if (apps && app) {
-    return <AppScope app={app} section={appSection} apps={apps} core={core} job={jobs.find((j) => j.app === app.id)} setActive={setActive} restart={restart} reload={reload} />;
+    return <AppScope app={app} section={appSection} nav={nav} core={core} job={jobs.find((j) => j.app === app.id)} setActive={setActive} restart={restart} reload={reload} />;
   }
 
   let page: React.ReactNode = null;
-  const kinds = ['sdi', 'st2110', 'ndi', 'flux', 'dante'];
-  const hardware = ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', ...kinds.map((k) => `sources/${k}`), ...kinds.map((k) => `destinations/${k}`)];
-  const health = ['ressources', 'journal', 'alertes', 'snmp'];
-  const fixed = [...hardware, ...health, 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  let toFirst = false;
   if (path === 'serveur') page = <Overview apps={apps} />;
   else if (path === 'adresses') page = <Addresses />;
   else if (path === 'https') page = <Https />;
   else if (path === 'serveurs') page = <Servers />;
   else if (path === 'fonctions') page = <FeaturesPage />;
   // Sources et destinations, par type ; le matériel (cartes SDI, réseau média 2110, NDI) à part.
+  // Les flux : Sources et Destinations, un onglet par type (sans type : le premier).
+  else if (path === 'sources' || path === 'destinations') toFirst = true;
   else if (path === 'sources/sdi') page = <SdiPage only="inputs" />;
   else if (path === 'destinations/sdi') page = <SdiPage only="outputs" />;
   else if (path === 'sources/st2110') page = <St2110Page only="input" />;
@@ -104,74 +167,42 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'annuaire') page = <Directory />;
   else if (apps) page = <Library apps={apps} jobs={jobs} setActive={setActive} reload={reload} dismiss={dismiss} />;
 
-  // Les types de sources et de destinations, dans le même ordre des deux côtés.
-  const typeItems = (side: 'sources' | 'destinations') => (
-    <>
-      <NavItem icon={MonitorPlay} label="SDI" on={path === `${side}/sdi`} onClick={() => navigate(`/reglages/${side}/sdi`)} />
-      {featureOn(features, 'st2110') && <NavItem icon={Waves} label="ST 2110" on={path === `${side}/st2110`} onClick={() => navigate(`/reglages/${side}/st2110`)} />}
-      {featureOn(features, 'ndi') && <NavItem icon={Radio} label="NDI" on={path === `${side}/ndi`} onClick={() => navigate(`/reglages/${side}/ndi`)} />}
-      {featureOn(features, 'streams') && <NavItem icon={Cast} label={t('Network streams')} on={path === `${side}/flux` || (side === 'sources' && path === 'flux')} onClick={() => navigate(`/reglages/${side}/flux`)} />}
-      {featureOn(features, 'dante') && <NavItem icon={AudioLines} label="Dante" on={path === `${side}/dante` || (side === 'sources' && path === 'dante')} onClick={() => navigate(`/reglages/${side}/dante`)} />}
-    </>
-  );
 
-  const nav = (
-    <>
-      <ScopeSelect apps={apps ?? []} current={null} />
-      <div>
-        <NavSection title={t('This server')} />
-        <NavItem icon={LayoutDashboard} label={t('Overview')} on={path === 'serveur'} onClick={() => navigate('/reglages/serveur')} />
-        <NavItem icon={Globe} label={t('Name and addresses')} on={path === 'adresses'} onClick={() => navigate('/reglages/adresses')} />
-        <NavItem icon={Lock} label="HTTPS" on={path === 'https'} onClick={() => navigate('/reglages/https')} />
-        <NavItem icon={ServersIcon} label={t('Servers')} on={path === 'serveurs'} onClick={() => navigate('/reglages/serveurs')} />
-        <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
-        <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending || undefined} />
-        <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
-      </div>
-      <div>
-        <NavSection title={t('Storage')} />
-        <NavItem icon={Disc} label={t('Disks')} on={path === 'disques'} onClick={() => navigate('/reglages/disques')} />
-        <NavItem icon={HardDrive} label={t('Storage servers')} on={path === 'stockage'} onClick={() => navigate('/reglages/stockage')} />
-      </div>
-      <div>
-        <NavSection title={t('Apps')} />
-        <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={apps?.length} />
-      </div>
-      <div>
-        <NavSection title={t('Sources')} />
-        {typeItems('sources')}
-      </div>
-      <div>
-        <NavSection title={t('Destinations')} />
-        {typeItems('destinations')}
-      </div>
-      <div>
-        <NavSection title={t('Hardware and sync')} />
-        <NavItem icon={MonitorPlay} label={t('SDI cards')} on={path === 'sdi'} onClick={() => navigate('/reglages/sdi')} />
-        <NavItem icon={Ethernet} label={t('Network')} on={path === 'reseau'} onClick={() => navigate('/reglages/reseau')} />
-        {featureOn(features, 'st2110') && <NavItem icon={Waves} label={t('ST 2110 media network')} on={path === 'st2110'} onClick={() => navigate('/reglages/st2110')} />}
-        {featureOn(features, 'ndi') && <NavItem icon={Radio} label={t('NDI network')} on={path === 'ndi'} onClick={() => navigate('/reglages/ndi')} />}
-        <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} />
-        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} />
-      </div>
-      <div>
-        <NavSection title={t('Health')} />
-        <NavItem icon={Activity} label={t('Resources')} on={path === 'ressources'} onClick={() => navigate('/reglages/ressources')} />
-        <NavItem icon={ScrollText} label={t('Journal')} on={path === 'journal'} onClick={() => navigate('/reglages/journal')} />
-        <NavItem icon={BellRing} label={t('Alerts')} on={path === 'alertes'} onClick={() => navigate('/reglages/alertes')} count={problems || undefined} />
-        <NavItem icon={SnmpIcon} label="SNMP" on={path === 'snmp'} onClick={() => navigate('/reglages/snmp')} />
-      </div>
-      <div>
-        <NavSection title={t('People')} />
-        <NavItem icon={UsersIcon} label={t('Users')} on={path === 'utilisateurs'} onClick={() => navigate('/reglages/utilisateurs')} />
-        <NavItem icon={UsersRound} label={t('Groups')} on={path === 'groupes'} onClick={() => navigate('/reglages/groupes')} />
-        <NavItem icon={KeyRound} label={t('Directory')} on={path === 'annuaire'} onClick={() => navigate('/reglages/annuaire')} />
-      </div>
-    </>
-  );
+  // Une page de flux : ses onglets (les types) au-dessus.
+  const flow = /^(sources|destinations)(\/|$)/.exec(path) || path === 'flux' || path === 'dante';
+  const side = path.startsWith('destinations') ? 'destinations' : 'sources';
+  const kind = path.includes('/') ? path.split('/')[1] : path === 'flux' || path === 'dante' ? path : firstKind;
+
   return (
     <SidePage nav={nav} className="core-settings">
+      {flow && <FlowTabs side={side} kind={kind} kinds={flowKinds} />}
+      {toFirst && <Redirect to={`/reglages/${side}/${firstKind}`} />}
       <Suspense fallback={null}>{page}</Suspense>
     </SidePage>
+  );
+}
+
+/** Va à une autre page (une fois affichée). */
+function Redirect({ to }: { to: string }) {
+  useEffect(() => navigate(to, true), [to]);
+  return null;
+}
+
+/** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
+function isFixed(path: string): boolean {
+  if (/^(sources|destinations)(\/|$)/.test(path)) return true;
+  return ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+}
+
+/** Les onglets d'une page de flux : un par type (SDI, ST 2110, NDI, flux réseau, Dante). */
+function FlowTabs({ side, kind, kinds }: { side: string; kind: string; kinds: { key: string; label: string }[] }) {
+  return (
+    <div className="core-ptabs" role="tablist" aria-label={side === 'sources' ? t('Kinds of sources') : t('Kinds of destinations')}>
+      {kinds.map((k) => (
+        <button key={k.key} type="button" role="tab" aria-selected={k.key === kind} className={k.key === kind ? 'on' : ''} onClick={() => navigate(`/reglages/${side}/${k.key}`)}>
+          {k.label}
+        </button>
+      ))}
+    </div>
   );
 }
