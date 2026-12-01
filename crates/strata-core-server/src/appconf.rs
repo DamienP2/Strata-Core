@@ -88,6 +88,23 @@ pub fn get(data_dir: &Path, app: &str) -> AppConf {
     all(data_dir).remove(app).unwrap_or_default()
 }
 
+/// Une sortie matérielle (NDI, SDI) : une seule appli la pilote.
+pub fn is_hw(id: &str) -> bool {
+    id.starts_with("ndi:") || id.starts_with("sdi:")
+}
+
+/// Les applis installées dont les accès comprennent cette destination du Core (`ndi:<id>`,
+/// `sdi:<carte>/<n>` ou l'id d'une destination réseau) : `[{id, name}]`.
+pub fn holders(s: &crate::state::AppState, id: &str) -> Vec<Value> {
+    let confs = all(&s.data_dir);
+    s.apps
+        .list()
+        .into_iter()
+        .filter(|a| a.manifest.outputs.is_some() && confs.get(&a.manifest.id).is_some_and(|c| c.outputs.iter().any(|o| o == id)))
+        .map(|a| json!({ "id": a.manifest.id, "name": a.manifest.name }))
+        .collect()
+}
+
 fn save(data_dir: &Path, app: &str, conf: &AppConf) -> Result<(), String> {
     static EDIT: Mutex<()> = Mutex::new(());
     let _one = EDIT.lock().unwrap_or_else(|e| e.into_inner());
@@ -483,6 +500,13 @@ async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             }
         }
         save(&s2.data_dir, &m.id, &b)?;
+        // Une sortie NDI ou SDI réservée à l'appli : elle n'envoie plus ce qu'on y avait choisi,
+        // seule l'appli la lance.
+        for id in b.outputs.iter().filter(|o| is_hw(o) && !old.outputs.contains(o)) {
+            if let Err(e) = crate::streams::api::set_hw_destination(&s2, id, "") {
+                tracing::warn!("{}: cannot hand {id} over: {e}", m.id);
+            }
+        }
         tracing::info!("{}: settings changed by {who}", m.id);
         Ok(moved)
     })
@@ -550,6 +574,12 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     b.outputs.retain(|id| known.contains(id));
     b.outputs.sort();
     b.outputs.dedup();
+    // Une sortie NDI ou SDI n'est pilotée que par une appli.
+    for id in b.outputs.iter().filter(|o| is_hw(o)) {
+        if let Some(other) = holders(s, id).into_iter().find(|h| h["id"] != m.id.as_str()) {
+            return Err(format!("{id} is already reserved for {}", other["name"].as_str().unwrap_or_default()));
+        }
+    }
     b.sends.retain(|id| targets.iter().any(|t| t.id == *id));
     b.sends.sort();
     b.sends.dedup();

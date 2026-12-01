@@ -1094,6 +1094,9 @@ async fn set_output_source(
             .and_then(|c| c.connectors.get_mut((n as usize).saturating_sub(1)))
             .filter(|k| k.function == Function::Output)
             .ok_or_else(|| bad("no such output"))?;
+        if let Some(h) = crate::appconf::holders(&s2, &format!("sdi:{card}/{n}")).first() {
+            return Err((StatusCode::CONFLICT, format!("this output is reserved for {}", h["name"].as_str().unwrap_or_default())));
+        }
         let what = if source.is_empty() { "the flow of the apps".to_string() } else { source.clone() };
         k.source = source;
         strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false).map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
@@ -1127,6 +1130,8 @@ async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRe
                 v["card"] = json!(c.id);
                 v["connector"] = json!(i + 1);
                 v["source"] = json!(k.source);
+                // Réservée par les accès d'une appli : elle seule la pilote.
+                v["heldBy"] = json!(crate::appconf::holders(&s2, &format!("sdi:{}/{}", c.id, i + 1)));
                 // Avec MXL, le Core tient la sortie : ce qui part sur le câble.
                 v["playout"] = json!(s2.playouts.status_of(&c.id, i as u32 + 1));
                 out.push(v);
@@ -1464,6 +1469,28 @@ fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
     }
 }
 
+/// Une sortie réservée par les accès d'une appli garde ce que l'appli y envoie : seule l'appli
+/// la lance et l'arrête.
+fn keep_held(s: &crate::state::AppState, cfg: &mut HardwareConfig, before: &HardwareConfig) {
+    for o in cfg.ndi_outputs.iter_mut().filter(|o| o.app.is_none()) {
+        if crate::appconf::holders(s, &format!("ndi:{}", o.id)).is_empty() {
+            continue;
+        }
+        let was = before.ndi_outputs.iter().find(|b| b.id == o.id);
+        o.source = was.map(|b| b.source.clone()).unwrap_or_default();
+        o.enabled = was.is_some_and(|b| b.enabled);
+    }
+    for c in &mut cfg.cards {
+        for (i, k) in c.connectors.iter_mut().enumerate().filter(|(_, k)| k.function == Function::Output) {
+            if crate::appconf::holders(s, &format!("sdi:{}/{}", c.id, i + 1)).is_empty() {
+                continue;
+            }
+            let was = before.cards.iter().find(|b| b.id == c.id).and_then(|b| b.connectors.get(i));
+            k.source = was.map(|b| b.source.clone()).unwrap_or_default();
+        }
+    }
+}
+
 async fn write(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
@@ -1484,6 +1511,7 @@ async fn write(
             let before = HardwareConfig::load(&s2.data_dir);
             note_who_set(&mut cfg, &before, &who);
             note_free_by_hand(&mut cfg);
+            keep_held(&s2, &mut cfg, &before);
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
                 .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
             before
@@ -1704,6 +1732,7 @@ async fn ndi_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> A
                 let mut v = json!(o);
                 v["flow"] = json!(o.flow());
                 v["status"] = json!(s2.ndi_outputs.status_of(&o.id));
+                v["heldBy"] = json!(if o.app.is_none() { crate::appconf::holders(&s2, &format!("ndi:{}", o.id)) } else { vec![] });
                 if o.source.is_empty() {
                     v["mxlFlow"] = json!(out_flow(&o.flow()).to_string());
                     v["audioFlow"] = json!(out_flow(&crate::streams::audio_of(&o.flow())).to_string());

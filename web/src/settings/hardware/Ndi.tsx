@@ -8,6 +8,7 @@ import { api } from '../../api';
 import { friendly } from '../../errors';
 import { HwSaveBar, useHardware } from './common';
 import { Preview, Tile } from './Inputs';
+import { DestRow, ModeCards, heldNames, type DestMode, type Holder } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
 import { editHw, type NdiOutput } from './store';
@@ -26,7 +27,7 @@ interface OutStatus {
 }
 
 interface OutputsView {
-  outputs: (NdiOutput & { flow: string; status?: OutStatus | null; mxlFlow?: string })[];
+  outputs: (NdiOutput & { flow: string; status?: OutStatus | null; mxlFlow?: string; heldBy?: Holder[] })[];
   sources: { flow: string; label: string; kind: string; output?: string }[];
   on: boolean;
   mxl: boolean;
@@ -40,6 +41,8 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const tab = only ?? tab0;
   const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
   const [editing, setEditing] = useState<NdiOutput | null>(null);
+  // « Une source » choisi, la source pas encore.
+  const [picking, setPicking] = useState<string[]>([]);
   if (!hw) return null;
   const [snap, draft] = hw;
   const outs = draft.ndiOutputs ?? [];
@@ -106,56 +109,69 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {outs.length === 0 ? (
             <Empty icon={Send} text={t('No NDI destination yet: add one (the apps may also open theirs).')} />
           ) : (
-            <div className="core-inputs">
+            <div className="core-dst-list">
               {outs.map((o) => {
                 const live = view?.outputs.find((x) => x.id === o.id);
                 // Le statut n'est juste que pour ce qui est enregistré (pas un brouillon renommé).
                 const st = live && live.name === o.name ? live.status : null;
-                const sub = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
+                const held: Holder[] = o.app ? [{ id: o.app, name: o.app }] : (live?.heldBy ?? []);
+                const mode: DestMode = o.source || picking.includes(o.id) ? 'source' : 'app';
+                const sub = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null, st?.connections != null ? tn(st.connections, '{n} receiver connected', '{n} receivers connected') : null, o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group')]
+                  .filter(Boolean)
+                  .join(' · ');
+                const edit = (f: (y: NdiOutput) => NdiOutput) => editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? f(y) : y))));
                 return (
-                  <Tile
+                  <DestRow
                     key={o.id || o.name}
                     pic={<Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : t('Off')} />}
-                    head={
-                      <>
-                        <strong className="core-input-wire">{o.name}</strong>
-                        {o.app && <Badge tone="accent">{t('Sent by {app}', { app: o.app })}</Badge>}
-                        {!o.enabled ? <Badge>{o.app ? t('Cut') : t('Ready: started by an app')}</Badge> : stateBadge(st)}
-                      </>
-                    }
+                    title={<strong className="core-input-wire">{o.name}</strong>}
+                    status={!o.enabled ? <Badge>{o.app ? t('Cut') : mode === 'app' ? t('Ready: started by an app') : t('Off')}</Badge> : stateBadge(st)}
                     sub={sub}
                     error={o.enabled && st?.error ? friendly(st.error) : null}
-                    foot={
-                      <div className="core-stream-foot">
-                        <span className="st-muted">
-                          {st?.connections != null ? tn(st.connections, '{n} receiver connected', '{n} receivers connected') : o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group')}
+                    mode={mode}
+                    held={held}
+                    onMode={(m) => {
+                      if (m === 'source') setPicking((p) => [...p, o.id]);
+                      else {
+                        setPicking((p) => p.filter((x) => x !== o.id));
+                        edit((y) => ({ ...y, source: '', enabled: false }));
+                      }
+                    }}
+                    source={o.source}
+                    sources={(view?.sources ?? []).filter((s) => s.output !== o.id)}
+                    onSource={(v) => {
+                      setPicking((p) => p.filter((x) => x !== o.id));
+                      edit((y) => ({ ...y, source: v, enabled: true }));
+                    }}
+                    extra={
+                      !o.source && live?.mxlFlow && !held.length ? (
+                        <span className="st-muted core-dst-sub">
+                          {t('MXL flow written by the app:')} <span className="st-mono">{live.mxlFlow}</span>
                         </span>
-                        {!o.source && live?.mxlFlow && (
-                          <span className="st-muted">
-                            {t('MXL flow written by the app:')} <span className="st-mono">{live.mxlFlow}</span>
-                          </span>
-                        )}
-                        <span className="core-stream-actions">
-                          {!o.app && (
-                            <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditing(o)}>
-                              <Pencil size={14} />
-                            </button>
-                          )}
-                          {(o.app || o.enabled) && <Switch checked={o.enabled} onChange={(on) => editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? { ...y, enabled: on } : y))))} />}
-                          <button
-                            type="button"
-                            className="st-icon-btn ghost"
-                            title={t('Delete')}
-                            onClick={async () => {
-                              if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), confirm: t('Delete'), danger: true })) {
-                                editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== o.id)));
-                              }
-                            }}
-                          >
-                            <Trash2 size={14} />
+                      ) : null
+                    }
+                    actions={
+                      <>
+                        {(o.app || (!held.length && o.source)) && <Switch checked={o.enabled} title={t('On air')} onChange={(on) => edit((y) => ({ ...y, enabled: on }))} />}
+                        {!o.app && (
+                          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditing(o)}>
+                            <Pencil size={14} />
                           </button>
-                        </span>
-                      </div>
+                        )}
+                        <button
+                          type="button"
+                          className="st-icon-btn ghost"
+                          disabled={!o.app && held.length > 0}
+                          title={!o.app && held.length > 0 ? t('Reserved for {app}', { app: heldNames(held) }) : t('Delete')}
+                          onClick={async () => {
+                            if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), confirm: t('Delete'), danger: true })) {
+                              editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== o.id)));
+                            }
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
                     }
                   />
                 );
@@ -169,6 +185,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
         <OutputEditor
           value={editing}
           sources={view?.sources ?? []}
+          held={editing.id ? (view?.outputs.find((x) => x.id === editing.id)?.heldBy ?? []) : []}
           taken={outs.filter((o) => o.id !== editing.id).map((o) => o.id)}
           onClose={() => setEditing(null)}
           onSave={(v) => {
@@ -272,46 +289,60 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
-function OutputEditor({ value, sources, taken, onClose, onSave }: { value: NdiOutput; sources: OutputsView['sources']; taken: string[]; onClose: () => void; onSave: (v: NdiOutput) => void }) {
+function OutputEditor({ value, sources, held, taken, onClose, onSave }: { value: NdiOutput; sources: OutputsView['sources']; held: Holder[]; taken: string[]; onClose: () => void; onSave: (v: NdiOutput) => void }) {
   const [v, setV] = useState<NdiOutput>(value);
+  const [mode, setMode] = useState<DestMode>(value.source ? 'source' : 'app');
   const set = <K extends keyof NdiOutput>(k: K, x: NdiOutput[K]) => setV({ ...v, [k]: x });
   const name = v.name.trim();
-  const valid = name && !/[()]/.test(name);
+  const locked = held.length > 0;
+  const valid = name && !/[()]/.test(name) && (locked || mode === 'app' || v.source);
+  const save = () => {
+    if (!valid) return;
+    const id = v.id || slug(name, taken);
+    // Réservée : l'appli la pilote (le serveur garde ce qu'elle envoie). Pour une appli : rien ne
+    // part avant qu'elle la lance. Une source : envoyée dès l'enregistrement.
+    const use = locked ? {} : mode === 'app' ? { source: '', enabled: false } : { enabled: value.source ? v.enabled : true };
+    onSave({ ...v, ...use, name, id });
+  };
   return (
     <Modal
       title={value.name ? t('Edit {name}', { name: value.name }) : t('New NDI destination')}
       icon={<Send size={16} />}
+      wide
       onClose={onClose}
-      onSubmit={() => valid && onSave({ ...v, name, id: v.id || slug(name, taken) })}
+      onSubmit={save}
       footer={
         <>
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={!valid}>
-            {t('OK')}
+            {value.name ? t('OK') : t('Create')}
           </button>
         </>
       }
     >
-      <FieldGrid>
+      <div className="core-dst-form">
         <Field label={t('NDI name')} hint={t('Receivers see “MACHINE (name)”. No brackets.')}>
-          <input value={v.name} placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
+          <input value={v.name} autoFocus placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
         </Field>
-        <Field label={t('What is sent')} group>
-          <Dropdown
-            value={v.source}
-            options={[
-              { value: '', label: t('An app (writes the stream in MXL)') },
-              ...sources.filter((s) => !s.output || s.output !== value.id).map((s) => ({ value: s.flow, label: s.kind === 'app' || s.kind === 'ndi' ? t('Same stream as {name}', { name: s.label }) : s.label })),
-            ]}
-            onChange={(x) => set('source', x)}
-          />
+        <Field label={t('Used by')} group>
+          <ModeCards mode={mode} held={held} onChange={setMode} />
         </Field>
+        {!locked && mode === 'source' && (
+          <Field label={t('Source')} group>
+            <Dropdown
+              value={v.source}
+              placeholder={t('Choose a source')}
+              options={sources.filter((s) => !s.output || s.output !== value.id).map((s) => ({ value: s.flow, label: s.kind === 'app' || s.kind === 'ndi' ? t('Same stream as {name}', { name: s.label }) : s.kind === 'pattern' ? `${t('Test pattern')} · ${s.label}` : s.label }))}
+              onChange={(x) => set('source', x)}
+            />
+          </Field>
+        )}
         <Field label={t('NDI groups')} hint={t('Separated by commas. Empty: the public group.')}>
           <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
         </Field>
-      </FieldGrid>
+      </div>
     </Modal>
   );
 }

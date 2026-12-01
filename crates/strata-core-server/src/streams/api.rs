@@ -614,11 +614,15 @@ pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
             v.push(json!({ "id": format!("sdi:{}/{n}", c.id), "name": name, "kind": "sdi", "url": format!("SDI {n}") }));
         }
     }
+    for d in &mut v {
+        let id = d["id"].as_str().unwrap_or_default().to_string();
+        d["heldBy"] = json!(crate::appconf::holders(s, &id));
+    }
     v
 }
 
 /// Une sortie NDI ou SDI du Core prise par une appli : elle envoie ce flux (vide : rendue).
-fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &str) -> Result<Value, String> {
+pub(crate) fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &str) -> Result<Value, String> {
     let _w = crate::hardware::write_lock();
     let mut hw = crate::hardware::HardwareConfig::load(&s.data_dir);
     let view = if let Some(n) = id.strip_prefix("ndi:") {

@@ -613,10 +613,12 @@ name = "Destinations"
 
 Les destinations se règlent dans le Core : les flux réseau (adresse, clé, encodage ; Destinations ›
 Flux réseau), les sorties NDI (Destinations › NDI) et les sorties des cartes SDI (un connecteur en
-sortie). Réglages › l'appli › Destinations dit lesquelles elle peut utiliser. Leur `kind` : `stream`,
+sortie). L'onglet Accès de l'appli dit lesquelles elle peut utiliser. Leur `kind` : `stream`,
 `ndi` (id `ndi:<id>`) ou `sdi` (id `sdi:<carte>/<n>`) ; une sortie NDI ou SDI n'a ni adresse ni clé,
-le Core y envoie le flux donné tel quel, et l'arrêt la rend (elle envoie de nouveau ce qu'elle
-envoyait). Depuis la machine :
+le Core y envoie le flux donné tel quel, et l'arrêt la rend (elle n'envoie plus rien). Une sortie NDI
+ou SDI dans les Accès d'une appli lui est réservée : une seule appli à la fois, et le Core ne laisse
+plus y choisir une source (`heldBy` : `[{id, name}]` dans les vues des sorties et des destinations).
+Depuis la machine :
 
 ```
 GET  $STRATA_CORE_URL/api/apps/<id>/destinations

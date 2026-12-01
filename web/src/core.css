@@ -835,3 +835,33 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .acc-solo .acc-groups { border-right: 0; background: var(--panel); }
 .acc-solo .acc-group:last-child { border-bottom: 0; }
 @media (max-width: 900px) { .acc { grid-template-columns: minmax(0, 1fr); } .acc-groups { border-right: 0; border-bottom: 1px solid var(--line); max-height: 240px; } }
+
+/* Destinations SDI et NDI : une ligne par sortie (aperçu, état, usage, ce qui part). */
+.core-dst-list { display: flex; flex-direction: column; gap: 12px; }
+.core-dst { display: grid; grid-template-columns: 240px 1fr; gap: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); align-items: start; }
+.core-dst.held { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.core-dst-pic { min-width: 0; }
+.core-dst-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.core-dst-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.core-dst-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.core-dst-title strong { font-size: 15px; }
+.core-dst-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.core-dst-sub { font-size: 12px; }
+.core-dst-use { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 10px; min-height: 32px; }
+.core-dst-label { font-size: 12px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.core-dst-mode { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.core-dst-mode.locked .st-segmented { opacity: .55; pointer-events: none; }
+.core-dst-mode .st-badge svg, .acc-dest .st-badge svg { vertical-align: -1px; }
+.core-dst-src { max-width: 420px; }
+.core-dst-what { font-size: 13px; }
+.core-dst-lock { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+.core-dst-form { display: flex; flex-direction: column; gap: 14px; }
+.core-dst-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.core-dst-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.core-dst-card:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.core-dst-card.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.core-dst-card:disabled { opacity: .45; cursor: not-allowed; }
+.core-dst-card .st-muted { font-size: 12px; }
+.core-dst-card-icon { color: var(--accent); }
+.acc-line.off { opacity: .6; }
+@media (max-width: 720px) { .core-dst { grid-template-columns: 1fr; } .core-dst-cards { grid-template-columns: 1fr; } }

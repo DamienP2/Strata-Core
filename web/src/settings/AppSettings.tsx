@@ -86,7 +86,7 @@ export interface ConfView {
   spaces: SpaceView[];
   volumes: Volume[];
   servers: { id: string; name: string; kind: string; address: string }[];
-  outputs: { id: string; name: string; url: string; kind?: 'stream' | 'ndi' | 'sdi' }[];
+  outputs: { id: string; name: string; url: string; kind?: 'stream' | 'ndi' | 'sdi'; heldBy?: { id: string; name: string }[] }[];
   groups: { id: string; name: string }[];
   sources: { key: string; label: string; kind: string }[];
 }

@@ -2,12 +2,13 @@
 // image par seconde, demandée seulement quand la vignette est à l'écran et l'onglet visible : le
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Badge, Dropdown, t, toast } from '@strata/ui';
+import { Badge, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { usePageVisible, usePoll } from '../../poll';
 import { SourceIdentity } from '../SourceIdentity';
 import { friendly } from '../../errors';
 import type { HwConfig } from './store';
+import { DestRow, type DestMode, type Holder, type SourceChoice } from './Dest';
 
 export interface InputStatus {
   card: string;
@@ -90,6 +91,8 @@ export interface OutputStatus extends Sent {
   connector: number;
   /** Une source du serveur envoyée au lieu du flux d'une appli (`pattern/<id>`…). */
   source?: string;
+  /** Les applis qui l'ont dans leurs Accès : elles seules la pilotent. */
+  heldBy?: Holder[];
   /** Avec MXL, le Core tient la sortie : ce qui part sur le câble. */
   playout?: { state: 'opening' | 'playing' | 'black' | 'error'; format?: string | null; error?: string | null; simulated: boolean; audio?: boolean } | null;
 }
@@ -273,11 +276,13 @@ function sentApps(s: Partial<Sent>) {
   return <Apps label={t('Sent by')} none={s.sending ? t('a program') : t('No app sends to it')} names={s.sending && (s.appName || s.app) ? [s.appName || s.app || ''] : []} />;
 }
 
-/** Les sorties SDI : ce que les applis y envoient. */
+/** Les sorties SDI : pour une appli (celle qui l'a dans ses Accès la lance) ou une source choisie ici. */
 export function OutputsCard({ cfg }: { cfg: HwConfig }) {
-  const r = usePoll<{ outputs: OutputStatus[]; sources?: { flow: string; label: string; kind: string }[] }>('/api/hardware/outputs');
+  const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>('/api/hardware/outputs');
+  // « Une source » choisi, la source pas encore : rien n'est enregistré avant elle.
+  const [picking, setPicking] = useState<string[]>([]);
   if (!r || r.outputs.length === 0) return null;
-  const choices = [{ value: '', label: t('What the apps send') }, ...(r.sources ?? []).map((x) => ({ value: x.flow, label: x.kind === 'pattern' ? `${t('Test pattern')} · ${x.label}` : x.label }))];
+  const sources = r.sources ?? [];
   const setSource = async (o: OutputStatus, source: string) => {
     try {
       await api('PUT', `/api/hardware/outputs/${enc(o.card)}/${o.connector}/source`, { source });
@@ -286,44 +291,50 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
     }
   };
   return (
-    <>
-      <div className="core-inputs">
-        {r.outputs.map((o) => {
-          const { wire, card } = wireOf(cfg, o.card, o.connector);
-          return (
-            <Tile
-              key={`${o.card}-${o.connector}`}
-              pic={
-                <Preview src={`/api/hardware/outputs/${enc(o.card)}/${o.connector}/preview.jpg`} on={o.sending} empty={o.sending ? t('No picture') : t('Nothing sent')}>
-                  <Tc tc={o.timecode} />
-                </Preview>
+    <div className="core-dst-list">
+      {r.outputs.map((o) => {
+        const key = `${o.card}/${o.connector}`;
+        const { wire, card } = wireOf(cfg, o.card, o.connector);
+        const held = o.heldBy ?? [];
+        const mode: DestMode = o.source || picking.includes(key) ? 'source' : 'app';
+        return (
+          <DestRow
+            key={key}
+            pic={
+              <Preview src={`/api/hardware/outputs/${enc(o.card)}/${o.connector}/preview.jpg`} on={o.sending} empty={o.sending ? t('No picture') : t('Nothing sent')}>
+                <Tc tc={o.timecode} />
+              </Preview>
+            }
+            title={
+              <>
+                <strong>SDI {o.connector}</strong>
+                <span className="core-input-wire">{wire || card}</span>
+              </>
+            }
+            status={sentBadge(o)}
+            sub={[wire ? card : '', o.playout?.state === 'black' ? t('black on the output') : '', o.playout?.state === 'playing' ? (o.playout.audio ? t('with sound') : t('no sound')) : ''].filter(Boolean).join(' · ') || undefined}
+            error={o.playout?.error ? friendly(o.playout.error) : null}
+            mode={mode}
+            held={held}
+            onMode={(m) => {
+              if (m === 'source') setPicking((p) => [...p, key]);
+              else {
+                setPicking((p) => p.filter((x) => x !== key));
+                if (o.source) void setSource(o, '');
               }
-              head={
-                <>
-                  <strong>SDI {o.connector}</strong>
-                  <span className="core-input-wire">{wire || card}</span>
-                  {sentBadge(o)}
-                </>
-              }
-              sub={[wire ? card : '', o.playout?.state === 'black' ? t('black on the output') : '', o.playout?.state === 'playing' ? (o.playout.audio ? t('with sound') : t('no sound')) : ''].filter(Boolean).join(' · ') || undefined}
-              error={o.playout?.error}
-              foot={
-                <>
-                  <div className="core-out-source">
-                    <span className="st-muted">{t('Sends')}</span>
-                    <Dropdown value={o.source ?? ''} options={choices} onChange={(v) => void setSource(o, v)} />
-                  </div>
-                  {!o.source && sentApps(o)}
-                </>
-              }
-            />
-          );
-        })}
-      </div>
-    </>
+            }}
+            source={o.source ?? ''}
+            sources={sources}
+            onSource={(v) => {
+              setPicking((p) => p.filter((x) => x !== key));
+              void setSource(o, v);
+            }}
+            extra={!held.length && mode === 'app' && o.sending ? sentApps(o) : null}
+          />
+        );
+      })}
+    </div>
   );
 }
-
-
 
 /** `state` : déjà relu par la page (une seule lecture par seconde pour les deux). */
