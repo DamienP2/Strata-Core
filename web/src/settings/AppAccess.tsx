@@ -155,35 +155,68 @@ interface Quota {
   maxCores: number;
 }
 
-/** Les limites de l'appli sur les sources (Core › Sources › quotas) : enregistrées à part. */
-function Limits({ id, appName }: { id: string; appName: string }) {
+/** Les sources de toute l'appli (`pick`) et ses plafonds (Core › Sources › quotas) : enregistrés à part. */
+function AppSources({ id, appName, sources, pick }: { id: string; appName: string; sources: ConfView['sources']; pick: boolean }) {
   const [q, setQ] = useState<Quota | null>(null);
   const [first, setFirst] = useState<string>('');
   useEffect(() => {
     api<{ quotas: Record<string, Quota> }>('GET', '/api/sources/quotas')
       .then((r) => {
         const v: Quota = { ...{ allowed: [], maxSources: 0, maxCores: 0 }, ...(r.quotas[id] ?? {}) };
+        // Sans choix des sources ici (elles sont par groupe) : pas de liste pour l'appli.
+        if (!pick) v.allowed = [];
         setQ(v);
         setFirst(JSON.stringify(v));
       })
       .catch(() => setQ(null));
-  }, [id]);
+  }, [id, pick]);
   if (!q) return null;
   const save = async () => {
     try {
-      // Les sources de chaque groupe disent déjà ce que l'appli lit : plus de liste ici.
-      const v = { ...q, allowed: [] };
-      await api('PUT', '/api/sources/quotas', { app: id, ...v });
-      setFirst(JSON.stringify(v));
-      setQ(v);
+      await api('PUT', '/api/sources/quotas', { app: id, ...q });
+      setFirst(JSON.stringify(q));
       toast(t('Saved'));
     } catch (e) {
       toast(friendly(e), 'error');
     }
   };
   const dirty = JSON.stringify(q) !== first;
+  const all = q.allowed.length === 0;
+  const has = (k: string) => all || q.allowed.includes(k);
+  const toggle = (k: string, on: boolean) => {
+    const cur = all ? sources.map((s) => s.key) : q.allowed;
+    const next = on ? [...cur, k] : cur.filter((x) => x !== k);
+    setQ({ ...q, allowed: next.length >= sources.length ? [] : next });
+  };
   return (
-    <Card title={t('Limits')}>
+    <Card
+      title={pick ? t('Sources') : t('Limits')}
+      actions={
+        pick ? <Switch checked={all} label={t('All the sources')} onChange={(on) => setQ({ ...q, allowed: on ? [] : sources.slice(0, 1).map((s) => s.key) })} /> : undefined
+      }
+    >
+      {pick &&
+        (sources.length === 0 ? (
+          <Empty text={t('No source on this server yet.')} />
+        ) : (
+          <>
+            <div className="acc-sources">
+              {sources.map((s) => {
+                const on = has(s.key);
+                return (
+                  <button key={s.key} type="button" className={`acc-src${on ? ' on' : ''}`} aria-pressed={on} onClick={() => toggle(s.key, !on)}>
+                    <SourceLogo s={{ label: s.label }} size={24} />
+                    <span>
+                      <b>{s.label}</b>
+                      <small>{kindName(s.kind, s.key)}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="st-muted acc-foot">{t('{app} sees only these sources, for everyone who uses it.', { app: appName })}</p>
+          </>
+        ))}
       <div className="acc-limits">
         <label>
           <span>{t('Sources read at once, at most')}</span>
@@ -208,6 +241,7 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
   const m = view.manifest;
   const { conf, setConf } = e;
   const scoped = !!m.scopes?.sources;
+  const appSrc = !scoped && !!m.scopes?.app_sources;
   const [sel, setSel] = useState(view.groups[0]?.id ?? '');
   const everyone = conf.visible.length === 0;
   const sees = (g: string) => everyone || conf.visible.includes(g);
@@ -227,7 +261,7 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
       return { ...c, sources: { ...c.sources, [g]: next.length >= view.sources.length ? ['*'] : next } };
     });
   const group = view.groups.find((g) => g.id === sel) ?? view.groups[0];
-  const appWide = !!m.sends || !!m.outputs || scoped;
+  const appWide = !!m.sends || !!m.outputs || scoped || appSrc;
   return (
     <>
       <Card title={t('Who sees the app')}>
@@ -279,18 +313,17 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
           </section>
         </div>
       ) : (
-        !everyone && (
-          <Card title={t('Groups that see the app')}>
-            {view.groups.map((g) => (
-              <label key={g.id} className="acc-line">
-                <span>{g.name}</span>
-                <Switch checked={sees(g.id)} onChange={(on) => setSees(g.id, on)} />
-              </label>
-            ))}
-          </Card>
-        )
+        <div className="acc acc-solo">
+          <GroupList
+            groups={view.groups}
+            sel=""
+            onSel={(g) => setSees(g, !sees(g))}
+            note={(g) => (sees(g) ? t('Sees the app') : t('No access'))}
+            side={(g) => <Switch checked={sees(g)} title={t('Sees the app')} onChange={(on) => setSees(g, on)} />}
+          />
+        </div>
       )}
-      {scoped && view.groups.length > 0 && everyone && <p className="st-muted acc-foot">{t('Everyone sees the app: the switches on the left say which groups keep it if you turn this off.')}</p>}
+      {view.groups.length > 0 && everyone && <p className="st-muted acc-foot">{t('Everyone sees the app: the switches of the groups say which keep it if you turn this off.')}</p>}
       {appWide && <h3 className="acc-section">{t('For the whole app')}</h3>}
       {m.sends && (
         <Card
@@ -345,7 +378,7 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
           )}
         </Card>
       )}
-      {scoped && <Limits id={id} appName={appName} />}
+      {(scoped || appSrc) && <AppSources id={id} appName={appName} sources={view.sources} pick={appSrc} />}
       <SaveBar dirty={e.dirty} saving={e.saving} onSave={() => void e.save()} onDiscard={e.discard} />
     </>
   );

@@ -1742,6 +1742,9 @@ export const fr: Record<string, string> = {
   'This group does not see the app: its sources are kept for when it does.': 'Ce groupe ne voit pas l\u2019appli : ses sources sont gardées pour quand il la verra.',
   'A new source goes to the groups that have all the sources.': 'Une nouvelle source va aux groupes qui ont toutes les sources.',
   'Groups that see the app': 'Groupes qui voient l\u2019appli',
-  'Everyone sees the app: the switches on the left say which groups keep it if you turn this off.': 'Tout le monde voit l\u2019appli : les interrupteurs à gauche disent quels groupes la gardent si vous coupez ceci.',
+  'Everyone sees the app: the switches of the groups say which keep it if you turn this off.': 'Tout le monde voit l\u2019appli : les interrupteurs des groupes disent lesquels la gardent si vous coupez ceci.',
   'For the whole app': 'Pour toute l\u2019appli',
+  '{app} sees only these sources, for everyone who uses it.': '{app} ne voit que ces sources, pour tous ceux qui l\u2019utilisent.',
+  'No network destination yet: add one (the apps may also open theirs).': 'Pas encore de destination réseau : ajoutez-en une (les applis peuvent aussi ouvrir les leurs).',
+  'No NDI destination yet: add one (the apps may also open theirs).': 'Pas encore de destination NDI : ajoutez-en une (les applis peuvent aussi ouvrir les leurs).',
 };

@@ -540,6 +540,8 @@ déclare des espaces ou des envois), puis **ses sections à elle** (qu'elle déc
 
 ### Accès et droits : `[[rights]]`, `[scopes]`
 
+# ou, pour toute l'appli (pas par groupe) :
+# app_sources = true   # ses sources se choisissent dans son onglet Accès du Core
 ```toml
 [[rights]]
 id = "clips.create"     # minuscules, chiffres, . - _

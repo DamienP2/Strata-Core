@@ -831,4 +831,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .acc-limits { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .acc-limits label { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .acc-limits .st-num, .acc-limits input { width: 90px; }
+.acc-solo { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.acc-solo .acc-groups { border-right: 0; background: var(--panel); }
+.acc-solo .acc-group:last-child { border-bottom: 0; }
 @media (max-width: 900px) { .acc { grid-template-columns: minmax(0, 1fr); } .acc-groups { border-right: 0; border-bottom: 1px solid var(--line); max-height: 240px; } }

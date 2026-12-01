@@ -148,9 +148,13 @@ pub struct RightDecl {
 /// `[scopes]` : ce par quoi ses droits peuvent être limités.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Scopes {
-    /// Par source du Core (`X-Strata-Sources`).
+    /// Par source du Core et par groupe (`X-Strata-Sources`).
     #[serde(default)]
     pub sources: bool,
+    /// Les sources du Core pour toute l'appli (pas par groupe) : réglées dans le Core (son
+    /// onglet Accès), elle ne voit que celles-là dans `/api/sources`.
+    #[serde(default)]
+    pub app_sources: bool,
 }
 
 /// Un identifiant court : minuscules, chiffres et `extra`.

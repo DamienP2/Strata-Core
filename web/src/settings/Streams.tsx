@@ -2,8 +2,8 @@
 // le Core reçoit et met en MXL pour les applis, et les destinations qu'il encode et envoie (YouTube,
 // un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
-import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { ArrowDownToLine, ArrowUpFromLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
+import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { Preview, Tile } from './hardware/Inputs';
@@ -331,6 +331,12 @@ function clean(v: StreamsView) {
   };
 }
 
+const OUT_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'udp', 'rtp', 'rist', 'hls', 'html5'];
+const OUT_FORMATS = ['1080p25', '1080p50', '1080p59.94', '720p50', '720p59.94', '2160p25', '2160p50'];
+
+/** L'identifiant que prendra une destination nommée ainsi (sans les autres) : l'adresse proposée. */
+const slugOf = (name: string) => slug(name, []);
+
 /** Un identifiant d'après le nom : « Caméra 2 » → « camera-2 ». */
 function slug(name: string, taken: string[]): string {
   const base =
@@ -384,6 +390,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
   // positions peuvent changer pendant qu'un dialogue est ouvert.
   const [editIn, setEditIn] = useState<Input | null>(null);
+  const [editOut, setEditOut] = useState<Output | null>(null);
   const [yt, setYt] = useState(false);
   const [saving, setSaving] = useState(false);
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
@@ -408,6 +415,12 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   };
   const idsOf = (d: StreamsView) => [...d.inputs.map((x) => x.id), ...d.outputs.map((x) => x.id)];
   const newInput: Input = { id: '', name: '', url: '', enabled: true, format: '', relay: true, relayPort: 0 };
+  const newOutput: Output = { id: '', name: '', enabled: true, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' };
+  const addOut = (
+    <button type="button" className="st-btn primary" onClick={() => setEditOut(newOutput)}>
+      <Plus size={14} /> {t('New destination')}
+    </button>
+  );
 
   return (
     <>
@@ -422,6 +435,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
             </button>
           </>
         )}
+        {only === 'destinations' && addOut}
       </PageHead>
       {data.problem && <p className="core-warn">{friendly(data.problem)}</p>}
 
@@ -442,7 +456,9 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
               <Plus size={14} /> {t('New source')}
             </button>
           </>
-        ) : null}
+        ) : (
+          addOut
+        )}
       </SubTabs>}
 
       {tab === 'sources' &&
@@ -508,7 +524,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
       {tab === 'destinations' &&
         (data.outputs.length === 0 ? (
-          <Empty icon={Cast} text={t('No network output: the apps open theirs (LiveCut for a live stream, for example).')} />
+          <Empty icon={Cast} text={t('No network destination yet: add one (the apps may also open theirs).')} />
         ) : (
           <div className="core-inputs">
             {data.outputs.map((o) => {
@@ -522,7 +538,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                   head={
                     <>
                       <strong className="core-input-wire">{o.name}</strong>
-                      <Badge tone="accent">{o.app ? t('Sent by {app}', { app: o.app }) : t('Set by hand (former)')}</Badge>
+                      {o.app && <Badge tone="accent">{t('Sent by {app}', { app: o.app })}</Badge>}
                       {!o.enabled ? (
                         <Badge>{t('Cut')}</Badge>
                       ) : ds && ds.state !== 'running' ? (
@@ -546,7 +562,11 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                         </span>
                       )}
                       <span className="core-stream-actions">
-                        {/* Le Core ne crée ni ne règle les destinations (les applis le font) : il peut les couper. */}
+                        {!o.app && (
+                          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditOut(o)}>
+                            <Pencil size={14} />
+                          </button>
+                        )}
                         <Switch
                           checked={o.enabled}
                           label={o.enabled ? t('On air') : t('Cut')}
@@ -577,6 +597,23 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           </div>
         ))}
 
+      {editOut && (
+        <OutputEditor
+          value={editOut}
+          sources={data.sources}
+          busy={saving}
+          onClose={() => setEditOut(null)}
+          onSave={async (v) => {
+            const cur = latest.current ?? data;
+            const outputs = [...cur.outputs];
+            const item = { ...v, id: v.id || slug(v.name, idsOf(cur)) };
+            const k = editOut.id ? outputs.findIndex((y) => y.id === editOut.id) : -1;
+            if (k < 0) outputs.push(item);
+            else outputs[k] = item;
+            if (await save({ ...cur, outputs })) setEditOut(null);
+          }}
+        />
+      )}
       {editIn && (
         <InputEditor
           value={editIn}
@@ -761,6 +798,103 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
       <Field label={t('State')} group>
         <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('Received')} />
       </Field>
+    </Modal>
+  );
+}
+
+function OutputEditor({ value, sources, busy, onClose, onSave }: { value: Output; sources: StreamsView['sources']; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
+  const [v, setV] = useState<Output>(value);
+  const set = <K extends keyof Output>(k: K, x: Output[K]) => setV({ ...v, [k]: x });
+  const kind = kindOf(v.url);
+  const valid = v.name.trim() && kind && (SERVED.includes(kind) || v.url.split('://')[1]?.trim());
+  return (
+    <Modal
+      title={value.name ? t('Edit {name}', { name: value.name }) : t('New destination')}
+      icon={<ArrowUpFromLine size={16} />}
+      wide
+      onClose={onClose}
+      onSubmit={() => onSave(v)}
+      footer={
+        <>
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={busy || !valid}>
+            {t('OK')}
+          </button>
+        </>
+      }
+    >
+      <FieldGrid two>
+        <Field label={t('Name')}>
+          <input value={v.name} placeholder={t('YouTube, CDN…')} onChange={(e) => set('name', e.target.value)} />
+        </Field>
+        <Field label={t('What is sent')} group>
+          <Dropdown
+            value={v.source}
+            options={[
+              { value: '', label: v.app ? t('App {name}', { name: v.app }) : t('An app (writes the stream in MXL)') },
+              ...sources.filter((s) => !s.output || s.output !== value.id).map((s) => ({ value: s.flow, label: s.kind === 'app' ? t('Same stream as {name}', { name: s.label }) : s.label })),
+            ]}
+            onChange={(x) => set('source', x)}
+          />
+        </Field>
+      </FieldGrid>
+      <ProtoFields
+        url={v.url}
+        opts={v.opts ?? {}}
+        output
+        kinds={OUT_KINDS}
+        served={value.url === v.url ? value.servedUrl : null}
+        onUrl={(u) => set('url', u)}
+        onOpts={(o) => set('opts', o)}
+        extra={
+          v.url === 'html5' ? (
+            <FieldGrid two>
+              <Field label={t('Web address')}>
+                <div className="core-path">
+                  <span className="st-mono st-muted">/output/</span>
+                  <input className="st-mono" value={v.path ?? ''} placeholder={value.id || slugOf(v.name) || 'programme'} onChange={(e) => set('path', e.target.value.replace(/[^A-Za-z0-9_\-/]/g, ''))} />
+                </div>
+              </Field>
+              <Field label={t('Background')} group>
+                <div className="core-bg">
+                  <Switch checked={!v.background} onChange={(x) => set('background', x ? '' : '#000000')} label={t('Transparent')} />
+                  {!!v.background && <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(v.background) ? v.background : '#000000'} onChange={(e) => set('background', e.target.value)} aria-label={t('Background')} />}
+                </div>
+              </Field>
+            </FieldGrid>
+          ) : (
+            (v.url.startsWith('rtmp') || v.key) && (
+              <Field label={t('Stream key')}>
+                <input className="st-mono" type="password" autoComplete="off" value={v.key} onFocus={(e) => v.key === MASK && e.target.select()} onChange={(e) => set('key', e.target.value)} />
+              </Field>
+            )
+          )
+        }
+      />
+      <FieldGrid two>
+        <Field label={t('Video sent')} group>
+          <Dropdown value={v.format} options={[{ value: '', label: t('As the source') }, ...OUT_FORMATS.map((x) => ({ value: x, label: x }))]} onChange={(x) => set('format', x)} />
+        </Field>
+        <Field label={t('Encoder')} group>
+          <Segmented<Output['encoder']>
+            value={v.encoder}
+            onChange={(x) => set('encoder', x)}
+            options={[
+              { value: 'auto', label: t('Auto (GPU)') },
+              { value: 'nvenc', label: 'NVENC' },
+              { value: 'vaapi', label: 'VA-API' },
+              { value: 'x264', label: 'x264' },
+            ]}
+          />
+        </Field>
+      </FieldGrid>
+      <FieldGrid two>
+        <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
+        <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
+      </FieldGrid>
+      <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('On air')} />
     </Modal>
   );
 }

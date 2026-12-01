@@ -49,7 +49,7 @@ interface Manifest {
   sends?: { name: string } | null;
   outputs?: { name: string } | null;
   rights?: RightDecl[];
-  scopes?: { sources?: boolean };
+  scopes?: { sources?: boolean; app_sources?: boolean };
 }
 interface Space {
   place: string;
