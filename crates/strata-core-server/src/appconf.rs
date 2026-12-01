@@ -452,9 +452,7 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             "spaces": spaces,
             "volumes": volumes,
             "servers": targets.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address() })).collect::<Vec<_>>(),
-            "outputs": if m.outputs.is_some() {
-                crate::streams::StreamsConfig::load(&s2.data_dir).outputs.iter().filter(|o| o.app.is_none()).map(|o| json!({ "id": o.id, "name": o.name, "url": crate::streams::redacted(&o.url) })).collect::<Vec<_>>()
-            } else { Vec::new() },
+            "outputs": if m.outputs.is_some() { crate::streams::api::app_destinations(&s2) } else { Vec::new() },
             "groups": s2.groups.list().iter().map(|g| json!({ "id": g.id, "name": g.name })).collect::<Vec<_>>(),
             // Les sources reçues du serveur (droits par source, réglages de type `sources`).
             "sources": crate::sources::sources(&s2).iter().filter(|x| x.way == "in").map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>(),
@@ -548,8 +546,8 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     if m.outputs.is_none() {
         b.outputs.clear();
     }
-    let known = crate::streams::StreamsConfig::load(&s.data_dir);
-    b.outputs.retain(|id| known.outputs.iter().any(|o| o.id == *id && o.app.is_none()));
+    let known: Vec<String> = crate::streams::api::app_destinations(s).iter().filter_map(|o| o["id"].as_str().map(str::to_string)).collect();
+    b.outputs.retain(|id| known.contains(id));
     b.outputs.sort();
     b.outputs.dedup();
     b.sends.retain(|id| targets.iter().any(|t| t.id == *id));

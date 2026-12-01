@@ -593,6 +593,73 @@ fn dest_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, 
     Ok(())
 }
 
+/// Les destinations du Core qu'une appli peut utiliser (Réglages › son appli › Destinations) :
+/// les flux réseau (leur id), les sorties NDI (`ndi:<id>`) et les sorties des cartes SDI
+/// (`sdi:<carte>/<n>`) réglées dans le Core.
+pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
+    let mut v: Vec<Value> = StreamsConfig::load(&s.data_dir)
+        .outputs
+        .iter()
+        .filter(|o| o.app.is_none())
+        .map(|o| json!({ "id": o.id, "name": o.name, "kind": "stream", "url": super::redacted(&o.url) }))
+        .collect();
+    let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
+    for o in hw.ndi_outputs.iter().filter(|o| o.app.is_none()) {
+        v.push(json!({ "id": format!("ndi:{}", o.id), "name": o.name, "kind": "ndi", "url": format!("NDI · {}", o.name) }));
+    }
+    for c in &hw.cards {
+        for (i, k) in c.connectors.iter().enumerate().filter(|(_, k)| k.function == crate::hardware::Function::Output) {
+            let n = i + 1;
+            let name = if k.name.is_empty() { format!("{} · SDI {n}", c.name) } else { format!("{} · SDI {n} · {}", c.name, k.name) };
+            v.push(json!({ "id": format!("sdi:{}/{n}", c.id), "name": name, "kind": "sdi", "url": format!("SDI {n}") }));
+        }
+    }
+    v
+}
+
+/// Une sortie NDI ou SDI du Core prise par une appli : elle envoie ce flux (vide : rendue).
+fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &str) -> Result<Value, String> {
+    let _w = crate::hardware::write_lock();
+    let mut hw = crate::hardware::HardwareConfig::load(&s.data_dir);
+    let view = if let Some(n) = id.strip_prefix("ndi:") {
+        let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n && o.app.is_none()).ok_or("no such NDI destination")?;
+        o.source = flow.to_string();
+        if !flow.is_empty() {
+            o.enabled = true;
+        }
+        json!({ "id": id, "name": o.name, "kind": "ndi", "enabled": !flow.is_empty(), "source": flow, "url": format!("NDI · {}", o.name), "hasKey": true })
+    } else if let Some(rest) = id.strip_prefix("sdi:") {
+        let (card, n) = rest.rsplit_once('/').ok_or("no such SDI output")?;
+        let n: usize = n.parse().map_err(|_| "no such SDI output")?;
+        let c = hw.cards.iter_mut().find(|c| c.id == card).ok_or("no such SDI output")?;
+        let k = c.connectors.get_mut(n.saturating_sub(1)).filter(|k| k.function == crate::hardware::Function::Output).ok_or("no such SDI output")?;
+        k.source = flow.to_string();
+        json!({ "id": id, "name": format!("{} · SDI {n}", c.name), "kind": "sdi", "enabled": !flow.is_empty(), "source": flow, "url": format!("SDI {n}"), "hasKey": true })
+    } else {
+        return Err("no such destination".into());
+    };
+    strata_core::files::write_json(&crate::hardware::HardwareConfig::path(&s.data_dir), &hw, false).map_err(|e| e.to_string())?;
+    Ok(view)
+}
+
+/// L'état d'une sortie NDI ou SDI prise par une appli.
+fn hw_destination_view(s: &crate::state::AppState, id: &str) -> Option<Value> {
+    let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
+    if let Some(n) = id.strip_prefix("ndi:") {
+        let o = hw.ndi_outputs.iter().find(|o| o.id == n && o.app.is_none())?;
+        return Some(
+            json!({ "id": id, "name": o.name, "kind": "ndi", "enabled": o.enabled && !o.source.is_empty(), "source": o.source, "url": format!("NDI · {}", o.name), "hasKey": true }),
+        );
+    }
+    let (card, n) = id.strip_prefix("sdi:")?.rsplit_once('/')?;
+    let n: usize = n.parse().ok()?;
+    let c = hw.cards.iter().find(|c| c.id == card)?;
+    let k = c.connectors.get(n.checked_sub(1)?).filter(|k| k.function == crate::hardware::Function::Output)?;
+    Some(
+        json!({ "id": id, "name": format!("{} · SDI {n}", c.name), "kind": "sdi", "enabled": !k.source.is_empty(), "source": k.source, "url": format!("SDI {n}"), "hasKey": true }),
+    )
+}
+
 fn dest_view(s: &Shared, o: &OutputCfg) -> Value {
     json!({
         "id": o.id,
@@ -605,6 +672,7 @@ fn dest_view(s: &Shared, o: &OutputCfg) -> Value {
         "videoKbps": o.video_kbps,
         "audioKbps": o.audio_kbps,
         "status": s.streams.output_status(&o.id),
+        "kind": "stream",
     })
 }
 
@@ -618,7 +686,9 @@ async fn dest_list(
     dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, None)?;
     let allowed = crate::appconf::get(&s.data_dir, &app).outputs;
     let cfg = StreamsConfig::load(&s.data_dir);
-    let list: Vec<Value> = cfg.outputs.iter().filter(|o| o.app.is_none() && allowed.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
+    let mut list: Vec<Value> = cfg.outputs.iter().filter(|o| o.app.is_none() && allowed.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
+    // Les sorties NDI et SDI permises.
+    list.extend(allowed.iter().filter_map(|id| hw_destination_view(&s, id)));
     Ok(Json(json!({ "destinations": list })))
 }
 
@@ -645,6 +715,13 @@ async fn dest_start(
     }
     let s2 = s.clone();
     blocking(move || {
+        // Une sortie NDI ou SDI : elle envoie le flux de l'appli.
+        if id.starts_with("ndi:") || id.starts_with("sdi:") {
+            let v = set_hw_destination(&s2, &id, &source).map_err(bad)?;
+            crate::hardware::reconcile_inputs(&s2);
+            tracing::info!("{app}: {source} sent to {id}");
+            return Ok(Json(v));
+        }
         let _w = super::write_lock();
         let mut cfg = StreamsConfig::load(&s2.data_dir);
         let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;
@@ -677,6 +754,12 @@ async fn dest_stop(
     dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, Some(&id))?;
     let s2 = s.clone();
     blocking(move || {
+        if id.starts_with("ndi:") || id.starts_with("sdi:") {
+            let v = set_hw_destination(&s2, &id, "").map_err(bad)?;
+            crate::hardware::reconcile_inputs(&s2);
+            tracing::info!("{app}: {id} given back");
+            return Ok(Json(v));
+        }
         let _w = super::write_lock();
         let mut cfg = StreamsConfig::load(&s2.data_dir);
         let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;

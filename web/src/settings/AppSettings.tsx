@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import {
   Activity,
   ArrowRight,
+  Cable,
   Cast,
   Clock,
   Disc,
@@ -87,7 +88,7 @@ export interface ConfView {
   spaces: SpaceView[];
   volumes: Volume[];
   servers: { id: string; name: string; kind: string; address: string }[];
-  outputs: { id: string; name: string; url: string }[];
+  outputs: { id: string; name: string; url: string; kind?: 'stream' | 'ndi' | 'sdi' }[];
   groups: { id: string; name: string }[];
   sources: { key: string; label: string; kind: string }[];
 }
@@ -636,26 +637,26 @@ export function OutputsPageOfApp({ id, appName, view, reload }: { id: string; ap
   };
   return (
     <>
-      <PageHead title={m.outputs?.name ?? t('Destinations')} sub={t('The network destinations of the Core {app} may send to. Their address, key and encoding are set in the Core.', { app: appName })} />
+      <PageHead title={m.outputs?.name ?? t('Destinations')} sub={t('The destinations of the Core {app} may send to: network streams, NDI and SDI outputs. They are set in the Core.', { app: appName })} />
       <Card
         icon={<Cast size={16} />}
         title={t('Destinations of the Core')}
         actions={
-          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/destinations/flux')}>
+          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/destinations')}>
             <Cog size={13} /> {t('Manage the destinations')}
           </button>
         }
       >
         {(view.outputs ?? []).length === 0 ? (
-          <Empty icon={Cast} text={t('No network destination yet: add one in Destinations › Network streams.')} />
+          <Empty icon={Cast} text={t('No destination yet: add one in Destinations (network streams, NDI, SDI outputs).')} />
         ) : (
           <div className="core-rows">
             {view.outputs.map((o) => (
               <div key={o.id} className="core-row-line">
-                <Cast size={16} />
+                {o.kind === 'ndi' ? <Radio size={16} /> : o.kind === 'sdi' ? <Cable size={16} /> : <Cast size={16} />}
                 <div className="st-grow">
                   <b>{o.name}</b>
-                  <small className="st-mono">{o.url}</small>
+                  <small className="st-mono">{o.kind === 'ndi' ? 'NDI' : o.kind === 'sdi' ? t('SDI output') : o.url}</small>
                 </div>
                 <Switch
                   checked={(conf.outputs ?? []).includes(o.id)}

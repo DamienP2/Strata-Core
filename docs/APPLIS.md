@@ -607,12 +607,16 @@ copie (SMB, SFTP, FTP/FTPS, WebDAV, dossier), deux envois à la fois.
 name = "Destinations"
 ```
 
-Les destinations (adresse, clé, encodage) se règlent dans le Core (Destinations › Flux réseau) ;
-Réglages › l'appli › Destinations dit lesquelles elle peut utiliser. Depuis la machine :
+Les destinations se règlent dans le Core : les flux réseau (adresse, clé, encodage ; Destinations ›
+Flux réseau), les sorties NDI (Destinations › NDI) et les sorties des cartes SDI (un connecteur en
+sortie). Réglages › l'appli › Destinations dit lesquelles elle peut utiliser. Leur `kind` : `stream`,
+`ndi` (id `ndi:<id>`) ou `sdi` (id `sdi:<carte>/<n>`) ; une sortie NDI ou SDI n'a ni adresse ni clé,
+le Core y envoie le flux donné tel quel, et l'arrêt la rend (elle envoie de nouveau ce qu'elle
+envoyait). Depuis la machine :
 
 ```
 GET  $STRATA_CORE_URL/api/apps/<id>/destinations
-→ {"destinations": [{id, name, enabled, source, url (sans clé), hasKey, format, videoKbps, audioKbps, status}]}
+→ {"destinations": [{id, name, kind, enabled, source, url (sans clé), hasKey, format, videoKbps, audioKbps, status}]}
 POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/start  {"source": "<flux du serveur>", "key": "<clé de ce live>"}
 POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/stop
 ```

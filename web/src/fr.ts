@@ -1725,4 +1725,6 @@ export const fr: Record<string, string> = {
   'No output of this card locked to the REF: measured against the card clock.': 'Aucune sortie de cette carte n\u2019est calée sur la REF : mesuré contre l\u2019horloge de la carte.',
   'Synchronous with the REF': 'Synchrone de la REF',
   'Not synchronous · {d} ppm': 'Pas synchrone · {d} ppm',
+  'The destinations of the Core {app} may send to: network streams, NDI and SDI outputs. They are set in the Core.': 'Les destinations du Core vers lesquelles {app} peut envoyer : flux réseau, sorties NDI et SDI. Elles se règlent dans le Core.',
+  'No destination yet: add one in Destinations (network streams, NDI, SDI outputs).': 'Pas encore de destination : ajoutez-en une dans Destinations (flux réseau, NDI, sorties SDI).',
 };
