@@ -7,6 +7,7 @@ import { api } from '../../api';
 import { navigate } from '../../router';
 import { friendly } from '../../errors';
 import { useJsonState, useRepeat } from '../../poll';
+import { useRememberedTab } from '../../remember';
 
 interface Settings {
   enabled: boolean;
@@ -64,7 +65,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
   const [draft, setDraft] = useState<Settings | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [tab, setTab] = useState<'now' | 'settings'>('now');
+  const [tab, setTab] = useRememberedTab<'now' | 'settings'>('alerts', 'now', ['now', 'settings'] as const);
   // La première lecture réussie donne la copie à éditer ; les erreurs de la première seules sont dites.
   const first = useRef(true);
   // `alive` : faux une fois la page quittée ; rien ne change alors.

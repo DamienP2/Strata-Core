@@ -677,7 +677,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-apphead + .core-ptabs { margin-top: 16px; }
 
 /* Le libellé et le logo d'une source (repris par les applis) */
-.core-src-id { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 0 2px; border-bottom: 1px solid var(--line); }
+.core-src-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .core-src-id b { font-size: 12.5px; color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-src-id small { display: block; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-src-id .st-grow { min-width: 0; }
@@ -685,3 +685,17 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-src-logo.empty { display: grid; place-items: center; background: var(--panel-3); color: var(--text-3); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; }
 .core-src-logo-pick { align-items: center; gap: 12px; }
 .core-out-source { display: flex; align-items: center; gap: 10px; margin-top: 6px; } .core-out-source > :last-child { flex: 1; min-width: 0; }
+
+/* Les réglages collés au menu, comme dans les applis */
+.core-settings .st-page-inner, .core-settings .st-page-inner.wide { max-width: none; margin: 0; padding: 16px 20px 60px; gap: 16px; }
+.core-settings .core-ptabs { margin: -16px -20px 0; padding: 0 12px; background: var(--panel); }
+.core-settings .core-apphead + .core-ptabs { margin: 0 -20px; }
+/* Pages Flux : l'onglet dit déjà ce qu'on regarde ; seuls les boutons restent */
+.core-flow .st-page-head h1, .core-flow .st-page-head p { display: none; }
+.core-flow .st-page-head { justify-content: flex-end; }
+.core-flow .st-page-head:not(:has(button, a)) { display: none; }
+
+/* Ce qui passe sur un connecteur (Cartes SDI) */
+.core-hw-signal { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.core-hw-signal .core-input-pic { width: 88px; flex: none; border-radius: 5px; }
+.core-hw-signal .core-input-pic > span { display: none; }

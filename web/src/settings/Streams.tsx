@@ -2,12 +2,13 @@
 // le Core reçoit et met en MXL pour les applis, et les destinations qu'il encode et envoie (YouTube,
 // un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, Cast, ExternalLink, MonitorPlay, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
 import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { Preview, Tile } from './hardware/Inputs';
 import { usePoll } from '../poll';
+import { useRememberedTab } from '../remember';
 
 type State = 'starting' | 'running' | 'waiting' | 'error';
 
@@ -385,7 +386,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const [editIn, setEditIn] = useState<Input | null>(null);
   const [yt, setYt] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [tab0, setTab] = useState<'sources' | 'destinations'>('sources');
+  const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
   // La dernière lecture : ce qu'on enregistre après un dialogue (pas celle d'avant le dialogue).
   const latest = useRef(data);
@@ -413,8 +414,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       <PageHead title={only === 'sources' ? t('Network stream sources') : only === 'destinations' ? t('Network stream destinations') : t('Network streams')} sub={data.ffmpeg ? `ffmpeg ${data.ffmpeg}` : undefined}>
         {only === 'sources' && (
           <>
-          <button type="button" className="st-btn" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
-            <MonitorPlay size={14} /> YouTube
+          <button type="button" className="st-btn ghost" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
+            <Settings2 size={14} /> {t('YouTube settings')}
           </button>
             <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
               <Plus size={14} /> {t('New source')}
@@ -434,8 +435,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       >
         {tab === 'sources' ? (
           <>
-          <button type="button" className="st-btn" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
-            <MonitorPlay size={14} /> YouTube
+          <button type="button" className="st-btn ghost" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
+            <Settings2 size={14} /> {t('YouTube settings')}
           </button>
             <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
               <Plus size={14} /> {t('New source')}
@@ -479,6 +480,9 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                       <span className="core-stream-actions">
                         <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditIn(x)}>
                           <Pencil size={14} />
+                        </button>
+                        <button type="button" className="st-icon-btn ghost" title={t('Duplicate')} onClick={() => setEditIn({ ...x, id: '', name: t('{name} (copy)', { name: x.name }), relayPort: 0, status: undefined })}>
+                          <Copy size={14} />
                         </button>
                         <button
                           type="button"
@@ -754,7 +758,7 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
       </Field>
       <ProtoFields url={v.url} opts={v.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
       {/^https?:\/\//.test(v.url) && v.url.includes('.m3u8') && <HlsVariant url={v.url} value={v.opts?.hlsVariant ?? ''} onChange={(x) => set('opts', { ...(v.opts ?? {}), hlsVariant: x })} />}
-      <Field label={t('State')} group hint={t('Written in MXL in its original format (size, rate, scan): nothing is scaled or converted.')}>
+      <Field label={t('State')} group>
         <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('Received')} />
       </Field>
     </Modal>

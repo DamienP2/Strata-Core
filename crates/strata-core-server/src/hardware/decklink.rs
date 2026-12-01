@@ -223,6 +223,22 @@ fn from_fourcc(s: &str) -> Option<u32> {
     Some(u32::from_be_bytes(b))
 }
 
+/// La référence vue par les sorties en marche, par carte (et quand) : une sortie ouverte lit
+/// l'état de la référence tel que la carte le suit.
+static LIVE_REF: std::sync::Mutex<Option<std::collections::HashMap<String, (std::time::Instant, bool)>>> = std::sync::Mutex::new(None);
+
+/// Ce qu'une sortie en marche lit de la référence de sa carte.
+pub fn note_reference(card: &str, locked: bool) {
+    let mut m = LIVE_REF.lock().unwrap_or_else(|e| e.into_inner());
+    m.get_or_insert_with(Default::default).insert(card.to_string(), (std::time::Instant::now(), locked));
+}
+
+/// La référence lue par une sortie de la carte il y a moins de 5 s.
+fn live_reference(card: &str) -> Option<bool> {
+    let m = LIVE_REF.lock().unwrap_or_else(|e| e.into_inner());
+    m.as_ref()?.get(card).filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(5)).map(|(_, l)| *l)
+}
+
 fn hex(v: i64) -> String {
     format!("{:X}", v as u64)
 }
@@ -331,8 +347,14 @@ fn card(id: String, devs: &[&DeviceInfo]) -> DetectedCard {
     let paired: Vec<bool> = (0..connectors as usize).map(|i| caps_of(i).inactive).collect();
     let full_duplex = devs.iter().any(|d| d.caps.full_duplex || d.caps.inactive);
     let has_reference = m.and_then(|m| m.reference).unwrap_or_else(|| devs.iter().any(|d| d.has_reference_input));
-    let reference_locked = devs.iter().find_map(|d| d.reference_locked);
-    let reference = devs.iter().find_map(|d| d.reference_mode).filter(|_| reference_locked == Some(true)).map(reference_of);
+    // La référence : vue par une sortie en marche (le plus sûr), sinon par un des appareils de la
+    // carte (un seul calé suffit : sur une carte à plusieurs appareils, les autres peuvent dire
+    // non), ou un format de référence reconnu (le signal est là).
+    let seen_mode = devs.iter().filter_map(|d| d.reference_mode).find(|m| !reference_of(*m).1.is_empty());
+    let from_devices =
+        if devs.iter().any(|d| d.reference_locked == Some(true)) || seen_mode.is_some() { Some(true) } else { devs.iter().find_map(|d| d.reference_locked) };
+    let reference_locked = live_reference(&id).or(from_devices);
+    let reference = seen_mode.filter(|_| reference_locked == Some(true)).map(reference_of);
     DetectedCard {
         id,
         model_name: if first.model_name.is_empty() { first.display_name.clone() } else { first.model_name.clone() },

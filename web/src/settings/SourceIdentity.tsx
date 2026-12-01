@@ -1,6 +1,6 @@
 // Le libellé et le logo d'une source, donnés dans le Core et repris par les applis.
 import { useEffect, useState } from 'react';
-import { ImagePlus, Pencil } from 'lucide-react';
+import { ImagePlus, Pencil, Tag } from 'lucide-react';
 import { Field, Modal, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -159,17 +159,9 @@ export function SourceIdentity({ k }: { k: string }) {
   return (
     <div className="core-src-id">
       <SourceLogo s={s} size={28} />
-      <span className="st-grow">
-        {renamed ? (
-          <small>
-            {t('In the apps:')} <b>{s.label}</b>
-          </small>
-        ) : (
-          <small>{s.logo ? t('Same name in the apps') : t('No label or logo for the apps')}</small>
-        )}
-      </span>
+      <span className="st-grow">{renamed && <b title={t('Label in the apps')}>{s.label}</b>}</span>
       <button type="button" className="st-btn small ghost" title={t('Label and logo')} aria-label={t('Label and logo')} onClick={() => setEditing(true)}>
-        <Pencil size={14} />
+        <Tag size={14} />
       </button>
       {editing && <IdentityModal s={s} onClose={() => setEditing(false)} />}
     </div>

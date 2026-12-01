@@ -9,7 +9,7 @@ import { friendly } from '../../errors';
 import { HwSaveBar, useHardware } from './common';
 import { Meter } from '../health/Resources';
 import { TagInput } from '../TagInput';
-import { InputsCard, OutputsCard } from './Inputs';
+import { InputsCard, OutputsCard, Preview, type InputStatus, type OutputStatus } from './Inputs';
 import { usePoll } from '../../poll';
 import { SDI_COLOR, printedOf } from './decklink';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
@@ -111,8 +111,37 @@ function RefPill({ d, genlock }: { d: DetectedCard; genlock: boolean }) {
   return <Badge tone={genlock ? 'bad' : 'warn'}>{genlock ? t('REF absent') : `${t('REF absent')} · ${t('internal clock')}`}</Badge>;
 }
 
+/** Ce qui passe sur un connecteur : le signal reçu ou envoyé, et son image. */
+function PortSignal({ card, n, fn, ins, outs }: { card: string; n: number; fn: Fn; ins?: InputStatus[]; outs?: OutputStatus[] }) {
+  const enc = encodeURIComponent;
+  if (fn === 'input') {
+    const i = ins?.find((x) => x.card === card && x.connector === n);
+    const live = !!i && i.state === 'capturing' && i.signal !== false && i.frames > 0;
+    const badge = !i ? null : i.state === 'error' ? <Badge tone="bad">{t('Error')}</Badge> : live ? <Badge tone="ok">{[i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ') || t('Signal')}</Badge> : i.signal === false ? <Badge tone="warn">{t('No signal')}</Badge> : <Badge>{t('Waiting for a signal')}</Badge>;
+    return (
+      <span className="core-hw-signal">
+        <Preview src={`/api/hardware/inputs/${enc(card)}/${n}/preview.jpg`} on={live} empty="" />
+        {badge}
+      </span>
+    );
+  }
+  if (fn === 'output') {
+    const o = outs?.find((x) => x.card === card && x.connector === n);
+    const on = !!o?.sending;
+    return (
+      <span className="core-hw-signal">
+        <Preview src={`/api/hardware/outputs/${enc(card)}/${n}/preview.jpg`} on={on} empty="" />
+        {o && (on ? <Badge tone="ok">{o.format || t('Sending')}</Badge> : <Badge>{t('Nothing sent')}</Badge>)}
+      </span>
+    );
+  }
+  return <span />;
+}
+
 function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: HwConfig }) {
   const [sel, setSel] = useState<number | null>(null);
+  const ins = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs', 2000);
+  const outs = usePoll<{ outputs: OutputStatus[] }>('/api/hardware/outputs', 2000);
   const c = cardOf(draft, d);
   const m = snap.models.find((x) => x.name.toLowerCase() === d.modelName.toLowerCase());
   const order = m && m.order.length === d.connectors ? m.order : Array.from({ length: d.connectors }, (_, i) => i + 1);
@@ -156,7 +185,7 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
                   {d.paired?.[i] && <span className="st-muted">{t('output of its pair')}</span>}
                 </span>
                 <Segmented<Fn> value={k.function} options={fnOptions(d.ports[i] ?? 'both')} onChange={(f) => editCard(d, (x) => void (x.connectors[i].function = f))} />
-                <input className="core-hw-wire" value={k.name} placeholder={t('Wired to…')} onChange={(e) => editCard(d, (x) => void (x.connectors[i].name = e.target.value))} />
+                <PortSignal card={d.id} n={i + 1} fn={k.function} ins={ins?.inputs} outs={outs?.outputs} />
               </div>
             );
           })}

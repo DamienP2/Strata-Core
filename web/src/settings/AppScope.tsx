@@ -5,6 +5,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
 import { appIcon } from '../icons';
 import { navigate } from '../router';
+import { remember } from '../remember';
 import { AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
 import { AccessPage, OutputsPageOfApp, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
@@ -27,7 +28,10 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const own = ownSections(doc);
   const m = view?.manifest;
   const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends);
-  const to = (s: string) => navigate(`/reglages/applis/${app.id}${s ? `/${s}` : ''}`);
+  const to = (s: string) => {
+    remember(`app.${app.id}`, s);
+    navigate(`/reglages/applis/${app.id}${s ? `/${s}` : ''}`);
+  };
   // Les pages de l'appli, en onglets : les communes, puis les siennes.
   const tabs: { id: string; label: string }[] = [
     { id: '', label: t('Overview') },

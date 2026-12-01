@@ -2,8 +2,7 @@
 // image par seconde, demandée seulement quand la vignette est à l'écran et l'onglet visible : le
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Cable, MonitorUp } from 'lucide-react';
-import { Badge, Card, Dropdown, t, toast } from '@strata/ui';
+import { Badge, Dropdown, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { usePageVisible, usePoll } from '../../poll';
 import { SourceIdentity } from '../SourceIdentity';
@@ -37,7 +36,7 @@ interface Sent {
   timecode?: string | null;
 }
 
-interface OutputStatus extends Sent {
+export interface OutputStatus extends Sent {
   card: string;
   connector: number;
   /** Une source du serveur envoyée au lieu du flux d'une appli (`pattern/<id>`…). */
@@ -204,13 +203,13 @@ export function InputsCard({ cfg }: { cfg: HwConfig }) {
   const r = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs');
   if (!r || r.inputs.length === 0) return null;
   return (
-    <Card icon={<Cable size={16} />} title={t('Shared inputs')}>
+    <>
       <div className="core-inputs">
         {r.inputs.map((i) => (
           <InputTile key={`${i.card}-${i.connector}`} i={i} cfg={cfg} />
         ))}
       </div>
-    </Card>
+    </>
   );
 }
 
@@ -235,7 +234,7 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
     }
   };
   return (
-    <Card icon={<MonitorUp size={16} />} title={t('Outputs')}>
+    <>
       <div className="core-inputs">
         {r.outputs.map((o) => {
           const { wire, card } = wireOf(cfg, o.card, o.connector);
@@ -269,7 +268,7 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
           );
         })}
       </div>
-    </Card>
+    </>
   );
 }
 

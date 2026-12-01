@@ -11,6 +11,7 @@ import { Preview, Tile } from './Inputs';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
 import { editHw, type NdiOutput } from './store';
+import { useRememberedTab } from '../../remember';
 
 const enc = encodeURIComponent;
 
@@ -35,7 +36,7 @@ interface OutputsView {
 /** NDI : `only` montre une partie seule (Sources, Destinations, ou Matériel : la bibliothèque et le réseau NDI). */
 export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'settings' } = {}) {
   const hw = useHardware();
-  const [tab0, setTab] = useState<'sources' | 'destinations'>('sources');
+  const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('ndi', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
   const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
   if (!hw) return null;

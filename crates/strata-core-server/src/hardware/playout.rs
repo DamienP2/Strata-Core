@@ -238,6 +238,9 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
             }
         }
         let (o, v) = out.as_ref().unwrap();
+        if let Some(locked) = o.reference_locked() {
+            super::decklink::note_reference(&w.card, locked);
+        }
         // Une image de la carte : la plus récente du flux, sinon (au-delà d'une seconde) du noir.
         o.wait(Duration::from_millis(200), v);
         let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
@@ -391,6 +394,14 @@ mod decklink_out {
             match device {
                 Some(d) => OutputHandle::open_v210(d, v.width, v.height, v.rate, genlock, v.interlaced).map(Out::Card),
                 None => Ok(Out::Simulated { start: Instant::now(), n: std::cell::Cell::new(0) }),
+            }
+        }
+
+        /// Calée sur la référence de la carte (None : simulée, ou la carte ne le dit pas).
+        pub fn reference_locked(&self) -> Option<bool> {
+            match self {
+                Out::Card(o) => o.reference_locked(),
+                Out::Simulated { .. } => None,
             }
         }
 

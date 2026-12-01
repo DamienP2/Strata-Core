@@ -14,6 +14,7 @@ import { Preview } from './Inputs';
 import { MediaPortsCard, NmosCard, PortsLoad, nicOptions } from './Hardware';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
+import { useRememberedTab } from '../../remember';
 
 type Dir = 'input' | 'output';
 
@@ -101,7 +102,7 @@ function formatOf(f: Flow, house: string): string {
 /** ST 2110 : `only` montre une partie seule (flux reçus, flux envoyés, ou Matériel : ports média, NMOS). */
 export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } = {}) {
   const hw = useHardware();
-  const [tab0, setTab] = useState<'input' | 'output' | 'settings'>('input');
+  const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
   const tab = only ?? tab0;
   const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);

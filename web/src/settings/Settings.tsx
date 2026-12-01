@@ -38,6 +38,7 @@ const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: 
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
+import { recall, remember } from '../remember';
 
 /** `path` : ce qui suit /reglages/ (« serveur », « adresses », « https », « bibliotheque », « applis/livecut », « utilisateurs »…). */
 export function Settings({ path }: { path: string }) {
@@ -71,6 +72,15 @@ export function Settings({ path }: { path: string }) {
     ...(featureOn(features, 'dante') ? [{ key: 'dante', label: 'Dante' }] : []),
   ];
   const firstKind = flowKinds[0]?.key ?? 'sdi';
+  // L'onglet laissé de chaque côté (Sources : les mires en plus), retrouvé en y revenant.
+  const lastKind = (side: 'sources' | 'destinations') => {
+    const k = recall(`flux.${side}`, firstKind);
+    return flowKinds.some((x) => x.key === k) || (side === 'sources' && k === 'mires') ? k : firstKind;
+  };
+  useEffect(() => {
+    const m = /^(sources|destinations)\/([a-z0-9]+)$/.exec(path);
+    if (m) remember(`flux.${m[1]}`, m[2]);
+  }, [path]);
   const fixed = isFixed(path);
   const nav = (
     <>
@@ -91,14 +101,14 @@ export function Settings({ path }: { path: string }) {
       </div>
       <div>
         <NavSection title={t('Flows')} />
-        <NavItem icon={LogIn} label={t('Sources')} on={path === 'sources' || path.startsWith('sources/') || path === 'flux' || path === 'dante'} onClick={() => navigate(`/reglages/sources/${firstKind}`)} />
-        <NavItem icon={LogOut} label={t('Destinations')} on={path === 'destinations' || path.startsWith('destinations/')} onClick={() => navigate(`/reglages/destinations/${firstKind}`)} />
+        <NavItem icon={LogIn} label={t('Sources')} on={path === 'sources' || path.startsWith('sources/') || path === 'flux' || path === 'dante'} onClick={() => navigate(`/reglages/sources/${lastKind('sources')}`)} />
+        <NavItem icon={LogOut} label={t('Destinations')} on={path === 'destinations' || path.startsWith('destinations/')} onClick={() => navigate(`/reglages/destinations/${lastKind('destinations')}`)} />
       </div>
       <div>
         <NavSection title={t('Apps')} />
         <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={apps?.length} />
         {(apps ?? []).map((a) => (
-          <NavItem key={a.id} icon={appIcon(a.icon)} label={a.name} on={appId === a.id} onClick={() => navigate(`/reglages/applis/${a.id}`)} />
+          <NavItem key={a.id} icon={appIcon(a.icon)} label={a.name} on={appId === a.id} onClick={() => { const s = recall(`app.${a.id}`, ''); navigate(`/reglages/applis/${a.id}${s ? `/${s}` : ''}`); }} />
         ))}
       </div>
       <div>
@@ -176,9 +186,9 @@ export function Settings({ path }: { path: string }) {
   const kind = path.includes('/') ? path.split('/')[1] : path === 'flux' || path === 'dante' ? path : firstKind;
 
   return (
-    <SidePage nav={nav} className="core-settings">
+    <SidePage nav={nav} className={`core-settings${flow ? " core-flow" : ""}`}>
       {flow && <FlowTabs side={side} kind={kind} kinds={side === 'sources' ? [...flowKinds, { key: 'mires', label: t('Test patterns') }] : flowKinds} />}
-      {toFirst && <Redirect to={`/reglages/${side}/${firstKind}`} />}
+      {toFirst && <Redirect to={`/reglages/${side}/${lastKind(side)}`} />}
       <Suspense fallback={null}>{page}</Suspense>
     </SidePage>
   );
