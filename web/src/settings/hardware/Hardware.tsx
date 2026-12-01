@@ -166,7 +166,6 @@ interface RefState {
   since?: number | null;
   losses: number;
   genlock: boolean;
-  jitter: number[];
 }
 
 function since(ms?: number | null): string {
@@ -191,10 +190,10 @@ function refLevel(kind: RefState['kind'], us: number): number {
   return 0;
 }
 
-/** Un oscilloscope de la référence, dessiné à chaque image : le graticule, les niveaux attendus
- *  et leurs tolérances, le top de synchro centré (0H), une trace qui rémane comme un tube. La
- *  carte ne transmet pas le signal analogique : la trace suit le format qu'elle détecte et
- *  bouge de la gigue mesurée des sorties calées. */
+/** Un oscilloscope de la référence : le graticule, les niveaux attendus et leurs tolérances, le
+ *  top de synchro centré (0H), une trace stable qui rémane comme un tube (un changement d'état se
+ *  fond). La carte ne transmet pas le signal analogique : la trace suit le format et le calage
+ *  qu'elle détecte, sans bruit inventé. */
 function RefScope({ r }: { r: RefState }) {
   const box = useRef<HTMLCanvasElement>(null);
   const live = useRef(r);
@@ -265,17 +264,15 @@ function RefScope({ r }: { r: RefState }) {
       for (const mv of [300, 0, -300]) ctx.fillText(`${mv > 0 ? '+' : ''}${mv} mV`, 6, y(mv) - 4);
       ctx.fillText('0H', x(0) + 5, 12);
       ctx.fillText(`${span} µs`, w - 44, h - 6);
-      // La trace : la forme attendue, la gigue mesurée en décalage, un peu de bruit.
-      const jit = st.jitter.length ? st.jitter[st.jitter.length - 1] : 0;
-      const shift = present && st.genlock ? (jit / 1000) * (Math.random() - 0.5) * 2 : 0;
+      // La trace : la forme du signal détecté, stable.
       ctx.strokeStyle = present ? '#5fd49a' : 'rgba(150, 160, 180, 0.6)';
       ctx.lineWidth = 1.6;
       ctx.shadowColor = present ? 'rgba(95, 212, 154, 0.6)' : 'transparent';
       ctx.shadowBlur = 6;
       ctx.beginPath();
       for (let px = 0; px <= w; px += 1) {
-        const us = (px / w) * 2 * span - span + shift;
-        const mv = (present ? refLevel(st.kind, us) : 0) + (Math.random() - 0.5) * (present ? 6 : 14);
+        const us = (px / w) * 2 * span - span;
+        const mv = present ? refLevel(st.kind, us) : 0;
         if (px === 0) ctx.moveTo(px, y(mv));
         else ctx.lineTo(px, y(mv));
       }
@@ -295,14 +292,12 @@ function RefScope({ r }: { r: RefState }) {
   return <canvas ref={box} className="core-sdi-scope" role="img" aria-label={r.locked ? t('Shape of the reference') : t('No signal on REF IN')} />;
 }
 
-/** La référence de la carte : l'oscilloscope, la gigue des sorties calées, depuis quand elle est
+/** La référence de la carte : l'oscilloscope, ce que font les sorties, depuis quand elle est
  *  calée, ses pertes de calage. */
 function RefPanel({ d }: { d: DetectedCard }) {
   const r = usePoll<RefState>(`/api/hardware/sdi/${encodeURIComponent(d.id)}/reference`, 1000);
   if (!r) return null;
   const present = r.locked === true;
-  const live = present && r.genlock && r.jitter.length > 0;
-  const worst = r.jitter.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
   const kind = r.kind === 'triLevel' ? 'Tri-level' : r.kind === 'blackBurst' ? 'Black burst' : '';
   return (
     <section className="core-sdi-ref" aria-label={t('Reference (REF IN)')}>
@@ -315,8 +310,8 @@ function RefPanel({ d }: { d: DetectedCard }) {
       <RefScope r={r} />
       <dl className="core-sdi-dl">
         <div>
-          <dt>{t('Jitter of the outputs')}</dt>
-          <dd className={`st-mono ${live ? 'core-ok' : ''}`}>{live ? `±${Math.max(1, Math.round(worst))} µs` : !r.genlock ? t('no genlock') : !present ? '—' : t('no output running')}</dd>
+          <dt>{t('Outputs')}</dt>
+          <dd className={present && r.genlock ? 'core-ok' : ''}>{r.genlock ? (present ? t('Locked to REF') : t('Waiting for the REF')) : t('Internal clock')}</dd>
         </div>
         <div>
           <dt>{present ? t('Locked since') : t('Absent since')}</dt>

@@ -114,10 +114,6 @@ pub struct Connector {
     /// Passé en entrée tout seul (un signal est arrivé sur un connecteur libre) : quand (ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_since: Option<i64>,
-    /// Mis en libre à la main alors qu'un signal arrivait : n'y repasse en entrée qu'après que
-    /// ce signal s'en est allé.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub quiet: bool,
 }
 
 impl Connector {
@@ -879,21 +875,18 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
 /// Un connecteur libre qui reçoit un signal passe en entrée (sauf s'il a été mis en libre à la
 /// main pendant ce signal : il attend que le signal s'en aille).
 fn promote_listened(s: &crate::state::AppState, cfg: &HardwareConfig) {
-    let caps = s.captures.list();
-    let free =
-        |card: &str, n: u32| cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1)).filter(|k| k.function == Function::Unused);
-    let mut promote = Vec::new();
-    let mut unquiet = Vec::new();
-    for c in caps.iter().filter(|c| !c.simulated) {
-        let Some(k) = free(&c.card, c.connector) else { continue };
-        let live = c.signal == Some(true) && c.frames > 0;
-        if live && !k.quiet {
-            promote.push((c.card.clone(), c.connector, c.format.clone()));
-        } else if !live && k.quiet && c.signal == Some(false) {
-            unquiet.push((c.card.clone(), c.connector));
-        }
-    }
-    if promote.is_empty() && unquiet.is_empty() {
+    // Un connecteur libre qui reçoit un signal est une entrée, toujours.
+    let free = |card: &str, n: u32| {
+        cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1)).is_some_and(|k| k.function == Function::Unused)
+    };
+    let promote: Vec<_> = s
+        .captures
+        .list()
+        .into_iter()
+        .filter(|c| !c.simulated && free(&c.card, c.connector) && c.signal == Some(true) && c.frames > 0)
+        .map(|c| (c.card, c.connector, c.format))
+        .collect();
+    if promote.is_empty() {
         return;
     }
     let _w = write_lock();
@@ -906,9 +899,6 @@ fn promote_listened(s: &crate::state::AppState, cfg: &HardwareConfig) {
                 k.function = Function::Input;
                 k.auto_since = Some(now);
                 tracing::info!("{} · SDI {n}: a signal arrived ({}), now an input", c.name, fmt.as_deref().unwrap_or("?"));
-            }
-            if unquiet.iter().any(|(card, m)| *card == c.id && *m == n) {
-                k.quiet = false;
             }
         }
     }
@@ -1068,7 +1058,6 @@ async fn card_reference(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
             "since": since,
             "losses": losses,
             "genlock": genlock,
-            "jitter": decklink::jitter(&card),
             "simulated": simulated,
         }))
     })
@@ -1444,22 +1433,12 @@ struct WriteQuery {
 
 /// Qui a connecté chaque flux reçu en dernier : le compte qui en change les adresses ici ; sinon
 /// ce qui était noté (NMOS, ou un réglage d'avant). Ce que la page envoie n'est pas cru.
-/// Un connecteur mis en libre à la main : il ne repasse pas en entrée sur le signal qu'il reçoit
-/// déjà. Un connecteur qui n'est plus une entrée oublie qu'il l'était devenu tout seul.
-fn note_free_by_hand(cfg: &mut HardwareConfig, before: &HardwareConfig) {
-    for c in cfg.cards.iter_mut() {
-        let old = before.cards.iter().find(|o| o.id == c.id);
-        for (i, k) in c.connectors.iter_mut().enumerate() {
-            let was = old.and_then(|o| o.connectors.get(i)).map(|o| o.function);
-            if k.function == Function::Unused && was.is_some_and(|w| w != Function::Unused) {
-                k.quiet = true;
-            }
-            if k.function != Function::Input {
-                k.auto_since = None;
-            }
-            if k.function != Function::Unused {
-                k.quiet = false;
-            }
+/// Un connecteur qui n'est plus une entrée oublie qu'il l'était devenu tout seul (un connecteur
+/// libre qui reçoit un signal repasse en entrée, toujours).
+fn note_free_by_hand(cfg: &mut HardwareConfig) {
+    for k in cfg.cards.iter_mut().flat_map(|c| c.connectors.iter_mut()) {
+        if k.function != Function::Input {
+            k.auto_since = None;
         }
     }
 }
@@ -1504,7 +1483,7 @@ async fn write(
             }
             let before = HardwareConfig::load(&s2.data_dir);
             note_who_set(&mut cfg, &before, &who);
-            note_free_by_hand(&mut cfg, &before);
+            note_free_by_hand(&mut cfg);
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
                 .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
             before
@@ -1876,20 +1855,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_connector_freed_by_hand_waits_for_its_signal_to_go() {
+    fn a_connector_no_longer_an_input_is_no_longer_auto() {
         let card = |f: Function, auto: Option<i64>| HardwareConfig {
             cards: vec![Card { id: "c".into(), connectors: vec![Connector { function: f, auto_since: auto, ..Default::default() }], ..Default::default() }],
             ..Default::default()
         };
-        let before = card(Function::Input, Some(5));
         let mut now = card(Function::Unused, Some(5));
-        note_free_by_hand(&mut now, &before);
+        note_free_by_hand(&mut now);
         let k = &now.cards[0].connectors[0];
-        assert!(k.quiet, "freed by hand: no promotion on the signal it has");
         assert_eq!(k.auto_since, None, "no longer an input: no longer auto");
-        let mut again = card(Function::Input, None);
-        note_free_by_hand(&mut again, &now);
-        assert!(!again.cards[0].connectors[0].quiet);
     }
 
     fn flow(name: &str, red: &str, blue: Option<&str>) -> Flow {

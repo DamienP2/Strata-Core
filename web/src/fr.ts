@@ -1717,4 +1717,5 @@ export const fr: Record<string, string> = {
   'Turn on anyway': 'Activer quand même',
   'reduced NDI': 'NDI réduit',
   '{n} threads': '{n} fils',
+  'Waiting for the REF': 'En attente de la REF',
 };

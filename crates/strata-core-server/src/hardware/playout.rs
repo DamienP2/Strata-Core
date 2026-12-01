@@ -210,7 +210,6 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
     let mut last_new = Instant::now() - Duration::from_secs(10);
     let mut black_frame: Option<(Video, Vec<u8>)> = None;
     let mut woven: Vec<u8> = Vec::new();
-    let mut last_tick: Option<Instant> = None;
     let set = |f: &dyn Fn(&mut OutStatus)| f(&mut status.lock().unwrap());
     while !stop.load(Ordering::Relaxed) {
         // Le flux de l'appli : ouvert quand il apparaît, fermé quand il disparaît, rouvert quand
@@ -244,17 +243,6 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
         }
         // Une image de la carte : la plus récente du flux, sinon (au-delà d'une seconde) du noir.
         o.wait(Duration::from_millis(200), v);
-        // L'écart de cette image à sa période (la gigue de la sortie) ; une image manquée
-        // (au-delà d'une période et demie) n'est pas un écart.
-        let tick_at = Instant::now();
-        if let Some(prev) = last_tick {
-            let period_us = 1e6 * v.rate.1 as f64 / v.rate.0.max(1) as f64;
-            let got = tick_at.duration_since(prev).as_secs_f64() * 1e6;
-            if got < period_us * 1.5 && w.device.is_some() {
-                super::decklink::note_tick(&w.card, (got - period_us) as f32);
-            }
-        }
-        last_tick = Some(tick_at);
         let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
         let stride = strata_mxl::v210_stride(v.width);
         // Progressif : poussé à la carte droit depuis le grain MXL (sans copie) ; entrelacé : les
