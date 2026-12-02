@@ -69,7 +69,14 @@ function useHeartbeat() {
         const t0 = Date.now();
         const res = await fetch('/api/health', { credentials: 'same-origin', signal: AbortSignal.timeout(4000) });
         if (!res.ok) throw new Error(res.statusText);
-        const h = (await res.json()) as { updating?: boolean; restarting?: boolean; safeMode?: boolean; unavailable?: Unavailable[]; now?: number };
+        const h = (await res.json()) as { updating?: boolean; restarting?: boolean; safeMode?: boolean; unavailable?: Unavailable[]; now?: number; accessRev?: number };
+        // Les accès ont changé (droits, groupes, comptes) : la personne connectée et son cockpit
+        // sont relus, sans recharger la page.
+        const rev = useApp.getState().accessRev;
+        if (h.accessRev && h.accessRev !== rev) {
+          useApp.setState({ accessRev: h.accessRev });
+          if (rev) void loadAuth().catch(() => {});
+        }
         // L'écart avec l'horloge du serveur (l'aller-retour compté pour moitié).
         if (h.now) serverOffset = h.now - (t0 + Date.now()) / 2;
         useApp.setState({ unavailable: h.unavailable ?? [], safeMode: !!h.safeMode });
@@ -203,7 +210,8 @@ function DownOverlay() {
 function useCockpit(signedIn: boolean) {
   const [data, setData] = useState<CockpitData | null>(null);
   const last = useRef('');
-  useRepeat(signedIn && 'cockpit', 15000, (alive) =>
+  const rev = useApp((s) => s.accessRev);
+  useRepeat(signedIn && `cockpit-${rev}`, 15000, (alive) =>
     api<CockpitWire>('GET', '/api/cockpit')
       .then((w) => {
         const text = JSON.stringify(w);

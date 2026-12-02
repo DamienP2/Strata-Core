@@ -219,6 +219,7 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
 async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(b): Json<Body>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let g = s.groups.modify(&id, b.name, b.directory).map_err(refused)?;
+    crate::access::changed(&s);
     let members = s.auth.users().iter().filter(|u| u.groups.contains(&g.id)).count();
     Ok(Json(group_json(&g, members)))
 }
@@ -262,6 +263,7 @@ async fn members(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(
     .await?
     .map_err(bad)?;
     tracing::info!("group {}: members changed by {}", g.name, me.username);
+    crate::access::changed(&s);
     Ok(Json(group_json(&g, count)))
 }
 
@@ -281,6 +283,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     .await?
     .map_err(bad)?;
     tracing::info!("group {id} deleted by {}", me.username);
+    crate::access::changed(&s);
     Ok(StatusCode::NO_CONTENT)
 }
 

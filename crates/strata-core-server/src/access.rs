@@ -64,6 +64,26 @@ impl Who {
 type Answers = HashMap<(String, String), (bool, Instant)>;
 static CACHE: Mutex<Option<Answers>> = Mutex::new(None);
 
+/// Le numéro des accès : il augmente à chaque changement de ce que quelqu'un peut voir ou faire
+/// (droits, accès ou sources d'une appli, groupes, membres, comptes). Le cockpit le suit
+/// (`/api/health`) et se met à jour aussitôt.
+static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub fn rev() -> u64 {
+    REV.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Ce que quelqu'un peut voir ou faire a changé : les réponses gardées sont oubliées, le cockpit
+/// le voit, et chaque appli en marche est prévenue tout de suite (`/strata/changed`) pour que ses
+/// pages ouvertes reprennent les droits de chacun sans être rechargées.
+pub fn changed(s: &crate::state::Shared) {
+    REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *CACHE.lock().unwrap() = None;
+    for a in s.apps.list() {
+        crate::appconf::notify(s, &a.manifest.id);
+    }
+}
+
 /// Ce que dit une réponse de l'appli : Some(oui/non), ou None (pas de réponse claire).
 fn verdict(status: u16, body: &[u8]) -> Option<bool> {
     match status {

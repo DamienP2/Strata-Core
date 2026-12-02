@@ -47,7 +47,9 @@ export interface Unavailable {
   features: 'mxl' | 'mtl' | 'ffmpeg' | string;
   why: string;
 }
-export const useApp = create<{ auth: AuthState | null; connected: boolean; down: Down | null; unavailable: Unavailable[]; safeMode: boolean }>(() => ({
+/** `accessRev` : le numéro des accès du serveur (droits, groupes, comptes) ; il change, le cockpit est relu. */
+export const useApp = create<{ auth: AuthState | null; connected: boolean; down: Down | null; unavailable: Unavailable[]; safeMode: boolean; accessRev: number }>(() => ({
+  accessRev: 0,
   auth: null,
   connected: true,
   down: null,

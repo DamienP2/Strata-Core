@@ -523,7 +523,7 @@ async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
         s.supervisor.stop(&id).await;
         crate::apps::reconcile(&s).await;
     }
-    notify(&s, &id);
+    crate::access::changed(&s);
     Ok(Json(json!({ "ok": true, "restarted": restart })))
 }
 

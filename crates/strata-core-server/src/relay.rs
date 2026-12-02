@@ -70,6 +70,11 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
         let text = if fr { "Cette appli n’est pas disponible sur ce serveur." } else { "This app is not available on this server." };
         return answer(&req, StatusCode::NOT_FOUND, fr, &id, text, &back, false);
     };
+    // `/strata/…` : ce que le Core seul demande à l'appli (accès, réglages, « ça a changé ») ; jamais
+    // relayé depuis un navigateur.
+    if req.uri().path().starts_with("/strata/") {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
     let public = app.manifest.relay.is_public(req.uri().path());
     if user.is_none() && !public {
         return sign_in_first(&cfg, &req, cockpit.as_deref());
