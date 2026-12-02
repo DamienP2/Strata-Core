@@ -358,9 +358,18 @@ GET $STRATA_CORE_URL/api/sources
   les horodatages du flux d'origine (chaque image de l'aperçu porte l'instant de la même image dans
   `relay`) ; ses images clés tombent toutes les secondes, pas forcément sur celles du flux
   d'origine. Il est fait tant que le flux est reçu, et `relayStatus` ne donne alors que `state`,
-  `black`, `frozen` et `silent`. Sans `proxy` : un flux à plusieurs programmes ou à variantes dont
-  on a choisi un programme (le relais porte tous les programmes, l'aperçu n'en montrerait qu'un),
-  et un flux sans relais.
+  `black`, `frozen` et `silent`. Sans `proxy` : un flux TS à plusieurs programmes dont on a choisi
+  un programme (le relais porte tous les programmes, l'aperçu n'en montrerait qu'un), et un flux
+  sans relais. Un flux HLS à variantes n'a dans son relais que la variante choisie, et a son
+  aperçu.
+- `settling` (présent quand il est vrai, dans la liste et dans l'état de la source) : la réception
+  d'un flux réseau **n'est pas encore stable**. Elle part, ou le Core vient de relancer sa lecture
+  (il a découvert le format, le programme ou l'EPG de la source, ou recousu un saut d'horodatage) :
+  l'image arrive, se coupe une ou deux secondes, puis revient. Vrai du départ jusqu'à 4 s d'images
+  sans relance. **Une appli montre « Réception en cours » à la place de l'image tant qu'il est
+  vrai, et attend qu'il tombe pour enregistrer** (un enregistrement commencé avant serait coupé
+  par la relance). Une source qu'on attend (personne n'émet) ou en erreur n'est pas `settling` :
+  elle a son état.
 - `label` : le libellé donné à la source dans le Core (Réglages › Flux › Sources), sinon `name`, son
   nom d'origine ; `logo` (s'il y en a un) : son logo, une petite image en `data:image/…;base64,…`
   (PNG, WebP ou JPEG, 128 px au plus). Une appli montre la source sous ce libellé, avec ce logo.

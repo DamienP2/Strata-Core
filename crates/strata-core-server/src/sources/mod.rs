@@ -47,6 +47,10 @@ pub struct Source {
     /// mêmes images aux mêmes instants, à recopier à côté de l'enregistrement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
+    /// Sa réception n'est pas encore stable (elle part, ou sa lecture vient d'être relancée) : à
+    /// montrer comme « réception en cours », et à ne pas enregistrer encore.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub settling: bool,
 }
 
 /// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
@@ -135,6 +139,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         enabled: true,
         relay: None,
         proxy: None,
+        settling: false,
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
@@ -173,6 +178,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             enabled: true,
             relay: None,
             proxy: None,
+            settling: false,
         });
     }
     // Les mires : des sources comme les autres (actives quand elles tournent).
@@ -210,6 +216,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             enabled: true,
             relay: None,
             proxy: None,
+            settling: false,
         });
     }
     let given = meta::load(&s.data_dir);
@@ -235,6 +242,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             enabled: true,
             relay: None,
             proxy: None,
+            settling: false,
         });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
@@ -259,9 +267,11 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             src.relay =
                 streams.inputs.iter().find(|i| i.id == id && i.enabled && i.relay && i.relay_port != 0).map(|i| format!("tcp://127.0.0.1:{}", i.relay_port));
             // Son aperçu, quand le ffmpeg qui la reçoit le sort (pas un flux à plusieurs programmes).
-            if src.relay.is_some() && s.streams.input_status(id).is_some_and(|st| st.proxy) {
+            let st = s.streams.input_status(id);
+            if src.relay.is_some() && st.as_ref().is_some_and(|st| st.proxy) {
                 src.proxy = s.relays.proxy_url(&s.data_dir, &src.key);
             }
+            src.settling = src.enabled && st.as_ref().is_none_or(crate::streams::engine::InputStatus::unsettled);
         } else if relay::eligible(src) {
             src.relay = s.relays.url(&s.data_dir, &src.key);
             src.proxy = s.relays.proxy_url(&s.data_dir, &src.key);
@@ -335,6 +345,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 enabled: true,
                 relay: None,
                 proxy: None,
+                settling: false,
             }
         })
         .collect()

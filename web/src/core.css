@@ -159,6 +159,7 @@
 .core-input { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .core-input-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #050607; border: 1px solid var(--line); display: grid; place-items: center; color: var(--text-3); font-size: var(--fs-12); }
 .core-input-pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.core-input-wait { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #c9cee0; font-size: var(--fs-12); font-weight: 600; text-align: center; padding: 8px; }
 .core-input-tc { position: absolute; left: 8px; bottom: 6px; font: 600 11px var(--mono); color: #fff; background: rgba(0, 0, 0, .6); padding: 1px 6px; border-radius: 4px; }
 .core-input-sim { position: absolute; right: 8px; top: 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #fff; background: rgba(0, 0, 0, .55); padding: 1px 6px; border-radius: 4px; }
 .core-input-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-12); }

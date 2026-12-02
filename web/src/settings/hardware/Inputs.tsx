@@ -2,6 +2,7 @@
 // image par seconde, demandée seulement quand la vignette est à l'écran et l'onglet visible : le
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Loader2 } from 'lucide-react';
 import { Badge, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { usePageVisible, usePoll } from '../../poll';
@@ -99,7 +100,9 @@ export interface OutputStatus extends Sent {
 
 
 /** Une image par seconde de `src`, seulement quand la vignette est à l'écran et l'onglet visible. */
-export function Preview({ src, on, empty, children }: { src: string; on: boolean; empty: string; children?: ReactNode }) {
+/** `wait` : la source n'est pas encore stable (elle part, ou sa lecture vient d'être relancée) — un
+ * panneau le dit à la place de l'image, qui va et vient pendant ce temps. */
+export function Preview({ src, on, empty, wait, children }: { src: string; on: boolean; empty: string; wait?: string | null; children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   const visible = usePageVisible();
@@ -155,8 +158,17 @@ export function Preview({ src, on, empty, children }: { src: string; on: boolean
   }, [src, on, seen, visible]);
   return (
     <div className="core-input-pic" ref={box}>
-      {img ? <img src={img} alt="" /> : <span>{empty}</span>}
-      {img && children}
+      {wait ? (
+        <span className="core-input-wait" role="status">
+          <Loader2 size={18} className="st-spin" />
+          {wait}
+        </span>
+      ) : img ? (
+        <img src={img} alt="" />
+      ) : (
+        <span>{empty}</span>
+      )}
+      {img && !wait && children}
     </div>
   );
 }

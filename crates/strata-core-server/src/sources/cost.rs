@@ -84,6 +84,7 @@ mod tests {
             enabled: true,
             relay: None,
             proxy: None,
+            settling: false,
         }
     }
 

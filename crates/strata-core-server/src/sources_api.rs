@@ -129,7 +129,7 @@ async fn status(
     let v = blocking(move || {
         let src = pick(&s2, &headers, admin, &q.source)?;
         sources::keep_receiving(&s2, &src);
-        let mut v = json!({ "source": src, "ptp": s2.clock.read().ptp });
+        let mut v = json!({ "source": src, "ptp": s2.clock.read().ptp, "settling": false });
         if src.kind == "2110" || src.kind == "audio" {
             v["ip"] = sources::ip_view(&s2, &src);
         }
@@ -148,7 +148,11 @@ async fn status(
                 v["relayStatus"] =
                     json!({ "state": if running { "running" } else { "starting" }, "black": st.black, "frozen": st.frozen, "silent": st.silent });
             }
-            v["stream"] = json!(s2.streams.input_status(id));
+            let st = s2.streams.input_status(id);
+            // La réception n'est pas encore stable (elle part, ou vient d'être relancée) : aux
+            // applis de montrer « réception en cours » plutôt qu'une image qui va et vient.
+            v["settling"] = json!(st.as_ref().is_none_or(crate::streams::engine::InputStatus::unsettled));
+            v["stream"] = json!(st);
         }
         if src.kind == "sdi" && src.way == "in" {
             let tc = s2.captures.list().into_iter().find(|c| format!("sdi/{}/{}", c.card, c.connector) == src.key).and_then(|c| c.timecode);

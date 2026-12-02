@@ -21,6 +21,16 @@ interface InputStatus {
   audio: boolean;
   restarts: number;
   error?: string | null;
+  /** La réception n'est pas encore stable (elle part, ou vient d'être relancée). */
+  settling?: boolean;
+  /** Source en segments (HLS, YouTube) : l'avance gardée (ms), et les fois où elle s'est vidée. */
+  reserveMs?: number | null;
+  reserveDry?: number;
+}
+
+/** La source part, ou sa lecture vient d'être relancée : à montrer comme « réception en cours ». */
+function settling(st: InputStatus | null | undefined) {
+  return st?.state === 'starting' || (st?.state === 'running' && !!st.settling);
 }
 
 interface Input {
@@ -468,16 +478,18 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           <div className="core-inputs">
             {data.inputs.map((x) => {
               const st = x.status;
-              const sub = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, st?.state === 'running' ? (st.audio ? t('with sound') : t('no sound')) : null].filter(Boolean).join(' · ');
+              const wait = x.enabled && settling(st);
+              const reserve = st?.state === 'running' && st.reserveMs != null ? t('{n} s ahead', { n: (st.reserveMs / 1000).toFixed(0) }) : null;
+              const sub = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, st?.state === 'running' ? (st.audio ? t('with sound') : t('no sound')) : null, reserve].filter(Boolean).join(' · ');
               return (
                 <Tile
                   key={x.id}
                   source={x.id ? `stream-in/${x.id}` : undefined}
-                  pic={<Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} />}
+                  pic={<Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null} />}
                   head={
                     <>
                       <strong className="core-input-wire">{x.name}</strong>
-                      {x.enabled ? stateBadge(st?.state, t('Receiving')) : <Badge>{t('Off')}</Badge>}
+                      {!x.enabled ? <Badge>{t('Off')}</Badge> : wait ? <Badge>{t('Reception in progress')}</Badge> : stateBadge(st?.state, t('Receiving'))}
                     </>
                   }
                   sub={sub}

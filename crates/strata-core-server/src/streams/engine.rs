@@ -68,6 +68,16 @@ pub struct InputStatus {
     pub program: Option<u32>,
     /// Son aperçu 540p est servi (à côté de son relais).
     pub proxy: bool,
+    /// Une source en segments (HLS, direct YouTube) : ce que sa réserve tient d'avance (ms), et les
+    /// fois où elle s'est vidée (les segments sont arrivés plus en retard qu'elle ne tient : le
+    /// réseau ou le diffuseur).
+    pub reserve_ms: Option<u32>,
+    pub reserve_dry: u32,
+    /// La réception n'est pas encore stable : la lecture vient de (re)partir, et peut encore être
+    /// relancée (le format, le programme, l'EPG de la source viennent d'être connus). Vrai du
+    /// départ jusqu'à quelques secondes d'images sans relance : à montrer comme « réception en
+    /// cours » plutôt que l'image, qui va et vient.
+    pub settling: bool,
     /// Ce que montre l'image et ce qu'on entend, en ce moment (surveillés sur l'aperçu).
     pub black: bool,
     pub frozen: bool,
@@ -75,6 +85,14 @@ pub struct InputStatus {
     /// L'écart entre le son et l'image à la sortie du décodeur (ms ; positif : le son arrive
     /// en avance). Au-delà de quelques secondes, la lecture est reprise.
     pub drift_ms: Option<i64>,
+}
+
+impl InputStatus {
+    /// La réception part, ou sa lecture vient d'être relancée : pas encore stable. Une source
+    /// qu'on attend (personne n'émet) ou en erreur ne l'est pas : elle a son propre état.
+    pub fn unsettled(&self) -> bool {
+        self.state == State::Starting || (self.state == State::Running && self.settling)
+    }
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -673,14 +691,43 @@ fn remember_program(path: &std::path::Path, id: &str, program: Option<u32>) {
 /// Garde le format d'une entrée pour son prochain départ.
 fn remember_format(path: &std::path::Path, id: &str, v: &Video) {
     let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
-    let program = all[id]["program"].clone();
-    all[id] =
-        serde_json::json!({ "width": v.width, "height": v.height, "rateNum": v.rate.0, "rateDen": v.rate.1, "interlaced": v.interlaced, "program": program });
+    if !all[id].is_object() {
+        all[id] = serde_json::json!({});
+    }
+    for (k, x) in [("width", v.width), ("height", v.height), ("rateNum", v.rate.0), ("rateDen", v.rate.1)] {
+        all[id][k] = serde_json::json!(x);
+    }
+    all[id]["interlaced"] = serde_json::json!(v.interlaced);
     let tmp = path.with_extension("json.new");
     if std::fs::write(&tmp, all.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, path);
     }
 }
+
+/// La source portait un EPG (des tables EIT) la dernière fois : demandé dès le départ, sans
+/// attendre de le voir (ce qui relançait la lecture quelques secondes après chaque départ).
+fn known_epg(path: &std::path::Path, id: &str) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .is_some_and(|all| all[id]["epg"].as_bool() == Some(true))
+}
+
+fn remember_epg(path: &std::path::Path, id: &str) {
+    let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    if !all[id].is_object() {
+        all[id] = serde_json::json!({});
+    }
+    all[id]["epg"] = serde_json::json!(true);
+    let tmp = path.with_extension("json.new");
+    if std::fs::write(&tmp, all.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// Les images sans relance après lesquelles une réception est dite stable : ce qui relance la
+/// lecture au départ (format, programme, EPG de la source) se décide dans la première seconde.
+const SETTLED: Duration = Duration::from_secs(4);
 
 fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, InputStatus>>) {
     let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
@@ -750,9 +797,12 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     // Le décodage : au mieux, ou imposé (Sources › plafonds).
     let mut hw = if c.limits.decode == "cpu" { None } else { hw_decode(env) };
     // L'EPG (flux TS) : demandé à ffmpeg dès qu'il a vu des tables EIT dans la source.
-    let mut want_epg = false;
+    // Vu la dernière fois : demandé d'emblée (pas de relance pour lui après le départ).
+    let mut want_epg = known_epg(&formats, &c.id);
     // La dernière relance pour un saut d'horodatage : pas plus d'une toutes les 20 s.
     let mut resynced: Option<Instant> = None;
+    // La dernière relance pour refaire la réserve d'une source en segments.
+    let mut rereserved: Option<Instant> = None;
     let epg: Arc<Mutex<Option<super::epg::Epg>>> = Arc::new(Mutex::new(None));
     let hls = matches!(scheme(&c.url), Some("http" | "https")) && c.url.contains(".m3u8");
     let page = super::web::is_page(&c.url);
@@ -763,6 +813,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             if s.state != State::Error {
                 set_state(s, State::Starting, |s| (&mut s.state, &mut s.since));
             }
+            s.settling = true;
         });
         let decoder = match hw.as_ref().map(|h| h.0.as_str()) {
             Some("cuda") => "nvdec",
@@ -803,9 +854,13 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // Un direct YouTube : la page lue par yt-dlp à chaque départ (l'adresse du flux expire).
         let mut args = input_args(c, &v, audio, hw.as_ref(), program, epg_fifo.as_deref());
         let mut piped: Option<std::process::Child> = None;
+        // Une source en segments : téléchargée à part, en avance (voir `reserve`). Ce qu'il faut
+        // à ffmpeg avant `-i`, et l'adresse du playlist.
+        let mut fetch: Option<(Vec<String>, String)> = hls.then(|| (Vec::new(), c.url.clone()));
         if page {
             let y = super::StreamsConfig::load(&data_dir).youtube;
             match super::web::resolve(&data_dir, &c.url, &y, stop) {
+                Ok(src) if src != super::web::Source::Piped && super::web::input(&src).1.contains(".m3u8") => fetch = Some(super::web::input(&src)),
                 Ok(src) => {
                     let (pre, url) = super::web::input(&src);
                     let mut cc = c.clone();
@@ -845,6 +900,45 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 }
             }
         }
+        // Le téléchargement : il recopie la variante choisie en MPEG-TS, que le décodeur lit sur
+        // son entrée à son rythme (un seul programme pour lui : il en sort aussi l'aperçu).
+        let fetched = fetch.is_some();
+        let fetch_error: Arc<Mutex<String>> = Arc::default();
+        if let Some((pre, url)) = fetch {
+            match ffmpeg::fetcher(&super::reserve::fetch_args(&pre, &url, c.opts.timeout_s, program)) {
+                Ok(mut ch) => {
+                    if let Some(err) = ch.stderr.take() {
+                        let said = fetch_error.clone();
+                        std::thread::spawn(move || {
+                            use std::io::BufRead;
+                            for line in std::io::BufReader::new(err).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()) {
+                                *said.lock().unwrap() = line;
+                            }
+                        });
+                    }
+                    piped = Some(ch);
+                    let mut cc = c.clone();
+                    cc.url = "pipe:0".into();
+                    args = input_args(&cc, &v, audio, hw.as_ref(), None, epg_fifo.as_deref());
+                    if let Some(i) = args.iter().position(|a| a == "-i") {
+                        args.splice(i..i, ["-re", "-f", "mpegts"].map(String::from));
+                    }
+                    set(&|s| s.proxy = c.proxy_port != 0);
+                }
+                Err(e) => {
+                    set(&|s| {
+                        set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
+                        s.error = Some(e.clone());
+                    });
+                    epg_stop.store(true, Ordering::Relaxed);
+                    if let Some(t) = epg_thread {
+                        let _ = t.join();
+                    }
+                    pause(stop, Duration::from_secs(10));
+                    continue;
+                }
+            }
+        }
         let mut p = match ffmpeg::spawn(&args, piped.is_some(), true, if audio { ffmpeg::Fd3::Read } else { ffmpeg::Fd3::None }) {
             Ok(p) => p,
             Err(e) => {
@@ -861,13 +955,24 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             }
         };
         let _ffmpeg_use = crate::sources::usage::process(&key, p.child.id());
-        // yt-dlp → ffmpeg : le MPEG-TS recopié tel quel.
-        let pipe_thread = match (piped.as_mut().and_then(|ch| ch.stdout.take()), p.child.stdin.take()) {
-            (Some(mut from), Some(mut to)) => Some(std::thread::spawn(move || {
+        // Vers l'entrée de ffmpeg : le téléchargement par sa réserve ; yt-dlp (image et son
+        // joints par lui) recopié tel quel.
+        let mut reserve: Option<Arc<super::reserve::Reserve>> = None;
+        let pipe_threads: Vec<std::thread::JoinHandle<()>> = match (piped.as_mut().and_then(|ch| ch.stdout.take()), p.child.stdin.take()) {
+            (Some(from), Some(to)) if fetched => {
+                let (r, threads) = super::reserve::run(from, to);
+                reserve = Some(r);
+                threads.into()
+            }
+            (Some(mut from), Some(mut to)) => vec![std::thread::spawn(move || {
                 let _ = std::io::copy(&mut from, &mut to);
-            })),
-            _ => None,
+            })],
+            _ => Vec::new(),
         };
+        // Les disettes de la réserve vues, et quand : deux en deux minutes, et la lecture est
+        // reprise de plus loin derrière le direct (sa réserve refaite), au plus toutes les 5 min.
+        let mut dry_said = 0u32;
+        let mut dry_at: Option<Instant> = None;
         // Le son : mis de côté tel qu'il vient (une source TS le livre par paquets de plusieurs
         // centaines de ms, et le décodeur le rend avant l'image), puis écrit en MXL avec l'image
         // de même rang : l'image n et le son de l'image n partent ensemble, calés à l'échantillon.
@@ -909,6 +1014,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         });
         let mut reformat = false;
         let mut restart = false;
+        // La première image de ce départ : la réception est dite stable `SETTLED` plus tard.
+        let mut first_frame: Option<Instant> = None;
         let (mut frames, mut window, mut window_start) = (0u64, 0u64, Instant::now());
         let mut last_frame = Instant::now();
         let mut acc = 0u64;
@@ -1073,6 +1180,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     window += 1;
                     if frames == 1 {
                         failures = 0;
+                        first_frame = Some(Instant::now());
                     }
                 }
             }
@@ -1087,7 +1195,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // La source est connue : un autre format que ce qui s'écrit fait relancer ffmpeg
                 // à son format d'origine.
                 if !reformat {
-                    let video = if hls {
+                    let video = if hls && !fetched {
                         log.streams.iter().filter(|d| d.starts_with("Video:")).nth(program.unwrap_or(0)).map(String::as_str)
                     } else {
                         log.video_of(ts_program)
@@ -1178,6 +1286,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 if log.epg && !want_epg {
                     tracing::info!("network input {}: EPG (EIT) found, read too", c.name);
                     want_epg = true;
+                    remember_epg(&formats, &c.id);
                     restart = true;
                     break;
                 }
@@ -1193,9 +1302,29 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 }
                 let has_audio = audio && heard.load(Ordering::Relaxed);
                 let guide = epg.lock().unwrap().clone();
+                // La réserve vidée : dit au journal (une fois par disette), c'est le signe d'un
+                // réseau ou d'un diffuseur qui livre ses segments en retard.
+                let (held, dry) = reserve.as_ref().map_or((None, 0), |r| (r.held_ms(), r.dry()));
+                if dry > dry_said {
+                    dry_said = dry;
+                    tracing::warn!(
+                        "network input {}: the segments of the source came later than its reserve holds (the network, or the broadcaster): the picture waits",
+                        c.name
+                    );
+                    let again = dry_at.replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
+                    if again && rereserved.is_none_or(|t| t.elapsed() >= Duration::from_secs(300)) {
+                        tracing::warn!("network input {}: its reserve keeps running empty: read again from further behind the live", c.name);
+                        rereserved = Some(Instant::now());
+                        restart = true;
+                        break;
+                    }
+                }
                 set(&|s| {
-                    s.service = log.service.clone();
-                    s.provider = log.provider.clone();
+                    // Téléchargée à part : le nom de service est alors celui de notre recopie.
+                    s.service = if fetched { None } else { log.service.clone() };
+                    s.provider = if fetched { None } else { log.provider.clone() };
+                    s.reserve_ms = held;
+                    s.reserve_dry = dry;
                     (s.black, s.frozen, s.silent) = (log.black, log.frozen, log.silent);
                     s.epg = guide.clone();
                     s.frames = frames;
@@ -1205,6 +1334,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     s.buffer_ms = (jb.len() as f64 * 1000.0 / fps) as u32;
                     s.repeated = repeated;
                     s.dropped = dropped;
+                    s.settling = !first_frame.is_some_and(|t| t.elapsed() >= SETTLED);
                     if frames > 0 && last_frame.elapsed() < Duration::from_secs(2) {
                         set_state(s, State::Running, |s| (&mut s.state, &mut s.since));
                         s.error = None;
@@ -1222,7 +1352,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             let _ = ch.kill();
             let _ = ch.wait();
         }
-        if let Some(t) = pipe_thread {
+        for t in pipe_threads {
             let _ = t.join();
         }
         let _ = reader.join();
@@ -1291,7 +1421,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             continue;
         }
         failures += 1;
-        let why = log.last_error().unwrap_or_else(|| "the source stopped".into());
+        // Une source téléchargée à part : c'est le téléchargement qui dit pourquoi.
+        let fetch_said = fetch_error.lock().unwrap().clone();
+        let why = if fetch_said.is_empty() { log.last_error().unwrap_or_else(|| "the source stopped".into()) } else { fetch_said };
         set(&|s| {
             set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
             s.error = Some(why.clone());

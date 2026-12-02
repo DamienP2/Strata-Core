@@ -204,6 +204,24 @@ fn pipe() -> Result<(OwnedFd, OwnedFd), String> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
+/// Un ffmpeg qui télécharge une source et la recopie sur sa sortie (voir `reserve`) : sa sortie et
+/// ses erreurs en tubes, tué avec le Core, sans aucun droit du Core.
+pub fn fetcher(args: &[String]) -> Result<std::process::Child, String> {
+    let mut cmd = Command::new(program());
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            libc::prctl(crate::supervisor::PR_CAP_AMBIENT, crate::supervisor::PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+            const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
+            let _ = libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, CLOSE_RANGE_CLOEXEC);
+            Ok(())
+        });
+    }
+    cmd.spawn().map_err(|e| format!("cannot start ffmpeg ({}): {e}", program().display()))
+}
+
 /// Lance ffmpeg : stdin et stdout en tubes si demandé, fd 3 selon `fd3`, stderr lu.
 pub fn spawn(args: &[String], stdin: bool, stdout: bool, fd3: Fd3) -> Result<Proc, String> {
     let mut cmd = Command::new(program());

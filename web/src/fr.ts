@@ -721,6 +721,8 @@ export const fr: Record<string, string> = {
   'No network input': 'Aucune entrée réseau',
   'No network output': 'Aucune sortie réseau',
   'Waiting for the source': 'En attente de la source',
+  'Reception in progress': 'Réception en cours',
+  '{n} s ahead': '{n} s d’avance',
   'Starting…': 'Démarrage…',
   'with sound': 'avec son',
   'no sound': 'sans son',
