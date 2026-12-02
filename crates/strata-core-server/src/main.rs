@@ -121,6 +121,10 @@ fn run(a: RunArgs) -> anyhow::Result<()> {
         .with(strata_core_server::logs::Ring)
         .init();
     let data_dir = a.data_dir.unwrap_or_else(strata_core_server::user_data_dir);
+    // Relancé à sa propre place (une mise à jour, un redémarrage) : les processus de l'ancien
+    // programme sont encore les nôtres, et personne ne les attend plus.
+    #[cfg(unix)]
+    reap_leftovers();
     // Le journal sur disque, les plantages.
     let _ = std::fs::create_dir_all(&data_dir);
     strata_core_server::health::start(&data_dir);
@@ -150,6 +154,43 @@ fn run(a: RunArgs) -> anyhow::Result<()> {
         restart(&exe)?;
     }
     Ok(())
+}
+
+/// Les processus laissés par le programme d'avant celui-ci (le Core relancé à sa place garde son
+/// numéro de processus, et donc ses enfants) : les ffmpeg dont plus aucun fil ne s'occupe, les
+/// applis d'avant. Arrêtés et attendus : ni zombies, ni encodeurs qui tournent pour rien.
+#[cfg(unix)]
+fn reap_leftovers() {
+    let me = std::process::id();
+    let mut left: Vec<(i32, String)> = Vec::new();
+    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+        // « pid (nom) état ppid … » : le nom peut contenir des espaces et des parenthèses.
+        let Some((name, rest)) = stat.split_once(" (").and_then(|(_, r)| r.rsplit_once(") ")) else { continue };
+        let mut f = rest.split_whitespace();
+        let (_, ppid) = (f.next(), f.next().and_then(|p| p.parse::<u32>().ok()));
+        if ppid == Some(me) {
+            left.push((pid, name.to_string()));
+        }
+    }
+    for (pid, _) in &left {
+        // SAFETY: des processus enfants de celui-ci.
+        unsafe {
+            libc::kill(*pid, libc::SIGKILL);
+        }
+    }
+    for (pid, _) in &left {
+        let mut status = 0;
+        // SAFETY: attend un enfant précis.
+        unsafe {
+            libc::waitpid(*pid, &mut status, 0);
+        }
+    }
+    if !left.is_empty() {
+        let names: Vec<&str> = left.iter().map(|(_, n)| n.as_str()).collect();
+        eprintln!("strata-core: {} process(es) left by the previous run stopped ({})", left.len(), names.join(", "));
+    }
 }
 
 /// Redémarre le Core : le même programme, avec les mêmes arguments, à la place de celui-ci
