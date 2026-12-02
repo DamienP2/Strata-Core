@@ -102,6 +102,18 @@ impl Log {
         self.errors.last().cloned()
     }
 
+    /// La cause d'un arrêt : la première erreur qui en dit une, pas la conclusion générale de
+    /// ffmpeg (« rien n'a été écrit… »), qui vient après elle.
+    pub fn cause(&self) -> Option<String> {
+        let general = |e: &str| {
+            e.starts_with("Nothing was written")
+                || e.starts_with("Conversion failed")
+                || e.contains("Error while opening encoder")
+                || e.starts_with("Could not open encoder")
+        };
+        self.errors.iter().find(|e| !general(e)).or(self.errors.last()).cloned()
+    }
+
     pub fn num(&self, key: &str) -> Option<f64> {
         self.progress.get(key).and_then(|v| v.trim().trim_end_matches("kbits/s").trim_end_matches('x').parse().ok())
     }
@@ -350,6 +362,20 @@ mod tests {
         assert!(l.video_of(Some(102)).unwrap().contains("1920x1080"));
         assert!(l.has_audio(Some(101)) && l.has_audio(Some(103)) && !l.has_audio(Some(104)));
         assert_eq!(l.tracks.len(), 5);
+    }
+
+    #[test]
+    fn the_cause_before_the_conclusion() {
+        let l = Log {
+            errors: vec![
+                "[h264_nvenc @ 0x1] Interlaced encoding is not supported".into(),
+                "Nothing was written into output file, because at least one of its streams received no packets.".into(),
+            ],
+            ..Log::default()
+        };
+        assert_eq!(l.cause().as_deref(), Some("[h264_nvenc @ 0x1] Interlaced encoding is not supported"));
+        let g = Log { errors: vec!["Nothing was written into output file".into()], ..Log::default() };
+        assert_eq!(g.cause().as_deref(), Some("Nothing was written into output file"));
     }
 
     #[test]

@@ -190,16 +190,29 @@ enum End {
 /// un moment par d'autres encodages ne doivent pas laisser chaque entrée sur les processeurs).
 const NVENC_RETRY: Duration = Duration::from_secs(600);
 
-/// Quand NVENC a refusé pour la dernière fois.
+/// Quand NVENC a refusé pour la dernière fois ; et s'il refuse les sources entrelacées (le codage
+/// par trames manque aux GPU récents, à partir de Turing) : alors plus jamais pour elles (chaque
+/// essai couperait l'encodeur une seconde, pour rien).
 #[derive(Default)]
-struct NvencFailed(Mutex<Option<Instant>>);
+struct NvencFailed {
+    at: Mutex<Option<Instant>>,
+    interlaced: AtomicBool,
+}
 
 impl NvencFailed {
-    fn recent(&self) -> bool {
-        self.0.lock().unwrap().is_some_and(|t| t.elapsed() < NVENC_RETRY)
+    /// NVENC peut être essayé pour cette source.
+    fn may(&self, interlaced: bool) -> bool {
+        if interlaced && self.interlaced.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.at.lock().unwrap().is_none_or(|t| t.elapsed() >= NVENC_RETRY)
     }
-    fn now(&self) {
-        *self.0.lock().unwrap() = Some(Instant::now());
+    fn failed(&self, interlaced: bool) {
+        if interlaced {
+            self.interlaced.store(true, Ordering::Relaxed);
+        } else {
+            *self.at.lock().unwrap() = Some(Instant::now());
+        }
     }
 }
 
@@ -238,9 +251,10 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
             s.state = "starting";
             s.error = None;
         });
-        let nvenc = !nvenc_failed.recent() && crate::streams::gpu_encoder().is_some_and(|g| g.0 == "nvenc");
+        let gpu = crate::streams::gpu_encoder().is_some_and(|g| g.0 == "nvenc");
         let started = Instant::now();
-        match encode(app, key, &fanout, nvenc, stop, &set) {
+        let (end, nvenc, interlaced) = encode(app, key, &fanout, &|i| gpu && nvenc_failed.may(i), stop, &set);
+        match end {
             End::Stopped => break,
             End::Idle => {
                 tracing::info!("relay of {key}: nobody reads it any more, the encoder stops");
@@ -249,8 +263,12 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
             End::FormatChanged => failures = 0,
             End::Failed(e) => {
                 if nvenc && started.elapsed() < Duration::from_secs(5) {
-                    tracing::warn!("relay of {key}: NVENC failed ({e}), x264 for 10 min");
-                    nvenc_failed.now();
+                    if interlaced {
+                        tracing::warn!("relay of {key}: NVENC refuses this interlaced source ({e}): x264 for the interlaced sources");
+                    } else {
+                        tracing::warn!("relay of {key}: NVENC failed ({e}), x264 for 10 min");
+                    }
+                    nvenc_failed.failed(interlaced);
                     continue;
                 }
                 failures += 1;
@@ -499,19 +517,22 @@ fn writer(mut w: impl Write + Send + 'static, rx: mpsc::Receiver<Arc<Vec<u8>>>, 
 }
 
 /// Encode la source vers le relais tant qu'une appli lit.
-fn encode(app: &crate::state::Shared, key: &str, fanout: &Outs, nvenc: bool, stop: &AtomicBool, set: Setter) -> End {
+/// Rend comment il s'est terminé, et s'il encodait avec NVENC une source entrelacée ou non.
+fn encode(app: &crate::state::Shared, key: &str, fanout: &Outs, nvenc_for: &dyn Fn(bool) -> bool, stop: &AtomicBool, set: Setter) -> (End, bool, bool) {
     let mut r = match open(app, key) {
         Ok(r) => r,
-        Err(e) => return End::Failed(e),
+        Err(e) => return (End::Failed(e), false, false),
     };
     let v = r.video;
+    let nvenc = nvenc_for(v.interlaced);
+    let with = |end: End| (end, nvenc, v.interlaced);
     let mut p = match ffmpeg::spawn(&encoder_args(&v, r.channels, nvenc, fanout.main.internal, fanout.proxy.internal), true, false, ffmpeg::Fd3::Write) {
         Ok(p) => p,
-        Err(e) => return End::Failed(e),
+        Err(e) => return with(End::Failed(e)),
     };
     let (Some(stdin), Some(fd3)) = (p.child.stdin.take(), p.fd3.take()) else {
         p.stop();
-        return End::Failed("no encoder input".into());
+        return with(End::Failed("no encoder input".into()));
     };
     tracing::info!(
         "relay of {key}: encoding {} with {} ({} sound channel(s))",
@@ -533,7 +554,7 @@ fn encode(app: &crate::state::Shared, key: &str, fanout: &Outs, nvenc: bool, sto
     drop(vtx);
     drop(atx);
     p.stop();
-    end
+    with(end)
 }
 
 /// Passe les images et le son de la source à l'encodeur, jusqu'à l'arrêt, la fin de l'encodeur, la
@@ -574,7 +595,7 @@ fn pump(
     let mut last_client = Instant::now();
     let (mut repeated, mut silent, mut resynced) = (0u64, 0u64, 0u64);
     let mut last_report = Instant::now();
-    let failed = |p: &ffmpeg::Proc| End::Failed(p.log.lock().unwrap().last_error().unwrap_or_else(|| "the encoder stopped".into()));
+    let failed = |p: &ffmpeg::Proc| End::Failed(p.log.lock().unwrap().cause().unwrap_or_else(|| "the encoder stopped".into()));
     // Vers un fil d'écriture, en attendant la place (rien n'est jeté : une image et son son vont ensemble).
     let send = |tx: &mpsc::SyncSender<Arc<Vec<u8>>>, mut item: Arc<Vec<u8>>| -> bool {
         loop {
@@ -772,6 +793,18 @@ mod tests {
 
     fn video(interlaced: bool) -> Video {
         Video { width: 1920, height: 1080, rate: (25, 1), interlaced }
+    }
+
+    #[test]
+    fn nvenc_refusing_interlaced_is_never_tried_again_for_them() {
+        let f = NvencFailed::default();
+        assert!(f.may(true) && f.may(false));
+        // Refusé pour une source entrelacée : plus pour elles, toujours pour les autres.
+        f.failed(true);
+        assert!(!f.may(true) && f.may(false));
+        // Refusé pour une progressive : x264 un moment pour toutes.
+        f.failed(false);
+        assert!(!f.may(false));
     }
 
     #[test]
