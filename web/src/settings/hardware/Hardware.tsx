@@ -122,9 +122,26 @@ function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard;
         <Preview src={`/api/hardware/inputs/${enc(d.id)}/${n}/preview.jpg`} on={live} empty={st?.signal === false ? t('No signal') : ''} />
       </span>
     );
-    pill = !st ? null : st.state === 'error' ? <Badge tone="bad">{t('Error')}</Badge> : live ? <Badge tone="ok">{[t('Input'), st.format, st.fps ? `${Math.round(st.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ')}</Badge> : st.signal === false ? <Badge tone="warn">{t('No signal')}</Badge> : <Badge>{t('Waiting for a signal')}</Badge>;
+    // Ce qui se passe vraiment sur le connecteur : coupé dans Sources, en erreur, un signal reçu mais
+    // pas partagé (la raison est dite), pas de signal, ou seulement en attente.
+    const fmt = [st?.format, st?.fps ? `${Math.round(st.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ');
+    pill = !st ? null : st.state === 'off' ? (
+      <Badge title={t('This input is switched off in Sources: nothing is received on it.')}>{t('Off in Sources')}</Badge>
+    ) : st.state === 'error' ? (
+      <Badge tone="bad">{t('Error')}</Badge>
+    ) : live ? (
+      <Badge tone="ok">{[t('Input'), fmt].filter(Boolean).join(' · ')}</Badge>
+    ) : st.signal === false ? (
+      <Badge tone="warn">{t('No signal')}</Badge>
+    ) : st.error ? (
+      <Badge tone="bad">{[t('Signal received, not shared'), st.format].filter(Boolean).join(' · ')}</Badge>
+    ) : st.state === 'opening' ? (
+      <Badge>{t('Opening the input')}</Badge>
+    ) : (
+      <Badge>{t('Waiting for a signal')}</Badge>
+    );
     const readers = [...new Set((st?.readers ?? []).map((r) => r.name || r.app))];
-    note = readers.length ? t('Read by {apps}', { apps: readers.join(', ') }) : '';
+    note = st?.error ? friendly(st.error) : readers.length ? t('Read by {apps}', { apps: readers.join(', ') }) : '';
   } else if (fn === 'output') {
     const o = outs?.find((x) => x.card === d.id && x.connector === n);
     pic = (

@@ -81,10 +81,7 @@
 .core-hw-genlock { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 8px 8px 0; border-top: 1px solid var(--line); margin-top: 4px; }
 .core-hw-role { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
 /* La santé */
-.core-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.core-tile { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: var(--fs-12); color: var(--text-2); }
-.core-tile strong { font: 600 26px/1.2 var(--font); color: var(--text); font-variant-numeric: tabular-nums; }
-.core-tile strong.core-tile-small { font-size: 20px; }
+.core-kpis { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .core-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
 .core-chart { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .core-chart-head { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--text-2); }

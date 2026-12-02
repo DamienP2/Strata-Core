@@ -2,7 +2,7 @@
 // le journal du Core et des applis (30 jours), l'export pour le support.
 import { useEffect, useRef, useState } from 'react';
 import { Download, ListTree, Search, TriangleAlert } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, PageHead, Segmented, formatDateTime, formatDuration, t, timeAgo, toast, type DropOption } from '@strata/ui';
+import { Badge, Card, Dropdown, Empty, Kpi, PageHead, Segmented, formatDateTime, formatDuration, t, timeAgo, toast, type DropOption } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 
@@ -163,20 +163,10 @@ export function JournalPage() {
       </PageHead>
 
       {sum && (
-        <div className="core-tiles">
-          <div className="core-tile">
-            <span>{t('Crashes (30 days)')}</span>
-            <strong>{sum.crashes}</strong>
-            <span className="st-muted">{sum.lastCrash ? t('last {when}', { when: timeAgo(sum.lastCrash) }) : t('none')}</span>
-          </div>
-          <div className="core-tile">
-            <span>{t('Errors (24 h)')}</span>
-            <strong>{sum.errors}</strong>
-          </div>
-          <div className="core-tile">
-            <span>{t('Warnings (24 h)')}</span>
-            <strong>{sum.warnings}</strong>
-          </div>
+        <div className="st-kpis core-kpis">
+          <Kpi label={t('Crashes (30 days)')} value={sum.crashes} detail={sum.lastCrash ? t('last {when}', { when: timeAgo(sum.lastCrash) }) : t('none')} />
+          <Kpi label={t('Errors (24 h)')} value={sum.errors} />
+          <Kpi label={t('Warnings (24 h)')} value={sum.warnings} />
         </div>
       )}
 

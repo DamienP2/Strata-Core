@@ -69,6 +69,8 @@ async fn health(State(s): State<Shared>) -> Json<Value> {
         "version": strata_core::VERSION,
         "needsSetup": s.auth.needs_setup(),
         "uptimeSecs": s.started_at.elapsed().as_secs(),
+        // L'heure du serveur (ms) : la barre du haut l'affiche à l'image près.
+        "now": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
         // L'interface bloque l'écran pendant une mise à jour ou un redémarrage.
         "updating": s.updates.busy(),
         "restarting": s.restart_asked(),

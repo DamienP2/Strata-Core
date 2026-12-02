@@ -51,12 +51,6 @@
 .st-choice button.on { background: var(--accent-soft); color: var(--accent-2); }
 
 /* ---------- Interrupteur (.check) ---------- */
-.st-switch { display: flex; gap: 8px; align-items: center; color: var(--text-2); }
-.st-switch input[type='checkbox'] { appearance: none; width: 34px; height: 18px; border-radius: 9px; background: var(--panel-3); position: relative; cursor: pointer; margin: 0; flex: none; border: 0; padding: 0; min-height: 0; }
-.st-switch input[type='checkbox']::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-2); transition: left 0.15s; }
-.st-switch input[type='checkbox']:checked { background: var(--accent); }
-.st-switch input[type='checkbox']:checked::after { left: 18px; background: #fff; }
-.st-switch input[type='checkbox']:disabled { opacity: 0.5; cursor: default; }
 
 /* ---------- Badges et points d'état (.badge, .nav-dot) ---------- */
 .st-badge { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-11); padding: 1px 6px; border-radius: 10px; background: var(--panel-3); color: var(--text-3); white-space: nowrap; }

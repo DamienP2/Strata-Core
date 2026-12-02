@@ -236,6 +236,10 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
       <Badge tone="bad">{t('Error')}</Badge>
     ) : i.signal === false ? (
       <Badge tone="warn">{t('No signal')}</Badge>
+    ) : i.error && !i.frames ? (
+      <Badge tone="bad" title={i.error}>
+        {[t('Signal received, not shared'), i.format].filter(Boolean).join(' · ')}
+      </Badge>
     ) : i.state === 'opening' || i.signal == null ? (
       <Badge>{t('Waiting for a signal')}</Badge>
     ) : (

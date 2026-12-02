@@ -596,7 +596,11 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                         }
                         // Dit dans l'état (format que MXL ou le partage refuse…), pas avalé.
                         Err(e) => {
-                            refused = Some(format!("{} not shared: {e}", m.name));
+                            let why = format!("{} not shared: {e}", m.name);
+                            if refused.as_deref() != Some(why.as_str()) {
+                                tracing::warn!("{card} · SDI: {why}");
+                            }
+                            refused = Some(why);
                             false
                         }
                     };
@@ -606,6 +610,10 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                     }
                     // Son synchronisme (une fois par seconde).
                     let timing = input.timing().and_then(|tm| sync.update(tm, 1e6 * den as f64 / num as f64, h, super::decklink::ref_grid(&card)));
+                    if !published {
+                        // Reçue mais pas partagée : la page le dit quand même (le signal est là).
+                        status.lock().unwrap().format = Some(m.name.clone());
+                    }
                     if published {
                         meter.tick(true, writer, status, |s| {
                             s.format = Some(m.name.clone());

@@ -1,7 +1,7 @@
 // Réglages › Santé › Ressources : processeurs, mémoire, disques, réseau, ce que prend chaque
 // programme, ce qui reste, et les 10 dernières minutes. Relu toutes les 2 s.
 import { Activity, Cpu, HardDrive, Network } from 'lucide-react';
-import { Badge, Card, PageHead, formatBytes, formatDuration, locale, t } from '@strata/ui';
+import { Badge, Card, Kpi, PageHead, formatBytes, formatDuration, locale, t } from '@strata/ui';
 import { usePoll } from '../../poll';
 import { UseBar, type Gpu } from '../hardware/Gpu';
 import { LineChart } from './LineChart';
@@ -79,27 +79,11 @@ export function ResourcesPage() {
         sub={[machine.cpu ? `${machine.cpu} × ${machine.cores}` : null, machine.os, t('machine up for {time}', { time: formatDuration(machine.uptimeSecs) })].filter(Boolean).join(' · ')}
       />
 
-      <div className="core-tiles">
-        <div className="core-tile">
-          <span>{t('Processors')}</span>
-          <strong>{pct(now.cpu)}</strong>
-          <span className="st-muted">{t('{n} cores free', { n: num(freeCores, 1) })}</span>
-        </div>
-        <div className="core-tile">
-          <span>{t('Memory')}</span>
-          <strong>{pct(memPct)}</strong>
-          <span className="st-muted">{t('{free} available of {total}', { free: formatBytes(now.memAvailable), total: formatBytes(now.memTotal) })}</span>
-        </div>
-        <div className="core-tile">
-          <span>{t('Data disk')}</span>
-          <strong>{dataDisk ? pct(((dataDisk.total - dataDisk.free) / dataDisk.total) * 100) : '—'}</strong>
-          <span className="st-muted">{dataDisk ? t('{free} free', { free: formatBytes(dataDisk.free) }) : ''}</span>
-        </div>
-        <div className="core-tile">
-          <span>{t('Network')}</span>
-          <strong className="core-tile-small">↓ {bits(rx)}</strong>
-          <span className="st-muted">↑ {bits(tx)}</span>
-        </div>
+      <div className="st-kpis core-kpis">
+        <Kpi label={t('Processors')} value={pct(now.cpu)} detail={t('{n} cores free', { n: num(freeCores, 1) })} />
+        <Kpi label={t('Memory')} value={pct(memPct)} detail={t('{free} available of {total}', { free: formatBytes(now.memAvailable), total: formatBytes(now.memTotal) })} />
+        <Kpi label={t('Data disk')} value={dataDisk ? pct(((dataDisk.total - dataDisk.free) / dataDisk.total) * 100) : '—'} detail={dataDisk ? t('{free} free', { free: formatBytes(dataDisk.free) }) : ''} />
+        <Kpi label={t('Network')} value={<>↓ {bits(rx)}</>} detail={<>↑ {bits(tx)}</>} />
       </div>
 
       <Card icon={<Activity size={16} />} title={t('Last 10 minutes')}>

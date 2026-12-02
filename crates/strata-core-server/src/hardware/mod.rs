@@ -115,6 +115,10 @@ pub struct Connector {
     /// Passé en entrée tout seul (un signal est arrivé sur un connecteur libre) : quand (ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_since: Option<i64>,
+    /// Remis en libre à la main alors qu'il recevait un signal : il reste libre tant que ce signal
+    /// dure (sans cela il repasserait en entrée aussitôt, et ne pourrait jamais être libéré).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held_free: bool,
 }
 
 impl Connector {
@@ -878,18 +882,23 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
 /// Un connecteur libre qui reçoit un signal passe en entrée (sauf s'il a été mis en libre à la
 /// main pendant ce signal : il attend que le signal s'en aille).
 fn promote_listened(s: &crate::state::AppState, cfg: &HardwareConfig) {
-    // Un connecteur libre qui reçoit un signal est une entrée, toujours.
-    let free = |card: &str, n: u32| {
-        cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1)).is_some_and(|k| k.function == Function::Unused)
-    };
-    let promote: Vec<_> = s
-        .captures
-        .list()
-        .into_iter()
-        .filter(|c| !c.simulated && free(&c.card, c.connector) && c.signal == Some(true) && c.frames > 0)
-        .map(|c| (c.card, c.connector, c.format))
+    let conn = |card: &str, n: u32| cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1));
+    let free = |card: &str, n: u32| conn(card, n).is_some_and(|k| k.function == Function::Unused);
+    let listened = s.captures.list();
+    let promote: Vec<_> = listened
+        .iter()
+        .filter(|c| {
+            !c.simulated && conn(&c.card, c.connector).is_some_and(|k| k.function == Function::Unused && !k.held_free) && c.signal == Some(true) && c.frames > 0
+        })
+        .map(|c| (c.card.clone(), c.connector, c.format.clone()))
         .collect();
-    if promote.is_empty() {
+    // Le signal d'un connecteur libéré à la main est parti : il écoute de nouveau.
+    let release: Vec<_> = listened
+        .iter()
+        .filter(|c| !c.simulated && free(&c.card, c.connector) && conn(&c.card, c.connector).is_some_and(|k| k.held_free) && c.signal == Some(false))
+        .map(|c| (c.card.clone(), c.connector))
+        .collect();
+    if promote.is_empty() && release.is_empty() {
         return;
     }
     let _w = write_lock();
@@ -898,6 +907,13 @@ fn promote_listened(s: &crate::state::AppState, cfg: &HardwareConfig) {
     for c in cfg.cards.iter_mut() {
         for (i, k) in c.connectors.iter_mut().enumerate().filter(|(_, k)| k.function == Function::Unused) {
             let n = i as u32 + 1;
+            if release.iter().any(|(card, m)| *card == c.id && *m == n) {
+                k.held_free = false;
+                continue;
+            }
+            if k.held_free {
+                continue;
+            }
             if let Some((_, _, fmt)) = promote.iter().find(|(card, m, _)| *card == c.id && *m == n) {
                 k.function = Function::Input;
                 k.auto_since = Some(now);
@@ -1441,12 +1457,25 @@ struct WriteQuery {
 
 /// Qui a connecté chaque flux reçu en dernier : le compte qui en change les adresses ici ; sinon
 /// ce qui était noté (NMOS, ou un réglage d'avant). Ce que la page envoie n'est pas cru.
-/// Un connecteur qui n'est plus une entrée oublie qu'il l'était devenu tout seul (un connecteur
-/// libre qui reçoit un signal repasse en entrée, toujours).
-fn note_free_by_hand(cfg: &mut HardwareConfig) {
-    for k in cfg.cards.iter_mut().flat_map(|c| c.connectors.iter_mut()) {
-        if k.function != Function::Input {
-            k.auto_since = None;
+/// Un connecteur qui n'est plus une entrée oublie qu'il l'était devenu tout seul. Remis en libre à
+/// la main alors qu'il recevait un signal (`receiving`), il reste libre tant que ce signal dure :
+/// sans cela il repasserait en entrée aussitôt.
+fn note_free_by_hand(cfg: &mut HardwareConfig, before: &HardwareConfig, receiving: &dyn Fn(&str, u32) -> bool) {
+    for c in cfg.cards.iter_mut() {
+        let was = before.cards.iter().find(|b| b.id == c.id);
+        for (i, k) in c.connectors.iter_mut().enumerate() {
+            if k.function != Function::Input {
+                k.auto_since = None;
+            }
+            let old = was.and_then(|b| b.connectors.get(i));
+            k.held_free = k.function == Function::Unused
+                && match old {
+                    // Déjà libre : ce qui était noté reste (la page ne le renvoie pas).
+                    Some(o) if o.function == Function::Unused => o.held_free,
+                    // Une entrée libérée : tenue libre si le signal est là.
+                    Some(o) if o.function == Function::Input => receiving(&c.id, i as u32 + 1),
+                    _ => false,
+                };
         }
     }
 }
@@ -1513,7 +1542,8 @@ async fn write(
             }
             let before = HardwareConfig::load(&s2.data_dir);
             note_who_set(&mut cfg, &before, &who);
-            note_free_by_hand(&mut cfg);
+            let listened = s2.captures.list();
+            note_free_by_hand(&mut cfg, &before, &|card, n| listened.iter().any(|x| x.card == card && x.connector == n && x.signal == Some(true)));
             keep_held(&s2, &mut cfg, &before);
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
                 .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
@@ -1893,9 +1923,23 @@ mod tests {
             ..Default::default()
         };
         let mut now = card(Function::Unused, Some(5));
-        note_free_by_hand(&mut now);
+        note_free_by_hand(&mut now, &card(Function::Input, Some(5)), &|_, _| true);
         let k = &now.cards[0].connectors[0];
         assert_eq!(k.auto_since, None, "no longer an input: no longer auto");
+        assert!(k.held_free, "freed by hand under a signal: it stays free while the signal lasts");
+        // Sans signal, rien à tenir ; et ce qui était tenu le reste d'un enregistrement à l'autre.
+        let mut quiet = card(Function::Unused, None);
+        note_free_by_hand(&mut quiet, &card(Function::Input, None), &|_, _| false);
+        assert!(!quiet.cards[0].connectors[0].held_free);
+        let mut held = card(Function::Unused, None);
+        held.cards[0].connectors[0].held_free = true;
+        let mut again = card(Function::Unused, None);
+        note_free_by_hand(&mut again, &held, &|_, _| false);
+        assert!(again.cards[0].connectors[0].held_free, "kept until the signal goes");
+        // Passé en sortie : plus rien de tenu.
+        let mut out = card(Function::Output, None);
+        note_free_by_hand(&mut out, &held, &|_, _| true);
+        assert!(!out.cards[0].connectors[0].held_free);
     }
 
     fn flow(name: &str, red: &str, blue: Option<&str>) -> Flow {

@@ -1,0 +1,101 @@
+/* Les composants d'image et de son (components/media.tsx) et l'interrupteur. Feuille autonome : une appli qui a
+   encore sa propre base peut l'importer seule (@strata/ui/media.css) ; elle ne s'appuie que sur
+   les jetons communs (--panel, --line, --text, --accent, --mono, --live-btn, --warn). */
+
+/* Vumètre : barres à segments, échelle en dBFS. --vu-w : la largeur d'une barre. */
+.st-vu { --vu-w: 9px; --vu-top: 0px; --vu-bottom: 0px; display: flex; gap: 4px; align-items: stretch; min-height: 0; }
+.st-vu.big { --vu-w: 16px; gap: 7px; }
+.st-vu.compact { --vu-w: 4px; gap: 1px; }
+.st-vu.numbers { --vu-top: 21px; }
+.st-vu.big.numbers { --vu-top: 23px; }
+.st-vu.named { --vu-bottom: 15px; }
+.st-vu.solo { --vu-bottom: 17px; }
+.st-vu.named.solo { --vu-bottom: 32px; }
+.st-vu.overlay { padding: 8px 8px 6px 4px; background: rgba(4, 5, 7, 0.72); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 3px; overflow: hidden; backdrop-filter: blur(2px); }
+.st-vu.compact.overlay { padding: 6px 5px; background: #07080c; border: 0; border-radius: 0; backdrop-filter: none; }
+.st-vu-scale { position: relative; width: 26px; margin: var(--vu-top) 0 var(--vu-bottom); font: 9px var(--mono); color: #8d93a5; flex: none; }
+.st-vu.big .st-vu-scale { width: 30px; font-size: 10px; }
+.st-vu-scale span { position: absolute; right: 5px; transform: translateY(50%); line-height: 1; }
+.st-vu-scale span::after { content: ''; position: absolute; right: -5px; top: 50%; width: 3px; height: 1px; background: #4a5063; }
+.st-vu-scale span.ref { color: #cfd5e6; }
+.st-vu-ch { display: flex; flex-direction: column; align-items: center; gap: 3px; width: calc(var(--vu-w) + 9px); flex: none; }
+.st-vu.big .st-vu-ch { width: calc(var(--vu-w) + 12px); }
+.st-vu.compact .st-vu-ch { width: var(--vu-w); }
+.st-vu-pk { height: 11px; font: 8.5px/11px var(--mono); color: #aeb3c2; letter-spacing: -0.02em; white-space: nowrap; }
+.st-vu.big .st-vu-pk { font-size: 10px; height: 13px; line-height: 13px; }
+.st-vu-pk.a { color: #ffb020; }
+.st-vu-pk.r { color: #ff4458; }
+.st-vu-over { width: 12px; height: 4px; border-radius: 1px; background: #2a1016; flex: none; }
+.st-vu.big .st-vu-over { width: 18px; }
+.st-vu-over.on { background: #ff4458; box-shadow: 0 0 6px rgba(255, 68, 88, 0.8); }
+.st-vu-bar { position: relative; width: var(--vu-w); flex-grow: 1; border-radius: 1px; overflow: hidden; background: #0d1014; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+.st-vu-bar.dead { box-shadow: inset 0 0 0 1px #ffb020; }
+.st-vu-led { position: absolute; inset: 0; }
+.st-vu-led::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(to top, transparent 0 3px, rgba(5, 6, 8, 0.7) 3px 4px); }
+.st-vu-cover { position: absolute; left: 0; right: 0; top: 0; background: rgba(8, 10, 13, 0.88); transition: height 80ms linear; }
+.st-vu.live .st-vu-cover { transition: none; }
+.st-vu-cover::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(to top, transparent 0 3px, rgba(255, 255, 255, 0.025) 3px 4px); }
+.st-vu.compact .st-vu-cover { background: #161925; }
+.st-vu-zone { position: absolute; left: 0; right: 0; border-top: 1px solid rgba(255, 255, 255, 0.5); border-bottom: 1px solid rgba(255, 255, 255, 0.5); pointer-events: none; }
+.st-vu-rms { position: absolute; left: 1px; right: 1px; height: 1px; background: rgba(255, 255, 255, 0.55); }
+.st-vu-hold { position: absolute; left: 0; right: 0; height: 2px; background: #f4f6fb; box-shadow: 0 0 4px rgba(255, 255, 255, 0.6); }
+.st-vu-ref { position: absolute; left: 0; right: 0; height: 1px; background: rgba(159, 176, 255, 0.55); }
+.st-vu-name { height: 12px; font: 9.5px/12px var(--mono); color: #cfd3dd; }
+.st-vu-name.a { color: #ffb020; }
+.st-vu-solo { width: 16px; height: 14px; display: grid; place-items: center; border: 0; border-radius: 2px; background: rgba(255, 255, 255, 0.06); color: #9aa0b0; padding: 0; cursor: pointer; flex: none; }
+.st-vu-solo:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
+.st-vu-solo.on { background: #ffb020; color: #1a1200; }
+
+/* Étiquette posée sur une image : une information, pas un bouton. */
+.st-flag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 4px; font: 600 10.5px/1.35 var(--mono); letter-spacing: 0.02em; white-space: nowrap; }
+.st-flag.live { background: var(--live-btn, #e11d48); color: #fff; }
+.st-flag.warn { background: var(--warn-fill, var(--warn, #f5a524)); color: #1a1205; }
+.st-flag i { display: block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+/* Chiffre clé */
+.st-kpi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; min-width: 0; }
+.st-kpi label { display: block; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-kpi b { display: block; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.st-kpi.small b { font-size: 15px; }
+.st-kpi b small { font-size: 11px; font-weight: 500; color: var(--text-3); margin-left: 3px; }
+.st-kpi > span { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-kpi.ok b { color: var(--t-green, var(--pvw, #22c55e)); }
+.st-kpi.warn b { color: var(--warn, #f5a524); }
+.st-kpi.bad b, .st-kpi.live b { color: var(--t-red, #ff8b8f); }
+.st-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+
+/* Timecode principal */
+.st-tc { font: 600 22px var(--mono); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.st-tc small { font-size: 12px; color: var(--text-3); margin-left: 6px; font-weight: 500; }
+
+/* Volume d'écoute : couper, puis le curseur */
+.st-volume { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.st-volume button { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--text-2); cursor: pointer; padding: 0; flex: none; }
+.st-volume button:hover:not(:disabled) { color: var(--text); background: var(--panel-3); }
+.st-volume button:disabled { opacity: 0.3; cursor: default; }
+.st-volume input[type='range'] { width: 72px; min-height: 0; padding: 0; border: none; background: none; accent-color: var(--accent); }
+
+/* Heure du serveur (barre du haut) */
+.st-clock { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-2); padding: 4px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); white-space: nowrap; }
+.st-clock b { font-family: var(--mono); font-weight: 500; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 11ch; }
+
+/* Ligne de source : vignette, logo, nom, puis ce que l'appli met à droite */
+.st-src { display: flex; align-items: center; gap: 10px; padding: 6px 10px; min-width: 0; font-size: 13px; color: var(--text); box-shadow: inset 2px 0 0 transparent; }
+.st-src.click { cursor: pointer; }
+.st-src.click:hover { background: var(--panel-2); }
+.st-src.sel { background: var(--panel-3); box-shadow: inset 2px 0 0 var(--accent); }
+.st-src.off { opacity: 0.5; cursor: default; }
+.st-src-pic { position: relative; flex: none; width: 64px; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; background: #05060a; }
+.st-src-pic > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.st-src-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.st-src-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.st-src-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-src-detail { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Interrupteur marche / arrêt (ici pour qu'une appli à base propre l'ait aussi) */
+.st-switch { display: flex; gap: 8px; align-items: center; color: var(--text-2); }
+.st-switch input[type='checkbox'] { appearance: none; width: 34px; height: 18px; border-radius: 9px; background: var(--panel-3); position: relative; cursor: pointer; margin: 0; flex: none; border: 0; padding: 0; min-height: 0; }
+.st-switch input[type='checkbox']::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-2); transition: left 0.15s; }
+.st-switch input[type='checkbox']:checked { background: var(--accent); }
+.st-switch input[type='checkbox']:checked::after { left: 18px; background: #fff; }
+.st-switch input[type='checkbox']:disabled { opacity: 0.5; cursor: default; }

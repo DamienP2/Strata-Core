@@ -1,12 +1,12 @@
 // L'interface du Core : la connexion (et le premier administrateur), puis le cockpit.
 import { StrictMode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CircleHelp, CloudDownload, LoaderCircle, RotateCw, Settings as SettingsIcon, Unplug } from 'lucide-react';
+import { CircleHelp, CloudDownload, LoaderCircle, Moon, RotateCw, Settings as SettingsIcon, Sun, Unplug } from 'lucide-react';
 import '@strata/ui/styles.css';
 import './core.css';
 import {
-  Cockpit, ContextMenuHost, DialogHost, Launcher, Login, Toasts, TopBar, UserMenu,
-  addTranslations, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang,
+  Cockpit, ContextMenuHost, DialogHost, Launcher, Login, ServerClock, Toasts, TopBar, UserMenu,
+  addTranslations, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang, useTheme,
   type CockpitData, type CockpitInstance, type Lang, type ThemePref,
 } from '@strata/ui';
 import { api, ApiError, expectRestart, movedUrl, useApp, type AuthState, type PublicUser, type Unavailable } from './api';
@@ -50,6 +50,10 @@ async function savePrefs(prefs: { lang?: Lang; theme?: ThemePref }) {
   }
 }
 
+/** L'écart entre l'horloge du serveur et celle du navigateur (ms), mesuré à chaque battement. */
+let serverOffset = 0;
+const serverNow = () => Date.now() + serverOffset;
+
 /** La liaison : /api/health toutes les 5 s (2 s quand l'écran est bloqué). Une mise à jour ou un
  *  redémarrage en cours, ou deux appels sans réponse : l'écran se bloque ; le Core revenu, la page
  *  se recharge. */
@@ -62,9 +66,12 @@ function useHeartbeat() {
       const down = useApp.getState().down;
       try {
         // Un serveur figé ne répond pas sans échouer : 4 s au plus.
+        const t0 = Date.now();
         const res = await fetch('/api/health', { credentials: 'same-origin', signal: AbortSignal.timeout(4000) });
         if (!res.ok) throw new Error(res.statusText);
-        const h = (await res.json()) as { updating?: boolean; restarting?: boolean; safeMode?: boolean; unavailable?: Unavailable[] };
+        const h = (await res.json()) as { updating?: boolean; restarting?: boolean; safeMode?: boolean; unavailable?: Unavailable[]; now?: number };
+        // L'écart avec l'horloge du serveur (l'aller-retour compté pour moitié).
+        if (h.now) serverOffset = h.now - (t0 + Date.now()) / 2;
         useApp.setState({ unavailable: h.unavailable ?? [], safeMode: !!h.safeMode });
         fails = 0;
         if (h.updating) useApp.setState({ down: 'update', connected: true });
@@ -242,6 +249,7 @@ function returnTo(): { local: string } | { app: string } | null {
 
 function App() {
   useLang((s) => s.lang);
+  const theme = useTheme((s) => s.theme);
   const auth = useApp((s) => s.auth);
   const path = useRoute((s) => s.path);
   const user = auth?.user ?? null;
@@ -310,6 +318,7 @@ function App() {
 
   const empty: CockpitData = { apps: [], servers: [], instances: [], admin: user.admin };
   const inSettings = user.admin && path.startsWith('/reglages/');
+  const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   return (
     <div className="st-app">
       <TopBar
@@ -317,6 +326,19 @@ function App() {
         start={<Launcher data={data ?? empty} onOpen={open} onCockpit={() => navigate('/')} />}
         end={
           <>
+            <ServerClock name={auth.serverName} now={serverNow} tz={auth.timezone} title={t('Server time')} />
+            <button
+              type="button"
+              className="st-help"
+              title={t('Theme')}
+              onClick={() => {
+                const next = dark ? 'light' : 'dark';
+                setTheme(next);
+                void savePrefs({ theme: next });
+              }}
+            >
+              {dark ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
             <button type="button" className="st-help" title={t('Help')}>
               <CircleHelp size={17} />
             </button>

@@ -9,7 +9,8 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/strata-ui.js" },
-    "./styles.css": "./dist/strata-ui.css"
+    "./styles.css": "./dist/strata-ui.css",
+    "./media.css": "./dist/media.css"
   },
   "sideEffects": ["*.css"],
   "scripts": {
