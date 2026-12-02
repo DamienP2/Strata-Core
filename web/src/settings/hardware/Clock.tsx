@@ -90,6 +90,8 @@ function utcText(sec: number) {
 const CHECK_TEXT: Record<string, string> = {
   timeFromPtp: 'The server time follows PTP (grandmaster {grandmaster})',
   ptpNotFollowed: 'PTP is locked, but the server time does not follow it yet: apply the settings',
+  ptpRejected: 'PTP is locked, but its time differs from the NTP servers by {offset}: the server follows NTP ({server}), and the ST 2110 streams are not timed on the grandmaster',
+  refMismatch: '{card}: the REF ({format}) cannot lock SDI {output} in {outputFormat} (another frame rate family)',
   ptpFallbackNtp: 'PTP is not locked: the server time comes from NTP ({server}) meanwhile',
   noTime: 'The server time is not synchronised',
   timeFromNtp: 'The server time follows NTP ({server})',
@@ -109,6 +111,10 @@ function checkText(c: Check): string {
   const p: Record<string, string> = {};
   for (const [k, v] of Object.entries(c.params)) p[k] = v == null ? '—' : String(v);
   if (c.code === 'inputTcOff') p.frames = `${Number(c.params.frames) > 0 ? '+' : ''}${c.params.frames}`;
+  if (c.code === 'ptpRejected') {
+    const ms = Math.abs(Number(c.params.offsetMs));
+    p.offset = !Number.isFinite(ms) ? '—' : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms.toFixed(ms < 10 ? 2 : 0)} ms`;
+  }
   if (c.code === 'ptpFallbackNtp' && !c.params.running) return t('ptp4l does not run: the server time comes from NTP ({server})', p);
   return t(CHECK_TEXT[c.code] ?? c.code, p);
 }

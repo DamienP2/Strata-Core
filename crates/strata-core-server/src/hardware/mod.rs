@@ -97,7 +97,8 @@ pub struct Card {
     pub connectors: Vec<Connector>,
     /// Ses sorties suivent l'entrée de référence.
     pub genlock: bool,
-    /// Décalage du genlock, en lignes.
+    /// Décalage du genlock, en pixels (ce que la carte attend : `ReferenceInputTimingOffset`).
+    /// Selon la carte, quelques centaines de pixels au plus, ou jusqu'à une demi-image.
     pub genlock_offset: i32,
 }
 
@@ -151,7 +152,8 @@ pub struct NetworkRoles {
     pub media1: String,
     /// Port média 2 (en 2022-7 : le réseau bleu, de secours).
     pub media2: String,
-    /// L'interface où tourne ptp4l (son horloge règle celle du système par phc2sys).
+    /// L'interface où tourne ptp4l (chrony suit son horloge matérielle pour régler celle du
+    /// système : voir `clock.rs`).
     pub ptp: String,
     /// Comment le Core reçoit et envoie les flux ST 2110 (MTL) : pas du tout (l'aperçu seulement),
     /// par le noyau, en AF_XDP, ou en DPDK (le port est alors retiré au noyau).
@@ -598,7 +600,8 @@ impl HardwareConfig {
             if c.id.trim().is_empty() || !ids.insert(c.id.clone()) {
                 return Err("each card is set once".into());
             }
-            if c.genlock_offset.abs() > 2000 {
+            // Une demi-image du plus grand format calé sur une REF (1080 à 50 Hz : 2640 × 1125 / 2).
+            if c.genlock_offset.abs() > 1_485_000 {
                 return Err(format!("{}: the genlock offset is out of range", c.name));
             }
             if let Some(d) = detected.iter().find(|d| d.id == c.id) {
@@ -1543,7 +1546,7 @@ async fn clock(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
         let st = s2.clock.read();
         let tz = s2.config.load().timezone.clone();
         let (cards, _, _) = decklink::detect();
-        let checks = clock::checks(&cfg, &st, &cards, &s2.captures.list(), &tz);
+        let checks = clock::checks(&cfg, &st, &cards, &s2.captures.list(), &s2.playouts.list(), &tz);
         let mut v = serde_json::to_value(&st).unwrap_or_default();
         v["house"] = clock::house_now(&cfg, &tz);
         v["timezone"] = json!(tz);

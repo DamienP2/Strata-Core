@@ -34,6 +34,12 @@ pub struct NtpStatus {
     pub source: Option<String>,
     /// System clock − NTP time, in ms.
     pub offset_ms: Option<f64>,
+    /// What chrony makes of the PTP clock it is given (`refclock PHC … refid PTP`): `selected`
+    /// (it follows it), `combined`, `rejected` (its time disagrees with the other sources: chrony
+    /// takes it for wrong), `unusable` (no sample from it); None: no such source.
+    pub ptp_ref: Option<&'static str>,
+    /// The PTP clock's time − the system clock's, in ms (as chrony measures it).
+    pub ptp_ref_offset_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -163,13 +169,24 @@ fn fake_ptp(mode: &str, domain: u8) -> PtpStatus {
 
 fn fake_ntp(mode: &str) -> NtpStatus {
     match mode {
-        "ptp" => {
-            NtpStatus { tool: Some("chronyc".into()), synced: Some(true), enabled: Some(true), source: Some("PTP".into()), offset_ms: Some(wobble(0.00005)) }
-        }
-        "ntp" => {
-            NtpStatus { tool: Some("chronyc".into()), synced: Some(true), enabled: Some(true), source: Some("10.0.0.1".into()), offset_ms: Some(wobble(0.3)) }
-        }
-        _ => NtpStatus { tool: Some("chronyc".into()), synced: Some(false), enabled: Some(true), source: None, offset_ms: None },
+        "ptp" => NtpStatus {
+            tool: Some("chronyc".into()),
+            synced: Some(true),
+            enabled: Some(true),
+            source: Some("PTP".into()),
+            offset_ms: Some(wobble(0.00005)),
+            ptp_ref: Some("selected"),
+            ptp_ref_offset_ms: Some(wobble(0.00005)),
+        },
+        "ntp" => NtpStatus {
+            tool: Some("chronyc".into()),
+            synced: Some(true),
+            enabled: Some(true),
+            source: Some("10.0.0.1".into()),
+            offset_ms: Some(wobble(0.3)),
+            ..NtpStatus::default()
+        },
+        _ => NtpStatus { tool: Some("chronyc".into()), synced: Some(false), enabled: Some(true), ..NtpStatus::default() },
     }
 }
 
@@ -204,7 +221,14 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
 
 fn ntp() -> NtpStatus {
     output("chronyc", &["-n", "tracking"])
-        .map(|t| chrony(&t))
+        .map(|t| {
+            let mut s = chrony(&t);
+            if let Some((state, offset)) = output("chronyc", &["-c", "-n", "sources"]).as_deref().and_then(chrony_ptp_source) {
+                s.ptp_ref = Some(state);
+                s.ptp_ref_offset_ms = Some(offset);
+            }
+            s
+        })
         .or_else(|| {
             let t = output("timedatectl", &["show", "-p", "NTPSynchronized", "-p", "NTP"])?;
             let mut s = timedatectl(&t);
@@ -225,7 +249,33 @@ fn chrony(t: &str) -> NtpStatus {
     // "Reference ID    : C0A80001 (192.168.0.1)"
     let source = field(t, "Reference ID").map(|v| v.split_once('(').map_or(v, |(_, r)| r.trim_end_matches(')')).to_string());
     let leap = field(t, "Leap status").unwrap_or("");
-    NtpStatus { tool: Some("chronyc".into()), synced: Some(!leap.is_empty() && leap != "Not synchronised"), enabled: Some(true), source, offset_ms }
+    NtpStatus {
+        tool: Some("chronyc".into()),
+        synced: Some(!leap.is_empty() && leap != "Not synchronised"),
+        enabled: Some(true),
+        source,
+        offset_ms,
+        ..NtpStatus::default()
+    }
+}
+
+/// The PTP reference clock in `chronyc -c sources` (`#,*,PTP,0,0,377,1,0.000000012,…`): what
+/// chrony makes of it, and its offset (ms).
+fn chrony_ptp_source(t: &str) -> Option<(&'static str, f64)> {
+    t.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(',').collect();
+        if f.len() < 8 || f[0] != "#" || f[2] != "PTP" {
+            return None;
+        }
+        let state = match f[1] {
+            "*" => "selected",
+            "+" => "combined",
+            "x" | "~" => "rejected",
+            "-" => "combined",
+            _ => "unusable",
+        };
+        Some((state, f[7].parse::<f64>().ok()? * 1000.0))
+    })
 }
 
 fn timedatectl(t: &str) -> NtpStatus {
@@ -236,13 +286,41 @@ fn timedatectl(t: &str) -> NtpStatus {
         enabled: value("NTP").map(|v| v == "yes"),
         source: None,
         offset_ms: None,
+        ..NtpStatus::default()
     }
+}
+
+/// ptp4l's read-only socket (linuxptp 4.0 and later): anyone may ask it its state.
+const PTP4L_RO: &str = "/var/run/ptp4lro";
+
+/// How `pmc` is asked. The Core does not run as root: `pmc` can neither create its own socket in
+/// `/var/run` (its default) nor talk to ptp4l's socket (root only) — it would say nothing, and
+/// PTP would look lost while it works. So its socket goes in a place of ours (`own`), and it asks
+/// ptp4l's read-only socket when there is one (`read_only`).
+fn pmc_args(domain: u8, own: &str, read_only: bool) -> Vec<String> {
+    let mut a: Vec<String> = ["-u", "-b", "0", "-d"].map(String::from).to_vec();
+    a.push(domain.to_string());
+    a.extend(["-i".to_string(), own.to_string()]);
+    if read_only {
+        a.extend(["-s".to_string(), PTP4L_RO.to_string()]);
+    }
+    a.extend(["GET TIME_STATUS_NP", "GET PORT_DATA_SET"].map(String::from));
+    a
 }
 
 fn ptp(domain: u8) -> PtpStatus {
     let none = |message: &str| PtpStatus { domain, message: Some(message.into()), ..PtpStatus::default() };
-    let d = domain.to_string();
-    let Some(t) = output("pmc", &["-u", "-b", "0", "-d", &d, "GET TIME_STATUS_NP", "GET PORT_DATA_SET"]) else {
+    let own = std::env::temp_dir().join(format!("strata-pmc-{}.sock", std::process::id()));
+    let ask = |read_only: bool| {
+        // A socket left by a pmc that was killed would refuse the next one.
+        let _ = std::fs::remove_file(&own);
+        let args = pmc_args(domain, &own.to_string_lossy(), read_only);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        output("pmc", &args).filter(|t| t.contains("portState") || t.contains("master_offset"))
+    };
+    let answer = if std::path::Path::new(PTP4L_RO).exists() { ask(true).or_else(|| ask(false)) } else { ask(false) };
+    let _ = std::fs::remove_file(&own);
+    let Some(t) = answer else {
         return none("ptp4l does not answer (is linuxptp installed and running?)");
     };
     let mut s = pmc(&t);
@@ -304,6 +382,37 @@ mod tests {
         assert!((s.offset_ms.unwrap() + 0.25).abs() < 1e-9);
         let s = chrony("Reference ID    : 00000000 ()\nLeap status     : Not synchronised\n");
         assert_eq!(s.synced, Some(false));
+    }
+
+    /// Against a real ptp4l (by hand: `cargo test live_ptp -- --ignored --nocapture`, as any user).
+    #[test]
+    #[ignore]
+    fn live_ptp() {
+        let s = ptp(127);
+        println!("running={} state={:?} gm={:?} message={:?}", s.running, s.port_state, s.grandmaster, s.message);
+        assert!(s.running);
+    }
+
+    #[test]
+    fn pmc_is_asked_without_root() {
+        // Its own socket, and ptp4l's read-only one when it has it.
+        let a = pmc_args(127, "/tmp/strata-pmc-1.sock", true).join(" ");
+        assert_eq!(a, "-u -b 0 -d 127 -i /tmp/strata-pmc-1.sock -s /var/run/ptp4lro GET TIME_STATUS_NP GET PORT_DATA_SET");
+        let b = pmc_args(0, "/tmp/x.sock", false).join(" ");
+        assert_eq!(b, "-u -b 0 -d 0 -i /tmp/x.sock GET TIME_STATUS_NP GET PORT_DATA_SET");
+    }
+
+    #[test]
+    fn chrony_says_what_it_makes_of_ptp() {
+        let t = "^,+,10.0.0.1,2,6,377,12,0.000120000,0.000130000,0.002000000\n#,*,PTP,0,0,377,1,0.000000012,0.000000014,0.000000100\n";
+        assert_eq!(chrony_ptp_source(t), Some(("selected", 0.000012)));
+        // Its time disagrees with the NTP servers': taken for wrong.
+        let (state, off) = chrony_ptp_source("#,x,PTP,0,0,377,1,-37.000001000,-37.000001000,0.000000100\n").unwrap();
+        assert_eq!(state, "rejected");
+        assert!((off + 37000.001).abs() < 1e-6);
+        assert_eq!(chrony_ptp_source("#,?,PTP,0,0,0,4294967295,0.0,0.0,0.0\n").map(|s| s.0), Some("unusable"));
+        // No PTP clock given to chrony.
+        assert_eq!(chrony_ptp_source("^,*,10.0.0.1,2,6,377,12,0.000120000,0.000130000,0.002000000\n"), None);
     }
 
     #[test]

@@ -366,8 +366,10 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
               />
               {c.genlock && (
                 <span className="core-sdi-offset">
-                  <NumberField value={c.genlockOffset} min={-2000} max={2000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
-                  <small className="st-muted">{t('lines')}</small>
+                  <NumberField value={c.genlockOffset} min={-1485000} max={1485000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
+                  <small className="st-muted" title={t('Timing of the outputs against the REF, in pixels (a 1080i50 line is 2640 pixels). Depending on the card: a few hundred pixels at most, or up to half a frame.')}>
+                    {t('pixels')}
+                  </small>
                 </span>
               )}
             </div>

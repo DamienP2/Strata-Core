@@ -22,7 +22,7 @@ use std::{
 };
 use strata_core::timecode::{house_timecode, HouseClock, TcRate, Timecode};
 
-use super::{capture, decklink, net, sync::SyncStatus, HardwareConfig};
+use super::{capture, decklink, net, playout, sync::SyncStatus, HardwareConfig};
 
 /// D'où le serveur prend l'heure.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -361,6 +361,17 @@ fn rate_of_format(f: &str) -> Option<TcRate> {
     TcRate::of_fps(v)
 }
 
+/// La famille de cadences d'un format : une référence ne cale que les sorties de sa famille (un
+/// black burst 625i50 ou un tri-level 1080i50 pour du 50 Hz, du 525i59.94 ou du 1080i59.94 pour
+/// du 59,94…). `50`, `59.94` (29,97 ; 59,94 ; 23,98) ou `60` (30, 60, 24).
+fn family(format: &str) -> Option<&'static str> {
+    Some(match rate_of_format(format)? {
+        TcRate::R25 => "50",
+        TcRate::R2997 | TcRate::R2398 => "59.94",
+        TcRate::R30 | TcRate::R24 => "60",
+    })
+}
+
 /// L'écart entre le timecode d'une entrée et le timecode maison compté à sa cadence, en images
 /// (None : pas de timecode).
 fn input_gap(share: &Path, cfg: &HardwareConfig, rate: TcRate, tz: &str) -> Option<i64> {
@@ -374,7 +385,14 @@ fn input_gap(share: &Path, cfg: &HardwareConfig, rate: TcRate, tz: &str) -> Opti
     Some(Timecode { drop_frame: ours.drop_frame, ..theirs }.frames_from(&ours, nominal))
 }
 
-pub fn checks(cfg: &HardwareConfig, st: &SyncStatus, cards: &[decklink::DetectedCard], inputs: &[capture::Status], tz: &str) -> Vec<Check> {
+pub fn checks(
+    cfg: &HardwareConfig,
+    st: &SyncStatus,
+    cards: &[decklink::DetectedCard],
+    inputs: &[capture::Status],
+    outputs: &[playout::OutStatus],
+    tz: &str,
+) -> Vec<Check> {
     use Level::*;
     let mut out = Vec::new();
     let ptp_iface = cfg.network.ptp.trim();
@@ -390,6 +408,10 @@ pub fn checks(cfg: &HardwareConfig, st: &SyncStatus, cards: &[decklink::Detected
             }
             if st.ptp.locked && from_ptp {
                 out.push(check("timeFromPtp", Ok, json!({"grandmaster": st.ptp.grandmaster, "offsetNs": st.ptp.offset_ns})));
+            } else if st.ptp.locked && st.ntp.ptp_ref == Some("rejected") {
+                // PTP et NTP ne donnent pas la même heure : chrony écarte le PTP, et les flux
+                // ST 2110 sont alors datés sur l'heure du NTP, pas sur celle du grandmaster.
+                out.push(check("ptpRejected", Bad, json!({"offsetMs": st.ntp.ptp_ref_offset_ms, "server": st.ntp.source})));
             } else if st.ptp.locked {
                 out.push(check("ptpNotFollowed", Warn, json!({})));
             } else if st.ntp.synced == Some(true) {
@@ -427,6 +449,17 @@ pub fn checks(cfg: &HardwareConfig, st: &SyncStatus, cards: &[decklink::Detected
                 out.push(check(if genlock { "refMissing" } else { "refMissingNoGenlock" }, if genlock { Bad } else { Info }, json!({"card": name})))
             }
             (None, _) => {}
+        }
+        // Une sortie d'une autre famille de cadences que la REF : la carte ne peut pas la caler
+        // dessus (elle part sur l'horloge de la carte, sans le dire).
+        if let (true, Some(reference)) = (genlock, d.reference_format.as_deref()) {
+            for o in outputs.iter().filter(|o| o.card == d.id) {
+                if let Some(format) = o.format.as_deref() {
+                    if family(reference).zip(family(format)).is_some_and(|(a, b)| a != b) {
+                        out.push(check("refMismatch", Bad, json!({"card": name, "format": reference, "output": o.connector, "outputFormat": format})));
+                    }
+                }
+            }
         }
     }
 
@@ -472,5 +505,17 @@ mod tests {
         assert_eq!(rate_of_format("1080p23.98"), Some(TcRate::R2398));
         assert_eq!(rate_of_format("1080psf25"), Some(TcRate::R25));
         assert_eq!(rate_of_format("pal "), None);
+    }
+
+    #[test]
+    fn a_reference_locks_the_outputs_of_its_family() {
+        assert_eq!(family("625i50"), Some("50"));
+        assert_eq!(family("1080p50"), Some("50"));
+        assert_eq!(family("720p25"), Some("50"));
+        assert_eq!(family("525i59.94"), Some("59.94"));
+        assert_eq!(family("1080p23.98"), Some("59.94"));
+        assert_eq!(family("1080i60"), Some("60"));
+        assert_ne!(family("625i50"), family("1080i59.94"));
+        assert_eq!(family("?"), None);
     }
 }

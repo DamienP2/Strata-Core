@@ -990,7 +990,7 @@ int dl_device_modes(int index, int input, dl_mode *out, int cap, char *err, int 
 // Opens a device's output in `mode` (BGRA frames of width × height, or v210
 // when `ten_bit`). keyer: 0 none (fill only), 1 internal, 2 external (fill +
 // key; BGRA only). `set_ref_offset`: also set the reference input timing
-// offset (genlock offset, `ref_offset` lines).
+// offset (genlock timing offset, `ref_offset` pixels).
 void *dl_output_open(int index, uint32_t mode, int width, int height, int keyer, int set_ref_offset,
                      int ref_offset, int ten_bit, char *err, int errlen) {
     set_err(err, errlen, "");

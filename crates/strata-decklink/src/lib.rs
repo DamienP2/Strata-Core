@@ -462,7 +462,7 @@ unsafe impl Sync for OutputHandle {}
 
 impl OutputHandle {
     /// Opens a device's output in the mode matching width × height at `rate`.
-    /// `ref_offset`: the genlock offset (lines) to set on the card.
+    /// `ref_offset`: the genlock timing offset (pixels) to set on the card.
     pub fn open(device: u32, width: u32, height: u32, rate: (u32, u32), keyer: Keyer, ref_offset: Option<i32>, interlaced: bool) -> Result<Self, String> {
         Self::open_as(device, width, height, rate, keyer, ref_offset, interlaced, false)
     }

@@ -29,7 +29,7 @@ pub struct WantedOut {
     pub connector: u32,
     /// L'appareil Desktop Video ; None : carte simulée.
     pub device: Option<u32>,
-    /// Le décalage du genlock (lignes), si la carte suit sa référence.
+    /// Le décalage du genlock (pixels), si la carte suit sa référence.
     pub genlock: Option<i32>,
     /// Le format du noir quand rien n'arrive (le noir d'attente, en attendant le flux de l'appli).
     pub idle: Video,
@@ -161,6 +161,11 @@ impl Playouts {
     }
 
     /// L'état d'une sortie tenue par le Core.
+    /// L'état de chaque sortie tenue.
+    pub fn list(&self) -> Vec<OutStatus> {
+        self.running.lock().unwrap().values().map(|r| r.status.lock().unwrap().clone()).collect()
+    }
+
     pub fn status_of(&self, card: &str, connector: u32) -> Option<OutStatus> {
         self.running.lock().unwrap().get(&(card.to_string(), connector)).map(|r| r.status.lock().unwrap().clone())
     }
