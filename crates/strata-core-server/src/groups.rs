@@ -156,6 +156,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/groups", get(list).post(create))
         .route("/api/groups/{id}", axum::routing::patch(update).delete(remove))
+        .route("/api/groups/{id}/members", axum::routing::put(members))
         .route("/api/people/shared", get(shared))
 }
 
@@ -220,6 +221,48 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     let g = s.groups.modify(&id, b.name, b.directory).map_err(refused)?;
     let members = s.auth.users().iter().filter(|u| u.groups.contains(&g.id)).count();
     Ok(Json(group_json(&g, members)))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct MembersBody {
+    /// Les comptes qui y entrent.
+    add: Vec<String>,
+    /// Ceux qui en sortent.
+    remove: Vec<String>,
+}
+
+/// Fait entrer des comptes dans un groupe, en fait sortir d'autres. Un compte de l'annuaire n'est
+/// pas réglé ici : ses groupes viennent de l'annuaire à chaque connexion.
+async fn members(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(b): Json<MembersBody>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let g = s.groups.list().into_iter().find(|g| g.id == id).ok_or_else(|| (StatusCode::NOT_FOUND, "no such group".to_string()))?;
+    let auth = s.auth.clone();
+    let gid = g.id.clone();
+    let count = crate::api::blocking(move || {
+        auth.edit(|list| {
+            for wanted in b.add.iter().chain(&b.remove) {
+                let u = list.iter().find(|u| u.id == *wanted).ok_or_else(|| "no such user".to_string())?;
+                if !u.sso.is_empty() {
+                    return Err(format!("{}: the groups of a directory account come from the directory", u.username));
+                }
+            }
+            for u in list.iter_mut() {
+                if b.add.contains(&u.id) && !u.groups.contains(&gid) {
+                    u.groups.push(gid.clone());
+                    u.groups.sort();
+                }
+                if b.remove.contains(&u.id) {
+                    u.groups.retain(|x| *x != gid);
+                }
+            }
+            Ok(list.iter().filter(|u| u.groups.contains(&gid)).count())
+        })
+    })
+    .await?
+    .map_err(bad)?;
+    tracing::info!("group {}: members changed by {}", g.name, me.username);
+    Ok(Json(group_json(&g, count)))
 }
 
 /// Supprime un groupe ; ses membres en sortent.

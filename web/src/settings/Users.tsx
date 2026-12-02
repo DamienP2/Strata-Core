@@ -1,23 +1,75 @@
-// Réglages › Personnes › Utilisateurs : les comptes (administrateurs).
-import { useCallback, useEffect, useState } from 'react';
-import { Ellipsis, KeyRound, Pencil, Trash2, UserCheck, UserPlus, UserX } from 'lucide-react';
-import { Badge, Field, Modal, PageHead, Switch, confirmDialog, initial, openContextMenu, promptDialog, t, tn, toast, type MenuEntry } from '@strata/ui';
+// Réglages › Personnes › Utilisateurs : les comptes, en liste à gauche et la fiche du compte choisi à
+// droite (comme l'onglet Accès d'une appli). Un compte se crée avec ses groupes ; sa fiche règle son
+// nom, son rôle et ses groupes, son mot de passe, l'active ou le supprime.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { KeyRound, Search, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, UsersRound } from 'lucide-react';
+import { Badge, Empty, Field, FieldGrid, Modal, PageHead, SaveBar, Switch, confirmDialog, initial, promptDialog, t, tn, toast } from '@strata/ui';
 import { api, useApp, type PublicUser } from '../api';
 import { friendly } from '../errors';
+import { navigate } from '../router';
 import { useGroups, type GroupInfo } from './Groups';
 
-function NewUser({ onClose, onCreated }: { onClose: () => void; onCreated: (u: PublicUser) => void }) {
+/** Les groupes à cocher : une pastille par groupe, cochée s'il en est. */
+export function GroupPicker({ groups, value, onChange, disabled }: { groups: GroupInfo[]; value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
+  if (groups.length === 0) {
+    return (
+      <div className="ppl-none">
+        <span className="st-muted">{t('No group yet')}</span>
+        <button type="button" className="st-btn ghost" onClick={() => navigate('/reglages/groupes')}>
+          <UsersRound size={14} /> {t('Groups')}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="ppl-chips">
+      {groups.map((g) => {
+        const on = value.includes(g.id);
+        return (
+          <button
+            key={g.id}
+            type="button"
+            className={`ppl-chip${on ? ' on' : ''}`}
+            aria-pressed={on}
+            disabled={disabled}
+            onClick={() => onChange(on ? value.filter((x) => x !== g.id) : [...value, g.id])}
+          >
+            <span className="ppl-av sq">{initial(g.name)}</span>
+            <span>
+              <b>{g.name}</b>
+              <small>{tn(g.members, '{n} member', '{n} members')}</small>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Ce qui distingue un compte : administrateur, annuaire, désactivé. */
+function UserBadges({ u }: { u: PublicUser }) {
+  return (
+    <>
+      {u.admin && <Badge tone="accent">{t('Administrator')}</Badge>}
+      {u.sso && <Badge>{t('Directory')}</Badge>}
+      {u.disabled && <Badge tone="bad">{t('Disabled')}</Badge>}
+    </>
+  );
+}
+
+function NewUser({ groups, onClose, onCreated }: { groups: GroupInfo[]; onClose: () => void; onCreated: (u: PublicUser) => void }) {
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [admin, setAdmin] = useState(false);
+  const [mine, setMine] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     if (password !== repeat) return toast(t('The passwords do not match.'), 'error');
     setBusy(true);
     try {
-      onCreated(await api<PublicUser>('POST', '/api/users', { username: username.trim(), displayName: displayName.trim(), password, admin }));
+      onCreated(await api<PublicUser>('POST', '/api/users', { username: username.trim(), displayName: displayName.trim(), password, admin, groups: mine }));
     } catch (e) {
       toast(friendly(e), 'error');
       setBusy(false);
@@ -26,6 +78,7 @@ function NewUser({ onClose, onCreated }: { onClose: () => void; onCreated: (u: P
   const empty = !username.trim() || !password || !repeat;
   return (
     <Modal
+      wide
       title={t('New user')}
       icon={<UserPlus size={16} />}
       onClose={onClose}
@@ -36,97 +89,165 @@ function NewUser({ onClose, onCreated }: { onClose: () => void; onCreated: (u: P
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={empty || busy}>
-            {t('Create')}
+            <UserPlus size={14} /> {t('Create')}
           </button>
         </>
       }
     >
-      <Field label={t('User name')}>
-        <input value={username} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setUsername(e.target.value)} />
-      </Field>
-      <Field label={t('Display name')}>
-        <input value={displayName} placeholder={t('Optional')} onChange={(e) => setDisplayName(e.target.value)} />
-      </Field>
-      <Field label={t('Password')}>
-        <input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} />
-      </Field>
-      <Field label={t('Repeat the password')} hint={t('At least 8 characters.')}>
-        <input type="password" value={repeat} autoComplete="new-password" onChange={(e) => setRepeat(e.target.value)} />
-      </Field>
-      <Field label={t('Role')} group>
+      <FieldGrid two>
+        <Field label={t('User name')}>
+          <input value={username} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setUsername(e.target.value)} />
+        </Field>
+        <Field label={t('Display name')}>
+          <input value={displayName} placeholder={t('Optional')} onChange={(e) => setDisplayName(e.target.value)} />
+        </Field>
+        <Field label={t('Password')}>
+          <input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <Field label={t('Repeat the password')} hint={t('At least 8 characters.')}>
+          <input type="password" value={repeat} autoComplete="new-password" onChange={(e) => setRepeat(e.target.value)} />
+        </Field>
+      </FieldGrid>
+      <Field label={t('Role')} group hint={t('An administrator has every right, in the Core and in each app.')}>
         <Switch checked={admin} onChange={setAdmin} label={t('Server administrator')} />
+      </Field>
+      <Field label={t('Groups')} group hint={t('Its groups give it its rights and its access in the apps.')}>
+        <GroupPicker groups={groups} value={mine} onChange={setMine} />
       </Field>
     </Modal>
   );
 }
 
-function EditUser({ user, self, groups, onClose, onSaved }: { user: PublicUser; self: boolean; groups: GroupInfo[]; onClose: () => void; onSaved: (u: PublicUser) => void }) {
+/** La fiche d'un compte : ce qui se règle d'un coup (nom, rôle, groupes), puis les actions. */
+function UserDetail({ user, self, groups, reload }: { user: PublicUser; self: boolean; groups: GroupInfo[]; reload: () => Promise<void> }) {
   const [displayName, setDisplayName] = useState(user.displayName);
   const [admin, setAdmin] = useState(user.admin);
   const [mine, setMine] = useState<string[]>(user.groups);
-  const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    setBusy(true);
+  const [saving, setSaving] = useState(false);
+  const dirty = displayName !== user.displayName || admin !== user.admin || [...mine].sort().join() !== [...user.groups].sort().join();
+  const discard = () => {
+    setDisplayName(user.displayName);
+    setAdmin(user.admin);
+    setMine(user.groups);
+  };
+  useEffect(discard, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async () => {
+    setSaving(true);
     try {
       // Les groupes d'un compte de l'annuaire viennent de l'annuaire, à chaque connexion.
-      const body = user.sso ? { displayName, admin } : { displayName, admin, groups: mine };
-      onSaved(await api<PublicUser>('PATCH', `/api/users/${user.id}`, body));
+      await api('PATCH', `/api/users/${user.id}`, user.sso ? { displayName, admin } : { displayName, admin, groups: mine });
+      await reload();
+      toast(t('Settings saved'));
     } catch (e) {
       toast(friendly(e), 'error');
-      setBusy(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const setDisabled = async (disabled: boolean) => {
+    try {
+      await api('PATCH', `/api/users/${user.id}`, { disabled });
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const changePassword = async () => {
+    const password = await promptDialog({ title: t('Change the password'), message: user.displayName, label: t('New password'), password: true, confirm: t('Save') });
+    if (!password) return;
+    try {
+      await api('POST', `/api/users/${user.id}/password`, { password });
+      toast(t('Password changed'));
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const remove = async () => {
+    if (!(await confirmDialog({ title: t('Delete {name}?', { name: user.displayName }), message: user.username, confirm: t('Delete the account'), danger: true }))) return;
+    try {
+      await api('DELETE', `/api/users/${user.id}`);
+      toast(t('{name} deleted', { name: user.displayName }));
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
     }
   };
   return (
-    <Modal
-      title={t('Edit {name}', { name: user.displayName })}
-      icon={<Pencil size={16} />}
-      onClose={onClose}
-      onSubmit={() => void submit()}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
+    <section className="ppl-detail">
+      <header className="ppl-head">
+        <span className="ppl-av big">{initial(user.displayName)}</span>
+        <div className="ppl-who">
+          <h2>
+            {user.displayName}
+            {self && <small> · {t('you')}</small>}
+          </h2>
+          <span className="st-mono st-muted">{user.username}</span>
+        </div>
+        <span className="ppl-badges">
+          <UserBadges u={user} />
+        </span>
+        <span className="st-spacer" />
+        {!user.sso && (
+          <button type="button" className="st-btn ghost" onClick={() => void changePassword()}>
+            <KeyRound size={14} /> {t('Password')}
           </button>
-          <button type="submit" className="st-btn primary" disabled={busy}>
-            {t('Save')}
+        )}
+        {user.disabled ? (
+          <button type="button" className="st-btn ghost" onClick={() => void setDisabled(false)}>
+            <UserCheck size={14} /> {t('Enable')}
           </button>
-        </>
-      }
-    >
-      <Field label={t('User name')}>
-        <input value={user.username} readOnly />
-      </Field>
-      <Field label={t('Display name')}>
-        <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-      </Field>
-      <Field label={t('Role')} group>
-        <Switch checked={admin} disabled={self} onChange={setAdmin} label={t('Server administrator')} />
-      </Field>
-      {groups.length > 0 && (
-        <Field label={user.sso ? t('Groups (from the directory)') : t('Groups')} group>
-          <div className="core-switches">
-            {groups.map((g) => (
-              <Switch
-                key={g.id}
-                checked={mine.includes(g.id)}
-                disabled={user.sso}
-                onChange={(on) => setMine(on ? [...mine, g.id] : mine.filter((x) => x !== g.id))}
-                label={g.name}
-              />
-            ))}
+        ) : (
+          <button type="button" className="st-btn ghost" disabled={self} title={self ? t('You cannot disable your own account') : undefined} onClick={() => void setDisabled(true)}>
+            <UserX size={14} /> {t('Disable')}
+          </button>
+        )}
+        <button type="button" className="st-icon-btn ghost danger" disabled={self} title={t('Delete the account')} aria-label={t('Delete the account')} onClick={() => void remove()}>
+          <Trash2 size={15} />
+        </button>
+      </header>
+      <div className="ppl-body">
+        <div className="ppl-block">
+          <h3>{t('Identity')}</h3>
+          <FieldGrid two>
+            <Field label={t('Display name')}>
+              <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+            </Field>
+            <Field label={t('User name')}>
+              <input value={user.username} readOnly />
+            </Field>
+          </FieldGrid>
+        </div>
+        <div className="ppl-block">
+          <h3>{t('Role')}</h3>
+          <div className="ppl-role">
+            <ShieldCheck size={16} />
+            <span>
+              <b>{t('Server administrator')}</b>
+              <small>{t('An administrator has every right, in the Core and in each app.')}</small>
+            </span>
+            <Switch checked={admin} disabled={self} title={self ? t('You cannot take away your own admin rights') : undefined} onChange={setAdmin} />
           </div>
-        </Field>
-      )}
-    </Modal>
+        </div>
+        <div className="ppl-block">
+          <h3>
+            {t('Groups')} <span className="ppl-count">{mine.length}</span>
+          </h3>
+          {user.sso && <p className="st-muted ppl-note">{t('The groups of a directory account come from the directory, at each sign-in.')}</p>}
+          <GroupPicker groups={groups} value={mine} onChange={setMine} disabled={user.sso} />
+        </div>
+      </div>
+      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} />
+    </section>
   );
 }
 
 export function Users() {
   const me = useApp((s) => s.auth?.user);
-  const { groups } = useGroups();
+  const { groups, reload: reloadGroups } = useGroups();
   const [users, setUsers] = useState<PublicUser[] | null>(null);
+  const [sel, setSel] = useState<string>('');
+  const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
-  const [editing, setEditing] = useState<PublicUser | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -138,49 +259,16 @@ export function Users() {
   useEffect(() => {
     void reload();
   }, [reload]);
-
-  const patch = async (u: PublicUser, body: Partial<Pick<PublicUser, 'disabled' | 'admin' | 'displayName'>>) => {
-    try {
-      await api('PATCH', `/api/users/${u.id}`, body);
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  const changePassword = async (u: PublicUser) => {
-    const password = await promptDialog({ title: t('Change the password'), message: u.displayName, label: t('New password'), password: true, confirm: t('Save') });
-    if (!password) return;
-    try {
-      await api('POST', `/api/users/${u.id}/password`, { password });
-      toast(t('Password changed'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  const remove = async (u: PublicUser) => {
-    if (!(await confirmDialog({ title: t('Delete {name}?', { name: u.displayName }), message: u.username, confirm: t('Delete the account'), danger: true }))) return;
-    try {
-      await api('DELETE', `/api/users/${u.id}`);
-      toast(t('{name} deleted', { name: u.displayName }));
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  const menu = (u: PublicUser): MenuEntry[] => {
-    const self = u.id === me?.id;
-    return [
-      { label: t('Edit'), icon: <Pencil size={14} />, onClick: () => setEditing(u) },
-      { label: t('Change the password'), icon: <KeyRound size={14} />, onClick: () => void changePassword(u) },
-      u.disabled
-        ? { label: t('Enable'), icon: <UserCheck size={14} />, onClick: () => void patch(u, { disabled: false }) }
-        : { label: t('Disable'), icon: <UserX size={14} />, disabled: self, onClick: () => void patch(u, { disabled: true }) },
-      'sep',
-      { label: t('Delete'), icon: <Trash2 size={14} />, danger: true, disabled: self, onClick: () => void remove(u) },
-    ];
+  const refresh = async () => {
+    await Promise.all([reload(), reloadGroups()]);
   };
 
+  const shown = useMemo(() => {
+    const words = q.trim().toLowerCase();
+    return (users ?? []).filter((u) => !words || `${u.displayName} ${u.username} ${u.groupNames.join(' ')}`.toLowerCase().includes(words));
+  }, [users, q]);
   if (!users) return null;
+  const user = users.find((u) => u.id === sel) ?? shown[0] ?? users[0];
   const admins = users.filter((u) => u.admin).length;
   return (
     <>
@@ -189,62 +277,37 @@ export function Users() {
           <UserPlus size={14} /> {t('New user')}
         </button>
       </PageHead>
-      <table className="st-table">
-        <thead>
-          <tr>
-            <th>{t('User')}</th>
-            <th>{t('Role')}</th>
-            <th>{t('Groups')}</th>
-            <th>{t('State')}</th>
-            <th className="r" />
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((u) => (
-            <tr key={u.id} className={u.disabled ? 'dim' : ''} onContextMenu={(e) => openContextMenu(e, menu(u))}>
-              <td>
-                <div className="core-user">
-                  <span className="st-avatar">{initial(u.displayName)}</span>
-                  <div>
-                    <strong>{u.displayName}</strong>
-                    {u.id === me?.id && <span className="st-muted"> · {t('you')}</span>}
-                    <div className="st-muted st-mono">{u.username}</div>
-                  </div>
-                </div>
-              </td>
-              <td>{u.admin ? <Badge tone="accent">{t('Server administrator')}</Badge> : <Badge>{t('User')}</Badge>}</td>
-              <td className="st-muted">{u.groupNames.join(' · ') || '—'}</td>
-              <td>
-                {u.disabled && <Badge tone="bad">{t('Disabled')}</Badge>} {u.sso && <Badge>SSO</Badge>}
-              </td>
-              <td className="r">
-                <button type="button" className="st-icon-btn ghost" title={t('More')} onClick={(e) => openContextMenu(e, menu(u))}>
-                  <Ellipsis size={14} />
-                </button>
-              </td>
-            </tr>
+      <div className="ppl">
+        <nav className="ppl-list" aria-label={t('Users')}>
+          <label className="st-search ppl-search">
+            <Search size={14} />
+            <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
+          </label>
+          {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nobody matches.')}</div>}
+          {shown.map((u) => (
+            <div key={u.id} role="button" tabIndex={0} className={`ppl-row${u.id === user?.id ? ' on' : ''}${u.disabled ? ' off' : ''}`} onClick={() => setSel(u.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(u.id)}>
+              <span className="ppl-av">{initial(u.displayName)}</span>
+              <span className="ppl-txt">
+                <b>{u.displayName}</b>
+                <small>{u.groupNames.join(' · ') || u.username}</small>
+              </span>
+              <span className="ppl-badges">
+                <UserBadges u={u} />
+              </span>
+            </div>
           ))}
-        </tbody>
-      </table>
+        </nav>
+        {user ? <UserDetail key={user.id} user={user} self={user.id === me?.id} groups={groups ?? []} reload={refresh} /> : <Empty icon={UsersRound} text={t('No user')} />}
+      </div>
       {creating && (
         <NewUser
+          groups={groups ?? []}
           onClose={() => setCreating(false)}
           onCreated={(u) => {
             setCreating(false);
             toast(t('{name} created', { name: u.displayName }));
-            void reload();
-          }}
-        />
-      )}
-      {editing && (
-        <EditUser
-          user={editing}
-          self={editing.id === me?.id}
-          groups={groups ?? []}
-          onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            void reload();
+            setSel(u.id);
+            void refresh();
           }}
         />
       )}

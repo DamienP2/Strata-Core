@@ -46,14 +46,32 @@ struct CreateBody {
     #[serde(default)]
     admin: bool,
     password: String,
+    /// Ses groupes, dès la création.
+    #[serde(default)]
+    groups: Vec<String>,
 }
 
 async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<CreateBody>) -> ApiResult<Json<PublicUser>> {
     require(me.admin)?;
+    if let Some(unknown) = b.groups.iter().find(|g| !s.groups.exists(g)) {
+        return Err(bad(format!("no such group: {unknown}")));
+    }
     let auth = s.auth.clone();
-    let user = blocking(move || auth.add(NewUser { username: b.username, display_name: b.display_name, admin: b.admin, password: Some(b.password) }))
-        .await?
-        .map_err(bad)?;
+    let user = blocking(move || {
+        let user = auth.add(NewUser { username: b.username, display_name: b.display_name, admin: b.admin, password: Some(b.password) })?;
+        if b.groups.is_empty() {
+            return Ok(user);
+        }
+        let mut g = b.groups;
+        g.sort();
+        g.dedup();
+        auth.modify(&user.id, |u| {
+            u.groups = g;
+            Ok(())
+        })
+    })
+    .await?
+    .map_err(bad)?;
     tracing::info!("user {} created by {}", user.username, me.username);
     Ok(Json(user.public(&s.groups)))
 }
