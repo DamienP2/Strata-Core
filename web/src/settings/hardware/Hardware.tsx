@@ -114,6 +114,16 @@ function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard;
   let pic: React.ReactNode = <span className="core-sdi-pic" aria-hidden />;
   let pill: React.ReactNode = null;
   let note = '';
+  // Ce que la carte voit arriver sur le connecteur, même quand rien ne le capte (entrée coupée dans
+  // Sources, connecteur libre) : dit à part, la capture ne pouvant pas le dire.
+  let seen: React.ReactNode = null;
+  const sig = d.signals?.[i];
+  const sigFmt = d.signalFormats?.[i];
+  const captured = ins?.find((x) => x.card === d.id && x.connector === n);
+  const uncaptured = fn === 'unused' || (fn === 'input' && (!captured || captured.state === 'off'));
+  if (uncaptured && sig != null) {
+    seen = sig ? <Badge tone="ok">{[t('Signal'), sigFmt].filter(Boolean).join(' · ')}</Badge> : <Badge>{t('No signal')}</Badge>;
+  }
   if (fn === 'input') {
     const st = ins?.find((x) => x.card === d.id && x.connector === n);
     const live = !!st && st.state === 'capturing' && st.signal !== false && st.frames > 0;
@@ -162,6 +172,7 @@ function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard;
       <span className="core-sdi-state">
         <span className="core-sdi-pills">
           {pill}
+          {seen}
           {fn === 'input' && k.autoSince && <Badge tone="accent">AUTO</Badge>}
           {fn === 'input' && <SyncBadge s={ins?.find((x) => x.card === d.id && x.connector === n)?.timing} />}
         </span>

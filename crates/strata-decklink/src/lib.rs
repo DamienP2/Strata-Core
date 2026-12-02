@@ -134,6 +134,11 @@ pub struct DeviceInfo {
     /// `bmdDeckLinkStatusReferenceSignalMode`: the `BMDDisplayMode` of the
     /// signal on the reference input (black burst: NTSC / PAL).
     pub reference_mode: Option<u32>,
+    /// `bmdDeckLinkStatusVideoInputSignalLocked`: a signal on the device's input, known from the
+    /// card's status even while nobody captures it (None: not answered).
+    pub input_locked: Option<bool>,
+    /// `bmdDeckLinkStatusDetectedVideoInputMode`: the `BMDDisplayMode` of that signal.
+    pub input_mode: Option<u32>,
     /// `BMDDeckLinkDeviceInterface` ('pci ', 'usb ', 'thun').
     pub interface: Option<u32>,
     /// The active `BMDProfileID` and the ones the device can switch to.
@@ -181,6 +186,8 @@ mod ffi {
         pub has_reference_input: i32,
         pub reference_locked: i32,
         pub reference_mode: u32,
+        pub input_locked: i32,
+        pub input_mode: u32,
         pub interface_kind: u32,
         pub profile: u32,
         pub profiles: [u32; 8],
@@ -327,6 +334,12 @@ pub fn device_infos() -> Result<Vec<DeviceInfo>, String> {
                         _ => None,
                     },
                     reference_mode: (d.reference_mode != 0).then_some(d.reference_mode),
+                    input_locked: match d.input_locked {
+                        0 => Some(false),
+                        1 => Some(true),
+                        _ => None,
+                    },
+                    input_mode: (d.input_mode != 0).then_some(d.input_mode),
                     interface: (d.interface_kind != 0).then_some(d.interface_kind),
                     profile: (d.profile != 0).then_some(d.profile),
                     profiles: d.profiles[..(d.profile_count.clamp(0, 8) as usize)].to_vec(),

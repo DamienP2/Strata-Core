@@ -212,6 +212,12 @@ pub struct DetectedCard {
     pub paired: Vec<bool>,
     /// Some connectors work in full-duplex pairs.
     pub full_duplex: bool,
+    /// A signal on each connector's input, from the card's status: known even when the connector
+    /// is not captured (an input switched off in Sources, a free connector). None: the driver does
+    /// not say.
+    pub signals: Vec<Option<bool>>,
+    /// Its format ("1080i50"), when there is one.
+    pub signal_formats: Vec<Option<String>>,
 }
 
 fn fourcc(v: u32) -> String {
@@ -350,7 +356,7 @@ fn card(id: String, devs: &[&DeviceInfo]) -> DetectedCard {
     // What each connector can do, from its own device in the active profile (a full-duplex pair:
     // one input, its partner only an output).
     let caps_of = |i: usize| devs.iter().find(|d| d.index == devices[i]).map_or(first.caps, |d| d.caps);
-    let ports = (0..connectors as usize)
+    let ports: Vec<Port> = (0..connectors as usize)
         .map(|i| {
             let c = caps_of(i);
             match m.and_then(|m| m.ports.get(i)) {
@@ -373,6 +379,13 @@ fn card(id: String, devs: &[&DeviceInfo]) -> DetectedCard {
         if devs.iter().any(|d| d.reference_locked == Some(true)) || seen_mode.is_some() { Some(true) } else { devs.iter().find_map(|d| d.reference_locked) };
     let reference_locked = live_reference(&id).or(from_devices);
     let reference = seen_mode.filter(|_| reference_locked == Some(true)).map(reference_of);
+    // Le signal de chaque connecteur, lu sur l'état de son appareil : seulement un connecteur qui a
+    // le sien (le second d'une paire n'est jamais une entrée).
+    let own = |i: usize| devs.iter().find(|d| d.index == devices[i]).filter(|_| !paired[i] && ports[i] != Port::Out);
+    let signals: Vec<Option<bool>> = (0..connectors as usize).map(|i| own(i).and_then(|d| d.input_locked)).collect();
+    let signal_formats = (0..connectors as usize)
+        .map(|i| own(i).filter(|d| d.input_locked == Some(true)).and_then(|d| d.input_mode).map(|m| reference_of(m).1).filter(|f| !f.is_empty()))
+        .collect();
     DetectedCard {
         id,
         model_name: if first.model_name.is_empty() { first.display_name.clone() } else { first.model_name.clone() },
@@ -398,6 +411,8 @@ fn card(id: String, devs: &[&DeviceInfo]) -> DetectedCard {
         external_keyer: devs.iter().any(|d| d.caps.external_keyer),
         paired,
         full_duplex,
+        signals,
+        signal_formats,
     }
 }
 
@@ -462,6 +477,8 @@ pub(crate) fn fake_devices(models: &[String]) -> Vec<DeviceInfo> {
                 has_reference_input: reference.is_some(),
                 reference_locked: reference.map(|r| r.0),
                 reference_mode: mode,
+                input_locked: None,
+                input_mode: None,
                 interface: from_fourcc("pci "),
                 profile: active,
                 profiles: profiles.iter().filter_map(|p| from_fourcc(p)).collect(),
@@ -637,6 +654,29 @@ mod tests {
         assert_eq!((c.connectors, c.devices.clone()), (1, vec![3]));
         assert_eq!(c.ports, vec![Port::Out]);
         assert!(!c.has_reference);
+    }
+
+    #[test]
+    fn a_signal_is_read_on_a_connector_nobody_captures() {
+        // The card's status says a signal is locked on the input, and its format: known on the
+        // connector even while no capture runs there (an input switched off in Sources).
+        let d = DeviceInfo {
+            index: 0,
+            display_name: "DeckLink Something".into(),
+            model_name: "DeckLink Something".into(),
+            caps: strata_decklink::Caps { input: true, output: true, ..Default::default() },
+            input_locked: Some(true),
+            input_mode: Some(u32::from_be_bytes(*b"Hi50")),
+            ..Default::default()
+        };
+        let c = &group(std::slice::from_ref(&d))[0];
+        assert_eq!(c.signals, vec![Some(true)]);
+        assert_eq!(c.signal_formats, vec![Some("1080i50".to_string())]);
+        let quiet = DeviceInfo { input_locked: Some(false), input_mode: None, ..d.clone() };
+        assert_eq!(group(&[quiet])[0].signals, vec![Some(false)]);
+        let mute = DeviceInfo { input_locked: None, input_mode: None, ..d };
+        let c = &group(&[mute])[0];
+        assert_eq!((c.signals.clone(), c.signal_formats.clone()), (vec![None], vec![None]));
     }
 
     #[test]

@@ -31,6 +31,11 @@ export interface DetectedCard {
   /** Chaque connecteur qui est la sortie d'une paire en full duplex (jamais une entrée). */
   paired: boolean[];
   fullDuplex: boolean;
+  /** Un signal sur l'entrée de chaque connecteur, lu sur l'état de la carte (même sans capture) ;
+   * null : le pilote ne le dit pas. */
+  signals?: (boolean | null)[];
+  /** Son format (« 1080i50 »). */
+  signalFormats?: (string | null)[];
 }
 
 export interface Model {

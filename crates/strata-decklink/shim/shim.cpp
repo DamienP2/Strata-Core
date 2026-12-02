@@ -59,6 +59,11 @@ struct dl_device_info {
     int32_t reference_locked;
     // BMDDisplayMode of the reference signal (0: none or unknown).
     uint32_t reference_mode;
+    // The device's video input: 1 a signal locked, 0 none, -1 unknown; the
+    // BMDDisplayMode detected on it (0: none or unknown). Read from the card's
+    // status, so known even while nobody captures the input.
+    int32_t input_locked;
+    uint32_t input_mode;
     // BMDDeviceInterface (0: unknown).
     uint32_t interface_kind;
     // BMDProfileID of the active profile (0: unknown).
@@ -269,6 +274,7 @@ int caps_of(IDeckLink *dev) {
 void describe(IDeckLink *dev, dl_device_info *o) {
     std::memset(o, 0, sizeof *o);
     o->reference_locked = -1;
+    o->input_locked = -1;
     dl_string s = NULL;
     if (dev->GetDisplayName(&s) == S_OK) {
         take_string(s, o->display_name, (int)sizeof o->display_name);
@@ -303,6 +309,14 @@ void describe(IDeckLink *dev, dl_device_info *o) {
         int64_t mode = 0;
         if (status->GetInt(bmdDeckLinkStatusReferenceSignalMode, &mode) == S_OK) {
             o->reference_mode = (uint32_t)mode;
+        }
+        v = false;
+        if (status->GetFlag(bmdDeckLinkStatusVideoInputSignalLocked, &v) == S_OK) {
+            o->input_locked = v ? 1 : 0;
+        }
+        int64_t in_mode = 0;
+        if (o->input_locked == 1 && status->GetInt(bmdDeckLinkStatusDetectedVideoInputMode, &in_mode) == S_OK) {
+            o->input_mode = (uint32_t)in_mode;
         }
         release(status);
     }
