@@ -110,7 +110,26 @@ pub fn active(s: &crate::state::AppState) -> Vec<Source> {
 
 /// Les entrées SDI rendues inactives (leur capture ne tourne pas).
 pub fn inactive_sdi(data_dir: &std::path::Path) -> std::collections::HashSet<String> {
-    meta::load(data_dir).into_iter().filter(|(k, m)| k.starts_with("sdi/") && m.enabled == Some(false)).map(|(k, _)| k).collect()
+    let given = meta::load(data_dir);
+    let mut off: std::collections::HashSet<String> =
+        given.iter().filter(|(k, m)| k.starts_with("sdi/") && m.enabled == Some(false)).map(|(k, _)| k.clone()).collect();
+    // Devenue entrée d'elle-même (un signal arrivé) : coupée tant qu'on ne l'a pas activée.
+    off.extend(auto_sdi(&HardwareConfig::load(data_dir)).into_iter().filter(|k| given.get(k).and_then(|m| m.enabled).is_none()));
+    off
+}
+
+/// Les entrées SDI devenues entrées d'elles-mêmes (un signal arrivé sur un connecteur libre) :
+/// pas actives d'office (chacune serait captée et encodée sans qu'on l'ait voulu).
+pub fn auto_sdi(hw: &HardwareConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in &hw.cards {
+        for (i, k) in c.connectors.iter().enumerate() {
+            if k.function == Function::Input && k.auto_since.is_some() {
+                out.push(format!("sdi/{}/{}", c.id, i + 1));
+            }
+        }
+    }
+    out
 }
 
 fn group_of(f: &crate::hardware::Flow) -> &str {
@@ -248,9 +267,10 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
     v.extend(app_flows(s, &v));
     // Ce qu'on a donné dans le Core : libellé, logo, état.
+    let auto = auto_sdi(&hw);
     for src in &mut v {
         if state_in_meta(&src.key) {
-            src.enabled = given.get(&src.key).and_then(|m| m.enabled).unwrap_or(!discovered(&src.key));
+            src.enabled = given.get(&src.key).and_then(|m| m.enabled).unwrap_or(!discovered(&src.key) && !auto.contains(&src.key));
         }
         if let Some(m) = given.get(&src.key) {
             if !m.label.is_empty() {

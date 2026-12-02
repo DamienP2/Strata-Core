@@ -87,8 +87,8 @@ struct Run {
 pub struct Relays {
     run: Mutex<HashMap<String, Run>>,
     ports: Mutex<Option<BTreeMap<String, u16>>>,
-    /// NVENC a refusé (pilote, sessions épuisées, entrelacé) : x264 jusqu'au redémarrage.
-    nvenc_failed: Arc<AtomicBool>,
+    /// Quand NVENC a refusé (pilote, sessions épuisées) : x264 un moment, puis NVENC de nouveau.
+    nvenc_failed: Arc<NvencFailed>,
 }
 
 fn ports_path(data_dir: &Path) -> std::path::PathBuf {
@@ -186,7 +186,24 @@ enum End {
 }
 
 /// Le relais d'une source : à l'écoute tant qu'elle est voulue, encodée tant qu'une appli lit.
-fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &AtomicBool, status: &Mutex<Status>, nvenc_failed: &AtomicBool) {
+/// NVENC refusé il y a moins de ce temps : x264. Jamais pour toujours (des sessions du GPU prises
+/// un moment par d'autres encodages ne doivent pas laisser chaque entrée sur les processeurs).
+const NVENC_RETRY: Duration = Duration::from_secs(600);
+
+/// Quand NVENC a refusé pour la dernière fois.
+#[derive(Default)]
+struct NvencFailed(Mutex<Option<Instant>>);
+
+impl NvencFailed {
+    fn recent(&self) -> bool {
+        self.0.lock().unwrap().is_some_and(|t| t.elapsed() < NVENC_RETRY)
+    }
+    fn now(&self) {
+        *self.0.lock().unwrap() = Some(Instant::now());
+    }
+}
+
+fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &AtomicBool, status: &Mutex<Status>, nvenc_failed: &NvencFailed) {
     let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap());
     let fanout = loop {
         match Fanout::start(ports.0, key).and_then(|main| Ok(Outs { main, proxy: Fanout::start(ports.1, key)? })) {
@@ -221,7 +238,7 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
             s.state = "starting";
             s.error = None;
         });
-        let nvenc = !nvenc_failed.load(Ordering::Relaxed) && crate::streams::gpu_encoder().is_some_and(|g| g.0 == "nvenc");
+        let nvenc = !nvenc_failed.recent() && crate::streams::gpu_encoder().is_some_and(|g| g.0 == "nvenc");
         let started = Instant::now();
         match encode(app, key, &fanout, nvenc, stop, &set) {
             End::Stopped => break,
@@ -232,8 +249,8 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
             End::FormatChanged => failures = 0,
             End::Failed(e) => {
                 if nvenc && started.elapsed() < Duration::from_secs(5) {
-                    tracing::warn!("relay of {key}: NVENC failed ({e}), x264 from now on");
-                    nvenc_failed.store(true, Ordering::Relaxed);
+                    tracing::warn!("relay of {key}: NVENC failed ({e}), x264 for 10 min");
+                    nvenc_failed.now();
                     continue;
                 }
                 failures += 1;
