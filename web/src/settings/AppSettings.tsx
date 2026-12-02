@@ -57,6 +57,8 @@ interface Space {
 }
 export interface AppConf {
   visible: string[];
+  /** L'accès est limité à `visible`, même vide (aucun groupe : les administrateurs seuls). */
+  restricted?: boolean;
   rights: Record<string, string[]>;
   sources: Record<string, string[]>;
   storage: Record<string, Space>;

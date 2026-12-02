@@ -76,11 +76,14 @@ fn verdict(status: u16, body: &[u8]) -> Option<bool> {
     }
 }
 
-fn ask(port: u16, path: &str, who: &Who) -> Option<bool> {
+fn ask(port: u16, path: &str, who: &Who, rights: Option<&str>) -> Option<bool> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(WAIT)).http_status_as_error(false).build().into();
     let mut req = agent.get(&format!("http://127.0.0.1:{port}{path}"));
     for (k, v) in who.headers() {
         req = req.header(k, &v);
+    }
+    if let Some(r) = rights {
+        req = req.header("x-strata-rights", r);
     }
     let res = req.call().ok()?;
     let status = res.status().as_u16();
@@ -89,16 +92,18 @@ fn ask(port: u16, path: &str, who: &Who) -> Option<bool> {
 }
 
 /// Cette personne a-t-elle accès à cette appli ? (oui si l'appli ne sait pas le dire)
-pub async fn allowed(app: &Installed, who: &Who) -> bool {
+/// `rights` : ses droits dans l'appli, donnés par le Core (`X-Strata-Rights`), comme sur chaque
+/// requête relayée ; sans eux, une appli qui décide l'accès sur ses droits répondrait non.
+pub async fn allowed(app: &Installed, who: &Who, rights: Option<String>) -> bool {
     let Some(path) = app.manifest.access.clone() else { return true };
-    let key = (app.manifest.id.clone(), who.key());
+    let key = (app.manifest.id.clone(), format!("{}|{}", who.key(), rights.as_deref().unwrap_or("-")));
     if let Some((v, at)) = CACHE.lock().unwrap().as_ref().and_then(|c| c.get(&key).copied()) {
         if at.elapsed() < KEEP {
             return v;
         }
     }
     let (port, who2) = (app.manifest.port, who.clone());
-    let answer = tokio::task::spawn_blocking(move || ask(port, &path, &who2)).await.ok().flatten();
+    let answer = tokio::task::spawn_blocking(move || ask(port, &path, &who2, rights.as_deref())).await.ok().flatten();
     match answer {
         Some(v) => {
             let mut c = CACHE.lock().unwrap();
@@ -120,7 +125,14 @@ pub async fn filter(data_dir: &std::path::Path, apps: Vec<Installed>, who: &Who)
     let confs = crate::appconf::all(data_dir);
     let apps: Vec<Installed> =
         apps.into_iter().filter(|a| confs.get(&a.manifest.id).is_none_or(|c| crate::appconf::visible_to(c, who.admin, &who.groups))).collect();
-    let checks = futures_util::future::join_all(apps.iter().map(|a| allowed(a, who))).await;
+    // Ses droits dans chaque appli qui en déclare, comme le relais les donne à chaque requête.
+    let rights = |a: &Installed| {
+        (!a.manifest.rights.is_empty()).then(|| {
+            let conf = confs.get(&a.manifest.id).cloned().unwrap_or_default();
+            crate::appconf::rights_of(&a.manifest, &conf, who.admin, &who.groups).join(",")
+        })
+    };
+    let checks = futures_util::future::join_all(apps.iter().map(|a| allowed(a, who, rights(a)))).await;
     apps.into_iter().zip(checks).filter(|(_, ok)| *ok).map(|(a, _)| a).collect()
 }
 

@@ -39,10 +39,26 @@ function useConfEdit(id: string, view: ConfView, reload: () => Promise<void>) {
   return { conf, setConf, dirty, saving, save, discard: () => setConf(view.conf) };
 }
 
+/** Les administrateurs, en tête de la liste des accès : ils voient toujours l'appli (ce n'est pas un
+ * groupe qu'on règle), la ligne est grisée. */
+function AdminsRow() {
+  return (
+    <div className="acc-group fixed" aria-disabled="true" title={t('Administrators always have access: they have everything.')}>
+      <span className="acc-group-av">A</span>
+      <span className="acc-group-txt">
+        <b>{t('Administrators')}</b>
+        <small>{t('Always')}</small>
+      </span>
+      <Switch checked disabled title={t('Administrators always have access: they have everything.')} onChange={() => {}} />
+    </div>
+  );
+}
+
 /** La liste des groupes (à gauche) : leur nom, ce qu'ils ont, le choisi. */
-function GroupList({ groups, sel, onSel, note, side }: { groups: { id: string; name: string }[]; sel: string; onSel: (id: string) => void; note: (id: string) => React.ReactNode; side?: (id: string) => React.ReactNode }) {
+function GroupList({ groups, sel, onSel, note, side, admins }: { groups: { id: string; name: string }[]; sel: string; onSel: (id: string) => void; note: (id: string) => React.ReactNode; side?: (id: string) => React.ReactNode; admins?: boolean }) {
   return (
     <nav className="acc-groups" aria-label={t('Groups')}>
+      {admins && <AdminsRow />}
       {groups.map((g) => (
         <div key={g.id} role="button" tabIndex={0} className={`acc-group${g.id === sel ? ' on' : ''}`} onClick={() => onSel(g.id)} onKeyDown={(e) => e.key === 'Enter' && onSel(g.id)}>
           <span className="acc-group-av">{g.name.slice(0, 1).toUpperCase()}</span>
@@ -243,14 +259,17 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
   const scoped = !!m.scopes?.sources;
   const appSrc = !scoped && !!m.scopes?.app_sources;
   const [sel, setSel] = useState(view.groups[0]?.id ?? '');
-  const everyone = conf.visible.length === 0;
+  const everyone = !conf.restricted && conf.visible.length === 0;
   const sees = (g: string) => everyone || conf.visible.includes(g);
   const setSees = (g: string, on: boolean) =>
     setConf((c) => {
-      const cur = c.visible.length === 0 ? view.groups.map((x) => x.id) : c.visible;
-      const next = on ? [...cur, g] : cur.filter((x) => x !== g);
-      // Tous les groupes : tout le monde (les comptes sans groupe aussi).
-      return { ...c, visible: next.length === view.groups.length ? [] : next };
+      const cur = !c.restricted && c.visible.length === 0 ? view.groups.map((x) => x.id) : c.visible;
+      const next = on ? [...new Set([...cur, g])] : cur.filter((x) => x !== g);
+      // Tous les groupes : tout le monde (les comptes sans groupe aussi). Sinon l'accès est limité à
+      // ceux cochés, même aucun : les administrateurs seuls.
+      const all = next.length === view.groups.length;
+      const { restricted: _, ...rest } = c;
+      return all ? { ...rest, visible: [] } : { ...rest, visible: next, restricted: true };
     });
   const allSources = (g: string) => !conf.sources[g] || conf.sources[g].includes('*');
   const hasSource = (g: string, key: string) => allSources(g) || conf.sources[g].includes(key);
@@ -272,6 +291,7 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
             groups={view.groups}
             sel={group.id}
             onSel={setSel}
+            admins
             note={(g) => (!sees(g) ? t('No access') : allSources(g) ? t('All sources') : t('{n} sources', { n: conf.sources[g].length }))}
             side={(g) => <Switch checked={sees(g)} title={t('Sees the app')} onChange={(on) => setSees(g, on)} />}
           />
@@ -308,6 +328,7 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
           <GroupList
             groups={view.groups}
             sel=""
+            admins
             onSel={(g) => setSees(g, !sees(g))}
             note={(g) => (sees(g) ? t('Sees the app') : t('No access'))}
             side={(g) => <Switch checked={sees(g)} title={t('Sees the app')} onChange={(on) => setSees(g, on)} />}

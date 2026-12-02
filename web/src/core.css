@@ -796,6 +796,8 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .acc-group { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .acc-group:hover { background: var(--panel-3); }
 .acc-group.on { background: var(--panel); box-shadow: inset 3px 0 0 var(--accent); }
+.acc-group.fixed { cursor: default; opacity: 0.55; }
+.acc-group.fixed:hover { background: none; }
 .acc-group-av { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-2); font-weight: 700; font-size: 13px; flex: none; }
 .acc-group-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .acc-group-txt b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

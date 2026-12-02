@@ -48,8 +48,13 @@ pub struct Space {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConf {
-    /// Les groupes qui voient l'appli ; vide : tout le monde.
+    /// Les groupes qui voient l'appli ; vide : tout le monde (sauf `restricted`).
     pub visible: Vec<String>,
+    /// L'accès est limité à `visible`, même vide : aucun groupe coché, seuls les administrateurs la
+    /// voient. (Sans cela une liste vide voudrait dire tout le monde, et décocher le dernier groupe
+    /// rouvrirait l'appli à tous.)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
     /// Les droits donnés, par groupe ; un groupe absent a les droits `default` de la fiche.
     pub rights: BTreeMap<String, Vec<String>>,
     /// Les sources permises, par groupe (les clés des sources du Core) ; absent ou `*` : toutes.
@@ -161,7 +166,7 @@ pub fn sources_of(conf: &AppConf, admin: bool, groups: &[String]) -> Option<Vec<
 
 /// La personne voit-elle l'appli ? (Les administrateurs toujours.)
 pub fn visible_to(conf: &AppConf, admin: bool, groups: &[String]) -> bool {
-    admin || conf.visible.is_empty() || groups.iter().any(|g| conf.visible.contains(g))
+    admin || (!conf.restricted && conf.visible.is_empty()) || groups.iter().any(|g| conf.visible.contains(g))
 }
 
 /// Les en-têtes de droits pour l'appli (`X-Strata-Rights`, `X-Strata-Sources`), si elle en déclare.
@@ -401,6 +406,7 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         "storage": storage,
         "sends": sends,
         "visible": conf.visible,
+        "restricted": conf.restricted,
         "rights": m.rights.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
         "grants": s.groups.list().iter().map(|g| (g.id.clone(), json!(rights_of(m, &conf, false, std::slice::from_ref(&g.id))))).collect::<serde_json::Map<_, _>>(),
         "sources": conf.sources,
@@ -695,6 +701,12 @@ mod tests {
         conf.visible = vec!["g1".into()];
         assert!(visible_to(&conf, false, &["g1".into()]));
         assert!(!visible_to(&conf, false, &["g2".into()]));
+        assert!(visible_to(&conf, true, &[]));
+        // Aucun groupe coché : seuls les administrateurs.
+        conf.visible.clear();
+        conf.restricted = true;
+        assert!(!visible_to(&conf, false, &["g1".into()]));
+        assert!(!visible_to(&conf, false, &[]));
         assert!(visible_to(&conf, true, &[]));
     }
 
