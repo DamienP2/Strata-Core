@@ -292,6 +292,21 @@ pub struct Flow {
     pub set_by: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub set_at: i64,
+    /// Reçu : le nom de l'émetteur branché (la ligne `s=` de son SDP, par NMOS ou un SDP importé).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender: String,
+}
+
+impl Flow {
+    /// Sa norme : « 2110-20 » (vidéo), « 2110-22 » (JPEG XS), « 2110-30 » (son), « 2110-40 » (ANC).
+    pub fn standard(&self) -> &'static str {
+        match self.essence {
+            Essence::Video if self.codec == "jpegxs" => "2110-22",
+            Essence::Video => "2110-20",
+            Essence::Audio => "2110-30",
+            Essence::Data => "2110-40",
+        }
+    }
 }
 
 impl Default for Flow {
@@ -320,6 +335,7 @@ impl Default for Flow {
             bpp: 0.0,
             set_by: String::new(),
             set_at: 0,
+            sender: String::new(),
         }
     }
 }
@@ -1298,7 +1314,7 @@ async fn read_sdp(CurrentUser(me): CurrentUser, body: String) -> ApiResult<Json<
         }
         crate::nmos::sdp::Media::Other(m) => return Err(bad(format!("not an ST 2110 flow: {m}"))),
     };
-    Ok(Json(json!({ "media": media, "legs": legs, "payloadType": p.payload_type })))
+    Ok(Json(json!({ "media": media, "legs": legs, "payloadType": p.payload_type, "sender": crate::nmos::sdp::session_name(&body) })))
 }
 
 /// Le SDP d'un flux envoyé (à copier ou télécharger pour un appareil sans NMOS).
@@ -1346,7 +1362,8 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
                 v
             })
             .collect();
-        json!({ "flows": list, "io": { "active": s2.st2110.active(), "problem": s2.st2110.problem() } })
+        // La révision : la page relit les réglages quand NMOS (ou un autre) les a changés.
+        json!({ "flows": list, "revision": revision(&s2.data_dir), "io": { "active": s2.st2110.active(), "problem": s2.st2110.problem() } })
     })
     .await?;
     Ok(Json(v))
@@ -1566,10 +1583,15 @@ fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
             _ if f.unset() => {
                 f.set_by.clear();
                 f.set_at = 0;
+                f.sender.clear();
             }
             _ => {
                 f.set_by = user.to_string();
                 f.set_at = crate::logs::now_ms();
+                // Adresses changées à la main (pas d'un SDP importé) : l'émetteur n'est plus connu.
+                if old.is_some_and(|o| o.sender == f.sender) {
+                    f.sender.clear();
+                }
             }
         }
     }

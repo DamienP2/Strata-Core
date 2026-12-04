@@ -293,6 +293,12 @@ fn jxs_sublevel(bpp: f32) -> &'static str {
     }
 }
 
+/// Le nom de la session d'un SDP (`s=`) : le nom de l'émetteur ; None s'il est vide ou « - ».
+pub fn session_name(text: &str) -> Option<String> {
+    let s = text.lines().map(str::trim).find_map(|l| l.strip_prefix("s="))?.trim();
+    (!s.is_empty() && s != "-").then(|| s.chars().take(120).collect())
+}
+
 /// Ce que le Core ne sait pas recevoir dans un SDP de vidéo non compressée (ST 2110-20) : il ne
 /// reçoit que du YCbCr 4:2:2 sur 10 bits (v210 dans MXL). None : pris en charge (ou pas de la
 /// vidéo non compressée).
@@ -344,6 +350,13 @@ pub fn format_name((_, h, (n, d), interlaced): VideoFormat) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_session_name_is_the_sender() {
+        assert_eq!(session_name("v=0\r\no=- 1 1 IN IP4 10.0.0.1\r\ns=CAM 1 Video\r\nt=0 0\r\n").as_deref(), Some("CAM 1 Video"));
+        assert_eq!(session_name("v=0\ns=-\n"), None);
+        assert_eq!(session_name("v=0\ns= \n"), None);
+    }
+
     #[test]
     fn only_422_10_bits_is_received() {
         let sdp = |f: &str| format!("v=0\r\nm=video 5004 RTP/AVP 96\r\na=rtpmap:96 raw/90000\r\na=fmtp:96 {f}\r\n");

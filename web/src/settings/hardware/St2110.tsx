@@ -3,7 +3,7 @@
 // Matériel › Réseau média ST 2110 : les ports (SMPTE 2022-7) et NMOS.
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
@@ -13,7 +13,7 @@ import { HwSaveBar, useHardware } from './common';
 import { Preview } from './Inputs';
 import { MediaPortsCard, NmosCard, PortsLoad, nicOptions } from './Hardware';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
-import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
+import { editHw, loadHw, useHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { FlowCard, FlowGrid, FlowLine } from '../FlowCard';
@@ -47,6 +47,8 @@ interface FlowIo {
 interface FlowsState {
   flows: { id: string; io?: FlowIo | null; sending?: boolean; appName?: string | null }[];
   io?: { active: boolean; problem?: string | null };
+  /** La révision des réglages : change quand NMOS (ou un autre) les écrit. */
+  revision?: string;
 }
 
 interface ClockState {
@@ -125,6 +127,15 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
   useEffect(() => {
     void loadFeatures();
   }, []);
+  // Une route NMOS (ou un autre admin) a écrit les réglages : relus tout de suite, sans recharger.
+  const rev = io?.revision;
+  const read = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!rev) return;
+    if (read.current === undefined) read.current = useHw.getState().snap?.revision;
+    if (read.current !== undefined && rev !== read.current) void loadHw();
+    read.current = rev;
+  }, [rev]);
   const dante = featureOn(features, 'dante');
   if (!hw) return null;
   const [snap, draft] = hw;
@@ -487,6 +498,8 @@ interface Ess {
   sourceBlue: string;
   /** Ce que le Core avait (le reste des réglages, gardé tel quel). */
   base?: Flow;
+  /** Le nom de l'émetteur, lu dans un SDP importé. */
+  sender?: string;
 }
 
 const legOf = (addr?: string | null): Leg => {
@@ -604,8 +617,9 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
     try {
       const res = await fetch('/api/hardware/sdp', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/sdp' }, body: text });
       if (!res.ok) throw new ApiError(res.status, await res.text());
-      const r = (await res.json()) as { media: { essence: Flow['essence']; format?: string | null; codec?: 'jpegxs'; bpp?: number; channels?: number; bits?: number; ptimeUs?: number }; legs: { group: string; port: number; source?: string | null }[]; payloadType: number };
+      const r = (await res.json()) as { media: { essence: Flow['essence']; format?: string | null; codec?: 'jpegxs'; bpp?: number; channels?: number; bits?: number; ptimeUs?: number }; legs: { group: string; port: number; source?: string | null }[]; payloadType: number; sender?: string | null };
       const e: Ess = {
+        sender: r.sender ?? '',
         ...blankEss(r.media.essence),
         red: { ip: r.legs[0]?.group ?? '', port: String(r.legs[0]?.port ?? 5004) },
         blue: { ip: r.legs[1]?.group ?? '', port: String(r.legs[1]?.port ?? 5004) },
@@ -678,6 +692,7 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
       codec: e.essence === 'video' ? codec : '',
       bpp: e.essence === 'video' && codec === 'jpegxs' ? bpp : 0,
       nmosAddresses: !input && nmosAddresses,
+      ...(input && e.sender !== undefined ? { sender: e.sender } : {}),
     }));
     editHw((x) => {
       const at = x.flows.findIndex((f) => groupOf(f) === gid);

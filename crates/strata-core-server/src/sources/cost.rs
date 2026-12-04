@@ -85,6 +85,7 @@ mod tests {
             relay: None,
             proxy: None,
             settling: false,
+            sender: None,
         }
     }
 

@@ -51,6 +51,9 @@ pub struct Source {
     /// montrer comme « réception en cours », et à ne pas enregistrer encore.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub settling: bool,
+    /// ST 2110 reçu : ce qui arrive, le nom de l'émetteur et sa norme (« CAM 1 (2110-20) »).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
 }
 
 /// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
@@ -159,6 +162,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         relay: None,
         proxy: None,
         settling: false,
+        sender: None,
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
@@ -184,6 +188,8 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         let members: Vec<_> = hw.flows.iter().filter(|x| x.enabled && x.direction == dir && group_of(x) == g).collect();
         let video = members.iter().find(|x| x.essence == Essence::Video);
         let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
+        let main = video.or(members.first());
+        let sender = main.filter(|x| dir == Direction::Input && !x.sender.is_empty()).map(|x| format!("{} ({})", x.sender, x.standard()));
         v.push(Source {
             key: format!("2110{}/{g}", if dir == Direction::Input { "in" } else { "out" }),
             name: label.clone(),
@@ -198,6 +204,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             relay: None,
             proxy: None,
             settling: false,
+            sender,
         });
     }
     // Les mires : des sources comme les autres (actives quand elles tournent).
@@ -236,6 +243,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             relay: None,
             proxy: None,
             settling: false,
+            sender: None,
         });
     }
     let given = meta::load(&s.data_dir);
@@ -262,6 +270,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             relay: None,
             proxy: None,
             settling: false,
+            sender: None,
         });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
@@ -366,6 +375,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 relay: None,
                 proxy: None,
                 settling: false,
+                sender: None,
             }
         })
         .collect()
@@ -434,6 +444,8 @@ pub(crate) fn ip_view(s: &crate::state::AppState, src: &Source) -> Value {
             json!({
                 "id": f.id,
                 "name": f.name,
+                "sender": (!f.sender.is_empty()).then_some(&f.sender),
+                "standard": f.standard(),
                 "essence": f.essence,
                 "red": f.red.to_string(),
                 "blue": f.blue.map(|b| b.to_string()),

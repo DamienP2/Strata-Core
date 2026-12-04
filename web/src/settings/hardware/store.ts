@@ -111,6 +111,8 @@ export interface Flow {
   /** Reçu : qui l'a connecté en dernier (« nmos » ou un compte), et quand (ms). Tenu par le Core. */
   setBy?: string;
   setAt?: number;
+  /** Reçu : le nom de l'émetteur branché (la ligne `s=` de son SDP). */
+  sender?: string;
 }
 
 export type Role = 'management' | 'ndi' | 'media1' | 'media2' | 'ptp';
@@ -220,7 +222,20 @@ export async function loadHw() {
     const snap = await api<Snapshot>('GET', '/api/hardware');
     const { snap: before, draft } = useHw.getState();
     const keep = before && draft && !same(draft, before.config);
-    useHw.setState({ snap, draft: keep ? draft : structuredClone(snap.config) });
+    // Des changements en cours ailleurs que dans les flux : gardés, et les flux écrits par NMOS
+    // (ou un autre admin) pris.
+    if (keep && !same(draft.flows, before.config.flows)) {
+      // Les flux sont aussi changés ici et NMOS (ou un autre) les a changés : l'ancienne révision
+      // est gardée, l'enregistrement signalera le conflit au lieu d'écraser ce qui a été branché.
+      if (!same(snap.config.flows, before.config.flows)) {
+        toast(t('The ST 2110 flows changed meanwhile (NMOS or another administrator): check them, then save again.'), 'error');
+        return;
+      }
+      useHw.setState({ snap });
+      return;
+    }
+    const next = keep ? { ...draft, flows: structuredClone(snap.config.flows) } : structuredClone(snap.config);
+    useHw.setState({ snap, draft: next });
   } catch (e) {
     toast(friendly(e), 'error');
   }

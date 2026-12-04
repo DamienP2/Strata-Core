@@ -514,6 +514,10 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
         }
         // Le format de l'émetteur, d'après son SDP.
         let sdp_text = st["transport_file"]["data"].as_str().map(str::to_string);
+        // Le nom de l'émetteur (montré à côté du flux, dans Probe notamment).
+        if let Some(t) = sdp_text.as_deref() {
+            flow.sender = sdp::session_name(t).unwrap_or_default();
+        }
         if let Some(p) = sdp_text.as_deref().and_then(|t| sdp::parse(t).ok()) {
             match p.media {
                 sdp::Media::Video(v) => {
