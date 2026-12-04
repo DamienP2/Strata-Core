@@ -559,6 +559,7 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
         let mut meter = Meter::new();
         let mut sync = SyncMeter::default();
         let mut refused: Option<String> = None;
+        let (mut refused_count, mut refused_said) = (0u64, Instant::now());
         // Le son de chaque image, dans des tampons gardés (pas 120 Ko alloués par image).
         let (mut audio_raw, mut audio_pcm): (Vec<i32>, Vec<f32>) = (Vec::new(), Vec::new());
         while !stop.load(Ordering::Relaxed) {
@@ -595,10 +596,20 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                             true
                         }
                         // Dit dans l'état (format que MXL ou le partage refuse…), pas avalé.
+                        // Une fois par cause (les numéros d'image ôtés : sinon chaque image ferait
+                        // une ligne de plus, 25 par seconde), puis le compte une fois par minute.
                         Err(e) => {
                             let why = format!("{} not shared: {e}", m.name);
-                            if refused.as_deref() != Some(why.as_str()) {
+                            let cause: String = why.chars().filter(|c| !c.is_ascii_digit()).collect();
+                            let same = refused.as_deref().is_some_and(|r| r.chars().filter(|c| !c.is_ascii_digit()).eq(cause.chars()));
+                            if !same {
                                 tracing::warn!("{card} · SDI: {why}");
+                                (refused_count, refused_said) = (0, Instant::now());
+                            }
+                            refused_count += 1;
+                            if refused_said.elapsed() >= Duration::from_secs(60) {
+                                tracing::warn!("{card} · SDI: still not shared, {refused_count} picture(s) the last minute ({why})");
+                                (refused_count, refused_said) = (0, Instant::now());
                             }
                             refused = Some(why);
                             false

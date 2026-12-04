@@ -611,6 +611,13 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
 /// La réserve des images reçues par le réseau avant leur écriture dans MXL (ms) : de quoi lisser
 /// la gigue du réseau et du décodeur.
 const JITTER_MS: u64 = 300;
+/// La réserve d'images d'une entrée ne dépasse pas cette taille (des images brutes : 5,5 Mo
+/// chacune en 1080) : une source qui arrive plus vite que la lecture (un paquet de plusieurs
+/// secondes d'un coup, un retard rattrapé) perd ses plus anciennes images au lieu de faire
+/// grossir la mémoire sans fin.
+const RESERVE_BYTES: usize = 384 << 20;
+/// Les tampons d'image gardés pour être réutilisés (au-delà, rendus à la mémoire).
+const SPARE_FRAMES: usize = 4;
 
 /// Le son décodé (stéréo entrelacée), repéré par sa position depuis le début de la lecture : le
 /// son de chaque image se retrouve à coup sûr, même arrivé en retard, coupé ou en trop.
@@ -1007,11 +1014,23 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(2);
         // Les tampons rendus après écriture dans MXL : réutilisés (pas 5 Mo alloués par image).
         let (back_tx, back_rx) = mpsc::channel::<Vec<u8>>();
+        let spare = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let spare_r = spare.clone();
+        // Un tampon rendu : gardé pour la prochaine image s'il en manque, sinon libéré.
+        let recycle = |f: Vec<u8>| {
+            if spare.load(Ordering::Relaxed) < SPARE_FRAMES && back_tx.send(f).is_ok() {
+                spare.fetch_add(1, Ordering::Relaxed);
+            }
+        };
         let mut out = p.child.stdout.take();
         let reader = std::thread::spawn(move || {
             let Some(out) = out.as_mut() else { return };
             loop {
-                let mut frame = back_rx.try_recv().ok().filter(|f| f.len() == frame_bytes).unwrap_or_else(|| vec![0u8; frame_bytes]);
+                let reused = back_rx.try_recv().ok();
+                if reused.is_some() {
+                    spare_r.fetch_sub(1, Ordering::Relaxed);
+                }
+                let mut frame = reused.filter(|f| f.len() == frame_bytes).unwrap_or_else(|| vec![0u8; frame_bytes]);
                 if out.read_exact(&mut frame).is_err() || tx.send(frame).is_err() {
                     break;
                 }
@@ -1037,6 +1056,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // jamais pour un paquet arrivé d'un coup (la réserve redescend toute seule).
         let (mut win_min, mut win_start, mut low) = (usize::MAX, Instant::now(), 0usize);
         let mut jb: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
+        // Sa taille au plus (en images), jamais sous la profondeur visée.
+        let cap = (RESERVE_BYTES / frame_bytes.max(1)).clamp(max_target, max_target * 3);
         let mut primed = false;
         // Le rang de la prochaine image sortie de la réserve (écrite ou sautée) : l'image de rang
         // k prend le son de son instant, `sound_at(k)..sound_at(k + 1)`, toujours, quoi qu'il
@@ -1074,6 +1095,14 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                         jb.push_back(f);
                         received += 1;
                     }
+                    // Pleine : les plus anciennes partent (leur son avec elles : il est avant le rang).
+                    while jb.len() > cap {
+                        if let Some(f) = jb.pop_front() {
+                            recycle(f);
+                            dropped += 1;
+                            rank += 1;
+                        }
+                    }
                     if !primed && jb.len() >= target {
                         primed = true;
                         next = Instant::now();
@@ -1109,14 +1138,14 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 if warming && jb.len() > target * 2 {
                     let extra = jb.len() - target;
                     for f in jb.drain(..extra) {
-                        let _ = back_tx.send(f);
+                        recycle(f);
                     }
                     rank += extra as u64;
                 } else if low > target * 2 || jb.len() > max_target * 3 {
                     // Une image (et son son) de trop, pas plus d'une par mesure : invisible.
                     low = 0;
                     if let Some(f) = jb.pop_front() {
-                        let _ = back_tx.send(f);
+                        recycle(f);
                         dropped += 1;
                         rank += 1;
                     }
@@ -1148,7 +1177,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                             starving = 0;
                             rank += 1;
                             if let Some(old) = last_written.replace(f) {
-                                let _ = back_tx.send(old);
+                                recycle(old);
                             }
                             true
                         }

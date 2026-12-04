@@ -106,7 +106,7 @@ impl Mxl {
         }
         let rate = info.common().grain_rate().map_err(|e| e.to_string())?;
         let grains = w.to_grain_writer().map_err(|e| e.to_string())?;
-        Ok(VideoWriter { inst: self.inst.clone(), grains, rate, video: *v, last: None })
+        Ok(VideoWriter { inst: self.inst.clone(), grains, rate, video: *v, last: None, clock_back: false })
     }
 
     /// Ouvre le flux vidéo `id` en lecture.
@@ -259,6 +259,8 @@ pub struct VideoWriter {
     rate: mxl::Rational,
     video: Video,
     last: Option<u64>,
+    /// L'heure du système est derrière le flux (elle a reculé) : dit une fois.
+    clock_back: bool,
 }
 
 impl VideoWriter {
@@ -308,7 +310,18 @@ impl VideoWriter {
         // horodatage de la source) : retour à l'heure. Le son suit : il est posé à l'index de
         // son image (`last_frame_audio_index`).
         let ahead = 2 * (self.rate.numerator.max(1) as u64) / (self.rate.denominator.max(1) as u64);
+        // L'heure du système revenue en arrière (NTP qui corrige une horloge partie en avance) : le
+        // flux garde sa suite au lieu de repartir derrière ce qu'il a déjà écrit, que MXL refuse
+        // (chaque image perdue, sans fin). Il rejoint l'heure quand elle le rattrape.
+        let went_back = self.last.is_some_and(|l| l > now + 5 * ahead);
+        if went_back && !self.clock_back {
+            self.clock_back = true;
+            eprintln!("strata-mxl: the system clock went back; the flow keeps its own time until the clock catches up");
+        } else if !went_back {
+            self.clock_back = false;
+        }
         let mut i = match (want, self.last) {
+            (_, Some(l)) if went_back => l + 1,
             (Some(w), Some(l)) if w > l => w,
             (Some(w), None) => w,
             (None, Some(l)) if now <= l && l + 1 > now + ahead => now,
@@ -641,6 +654,8 @@ impl AudioWriter {
         let now = self.inst.get_current_index(&AUDIO_RATIONAL);
         let start = match self.next {
             Some(n) if n.abs_diff(now) < AUDIO_RATE as u64 => n,
+            // L'heure du système revenue en arrière : la suite, pas derrière ce qui est écrit.
+            Some(n) if n > now + 10 * AUDIO_RATE as u64 => n,
             _ => now,
         };
         self.write_from(start, pcm)
