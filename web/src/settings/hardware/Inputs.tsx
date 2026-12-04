@@ -102,63 +102,11 @@ export interface OutputStatus extends Sent {
 /** Une image par seconde de `src`, seulement quand la vignette est à l'écran et l'onglet visible. */
 /** `wait` : la source n'est pas encore stable (elle part, ou sa lecture vient d'être relancée) — un
  * panneau le dit à la place de l'image, qui va et vient pendant ce temps. */
-/** `live` : une WebSocket qui pousse chaque image (JPEG) en direct, à la place de l'image par
- * seconde ; celle-ci revient si la WebSocket ne s'ouvre pas (un relais qui ne la laisse pas passer). */
-export function Preview({ src, live, on, empty, wait, children }: { src: string; live?: string; on: boolean; empty: string; wait?: string | null; children?: ReactNode }) {
+export function Preview({ src, on, empty, wait, children }: { src: string; on: boolean; empty: string; wait?: string | null; children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   const visible = usePageVisible();
   const [img, setImg] = useState<string | null>(null);
-  // La WebSocket ne s'est pas ouverte : l'image par seconde.
-  const [noLive, setNoLive] = useState(false);
-  const streaming = !!live && !noLive;
-  useEffect(() => {
-    if (!on) setImg(null);
-    if (!live || noLive || !on || !seen || !visible) return;
-    let gone = false;
-    let ws: WebSocket | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let failed = 0;
-    // Les deux dernières images : la précédente reste affichée le temps que la nouvelle soit décodée.
-    const urls: string[] = [];
-    const open = () => {
-      let opened = false;
-      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${live}`);
-      ws.binaryType = 'blob';
-      ws.onopen = () => {
-        opened = true;
-        failed = 0;
-      };
-      ws.onmessage = (ev: MessageEvent<Blob | string>) => {
-        if (gone) return;
-        if (typeof ev.data === 'string') {
-          setImg(null);
-          return;
-        }
-        urls.push(URL.createObjectURL(ev.data));
-        while (urls.length > 2) URL.revokeObjectURL(urls.shift()!);
-        setImg(urls[urls.length - 1]);
-      };
-      ws.onclose = () => {
-        if (gone) return;
-        if (!opened && ++failed >= 2) {
-          setNoLive(true);
-          return;
-        }
-        timer = setTimeout(open, 1000);
-      };
-    };
-    open();
-    return () => {
-      gone = true;
-      clearTimeout(timer);
-      if (ws) {
-        ws.onclose = ws.onmessage = null;
-        ws.close();
-      }
-      urls.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, [live, noLive, on, seen, visible]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -167,7 +115,6 @@ export function Preview({ src, live, on, empty, wait, children }: { src: string;
     return () => io.disconnect();
   }, []);
   useEffect(() => {
-    if (streaming) return;
     if (!on) setImg(null);
     if (!on || !seen || !visible) return;
     let gone = false;
@@ -208,7 +155,7 @@ export function Preview({ src, live, on, empty, wait, children }: { src: string;
         im.src = '';
       }
     };
-  }, [src, streaming, on, seen, visible]);
+  }, [src, on, seen, visible]);
   return (
     <div className="core-input-pic" ref={box}>
       {wait ? (

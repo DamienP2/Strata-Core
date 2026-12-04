@@ -102,6 +102,8 @@ export function RxDiag({ name, items, redundant, house, onClose }: { name: strin
   const nLegs = redundant ? 2 : 1;
   const legName = (i: number) => (!redundant ? t('the network') : i === 0 ? t('the red network') : t('the blue network'));
   const findings: Finding[] = [];
+  // Un flux de cette fenêtre a perdu des paquets depuis son ouverture.
+  let lossy = false;
   if (flows?.io && !flows.io.active) findings.push({ tone: 'bad', text: t('2110 reception is not running on this server'), hint: flows.io.problem ?? undefined });
   if (clock && !clock.ptp.locked) findings.push({ tone: 'warn', text: t('PTP not locked (domain {d})', { d: String(clock.ptp.domain) }), hint: t('The pictures are placed at their arrival instead of their timestamp: possible jerks.') });
   const running = !flows?.io || flows.io.active;
@@ -139,6 +141,7 @@ export function RxDiag({ name, items, redundant, house, onClose }: { name: strin
     } else if (unrec > 0) findings.push({ tone: 'bad', text: t('{what}: {n} packets lost for good', { what: label, n: String(unrec) }), hint: redundant ? t('Lost on both networks at the same time: switch overloaded or network card dropping.') : t('Losses on the network: switch, cabling, or network card dropping.') });
     else lostLegs.forEach((n, i) => n > 0 && findings.push({ tone: 'warn', text: t('{what}: {n} packets missing on {leg}, made up by the other', { what: label, n: String(n), leg: legName(i) }) }));
     const inc = delta(flow.id, (x) => num(x.incomplete));
+    if (!rejected && (unrec > 0 || inc > 0 || lostLegs.some((n) => n > 0))) lossy = true;
     if (inc > 0 && !rejected) findings.push({ tone: 'bad', text: tn(inc, '{what}: {n} incomplete picture', '{what}: {n} incomplete pictures', { what: label }), hint: t('Pictures with missing packets are not used: the previous picture stays.') });
     const slow = delta(flow.id, (x) => num(x.dropped)) + delta(flow.id, (x) => num(x.overflow));
     if (slow > 0) findings.push({ tone: 'bad', text: t('{what}: the Core does not keep up ({n} dropped)', { what: label, n: String(slow) }), hint: t('Processor too loaded or not enough MTL cores for the flows received.') });
@@ -147,8 +150,10 @@ export function RxDiag({ name, items, redundant, house, onClose }: { name: strin
     if (io.state === 'running' && io.rtpLateUs == null && clock?.ptp.locked)
       findings.push({ tone: 'warn', text: t('{what}: the sender is not on the same clock', { what: label }), hint: t('Its RTP timestamps do not follow our PTP: check its PTP domain and grandmaster.') });
   }
-  const drops = cap?.ports.filter((p) => (p.dropped ?? 0) > 0) ?? [];
-  // Quelques paquets par seconde : à surveiller ; au-delà, des images y passent.
+  // Le compteur de la carte compte tout ce qui arrive sur le port, pas seulement ces flux : quelques
+  // paquets jetés par seconde alors qu'il ne manque rien à ces flux ne les concernent pas (du trafic
+  // du réseau que personne ne lit). Dit quand ces flux perdent des paquets, ou au-delà de 10 par seconde.
+  const drops = cap?.ports.filter((p) => (p.dropped ?? 0) >= 10 || (lossy && (p.dropped ?? 0) >= 0.5)) ?? [];
   for (const p of drops) findings.push({ tone: (p.dropped ?? 0) < 10 ? 'warn' : 'bad', text: tn(Math.round(p.dropped ?? 0), 'Port {iface}: {n} packet dropped/s by the card', 'Port {iface}: {n} packets dropped/s by the card', { iface: p.iface }), hint: t('The card receives more than it can hand over: MTL cores, queue size, or link saturated.') });
   const ok = cur != null && findings.every((f) => f.tone === 'ok');
   const expected = (f: Flow, io?: RxIo) => {

@@ -1,5 +1,5 @@
 //! Les aperçus des réglages (Matériel › Cartes SDI, ST 2110) : une petite image par seconde,
-//! seulement pendant qu'on regarde ; en direct (`LIVE`, 25 images/s) pour les flux ST 2110.
+//! seulement pendant qu'on regarde.
 //!
 //! - **Entrées SDI** : la capture tourne de toute façon pour les applis ; l'aperçu lit le partage.
 //! - **Sorties SDI, flux ST 2110 sortants** : l'appli qui envoie publie aussi ce qu'elle envoie
@@ -23,12 +23,7 @@ use super::{capture, st2110};
 /// La largeur des aperçus.
 pub const WIDTH: u32 = 480;
 /// Une image par seconde au plus.
-pub const EVERY: Duration = Duration::from_millis(900);
-/// L'aperçu en direct : 25 images par seconde au plus.
-pub const LIVE: Duration = Duration::from_millis(40);
-/// L'image en direct faite pour un spectateur sert aux autres pendant ce temps : un peu moins
-/// que `LIVE`, sinon celle d'il y a « presque » 40 ms serait resservie (une image sur deux).
-pub const LIVE_SHARED: Duration = Duration::from_millis(30);
+const EVERY: Duration = Duration::from_millis(900);
 /// Fermé quand personne ne l'a demandé depuis.
 const IDLE: Duration = Duration::from_secs(5);
 
@@ -64,13 +59,8 @@ pub struct Previews {
 
 impl Previews {
     /// L'aperçu `key` (bloquant : jusqu'à 400 ms la première fois, le temps qu'une sortie publie).
+    /// Refait au plus tous les `EVERY` : une image faite sert à tous ceux qui la demandent dans ce délai.
     pub fn jpeg(&self, key: &str, make: impl FnOnce() -> Feed) -> Result<Arc<Vec<u8>>, String> {
-        self.jpeg_every(key, make, EVERY)
-    }
-
-    /// L'aperçu `key`, refait au plus tous les `every` (`LIVE` : en direct). Une image faite sert
-    /// à tous ceux qui la demandent dans ce délai.
-    pub fn jpeg_every(&self, key: &str, make: impl FnOnce() -> Feed, every: Duration) -> Result<Arc<Vec<u8>>, String> {
         let entry = {
             let mut map = self.entries.lock().unwrap();
             map.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(Entry { asked: Instant::now(), made: None, feed: make() }))).clone()
@@ -79,7 +69,7 @@ impl Previews {
         let mut e = entry.lock().unwrap_or_else(|p| p.into_inner());
         e.asked = Instant::now();
         if let Some((at, jpeg)) = &e.made {
-            if at.elapsed() < every {
+            if at.elapsed() < EVERY {
                 return Ok(jpeg.clone());
             }
         }
@@ -176,8 +166,7 @@ fn from_mxl(
         *reader = Some(mxl.video_reader(id)?);
     }
     let Some(r) = reader.as_ref() else { return Ok(None) };
-    // Rien d'écrit depuis la dernière image : la même (l'aperçu en direct la demande 25 fois par
-    // seconde, une source plus lente ne coûte pas plus).
+    // Rien d'écrit depuis la dernière image : la même.
     let head = r.head();
     if head.is_some() && head == *last {
         return Ok(None);

@@ -963,7 +963,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/ip/revert", axum::routing::post(ip_revert))
         .route("/api/hardware/ip/{name}", axum::routing::put(ip_set))
         .route("/api/hardware/flows/{id}/preview.jpg", get(flow_preview))
-        .route("/api/hardware/flows/{id}/live", get(flow_live))
         .route("/api/hardware/flows/{id}/sdp", get(flow_sdp))
         .route("/api/hardware/sdp", axum::routing::post(read_sdp))
 }
@@ -1507,12 +1506,12 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
 async fn flow_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<impl IntoResponse> {
     require(me.admin)?;
     let s2 = s.clone();
-    let jpeg = blocking(move || flow_jpeg(&s2, &id, preview::EVERY)).await?.map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    let jpeg = blocking(move || flow_jpeg(&s2, &id)).await?.map_err(|e| (StatusCode::NOT_FOUND, e))?;
     Ok(jpeg_response(jpeg))
 }
 
-/// L'aperçu d'un flux ST 2110 vidéo, refait au plus tous les `every` (bloquant).
-fn flow_jpeg(s: &Shared, id: &str, every: std::time::Duration) -> Result<std::sync::Arc<Vec<u8>>, String> {
+/// L'aperçu d'un flux ST 2110 vidéo (bloquant).
+fn flow_jpeg(s: &Shared, id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let cfg = HardwareConfig::load(&s.data_dir);
     let f = cfg.flows.iter().find(|f| f.id == id).ok_or("no such flow")?;
     if f.essence != Essence::Video {
@@ -1524,81 +1523,18 @@ fn flow_jpeg(s: &Shared, id: &str, every: std::time::Duration) -> Result<std::sy
     // Le Core tient le flux (MTL) : ce flux MXL.
     if let (true, Some(mxl)) = (s.st2110.active(), mxl_of(s)) {
         let key = format!("{key}/mxl/{read}");
-        return s.previews.jpeg_every(&key, || preview::Feed::Mxl { mxl, id: read, reader: None, last: None }, every);
+        return s.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: read, reader: None, last: None });
     }
     match f.direction {
-        Direction::Output => s.previews.jpeg_every(
-            &key,
-            || match mxl_of(s) {
-                Some(mxl) => preview::Feed::Mxl { mxl, id: read, reader: None, last: None },
-                None => preview::Feed::share(strata_share::flow_path(&f.id)),
-            },
-            every,
-        ),
+        Direction::Output => s.previews.jpeg(&key, || match mxl_of(s) {
+            Some(mxl) => preview::Feed::Mxl { mxl, id: read, reader: None, last: None },
+            None => preview::Feed::share(strata_share::flow_path(&f.id)),
+        }),
         Direction::Input => {
             let legs = legs(&cfg, f);
-            s.previews.jpeg_every(&key, || preview::Feed::Flow(st2110::Receiver::start(legs)), every)
+            s.previews.jpeg(&key, || preview::Feed::Flow(st2110::Receiver::start(legs)))
         }
     }
-}
-
-/// L'aperçu en direct d'un flux ST 2110 vidéo (WebSocket) : chaque nouvelle image en JPEG (un
-/// message binaire), 25 par seconde au plus ; « none » (texte) tant qu'il n'y en a pas. Une
-/// WebSocket plutôt qu'un flux HTTP : le navigateur n'ouvre que six connexions HTTP par serveur,
-/// une page de dix flux les prendrait toutes. Le JPEG est fait une fois pour tous ceux qui
-/// regardent ; un navigateur lent reçoit moins d'images (la suivante attend que la précédente
-/// soit partie).
-async fn flow_live(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    UrlPath(id): UrlPath<String>,
-    headers: HeaderMap,
-    ws: axum::extract::ws::WebSocketUpgrade,
-) -> ApiResult<impl IntoResponse> {
-    use axum::extract::ws::Message;
-    require(me.admin)?;
-    // Une WebSocket n'a pas la protection « même origine » d'une requête : seule une page du Core
-    // l'ouvre (pas celle d'une appli servie sur un sous-domaine, qui a aussi le cookie).
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
-    let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()).unwrap_or_default();
-    if origin.split_once("://").map(|(_, h)| h) != Some(host) {
-        return Err((StatusCode::FORBIDDEN, "this preview is opened by the Core's own pages".into()));
-    }
-    Ok(ws.on_upgrade(move |mut sock| async move {
-        let mut last: Option<std::sync::Arc<Vec<u8>>> = None;
-        let mut none_sent = false;
-        let mut tick = tokio::time::interval(preview::LIVE);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tokio::select! {
-                _ = tick.tick() => {}
-                m = sock.recv() => match m {
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                    Some(Ok(_)) => continue,
-                },
-            }
-            let (s2, id2) = (s.clone(), id.clone());
-            let got = tokio::task::spawn_blocking(move || flow_jpeg(&s2, &id2, preview::LIVE_SHARED)).await;
-            let msg = match got {
-                Ok(Ok(jpeg)) if last.as_ref().is_some_and(|l| std::sync::Arc::ptr_eq(l, &jpeg)) => continue,
-                Ok(Ok(jpeg)) => {
-                    none_sent = false;
-                    let m = Message::Binary((*jpeg).clone().into());
-                    last = Some(jpeg);
-                    m
-                }
-                _ if none_sent => continue,
-                _ => {
-                    none_sent = true;
-                    last = None;
-                    Message::Text("none".into())
-                }
-            };
-            if sock.send(msg).await.is_err() {
-                break;
-            }
-        }
-    }))
 }
 
 /// SAP : les flux de son annoncés sur le réseau (Dante, AES67), et les nôtres annoncés.

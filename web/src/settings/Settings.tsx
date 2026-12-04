@@ -140,7 +140,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'serveurs') page = <Servers />;
   else if (path === 'fonctions') page = <FeaturesPage />;
   // Les flux, par type : un onglet par sens (la mire : un seul générateur).
-  else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers' || flowTab === 'settings')) page = <St2110Page only={flowTab === 'senders' ? 'output' : flowTab === 'settings' ? 'addresses' : 'input'} />;
+  else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
   else if (flowKind === 'sdi' && (flowTab === 'in' || flowTab === 'out')) page = <SdiPage only={flowTab === 'in' ? 'inputs' : 'outputs'} />;
   else if (flowKind === 'ndi' && (flowTab === 'sources' || flowTab === 'destinations')) page = <NdiPage only={flowTab} />;
   else if (flowKind === 'ip' && (flowTab === 'sources' || flowTab === 'destinations')) page = <StreamsPage only={flowTab} />;

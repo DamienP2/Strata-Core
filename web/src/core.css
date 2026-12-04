@@ -194,11 +194,6 @@
 .core-diag-list li.bad > svg { color: var(--t-red); }
 .core-diag-scroll { overflow-x: auto; }
 .core-diag-table td, .core-diag-table th { white-space: nowrap; font-size: 12px; }
-.core-addr { width: 100%; table-layout: fixed; }
-.core-addr th:nth-child(1), .core-addr th:nth-child(2) { width: 22%; }
-.core-addr td { vertical-align: middle; }
-.core-addr tr.first td { border-top: 1px solid var(--line); }
-.core-addr input { width: 100%; max-width: 240px; height: 30px; font-size: 12px; }
 .core-flow-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-top: 1px solid var(--line); min-height: 40px; }
 .core-flow-addr { flex: 1; min-width: 0; font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-flow-addr a { color: var(--accent-2); text-decoration: none; }
