@@ -65,6 +65,14 @@ pub struct PtpStatus {
     pub sets_clock: bool,
 }
 
+impl PtpStatus {
+    /// A grandmaster is followed and measured (SLAVE, or UNCALIBRATED while measuring only:
+    /// with `free_running`, ptp4l never gets within 10 µs of a grandmaster set by hand).
+    pub fn measuring(&self) -> bool {
+        self.grandmaster.is_some() && self.offset_ns.is_some() && matches!(self.port_state.as_deref(), Some("SLAVE" | "UNCALIBRATED"))
+    }
+}
+
 /// One second of PTP, for the page's graph.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,7 +190,8 @@ impl Watch {
     }
 }
 
-/// A made-up clock (`STRATA_FAKE_CLOCK=ptp`, `ntp` or `none`), to work without one.
+/// A made-up clock (`STRATA_FAKE_CLOCK=ptp`, `ntp`, `drift` or `none`), to work without one.
+/// `drift`: the time follows NTP, and a grandmaster set by hand is measured 26 ms away.
 fn fake() -> Option<String> {
     std::env::var("STRATA_FAKE_CLOCK").ok().map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty())
 }
@@ -193,6 +202,17 @@ fn wobble(scale: f64) -> f64 {
 }
 
 fn fake_ptp(mode: &str, domain: u8) -> PtpStatus {
+    if mode == "drift" {
+        return PtpStatus {
+            running: true,
+            domain,
+            port_state: Some("UNCALIBRATED".into()),
+            grandmaster: Some("0019b7.fffe.461100".into()),
+            offset_ns: Some((-26e6 + wobble(40_000.0)).round()),
+            path_delay_ns: Some((12_000.0 + wobble(3_000.0)).round()),
+            ..PtpStatus::default()
+        };
+    }
     if mode != "ptp" {
         return PtpStatus { domain, message: Some("ptp4l does not answer (is linuxptp installed and running?)".into()), ..PtpStatus::default() };
     }
@@ -221,7 +241,7 @@ fn fake_ntp(mode: &str) -> NtpStatus {
             ptp_ref: Some("selected"),
             ptp_ref_offset_ms: Some(wobble(0.00005)),
         },
-        "ntp" => NtpStatus {
+        "ntp" | "drift" => NtpStatus {
             tool: Some("chronyc".into()),
             synced: Some(true),
             enabled: Some(true),

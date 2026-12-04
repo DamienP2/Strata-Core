@@ -481,6 +481,28 @@ fn look(s: &AppState) -> Vec<Problem> {
                 say("L'heure du serveur est de nouveau synchronisée".into(), "The server time is synchronised again".into()),
             );
         }
+        // L'heure suit le NTP, le PTP est mesuré contre elle : un grandmaster sans GPS, réglé à
+        // la main, dérive. Plus d'une demi-image, et le timecode qu'en tirent les appareils
+        // (ST 2059) n'est plus celui du serveur. Sur 10 s de suite, pour ne pas sonner sur un saut.
+        let measured = cfg.clock.source == hardware::clock::TimeSource::Ntp && !cfg.network.ptp.trim().is_empty() && st.ptp.measuring();
+        if let (true, Some(gap)) = (measured, drift(&s.clock.history(), hardware::clock::half_frame_ns(&cfg))) {
+            let gm = st.ptp.grandmaster.clone().unwrap_or_default();
+            let ms = format!("{:+.1}", gap / 1e6);
+            push(
+                "ptp-offset".into(),
+                "clock",
+                now,
+                false,
+                say(
+                    format!(
+                        "Le grandmaster PTP ({gm}) s'écarte de l'heure du serveur de {} ms (plus d'une demi-image) : recalez son heure",
+                        ms.replace('.', ",")
+                    ),
+                    format!("The PTP grandmaster ({gm}) is {ms} ms away from the server time (more than half a frame): set its time again"),
+                ),
+                say("Le grandmaster PTP est de nouveau à l'heure du serveur".into(), "The PTP grandmaster is back on the server time".into()),
+            );
+        }
     }
 
     if a.restart && crate::health::crashed_before() && !*s.alerts.restart_told.lock().unwrap() {
@@ -513,6 +535,13 @@ fn look(s: &AppState) -> Vec<Problem> {
         );
     }
     out
+}
+
+/// L'écart du grandmaster quand il dépasse `limit` (ns) sur les 10 dernières secondes de
+/// mesure, toutes : la dernière valeur. Moins de 10 s mesurées, ou une seule rentrée : rien.
+fn drift(history: &[hardware::sync::PtpSample], limit: f64) -> Option<f64> {
+    let last: Vec<f64> = history.iter().rev().take(10).map(|p| p.offset_ns).collect::<Option<_>>()?;
+    (last.len() == 10 && last.iter().all(|o| o.abs() > limit)).then(|| last[0])
 }
 
 /// Un tour : ce qui va mal, ce qui est fini, et les messages à envoyer.
@@ -883,6 +912,22 @@ async fn declare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grandmaster_off_by_half_a_frame_for_10_s_is_a_drift() {
+        use hardware::sync::PtpSample;
+        let at = |o: Option<f64>| PtpSample { t: 0, offset_ns: o, path_delay_ns: None, state: None };
+        let half = 20e6;
+        let mut h: Vec<PtpSample> = (0..9).map(|_| at(Some(-25e6))).collect();
+        assert_eq!(drift(&h, half), None, "9 s only");
+        h.push(at(Some(-26e6)));
+        assert_eq!(drift(&h, half), Some(-26e6));
+        h.push(at(Some(1e6)));
+        assert_eq!(drift(&h, half), None, "back within");
+        h.extend((0..10).map(|_| at(Some(30e6))));
+        h[15] = at(None);
+        assert_eq!(drift(&h, half), None, "a hole in the measure");
+    }
 
     #[test]
     fn a_problem_is_told_after_its_delay_then_when_it_is_over() {

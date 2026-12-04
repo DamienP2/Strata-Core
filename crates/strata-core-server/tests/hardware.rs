@@ -255,13 +255,20 @@ async fn hardware_settings_and_what_apps_read() {
     // Rien de changé pour l'heure : rien n'est réécrit.
     let (_, v) = call(&srv.remote, "PUT", "/api/hardware", host, c, Some(cfg.clone())).await;
     assert_eq!(v["clockApplied"], Value::Null);
-    // NTP seulement : plus de PTP, ses fichiers sont retirés.
+    // NTP seulement : le PTP est encore écouté, mesuré contre l'heure du serveur sans la tenir
+    // (horodaté par le système, ptp4l ne touche à rien ; chrony sans le PTP).
     let mut ntp_only = cfg.clone();
     ntp_only["clock"]["source"] = json!("ntp");
+    let (st, _) = call(&srv.remote, "PUT", "/api/hardware", host, c, Some(ntp_only.clone())).await;
+    assert_eq!(st, StatusCode::OK);
+    let ptp4l = std::fs::read_to_string(srv.dir.join("root/etc/strata/ptp4l.conf")).unwrap();
+    assert!(ptp4l.contains("time_stamping           software") && ptp4l.contains("free_running            1"), "{ptp4l}");
+    assert!(!std::fs::read_to_string(srv.dir.join("root/etc/chrony/conf.d/strata.conf")).unwrap().contains("refclock"));
+    // Plus de carte au rôle PTP : ses fichiers sont retirés.
+    ntp_only["network"]["ptp"] = json!("");
     let (st, _) = call(&srv.remote, "PUT", "/api/hardware", host, c, Some(ntp_only)).await;
     assert_eq!(st, StatusCode::OK);
     assert!(!srv.dir.join("root/etc/strata/ptp4l.conf").exists());
-    assert!(!std::fs::read_to_string(srv.dir.join("root/etc/chrony/conf.d/strata.conf")).unwrap().contains("refclock"));
     let mut bad = cfg.clone();
     bad["clock"]["ntpServers"] = json!(["pas un serveur"]);
     let (st, msg) = call(&srv.remote, "PUT", "/api/hardware", host, c, Some(bad)).await;

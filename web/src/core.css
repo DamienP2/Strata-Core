@@ -940,6 +940,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-ptp-guide.fine { stroke: color-mix(in srgb, var(--pvw) 55%, transparent); }
 .core-ptp-guide.norm { stroke: var(--pvw); }
 .core-ptp-guide.limit { stroke: var(--warn); }
+.core-ptp-guide.frame { stroke: var(--t-red); }
 .core-ptp-guide-label { font: 10px var(--font); fill: var(--text-3); }
 .core-ptp-line { stroke: var(--accent); stroke-width: 2; }
 .core-ptp-band { width: 12px !important; height: 8px !important; background: color-mix(in srgb, var(--pvw) 25%, transparent); border: 1px solid var(--pvw); }
@@ -952,6 +953,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-ptp-legend i.fine { border-color: color-mix(in srgb, var(--pvw) 55%, transparent); }
 .core-ptp-legend i.norm { border-color: var(--pvw); }
 .core-ptp-legend i.limit { border-color: var(--warn); }
+.core-ptp-legend i.frame { border-color: var(--t-red); }
 .core-ptp-hints { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-12); }
 .core-ptp-found td { vertical-align: top; }
 .core-ptp-found td .st-badge { margin-left: 6px; }

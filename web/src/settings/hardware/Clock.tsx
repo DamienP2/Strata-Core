@@ -81,6 +81,12 @@ const RATES: { value: TcRate; label: string }[] = [
   { value: '23.98', label: '23,98' },
 ];
 
+/** Une demi-image à la cadence maison, en ns : au-delà, un grandmaster mesuré dérive. */
+export function halfFrameNs(rate: TcRate | undefined): number {
+  const fps = rate === '29.97' ? 30000 / 1001 : rate === '23.98' ? 24000 / 1001 : Number(rate ?? '25') || 25;
+  return 0.5e9 / fps;
+}
+
 function utcText(sec: number) {
   if (sec === 0) return 'UTC';
   const a = Math.abs(sec);
@@ -100,6 +106,8 @@ const CHECK_TEXT: Record<string, string> = {
   noTime: 'The server time is not synchronised',
   timeFromNtp: 'The server time follows NTP ({server})',
   ptpNoInterface: 'No network card has the PTP role (Hardware › Network)',
+  ptpMeasured: 'PTP measured against the server time: the grandmaster {grandmaster} is {offset} away (less than half a frame, {halfFrame})',
+  ptpDrift: 'The grandmaster {grandmaster} is {offset} away from the server time, more than half a frame ({halfFrame}): set its time again',
   ptpNoPhc: '{interface} has no hardware clock: PTP is timestamped by the system, measured only (precision of tens of µs), and the server time keeps NTP',
   twoClockSetters: 'phc2sys and chrony both set the clock: stop phc2sys',
   refLocked: '{card}: REF locked ({format}), outputs genlocked',
@@ -118,6 +126,10 @@ function checkText(c: Check): string {
   if (c.code === 'ptpRejected') {
     const ms = Math.abs(Number(c.params.offsetMs));
     p.offset = !Number.isFinite(ms) ? '—' : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms.toFixed(ms < 10 ? 2 : 0)} ms`;
+  }
+  if (c.code === 'ptpMeasured' || c.code === 'ptpDrift') {
+    p.offset = fmtNs(Number(c.params.offsetMs) * 1e6, true);
+    p.halfFrame = `±${fmtNs(Number(c.params.halfFrameMs) * 1e6)}`;
   }
   if (c.code === 'ptpFallbackNtp' && !c.params.running) return t('ptp4l does not run: the server time comes from NTP ({server})', p);
   return t(CHECK_TEXT[c.code] ?? c.code, p);
@@ -269,13 +281,14 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 const PAD = { l: 58, r: 10, t: 10, b: 20 };
 
 /** Le décalage au maître, centré sur zéro, avec ses repères ; le délai du chemin en dessous. */
-function PtpChart({ samples }: { samples: PtpSample[] }) {
+function PtpChart({ samples, halfFrame }: { samples: PtpSample[]; halfFrame?: number }) {
   const [wrap, W] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const box = useRef<SVGSVGElement>(null);
   const n = samples.length;
   const offs = samples.map((s) => s.offsetNs ?? null);
-  const worst = Math.max(150, ...offs.filter((v): v is number => v != null).map(Math.abs));
+  // Mesuré seulement : l'échelle montre toujours la demi-image.
+  const worst = Math.max(halfFrame ? halfFrame * 1.3 : 150, ...offs.filter((v): v is number => v != null).map(Math.abs));
   const top = nice(worst * 1.15);
   const x = (i: number) => PAD.l + (n <= 1 ? 0 : (i / (n - 1)) * (W - PAD.l - PAD.r));
   const y = (v: number) => PAD.t + (1 - (Math.max(-top, Math.min(top, v)) + top) / (2 * top)) * (H - PAD.t - PAD.b);
@@ -291,15 +304,18 @@ function PtpChart({ samples }: { samples: PtpSample[] }) {
     const px = ((e.clientX - r.left) / r.width) * W;
     setHover(Math.max(0, Math.min(n - 1, Math.round(((px - PAD.l) / (W - PAD.l - PAD.r)) * (n - 1)))));
   };
-  const norm = Math.min(1000, top);
+  const norm = Math.min(halfFrame ?? 1000, top);
+  const guides: { ns: number; label: string; kind: string }[] = halfFrame
+    ? [{ ns: halfFrame, label: t('{v} · half a frame', { v: `±${fmtNs(halfFrame)}` }), kind: 'frame' }]
+    : GUIDES.map((g) => ({ ...g, label: g.kind === 'limit' ? t('±10 µs · lock limit') : g.label }));
   const span = n > 1 ? Math.round((samples[n - 1].t - samples[0].t) / 60000) : 0;
   return (
     <div className="core-chart core-ptp-chart" ref={wrap}>
       <div className="core-chart-head">
-        <span>{t('Offset from the grandmaster')}</span>
+        <span>{halfFrame ? t('Grandmaster against the server time') : t('Offset from the grandmaster')}</span>
         <span className="core-chart-legend">
           <span>
-            <i className="core-ptp-band" /> {t('ST 2110 target (±1 µs)')}
+            <i className="core-ptp-band" /> {halfFrame ? t('Within half a frame') : t('ST 2110 target (±1 µs)')}
           </span>
           {span > 0 && <span className="st-muted">{t('last {n} min', { n: String(span) })}</span>}
         </span>
@@ -314,13 +330,13 @@ function PtpChart({ samples }: { samples: PtpSample[] }) {
             </text>
           </g>
         ))}
-        {GUIDES.filter((g) => g.ns < top).map((g) =>
+        {guides.filter((g) => g.ns < top).map((g) =>
           [g.ns, -g.ns].map((v) => (
             <g key={v}>
               <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className={`core-ptp-guide ${g.kind}`} />
               {v > 0 && (
                 <text x={W - PAD.r - 4} y={y(v) - 4} textAnchor="end" className="core-ptp-guide-label">
-                  {g.kind === 'limit' ? t('±10 µs · lock limit') : g.label}
+                  {g.label}
                 </text>
               )}
             </g>
@@ -703,6 +719,10 @@ export function ClockPage() {
   const internal = c.source === 'ntp' && !draft.cards.some((k) => k.genlock);
   const ptpNic = snap.nics.find((n) => n.name === draft.network.ptp);
   const usePtp = c.source === 'ptp';
+  // L'heure suit le NTP, une carte a le rôle PTP : le grandmaster est mesuré contre elle.
+  const measured = !usePtp && !!draft.network.ptp;
+  const half = halfFrameNs(c.house.rate);
+  const measuring = !!ptp?.grandmaster && (ptp.portState === 'SLAVE' || ptp.portState === 'UNCALIBRATED') && offset != null;
   const line = (label: React.ReactNode, value: React.ReactNode) => (
     <div className="core-line">
       <span>{label}</span>
@@ -710,7 +730,23 @@ export function ClockPage() {
     </div>
   );
   const from = ntp?.source === 'PTP' ? t('PTP') : ntp?.synced ? t('NTP') : t('Not synchronised');
-  const offTone = offset == null ? undefined : Math.abs(offset) <= 1000 ? 'ok' : Math.abs(offset) <= 10000 ? 'warn' : 'bad';
+  const followBadge = measured && measuring ? (
+    Math.abs(offset ?? 0) <= half ? (
+      <Badge tone="ok">{t('Within half a frame')}</Badge>
+    ) : (
+      <Badge tone="bad">{t('More than half a frame')}</Badge>
+    )
+  ) : ptp ? (
+    ptp.locked ? (
+      <Badge tone="ok">{t('Locked')}</Badge>
+    ) : ptp.running ? (
+      <Badge tone="warn">{ptp.portState ?? t('Not locked')}</Badge>
+    ) : (
+      <Badge>{t('Not running')}</Badge>
+    )
+  ) : null;
+  const offTone =
+    offset == null ? undefined : measured ? (Math.abs(offset) <= half ? 'ok' : 'bad') : Math.abs(offset) <= 1000 ? 'ok' : Math.abs(offset) <= 10000 ? 'warn' : 'bad';
   const refChecks = (st?.checks ?? []).filter((x) => x.code.startsWith('ref'));
   const tcChecks = (st?.checks ?? []).filter((x) => x.code.startsWith('input'));
   const mainChecks = (st?.checks ?? []).filter((x) => !x.code.startsWith('ref') && !x.code.startsWith('input'));
@@ -729,11 +765,30 @@ export function ClockPage() {
         <Kpi label={t('Server time')} value={from} tone={ntp?.source === 'PTP' || ntp?.synced ? 'ok' : 'bad'} detail={ntp?.source && ntp.source !== 'PTP' ? ntp.source : ntp?.tool ?? undefined} />
         <Kpi
           label="PTP"
-          value={!usePtp ? t('Not used') : ptp?.locked ? t('Locked') : ptp?.running ? (ptp.portState ?? t('Not locked')) : t('Not running')}
-          tone={!usePtp ? undefined : ptp?.locked ? 'ok' : 'warn'}
-          detail={usePtp ? `${t('Domain')} ${draft.ptp.domain}${ptp?.grandmaster ? ` · ${ptp.grandmaster}` : ''}` : undefined}
+          value={
+            measured
+              ? measuring
+                ? t('Measured')
+                : ptp?.running
+                  ? (ptp.portState ?? t('Not locked'))
+                  : t('Not running')
+              : !usePtp
+                ? t('Not used')
+                : ptp?.locked
+                  ? t('Locked')
+                  : ptp?.running
+                    ? (ptp.portState ?? t('Not locked'))
+                    : t('Not running')
+          }
+          tone={measured ? (measuring ? 'ok' : 'warn') : !usePtp ? undefined : ptp?.locked ? 'ok' : 'warn'}
+          detail={usePtp || measured ? `${t('Domain')} ${draft.ptp.domain}${ptp?.grandmaster ? ` · ${ptp.grandmaster}` : ''}` : undefined}
         />
-        <Kpi label={t('PTP offset')} value={usePtp ? fmtNs(offset, true) : '—'} tone={usePtp ? offTone : undefined} detail={ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : undefined} />
+        <Kpi
+          label={measured ? t('Grandmaster vs server') : t('PTP offset')}
+          value={usePtp || measured ? fmtNs(offset, true) : '—'}
+          tone={usePtp || measured ? offTone : undefined}
+          detail={measured ? t('alert beyond {v}', { v: `±${fmtNs(half)}` }) : ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : undefined}
+        />
         <Kpi label={t('House timecode')} value={firstTc && 'frame' in firstTc ? <LiveTc house={firstTc} className="st-mono" /> : '--:--:--:--'} detail={offsetText} />
       </div>
 
@@ -755,7 +810,11 @@ export function ClockPage() {
           {!usePtp && (
             <div className="core-note core-banner">
               <Info size={15} />
-              <span>{t('The server time follows NTP only: PTP is not used.')}</span>
+              <span>
+                {measured
+                  ? t('The server time follows NTP: PTP is measured against it, without setting it, to see the grandmaster drift. Beyond half a frame ({v}), an alert is sent.', { v: `±${fmtNs(half)}` })
+                  : t('The server time follows NTP only: PTP is not used.')}
+              </span>
               <button type="button" className="st-btn small" onClick={() => editHw((x) => void (x.clock.source = 'ptp'))}>
                 {t('Use PTP')}
               </button>
@@ -770,23 +829,29 @@ export function ClockPage() {
               </button>
             </div>
           )}
-          <Card icon={<Activity size={16} />} title={t('Live follow-up')} actions={ptp ? ptp.locked ? <Badge tone="ok">{t('Locked')}</Badge> : ptp.running ? <Badge tone="warn">{ptp.portState ?? t('Not locked')}</Badge> : <Badge>{t('Not running')}</Badge> : null}>
+          <Card icon={<Activity size={16} />} title={t('Live follow-up')} actions={followBadge}>
             {samples.some((s) => s.offsetNs != null) ? (
-              <PtpChart samples={samples} />
+              <PtpChart samples={samples} halfFrame={measured ? half : undefined} />
             ) : (
               <p className="st-muted core-note">
-                {!usePtp || !draft.network.ptp
+                {!draft.network.ptp
                   ? t('The graph starts once PTP is set up.')
                   : ptp?.running
                     ? t('ptp4l runs but follows no master yet ({state}): look for the grandmaster on the network below, and check its domain and intervals.', { state: ptp.portState ?? '—' })
                     : t('ptp4l does not answer (is linuxptp installed and running?)')}
               </p>
             )}
-            <div className="core-ptp-legend st-muted">
-              <span><i className="fine" /> {t('±100 ns: excellent (hardware timestamps, quiet network)')}</span>
-              <span><i className="norm" /> {t('±1 µs: the ST 2059 / ST 2110 target for media')}</span>
-              <span><i className="limit" /> {t('±10 µs: beyond, PTP is not considered locked')}</span>
-            </div>
+            {measured ? (
+              <div className="core-ptp-legend st-muted">
+                <span><i className="frame" /> {t('{v}: half a frame at the house rate; beyond, the timecodes taken from PTP are no longer the server ones, and an alert is sent', { v: `±${fmtNs(half)}` })}</span>
+              </div>
+            ) : (
+              <div className="core-ptp-legend st-muted">
+                <span><i className="fine" /> {t('±100 ns: excellent (hardware timestamps, quiet network)')}</span>
+                <span><i className="norm" /> {t('±1 µs: the ST 2059 / ST 2110 target for media')}</span>
+                <span><i className="limit" /> {t('±10 µs: beyond, PTP is not considered locked')}</span>
+              </div>
+            )}
           </Card>
           <div className="core-cols">
             <Card icon={<Network size={16} />} title={t('State')}>

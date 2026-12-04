@@ -1680,7 +1680,8 @@ pub fn start_ptp_sampler(s: &Shared) {
     let s = s.clone();
     let _ = std::thread::Builder::new().name("ptp-sampler".into()).spawn(move || loop {
         let cfg = HardwareConfig::load(&s.data_dir);
-        if cfg.clock.source == clock::TimeSource::Ptp && !cfg.network.ptp.trim().is_empty() {
+        // PTP source de l'heure, ou seulement mesuré contre elle : dès qu'une carte a le rôle PTP.
+        if !cfg.network.ptp.trim().is_empty() {
             s.clock.sample(cfg.ptp.domain);
         } else {
             s.clock.forget_history();

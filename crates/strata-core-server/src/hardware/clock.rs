@@ -129,14 +129,19 @@ WantedBy=multi-user.target\n";
 pub fn files(cfg: &HardwareConfig) -> SystemFiles {
     let c = &cfg.clock;
     let p = &cfg.ptp;
-    let iface = Some(cfg.network.ptp.trim()).filter(|i| !i.is_empty() && c.source == TimeSource::Ptp).map(str::to_string);
+    // Dès qu'une carte a le rôle PTP, le PTP est écouté : il tient l'heure (source PTP), ou il est
+    // seulement mesuré contre l'heure du serveur (source NTP), pour voir un grandmaster qui dérive.
+    let iface = Some(cfg.network.ptp.trim()).filter(|i| !i.is_empty()).map(str::to_string);
     let phc = iface.as_deref().and_then(net::phc_of);
+    let leads = c.source == TimeSource::Ptp;
     // L'horodatage : par la carte (sa propre horloge) quand elle en a une, sinon par le système.
-    let hardware = match p.timestamping {
-        super::PtpStamping::Hardware => true,
-        super::PtpStamping::Software => false,
-        super::PtpStamping::Auto => phc.is_some(),
-    };
+    // Mesuré seulement : toujours par le système, l'horloge comparée est alors celle du serveur.
+    let hardware = leads
+        && match p.timestamping {
+            super::PtpStamping::Hardware => true,
+            super::PtpStamping::Software => false,
+            super::PtpStamping::Auto => phc.is_some(),
+        };
     let mut chrony = String::from(
         "# Strata Core : l'heure du serveur (Réglages › Matériel › Horloge).\n# Écrit par le Core : modifiez les réglages plutôt que ce fichier.\n",
     );
@@ -147,6 +152,7 @@ pub fn files(cfg: &HardwareConfig) -> SystemFiles {
                 p.domain, p.tai_offset, p.tai_offset
             ));
         }
+        (Some(i), _) if !leads => chrony.push_str(&format!("\n# PTP : écouté sur {i} et mesuré contre l'heure du serveur, il ne la tient pas.\n")),
         (Some(i), _) if !hardware => {
             chrony.push_str(&format!("\n# PTP : horodaté par le système sur {i} (pas d'horloge sur la carte) : il est mesuré, il ne tient pas l'heure.\n"))
         }
@@ -215,6 +221,13 @@ fn ptp4l_conf(p: &super::PtpSettings, iface: &str, hardware: bool) -> String {
     }
     s.push_str(&format!("\n[{iface}]\n"));
     s
+}
+
+/// Une demi-image à la cadence maison, en nanosecondes : l'écart au-delà duquel un timecode
+/// tiré du PTP n'est plus celui de l'heure du serveur.
+pub fn half_frame_ns(cfg: &HardwareConfig) -> f64 {
+    let (num, den) = cfg.clock.house.rate.ratio();
+    0.5e9 * den as f64 / num as f64
 }
 
 /// La version de linuxptp installée (`4.0`), lue une fois.
@@ -478,6 +491,13 @@ pub fn checks(
                 out.push(check("timeFromNtp", Ok, json!({"server": st.ntp.source, "offsetMs": st.ntp.offset_ms})));
             } else {
                 out.push(check("noTime", Bad, json!({})));
+            }
+            // Le PTP mesuré contre cette heure : un grandmaster réglé à la main dérive.
+            // (« locked » ne vaut pas ici : il demande moins de 10 µs, la mesure peut être en ms.)
+            if let (false, true, Some(o)) = (ptp_iface.is_empty(), st.ptp.measuring(), st.ptp.offset_ns) {
+                let half = half_frame_ns(cfg);
+                let params = json!({"grandmaster": st.ptp.grandmaster, "offsetMs": o / 1e6, "halfFrameMs": half / 1e6});
+                out.push(if o.abs() > half { check("ptpDrift", Warn, params) } else { check("ptpMeasured", Ok, params) });
             }
         }
     }
