@@ -789,6 +789,23 @@ impl GrainGrid {
     }
 }
 
+/// Où poser une trame (ou une image) reçue : son index MXL (None : à la suite, à l'heure), et si
+/// elle est sautée. `stamped` : l'index de son horodatage ; `last` : le dernier grain écrit ;
+/// `per_second` : les grains d'une seconde.
+///
+/// La trame du bas d'une image entrelacée va juste après celle du haut, quel que soit son
+/// horodatage : bien des émetteurs donnent aux deux trames celui de l'image, et elle tomberait
+/// sinon sur la place de la première (sautée comme « en retard » : une trame sur deux perdue, plus
+/// aucune image entière). Une image dont la place est déjà passée (le flux écrit trop loin, une
+/// surcharge) est sautée : le flux se recale après une image figée au lieu de rester décalé.
+fn place(second: bool, stamped: Option<u64>, last: Option<u64>, per_second: u64) -> (Option<u64>, bool) {
+    if second {
+        return (last.filter(|l| l % 2 == 0).map(|l| l + 1), false);
+    }
+    let passed = matches!((stamped, last), (Some(a), Some(l)) if a <= l && l - a <= per_second);
+    (stamped, passed)
+}
+
 /// Son reçu : MTL → flux audio MXL `2110/<flux>`.
 fn receive_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     // À la réception, tout type de charge est accepté : l'adresse et le port suffisent.
@@ -1115,14 +1132,13 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
                 if fr.complete {
                     // Le grain de son horodatage (l'instant où l'image a été prise) ; sinon celui
                     // de son arrivée.
-                    let at = clock.ticks(fr.timestamp as u32, w.tai_ticks(90_000)).map(|t| grid.index(t, 90_000, num, den));
-                    // Sa place déjà passée (le flux a été écrit trop loin, une surcharge) : sautée,
-                    // le flux se recale après une image figée au lieu de rester décalé.
-                    let passed = matches!((at, w.last_index()), (Some(a), Some(l)) if a <= l && l - a <= num / den);
+                    let second = video.interlaced && fr.second_field;
+                    let stamped = if second { None } else { clock.ticks(fr.timestamp as u32, w.tai_ticks(90_000)).map(|t| grid.index(t, 90_000, num, den)) };
+                    let (at, passed) = place(second, stamped, w.last_index(), num / den.max(1));
                     if passed {
                         skipped += 1;
                     } else {
-                        w.write_grain_v210_at(fr.data, fr.linesize, video.interlaced && fr.second_field, at)?;
+                        w.write_grain_v210_at(fr.data, fr.linesize, second, at)?;
                     }
                     frames += 1;
                 } else {
@@ -1332,6 +1348,21 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bottom_field_follows_the_top_one_whatever_its_stamp() {
+        // 1080i50 (50 trames/s) : la trame du haut posée en 1000 ; celle du bas, avec le même
+        // horodatage (celui de l'image), va en 1001, jamais sautée.
+        assert_eq!(place(false, Some(1000), Some(998), 50), (Some(1000), false));
+        assert_eq!(place(true, None, Some(1000), 50), (Some(1001), false));
+        // La trame du haut manquait (le dernier écrit est impair) : à la suite, à l'heure.
+        assert_eq!(place(true, None, Some(1001), 50), (None, false));
+        // Une image dont la place est passée : sautée ; plus d'une seconde en arrière : reposée.
+        assert_eq!(place(false, Some(1000), Some(1001), 50), (Some(1000), true));
+        assert_eq!(place(false, Some(900), Some(1001), 50), (Some(900), false));
+        // Sans horodatage utilisable : à la suite.
+        assert_eq!(place(false, None, Some(1001), 50), (None, false));
+    }
 
     #[test]
     fn a_sender_off_the_grid_lands_one_grain_after_the_other() {
