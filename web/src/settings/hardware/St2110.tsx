@@ -107,9 +107,14 @@ function bppLabel(bpp: number, format: string) {
   return `${bpp} bpp · ${ratio} · ${Math.round((w * h * fps * bpp) / 1e6)} Mb/s`;
 }
 
+/** Reçu, vidéo non compressée, sans format réglé : le Core le lit dans les paquets. */
+function detects(f: Flow): boolean {
+  return f.direction === 'input' && f.essence === 'video' && f.codec !== 'jpegxs' && !f.format;
+}
+
 function formatOf(f: Flow, house: string): string {
   if (f.essence === 'audio') return t('{n} ch · L{b} · {p} ms', { n: f.channels ?? 2, b: f.bits ?? 24, p: (f.ptimeUs ?? 1000) / 1000 });
-  return f.format || house;
+  return f.format || (detects(f) ? t('automatic format') : house);
 }
 
 // ---------- La page ----------
@@ -293,12 +298,16 @@ function GroupCard({
   const lostForGood = states.map((s, i) => rising(`${flows[i].id}/unrecovered`, s?.unrecovered ?? 0)).some(Boolean);
   const oneLeg = redundant && flows.some((f, i) => f.blue && states[i]?.state === 'running' && (states[i]?.legs ?? []).some((l) => l.packets === 0));
   const errors = states.filter((s) => s?.state === 'error');
+  // Des paquets arrivent, leur format est en cours de lecture.
+  const reading = input && flows.some((f, i) => detects(f) && states[i]?.state === 'opening' && (states[i]?.packets ?? 0) > 0);
   const badge = waiting || unplugged ? (
     <Badge tone="warn">{t('Not connected')}</Badge>
   ) : !on ? (
     <Badge>{t('Off')}</Badge>
   ) : errors.length ? (
     <Badge tone="bad">{t('Error')}</Badge>
+  ) : reading ? (
+    <Badge tone="warn">{t('Reading the format…')}</Badge>
   ) : running === 0 ? (
     <Badge tone="warn">{input ? t('Nothing received') : t('Black and silence')}</Badge>
   ) : lostForGood ? (
@@ -603,7 +612,8 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
   const head = existing[0];
   const input = dir === 'input';
   const [name, setName] = useState(head?.name ?? '');
-  const [enabled, setEnabled] = useState(head ? existing.some((f) => f.enabled !== false) || existing.every(unset) : false);
+  // Allumé ou coupé sur la carte du flux, pas ici : un flux créé reste coupé.
+  const enabled = head ? existing.some((f) => f.enabled !== false) || existing.every(unset) : false;
   const [format, setFormat] = useState(existing.find((f) => f.essence === 'video')?.format ?? head?.format ?? '');
   const [port, setPort] = useState(head?.port ?? 1);
   const [pacing, setPacing] = useState<NonNullable<Flow['pacing']>>(existing.find((f) => f.essence === 'video')?.pacing ?? '');
@@ -733,7 +743,8 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
     });
     onClose();
   };
-  const formats = [{ value: '', label: t('Default format') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
+  // Reçu : lu dans les paquets si on ne le règle pas (le JPEG XS ne s'y lit pas).
+  const formats = [{ value: '', label: codec === 'jpegxs' ? t('Default format') : t('Automatic') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
   return (
     <Modal
       wide
@@ -756,9 +767,15 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
         <Field label={t('Name')}>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={input ? 'CAM 3 — Plateau' : 'PGM 2'} />
         </Field>
-        <Field label={t('Video format')} group>
-          <Dropdown value={format} options={formats} onChange={setFormat} />
-        </Field>
+        {input ? (
+          <Field label={t('Video format')} group>
+            <Dropdown value={format} options={formats} onChange={setFormat} />
+          </Field>
+        ) : (
+          <Field label={t('Video format')}>
+            <input value={format ? t('{format} · follows what is sent', { format }) : t('Follows what is sent')} readOnly disabled />
+          </Field>
+        )}
       </FieldGrid>
       {videos > 0 && jpegxsOffered && (
         <FieldGrid two>
@@ -779,14 +796,13 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
           )}
         </FieldGrid>
       )}
-      <FieldGrid two>
-        <Switch checked={enabled} onChange={setEnabled} label={input ? t('Received by the Core') : t('Sent by the Core')} />
-        {!redundant && (
+      {!redundant && (
+        <FieldGrid two>
           <Field label={t('Media port')} group>
             <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
           </Field>
-        )}
-      </FieldGrid>
+        </FieldGrid>
+      )}
       <div className="core-ess-tools">
         {input && (
           <button type="button" className="st-btn small" onClick={() => setSdp('')}>

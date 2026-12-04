@@ -160,7 +160,14 @@ impl Meter {
 
 /// Évalue les ports média maintenant (bloquant : lit sysfs).
 pub fn evaluate(s: &AppState) -> Capacity {
-    let cfg = HardwareConfig::load(&s.data_dir);
+    let mut cfg = HardwareConfig::load(&s.data_dir);
+    // Un flux reçu dont le format est cherché dans les paquets : compté à celui trouvé (sinon, au
+    // format par défaut).
+    for f in cfg.flows.iter_mut().filter(|f| f.detects()) {
+        if let Some(found) = s.st2110.status_of(&f.id).and_then(|st| st.format).filter(|n| super::parse_format(n).is_some()) {
+            f.format = found;
+        }
+    }
     let r = &cfg.network;
     let redundant = r.media_mode == MediaMode::Redundant;
     let nics = net::nics();

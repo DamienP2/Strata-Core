@@ -254,6 +254,13 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
   vides quand l'appli n'écrit pas. `io` de `/api/hardware/flows` dit ce qui passe (paquets reçus,
   perdus, et par réseau rouge / bleu). Réglé sur « Non », les applis reçoivent et envoient
   elles-mêmes, comme avant.
+- **Format des flux ST 2110** : un flux vidéo reçu sans `format` le lit dans ses paquets (720,
+  1080, 2160 ou 4320 lignes, sur le premier réseau ; pas la définition standard ni le JPEG XS,
+  qui gardent un format choisi) et le relit quand la source en change : `io.format` de
+  `/api/hardware/flows` dit le format trouvé. Un flux connecté par NMOS garde celui de son SDP.
+  Un flux envoyé suit ce qu'on lui écrit : quand l'appli (ou la source choisie) écrit `mxlFlow`
+  dans un autre format, le Core rouvre le flux à ce format, son SDP et sa ressource NMOS avec ;
+  rien n'est à régler. Tant que rien n'est écrit, il garde son dernier format.
 - **JPEG XS (ST 2110-22)** : un flux vidéo peut être compressé (`codec: "jpegxs"`, `bpp` : bits par
   pixel, 4 par défaut, soit 5:1 environ). Rien ne change pour l'appli : le flux MXL reste en v210,
   le Core code et décode (greffon SVT-JPEG-XS de MTL). Proposé si la fonction est active.

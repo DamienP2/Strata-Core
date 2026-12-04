@@ -169,6 +169,9 @@ struct FlowPlan {
     pacing: strata_mtl::Pacing,
     /// Vidéo JPEG XS (ST 2110-22) : ses bits par pixel.
     jpegxs: Option<f32>,
+    /// Reçu, sans format réglé : cherché dans les paquets (`Kind::Video` n'est alors que le
+    /// format par défaut).
+    detect: bool,
     /// Envoyé en IPMX : ses rapports RTCP.
     ipmx: Option<IpmxPlan>,
     /// Envoyé : l'avance de l'envoi sur l'instant du contenu (la même pour tous les flux).
@@ -228,7 +231,13 @@ pub struct Engine {
     status: Arc<Mutex<HashMap<String, IoStatus>>>,
     /// Pourquoi rien ne tourne (bibliothèque absente, ports mal réglés…).
     problem: Mutex<Option<String>>,
+    /// À appeler quand un flux envoyé voit sa source changer de format : les réglages sont revus
+    /// sans attendre (le flux suit sa source).
+    kick: Mutex<Option<Kick>>,
 }
+
+/// Demande une révision des réglages (voir `Engine::kick`).
+pub type Kick = Arc<dyn Fn() + Send + Sync>;
 
 /// Le nom d'un port pour MTL, son adresse et son masque.
 fn port_of(io: MediaIo, iface: &str, address: &str) -> Result<(String, Pmd, Ipv4Addr, Ipv4Addr), String> {
@@ -477,6 +486,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
             kind,
             pacing: f.mtl_pacing(),
             jpegxs: f.jpegxs(),
+            detect: f.detects(),
             ipmx: ipmx_plan,
             lead_ns,
             tai_offset: cfg.ptp.tai_offset,
@@ -486,6 +496,10 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
 }
 
 impl Engine {
+    pub fn set_kick(&self, kick: Kick) {
+        *self.kick.lock().unwrap() = Some(kick);
+    }
+
     /// Tient MTL en accord avec les réglages (bloquant ; rouvre tout quand ils changent).
     /// `ipmx` : l'horloge de référence (`ts-refclk`) quand IPMX est actif.
     pub fn apply(&self, cfg: &HardwareConfig, mtl_loaded: Result<(), String>, mxl: Option<Arc<Mxl>>, ipmx: Option<String>) {
@@ -627,7 +641,8 @@ impl Engine {
         let new: Vec<&FlowPlan> = plan.flows.iter().filter(|p| !r.flows.contains_key(&p.id)).collect();
         for f in new {
             let stop = Arc::new(AtomicBool::new(false));
-            if let Some(thread) = spawn_flow(f, &r.mtl, &mxl, &stop, &self.status) {
+            let kick = self.kick.lock().unwrap().clone();
+            if let Some(thread) = spawn_flow(f, &r.mtl, &mxl, &stop, &self.status, kick) {
                 r.flows.insert(f.id.clone(), FlowRun { plan: f.clone(), stop, thread, started: Instant::now() });
             }
         }
@@ -1113,7 +1128,14 @@ fn halt(r: Running) {
 }
 
 /// Lance le fil d'un flux.
-fn spawn_flow(f: &FlowPlan, mtl: &Arc<Mtl>, mxl: &Arc<Mxl>, stop: &Arc<AtomicBool>, status: &Arc<Mutex<HashMap<String, IoStatus>>>) -> Option<JoinHandle<()>> {
+fn spawn_flow(
+    f: &FlowPlan,
+    mtl: &Arc<Mtl>,
+    mxl: &Arc<Mxl>,
+    stop: &Arc<AtomicBool>,
+    status: &Arc<Mutex<HashMap<String, IoStatus>>>,
+    kick: Option<Kick>,
+) -> Option<JoinHandle<()>> {
     let (f, mtl, mxl, stop, status) = (f.clone(), mtl.clone(), mxl.clone(), stop.clone(), status.clone());
     let name = format!("2110-{}", f.id);
     std::thread::Builder::new()
@@ -1123,7 +1145,7 @@ fn spawn_flow(f: &FlowPlan, mtl: &Arc<Mtl>, mxl: &Arc<Mxl>, stop: &Arc<AtomicBoo
             let set = |s: &dyn Fn(&mut IoStatus)| s(status.lock().unwrap().entry(f.id.clone()).or_default());
             let r = match (&f.kind, f.input) {
                 (Kind::Video(v), true) => receive(&f, v, &mtl, &mxl, &stop, &set),
-                (Kind::Video(v), false) => send(&f, v, &mtl, &mxl, &stop, &set),
+                (Kind::Video(v), false) => send(&f, v, &mtl, &mxl, &stop, &set, kick.as_ref()),
                 (Kind::Audio(a), true) => receive_audio(&f, a, &mtl, &mxl, &stop, &set),
                 (Kind::Audio(a), false) => send_audio(&f, a, &mtl, &mxl, &stop, &set),
                 (Kind::Data(v), true) => receive_data(&f, v, &mtl, &mxl, &stop, &set),
@@ -1166,15 +1188,172 @@ fn mxl_video(v: &strata_mtl::Video) -> strata_mxl::Video {
     strata_mxl::Video { width: v.width, height: v.height, rate: v.rate, interlaced: v.interlaced }
 }
 
-/// Reçu : MTL → flux MXL `2110/<flux>`.
+/// Combien de temps des paquets peuvent arriver sans format reconnu (détection) ou sans image
+/// entière (réception au format détecté) avant de chercher le format de nouveau.
+const DETECT_AGAIN: Duration = Duration::from_secs(3);
+/// Le nombre d'images de suite à une autre cadence que celle du format détecté avant de le
+/// chercher de nouveau (2 s à 50 images/s).
+const OTHER_RATE: u32 = 100;
+
+/// Pourquoi une réception au format détecté s'est arrêtée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// Arrêtée par le Core.
+    Stopped,
+    /// Des paquets arrivent sans plus faire d'image entière : la source a changé de taille ou de
+    /// balayage.
+    NoPicture,
+    /// Les images arrivent à une autre cadence.
+    OtherRate,
+}
+
+/// L'écart entre les horodatages RTP de deux images de suite, comparé à celui du format : une
+/// source passée à une autre cadence (1080p50 → 1080p25, la même taille : MTL continue à rendre
+/// des images) se voit à un écart constant, différent de l'attendu.
+struct RateWatch {
+    expected: u32,
+    prev: Option<u32>,
+    /// L'autre écart vu, et depuis combien d'images de suite.
+    other: Option<(u32, u32)>,
+}
+
+impl RateWatch {
+    /// `fields` : images (ou trames) par seconde, en fraction.
+    fn new((num, den): (u64, u64)) -> RateWatch {
+        RateWatch { expected: (90_000 * den / num.max(1)) as u32, prev: None, other: None }
+    }
+
+    /// Une image entière, d'horodatage `rtp` : true quand la cadence a changé pour de bon.
+    fn changed(&mut self, rtp: u32) -> bool {
+        let Some(prev) = self.prev.replace(rtp) else { return false };
+        let d = rtp.wrapping_sub(prev);
+        // À 2 % près, c'est la cadence du format (24 et 25 images/s diffèrent de 4 %).
+        if d.abs_diff(self.expected) <= self.expected / 50 {
+            self.other = None;
+            return false;
+        }
+        // Une autre cadence donne le même écart d'image en image (à 1 % près) ; une image perdue
+        // le double une fois, des horodatages irréguliers varient.
+        self.other = match self.other {
+            Some((o, n)) if d.abs_diff(o) <= o / 100 => Some((o, n + 1)),
+            _ => Some((d, 1)),
+        };
+        self.other.is_some_and(|(_, n)| n >= OTHER_RATE)
+    }
+}
+
+/// Cherche le format du flux dans ses paquets (MTL). None : arrêté avant de l'avoir trouvé.
+fn detect(f: &FlowPlan, mtl: &Mtl, stop: &AtomicBool, set: Setter) -> Result<Option<strata_mtl::Video>, String> {
+    // Dit une fois : ensuite, l'erreur reste affichée tant que le format n'est pas trouvé.
+    let mut unknown = false;
+    while !stop.load(Ordering::Relaxed) {
+        let det = mtl.detect(&f.name, &legs(f), f.payload_type)?;
+        let mut first: Option<Instant> = None;
+        let mut tick = Instant::now();
+        let mut seen = 0u64;
+        while !stop.load(Ordering::Relaxed) {
+            if let Some(v) = det.found() {
+                tracing::info!("ST 2110 {}: {} found in its packets", f.name, format_name(&v));
+                return Ok(Some(v));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            if tick.elapsed() < Duration::from_millis(500) {
+                continue;
+            }
+            tick = Instant::now();
+            let st = det.stats();
+            let arriving = st.received > seen;
+            seen = st.received;
+            if arriving && first.is_none() {
+                first = Some(Instant::now());
+            }
+            if !arriving {
+                first = None;
+            }
+            let late = first.is_some_and(|t| t.elapsed() >= DETECT_AGAIN);
+            if late && !unknown {
+                unknown = true;
+                tracing::warn!("ST 2110 {}: packets arrive but their format is not recognised ({} received)", f.name, st.received);
+            }
+            let n = f.legs.len();
+            set(&|s| {
+                s.count(st, n);
+                if unknown {
+                    s.state = IoState::Error;
+                    s.error = Some(
+                        "the format of this flow cannot be read from its packets (standard definition, an unusual size, or nothing on the first leg): choose its format in the flow's settings"
+                            .into(),
+                    );
+                } else {
+                    s.state = if arriving { IoState::Opening } else { IoState::Idle };
+                    s.error = None;
+                }
+            });
+            // MTL ne cherche plus après un échec sur la taille : une nouvelle recherche.
+            if late {
+                break;
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Reçu : MTL → flux MXL `2110/<flux>`. Sans format réglé, il est cherché dans les paquets, et
+/// cherché de nouveau quand la source en change.
 fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
+    // Le flux MXL, gardé d'une recherche à l'autre tant que le format reste le même (ses lecteurs
+    // ne voient rien).
+    let mut kept: Option<(strata_mtl::Video, strata_mxl::VideoWriter)> = None;
+    if !f.detect {
+        return receive_as(f, video, mtl, mxl, stop, set, &mut kept, false).map(|_| ());
+    }
+    // La cadence est surveillée, sauf juste après une recherche pour cadence qui a rendu le même
+    // format (des horodatages irréguliers : pas de recherche en boucle).
+    let mut watch_rate = true;
+    while !stop.load(Ordering::Relaxed) {
+        let Some(v) = detect(f, mtl, stop, set)? else { break };
+        let same = kept.as_ref().is_some_and(|(k, _)| *k == v);
+        let ended = receive_as(f, &v, mtl, mxl, stop, set, &mut kept, watch_rate || !same)?;
+        if ended != Ended::Stopped {
+            tracing::info!(
+                "ST 2110 {}: {}, looking for its format again",
+                f.name,
+                if ended == Ended::OtherRate { "the pictures come at another rate" } else { "packets arrive but no whole picture" }
+            );
+        }
+        watch_rate = ended != Ended::OtherRate;
+    }
+    Ok(())
+}
+
+/// Reçoit au format `video`. `kept` : le flux MXL d'avant, repris s'il est à ce format, et rendu
+/// en sortant. Avec la détection (`FlowPlan::detect`), sort quand la source semble avoir changé
+/// de format (`watch_rate` : aussi sur une autre cadence).
+#[allow(clippy::too_many_arguments)]
+fn receive_as(
+    f: &FlowPlan,
+    video: &strata_mtl::Video,
+    mtl: &Mtl,
+    mxl: &Mxl,
+    stop: &AtomicBool,
+    set: Setter,
+    kept: &mut Option<(strata_mtl::Video, strata_mxl::VideoWriter)>,
+    watch_rate: bool,
+) -> Result<Ended, String> {
     // JPEG XS : décodé par le greffon, rendu en v210 comme le non compressé.
     let mut rx: Box<dyn strata_mtl::VideoRx> = match f.jpegxs {
         Some(_) => Box::new(mtl.rx22(&f.name, &legs(f), f.payload_type, video)?),
         None => Box::new(mtl.rx(&f.name, &legs(f), f.payload_type, video)?),
     };
     let id = strata_mxl::flow_id(&format!("2110/{}", f.id));
-    let mut w = mxl.video_writer(id, &f.name, &mxl_video(video))?;
+    let mut w = match kept.take() {
+        Some((v, w)) if v == *video => w,
+        // L'ancien flux (un autre format) fermé avant d'être recréé.
+        old => {
+            drop(old);
+            mxl.video_writer(id, &f.name, &mxl_video(video))?
+        }
+    };
     set(&|s| s.format = Some(format_name(video)));
     tracing::info!("ST 2110 {}: receiving {} (PT {}) from {}", f.name, format_name(video), f.payload_type, legs_text(f));
     let started = Instant::now();
@@ -1183,6 +1362,10 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
     let (mut frames, mut incomplete, mut skipped) = (0u64, 0u64, 0u64);
     let mut clock = RtpTime::new(90_000);
     let mut placer = Placer::new(video.interlaced, w.grain_rate());
+    let mut rate = RateWatch::new((video.rate.0 as u64 * if video.interlaced { 2 } else { 1 }, video.rate.1.max(1) as u64));
+    // La dernière image entière : quand, et les paquets reçus alors.
+    let mut whole = (Instant::now(), 0u64, 0u64);
+    let mut ended = Ended::Stopped;
     while !stop.load(Ordering::Relaxed) {
         let got = match rx.next_frame() {
             Some(fr) => {
@@ -1191,6 +1374,10 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
                     // Le grain de son horodatage (l'instant où l'image a été prise) ; sinon celui
                     // de son arrivée. La trame du bas suit celle du haut.
                     let rtp = fr.timestamp as u32;
+                    if f.detect && watch_rate && rate.changed(rtp) {
+                        ended = Ended::OtherRate;
+                        break;
+                    }
                     let at = if second { None } else { clock.ticks(rtp, w.tai_ticks(90_000)) };
                     match placer.place(second, rtp, at, w.last_index()) {
                         Place::At(at) => {
@@ -1227,6 +1414,13 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
                     st.frames_incomplete.max(incomplete)
                 );
             }
+            // Au format détecté : des paquets arrivent toujours, sans image entière depuis un
+            // moment (la source a changé de taille ou de balayage).
+            if frames > whole.1 {
+                whole = (Instant::now(), frames, st.received);
+            } else if f.detect && whole.0.elapsed() >= DETECT_AGAIN && st.received > whole.2 + 500 {
+                ended = Ended::NoPicture;
+            }
             let (late, range) = (clock.late_us(), clock.take_range_us());
             set(&|s| {
                 s.state = if got { IoState::Running } else { IoState::Idle };
@@ -1238,14 +1432,19 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
                 s.error = None;
             });
             last = Instant::now();
+            if ended != Ended::Stopped {
+                break;
+            }
         }
     }
-    Ok(())
+    drop(rx);
+    *kept = Some((*video, w));
+    Ok(ended)
 }
 
 /// Envoyé : flux MXL `2110/<flux>` (écrit par l'appli) ou celui du flux du serveur réglé
 /// (`FlowPlan::mxl`) → MTL ; du noir quand rien n'arrive.
-fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
+fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter, kick: Option<&Kick>) -> Result<(), String> {
     // JPEG XS : l'image v210 est convertie et codée par le greffon en l'envoyant.
     let mut tx: Box<dyn strata_mtl::VideoTx> = match f.jpegxs {
         // Chaque image part à l'instant de son horodatage (son instant dans MXL + l'avance).
@@ -1293,17 +1492,34 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
             }
         }
     };
+    // Le format de la source que ce flux va suivre (les réglages sont revus, le flux se rouvre).
+    let mut following: Option<strata_mxl::Video> = None;
     while !stop.load(Ordering::Relaxed) {
-        // Le flux de l'appli : pris s'il a la taille du flux envoyé (la cadence de l'appli peut
-        // différer : on envoie sa dernière image à la cadence du flux).
+        // La source à un autre format que le flux : le flux la suit (ses réglages changent, il se
+        // rouvre à ce format). D'ici là, ou pour un format que le ST 2110 du Core n'envoie pas :
+        // sa dernière image à la cadence du flux si la taille est la même, du noir sinon.
         let mut mismatch = None;
+        let mut reopening = false;
         // Rouvert quand l'appli recrée son flux à un autre format.
-        if let Some(r) = follow.reader(mxl).filter(|r| (r.video.width, r.video.height) != (v.width, v.height)) {
-            mismatch = Some(format!(
-                "the app writes {}, the flow is set to {}",
-                format_name(&strata_mtl::Video { width: r.video.width, height: r.video.height, rate: r.video.rate, interlaced: r.video.interlaced }),
-                format_name(&v)
-            ));
+        if let Some(r) = follow.reader(mxl).filter(|r| r.video != mxl_video(&v)) {
+            let theirs = r.video;
+            if super::followable(&theirs).is_some() {
+                reopening = true;
+                if following != Some(theirs) {
+                    following = Some(theirs);
+                    if let Some(k) = kick {
+                        k();
+                    }
+                }
+            }
+            if (theirs.width, theirs.height) != (v.width, v.height) {
+                mismatch = Some(format!(
+                    "the source is {}×{} ({}), which this flow cannot send",
+                    theirs.width,
+                    theirs.height,
+                    format_name(&strata_mtl::Video { width: theirs.width, height: theirs.height, rate: theirs.rate, interlaced: theirs.interlaced })
+                ));
+            }
         }
         let Some(mut out) = tx.next_frame() else { continue };
         let ls = out.linesize;
@@ -1399,9 +1615,16 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
             tick = Instant::now();
             let on = live;
             set(&|s| {
-                s.state = if on { IoState::Running } else { IoState::Idle };
+                s.state = if reopening {
+                    IoState::Opening
+                } else if on {
+                    IoState::Running
+                } else {
+                    IoState::Idle
+                };
                 s.frames = frames;
-                s.error = mismatch.clone().or_else(|| clock.error.clone());
+                // Sur le point de se rouvrir au format de sa source : pas une erreur.
+                s.error = mismatch.clone().filter(|_| !reopening).or_else(|| clock.error.clone());
             });
         }
     }
@@ -1596,6 +1819,33 @@ mod tests {
             last = grid.index(base + k * 1800 + 850, 90_000, 50, 1);
         }
         assert!(last == a + 99 || last == a + 100, "{a} {last}");
+    }
+
+    #[test]
+    fn a_source_gone_to_another_rate_is_noticed() {
+        // 1080p50 : 1800 ticks entre deux images.
+        let mut w = RateWatch::new((50, 1));
+        let mut t = 1_000u32;
+        let mut step = |w: &mut RateWatch, d: u32| {
+            t = t.wrapping_add(d);
+            w.changed(t)
+        };
+        // À sa cadence, avec une image perdue de temps en temps : rien.
+        for k in 0..500 {
+            assert!(!step(&mut w, if k % 50 == 7 { 3600 } else { 1800 }));
+        }
+        // Des horodatages irréguliers (un émetteur logiciel) : rien non plus.
+        for k in 0..500u32 {
+            assert!(!step(&mut w, [900, 2700, 4000, 1800][(k % 4) as usize]));
+            assert!(!step(&mut w, 1700 + (k * 37) % 200));
+        }
+        assert!(!step(&mut w, 1800));
+        // Passée à 25 images/s : vu au bout de 100 images de suite.
+        let seen = (0..200).position(|_| step(&mut w, 3600));
+        assert_eq!(seen, Some(OTHER_RATE as usize - 1));
+        // En 1080i50 (50 trames/s), une source passée en 59,94.
+        let mut w = RateWatch::new((50, 1));
+        assert_eq!((0..200).position(|_| step(&mut w, 1501)), Some(OTHER_RATE as usize));
     }
 
     #[test]

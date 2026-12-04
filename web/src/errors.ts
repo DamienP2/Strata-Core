@@ -25,6 +25,8 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^(.+) was not installed from GitHub$/, '{app} was not installed from GitHub', ['app']],
   [/^cannot unpack the archive: (.+)$/, 'Cannot unpack the archive: {why}', ['why']],
   [/^the download was cut: (.+)$/, 'The download was cut: {why}', ['why']],
+  // ST 2110
+  [/^the source is (\d+)×(\d+) \((.+)\), which this flow cannot send$/, 'The source is {w}×{h} ({format}), which this flow cannot send', ['w', 'h', 'format']],
   // Ce serveur, HTTPS
   [/^cannot listen on port (\d+): (.+)$/, 'Cannot listen on port {port}: {why}', ['port', 'why']],
   [/^not a DNS name: (.*)$/, 'Not a DNS name: {name} (words of letters, digits and dashes, separated by dots)', ['name']],

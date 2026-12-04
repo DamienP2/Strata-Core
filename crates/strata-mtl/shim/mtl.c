@@ -381,6 +381,92 @@ void smtl_rx_close(void *rx) {
     p_st20p_rx_free((st20p_rx_handle)rx);
 }
 
+// La détection du format d'un flux vidéo non compressé : MTL le lit dans les paquets (lignes par
+// image, écart des horodatages, trames). Une session à part, fermée dès le format connu : la
+// réception s'ouvre ensuite à ce format, comme pour un format réglé.
+typedef struct {
+    st20p_rx_handle rx;
+    int found;
+    smtl_video v;
+} smtl_detect;
+
+// Appelé par MTL depuis un de ses fils, une fois le format trouvé.
+static int on_detected(void *priv, const struct st20_detect_meta *meta, struct st20_detect_reply *reply) {
+    (void)reply;
+    smtl_detect *d = (smtl_detect *)priv;
+    d->v.width = (uint32_t)meta->width;
+    d->v.height = (uint32_t)meta->height;
+    d->v.fps = (int)meta->fps;
+    d->v.interlaced = meta->interlaced ? 1 : 0;
+    __atomic_store_n(&d->found, 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+void *smtl_detect_open(void *h, const char *name, int n, const int *port_index, const uint8_t (*ip)[4],
+                       const uint16_t *udp, const uint8_t (*sip)[4], uint8_t pt, char *err, int errlen) {
+    smtl *s = (smtl *)h;
+    smtl_detect *d = calloc(1, sizeof(*d));
+    if (!d) {
+        set_err(err, errlen, "out of memory");
+        return NULL;
+    }
+    struct st20p_rx_ops ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.name = name;
+    ops.priv = d;
+    ops.port.num_port = (uint8_t)n;
+    for (int i = 0; i < n; i++) {
+        snprintf(ops.port.port[i], sizeof(ops.port.port[i]), "%s", s->ports[port_index[i]]);
+        memcpy(ops.port.ip_addr[i], ip[i], 4);
+        ops.port.udp_port[i] = udp[i];
+        if (sip && (sip[i][0] | sip[i][1] | sip[i][2] | sip[i][3])) {
+            memcpy(ops.port.mcast_sip_addr[i], sip[i], 4);
+        }
+    }
+    ops.port.payload_type = pt;
+    // Remplacés par ce que MTL trouve.
+    ops.width = 1920;
+    ops.height = 1080;
+    ops.fps = ST_FPS_P50;
+    ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
+    // Le format du réseau tel quel : rien à convertir, aucune image n'est lue ici.
+    ops.output_fmt = ST_FRAME_FMT_YUV422RFC4175PG2BE10;
+    ops.device = ST_PLUGIN_DEVICE_AUTO;
+    ops.framebuff_cnt = 2;
+    ops.flags = ST20P_RX_FLAG_AUTO_DETECT;
+    ops.notify_detected = on_detected;
+    d->rx = p_st20p_rx_create(s->mt, &ops);
+    if (!d->rx) {
+        free(d);
+        set_err(err, errlen, "cannot receive this ST 2110 flow (address?)");
+        return NULL;
+    }
+    return d;
+}
+
+// Le format trouvé : 1 (et `out` rempli), ou 0 tant qu'il ne l'est pas.
+int smtl_detect_poll(void *det, smtl_video *out) {
+    smtl_detect *d = (smtl_detect *)det;
+    if (!__atomic_load_n(&d->found, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+    *out = d->v;
+    return 1;
+}
+
+void smtl_rx_stats(void *rx, uint64_t *out);
+// Les compteurs de la session de détection (les mêmes que ceux d'une réception).
+void smtl_detect_stats(void *det, uint64_t *out) {
+    smtl_rx_stats(((smtl_detect *)det)->rx, out);
+}
+
+void smtl_detect_close(void *det) {
+    smtl_detect *d = (smtl_detect *)det;
+    // MTL n'appelle plus `on_detected` une fois la session libérée.
+    p_st20p_rx_free(d->rx);
+    free(d);
+}
+
 // Envoie un flux vidéo : `n` pattes, vers `ip` / `udp`.
 // `pacing` : 0 N (étroit, par défaut), 1 W (large), 2 NL (étroit linéaire) — ST 2110-21.
 // `ssrc` (0 : au hasard) ; `user_time` : l'appelant donne l'instant TAI de chaque image (IPMX :

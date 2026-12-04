@@ -115,6 +115,16 @@ pub async fn serve(bind: Option<SocketAddr>, data_dir: PathBuf, web_dir: Option<
     backup::apply_pending(&data_dir);
     boot_guard(&data_dir);
     let s = state::AppState::new(data_dir.clone());
+    // Un flux ST 2110 envoyé dont la source change de format : les réglages sont revus aussitôt
+    // (le flux suit sa source), sans attendre le gardien.
+    {
+        let weak = std::sync::Arc::downgrade(&s);
+        s.st2110.set_kick(std::sync::Arc::new(move || {
+            if let Some(s) = weak.upgrade() {
+                hardware::reconcile_soon(&s);
+            }
+        }));
+    }
     let bind = bind.or(s.config.load().bind).unwrap_or(DEFAULT_BIND.parse()?);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!("Strata Core {} on http://{bind} (data: {})", strata_core::VERSION, data_dir.display());

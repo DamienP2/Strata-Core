@@ -69,6 +69,21 @@ mod ffi {
             err: *mut c_char,
             errlen: c_int,
         ) -> *mut c_void;
+        pub fn smtl_detect_open(
+            h: *mut c_void,
+            name: *const c_char,
+            n: c_int,
+            port_index: *const c_int,
+            ip: *const [u8; 4],
+            udp: *const u16,
+            sip: *const [u8; 4],
+            pt: u8,
+            err: *mut c_char,
+            errlen: c_int,
+        ) -> *mut c_void;
+        pub fn smtl_detect_poll(det: *mut c_void, out: *mut Video) -> c_int;
+        pub fn smtl_detect_stats(det: *mut c_void, out: *mut u64);
+        pub fn smtl_detect_close(det: *mut c_void);
         pub fn smtl_rx_get(rx: *mut c_void, out: *mut Frame) -> c_int;
         pub fn smtl_rx_put(rx: *mut c_void, frame: *mut c_void);
         pub fn smtl_rx_stats(rx: *mut c_void, out: *mut u64);
@@ -268,6 +283,34 @@ fn st_fps(v: &Video) -> Option<i32> {
     })
 }
 
+/// MTL sait-il envoyer et recevoir cette cadence ?
+pub fn has_rate(v: &Video) -> bool {
+    st_fps(v).is_some()
+}
+
+/// La cadence d'un `enum st_fps` de MTL (celle des trames en entrelacé), en images par seconde.
+fn rate_of(fps: i32, interlaced: bool) -> Option<(u32, u32)> {
+    let (n, d) = match fps {
+        0 => (60000, 1001),
+        1 => (50, 1),
+        2 => (30000, 1001),
+        3 => (25, 1),
+        4 => (120000, 1001),
+        5 => (120, 1),
+        6 => (100, 1),
+        7 => (60, 1),
+        8 => (30, 1),
+        9 => (24, 1),
+        10 => (24000, 1001),
+        _ => return None,
+    };
+    Some(match (interlaced, n % 2) {
+        (false, _) => (n, d),
+        (true, 0) => (n / 2, d),
+        (true, _) => return None,
+    })
+}
+
 /// Une patte d'un flux : le port média (0 ou 1), l'adresse (multicast ou non) et le port UDP.
 #[derive(Debug, Clone, Copy)]
 pub struct Leg {
@@ -439,6 +482,43 @@ impl Mtl {
         #[cfg(not(mtl_shim))]
         {
             let _ = (name, legs, payload_type, fps);
+            Err(NOT_BUILT.into())
+        }
+    }
+
+    /// Cherche le format d'un flux vidéo non compressé dans ses paquets (MTL : lignes par image,
+    /// écart des horodatages, trames). À interroger (`Detect::found`) puis à lâcher : la réception
+    /// s'ouvre ensuite au format trouvé.
+    pub fn detect(&self, name: &str, legs: &[Leg], payload_type: u8) -> Result<Detect, String> {
+        #[cfg(mtl_shim)]
+        {
+            let (idx, ips, udps, sips) = legs_of(legs);
+            let n = CString::new(name).unwrap_or_default();
+            let mut err = [0 as c_char; 256];
+            // SAFETY: arrays of `legs.len()` entries; `err` sized as passed.
+            let h = unsafe {
+                ffi::smtl_detect_open(
+                    self.h,
+                    n.as_ptr(),
+                    legs.len() as c_int,
+                    idx.as_ptr(),
+                    ips.as_ptr(),
+                    udps.as_ptr(),
+                    sips.as_ptr(),
+                    payload_type,
+                    err.as_mut_ptr(),
+                    err.len() as c_int,
+                )
+            };
+            if h.is_null() {
+                Err(ffi::text(&err))
+            } else {
+                Ok(Detect { h, _name: n })
+            }
+        }
+        #[cfg(not(mtl_shim))]
+        {
+            let _ = (name, legs, payload_type);
             Err(NOT_BUILT.into())
         }
     }
@@ -662,6 +742,63 @@ fn frame_of<'a>(f: ffi::Frame, owner: *mut c_void, tx: bool) -> Frame<'a> {
         owner,
         kind,
         sent: false,
+    }
+}
+
+/// La recherche du format d'un flux (voir `Mtl::detect`).
+pub struct Detect {
+    #[cfg(mtl_shim)]
+    h: *mut c_void,
+    #[cfg(mtl_shim)]
+    _name: CString,
+}
+
+unsafe impl Send for Detect {}
+
+impl Detect {
+    /// Le format, une fois trouvé (quelques images après le premier paquet). Ce que MTL ne sait
+    /// pas reconnaître (définition standard, tailles hors 720 / 1080 / 2160 / 4320 lignes) n'est
+    /// jamais trouvé.
+    pub fn found(&self) -> Option<Video> {
+        #[cfg(mtl_shim)]
+        {
+            let mut v = ffi::Video { width: 0, height: 0, fps: 0, interlaced: 0 };
+            // SAFETY: open session; `v` is a valid out pointer.
+            if unsafe { ffi::smtl_detect_poll(self.h, &mut v) } != 1 {
+                return None;
+            }
+            let interlaced = v.interlaced != 0;
+            // 480 lignes : MTL suppose 640 points de large, pas la définition standard (720).
+            if v.width == 0 || v.height == 0 || v.height == 480 {
+                return None;
+            }
+            Some(Video { width: v.width, height: v.height, rate: rate_of(v.fps, interlaced)?, interlaced })
+        }
+        #[cfg(not(mtl_shim))]
+        None
+    }
+
+    /// Les compteurs de la recherche (des paquets arrivent-ils ?).
+    pub fn stats(&self) -> RxStats {
+        #[cfg(mtl_shim)]
+        {
+            let mut o = [0u64; 22];
+            // SAFETY: open session; `o` holds the 22 counters the shim writes.
+            unsafe { ffi::smtl_detect_stats(self.h, o.as_mut_ptr()) };
+            RxStats::of_video(&o)
+        }
+        #[cfg(not(mtl_shim))]
+        RxStats::default()
+    }
+}
+
+impl Drop for Detect {
+    fn drop(&mut self) {
+        #[cfg(mtl_shim)]
+        // SAFETY: opened by `detect`, freed once.
+        unsafe {
+            ffi::smtl_detect_close(self.h)
+        };
     }
 }
 
@@ -1908,6 +2045,18 @@ mod tests {
         assert_eq!(codestream_size(&v, 2.0), 1920 * 1080 * 2 / 8);
         let i = Video { interlaced: true, ..v };
         assert_eq!(codestream_size(&i, 2.0), 1920 * 540 * 2 / 8);
+    }
+
+    #[test]
+    fn mtl_rates_back_to_frame_rates() {
+        // L'inverse de `st_fps` : en entrelacé, MTL donne la cadence des trames.
+        for (rate, interlaced) in [((25, 1), true), ((30000, 1001), true), ((50, 1), false), ((60000, 1001), false), ((25, 1), false), ((24000, 1001), false)] {
+            let v = Video { width: 1920, height: 1080, rate, interlaced };
+            assert_eq!(rate_of(st_fps(&v).unwrap(), interlaced), Some(rate));
+        }
+        // 25 trames par seconde : pas une cadence d'images.
+        assert_eq!(rate_of(3, true), None);
+        assert_eq!(rate_of(42, false), None);
     }
 
     #[test]

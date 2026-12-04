@@ -460,6 +460,13 @@ impl Flow {
         }
     }
 
+    /// Reçu, vidéo non compressée, sans format réglé : le Core le cherche dans les paquets (un
+    /// flux branché par NMOS ou par un SDP a le format de son SDP ; le JPEG XS ne se lit pas dans
+    /// les paquets).
+    pub fn detects(&self) -> bool {
+        self.direction == Direction::Input && self.essence == Essence::Video && self.codec.is_empty() && self.format.trim().is_empty()
+    }
+
     /// JPEG XS (ST 2110-22) : ses bits par pixel ; None : non compressé.
     pub fn jpegxs(&self) -> Option<f32> {
         (self.essence == Essence::Video && self.codec == "jpegxs").then_some(if self.bpp > 0.0 { self.bpp } else { 4.0 })
@@ -588,6 +595,40 @@ impl HardwareConfig {
         };
         [one(&r.media1, &r.media1_address), one(&r.media2, &r.media2_address)]
     }
+}
+
+/// Le nom du format ST 2110 d'une vidéo du serveur, si un flux envoyé peut la suivre : une taille
+/// de diffusion (celles de `parse_format`) à une cadence que MTL sait envoyer.
+pub fn followable(v: &strata_mxl::Video) -> Option<String> {
+    let f = (v.width, v.height, v.rate, v.interlaced);
+    let name = crate::nmos::sdp::format_name(f);
+    (parse_format(&name) == Some(f) && strata_mtl::has_rate(&strata_mtl::Video { width: v.width, height: v.height, rate: v.rate, interlaced: v.interlaced }))
+        .then_some(name)
+}
+
+/// Les flux ST 2110 envoyés suivent le format de ce qu'ils envoient (la source du Core réglée, ou
+/// ce qu'une appli écrit) : celui dont la source est à un autre format le prend dans les réglages,
+/// avec les données annexes de son flux (elles vont à la cadence de l'image). Le flux se rouvre
+/// alors à ce format, son SDP et NMOS suivent. Sans source (rien d'écrit), le dernier format
+/// reste. Rend les flux changés : (nom, format d'avant, format pris).
+pub fn follow_sources(cfg: &mut HardwareConfig, video_of_source: impl Fn(&str) -> Option<strata_mxl::Video>) -> Vec<(String, String, String)> {
+    let sent = cfg.send_flows();
+    let mut changes = Vec::new();
+    for f in cfg.flows.iter().filter(|f| f.enabled && f.direction == Direction::Output && f.essence == Essence::Video) {
+        let Some(v) = sent.get(&f.id).and_then(|name| video_of_source(name)) else { continue };
+        if cfg.video_of(f) == Some((v.width, v.height, v.rate, v.interlaced)) {
+            continue;
+        }
+        if let Some(name) = followable(&v) {
+            changes.push((f.group_key().to_string(), f.name.clone(), f.format.clone(), name));
+        }
+    }
+    for (group, _, _, name) in &changes {
+        for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Output && f.group_key() == group && f.essence != Essence::Audio) {
+            f.format = name.clone();
+        }
+    }
+    changes.into_iter().map(|(_, flow, before, now)| (flow, before, now)).collect()
 }
 
 /// Une vidéo d'après son nom : « 1080i50 », « 720p59.94 », « 2160p25 ».
@@ -981,7 +1022,31 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     if s.stopping.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    let cfg = HardwareConfig::load(&s.data_dir);
+    let mut cfg = HardwareConfig::load(&s.data_dir);
+    // Les flux ST 2110 envoyés prennent le format de leur source (voir `follow_sources`).
+    if let Some(mxl) = mxl_of(s) {
+        let followed = follow_sources(&mut cfg, |name| {
+            let id = crate::sources::flow_of(name);
+            mxl.is_active(id).then(|| mxl.video_of(id)).flatten()
+        });
+        if !followed.is_empty() {
+            match strata_core::files::write_json(&HardwareConfig::path(&s.data_dir), &cfg, false) {
+                Ok(()) => {
+                    for (flow, before, now) in &followed {
+                        tracing::info!(
+                            "ST 2110 {flow}: its source is in {now}, the flow follows it (was {})",
+                            if before.is_empty() { "the default format" } else { before }
+                        );
+                    }
+                }
+                // Pas enregistré : les réglages d'avant restent (le flux envoie du noir, et le dit).
+                Err(e) => {
+                    tracing::warn!("ST 2110: cannot save the format of the flows that follow their source: {e}");
+                    cfg = HardwareConfig::load(&s.data_dir);
+                }
+            }
+        }
+    }
     let (detected, _, simulated) = decklink::detect();
     let tz = s.config.load().timezone.clone();
     // Les connecteurs libres écoutent (avec MXL : le Core tient les entrées et les sorties).
@@ -2177,6 +2242,69 @@ async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAd
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sent_flow_takes_the_format_of_its_source() {
+        let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow {
+            id: id.into(),
+            name: id.into(),
+            direction: dir,
+            essence,
+            group: group.into(),
+            ..Default::default()
+        };
+        let mut cfg = HardwareConfig {
+            flows: vec![
+                f("pgm", Direction::Output, Essence::Video, "pgm"),
+                f("pgm-a", Direction::Output, Essence::Audio, "pgm"),
+                f("pgm-anc", Direction::Output, Essence::Data, "pgm"),
+                f("app", Direction::Output, Essence::Video, "app"),
+                f("off", Direction::Output, Essence::Video, "off"),
+                f("cam", Direction::Input, Essence::Video, "cam"),
+            ],
+            ..Default::default()
+        };
+        for x in cfg.flows.iter_mut().filter(|x| x.group == "pgm") {
+            x.feed = "pattern/bars".into();
+        }
+        cfg.flows[4].enabled = false;
+        let v = |width, height, rate, interlaced| strata_mxl::Video { width, height, rate, interlaced };
+        // La mire en 720p50, l'appli en 1080p59,94 ; rien n'est écrit pour le flux coupé.
+        let sources = |name: &str| match name {
+            "pattern/bars" => Some(v(1280, 720, (50, 1), false)),
+            "2110/app" => Some(v(1920, 1080, (60000, 1001), false)),
+            "2110/off" => Some(v(1280, 720, (50, 1), false)),
+            _ => None,
+        };
+        let changed = follow_sources(&mut cfg, sources);
+        assert_eq!(changed, vec![("pgm".to_string(), String::new(), "720p50".to_string()), ("app".to_string(), String::new(), "1080p59.94".to_string())]);
+        let format = |cfg: &HardwareConfig, id: &str| cfg.flows.iter().find(|f| f.id == id).unwrap().format.clone();
+        // L'image et les données annexes du flux, pas son son ; ni le flux coupé, ni le flux reçu.
+        assert_eq!((format(&cfg, "pgm"), format(&cfg, "pgm-anc"), format(&cfg, "pgm-a")), ("720p50".into(), "720p50".into(), String::new()));
+        assert_eq!((format(&cfg, "app"), format(&cfg, "off"), format(&cfg, "cam")), ("1080p59.94".into(), String::new(), String::new()));
+        // Au même format : rien ne change. La source arrêtée : le dernier format reste.
+        assert!(follow_sources(&mut cfg, sources).is_empty());
+        assert!(follow_sources(&mut cfg, |_| None).is_empty());
+        assert_eq!(format(&cfg, "pgm"), "720p50");
+        // Une taille qui n'est pas de diffusion, ou une cadence que MTL n'envoie pas : pas suivie.
+        assert!(follow_sources(&mut cfg, |_| Some(v(1024, 576, (25, 1), false))).is_empty());
+        assert!(follow_sources(&mut cfg, |_| Some(v(1280, 720, (15, 1), false))).is_empty());
+        assert_eq!(followable(&v(1920, 1080, (25, 1), true)).as_deref(), Some("1080i50"));
+        assert_eq!(followable(&v(3840, 2160, (50, 1), false)).as_deref(), Some("2160p50"));
+    }
+
+    #[test]
+    fn a_received_flow_without_a_format_looks_for_it() {
+        let v = Flow { direction: Direction::Input, ..Default::default() };
+        assert!(v.detects());
+        // Un format réglé (à la main, ou pris du SDP de l'émetteur), le JPEG XS, le son, un flux
+        // envoyé : pas de recherche.
+        assert!(!Flow { format: "1080i50".into(), ..v.clone() }.detects());
+        assert!(!Flow { codec: "jpegxs".into(), ..v.clone() }.detects());
+        assert!(!Flow { essence: Essence::Audio, ..v.clone() }.detects());
+        assert!(!Flow { essence: Essence::Data, ..v.clone() }.detects());
+        assert!(!Flow { direction: Direction::Output, ..v }.detects());
+    }
+
     #[test]
     fn a_sent_flow_reads_the_server_flow_it_is_set_to() {
         let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow {
