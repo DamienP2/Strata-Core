@@ -310,7 +310,9 @@ void *smtl_rx_open(void *h, const char *name, int n, const int *port_index, cons
     ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
     ops.output_fmt = frame_fmt(v);
     ops.device = ST_PLUGIN_DEVICE_AUTO;
-    ops.framebuff_cnt = 3;
+    // De la marge : le fil qui lit peut prendre du retard un instant (le processeur pris par un
+    // encodage) sans que MTL jette d'images ; lues dès qu'elles sont là, elles n'attendent pas plus.
+    ops.framebuff_cnt = 8;
     ops.flags = ST20P_RX_FLAG_BLOCK_GET;
     st20p_rx_handle rx = p_st20p_rx_create(s->mt, &ops);
     if (!rx) {
@@ -865,7 +867,7 @@ void *smtl22_rx_open(void *h, const char *name, int n, const int *port_index, co
     ops.pack_type = ST22_PACK_CODESTREAM;
     ops.codec = ST22_CODEC_JPEGXS;
     ops.device = ST_PLUGIN_DEVICE_AUTO;
-    ops.framebuff_cnt = 3;
+    ops.framebuff_cnt = 6;
     ops.flags = ST22P_RX_FLAG_BLOCK_GET;
     st22p_rx_handle rx = p_st22p_rx_create(s->mt, &ops);
     if (!rx) {

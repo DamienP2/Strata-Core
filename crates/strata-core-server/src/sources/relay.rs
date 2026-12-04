@@ -46,6 +46,11 @@ const LAG_FRAMES: u64 = 2;
 const MAX_CHANNELS: usize = 16;
 /// Plus personne ne lit depuis ce temps : l'encodeur s'arrête.
 const IDLE: Duration = Duration::from_secs(30);
+/// La priorité des encodeurs des relais (celle des applis, pour qui ils travaillent) : la
+/// réception des sources (ST 2110, SDI) passe avant eux quand le processeur manque.
+const ENCODER_NICE: i32 = 5;
+/// Un encodage qui a tenu ce temps était bon : les échecs comptés avant sont oubliés.
+const GOOD_RUN: Duration = Duration::from_secs(30);
 
 /// Une source qui a un relais encodé par le Core : reçue, avec une image, et sans flux d'origine
 /// à redonner (les flux réseau ont le leur).
@@ -234,6 +239,12 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
         }
     };
     let mut failures = 0u32;
+    // Le temps des flux du relais continue d'un encodage au suivant (une source recréée, un autre
+    // format, une appli revenue) : une appli qui recopie le flux (`-copyts`) ne voit jamais ses
+    // horodatages revenir en arrière, ce qui la bloquerait jusqu'à ce qu'ils aient rattrapé les
+    // anciens.
+    let epoch = Instant::now();
+    let mut next_ts = 1.0f64;
     while !stop.load(Ordering::Relaxed) {
         if fanout.clients() == 0 {
             set(&|s| {
@@ -253,7 +264,14 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
         });
         let gpu = crate::streams::gpu_encoder().is_some_and(|g| g.0 == "nvenc");
         let started = Instant::now();
-        let (end, nvenc, interlaced) = encode(app, key, &fanout, &|i| gpu && nvenc_failed.may(i), stop, &set);
+        let ts_offset = next_ts.max(1.0 + epoch.elapsed().as_secs_f64());
+        let (end, nvenc, interlaced) = encode(app, key, &fanout, ts_offset, &|i| gpu && nvenc_failed.may(i), stop, &set);
+        // Le prochain départ, après tout ce que celui-ci a pu sortir (sa durée, une marge pour une
+        // source un peu plus rapide que notre horloge).
+        next_ts = ts_offset + started.elapsed().as_secs_f64() * 1.01 + 0.5;
+        if started.elapsed() >= GOOD_RUN {
+            failures = 0;
+        }
         match end {
             End::Stopped => break,
             End::Idle => {
@@ -277,7 +295,7 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
                     s.state = "error";
                     s.error = Some(e.clone());
                 });
-                if pause(stop, Duration::from_secs((1 << failures.min(4)) as u64)) {
+                if pause(stop, Duration::from_secs((1 << failures.min(3)) as u64)) {
                     break;
                 }
             }
@@ -364,12 +382,17 @@ pub(crate) const PROXY_VIDEO: &str = "yadif=deint=interlaced,scale=-2:'min(540,i
 /// instant des deux côtés.
 pub(crate) const TS: [&str; 10] = ["-avoid_negative_ts", "disabled", "-output_ts_offset", "1", "-f", "mpegts", "-muxdelay", "0", "-flush_packets", "1"];
 
+/// Les options MPEG-TS de `TS`, avec ce décalage d'horodatage (s) au lieu d'une seconde.
+fn ts_out(offset: f64) -> Vec<String> {
+    TS.iter().enumerate().map(|(i, x)| if i > 0 && TS[i - 1] == "-output_ts_offset" { format!("{offset:.3}") } else { x.to_string() }).collect()
+}
+
 /// La ligne de commande de l'encodeur : v210 sur stdin, float32 sur le fd 3, deux MPEG-TS vers les
 /// ports internes des relais. Le flux pleine qualité garde l'entrelacement ; l'aperçu est en 540p
 /// progressif, sans images B (lu à faible retard). Chaque paire de canaux est une piste dans les
 /// deux. Les deux sorties viennent des mêmes images : mêmes instants, une image clé par seconde
 /// aux mêmes images.
-pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u16) -> Vec<String> {
+pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u16, ts_offset: f64) -> Vec<String> {
     let s = |x: &[&str]| x.iter().map(|y| y.to_string()).collect::<Vec<String>>();
     // Des entrées brutes dont la forme est donnée : rien à analyser (sinon ffmpeg lit des Mo de
     // son avant de partir pendant que l'image attend, et tout se bloque).
@@ -457,7 +480,7 @@ pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u
         a.extend(s(&["-map", &format!("[a{k}]")]));
     }
     a.extend(s(&["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]));
-    a.extend(s(&TS));
+    a.extend(ts_out(ts_offset));
     a.push(format!("udp://127.0.0.1:{main}?pkt_size=1316"));
     // 2. L'aperçu : toujours par le processeur (léger ; les encodages du GPU sont comptés).
     a.extend(s(&[
@@ -488,7 +511,7 @@ pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u
         a.extend(s(&["-map", &format!("[b{k}]")]));
     }
     a.extend(s(&["-c:a", "aac", "-b:a", "128k", "-ar", "48000"]));
-    a.extend(s(&TS));
+    a.extend(ts_out(ts_offset));
     a.push(format!("udp://127.0.0.1:{proxy}?pkt_size=1316"));
     a
 }
@@ -523,7 +546,15 @@ fn writer(mut w: impl Write + Send + 'static, rx: mpsc::Receiver<Arc<Vec<u8>>>, 
 
 /// Encode la source vers le relais tant qu'une appli lit.
 /// Rend comment il s'est terminé, et s'il encodait avec NVENC une source entrelacée ou non.
-fn encode(app: &crate::state::Shared, key: &str, fanout: &Outs, nvenc_for: &dyn Fn(bool) -> bool, stop: &AtomicBool, set: Setter) -> (End, bool, bool) {
+fn encode(
+    app: &crate::state::Shared,
+    key: &str,
+    fanout: &Outs,
+    ts_offset: f64,
+    nvenc_for: &dyn Fn(bool) -> bool,
+    stop: &AtomicBool,
+    set: Setter,
+) -> (End, bool, bool) {
     let mut r = match open(app, key) {
         Ok(r) => r,
         Err(e) => return (End::Failed(e), false, false),
@@ -531,7 +562,8 @@ fn encode(app: &crate::state::Shared, key: &str, fanout: &Outs, nvenc_for: &dyn 
     let v = r.video;
     let nvenc = nvenc_for(v.interlaced);
     let with = |end: End| (end, nvenc, v.interlaced);
-    let mut p = match ffmpeg::spawn(&encoder_args(&v, r.channels, nvenc, fanout.main.internal, fanout.proxy.internal), true, false, ffmpeg::Fd3::Write) {
+    let args = encoder_args(&v, r.channels, nvenc, fanout.main.internal, fanout.proxy.internal, ts_offset);
+    let mut p = match ffmpeg::spawn_niced(&args, true, false, ffmpeg::Fd3::Write, ENCODER_NICE) {
         Ok(p) => p,
         Err(e) => return with(End::Failed(e)),
     };
@@ -814,7 +846,7 @@ mod tests {
 
     #[test]
     fn the_encoder_keeps_the_source_as_it_is() {
-        let a = encoder_args(&video(true), 4, false, 40000, 40002).join(" ");
+        let a = encoder_args(&video(true), 4, false, 40000, 40002, 1.0).join(" ");
         assert!(a.starts_with("-probesize 32 -analyzeduration 0 -thread_queue_size 64 -f v210 -video_size 1920x1080 -framerate 25/1 -i pipe:0"), "{a}");
         // L'image deux fois : entrelacée telle quelle, et l'aperçu en 540p (une trame du 1080i), surveillé.
         assert!(
@@ -825,14 +857,14 @@ mod tests {
         assert!(a.contains("[1:a]pan=stereo|c0=c0|c1=c1,asplit=2[a0][h];[h]silencedetect=n=-60dB:d=2[b0];[1:a]pan=stereo|c0=c2|c1=c3,asplit=2[a1][b1]"), "{a}");
         // Le flux : qualité constante sous le plafond, une image clé par seconde, entrelacé.
         assert!(a.contains("-map [mv] -c:v libx264"), "{a}");
-        assert!(a.contains("-crf 20 -maxrate 25000k -bufsize 50000k -g 25 -keyint_min 25 -sc_threshold 0 -flags +ildct+ilme -top 1 -bsf:v dump_extra=freq=keyframe -map [a0] -map [a1] -c:a aac -b:a 192k -ar 48000 -avoid_negative_ts disabled -output_ts_offset 1 -f mpegts"), "{a}");
+        assert!(a.contains("-crf 20 -maxrate 25000k -bufsize 50000k -g 25 -keyint_min 25 -sc_threshold 0 -flags +ildct+ilme -top 1 -bsf:v dump_extra=freq=keyframe -map [a0] -map [a1] -c:a aac -b:a 192k -ar 48000 -avoid_negative_ts disabled -output_ts_offset 1.000 -f mpegts"), "{a}");
         assert!(a.contains("-flush_packets 1 udp://127.0.0.1:40000?pkt_size=1316 -map [pv] -c:v libx264 -threads 2 -preset veryfast -tune zerolatency -profile:v main -bf 0 -b:v 1200k"), "{a}");
         // L'aperçu : les mêmes images clés, ses pistes à 128k.
-        assert!(a.ends_with("-g 25 -keyint_min 25 -sc_threshold 0 -bsf:v dump_extra=freq=keyframe -map [b0] -map [b1] -c:a aac -b:a 128k -ar 48000 -avoid_negative_ts disabled -output_ts_offset 1 -f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40002?pkt_size=1316"), "{a}");
-        let n = encoder_args(&video(false), 2, true, 40000, 40002).join(" ");
+        assert!(a.ends_with("-g 25 -keyint_min 25 -sc_threshold 0 -bsf:v dump_extra=freq=keyframe -map [b0] -map [b1] -c:a aac -b:a 128k -ar 48000 -avoid_negative_ts disabled -output_ts_offset 1.000 -f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40002?pkt_size=1316"), "{a}");
+        let n = encoder_args(&video(false), 2, true, 40000, 40002, 1.0).join(" ");
         assert!(n.contains("[m]format=yuv420p[mv]") && n.contains("-map [mv] -c:v h264_nvenc -threads 2 -preset p4") && !n.contains("ildct"), "{n}");
         // Un seul canal : une piste, sans répartition.
-        let m = encoder_args(&video(false), 1, false, 40000, 40002).join(" ");
+        let m = encoder_args(&video(false), 1, false, 40000, 40002, 1.0).join(" ");
         assert!(m.contains("[1:a]asplit=2[a0][h];[h]silencedetect=n=-60dB:d=2[b0]") && !m.contains("pan="), "{m}");
     }
 

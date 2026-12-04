@@ -236,6 +236,12 @@ pub fn fetcher(args: &[String]) -> Result<std::process::Child, String> {
 
 /// Lance ffmpeg : stdin et stdout en tubes si demandé, fd 3 selon `fd3`, stderr lu.
 pub fn spawn(args: &[String], stdin: bool, stdout: bool, fd3: Fd3) -> Result<Proc, String> {
+    spawn_niced(args, stdin, stdout, fd3, 0)
+}
+
+/// Comme `spawn`, avec une priorité plus basse (`nice` > 0) : un travail qui doit laisser passer
+/// la réception des flux quand le processeur manque.
+pub fn spawn_niced(args: &[String], stdin: bool, stdout: bool, fd3: Fd3, nice: i32) -> Result<Proc, String> {
     let mut cmd = Command::new(program());
     cmd.args(["-hide_banner", "-nostdin", "-nostats", "-loglevel", "level+info", "-progress", "pipe:2", "-stats_period", "1"]);
     cmd.args(args);
@@ -260,6 +266,10 @@ pub fn spawn(args: &[String], stdin: bool, stdout: bool, fd3: Fd3) -> Result<Pro
         std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || {
             // Tué avec le Core.
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            // Avant l'exec : tous les fils de ffmpeg en héritent.
+            if nice > 0 {
+                libc::setpriority(libc::PRIO_PROCESS, 0, nice);
+            }
             if let Some(fd) = theirs_raw {
                 // Déjà le 3 : dup2 ne fait rien, mais il faut retirer O_CLOEXEC.
                 let r = if fd == 3 { libc::fcntl(3, libc::F_SETFD, 0) } else { libc::dup2(fd, 3) };

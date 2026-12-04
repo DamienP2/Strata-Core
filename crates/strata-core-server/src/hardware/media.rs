@@ -62,12 +62,15 @@ fn outcome_path() -> PathBuf {
 }
 
 /// Ce qu'il faut d'après les réglages (rien en mode « Off »).
+///
+/// Tous les flux déclarés comptent, branchés ou non : une route NMOS ne fait que brancher ou
+/// débrancher un flux, et ne doit jamais attendre que le système réserve ou rende de la mémoire
+/// (le service root relancé : plusieurs secondes, pendant que la route attend).
 pub fn wanted(cfg: &HardwareConfig) -> Wanted {
     let r = &cfg.network;
-    // Les flux coupés ne comptent pas (ni hugepages ni ports retirés au noyau pour rien).
-    let video: Vec<_> = cfg.flows.iter().filter(|f| f.enabled && f.essence == Essence::Video).collect();
+    let video: Vec<_> = cfg.flows.iter().filter(|f| f.essence == Essence::Video).collect();
     // Le son et les données : peu de mémoire, la base y suffit.
-    let audio = cfg.flows.iter().any(|f| f.enabled && f.essence != Essence::Video);
+    let audio = cfg.flows.iter().any(|f| f.essence != Essence::Video);
     if r.media_io == MediaIo::Off || (video.is_empty() && !audio) {
         return Wanted::default();
     }
@@ -116,9 +119,14 @@ static LAST: Mutex<Option<Asked>> = Mutex::new(None);
 /// Côté Core : obtient du système ce qu'il faut (si ça a changé) ; Err : pourquoi MTL ne
 /// pourra pas s'ouvrir.
 pub fn prepare(cfg: &HardwareConfig) -> Result<(), String> {
-    let want = wanted(cfg);
+    let mut want = wanted(cfg);
     let mut last = LAST.lock().unwrap();
     if let Some((w, r, at)) = last.as_ref() {
+        // MTL ouvert garde ses hugepages jusqu'à l'arrêt du Core : moins de flux (un flux retiré, un
+        // format plus petit) ne les rend pas maintenant, ce qui relancerait le service pour rien.
+        if r.is_ok() && w.dpdk == want.dpdk && w.hugepages >= want.hugepages && super::st2110io::mtl_opened() {
+            want.hugepages = w.hugepages;
+        }
         // Un échec est redemandé 30 s plus tard (le service a pu finir entre-temps).
         if *w == want && (r.is_ok() || at.elapsed() < std::time::Duration::from_secs(30)) {
             return r.clone();

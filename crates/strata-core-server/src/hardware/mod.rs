@@ -1033,6 +1033,24 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     crate::streams::reconcile(s);
 }
 
+/// Met les entrées et les flux en accord avec les réglages, sans attendre : pour qui répond avant
+/// (une route NMOS). Les demandes faites pendant qu'une attend encore n'en font qu'une, qui lit les
+/// réglages en partant (donc les dernières).
+pub fn reconcile_soon(s: &crate::state::Shared) {
+    static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let s = s.clone();
+    let spawned = std::thread::Builder::new().name("reconcile".into()).spawn(move || {
+        PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+        reconcile_inputs(&s);
+    });
+    if spawned.is_err() {
+        PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Un connecteur libre qui reçoit un signal passe en entrée (sauf s'il a été mis en libre à la
 /// main pendant ce signal : il attend que le signal s'en aille).
 fn promote_listened(s: &crate::state::AppState, cfg: &HardwareConfig) {
@@ -2160,7 +2178,13 @@ async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAd
 mod tests {
     #[test]
     fn a_sent_flow_reads_the_server_flow_it_is_set_to() {
-        let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow { id: id.into(), direction: dir, essence, group: group.into(), ..Default::default() };
+        let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow {
+            id: id.into(),
+            direction: dir,
+            essence,
+            group: group.into(),
+            ..Default::default()
+        };
         let mut flows = vec![
             f("cam", Direction::Input, Essence::Video, "cam"),
             f("cam-a1", Direction::Input, Essence::Audio, "cam"),

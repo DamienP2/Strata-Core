@@ -570,7 +570,11 @@ impl Engine {
                 .iter()
                 .map(|(name, pmd, ip, mask)| Port { name: name.clone(), pmd: *pmd, ip: *ip, mask: *mask, gateway: Ipv4Addr::UNSPECIFIED })
                 .collect();
-            let mtl = match Mtl::open(&list, plan.tai_offset, None) {
+            // Ses fils naissent ici : ils prennent la priorité du fil qui l'ouvre.
+            let before = set_thread_nice(MEDIA_NICE);
+            let opened = Mtl::open(&list, plan.tai_offset, None);
+            set_thread_nice(before);
+            let mtl = match opened {
                 Ok(m) => Arc::new(m),
                 Err(e) => {
                     // AF_XDP : MTL passe par son gestionnaire (le service MTL Manager).
@@ -742,6 +746,46 @@ impl RtpTime {
         self.late = Some(self.late.map_or(late as f64, |l| l * 0.95 + late as f64 * 0.05));
         self.range = Some(self.range.map_or((late, late), |(lo, hi)| (lo.min(late), hi.max(late))));
         Some((now as i64 + d - shift) as u64)
+    }
+}
+
+/// La place d'une image reçue dans la grille des grains MXL, d'après son horodatage. Un émetteur
+/// n'est pas forcément calé sur la grille (une phase quelconque, des horodatages pris à l'envoi
+/// qui bougent de quelques ms) : arrondi seul, un horodatage près d'une demi-image tomberait tantôt
+/// d'un côté tantôt de l'autre, deux images sur la même place (la seconde perdue), puis un trou.
+/// La phase de l'émetteur est donc prise à la première image et gardée : chaque image suivante
+/// tombe une place plus loin, son écart ne compte plus. Elle n'est reprise que si l'émetteur s'en
+/// éloigne pour de bon (une horloge qui dérive) : une image en double ou en moins, une fois.
+pub(crate) struct GrainGrid {
+    /// La phase gardée, en fraction de grain.
+    phase: Option<f64>,
+    /// Les images de suite loin de cette phase.
+    off: u32,
+}
+
+impl GrainGrid {
+    pub(crate) fn new() -> GrainGrid {
+        GrainGrid { phase: None, off: 0 }
+    }
+
+    /// L'index du grain de l'instant `t` (ticks d'une horloge à `clock` Hz), grains à `num/den`
+    /// par seconde.
+    pub(crate) fn index(&mut self, t: u64, clock: u64, num: u64, den: u64) -> u64 {
+        let (q, d) = (t as u128 * num as u128, clock as u128 * den.max(1) as u128);
+        let whole = (q / d) as i64;
+        let frac = (q % d) as f64 / d as f64;
+        let phase = *self.phase.get_or_insert(frac - frac.round());
+        let k = (frac - phase).round();
+        if (frac - phase - k).abs() > 0.3 {
+            self.off += 1;
+            if self.off > 25 {
+                self.phase = Some(frac - frac.round());
+                self.off = 0;
+            }
+        } else {
+            self.off = 0;
+        }
+        (whole + k as i64).max(0) as u64
     }
 }
 
@@ -962,6 +1006,28 @@ fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &A
     Ok(())
 }
 
+/// La priorité des fils qui tiennent les flux (ceux de MTL, nés de celui qui l'ouvre, et le fil de
+/// chaque flux) : avant les encodages, qui peuvent attendre, quand le processeur manque (une image
+/// lue en retard est une image perdue). Le service du Core a le droit de la monter
+/// (CAP_SYS_NICE) ; sans lui, rien ne change.
+const MEDIA_NICE: i32 = -10;
+
+/// Change la priorité du fil appelant ; rend l'ancienne.
+fn set_thread_nice(nice: i32) -> i32 {
+    // SAFETY: plain syscalls on the calling thread.
+    unsafe {
+        let tid = libc::gettid() as libc::id_t;
+        let before = libc::getpriority(libc::PRIO_PROCESS, tid);
+        libc::setpriority(libc::PRIO_PROCESS, tid, nice);
+        before
+    }
+}
+
+/// MTL a été ouvert dans ce processus (il le reste, ou ne se rouvrira qu'au redémarrage du Core).
+pub fn mtl_opened() -> bool {
+    OPENED.load(Ordering::Relaxed)
+}
+
 fn halt(r: Running) {
     for f in r.flows.values() {
         f.stop.store(true, Ordering::Relaxed);
@@ -978,6 +1044,7 @@ fn spawn_flow(f: &FlowPlan, mtl: &Arc<Mtl>, mxl: &Arc<Mxl>, stop: &Arc<AtomicBoo
     std::thread::Builder::new()
         .name(name)
         .spawn(move || {
+            set_thread_nice(MEDIA_NICE);
             let set = |s: &dyn Fn(&mut IoStatus)| s(status.lock().unwrap().entry(f.id.clone()).or_default());
             let r = match (&f.kind, f.input) {
                 (Kind::Video(v), true) => receive(&f, v, &mtl, &mxl, &stop, &set),
@@ -1040,6 +1107,7 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
     let mut last = Instant::now();
     let (mut frames, mut incomplete, mut skipped) = (0u64, 0u64, 0u64);
     let mut clock = RtpTime::new(90_000);
+    let mut grid = GrainGrid::new();
     let (num, den) = w.grain_rate();
     while !stop.load(Ordering::Relaxed) {
         let got = match rx.next_frame() {
@@ -1047,9 +1115,7 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
                 if fr.complete {
                     // Le grain de son horodatage (l'instant où l'image a été prise) ; sinon celui
                     // de son arrivée.
-                    let at = clock
-                        .ticks(fr.timestamp as u32, w.tai_ticks(90_000))
-                        .map(|t| ((t as u128 * num as u128 + 45_000 * den as u128) / (90_000 * den as u128)) as u64);
+                    let at = clock.ticks(fr.timestamp as u32, w.tai_ticks(90_000)).map(|t| grid.index(t, 90_000, num, den));
                     // Sa place déjà passée (le flux a été écrit trop loin, une surcharge) : sautée,
                     // le flux se recale après une image figée au lieu de rester décalé.
                     let passed = matches!((at, w.last_index()), (Some(a), Some(l)) if a <= l && l - a <= num / den);
@@ -1266,6 +1332,36 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sender_off_the_grid_lands_one_grain_after_the_other() {
+        // 1080i50 (50 trames/s, 1800 ticks à 90 kHz) : un émetteur à une demi-trame de la grille,
+        // dont les horodatages bougent de ±0,2 trame. Arrondi seul, deux trames tomberaient sur la
+        // même place ; avec la phase gardée, chacune a la sienne.
+        let base = 90_000u64 * 1_700_000_000 + 900;
+        let jitter = [0i64, 360, -360, 300, -300, 200, -200, 359, -359, 0];
+        let mut grid = GrainGrid::new();
+        let first = grid.index(base, 90_000, 50, 1);
+        for k in 1..200u64 {
+            let t = (base + k * 1800) as i64 + jitter[k as usize % jitter.len()];
+            assert_eq!(grid.index(t as u64, 90_000, 50, 1), first + k, "trame {k}");
+        }
+        // 59,94 (1501,5 ticks par trame) : les horodatages entiers ne font pas sauter de place.
+        let mut grid = GrainGrid::new();
+        let start = 90_000u64 * 1_700_000_000 + 750;
+        let first = grid.index(start, 90_000, 60_000, 1001);
+        for k in 1..500u64 {
+            assert_eq!(grid.index(start + (k * 3003) / 2, 90_000, 60_000, 1001), first + k);
+        }
+        // Un émetteur qui part pour de bon (sa phase a bougé d'une demi-trame) : repris.
+        let mut grid = GrainGrid::new();
+        let a = grid.index(base, 90_000, 50, 1);
+        let mut last = a;
+        for k in 1..100u64 {
+            last = grid.index(base + k * 1800 + 850, 90_000, 50, 1);
+        }
+        assert!(last == a + 99 || last == a + 100, "{a} {last}");
+    }
 
     #[test]
     fn rtp_time_to_tai() {

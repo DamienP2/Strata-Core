@@ -126,15 +126,68 @@ fn fake_nics() -> Option<Vec<Nic>> {
     Some(out)
 }
 
-/// L'horloge PTP matérielle d'une interface (`ptp0`), d'après /sys.
+/// L'horloge PTP matérielle d'une interface (`ptp0`) : celle que le pilote dit servir ce port
+/// (`ethtool -T`). Les ports d'une même carte la partagent souvent (Intel E810 : une horloge
+/// pour toute la carte), alors que /sys ne la montre que sous le premier port ; /sys reste le
+/// recours.
 pub fn phc_of(name: &str) -> Option<String> {
     if let Some(n) = fake_nics() {
         return n.into_iter().find(|n| n.name == name)?.phc;
+    }
+    if let Some(i) = phc_index(name) {
+        return Some(format!("ptp{i}"));
     }
     let dir = std::fs::read_dir(std::path::Path::new("/sys/class/net").join(name).join("device/ptp")).ok()?;
     let mut v: Vec<String> = dir.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("ptp")).collect();
     v.sort();
     v.into_iter().next()
+}
+
+/// L'horloge PTP qui sert ce port d'après son pilote (`ETHTOOL_GET_TS_INFO`, comme `ethtool -T`) :
+/// son numéro (`/dev/ptpN`), ou None (pas d'horloge, ou un port que le noyau ne tient plus).
+fn phc_index(name: &str) -> Option<u32> {
+    // `struct ethtool_ts_info` (linux/ethtool.h).
+    #[repr(C)]
+    #[derive(Default)]
+    struct TsInfo {
+        cmd: u32,
+        so_timestamping: u32,
+        phc_index: i32,
+        tx_types: u32,
+        tx_reserved: [u32; 3],
+        rx_filters: u32,
+        rx_reserved: [u32; 3],
+    }
+    // `struct ifreq` : le nom, puis l'adresse des données (le reste de l'union, inutilisé).
+    #[repr(C)]
+    struct IfReq {
+        name: [libc::c_char; libc::IFNAMSIZ],
+        data: *mut libc::c_void,
+        _pad: [u8; 16],
+    }
+    const ETHTOOL_GET_TS_INFO: u32 = 0x41;
+    const SIOCETHTOOL: libc::c_ulong = 0x8946;
+    if name.is_empty() || name.len() >= libc::IFNAMSIZ {
+        return None;
+    }
+    let mut info = TsInfo { cmd: ETHTOOL_GET_TS_INFO, phc_index: -1, ..Default::default() };
+    let mut req = IfReq { name: [0; libc::IFNAMSIZ], data: (&mut info as *mut TsInfo).cast(), _pad: [0; 16] };
+    for (d, b) in req.name.iter_mut().zip(name.bytes()) {
+        *d = b as libc::c_char;
+    }
+    // SAFETY: a plain datagram socket, closed below; `req` points at `info`, both alive for the call.
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
+        if fd < 0 {
+            return None;
+        }
+        let r = libc::ioctl(fd, SIOCETHTOOL as _, &mut req as *mut IfReq);
+        libc::close(fd);
+        if r < 0 {
+            return None;
+        }
+    }
+    u32::try_from(info.phc_index).ok()
 }
 
 /// Les cartes réseau, sans la boucle locale ; celles qui ont une adresse d'abord.
@@ -223,5 +276,14 @@ mod tests {
         assert_eq!(pci_slot("0000:00:1f.6"), Some(("0000:00:1f".into(), 6)));
         assert_eq!(pci_slot("virtio0"), None);
         assert!(sfp_driver("mlx5_core") && !sfp_driver("igb"));
+    }
+
+    #[test]
+    fn the_clock_of_a_port_is_asked_to_its_driver() {
+        // La boucle locale n'a pas d'horloge ; un nom inconnu ou trop long non plus (sans planter).
+        assert_eq!(phc_index("lo"), None);
+        assert_eq!(phc_index("strata-none0"), None);
+        assert_eq!(phc_index("a-name-far-too-long-for-linux"), None);
+        assert_eq!(phc_index(""), None);
     }
 }

@@ -443,9 +443,13 @@ async fn patch(s: &Shared, sender: bool, id: &str, body: Value) -> Reply {
     }
 }
 
-/// Active ce qui est préparé, et le note.
-fn finish(s: &AppState, id: Uuid, activation: Value) -> Result<(), String> {
+/// Active ce qui est préparé, et le note. Le contrôleur a sa réponse dès que le branchement est
+/// écrit ; les flux sont relancés aussitôt, à part (sans faire attendre la route).
+fn finish(s: &Shared, id: Uuid, activation: Value) -> Result<(), String> {
     let r = activate(s, id);
+    if r.is_ok() {
+        crate::hardware::reconcile_soon(s);
+    }
     let mut inner = s.nmos.lock();
     if let Some(st) = inner.staged.get_mut(&id) {
         st["activation"] = nulls();
@@ -560,6 +564,5 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
         now.map_or(String::new(), |f| f.format.clone()),
         now.map_or(String::new(), |f| f.red.to_string())
     );
-    crate::hardware::reconcile_inputs(s);
     Ok(())
 }
