@@ -2,8 +2,8 @@
 // image par seconde, demandée seulement quand la vignette est à l'écran et l'onglet visible : le
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
-import { Badge, t, toast } from '@strata/ui';
+import { Cable, Loader2 } from 'lucide-react';
+import { Badge, Empty, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { usePageVisible, usePoll } from '../../poll';
 import { SourceIdentity } from '../SourceIdentity';
@@ -272,7 +272,8 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
 /** Les entrées partagées (rien quand aucun connecteur n'est réglé en entrée). */
 export function InputsCard({ cfg }: { cfg: HwConfig }) {
   const r = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs');
-  if (!r || r.inputs.length === 0) return null;
+  if (!r) return null;
+  if (r.inputs.length === 0) return <Empty icon={Cable} text={t('No SDI input')} />;
   return (
     <>
       <div className="core-inputs">
@@ -297,7 +298,8 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
   const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>('/api/hardware/outputs');
   // « Une source » choisi, la source pas encore : rien n'est enregistré avant elle.
   const [picking, setPicking] = useState<string[]>([]);
-  if (!r || r.outputs.length === 0) return null;
+  if (!r) return null;
+  if (r.outputs.length === 0) return <Empty icon={Cable} text={t('No SDI output')} />;
   const sources = r.sources ?? [];
   const setSource = async (o: OutputStatus, source: string) => {
     try {

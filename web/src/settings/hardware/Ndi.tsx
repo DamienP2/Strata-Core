@@ -1,11 +1,11 @@
-// Réglages › NDI : en deux onglets, comme les flux réseau. Sources · reçues : la bibliothèque, le
-// réseau NDI et les sources vues (avec leur aperçu). Destinations · envoyées : les flux du serveur
-// que le Core envoie en NDI (celui qu'une appli écrit, ou une entrée SDI, ST 2110, réseau).
+// Flux › NDI : les sources vues (avec leur aperçu) et les destinations (ce que le Core envoie en
+// NDI). Matériel › NDI : la bibliothèque et le réseau NDI.
 import { useState } from 'react';
 import { Network as NetIcon, Pencil, Plus, Radio, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, SubTabs, Switch, confirmDialog, t, tn } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
+import { FlowHead } from '../FlowHead';
 import { HwSaveBar, useHardware } from './common';
 import { Preview, Tile } from './Inputs';
 import { DestRow, ModeCards, heldNames, type DestMode, type Holder } from './Dest';
@@ -55,9 +55,11 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   );
   return (
     <>
-      <PageHead title={only === 'sources' ? t('NDI sources') : only === 'destinations' ? t('NDI destinations') : 'NDI'} sub={snap.ndi.path ? `${t('NDI library')}${snap.ndi.version ? ` · ${snap.ndi.version}` : ''}` : t('NDI library not installed')}>
-        {only === 'destinations' && addOut}
-      </PageHead>
+      {only === 'sources' || only === 'destinations' ? (
+        <FlowHead kind="ndi" tab={only}>{only === 'destinations' && addOut}</FlowHead>
+      ) : (
+        <PageHead title="NDI" sub={snap.ndi.version ? `NDI ${snap.ndi.version}` : undefined} />
+      )}
       {!only && <SubTabs<'sources' | 'destinations'>
         items={[
           { id: 'sources', label: t('Sources · received') },
@@ -77,10 +79,10 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
             {snap.ndi.path ? (
               <div className="core-service">
                 <Badge tone="ok">{t('Installed')}</Badge>
-                <span className="st-mono st-muted">{snap.ndi.path}</span>
+                {snap.ndi.version && <span className="st-muted">{snap.ndi.version}</span>}
               </div>
             ) : (
-              <p className="st-muted core-note">{t('The NDI library (libndi) is not installed: the installer sets it up, after its licence is accepted.')}</p>
+              <Badge tone="warn">{t('Not installed')}</Badge>
             )}
           </Card>
           <Card icon={<NetIcon size={16} />} title={t('NDI network')}>
@@ -98,7 +100,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           </Card>
           </>
           ) : null}
-          {tab === 'sources' && (snap.ndi.path ? <NdiSources /> : <p className="core-warn">{t('The NDI library (libndi) is not installed: the installer sets it up, after its licence is accepted.')}</p>)}
+          {tab === 'sources' && (snap.ndi.path ? <NdiSources /> : <p className="core-warn">{t('NDI is not installed on this server.')}</p>)}
         </>
       )}
 

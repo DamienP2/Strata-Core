@@ -9,6 +9,7 @@ import { Badge, Card, Dropdown, Empty, NumberField, SaveBar, Switch, t, toast } 
 import { api } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
+import { flowPath } from './FlowHead';
 import { SourceLogo } from './SourceIdentity';
 import type { AppConf, ConfView, RightDecl } from './AppSettings';
 
@@ -368,13 +369,13 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
           icon={<Cast size={16} />}
           title={m.outputs.name || t('Destinations')}
           actions={
-            <button type="button" className="st-btn small ghost" onClick={() => navigate('/reglages/destinations')}>
+            <button type="button" className="st-btn small ghost" onClick={() => navigate(flowPath('ip', 'destinations'))}>
               <Cog size={13} /> {t('Destinations')}
             </button>
           }
         >
           {view.outputs.length === 0 ? (
-            <Empty icon={Cast} text={t('No destination yet: add one in Destinations (network streams, NDI, SDI outputs).')} />
+            <Empty icon={Cast} text={t('No destination')} />
           ) : (
             view.outputs.map((o) => {
               // Une sortie NDI ou SDI n'est pilotée que par une appli : prise par une autre, grisée.

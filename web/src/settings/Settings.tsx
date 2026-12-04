@@ -2,7 +2,7 @@
 // (vue d'ensemble, nom et adresses, HTTPS), Applis (la Bibliothèque, puis une page par appli installée)
 // et Personnes (Utilisateurs, Groupes, Annuaire). Les autres sections viendront avec leurs briques
 // Matériel (Cartes SDI, NDI, ST 2110, Réseau, GPU, Horloge) ; Santé (Ressources, Journal, Alertes, SNMP).
-import { Activity, Archive, BellRing, Clock, LogIn, LogOut, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, Disc, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
+import { Activity, Archive, BellRing, Cable, Clock, Earth, Rainbow, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, Disc, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { navigate } from '../router';
@@ -19,6 +19,7 @@ import { StoragePage } from './Storage';
 import { DisksPage } from './Disks';
 import { Servers } from './Servers';
 import { FeaturesPage, featureOn, loadFeatures, useFeatures } from './Features';
+import { FLOW_KINDS, FLOW_ORDER, flowLabel, flowPath, type FlowKind } from './FlowHead';
 // Le matériel (et three.js, pour ses cartes en 3D) n'est chargé qu'en ouvrant ses pages.
 const hw = () => import('./hardware/Hardware');
 const SdiPage = lazy(() => hw().then((m) => ({ default: m.SdiPage })));
@@ -26,9 +27,7 @@ const NdiPage = lazy(() => hw().then((m) => ({ default: m.NdiPage })));
 // La page ST 2110 et celle de Dante (AES67) : à part.
 const st2110 = () => import('./hardware/St2110');
 const St2110Page = lazy(() => st2110().then((m) => ({ default: m.St2110Page })));
-const DantePage = lazy(() => st2110().then((m) => ({ default: m.DantePage })));
 const PatternsPage = lazy(() => import('./Patterns').then((m) => ({ default: m.PatternsPage })));
-const SourcesAll = lazy(() => import('./SourcesAll').then((m) => ({ default: m.SourcesAll })));
 const NetworkPage = lazy(() => hw().then((m) => ({ default: m.NetworkPage })));
 const ClockPage = lazy(() => hw().then((m) => ({ default: m.ClockPage })));
 const StreamsPage = lazy(() => import('./Streams').then((m) => ({ default: m.StreamsPage })));
@@ -64,24 +63,16 @@ export function Settings({ path }: { path: string }) {
   // `applis/<id>` et `applis/<id>/<section>` : les réglages d'une appli.
   const [appId, appSection] = path.startsWith('applis/') ? [path.split('/')[1], path.split('/').slice(2).join('/')] : [null, ''];
   const app = appId ? apps?.find((a) => a.id === appId) : undefined;
-  // Les types de sources et de destinations (les onglets des pages Flux), dans le même ordre des deux côtés.
-  const flowKinds: { key: string; label: string }[] = [
-    { key: 'sdi', label: 'SDI' },
-    ...(featureOn(features, 'st2110') ? [{ key: 'st2110', label: 'ST 2110' }] : []),
-    ...(featureOn(features, 'ndi') ? [{ key: 'ndi', label: 'NDI' }] : []),
-    ...(featureOn(features, 'streams') ? [{ key: 'flux', label: t('Network streams') }] : []),
-    ...(featureOn(features, 'dante') ? [{ key: 'dante', label: 'Dante' }] : []),
-  ];
-  const firstKind = flowKinds[0]?.key ?? 'sdi';
-  // L'onglet laissé de chaque côté (Sources : les mires en plus), retrouvé en y revenant.
-  const lastKind = (side: 'sources' | 'destinations') => {
-    const k = recall(`flux.${side}`, firstKind);
-    return flowKinds.some((x) => x.key === k) || (side === 'sources' && (k === 'mires' || k === 'toutes')) ? k : side === 'sources' ? 'toutes' : firstKind;
-  };
+  // Les flux, par type (ceux dont la fonction est coupée n'y sont pas).
+  const kinds = FLOW_ORDER.filter((k) => !FLOW_KINDS[k].feature || featureOn(features, FLOW_KINDS[k].feature!));
+  const flowIcon: Record<FlowKind, typeof Waves> = { st2110: Waves, sdi: Cable, ndi: Radio, ip: Earth, mire: Rainbow };
+  // /reglages/flux/<type>/<onglet>
+  const fm = /^flux\/([a-z0-9]+)(?:\/([a-z]+))?$/.exec(path);
+  const flowKind = fm && (FLOW_ORDER as string[]).includes(fm[1]) ? (fm[1] as FlowKind) : null;
+  const flowTab = flowKind ? (fm![2] ?? null) : null;
   useEffect(() => {
-    const m = /^(sources|destinations)\/([a-z0-9]+)$/.exec(path);
-    if (m) remember(`flux.${m[1]}`, m[2]);
-  }, [path]);
+    if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
+  }, [flowKind, flowTab]);
   const fixed = isFixed(path);
   const nav = (
     <>
@@ -102,8 +93,9 @@ export function Settings({ path }: { path: string }) {
       </div>
       <div>
         <NavSection title={t('Flows')} />
-        <NavItem icon={LogIn} label={t('Sources')} on={path === 'sources' || path.startsWith('sources/') || path === 'flux' || path === 'dante'} onClick={() => navigate(`/reglages/sources/${lastKind('sources')}`)} />
-        <NavItem icon={LogOut} label={t('Destinations')} on={path === 'destinations' || path.startsWith('destinations/')} onClick={() => navigate(`/reglages/destinations/${lastKind('destinations')}`)} />
+        {kinds.map((k) => (
+          <NavItem key={k} icon={flowIcon[k]} label={flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} />
+        ))}
       </div>
       <div>
         <NavSection title={t('Apps')} />
@@ -141,27 +133,20 @@ export function Settings({ path }: { path: string }) {
   }
 
   let page: React.ReactNode = null;
-  let toFirst = false;
+  let redirect: string | null = null;
   if (path === 'serveur') page = <Overview apps={apps} />;
   else if (path === 'adresses') page = <Addresses />;
   else if (path === 'https') page = <Https />;
   else if (path === 'serveurs') page = <Servers />;
   else if (path === 'fonctions') page = <FeaturesPage />;
-  // Sources et destinations, par type ; le matériel (cartes SDI, réseau média 2110, NDI) à part.
-  // Les flux : Sources et Destinations, un onglet par type (sans type : le premier).
-  else if (path === 'sources' || path === 'destinations') toFirst = true;
-  else if (path === 'sources/sdi') page = <SdiPage only="inputs" />;
-  else if (path === 'sources/mires') page = <PatternsPage />;
-  else if (path === 'sources/toutes') page = <SourcesAll />;
-  else if (path === 'destinations/sdi') page = <SdiPage only="outputs" />;
-  else if (path === 'sources/st2110') page = <St2110Page only="input" />;
-  else if (path === 'destinations/st2110') page = <St2110Page only="output" />;
-  else if (path === 'sources/ndi') page = <NdiPage only="sources" />;
-  else if (path === 'destinations/ndi') page = <NdiPage only="destinations" />;
-  else if (path === 'sources/flux' || path === 'flux') page = <StreamsPage only="sources" />;
-  else if (path === 'destinations/flux') page = <StreamsPage only="destinations" />;
-  else if (path === 'sources/dante' || path === 'dante') page = <DantePage only="sources" />;
-  else if (path === 'destinations/dante') page = <DantePage only="destinations" />;
+  // Les flux, par type : un onglet par sens (la mire : un seul générateur).
+  else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
+  else if (flowKind === 'sdi' && (flowTab === 'in' || flowTab === 'out')) page = <SdiPage only={flowTab === 'in' ? 'inputs' : 'outputs'} />;
+  else if (flowKind === 'ndi' && (flowTab === 'sources' || flowTab === 'destinations')) page = <NdiPage only={flowTab} />;
+  else if (flowKind === 'ip' && (flowTab === 'sources' || flowTab === 'destinations')) page = <StreamsPage only={flowTab} />;
+  else if (flowKind === 'mire' && !flowTab) page = <PatternsPage />;
+  // Un type sans onglet (ou un ancien lien) : son onglet laissé.
+  else if (path === 'flux' || flowKind || /^(sources|destinations|dante)(\/|$)/.test(path)) redirect = legacyFlow(path, kinds);
   else if (path === 'sdi') page = <SdiPage only="cards" />;
   else if (path === 'ndi') page = <NdiPage only="settings" />;
   else if (path === 'st2110') page = <St2110Page only="settings" />;
@@ -182,18 +167,29 @@ export function Settings({ path }: { path: string }) {
   else if (apps) page = <Library apps={apps} jobs={jobs} setActive={setActive} reload={reload} dismiss={dismiss} />;
 
 
-  // Une page de flux : ses onglets (les types) au-dessus.
-  const flow = /^(sources|destinations)(\/|$)/.exec(path) || path === 'flux' || path === 'dante';
-  const side = path.startsWith('destinations') ? 'destinations' : 'sources';
-  const kind = path.includes('/') ? path.split('/')[1] : path === 'flux' || path === 'dante' ? path : firstKind;
-
   return (
-    <SidePage nav={nav} className={`core-settings${flow ? " core-flow" : ""}`}>
-      {flow && <FlowTabs side={side} kind={kind} kinds={side === 'sources' ? [{ key: 'toutes', label: t('All') }, ...flowKinds, { key: 'mires', label: t('Test patterns') }] : flowKinds} />}
-      {toFirst && <Redirect to={`/reglages/${side}/${lastKind(side)}`} />}
+    <SidePage nav={nav} className={`core-settings${flowKind ? ' core-flow' : ''}`}>
+      {redirect && <Redirect to={redirect} />}
       <Suspense fallback={null}>{page}</Suspense>
     </SidePage>
   );
+}
+
+/** Une adresse de flux sans onglet, ou d'avant (Sources / Destinations par type) : la page qui y répond. */
+function legacyFlow(path: string, kinds: FlowKind[]): string {
+  const [side, k] = path.split('/');
+  const kind: FlowKind | undefined =
+    side === 'flux' && (FLOW_ORDER as string[]).includes(k) ? (k as FlowKind)
+    : side === 'dante' || k === 'dante' || k === 'st2110' ? 'st2110'
+    : k === 'sdi' ? 'sdi'
+    : k === 'ndi' ? 'ndi'
+    : k === 'flux' ? 'ip'
+    : k === 'mires' ? 'mire'
+    : undefined;
+  const to = kind && kinds.includes(kind) ? kind : kinds[0] ?? 'sdi';
+  if (side === 'sources' || side === 'dante') return flowPath(to, to === 'st2110' ? 'receivers' : to === 'sdi' ? 'in' : 'sources');
+  if (side === 'destinations') return flowPath(to, to === 'st2110' ? 'senders' : to === 'sdi' ? 'out' : 'destinations');
+  return flowPath(to);
 }
 
 /** Va à une autre page (une fois affichée). */
@@ -204,19 +200,6 @@ function Redirect({ to }: { to: string }) {
 
 /** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(sources|destinations)(\/|$)/.test(path)) return true;
+  if (/^(flux|sources|destinations)(\/|$)/.test(path)) return true;
   return ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
-}
-
-/** Les onglets d'une page de flux : un par type (SDI, ST 2110, NDI, flux réseau, Dante). */
-function FlowTabs({ side, kind, kinds }: { side: string; kind: string; kinds: { key: string; label: string }[] }) {
-  return (
-    <div className="core-ptabs" role="tablist" aria-label={side === 'sources' ? t('Kinds of sources') : t('Kinds of destinations')}>
-      {kinds.map((k) => (
-        <button key={k.key} type="button" role="tab" aria-selected={k.key === kind} className={k.key === kind ? 'on' : ''} onClick={() => navigate(`/reglages/${side}/${k.key}`)}>
-          {k.label}
-        </button>
-      ))}
-    </div>
-  );
 }

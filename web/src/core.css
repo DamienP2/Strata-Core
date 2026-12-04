@@ -783,6 +783,8 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 /* Ses sous-pages : des onglets soulignés juste dessous, dans la même bande. */
 .core-settings .st-page-head:first-child + .st-subtabrow { margin: -18px -20px 18px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .core-settings .st-page-head:first-child:has(+ .st-subtabrow) { border-bottom: 0; margin-bottom: 18px; }
+/* Plusieurs actions à droite des onglets. */
+.core-actions { display: flex; align-items: center; gap: 8px; }
 .core-settings .st-subtabrow .st-subtabs { background: none; border: 0; padding: 0; border-radius: 0; gap: 2px; }
 .core-settings .st-subtabrow .st-subtabs button { padding: 9px 14px 8px; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 13.5px; }
 .core-settings .st-subtabrow .st-subtabs button.on { background: none; box-shadow: none; color: var(--accent-2); border-bottom-color: var(--accent); }

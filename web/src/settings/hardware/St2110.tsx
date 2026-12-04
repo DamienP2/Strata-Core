@@ -1,6 +1,6 @@
-// Réglages › Matériel › ST 2110 : les flux reçus (entrées) et envoyés (sorties), chacun avec sa
-// vidéo (2110-20), ses audios (2110-30) et ses données ANC (2110-40) ; les réglages des ports
-// (SMPTE 2022-7) et de NMOS. Et la page Dante (flux AES67 annoncés en SAP).
+// Flux › 2110 : les flux reçus (Receivers) et envoyés (Senders), chacun avec sa vidéo (2110-20),
+// ses audios (2110-30) et ses données ANC (2110-40) ; les flux AES67 (Dante) annoncés en SAP.
+// Matériel › Réseau média ST 2110 : les ports (SMPTE 2022-7) et NMOS.
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 import { useEffect, useState } from 'react';
@@ -15,6 +15,7 @@ import { MediaPortsCard, NmosCard, PortsLoad, nicOptions } from './Hardware';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
+import { FlowHead } from '../FlowHead';
 import { SourceSwitch, useSource } from '../SourceIdentity';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
@@ -117,6 +118,11 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const nmos = usePoll<NmosStatus>('/api/hardware/nmos', 5000);
   const clock = usePoll<ClockState>('/api/hardware/clock', 5000);
   const cap = usePoll<Capacity>('/api/hardware/ports', tab === 'settings' ? 1000 : 5000);
+  const features = useFeatures((s) => s.list);
+  useEffect(() => {
+    void loadFeatures();
+  }, []);
+  const dante = featureOn(features, 'dante');
   if (!hw) return null;
   const [snap, draft] = hw;
   const redundant = draft.network.mediaMode !== 'separate';
@@ -131,13 +137,15 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   };
   return (
     <>
-      <PageHead title={only === 'input' ? t('ST 2110 sources') : only === 'output' ? t('ST 2110 destinations') : only === 'settings' ? t('ST 2110 media network') : 'ST 2110'}>
-        {only && only !== 'settings' && (
+      {only === 'input' || only === 'output' ? (
+        <FlowHead kind="st2110" tab={only === 'input' ? 'receivers' : 'senders'}>
           <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: only, group: null })}>
-            <Plus size={14} /> {only === 'input' ? t('New received flow') : t('New sent flow')}
+            <Plus size={14} /> {only === 'input' ? t('New receiver') : t('New sender')}
           </button>
-        )}
-      </PageHead>
+        </FlowHead>
+      ) : (
+        <PageHead title={only === 'settings' ? t('ST 2110 media network') : 'ST 2110'} />
+      )}
       <Header cap={cap} clock={clock} redundant={redundant} flows={draft.flows} ioOf={ioOf} />
       {io?.io?.problem && <p className="core-warn">{friendly(io.io.problem)}</p>}
       {!only && <SubTabs<'input' | 'output' | 'settings'>
@@ -165,7 +173,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       {tab !== 'settings' &&
         ((tab === 'input' ? ins : outs).length === 0 ? (
           <div className="core-empty">
-            <Empty icon={Waves} text={tab === 'input' ? t('No received flow') : t('No sent flow')} />
+            <Empty icon={Waves} text={tab === 'input' ? t('No receiver') : t('No sender')} />
           </div>
         ) : (
           (tab === 'input' ? ins : outs).map((g) => (
@@ -184,6 +192,8 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
             />
           ))
         ))}
+      {dante && tab === 'input' && <DanteHeard draft={draft} />}
+      {dante && tab === 'output' && <DanteAnnounce draft={draft} />}
       {editing && (
         <FlowEditor
           dir={editing.dir}
@@ -875,15 +885,29 @@ interface SapHeard {
   seenSecs: number;
 }
 
-/** Matériel › Dante : les flux audio AES67 annoncés (Dante, consoles), à recevoir d'un clic ;
- *  l'annonce des nôtres pour Dante Controller. */
-/** Dante (AES67) : `only` montre les flux annoncés sur le réseau (sources) ou nos annonces (destinations). */
-export function DantePage({ only }: { only?: 'sources' | 'destinations' } = {}) {
-  const hw = useHardware();
-  const sap = usePoll<{ heard: SapHeard[]; announced: string[]; listening: string[]; error?: string | null }>('/api/hardware/sap', 2000);
-  if (!hw) return null;
-  const [, draft] = hw;
+function useSap() {
+  return usePoll<{ heard: SapHeard[]; announced: string[]; listening: string[]; error?: string | null }>('/api/hardware/sap', 2000);
+}
+
+/** Senders : nos flux audio annoncés en SAP (vus de Dante Controller). */
+function DanteAnnounce({ draft }: { draft: HwConfig }) {
+  const sap = useSap();
   const announce = draft.sap?.announce ?? false;
+  return (
+    <Card
+      icon={<Radio size={16} />}
+      title={t('AES67 announce (SAP)')}
+      actions={<Switch checked={announce} onChange={(v) => editHw((x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} />}
+    >
+      {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
+      <p className="st-muted">{announce ? (sap && sap.announced.length ? sap.announced.join(', ') : t('No audio flow sent')) : t('Off')}</p>
+    </Card>
+  );
+}
+
+/** Receivers : les flux AES67 (Dante, consoles) annoncés sur le réseau, à recevoir d'un clic. */
+function DanteHeard({ draft }: { draft: HwConfig }) {
+  const sap = useSap();
   const taken = (h: SapHeard) => draft.flows.some((f) => f.direction === 'input' && f.red === `${h.group}:${h.port}`);
   const receive = (h: SapHeard) => {
     editHw((x) => {
@@ -906,73 +930,54 @@ export function DantePage({ only }: { only?: 'sources' | 'destinations' } = {}) 
         enabled: true,
       } as Flow);
     });
-    toast(t('Flow added (Sources › ST 2110): save to receive it'));
+    toast(t('Receiver added: save to receive it'));
   };
   return (
-    <>
-      <PageHead title={only === 'sources' ? t('Dante sources') : only === 'destinations' ? t('Dante destinations') : 'Dante'} />
-      {only !== 'sources' && (
-        <Card icon={<Radio size={16} />} title={t('Our audio flows on the network')} actions={<Switch checked={announce} onChange={(v) => editHw((x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} label={t('Announce our audio flows (SAP)')} />}>
-          {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
-          <p className="st-muted core-note">
-            {!announce
-              ? t('Not announced: Dante devices in AES67 mode do not see our audio flows (they can still be received by their address).')
-              : sap && sap.announced.length
-                ? t('Announced: {list}', { list: sap.announced.join(', ') })
-                : t('No audio flow sent to announce.')}
-          </p>
-          <p className="st-muted core-note">{t('The audio flows sent are set in Destinations › ST 2110.')}</p>
-        </Card>
-      )}
-      {only !== 'destinations' && (
-      <Card icon={<Radio size={16} />} title={t('Flows announced on the network')}>
-        {only === 'sources' && sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
-        {!sap ? null : sap.heard.length === 0 ? (
-          <p className="st-muted">{t('No flow announced on the network yet (Dante devices in AES67 mode announce theirs every 30 s).')}</p>
-        ) : (
-          <table className="st-table">
-            <thead>
-              <tr>
-                <th title={t('A source on is received by the Core all the time and seen by the apps')}>{t('Source')}</th>
-                <th>{t('Flow')}</th>
-                <th>IP</th>
-                <th>{t('Port')}</th>
-                <th>{t('Format')}</th>
-                <th>{t('Clock')}</th>
-                <th className="r" />
+    <Card icon={<Radio size={16} />} title={t('AES67 on the network')}>
+      {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
+      {!sap ? null : sap.heard.length === 0 ? (
+        <p className="st-muted">{t('Nothing announced')}</p>
+      ) : (
+        <table className="st-table">
+          <thead>
+            <tr>
+              <th>{t('Source')}</th>
+              <th>{t('Flow')}</th>
+              <th>IP</th>
+              <th>{t('Port')}</th>
+              <th>{t('Format')}</th>
+              <th>{t('Clock')}</th>
+              <th className="r" />
+            </tr>
+          </thead>
+          <tbody>
+            {sap.heard.map((h) => (
+              <tr key={`${h.origin}-${h.group}-${h.port}`}>
+                <td>{h.channels ? <Aes67Switch k={`aes67/${h.group}:${h.port}`} /> : null}</td>
+                <td>
+                  <strong>{h.name || '—'}</strong>
+                  <div className="st-muted st-mono">{h.origin}</div>
+                </td>
+                <td className="st-mono">{h.group}</td>
+                <td className="st-mono">{h.port}</td>
+                <td>{h.channels ? t('{n} ch · L{b} · {p} ms', { n: h.channels, b: h.bits ?? 24, p: (h.ptimeUs ?? 1000) / 1000 }) : <span className="st-muted">{t('not audio')}</span>}</td>
+                <td className="st-mono st-muted" title={h.clock ?? undefined}>
+                  {h.clock?.replace('ptp=IEEE1588-2008:', 'PTP ') ?? '—'}
+                </td>
+                <td className="r">
+                  {taken(h) ? (
+                    <Badge tone="ok">{t('Received')}</Badge>
+                  ) : h.channels ? (
+                    <button type="button" className="st-btn small" onClick={() => receive(h)}>
+                      {t('Receive')}
+                    </button>
+                  ) : null}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {sap.heard.map((h) => (
-                <tr key={`${h.origin}-${h.group}-${h.port}`}>
-                  <td>{h.channels ? <Aes67Switch k={`aes67/${h.group}:${h.port}`} /> : null}</td>
-                  <td>
-                    <strong>{h.name || '—'}</strong>
-                    <div className="st-muted st-mono">{h.origin}</div>
-                  </td>
-                  <td className="st-mono">{h.group}</td>
-                  <td className="st-mono">{h.port}</td>
-                  <td>{h.channels ? t('{n} ch · L{b} · {p} ms', { n: h.channels, b: h.bits ?? 24, p: (h.ptimeUs ?? 1000) / 1000 }) : <span className="st-muted">{t('not audio')}</span>}</td>
-                  <td className="st-mono st-muted" title={h.clock ?? undefined}>
-                    {h.clock?.replace('ptp=IEEE1588-2008:', 'PTP ') ?? '—'}
-                  </td>
-                  <td className="r">
-                    {taken(h) ? (
-                      <Badge tone="ok">{t('Received')}</Badge>
-                    ) : h.channels ? (
-                      <button type="button" className="st-btn small" onClick={() => receive(h)}>
-                        {t('Receive')}
-                      </button>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
+            ))}
+          </tbody>
+        </table>
       )}
-      <HwSaveBar />
-    </>
+    </Card>
   );
 }

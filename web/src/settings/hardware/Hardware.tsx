@@ -12,6 +12,7 @@ import { TagInput } from '../TagInput';
 import { InputsCard, OutputsCard, Preview, SyncBadge, type InputStatus, type OutputStatus } from './Inputs';
 import { usePoll } from '../../poll';
 import { useRememberedTab } from '../../remember';
+import { FlowHead } from '../FlowHead';
 import { printedOf } from './decklink';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
@@ -456,10 +457,16 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
       : `${tn(dl.cards.length, '{n} card', '{n} cards')} · ${tn(connectors, '{n} connector', '{n} connectors')}${dl.version ? ` · Desktop Video ${dl.version}` : ''}${dl.fake ? ` · ${t('simulated')}` : ''}`;
   return (
     <>
-      {(only === 'inputs' || only === 'outputs' || dl.cards.length === 0) && (
-        <PageHead title={only === 'inputs' ? t('SDI sources') : only === 'outputs' ? t('SDI destinations') : t('SDI cards')} sub={sub}>
+      {only === 'inputs' || only === 'outputs' ? (
+        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'}>
           <Rescan />
-        </PageHead>
+        </FlowHead>
+      ) : (
+        dl.cards.length === 0 && (
+          <PageHead title={t('SDI cards')} sub={sub}>
+            <Rescan />
+          </PageHead>
+        )
       )}
       {only !== 'inputs' && only !== 'outputs' && (dl.cards.length === 0 ? (
         <div className="core-empty">

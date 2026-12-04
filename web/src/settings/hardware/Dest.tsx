@@ -137,7 +137,7 @@ export function DestRow({
           ) : mode === 'source' ? (
             <Dropdown value={source} placeholder={t('Choose a source')} options={sourceOptions(sources)} onChange={onSource} className="core-dst-src" />
           ) : (
-            <span className="core-dst-what st-muted">{t('Free: add it to the Access of an app for the app to use it.')}</span>
+            <span className="core-dst-what st-muted">{t('Free')}</span>
           )}
         </div>
         {extra}

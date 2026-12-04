@@ -1,9 +1,9 @@
-// Réglages › Flux › Sources › Mires : des mires (image, son, timecode) faites par le Core. Une
-// mire est une source comme les autres : on la sonde dans Probe, on l'enregistre dans LiveCut, on
-// l'envoie depuis Destinations (une sortie la prend comme source).
+// Réglages › Flux › Mire : les mires (image, son, timecode) faites par le Core, des sources comme
+// les autres (une sortie peut en prendre une).
 import { useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, TvMinimal } from 'lucide-react';
-import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
+import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
+import { FlowHead } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { usePoll } from '../poll';
@@ -126,12 +126,12 @@ export function PatternsPage() {
 
   return (
     <>
-      <PageHead title={t('Sources · test patterns')} sub={t('A test pattern is a source like the others: probe it in Probe, record it in LiveCut, send it from Destinations.')}>
+      <FlowHead kind="mire">
         <button type="button" className="st-btn primary" onClick={() => setEditing({ ...fresh, name: '' })}>
           <Plus size={14} /> {t('New test pattern')}
         </button>
-      </PageHead>
-      {data && !data.mxl && <p className="core-warn">{t('MXL is not available: the test patterns need it.')}</p>}
+      </FlowHead>
+      {data && !data.mxl && <p className="core-warn">{t('Test patterns are unavailable on this server.')}</p>}
       {(gens.length === 0 ? (
           <Empty icon={TvMinimal} text={t('No test pattern')} />
         ) : (
@@ -265,9 +265,6 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
           <input type="color" value={v.color} onChange={(e) => set('color', e.target.value)} />
         </Field>
       )}
-      {v.pattern === 'lipsync' && <p className="st-muted core-note">{t('A white flash and a cut in the tone once a second, at the same instant: the analyzer measures the lip sync with it.')}</p>}
-      {v.pattern === 'syncdial' && <p className="st-muted core-note">{t('A dial on colour bars, from −500 ms (sound early, on the left) to +500 ms (sound late, on the right): the needle crosses 0 at the top when the beep sounds on every channel and the centre turns white. By eye, read on the dial where the needle is when you hear the beep; the analyzer measures each channel.')}</p>}
-      {v.pattern === 'avsync' && <p className="st-muted core-note">{t('A cursor sweeps a ±500 ms scale and reaches 0 at the white flash, with a short beep on every channel at the same instant: by eye, the cursor shows where the beep is heard; the analyzer measures each channel.')}</p>}
       <div className="core-switches">
         <Switch checked={v.marker} onChange={(x) => set('marker', x)} label={t('Moving marker (a frozen picture shows)')} />
       </div>
@@ -302,7 +299,7 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
       </div>
       <aside className="core-gen-preview" aria-label={t('Preview')}>
         <Still g={v} overlays={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
-        <p className="st-muted">{t('The picture as it will go out. Drag a text to move it, its corner to resize it.')}</p>
+
         <OverlayList list={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
       </aside>
       </div>

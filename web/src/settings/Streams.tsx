@@ -8,6 +8,7 @@ import { api } from '../api';
 import { friendly } from '../errors';
 import { Preview, Tile } from './hardware/Inputs';
 import { usePoll } from '../poll';
+import { FlowHead } from './FlowHead';
 import { useRememberedTab } from '../remember';
 
 type State = 'starting' | 'running' | 'waiting' | 'error';
@@ -244,9 +245,6 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
           </Field>
         )}
       </FieldGrid>
-      {kind === 'youtube' && (
-        <p className="st-muted core-note">{t('The page of a live (a video, or a channel’s /live): read by yt-dlp before each start, in its best quality up to 1080p. If YouTube refuses this server, give it an account’s cookies in the YouTube settings.')}</p>
-      )}
       {kind === 'hls' && (
         <FieldGrid two>
           {num('hlsSegmentS', t('Segment length'), 's', 30, '2')}
@@ -434,19 +432,24 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
   return (
     <>
-      <PageHead title={only === 'sources' ? t('Network stream sources') : only === 'destinations' ? t('Network stream destinations') : t('Network streams')} sub={data.ffmpeg ? `ffmpeg ${data.ffmpeg}` : undefined}>
-        {only === 'sources' && (
-          <>
-          <button type="button" className="st-btn ghost" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
-            <Settings2 size={14} /> {t('YouTube settings')}
-          </button>
-            <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
-              <Plus size={14} /> {t('New source')}
-            </button>
-          </>
-        )}
-        {only === 'destinations' && addOut}
-      </PageHead>
+      {only ? (
+        <FlowHead kind="ip" tab={only}>
+          {only === 'sources' ? (
+            <div className="core-actions">
+              <button type="button" className="st-btn ghost" onClick={() => setYt(true)}>
+                <Settings2 size={14} /> YouTube
+              </button>
+              <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
+                <Plus size={14} /> {t('New source')}
+              </button>
+            </div>
+          ) : (
+            addOut
+          )}
+        </FlowHead>
+      ) : (
+        <PageHead title={t('Network streams')} />
+      )}
       {data.problem && <p className="core-warn">{friendly(data.problem)}</p>}
 
       {!only && <SubTabs<'sources' | 'destinations'>
@@ -459,8 +462,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       >
         {tab === 'sources' ? (
           <>
-          <button type="button" className="st-btn ghost" onClick={() => setYt(true)} title={t('What yt-dlp uses so that YouTube lets this server read its lives')}>
-            <Settings2 size={14} /> {t('YouTube settings')}
+          <button type="button" className="st-btn ghost" onClick={() => setYt(true)}>
+            <Settings2 size={14} /> YouTube
           </button>
             <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
               <Plus size={14} /> {t('New source')}
@@ -536,7 +539,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
       {tab === 'destinations' &&
         (data.outputs.length === 0 ? (
-          <Empty icon={Cast} text={t('No network destination yet: add one (the apps may also open theirs).')} />
+          <Empty icon={Cast} text={t('No destination')} />
         ) : (
           <div className="core-inputs">
             {data.outputs.map((o) => {
