@@ -215,6 +215,10 @@ struct FlowRun {
 
 /// MTL a déjà été ouvert dans ce processus (DPDK ne se réinitialise pas).
 static OPENED: AtomicBool = AtomicBool::new(false);
+/// L'échec de la première ouverture de MTL : DPDK (son EAL) ne s'initialise qu'une fois par
+/// processus, un nouvel essai échouerait de toute façon (« dev_eal_init fail ») ; gardé tel quel
+/// jusqu'au redémarrage du Core.
+static OPEN_FAILED: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Default)]
 pub struct Engine {
@@ -552,6 +556,10 @@ impl Engine {
                 *self.problem.lock().unwrap() = Some("MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it".into());
                 return;
             }
+            if let Some(e) = OPEN_FAILED.lock().unwrap().clone() {
+                *self.problem.lock().unwrap() = Some(e);
+                return;
+            }
             *self.problem.lock().unwrap() = None;
             let list: Vec<Port> = plan
                 .ports
@@ -561,7 +569,14 @@ impl Engine {
             let mtl = match Mtl::open(&list, plan.tai_offset, None) {
                 Ok(m) => Arc::new(m),
                 Err(e) => {
+                    // AF_XDP : MTL passe par son gestionnaire (le service MTL Manager).
+                    let xdp = list.iter().any(|p| p.pmd == Pmd::AfXdp);
+                    let e = format!(
+                        "{e}{}: fix it, then restart Strata Core (MTL starts once per Core run)",
+                        if xdp { "; AF_XDP needs the MTL Manager service running (or choose the kernel or DPDK mode)" } else { "" }
+                    );
                     tracing::warn!("MTL: {e}");
+                    *OPEN_FAILED.lock().unwrap() = Some(e.clone());
                     *self.problem.lock().unwrap() = Some(e);
                     return;
                 }
