@@ -152,6 +152,62 @@
 .core-files summary { cursor: pointer; font: 500 12px var(--mono); color: var(--text-2); }
 .core-files pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
 /* Les entrées partagées */
+/* Les cartes de flux (pages Flux) : une même carte pour toutes les sources et destinations. */
+.core-flows { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.core-flows.wide { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); }
+.core-fcard { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.core-fcard.off .core-flow-pic { opacity: .55; }
+.core-flow-pic { position: relative; }
+.core-flow-pic .core-input-pic { border: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
+.core-flow-state { position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100% - 16px); }
+.core-flow-state .st-badge { background: rgba(8, 10, 16, .78); backdrop-filter: blur(6px); }
+.core-flow-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; min-width: 0; }
+.core-flow-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.core-flow-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.core-flow-name strong { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-flow-name span { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-flow-err { margin: 0; font-size: 12px; }
+.core-flow-line { display: flex; align-items: baseline; gap: 10px; font-size: 12px; min-width: 0; }
+.core-flow-line > span:first-child { flex: none; width: 74px; color: var(--text-3); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.core-flow-line > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-flow-use { display: flex; flex-direction: column; gap: 8px; }
+.core-flow-use .st-dropdown, .core-flow-use .core-dst-src { width: 100%; }
+.core-flow-bar { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin-bottom: 12px; }
+.core-ess-lines { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.core-essl { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.core-essl.off { opacity: .55; }
+.core-essl-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.core-essl-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.core-essl-leg { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; }
+.core-essl-leg .st-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-addr { width: 100%; table-layout: fixed; }
+.core-addr th:nth-child(1), .core-addr th:nth-child(2) { width: 22%; }
+.core-addr td { vertical-align: middle; }
+.core-addr tr.first td { border-top: 1px solid var(--line); }
+.core-addr input { width: 100%; max-width: 240px; height: 30px; font-size: 12px; }
+.core-flow-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-top: 1px solid var(--line); min-height: 40px; }
+.core-flow-addr { flex: 1; min-width: 0; font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-flow-addr a { color: var(--accent-2); text-decoration: none; }
+.core-flow-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+/* La fenêtre d'un flux : le formulaire, et l'aperçu à droite. */
+.st-modal.wide:has(.core-flow-edit) { width: min(1180px, 96vw); max-width: 96vw; }
+.core-flow-edit { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+.core-flow-edit > .core-flow-form { flex: 3 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.core-flow-edit > .core-flow-preview { flex: 2 1 340px; min-width: 0; position: sticky; top: 0; display: flex; flex-direction: column; gap: 8px; }
+.core-flow-preview .core-input-pic { border-radius: 8px; }
+.core-flow-preview-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); min-height: 28px; }
+.core-flow-preview-head .core-grow { flex: 1; }
+/* La fenêtre d'un flux 2110 : les réglages d'une essence passent sous ses adresses. */
+.core-flow-form .core-ess-row { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr) 30px; grid-template-areas: "k r b x" "s s s s"; row-gap: 6px; }
+.core-flow-form .core-ess-row.one { grid-template-columns: 88px minmax(0, 1fr) 30px; grid-template-areas: "k r x" "s s s"; }
+.core-flow-form .core-ess-row > :nth-child(1) { grid-area: k; }
+.core-flow-form .core-ess-row > :nth-child(2) { grid-area: s; }
+.core-flow-form .core-ess-row > :nth-child(3) { grid-area: r; }
+.core-flow-form .core-ess-row:not(.one) > :nth-child(4) { grid-area: b; }
+.core-flow-form .core-ess-row > :last-child { grid-area: x; }
+.core-flow-form .core-ess-row.head { grid-template-areas: "k r b x"; }
+.core-flow-form .core-ess-row.head.one { grid-template-areas: "k r x"; }
+.core-flow-form .core-ess-row.head > :nth-child(2), .core-flow-form .core-ess-set:empty { display: none; }
 .core-inputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
 .core-input { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .core-input-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #050607; border: 1px solid var(--line); display: grid; place-items: center; color: var(--text-3); font-size: var(--fs-12); }

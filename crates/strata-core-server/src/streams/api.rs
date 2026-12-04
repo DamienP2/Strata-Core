@@ -37,6 +37,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/streams/inputs/{id}/preview.jpg", get(input_preview))
         .route("/api/streams/outputs/{id}/preview.jpg", get(output_preview))
         .route("/api/streams/hls-variants", get(hls_variants))
+        .route("/api/streams/probe.jpg", post(probe))
         .route("/api/streams/app/outputs", get(app_list))
         .route("/api/streams/app/outputs/{id}", post(app_put).delete(app_delete))
         .route("/api/apps/{app}/destinations", get(dest_list))
@@ -339,6 +340,24 @@ struct UrlQuery {
 }
 
 /// Les variantes d'un master playlist HLS (pour choisir celle à recevoir).
+#[derive(Deserialize)]
+struct Probe {
+    url: String,
+    #[serde(default)]
+    opts: super::ProtoOpts,
+}
+
+/// Une image d'une source pas encore créée (l'aperçu de la fenêtre de création).
+async fn probe(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(p): Json<Probe>) -> ApiResult<impl IntoResponse> {
+    require(me.admin)?;
+    if p.url.trim().is_empty() || !p.url.contains("://") {
+        return Err(bad("an address"));
+    }
+    let dir = s.data_dir.clone();
+    let jpeg = blocking(move || super::probe::still(&dir, p.url.trim(), &p.opts)).await?.map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], jpeg))
+}
+
 async fn hls_variants(CurrentUser(me): CurrentUser, Query(q): Query<UrlQuery>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     if !q.url.starts_with("http://") && !q.url.starts_with("https://") {

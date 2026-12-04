@@ -4,7 +4,7 @@
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 import { useEffect, useState } from 'react';
-import { Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, timeAgo, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
@@ -16,6 +16,7 @@ import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
+import { FlowCard, FlowEdit, FlowGrid, FlowLine, PreviewHead } from '../FlowCard';
 import { SourceSwitch, useSource } from '../SourceIdentity';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
@@ -108,10 +109,10 @@ function formatOf(f: Flow, house: string): string {
 // ---------- La page ----------
 
 /** ST 2110 : `only` montre une partie seule (flux reçus, flux envoyés, ou Matériel : ports média, NMOS). */
-export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } = {}) {
+export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' | 'settings' } = {}) {
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
-  const tab = only ?? tab0;
+  const tab: Dir | 'settings' | 'addresses' = only ?? tab0;
   const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
   const io = usePoll<FlowsState>('/api/hardware/flows');
@@ -137,11 +138,13 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   };
   return (
     <>
-      {only === 'input' || only === 'output' ? (
-        <FlowHead kind="st2110" tab={only === 'input' ? 'receivers' : 'senders'}>
-          <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: only, group: null })}>
-            <Plus size={14} /> {only === 'input' ? t('New receiver') : t('New sender')}
-          </button>
+      {only === 'input' || only === 'output' || only === 'addresses' ? (
+        <FlowHead kind="st2110" tab={only === 'input' ? 'receivers' : only === 'output' ? 'senders' : 'settings'}>
+          {only !== 'addresses' && (
+            <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: only, group: null })}>
+              <Plus size={14} /> {only === 'input' ? t('New receiver') : t('New sender')}
+            </button>
+          )}
         </FlowHead>
       ) : (
         <PageHead title={only === 'settings' ? t('ST 2110 media network') : 'ST 2110'} />
@@ -157,7 +160,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
         value={tab0}
         onChange={setTab}
       >
-        {tab !== 'settings' && (
+        {(tab === 'input' || tab === 'output') && (
           <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: tab, group: null })}>
             <Plus size={14} /> {tab === 'input' ? t('New received flow') : t('New sent flow')}
           </button>
@@ -170,13 +173,15 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           <NmosCard draft={draft} opts={nicOptions(snap.nics)} status={nmos} />
         </>
       )}
-      {tab !== 'settings' &&
+      {tab === 'addresses' && <Addresses draft={draft} redundant={redundant} />}
+      {(tab === 'input' || tab === 'output') &&
         ((tab === 'input' ? ins : outs).length === 0 ? (
           <div className="core-empty">
             <Empty icon={Waves} text={tab === 'input' ? t('No receiver') : t('No sender')} />
           </div>
         ) : (
-          (tab === 'input' ? ins : outs).map((g) => (
+          <FlowGrid wide>
+          {(tab === 'input' ? ins : outs).map((g) => (
             <GroupCard
               key={g.id}
               dir={tab}
@@ -189,8 +194,10 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
               onEdit={(add) => setEditing({ dir: tab, group: g.id, add })}
               onDelete={() => void remove(g.id, g.flows[0].name)}
               onSdp={() => setSdpOf(g.flows)}
+              onToggle={(on) => editHw((x) => void x.flows.forEach((f) => groupOf(f) === g.id && (f.enabled = on)))}
             />
-          ))
+          ))}
+          </FlowGrid>
         ))}
       {dante && tab === 'input' && <DanteHeard draft={draft} />}
       {dante && tab === 'output' && <DanteAnnounce draft={draft} />}
@@ -257,6 +264,7 @@ function GroupCard({
   onEdit,
   onDelete,
   onSdp,
+  onToggle,
 }: {
   dir: Dir;
   flows: Flow[];
@@ -269,6 +277,7 @@ function GroupCard({
   onEdit: (add?: Flow['essence']) => void;
   onDelete: () => void;
   onSdp: () => void;
+  onToggle: (on: boolean) => void;
 }) {
   const head = flows[0];
   const input = dir === 'input';
@@ -297,77 +306,64 @@ function GroupCard({
   const by = flows.find((f) => f.setBy)?.setBy;
   const at = flows.find((f) => f.setAt)?.setAt;
   const has = (e: Flow['essence']) => flows.some((f) => f.essence === e);
+  const video = flows.find((f) => f.essence === 'video');
+  const vio = video ? ioOf(video.id) : null;
+  const audios = flows.filter((f) => f.essence === 'audio').length;
+  const meta = [video ? (vio?.format || formatOf(video, house)) : t('no video'), audios ? tn(audios, '{n} audio', '{n} audios') : t('no audio'), has('data') ? 'ANC' : null].filter(Boolean).join(' · ');
+  const sender = input ? undefined : senderOf(video?.id ?? head.id);
   return (
-    <section className="core-flux">
-      <div className="core-flux-head">
-        <h2>{head.name}</h2>
-        {input ? (
-          waiting ? (
-            <span className="st-muted">{nmosOn ? t('to connect: by an NMOS controller or here') : t('to connect')}</span>
-          ) : by ? (
-            <Badge tone={by === 'nmos' ? 'accent' : undefined}>
-              {by === 'nmos' ? t('connected by NMOS') : t('set by hand · {who}', { who: by })}
-              {at ? ` · ${timeAgo(at)}` : ''}
-            </Badge>
-          ) : null
+    <FlowCard
+      pic={
+        video ? (
+          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting ? t('Not connected') : on ? t('No picture') : t('Off')} />
         ) : (
-          <>
-            {(() => {
-              const w = senderOf(flows.find((f) => f.essence === 'video')?.id ?? head.id);
-              return w?.sending ? <Badge tone="accent">{t('Sent by {app}', { app: w.appName || t('an app') })}</Badge> : <Badge>{t('Free · black and silence')}</Badge>;
-            })()}
-            {nmosOn && <Badge>{head.nmosAddresses ? t('NMOS · addresses by the controller') : 'NMOS'}</Badge>}
-          </>
-        )}
-        <span className="core-grow" />
-        {badge}
-        {waiting ? (
-          <button type="button" className="st-btn small" onClick={() => onEdit()}>
-            {t('Connect…')}
-          </button>
-        ) : (
-          !input && (
-            <button type="button" className="st-btn small" onClick={onSdp}>
-              <FileText size={13} /> {t('SDP')}
-            </button>
-          )
-        )}
-        <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => onEdit()}>
-          <Pencil size={14} />
-        </button>
-        <button type="button" className="st-icon-btn ghost" title={t('Delete')} onClick={onDelete}>
-          <Trash2 size={14} />
-        </button>
-      </div>
-      <div className="core-flux-scroll">
-        <div className="core-flux-rows">
-          <div className="core-flux-row head">
-            <span>{t('Essence')}</span>
-            <span>{t('Format')}</span>
-            <span>{t('Networks: IP · port · state')}</span>
-            <span />
+          <div className="core-input-pic">
+            <span>{t('No video')}</span>
           </div>
-          {flows.map((f, i) => (
-            <EssenceRow key={f.id} f={f} all={flows} io={states[i]} input={input} redundant={redundant} house={house} />
-          ))}
-        </div>
-      </div>
-      <div className="core-flux-foot">
-        <span className="st-muted">{[!has('video') && t('no video'), !has('audio') && t('no audio'), !has('data') && t('no ANC')].filter(Boolean).join(' · ')}</span>
-        <span className="core-grow" />
-        {!has('video') && (
-          <button type="button" className="st-btn small" onClick={() => onEdit('video')}>
-            <Plus size={13} /> {t('Video')}
+        )
+      }
+      state={badge}
+      name={head.name}
+      meta={meta}
+      dim={!on}
+      toggle={<Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} />}
+      actions={
+        <>
+          {waiting ? (
+            <button type="button" className="st-btn small" onClick={() => onEdit()}>
+              {t('Connect…')}
+            </button>
+          ) : (
+            !input && (
+              <button type="button" className="st-icon-btn ghost" title="SDP" onClick={onSdp}>
+                <FileText size={14} />
+              </button>
+            )
+          )}
+          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => onEdit()}>
+            <Pencil size={14} />
           </button>
-        )}
-        <button type="button" className="st-btn small" onClick={() => onEdit('audio')}>
-          <Plus size={13} /> {t('Audio')}
-        </button>
-        <button type="button" className="st-btn small" onClick={() => onEdit('data')}>
-          <Plus size={13} /> ANC
-        </button>
+          <button type="button" className="st-icon-btn ghost" title={t('Delete')} onClick={onDelete}>
+            <Trash2 size={14} />
+          </button>
+        </>
+      }
+    >
+      {input ? (
+        (waiting || by) && (
+          <FlowLine label={t('Connection')}>
+            {waiting ? (nmosOn ? t('by NMOS or here') : t('to connect')) : `${by === 'nmos' ? 'NMOS' : by}${at ? ` · ${timeAgo(at)}` : ''}`}
+          </FlowLine>
+        )
+      ) : (
+        <FlowLine label={t('Sends')}>{sender?.sending ? sender.appName || t('an app') : t('Black and silence')}</FlowLine>
+      )}
+      <div className="core-ess-lines">
+        {flows.map((f, i) => (
+          <EssenceRow key={f.id} f={f} all={flows} io={states[i]} input={input} redundant={redundant} house={house} />
+        ))}
       </div>
-    </section>
+    </FlowCard>
   );
 }
 
@@ -384,42 +380,28 @@ function EssenceRow({ f, all, io, input, redundant, house }: { f: Flow; all: Flo
     return { text: l.lost ? tn(l.lost, 'received · {n} loss', 'received · {n} losses') : t('received'), tone: l.lost ? 'warn' : 'ok' };
   };
   return (
-    <div className={`core-flux-row ${off ? 'off' : ''}`}>
-      <span className="core-flux-kind">
+    <div className={off ? 'core-essl off' : 'core-essl'}>
+      <div className="core-essl-head">
         <b>{essenceName(f, all)}</b>
         <span className="st-muted">
-          {f.essence === 'video' ? (f.codec === 'jpegxs' ? '2110-22 · JPEG XS' : '2110-20') : f.essence === 'audio' ? '2110-30' : '2110-40'}
-          {f.label ? ` · ${f.label}` : ''}
+          {f.essence === 'video' ? (f.codec === 'jpegxs' ? '2110-22' : '2110-20') : f.essence === 'audio' ? '2110-30' : '2110-40'} · {io?.format && f.essence !== 'audio' ? io.format : formatOf(f, house)}
+          {f.essence === 'video' && f.codec === 'jpegxs' ? ` · ${f.bpp || 4} bpp` : ''}
         </span>
-      </span>
-      <span className="st-mono">
-        {io?.format && f.essence !== 'audio' ? io.format : formatOf(f, house)}
-        {f.essence === 'video' && f.codec === 'jpegxs' && <span className="st-muted"> · {f.bpp || 4} bpp</span>}
-        {!input && f.essence === 'video' && f.codec !== 'jpegxs' && <span className="st-muted"> · {f.pacing || 'N'}</span>}
-      </span>
-      <span className="core-flux-legs">
-        {legs.map((l, i) => {
-          const [ip, port] = split(l.addr);
-          const st = legState(i);
-          return (
-            <span key={l.color} className="core-flux-leg">
-              <span className={`core-flux-dot ${l.color}`} aria-label={l.color === 'r' ? t('Red network') : t('Blue network')}>
-                ●
-              </span>
-              <span className="st-mono">{ip && !ip.startsWith('0.0.0.0') ? ip : '—'}</span>
-              <span className="st-mono core-flux-port">{ip && !ip.startsWith('0.0.0.0') ? port : ''}</span>
-              <span className={`core-flux-st ${st.tone}`}>{st.text}</span>
+      </div>
+      {legs.map((l, i) => {
+        const [ip, port] = split(l.addr);
+        const st = legState(i);
+        const set = ip && !ip.startsWith('0.0.0.0');
+        return (
+          <div key={l.color} className="core-essl-leg">
+            <span className={`core-flux-dot ${l.color}`} aria-label={l.color === 'r' ? t('Red network') : t('Blue network')}>
+              ●
             </span>
-          );
-        })}
-      </span>
-      <span>
-        {f.essence === 'video' && input && !unset(f) && (
-          <div className="core-flux-pic">
-            <Preview src={`/api/hardware/flows/${encodeURIComponent(f.id)}/preview.jpg`} on={io ? io.state === 'running' : true} empty="—" />
+            <span className="st-mono">{set ? `${ip}:${port}` : '—'}</span>
+            <span className={`core-flux-st ${st.tone}`}>{st.text}</span>
           </div>
-        )}
-      </span>
+        );
+      })}
     </div>
   );
 }
@@ -568,7 +550,7 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
   const head = existing[0];
   const input = dir === 'input';
   const [name, setName] = useState(head?.name ?? '');
-  const [enabled, setEnabled] = useState(head ? existing.some((f) => f.enabled !== false) || existing.every(unset) : true);
+  const [enabled, setEnabled] = useState(head ? existing.some((f) => f.enabled !== false) || existing.every(unset) : false);
   const [format, setFormat] = useState(existing.find((f) => f.essence === 'video')?.format ?? head?.format ?? '');
   const [port, setPort] = useState(head?.port ?? 1);
   const [pacing, setPacing] = useState<NonNullable<Flow['pacing']>>(existing.find((f) => f.essence === 'video')?.pacing ?? '');
@@ -715,6 +697,14 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
         </>
       }
     >
+      <FlowEdit
+        preview={
+          <>
+            <PreviewHead>{input ? t('Received') : t('Sent')}</PreviewHead>
+            <Preview src={`/api/hardware/flows/${encodeURIComponent(existing.find((f) => f.essence === 'video')?.id ?? '')}/preview.jpg`} on={!!existing.find((f) => f.essence === 'video') && enabled} empty={!head ? t('Preview once saved') : enabled ? t('No picture') : t('Off')} />
+          </>
+        }
+      >
       <FieldGrid two>
         <Field label={t('Name')}>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={input ? 'CAM 3 — Plateau' : 'PGM 2'} />
@@ -866,6 +856,7 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
           ))}
         </div>
       </details>
+      </FlowEdit>
     </Modal>
   );
 }
@@ -979,5 +970,87 @@ function DanteHeard({ draft }: { draft: HwConfig }) {
         </table>
       )}
     </Card>
+  );
+}
+
+/** 2110 › Réglages : les adresses multicast des senders (saisies ici), celles des receivers (lues). */
+function Addresses({ draft, redundant }: { draft: HwConfig; redundant: boolean }) {
+  const outs = groupsOf(draft.flows, 'output');
+  const ins = groupsOf(draft.flows, 'input');
+  const set = (id: string, leg: 'red' | 'blue', v: string) =>
+    editHw((x) => {
+      const f = x.flows.find((y) => y.id === id);
+      if (f) f[leg] = v;
+    });
+  const std = (f: Flow) => (f.essence === 'video' ? (f.codec === 'jpegxs' ? '2110-22' : '2110-20') : f.essence === 'audio' ? '2110-30' : '2110-40');
+  const cols = (
+    <tr>
+      <th>{t('Flow')}</th>
+      <th>{t('Essence')}</th>
+      <th>
+        <span className="core-flux-dot r">●</span> {redundant ? t('Red') : t('Address')}
+      </th>
+      {redundant && (
+        <th>
+          <span className="core-flux-dot b">●</span> {t('Blue')}
+        </th>
+      )}
+    </tr>
+  );
+  return (
+    <>
+      <Card icon={<ArrowUpFromLine size={16} />} title="Senders">
+        {outs.length === 0 ? (
+          <p className="st-muted">{t('No sender')}</p>
+        ) : (
+          <table className="st-table core-addr">
+            <thead>{cols}</thead>
+            <tbody>
+              {outs.flatMap((g) =>
+                g.flows.map((f, i) => (
+                  <tr key={f.id} className={i === 0 ? 'first' : undefined}>
+                    <td>{i === 0 && <strong>{f.name}</strong>}</td>
+                    <td>
+                      {essenceName(f, g.flows)} <span className="st-muted">{std(f)}</span>
+                    </td>
+                    <td>
+                      <input className="st-mono" value={f.red} placeholder="239.30.0.1:5004" onChange={(e) => set(f.id, 'red', e.target.value.trim())} />
+                    </td>
+                    {redundant && (
+                      <td>
+                        <input className="st-mono" value={f.blue ?? ''} placeholder="239.40.0.1:5004" onChange={(e) => set(f.id, 'blue', e.target.value.trim())} />
+                      </td>
+                    )}
+                  </tr>
+                )),
+              )}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      <Card icon={<ArrowDownToLine size={16} />} title="Receivers">
+        {ins.length === 0 ? (
+          <p className="st-muted">{t('No receiver')}</p>
+        ) : (
+          <table className="st-table core-addr">
+            <thead>{cols}</thead>
+            <tbody>
+              {ins.flatMap((g) =>
+                g.flows.map((f, i) => (
+                  <tr key={f.id} className={i === 0 ? 'first' : undefined}>
+                    <td>{i === 0 && <strong>{f.name}</strong>}</td>
+                    <td>
+                      {essenceName(f, g.flows)} <span className="st-muted">{std(f)}</span>
+                    </td>
+                    <td className="st-mono">{unset(f) ? <span className="st-muted">{t('not connected')}</span> : f.red}</td>
+                    {redundant && <td className="st-mono">{f.blue || '—'}</td>}
+                  </tr>
+                )),
+              )}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </>
   );
 }

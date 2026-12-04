@@ -20,7 +20,7 @@ const HW_PAGES = [
   '/reglages/st2110',
   '/reglages/reseau',
   '/reglages/horloge',
-  ...['st2110/senders', 'st2110/receivers', 'sdi/in', 'sdi/out', 'ndi/sources', 'ndi/destinations'].map((k) => `/reglages/flux/${k}`),
+  ...['st2110/senders', 'st2110/receivers', 'st2110/settings', 'sdi/in', 'sdi/out', 'ndi/sources', 'ndi/destinations'].map((k) => `/reglages/flux/${k}`),
 ];
 const leave = { keeps: (to: string) => HW_PAGES.includes(to.split(/[?#]/)[0]), onDiscard: discardHw };
 

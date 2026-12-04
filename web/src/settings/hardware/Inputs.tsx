@@ -6,10 +6,10 @@ import { Cable, Loader2 } from 'lucide-react';
 import { Badge, Empty, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { usePageVisible, usePoll } from '../../poll';
-import { SourceIdentity } from '../SourceIdentity';
+import { FlowCard, FlowGrid, FlowLine } from '../FlowCard';
 import { friendly } from '../../errors';
 import type { HwConfig } from './store';
-import { DestRow, type DestMode, type Holder, type SourceChoice } from './Dest';
+import { DestUse, type DestMode, type Holder, type SourceChoice } from './Dest';
 
 export interface InputStatus {
   card: string;
@@ -192,27 +192,6 @@ function Apps({ label, none, names }: { label: string; none: string; names: stri
   );
 }
 
-export function Tile({ head, sub, pic, error, foot, source }: {
-  head: ReactNode;
-  sub?: string;
-  pic: ReactNode;
-  error?: string | null;
-  foot: ReactNode;
-  /** La clé de la source (`sdi/…`, `stream-in/…`) : son libellé et son logo pour les applis. */
-  source?: string;
-}) {
-  return (
-    <div className="core-input">
-      {pic}
-      {source && <SourceIdentity k={source} />}
-      <div className="core-input-head">{head}</div>
-      {sub && <div className="st-muted core-input-card">{sub}</div>}
-      {error && <div className="core-warn">{friendly(error)}</div>}
-      {foot}
-    </div>
-  );
-}
-
 function Tc({ tc }: { tc?: string | null }) {
   return tc ? <span className="core-input-tc">{tc}</span> : null;
 }
@@ -245,27 +224,24 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
     ) : (
       <Badge tone="ok">{[i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ')}</Badge>
     );
+  const readers = [...new Set(i.readers.map((r) => r.name || r.app || t('a program')))];
   return (
-    <Tile
+    <FlowCard
+      source={`sdi/${i.card}/${i.connector}`}
       pic={
         <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Off') : t('No picture')}>
           <Tc tc={i.timecode} />
           {i.simulated && <span className="core-input-sim">{t('test pattern')}</span>}
         </Preview>
       }
-      head={
-        <>
-          <strong>SDI {i.connector}</strong>
-          <span className="core-input-wire">{wire || card}</span>
-          {status}
-          <SyncBadge s={i.timing} />
-        </>
-      }
-      sub={wire ? card : undefined}
-      error={i.error}
-      source={`sdi/${i.card}/${i.connector}`}
-      foot={<Apps label={t('Read by')} none={t('No app reads it')} names={[...new Set(i.readers.map((r) => r.name || r.app || t('a program')))]} />}
-    />
+      state={status}
+      name={wire ? `SDI ${i.connector} · ${wire}` : `SDI ${i.connector}`}
+      meta={card}
+      error={i.error ? friendly(i.error) : null}
+    >
+      {i.timing && <FlowLine label={t('Sync')}>{<SyncBadge s={i.timing} />}</FlowLine>}
+      <FlowLine label={t('Read by')}>{readers.length ? readers.join(', ') : <span className="st-muted">{t('No app')}</span>}</FlowLine>
+    </FlowCard>
   );
 }
 
@@ -275,13 +251,11 @@ export function InputsCard({ cfg }: { cfg: HwConfig }) {
   if (!r) return null;
   if (r.inputs.length === 0) return <Empty icon={Cable} text={t('No SDI input')} />;
   return (
-    <>
-      <div className="core-inputs">
-        {r.inputs.map((i) => (
-          <InputTile key={`${i.card}-${i.connector}`} i={i} cfg={cfg} />
-        ))}
-      </div>
-    </>
+    <FlowGrid>
+      {r.inputs.map((i) => (
+        <InputTile key={`${i.card}-${i.connector}`} i={i} cfg={cfg} />
+      ))}
+    </FlowGrid>
   );
 }
 
@@ -309,49 +283,48 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
     }
   };
   return (
-    <div className="core-dst-list">
+    <FlowGrid>
       {r.outputs.map((o) => {
         const key = `${o.card}/${o.connector}`;
         const { wire, card } = wireOf(cfg, o.card, o.connector);
         const held = o.heldBy ?? [];
         const mode: DestMode = o.source || picking.includes(key) ? 'source' : 'app';
         return (
-          <DestRow
+          <FlowCard
             key={key}
             pic={
               <Preview src={`/api/hardware/outputs/${enc(o.card)}/${o.connector}/preview.jpg`} on={o.sending} empty={o.sending ? t('No picture') : t('Nothing sent')}>
                 <Tc tc={o.timecode} />
               </Preview>
             }
-            title={
-              <>
-                <strong>SDI {o.connector}</strong>
-                <span className="core-input-wire">{wire || card}</span>
-              </>
-            }
-            status={sentBadge(o)}
-            sub={[wire ? card : '', o.playout?.state === 'black' ? t('black on the output') : '', o.playout?.state === 'playing' ? (o.playout.audio ? t('with sound') : t('no sound')) : ''].filter(Boolean).join(' · ') || undefined}
+            state={sentBadge(o)}
+            name={wire ? `SDI ${o.connector} · ${wire}` : `SDI ${o.connector}`}
+            meta={[card, o.playout?.state === 'black' ? t('black on the output') : '', o.playout?.state === 'playing' ? (o.playout.audio ? t('with sound') : t('no sound')) : ''].filter(Boolean).join(' · ')}
+            toggle={false}
             error={o.playout?.error ? friendly(o.playout.error) : null}
-            mode={mode}
-            held={held}
-            onMode={(m) => {
-              if (m === 'source') setPicking((p) => [...p, key]);
-              else {
+          >
+            <DestUse
+              mode={mode}
+              held={held}
+              onMode={(m) => {
+                if (m === 'source') setPicking((p) => [...p, key]);
+                else {
+                  setPicking((p) => p.filter((x) => x !== key));
+                  if (o.source) void setSource(o, '');
+                }
+              }}
+              source={o.source ?? ''}
+              sources={sources}
+              onSource={(v) => {
                 setPicking((p) => p.filter((x) => x !== key));
-                if (o.source) void setSource(o, '');
-              }
-            }}
-            source={o.source ?? ''}
-            sources={sources}
-            onSource={(v) => {
-              setPicking((p) => p.filter((x) => x !== key));
-              void setSource(o, v);
-            }}
-            extra={!held.length && mode === 'app' && o.sending ? sentApps(o) : null}
-          />
+                void setSource(o, v);
+              }}
+            />
+            {!held.length && mode === 'app' && o.sending ? sentApps(o) : null}
+          </FlowCard>
         );
       })}
-    </div>
+    </FlowGrid>
   );
 }
 

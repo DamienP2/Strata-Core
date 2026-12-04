@@ -7,7 +7,9 @@ import { FlowHead } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { usePoll } from '../poll';
-import { Preview, Tile } from './hardware/Inputs';
+import { Preview } from './hardware/Inputs';
+import { FlowCard, FlowGrid, FlowLine } from './FlowCard';
+import { refreshSources } from './SourceIdentity';
 
 
 export interface Generator {
@@ -113,6 +115,7 @@ export function PatternsPage() {
     setSaving(true);
     try {
       await api('PUT', '/api/patterns', { generators: generators.map(({ status: _s, source: _f, ...g }: Generator & { status?: unknown; source?: unknown }) => g) });
+      void refreshSources();
       return true;
     } catch (e) {
       toast(friendly(e), 'error');
@@ -122,7 +125,7 @@ export function PatternsPage() {
     }
   };
   const gens = data?.generators ?? [];
-  const fresh: Generator = { id: '', name: '', enabled: true, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, tonePerChannel: false };
+  const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, tonePerChannel: false };
 
   return (
     <>
@@ -135,60 +138,59 @@ export function PatternsPage() {
       {(gens.length === 0 ? (
           <Empty icon={TvMinimal} text={t('No test pattern')} />
         ) : (
-          <div className="core-inputs">
+          <FlowGrid>
             {gens.map((g) => {
               const st = g.status;
-              const sub = [st?.format, tn(g.channels, '{n} audio channel', '{n} audio channels')].filter(Boolean).join(' · ');
+              const meta = [st?.format, tn(g.channels, '{n} audio channel', '{n} audio channels')].filter(Boolean).join(' · ');
               return (
-                <Tile
+                <FlowCard
                   key={g.id}
-                  source={g.enabled ? `pattern/${g.id}` : undefined}
+                  source={`pattern/${g.id}`}
                   pic={<Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={g.enabled ? t('No picture') : t('Off')} />}
-                  head={
+                  state={!g.enabled ? null : st?.state === 'running' ? <Badge tone="ok">{t('Running')}</Badge> : st?.state === 'error' ? <Badge tone="bad">{t('Error')}</Badge> : <Badge>{t('Starting…')}</Badge>}
+                  name={g.name}
+                  meta={meta}
+                  dim={!g.enabled}
+                  toggle={
+                    <Switch
+                      checked={g.enabled}
+                      onChange={(on) => {
+                        const cur = latest.current?.generators ?? [];
+                        void save(cur.map((x) => (x.id === g.id ? { ...x, enabled: on } : x)));
+                      }}
+                    />
+                  }
+                  error={g.enabled && st?.error ? friendly(st.error) : null}
+                  actions={
                     <>
-                      <strong className="core-input-wire">{g.name}</strong>
-                      {!g.enabled ? <Badge>{t('Off')}</Badge> : st?.state === 'running' ? <Badge tone="ok">{t('Running')}</Badge> : st?.state === 'error' ? <Badge tone="bad">{t('Error')}</Badge> : <Badge>{t('Starting…')}</Badge>}
+                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditing(g)}>
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="st-icon-btn ghost"
+                        title={t('Delete')}
+                        onClick={async () => {
+                          if (await confirmDialog({ title: t('Delete {name}?', { name: g.name }), confirm: t('Delete'), danger: true })) {
+                            const cur = latest.current?.generators ?? [];
+                            await save(cur.filter((x) => x.id !== g.id));
+                          }
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </>
                   }
-                  sub={sub}
-                  error={g.enabled ? st?.error : null}
-                  foot={
-                    <div className="core-stream-foot">
-                      <span className="st-muted">
-                        {patternName(g.pattern)}
-                        {g.ident ? ` · « ${g.ident} »` : ''} · {g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} ${g.level} dBFS`}
-                      </span>
-                      <span className="core-stream-actions">
-                        <Switch
-                          checked={g.enabled}
-                          onChange={(on) => {
-                            const cur = latest.current?.generators ?? [];
-                            void save(cur.map((x) => (x.id === g.id ? { ...x, enabled: on } : x)));
-                          }}
-                        />
-                        <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditing(g)}>
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="st-icon-btn ghost"
-                          title={t('Delete')}
-                          onClick={async () => {
-                            if (await confirmDialog({ title: t('Delete {name}?', { name: g.name }), confirm: t('Delete'), danger: true })) {
-                              const cur = latest.current?.generators ?? [];
-                              await save(cur.filter((x) => x.id !== g.id));
-                            }
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </span>
-                    </div>
-                  }
-                />
+                >
+                  <FlowLine label={t('Picture')}>
+                    {patternName(g.pattern)}
+                    {g.ident ? ` · « ${g.ident} »` : ''}
+                  </FlowLine>
+                  <FlowLine label={t('Sound')}>{g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} · ${g.level} dBFS`}</FlowLine>
+                </FlowCard>
               );
             })}
-          </div>
+          </FlowGrid>
         ))}
       {editing && data && (
         <Editor

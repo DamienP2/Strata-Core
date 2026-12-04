@@ -2,11 +2,13 @@
 // le Core reçoit et met en MXL pour les applis, et les destinations qu'il encode et envoie (YouTube,
 // un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, Settings2, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
-import { Preview, Tile } from './hardware/Inputs';
+import { Preview } from './hardware/Inputs';
+import { FlowCard, FlowEdit, FlowGrid, FlowLine, PreviewHead, SourcePreview } from './FlowCard';
+import { refreshSources } from './SourceIdentity';
 import { usePoll } from '../poll';
 import { FlowHead } from './FlowHead';
 import { useRememberedTab } from '../remember';
@@ -412,6 +414,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     setSaving(true);
     try {
       await api('PUT', '/api/streams', clean(next));
+      void refreshSources();
       toast(t('Saved'));
       return true;
     } catch (e) {
@@ -422,7 +425,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     }
   };
   const idsOf = (d: StreamsView) => [...d.inputs.map((x) => x.id), ...d.outputs.map((x) => x.id)];
-  const newInput: Input = { id: '', name: '', url: '', enabled: true, format: '', relay: true, relayPort: 0 };
+  const newInput: Input = { id: '', name: '', url: '', enabled: false, format: '', relay: true, relayPort: 0 };
   const newOutput: Output = { id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' };
   const addOut = (
     <button type="button" className="st-btn primary" onClick={() => setEditOut(newOutput)}>
@@ -478,138 +481,136 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         (data.inputs.length === 0 ? (
           <Empty icon={Cast} text={t('No network input')} />
         ) : (
-          <div className="core-inputs">
+          <FlowGrid>
             {data.inputs.map((x) => {
               const st = x.status;
               const wait = x.enabled && settling(st);
               const reserve = st?.state === 'running' && st.reserveMs != null ? t('{n} s ahead', { n: (st.reserveMs / 1000).toFixed(0) }) : null;
-              const sub = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, st?.state === 'running' ? (st.audio ? t('with sound') : t('no sound')) : null, reserve].filter(Boolean).join(' · ');
+              const meta = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, st?.state === 'running' ? (st.audio ? t('with sound') : t('no sound')) : null, reserve].filter(Boolean).join(' · ');
               return (
-                <Tile
+                <FlowCard
                   key={x.id}
-                  source={x.id ? `stream-in/${x.id}` : undefined}
+                  source={`stream-in/${x.id}`}
                   pic={<Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null} />}
-                  head={
+                  state={!x.enabled ? null : wait ? <Badge>{t('Reception in progress')}</Badge> : stateBadge(st?.state, t('Receiving'))}
+                  name={x.name}
+                  meta={meta}
+                  error={x.enabled && st?.error ? friendly(st.error) : null}
+                  address={<span title={x.url}>{x.url}</span>}
+                  actions={
                     <>
-                      <strong className="core-input-wire">{x.name}</strong>
-                      {!x.enabled ? <Badge>{t('Off')}</Badge> : wait ? <Badge>{t('Reception in progress')}</Badge> : stateBadge(st?.state, t('Receiving'))}
+                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditIn(x)}>
+                        <Pencil size={14} />
+                      </button>
+                      <button type="button" className="st-icon-btn ghost" title={t('Duplicate')} onClick={() => setEditIn({ ...x, id: '', name: t('{name} (copy)', { name: x.name }), enabled: false, relayPort: 0, status: undefined })}>
+                        <Copy size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="st-icon-btn ghost"
+                        title={t('Delete')}
+                        onClick={async () => {
+                          if (await confirmDialog({ title: t('Delete {name}?', { name: x.name }), confirm: t('Delete'), danger: true })) {
+                            const cur = latest.current ?? data;
+                            await save({ ...cur, inputs: cur.inputs.filter((y) => y.id !== x.id) });
+                          }
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </>
                   }
-                  sub={sub}
-                  error={x.enabled ? st?.error : null}
-                  foot={
-                    <div className="core-stream-foot">
-                      <span className="st-mono st-muted" title={x.url}>
-                        {x.url}
-                      </span>
-                      {st?.source?.[0] && <span className="st-muted">{st.source.map(codec).join(' · ')}</span>}
-                      {x.relayUrl && (
-                        <span className="st-muted">
-                          {t('Original stream:')} <span className="st-mono">{x.relayUrl}</span>
-                        </span>
-                      )}
-                      <span className="core-stream-actions">
-                        <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditIn(x)}>
-                          <Pencil size={14} />
-                        </button>
-                        <button type="button" className="st-icon-btn ghost" title={t('Duplicate')} onClick={() => setEditIn({ ...x, id: '', name: t('{name} (copy)', { name: x.name }), relayPort: 0, status: undefined })}>
-                          <Copy size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="st-icon-btn ghost"
-                          title={t('Delete')}
-                          onClick={async () => {
-                            if (await confirmDialog({ title: t('Delete {name}?', { name: x.name }), confirm: t('Delete'), danger: true })) {
-                              const cur = latest.current ?? data;
-                              await save({ ...cur, inputs: cur.inputs.filter((y) => y.id !== x.id) });
-                            }
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </span>
-                    </div>
-                  }
-                />
+                >
+                  {st?.source?.[0] && <FlowLine label={t('Received')}>{st.source.map(codec).join(' · ')}</FlowLine>}
+                  {x.relayUrl && (
+                    <FlowLine label={t('Original')}>
+                      <span className="st-mono">{x.relayUrl}</span>
+                    </FlowLine>
+                  )}
+                </FlowCard>
               );
             })}
-          </div>
+          </FlowGrid>
         ))}
 
       {tab === 'destinations' &&
         (data.outputs.length === 0 ? (
           <Empty icon={Cast} text={t('No destination')} />
         ) : (
-          <div className="core-inputs">
+          <FlowGrid>
             {data.outputs.map((o) => {
               const st = o.status;
               const ds = st?.destinations[0];
-              const sub = [proto(o.url), st?.format, st?.encoder?.toUpperCase()].filter(Boolean).join(' · ');
+              const meta = [proto(o.url), st?.format, st?.encoder?.toUpperCase()].filter(Boolean).join(' · ');
+              const what = o.source ? (data.sources.find((x) => x.flow === o.source)?.label ?? o.source) : o.app ? t('App {name}', { name: o.app }) : t('An app');
               return (
-                <Tile
+                <FlowCard
                   key={o.id}
-                  pic={<Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : t('No picture')} />}
-                  head={
+                  pic={<Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : o.enabled ? t('No picture') : t('Off')} />}
+                  state={
+                    !o.enabled ? (
+                      o.app || o.source ? null : <Badge>{t('Ready: started by an app')}</Badge>
+                    ) : ds && ds.state !== 'running' ? (
+                      stateBadge(ds.state, '')
+                    ) : (
+                      stateBadge(st?.state, st?.live ? (ds && ds.kbps > 0 ? `${t('On air')} · ${Math.round(ds.kbps)} kb/s` : t('On air')) : t('Black on air'))
+                    )
+                  }
+                  name={o.name}
+                  meta={meta}
+                  dim={!o.enabled}
+                  toggle={
+                    o.app || o.source || o.enabled ? (
+                      <Switch
+                        checked={o.enabled}
+                        title={o.enabled ? t('On air') : t('Cut')}
+                        onChange={async (on) => {
+                          const cur = latest.current ?? data;
+                          await save({ ...cur, outputs: cur.outputs.map((y) => (y.id === o.id ? { ...y, enabled: on } : y)) });
+                        }}
+                      />
+                    ) : (
+                      false
+                    )
+                  }
+                  error={o.enabled ? (ds?.error ? friendly(ds.error) : st?.error ? friendly(st.error) : null) : null}
+                  address={
+                    o.servedUrl ? (
+                      <a href={o.servedUrl} target="_blank" rel="noreferrer">
+                        {full(o.servedUrl)} <ExternalLink size={11} />
+                      </a>
+                    ) : (
+                      <span title={o.url}>{o.url}</span>
+                    )
+                  }
+                  actions={
                     <>
-                      <strong className="core-input-wire">{o.name}</strong>
-                      {o.app && <Badge tone="accent">{t('Sent by {app}', { app: o.app })}</Badge>}
-                      {!o.enabled ? (
-                        <Badge>{o.app ? t('Cut') : t('Ready: started by an app')}</Badge>
-                      ) : ds && ds.state !== 'running' ? (
-                        stateBadge(ds.state, '')
-                      ) : (
-                        stateBadge(st?.state, st?.live ? (ds && ds.kbps > 0 ? `${t('On air')} · ${Math.round(ds.kbps)} kb/s` : t('On air')) : t('Black on air'))
+                      {!o.app && (
+                        <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditOut(o)}>
+                          <Pencil size={14} />
+                        </button>
                       )}
+                      <button
+                        type="button"
+                        className="st-icon-btn ghost"
+                        title={t('Delete')}
+                        onClick={async () => {
+                          if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), message: o.app ? t('{app} can open it again.', { app: o.app }) : undefined, confirm: t('Delete'), danger: true })) {
+                            const cur = latest.current ?? data;
+                            await save({ ...cur, outputs: cur.outputs.filter((y) => y.id !== o.id) });
+                          }
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </>
                   }
-                  sub={sub}
-                  error={o.enabled ? (ds?.error ? friendly(ds.error) : st?.error) : null}
-                  foot={
-                    <div className="core-stream-foot">
-                      {o.servedUrl ? (
-                        <a className="st-mono core-served" href={o.servedUrl} target="_blank" rel="noreferrer">
-                          {full(o.servedUrl)} <ExternalLink size={12} />
-                        </a>
-                      ) : (
-                        <span className="st-mono st-muted" title={o.url}>
-                          {o.url}
-                        </span>
-                      )}
-                      <span className="core-stream-actions">
-                        {!o.app && (
-                          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditOut(o)}>
-                            <Pencil size={14} />
-                          </button>
-                        )}
-                        {(o.app || o.enabled) && <Switch
-                          checked={o.enabled}
-                          label={o.enabled ? t('On air') : t('Cut')}
-                          onChange={async (on) => {
-                            const cur = latest.current ?? data;
-                            await save({ ...cur, outputs: cur.outputs.map((y) => (y.id === o.id ? { ...y, enabled: on } : y)) });
-                          }}
-                        />}
-                        <button
-                          type="button"
-                          className="st-icon-btn ghost"
-                          title={t('Delete')}
-                          onClick={async () => {
-                            if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), message: o.app ? t('{app} can open it again.', { app: o.app }) : undefined, confirm: t('Delete'), danger: true })) {
-                              const cur = latest.current ?? data;
-                              await save({ ...cur, outputs: cur.outputs.filter((y) => y.id !== o.id) });
-                            }
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </span>
-                    </div>
-                  }
-                />
+                >
+                  <FlowLine label={t('Sends')}>{what}</FlowLine>
+                </FlowCard>
               );
             })}
-          </div>
+          </FlowGrid>
         ))}
 
       {editOut && (
@@ -787,6 +788,8 @@ function HlsVariant({ url, value, onChange }: { url: string; value: string; onCh
 function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boolean; onClose: () => void; onSave: (v: Input) => void }) {
   const [v, setV] = useState<Input>(value);
   const set = <K extends keyof Input>(k: K, x: Input[K]) => setV({ ...v, [k]: x });
+  // Une source qui tourne déjà, à la même adresse : son image ; sinon une image lue à l'adresse.
+  const live = !!value.id && value.enabled && value.status?.state === 'running' && v.url === value.url && JSON.stringify(v.opts ?? {}) === JSON.stringify(value.opts ?? {});
   return (
     <Modal
       wide
@@ -805,14 +808,24 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
         </>
       }
     >
-      <Field label={t('Name')}>
-        <input value={v.name} placeholder={t('Studio camera')} onChange={(e) => set('name', e.target.value)} />
-      </Field>
-      <ProtoFields url={v.url} opts={v.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
-      {/^https?:\/\//.test(v.url) && v.url.includes('.m3u8') && <HlsVariant url={v.url} value={v.opts?.hlsVariant ?? ''} onChange={(x) => set('opts', { ...(v.opts ?? {}), hlsVariant: x })} />}
-      <Field label={t('State')} group>
-        <Switch checked={v.enabled} onChange={(x) => set('enabled', x)} label={t('Received')} />
-      </Field>
+      <FlowEdit
+        preview={
+          live ? (
+            <>
+              <PreviewHead>{t('Received now')}</PreviewHead>
+              <Preview src={`/api/streams/inputs/${enc(value.id)}/preview.jpg`} on empty={t('No picture')} />
+            </>
+          ) : (
+            <ProbePreview url={v.url} opts={v.opts ?? {}} />
+          )
+        }
+      >
+        <Field label={t('Name')}>
+          <input value={v.name} placeholder={t('Studio camera')} onChange={(e) => set('name', e.target.value)} />
+        </Field>
+        <ProtoFields url={v.url} opts={v.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
+        {/^https?:\/\//.test(v.url) && v.url.includes('.m3u8') && <HlsVariant url={v.url} value={v.opts?.hlsVariant ?? ''} onChange={(x) => set('opts', { ...(v.opts ?? {}), hlsVariant: x })} />}
+      </FlowEdit>
     </Modal>
   );
 }
@@ -840,6 +853,7 @@ function OutputEditor({ value, sources, busy, onClose, onSave }: { value: Output
         </>
       }
     >
+      <FlowEdit preview={v.source ? <SourcePreview source={v.source} /> : value.id ? <><PreviewHead>{v.app ? t('App {name}', { name: v.app }) : t('An app')}</PreviewHead><Preview src={`/api/streams/outputs/${enc(value.id)}/preview.jpg`} on={!!value.status?.live} empty={t('Nothing sent')} /></> : <SourcePreview source="" none={t('An app (writes the stream in MXL)')} />}>
       <FieldGrid two>
         <Field label={t('Name')}>
           <input value={v.name} placeholder={t('YouTube, CDN…')} onChange={(e) => set('name', e.target.value)} />
@@ -909,6 +923,76 @@ function OutputEditor({ value, sources, busy, onClose, onSave }: { value: Output
         <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
         <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
       </FieldGrid>
+      </FlowEdit>
     </Modal>
+  );
+}
+
+/** L'image d'une source avant de la créer : lue à son adresse, relue quand elle change. */
+function ProbePreview({ url, opts }: { url: string; opts: ProtoOpts }) {
+  const [img, setImg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [again, setAgain] = useState(0);
+  const ready = /^[a-z][a-z0-9+.-]*:\/\/[^\s]+/i.test(url.trim()) && !url.trim().endsWith('://');
+  const key = JSON.stringify([url.trim(), opts]);
+  useEffect(() => {
+    setError(null);
+    if (!ready) {
+      setImg(null);
+      setBusy(false);
+      return;
+    }
+    const ctl = new AbortController();
+    const timer = setTimeout(async () => {
+      setBusy(true);
+      try {
+        const r = await fetch('/api/streams/probe.jpg', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url.trim(), opts }), signal: ctl.signal });
+        if (!r.ok) throw new Error((await r.text()) || r.statusText);
+        const blob = await r.blob();
+        setImg((old) => {
+          if (old) URL.revokeObjectURL(old);
+          return URL.createObjectURL(blob);
+        });
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          setImg(null);
+          setError(friendly(e));
+        }
+      } finally {
+        if (!ctl.signal.aborted) setBusy(false);
+      }
+    }, 900);
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, again, ready]);
+  return (
+    <>
+      <PreviewHead
+        actions={
+          <button type="button" className="st-btn small ghost" disabled={!ready || busy} onClick={() => setAgain((n) => n + 1)}>
+            <RefreshCw size={13} className={busy ? 'st-spin' : undefined} /> {t('Read again')}
+          </button>
+        }
+      >
+        {t('One picture read at this address')}
+      </PreviewHead>
+      <div className="core-input-pic">
+        {busy && !img ? (
+          <span className="core-input-wait" role="status">
+            <RefreshCw size={18} className="st-spin" />
+            {t('Reading…')}
+          </span>
+        ) : img ? (
+          <img src={img} alt="" />
+        ) : (
+          <span>{ready ? (error ? t('No picture') : '—') : t('Enter the address')}</span>
+        )}
+      </div>
+      {error && <p className="core-warn">{error}</p>}
+    </>
   );
 }

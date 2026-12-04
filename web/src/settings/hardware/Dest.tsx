@@ -81,67 +81,17 @@ export function ModeCards({ mode, held, onChange }: { mode: DestMode; held: Hold
   );
 }
 
-/** Une ligne de destination : l'aperçu, le nom et l'état, l'usage, la source ou l'appli. */
-export function DestRow({
-  pic,
-  title,
-  sub,
-  status,
-  actions,
-  error,
-  mode,
-  held,
-  onMode,
-  source,
-  sources,
-  onSource,
-  extra,
-}: {
-  pic: ReactNode;
-  title: ReactNode;
-  sub?: ReactNode;
-  status?: ReactNode;
-  actions?: ReactNode;
-  error?: string | null;
-  mode: DestMode;
-  held: Holder[];
-  onMode: (m: DestMode) => void;
-  source: string;
-  sources: SourceChoice[];
-  onSource: (flow: string) => void;
-  /** Ce qui s'ajoute sous l'usage (les applis qui y envoient, le flux MXL…). */
-  extra?: ReactNode;
-}) {
+/** L'usage d'une destination dans sa carte : pour une appli ou une source choisie, et laquelle. */
+export function DestUse({ mode, held, onMode, source, sources, onSource }: { mode: DestMode; held: Holder[]; onMode: (m: DestMode) => void; source: string; sources: SourceChoice[]; onSource: (flow: string) => void }) {
   const locked = held.length > 0;
   return (
-    <div className={locked ? 'core-dst held' : 'core-dst'}>
-      <div className="core-dst-pic">{pic}</div>
-      <div className="core-dst-body">
-        <div className="core-dst-head">
-          <div className="core-dst-title">
-            {title}
-            {status}
-          </div>
-          {actions && <div className="core-dst-actions">{actions}</div>}
-        </div>
-        {sub && <div className="st-muted core-dst-sub">{sub}</div>}
-        {error && <div className="core-warn">{error}</div>}
-        <div className="core-dst-use">
-          <span className="core-dst-label">{t('Used by')}</span>
-          <ModeChoice mode={mode} held={held} onChange={onMode} />
-        </div>
-        <div className="core-dst-use">
-          <span className="core-dst-label">{t('Sends')}</span>
-          {locked ? (
-            <span className={source ? 'core-dst-what' : 'core-dst-what st-muted'}>{source ? sentName(source, sources, held) : t('Nothing until {app} starts it', { app: heldNames(held) })}</span>
-          ) : mode === 'source' ? (
-            <Dropdown value={source} placeholder={t('Choose a source')} options={sourceOptions(sources)} onChange={onSource} className="core-dst-src" />
-          ) : (
-            <span className="core-dst-what st-muted">{t('Free')}</span>
-          )}
-        </div>
-        {extra}
-      </div>
+    <div className="core-flow-use">
+      <ModeChoice mode={mode} held={held} onChange={onMode} />
+      {locked ? (
+        <span className={source ? 'core-dst-what' : 'core-dst-what st-muted'}>{source ? sentName(source, sources, held) : t('Nothing until {app} starts it', { app: heldNames(held) })}</span>
+      ) : mode === 'source' ? (
+        <Dropdown value={source} placeholder={t('Choose a source')} options={sourceOptions(sources)} onChange={onSource} className="core-dst-src" />
+      ) : null}
     </div>
   );
 }

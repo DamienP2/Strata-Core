@@ -78,6 +78,14 @@ function load(force = false): Promise<void> {
   return loading;
 }
 
+/** Relit les sources (après la création ou la suppression d'un flux). */
+export function refreshSources(): Promise<void> {
+  return load(true);
+}
+
+// Une clé encore inconnue (un flux qui vient d'être créé) : relue quelques fois, pas en boucle.
+const misses = new Map<string, { n: number; at: number }>();
+
 export function useSource(key: string): SourceInfo | undefined {
   const [, tick] = useState(0);
   useEffect(() => {
@@ -88,7 +96,17 @@ export function useSource(key: string): SourceInfo | undefined {
       listeners.delete(f);
     };
   }, []);
-  return known?.get(key);
+  const found = key ? known?.get(key) : undefined;
+  useEffect(() => {
+    if (!key || !known || found) return;
+    const m = misses.get(key) ?? { n: 0, at: 0 };
+    if (m.n >= 5 || Date.now() - m.at < 1500) return;
+    misses.set(key, { n: m.n + 1, at: Date.now() });
+    const timer = setTimeout(() => void load(true), 300);
+    return () => clearTimeout(timer);
+  });
+  if (found) misses.delete(key);
+  return found;
 }
 
 /** Toutes les sources du serveur (même lecture que les tuiles). */
