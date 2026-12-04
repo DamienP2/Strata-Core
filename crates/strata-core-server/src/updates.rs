@@ -11,7 +11,7 @@
 //! une version qui accepte le Core en place.
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::StatusCode,
     routing::{get, post, put},
     Json, Router,
@@ -94,7 +94,7 @@ pub struct Updates {
     exe: Mutex<PathBuf>,
     checked: Mutex<Checked>,
     job: Mutex<Option<Job>>,
-    checking: tokio::sync::Mutex<()>,
+    checking: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// La dernière recherche automatique.
     last_auto: Mutex<Option<Instant>>,
 }
@@ -112,7 +112,7 @@ impl Default for Updates {
             exe: Mutex::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("strata-core"))),
             checked: Mutex::default(),
             job: Mutex::default(),
-            checking: tokio::sync::Mutex::new(()),
+            checking: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             last_auto: Mutex::default(),
         }
     }
@@ -483,9 +483,27 @@ pub fn routes() -> Router<Shared> {
         .route("/api/updates/core/key", put(core_key))
 }
 
+/// Ce que la dernière recherche a trouvé, comparé à ce qui est installé maintenant : une appli
+/// mise à jour depuis est « à jour » tout de suite, une appli retirée disparaît.
+fn live(s: &Shared) -> Checked {
+    let mut c = s.updates.checked();
+    let newer = |latest: &Option<String>, have: &Version| latest.as_deref().and_then(|l| Version::parse(l).ok()).is_some_and(|l| l > *have);
+    if let Some(core) = c.core.as_mut() {
+        core.newer = newer(&core.latest, &core_version());
+    }
+    let apps = s.apps.list();
+    c.apps.retain(|id, _| apps.iter().any(|a| &a.manifest.id == id));
+    for (id, a) in c.apps.iter_mut() {
+        if let Some(app) = apps.iter().find(|x| &x.manifest.id == id) {
+            a.newer = newer(&a.latest, &app.manifest.version);
+        }
+    }
+    c
+}
+
 fn state(s: &Shared) -> Value {
     let cfg = s.config.load();
-    let checked = s.updates.checked();
+    let checked = live(s);
     json!({
         "core": {
             "version": strata_core::VERSION,
@@ -496,6 +514,7 @@ fn state(s: &Shared) -> Value {
         "daily": cfg.updates.daily,
         "count": checked.count(),
         "checked": checked,
+        "checking": s.updates.checking.try_lock().is_err(),
         "job": s.updates.job(),
     })
 }
@@ -505,8 +524,33 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     Ok(Json(state(&s)))
 }
 
-async fn check_now(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct CheckAsk {
+    /// Ne relire GitHub que si la dernière recherche a plus de tant de secondes.
+    max_age: Option<u64>,
+    /// Répondre tout de suite ; la recherche continue (l'état dit `checking`).
+    background: bool,
+}
+
+async fn check_now(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<CheckAsk>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    if let (Some(max), Some(at)) = (q.max_age, s.updates.checked().at) {
+        if unix_now().saturating_sub(at) < max {
+            return Ok(Json(state(&s)));
+        }
+    }
+    if q.background {
+        // Une recherche déjà en cours suffit.
+        if let Ok(one) = s.updates.checking.clone().try_lock_owned() {
+            let s2 = s.clone();
+            tokio::spawn(async move {
+                let _one = one;
+                let _ = tokio::task::spawn_blocking(move || check(&s2)).await;
+            });
+        }
+        return Ok(Json(state(&s)));
+    }
     let _one = s.updates.checking.lock().await;
     let s2 = s.clone();
     blocking(move || check(&s2)).await?;

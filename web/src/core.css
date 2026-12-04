@@ -1076,3 +1076,46 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-sto-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 132px; border: 1px dashed var(--line-2); border-radius: 10px; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
 .core-sto-add:hover { border-color: var(--accent); color: var(--text); }
 .core-sto-add small { color: var(--text-3); font-size: 12px; }
+
+/* Mises à jour */
+.core-upd-hero { display: flex; align-items: center; gap: 14px; padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.core-upd-hero-ico { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); }
+.core-upd-hero.ok .core-upd-hero-ico { background: color-mix(in srgb, var(--pvw) 16%, transparent); color: var(--pvw); }
+.core-upd-hero.newer { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.core-upd-hero.newer .core-upd-hero-ico, .core-upd-hero.busy .core-upd-hero-ico { background: var(--accent-soft); color: var(--accent); }
+.core-upd-hero.bad .core-upd-hero-ico { background: color-mix(in srgb, var(--live) 16%, transparent); color: var(--live); }
+.core-upd-hero-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.core-upd-hero-text b { font-size: var(--fs-15); font-weight: 600; }
+.core-upd-hero-text span { font-size: var(--fs-12); color: var(--text-2); }
+.core-upd-daily { padding-left: 14px; border-left: 1px solid var(--line); }
+.core-upd-list { display: flex; flex-direction: column; }
+.core-upd-head, .core-upd-row { display: grid; grid-template-columns: 36px minmax(0, 1.4fr) minmax(0, 1fr) 200px 140px; align-items: center; gap: 12px; }
+.core-upd-head { padding: 0 12px 8px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); }
+.core-upd-row { padding: 12px; border-bottom: 1px solid var(--line); }
+.core-upd-row:last-child { border-bottom: 0; }
+.core-upd-row.core { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.core-upd-ico { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.core-upd-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.core-upd-id b { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.core-upd-id span { font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-upd-vers { display: flex; align-items: center; gap: 8px; }
+.core-upd-v { font-family: var(--mono); font-size: var(--fs-12); padding: 3px 8px; border-radius: 6px; background: var(--panel-3); }
+.core-upd-v.next { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.core-upd-arrow { color: var(--text-3); }
+.core-upd-state .st-badge { display: inline-flex; align-items: center; gap: 4px; }
+.core-upd-wait { font-size: var(--fs-12); color: var(--text-3); }
+.core-upd-act { display: flex; justify-content: flex-end; }
+.core-upd-extra { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 6px; }
+.core-upd-extra:empty { display: none; }
+.core-upd-warn { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--warn); }
+.core-upd-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+@media (max-width: 1000px) { .core-upd-grid { grid-template-columns: 1fr; } .core-upd-head, .core-upd-row { grid-template-columns: 36px minmax(0, 1fr) auto; } .core-upd-head span:nth-child(n+4), .core-upd-state { display: none; } }
+.core-upd-keys { display: flex; flex-direction: column; }
+.core-upd-key { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.core-upd-key:last-child { border-bottom: 0; }
+.core-upd-key > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.core-upd-key > div span { font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-upd-drop { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 12px; margin: 4px 0 8px; border: 1px dashed var(--line-2); border-radius: 10px; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; }
+.core-upd-drop:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.core-upd-drop b { color: var(--text); font-weight: 600; }
+.core-upd-drop span { font-size: var(--fs-12); font-family: var(--mono); }
