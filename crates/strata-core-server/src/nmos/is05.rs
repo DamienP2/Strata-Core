@@ -514,7 +514,10 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
             flow.set_by = "nmos".into();
             flow.set_at = crate::logs::now_ms();
         } else {
+            // Débranché par le contrôleur : gardé dans les sources, « Non connecté ».
             flow.enabled = false;
+            flow.set_by = "nmos".into();
+            flow.set_at = crate::logs::now_ms();
         }
         // Le format de l'émetteur, d'après son SDP.
         let sdp_text = st["transport_file"]["data"].as_str().map(str::to_string);

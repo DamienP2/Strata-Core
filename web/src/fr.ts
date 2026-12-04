@@ -1981,5 +1981,6 @@ export const fr: Record<string, string> = {
   'Source off': 'Source désactivée',
   'The programme of an app': 'Le programme d’une appli',
   'by NMOS or here': 'par NMOS ou ici',
+  'cut by the NMOS controller': 'coupé par le contrôleur NMOS',
   '{n} audios': '{n} audios',
 };

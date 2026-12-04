@@ -963,6 +963,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/ip/revert", axum::routing::post(ip_revert))
         .route("/api/hardware/ip/{name}", axum::routing::put(ip_set))
         .route("/api/hardware/flows/{id}/preview.jpg", get(flow_preview))
+        .route("/api/hardware/flows/{id}/live", get(flow_live))
         .route("/api/hardware/flows/{id}/sdp", get(flow_sdp))
         .route("/api/hardware/sdp", axum::routing::post(read_sdp))
 }
@@ -1156,7 +1157,7 @@ fn jpeg_response(jpeg: std::sync::Arc<Vec<u8>>) -> impl IntoResponse {
 async fn preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath((card, n)): UrlPath<(String, u32)>) -> ApiResult<impl IntoResponse> {
     require(me.admin)?;
     let feed = match (s.captures.mxl_flow_of(&card, n).and_then(|f| f.parse().ok()), mxl_of(&s)) {
-        (Some(id), Some(mxl)) => Some(preview::Feed::Mxl { mxl, id, reader: None }),
+        (Some(id), Some(mxl)) => Some(preview::Feed::Mxl { mxl, id, reader: None, last: None }),
         _ => s.captures.share_of(&card, n).map(preview::Feed::share),
     };
     let feed = feed.ok_or((StatusCode::NOT_FOUND, "this input is not captured".to_string()))?;
@@ -1391,7 +1392,7 @@ async fn output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
     let key = format!("out/{card}/{n}/{flow}");
     let jpeg = blocking(move || {
         s2.previews.jpeg(&key, || match mxl_of(&s2) {
-            Some(mxl) => preview::Feed::Mxl { mxl, id: crate::sources::flow_of(&flow), reader: None },
+            Some(mxl) => preview::Feed::Mxl { mxl, id: crate::sources::flow_of(&flow), reader: None, last: None },
             None => preview::Feed::share(strata_share::sdi_out_path(&card, n)),
         })
     })
@@ -1506,34 +1507,98 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
 async fn flow_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<impl IntoResponse> {
     require(me.admin)?;
     let s2 = s.clone();
-    let jpeg = blocking(move || {
-        let cfg = HardwareConfig::load(&s2.data_dir);
-        let f = cfg.flows.iter().find(|f| f.id == id).ok_or("no such flow")?;
-        if f.essence != Essence::Video {
-            return Err("only video flows have a picture".to_string());
-        }
-        let key = flow_key(&cfg, f);
-        // Ce qu'il lit : son flux MXL (reçu, ou écrit par l'appli), ou le flux du serveur envoyé.
-        let read = crate::sources::flow_of(cfg.send_flows().get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
-        // Le Core tient le flux (MTL) : ce flux MXL.
-        if let (true, Some(mxl)) = (s2.st2110.active(), mxl_of(&s2)) {
-            let key = format!("{key}/mxl/{read}");
-            return s2.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: read, reader: None });
-        }
-        match f.direction {
-            Direction::Output => s2.previews.jpeg(&key, || match mxl_of(&s2) {
-                Some(mxl) => preview::Feed::Mxl { mxl, id: read, reader: None },
+    let jpeg = blocking(move || flow_jpeg(&s2, &id, preview::EVERY)).await?.map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    Ok(jpeg_response(jpeg))
+}
+
+/// L'aperçu d'un flux ST 2110 vidéo, refait au plus tous les `every` (bloquant).
+fn flow_jpeg(s: &Shared, id: &str, every: std::time::Duration) -> Result<std::sync::Arc<Vec<u8>>, String> {
+    let cfg = HardwareConfig::load(&s.data_dir);
+    let f = cfg.flows.iter().find(|f| f.id == id).ok_or("no such flow")?;
+    if f.essence != Essence::Video {
+        return Err("only video flows have a picture".to_string());
+    }
+    let key = flow_key(&cfg, f);
+    // Ce qu'il lit : son flux MXL (reçu, ou écrit par l'appli), ou le flux du serveur envoyé.
+    let read = crate::sources::flow_of(cfg.send_flows().get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
+    // Le Core tient le flux (MTL) : ce flux MXL.
+    if let (true, Some(mxl)) = (s.st2110.active(), mxl_of(s)) {
+        let key = format!("{key}/mxl/{read}");
+        return s.previews.jpeg_every(&key, || preview::Feed::Mxl { mxl, id: read, reader: None, last: None }, every);
+    }
+    match f.direction {
+        Direction::Output => s.previews.jpeg_every(
+            &key,
+            || match mxl_of(s) {
+                Some(mxl) => preview::Feed::Mxl { mxl, id: read, reader: None, last: None },
                 None => preview::Feed::share(strata_share::flow_path(&f.id)),
-            }),
-            Direction::Input => {
-                let legs = legs(&cfg, f);
-                s2.previews.jpeg(&key, || preview::Feed::Flow(st2110::Receiver::start(legs)))
+            },
+            every,
+        ),
+        Direction::Input => {
+            let legs = legs(&cfg, f);
+            s.previews.jpeg_every(&key, || preview::Feed::Flow(st2110::Receiver::start(legs)), every)
+        }
+    }
+}
+
+/// L'aperçu en direct d'un flux ST 2110 vidéo (WebSocket) : chaque nouvelle image en JPEG (un
+/// message binaire), 25 par seconde au plus ; « none » (texte) tant qu'il n'y en a pas. Une
+/// WebSocket plutôt qu'un flux HTTP : le navigateur n'ouvre que six connexions HTTP par serveur,
+/// une page de dix flux les prendrait toutes. Le JPEG est fait une fois pour tous ceux qui
+/// regardent ; un navigateur lent reçoit moins d'images (la suivante attend que la précédente
+/// soit partie).
+async fn flow_live(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> ApiResult<impl IntoResponse> {
+    use axum::extract::ws::Message;
+    require(me.admin)?;
+    // Une WebSocket n'a pas la protection « même origine » d'une requête : seule une page du Core
+    // l'ouvre (pas celle d'une appli servie sur un sous-domaine, qui a aussi le cookie).
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    if origin.split_once("://").map(|(_, h)| h) != Some(host) {
+        return Err((StatusCode::FORBIDDEN, "this preview is opened by the Core's own pages".into()));
+    }
+    Ok(ws.on_upgrade(move |mut sock| async move {
+        let mut last: Option<std::sync::Arc<Vec<u8>>> = None;
+        let mut none_sent = false;
+        let mut tick = tokio::time::interval(preview::LIVE);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                m = sock.recv() => match m {
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Ok(_)) => continue,
+                },
+            }
+            let (s2, id2) = (s.clone(), id.clone());
+            let got = tokio::task::spawn_blocking(move || flow_jpeg(&s2, &id2, preview::LIVE_SHARED)).await;
+            let msg = match got {
+                Ok(Ok(jpeg)) if last.as_ref().is_some_and(|l| std::sync::Arc::ptr_eq(l, &jpeg)) => continue,
+                Ok(Ok(jpeg)) => {
+                    none_sent = false;
+                    let m = Message::Binary((*jpeg).clone().into());
+                    last = Some(jpeg);
+                    m
+                }
+                _ if none_sent => continue,
+                _ => {
+                    none_sent = true;
+                    last = None;
+                    Message::Text("none".into())
+                }
+            };
+            if sock.send(msg).await.is_err() {
+                break;
             }
         }
-    })
-    .await?
-    .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    Ok(jpeg_response(jpeg))
+    }))
 }
 
 /// SAP : les flux de son annoncés sur le réseau (Dante, AES67), et les nôtres annoncés.
@@ -2062,7 +2127,7 @@ async fn ndi_output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUse
         let o = cfg.ndi_outputs.iter().find(|o| o.id == id).ok_or("no such NDI destination")?;
         let mxl = mxl_of(&s2).ok_or("no MXL")?;
         let flow = o.flow();
-        s2.previews.jpeg(&format!("ndi-out/{id}"), || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None })
+        s2.previews.jpeg(&format!("ndi-out/{id}"), || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None, last: None })
     })
     .await?
     .map_err(|e| (StatusCode::NOT_FOUND, e))?;

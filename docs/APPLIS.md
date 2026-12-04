@@ -370,6 +370,10 @@ GET $STRATA_CORE_URL/api/sources
   vrai, et attend qu'il tombe pour enregistrer** (un enregistrement commencé avant serait coupé
   par la relance). Une source qu'on attend (personne n'émet) ou en erreur n'est pas `settling` :
   elle a son état.
+- `disconnected` (présent quand il est vrai) : un récepteur ST 2110 que le contrôleur NMOS a
+  **débranché**. La source reste dans la liste (une appli la garde choisie), sans flux MXL ni
+  relais tant que le contrôleur ne la rebranche pas ; elle revient alors sous la même clé. **Une
+  appli montre « Non connecté » à la place de l'image, et attend qu'il tombe pour enregistrer.**
 - `label` : le libellé donné à la source dans le Core (Réglages › Flux › Sources), sinon `name`, son
   nom d'origine ; `logo` (s'il y en a un) : son logo, une petite image en `data:image/…;base64,…`
   (PNG, WebP ou JPEG, 128 px au plus). Une appli montre la source sous ce libellé, avec ce logo.

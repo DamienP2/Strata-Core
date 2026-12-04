@@ -1,5 +1,5 @@
 //! Les aperçus des réglages (Matériel › Cartes SDI, ST 2110) : une petite image par seconde,
-//! seulement pendant qu'on regarde.
+//! seulement pendant qu'on regarde ; en direct (`LIVE`, 25 images/s) pour les flux ST 2110.
 //!
 //! - **Entrées SDI** : la capture tourne de toute façon pour les applis ; l'aperçu lit le partage.
 //! - **Sorties SDI, flux ST 2110 sortants** : l'appli qui envoie publie aussi ce qu'elle envoie
@@ -23,7 +23,12 @@ use super::{capture, st2110};
 /// La largeur des aperçus.
 pub const WIDTH: u32 = 480;
 /// Une image par seconde au plus.
-const EVERY: Duration = Duration::from_millis(900);
+pub const EVERY: Duration = Duration::from_millis(900);
+/// L'aperçu en direct : 25 images par seconde au plus.
+pub const LIVE: Duration = Duration::from_millis(40);
+/// L'image en direct faite pour un spectateur sert aux autres pendant ce temps : un peu moins
+/// que `LIVE`, sinon celle d'il y a « presque » 40 ms serait resservie (une image sur deux).
+pub const LIVE_SHARED: Duration = Duration::from_millis(30);
 /// Fermé quand personne ne l'a demandé depuis.
 const IDLE: Duration = Duration::from_secs(5);
 
@@ -34,7 +39,8 @@ pub enum Feed {
     /// Un flux ST 2110 reçu pour l'occasion.
     Flow(st2110::Receiver),
     /// Un flux MXL (entrée du Core, ou sortie écrite par une appli).
-    Mxl { mxl: Arc<strata_mxl::Mxl>, id: strata_mxl::Uuid, reader: Option<strata_mxl::VideoReader> },
+    /// `last` : le grain de la dernière image faite (pas refaite tant qu'aucune n'arrive).
+    Mxl { mxl: Arc<strata_mxl::Mxl>, id: strata_mxl::Uuid, reader: Option<strata_mxl::VideoReader>, last: Option<u64> },
     /// Une source NDI reçue pour l'occasion (flux de basse qualité).
     Ndi(Option<super::ndi::Receiver>, String),
 }
@@ -59,6 +65,12 @@ pub struct Previews {
 impl Previews {
     /// L'aperçu `key` (bloquant : jusqu'à 400 ms la première fois, le temps qu'une sortie publie).
     pub fn jpeg(&self, key: &str, make: impl FnOnce() -> Feed) -> Result<Arc<Vec<u8>>, String> {
+        self.jpeg_every(key, make, EVERY)
+    }
+
+    /// L'aperçu `key`, refait au plus tous les `every` (`LIVE` : en direct). Une image faite sert
+    /// à tous ceux qui la demandent dans ce délai.
+    pub fn jpeg_every(&self, key: &str, make: impl FnOnce() -> Feed, every: Duration) -> Result<Arc<Vec<u8>>, String> {
         let entry = {
             let mut map = self.entries.lock().unwrap();
             map.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(Entry { asked: Instant::now(), made: None, feed: make() }))).clone()
@@ -67,7 +79,7 @@ impl Previews {
         let mut e = entry.lock().unwrap_or_else(|p| p.into_inner());
         e.asked = Instant::now();
         if let Some((at, jpeg)) = &e.made {
-            if at.elapsed() < EVERY {
+            if at.elapsed() < every {
                 return Ok(jpeg.clone());
             }
         }
@@ -78,7 +90,7 @@ impl Previews {
                 Some(p) => capture::jpeg(&p.data, p.width, p.height, p.width as usize * 2, WIDTH).map(Some),
                 None => Ok(None),
             },
-            Feed::Mxl { mxl, id, reader } => from_mxl(mxl, *id, reader),
+            Feed::Mxl { mxl, id, reader, last } => from_mxl(mxl, *id, reader, last),
             Feed::Ndi(rx, source) => {
                 if rx.is_none() {
                     *rx = Some(super::ndi::Receiver::open(source)?);
@@ -145,9 +157,15 @@ impl Previews {
 }
 
 /// L'image la plus récente d'un flux MXL (écrite dans les 2 dernières secondes).
-fn from_mxl(mxl: &strata_mxl::Mxl, id: strata_mxl::Uuid, reader: &mut Option<strata_mxl::VideoReader>) -> Result<Option<Vec<u8>>, String> {
+fn from_mxl(
+    mxl: &strata_mxl::Mxl,
+    id: strata_mxl::Uuid,
+    reader: &mut Option<strata_mxl::VideoReader>,
+    last: &mut Option<u64>,
+) -> Result<Option<Vec<u8>>, String> {
     if !mxl.is_active(id) {
         *reader = None;
+        *last = None;
         return Err("nothing is published here".into());
     }
     // Recréé à un autre format : rouvert (l'ancien lecteur ne verrait plus rien).
@@ -158,6 +176,12 @@ fn from_mxl(mxl: &strata_mxl::Mxl, id: strata_mxl::Uuid, reader: &mut Option<str
         *reader = Some(mxl.video_reader(id)?);
     }
     let Some(r) = reader.as_ref() else { return Ok(None) };
+    // Rien d'écrit depuis la dernière image : la même (l'aperçu en direct la demande 25 fois par
+    // seconde, une source plus lente ne coûte pas plus).
+    let head = r.head();
+    if head.is_some() && head == *last {
+        return Ok(None);
+    }
     let (w, h) = (r.video.width as usize, r.video.height as usize);
     let stride = strata_mxl::v210_stride(r.video.width);
     // Lu sur place, sans copier l'image (22 Mo en UHD) : seules les lignes de l'aperçu (une sur
@@ -182,6 +206,7 @@ fn from_mxl(mxl: &strata_mxl::Mxl, id: strata_mxl::Uuid, reader: &mut Option<str
     if done.is_none() {
         return Ok(None);
     }
+    *last = head;
     capture::jpeg_of_rows(&uyvy, w as u32, rows as u32, w * 2, WIDTH).map(Some)
 }
 

@@ -86,6 +86,7 @@ mod tests {
             proxy: None,
             settling: false,
             sender: None,
+            disconnected: false,
         }
     }
 

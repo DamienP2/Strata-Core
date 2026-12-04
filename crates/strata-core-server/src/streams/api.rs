@@ -241,7 +241,7 @@ fn jpeg(j: std::sync::Arc<Vec<u8>>) -> impl IntoResponse {
 async fn mxl_preview(s: Shared, key: String, flow: String) -> ApiResult<impl IntoResponse> {
     let j = blocking(move || {
         let mxl = mxl_of(&s).ok_or("no MXL")?;
-        s.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None })
+        s.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None, last: None })
     })
     .await?
     .map_err(|e| (StatusCode::NOT_FOUND, e))?;

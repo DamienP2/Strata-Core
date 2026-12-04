@@ -55,7 +55,7 @@ const GOOD_RUN: Duration = Duration::from_secs(30);
 /// Une source qui a un relais encodé par le Core : reçue, avec une image, et sans flux d'origine
 /// à redonner (les flux réseau ont le leur).
 pub fn eligible(src: &Source) -> bool {
-    src.enabled && src.way == "in" && src.video.is_some() && matches!(src.kind, "sdi" | "2110" | "ndi" | "pattern")
+    src.enabled && !src.disconnected && src.way == "in" && src.video.is_some() && matches!(src.kind, "sdi" | "2110" | "ndi" | "pattern")
 }
 
 /// Où en est le relais d'une source.
@@ -903,6 +903,7 @@ mod tests {
             proxy: None,
             settling: false,
             sender: None,
+            disconnected: false,
         };
         assert!(eligible(&src("sdi", "in", true, true)) && eligible(&src("pattern", "in", true, true)) && eligible(&src("ndi", "in", true, true)));
         assert!(!eligible(&src("stream", "in", true, true)), "a network stream has its own relay");

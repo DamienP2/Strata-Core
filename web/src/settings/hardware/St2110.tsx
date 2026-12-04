@@ -294,12 +294,14 @@ function GroupCard({
   const input = dir === 'input';
   const waiting = input && flows.every(unset);
   const on = flows.some((f) => f.enabled !== false && !(input && unset(f)));
+  // Débranché par le contrôleur NMOS : gardé dans les sources, « Non connecté ».
+  const unplugged = input && !on && !waiting && flows.some((f) => f.setBy === 'nmos' && !unset(f));
   const states = flows.map((f) => ioOf(f.id));
   const running = states.filter((s) => s?.state === 'running').length;
   const lostForGood = states.map((s, i) => rising(`${flows[i].id}/unrecovered`, s?.unrecovered ?? 0)).some(Boolean);
   const oneLeg = redundant && flows.some((f, i) => f.blue && states[i]?.state === 'running' && (states[i]?.legs ?? []).some((l) => l.packets === 0));
   const errors = states.filter((s) => s?.state === 'error');
-  const badge = waiting ? (
+  const badge = waiting || unplugged ? (
     <Badge tone="warn">{t('Not connected')}</Badge>
   ) : !on ? (
     <Badge>{t('Off')}</Badge>
@@ -334,7 +336,7 @@ function GroupCard({
     <FlowCard
       pic={
         video ? (
-          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting ? t('Not connected') : on ? t('No picture') : t('Off')} />
+          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} live={`/api/hardware/flows/${encodeURIComponent(video.id)}/live`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? t('Not connected') : on ? t('No picture') : t('Off')} />
         ) : (
           <div className="core-input-pic">
             <span>{t('No video')}</span>
@@ -371,7 +373,11 @@ function GroupCard({
       }
     >
       {input ? (
-        waiting && <FlowLine label={t('Connection')}>{nmosOn ? t('by NMOS or here') : t('to connect')}</FlowLine>
+        waiting ? (
+          <FlowLine label={t('Connection')}>{nmosOn ? t('by NMOS or here') : t('to connect')}</FlowLine>
+        ) : (
+          unplugged && <FlowLine label={t('Connection')}>{t('cut by the NMOS controller')}</FlowLine>
+        )
       ) : (
         <>
           <DestUse

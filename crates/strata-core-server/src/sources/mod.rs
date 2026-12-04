@@ -54,6 +54,10 @@ pub struct Source {
     /// ST 2110 reçu : ce qui arrive, le nom de l'émetteur et sa norme (« CAM 1 (2110-20) »).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
+    /// Un récepteur ST 2110 que le contrôleur NMOS a débranché : gardé dans la liste (les applis
+    /// le gardent choisi), sans image tant qu'on ne le rebranche pas. Montré « Non connecté ».
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disconnected: bool,
 }
 
 /// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
@@ -143,6 +147,11 @@ fn group_of(f: &crate::hardware::Flow) -> &str {
     }
 }
 
+/// Un récepteur ST 2110 que le contrôleur NMOS a coupé (et pas quelqu'un dans le Core).
+pub fn unplugged(f: &crate::hardware::Flow) -> bool {
+    !f.enabled && f.direction == Direction::Input && f.set_by == "nmos" && !f.unset()
+}
+
 /// Les sources du serveur.
 pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     let hw = HardwareConfig::load(&s.data_dir);
@@ -163,6 +172,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         proxy: None,
         settling: false,
         sender: None,
+        disconnected: false,
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
@@ -178,14 +188,17 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             }
         }
     }
-    // Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul.
+    // Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul. Un récepteur que NMOS
+    // a débranché reste (« Non connecté ») : il revient tel quel quand le contrôleur le rebranche.
     let mut seen = std::collections::HashSet::new();
-    for f in hw.flows.iter().filter(|f| f.enabled) {
+    let listed = |f: &crate::hardware::Flow| f.enabled || unplugged(f);
+    for f in hw.flows.iter().filter(|f| listed(f)) {
         let (g, dir) = (group_of(f).to_string(), f.direction);
         if !seen.insert((g.clone(), dir == Direction::Input)) {
             continue;
         }
-        let members: Vec<_> = hw.flows.iter().filter(|x| x.enabled && x.direction == dir && group_of(x) == g).collect();
+        let members: Vec<_> = hw.flows.iter().filter(|x| listed(x) && x.direction == dir && group_of(x) == g).collect();
+        let disconnected = members.iter().all(|x| !x.enabled);
         let video = members.iter().find(|x| x.essence == Essence::Video);
         let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
         let main = video.or(members.first());
@@ -205,6 +218,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             proxy: None,
             settling: false,
             sender,
+            disconnected,
         });
     }
     // Les mires : des sources comme les autres (actives quand elles tournent).
@@ -244,6 +258,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             proxy: None,
             settling: false,
             sender: None,
+            disconnected: false,
         });
     }
     let given = meta::load(&s.data_dir);
@@ -271,6 +286,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             proxy: None,
             settling: false,
             sender: None,
+            disconnected: false,
         });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
@@ -376,6 +392,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 proxy: None,
                 settling: false,
                 sender: None,
+                disconnected: false,
             }
         })
         .collect()
@@ -454,4 +471,22 @@ pub(crate) fn ip_view(s: &crate::state::AppState, src: &Source) -> Value {
         })
         .collect();
     json!({ "flows": flows, "ptp": s.clock.read().ptp, "redundant": hw.network.media_mode == crate::hardware::MediaMode::Redundant })
+}
+
+#[cfg(test)]
+mod unplugged_tests {
+    use super::*;
+    use crate::hardware::Flow;
+
+    #[test]
+    fn a_receiver_cut_by_nmos_stays_listed_but_one_switched_off_here_does_not() {
+        let rx = Flow { direction: Direction::Input, red: "239.1.1.1:5004".parse().unwrap(), ..Flow::default() };
+        let cut = Flow { enabled: false, set_by: "nmos".into(), ..rx.clone() };
+        assert!(unplugged(&cut));
+        // Coupé par quelqu'un dans le Core, ou jamais branché : pas gardé.
+        assert!(!unplugged(&Flow { set_by: "damien".into(), ..cut.clone() }));
+        assert!(!unplugged(&Flow { enabled: false, set_by: "nmos".into(), ..Flow::default() }));
+        // Branché : listé comme toujours, pas « débranché ».
+        assert!(!unplugged(&Flow { enabled: true, ..cut }));
+    }
 }

@@ -201,7 +201,7 @@ async fn preview(
             sources::keep_receiving(&s2, &src);
         }
         let mxl = crate::hardware::mxl_of(&s2).ok_or("no MXL")?;
-        s2.previews.jpeg(&format!("source/{}", src.key), || crate::hardware::preview::Feed::Mxl { mxl, id: sources::flow_of(&video), reader: None })
+        s2.previews.jpeg(&format!("source/{}", src.key), || crate::hardware::preview::Feed::Mxl { mxl, id: sources::flow_of(&video), reader: None, last: None })
     })
     .await?
     .map_err(|e: String| (StatusCode::NOT_FOUND, e))?;
