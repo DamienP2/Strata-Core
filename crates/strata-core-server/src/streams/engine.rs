@@ -871,6 +871,11 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                         args.splice(i..i, pre);
                     }
                     if src == super::web::Source::Piped {
+                        // yt-dlp livre par paquets (un segment entier d'un coup) : le décodeur lit
+                        // à la cadence de la source, pas d'un trait à chaque paquet puis rien.
+                        if let Some(i) = args.iter().position(|a| a == "-i") {
+                            args.insert(i, "-re".into());
+                        }
                         match super::web::pipe_command(&data_dir, &c.url, &y).spawn() {
                             Ok(ch) => piped = Some(ch),
                             Err(e) => {
