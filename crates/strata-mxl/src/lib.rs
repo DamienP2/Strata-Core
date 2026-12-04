@@ -52,6 +52,9 @@ fn libraries() -> Vec<PathBuf> {
 /// Une instance MXL sur le domaine du serveur.
 pub struct Mxl {
     inst: mxl::MxlInstance,
+    api: std::sync::Arc<mxl::MxlApi>,
+    /// Par flux lu : son empreinte à l'ouverture, et l'instance MXL qui le lit (`Mxl::reading`).
+    readers: std::sync::Mutex<std::collections::HashMap<Uuid, (u64, mxl::MxlInstance)>>,
     domain: PathBuf,
     /// « 1.2.0 ».
     pub version: String,
@@ -73,8 +76,8 @@ impl Mxl {
                     let version = mxl::get_version(&api).map(|v| format!("{}.{}.{}", v.major, v.minor, v.bugfix)).unwrap_or_default();
                     std::fs::create_dir_all(domain).map_err(|e| format!("cannot create the MXL domain {}: {e}", domain.display()))?;
                     let d = domain.to_str().ok_or("the MXL domain is not UTF-8")?;
-                    let inst = mxl::MxlInstance::new(api, d, "").map_err(|e| format!("cannot open the MXL domain {d}: {e}"))?;
-                    return Ok(Mxl { inst, domain: domain.to_path_buf(), version, library: lib });
+                    let inst = mxl::MxlInstance::new(api.clone(), d, "").map_err(|e| format!("cannot open the MXL domain {d}: {e}"))?;
+                    return Ok(Mxl { inst, api, readers: Default::default(), domain: domain.to_path_buf(), version, library: lib });
                 }
                 Err(e) => last = format!("{}: {e}", lib.display()),
             }
@@ -109,15 +112,44 @@ impl Mxl {
         Ok(VideoWriter { inst: self.inst.clone(), grains, rate, video: *v, last: None, clock_back: false })
     }
 
+    /// L'instance MXL par laquelle lire le flux `id` tel qu'il est maintenant.
+    ///
+    /// Une instance MXL ne garde qu'un lecteur par flux, partagé entre tous ceux qui l'ouvrent.
+    /// Quand l'écrivain recrée le flux (un flux 2110 relancé par une route NMOS, un changement de
+    /// format, une appli redémarrée), ce lecteur reste sur l'ancien, effacé : tant qu'un seul de
+    /// ses porteurs le tient encore (l'aperçu, le relais, une sortie… chacun le rouvre à son
+    /// moment), tous ceux qui rouvrent retombent sur lui, et ne voient plus rien jusqu'au
+    /// redémarrage du programme. Un flux recréé est donc lu par une instance neuve ; l'ancienne
+    /// part avec ses derniers lecteurs.
+    fn reading(&self, id: Uuid) -> mxl::MxlInstance {
+        let Some(stamp) = self.flow_stamp(id) else { return self.inst.clone() };
+        let mut readers = self.readers.lock().unwrap_or_else(|e| e.into_inner());
+        match readers.get(&id) {
+            Some((s, inst)) if *s == stamp => return inst.clone(),
+            None => {
+                readers.insert(id, (stamp, self.inst.clone()));
+                return self.inst.clone();
+            }
+            Some(_) => {}
+        }
+        // Les flux disparus sont oubliés (leur instance part avec leurs derniers lecteurs).
+        readers.retain(|other, _| *other == id || self.flow_stamp(*other).is_some());
+        let fresh = self.domain.to_str().and_then(|d| mxl::MxlInstance::new(self.api.clone(), d, "").ok());
+        let inst = fresh.unwrap_or_else(|| self.inst.clone());
+        readers.insert(id, (stamp, inst.clone()));
+        inst
+    }
+
     /// Ouvre le flux vidéo `id` en lecture.
     pub fn video_reader(&self, id: Uuid) -> Result<VideoReader, String> {
         let def = self.inst.get_flow_def(&id.to_string()).map_err(|e| format!("no MXL flow {id}: {e}"))?;
         let video = Video::from_flow_def(&def).ok_or_else(|| format!("the MXL flow {id} is not v210 video"))?;
         let stamp = self.flow_stamp(id);
-        let r = self.inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
+        let inst = self.reading(id);
+        let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let grains = r.to_grain_reader().map_err(|e| e.to_string())?;
         let rate = grains.get_config_info().map_err(|e| e.to_string())?.common().grain_rate().map_err(|e| e.to_string())?;
-        Ok(VideoReader { inst: self.inst.clone(), grains, rate, video, read_at: std::sync::atomic::AtomicU64::new(u64::MAX), stamp })
+        Ok(VideoReader { inst, grains, rate, video, read_at: std::sync::atomic::AtomicU64::new(u64::MAX), stamp })
     }
 
     /// Crée (ou reprend) le flux audio `id` (float32, 48 kHz, `channels` canaux).
@@ -149,9 +181,10 @@ impl Mxl {
         }
         let channels = v["channel_count"].as_u64().unwrap_or(2) as usize;
         let stamp = self.flow_stamp(id);
-        let r = self.inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
+        let inst = self.reading(id);
+        let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let samples = r.to_samples_reader().map_err(|e| e.to_string())?;
-        Ok(AudioReader { inst: self.inst.clone(), samples, channels, next: None, stamp })
+        Ok(AudioReader { inst, samples, channels, next: None, stamp })
     }
 
     /// La vidéo d'un flux d'après sa description (elle change quand l'écrivain le recrée à un
@@ -463,6 +496,11 @@ impl Follow {
     }
 }
 
+/// `MXL_GRAIN_FLAG_INVALID` : un grain sans image (sauté par l'écrivain).
+const GRAIN_INVALID: u32 = 1;
+/// Jusqu'où `with_latest` remonte derrière la tête pour trouver une image entière.
+const BACK: u64 = 4;
+
 /// Le lecteur d'un flux vidéo.
 pub struct VideoReader {
     inst: mxl::MxlInstance,
@@ -487,20 +525,26 @@ impl VideoReader {
             return None;
         }
         let size = v210_stride(self.video.width) * self.video.grain_lines() as usize;
-        // Sans attendre : `get_complete_grain` du crate tourne sans fin sur un grain resté partiel
-        // (un écrivain arrêté ou remplacé en plein grain) et bloque qui le lit. Les grains jusqu'à
-        // la tête sont validés en entier par l'écrivain.
-        let grain = |i: u64| self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i && g.payload.len() >= size);
         if !self.video.interlaced {
-            let g = grain(head)?;
-            self.note_read(head);
+            // L'image de tête ; un grain sauté par l'écrivain (une image perdue) : celle d'avant.
+            let (i, g) = (0..BACK).filter_map(|k| head.checked_sub(k)).find_map(|i| Some((i, self.grain(i, size)?)))?;
+            self.note_read(i);
             return Some(f(&g.payload[..size], None));
         }
-        // Les deux trames d'une même image : la paire (paire, impaire) la plus récente.
+        // Les deux trames d'une même image : la paire (paire, impaire) entière la plus récente (une
+        // image dont une trame manque est passée : à moitié vide, elle s'afficherait verte).
         let first = if head % 2 == 1 { head - 1 } else { head.saturating_sub(2) };
-        let (a, b) = (grain(first)?, grain(first + 1)?);
-        self.note_read(first);
+        let (i, a, b) = (0..BACK).filter_map(|k| first.checked_sub(2 * k)).find_map(|i| Some((i, self.grain(i, size)?, self.grain(i + 1, size)?)))?;
+        self.note_read(i);
         Some(f(&a.payload[..size], Some(&b.payload[..size])))
+    }
+
+    /// Le grain `i`, s'il est écrit en entier. Sans attendre : `get_complete_grain` du crate tourne
+    /// sans fin sur un grain resté partiel (un écrivain arrêté ou remplacé en plein grain) et
+    /// bloque qui le lit. Un grain que l'écrivain a sauté est rendu par MXL à son index, marqué
+    /// invalide et vide (des zéros : du vert en v210) : refusé.
+    fn grain(&self, i: u64, size: usize) -> Option<mxl::GrainData<'_>> {
+        self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i && g.flags & GRAIN_INVALID == 0 && g.payload.len() >= size)
     }
 
     /// L'index du dernier grain écrit.
@@ -517,16 +561,15 @@ impl VideoReader {
     /// comme `with_latest`. None si elle n'est pas (encore, ou plus) entière dans MXL.
     pub fn with_grain<R>(&self, first: u64, f: impl FnOnce(&[u8], Option<&[u8]>) -> R) -> Option<R> {
         let size = v210_stride(self.video.width) * self.video.grain_lines() as usize;
-        let grain = |i: u64| self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i && g.payload.len() >= size);
         if self.head()? < first + self.video.interlaced as u64 {
             return None;
         }
-        let a = grain(first)?;
+        let a = self.grain(first, size)?;
         if !self.video.interlaced {
             self.note_read(first);
             return Some(f(&a.payload[..size], None));
         }
-        let b = grain(first + 1)?;
+        let b = self.grain(first + 1, size)?;
         self.note_read(first);
         Some(f(&a.payload[..size], Some(&b.payload[..size])))
     }
@@ -921,10 +964,11 @@ impl Mxl {
             return Err(format!("the MXL flow {id} is not ancillary data (video/smpte291)"));
         }
         let stamp = self.flow_stamp(id);
-        let r = self.inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
+        let inst = self.reading(id);
+        let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let grains = r.to_grain_reader().map_err(|e| e.to_string())?;
         let rate = grains.get_config_info().map_err(|e| e.to_string())?.common().grain_rate().map_err(|e| e.to_string())?;
-        Ok(DataReader { inst: self.inst.clone(), grains, rate, next: None, stamp })
+        Ok(DataReader { inst, grains, rate, next: None, stamp })
     }
 }
 
@@ -1121,6 +1165,65 @@ mod tests {
                 assert_eq!(line[1], ((y % 200) + 16) as u8, "line {y} interlaced {interlaced}");
             }
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Un flux recréé par son écrivain (à un autre format) : un lecteur rouvert le lit, même
+    /// pendant qu'un autre lecteur du programme tient encore l'ancien.
+    #[test]
+    #[ignore]
+    fn a_reopened_reader_reads_the_recreated_flow() {
+        let dir = std::env::temp_dir().join(format!("strata-mxl-again-{}", std::process::id()));
+        let mxl = Mxl::open_at(&dir).unwrap();
+        let id = flow_id("test/again");
+        let stride = v210_stride(1920);
+        let mut w = mxl.video_writer(id, "test", &Video { width: 1920, height: 1080, rate: (50, 1), interlaced: false }).unwrap();
+        w.write_v210(&vec![0x11u8; stride * 1080], stride).unwrap();
+        let (a, b) = (mxl.video_reader(id).unwrap(), mxl.video_reader(id).unwrap());
+        assert_eq!(a.with_latest(Duration::from_secs(2), |p, _| p[0]), Some(0x11));
+        drop(w);
+        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let mut w = mxl.video_writer(id, "test", &v).unwrap();
+        w.write_v210(&vec![0x22u8; stride * 1080], stride).unwrap();
+        assert!(mxl.stale(id, a.stamp));
+        drop(a);
+        // `b` tient encore l'ancien flux.
+        let a = mxl.video_reader(id).unwrap();
+        assert_eq!(a.video, v);
+        assert_eq!(a.with_latest(Duration::from_secs(2), |p, q| (p[0], q.map(|q| q[0]))), Some((0x22, Some(0x22))));
+        drop(b);
+        let b = mxl.video_reader(id).unwrap();
+        assert_eq!(b.with_latest(Duration::from_secs(2), |p, _| p[0]), Some(0x22));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Une image entrelacée dont une trame manque (jamais écrite : MXL la rend vide, verte en
+    /// v210) n'est pas lue : la dernière image entière à la place.
+    #[test]
+    #[ignore]
+    fn a_frame_missing_a_field_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("strata-mxl-half-{}", std::process::id()));
+        let mxl = Mxl::open_at(&dir).unwrap();
+        let id = flow_id("test/half");
+        let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let stride = v210_stride(1920);
+        let mut w = mxl.video_writer(id, "test", &v).unwrap();
+        let r = mxl.video_reader(id).unwrap();
+        // Rien que des trames du bas : aucune image.
+        let field = vec![0x55u8; stride * 540];
+        for _ in 0..4 {
+            w.write_grain_v210_at(&field, stride, true, None).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(r.with_latest(Duration::from_secs(2), |a, _| a[0]), None);
+        // Une image entière, puis une trame du bas seule : l'image entière reste lue.
+        let at = w.last_index().unwrap() + 1;
+        w.write_grain_v210_at(&vec![0x66u8; stride * 540], stride, false, Some(at)).unwrap();
+        let top = w.last_index().unwrap();
+        w.write_grain_v210_at(&vec![0x77u8; stride * 540], stride, true, Some(top + 1)).unwrap();
+        w.write_grain_v210_at(&field, stride, true, Some(top + 3)).unwrap();
+        assert_eq!(r.with_latest(Duration::from_secs(2), |a, b| (a[0], b.map(|b| b[0]))), Some((0x66, Some(0x77))));
+        assert!(r.with_grain(top + 2, |_, _| ()).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -17,10 +17,10 @@ L'ordre des sections ne dit pas l'ordre de réalisation : il se décide au fur e
 | SMPTE ST 2022-6 | SDI encapsulé sur IP | à faire |
 | SMPTE ST 2022-7 | redondance sur deux réseaux | fait (réception et émission 2110) |
 | SMPTE ST 2110-10 | système, horodatage | fait |
-| SMPTE ST 2110-20 | vidéo non compressée | fait (YCbCr 4:2:2 10 bits) ; partiel : 8 et 16 bits, RGB 4:4:4 à faire |
+| SMPTE ST 2110-20 | vidéo non compressée | fait (YCbCr 4:2:2 10 bits, progressif, entrelacé — une trame par horodatage — et PsF ; envoi en `PM=2110GPM`, colorimétrie BT.601 en SD et BT.709 au-delà) ; les autres échantillonnages et profondeurs de la norme (4:2:0, 4:4:4, RGB, 8 / 12 / 16 bits) sont refusés à la connexion avec un message : à faire |
 | SMPTE ST 2110-22 | vidéo compressée JPEG XS | partiel (réception et émission ; profondeurs 12 et 14 bits à vérifier) |
 | SMPTE RP 2110-25 | mesures de timing | partiel (écart RTP → arrivée) ; à faire : profil d'émetteur (narrow / wide), VRX, CMAX |
-| SMPTE ST 2110-30 | son PCM (AES67) | partiel (24 bits, 48 kHz, 1 ms) ; à faire : 16 bits, 44,1 / 88,2 / 96 / 192 kHz, 125 µs |
+| SMPTE ST 2110-30 | son PCM (AES67) | partiel (16 et 24 bits, 48 kHz, paquets de 1 ms ou 125 µs, 1 à 64 canaux) ; à faire : 44,1 / 88,2 / 96 / 192 kHz (refusés à la connexion avec un message) |
 | SMPTE ST 2110-31 | AES3 sur IP (PCM ou Dolby) | à faire |
 | SMPTE ST 2110-40 | données auxiliaires | fait (timecode ATC, sous-titres, AFD, SCTE 104 lus) |
 | SMPTE ST 2110-41 | métadonnées rapides | à faire |

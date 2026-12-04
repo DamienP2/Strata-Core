@@ -407,12 +407,13 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
                         super::ipmx::MediaInfo::Video(super::ipmx::VideoInfo {
                             sampling: "YCbCr-4:2:2".into(),
                             depth: 10,
-                            gpm: false,
+                            // Comme le SDP (`PM=2110GPM`).
+                            gpm: true,
                             interlaced: v.interlaced,
                             segmented: false,
                             par: (1, 1),
                             range: "NARROW".into(),
-                            colorimetry: "BT709".into(),
+                            colorimetry: crate::nmos::sdp::colorimetry(v.height).into(),
                             tcs: "SDR".into(),
                             width: v.width as u16,
                             height: v.height as u16,
@@ -789,21 +790,78 @@ impl GrainGrid {
     }
 }
 
-/// Où poser une trame (ou une image) reçue : son index MXL (None : à la suite, à l'heure), et si
-/// elle est sautée. `stamped` : l'index de son horodatage ; `last` : le dernier grain écrit ;
-/// `per_second` : les grains d'une seconde.
+/// Où va un grain reçu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// Écrit à cet index MXL (None : à la suite, à l'heure d'arrivée).
+    At(Option<u64>),
+    /// Sa place est déjà passée : sauté.
+    Late,
+    /// Une trame du bas sans sa trame du haut (perdue, incomplète ou sautée) : laissée, une image
+    /// a ses deux trames ou n'est pas écrite.
+    Orphan,
+}
+
+/// La place des images reçues (des trames en entrelacé) dans la grille des grains MXL.
 ///
-/// La trame du bas d'une image entrelacée va juste après celle du haut, quel que soit son
-/// horodatage : bien des émetteurs donnent aux deux trames celui de l'image, et elle tomberait
-/// sinon sur la place de la première (sautée comme « en retard » : une trame sur deux perdue, plus
-/// aucune image entière). Une image dont la place est déjà passée (le flux écrit trop loin, une
-/// surcharge) est sautée : le flux se recale après une image figée au lieu de rester décalé.
-fn place(second: bool, stamped: Option<u64>, last: Option<u64>, per_second: u64) -> (Option<u64>, bool) {
-    if second {
-        return (last.filter(|l| l % 2 == 0).map(|l| l + 1), false);
+/// En entrelacé, MXL range une image sur deux grains : la trame du haut sur un index pair, celle
+/// du bas sur l'impair qui suit. C'est donc l'image qui est placée d'après son horodatage (celui
+/// de sa trame du haut, sur la grille des images), et sa trame du bas la suit toujours, quel que
+/// soit son propre horodatage (ST 2110-20 : une demi-image plus tard en entrelacé, le même en PsF,
+/// et bien des émetteurs donnent aux deux celui de l'image). Placées une à une sur la grille des
+/// trames, elles se décalaient : une trame du haut tombée sur un index impair, ou une trame du bas
+/// posée à l'heure d'arrivée (après une trame perdue, ou au départ), et toutes les trames du haut
+/// suivantes étaient « en retard », sautées sans fin (plus que des demi-images, vertes).
+pub(crate) struct Placer {
+    interlaced: bool,
+    grid: GrainGrid,
+    /// Les grains par seconde (des trames en entrelacé).
+    rate: (u64, u64),
+    /// La trame du haut qui vient d'être écrite : son horodatage RTP et son index.
+    top: Option<(u32, u64)>,
+}
+
+impl Placer {
+    pub(crate) fn new(interlaced: bool, rate: (u64, u64)) -> Placer {
+        Placer { interlaced, grid: GrainGrid::new(), rate: (rate.0.max(1), rate.1.max(1)), top: None }
     }
-    let passed = matches!((stamped, last), (Some(a), Some(l)) if a <= l && l - a <= per_second);
-    (stamped, passed)
+
+    /// Où poser ce grain. `second` : la trame du bas ; `rtp` : son horodatage RTP ; `at` : l'instant
+    /// TAI de cet horodatage en ticks à 90 kHz (None : pas la même horloge que l'émetteur) ;
+    /// `last` : le dernier index écrit.
+    pub(crate) fn place(&mut self, second: bool, rtp: u32, at: Option<u64>, last: Option<u64>) -> Place {
+        let (num, den) = self.rate;
+        if self.interlaced && second {
+            // Celle du bas de l'image dont le haut vient d'être écrit : moins d'une image après.
+            let frame_ticks = (90_000 * den * 2 / num) as u32;
+            return match self.top.take() {
+                Some((top, index)) if last == Some(index) && rtp.wrapping_sub(top) < frame_ticks.max(1) => Place::At(Some(index + 1)),
+                _ => Place::Orphan,
+            };
+        }
+        self.top = None;
+        // En entrelacé, la grille des images (deux grains chacune).
+        let index = at.map(|t| if self.interlaced { 2 * self.grid.index(t, 90_000, num, den * 2) } else { self.grid.index(t, 90_000, num, den) });
+        // Une place déjà passée (le flux écrit plus loin : une surcharge, l'heure d'arrivée prise
+        // un instant) : sautée, le flux se recale après une image figée au lieu de rester décalé.
+        // Plus d'une seconde en arrière : l'horloge de l'émetteur a changé, reposée.
+        if matches!((index, last), (Some(a), Some(l)) if a <= l && l - a <= num / den) {
+            return Place::Late;
+        }
+        Place::At(index)
+    }
+
+    /// La trame du haut d'horodatage `rtp` a été écrite à l'index `index`.
+    pub(crate) fn wrote_top(&mut self, rtp: u32, index: Option<u64>) {
+        self.top = if self.interlaced { index.map(|i| (rtp, i)) } else { None };
+    }
+
+    /// Une trame du haut perdue (incomplète) : celle du bas qui suit n'a plus d'image.
+    pub(crate) fn lost(&mut self, second: bool) {
+        if !second {
+            self.top = None;
+        }
+    }
 }
 
 /// Son reçu : MTL → flux audio MXL `2110/<flux>`.
@@ -1124,24 +1182,29 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
     let mut last = Instant::now();
     let (mut frames, mut incomplete, mut skipped) = (0u64, 0u64, 0u64);
     let mut clock = RtpTime::new(90_000);
-    let mut grid = GrainGrid::new();
-    let (num, den) = w.grain_rate();
+    let mut placer = Placer::new(video.interlaced, w.grain_rate());
     while !stop.load(Ordering::Relaxed) {
         let got = match rx.next_frame() {
             Some(fr) => {
+                let second = video.interlaced && fr.second_field;
                 if fr.complete {
                     // Le grain de son horodatage (l'instant où l'image a été prise) ; sinon celui
-                    // de son arrivée.
-                    let second = video.interlaced && fr.second_field;
-                    let stamped = if second { None } else { clock.ticks(fr.timestamp as u32, w.tai_ticks(90_000)).map(|t| grid.index(t, 90_000, num, den)) };
-                    let (at, passed) = place(second, stamped, w.last_index(), num / den.max(1));
-                    if passed {
-                        skipped += 1;
-                    } else {
-                        w.write_grain_v210_at(fr.data, fr.linesize, second, at)?;
+                    // de son arrivée. La trame du bas suit celle du haut.
+                    let rtp = fr.timestamp as u32;
+                    let at = if second { None } else { clock.ticks(rtp, w.tai_ticks(90_000)) };
+                    match placer.place(second, rtp, at, w.last_index()) {
+                        Place::At(at) => {
+                            w.write_grain_v210_at(fr.data, fr.linesize, second, at)?;
+                            if !second {
+                                placer.wrote_top(rtp, w.last_index());
+                            }
+                        }
+                        Place::Late => skipped += 1,
+                        Place::Orphan => {}
                     }
                     frames += 1;
                 } else {
+                    placer.lost(second);
                     incomplete += 1;
                 }
                 true
@@ -1349,19 +1412,160 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
 mod tests {
     use super::*;
 
+    /// L'écrivain MXL, pour les essais : l'index pris pour un grain (`VideoWriter::next_index`),
+    /// `now` l'index de maintenant.
+    fn written(last: Option<u64>, second: bool, at: Option<u64>, now: u64) -> u64 {
+        let mut i = match (at, last) {
+            (Some(w), Some(l)) if w > l => w,
+            (Some(w), None) => w,
+            (_, Some(l)) if now <= l => l + 1,
+            _ => now,
+        };
+        match (second, last) {
+            (false, _) if i % 2 == 1 => i += 1,
+            (true, Some(l)) if l % 2 == 0 && i > l => i = l + 1,
+            (true, _) if i % 2 == 0 => i += 1,
+            _ => {}
+        }
+        i
+    }
+
+    /// Reçoit `fields` trames de 1080i50 : `(seconde, horodatage RTP, complète)`, chacune arrivée
+    /// `delay` ticks après son instant. Rend les index écrits et le nombre de trames sautées.
+    fn receive_fields(fields: &[(bool, u64, bool)], delay: u64) -> (Vec<(bool, u64)>, u32) {
+        let mut placer = Placer::new(true, (50, 1));
+        let (mut last, mut out, mut late) = (None, Vec::new(), 0);
+        for &(second, t, complete) in fields {
+            if !complete {
+                placer.lost(second);
+                continue;
+            }
+            let now = (t + delay) / 1800;
+            match placer.place(second, t as u32, (!second).then_some(t), last) {
+                Place::At(at) => {
+                    let i = written(last, second, at, now);
+                    last = Some(i);
+                    if !second {
+                        placer.wrote_top(t as u32, last);
+                    }
+                    out.push((second, i));
+                }
+                Place::Late => late += 1,
+                Place::Orphan => {}
+            }
+        }
+        (out, late)
+    }
+
+    /// Chaque image écrite a ses deux trames, la paire (paire, impaire) qui se suit.
+    fn whole_frames(out: &[(bool, u64)]) -> usize {
+        for pair in out.chunks(2) {
+            assert!(matches!(pair, [(false, a), (true, b)] if a % 2 == 0 && *b == a + 1), "{pair:?}");
+        }
+        out.len() / 2
+    }
+
     #[test]
-    fn the_bottom_field_follows_the_top_one_whatever_its_stamp() {
-        // 1080i50 (50 trames/s) : la trame du haut posée en 1000 ; celle du bas, avec le même
-        // horodatage (celui de l'image), va en 1001, jamais sautée.
-        assert_eq!(place(false, Some(1000), Some(998), 50), (Some(1000), false));
-        assert_eq!(place(true, None, Some(1000), 50), (Some(1001), false));
-        // La trame du haut manquait (le dernier écrit est impair) : à la suite, à l'heure.
-        assert_eq!(place(true, None, Some(1001), 50), (None, false));
-        // Une image dont la place est passée : sautée ; plus d'une seconde en arrière : reposée.
-        assert_eq!(place(false, Some(1000), Some(1001), 50), (Some(1000), true));
-        assert_eq!(place(false, Some(900), Some(1001), 50), (Some(900), false));
+    fn every_received_frame_has_its_two_fields() {
+        // 1080i50, un émetteur calé sur une trame impaire de la grille (sa phase, quelconque), des
+        // trames horodatées chacune à son instant (ST 2110-20) ou toutes deux à celui de l'image
+        // (PsF, et bien des émetteurs), reçues une trame et demie après : aucune sautée.
+        let base = 90_000u64 * 1_700_000_000;
+        for phase in [0u64, 1800, 900, 2700] {
+            for same in [false, true] {
+                let fields: Vec<_> = (0..200u64).map(|k| (k % 2 == 1, base + phase + if same { k / 2 * 3600 } else { k * 1800 }, true)).collect();
+                let (out, late) = receive_fields(&fields, 2700);
+                assert_eq!((whole_frames(&out), late), (100, 0), "phase {phase} same {same}");
+                // Une image après l'autre, sans trou.
+                assert!(out.chunks(2).zip(out.chunks(2).skip(1)).all(|(a, b)| b[0].1 == a[0].1 + 2));
+            }
+        }
+    }
+
+    #[test]
+    fn a_flow_caught_on_a_bottom_field_or_after_a_lost_one_recovers() {
+        let base = 90_000u64 * 1_700_000_000 + 1800;
+        // Le flux pris sur une trame du bas (une fois sur deux) : laissée, la suite entière.
+        let fields: Vec<_> = (1..200u64).map(|k| (k % 2 == 1, base + k * 1800, true)).collect();
+        let (out, late) = receive_fields(&fields, 2700);
+        assert_eq!((whole_frames(&out), late), (99, 0));
+        // Une trame du haut perdue (un paquet jeté) : son image manque, pas les suivantes.
+        let fields: Vec<_> = (0..200u64).map(|k| (k % 2 == 1, base + k * 1800, k != 40)).collect();
+        let (out, late) = receive_fields(&fields, 2700);
+        assert_eq!((whole_frames(&out), late), (99, 0));
+        // Une trame du bas perdue : son image reste à moitié (les lecteurs la passent), la
+        // suivante est entière.
+        let fields: Vec<_> = (0..200u64).map(|k| (k % 2 == 1, base + k * 1800, k != 41)).collect();
+        let (out, late) = receive_fields(&fields, 2700);
+        assert_eq!((out.len(), late), (199, 0));
+        assert_eq!(out[40].1 + 2, out[41].1);
+    }
+
+    /// Avec la vraie bibliothèque MXL (`STRATA_MXL_LIB=…/libmxl.so.1 cargo test … -- --ignored`) :
+    /// du 1080i50 reçu en commençant par une trame du bas, avec une trame du haut perdue en
+    /// route. Un lecteur ne voit que des images entières (jamais une trame vide, verte).
+    #[test]
+    #[ignore]
+    fn interlaced_fields_make_whole_frames_in_mxl() {
+        let dir = std::env::temp_dir().join(format!("strata-2110-fields-{}", std::process::id()));
+        let mxl = Mxl::open_at(&dir).unwrap();
+        let v = strata_mxl::Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true };
+        let id = strata_mxl::flow_id("test/fields");
+        let mut w = mxl.video_writer(id, "test", &v).unwrap();
+        let r = mxl.video_reader(id).unwrap();
+        let stride = strata_mxl::v210_stride(1920);
+        let mut clock = RtpTime::new(90_000);
+        let mut placer = Placer::new(true, w.grain_rate());
+        let (mut seen, mut late) = (0, 0);
+        // Les trames 1 à 120 (impaires : du bas), la 40 (du haut) perdue ; chaque image porte son
+        // numéro dans ses deux trames.
+        let start = w.tai_ticks(90_000);
+        for k in 1..=120u64 {
+            let second = k % 2 == 1;
+            // Prise 30 ms avant son arrivée.
+            let rtp = (start + k * 1800 - 2700) as u32;
+            while w.tai_ticks(90_000) < start + k * 1800 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if k == 40 {
+                placer.lost(second);
+                continue;
+            }
+            let field = vec![(k / 2) as u8 + 1; stride * 540];
+            let at = if second { None } else { clock.ticks(rtp, w.tai_ticks(90_000)) };
+            match placer.place(second, rtp, at, w.last_index()) {
+                Place::At(at) => {
+                    w.write_grain_v210_at(&field, stride, second, at).unwrap();
+                    if !second {
+                        placer.wrote_top(rtp, w.last_index());
+                    }
+                }
+                Place::Late => late += 1,
+                Place::Orphan => {}
+            }
+            if let Some((a, b)) = r.with_latest(Duration::from_secs(2), |a, b| (a[0], b.map(|b| b[0]))) {
+                assert!(a != 0 && b == Some(a), "trame {k}: haut {a}, bas {b:?}");
+                seen += 1;
+            }
+        }
+        assert_eq!(late, 0);
+        assert!(seen > 110, "{seen}");
+        // La dernière image entière (la trame 120, du haut, attend encore celle du bas).
+        assert_eq!(r.with_latest(Duration::from_secs(2), |a, _| a[0]), Some(60));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_progressive_picture_whose_place_has_passed_is_skipped() {
+        let mut p = Placer::new(false, (50, 1));
+        let t = 90_000u64 * 1_700_000_000;
+        let Place::At(Some(i)) = p.place(false, t as u32, Some(t), None) else { panic!() };
+        assert_eq!(p.place(false, 0, Some(t + 1800), Some(i)), Place::At(Some(i + 1)));
+        // Sa place est passée : sautée ; plus d'une seconde en arrière : reposée.
+        assert_eq!(p.place(false, 0, Some(t + 1800), Some(i + 3)), Place::Late);
+        assert!(matches!(p.place(false, 0, Some(t - 90_000 * 5), Some(i + 3)), Place::At(Some(_))));
         // Sans horodatage utilisable : à la suite.
-        assert_eq!(place(false, None, Some(1001), 50), (None, false));
+        assert_eq!(p.place(false, 0, None, Some(i + 3)), Place::At(None));
     }
 
     #[test]

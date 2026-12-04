@@ -75,6 +75,16 @@ fn channel_order(n: u16) -> String {
     }
 }
 
+/// La colorimétrie annoncée (ST 2110-20 § 7.5) : BT.601 pour la définition standard (576 et
+/// 486 lignes), BT.709 au-delà (les pixels passent tels quels, rien ne les convertit).
+pub fn colorimetry(height: u32) -> &'static str {
+    if height <= 576 {
+        "BT601"
+    } else {
+        "BT709"
+    }
+}
+
 pub fn make(s: &SenderSdp) -> String {
     let origin = s.legs.first().map(|l| l.2).unwrap_or(Ipv4Addr::UNSPECIFIED);
     let mut out = format!("v=0\r\no=- {} {} IN IP4 {origin}\r\ns={}\r\nt=0 0\r\n", s.session, s.version, s.name.replace(['\r', '\n'], " "));
@@ -90,8 +100,9 @@ pub fn make(s: &SenderSdp) -> String {
                 out.push_str(&format!("m=video {port} RTP/AVP {pt}\r\nc=IN IP4 {group}/64\r\na=source-filter: incl IN IP4 {group} {source}\r\n"));
                 out.push_str(&format!("a=rtpmap:{pt} raw/90000\r\n"));
                 out.push_str(&format!(
-                    "a=fmtp:{pt} sampling=YCbCr-4:2:2; width={w}; height={h}; exactframerate={}; depth=10; TCS=SDR; colorimetry=BT709; PM=2110GPM; SSN=ST2110-20:2017; TP={tp};{}{ipmx}\r\n",
+                    "a=fmtp:{pt} sampling=YCbCr-4:2:2; width={w}; height={h}; exactframerate={}; depth=10; TCS=SDR; colorimetry={}; PM=2110GPM; SSN=ST2110-20:2017; TP={tp};{}{ipmx}\r\n",
                     rate_text(*rate),
+                    colorimetry(*h),
                     if *interlaced { " interlace;" } else { "" }
                 ));
             }
@@ -102,10 +113,11 @@ pub fn make(s: &SenderSdp) -> String {
                 ));
                 out.push_str(&format!("a=rtpmap:{pt} jxsv/90000\r\n"));
                 out.push_str(&format!(
-                    "a=fmtp:{pt} packetmode=0; profile=Main422.10; level={}; sublevel={}; depth=10; width={w}; height={h}; exactframerate={}; sampling=YCbCr-4:2:2; colorimetry=BT709; TCS=SDR; RANGE=NARROW; SSN=ST2110-22:2019; TP={tp};{}{ipmx}\r\n",
+                    "a=fmtp:{pt} packetmode=0; profile=Main422.10; level={}; sublevel={}; depth=10; width={w}; height={h}; exactframerate={}; sampling=YCbCr-4:2:2; colorimetry={}; TCS=SDR; RANGE=NARROW; SSN=ST2110-22:2019; TP={tp};{}{ipmx}\r\n",
                     jxs_level(*w, *h, *rate),
                     jxs_sublevel(*bpp),
                     rate_text(*rate),
+                    colorimetry(*h),
                     if *interlaced { " interlace;" } else { "" }
                 ));
             }
@@ -299,11 +311,12 @@ pub fn session_name(text: &str) -> Option<String> {
     (!s.is_empty() && s != "-").then(|| s.chars().take(120).collect())
 }
 
-/// Ce que le Core ne sait pas recevoir dans un SDP de vidéo non compressée (ST 2110-20) : il ne
-/// reçoit que du YCbCr 4:2:2 sur 10 bits (v210 dans MXL). None : pris en charge (ou pas de la
-/// vidéo non compressée).
+/// Ce que le Core ne sait pas recevoir dans un SDP : en vidéo non compressée (ST 2110-20), il ne
+/// reçoit que du YCbCr 4:2:2 sur 10 bits (v210 dans MXL) ; en son (ST 2110-30), que du PCM à
+/// 48 kHz (les 44,1 et 96 kHz de la norme ne sont pas pris). None : pris en charge.
 pub fn unsupported(text: &str) -> Option<String> {
     let (mut raw, mut fmtp, mut media) = (false, None, 0);
+    let mut audio_rate: Option<String> = None;
     for line in text.lines().map(str::trim) {
         if line.starts_with("m=") {
             // Seul le premier média compte (les autres sont les pattes 2022-7 du même flux).
@@ -312,10 +325,17 @@ pub fn unsupported(text: &str) -> Option<String> {
                 break;
             }
         } else if let Some(r) = line.strip_prefix("a=rtpmap:") {
-            raw = r.split_whitespace().nth(1).is_some_and(|e| e.to_ascii_lowercase().starts_with("raw/"));
+            let enc = r.split_whitespace().nth(1).unwrap_or("").to_ascii_lowercase();
+            raw = enc.starts_with("raw/");
+            if enc.starts_with("l16/") || enc.starts_with("l24/") {
+                audio_rate = enc.split('/').nth(1).map(str::to_string);
+            }
         } else if let Some(f) = line.strip_prefix("a=fmtp:") {
             fmtp.get_or_insert_with(|| f.split_once(' ').map_or("", |(_, r)| r).to_string());
         }
+    }
+    if let Some(rate) = audio_rate.filter(|r| r != "48000") {
+        return Some(format!("the sender sends audio at {rate} Hz: only 48 kHz is received"));
     }
     if !raw {
         return None;
@@ -364,6 +384,26 @@ mod tests {
         assert!(super::unsupported(&sdp("sampling=YCbCr-4:2:2; depth=8")).is_some_and(|e| e.contains("YCbCr-4:2:2 8 bits")));
         assert!(super::unsupported(&sdp("sampling=YCbCr-4:2:0; depth=10")).is_some());
         assert_eq!(super::unsupported("v=0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/2\r\n"), None);
+        assert!(super::unsupported("v=0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/96000/2\r\n").is_some_and(|e| e.contains("96000")));
+    }
+
+    #[test]
+    fn standard_definition_is_announced_as_bt601() {
+        let sdp = |h: u32| {
+            make(&SenderSdp {
+                name: "x",
+                session: 1,
+                version: 1,
+                legs: vec![("239.1.1.1".parse().unwrap(), 5004, "10.0.0.1".parse().unwrap())],
+                media: Media::Video((if h == 576 { 720 } else { 1920 }, h, (25, 1), true)),
+                payload_type: 96,
+                refclk: "localmac=00-11-22-33-44-55".into(),
+                tp: "2110TPN",
+                ipmx: false,
+            })
+        };
+        assert!(sdp(576).contains("colorimetry=BT601;") && sdp(576).contains(" interlace;"));
+        assert!(sdp(1080).contains("colorimetry=BT709;"));
     }
 
     use super::*;
