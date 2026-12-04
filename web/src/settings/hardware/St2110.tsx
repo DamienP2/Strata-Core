@@ -5,7 +5,7 @@
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 import { useEffect, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, timeAgo, tn, toast } from '@strata/ui';
+import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
@@ -156,7 +156,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
       ) : (
         <PageHead title={only === 'settings' ? t('ST 2110 media network') : 'ST 2110'} />
       )}
-      <Header cap={cap} clock={clock} redundant={redundant} flows={draft.flows} ioOf={ioOf} />
+      <Header clock={clock} redundant={redundant} flows={draft.flows} ioOf={ioOf} />
       {io?.io?.problem && <p className="core-warn">{friendly(io.io.problem)}</p>}
       {!only && <SubTabs<'input' | 'output' | 'settings'>
         items={[
@@ -227,35 +227,17 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
   );
 }
 
-/** Sous le titre : les flux conseillés, l'horloge PTP, la redondance 2022-7. */
-function Header({ cap, clock, redundant, flows, ioOf }: { cap: Capacity | null; clock: ClockState | null; redundant: boolean; flows: Flow[]; ioOf: (id: string) => FlowIo | null }) {
-  const room = (name?: string | null) => cap?.formats.find((f) => f.name === name)?.total;
-  const house = '1080i50';
-  const uhd = '2160p50';
+/** Sous le titre : seulement ce qui ne va pas (PTP pas verrouillé, 2022-7 sur un seul réseau). */
+function Header({ clock, redundant, flows, ioOf }: { clock: ClockState | null; redundant: boolean; flows: Flow[]; ioOf: (id: string) => FlowIo | null }) {
   const ptp = clock?.ptp;
   // 2022-7 : chaque flux reçu en marche a-t-il ses deux pattes ?
   const running = flows.filter((f) => f.direction === 'input' && f.blue && ioOf(f.id)?.state === 'running');
   const missing = running.filter((f) => (ioOf(f.id)?.legs ?? []).some((l) => l.packets === 0));
+  if (!(ptp && !ptp.locked) && !(redundant && missing.length > 0)) return null;
   return (
     <div className="core-2110-status">
-      {room(house) != null && (
-        <Badge title={t('Per direction, on the media ports (bit rate under the safety margin)')}>
-          {uhd && room(uhd) != null ? t('Advised: {n} flows {f} at once · {m} in {u}', { n: room(house)!, f: house!, m: room(uhd)!, u: uhd }) : t('Advised: {n} flows {f} at once', { n: room(house)!, f: house! })}
-        </Badge>
-      )}
-      {ptp &&
-        (ptp.locked ? (
-          <Badge tone="ok">
-            {[t('PTP locked'), t('domain {n}', { n: ptp.domain }), ptp.grandmaster ? `GM ${ptp.grandmaster}` : null, ptp.offsetNs != null ? `±${Math.abs(ptp.offsetNs)} ns` : null].filter(Boolean).join(' · ')}
-          </Badge>
-        ) : (
-          <Badge tone={ptp.running ? 'warn' : 'bad'}>{ptp.running ? t('PTP not locked · domain {n}', { n: ptp.domain }) : t('PTP stopped')}</Badge>
-        ))}
-      {redundant ? (
-        <Badge tone={missing.length ? 'warn' : 'ok'}>{missing.length ? tn(missing.length, '2022-7: {n} flow on one network only', '2022-7: {n} flows on one network only') : t('2022-7: red and blue OK')}</Badge>
-      ) : (
-        <Badge>{t('Two separate media ports')}</Badge>
-      )}
+      {ptp && !ptp.locked && <Badge tone={ptp.running ? 'warn' : 'bad'}>{ptp.running ? t('PTP not locked · domain {n}', { n: ptp.domain }) : t('PTP stopped')}</Badge>}
+      {redundant && missing.length > 0 && <Badge tone="warn">{tn(missing.length, '2022-7: {n} flow on one network only', '2022-7: {n} flows on one network only')}</Badge>}
     </div>
   );
 }
@@ -314,8 +296,6 @@ function GroupCard({
   ) : (
     <Badge tone="ok">{input ? (redundant ? t('Received · 2022-7 complete') : t('Received')) : t('Sent')}</Badge>
   );
-  const by = flows.find((f) => f.setBy)?.setBy;
-  const at = flows.find((f) => f.setAt)?.setAt;
   const has = (e: Flow['essence']) => flows.some((f) => f.essence === e);
   const video = flows.find((f) => f.essence === 'video');
   const vio = video ? ioOf(video.id) : null;
@@ -363,11 +343,7 @@ function GroupCard({
       }
     >
       {input ? (
-        (waiting || by) && (
-          <FlowLine label={t('Connection')}>
-            {waiting ? (nmosOn ? t('by NMOS or here') : t('to connect')) : `${by === 'nmos' ? 'NMOS' : by}${at ? ` · ${timeAgo(at)}` : ''}`}
-          </FlowLine>
-        )
+        waiting && <FlowLine label={t('Connection')}>{nmosOn ? t('by NMOS or here') : t('to connect')}</FlowLine>
       ) : (
         <FlowLine label={t('Sends')}>{sender?.sending ? sender.appName || t('an app') : t('Black and silence')}</FlowLine>
       )}
