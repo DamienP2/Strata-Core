@@ -2,7 +2,7 @@
 // (vue d'ensemble, nom et adresses, HTTPS), Applis (la Bibliothèque, puis une page par appli installée)
 // et Personnes (Utilisateurs, Groupes, Annuaire). Les autres sections viendront avec leurs briques
 // Matériel (Cartes SDI, NDI, ST 2110, Réseau, GPU, Horloge) ; Santé (Ressources, Journal, Alertes, SNMP).
-import { Activity, Archive, BellRing, Cable, Clock, Earth, Rainbow, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, Disc, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
+import { Activity, Archive, BellRing, Cable, Clock, Earth, Rainbow, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { navigate } from '../router';
@@ -15,8 +15,7 @@ import { Users } from './Users';
 import { Addresses, Https, Overview } from './Server';
 import { Updates } from './Updates';
 import { Backups } from './Backups';
-import { StoragePage } from './Storage';
-import { DisksPage } from './Disks';
+import { StoragePage } from './Disks';
 import { Servers } from './Servers';
 import { FeaturesPage, featureOn, loadFeatures, useFeatures } from './Features';
 import { FLOW_KINDS, FLOW_ORDER, flowLabel, flowPath, type FlowKind } from './FlowHead';
@@ -85,11 +84,7 @@ export function Settings({ path }: { path: string }) {
         <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
         <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending || undefined} />
         <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
-      </div>
-      <div>
-        <NavSection title={t('Storage')} />
-        <NavItem icon={Disc} label={t('Disks')} on={path === 'disques'} onClick={() => navigate('/reglages/disques')} />
-        <NavItem icon={HardDrive} label={t('Storage servers')} on={path === 'stockage'} onClick={() => navigate('/reglages/stockage')} />
+        <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage' || path === 'disques'} onClick={() => navigate('/reglages/stockage')} />
       </div>
       <div>
         <NavSection title={t('Flows')} />
@@ -159,8 +154,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'snmp') page = <SnmpPage />;
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
-  else if (path === 'stockage') page = <StoragePage />;
-  else if (path === 'disques') page = <DisksPage />;
+  else if (path === 'stockage' || path === 'disques') page = <StoragePage />;
   else if (path === 'utilisateurs') page = <Users />;
   else if (path === 'groupes') page = <Groups />;
   else if (path === 'annuaire') page = <Directory />;

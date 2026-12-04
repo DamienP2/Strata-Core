@@ -2,8 +2,8 @@
 // et plus tard ce que les applis y déposent) — un partage d'un NAS (SMB), SFTP, FTP/FTPS, WebDAV,
 // ou un dossier du serveur (un NAS monté là). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Pencil, Plug, Plus, Trash2, X } from 'lucide-react';
-import { Badge, Card, Empty, Field, FieldGrid, Modal, PageHead, Segmented, confirmDialog, t, tn, toast } from '@strata/ui';
+import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Plug, X } from 'lucide-react';
+import { Field, FieldGrid, Modal, Segmented, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 
@@ -36,7 +36,7 @@ const KINDS: { kind: StorageKind; label: string; sub: string }[] = [
 ];
 export const KIND_TAG: Record<StorageKind, string> = { smb: 'SMB', sftp: 'SFTP', ftp: 'FTP', webdav: 'WebDAV', dir: 'Folder' };
 
-function blank(): StorageTarget {
+export function blank(): StorageTarget {
   return { id: '', name: '', kind: 'smb', host: '', port: 0, share: '', path: '', user: '', password: '', tls: 'explicit' };
 }
 
@@ -64,9 +64,9 @@ export function useStorage() {
   return [list, reload] as const;
 }
 
-type Test = { busy: boolean; ok?: boolean; text?: string };
+export type Test = { busy: boolean; ok?: boolean; text?: string };
 
-async function runTest(x: StorageTarget, setTest: (v: Test) => void) {
+export async function runTest(x: StorageTarget, setTest: (v: Test) => void) {
   setTest({ busy: true });
   try {
     const r = await api<{ ms: number }>('POST', '/api/storage/test', x);
@@ -76,53 +76,7 @@ async function runTest(x: StorageTarget, setTest: (v: Test) => void) {
   }
 }
 
-export function StoragePage() {
-  const [list, reload] = useStorage();
-  const [edit, setEdit] = useState<StorageTarget | null>(null);
-  return (
-    <>
-      <PageHead title={t('Storage')} sub={list ? tn(list.length, '{n} storage server', '{n} storage servers') : undefined}>
-        <button type="button" className="st-btn primary" onClick={() => setEdit(blank())}>
-          <Plus size={14} /> {t('New storage server')}
-        </button>
-      </PageHead>
-      <Card icon={<HardDrive size={16} />} title={t('Storage servers')}>
-        {list === null ? null : list.length === 0 ? (
-          <Empty icon={HardDrive} text={t('No storage server yet: a NAS share, an SFTP, FTP or WebDAV server, or a folder of this server. The backups can be copied there.')} />
-        ) : (
-          <table className="st-table">
-            <thead>
-              <tr>
-                <th>{t('Name')}</th>
-                <th>{t('Type')}</th>
-                <th>{t('Address')}</th>
-                <th>{t('Test')}</th>
-                <th className="r" />
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((x) => (
-                <Row key={x.id} x={x} onEdit={() => setEdit(x)} reload={reload} />
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
-      {edit && (
-        <StorageModal
-          target={edit}
-          onClose={() => setEdit(null)}
-          onSaved={() => {
-            setEdit(null);
-            void reload();
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-function TestLine({ test }: { test: Test }) {
+export function TestLine({ test }: { test: Test }) {
   if (test.busy) return <span className="st-muted">{t('Testing…')}</span>;
   if (!test.text) return null;
   return (
@@ -132,56 +86,7 @@ function TestLine({ test }: { test: Test }) {
   );
 }
 
-function Row({ x, onEdit, reload }: { x: StorageTarget; onEdit: () => void; reload: () => Promise<void> }) {
-  const [test, setTest] = useState<Test>({ busy: false });
-  const remove = async () => {
-    if (!(await confirmDialog({ title: t('Delete the storage server “{name}”?', { name: x.name }), message: t('The files already there stay.'), confirm: t('Delete'), danger: true }))) return;
-    try {
-      await api('DELETE', `/api/storage/${x.id}`);
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  return (
-    <tr>
-      <td>
-        <strong>{x.name}</strong>
-        {(x.usedBy?.length ?? 0) > 0 && (
-          <div className="core-used-by">
-            {x.usedBy!.map((u) => (
-              <Badge key={u.id} tone="accent">
-                {u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}
-              </Badge>
-            ))}
-          </div>
-        )}
-      </td>
-      <td>
-        <Badge>{t(KIND_TAG[x.kind])}</Badge>
-      </td>
-      <td className="st-mono">{x.address}</td>
-      <td>
-        <TestLine test={test} />
-      </td>
-      <td className="r">
-        <div className="core-stream-actions">
-          <button type="button" className="st-btn small" disabled={test.busy} onClick={() => void runTest(x, setTest)} data-tip={t('Writes a small file there, then removes it')}>
-            <Plug size={13} /> {t('Test')}
-          </button>
-          <button type="button" className="st-btn small" title={t('Edit')} onClick={onEdit}>
-            <Pencil size={13} />
-          </button>
-          <button type="button" className="st-btn small" title={t('Delete')} onClick={() => void remove()}>
-            <Trash2 size={13} />
-          </button>
-        </div>
-      </td>
-    </tr>
-  );
-}
-
-function StorageModal({ target, onClose, onSaved }: { target: StorageTarget; onClose: () => void; onSaved: () => void }) {
+export function StorageModal({ target, onClose, onSaved }: { target: StorageTarget; onClose: () => void; onSaved: () => void }) {
   const [x, setX] = useState<StorageTarget>(target);
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<Test>({ busy: false });

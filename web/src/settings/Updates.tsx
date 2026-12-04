@@ -51,11 +51,11 @@ export function useUpdates() {
 }
 
 /** Une clé d'accès GitHub à remplacer ou retirer. */
-function KeyDialog({ repo, has, onClose, onSave }: { repo: string; has: boolean; onClose: () => void; onSave: (key: string) => Promise<void> }) {
+export function KeyDialog({ repo, title, hint, has, onClose, onSave }: { repo: string; title?: string; hint?: string; has: boolean; onClose: () => void; onSave: (key: string) => Promise<void> }) {
   const [key, setKey] = useState('');
   return (
     <Modal
-      title={t('Access key of {repo}', { repo })}
+      title={title ?? t('Access key of {repo}', { repo })}
       icon={<KeyRound size={16} />}
       onClose={onClose}
       onSubmit={() => void onSave(key.trim())}
@@ -76,7 +76,7 @@ function KeyDialog({ repo, has, onClose, onSave }: { repo: string; has: boolean;
         </>
       }
     >
-      <Field label={t('New key')} hint={t('A read-only GitHub token. Kept on the server, never shown again.')}>
+      <Field label={t('New key')} hint={hint ?? t('A read-only GitHub token. Kept on the server, never shown again.')}>
         <input type="password" value={key} autoComplete="off" onChange={(e) => setKey(e.target.value)} />
       </Field>
     </Modal>

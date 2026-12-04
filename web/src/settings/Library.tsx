@@ -1,6 +1,6 @@
 // Réglages › Applis : la Bibliothèque (toutes les applis du serveur) et la page de chaque appli.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Cloud, Download, LayoutGrid, PackagePlus, Power, RefreshCw, RotateCw, ScrollText, Server, Store } from 'lucide-react';
+import { ArrowUpRight, Cloud, Download, KeyRound, LayoutGrid, PackagePlus, Power, RefreshCw, RotateCw, ScrollText, Server, Store } from 'lucide-react';
 import { Badge, Card, Empty, Field, FieldGrid, PageHead, Switch, formatDuration, formatTime, openAppTab, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly, pollError } from '../errors';
@@ -8,6 +8,7 @@ import { appIcon } from '../icons';
 import { navigate } from '../router';
 import { useJsonState, useMounted, useRepeat } from '../poll';
 import { InstallModal, JobLine, RemoveCard, SourceCard, running, type Job } from './Install';
+import { KeyDialog } from './Updates';
 
 export interface AppInfo {
   id: string;
@@ -215,11 +216,15 @@ interface CatalogApp {
 /** Le catalogue des applis Strata : ce qui peut s'installer d'un clic. */
 function Catalog({ jobs, reload }: { jobs: Job[]; reload: () => Promise<void> }) {
   const [list, setList] = useState<CatalogApp[] | null>(null);
+  const [hasKey, setHasKey] = useState(false);
+  const [keying, setKeying] = useState(false);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async (refresh = false) => {
     setBusy(true);
     try {
-      setList((await api<{ apps: CatalogApp[] }>('GET', `/api/apps/catalog${refresh ? '?refresh=true' : ''}`)).apps);
+      const r = await api<{ apps: CatalogApp[]; key: boolean }>('GET', `/api/apps/catalog${refresh ? '?refresh=true' : ''}`);
+      setList(r.apps);
+      setHasKey(!!r.key);
     } catch (e) {
       toast(friendly(e), 'error');
     }
@@ -230,6 +235,16 @@ function Catalog({ jobs, reload }: { jobs: Job[]; reload: () => Promise<void> })
   useEffect(() => {
     void load();
   }, [load, done]);
+  const saveKey = async (key: string) => {
+    try {
+      await api('PUT', '/api/updates/core/key', { key });
+      setKeying(false);
+      toast(key ? t('GitHub key saved') : t('GitHub key removed'));
+      await load(true);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
   const install = async (c: CatalogApp) => {
     try {
       await api('POST', '/api/apps/install', { repo: c.repo });
@@ -243,11 +258,31 @@ function Catalog({ jobs, reload }: { jobs: Job[]; reload: () => Promise<void> })
       icon={<Store size={16} />}
       title={t('Strata apps')}
       actions={
-        <button type="button" className="st-btn small" disabled={busy} onClick={() => void load(true)} data-tip={t('Ask GitHub again')}>
-          <RefreshCw size={13} className={busy ? 'spin' : undefined} /> {t('Refresh')}
-        </button>
+        <>
+          <button
+            type="button"
+            className="st-btn small"
+            onClick={() => setKeying(true)}
+            data-tip={hasKey ? t('A GitHub key is set: the private repositories it can read are listed') : t('Private repositories are listed only with a GitHub key')}
+          >
+            <KeyRound size={13} /> {hasKey ? t('GitHub key') : t('Add a GitHub key')}
+          </button>
+          <button type="button" className="st-btn small" disabled={busy} onClick={() => void load(true)} data-tip={t('Ask GitHub again')}>
+            <RefreshCw size={13} className={busy ? 'spin' : undefined} /> {t('Refresh')}
+          </button>
+        </>
       }
     >
+      {keying && (
+        <KeyDialog
+          repo=""
+          title={t('GitHub key')}
+          hint={t('A GitHub token that can read the private repositories (Contents: read). It serves every repository without its own key. Kept on the server, never shown again.')}
+          has={hasKey}
+          onClose={() => setKeying(false)}
+          onSave={saveKey}
+        />
+      )}
       {list === null ? (
         <p className="st-muted core-note">{t('Asking GitHub…')}</p>
       ) : (

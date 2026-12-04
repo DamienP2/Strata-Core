@@ -46,30 +46,54 @@ pub fn entries() -> Vec<Entry> {
 /// Le préfixe des dépôts d'applis trouvés tout seuls.
 pub const PREFIX: &str = "StrataApp-";
 
-/// Les dépôts `StrataApp-*` de `owner` (ses dépôts publics, et ceux que la clé laisse voir) :
-/// nom et icône d'après leur `strata-app.toml`, sinon d'après le nom du dépôt.
-fn discover(api: &str, owner: &str, key: &str) -> Vec<Entry> {
+/// Les dépôts `StrataApp-*` de `owner` : ses dépôts publics, et ceux que chaque clé laisse voir
+/// (GitHub ne liste un dépôt privé que pour `/user/repos`, avec une clé qui y a accès). Nom et
+/// icône d'après leur `strata-app.toml`, sinon d'après le nom du dépôt.
+/// Chaque dépôt vient avec la clé qui l'a fait voir.
+fn discover(api: &str, owner: &str, keys: &[String]) -> Vec<(Entry, String)> {
     let a = agent();
-    let mut found = Vec::new();
-    for page in 1..=5 {
-        let url = format!("{api}/users/{owner}/repos?per_page=100&page={page}");
-        let Some(list) = gh_get(&a, &url, owner, key, "application/vnd.github+json")
-            .ok()
-            .and_then(|mut r| r.body_mut().with_config().limit(8 << 20).read_to_vec().ok())
-            .and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).ok())
-        else {
-            break;
-        };
-        let n = list.len();
-        for r in list {
-            let (Some(full), Some(name)) = (r["full_name"].as_str(), r["name"].as_str()) else { continue };
-            if r["archived"].as_bool() == Some(true) || !name.to_ascii_lowercase().starts_with(&PREFIX.to_ascii_lowercase()) {
-                continue;
+    // (le dépôt, sa description, la clé qui l'a fait voir)
+    let mut seen: Vec<(String, String, String)> = Vec::new();
+    let mut list_pages = |base: &str, key: &str| {
+        for page in 1..=5 {
+            let url = format!("{base}{}per_page=100&page={page}", if base.contains('?') { '&' } else { '?' });
+            let Some(list) = gh_get(&a, &url, owner, key, "application/vnd.github+json")
+                .ok()
+                .and_then(|mut r| r.body_mut().with_config().limit(8 << 20).read_to_vec().ok())
+                .and_then(|b| serde_json::from_slice::<Vec<Value>>(&b).ok())
+            else {
+                break;
+            };
+            let n = list.len();
+            for r in list {
+                let (Some(full), Some(name)) = (r["full_name"].as_str(), r["name"].as_str()) else { continue };
+                let mine = full.split('/').next().is_some_and(|o| o.eq_ignore_ascii_case(owner));
+                if !mine || r["archived"].as_bool() == Some(true) || !name.to_ascii_lowercase().starts_with(&PREFIX.to_ascii_lowercase()) {
+                    continue;
+                }
+                if !seen.iter().any(|(f, _, _)| f.eq_ignore_ascii_case(full)) {
+                    seen.push((full.to_string(), r["description"].as_str().unwrap_or("").to_string(), key.to_string()));
+                }
             }
-            let short = &name[PREFIX.len()..];
-            let mut e =
-                Entry { repo: full.to_string(), name: short.to_string(), icon: String::new(), summary: r["description"].as_str().unwrap_or("").to_string() };
-            if let Some(toml) = app_toml(&a, api, full, key) {
+            if n < 100 {
+                break;
+            }
+        }
+    };
+    let first = keys.iter().find(|k| !k.is_empty()).cloned().unwrap_or_default();
+    list_pages(&format!("{api}/users/{owner}/repos"), &first);
+    let mut done: Vec<&str> = Vec::new();
+    for k in keys.iter().filter(|k| !k.is_empty()) {
+        if !done.contains(&k.as_str()) {
+            done.push(k);
+            list_pages(&format!("{api}/user/repos?affiliation=owner,collaborator,organization_member"), k);
+        }
+    }
+    seen.into_iter()
+        .map(|(full, summary, key)| {
+            let short = full.split('/').nth(1).map(|n| n[PREFIX.len().min(n.len())..].to_string()).unwrap_or_default();
+            let mut e = Entry { repo: full.clone(), name: short, icon: String::new(), summary };
+            if let Some(toml) = app_toml(&a, api, &full, &key) {
                 if let Some(n) = toml.get("name").and_then(|v| v.as_str()) {
                     e.name = n.to_string();
                 }
@@ -77,13 +101,14 @@ fn discover(api: &str, owner: &str, key: &str) -> Vec<Entry> {
                     e.icon = i.to_string();
                 }
             }
-            found.push(e);
-        }
-        if n < 100 {
-            break;
-        }
-    }
-    found
+            (e, key)
+        })
+        .collect()
+}
+
+/// Oublie ce que GitHub a dit (une clé vient de changer).
+pub fn forget() {
+    *CACHE.lock().unwrap() = None;
 }
 
 /// La fiche `strata-app.toml` d'un dépôt (sa branche par défaut).
@@ -151,9 +176,13 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
             let core_key = s.installer.core_key();
             // Les dépôts StrataApp-* du propriétaire du dépôt du Core.
             let owner = s.config.load().updates.core_repo.split('/').next().unwrap_or("DamienP2").to_string();
-            let (api2, key2) = (api.clone(), core_key.clone());
-            let found = blocking(move || discover(&api2, &owner, &key2)).await?;
-            let list = merged(entries(), found);
+            // Les clés connues : celle du Core, puis celles des applis installées.
+            let mut keys = vec![core_key.clone()];
+            keys.extend(sources.values().map(|src| src.key.clone()).filter(|k| !k.is_empty()));
+            let api2 = api.clone();
+            let found = blocking(move || discover(&api2, &owner, &keys)).await?;
+            let found_keys: Vec<(String, String)> = found.iter().map(|(e, k)| (e.repo.clone(), k.clone())).collect();
+            let list = merged(entries(), found.into_iter().map(|(e, _)| e).collect());
             let wanted: Vec<(String, String)> = list
                 .iter()
                 .map(|e| {
@@ -162,6 +191,7 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
                         .find(|src| src.repo.eq_ignore_ascii_case(&e.repo))
                         .map(|src| src.key.clone())
                         .filter(|k| !k.is_empty())
+                        .or_else(|| found_keys.iter().find(|(r, _)| r.eq_ignore_ascii_case(&e.repo)).map(|(_, k)| k.clone()))
                         .unwrap_or_else(|| core_key.clone());
                     (e.repo.clone(), key)
                 })
@@ -203,7 +233,7 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
             }))
         })
         .collect();
-    Ok(Json(json!({ "apps": out, "checkedSecsAgo": checked_at.elapsed().as_secs() })))
+    Ok(Json(json!({ "apps": out, "checkedSecsAgo": checked_at.elapsed().as_secs(), "key": !s.installer.core_key().is_empty() })))
 }
 
 pub fn routes() -> Router<Shared> {
@@ -229,7 +259,7 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let api = format!("http://{}", l.local_addr().unwrap());
         std::thread::spawn(move || {
-            for c in l.incoming().flatten().take(4) {
+            for c in l.incoming().flatten().take(16) {
                 let mut r = BufReader::new(c.try_clone().unwrap());
                 let mut first = String::new();
                 r.read_line(&mut first).unwrap();
@@ -238,7 +268,9 @@ mod tests {
                     line.clear();
                 }
                 let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
-                let body = if path.starts_with("/users/DamienP2/repos") {
+                let body = if path.starts_with("/user/repos") {
+                    r#"[{"full_name":"DamienP2/StrataApp-Secret","name":"StrataApp-Secret","private":true},{"full_name":"Other/StrataApp-Else","name":"StrataApp-Else"}]"#.to_string()
+                } else if path.starts_with("/users/DamienP2/repos") {
                     r#"[{"full_name":"DamienP2/StrataApp-Probe","name":"StrataApp-Probe","description":"La sonde"},{"full_name":"DamienP2/Strata-Core","name":"Strata-Core"},{"full_name":"DamienP2/StrataApp-Old","name":"StrataApp-Old","archived":true}]"#.to_string()
                 } else if path == "/repos/DamienP2/StrataApp-Probe/contents/strata-app.toml" {
                     "id = \"probe\"\nname = \"Strata Probe\"\nicon = \"activity\"\n".to_string()
@@ -250,12 +282,18 @@ mod tests {
                 let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
-        let found = discover(&api, "DamienP2", "");
+        let found = discover(&api, "DamienP2", &[String::new()]);
         assert_eq!(found.len(), 1, "{found:?}");
+        let e = &found[0].0;
         assert_eq!(
-            (found[0].repo.as_str(), found[0].name.as_str(), found[0].icon.as_str(), found[0].summary.as_str()),
+            (e.repo.as_str(), e.name.as_str(), e.icon.as_str(), e.summary.as_str()),
             ("DamienP2/StrataApp-Probe", "Strata Probe", "activity", "La sonde")
         );
+        // Avec une clé : les dépôts privés qu'elle voit, du même propriétaire seulement.
+        let found = discover(&api, "DamienP2", &["k".to_string()]);
+        let repos: Vec<_> = found.iter().map(|(e, k)| (e.repo.as_str(), k.as_str())).collect();
+        assert_eq!(repos, [("DamienP2/StrataApp-Probe", "k"), ("DamienP2/StrataApp-Secret", "k")]);
+        assert_eq!(found[1].0.name, "Secret");
     }
 }
 

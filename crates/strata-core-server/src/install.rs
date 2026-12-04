@@ -206,6 +206,15 @@ impl Installer {
     fn key_of(&self, repo: &str) -> String {
         self.read_sources().apps.values().find(|s| s.repo.eq_ignore_ascii_case(repo)).map(|s| s.key.clone()).unwrap_or_default()
     }
+
+    /// La clé à envoyer : celle donnée, sinon la clé GitHub du Core (elle sert à tous les dépôts).
+    pub fn key_or_core(&self, key: &str) -> String {
+        if key.trim().is_empty() {
+            self.core_key()
+        } else {
+            key.trim().to_string()
+        }
+    }
 }
 
 /// `owner/nom`, ou l'adresse GitHub du dépôt.
@@ -501,7 +510,7 @@ async fn restart_if_active(s: &Shared, app: &Installed) {
 /// `key` : None garde la clé connue pour ce dépôt ; `only` : l'appli attendue (mise à jour).
 pub fn start(s: &Shared, repo: &str, key: Option<String>, only: Option<String>) -> Result<Job, String> {
     let repo = parse_repo(repo)?;
-    let key = key.map(|k| k.trim().to_string()).unwrap_or_else(|| s.installer.key_of(&repo));
+    let key = s.installer.key_or_core(&key.unwrap_or_else(|| s.installer.key_of(&repo)));
     let job = Job { repo: repo.clone(), step: Step::Looking, done: 0, total: 0, version: None, app: only.clone(), error: None, ended: None };
     {
         let mut jobs = s.installer.jobs.lock().unwrap();
@@ -545,7 +554,7 @@ pub fn start(s: &Shared, repo: &str, key: Option<String>, only: Option<String>) 
 /// l'installateur).
 pub fn install_now(s: &Shared, repo: &str, key: Option<&str>) -> Result<Installed, String> {
     let repo = parse_repo(repo)?;
-    let key = key.map(|k| k.trim().to_string()).unwrap_or_else(|| s.installer.key_of(&repo));
+    let key = s.installer.key_or_core(&key.map(str::to_string).unwrap_or_else(|| s.installer.key_of(&repo)));
     fetch_and_commit(s, &repo, &key, None)
 }
 
@@ -591,7 +600,9 @@ fn fetch_and_commit(s: &Shared, repo: &str, key: &str, only: Option<&str>) -> Re
     }
     s.installer.job(repo, |j| j.step = Step::Installing);
     let st = unpack(&tmp.0, &apps_dir)?;
-    commit(s, st, Some(Source { repo: repo.to_string(), key: key.to_string() }), Some(&file))
+    // La clé du Core n'est pas recopiée : changée, elle sert aussitôt à cette appli aussi.
+    let own = if key == s.installer.core_key() { String::new() } else { key.to_string() };
+    commit(s, st, Some(Source { repo: repo.to_string(), key: own }), Some(&file))
 }
 
 /// Un fichier effacé quand on en a fini.

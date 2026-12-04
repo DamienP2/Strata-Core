@@ -199,7 +199,7 @@ pub fn check(s: &Shared) -> Checked {
     let mut out = BTreeMap::new();
     for (id, src) in s.installer.sources() {
         let Some(app) = apps.iter().find(|a| a.manifest.id == id) else { continue };
-        let c = match install::pick(&agent, &api, &src.repo, &src.key) {
+        let c = match install::pick(&agent, &api, &src.repo, &s.installer.key_or_core(&src.key)) {
             Ok((_, file)) => AppCheck { latest: Some(file.version.to_string()), newer: file.name == id && file.version > app.manifest.version, error: None },
             Err(e) => AppCheck { error: Some(e), ..AppCheck::default() },
         };
@@ -606,6 +606,7 @@ struct KeyBody {
 async fn core_key(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<KeyBody>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     s.installer.set_core_key(&b.key).map_err(crate::api::internal)?;
+    crate::catalog::forget();
     tracing::info!("key of the Core's repository changed by {}", me.username);
     Ok(Json(state(&s)))
 }

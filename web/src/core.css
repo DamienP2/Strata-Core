@@ -1028,3 +1028,51 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-banner > span { flex: 1; }
 .core-banner.bad { border-color: color-mix(in srgb, var(--live) 40%, var(--line)); }
 .core-banner.bad svg { color: var(--live); }
+
+/* Ce serveur › Stockage. */
+.core-sto { display: flex; flex-direction: column; gap: 16px; }
+.core-sto-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 900px) { .core-sto-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.core-sto-vol { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: center; }
+@media (max-width: 900px) { .core-sto-vol { grid-template-columns: 1fr; } }
+.core-sto-bar { display: flex; height: 18px; border-radius: 6px; background: var(--panel-3); overflow: hidden; gap: 2px; }
+.core-sto-bar i { display: block; height: 100%; min-width: 0; }
+.core-sto-bar i.others { background: var(--text-3); opacity: 0.55; }
+.core-sto-scale { display: flex; justify-content: space-between; margin-top: 6px; font: 11px var(--mono); color: var(--text-3); }
+.core-sto-phys { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+.core-sto-legend { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 52px; align-items: center; gap: 7px 10px; font-size: 13px; }
+.core-sto-legend > i { width: 10px; height: 10px; border-radius: 3px; display: block; }
+.core-sto-legend > i.others { background: var(--text-3); opacity: 0.55; }
+.core-sto-legend > i.free { background: var(--panel-3); border: 1px solid var(--line-2); }
+.core-sto-legend > span:not(.p):not(.sep) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-sto-legend > b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.core-sto-legend > .p { text-align: right; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.core-sto-legend > .sep { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+.core-sto-spaces tr.click { cursor: pointer; }
+.core-sto-spaces tr.click:hover td { background: var(--panel-2); }
+.core-sto-app { display: flex; align-items: center; gap: 10px; }
+.core-sto-app .core-app-icon { width: 28px; height: 28px; border-radius: 7px; }
+.core-sto-app b { display: block; font-weight: 600; }
+.core-sto-app small { display: block; font-size: 12px; color: var(--text-3); }
+.core-sto-quota { display: flex; align-items: center; gap: 10px; min-width: 240px; }
+.core-sto-quota .core-space-bar { flex: 1; height: 6px; }
+.core-sto-quota .core-space-bar > i.warn { background: var(--warn); }
+.core-sto-quota .core-space-bar > i.bad { background: var(--t-red); }
+.core-sto-quota > span:last-child { white-space: nowrap; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.core-sto-quota b { color: var(--text); font-weight: 600; }
+.core-sto-dir { display: flex; align-items: center; gap: 4px; max-width: 380px; }
+.core-sto-dir .st-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-3); }
+.core-sto-servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.core-sto-server { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.core-sto-server .top { display: flex; align-items: center; gap: 8px; }
+.core-sto-server .ico { width: 32px; height: 32px; flex: none; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.core-sto-server .id { flex: 1; min-width: 0; }
+.core-sto-server .id b { display: block; font-weight: 600; }
+.core-sto-server .id .st-mono { display: block; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-sto-server .tags { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-2); }
+.core-sto-server .tags span { padding: 2px 8px; border-radius: 5px; background: var(--panel-3); }
+.core-sto-server .tags .none { color: var(--text-3); }
+.core-sto-server .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; min-height: 28px; }
+.core-sto-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 132px; border: 1px dashed var(--line-2); border-radius: 10px; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
+.core-sto-add:hover { border-color: var(--accent); color: var(--text); }
+.core-sto-add small { color: var(--text-3); font-size: 12px; }
