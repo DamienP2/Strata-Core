@@ -633,6 +633,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       {editIn && (
         <InputEditor
           value={editIn}
+          others={data.inputs}
           busy={saving}
           onClose={() => setEditIn(null)}
           onSave={async (v) => {
@@ -785,11 +786,13 @@ function HlsVariant({ url, value, onChange }: { url: string; value: string; onCh
   );
 }
 
-function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boolean; onClose: () => void; onSave: (v: Input) => void }) {
+function InputEditor({ value, others, busy, onClose, onSave }: { value: Input; others: Input[]; busy: boolean; onClose: () => void; onSave: (v: Input) => void }) {
   const [v, setV] = useState<Input>(value);
   const set = <K extends keyof Input>(k: K, x: Input[K]) => setV({ ...v, [k]: x });
-  // Une source qui tourne déjà, à la même adresse : son image ; sinon une image lue à l'adresse.
-  const live = !!value.id && value.enabled && value.status?.state === 'running' && v.url === value.url && JSON.stringify(v.opts ?? {}) === JSON.stringify(value.opts ?? {});
+  // Une source qui tourne déjà à la même adresse (celle-ci, ou une autre qui tient déjà le port) :
+  // son image ; sinon une image lue à l'adresse.
+  const same = (x: Input) => x.enabled && x.status?.state === 'running' && x.url === v.url.trim() && (x.id !== value.id || JSON.stringify(v.opts ?? {}) === JSON.stringify(x.opts ?? {}));
+  const live = others.find((x) => x.id === value.id && same(x)) ?? others.find(same);
   return (
     <Modal
       wide
@@ -812,8 +815,8 @@ function InputEditor({ value, busy, onClose, onSave }: { value: Input; busy: boo
         preview={
           live ? (
             <>
-              <PreviewHead>{t('Received now')}</PreviewHead>
-              <Preview src={`/api/streams/inputs/${enc(value.id)}/preview.jpg`} on empty={t('No picture')} />
+              <PreviewHead>{live.id === value.id ? t('Received now') : t('Received now by {name}', { name: live.name })}</PreviewHead>
+              <Preview src={`/api/streams/inputs/${enc(live.id)}/preview.jpg`} on empty={t('No picture')} />
             </>
           ) : (
             <ProbePreview url={v.url} opts={v.opts ?? {}} />

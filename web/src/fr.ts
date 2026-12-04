@@ -1934,6 +1934,7 @@ export const fr: Record<string, string> = {
   'Preview once saved': 'Aperçu une fois enregistré',
   'Reading…': 'Lecture…',
   'Received now': 'Reçu en ce moment',
+  'Received now by {name}': 'Reçu en ce moment par {name}',
   'Source off': 'Source désactivée',
   'The programme of an app': 'Le programme d’une appli',
   'by NMOS or here': 'par NMOS ou ici',
