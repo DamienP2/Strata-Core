@@ -148,14 +148,15 @@ pub fn files(cfg: &HardwareConfig) -> SystemFiles {
     match (&iface, &phc) {
         (Some(i), Some(ph)) if hardware => {
             chrony.push_str(&format!(
-                "\n# PTP d'abord : l'horloge de {i}, tenue par ptp4l (domaine {}), est en TAI ; − {} s pour l'UTC.\nrefclock PHC /dev/{ph} poll 0 dpoll -2 offset -{} prefer refid PTP\n",
+                "\n# PTP d'abord, tant qu'il répond : l'horloge de {i}, tenue par ptp4l (domaine {}), est en TAI ;\n# − {} s pour l'UTC. « trust » : le NTP ne peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock PHC /dev/{ph} poll 0 dpoll -2 offset -{} trust prefer refid PTP\n",
                 p.domain, p.tai_offset, p.tai_offset
             ));
         }
         (Some(i), _) if !leads => chrony.push_str(&format!("\n# PTP : écouté sur {i} et mesuré contre l'heure du serveur, il ne la tient pas.\n")),
-        (Some(i), _) if !hardware => {
-            chrony.push_str(&format!("\n# PTP : horodaté par le système sur {i} (pas d'horloge sur la carte) : il est mesuré, il ne tient pas l'heure.\n"))
-        }
+        (Some(i), _) if !hardware => chrony.push_str(&format!(
+            "\n# PTP d'abord, tant qu'il répond : horodaté par le système sur {i} (pas d'horloge sur la carte),\n# ptp4l (domaine {}) donne ses mesures par la mémoire partagée 2. « trust » : le NTP ne peut pas\n# l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2 poll 2 precision 1e-5 trust prefer refid PTP\n",
+            p.domain
+        )),
         (Some(i), _) => chrony.push_str(&format!("\n# PTP : {i} n'a pas d'horloge matérielle, le PTP ne peut pas tenir l'heure.\n")),
         (None, _) if c.source == TimeSource::Ptp => chrony.push_str("\n# PTP : aucune carte réseau n'a le rôle PTP (Réglages › Matériel › Réseau).\n"),
         _ => {}
@@ -168,14 +169,16 @@ pub fn files(cfg: &HardwareConfig) -> SystemFiles {
             chrony.push_str(&format!("server {s} iburst\n"));
         }
     }
-    let ptp4l = iface.as_ref().filter(|_| !hardware || phc.is_some()).map(|i| ptp4l_conf(p, i, hardware));
+    let ptp4l = iface.as_ref().filter(|_| !hardware || phc.is_some()).map(|i| ptp4l_conf(p, i, hardware, leads));
     let unit = Some(PTP4L_UNIT.to_string());
     SystemFiles { chrony, ptp4l, ptp4l_unit: unit, ptp_interface: iface, phc }
 }
 
-/// Le fichier de ptp4l : esclave seulement, aux réglages donnés. Horodaté par le système, il
-/// mesure sans toucher l'horloge (`free_running`) : chrony garde l'heure (NTP).
-fn ptp4l_conf(p: &super::PtpSettings, iface: &str, hardware: bool) -> String {
+/// Le fichier de ptp4l : esclave seulement, aux réglages donnés. Horodaté par la carte, il tient
+/// l'horloge de la carte (que chrony suit). Horodaté par le système : s'il tient l'heure, il donne
+/// ses mesures à chrony (`ntpshm`) sans toucher l'horloge ; sinon, il mesure seulement
+/// (`free_running`) et chrony garde l'heure du NTP.
+fn ptp4l_conf(p: &super::PtpSettings, iface: &str, hardware: bool, leads: bool) -> String {
     let (transport, delay) = (
         match p.transport {
             super::PtpTransport::Udpv4 => "UDPv4",
@@ -210,8 +213,10 @@ fn ptp4l_conf(p: &super::PtpSettings, iface: &str, hardware: bool) -> String {
         p.log_delay_req,
         p.announce_timeout,
     );
-    if !hardware {
-        s.push_str("free_running            1\n");
+    match (hardware, leads) {
+        (true, _) => {}
+        (false, true) => s.push_str("clock_servo             ntpshm\nntpshm_segment          2\n"),
+        (false, false) => s.push_str("free_running            1\n"),
     }
     // La version des messages : linuxptp 4 la règle (2.1 par défaut) ; avant, toujours 2.0.
     match linuxptp_version().and_then(|v| v.split('.').next()?.parse::<u32>().ok()) {
@@ -467,10 +472,17 @@ pub fn checks(
             if ptp_iface.is_empty() {
                 out.push(check("ptpNoInterface", Bad, json!({})));
             } else if net::phc_of(ptp_iface).is_none() {
-                // Sans horloge sur la carte : horodaté par le système, mesuré seulement (à moins
-                // de l'avoir voulu par la carte : impossible).
-                let level = if cfg.ptp.timestamping == super::PtpStamping::Hardware { Bad } else { Warn };
+                // Sans horloge sur la carte : horodaté par le système, il tient l'heure à quelques
+                // dizaines de µs (à moins de l'avoir voulu par la carte : impossible).
+                let level = if cfg.ptp.timestamping == super::PtpStamping::Hardware { Bad } else { Info };
                 out.push(check("ptpNoPhc", level, json!({"interface": ptp_iface})));
+            }
+            // L'heure suit le grandmaster : les serveurs NTP disent s'il s'écarte de la vraie.
+            if let (true, Some(gap)) = (from_ptp, st.ntp.ntp_gap_ms) {
+                let half = half_frame_ns(cfg) / 1e6;
+                if gap.abs() > half {
+                    out.push(check("ptpDrift", Warn, json!({"grandmaster": st.ptp.grandmaster, "offsetMs": gap, "halfFrameMs": half})));
+                }
             }
             if st.ptp.locked && from_ptp {
                 out.push(check("timeFromPtp", Ok, json!({"grandmaster": st.ptp.grandmaster, "offsetNs": st.ptp.offset_ns})));
@@ -568,6 +580,28 @@ mod tests {
         let mut c = ClockSettings::default();
         c.house.daily_jam = "6:00".into();
         assert_eq!(c.check().unwrap_err(), "the daily jam is written HH:MM");
+    }
+
+    #[test]
+    fn ptp_keeps_the_time_even_without_a_card_clock() {
+        // Pas d'horloge sur la carte (une VM) : ptp4l donne ses mesures à chrony, qui le suit en
+        // premier, sans que le NTP puisse l'écarter.
+        let mut cfg = HardwareConfig::default();
+        cfg.clock.source = TimeSource::Ptp;
+        cfg.network.ptp = "nic-sans-horloge".into();
+        cfg.clock.ntp_servers = vec!["10.0.0.1".into()];
+        let f = files(&cfg);
+        assert!(f.chrony.contains("refclock SHM 2 poll 2 precision 1e-5 trust prefer refid PTP"), "{}", f.chrony);
+        let ptp4l = f.ptp4l.unwrap();
+        assert!(ptp4l.contains("clock_servo             ntpshm") && ptp4l.contains("ntpshm_segment          2"), "{ptp4l}");
+        assert!(!ptp4l.contains("free_running"));
+        // L'heure sur le NTP : ptp4l mesure seulement, chrony ne le suit pas.
+        cfg.clock.source = TimeSource::Ntp;
+        let f = files(&cfg);
+        assert!(!f.chrony.contains("refclock"));
+        assert!(f.ptp4l.unwrap().contains("free_running            1"));
+        // Une demi-image à 25 : 20 ms.
+        assert_eq!(half_frame_ns(&cfg), 20e6);
     }
 
     #[test]

@@ -247,7 +247,7 @@ async fn hardware_settings_and_what_apps_read() {
     assert_eq!(v["config"]["clock"]["ntpServers"], json!(["10.0.0.1", "ntp.regie.lan"]));
     assert!(v["clockApplied"].as_array().unwrap().iter().all(|s| s["ok"] == true), "{v}");
     let chrony = std::fs::read_to_string(srv.dir.join("root/etc/chrony/conf.d/strata.conf")).unwrap();
-    assert!(chrony.contains("refclock PHC /dev/ptp1 poll 0 dpoll -2 offset -37 prefer refid PTP"), "{chrony}");
+    assert!(chrony.contains("refclock PHC /dev/ptp1 poll 0 dpoll -2 offset -37 trust prefer refid PTP"), "{chrony}");
     assert!(chrony.contains("server 10.0.0.1 iburst\nserver ntp.regie.lan iburst"));
     let ptp4l = std::fs::read_to_string(srv.dir.join("root/etc/strata/ptp4l.conf")).unwrap();
     assert!(ptp4l.contains("domainNumber            127") && ptp4l.ends_with("[ens2f0]\n"));

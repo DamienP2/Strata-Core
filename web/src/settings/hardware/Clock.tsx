@@ -19,7 +19,7 @@ interface Check {
 }
 
 interface ClockStatus {
-  ntp: { tool?: string | null; synced?: boolean | null; enabled?: boolean | null; source?: string | null; offsetMs?: number | null };
+  ntp: { tool?: string | null; synced?: boolean | null; enabled?: boolean | null; source?: string | null; offsetMs?: number | null; ntpGapMs?: number | null };
   ptp: { running: boolean; message?: string | null; domain: number; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; pathDelayNs?: number | null; locked: boolean; setsClock: boolean };
   checkedAt: number;
   house: { unixMs: number; utcOffset: number; internal: boolean; rates: HouseTc[] };
@@ -107,8 +107,8 @@ const CHECK_TEXT: Record<string, string> = {
   timeFromNtp: 'The server time follows NTP ({server})',
   ptpNoInterface: 'No network card has the PTP role (Hardware › Network)',
   ptpMeasured: 'PTP measured against the server time: the grandmaster {grandmaster} is {offset} away (less than half a frame, {halfFrame})',
-  ptpDrift: 'The grandmaster {grandmaster} is {offset} away from the server time, more than half a frame ({halfFrame}): set its time again',
-  ptpNoPhc: '{interface} has no hardware clock: PTP is timestamped by the system, measured only (precision of tens of µs), and the server time keeps NTP',
+  ptpDrift: 'The grandmaster {grandmaster} is {offset} away from the NTP time, more than half a frame ({halfFrame}): set its time again',
+  ptpNoPhc: '{interface} has no hardware clock: PTP is timestamped by the system and keeps the server time to within tens of µs',
   twoClockSetters: 'phc2sys and chrony both set the clock: stop phc2sys',
   refLocked: '{card}: REF locked ({format}), outputs genlocked',
   refLockedNoGenlock: '{card}: REF locked ({format}), genlock off',
@@ -646,7 +646,7 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
         <Field
           label={
             <>
-              {t('Timestamping')} <InfoTip text={t('By the network card: precise (tens of ns), PTP keeps the server time. By the system (a card without a clock, a VM): measured only, tens of µs.')} />
+              {t('Timestamping')} <InfoTip text={t('By the network card: precise (tens of ns). By the system (a card without a clock, a VM): tens of µs. Either way, PTP keeps the server time as long as it answers.')} />
             </>
           }
           group
@@ -864,7 +864,7 @@ export function ClockPage() {
                 {line(t('Offset'), fmtNs(offset, true))}
                 {line(t('Jitter'), ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : null)}
                 {line(t('Path delay'), fmtNs(ptp?.pathDelayNs))}
-                {line(t('Sets the server time'), ntp?.source === 'PTP' ? t('yes (chrony follows the card clock)') : t('no'))}
+                {line(t('Sets the server time'), ntp?.source === 'PTP' ? (ptpNic?.phc ? t('yes (chrony follows the card clock)') : t('yes (chrony follows the measures of ptp4l)')) : t('no'))}
               </div>
             </Card>
             <Card icon={<Settings2 size={16} />} title={t('PTP settings')}>
@@ -879,8 +879,9 @@ export function ClockPage() {
         <div className="core-cols">
           <Card icon={<Clock size={16} />} title={t('Server time')} actions={ntp?.synced == null ? null : ntp.synced ? <Badge tone="ok">{t('Synchronised')}</Badge> : <Badge tone="warn">{t('Not synchronised')}</Badge>}>
             <div className="core-lines">
-              {line(t('Follows'), ntp?.source === 'PTP' ? t('PTP (network card clock)') : ntp?.source)}
+              {line(t('Follows'), ntp?.source === 'PTP' ? (ptpNic?.phc ? t('PTP (network card clock)') : t('PTP (timestamped by the system)')) : ntp?.source)}
               {line(t('Offset'), ntp?.offsetMs != null ? (Math.abs(ntp.offsetMs) < 0.01 ? `${Math.round(ntp.offsetMs * 1e6)} ns` : `${ntp.offsetMs.toFixed(3)} ms`) : null)}
+              {ntp?.source === 'PTP' && ntp.ntpGapMs != null && line(t('Gap with the NTP servers'), `${ntp.ntpGapMs.toFixed(1)} ms`)}
               {line(t('Read with'), ntp?.tool)}
               {line(t('Read at'), st ? formatDateTime(st.checkedAt) : null)}
             </div>

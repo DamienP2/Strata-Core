@@ -40,6 +40,10 @@ pub struct NtpStatus {
     pub ptp_ref: Option<&'static str>,
     /// The PTP clock's time − the system clock's, in ms (as chrony measures it).
     pub ptp_ref_offset_ms: Option<f64>,
+    /// How far the NTP servers are from the system clock, in ms (the median of those that
+    /// answer, as `chronyc sources` measures it): with the time on PTP, how far the grandmaster
+    /// is from the true time. None: no NTP server answers.
+    pub ntp_gap_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -192,6 +196,7 @@ impl Watch {
 
 /// A made-up clock (`STRATA_FAKE_CLOCK=ptp`, `ntp`, `drift` or `none`), to work without one.
 /// `drift`: the time follows NTP, and a grandmaster set by hand is measured 26 ms away.
+/// `ptp-drift`: the time follows PTP, and the NTP servers are 26 ms away from it.
 fn fake() -> Option<String> {
     std::env::var("STRATA_FAKE_CLOCK").ok().map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty())
 }
@@ -213,7 +218,7 @@ fn fake_ptp(mode: &str, domain: u8) -> PtpStatus {
             ..PtpStatus::default()
         };
     }
-    if mode != "ptp" {
+    if mode != "ptp" && mode != "ptp-drift" {
         return PtpStatus { domain, message: Some("ptp4l does not answer (is linuxptp installed and running?)".into()), ..PtpStatus::default() };
     }
     PtpStatus {
@@ -232,7 +237,7 @@ fn fake_ptp(mode: &str, domain: u8) -> PtpStatus {
 
 fn fake_ntp(mode: &str) -> NtpStatus {
     match mode {
-        "ptp" => NtpStatus {
+        "ptp" | "ptp-drift" => NtpStatus {
             tool: Some("chronyc".into()),
             synced: Some(true),
             enabled: Some(true),
@@ -240,6 +245,7 @@ fn fake_ntp(mode: &str) -> NtpStatus {
             offset_ms: Some(wobble(0.00005)),
             ptp_ref: Some("selected"),
             ptp_ref_offset_ms: Some(wobble(0.00005)),
+            ntp_gap_ms: Some(if mode == "ptp" { wobble(0.3) } else { 26.0 + wobble(0.3) }),
         },
         "ntp" | "drift" => NtpStatus {
             tool: Some("chronyc".into()),
@@ -286,10 +292,12 @@ fn ntp() -> NtpStatus {
     output("chronyc", &["-n", "tracking"])
         .map(|t| {
             let mut s = chrony(&t);
-            if let Some((state, offset)) = output("chronyc", &["-c", "-n", "sources"]).as_deref().and_then(chrony_ptp_source) {
+            let sources = output("chronyc", &["-c", "-n", "sources"]).unwrap_or_default();
+            if let Some((state, offset)) = chrony_ptp_source(&sources) {
                 s.ptp_ref = Some(state);
                 s.ptp_ref_offset_ms = Some(offset);
             }
+            s.ntp_gap_ms = chrony_ntp_gap(&sources);
             s
         })
         .or_else(|| {
@@ -339,6 +347,24 @@ fn chrony_ptp_source(t: &str) -> Option<(&'static str, f64)> {
         };
         Some((state, f[7].parse::<f64>().ok()? * 1000.0))
     })
+}
+
+/// The NTP servers in `chronyc -c sources` (`^,-,10.0.0.1,2,6,377,12,0.000245,…`) that answer
+/// (not `?`): the median of their offsets, in ms.
+fn chrony_ntp_gap(t: &str) -> Option<f64> {
+    let mut v: Vec<f64> = t
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            (f.len() >= 8 && f[0] == "^" && f[1] != "?" && f[5] != "0").then(|| f[7].parse::<f64>().ok()).flatten()
+        })
+        .map(|o| o * 1000.0)
+        .collect();
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    Some(v[v.len() / 2])
 }
 
 fn timedatectl(t: &str) -> NtpStatus {
@@ -403,10 +429,17 @@ fn pmc(t: &str) -> PtpStatus {
     if value("master_offset").is_none() && value("portState").is_none() {
         return PtpStatus { message: Some("ptp4l does not answer (is linuxptp installed and running?)".into()), ..PtpStatus::default() };
     }
-    let offset_ns = value("master_offset").and_then(|v| v.parse().ok());
+    let offset_ns: Option<f64> = value("master_offset").and_then(|v| v.parse().ok());
     let gm_present = value("gmPresent") == Some("true");
     let port_state = value("portState").map(str::to_string);
-    let locked = gm_present && port_state.as_deref() == Some("SLAVE") && offset_ns.is_some_and(|o: f64| o.abs() < 10_000.0);
+    // Calé : SLAVE à moins de 10 µs (horodaté par la carte) ; horodaté par le système, ptp4l
+    // donne ses mesures à chrony (ntpshm) et reste UNCALIBRATED : à moins de 100 µs.
+    let locked = gm_present
+        && match (port_state.as_deref(), offset_ns) {
+            (Some("SLAVE"), Some(o)) => o.abs() < 10_000.0,
+            (Some("UNCALIBRATED"), Some(o)) => o.abs() < 100_000.0,
+            _ => false,
+        };
     PtpStatus {
         running: true,
         message: None,
@@ -477,6 +510,18 @@ mod tests {
         assert_eq!(chrony_ptp_source("#,?,PTP,0,0,0,4294967295,0.0,0.0,0.0\n").map(|s| s.0), Some("unusable"));
         // No PTP clock given to chrony.
         assert_eq!(chrony_ptp_source("^,*,10.0.0.1,2,6,377,12,0.000120000,0.000130000,0.002000000\n"), None);
+    }
+
+    #[test]
+    fn the_ntp_servers_say_how_far_the_grandmaster_is() {
+        // The time follows PTP; three servers, one silent: the median of the two that answer.
+        let t = "#,*,PTP,0,0,377,1,0.000000012,0.000000014,0.000000100\n\
+                 ^,x,10.0.0.1,2,6,377,12,0.026100000,0.026100000,0.002000000\n\
+                 ^,x,10.0.0.2,2,6,377,40,0.025900000,0.025900000,0.002000000\n\
+                 ^,?,10.0.0.3,0,6,0,4294967295,0.0,0.0,0.0\n";
+        let gap = chrony_ntp_gap(t).unwrap();
+        assert!((gap - 26.1).abs() < 1e-9, "{gap}");
+        assert_eq!(chrony_ntp_gap("#,*,PTP,0,0,377,1,0.0,0.0,0.0\n"), None);
     }
 
     #[test]

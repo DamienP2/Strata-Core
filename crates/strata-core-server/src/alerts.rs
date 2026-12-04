@@ -464,7 +464,10 @@ fn look(s: &AppState) -> Vec<Problem> {
         let cfg = HardwareConfig::load(&s.data_dir);
         let st = s.clock.read();
         let ptp_wanted = cfg.clock.source == hardware::clock::TimeSource::Ptp && !cfg.network.ptp.trim().is_empty();
-        if ptp_wanted && !st.ptp.locked {
+        // Le PTP tient l'heure tant qu'il répond : perdu s'il ne répond plus, ou si chrony suit
+        // autre chose (le NTP en secours).
+        let from_ptp = st.ntp.source.as_deref() == Some("PTP");
+        if ptp_wanted && (!st.ptp.locked || st.ntp.source.as_deref().is_some_and(|x| x != "PTP")) {
             let text = if st.ntp.synced == Some(true) {
                 say("PTP perdu : l'heure du serveur vient du NTP en attendant".into(), "PTP lost: the server time comes from NTP meanwhile".into())
             } else {
@@ -481,26 +484,29 @@ fn look(s: &AppState) -> Vec<Problem> {
                 say("L'heure du serveur est de nouveau synchronisée".into(), "The server time is synchronised again".into()),
             );
         }
-        // L'heure suit le NTP, le PTP est mesuré contre elle : un grandmaster sans GPS, réglé à
-        // la main, dérive. Plus d'une demi-image, et le timecode qu'en tirent les appareils
-        // (ST 2059) n'est plus celui du serveur. Sur 10 s de suite, pour ne pas sonner sur un saut.
-        let measured = cfg.clock.source == hardware::clock::TimeSource::Ntp && !cfg.network.ptp.trim().is_empty() && st.ptp.measuring();
-        if let (true, Some(gap)) = (measured, drift(&s.clock.history(), hardware::clock::half_frame_ns(&cfg))) {
+        // Un grandmaster sans GPS, réglé à la main, dérive. Plus d'une demi-image, et le timecode
+        // qu'en tirent les appareils (ST 2059) n'est plus celui de la vraie heure. L'heure suit le
+        // NTP : le PTP est mesuré contre elle (sur 10 s de suite, pour ne pas sonner sur un saut).
+        // L'heure suit le PTP : les serveurs NTP disent de combien il s'écarte.
+        let half = hardware::clock::half_frame_ns(&cfg);
+        let gap_ns = match cfg.clock.source {
+            hardware::clock::TimeSource::Ntp if !cfg.network.ptp.trim().is_empty() && st.ptp.measuring() => drift(&s.clock.history(), half),
+            hardware::clock::TimeSource::Ptp if from_ptp => st.ntp.ntp_gap_ms.map(|g| g * 1e6).filter(|g| g.abs() > half),
+            _ => None,
+        };
+        if let Some(gap) = gap_ns {
             let gm = st.ptp.grandmaster.clone().unwrap_or_default();
-            let ms = format!("{:+.1}", gap / 1e6);
+            let ms = format!("{:.1}", gap.abs() / 1e6);
             push(
                 "ptp-offset".into(),
                 "clock",
                 now,
                 false,
                 say(
-                    format!(
-                        "Le grandmaster PTP ({gm}) s'écarte de l'heure du serveur de {} ms (plus d'une demi-image) : recalez son heure",
-                        ms.replace('.', ",")
-                    ),
-                    format!("The PTP grandmaster ({gm}) is {ms} ms away from the server time (more than half a frame): set its time again"),
+                    format!("Le grandmaster PTP ({gm}) s'écarte de {} ms de l'heure NTP (plus d'une demi-image) : recalez son heure", ms.replace('.', ",")),
+                    format!("The PTP grandmaster ({gm}) is {ms} ms away from the NTP time (more than half a frame): set its time again"),
                 ),
-                say("Le grandmaster PTP est de nouveau à l'heure du serveur".into(), "The PTP grandmaster is back on the server time".into()),
+                say("Le grandmaster PTP est de nouveau à l'heure NTP".into(), "The PTP grandmaster is back on the NTP time".into()),
             );
         }
     }
