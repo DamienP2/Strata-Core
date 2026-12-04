@@ -78,10 +78,20 @@ pub fn rtp_payload(p: &[u8]) -> &[u8] {
     p.get(start..end).unwrap_or(&[])
 }
 
+/// D'où viennent les paquets d'origine : un groupe multicast rejoint ici, ou ce que la réception
+/// d'une entrée y pousse elle-même (SRT, reçu par le Core).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Group(Group),
+    Pushed,
+}
+
 struct Tap {
-    group: Group,
+    feed: Feed,
     port: u16,
     stop: Arc<AtomicBool>,
+    /// Le relais d'une source poussée (celui d'un groupe vit dans son fil).
+    fan: Option<Fanout>,
 }
 
 impl Drop for Tap {
@@ -100,12 +110,18 @@ pub fn url(key: &str) -> Option<String> {
     taps().lock().unwrap().get(key).map(|t| format!("tcp://127.0.0.1:{}", t.port))
 }
 
-/// Tient une prise à l'écoute pour chaque entrée voulue (clé de la source, groupe, port) ; les
+/// Où pousser les paquets d'origine d'une source (le port interne de son relais), tant qu'une
+/// appli les lit.
+pub fn pushed(key: &str) -> Option<u16> {
+    taps().lock().unwrap().get(key).and_then(|t| t.fan.as_ref()).filter(|f| f.clients() > 0).map(|f| f.internal)
+}
+
+/// Tient une prise à l'écoute pour chaque entrée voulue (clé de la source, origine, port) ; les
 /// autres s'arrêtent.
-pub fn keep(wanted: Vec<(String, Group, u16)>) {
+pub fn keep(wanted: Vec<(String, Feed, u16)>) {
     let mut g = taps().lock().unwrap();
-    g.retain(|key, t| wanted.iter().any(|(k, gr, p)| k == key && *gr == t.group && *p == t.port));
-    for (key, group, port) in wanted {
+    g.retain(|key, t| wanted.iter().any(|(k, f, p)| k == key && *f == t.feed && *p == t.port));
+    for (key, feed, port) in wanted {
         if g.contains_key(&key) {
             continue;
         }
@@ -117,9 +133,15 @@ pub fn keep(wanted: Vec<(String, Group, u16)>) {
             }
         };
         let stop = Arc::new(AtomicBool::new(false));
-        let (s, gr, k) = (stop.clone(), group.clone(), key.clone());
-        let _ = std::thread::Builder::new().name(format!("tap-{}", key.rsplit('/').next().unwrap_or(""))).spawn(move || run(fan, &gr, &s, &k));
-        g.insert(key, Tap { group, port, stop });
+        let fan = match &feed {
+            Feed::Group(group) => {
+                let (s, gr, k) = (stop.clone(), group.clone(), key.clone());
+                let _ = std::thread::Builder::new().name(format!("tap-{}", key.rsplit('/').next().unwrap_or(""))).spawn(move || run(fan, &gr, &s, &k));
+                None
+            }
+            Feed::Pushed => Some(fan),
+        };
+        g.insert(key, Tap { feed, port, stop, fan });
     }
 }
 
@@ -254,7 +276,7 @@ mod tests {
     fn the_original_packets_reach_the_app() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let group = Group { addr: "239.255.42.42:5942".parse().unwrap(), rtp: true, iface: Ipv4Addr::LOCALHOST, sources: vec![] };
-        keep(vec![("stream-in/t".into(), group.clone(), port)]);
+        keep(vec![("stream-in/t".into(), Feed::Group(group.clone()), port)]);
         assert_eq!(url("stream-in/t"), Some(format!("tcp://127.0.0.1:{port}")));
         let mut app = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();

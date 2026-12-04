@@ -21,6 +21,7 @@ pub mod hls;
 pub mod live;
 pub mod probe;
 pub mod reserve;
+pub mod srt;
 pub mod tap;
 pub mod web;
 
@@ -483,17 +484,33 @@ pub fn reconcile(s: &crate::state::AppState) {
         // Son aperçu, à côté de son relais (les applis le recopient au lieu de refaire le leur).
         i.proxy_port = if i.relay && i.relay_port != 0 { s.relays.proxy_port(&s.data_dir, &format!("stream-in/{}", i.id)).unwrap_or(0) } else { 0 };
     }
-    // Le flux d'origine des entrées multicast, pour les applis qui analysent le transport.
+    // Les entrées SRT reçues par le Core (libsrt), ffmpeg les lit sur un port local.
+    let srt_inputs: Vec<(String, srt::Params, String, String)> = if srt::available() {
+        cfg.inputs
+            .iter()
+            .filter(|i| i.enabled)
+            .filter_map(|i| Some((i.id.clone(), srt::params_of(i)?, i.name.clone(), format!("stream-in/{}", i.id))))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // Le flux d'origine des entrées multicast et SRT, pour les applis qui analysent le transport.
     tap::keep(
         cfg.inputs
             .iter()
             .filter(|i| i.enabled)
             .filter_map(|i| {
                 let key = format!("stream-in/{}", i.id);
-                Some((key.clone(), tap::group_of(i)?, s.relays.raw_port(&s.data_dir, &key)?))
+                let feed = match tap::group_of(i) {
+                    Some(g) => tap::Feed::Group(g),
+                    None if srt_inputs.iter().any(|(id, ..)| *id == i.id) => tap::Feed::Pushed,
+                    None => return None,
+                };
+                Some((key.clone(), feed, s.relays.raw_port(&s.data_dir, &key)?))
             })
             .collect(),
     );
+    srt::keep(srt_inputs);
     let mxl = match s.mxl.get() {
         Some(Ok(m)) => Ok(m.clone()),
         Some(Err(e)) => Err(e.clone()),

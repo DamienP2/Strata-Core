@@ -85,6 +85,8 @@ pub struct InputStatus {
     /// L'écart entre le son et l'image à la sortie du décodeur (ms ; positif : le son arrive
     /// en avance). Au-delà de quelques secondes, la lecture est reprise.
     pub drift_ms: Option<i64>,
+    /// Une entrée SRT reçue par le Core : l'état du lien et ses mesures.
+    pub srt: Option<super::srt::Stats>,
 }
 
 impl InputStatus {
@@ -316,7 +318,19 @@ impl Engine {
     }
 
     pub fn input_status(&self, id: &str) -> Option<InputStatus> {
-        self.in_status.lock().unwrap().get(id).cloned()
+        let mut s = self.in_status.lock().unwrap().get(id).cloned()?;
+        if let Some(link) = super::srt::stats(id) {
+            // Pas encore d'image et pas de lien : on attend la source, et le lien dit pourquoi.
+            if s.state != State::Running && link.state != "connected" {
+                s.state = State::Waiting;
+                s.error = link.error.as_ref().map(|e| format!("SRT: {e}"));
+                if s.error.is_none() && link.state == "listening" {
+                    s.error = Some("waiting for the SRT caller".into());
+                }
+            }
+            s.srt = Some(link);
+        }
+        Some(s)
     }
 
     pub fn output_status(&self, id: &str) -> Option<OutputStatus> {
@@ -790,6 +804,15 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         x
     };
     let c = &relayed;
+    // Une entrée SRT reçue par le Core : ffmpeg la lit sur son port local (la connexion tient
+    // quand ffmpeg repart).
+    let via_core = super::srt::local_url(&c.id).map(|url| {
+        let mut x = c.clone();
+        x.url = url;
+        x.opts = super::ProtoOpts { buffer_kb: c.opts.buffer_kb, timeout_s: c.opts.timeout_s, ..Default::default() };
+        x
+    });
+    let c = via_core.as_ref().unwrap_or(c);
     // Le son demandé à ffmpeg : seulement suspendu pour une source qui n'en a pas (elle le
     // dit) ; repris dès que la source en montre un. Jamais coupé pour de bon.
     let mut audio = true;

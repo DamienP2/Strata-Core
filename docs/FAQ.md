@@ -14,6 +14,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 - [Machine virtuelle : AVX2 absent](#machine-virtuelle--avx2-absent)
 - [Plugins : dépôt GitHub privé](#plugins--dépôt-github-privé)
 - [Probe : erreurs TR 101 290 sur un flux UDP](#probe--erreurs-tr-101-290-sur-un-flux-udp)
+- [SRT : lire l'état du lien](#srt--lire-létat-du-lien)
 
 ## Cartes DeckLink
 
@@ -159,8 +160,27 @@ Le Core la garde et s'en sert pour les mises à jour ; elle n'est jamais renvoy�
 
 Le Core relaie les flux réseau en les remultiplexant : compteurs de continuité, PCR et tables sont
 refaits, les flux de données et de sous-titres retirés. L'analyse du transport sur ce relais
-mesurerait le Core, pas la source. Pour une entrée UDP ou RTP **multicast**, le Core donne aussi le
-flux d'origine octet pour octet, et Probe l'analyse quand il est là : l'onglet *Flux de paquets* le
-dit (« Mesuré sur le flux d'origine »). Pour les autres entrées (SRT, RTMP, HLS, UDP unicast), Probe
+mesurerait le Core, pas la source. Pour une entrée UDP ou RTP **multicast** et pour une entrée
+**SRT**, le Core donne aussi le flux d'origine octet pour octet, et Probe l'analyse quand il est là :
+l'onglet *Flux de paquets* le dit (« Mesuré sur le flux d'origine »). Pour les autres entrées
+(RTMP, HLS, UDP unicast), Probe
 analyse la copie du Core et l'indique en orange : la structure, les débits et les PTS sont ceux de
 la source, mais une erreur de PCR ou de continuité peut venir du remultiplexage.
+
+## SRT : lire l'état du lien
+
+Depuis le Core 0.5.89, le Core reçoit lui-même les entrées SRT (avec la bibliothèque libsrt installée
+avec ffmpeg) et les passe ensuite au décodeur. La connexion tient quand la lecture repart, par
+exemple quand la source change de format. Probe montre le lien dans l'onglet *Réseau* d'une source
+SRT, mesuré chaque seconde :
+
+| Mesure | Ce qu'elle dit |
+| --- | --- |
+| Aller-retour | Le temps d'un paquet vers l'émetteur et retour |
+| Latence (négociée) | Le temps qu'a SRT pour faire renvoyer un paquet perdu. Visez au moins 4 allers-retours ; en dessous, la valeur est en orange |
+| Perdus en route / Renvoyés | Les pertes du réseau, et ce que SRT a fait renvoyer. Des pertes toutes renvoyées ne se voient pas à l'image |
+| Manquants (trop tard) | Les paquets encore absents à leur heure : l'image ou le son est abîmé. Augmentez la latence de l'entrée |
+| Connexions | Plus d'une : le lien est tombé et a été refait |
+| Chiffrement | « mauvaise phrase secrète » : les deux bouts n'ont pas la même |
+
+Sans libsrt sur la machine, ffmpeg reçoit l'entrée comme avant, sans ces mesures.
