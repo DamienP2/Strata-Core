@@ -128,19 +128,29 @@ WantedBy=multi-user.target\n";
 
 pub fn files(cfg: &HardwareConfig) -> SystemFiles {
     let c = &cfg.clock;
+    let p = &cfg.ptp;
     let iface = Some(cfg.network.ptp.trim()).filter(|i| !i.is_empty() && c.source == TimeSource::Ptp).map(str::to_string);
     let phc = iface.as_deref().and_then(net::phc_of);
+    // L'horodatage : par la carte (sa propre horloge) quand elle en a une, sinon par le système.
+    let hardware = match p.timestamping {
+        super::PtpStamping::Hardware => true,
+        super::PtpStamping::Software => false,
+        super::PtpStamping::Auto => phc.is_some(),
+    };
     let mut chrony = String::from(
         "# Strata Core : l'heure du serveur (Réglages › Matériel › Horloge).\n# Écrit par le Core : modifiez les réglages plutôt que ce fichier.\n",
     );
     match (&iface, &phc) {
-        (Some(i), Some(p)) => {
+        (Some(i), Some(ph)) if hardware => {
             chrony.push_str(&format!(
-                "\n# PTP d'abord : l'horloge de {i}, tenue par ptp4l (domaine {}), est en TAI ; − {} s pour l'UTC.\nrefclock PHC /dev/{p} poll 0 dpoll -2 offset -{} prefer refid PTP\n",
-                cfg.ptp.domain, cfg.ptp.tai_offset, cfg.ptp.tai_offset
+                "\n# PTP d'abord : l'horloge de {i}, tenue par ptp4l (domaine {}), est en TAI ; − {} s pour l'UTC.\nrefclock PHC /dev/{ph} poll 0 dpoll -2 offset -{} prefer refid PTP\n",
+                p.domain, p.tai_offset, p.tai_offset
             ));
         }
-        (Some(i), None) => chrony.push_str(&format!("\n# PTP : {i} n'a pas d'horloge matérielle, le PTP ne peut pas tenir l'heure.\n")),
+        (Some(i), _) if !hardware => {
+            chrony.push_str(&format!("\n# PTP : horodaté par le système sur {i} (pas d'horloge sur la carte) : il est mesuré, il ne tient pas l'heure.\n"))
+        }
+        (Some(i), _) => chrony.push_str(&format!("\n# PTP : {i} n'a pas d'horloge matérielle, le PTP ne peut pas tenir l'heure.\n")),
         (None, _) if c.source == TimeSource::Ptp => chrony.push_str("\n# PTP : aucune carte réseau n'a le rôle PTP (Réglages › Matériel › Réseau).\n"),
         _ => {}
     }
@@ -152,30 +162,70 @@ pub fn files(cfg: &HardwareConfig) -> SystemFiles {
             chrony.push_str(&format!("server {s} iburst\n"));
         }
     }
-    let ptp4l = match (&iface, &phc) {
-        (Some(i), Some(_)) => Some(format!(
-            "# Strata Core : PTP (SMPTE ST 2059-2), esclave seulement. Écrit par le Core.\n\
-             [global]\n\
-             domainNumber            {}\n\
-             slaveOnly               1\n\
-             time_stamping           hardware\n\
-             network_transport       UDPv4\n\
-             delay_mechanism         E2E\n\
-             logAnnounceInterval     -2\n\
-             logSyncInterval         -3\n\
-             logMinDelayReqInterval  -3\n\
-             announceReceiptTimeout  3\n\
-             dscp_event              46\n\
-             dscp_general            46\n\
-             tx_timestamp_timeout    50\n\
-             \n\
-             [{i}]\n",
-            cfg.ptp.domain
-        )),
-        _ => None,
-    };
+    let ptp4l = iface.as_ref().filter(|_| !hardware || phc.is_some()).map(|i| ptp4l_conf(p, i, hardware));
     let unit = Some(PTP4L_UNIT.to_string());
     SystemFiles { chrony, ptp4l, ptp4l_unit: unit, ptp_interface: iface, phc }
+}
+
+/// Le fichier de ptp4l : esclave seulement, aux réglages donnés. Horodaté par le système, il
+/// mesure sans toucher l'horloge (`free_running`) : chrony garde l'heure (NTP).
+fn ptp4l_conf(p: &super::PtpSettings, iface: &str, hardware: bool) -> String {
+    let (transport, delay) = (
+        match p.transport {
+            super::PtpTransport::Udpv4 => "UDPv4",
+            super::PtpTransport::L2 => "L2",
+        },
+        match p.delay {
+            super::PtpDelay::E2e => "E2E",
+            super::PtpDelay::P2p => "P2P",
+        },
+    );
+    let mut s = format!(
+        "# Strata Core : PTP, esclave seulement. Écrit par le Core : modifiez les réglages plutôt que ce fichier.\n\
+         [global]\n\
+         domainNumber            {}\n\
+         slaveOnly               1\n\
+         time_stamping           {}\n\
+         network_transport       {transport}\n\
+         delay_mechanism         {delay}\n\
+         logAnnounceInterval     {}\n\
+         logSyncInterval         {}\n\
+         logMinDelayReqInterval  {}\n\
+         logMinPdelayReqInterval {}\n\
+         announceReceiptTimeout  {}\n\
+         dscp_event              46\n\
+         dscp_general            46\n\
+         tx_timestamp_timeout    50\n",
+        p.domain,
+        if hardware { "hardware" } else { "software" },
+        p.log_announce,
+        p.log_sync,
+        p.log_delay_req,
+        p.log_delay_req,
+        p.announce_timeout,
+    );
+    if !hardware {
+        s.push_str("free_running            1\n");
+    }
+    // La version des messages : linuxptp 4 la règle (2.1 par défaut) ; avant, toujours 2.0.
+    match linuxptp_version().and_then(|v| v.split('.').next()?.parse::<u32>().ok()) {
+        Some(major) if major >= 4 => s.push_str(&format!("ptp_minor_version       {}\n", p.minor_version)),
+        _ if p.minor_version == 1 => s.push_str("# PTP 2.1 demandé : ce linuxptp (avant 4.0) n'envoie que du 2.0.\n"),
+        _ => {}
+    }
+    s.push_str(&format!("\n[{iface}]\n"));
+    s
+}
+
+/// La version de linuxptp installée (`4.0`), lue une fois.
+pub fn linuxptp_version() -> Option<String> {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        let out = run("ptp4l", &["-v"])?;
+        let v = out.split_whitespace().next()?.trim().to_string();
+        v.chars().next().is_some_and(|c| c.is_ascii_digit()).then_some(v)
+    })
+    .clone()
 }
 
 /// Une étape de la mise en place.
@@ -404,7 +454,10 @@ pub fn checks(
             if ptp_iface.is_empty() {
                 out.push(check("ptpNoInterface", Bad, json!({})));
             } else if net::phc_of(ptp_iface).is_none() {
-                out.push(check("ptpNoPhc", Bad, json!({"interface": ptp_iface})));
+                // Sans horloge sur la carte : horodaté par le système, mesuré seulement (à moins
+                // de l'avoir voulu par la carte : impossible).
+                let level = if cfg.ptp.timestamping == super::PtpStamping::Hardware { Bad } else { Warn };
+                out.push(check("ptpNoPhc", level, json!({"interface": ptp_iface})));
             }
             if st.ptp.locked && from_ptp {
                 out.push(check("timeFromPtp", Ok, json!({"grandmaster": st.ptp.grandmaster, "offsetNs": st.ptp.offset_ns})));

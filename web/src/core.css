@@ -931,3 +931,31 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .ppl-tick { width: 20px; height: 20px; border-radius: 6px; border: 1px solid var(--line-2); display: grid; place-items: center; flex: none; color: var(--on-accent); }
 .ppl-pick-row.on .ppl-tick { background: var(--accent); border-color: var(--accent); }
 @media (max-width: 900px) { .ppl { grid-template-columns: minmax(0, 1fr); } .ppl-list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 280px; } }
+
+/* Synchro › PTP : le décalage au maître, centré sur zéro, et ses repères. */
+.core-ptp-chart svg { height: 190px; }
+.core-ptp-zone { fill: color-mix(in srgb, var(--pvw) 9%, transparent); }
+.core-ptp-zero { stroke: var(--line-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.core-ptp-guide { stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.core-ptp-guide.fine { stroke: color-mix(in srgb, var(--pvw) 55%, transparent); }
+.core-ptp-guide.norm { stroke: var(--pvw); }
+.core-ptp-guide.limit { stroke: var(--warn); }
+.core-ptp-guide-label { font: 10px var(--font); fill: var(--text-3); }
+.core-ptp-line { stroke: var(--accent); stroke-width: 2; }
+.core-ptp-band { width: 12px !important; height: 8px !important; background: color-mix(in srgb, var(--pvw) 25%, transparent); border: 1px solid var(--pvw); }
+.core-ptp-delay { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.core-ptp-delay svg { height: 44px; }
+.core-ptp-delay-line { stroke: var(--text-3); stroke-width: 1.5; }
+.core-ptp-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--fs-12); margin-top: 10px; }
+.core-ptp-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.core-ptp-legend i { width: 16px; height: 0; border-top: 1px dashed; display: inline-block; }
+.core-ptp-legend i.fine { border-color: color-mix(in srgb, var(--pvw) 55%, transparent); }
+.core-ptp-legend i.norm { border-color: var(--pvw); }
+.core-ptp-legend i.limit { border-color: var(--warn); }
+.core-ptp-hints { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-12); }
+.core-ptp-found td { vertical-align: top; }
+.core-ptp-found td .st-badge { margin-left: 6px; }
+.core-banner { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); margin-bottom: 12px; }
+.core-banner > span { flex: 1; }
+.core-banner.bad { border-color: color-mix(in srgb, var(--live) 40%, var(--line)); }
+.core-banner.bad svg { color: var(--live); }

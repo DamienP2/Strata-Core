@@ -31,6 +31,7 @@ pub mod ndi_out;
 pub mod net;
 pub mod playout;
 pub mod preview;
+pub mod ptpscan;
 pub mod sap;
 pub mod st2110;
 pub mod st2110io;
@@ -544,11 +545,68 @@ pub struct PtpSettings {
     pub domain: u8,
     /// TAI − UTC en secondes (37 depuis 2017) : l'horloge du système est en UTC, PTP et RTP en TAI.
     pub tai_offset: u32,
+    /// Le transport des messages : UDP/IPv4 (ST 2059-2, AES67), ou Ethernet (L2).
+    pub transport: PtpTransport,
+    /// La mesure du délai : bout à bout (E2E, avec un grandmaster ou des switchs « boundary »),
+    /// ou pair à pair (P2P, des switchs « transparent » P2P).
+    pub delay: PtpDelay,
+    /// Les intervalles, en log2 de secondes (-3 : 8 par seconde ; 0 : une ; 1 : toutes les 2 s).
+    /// Ceux des annonces doivent être ceux du grandmaster : ptp4l en déduit le délai au-delà
+    /// duquel un maître est perdu, et le temps qu'il faut pour en retenir un.
+    pub log_announce: i8,
+    pub log_sync: i8,
+    pub log_delay_req: i8,
+    /// Annonces manquées avant de tenir le maître pour perdu.
+    pub announce_timeout: u8,
+    /// L'horodatage : par la carte réseau (précis, sa propre horloge), par le système (une carte
+    /// sans horloge, une VM : le PTP est alors mesuré, pas suivi), ou selon la carte.
+    pub timestamping: PtpStamping,
+    /// La version des messages : 0 pour PTP 2.0 (IEEE 1588-2008, celle de ST 2059-2 et AES67),
+    /// 1 pour 2.1 (IEEE 1588-2019). linuxptp 4 envoie du 2.1 par défaut, que des grandmasters et
+    /// des switchs plus anciens ignorent (ses demandes de délai restent sans réponse).
+    pub minor_version: u8,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PtpTransport {
+    #[default]
+    Udpv4,
+    L2,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PtpDelay {
+    #[default]
+    E2e,
+    P2p,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PtpStamping {
+    #[default]
+    Auto,
+    Hardware,
+    Software,
 }
 
 impl Default for PtpSettings {
     fn default() -> Self {
-        PtpSettings { domain: 127, tai_offset: 37 }
+        // SMPTE ST 2059-2.
+        PtpSettings {
+            domain: 127,
+            tai_offset: 37,
+            transport: PtpTransport::Udpv4,
+            delay: PtpDelay::E2e,
+            log_announce: -2,
+            log_sync: -3,
+            log_delay_req: -3,
+            announce_timeout: 3,
+            timestamping: PtpStamping::Auto,
+            minor_version: 0,
+        }
     }
 }
 
@@ -716,6 +774,17 @@ impl HardwareConfig {
                 }
             }
         }
+        for (v, what) in [(self.ptp.log_announce, "announce"), (self.ptp.log_sync, "sync"), (self.ptp.log_delay_req, "delay request")] {
+            if !(-7..=4).contains(&v) {
+                return Err(format!("the PTP {what} interval is out of range"));
+            }
+        }
+        if self.ptp.minor_version > 1 {
+            return Err("the PTP version is 2.0 or 2.1".into());
+        }
+        if !(2..=10).contains(&self.ptp.announce_timeout) {
+            return Err("the PTP announce timeout is 2 to 10 announces".into());
+        }
         if self.ptp.domain > 127 {
             return Err("the PTP domain goes from 0 to 127".into());
         }
@@ -784,6 +853,8 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/hardware", get(read).put(write))
         .route("/api/hardware/clock", get(clock))
+        .route("/api/hardware/ptp/history", get(ptp_history))
+        .route("/api/hardware/ptp/scan", get(ptp_scan))
         .route("/api/hardware/clock/apply", axum::routing::post(clock_apply))
         .route("/api/hardware/ndi/sources", get(ndi_sources))
         .route("/api/hardware/ndi/{source}/preview.jpg", get(ndi_preview))
@@ -1582,10 +1653,40 @@ async fn clock(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
         v["timezone"] = json!(tz);
         v["checks"] = json!(checks);
         v["files"] = json!(clock::files(&cfg));
+        v["linuxptp"] = json!(clock::linuxptp_version());
         v
     })
     .await?;
     Ok(Json(v))
+}
+
+/// Les dernières secondes du PTP (décalage, délai, état), pour le graphique de la page.
+async fn ptp_history(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    Ok(Json(json!({ "samples": s.clock.history() })))
+}
+
+/// Les horloges PTP du réseau, écoutées quelques secondes sur la carte du PTP (sinon toutes).
+async fn ptp_scan(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let cfg = HardwareConfig::load(&s.data_dir);
+    let ip = Some(cfg.network.ptp.trim()).filter(|i| !i.is_empty()).and_then(net::interface_ip);
+    let scan = blocking(move || ptpscan::scan(ip, 5)).await?;
+    Ok(Json(json!(scan)))
+}
+
+/// Lit le PTP une fois par seconde tant qu'il est réglé (le graphique de la page Synchro).
+pub fn start_ptp_sampler(s: &Shared) {
+    let s = s.clone();
+    let _ = std::thread::Builder::new().name("ptp-sampler".into()).spawn(move || loop {
+        let cfg = HardwareConfig::load(&s.data_dir);
+        if cfg.clock.source == clock::TimeSource::Ptp && !cfg.network.ptp.trim().is_empty() {
+            s.clock.sample(cfg.ptp.domain);
+        } else {
+            s.clock.forget_history();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    });
 }
 
 /// Remet en place les fichiers de l'heure et relance chrony (et ptp4l).

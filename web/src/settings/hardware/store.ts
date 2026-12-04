@@ -141,7 +141,7 @@ export interface HwConfig {
   /** Les destinations NDI : des flux du serveur envoyés en NDI. */
   ndiOutputs?: NdiOutput[];
   flows: Flow[];
-  ptp: { domain: number; taiOffset: number };
+  ptp: PtpSettings;
   clock: ClockSettings;
   /** NMOS : IS-04 en pair-à-pair (mDNS) et IS-05. */
   nmos?: NmosSettings;
@@ -186,6 +186,21 @@ export interface Snapshot {
   models: Model[];
   nics: Nic[];
   ndi: { path?: string; version?: string | null; error?: string };
+}
+
+/** Les réglages de PTP (ptp4l, esclave seulement). Intervalles en log2 de secondes. */
+export interface PtpSettings {
+  domain: number;
+  taiOffset: number;
+  transport: 'udpv4' | 'l2';
+  delay: 'e2e' | 'p2p';
+  logAnnounce: number;
+  logSync: number;
+  logDelayReq: number;
+  announceTimeout: number;
+  timestamping: 'auto' | 'hardware' | 'software';
+  /** 0 : PTP 2.0 (IEEE 1588-2008) ; 1 : PTP 2.1 (IEEE 1588-2019). */
+  minorVersion: number;
 }
 
 /** Une étape de la mise en place de l'heure (chrony, ptp4l). */

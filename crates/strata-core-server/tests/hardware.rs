@@ -79,7 +79,10 @@ async fn hardware_settings_and_what_apps_read() {
     assert_eq!(mini["ports"], json!(["out"]));
     assert!(v["models"].as_array().unwrap().iter().any(|m| m["name"] == "DeckLink 8K Pro"));
     assert!(v["nics"].is_array());
-    assert_eq!(v["config"]["ptp"], json!({"domain": 127, "taiOffset": 37}));
+    assert_eq!(
+        (v["config"]["ptp"]["domain"].clone(), v["config"]["ptp"]["taiOffset"].clone(), v["config"]["ptp"]["minorVersion"].clone()),
+        (json!(127), json!(37), json!(0))
+    );
 
     // Les réglages : SDI 1 en entrée, SDI 2 en sortie ; NDI ; un flux ST 2110.
     let quad_id = quad["id"].as_str().unwrap();

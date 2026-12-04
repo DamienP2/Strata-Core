@@ -264,7 +264,7 @@ pub fn stop(s: &crate::state::Shared) {
 }
 
 /// Le port SAP, partagé (SO_REUSEADDR) : d'autres logiciels du serveur écoutent les annonces aussi.
-fn shared_socket(port: u16) -> std::io::Result<UdpSocket> {
+pub(crate) fn shared_socket(port: u16) -> std::io::Result<UdpSocket> {
     use std::os::fd::FromRawFd;
     // SAFETY : un socket créé ici, réglé puis confié à UdpSocket (qui le fermera).
     unsafe {

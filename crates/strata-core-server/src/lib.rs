@@ -249,6 +249,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     // Les sources actives du réseau (NDI, AES67) reçues en permanence ; ce que prend chacune.
     sources::keep_active(&s);
     alerts::start(&s);
+    hardware::start_ptp_sampler(&s);
     snmp::apply(&s).await;
     nmos::apply(&s).await;
     cluster::start(&s);

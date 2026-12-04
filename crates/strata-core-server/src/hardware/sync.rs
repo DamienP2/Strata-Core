@@ -57,14 +57,32 @@ pub struct PtpStatus {
     pub offset_ns: Option<f64>,
     /// Standard deviation of the last offsets read, in ns.
     pub jitter_ns: Option<f64>,
+    /// The mean path delay to the master, in ns.
+    pub path_delay_ns: Option<f64>,
     /// Following a grandmaster, within 10 µs.
     pub locked: bool,
     /// phc2sys runs: PTP sets the system clock (NTP must not).
     pub sets_clock: bool,
 }
 
+/// One second of PTP, for the page's graph.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtpSample {
+    /// When (ms since the epoch).
+    pub t: u64,
+    pub offset_ns: Option<f64>,
+    pub path_delay_ns: Option<f64>,
+    pub state: Option<String>,
+}
+
+/// Seconds of PTP kept for the graph.
+const HISTORY: usize = 600;
+
 /// The status, read again in the background.
 pub struct Watch {
+    /// The last seconds of PTP (read once a second while PTP is set up).
+    history: Mutex<std::collections::VecDeque<PtpSample>>,
     status: Mutex<SyncStatus>,
     domain: AtomicU8,
     /// The last PTP offsets read (for the jitter).
@@ -75,7 +93,7 @@ pub struct Watch {
 
 impl Default for Watch {
     fn default() -> Self {
-        Self { status: Mutex::default(), domain: AtomicU8::new(127), offsets: Mutex::default(), last: Mutex::default() }
+        Self { history: Mutex::default(), status: Mutex::default(), domain: AtomicU8::new(127), offsets: Mutex::default(), last: Mutex::default() }
     }
 }
 
@@ -90,6 +108,30 @@ fn spread(samples: &std::collections::VecDeque<f64>) -> Option<f64> {
 }
 
 impl Watch {
+    /// Reads PTP once (`domain`) for the graph: once a second while PTP is set up.
+    pub fn sample(&self, domain: u8) {
+        let p = match fake() {
+            Some(f) => fake_ptp(&f, domain),
+            None => ptp(domain),
+        };
+        let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let mut h = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        h.push_back(PtpSample { t, offset_ns: p.offset_ns, path_delay_ns: p.path_delay_ns, state: p.port_state });
+        while h.len() > HISTORY {
+            h.pop_front();
+        }
+    }
+
+    /// The last seconds of PTP, oldest first.
+    pub fn history(&self) -> Vec<PtpSample> {
+        self.history.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
+    }
+
+    /// PTP no longer set up: the graph starts again empty.
+    pub fn forget_history(&self) {
+        self.history.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     pub fn get(&self) -> SyncStatus {
         self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -162,6 +204,7 @@ fn fake_ptp(mode: &str, domain: u8) -> PtpStatus {
         grandmaster: Some("ac1f6b.fffe.0a0b0c".into()),
         offset_ns: Some(wobble(40.0).round()),
         jitter_ns: None,
+        path_delay_ns: Some((1850.0 + wobble(15.0)).round()),
         locked: true,
         sets_clock: false,
     }
@@ -304,7 +347,7 @@ fn pmc_args(domain: u8, own: &str, read_only: bool) -> Vec<String> {
     if read_only {
         a.extend(["-s".to_string(), PTP4L_RO.to_string()]);
     }
-    a.extend(["GET TIME_STATUS_NP", "GET PORT_DATA_SET"].map(String::from));
+    a.extend(["GET TIME_STATUS_NP", "GET PORT_DATA_SET", "GET CURRENT_DATA_SET"].map(String::from));
     a
 }
 
@@ -352,6 +395,7 @@ fn pmc(t: &str) -> PtpStatus {
         port_state,
         offset_ns,
         jitter_ns: None,
+        path_delay_ns: value("meanPathDelay").and_then(|v| v.parse().ok()),
         locked,
         sets_clock: false,
     }
@@ -397,9 +441,9 @@ mod tests {
     fn pmc_is_asked_without_root() {
         // Its own socket, and ptp4l's read-only one when it has it.
         let a = pmc_args(127, "/tmp/strata-pmc-1.sock", true).join(" ");
-        assert_eq!(a, "-u -b 0 -d 127 -i /tmp/strata-pmc-1.sock -s /var/run/ptp4lro GET TIME_STATUS_NP GET PORT_DATA_SET");
+        assert_eq!(a, "-u -b 0 -d 127 -i /tmp/strata-pmc-1.sock -s /var/run/ptp4lro GET TIME_STATUS_NP GET PORT_DATA_SET GET CURRENT_DATA_SET");
         let b = pmc_args(0, "/tmp/x.sock", false).join(" ");
-        assert_eq!(b, "-u -b 0 -d 0 -i /tmp/x.sock GET TIME_STATUS_NP GET PORT_DATA_SET");
+        assert_eq!(b, "-u -b 0 -d 0 -i /tmp/x.sock GET TIME_STATUS_NP GET PORT_DATA_SET GET CURRENT_DATA_SET");
     }
 
     #[test]
@@ -424,10 +468,13 @@ mod tests {
                  \t\tgmPresent                  true\n\
                  \t\tgmIdentity                 ac1f6b.fffe.123456\n\
                  sending: GET PORT_DATA_SET\n\
-                 \t\tportState                  SLAVE\n";
+                 \t\tportState                  SLAVE\n\
+                 sending: GET CURRENT_DATA_SET\n\
+                 \t\tmeanPathDelay              1830.0\n";
         let s = pmc(t);
         assert!(s.running && s.locked);
         assert_eq!(s.offset_ns, Some(-42.0));
+        assert_eq!(s.path_delay_ns, Some(1830.0));
         assert_eq!(s.grandmaster.as_deref(), Some("ac1f6b.fffe.123456"));
         let s = pmc(&t.replace("SLAVE", "LISTENING"));
         assert!(s.running && !s.locked);
