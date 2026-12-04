@@ -135,10 +135,24 @@ pub fn safe_mode() -> bool {
     SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Le compte des démarrages ratés (`health/boot.json`).
+static BOOT_COUNT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Un arrêt voulu (arrêt, redémarrage demandé, mise à jour) n'est pas un démarrage raté : le compte
+/// repart à zéro, même si le Core n'a pas tourné une minute (plusieurs redémarrages de suite ne
+/// le mettent pas en mode sans échec).
+fn clean_stop() {
+    health::stopped();
+    if let Some(p) = BOOT_COUNT.get() {
+        let _ = strata_core::files::write_atomic(p, b"0", false);
+    }
+}
+
 /// Les démarrages ratés de suite (le Core mort en moins d'une minute) : au 4e, mode sans échec.
-/// Le compte repart à zéro après une minute de marche.
+/// Le compte repart à zéro après une minute de marche, ou à un arrêt voulu.
 fn boot_guard(data_dir: &std::path::Path) {
     let path = data_dir.join("health").join("boot.json");
+    let _ = BOOT_COUNT.set(path.clone());
     let quick = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
     let _ = std::fs::create_dir_all(data_dir.join("health"));
     let _ = strata_core::files::write_atomic(&path, quick.to_string().as_bytes(), false);
@@ -321,7 +335,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     })
     .await;
     // Un arrêt voulu : pas un plantage au prochain démarrage.
-    health::stopped();
+    clean_stop();
     s.auth.flush_sessions();
     let ending = if s.restart_asked() { Ending::Restart } else { Ending::Stop };
     tracing::info!("{}", if ending == Ending::Restart { "stopped, restarting" } else { "stopped" });
@@ -370,7 +384,7 @@ async fn stop(s: Shared) {
     std::thread::spawn(move || {
         std::thread::sleep(STOP_GRACE);
         eprintln!("strata-core: the stop took more than {} s, forced exit", STOP_GRACE.as_secs());
-        health::stopped();
+        clean_stop();
         std::process::exit(if restart { RESTART_EXIT } else { 1 });
     });
 }
