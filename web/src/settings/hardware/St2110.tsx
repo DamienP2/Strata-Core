@@ -278,7 +278,7 @@ function GroupCard({
   const on = flows.some((f) => f.enabled !== false && !(input && unset(f)));
   const states = flows.map((f) => ioOf(f.id));
   const running = states.filter((s) => s?.state === 'running').length;
-  const lostForGood = states.some((s) => (s?.unrecovered ?? 0) > 0);
+  const lostForGood = states.map((s, i) => rising(`${flows[i].id}/unrecovered`, s?.unrecovered ?? 0)).some(Boolean);
   const oneLeg = redundant && flows.some((f, i) => f.blue && states[i]?.state === 'running' && (states[i]?.legs ?? []).some((l) => l.packets === 0));
   const errors = states.filter((s) => s?.state === 'error');
   const badge = waiting ? (
@@ -356,6 +356,25 @@ function GroupCard({
   );
 }
 
+/** Les compteurs vus (par flux) : leur valeur et l'instant de leur dernière hausse. */
+const seen = new Map<string, { v: number; at: number }>();
+
+/** Un compteur qui a monté dans les 10 dernières secondes. Les compteurs comptent depuis le départ
+ * du flux : une perte ancienne ne reste pas affichée, ni celles d'avant l'ouverture de la page. */
+function rising(key: string, v: number, ms = 10000): boolean {
+  const now = Date.now();
+  const s = seen.get(key);
+  if (!s || v < s.v) {
+    seen.set(key, { v, at: 0 });
+    return false;
+  }
+  if (v > s.v) {
+    seen.set(key, { v, at: now });
+    return true;
+  }
+  return now - s.at < ms;
+}
+
 function EssenceRow({ f, all, io, input, redundant, house }: { f: Flow; all: Flow[]; io: FlowIo | null; input: boolean; redundant: boolean; house: string }) {
   const off = f.enabled === false || (input && unset(f));
   const legs: { color: 'r' | 'b'; addr?: string | null }[] = redundant ? [{ color: 'r', addr: f.red }, { color: 'b', addr: f.blue }] : [{ color: f.port === 2 ? 'b' : 'r', addr: f.red }];
@@ -366,7 +385,8 @@ function EssenceRow({ f, all, io, input, redundant, house }: { f: Flow; all: Flo
     if (!input) return io.state === 'running' ? { text: t('sent'), tone: 'ok' } : { text: f.essence === 'audio' ? t('silence sent') : f.essence === 'data' ? t('nothing to send') : t('black sent'), tone: 'warn' };
     const l = io.legs[i];
     if (!l || l.packets === 0) return { text: t('nothing received'), tone: io.state === 'running' ? 'warn' : 'bad' };
-    return { text: l.lost ? tn(l.lost, 'received · {n} loss', 'received · {n} losses') : t('received'), tone: l.lost ? 'warn' : 'ok' };
+    const losing = rising(`${f.id}/lost/${i}`, l.lost ?? 0);
+    return { text: losing ? t('received · packets lost') : t('received'), tone: losing ? 'warn' : 'ok' };
   };
   return (
     <div className={off ? 'core-essl off' : 'core-essl'}>

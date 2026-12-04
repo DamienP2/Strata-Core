@@ -1119,6 +1119,7 @@ export const fr: Record<string, string> = {
   'Two separate media ports': 'Deux ports média séparés',
   'Not connected': 'Non connecté',
   'Packets lost': 'Paquets perdus',
+  'received · packets lost': 'reçu · paquets perdus',
   'One network missing · picture intact': 'Un réseau manque · image intacte',
   'Received · 2022-7 complete': 'Reçu · 2022-7 complet',
   'to connect: by an NMOS controller or here': 'à connecter : par un contrôleur NMOS ou ici',
