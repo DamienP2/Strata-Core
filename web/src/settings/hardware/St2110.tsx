@@ -4,7 +4,7 @@
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 import { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, timeAgo, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
@@ -16,7 +16,8 @@ import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
-import { FlowCard, FlowEdit, FlowGrid, FlowLine, PreviewHead } from '../FlowCard';
+import { FlowCard, FlowGrid, FlowLine } from '../FlowCard';
+import { RxDiag } from './RxDiag';
 import { SourceSwitch, useSource } from '../SourceIdentity';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
@@ -115,6 +116,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
   const tab: Dir | 'settings' | 'addresses' = only ?? tab0;
   const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
+  const [diagOf, setDiagOf] = useState<Flow[] | null>(null);
   const io = usePoll<FlowsState>('/api/hardware/flows');
   const nmos = usePoll<NmosStatus>('/api/hardware/nmos', 5000);
   const clock = usePoll<ClockState>('/api/hardware/clock', 5000);
@@ -140,10 +142,15 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
     <>
       {only === 'input' || only === 'output' || only === 'addresses' ? (
         <FlowHead kind="st2110" tab={only === 'input' ? 'receivers' : only === 'output' ? 'senders' : 'settings'}>
-          {only !== 'addresses' && (
-            <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: only, group: null })}>
-              <Plus size={14} /> {only === 'input' ? t('New receiver') : t('New sender')}
-            </button>
+          {only === 'addresses' && (
+            <span className="core-actions">
+              <button type="button" className="st-btn" onClick={() => setEditing({ dir: 'input', group: null })}>
+                <Plus size={14} /> {t('New receiver')}
+              </button>
+              <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: 'output', group: null })}>
+                <Plus size={14} /> {t('New sender')}
+              </button>
+            </span>
           )}
         </FlowHead>
       ) : (
@@ -194,6 +201,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
               onEdit={(add) => setEditing({ dir: tab, group: g.id, add })}
               onDelete={() => void remove(g.id, g.flows[0].name)}
               onSdp={() => setSdpOf(g.flows)}
+              onDiag={() => setDiagOf(g.flows)}
               onToggle={(on) => editHw((x) => void x.flows.forEach((f) => groupOf(f) === g.id && (f.enabled = on)))}
             />
           ))}
@@ -213,6 +221,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
         />
       )}
       {sdpOf && <SdpModal flows={sdpOf} onClose={() => setSdpOf(null)} />}
+      {diagOf && <RxDiag name={diagOf[0].name} items={diagOf.map((f) => ({ flow: f, label: essenceName(f, diagOf) }))} redundant={redundant} house={house} onClose={() => setDiagOf(null)} />}
       <HwSaveBar />
     </>
   );
@@ -264,6 +273,7 @@ function GroupCard({
   onEdit,
   onDelete,
   onSdp,
+  onDiag,
   onToggle,
 }: {
   dir: Dir;
@@ -277,6 +287,7 @@ function GroupCard({
   onEdit: (add?: Flow['essence']) => void;
   onDelete: () => void;
   onSdp: () => void;
+  onDiag: () => void;
   onToggle: (on: boolean) => void;
 }) {
   const head = flows[0];
@@ -333,12 +344,14 @@ function GroupCard({
             <button type="button" className="st-btn small" onClick={() => onEdit()}>
               {t('Connect…')}
             </button>
+          ) : input ? (
+            <button type="button" className="st-icon-btn ghost" title={t('Diagnostic')} aria-label={t('Diagnostic')} onClick={onDiag}>
+              <Activity size={14} />
+            </button>
           ) : (
-            !input && (
-              <button type="button" className="st-icon-btn ghost" title="SDP" onClick={onSdp}>
-                <FileText size={14} />
-              </button>
-            )
+            <button type="button" className="st-icon-btn ghost" title="SDP" onClick={onSdp}>
+              <FileText size={14} />
+            </button>
           )}
           <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => onEdit()}>
             <Pencil size={14} />
@@ -697,14 +710,6 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
         </>
       }
     >
-      <FlowEdit
-        preview={
-          <>
-            <PreviewHead>{input ? t('Received') : t('Sent')}</PreviewHead>
-            <Preview src={`/api/hardware/flows/${encodeURIComponent(existing.find((f) => f.essence === 'video')?.id ?? '')}/preview.jpg`} on={!!existing.find((f) => f.essence === 'video') && enabled} empty={!head ? t('Preview once saved') : enabled ? t('No picture') : t('Off')} />
-          </>
-        }
-      >
       <FieldGrid two>
         <Field label={t('Name')}>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={input ? 'CAM 3 — Plateau' : 'PGM 2'} />
@@ -856,7 +861,6 @@ function FlowEditor({ dir, draft, group, add, redundant, house, onClose }: { dir
           ))}
         </div>
       </details>
-      </FlowEdit>
     </Modal>
   );
 }

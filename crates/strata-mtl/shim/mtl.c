@@ -360,6 +360,18 @@ void smtl_rx_stats(void *rx, uint64_t *out) {
         out[9] = st.common.stat_pkts_wrong_ssrc_dropped;
         out[10] = st.common.stat_pkts_wrong_pt_dropped;
         out[11] = st.common.stat_pkts_redundant;
+        // Les images : reçues, jetées faute de place (lecture trop lente), incomplètes sur le fil,
+        // complétées par l'autre patte ; les paquets écartés (taille, trame, place, anneau).
+        out[12] = st.common.stat_frames_received;
+        out[13] = st.common.stat_frames_dropped;
+        out[14] = st.stat_frames_incomplete;
+        out[15] = st.frames_partial[0];
+        out[16] = MTL_SESSION_PORT_MAX > 1 ? st.frames_partial[1] : 0;
+        out[17] = st.stat_pkts_wrong_len_dropped;
+        out[18] = st.stat_pkts_wrong_interlace_dropped;
+        out[19] = st.stat_pkts_no_slot;
+        out[20] = st.stat_pkts_rtp_ring_full;
+        out[21] = st.stat_pkts_idx_dropped + st.stat_pkts_offset_dropped;
     }
 }
 

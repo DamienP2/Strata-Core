@@ -72,6 +72,18 @@ pub struct IoStatus {
     pub wrong_ssrc: u64,
     pub wrong_pt: u64,
     pub redundant: u64,
+    /// Reçu (vidéo) : images arrivées incomplètes (paquets perdus), jetées avant d'être lues
+    /// (le Core ne suit pas), écrites trop tard (sautées) ; par patte, celles que l'autre patte a
+    /// complétées. Paquets écartés : taille (format différent), trame (entrelacé ou progressif),
+    /// place ou anneau pleins, hors de l'image.
+    pub incomplete: u64,
+    pub dropped: u64,
+    pub skipped: u64,
+    pub partial: [u64; 2],
+    pub wrong_len: u64,
+    pub wrong_interlace: u64,
+    pub overflow: u64,
+    pub out_of_frame: u64,
     pub error: Option<String>,
     /// La lecture précédente des compteurs (instant, octets, paquets) : les débits.
     #[serde(skip)]
@@ -94,6 +106,13 @@ impl IoStatus {
         self.wrong_ssrc = st.wrong_ssrc;
         self.wrong_pt = st.wrong_pt;
         self.redundant = st.redundant;
+        self.incomplete = self.incomplete.max(st.frames_incomplete);
+        self.dropped = st.frames_dropped;
+        self.partial = st.partial;
+        self.wrong_len = st.wrong_len;
+        self.wrong_interlace = st.wrong_interlace;
+        self.overflow = st.no_slot + st.ring_full;
+        self.out_of_frame = st.out_of_frame;
         // Les débits : l'écart des compteurs depuis la lecture précédente.
         let now = std::time::Instant::now();
         let bytes: u64 = st.bytes.iter().take(legs.max(1)).sum();
@@ -963,7 +982,7 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
     let mut w = mxl.video_writer(id, &f.name, &mxl_video(video))?;
     set(&|s| s.format = Some(format_name(video)));
     let mut last = Instant::now();
-    let mut frames = 0u64;
+    let (mut frames, mut incomplete, mut skipped) = (0u64, 0u64, 0u64);
     let mut clock = RtpTime::new(90_000);
     let (num, den) = w.grain_rate();
     while !stop.load(Ordering::Relaxed) {
@@ -978,10 +997,14 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
                     // Sa place déjà passée (le flux a été écrit trop loin, une surcharge) : sautée,
                     // le flux se recale après une image figée au lieu de rester décalé.
                     let passed = matches!((at, w.last_index()), (Some(a), Some(l)) if a <= l && l - a <= num / den);
-                    if !passed {
+                    if passed {
+                        skipped += 1;
+                    } else {
                         w.write_grain_v210_at(fr.data, fr.linesize, video.interlaced && fr.second_field, at)?;
                     }
                     frames += 1;
+                } else {
+                    incomplete += 1;
                 }
                 true
             }
@@ -993,6 +1016,8 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
             set(&|s| {
                 s.state = if got { IoState::Running } else { IoState::Idle };
                 s.frames = frames;
+                s.incomplete = incomplete;
+                s.skipped = skipped;
                 s.count(st, f.legs.len());
                 s.late(late, range);
                 s.error = None;

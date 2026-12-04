@@ -307,12 +307,40 @@ pub struct RxStats {
     pub wrong_ssrc: u64,
     pub wrong_pt: u64,
     pub redundant: u64,
+    /// Vidéo : images reçues, jetées faute de place (le Core les lit trop lentement), arrivées
+    /// incomplètes (paquets perdus), et par patte celles que l'autre patte a dû compléter.
+    pub frames: u64,
+    pub frames_dropped: u64,
+    pub frames_incomplete: u64,
+    pub partial: [u64; 2],
+    /// Vidéo : paquets écartés — mauvaise taille (format différent), mauvaise trame (entrelacé /
+    /// progressif), pas de place pour l'image, anneau plein, position hors de l'image.
+    pub wrong_len: u64,
+    pub wrong_interlace: u64,
+    pub no_slot: u64,
+    pub ring_full: u64,
+    pub out_of_frame: u64,
 }
 
 impl RxStats {
     #[cfg(mtl_shim)]
     fn of(o: [u64; 12]) -> RxStats {
+        RxStats::of_video(&o)
+    }
+
+    #[cfg(mtl_shim)]
+    fn of_video(o: &[u64]) -> RxStats {
+        let x = |i: usize| o.get(i).copied().unwrap_or(0);
         RxStats {
+            frames: x(12),
+            frames_dropped: x(13),
+            frames_incomplete: x(14),
+            partial: [x(15), x(16)],
+            wrong_len: x(17),
+            wrong_interlace: x(18),
+            no_slot: x(19),
+            ring_full: x(20),
+            out_of_frame: x(21),
             received: o[0],
             lost: o[1],
             unrecovered: o[2],
@@ -704,10 +732,10 @@ impl Rx {
     pub fn stats(&self) -> RxStats {
         #[cfg(mtl_shim)]
         {
-            let mut o = [0u64; 12];
-            // SAFETY: open session; `o` holds the 7 counters the shim writes.
+            let mut o = [0u64; 22];
+            // SAFETY: open session; `o` holds the 22 counters the shim writes.
             unsafe { ffi::smtl_rx_stats(self.h, o.as_mut_ptr()) };
-            RxStats::of(o)
+            RxStats::of_video(&o)
         }
         #[cfg(not(mtl_shim))]
         RxStats::default()
