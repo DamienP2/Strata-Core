@@ -16,7 +16,7 @@ import { FlowHead } from '../FlowHead';
 import { printedOf } from './decklink';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
-import { cardOf, editCard, editHw, loadHw, type DetectedCard, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Port, type Snapshot } from './store';
+import { cardOf, editCard, editHw, loadHw, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Port, type Snapshot } from './store';
 
 function Rescan() {
   const [busy, setBusy] = useState(false);
@@ -450,6 +450,7 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
   const dl = snap.decklink;
   const connectors = dl.cards.reduce((n, c) => n + c.connectors, 0);
   const absent = draft.cards.filter((c) => !dl.cards.some((d) => d.id === c.id));
+  const diag = dl.built && !dl.fake && dl.diagnosis ? diagnosisOf(dl.diagnosis, dl.driver, dl.cards.length) : null;
   const sub = !dl.built
     ? t('DeckLink support is not built into this Core')
     : !dl.driver
@@ -468,10 +469,13 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
           </PageHead>
         )
       )}
+      {only !== 'inputs' && only !== 'outputs' && diag && <SdiDiagnosis diag={diag} />}
       {only !== 'inputs' && only !== 'outputs' && (dl.cards.length === 0 ? (
+        !diag && (
         <div className="core-empty">
           <Empty icon={MonitorPlay} text={dl.driver ? t('No DeckLink card') : t('No DeckLink card: Blackmagic Desktop Video is not installed (the installer can set it up).')} />
         </div>
+        )
       ) : (
         <SdiTabs cards={dl.cards} snap={snap} draft={draft} />
       ))}
@@ -493,6 +497,66 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
       ))}
       <HwSaveBar />
     </>
+  );
+}
+
+const FAQ = 'https://github.com/DamienP2/Strata-Core/blob/HEAD/docs/FAQ.md';
+
+/** Ce qui empêche des cartes Blackmagic de se montrer, et les commandes pour y remédier. */
+function diagnosisOf(d: Diagnosis, driver: boolean, cards: number): { title: string; text: string; cmds: string[]; faq: string } | null {
+  const outdated = d.firmware.filter((f) => f.status !== 'OK');
+  if (outdated.length > 0) {
+    const models = [...new Set(outdated.map((f) => f.model || f.device))].join(', ');
+    const first = outdated[0];
+    return {
+      title: t('Firmware to update: {models}', { models }),
+      text: t('A DeckLink whose firmware is older than the driver stays hidden. Update it, then power the server off completely and back on: a restart is not enough, and in a VM it is the physical host that must be powered off.'),
+      cmds: [
+        `sudo BlackmagicFirmwareUpdater update ${first.index}`,
+        ...(outdated.length > 1 ? [`sudo BlackmagicFirmwareUpdater status   # ${t('then update each index still in PLEASE_UPDATE')}`] : []),
+      ],
+      faq: '#firmware-à-mettre-à-jour-please_update',
+    };
+  }
+  if (driver && !d.loaded && d.nodes > 0)
+    return {
+      title: t('Desktop Video was installed after the Core started'),
+      text: t('The Core loads the Blackmagic library once, when it starts. Restart it to see the cards.'),
+      cmds: ['sudo systemctl restart strata-core'],
+      faq: '#le-pilote-est-installé-mais-le-core-ne-voit-rien',
+    };
+  if (d.pci > 0 && d.nodes === 0)
+    return {
+      title: tn(d.pci, '{n} Blackmagic card on the PCI bus, driver not loaded', '{n} Blackmagic cards on the PCI bus, driver not loaded'),
+      text: driver
+        ? t('The blackmagic_io module did not load. With Secure Boot on, enrol the MOK key at boot; after a kernel update, reinstall Desktop Video so its module is rebuilt.')
+        : t('Install Blackmagic Desktop Video (the installer can set it up), then restart the Core.'),
+      cmds: driver
+        ? ['sudo modprobe blackmagic_io', 'sudo dmesg | grep -i blackmagic', 'mokutil --sb-state']
+        : ['curl -fsSL https://github.com/DamienP2/Strata-Core/releases/latest/download/install.sh | sudo bash'],
+      faq: '#le-module-blackmagic_io-ne-se-charge-pas',
+    };
+  if (d.pci === 0 && d.nodes === 0 && cards === 0 && driver)
+    return {
+      title: t('No Blackmagic card on the PCI bus'),
+      text: t('The server does not see the card. In a virtual machine, pass it through (PCI passthrough, all functions of the device); otherwise check its seating and power.'),
+      cmds: ['lspci -d bdbd:'],
+      faq: '#dans-une-vm-proxmox',
+    };
+  return null;
+}
+
+function SdiDiagnosis({ diag }: { diag: NonNullable<ReturnType<typeof diagnosisOf>> }) {
+  return (
+    <Card icon={<MonitorPlay size={16} />} title={diag.title}>
+      <p className="core-warn">{diag.text}</p>
+      <pre className="core-pre">{diag.cmds.join('\n')}</pre>
+      <p className="st-muted core-note">
+        <a href={FAQ + diag.faq} target="_blank" rel="noreferrer">
+          {t('More in the FAQ')}
+        </a>
+      </p>
+    </Card>
   );
 }
 

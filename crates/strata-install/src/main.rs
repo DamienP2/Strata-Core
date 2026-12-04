@@ -187,6 +187,9 @@ fn headless(a: &Args) {
     if plan.action == Action::Install {
         println!("\nStrata est installé. Le cockpit : http://{}/", plan.dns_name);
     }
+    for (i, model) in checks::blackmagic_firmware() {
+        eprintln!("! {model}: its firmware needs an update before the driver shows it: sudo BlackmagicFirmwareUpdater update {i}, then power the server off completely and back on");
+    }
 }
 
 fn main() {

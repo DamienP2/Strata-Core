@@ -218,6 +218,33 @@ pub fn blackmagic_cards() -> usize {
         .unwrap_or(0)
 }
 
+/// Les cartes Blackmagic dont le firmware est plus ancien que le pilote : (indice, modèle).
+/// Le pilote ne les montre pas tant qu'il n'est pas mis à jour
+/// (`BlackmagicFirmwareUpdater update <indice>`, puis le serveur éteint et rallumé).
+pub fn blackmagic_firmware() -> Vec<(u32, String)> {
+    if !Path::new("/dev/blackmagic").exists() {
+        return Vec::new();
+    }
+    let Ok(out) = Command::new("BlackmagicFirmwareUpdater").arg("status").stdin(std::process::Stdio::null()).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(outdated_firmware).collect()
+}
+
+/// Une ligne de `BlackmagicFirmwareUpdater status` dont la carte attend une mise à jour :
+/// `0:\t/dev/blackmagic/io0 [DeckLink 8K Pro]\t0x65\tPLEASE_UPDATE`.
+pub fn outdated_firmware(line: &str) -> Option<(u32, String)> {
+    let (index, rest) = line.trim().split_once(':')?;
+    let index = index.trim().parse().ok()?;
+    let (_device, rest) = rest.trim().split_once(char::is_whitespace)?;
+    let (model, rest) = match rest.trim().strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((m, r)) => (m.trim().to_string(), r),
+        None => (format!("carte {index}"), rest),
+    };
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    (words.len() >= 2 && words[words.len() - 1] != "OK").then_some((index, model))
+}
+
 /// Le pilote Desktop Video installé : sa version.
 pub fn desktop_video() -> Option<String> {
     let out = Command::new("dpkg-query").args(["-W", "-f=${Version}", "desktopvideo"]).output().ok()?;
@@ -381,6 +408,13 @@ pub fn private_dir(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn firmware_to_update() {
+        assert_eq!(outdated_firmware("0:\t/dev/blackmagic/io0 [DeckLink 8K Pro]\t0x65\tPLEASE_UPDATE"), Some((0, "DeckLink 8K Pro".into())));
+        assert_eq!(outdated_firmware("1: /dev/blackmagic/io1 [DeckLink Duo 2] 0x0b OK"), None);
+        assert_eq!(outdated_firmware("2: /dev/blackmagic/io2 [DeckLink Duo 2] 0x0b"), None);
+        assert_eq!(outdated_firmware("No Blackmagic Design devices were found."), None);
+    }
 
     #[test]
     fn cpu_features_in_a_vm() {

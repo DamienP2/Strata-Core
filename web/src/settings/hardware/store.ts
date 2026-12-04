@@ -182,11 +182,19 @@ export interface ClockSettings {
   house: { rate: TcRate; offset: 'local' | 'utc' | 'fixed'; fixedMinutes: number; dropFrame: boolean; dailyJam: string };
 }
 
+/** Pourquoi des cartes ne se montrent pas : bus PCI, module du pilote, firmware. */
+export interface Diagnosis {
+  pci: number;
+  nodes: number;
+  loaded: boolean;
+  firmware: { index: number; device: string; model: string; version: string; status: string }[];
+}
+
 export interface Snapshot {
   config: HwConfig;
   /** La révision de hardware.json lue : renvoyée en enregistrant (409 si un autre a écrit). */
   revision?: string;
-  decklink: { built: boolean; driver: boolean; driverPath?: string | null; version?: string | null; fake: boolean; cards: DetectedCard[] };
+  decklink: { built: boolean; driver: boolean; driverPath?: string | null; version?: string | null; fake: boolean; cards: DetectedCard[]; diagnosis?: Diagnosis };
   models: Model[];
   nics: Nic[];
   ndi: { path?: string; version?: string | null; error?: string };

@@ -964,6 +964,7 @@ fn snapshot(s: &Shared) -> Value {
             "version": version,
             "fake": fake,
             "cards": cards,
+            "diagnosis": decklink::diagnose(),
         },
         "models": decklink::MODELS,
         "nics": net::nics(),

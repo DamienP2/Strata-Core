@@ -153,6 +153,21 @@ export const fr: Record<string, string> = {
   '{n} connectors': '{n} connecteurs',
   simulated: 'simulées',
   'No DeckLink card': 'Aucune carte DeckLink',
+  'Firmware to update: {models}': 'Firmware à mettre à jour : {models}',
+  'then update each index still in PLEASE_UPDATE': 'puis mettre à jour chaque indice encore en PLEASE_UPDATE',
+  'A DeckLink whose firmware is older than the driver stays hidden. Update it, then power the server off completely and back on: a restart is not enough, and in a VM it is the physical host that must be powered off.':
+    "Une DeckLink dont le firmware est plus ancien que le pilote reste invisible. Mettez-le à jour, puis éteignez complètement le serveur et rallumez-le : un redémarrage ne suffit pas, et dans une VM c'est l'hôte physique qu'il faut éteindre.",
+  'Desktop Video was installed after the Core started': 'Desktop Video a été installé après le démarrage du Core',
+  'The Core loads the Blackmagic library once, when it starts. Restart it to see the cards.': 'Le Core charge la bibliothèque Blackmagic une fois, à son démarrage. Redémarrez-le pour voir les cartes.',
+  '{n} Blackmagic card on the PCI bus, driver not loaded': '{n} carte Blackmagic sur le bus PCI, pilote non chargé',
+  '{n} Blackmagic cards on the PCI bus, driver not loaded': '{n} cartes Blackmagic sur le bus PCI, pilote non chargé',
+  'The blackmagic_io module did not load. With Secure Boot on, enrol the MOK key at boot; after a kernel update, reinstall Desktop Video so its module is rebuilt.':
+    "Le module blackmagic_io ne s'est pas chargé. Avec Secure Boot actif, enrôlez la clé MOK au démarrage ; après une mise à jour du noyau, réinstallez Desktop Video pour reconstruire son module.",
+  'Install Blackmagic Desktop Video (the installer can set it up), then restart the Core.': "Installez Blackmagic Desktop Video (l'installateur sait le faire), puis redémarrez le Core.",
+  'No Blackmagic card on the PCI bus': 'Aucune carte Blackmagic sur le bus PCI',
+  'The server does not see the card. In a virtual machine, pass it through (PCI passthrough, all functions of the device); otherwise check its seating and power.':
+    "Le serveur ne voit pas la carte. Dans une machine virtuelle, donnez-la-lui (PCI passthrough, toutes les fonctions du périphérique) ; sinon vérifiez qu'elle est bien enfichée et alimentée.",
+  'More in the FAQ': 'Plus de détails dans la FAQ',
   'No DeckLink card: Blackmagic Desktop Video is not installed (the installer can set it up).': 'Aucune carte DeckLink : Blackmagic Desktop Video n’est pas installé (l’installateur peut le mettre en place).',
   Forget: 'Oublier',
   '{model} is not seen any more (removed, or Desktop Video stopped). Its settings are kept.': '{model} n’est plus vue (retirée, ou Desktop Video arrêté). Ses réglages sont gardés.',

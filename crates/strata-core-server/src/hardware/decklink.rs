@@ -550,15 +550,112 @@ static DETECTED: std::sync::Mutex<Option<(std::time::Instant, Detected)>> = std:
 /// Forgets what was seen (a card switched to another profile).
 pub fn forget() {
     *DETECTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *DIAGNOSIS.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn detect_now() -> (Vec<DetectedCard>, Option<String>, bool) {
     if let Some(models) = fake_models() {
         return (group(&fake_devices(&models)), Some("14.2".into()), true);
     }
-    let devices = strata_decklink::device_infos().unwrap_or_default();
+    let devices = strata_decklink::device_infos();
+    LOADED.store(devices.is_ok(), std::sync::atomic::Ordering::Relaxed);
+    let devices = devices.unwrap_or_default();
     let version = if devices.is_empty() { None } else { strata_decklink::runtime_version() };
     (group(&devices), version, false)
+}
+
+/// La bibliothèque Desktop Video a répondu à la dernière recherche des cartes. Elle n'est chargée
+/// qu'une fois par processus : installée après le démarrage du Core, elle ne répond qu'après son
+/// redémarrage.
+static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ce qui empêche des cartes de se montrer : vues sur le bus PCI, par le module du pilote, et
+/// l'état de leur firmware.
+#[derive(Serialize, Clone, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnosis {
+    /// Les cartes Blackmagic sur le bus PCI (fabricant 0xbdbd).
+    pub pci: usize,
+    /// Les périphériques du module `blackmagic_io` (`/dev/blackmagic/io*`).
+    pub nodes: usize,
+    /// La bibliothèque Desktop Video répond dans ce processus.
+    pub loaded: bool,
+    /// Ce que dit `BlackmagicFirmwareUpdater status`.
+    pub firmware: Vec<Firmware>,
+}
+
+#[derive(Serialize, Clone, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Firmware {
+    pub index: u32,
+    pub device: String,
+    pub model: String,
+    pub version: String,
+    /// `OK`, `PLEASE_UPDATE`…
+    pub status: String,
+}
+
+impl Firmware {
+    pub fn outdated(&self) -> bool {
+        self.status != "OK"
+    }
+}
+
+/// Une ligne de `BlackmagicFirmwareUpdater status` :
+/// `0:\t/dev/blackmagic/io0 [DeckLink 8K Pro]\t0x65\tPLEASE_UPDATE`.
+pub fn parse_firmware_line(line: &str) -> Option<Firmware> {
+    let (index, rest) = line.trim().split_once(':')?;
+    let index = index.trim().parse().ok()?;
+    let (device, rest) = rest.trim().split_once(char::is_whitespace)?;
+    let (model, rest) = match rest.trim().strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((m, r)) => (m.trim().to_string(), r),
+        None => (String::new(), rest),
+    };
+    let mut words = rest.split_whitespace();
+    let version = words.next()?.to_string();
+    let status = words.last()?.to_string();
+    Some(Firmware { index, device: device.to_string(), model, version, status })
+}
+
+fn count_pci() -> usize {
+    std::fs::read_dir("/sys/bus/pci/devices")
+        .map(|d| d.flatten().filter(|e| std::fs::read_to_string(e.path().join("vendor")).is_ok_and(|v| v.trim() == "0xbdbd")).count())
+        .unwrap_or(0)
+}
+
+fn count_nodes() -> usize {
+    std::fs::read_dir("/dev/blackmagic").map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("io")).count()).unwrap_or(0)
+}
+
+fn firmware_status() -> Vec<Firmware> {
+    let Ok(out) = std::process::Command::new("BlackmagicFirmwareUpdater").arg("status").stdin(std::process::Stdio::null()).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(parse_firmware_line).collect()
+}
+
+static DIAGNOSIS: std::sync::Mutex<Option<(std::time::Instant, Diagnosis)>> = std::sync::Mutex::new(None);
+
+/// Le diagnostic, gardé 30 s (l'outil du firmware interroge chaque carte).
+pub fn diagnose() -> Diagnosis {
+    if fake_models().is_some() {
+        return Diagnosis { loaded: true, ..Default::default() };
+    }
+    let mut cache = DIAGNOSIS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, d)) = cache.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(30) {
+            return Diagnosis { loaded: LOADED.load(std::sync::atomic::Ordering::Relaxed), ..d.clone() };
+        }
+    }
+    let nodes = count_nodes();
+    let d = Diagnosis {
+        pci: count_pci(),
+        nodes,
+        loaded: LOADED.load(std::sync::atomic::Ordering::Relaxed),
+        firmware: if nodes > 0 { firmware_status() } else { Vec::new() },
+    };
+    *cache = Some((std::time::Instant::now(), d.clone()));
+    d
 }
 
 /// Switches a card to a profile (`2dhd` : every connector on its own ; `1dfd` : full-duplex pairs,
@@ -598,6 +695,17 @@ fn set_card_profile_now(card: &DetectedCard, profile: &str, simulated: bool) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn firmware_status_lines() {
+        let f = parse_firmware_line("0:\t/dev/blackmagic/io0 [DeckLink 8K Pro]\t0x65\tPLEASE_UPDATE").unwrap();
+        assert_eq!((f.index, f.device.as_str(), f.model.as_str(), f.version.as_str()), (0, "/dev/blackmagic/io0", "DeckLink 8K Pro", "0x65"));
+        assert!(f.outdated());
+        let f = parse_firmware_line("3: /dev/blackmagic/io3 [DeckLink Duo 2] 0x0b OK").unwrap();
+        assert_eq!((f.index, f.model.as_str()), (3, "DeckLink Duo 2"));
+        assert!(!f.outdated());
+        assert_eq!(parse_firmware_line("No Blackmagic Design devices were found."), None);
+        assert_eq!(parse_firmware_line("1:\t/dev/blackmagic/io1 [DeckLink 8K Pro]\t0x65"), None);
+    }
 
     #[test]
     fn a_full_duplex_pair_has_one_input_and_its_output() {

@@ -140,6 +140,8 @@ struct App {
     cards: usize,
     dv_installed: Option<String>,
     last_scan: Instant,
+    /// Les cartes Blackmagic dont le firmware attend une mise à jour (indice, modèle).
+    firmware: Vec<(u32, String)>,
     ndi_present: Option<PathBuf>,
     ndi_fetching: bool,
     ndi_sdk: Option<ndi::Sdk>,
@@ -220,6 +222,7 @@ fn new_app(args: Args) -> App {
         cards: checks::blackmagic_cards(),
         dv_installed: checks::desktop_video(),
         last_scan: Instant::now(),
+        firmware: checks::blackmagic_firmware(),
         ndi_present: checks::ndi(),
         ndi_fetching: false,
         ndi_sdk: None,
@@ -358,7 +361,10 @@ impl App {
                 Event::Progress(i, m) => self.states[i] = StepState::Running(m),
                 Event::Done(i, Ok(m)) => self.states[i] = StepState::Done(m),
                 Event::Done(i, Err(e)) => self.states[i] = StepState::Failed(e),
-                Event::End(ok) => self.result = Some(ok),
+                Event::End(ok) => {
+                    self.result = Some(ok);
+                    self.firmware = checks::blackmagic_firmware();
+                }
             },
         }
     }
@@ -877,6 +883,12 @@ fn draw(f: &mut Frame, app: &App) {
             if app.secure_boot {
                 sub.push_str(" Secure Boot est actif : au redémarrage, enrôlez la clé MOK.");
             }
+            if !app.firmware.is_empty() {
+                sub.push_str(&format!(
+                    " {} carte(s) attendent une mise à jour du firmware : elles restent invisibles jusque-là (voir la fin de l'installation).",
+                    app.firmware.len()
+                ));
+            }
             let r = heading(f, body, "Le pilote des cartes Blackmagic", &sub);
             choices(
                 f,
@@ -1196,6 +1208,11 @@ fn draw_end(f: &mut Frame, body: Rect, app: &App) {
         }
         if app.plan.nvidia {
             todo.push("Redémarrer le serveur pour charger le pilote NVIDIA.".into());
+        }
+        for (i, model) in &app.firmware {
+            todo.push(format!(
+                "{model} : firmware à mettre à jour (sudo BlackmagicFirmwareUpdater update {i}), puis éteindre complètement le serveur et le rallumer."
+            ));
         }
         if app.secure_boot && (app.plan.desktop_video.is_some() || app.plan.nvidia) {
             todo.push("Secure Boot : au redémarrage, enrôler la clé MOK (écran « Perform MOK management »).".into());

@@ -32,6 +32,8 @@ empreinte et le lance. Un écran plein terminal, au clavier :
 
 Journal complet : `/var/log/strata-install.log`.
 
+Une carte qui n'apparaît pas, un pilote qui ne se charge pas : voir la [FAQ](FAQ.md).
+
 ## Dans une machine virtuelle (Proxmox, VMware…)
 
 Le Core tourne dans une machine virtuelle, à ces conditions :
@@ -53,6 +55,9 @@ Le Core tourne dans une machine virtuelle, à ces conditions :
 L'installateur le vérifie (ligne *Instructions* : il prévient s'il manque AVX2 dans une VM). Si
 une bibliothèque plante malgré tout (instruction absente), le Core démarre sans elle et un bandeau
 dit quelles fonctions manquent.
+
+Des cartes DeckLink dans une VM qui n'apparaissent pas (passthrough, firmware à mettre à jour) :
+voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 
 ## Ce qui est posé
 

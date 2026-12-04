@@ -40,7 +40,7 @@ L'installateur s'ouvre dans le terminal et guide pas à pas :
 
 À la fin, il affiche l'adresse du cockpit, par exemple `http://strata01.regie.exemple.fr`, et ce qui reste à faire (enregistrement DNS, redémarrage pour un pilote).
 
-Sans écran, pour automatiser, et ce qui est posé sur le serveur : [docs/INSTALLATION.md](docs/INSTALLATION.md).
+Sans écran, pour automatiser, et ce qui est posé sur le serveur : [docs/INSTALLATION.md](docs/INSTALLATION.md). Les problèmes courants (carte DeckLink invisible, firmware, VM) : [docs/FAQ.md](docs/FAQ.md).
 
 ## Après l'installation
 
