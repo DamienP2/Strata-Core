@@ -547,7 +547,15 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
     cfg.check(&cards)?;
     strata_core::files::write_json(&HardwareConfig::path(&s.data_dir), &cfg, false).map_err(|e| format!("cannot save the hardware settings: {e}"))?;
     saved.save(&s.data_dir);
-    tracing::info!("NMOS: {} {} activated", if e.sender { "sender" } else { "receiver" }, e.flow.name);
+    let now = cfg.flows.iter().find(|f| f.id == e.flow.id);
+    tracing::info!(
+        "NMOS: {} {} activated ({}, {} → {})",
+        if e.sender { "sender" } else { "receiver" },
+        e.flow.name,
+        if now.is_some_and(|f| f.enabled) { "on" } else { "off" },
+        now.map_or(String::new(), |f| f.format.clone()),
+        now.map_or(String::new(), |f| f.red.to_string())
+    );
     crate::hardware::reconcile_inputs(s);
     Ok(())
 }

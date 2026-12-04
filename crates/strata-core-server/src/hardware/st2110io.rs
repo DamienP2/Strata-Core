@@ -581,11 +581,15 @@ impl Engine {
         let stopping: Vec<FlowRun> = gone.iter().filter_map(|id| r.flows.remove(id)).collect();
         for f in &stopping {
             f.stop.store(true, Ordering::Relaxed);
+            if plan.flows.iter().any(|p| p.id == f.plan.id && *p != f.plan) {
+                tracing::info!("ST 2110 {}: settings changed, restarting it", f.plan.name);
+            }
         }
         for f in stopping {
             let _ = f.thread.join();
-            // Un flux relancé garde son état (son erreur reste visible jusqu'à ce qu'il reparte).
-            if !plan.flows.iter().any(|p| p.id == f.plan.id) {
+            // Un flux relancé sur une erreur garde son état (son erreur reste visible jusqu'à ce
+            // qu'il reparte) ; retiré ou changé (une route NMOS), il repart de compteurs neufs.
+            if !plan.flows.iter().any(|p| p.id == f.plan.id && *p == f.plan) {
                 self.status.lock().unwrap().remove(&f.plan.id);
             }
         }
@@ -980,6 +984,15 @@ fn format_name(v: &strata_mtl::Video) -> String {
     format!("{}{}{}", v.height, if v.interlaced { 'i' } else { 'p' }, if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r}") })
 }
 
+/// Les pattes d'un flux, pour le journal (« 239.1.1.1:5004 depuis 10.0.0.5 sur le port 1 »).
+fn legs_text(f: &FlowPlan) -> String {
+    f.legs
+        .iter()
+        .map(|(port, ip, udp, src)| format!("{ip}:{udp}{} on media port {}", src.map(|s| format!(" from {s}")).unwrap_or_default(), port + 1))
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
 fn legs(f: &FlowPlan) -> Vec<Leg> {
     f.legs.iter().map(|&(port, ip, udp, source)| Leg { port, ip, udp, source }).collect()
 }
@@ -1001,6 +1014,9 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
     let id = strata_mxl::flow_id(&format!("2110/{}", f.id));
     let mut w = mxl.video_writer(id, &f.name, &mxl_video(video))?;
     set(&|s| s.format = Some(format_name(video)));
+    tracing::info!("ST 2110 {}: receiving {} (PT {}) from {}", f.name, format_name(video), f.payload_type, legs_text(f));
+    let started = Instant::now();
+    let mut told = false;
     let mut last = Instant::now();
     let (mut frames, mut incomplete, mut skipped) = (0u64, 0u64, 0u64);
     let mut clock = RtpTime::new(90_000);
@@ -1032,6 +1048,20 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
         };
         if last.elapsed() >= Duration::from_secs(1) || !got {
             let st = rx.counters();
+            // Aucune image au bout de 10 s : ce que MTL a vu, dans le journal (une fois).
+            if !told && frames == 0 && started.elapsed() >= Duration::from_secs(10) {
+                told = true;
+                tracing::warn!(
+                    "ST 2110 {}: no picture after 10 s: {} packets received, {} lost, {} of another size, {} interlaced/progressive mixed up, {} of another sender or payload type, {} incomplete pictures",
+                    f.name,
+                    st.received,
+                    st.lost,
+                    st.wrong_len,
+                    st.wrong_interlace,
+                    st.wrong_ssrc + st.wrong_pt,
+                    st.frames_incomplete.max(incomplete)
+                );
+            }
             let (late, range) = (clock.late_us(), clock.take_range_us());
             set(&|s| {
                 s.state = if got { IoState::Running } else { IoState::Idle };
