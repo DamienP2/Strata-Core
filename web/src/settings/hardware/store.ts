@@ -113,6 +113,8 @@ export interface Flow {
   setAt?: number;
   /** Reçu : le nom de l'émetteur branché (la ligne `s=` de son SDP). */
   sender?: string;
+  /** Envoyé : un flux du serveur envoyé à la place de celui d'une appli (vide : l'appli). */
+  feed?: string;
 }
 
 export type Role = 'management' | 'ndi' | 'media1' | 'media2' | 'ptp';

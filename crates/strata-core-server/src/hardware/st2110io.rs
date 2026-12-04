@@ -160,6 +160,8 @@ struct Plan {
 struct FlowPlan {
     id: String,
     name: String,
+    /// Envoyé : le flux MXL lu (celui de l'appli, `2110/<id>`, ou un flux du serveur).
+    mxl: String,
     input: bool,
     legs: Vec<(usize, Ipv4Addr, u16, Option<Ipv4Addr>)>,
     payload_type: u8,
@@ -371,6 +373,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     }
     let mut flows = Vec::new();
     let mut bad = Vec::new();
+    let sent = cfg.send_flows();
     // 80 ms (deux images à 25 images/s) : le temps qu'une image et son son soient écrits par
     // l'appli avant de partir. Le même pour tous les flux, pour qu'image et son restent calés.
     let lead_ns = 80_000_000u64;
@@ -466,6 +469,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
         flows.push(FlowPlan {
             id: f.id.clone(),
             name: f.name.clone(),
+            mxl: sent.get(&f.id).cloned().unwrap_or_else(|| format!("2110/{}", f.id)),
             input: f.direction == Direction::Input,
             legs,
             payload_type: f.pt(),
@@ -780,14 +784,15 @@ fn receive_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop
     Ok(())
 }
 
-/// Son envoyé : flux audio MXL `2110/<flux>` (écrit par l'appli) → MTL ; du silence sans lui.
+/// Son envoyé : flux audio MXL `2110/<flux>` (écrit par l'appli) ou celui du flux du serveur réglé
+/// (`FlowPlan::mxl`) → MTL ; du silence sans lui.
 /// MTL cadence l'envoi (un bloc de 10 ms libre à la fois).
 fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     // Chaque bloc part à l'instant de son horodatage (son instant dans MXL + l'avance).
     let tx = mtl.atx(&f.name, &legs(f), f.payload_type, a, Some(f.ipmx.as_ref().map_or(0, |p| p.ssrc)))?;
     // IPMX : un rapport RTCP par bloc de 10 ms (TR-10-1 § 8.10.1).
     let mut clock = TxClock::open(f, mxl, a.frame_ms as u64 * 1_000_000, 48_000);
-    let id = strata_mxl::flow_id(&format!("2110/{}", f.id));
+    let id = crate::sources::flow_of(&f.mxl);
     set(&|s| s.format = Some(audio_name(a)));
     let n = tx.frame_samples();
     let ch = a.channels as usize;
@@ -915,7 +920,7 @@ fn receive_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop:
 /// image (par trame en entrelacé), vide sans elle. MTL cadence l'envoi.
 fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let tx = mtl.dtx(&f.name, &legs(f), f.payload_type, v)?;
-    let id = strata_mxl::flow_id(&format!("2110/{}", f.id));
+    let id = crate::sources::flow_of(&f.mxl);
     set(&|s| s.format = Some(format!("ANC · {}", format_name(v))));
     let mut reader: Option<strata_mxl::DataReader> = None;
     let (mut blocks, mut heard) = (0u64, 0u64);
@@ -1093,7 +1098,8 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
     Ok(())
 }
 
-/// Envoyé : flux MXL `2110/<flux>` (écrit par l'appli) → MTL ; du noir quand rien n'arrive.
+/// Envoyé : flux MXL `2110/<flux>` (écrit par l'appli) ou celui du flux du serveur réglé
+/// (`FlowPlan::mxl`) → MTL ; du noir quand rien n'arrive.
 fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     // JPEG XS : l'image v210 est convertie et codée par le greffon en l'envoyant.
     let mut tx: Box<dyn strata_mtl::VideoTx> = match f.jpegxs {
@@ -1109,7 +1115,7 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
     let step = if video.interlaced { 2 } else { 1 };
     let mut next_g: Option<u64> = None;
     let mut cur_g = 0u64;
-    let id = strata_mxl::flow_id(&format!("2110/{}", f.id));
+    let id = crate::sources::flow_of(&f.mxl);
     let v = *video;
     set(&|s| s.format = Some(format_name(&v)));
     let stride = strata_mxl::v210_stride(v.width);

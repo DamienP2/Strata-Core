@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
-import { ApiError } from '../../api';
+import { api, ApiError } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
 import { HwSaveBar, useHardware } from './common';
@@ -18,6 +18,7 @@ import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { FlowCard, FlowGrid, FlowLine } from '../FlowCard';
 import { RxDiag } from './RxDiag';
+import { DestUse, type SourceChoice } from './Dest';
 import { SourceSwitch, useSource } from '../SourceIdentity';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
@@ -49,6 +50,8 @@ interface FlowsState {
   io?: { active: boolean; problem?: string | null };
   /** La révision des réglages : change quand NMOS (ou un autre) les écrit. */
   revision?: string;
+  /** Ce qu'un flux envoyé peut envoyer au lieu du flux d'une appli : les flux du serveur. */
+  sources?: SourceChoice[];
 }
 
 interface ClockState {
@@ -208,6 +211,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'addresses' |
               house={house}
               ioOf={ioOf}
               senderOf={(id) => io?.flows.find((x) => x.id === id)}
+              sources={io?.sources ?? []}
               nmosOn={draft.nmos?.enabled ?? false}
               onEdit={(add) => setEditing({ dir: tab, group: g.id, add })}
               onDelete={() => void remove(g.id, g.flows[0].name)}
@@ -262,6 +266,7 @@ function GroupCard({
   house,
   ioOf,
   senderOf,
+  sources,
   nmosOn,
   onEdit,
   onDelete,
@@ -276,6 +281,8 @@ function GroupCard({
   ioOf: (id: string) => FlowIo | null;
   /** Un flux envoyé : l'appli qui écrit son flux MXL. */
   senderOf: (id: string) => { sending?: boolean; appName?: string | null } | undefined;
+  /** Un flux envoyé : les flux du serveur qu'il peut envoyer à la place de celui d'une appli. */
+  sources: SourceChoice[];
   nmosOn: boolean;
   onEdit: (add?: Flow['essence']) => void;
   onDelete: () => void;
@@ -313,6 +320,16 @@ function GroupCard({
   const audios = flows.filter((f) => f.essence === 'audio').length;
   const meta = [video ? (vio?.format || formatOf(video, house)) : t('no video'), audios ? tn(audios, '{n} audio', '{n} audios') : t('no audio'), has('data') ? 'ANC' : null].filter(Boolean).join(' · ');
   const sender = input ? undefined : senderOf(video?.id ?? head.id);
+  // Envoyé : le flux d'une appli, ou un flux du serveur choisi ici (comme une sortie SDI).
+  const feed = flows.find((f) => f.feed)?.feed ?? '';
+  const [picking, setPicking] = useState(false);
+  const setFeed = async (source: string) => {
+    try {
+      await api('PUT', `/api/hardware/flows/${encodeURIComponent(head.id)}/feed`, { source });
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
   return (
     <FlowCard
       pic={
@@ -356,7 +373,23 @@ function GroupCard({
       {input ? (
         waiting && <FlowLine label={t('Connection')}>{nmosOn ? t('by NMOS or here') : t('to connect')}</FlowLine>
       ) : (
-        <FlowLine label={t('Sends')}>{sender?.sending ? sender.appName || t('an app') : t('Black and silence')}</FlowLine>
+        <>
+          <DestUse
+            mode={feed || picking ? 'source' : 'app'}
+            held={[]}
+            onMode={(m) => {
+              setPicking(m === 'source');
+              if (m === 'app' && feed) void setFeed('');
+            }}
+            source={feed}
+            sources={sources.filter((x) => !flows.some((f) => x.flow === `2110/${f.id}`))}
+            onSource={(v) => {
+              setPicking(false);
+              void setFeed(v);
+            }}
+          />
+          {!feed && !picking && <FlowLine label={t('Sends')}>{sender?.sending ? sender.appName || t('an app') : t('Black and silence')}</FlowLine>}
+        </>
       )}
       <div className="core-ess-lines">
         {flows.map((f, i) => (

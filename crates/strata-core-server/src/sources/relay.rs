@@ -397,9 +397,14 @@ pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u
     // L'image, deux fois : telle quelle (4:2:0, entrelacement gardé) et en aperçu.
     let full = if v.interlaced { "setfield=tff,format=yuv420p" } else { "format=yuv420p" };
     // Un 1080i : l'aperçu prend une seule trame (déjà 540 lignes) au lieu de désentrelacer
-    // l'image entière pour la réduire ensuite (deux fois moins de calcul). En SD, désentrelacée.
-    let preview =
-        if v.interlaced && v.height >= 1000 { PROXY_VIDEO.replacen("yadif=deint=interlaced,", "setfield=tff,field=top,", 1) } else { PROXY_VIDEO.to_string() };
+    // l'image entière pour la réduire ensuite (deux fois moins de calcul), ramenée à sa largeur
+    // (960 × 540, pixels carrés : sinon une appli qui ignore le rapport des pixels l'écrase). En
+    // SD, désentrelacée.
+    let preview = if v.interlaced && v.height >= 1000 {
+        PROXY_VIDEO.replacen("yadif=deint=interlaced,", "setfield=tff,field=top,scale=iw/2:ih,setsar=1,", 1)
+    } else {
+        PROXY_VIDEO.to_string()
+    };
     let mut graph = vec![format!("[0:v]split=2[m][p];[m]{full}[mv];[p]{preview}[pv]")];
     // Le son : chaque paire une piste (un canal seul : une piste), pour le flux et pour l'aperçu ;
     // la première piste de l'aperçu est écoutée (silence).
@@ -813,7 +818,7 @@ mod tests {
         assert!(a.starts_with("-probesize 32 -analyzeduration 0 -thread_queue_size 64 -f v210 -video_size 1920x1080 -framerate 25/1 -i pipe:0"), "{a}");
         // L'image deux fois : entrelacée telle quelle, et l'aperçu en 540p (une trame du 1080i), surveillé.
         assert!(
-            a.contains("[0:v]split=2[m][p];[m]setfield=tff,format=yuv420p[mv];[p]setfield=tff,field=top,scale=-2:'min(540,ih)',format=yuv420p,blackdetect="),
+            a.contains("[0:v]split=2[m][p];[m]setfield=tff,format=yuv420p[mv];[p]setfield=tff,field=top,scale=iw/2:ih,setsar=1,scale=-2:'min(540,ih)',format=yuv420p,blackdetect="),
             "{a}"
         );
         // Deux paires : deux pistes dans chaque sortie ; la première de l'aperçu est écoutée.

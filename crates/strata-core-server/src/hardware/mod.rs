@@ -295,9 +295,23 @@ pub struct Flow {
     /// Reçu : le nom de l'émetteur branché (la ligne `s=` de son SDP, par NMOS ou un SDP importé).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sender: String,
+    /// Envoyé : un flux du serveur envoyé à la place de celui d'une appli (comme une sortie SDI :
+    /// `pattern/<id>`, `sdi/<carte>/<n>`, `stream-in/<id>`, `2110/<flux reçu>`) ; vide : le flux
+    /// `2110/<flux>` qu'une appli écrit. Le même sur toutes les essences du flux.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feed: String,
 }
 
 impl Flow {
+    /// Le flux (vidéo, son ou ANC) auquel il appartient : son groupe, sinon lui-même.
+    pub fn group_key(&self) -> &str {
+        if self.group.is_empty() {
+            &self.id
+        } else {
+            &self.group
+        }
+    }
+
     /// Sa norme : « 2110-20 » (vidéo), « 2110-22 » (JPEG XS), « 2110-30 » (son), « 2110-40 » (ANC).
     pub fn standard(&self) -> &'static str {
         match self.essence {
@@ -306,6 +320,57 @@ impl Flow {
             Essence::Audio => "2110-30",
             Essence::Data => "2110-40",
         }
+    }
+}
+
+impl HardwareConfig {
+    /// Les flux MXL que lit chaque essence d'un flux envoyé : par id, le nom du flux MXL. Celui
+    /// de l'appli (`2110/<id>`), ou, le flux réglé sur un flux du serveur, son image, ses sons
+    /// (dans l'ordre : le premier son de la source sur le premier son envoyé…) ; l'ANC reste
+    /// celui de l'appli.
+    pub fn send_flows(&self) -> std::collections::HashMap<String, String> {
+        let mut m = std::collections::HashMap::new();
+        for f in self.flows.iter().filter(|f| f.direction == Direction::Output) {
+            m.insert(f.id.clone(), format!("2110/{}", f.id));
+        }
+        let mut groups: Vec<&str> = self.flows.iter().filter(|f| f.direction == Direction::Output).map(Flow::group_key).collect();
+        groups.dedup();
+        for g in groups {
+            let members: Vec<&Flow> = self.flows.iter().filter(|f| f.direction == Direction::Output && f.group_key() == g).collect();
+            let Some(feed) = members.iter().map(|f| f.feed.trim()).find(|x| !x.is_empty()) else { continue };
+            let sounds = self.feed_sounds(feed);
+            let mut k = 0;
+            for f in members {
+                match f.essence {
+                    Essence::Video => {
+                        m.insert(f.id.clone(), feed.to_string());
+                    }
+                    Essence::Audio => {
+                        // Plus de sons envoyés que la source n'en a : du silence.
+                        m.insert(f.id.clone(), sounds.get(k).cloned().unwrap_or_else(|| format!("{feed}/no-sound/{k}")));
+                        k += 1;
+                    }
+                    Essence::Data => {}
+                }
+            }
+        }
+        m
+    }
+
+    /// Les flux son MXL d'un flux du serveur : ceux de son groupe pour un flux ST 2110 reçu, sinon
+    /// `<flux>/audio`.
+    fn feed_sounds(&self, feed: &str) -> Vec<String> {
+        if let Some(id) = feed.strip_prefix("2110/") {
+            if let Some(v) = self.flows.iter().find(|f| f.id == id && f.direction == Direction::Input) {
+                return self
+                    .flows
+                    .iter()
+                    .filter(|f| f.direction == Direction::Input && f.essence == Essence::Audio && f.group_key() == v.group_key())
+                    .map(|f| format!("2110/{}", f.id))
+                    .collect();
+            }
+        }
+        vec![crate::streams::audio_of(feed)]
     }
 }
 
@@ -336,6 +401,7 @@ impl Default for Flow {
             set_by: String::new(),
             set_at: 0,
             sender: String::new(),
+            feed: String::new(),
         }
     }
 }
@@ -885,6 +951,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/outputs", get(outputs))
         .route("/api/hardware/outputs/{card}/{n}/preview.jpg", get(output_preview))
         .route("/api/hardware/outputs/{card}/{n}/source", axum::routing::put(set_output_source))
+        .route("/api/hardware/flows/{id}/feed", axum::routing::put(set_flow_feed))
         .route("/api/hardware/sdi/{card}/reference", get(card_reference))
         .route("/api/hardware/flows", get(flows))
         .route("/api/hardware/nmos", get(nmos_status))
@@ -1215,6 +1282,49 @@ async fn set_output_source(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Ce qu'envoie un flux ST 2110 (toutes ses essences) : le flux d'une appli, ou un flux du serveur
+/// (comme une sortie SDI).
+async fn set_flow_feed(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    Json(o): Json<OutputSource>,
+) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let source = o.source.trim().to_string();
+    if source.len() > 200 || !source.chars().all(|c| c.is_ascii_alphanumeric() || "-_/:.".contains(c)) {
+        return Err(bad("bad source"));
+    }
+    let s2 = s.clone();
+    blocking(move || {
+        let _w = write_lock();
+        let mut cfg = HardwareConfig::load(&s2.data_dir);
+        let group = cfg
+            .flows
+            .iter()
+            .find(|f| f.id == id && f.direction == Direction::Output)
+            .map(|f| f.group_key().to_string())
+            .ok_or_else(|| bad("no such sent flow"))?;
+        // Lui-même : il s'enverrait ce qu'il envoie.
+        if cfg.flows.iter().any(|f| f.group_key() == group && f.direction == Direction::Output && source == format!("2110/{}", f.id)) {
+            return Err(bad("a flow cannot send itself"));
+        }
+        let mut name = String::new();
+        for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Output && f.group_key() == group) {
+            f.feed = source.clone();
+            name = f.name.clone();
+        }
+        strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false).map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
+        drop(_w);
+        let what = if source.is_empty() { "the flow of the apps".to_string() } else { source.clone() };
+        tracing::info!("ST 2110 {name} sends {what} (set by {})", me.username);
+        reconcile_inputs(&s2);
+        Ok::<_, (StatusCode, String)>(())
+    })
+    .await??;
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Les sorties SDI réglées sur les cartes présentes, et ce que les applis y envoient.
 async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
@@ -1335,6 +1445,9 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
     let s2 = s.clone();
     let v = blocking(move || {
         let cfg = HardwareConfig::load(&s2.data_dir);
+        // Ce que lit chaque flux envoyé : le flux de l'appli, ou le flux du serveur réglé.
+        let sent = cfg.send_flows();
+        let read = |f: &Flow| crate::sources::flow_of(sent.get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
         let list: Vec<Value> = cfg
             .flows
             .iter()
@@ -1343,7 +1456,7 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
                     // Tenu par le Core (MTL) : ce qui arrive ou part vraiment.
                     _ if s2.st2110.active() => json!({ "io": s2.st2110.status_of(&f.id) }),
                     Direction::Output => match mxl_of(&s2) {
-                        Some(m) => published_mxl(&m, out_flow(&format!("2110/{}", f.id))),
+                        Some(m) => published_mxl(&m, read(f)),
                         None => published(&strata_share::flow_path(&f.id), &s2),
                     },
                     Direction::Input => json!({ "reception": s2.previews.flow_status(&flow_key(&cfg, f)) }),
@@ -1351,7 +1464,7 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
                 // Un flux envoyé : l'appli qui écrit son flux MXL, même quand MTL l'envoie.
                 if f.direction == Direction::Output && s2.st2110.active() {
                     if let Some(m) = mxl_of(&s2) {
-                        if let Value::Object(extra) = published_mxl(&m, out_flow(&format!("2110/{}", f.id))) {
+                        if let Value::Object(extra) = published_mxl(&m, read(f)) {
                             for (k, x) in extra {
                                 v[k] = x;
                             }
@@ -1362,8 +1475,10 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
                 v
             })
             .collect();
-        // La révision : la page relit les réglages quand NMOS (ou un autre) les a changés.
-        json!({ "flows": list, "revision": revision(&s2.data_dir), "io": { "active": s2.st2110.active(), "problem": s2.st2110.problem() } })
+        // Ce qu'un flux envoyé peut envoyer au lieu du flux d'une appli : les flux du serveur. La
+        // révision : la page relit les réglages quand NMOS (ou un autre) les a changés.
+        let sources = crate::streams::api::sources(&s2, &crate::streams::StreamsConfig::load(&s2.data_dir));
+        json!({ "flows": list, "sources": sources, "revision": revision(&s2.data_dir), "io": { "active": s2.st2110.active(), "problem": s2.st2110.problem() } })
     })
     .await?;
     Ok(Json(v))
@@ -1380,14 +1495,16 @@ async fn flow_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, Url
             return Err("only video flows have a picture".to_string());
         }
         let key = flow_key(&cfg, f);
-        // Le Core tient le flux (MTL) : son flux MXL, reçu ou écrit par l'appli.
+        // Ce qu'il lit : son flux MXL (reçu, ou écrit par l'appli), ou le flux du serveur envoyé.
+        let read = crate::sources::flow_of(cfg.send_flows().get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
+        // Le Core tient le flux (MTL) : ce flux MXL.
         if let (true, Some(mxl)) = (s2.st2110.active(), mxl_of(&s2)) {
-            let key = format!("{key}/mxl");
-            return s2.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: out_flow(&format!("2110/{}", f.id)), reader: None });
+            let key = format!("{key}/mxl/{read}");
+            return s2.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: read, reader: None });
         }
         match f.direction {
             Direction::Output => s2.previews.jpeg(&key, || match mxl_of(&s2) {
-                Some(mxl) => preview::Feed::Mxl { mxl, id: out_flow(&format!("2110/{}", f.id)), reader: None },
+                Some(mxl) => preview::Feed::Mxl { mxl, id: read, reader: None },
                 None => preview::Feed::share(strata_share::flow_path(&f.id)),
             }),
             Direction::Input => {
@@ -2041,6 +2158,38 @@ async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAd
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sent_flow_reads_the_server_flow_it_is_set_to() {
+        let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow { id: id.into(), direction: dir, essence, group: group.into(), ..Default::default() };
+        let mut flows = vec![
+            f("cam", Direction::Input, Essence::Video, "cam"),
+            f("cam-a1", Direction::Input, Essence::Audio, "cam"),
+            f("cam-a2", Direction::Input, Essence::Audio, "cam"),
+            f("pgm", Direction::Output, Essence::Video, "pgm"),
+            f("pgm-a", Direction::Output, Essence::Audio, "pgm"),
+            f("pgm-a2", Direction::Output, Essence::Audio, "pgm"),
+            f("pgm-a3", Direction::Output, Essence::Audio, "pgm"),
+            f("pgm-anc", Direction::Output, Essence::Data, "pgm"),
+            f("app", Direction::Output, Essence::Video, "app"),
+        ];
+        for x in flows.iter_mut().filter(|x| x.group == "pgm") {
+            x.feed = "2110/cam".into();
+        }
+        let hw = HardwareConfig { flows: flows.clone(), ..Default::default() };
+        let m = hw.send_flows();
+        assert_eq!(m["pgm"], "2110/cam");
+        assert_eq!((m["pgm-a"].as_str(), m["pgm-a2"].as_str()), ("2110/cam-a1", "2110/cam-a2"));
+        assert!(m["pgm-a3"].contains("no-sound"), "more sounds than the source has: silence");
+        assert_eq!(m["pgm-anc"], "2110/pgm-anc");
+        assert_eq!(m["app"], "2110/app");
+        // Une mire : son son est `<flux>/audio`.
+        for x in flows.iter_mut().filter(|x| x.group == "pgm") {
+            x.feed = "pattern/bars".into();
+        }
+        let m = HardwareConfig { flows, ..Default::default() }.send_flows();
+        assert_eq!((m["pgm"].as_str(), m["pgm-a"].as_str()), ("pattern/bars", "pattern/bars/audio"));
+    }
+
     use super::*;
 
     #[test]
