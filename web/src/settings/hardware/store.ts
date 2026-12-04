@@ -217,7 +217,7 @@ export interface PtpSettings {
 
 /** Une étape de la mise en place de l'heure (chrony, ptp4l). */
 export interface ApplyStep {
-  what: 'chrony' | 'ptp4l' | 'unit' | 'restartChrony' | 'startPtp4l' | 'stopPtp4l';
+  what: 'chrony' | 'ptp4l' | 'unit' | 'phc2sys' | 'restartChrony' | 'startPtp4l' | 'stopPtp4l';
   ok: boolean;
   message?: string | null;
 }

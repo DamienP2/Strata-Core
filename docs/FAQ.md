@@ -10,6 +10,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
   - [Le pilote est installé mais le Core ne voit rien](#le-pilote-est-installé-mais-le-core-ne-voit-rien)
   - [Le module blackmagic_io ne se charge pas](#le-module-blackmagic_io-ne-se-charge-pas)
   - [Dans une VM Proxmox](#dans-une-vm-proxmox)
+- [PTP : pertes de paquets au démarrage](#ptp--pertes-de-paquets-au-démarrage)
 - [Machine virtuelle : AVX2 absent](#machine-virtuelle--avx2-absent)
 - [Plugins : dépôt GitHub privé](#plugins--dépôt-github-privé)
 - [Probe : erreurs TR 101 290 sur un flux UDP](#probe--erreurs-tr-101-290-sur-un-flux-udp)
@@ -116,6 +117,30 @@ Si `lspci -d bdbd:` ne montre rien dans la VM, la carte n'est pas passée. Sur l
 -i blackmagic` doit la montrer, et `lspci -k` doit dire qu'elle est tenue par `vfio-pci`.
 
 Pour une mise à jour du firmware, rappel : éteindre l'**hôte**, pas seulement la VM.
+
+## PTP : pertes de paquets au démarrage
+
+Les flux 2110 cadencent leurs paquets sur l'heure du système. Avant le Core 0.5.88, chrony suivait
+l'horloge de la carte réseau dès le démarrage de ptp4l, même quand celle-ci n'était pas encore calée
+sur le grandmaster. L'heure du système faisait alors un saut, puis rattrapait l'écart en accélérant
+de quelques pour cent. Pendant une à deux minutes, les flux perdaient des paquets.
+
+Depuis 0.5.88, un service `strata-phc2sys` attend que ptp4l soit synchronisé avant de donner l'heure
+PTP à chrony. **Relancez l'installateur** (mise à jour) pour qu'il pose ce service ; sans lui, le
+Core garde l'ancien réglage. La page Horloge montre le fichier `/etc/strata/phc2sys.env` quand il est
+en place.
+
+Si les pertes continuent, en SSH :
+
+```bash
+systemctl status strata-ptp4l strata-phc2sys
+chronyc sources -v            # la ligne PTP (SHM2) doit être marquée « * »
+chronyc tracking              # « System time » : quelques microsecondes une fois calé
+journalctl -u chrony -b | grep -i -E "step|jump"
+```
+
+Un saut de l'heure du système au démarrage de la machine (avant le PTP) est normal ; un saut à
+chaque démarrage de ptp4l ne l'est pas.
 
 ## Machine virtuelle : AVX2 absent
 

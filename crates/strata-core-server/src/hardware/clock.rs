@@ -3,7 +3,13 @@
 //!
 //! - **L'heure** : un seul service la règle, chrony. Avec le PTP, chrony suit l'horloge de la carte
 //!   réseau PTP (tenue par ptp4l, en TAI) et garde les serveurs NTP en secours ; sans PTP, il suit
-//!   les serveurs NTP. phc2sys ne doit pas régler l'horloge en même temps (signalé dans le bilan).
+//!   les serveurs NTP. phc2sys ne règle pas l'horloge lui-même : il mesure l'horloge de la carte
+//!   contre celle du système et donne ses mesures à chrony, seulement une fois ptp4l synchronisé
+//!   (`-w`). Lue directement par chrony, l'horloge de la carte l'était aussi avant : à l'heure du
+//!   démarrage (l'UTC, pas encore le TAI du grandmaster) puis réglée par à-coups ; chrony faisait
+//!   sauter ou glisser l'heure du serveur d'autant, jusqu'à 8 % trop vite, une à deux minutes, et
+//!   MTL, cadencé sur elle, perdait des paquets. Un phc2sys qui règle l'horloge lui-même est
+//!   signalé dans le bilan.
 //! - **Les fichiers** : le Core écrit `/etc/chrony/conf.d/strata.conf`, et pour le PTP
 //!   `/etc/strata/ptp4l.conf` et le service `strata-ptp4l`, puis relance ce qu'il faut.
 //!   Sans les droits (l'installateur les donnera), il le dit, et les fichiers restent lisibles dans
@@ -104,11 +110,39 @@ pub struct SystemFiles {
     /// La carte PTP et son horloge matérielle.
     pub ptp_interface: Option<String>,
     pub phc: Option<String>,
+    /// `/etc/strata/phc2sys.env` : les options de phc2sys (None : chrony lit l'horloge de la carte
+    /// lui-même, ou pas de PTP).
+    pub phc2sys: Option<String>,
 }
 
 const CHRONY: &str = "etc/chrony/conf.d/strata.conf";
 const PTP4L: &str = "etc/strata/ptp4l.conf";
 const UNIT: &str = "etc/systemd/system/strata-ptp4l.service";
+const PHC2SYS: &str = "etc/strata/phc2sys.env";
+const PHC2SYS_UNIT_PATH: &str = "etc/systemd/system/strata-phc2sys.service";
+
+/// Le service phc2sys de Strata (posé par l'installateur) : lancé et relancé avec ptp4l, il donne
+/// à chrony l'écart entre l'horloge de la carte PTP et celle du système, une fois ptp4l
+/// synchronisé ; il ne règle rien lui-même.
+pub const PHC2SYS_UNIT: &str = "[Unit]\n\
+Description=Strata Core : PTP vers chrony (phc2sys, après la synchro de ptp4l)\n\
+After=strata-ptp4l.service\n\
+PartOf=strata-ptp4l.service\n\
+ConditionPathExists=/etc/strata/phc2sys.env\n\
+\n\
+[Service]\n\
+EnvironmentFile=/etc/strata/phc2sys.env\n\
+ExecStart=/usr/sbin/phc2sys $PHC2SYS_ARGS\n\
+Restart=always\n\
+RestartSec=2\n\
+\n\
+[Install]\n\
+WantedBy=strata-ptp4l.service\n";
+
+/// Le service phc2sys est posé (par un installateur assez récent).
+fn phc2sys_installed() -> bool {
+    system_root().0.join(PHC2SYS_UNIT_PATH).exists()
+}
 
 /// Le service ptp4l de Strata : toujours là (posé par l'installateur), il ne démarre que si ses
 /// réglages existent ; le Core le relance ou l'arrête (droits donnés par l'installateur, polkit).
@@ -127,12 +161,18 @@ RestartSec=2\n\
 WantedBy=multi-user.target\n";
 
 pub fn files(cfg: &HardwareConfig) -> SystemFiles {
+    files_with(cfg, phc2sys_installed(), net::phc_of)
+}
+
+/// `phc2sys` : le service phc2sys est posé ; sans lui, chrony lit l'horloge de la carte lui-même.
+/// `phc_of` : l'horloge matérielle d'une carte réseau (`ptp0`).
+fn files_with(cfg: &HardwareConfig, phc2sys: bool, phc_of: fn(&str) -> Option<String>) -> SystemFiles {
     let c = &cfg.clock;
     let p = &cfg.ptp;
     // Dès qu'une carte a le rôle PTP, le PTP est écouté : il tient l'heure (source PTP), ou il est
     // seulement mesuré contre l'heure du serveur (source NTP), pour voir un grandmaster qui dérive.
     let iface = Some(cfg.network.ptp.trim()).filter(|i| !i.is_empty()).map(str::to_string);
-    let phc = iface.as_deref().and_then(net::phc_of);
+    let phc = iface.as_deref().and_then(phc_of);
     let leads = c.source == TimeSource::Ptp;
     // L'horodatage : par la carte (sa propre horloge) quand elle en a une, sinon par le système.
     // Mesuré seulement : toujours par le système, l'horloge comparée est alors celle du serveur.
@@ -145,7 +185,18 @@ pub fn files(cfg: &HardwareConfig) -> SystemFiles {
     let mut chrony = String::from(
         "# Strata Core : l'heure du serveur (Réglages › Matériel › Horloge).\n# Écrit par le Core : modifiez les réglages plutôt que ce fichier.\n",
     );
+    let mut phc2sys_env = None;
     match (&iface, &phc) {
+        (Some(i), Some(_)) if hardware && phc2sys => {
+            chrony.push_str(&format!(
+                "\n# PTP d'abord, tant qu'il répond : l'horloge de {i}, tenue par ptp4l (domaine {}), mesurée par\n# phc2sys une fois ptp4l synchronisé (− {} s pour l'UTC), par la mémoire partagée 2. « trust » : le\n# NTP ne peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP\n",
+                p.domain, p.tai_offset
+            ));
+            phc2sys_env = Some(format!(
+                "# Strata Core : phc2sys (Réglages › Matériel › Horloge). Écrit par le Core.\n# Attend que ptp4l soit synchronisé (-w), puis donne à chrony (mémoire partagée 2) l'écart entre\n# l'horloge de {i} (TAI) et celle du système (UTC : -O).\nPHC2SYS_ARGS=-s {i} -c CLOCK_REALTIME -E ntpshm -M 2 -w -n {} -O -{} -R 4\n",
+                p.domain, p.tai_offset
+            ));
+        }
         (Some(i), Some(ph)) if hardware => {
             chrony.push_str(&format!(
                 "\n# PTP d'abord, tant qu'il répond : l'horloge de {i}, tenue par ptp4l (domaine {}), est en TAI ;\n# − {} s pour l'UTC. « trust » : le NTP ne peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock PHC /dev/{ph} poll 0 dpoll -2 offset -{} trust prefer refid PTP\n",
@@ -171,7 +222,7 @@ pub fn files(cfg: &HardwareConfig) -> SystemFiles {
     }
     let ptp4l = iface.as_ref().filter(|_| !hardware || phc.is_some()).map(|i| ptp4l_conf(p, i, hardware, leads));
     let unit = Some(PTP4L_UNIT.to_string());
-    SystemFiles { chrony, ptp4l, ptp4l_unit: unit, ptp_interface: iface, phc }
+    SystemFiles { chrony, ptp4l, ptp4l_unit: unit, ptp_interface: iface, phc, phc2sys: phc2sys_env }
 }
 
 /// Le fichier de ptp4l : esclave seulement, aux réglages donnés. Horodaté par la carte, il tient
@@ -314,12 +365,21 @@ fn put(path: &Path, content: Option<&str>) -> Result<bool, String> {
     }
 }
 
+/// Au démarrage du Core : les réglages de phc2sys en place s'ils manquent ou ont changé
+/// (service posé par une installation plus récente que les réglages de l'heure).
+pub fn catch_up(data_dir: &Path, cfg: &HardwareConfig) -> Option<Vec<Step>> {
+    let f = files(cfg);
+    let on_disk = std::fs::read_to_string(system_root().0.join(PHC2SYS)).ok();
+    (f.phc2sys != on_disk).then(|| apply(data_dir, &f, false))
+}
+
 /// Met en place les fichiers et relance ce qui a changé (`force` : relancer quand même).
 pub fn apply(data_dir: &Path, f: &SystemFiles, force: bool) -> Vec<Step> {
     // Une copie dans les données du Core, toujours lisible.
     let keep = data_dir.join("clock");
     let _ = put(&keep.join("chrony-strata.conf"), Some(&f.chrony));
     let _ = put(&keep.join("strata-ptp4l.conf"), f.ptp4l.as_deref());
+    let _ = put(&keep.join("phc2sys.env"), f.phc2sys.as_deref());
 
     let (root, live) = system_root();
     let mut steps = Vec::new();
@@ -338,6 +398,8 @@ pub fn apply(data_dir: &Path, f: &SystemFiles, force: bool) -> Vec<Step> {
     let chrony = write("chrony", CHRONY, Some(&f.chrony));
     let ptp = write("ptp4l", PTP4L, f.ptp4l.as_deref());
     let unit = write("unit", UNIT, f.ptp4l_unit.as_deref());
+    // Relancé avec ptp4l (PartOf) : un changement de ses options relance ptp4l.
+    let phc2sys = write("phc2sys", PHC2SYS, f.phc2sys.as_deref());
     if !live {
         return steps;
     }
@@ -347,7 +409,7 @@ pub fn apply(data_dir: &Path, f: &SystemFiles, force: bool) -> Vec<Step> {
         let _ = run("systemctl", &["enable", "strata-ptp4l"]);
     }
     if f.ptp4l.is_some() {
-        if ptp.is_some() && (force || ptp == Some(true)) {
+        if ptp.is_some() && (force || ptp == Some(true) || phc2sys == Some(true)) {
             steps.push(step("startPtp4l", run("systemctl", &["restart", "strata-ptp4l"])));
         }
     } else if ptp == Some(true) {
@@ -602,6 +664,36 @@ mod tests {
         assert!(f.ptp4l.unwrap().contains("free_running            1"));
         // Une demi-image à 25 : 20 ms.
         assert_eq!(half_frame_ns(&cfg), 20e6);
+    }
+
+    #[test]
+    fn phc2sys_waits_for_ptp4l_before_chrony_follows() {
+        // Une carte avec son horloge (E810) : chrony ne suit le PTP qu'une fois ptp4l synchronisé,
+        // par phc2sys ; sans quoi il suivrait l'horloge de la carte pendant qu'elle se cale.
+        let mut cfg = HardwareConfig::default();
+        cfg.clock.source = TimeSource::Ptp;
+        cfg.network.ptp = "enp1s0".into();
+        cfg.ptp.domain = 127;
+        let card = |_: &str| Some("ptp1".to_string());
+        let f = files_with(&cfg, true, card);
+        assert!(f.chrony.contains("refclock SHM 2 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP"), "{}", f.chrony);
+        assert!(!f.chrony.contains("refclock PHC"));
+        let env = f.phc2sys.unwrap();
+        let tai = cfg.ptp.tai_offset;
+        assert!(env.contains(&format!("PHC2SYS_ARGS=-s enp1s0 -c CLOCK_REALTIME -E ntpshm -M 2 -w -n 127 -O -{tai} -R 4\n")), "{env}");
+        assert!(f.ptp4l.is_some());
+        // Le service pas encore posé (installation plus ancienne) : chrony lit l'horloge de la carte.
+        let f = files_with(&cfg, false, card);
+        assert!(f.chrony.contains("refclock PHC /dev/ptp1 poll 0 dpoll -2"), "{}", f.chrony);
+        assert!(f.phc2sys.is_none());
+        // Horodaté par le système : pas de phc2sys, ptp4l donne lui-même ses mesures à chrony.
+        cfg.ptp.timestamping = super::super::PtpStamping::Software;
+        let f = files_with(&cfg, true, card);
+        assert!(f.phc2sys.is_none() && f.chrony.contains("refclock SHM 2 poll 2"));
+        // L'heure sur le NTP : rien pour phc2sys.
+        cfg.ptp.timestamping = super::super::PtpStamping::Auto;
+        cfg.clock.source = TimeSource::Ntp;
+        assert!(files_with(&cfg, true, card).phc2sys.is_none());
     }
 
     #[test]

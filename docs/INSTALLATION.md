@@ -67,6 +67,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `/var/lib/strata-core` | ses données |
 | `strata-core.service` | le service, sous le compte `strata` (groupes `video` et `render` : cartes et GPU), port 80 (et 443, 161) |
 | `strata-ptp4l.service` | ptp4l, démarré seulement si le PTP est réglé (Matériel › Horloge) |
+| `strata-phc2sys.service` | phc2sys, démarré avec ptp4l : donne l'heure PTP à chrony une fois ptp4l synchronisé (carte avec horloge matérielle) |
 | `/etc/strata/`, `/etc/chrony/conf.d/strata.conf` | ce que le Core écrit pour l'heure |
 | `ffmpeg` (paquet Ubuntu) | les flux réseau (SRT, RTMP, HLS, RTSP…) reçus et envoyés par le Core |
 | `yt-dlp` (dans le dossier de données, tenu à jour chaque jour) et `nodejs` | les directs YouTube reçus par le Core |
@@ -74,7 +75,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | (rien de plus) | créer le dossier d'une appli sur un volume de données qui n'est pas au compte du service (Réglages › une appli › Stockage ; service `strata-folders`, en root, autorisé par polkit) |
 | `/opt/strata/lib` | MXL (`libmxl.so`), et sous `mtl/` Intel Media Transport Library avec DPDK (ST 2110) |
 | `strata-media.service` | en root, au démarrage et quand le Core le demande : réserve les hugepages et passe les ports média en DPDK (`/etc/strata/media.json`), seulement si le Core tient le ST 2110 |
-| `/etc/polkit-1/rules.d/50-strata-core.rules` | le compte `strata` peut relancer chrony, ptp4l et strata-media, rien d'autre |
+| `/etc/polkit-1/rules.d/50-strata-core.rules` | le compte `strata` peut relancer chrony, ptp4l, phc2sys et strata-media, rien d'autre |
 | `/etc/sysctl.d/60-strata.conf` | des tampons réseau larges (flux UDP) |
 
 Le service du Core a aussi les droits du ST 2110 par MTL : sockets brutes et AF_XDP

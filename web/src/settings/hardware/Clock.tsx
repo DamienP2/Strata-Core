@@ -25,7 +25,7 @@ interface ClockStatus {
   house: { unixMs: number; utcOffset: number; internal: boolean; rates: HouseTc[] };
   timezone: string;
   checks: Check[];
-  files: { chrony: string; ptp4l?: string | null; ptp4lUnit?: string | null; ptpInterface?: string | null; phc?: string | null };
+  files: { chrony: string; ptp4l?: string | null; ptp4lUnit?: string | null; phc2sys?: string | null; ptpInterface?: string | null; phc?: string | null };
   /** La version de linuxptp installée. */
   linuxptp?: string | null;
 }
@@ -166,6 +166,7 @@ const STEP_TEXT: Record<ApplyStep['what'], string> = {
   chrony: 'chrony settings written',
   ptp4l: 'ptp4l settings written',
   unit: 'strata-ptp4l service written',
+  phc2sys: 'phc2sys settings written',
   restartChrony: 'chrony restarted',
   startPtp4l: 'ptp4l started',
   stopPtp4l: 'ptp4l stopped',
@@ -224,6 +225,12 @@ function SystemFiles({ files }: { files: ClockStatus['files'] }) {
         <details className="core-files">
           <summary>/etc/systemd/system/strata-ptp4l.service</summary>
           <pre>{files.ptp4lUnit}</pre>
+        </details>
+      )}
+      {files.phc2sys && (
+        <details className="core-files">
+          <summary>/etc/strata/phc2sys.env</summary>
+          <pre>{files.phc2sys}</pre>
         </details>
       )}
       </div>

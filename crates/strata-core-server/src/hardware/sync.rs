@@ -414,8 +414,14 @@ fn ptp(domain: u8) -> PtpStatus {
     };
     let mut s = pmc(&t);
     s.domain = domain;
-    s.sets_clock = output("pgrep", &["-x", "phc2sys"]).is_some();
+    s.sets_clock = output("pgrep", &["-a", "-x", "phc2sys"]).is_some_and(|t| phc2sys_sets_clock(&t));
     s
+}
+
+/// A phc2sys that sets the system clock itself (`pgrep -a` lines). Ours
+/// (`-E ntpshm`) only hands the PTP time to chrony, which keeps the clock.
+fn phc2sys_sets_clock(pgrep: &str) -> bool {
+    pgrep.lines().any(|l| !l.trim().is_empty() && !l.split_whitespace().any(|w| w == "ntpshm"))
 }
 
 /// The answers of `pmc` (one `key value` per line).
@@ -456,6 +462,14 @@ fn pmc(t: &str) -> PtpStatus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn phc2sys_for_chrony_does_not_set_the_clock() {
+        let ours = "812 /usr/sbin/phc2sys -s enp1s0 -c CLOCK_REALTIME -E ntpshm -M 2 -w -n 0 -O -37 -R 4\n";
+        assert!(!super::phc2sys_sets_clock(ours));
+        assert!(super::phc2sys_sets_clock("901 phc2sys -a -r\n"));
+        assert!(super::phc2sys_sets_clock(&format!("{ours}901 phc2sys -a -r\n")));
+        assert!(!super::phc2sys_sets_clock(""));
+    }
     use super::*;
 
     #[test]

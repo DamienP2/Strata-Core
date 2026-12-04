@@ -542,6 +542,7 @@ export const fr: Record<string, string> = {
   'chrony settings written': 'Réglages de chrony écrits',
   'ptp4l settings written': 'Réglages de ptp4l écrits',
   'strata-ptp4l service written': 'Service strata-ptp4l écrit',
+  'phc2sys settings written': 'Réglages de phc2sys écrits',
   'chrony restarted': 'chrony relancé',
   'ptp4l started': 'ptp4l démarré',
   'ptp4l stopped': 'ptp4l arrêté',

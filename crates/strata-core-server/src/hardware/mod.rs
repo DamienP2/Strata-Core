@@ -1905,15 +1905,20 @@ async fn ptp_scan(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiR
 /// Lit le PTP une fois par seconde tant qu'il est réglé (le graphique de la page Synchro).
 pub fn start_ptp_sampler(s: &Shared) {
     let s = s.clone();
-    let _ = std::thread::Builder::new().name("ptp-sampler".into()).spawn(move || loop {
-        let cfg = HardwareConfig::load(&s.data_dir);
-        // PTP source de l'heure, ou seulement mesuré contre elle : dès qu'une carte a le rôle PTP.
-        if !cfg.network.ptp.trim().is_empty() {
-            s.clock.sample(cfg.ptp.domain);
-        } else {
-            s.clock.forget_history();
+    let _ = std::thread::Builder::new().name("ptp-sampler".into()).spawn(move || {
+        if let Some(steps) = clock::catch_up(&s.data_dir, &HardwareConfig::load(&s.data_dir)) {
+            tracing::info!("clock settings brought up to date at start: {steps:?}");
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        loop {
+            let cfg = HardwareConfig::load(&s.data_dir);
+            // PTP source de l'heure, ou seulement mesuré contre elle : dès qu'une carte a le rôle PTP.
+            if !cfg.network.ptp.trim().is_empty() {
+                s.clock.sample(cfg.ptp.domain);
+            } else {
+                s.clock.forget_history();
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     });
 }
 

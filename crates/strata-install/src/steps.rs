@@ -388,7 +388,8 @@ polkit.addRule(function (action, subject) {\n\
     var unit = action.lookup(\"unit\");\n\
     var verb = action.lookup(\"verb\");\n\
     var ok = verb == \"start\" || verb == \"stop\" || verb == \"restart\";\n\
-    if (ok && (unit == \"chrony.service\" || unit == \"strata-ptp4l.service\" || unit == \"strata-media.service\" ||\n\
+    if (ok && (unit == \"chrony.service\" || unit == \"strata-ptp4l.service\" || unit == \"strata-phc2sys.service\" ||\n\
+        unit == \"strata-media.service\" ||\n\
         unit == \"strata-net.service\" || unit == \"strata-net-revert.timer\" || unit == \"strata-net-revert.service\" ||\n\
         unit == \"strata-disks.service\" || unit == \"strata-folders.service\")) return polkit.Result.YES;\n\
   }\n\
@@ -605,6 +606,11 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
             ctx.log(&format!("warning: strata-core ptp4l-unit: {e} ({} kept as is)", paths::PTP_UNIT));
             warn = format!(" ; ! service ptp4l non réécrit ({e})");
         }
+    }
+    // Un Core plus ancien n'a pas ce service : chrony lit alors l'horloge de la carte.
+    let phc2sys = ctx.core_plain(&["phc2sys-unit"]).unwrap_or_default();
+    if !phc2sys.trim().is_empty() {
+        ctx.write(paths::PHC2SYS_UNIT, &phc2sys, 0o644)?;
     }
     ctx.write(paths::POLKIT, POLKIT_RULE, 0o644)?;
     // Un Core plus ancien n'a pas ce service.
@@ -859,6 +865,9 @@ fn admin(ctx: &Ctx, name: &str, password: &str) -> Result<String, String> {
 /// Le service démarré, et le cockpit qui répond.
 fn start(ctx: &Ctx, restart: bool) -> Result<String, String> {
     ctx.run("systemctl", &["enable", "strata-ptp4l"]).ok();
+    if ctx.p(paths::PHC2SYS_UNIT).exists() {
+        ctx.run("systemctl", &["enable", "strata-phc2sys"]).ok();
+    }
     if restart {
         ctx.run("systemctl", &["enable", "strata-core"])?;
         ctx.run("systemctl", &["restart", "strata-core"])?;
@@ -972,6 +981,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
         Action::Uninstall { purge } => {
             v.push(step("Arrêt du service", false, |ctx, _| {
                 let _ = ctx.run("systemctl", &["disable", "--now", "strata-core"]);
+                let _ = ctx.run("systemctl", &["disable", "--now", "strata-phc2sys"]);
                 let _ = ctx.run("systemctl", &["disable", "--now", "strata-ptp4l"]);
                 // Les ports DPDK rendus au noyau, les hugepages rendues.
                 if ctx.p(paths::MEDIA_UNIT).exists() {
@@ -991,6 +1001,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 for f in [
                     paths::UNIT,
                     paths::PTP_UNIT,
+                    paths::PHC2SYS_UNIT,
                     paths::MEDIA_UNIT,
                     paths::NET_UNIT,
                     paths::DISKS_UNIT,

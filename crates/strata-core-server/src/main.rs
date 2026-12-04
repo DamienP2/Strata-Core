@@ -32,6 +32,8 @@ enum Cmd {
     Test(strata_core_server::recette::TestCmd),
     /// Le service ptp4l de Strata (posé par l'installateur).
     Ptp4lUnit,
+    /// Le service phc2sys de Strata, qui passe le PTP à chrony (posé par l'installateur).
+    Phc2sysUnit,
     /// Le service strata-media (posé par l'installateur).
     MediaUnit,
     /// Essaie de charger une bibliothèque native (mxl, mtl) : le Core le fait dans un processus à
@@ -83,6 +85,10 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Test(c)) => strata_core_server::recette::run(c),
         Some(Cmd::Ptp4lUnit) => {
             print!("{}", strata_core_server::hardware::clock::PTP4L_UNIT);
+            Ok(())
+        }
+        Some(Cmd::Phc2sysUnit) => {
+            print!("{}", strata_core_server::hardware::clock::PHC2SYS_UNIT);
             Ok(())
         }
         Some(Cmd::MediaUnit) => {

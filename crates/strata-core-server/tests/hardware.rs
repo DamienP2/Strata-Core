@@ -292,7 +292,8 @@ async fn hardware_settings_and_what_apps_read() {
     assert!(v["files"]["chrony"].as_str().unwrap().contains("refclock PHC"));
     let (st, v) = call(&srv.remote, "POST", "/api/hardware/clock/apply", host, c, Some(json!({}))).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v["steps"].as_array().unwrap().len(), 3);
+    // chrony, ptp4l, son service, phc2sys (rien à écrire : son service n'est pas posé ici).
+    assert_eq!(v["steps"].as_array().unwrap().len(), 4, "{v}");
 
     // Les GPU : prêt, ou pilote à installer ; les applis savent où encoder.
     let (_, v) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
