@@ -91,6 +91,15 @@ pub fn cli_data_dir(given: Option<PathBuf>) -> PathBuf {
     })
 }
 
+/// Le code de sortie d'un redémarrage sous systemd : le service (`Restart=always`) relance un
+/// processus neuf. Relancé à sa propre place (`exec`), le Core garderait les descripteurs ouverts
+/// par DPDK (VFIO, hugepages) : MTL ne s'ouvrirait plus, le port resterait pris.
+pub const RESTART_EXIT: i32 = 75;
+
+/// Le temps laissé à l'arrêt (connexions ouvertes, applis, flux, MTL) : au-delà, le processus
+/// sort de force, pour que le service reparte quand même.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Comment le service s'est arrêté.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Ending {
@@ -351,4 +360,17 @@ async fn stop(s: Shared) {
         _ = term => {},
         _ = s.restart_signal.notified() => {},
     }
+    // Un arrêt qui ne finit pas (une connexion gardée ouverte par un navigateur, une appli ou un
+    // pilote qui ne rend pas la main) : sortie forcée, le service repart. Sous systemd seulement
+    // (hors service, rien ne le relancerait).
+    if std::env::var_os("INVOCATION_ID").is_none() {
+        return;
+    }
+    let restart = s.restart_asked();
+    std::thread::spawn(move || {
+        std::thread::sleep(STOP_GRACE);
+        eprintln!("strata-core: the stop took more than {} s, forced exit", STOP_GRACE.as_secs());
+        health::stopped();
+        std::process::exit(if restart { RESTART_EXIT } else { 1 });
+    });
 }

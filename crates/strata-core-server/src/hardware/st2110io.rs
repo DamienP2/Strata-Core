@@ -485,10 +485,12 @@ impl Engine {
         // MTL ouvert reste ouvert tant que ST 2110 est en marche (même sans flux : DPDK ne se
         // rouvre pas dans le même processus). Ses ports changés, ou ST 2110 coupé : il est fermé,
         // et ne repartira qu'au redémarrage du Core.
+        // Une erreur passagère (réglage en cours, port pas encore là) ne le ferme pas : ses flux
+        // s'arrêtent, il reste ouvert pour repartir dès qu'elle est passée.
         let ports_change = match (&running_ports, &planned) {
             (Some(rp), Ok(Some(p))) => *rp != (p.ports.clone(), p.tai_offset),
-            (Some(_), _) => true,
-            (None, _) => false,
+            (Some(_), Ok(None)) => true,
+            _ => false,
         };
         if ports_change {
             let old = self.running.lock().unwrap().take();
@@ -517,9 +519,15 @@ impl Engine {
             }
             (Ok(Some(p)), Ok(()), Some(_)) => Some(p),
         };
+        // Les hugepages ou les ports refusés pendant que MTL tourne (un flux ajouté en demande
+        // plus) : MTL garde ce qu'il a, les flux en place continuent ; un nouveau flux dira s'il
+        // manque de mémoire.
+        let opened = self.running.lock().unwrap().is_some();
         if let (Some(_), Err(e)) = (&want, &system) {
-            self.stop(Some(e.clone()));
-            return;
+            if !opened {
+                self.stop(Some(e.clone()));
+                return;
+            }
         }
         let mut run = self.running.lock().unwrap();
         let Some(plan) = want else {
@@ -541,7 +549,7 @@ impl Engine {
             // DPDK s'initialise une fois par processus : déjà ouvert puis fermé, MTL ne repart
             // qu'avec un Core relancé.
             if OPENED.load(Ordering::Relaxed) {
-                *self.problem.lock().unwrap() = Some("the media ports changed: restart Strata Core to apply them".into());
+                *self.problem.lock().unwrap() = Some("MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it".into());
                 return;
             }
             *self.problem.lock().unwrap() = None;
@@ -563,6 +571,7 @@ impl Engine {
             *run = Some(Running { ports, flows: HashMap::new(), mtl });
         }
         let Some(r) = run.as_mut() else { return };
+        *self.problem.lock().unwrap() = system.err();
         // Les flux retirés ou changés s'arrêtent (ensemble, puis on attend leurs fils)…
         // Un flux dont le fil s'est arrêté sur une erreur (lien pas encore monté, file occupée) est
         // relancé, 5 s au plus tôt après son départ.
@@ -596,16 +605,27 @@ impl Engine {
         }
     }
 
+    /// Arrête les flux sur une erreur. MTL ouvert le reste : DPDK ne se rouvre pas sans
+    /// redémarrer le Core, les flux repartiront quand l'erreur sera passée.
     fn stop(&self, problem: Option<String>) {
-        if let Some(r) = self.running.lock().unwrap().take() {
-            halt(r);
+        if let Some(r) = self.running.lock().unwrap().as_mut() {
+            for f in r.flows.values() {
+                f.stop.store(true, Ordering::Relaxed);
+            }
+            for (_, f) in r.flows.drain() {
+                let _ = f.thread.join();
+            }
         }
         self.status.lock().unwrap().clear();
         *self.problem.lock().unwrap() = problem;
     }
 
+    /// Ferme tout, MTL compris (arrêt du Core).
     pub fn stop_all(&self) {
-        self.stop(None);
+        if let Some(r) = self.running.lock().unwrap().take() {
+            halt(r);
+        }
+        self.status.lock().unwrap().clear();
     }
 
     /// Le Core tient-il les flux (MTL ouvert) ?

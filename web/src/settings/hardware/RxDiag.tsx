@@ -63,6 +63,17 @@ export interface DiagItem {
 
 const num = (x: number | undefined | null) => x ?? 0;
 
+/** Le débit d'une vidéo YCbCr 4:2:2 10 bits (en-têtes compris, ≈ 4,5 %), d'après son nom (« 1080i50 »). */
+export function videoMbps(format: string): number | null {
+  const m = /^(\d+)([ip])([\d.]+)$/.exec(format.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const w = ({ 480: 720, 486: 720, 576: 720, 720: 1280, 1080: 1920, 2160: 3840 } as Record<number, number>)[h];
+  if (!w) return null;
+  const fps = m[2] === 'i' ? Number(m[3]) / 2 : Number(m[3]);
+  return (w * h * 2.5 * 8 * fps * 1.045) / 1e6;
+}
+
 export function RxDiag({ name, items, redundant, house, onClose }: { name: string; items: DiagItem[]; redundant: boolean; house: string; onClose: () => void }) {
   const flows = usePoll<FlowsState>('/api/hardware/flows', 1000);
   const clock = usePoll<ClockState>('/api/hardware/clock', 2000);
@@ -107,17 +118,28 @@ export function RxDiag({ name, items, redundant, house, onClose }: { name: strin
       if (pps === 0 || (pps == null && num(io.legs[i]?.packets) === 0))
         findings.push({ tone: i === 0 || !redundant ? 'bad' : 'warn', text: t('{what}: nothing arrives on {leg}', { what: label, leg: legName(i) }), hint: t('Check the multicast address and port, the IGMP of the switch (querier), the VLAN, the SSM source and that the sender sends.') });
     }
-    const wrongLen = delta(flow.id, (x) => num(x.wrongLen)) + delta(flow.id, (x) => num(x.wrongInterlace));
-    if (flow.essence !== 'audio' && wrongLen > 0)
-      findings.push({ tone: 'bad', text: t('{what}: packets of another format rejected ({n})', { what: label, n: String(wrongLen) }), hint: t('The sender does not send the format set here ({f}): read its SDP to take its format (interlaced or progressive, size, rate).', { f: io.format || flow.format || house }) });
+    const fmt = io.format || flow.format || house;
+    const wrongLen = flow.essence === 'audio' ? 0 : delta(flow.id, (x) => num(x.wrongLen));
+    const wrongScan = flow.essence === 'audio' ? 0 : delta(flow.id, (x) => num(x.wrongInterlace));
+    const exp = videoMbps(fmt);
+    const ratio = flow.essence === 'video' && exp && io.mbps ? io.mbps / (exp * nLegs) : null;
+    const ratioText = ratio != null && Math.abs(ratio - 1) > 0.1 ? t('It arrives at {got} Mb/s where {f} in 4:2:2 10 bits makes {exp} Mb/s.', { got: (io.mbps ?? 0).toFixed(0), f: fmt, exp: (exp! * nLegs).toFixed(0) }) + ' ' : '';
+    if (wrongScan > 0)
+      findings.push({ tone: 'bad', text: t('{what}: {n} packets rejected, interlaced and progressive mixed up', { what: label, n: String(wrongScan) }), hint: t('The sender sends interlaced where {f} is set here (or the reverse): take its format from its SDP.', { f: fmt }) });
+    if (wrongLen > 0)
+      findings.push({ tone: 'bad', text: t('{what}: {n} packets of another size rejected', { what: label, n: String(wrongLen) }), hint: ratioText + t('The sender does not send {f} in YCbCr 4:2:2 10 bits (the only format received): check its picture size, rate, sampling and bit depth in its SDP.', { f: fmt }) });
+    // Des paquets rejetés manquent aussi à la suite : pas des pertes du réseau.
+    const rejected = wrongLen + wrongScan > 0;
     const foreign = delta(flow.id, (x) => num(x.wrongSsrc)) + delta(flow.id, (x) => num(x.wrongPt));
     if (foreign > 0) findings.push({ tone: 'warn', text: t('{what}: packets of another sender or payload type rejected ({n})', { what: label, n: String(foreign) }), hint: t('Two senders on the same multicast, or a payload type different from the SDP.') });
     const unrec = delta(flow.id, (x) => x.unrecovered);
     const lostLegs = Array.from({ length: nLegs }, (_, i) => delta(flow.id, (x) => num(x.legs[i]?.lost)));
-    if (unrec > 0) findings.push({ tone: 'bad', text: t('{what}: {n} packets lost for good', { what: label, n: String(unrec) }), hint: redundant ? t('Lost on both networks at the same time: switch overloaded or network card dropping.') : t('Losses on the network: switch, cabling, or network card dropping.') });
+    if (rejected) {
+      // Les pertes et les images incomplètes viennent des paquets rejetés.
+    } else if (unrec > 0) findings.push({ tone: 'bad', text: t('{what}: {n} packets lost for good', { what: label, n: String(unrec) }), hint: redundant ? t('Lost on both networks at the same time: switch overloaded or network card dropping.') : t('Losses on the network: switch, cabling, or network card dropping.') });
     else lostLegs.forEach((n, i) => n > 0 && findings.push({ tone: 'warn', text: t('{what}: {n} packets missing on {leg}, made up by the other', { what: label, n: String(n), leg: legName(i) }) }));
     const inc = delta(flow.id, (x) => num(x.incomplete));
-    if (inc > 0) findings.push({ tone: 'bad', text: tn(inc, '{what}: {n} incomplete picture', '{what}: {n} incomplete pictures', { what: label }), hint: t('Pictures with missing packets are not used: the previous picture stays.') });
+    if (inc > 0 && !rejected) findings.push({ tone: 'bad', text: tn(inc, '{what}: {n} incomplete picture', '{what}: {n} incomplete pictures', { what: label }), hint: t('Pictures with missing packets are not used: the previous picture stays.') });
     const slow = delta(flow.id, (x) => num(x.dropped)) + delta(flow.id, (x) => num(x.overflow));
     if (slow > 0) findings.push({ tone: 'bad', text: t('{what}: the Core does not keep up ({n} dropped)', { what: label, n: String(slow) }), hint: t('Processor too loaded or not enough MTL cores for the flows received.') });
     const late = delta(flow.id, (x) => num(x.skipped));
@@ -126,12 +148,14 @@ export function RxDiag({ name, items, redundant, house, onClose }: { name: strin
       findings.push({ tone: 'warn', text: t('{what}: the sender is not on the same clock', { what: label }), hint: t('Its RTP timestamps do not follow our PTP: check its PTP domain and grandmaster.') });
   }
   const drops = cap?.ports.filter((p) => (p.dropped ?? 0) > 0) ?? [];
-  for (const p of drops) findings.push({ tone: 'bad', text: tn(Math.round(p.dropped ?? 0), 'Port {iface}: {n} packet dropped/s by the card', 'Port {iface}: {n} packets dropped/s by the card', { iface: p.iface }), hint: t('The card receives more than it can hand over: MTL cores, queue size, or link saturated.') });
+  // Quelques paquets par seconde : à surveiller ; au-delà, des images y passent.
+  for (const p of drops) findings.push({ tone: (p.dropped ?? 0) < 10 ? 'warn' : 'bad', text: tn(Math.round(p.dropped ?? 0), 'Port {iface}: {n} packet dropped/s by the card', 'Port {iface}: {n} packets dropped/s by the card', { iface: p.iface }), hint: t('The card receives more than it can hand over: MTL cores, queue size, or link saturated.') });
   const ok = cur != null && findings.every((f) => f.tone === 'ok');
   const expected = (f: Flow, io?: RxIo) => {
     if (f.essence !== 'video') return null;
-    const fmt = cap?.formats.find((x) => x.name === (io?.format || f.format || house));
-    return fmt ? fmt.mbps : null;
+    const name = io?.format || f.format || house;
+    const fmt = cap?.formats.find((x) => x.name === name);
+    return fmt ? fmt.mbps : videoMbps(name);
   };
   const fmt1 = (x: number | null | undefined, d = 0) => (x == null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: d }));
   return (
@@ -187,7 +211,7 @@ export function RxDiag({ name, items, redundant, house, onClose }: { name: strin
                   <td>
                     <strong>{label}</strong>
                   </td>
-                  <td>{!flow.enabled ? t('Off') : io ? (io.state === 'running' ? t('received') : io.state === 'idle' ? t('nothing received') : io.state) : '—'}</td>
+                  <td>{!flow.enabled ? t('Off') : io ? (io.state === 'running' ? t('received') : num(io.wrongLen) + num(io.wrongInterlace) > 0 && delta(flow.id, (x) => num(x.wrongLen) + num(x.wrongInterlace)) > 0 ? t('rejected') : io.state === 'idle' ? t('nothing received') : io.state) : '—'}</td>
                   <td className="st-mono">
                     {fmt1(io?.mbps, 1)} Mb/s{exp ? <span className="st-muted"> / {fmt1(exp * nLegs)}</span> : null}
                   </td>

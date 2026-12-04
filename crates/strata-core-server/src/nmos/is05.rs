@@ -304,6 +304,9 @@ fn stage(s: &AppState, sender: bool, id: &str, body: &Value) -> Result<(Uuid, Va
                     return Err(bad("transport_file.type must be application/sdp".into()));
                 }
                 let p = sdp::parse(text).map_err(bad)?;
+                if let Some(why) = sdp::unsupported(text) {
+                    return Err(bad(format!("{}: {why}", e.flow.name)));
+                }
                 let fits = matches!(
                     (&p.media, e.flow.essence),
                     (sdp::Media::Video(_) | sdp::Media::JpegXs(..), Essence::Video)

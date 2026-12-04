@@ -1285,6 +1285,9 @@ fn flow_key(cfg: &HardwareConfig, f: &Flow) -> String {
 async fn read_sdp(CurrentUser(me): CurrentUser, body: String) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let p = crate::nmos::sdp::parse(&body).map_err(bad)?;
+    if let Some(e) = crate::nmos::sdp::unsupported(&body) {
+        return Err(bad(e));
+    }
     let legs: Vec<Value> = p.legs.iter().map(|l| json!({ "group": l.group.to_string(), "port": l.port, "source": l.source.map(|x| x.to_string()) })).collect();
     let media = match p.media {
         crate::nmos::sdp::Media::Video(v) => json!({ "essence": "video", "format": crate::nmos::sdp::format_name(v) }),

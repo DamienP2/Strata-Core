@@ -193,12 +193,16 @@ fn reap_leftovers() {
     }
 }
 
-/// Redémarre le Core : le même programme, avec les mêmes arguments, à la place de celui-ci
-/// (sous systemd, le service garde son numéro de processus).
+/// Redémarre le Core. Sous systemd : le processus sort et le service en relance un neuf (tout ce
+/// que DPDK, MTL et les pilotes tenaient est rendu par le noyau). Sinon (développement) : le même
+/// programme, avec les mêmes arguments, à la place de celui-ci.
 #[cfg(unix)]
 fn restart(exe: &std::path::Path) -> anyhow::Result<()> {
     use std::os::unix::process::CommandExt;
     tracing::info!("restarting");
+    if std::env::var_os("INVOCATION_ID").is_some() {
+        std::process::exit(strata_core_server::RESTART_EXIT);
+    }
     Err(std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec().into())
 }
 

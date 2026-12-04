@@ -357,6 +357,7 @@ fn core_unit() -> String {
          ExecStart={bin} run --bind 0.0.0.0:{port} --data-dir {data}\n\
          Restart=always\n\
          RestartSec=2\n\
+         SuccessExitStatus=75\n\
          # Ses fichiers (journaux, réglages, applis) : à lui seul.\n\
          UMask=0077\n\
          # Les ports 80 et 443 (cockpit), 161 (SNMP) ; le ST 2110 par MTL : sockets brutes et\n\

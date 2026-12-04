@@ -293,6 +293,47 @@ fn jxs_sublevel(bpp: f32) -> &'static str {
     }
 }
 
+/// Ce que le Core ne sait pas recevoir dans un SDP de vidéo non compressée (ST 2110-20) : il ne
+/// reçoit que du YCbCr 4:2:2 sur 10 bits (v210 dans MXL). None : pris en charge (ou pas de la
+/// vidéo non compressée).
+pub fn unsupported(text: &str) -> Option<String> {
+    let (mut raw, mut fmtp, mut media) = (false, None, 0);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("m=") {
+            // Seul le premier média compte (les autres sont les pattes 2022-7 du même flux).
+            media += 1;
+            if media > 1 {
+                break;
+            }
+        } else if let Some(r) = line.strip_prefix("a=rtpmap:") {
+            raw = r.split_whitespace().nth(1).is_some_and(|e| e.to_ascii_lowercase().starts_with("raw/"));
+        } else if let Some(f) = line.strip_prefix("a=fmtp:") {
+            fmtp.get_or_insert_with(|| f.split_once(' ').map_or("", |(_, r)| r).to_string());
+        }
+    }
+    if !raw {
+        return None;
+    }
+    let fmtp = fmtp.unwrap_or_default();
+    let get = |key: &str| {
+        fmtp.split(';').map(str::trim).find_map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            k.trim().eq_ignore_ascii_case(key).then(|| v.trim().to_string())
+        })
+    };
+    let sampling = get("sampling").unwrap_or_default();
+    let depth = get("depth").unwrap_or_default();
+    let ok_sampling = sampling.eq_ignore_ascii_case("YCbCr-4:2:2");
+    if ok_sampling && depth == "10" {
+        return None;
+    }
+    Some(format!(
+        "the sender sends {} {} bits: only YCbCr-4:2:2 10 bits is received (set the sender to 4:2:2 10 bits)",
+        if sampling.is_empty() { "an unknown sampling" } else { sampling.as_str() },
+        if depth.is_empty() { "?" } else { depth.as_str() }
+    ))
+}
+
 /// Le nom d'une vidéo pour les réglages (« 1080i50 », « 720p59.94 ») : en entrelacé, les trames
 /// par seconde.
 pub fn format_name((_, h, (n, d), interlaced): VideoFormat) -> String {
@@ -303,6 +344,15 @@ pub fn format_name((_, h, (n, d), interlaced): VideoFormat) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_422_10_bits_is_received() {
+        let sdp = |f: &str| format!("v=0\r\nm=video 5004 RTP/AVP 96\r\na=rtpmap:96 raw/90000\r\na=fmtp:96 {f}\r\n");
+        assert_eq!(super::unsupported(&sdp("sampling=YCbCr-4:2:2; width=1920; height=1080; exactframerate=25; depth=10")), None);
+        assert!(super::unsupported(&sdp("sampling=YCbCr-4:2:2; depth=8")).is_some_and(|e| e.contains("YCbCr-4:2:2 8 bits")));
+        assert!(super::unsupported(&sdp("sampling=YCbCr-4:2:0; depth=10")).is_some());
+        assert_eq!(super::unsupported("v=0\r\nm=audio 5004 RTP/AVP 97\r\na=rtpmap:97 L24/48000/2\r\n"), None);
+    }
+
     use super::*;
 
     #[test]
