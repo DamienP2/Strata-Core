@@ -11,6 +11,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
   - [Le module blackmagic_io ne se charge pas](#le-module-blackmagic_io-ne-se-charge-pas)
   - [Dans une VM Proxmox](#dans-une-vm-proxmox)
 - [PTP : pertes de paquets au démarrage](#ptp--pertes-de-paquets-au-démarrage)
+  - [Le 2110 coupe toutes les 10 à 12 secondes pendant la stabilisation](#le-2110-coupe-toutes-les-10-à-12-secondes-pendant-la-stabilisation)
 - [Machine virtuelle : AVX2 absent](#machine-virtuelle--avx2-absent)
 - [Plugins : dépôt GitHub privé](#plugins--dépôt-github-privé)
 - [Probe : erreurs TR 101 290 sur un flux UDP](#probe--erreurs-tr-101-290-sur-un-flux-udp)
@@ -142,6 +143,25 @@ journalctl -u chrony -b | grep -i -E "step|jump"
 
 Un saut de l'heure du système au démarrage de la machine (avant le PTP) est normal ; un saut à
 chaque démarrage de ptp4l ne l'est pas.
+
+### Le 2110 coupe toutes les 10 à 12 secondes pendant la stabilisation
+
+Chrony ne fait sauter l'heure qu'à ses trois premières mises à l'heure. Passé ce délai, si le PTP
+arrive à plusieurs secondes de l'heure du système, chrony rattrape l'écart en la faisant glisser,
+jusqu'à 8 % trop vite. Cela arrive quand chrony a d'abord pris l'heure du NTP, ou quand l'horloge de
+la carte n'était pas encore en TAI. Les images reçues sont posées sur cette heure : leurs horodatages
+s'en écartent d'une seconde toutes les 12 s environ, et le flux coupe à chaque fois, pendant des
+minutes.
+
+Depuis 0.5.90, quand ptp4l est calé et que l'heure du système est à plus d'une seconde du PTP, le
+Core relance chrony, au plus une fois toutes les deux minutes. Relancé, chrony fait sauter l'heure
+d'un coup : il n'y a plus qu'une coupure. Le journal du Core le note (`system clock … ms away from
+PTP: chrony restarted`). Pour vérifier en SSH :
+
+```bash
+chronyc tracking | grep "System time"   # au-delà d'une seconde : chrony fait glisser l'heure
+journalctl -u strata-core -b | grep "away from PTP"
+```
 
 ## Machine virtuelle : AVX2 absent
 

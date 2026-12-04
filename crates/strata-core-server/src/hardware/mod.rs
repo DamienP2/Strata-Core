@@ -1909,11 +1909,30 @@ pub fn start_ptp_sampler(s: &Shared) {
         if let Some(steps) = clock::catch_up(&s.data_dir, &HardwareConfig::load(&s.data_dir)) {
             tracing::info!("clock settings brought up to date at start: {steps:?}");
         }
+        // La dernière fois que chrony a été relancé pour faire sauter l'heure sur le PTP.
+        let mut stepped: Option<std::time::Instant> = None;
+        let mut tick = 0u32;
         loop {
             let cfg = HardwareConfig::load(&s.data_dir);
             // PTP source de l'heure, ou seulement mesuré contre elle : dès qu'une carte a le rôle PTP.
             if !cfg.network.ptp.trim().is_empty() {
                 s.clock.sample(cfg.ptp.domain);
+                // Toutes les 5 s, l'heure sur le PTP : loin de lui (plus d'une seconde), chrony la
+                // ferait glisser de longues secondes (le 2110 coupe toutes les 12 s environ) ;
+                // relancé, il la fait sauter. Pas plus d'une fois toutes les deux minutes.
+                tick = tick.wrapping_add(1);
+                if cfg.clock.source == clock::TimeSource::Ptp
+                    && tick.is_multiple_of(5)
+                    && stepped.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(120))
+                {
+                    if let Some(gap) = clock::far_from_ptp(&s.clock.read()) {
+                        stepped = Some(std::time::Instant::now());
+                        match clock::step_to_ptp() {
+                            None => tracing::warn!("system clock {:.0} ms away from PTP: chrony restarted to step it at once", gap),
+                            Some(e) => tracing::warn!("system clock {:.0} ms away from PTP, chrony not restarted: {e}", gap),
+                        }
+                    }
+                }
             } else {
                 s.clock.forget_history();
             }

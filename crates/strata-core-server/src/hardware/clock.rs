@@ -373,6 +373,32 @@ pub fn catch_up(data_dir: &Path, cfg: &HardwareConfig) -> Option<Vec<Step>> {
     (f.phc2sys != on_disk).then(|| apply(data_dir, &f, false))
 }
 
+/// L'écart (ms) au-delà duquel chrony, relancé, fait sauter l'heure du serveur plutôt que de la
+/// faire glisser : le `makestep 1 3` d'Ubuntu (plus d'une seconde, à ses trois premières mises à
+/// l'heure).
+const FAR_MS: f64 = 1000.0;
+
+/// L'heure du serveur loin du PTP (plus d'une seconde, en ms) alors que ptp4l est calé sur le
+/// grandmaster. Passé ses trois premières mises à l'heure, chrony ne fait plus sauter l'heure : il
+/// la rattrape en la faisant glisser, jusqu'à 8 % trop vite, de longues secondes ou minutes pour
+/// un écart de quelques secondes (le NTP pris au démarrage de chrony, avant que le PTP ne
+/// réponde ; l'horloge de la carte pas encore en TAI). MTL et les images reçues sont posés sur
+/// cette heure : les horodatages des flux s'en écartent d'une seconde toutes les 12 s environ, et
+/// le 2110 coupe autant de fois. Relancé, chrony fait sauter l'heure d'un coup : une coupure.
+pub fn far_from_ptp(st: &SyncStatus) -> Option<f64> {
+    if !st.ptp.locked || st.ntp.ptp_ref.is_none_or(|r| r == "unusable") {
+        return None;
+    }
+    // Ce qu'il reste à rattraper (chrony suit le PTP), ou ce que chrony mesure du PTP.
+    let gap = [st.ntp.offset_ms, st.ntp.ptp_ref_offset_ms].into_iter().flatten().map(f64::abs).fold(0.0, f64::max);
+    (gap > FAR_MS).then_some(gap)
+}
+
+/// Relance chrony : à ses premières mises à l'heure, il fait sauter l'heure sur le PTP.
+pub fn step_to_ptp() -> Option<String> {
+    run("systemctl", &["restart", "chrony"])
+}
+
 /// Met en place les fichiers et relance ce qui a changé (`force` : relancer quand même).
 pub fn apply(data_dir: &Path, f: &SystemFiles, force: bool) -> Vec<Step> {
     // Une copie dans les données du Core, toujours lisible.
@@ -664,6 +690,29 @@ mod tests {
         assert!(f.ptp4l.unwrap().contains("free_running            1"));
         // Une demi-image à 25 : 20 ms.
         assert_eq!(half_frame_ns(&cfg), 20e6);
+    }
+
+    #[test]
+    fn far_from_ptp_only_once_ptp4l_is_locked() {
+        let mut st = SyncStatus::default();
+        st.ntp.ptp_ref = Some("selected");
+        st.ntp.offset_ms = Some(-4200.0);
+        // ptp4l pas encore calé : rien.
+        assert_eq!(far_from_ptp(&st), None);
+        st.ptp.locked = true;
+        assert_eq!(far_from_ptp(&st), Some(4200.0));
+        // Quelques ms : chrony les rattrape vite en glissant.
+        st.ntp.offset_ms = Some(3.0);
+        st.ntp.ptp_ref_offset_ms = Some(-0.2);
+        assert_eq!(far_from_ptp(&st), None);
+        // Ce que chrony mesure du PTP compte aussi.
+        st.ntp.ptp_ref_offset_ms = Some(37_000.0);
+        assert_eq!(far_from_ptp(&st), Some(37_000.0));
+        // Pas de PTP chez chrony, ou rien de lui encore.
+        st.ntp.ptp_ref = Some("unusable");
+        assert_eq!(far_from_ptp(&st), None);
+        st.ntp.ptp_ref = None;
+        assert_eq!(far_from_ptp(&st), None);
     }
 
     #[test]
