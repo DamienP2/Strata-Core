@@ -83,6 +83,7 @@ mod tests {
             data: None,
             enabled: true,
             relay: None,
+            raw: None,
             proxy: None,
             settling: false,
             sender: None,

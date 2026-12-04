@@ -345,7 +345,8 @@ GET $STRATA_CORE_URL/api/sources
 - `onDemand` : une source NDI ou AES67 du réseau, que le Core ne reçoit que si on la regarde.
 - `relay` (si la source en a un) : son flux encodé, servi par le Core à toutes les applis
   (`tcp://127.0.0.1:<port>`, MPEG-TS ; chaque appli qui se connecte en reçoit une copie). Pour un
-  flux réseau, c'est le flux d'origine, tel qu'il arrive (jamais réencodé). Pour une entrée SDI, un
+  flux réseau, c'est le flux d'origine sans réencodage, remultiplexé par le ffmpeg qui le reçoit
+  (les compteurs de continuité, les PCR et les tables sont ceux de ce nouveau multiplex). Pour une entrée SDI, un
   flux ST 2110, une source NDI ou une mire, c'est un H.264 pleine qualité que le Core encode **une
   fois pour toutes les applis** (par le GPU s'il y en a un) : entrelacement gardé, une image clé par
   seconde, une piste AAC par paire de canaux. L'encodeur part à la première appli connectée et
@@ -369,6 +370,10 @@ GET $STRATA_CORE_URL/api/sources
   un programme (le relais porte tous les programmes, l'aperçu n'en montrerait qu'un), et un flux
   sans relais. Un flux HLS à variantes n'a dans son relais que la variante choisie, et a son
   aperçu.
+- `raw` (une entrée UDP ou RTP **multicast**) : le flux d'origine **octet pour octet**, tel qu'il
+  arrive du réseau (`tcp://127.0.0.1:<port>`, paquets TS, l'en-tête RTP retiré). Le Core rejoint
+  le groupe à côté du ffmpeg de réception, seulement pendant qu'une appli lit. Pour analyser le
+  transport (ETSI TR 101 290, continuité, PCR, tables) : le relais ne le permet pas.
 - `settling` (présent quand il est vrai, dans la liste et dans l'état de la source) : la réception
   d'un flux réseau **n'est pas encore stable**. Elle part, ou le Core vient de relancer sa lecture
   (il a découvert le format, le programme ou l'EPG de la source, ou recousu un saut d'horodatage) :

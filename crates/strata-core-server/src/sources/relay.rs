@@ -116,6 +116,11 @@ impl Relays {
         self.port(data_dir, &format!("{key}#proxy"))
     }
 
+    /// Le port du flux d'origine d'une entrée multicast (`streams::tap`).
+    pub fn raw_port(&self, data_dir: &Path, key: &str) -> Option<u16> {
+        self.port(data_dir, &format!("{key}#raw"))
+    }
+
     fn port(&self, data_dir: &Path, key: &str) -> Option<u16> {
         let mut g = self.ports.lock().unwrap();
         let map = g.get_or_insert_with(|| strata_core::files::read_json(&ports_path(data_dir)).unwrap_or_default());
@@ -900,6 +905,7 @@ mod tests {
             data: None,
             enabled,
             relay: None,
+            raw: None,
             proxy: None,
             settling: false,
             sender: None,

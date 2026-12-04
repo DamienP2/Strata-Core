@@ -47,6 +47,10 @@ pub struct Source {
     /// mêmes images aux mêmes instants, à recopier à côté de l'enregistrement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
+    /// Le flux d'origine d'une entrée UDP ou RTP multicast, octet pour octet (le relais est un
+    /// nouveau multiplex) : pour analyser son transport (`tcp://127.0.0.1:<port>`, paquets TS).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
     /// Sa réception n'est pas encore stable (elle part, ou sa lecture vient d'être relancée) : à
     /// montrer comme « réception en cours », et à ne pas enregistrer encore.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -169,6 +173,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         data: None,
         enabled: true,
         relay: None,
+        raw: None,
         proxy: None,
         settling: false,
         sender: None,
@@ -215,6 +220,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
             enabled: true,
             relay: None,
+            raw: None,
             proxy: None,
             settling: false,
             sender,
@@ -255,6 +261,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             data: None,
             enabled: true,
             relay: None,
+            raw: None,
             proxy: None,
             settling: false,
             sender: None,
@@ -283,6 +290,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             data: None,
             enabled: true,
             relay: None,
+            raw: None,
             proxy: None,
             settling: false,
             sender: None,
@@ -316,6 +324,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             if src.relay.is_some() && st.as_ref().is_some_and(|st| st.proxy) {
                 src.proxy = s.relays.proxy_url(&s.data_dir, &src.key);
             }
+            src.raw = crate::streams::tap::url(&src.key);
             src.settling = src.enabled && st.as_ref().is_none_or(crate::streams::engine::InputStatus::unsettled);
         } else if relay::eligible(src) {
             src.relay = s.relays.url(&s.data_dir, &src.key);
@@ -389,6 +398,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 data: None,
                 enabled: true,
                 relay: None,
+                raw: None,
                 proxy: None,
                 settling: false,
                 sender: None,

@@ -21,6 +21,7 @@ pub mod hls;
 pub mod live;
 pub mod probe;
 pub mod reserve;
+pub mod tap;
 pub mod web;
 
 use serde::{Deserialize, Serialize};
@@ -482,6 +483,17 @@ pub fn reconcile(s: &crate::state::AppState) {
         // Son aperçu, à côté de son relais (les applis le recopient au lieu de refaire le leur).
         i.proxy_port = if i.relay && i.relay_port != 0 { s.relays.proxy_port(&s.data_dir, &format!("stream-in/{}", i.id)).unwrap_or(0) } else { 0 };
     }
+    // Le flux d'origine des entrées multicast, pour les applis qui analysent le transport.
+    tap::keep(
+        cfg.inputs
+            .iter()
+            .filter(|i| i.enabled)
+            .filter_map(|i| {
+                let key = format!("stream-in/{}", i.id);
+                Some((key.clone(), tap::group_of(i)?, s.relays.raw_port(&s.data_dir, &key)?))
+            })
+            .collect(),
+    );
     let mxl = match s.mxl.get() {
         Some(Ok(m)) => Ok(m.clone()),
         Some(Err(e)) => Err(e.clone()),
