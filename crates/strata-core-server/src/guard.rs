@@ -124,8 +124,22 @@ pub fn client_ip(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {
 /// also from the page's own blobs (the player), styles inline (React's), no frame around it.
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+/// The pages' policy, with the frames they may show: the apps of this server (a section of an
+/// app's settings can be one of its pages), on their port (+ 10 000) or their subdomain.
+fn csp_for(host: Option<&str>) -> String {
+    let h = host.unwrap_or("");
+    let name = h.rsplit_once(':').map_or(h, |(n, _)| n);
+    // An IPv6 address (or nothing usable): the server's own frames only.
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')) {
+        return format!("{CSP}; frame-src 'self'");
+    }
+    let sub = if name.parse::<std::net::Ipv4Addr>().is_ok() { String::new() } else { format!(" http://*.{name}:* https://*.{name}:*") };
+    format!("{CSP}; frame-src 'self' http://{name}:* https://{name}:*{sub}")
+}
+
 /// Headers on every answer.
 pub async fn every_answer(req: Request, next: Next) -> Response {
+    let host = req.headers().get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).map(str::to_string);
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert("x-content-type-options", axum::http::HeaderValue::from_static("nosniff"));
@@ -135,7 +149,8 @@ pub async fn every_answer(req: Request, next: Next) -> Response {
     // may show).
     if !h.contains_key("content-security-policy") {
         h.insert("x-frame-options", axum::http::HeaderValue::from_static("DENY"));
-        h.insert("content-security-policy", axum::http::HeaderValue::from_static(CSP));
+        let csp = csp_for(host.as_deref());
+        h.insert("content-security-policy", axum::http::HeaderValue::from_str(&csp).unwrap_or(axum::http::HeaderValue::from_static(CSP)));
     }
     res
 }
@@ -218,6 +233,14 @@ impl Logins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_of_the_apps_only() {
+        assert!(csp_for(Some("10.0.0.5:8080")).ends_with("frame-src 'self' http://10.0.0.5:* https://10.0.0.5:*"));
+        assert!(csp_for(Some("strata.local")).contains("https://*.strata.local:*"));
+        assert!(csp_for(Some("[::1]:8080")).ends_with("frame-src 'self'"));
+        assert!(csp_for(None).ends_with("frame-src 'self'"));
+    }
     use axum::http::HeaderValue;
 
     #[test]

@@ -139,6 +139,8 @@ export interface SettingSection {
   place?: string;
   icon?: string;
   description?: string;
+  /** Une page de l'appli (un chemin chez elle), montrée telle quelle dans l'onglet. */
+  page?: string;
   cards: SettingCard[];
 }
 export interface SettingsDoc {
@@ -164,7 +166,12 @@ export const sectionIcon = (name?: string): ComponentType<{ size?: number }> => 
 /** Les sections qui ont encore des champs une fois ceux des espaces de stockage mis à part, et
  *  celles montrées ailleurs (`place`) laissées de côté. */
 export const ownSections = (doc: SettingsDoc | null) =>
-  (doc?.sections ?? []).filter((s) => !s.place && s.cards.some((c) => c.fields.some((f) => !f.space)));
+  (doc?.sections ?? []).filter((s) => !s.place && (!!s.page || (s.cards ?? []).some((c) => c.fields.some((f) => !f.space))));
+
+/** Une section qui est une page de l'appli : elle s'y règle elle-même. */
+export function AppFramePage({ url, title }: { url: string; title: string }) {
+  return <iframe className="core-appframe" src={url} title={title} />;
+}
 
 /** Ce que le Core règle pour l'appli, relu à la demande. */
 export function useConf(id: string) {

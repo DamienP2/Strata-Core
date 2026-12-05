@@ -10,7 +10,7 @@ import { remember } from '../remember';
 import { AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
 import { AccessTab, RightsPage } from './AppAccess';
-import { OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
+import { AppFramePage, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -87,7 +87,8 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
   else {
     const s = own.find((x) => x.id === section);
-    if (s && doc) page = <OwnSectionPage key={s.id} id={app.id} appName={plainName(app.name)} section={s} doc={doc} setDoc={setDoc} sources={view?.sources} />;
+    if (s?.page) page = <AppFramePage key={s.id} url={new URL(s.page, app.url).href} title={s.name} />;
+    else if (s && doc) page = <OwnSectionPage key={s.id} id={app.id} appName={plainName(app.name)} section={s} doc={doc} setDoc={setDoc} sources={view?.sources} />;
   }
   return (
     <SidePage nav={nav} className="core-settings">

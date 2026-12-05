@@ -1150,3 +1150,5 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-list-row input { min-width: 0; }
 .core-list-row.head span { font-size: 11.5px; color: var(--text-3); }
 .st-grid > .core-wide { grid-column: 1 / -1; }
+/* Une section de réglages qui est une page de l'appli. */
+.core-appframe { display: block; width: 100%; height: calc(100vh - 230px); min-height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }

@@ -425,6 +425,8 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         "rights": m.rights.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
         "grants": s.groups.list().iter().map(|g| (g.id.clone(), json!(rights_of(m, &conf, false, std::slice::from_ref(&g.id))))).collect::<serde_json::Map<_, _>>(),
         "sources": conf.sources,
+        // Les sources choisies pour toute l'appli (son onglet Accès) ; vide : toutes.
+        "appSources": crate::sources::quota::of(&s.data_dir, &m.id).allowed,
         "guard": crate::appguard::status(s, None),
     })
 }

@@ -789,7 +789,8 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
 - au lancement : `STRATA_STORAGE_<ID>` = le dossier (sans place choisie :
   `<données>/app-storage/<appli>/<espace>`) ;
 - `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
-  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, sources, visible, guard}`
+  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, sources, appSources, visible, guard}`
+  — `appSources` : les sources choisies dans l'onglet Accès (`app_sources`), vide : toutes
   — `limit` en octets (la limite réglée en Go de 1024³ octets), 0 : pas de limite. **L'appli tient sa limite** (elle sait quoi effacer en
   premier) ; le Core mesure l'occupation (Disques › Dossiers des applis).
 
@@ -869,6 +870,10 @@ l'onglet Connecteurs (sur la ligne de l'appli si elle a un `[mos]`, sinon dans s
 `"newsroom/rooms"` : l'onglet Régies ; `"newsroom/protocol"` : l'onglet Protocole. Les valeurs
 restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
+
+Une section avec `page` (un chemin chez l'appli, `"page": "/outputs?embed=1"`, `cards` vide) est un
+onglet qui montre cette page de l'appli telle quelle (un cadre) : pour un réglage que les champs ne
+savent pas dire (un schéma de câblage). La page s'enregistre elle-même.
 
 `PUT` reçoit `{"values": {"<key>": <valeur>, …}}` (seulement les champs changés) et renvoie le
 document à jour, ou une erreur `4xx` avec `{"error": "…"}` (montrée telle quelle). L'appli garde ses
