@@ -26,8 +26,20 @@ pub struct MosItem {
     #[serde(rename = "abstract")]
     pub abstract_: String,
     pub metadata: Vec<Metadata>,
+    /// Ses points d'entrée et de durée choisis par la rédaction (`itemEdStart`, `itemEdDur`), en
+    /// `timeBase`-ièmes de seconde (0 : l'objet entier).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ed_start: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ed_dur: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub time_base: u64,
     /// L'élément `<item>` complet, tel que reçu : l'appli y lit ce qu'elle veut.
     pub xml: String,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Un sujet (`<story>`).
@@ -130,8 +142,43 @@ pub fn parse_item(n: roxmltree::Node) -> MosItem {
             .filter(|c| c.has_tag_name("mosExternalMetadata"))
             .map(|m| Metadata { schema: text(m, "mosSchema"), payload: child(m, "mosPayload").map(|p| inner(p).to_string()).unwrap_or_default() })
             .collect(),
+        ed_start: text(n, "itemEdStart").parse().unwrap_or(0),
+        ed_dur: text(n, "itemEdDur").parse().unwrap_or(0),
+        time_base: Some(text(n, "itemTimeBase")).filter(|t| !t.is_empty()).unwrap_or_else(|| text(n, "objTB")).parse().unwrap_or(0),
         xml: source(n).to_string(),
     }
+}
+
+pub const CONNECTOR_SCHEMA: &str = "urn:strata:connector";
+
+/// `mosObjCreate`, ou `mosReqObjAction` (NEW, UPDATE, DELETE) : ce que la rédaction demande.
+pub fn parse_ask(n: roxmltree::Node) -> super::objects::Ask {
+    let op = match n.attribute("operation").unwrap_or("NEW").to_ascii_uppercase().as_str() {
+        "DELETE" => "delete",
+        "UPDATE" => "update",
+        _ => "new",
+    };
+    let connector = n
+        .children()
+        .filter(|c| c.has_tag_name("mosExternalMetadata") && text(*c, "mosSchema") == CONNECTOR_SCHEMA)
+        .find_map(|m| m.descendants().find(|c| c.has_tag_name("connector")).and_then(|c| c.attribute("id")).map(str::to_string))
+        .unwrap_or_default();
+    super::objects::Ask {
+        op: op.into(),
+        obj_id: n.attribute("objID").map(str::to_string).unwrap_or_else(|| text(n, "objID")),
+        obj_slug: text(n, "objSlug"),
+        obj_group: text(n, "objGroup"),
+        obj_type: text(n, "objType"),
+        obj_tb: text(n, "objTB").parse().unwrap_or(25),
+        obj_dur: text(n, "objDur").parse().unwrap_or(0),
+        description: text(n, "description"),
+        created_by: text(n, "createdBy"),
+        connector,
+    }
+}
+
+pub fn mos_ack(obj_id: &str) -> String {
+    format!("<mosAck><objID>{}</objID><objRev>1</objRev><status>ACK</status><statusDescription></statusDescription></mosAck>", esc(obj_id))
 }
 
 pub fn parse_story(n: roxmltree::Node) -> Story {

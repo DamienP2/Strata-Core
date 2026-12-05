@@ -39,6 +39,7 @@
 //! plugin = "/mos/plugin"   # sa page de plugin HTML5 pour la rédaction
 //! kind = "cg"              # ce qu'il fournit : cg, video, audio, record, stream…
 //! channels = "/strata/mos/channels"   # ses canaux, qu'une régie se réserve
+//! create = "/strata/mos/create"       # où la rédaction lui réserve une place (un objet à remplir)
 //! ```
 //!
 //! `settings = "/strata/settings"` (avant les tables) : où elle décrit ses réglages propres, que le
@@ -129,6 +130,9 @@ pub struct MosDecl {
     /// Où le Core lit ses canaux (`GET`, JSON `{"channels": [{"id", "name"}]}`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channels: Option<String>,
+    /// Où la rédaction lui réserve une place (`POST`, JSON : l'objet à remplir, ou à retirer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create: Option<String>,
 }
 
 /// Un espace où l'appli écrit (`[[storage]]`).
@@ -284,6 +288,9 @@ impl AppManifest {
             }
             if m.channels.as_deref().is_some_and(|p| !valid_path(p)) {
                 return Err("[mos] channels must be a path (/strata/mos/channels)".into());
+            }
+            if m.create.as_deref().is_some_and(|p| !valid_path(p)) {
+                return Err("[mos] create must be a path (/strata/mos/create)".into());
             }
             if m.kind.len() > 24 || !m.kind.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
                 return Err("[mos] kind is a short lowercase word (cg, video, stream…)".into());

@@ -557,6 +557,7 @@ objects = "/strata/mos/objects"   # où le Core lit ses objets MOS
 plugin = "/mos/plugin"            # facultatif : sa page de plugin HTML5 pour la rédaction
 kind = "cg"                       # facultatif : ce qu'elle fournit (cg, video, audio, record, stream…)
 channels = "/strata/mos/channels" # facultatif : ses canaux (sorties, enregistreurs, programmes)
+create = "/strata/mos/create"     # facultatif : où la rédaction lui réserve une place (un objet à remplir)
 ```
 
 **Ses objets.** À chaque `mosReqAll` / `mosReqObj` de la rédaction, le Core appelle
@@ -576,6 +577,11 @@ rassemble les réponses :
   la base de temps et la durée en images.
 - `mosPayload` : le XML **intérieur** de `<mosPayload>`, inséré tel quel s'il se lit comme du XML,
   sinon envoyé en texte.
+- `proxy` et `thumb` (facultatifs) : ce qui se lit dans une page (MP4, avec le son) et son image
+  (JPEG) — une adresse, ou un chemin chez l'appli (`/api/clips/c12/download?inline=1`), que la
+  rédaction ouvre à l'adresse de l'appli pour la personne (`base` de `/api/mos/device`). Le Core
+  les donne dans `<objPaths>` (`objProxyPath`, `techDescription` `MP4` et `JPEG`).
+- `ready: false` : une place réservée, pas encore remplie (`objAir` `NOT READY`).
 
 **Le plugin.** La page `plugin` est celle que la rédaction ouvre dans son éditeur (plugin HTML5
 MOS) : elle fabrique les éléments de l'appli (`mosItemReplace`, glisser-déposer…). Le Core en
@@ -653,7 +659,7 @@ plugins HTML5 des applis (`[mos] plugin`), à l'adresse où la personne les ouvr
 
 `connectors` : toutes les applis qui ont un `[mos]`, objets ou non —
 `{"id": "graphics", "name": "Strata Graphics", "icon": "layers", "kind": "cg", "running": true,
-"base": "https://graphics.strata01.regie.fr", "url": "…/mos/plugin", "objects": true,
+"base": "https://graphics.strata01.regie.fr", "url": "…/mos/plugin", "objects": true, "create": false,
 "channels": [{"id": "pgm-a", "name": "PGM A"}]}`.
 
 **Les canaux et les régies.** Une appli dit ses canaux (`GET <channels>` →
@@ -665,6 +671,25 @@ conducteur (`roCreate`, `roReplace`, `roMetadataReplace`), schéma `urn:strata:r
 ```xml
 <room name="Régie A"><channel connector="graphics" id="pgm-a"/><channel connector="restream" id="p1"/></room>
 ```
+
+**Les places réservées.** Avec `create`, la rédaction réserve une place chez l'appli (« vidéo à
+fournir ») : `mosObjCreate` (ou `mosReqObjAction` `NEW`, `UPDATE`, `DELETE`), avec l'appli voulue
+dans un bloc `mosExternalMetadata` de schéma `urn:strata:connector`
+(`<connector id="livecut"/>` ; sinon l'appli de l'`objID`, sinon la première qui réserve des
+places). Le Core appelle alors `POST <create>` :
+
+```json
+{"op": "new", "objID": "", "objSlug": "GRÈVE SNCF sujet", "objGroup": "JT 20H", "objType": "VIDEO",
+ "objTB": 25, "objDur": 2625, "description": "", "createdBy": "Damien"}
+```
+
+L'appli répond l'objet (comme dans `objects`, avec `"ready": false`), que le Core accuse à la
+rédaction (`mosAck`, son `objID`) ; `op` `update` et `delete` portent l'`objID`. Une fois la place
+remplie, l'appli donne l'objet prêt (durée réelle, `proxy`, `thumb`) et dit l'élément `READY`
+(`POST /api/mos/stat`).
+
+Chaque élément de `/api/mos/running-orders` porte aussi les points choisis par la rédaction :
+`edStart`, `edDur` (`itemEdStart`, `itemEdDur`) et `timeBase`, quand il y en a.
 
 Le Core le donne dans `/api/mos/running-orders` : `"room": "Régie A"`,
 `"channels": {"graphics": ["pgm-a"], "restream": ["p1"]}` (vides sans régie). Une appli ne joue,

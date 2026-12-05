@@ -438,6 +438,11 @@ impl Mos {
 /// Traite un message de la rédaction ; rend la réponse à envoyer sur la même connexion.
 /// Bloquant (enregistre, lit les objets des applis).
 pub fn handle(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>) -> Option<String> {
+    handle_with(mos, xml, objects, &|_| Err("no app takes this".into()))
+}
+
+/// Comme `handle`, avec ce qui demande une place à une appli (`mosObjCreate`, `mosReqObjAction`).
+pub fn handle_with(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>, ask: &dyn Fn(objects::Ask) -> Result<AppObject, String>) -> Option<String> {
     let set = mos.settings();
     let doc = match roxmltree::Document::parse(xml) {
         Ok(d) => d,
@@ -468,6 +473,14 @@ pub fn handle(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>) -> Opt
             match objects().into_iter().find(|o| o.obj_id == id) {
                 Some(o) => objects::mos_obj(&o),
                 None => proto::mos_nack(&id, "unknown object"),
+            }
+        }
+        "mosObjCreate" | "mosReqObjAction" => {
+            let a = proto::parse_ask(cmd);
+            let id = a.obj_id.clone();
+            match ask(a) {
+                Ok(o) => proto::mos_ack(if o.obj_id.is_empty() { &id } else { &o.obj_id }),
+                Err(e) => proto::mos_nack(&id, &e),
             }
         }
         "roCreate" | "roReplace" => {
@@ -592,6 +605,20 @@ fn objects_by_app(apps: &[(crate::apps::Installed, bool)]) -> Vec<Option<Vec<App
 pub fn app_objects(s: &AppState) -> Vec<AppObject> {
     let apps: Vec<_> = mos_apps(s).into_iter().filter(|(_, on)| *on).collect();
     objects_by_app(&apps).into_iter().flatten().flatten().collect()
+}
+
+/// Demande une place à l'appli voulue : celle nommée, celle de l'objet (`<appli>:…`), sinon la
+/// première en marche qui en réserve.
+pub fn app_ask(s: &AppState, a: objects::Ask) -> Result<AppObject, String> {
+    let of_obj = a.obj_id.split_once(':').map(|(app, _)| app.to_string()).unwrap_or_default();
+    let want = if a.connector.is_empty() { of_obj } else { a.connector.clone() };
+    let apps = mos_apps(s);
+    let (app, path) = apps
+        .iter()
+        .filter(|(x, on)| *on && (want.is_empty() || x.manifest.id == want))
+        .find_map(|(x, _)| x.manifest.mos.as_ref().and_then(|m| m.create.clone()).map(|p| (x, p)))
+        .ok_or("no app takes this")?;
+    objects::ask(app.manifest.port, &path, &a)
 }
 
 // ---------- L'écoute ----------
@@ -719,7 +746,7 @@ async fn connection(weak: Weak<AppState>, mut sock: TcpStream) -> std::io::Resul
         for msg in proto::take_messages(&mut buf, e) {
             let Some(s) = weak.upgrade() else { return Ok(()) };
             *s.mos.last_enc.lock().unwrap() = Some(e);
-            let reply = tokio::task::spawn_blocking(move || handle(&s.mos, &msg, &|| app_objects(&s))).await.ok().flatten();
+            let reply = tokio::task::spawn_blocking(move || handle_with(&s.mos, &msg, &|| app_objects(&s), &|a| app_ask(&s, a))).await.ok().flatten();
             if let Some(r) = reply {
                 sock.write_all(&proto::encode(&r, e)).await?;
             }
@@ -896,7 +923,7 @@ async fn device(
                 plugins.push(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "url": url, "running": on}));
             }
             connectors.push(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "kind": m.kind, "running": on,
-                "base": base, "url": url, "objects": !m.objects.is_empty(), "channels": channels}));
+                "base": base, "url": url, "objects": !m.objects.is_empty(), "create": m.create.is_some(), "channels": channels}));
         }
         (plugins, connectors)
     })
@@ -1201,6 +1228,33 @@ mod tests {
         assert_eq!(handle(&mos, &msg("<roDelete><roID>RO-1</roID></roDelete>"), &none).map(|r| r.contains("OK")), Some(true));
         assert!(Mos::new(&d).running_orders().is_empty());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn mos_a_place_is_asked_to_an_app() {
+        let mos = Mos::new(&dir());
+        let none = || Vec::new();
+        let asked = std::sync::Mutex::new(Vec::new());
+        let ask = |a: objects::Ask| {
+            asked.lock().unwrap().push(a.clone());
+            if a.op == "delete" {
+                return Ok(AppObject::default());
+            }
+            Ok(AppObject { obj_id: "livecut:p1".into(), ..AppObject::default() })
+        };
+        let create = msg("<mosObjCreate><objSlug>GREVE SNCF sujet</objSlug><objGroup>JT 20H</objGroup><objType>VIDEO</objType><objTB>25</objTB><objDur>2625</objDur><createdBy>Damien</createdBy><description>1:45</description><mosExternalMetadata><mosScope>OBJECT</mosScope><mosSchema>urn:strata:connector</mosSchema><mosPayload><connector id=\"livecut\"/></mosPayload></mosExternalMetadata></mosObjCreate>");
+        let r = handle_with(&mos, &create, &none, &ask).unwrap();
+        assert!(r.contains("<objID>livecut:p1</objID>") && r.contains("<status>ACK</status>"), "{r}");
+        let del = msg("<mosReqObjAction operation=\"DELETE\" objID=\"livecut:p1\"></mosReqObjAction>");
+        assert!(handle_with(&mos, &del, &none, &ask).unwrap().contains("<objID>livecut:p1</objID><objRev>1</objRev><status>ACK</status>"));
+        let a = asked.lock().unwrap();
+        assert_eq!(
+            (a[0].op.as_str(), a[0].connector.as_str(), a[0].obj_slug.as_str(), a[0].obj_dur, a[0].created_by.as_str()),
+            ("new", "livecut", "GREVE SNCF sujet", 2625, "Damien")
+        );
+        assert_eq!((a[1].op.as_str(), a[1].obj_id.as_str()), ("delete", "livecut:p1"));
+        // Sans appli : refusé.
+        assert!(handle(&mos, &create, &none).unwrap().contains("<status>NACK</status>"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Les objets MOS des applis (`[mos]` de leur fiche) : lus chez chaque appli en marche
 //! (`GET http://127.0.0.1:<port><objects>`), puis donnés à la rédaction (`mosListAll`, `mosObj`).
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 use super::proto::{esc, mos_time};
@@ -23,8 +23,59 @@ pub struct AppObject {
     #[serde(rename = "objDur")]
     pub obj_dur: Option<u64>,
     pub description: Option<String>,
+    /// Ce qui se lit dans une page (MP4, avec son) : une adresse, ou un chemin chez l'appli.
+    pub proxy: Option<String>,
+    /// Son image (JPEG) : une adresse, ou un chemin chez l'appli.
+    pub thumb: Option<String>,
+    /// `false` : une place réservée, pas encore remplie (`objAir` NOT READY).
+    pub ready: Option<bool>,
     #[serde(rename = "mosExternalMetadata")]
     pub metadata: Vec<AppMetadata>,
+}
+
+/// Ce que la rédaction demande à une appli : une place à réserver (`new`), à changer (`update`) ou
+/// à retirer (`delete`).
+#[derive(Serialize, Debug, Clone, Default, PartialEq)]
+pub struct Ask {
+    pub op: String,
+    #[serde(rename = "objID")]
+    pub obj_id: String,
+    #[serde(rename = "objSlug")]
+    pub obj_slug: String,
+    #[serde(rename = "objGroup")]
+    pub obj_group: String,
+    #[serde(rename = "objType")]
+    pub obj_type: String,
+    #[serde(rename = "objTB")]
+    pub obj_tb: u32,
+    #[serde(rename = "objDur")]
+    pub obj_dur: u64,
+    pub description: String,
+    #[serde(rename = "createdBy")]
+    pub created_by: String,
+    /// L'appli demandée (« » : la première qui réserve des places).
+    #[serde(skip)]
+    pub connector: String,
+}
+
+/// Demande une place à une appli (`POST`) : l'objet qu'elle a fait, ou pourquoi elle refuse.
+pub fn ask(port: u16, path: &str, a: &Ask) -> Result<AppObject, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).http_status_as_error(false).build().into();
+    let mut res = agent
+        .post(&format!("http://127.0.0.1:{port}{path}"))
+        .header("Content-Type", "application/json")
+        .send(serde_json::to_string(a).unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    let ok = res.status().is_success();
+    let body = res.body_mut().with_config().limit(1024 * 1024).read_to_string().unwrap_or_default();
+    if !ok {
+        return Err(body.chars().take(200).collect());
+    }
+    let o: AppObject = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    if o.obj_id.trim().is_empty() && a.op != "delete" {
+        return Err("no object".into());
+    }
+    Ok(o)
 }
 
 #[derive(Deserialize, Debug, Clone, Default, PartialEq)]
@@ -95,6 +146,19 @@ fn payload(p: &str) -> String {
     }
 }
 
+/// `<objPaths>` : ce qui se lit (MP4) et l'image (JPEG).
+fn paths(o: &AppObject) -> String {
+    let one = |p: &Option<String>, tech: &str| {
+        p.as_deref().filter(|p| !p.is_empty()).map(|p| format!("<objProxyPath techDescription=\"{tech}\">{}</objProxyPath>", esc(p))).unwrap_or_default()
+    };
+    let inner = one(&o.proxy, "MP4") + &one(&o.thumb, "JPEG");
+    if inner.is_empty() {
+        String::new()
+    } else {
+        format!("<objPaths>{inner}</objPaths>")
+    }
+}
+
 /// `<mosObj>` d'un objet.
 pub fn mos_obj(o: &AppObject) -> String {
     let typ =
@@ -104,9 +168,11 @@ pub fn mos_obj(o: &AppObject) -> String {
         out.push_str(&format!("<objGroup>{}</objGroup>", esc(g)));
     }
     out.push_str(&format!(
-        "<objType>{typ}</objType><objTB>{}</objTB><objRev>1</objRev><objDur>{}</objDur><status>NEW</status><objAir>READY</objAir><createdBy>Strata</createdBy><created>{}</created><description>{}</description>",
+        "<objType>{typ}</objType><objTB>{}</objTB><objRev>1</objRev><objDur>{}</objDur><status>NEW</status><objAir>{}</objAir>{}<createdBy>Strata</createdBy><created>{}</created><description>{}</description>",
         o.obj_tb.unwrap_or(25).max(1),
         o.obj_dur.unwrap_or(0),
+        if o.ready == Some(false) { "NOT READY" } else { "READY" },
+        paths(o),
         mos_time(),
         esc(o.description.as_deref().unwrap_or(""))
     ));
@@ -157,6 +223,17 @@ mod tests {
         assert!(x.contains("<mosPayload><strata project=\"demo\" template=\"lt\"/></mosPayload>"), "payload inserted raw");
         assert!(x.contains("<mosPayload>&lt;open&gt; &amp; broken</mosPayload>"), "a broken payload is escaped");
         assert!(!mos_obj(&objs[1]).contains("<objGroup>"));
+        assert!(!x.contains("<objPaths>") && x.contains("<objAir>READY</objAir>"));
+        let o = AppObject {
+            obj_id: "livecut:p1".into(),
+            proxy: Some("/api/clips/c1/download?inline=1".into()),
+            thumb: Some("/t.jpg".into()),
+            ready: Some(false),
+            ..AppObject::default()
+        };
+        let x = mos_obj(&o);
+        assert!(x.contains("<objAir>NOT READY</objAir><objPaths><objProxyPath techDescription=\"MP4\">/api/clips/c1/download?inline=1</objProxyPath><objProxyPath techDescription=\"JPEG\">/t.jpg</objProxyPath></objPaths>"), "{x}");
+        roxmltree::Document::parse(&x).expect("valid XML");
     }
 
     /// Une appli de test : un petit serveur HTTP qui répond une fois.
