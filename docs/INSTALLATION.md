@@ -125,7 +125,7 @@ répond sur le port 3212 (IS-04 Node API v1.2/v1.3, IS-05 Connection API v1.1). 
 
 ## MOS (rédaction : Saga, iNews, ENPS, Octopus)
 
-*Réglages › Applis › Rédaction › Protocole* : le serveur est un appareil MOS 2.8.5 (profils 0, 1 et 2) partagé
+*Réglages › Rédaction › Protocole* : le serveur est un appareil MOS 2.8.5 (profils 0, 1 et 2) partagé
 par les applis qui le déclarent (Strata Graphics…). Côté rédaction (NRCS), déclarer un appareil MOS :
 
 - **MOS ID** : celui des réglages (`strata.mos` par défaut ; un par serveur s'il y en a plusieurs) ;

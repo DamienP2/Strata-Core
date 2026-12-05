@@ -3,6 +3,7 @@
 // - Droits : ce que chaque groupe peut faire dans l'appli (les droits qu'elle déclare, par rubrique).
 // - Accès : qui voit l'appli, les sources de chaque groupe ; puis, pour toute l'appli, les serveurs
 //   de stockage et les destinations du Core qu'elle peut utiliser, et ses limites.
+import { plainName } from '../icons';
 import { useEffect, useMemo, useState } from 'react';
 import { Cable, Cast, Cog, Copy, HardDrive, Lock, Radio, Users } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, NumberField, SaveBar, Switch, t, toast } from '@strata/ui';
@@ -381,14 +382,14 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
               // Une sortie NDI ou SDI n'est pilotée que par une appli : prise par une autre, grisée.
               const other = o.kind !== 'stream' ? (o.heldBy ?? []).filter((h) => h.id !== id) : [];
               return (
-                <label key={o.id} className={other.length ? 'acc-line off' : 'acc-line'} title={other.length ? t('Reserved for {app}', { app: other.map((h) => h.name).join(', ') }) : undefined}>
+                <label key={o.id} className={other.length ? 'acc-line off' : 'acc-line'} title={other.length ? t('Reserved for {app}', { app: other.map((h) => plainName(h.name)).join(', ') }) : undefined}>
                   <span className="acc-dest">
                     {o.kind === 'ndi' ? <Radio size={15} /> : o.kind === 'sdi' ? <Cable size={15} /> : <Cast size={15} />}
                     <b>{o.name}</b>
                     <small className="st-mono st-muted">{o.kind === 'ndi' ? 'NDI' : o.kind === 'sdi' ? t('SDI output') : o.url}</small>
                     {other.length > 0 && (
                       <Badge>
-                        <Lock size={11} /> {t('Reserved for {app}', { app: other.map((h) => h.name).join(', ') })}
+                        <Lock size={11} /> {t('Reserved for {app}', { app: other.map((h) => plainName(h.name)).join(', ') })}
                       </Badge>
                     )}
                   </span>

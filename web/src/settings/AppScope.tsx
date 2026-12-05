@@ -4,7 +4,7 @@
 import { useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
-import { appIcon } from '../icons';
+import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { remember } from '../remember';
 import { AppPage, open as openApp, type AppInfo } from './Library';
@@ -56,7 +56,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
           <AIcon size={26} />
         </span>
         <div>
-          <h1>{app.name}</h1>
+          <h1>{plainName(app.name)}</h1>
           <p className="st-muted st-mono">
             {app.version} · {app.url}
           </p>
@@ -68,7 +68,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
           </button>
         )}
       </div>
-      <div className="core-ptabs" role="tablist" aria-label={t('Pages of {app}', { app: app.name })}>
+      <div className="core-ptabs" role="tablist" aria-label={t('Pages of {app}', { app: plainName(app.name) })}>
         {tabs.map((x) => (
           <button key={x.id || 'overview'} type="button" role="tab" aria-selected={section === x.id} className={section === x.id ? 'on' : ''} onClick={() => to(x.id)}>
             {x.label}
@@ -82,12 +82,12 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   let page: React.ReactNode = null;
   if (section === '') page = <AppPage app={app} core={core} job={job} setActive={setActive} restart={restart} reload={reload} />;
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
-  else if (section === 'droits') page = <RightsPage id={app.id} appName={app.name} view={view} reload={reloadConf} />;
-  else if (section === 'acces') page = <AccessTab id={app.id} appName={app.name} view={view} reload={reloadConf} />;
-  else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={app.name} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
+  else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
+  else if (section === 'acces') page = <AccessTab id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
+  else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
   else {
     const s = own.find((x) => x.id === section);
-    if (s && doc) page = <OwnSectionPage key={s.id} id={app.id} appName={app.name} section={s} doc={doc} setDoc={setDoc} sources={view?.sources} />;
+    if (s && doc) page = <OwnSectionPage key={s.id} id={app.id} appName={plainName(app.name)} section={s} doc={doc} setDoc={setDoc} sources={view?.sources} />;
   }
   return (
     <SidePage nav={nav} className="core-settings">

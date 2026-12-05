@@ -8,7 +8,7 @@ import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { navigate } from '../router';
 import { Library, useApps } from './Library';
 import { AppScope } from './AppScope';
-import { appIcon } from '../icons';
+import { appIcon, plainName } from '../icons';
 import { Directory } from './Directory';
 import { Groups } from './Groups';
 import { Users } from './Users';
@@ -94,6 +94,7 @@ export function Settings({ path }: { path: string }) {
         <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending || undefined} />
         <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
         <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage' || path === 'disques'} onClick={() => navigate('/reglages/stockage')} />
+        <NavItem icon={Newspaper} label={t('Newsroom system')} on={path === 'redaction' || path.startsWith('redaction/')} onClick={() => navigate(mosPath())} />
       </div>
       <div>
         <NavSection title={t('Flows')} />
@@ -104,9 +105,8 @@ export function Settings({ path }: { path: string }) {
       <div>
         <NavSection title={t('Apps')} />
         <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={apps?.length} />
-        <NavItem icon={Newspaper} label={t('Newsroom system')} on={path === 'redaction' || path.startsWith('redaction/')} onClick={() => navigate(mosPath())} />
         {(apps ?? []).map((a) => (
-          <NavItem key={a.id} icon={appIcon(a.icon)} label={a.name} on={appId === a.id} onClick={() => { const s = recall(`app.${a.id}`, ''); navigate(`/reglages/applis/${a.id}${s ? `/${s}` : ''}`); }} />
+          <NavItem key={a.id} icon={appIcon(a.icon)} label={plainName(a.name)} on={appId === a.id} onClick={() => { const s = recall(`app.${a.id}`, ''); navigate(`/reglages/applis/${a.id}${s ? `/${s}` : ''}`); }} />
         ))}
       </div>
       <div>

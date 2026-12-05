@@ -8,7 +8,7 @@ import { Badge, Card, Empty, Kpi, PageHead, confirmDialog, formatBytes, t, tn, t
 import { api } from '../api';
 import { friendly } from '../errors';
 import { usePoll } from '../poll';
-import { appIcon } from '../icons';
+import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { KIND_TAG, StorageModal, TestLine, blank, runTest, useStorage, type StorageTarget, type Test } from './Storage';
 
@@ -213,7 +213,7 @@ export function StoragePage() {
                           </span>
                           <span>
                             <b>{x.name}</b>
-                            <small>{x.appName}</small>
+                            <small>{plainName(x.appName)}</small>
                           </span>
                         </div>
                       </td>

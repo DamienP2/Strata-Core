@@ -17,7 +17,7 @@ Livrée avec chaque release de l'appli, posée dans `<données du Core>/apps/<id
 
 ```toml
 id = "livecut"          # minuscules, chiffres, tirets : c'est aussi son sous-domaine
-name = "LiveCut"
+name = "Strata LiveCut"  # le Core l'affiche sans « Strata » ; l'appli garde son nom entier
 version = "0.3.0"
 icon = "scissors"       # une icône lucide
 port = 8101             # son port interne, unique sur le serveur, 1024 ou plus
@@ -549,7 +549,7 @@ POST $STRATA_CORE_URL/api/health/alerts/app
 Le Core est **l'appareil MOS** (2.8.5, profils 0 à 2) du serveur face à la rédaction (NRCS :
 Saga, iNews, ENPS, Octopus…) : il écoute les ports MOS, garde les conducteurs et répond à la
 rédaction. Les applis n'écoutent aucun port MOS : elles donnent leurs objets, lisent les
-conducteurs et disent l'état de leurs éléments. Réglages : *Réglages › Applis › Rédaction*
+conducteurs et disent l'état de leurs éléments. Réglages : *Réglages › Rédaction*
 (Connecteurs, Régies, Conducteurs, Protocole).
 
 ```toml
@@ -864,7 +864,7 @@ label, group}]`, la valeur est `[{"name": "Régie A", "items": ["graphics/pgm-a"
 `space` est montré avec cet espace dans Stockage (la conservation), pas dans sa section.
 
 Une section avec `place` n'est pas un onglet de l'appli : le Core la montre dans *Réglages ›
-Applis › Rédaction*, avec ce que les autres règlent sur le même sujet. `"newsroom/connectors"` :
+Rédaction*, avec ce que les autres règlent sur le même sujet. `"newsroom/connectors"` :
 l'onglet Connecteurs (sur la ligne de l'appli si elle a un `[mos]`, sinon dans ses cartes) ;
 `"newsroom/rooms"` : l'onglet Régies ; `"newsroom/protocol"` : l'onglet Protocole. Les valeurs
 restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,

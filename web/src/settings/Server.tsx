@@ -1,4 +1,5 @@
 // Réglages › Ce serveur : la vue d'ensemble, le nom et les adresses, le HTTPS.
+import { plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CircleCheck, Download, FileKey, Globe, Lock, Package, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
 import {
@@ -137,7 +138,7 @@ export function Overview({ apps }: { apps: AppInfo[] | null }) {
                 return (
                   <button key={a.id} type="button" className="core-line click" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
                     <span>
-                      <span className={`st-dot ${tone ?? ''}`} /> {a.name}
+                      <span className={`st-dot ${tone ?? ''}`} /> {plainName(a.name)}
                     </span>
                     <span className="st-muted st-mono">{a.active ? a.version : t('Inactive')}</span>
                   </button>

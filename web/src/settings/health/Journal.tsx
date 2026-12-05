@@ -1,5 +1,6 @@
 // Réglages › Santé › Journal : plantages, erreurs et avertissements du dernier jour regroupés,
 // le journal du Core et des applis (30 jours), l'export pour le support.
+import { plainName } from '../../icons';
 import { useEffect, useRef, useState } from 'react';
 import { Download, ListTree, Search, TriangleAlert } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, Kpi, PageHead, Segmented, formatDateTime, formatDuration, t, timeAgo, toast, type DropOption } from '@strata/ui';
@@ -97,7 +98,7 @@ export function JournalPage() {
       })
       .catch(() => {});
     api<{ apps: { id: string; name: string }[] }>('GET', '/api/apps')
-      .then((r) => setNames(Object.fromEntries(r.apps.map((a) => [a.id, a.name]))))
+      .then((r) => setNames(Object.fromEntries(r.apps.map((a) => [a.id, plainName(a.name)]))))
       .catch(() => {});
   }, []);
 

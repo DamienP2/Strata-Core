@@ -1,6 +1,7 @@
 // Une destination du Core (sortie SDI, destination NDI) : même présentation sur les deux pages.
 // Elle sert à une appli (qui la lance quand elle l'a dans ses Accès) ou envoie une source choisie
 // ici. Réservée par les Accès d'une appli : le choix est grisé, seule l'appli la pilote.
+import { plainName } from '../../icons';
 import type { ReactNode } from 'react';
 import { AppWindow, Lock, Tv } from 'lucide-react';
 import { Badge, Dropdown, Segmented, t } from '@strata/ui';
@@ -27,11 +28,11 @@ export function sourceOptions(sources: SourceChoice[]) {
 export function sentName(flow: string, sources: SourceChoice[], held: Holder[]): string {
   const s = sources.find((x) => x.flow === flow);
   if (s) return s.label;
-  return held[0] ? t('The programme of {app}', { app: held[0].name }) : flow;
+  return held[0] ? t('The programme of {app}', { app: plainName(held[0].name) }) : flow;
 }
 
 export function heldNames(held: Holder[]) {
-  return held.map((h) => h.name).join(', ');
+  return held.map((h) => plainName(h.name)).join(', ');
 }
 
 /** Le choix Une appli | Une source ; grisé avec un cadenas quand une appli l'a réservée. */

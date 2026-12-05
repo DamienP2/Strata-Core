@@ -5,7 +5,7 @@ import { ArrowRight, Check, CircleAlert, CircleArrowUp, CircleCheck, CloudDownlo
 import { Badge, Card, Field, Modal, PageHead, Switch, confirmDialog, t, timeAgo, tn, toast } from '@strata/ui';
 import { api, expectRestart, upload } from '../api';
 import { friendly } from '../errors';
-import { appIcon } from '../icons';
+import { appIcon, plainName } from '../icons';
 import { useJsonState, useMounted, useRepeat } from '../poll';
 import { JobLine, running, type Job } from './Install';
 import type { AppInfo } from './Library';
@@ -189,7 +189,7 @@ export function Updates({ apps, jobs, reloadApps, onCount }: { apps: AppInfo[] |
   };
   const updateCore = async () => {
     const blocked = c.core?.blocked ?? [];
-    const lines = blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: b.name, version: b.version, range: b.needs }));
+    const lines = blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs }));
     const ok = await confirmDialog({
       title: t('Update the Core to {version}?', { version: c.core?.latest ?? '' }),
       message: [t('The Core restarts at the end, with the apps it starts.'), ...lines].join('\n'),
@@ -363,7 +363,7 @@ export function Updates({ apps, jobs, reloadApps, onCount }: { apps: AppInfo[] |
               <>
                 {c.core?.newer && c.core.blocked.length > 0 && (
                   <span className="core-upd-warn">
-                    <CircleAlert size={13} /> {c.core.blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: b.name, version: b.version, range: b.needs })).join(' · ')}
+                    <CircleAlert size={13} /> {c.core.blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs })).join(' · ')}
                   </span>
                 )}
                 {coreJob && (running(coreJob) || coreJob.step === 'failed') && <JobLine job={coreJob} name="Core" />}
@@ -380,7 +380,7 @@ export function Updates({ apps, jobs, reloadApps, onCount }: { apps: AppInfo[] |
                 icon={<Icon size={16} />}
                 name={
                   <>
-                    {a.name} {!a.active && <Badge>{t('Inactive')}</Badge>}
+                    {plainName(a.name)} {!a.active && <Badge>{t('Inactive')}</Badge>}
                   </>
                 }
                 repo={a.source?.repo}
@@ -395,7 +395,7 @@ export function Updates({ apps, jobs, reloadApps, onCount }: { apps: AppInfo[] |
                     </button>
                   )
                 }
-                extra={job && <JobLine job={job} name={a.name} />}
+                extra={job && <JobLine job={job} name={plainName(a.name)} />}
               />
             );
           })}
@@ -420,7 +420,7 @@ export function Updates({ apps, jobs, reloadApps, onCount }: { apps: AppInfo[] |
               .map((a) => (
                 <div key={a.id} className="core-upd-key">
                   <div>
-                    <b>{a.name}</b>
+                    <b>{plainName(a.name)}</b>
                     <span className="st-mono st-muted">{a.source!.repo}</span>
                   </div>
                   {a.source!.key ? <Badge tone="ok">{t('Own key')}</Badge> : <span className="st-muted">{info.core.key ? t('General key') : t('No key')}</span>}

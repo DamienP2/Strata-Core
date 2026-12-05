@@ -4,7 +4,7 @@ import { ArrowUpRight, Cloud, Download, KeyRound, LayoutGrid, PackagePlus, Power
 import { Badge, Card, Empty, Field, FieldGrid, PageHead, Switch, formatDuration, formatTime, openAppTab, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly, pollError } from '../errors';
-import { appIcon } from '../icons';
+import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { useJsonState, useMounted, useRepeat } from '../poll';
 import { InstallModal, JobLine, RemoveCard, SourceCard, running, type Job } from './Install';
@@ -69,7 +69,7 @@ export function useApps() {
       for (const j of r.jobs) {
         const before = seen.current.get(j.repo);
         if (before && before !== j.step) {
-          const name = r.apps.find((a) => a.id === j.app)?.name ?? j.app ?? j.repo;
+          const name = plainName(r.apps.find((a) => a.id === j.app)?.name ?? j.app ?? j.repo);
           if (j.step === 'done') toast(t('{app} {version} installed', { app: name, version: j.version ?? '' }));
           if (j.step === 'failed') toast(friendly(j.error ?? ''), 'error');
         }
@@ -97,7 +97,7 @@ export function useApps() {
     try {
       const next = await api<AppInfo>('PATCH', `/api/apps/${a.id}`, { active: on });
       setApps((list) => list?.map((x) => (x.id === a.id ? next : x)) ?? null);
-      toast(t(on ? '{name} activated' : '{name} deactivated', { name: a.name }));
+      toast(t(on ? '{name} activated' : '{name} deactivated', { name: plainName(a.name) }));
     } catch (e) {
       toast(friendly(e), 'error');
     }
@@ -107,7 +107,7 @@ export function useApps() {
     try {
       const next = await api<AppInfo>('POST', `/api/apps/${a.id}/restart`);
       setApps((list) => list?.map((x) => (x.id === a.id ? next : x)) ?? null);
-      toast(t('{name} restarted', { name: a.name }));
+      toast(t('{name} restarted', { name: plainName(a.name) }));
     } catch (e) {
       toast(friendly(e), 'error');
     }
@@ -153,7 +153,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
       {shown.length > 0 && (
         <div className="core-jobs">
           {shown.map((j) => (
-            <JobLine key={j.repo} job={j} name={apps.find((a) => a.id === j.app)?.name} onDismiss={() => void dismiss(j)} />
+            <JobLine key={j.repo} job={j} name={plainName(apps.find((a) => a.id === j.app)?.name ?? '') || undefined} onDismiss={() => void dismiss(j)} />
           ))}
         </div>
       )}
@@ -173,7 +173,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                     <Icon size={18} />
                   </span>
                   <span className="core-libcard-name">
-                    <strong>{a.name}</strong>
+                    <strong>{plainName(a.name)}</strong>
                     <span className="st-muted st-mono">{a.version}</span>
                   </span>
                   {!a.compatible && <StateBadge a={a} />}
@@ -297,7 +297,7 @@ function Catalog({ jobs, reload }: { jobs: Job[]; reload: () => Promise<void> })
                   <Icon size={18} />
                 </span>
                 <div className="core-catalog-text">
-                  <strong>{c.name}</strong>
+                  <strong>{plainName(c.name)}</strong>
                   {c.description && <span className="st-muted">{c.description}</span>}
                   <span className="st-mono st-muted core-catalog-repo">{c.repo}</span>
                 </div>

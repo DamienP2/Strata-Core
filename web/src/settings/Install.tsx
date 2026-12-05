@@ -1,5 +1,6 @@
 // Réglages › Applis : installer une appli (depuis GitHub ou une archive), suivre l'installation, sa
 // source et ses mises à jour, la désinstaller.
+import { plainName } from '../icons';
 import { useRef, useState } from 'react';
 import { Download, FileArchive, GitBranch, KeyRound, PackagePlus, RefreshCw, Trash2, X } from 'lucide-react';
 import { Badge, Card, Field, Modal, Segmented, Switch, t, toast } from '@strata/ui';
@@ -84,7 +85,7 @@ export function InstallModal({ from: start = 'github', onClose, onStarted }: { f
     setSent(0);
     try {
       const app = await upload<AppInfo>('/api/apps/upload', file, setSent);
-      toast(t('{app} {version} installed', { app: app.name, version: app.version }));
+      toast(t('{app} {version} installed', { app: plainName(app.name), version: app.version }));
       onStarted();
       onClose();
       navigate(`/reglages/applis/${app.id}`);
@@ -228,7 +229,7 @@ export function SourceCard({ app, job, reload, onUpload }: { app: AppInfo; job?:
             </button>
           </div>
           {job && (running(job) || job.step === 'failed') ? (
-            <JobLine job={job} name={app.name} />
+            <JobLine job={job} name={plainName(app.name)} />
           ) : (
             <div className="core-service">
               <button type="button" className="st-btn" disabled={checking} onClick={() => void look()}>
@@ -271,7 +272,7 @@ export function RemoveCard({ app, reload }: { app: AppInfo; reload: () => Promis
     setBusy(true);
     try {
       await api('DELETE', `/api/apps/${app.id}${data ? '?data=true' : ''}`);
-      toast(t('{app} uninstalled', { app: app.name }));
+      toast(t('{app} uninstalled', { app: plainName(app.name) }));
       navigate('/reglages/bibliotheque');
       await reload();
     } catch (e) {
@@ -290,7 +291,7 @@ export function RemoveCard({ app, reload }: { app: AppInfo; reload: () => Promis
       </div>
       {asking && (
         <Modal
-          title={t('Uninstall {app}?', { app: app.name })}
+          title={t('Uninstall {app}?', { app: plainName(app.name) })}
           icon={<Trash2 size={16} />}
           onClose={() => setAsking(false)}
           onSubmit={() => void remove()}
@@ -305,7 +306,7 @@ export function RemoveCard({ app, reload }: { app: AppInfo; reload: () => Promis
             </>
           }
         >
-          <p className="st-muted core-note">{t('{app} {version} is removed from this server.', { app: app.name, version: app.version })}</p>
+          <p className="st-muted core-note">{t('{app} {version} is removed from this server.', { app: plainName(app.name), version: app.version })}</p>
           <Switch checked={data} onChange={setData} label={t('Also erase its data')} />
         </Modal>
       )}

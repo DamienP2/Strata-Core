@@ -1,6 +1,7 @@
 // Réglages › une appli : ce que le Core règle pour elle (Accès et droits, Stockage) et ses réglages
 // propres, qu'elle décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
 // Le contrat : docs/APPLIS.md (« Les réglages d'une appli »).
+import { plainName } from '../icons';
 import { useEffect, useState, type ComponentType } from 'react';
 import {
   Activity,
@@ -295,7 +296,7 @@ function SetsField({ options, value, onChange, placeholder }: { options: NonNull
           </div>
           {groups.map((g) => (
             <div key={g} className="core-set-line">
-              {g && <span className="st-muted">{g}</span>}
+              {g && <span className="st-muted">{plainName(g)}</span>}
               <div className="core-chips">
                 {options
                   .filter((o) => (o.group ?? '') === g)

@@ -11,7 +11,7 @@ import {
 } from '@strata/ui';
 import { api, ApiError, expectRestart, movedUrl, useApp, type AuthState, type PublicUser, type Unavailable } from './api';
 import { fr } from './fr';
-import { appIcon } from './icons';
+import { appIcon, plainName } from './icons';
 import { navigate, useRoute } from './router';
 import { useRepeat } from './poll';
 // Les réglages (administrateurs seulement) : chargés à part, en les ouvrant.
@@ -217,7 +217,7 @@ function useCockpit(signedIn: boolean) {
         const text = JSON.stringify(w);
         if (!alive() || text === last.current) return;
         last.current = text;
-        setData({ ...w, apps: w.apps.map((a) => ({ id: a.id, name: a.name, icon: appIcon(a.icon) })) });
+        setData({ ...w, apps: w.apps.map((a) => ({ id: a.id, name: plainName(a.name), icon: appIcon(a.icon) })) });
       })
       .catch((e) => alive() && toast(message(e), 'error')),
   );

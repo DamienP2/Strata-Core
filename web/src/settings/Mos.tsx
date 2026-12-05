@@ -1,4 +1,4 @@
-// Réglages › Applis › Rédaction : tout ce qui relie le serveur à une rédaction (NRCS), en un seul
+// Réglages › Rédaction : tout ce qui relie le serveur à une rédaction (NRCS), en un seul
 // endroit. Les connecteurs (les plugins qui ont des objets ou des canaux, et les appareils d'ailleurs),
 // les régies, les conducteurs reçus et le protocole (MOS). Ce qu'un plugin règle sur ce sujet se
 // montre ici : ses sections de réglages qui portent `place` (docs/APPLIS.md).
@@ -7,7 +7,7 @@ import { Cast, Copy, ListOrdered, Newspaper, Puzzle } from 'lucide-react';
 import { Badge, Card, Empty, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, t, timeAgo, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
-import { appIcon } from '../icons';
+import { appIcon, plainName } from '../icons';
 import { useJsonState, useRepeat } from '../poll';
 import { remember } from '../remember';
 import { navigate } from '../router';
@@ -218,7 +218,7 @@ export function MosPage({ tab }: { tab: Tab }) {
                         <tr className={fields.length ? 'has-own' : undefined}>
                           <td>
                             <span className="core-conn-name">
-                              <Icon size={15} /> {a.name}
+                              <Icon size={15} /> {plainName(a.name)}
                             </span>
                           </td>
                           <td className="st-muted">{a.kind ? t(KINDS[a.kind] ?? a.kind) : '—'}</td>
