@@ -90,6 +90,9 @@ export function useApps() {
   // Pendant une installation : relu chaque seconde.
   const busy = jobs.some(running);
   useRepeat(busy && 'jobs', 1000, () => reload(), { now: false });
+  // Une appli active qui ne répond pas encore (elle démarre) : relu toutes les 1,5 s ; sinon toutes les 10 s.
+  const starting = !!apps?.some((a) => a.active && a.compatible && !a.run.answers);
+  useRepeat(!busy && (starting ? 'apps.starting' : 'apps'), starting ? 1500 : 10000, () => reload(), { now: false });
   const dismiss = async (j: Job) => {
     await api('POST', '/api/apps/jobs/dismiss', { repo: j.repo }).catch(() => {});
     await reload();
