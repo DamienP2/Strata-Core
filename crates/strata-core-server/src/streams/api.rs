@@ -606,7 +606,11 @@ fn dest_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, 
     }
     if let Some(id) = id {
         if !crate::appconf::get(&s.data_dir, app).outputs.iter().any(|x| x == id) {
-            return Err((StatusCode::FORBIDDEN, "this destination is not allowed for this app (its settings in Strata Core)".into()));
+            // Une destination libre (à aucune appli) : l'appli qui l'utilise la prend.
+            if !app_destinations(s).iter().any(|d| d["id"] == id) || !crate::appconf::is_free(s, id) {
+                return Err((StatusCode::FORBIDDEN, "this destination is not allowed for this app (its settings in Strata Core)".into()));
+            }
+            crate::appconf::claim(&s.data_dir, app, id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         }
     }
     Ok(())
@@ -721,11 +725,23 @@ async fn dest_list(
     UrlPath(app): UrlPath<String>,
 ) -> ApiResult<Json<Value>> {
     dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, None)?;
-    let allowed = crate::appconf::get(&s.data_dir, &app).outputs;
+    let mut allowed = crate::appconf::get(&s.data_dir, &app).outputs;
+    // Celles de ses accès, puis les libres (à aucune appli) : elle les prend en s'en servant.
+    let free: Vec<String> = app_destinations(&s)
+        .into_iter()
+        .filter(|d| d["heldBy"].as_array().is_some_and(|h| h.is_empty()))
+        .filter_map(|d| d["id"].as_str().map(str::to_string))
+        .filter(|id| !allowed.contains(id))
+        .collect();
+    allowed.extend(free.iter().cloned());
     let cfg = StreamsConfig::load(&s.data_dir);
     let mut list: Vec<Value> = cfg.outputs.iter().filter(|o| o.app.is_none() && allowed.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
-    // Les sorties NDI et SDI permises.
+    // Les sorties NDI et SDI.
     list.extend(allowed.iter().filter_map(|id| hw_destination_view(&s, id)));
+    for d in &mut list {
+        let free = d["id"].as_str().is_some_and(|id| free.iter().any(|f| f == id));
+        d["free"] = json!(free);
+    }
     Ok(Json(json!({ "destinations": list })))
 }
 

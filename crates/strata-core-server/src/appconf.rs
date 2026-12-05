@@ -110,6 +110,21 @@ pub fn holders(s: &crate::state::AppState, id: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Une destination du Core qu'aucune appli n'a dans ses accès.
+pub fn is_free(s: &crate::state::AppState, id: &str) -> bool {
+    holders(s, id).is_empty()
+}
+
+/// Une appli prend une destination libre : elle entre dans ses accès.
+pub fn claim(data_dir: &Path, app: &str, id: &str) -> Result<(), String> {
+    let mut c = get(data_dir, app);
+    if c.outputs.iter().any(|o| o == id) {
+        return Ok(());
+    }
+    c.outputs.push(id.to_string());
+    save(data_dir, app, &c)
+}
+
 fn save(data_dir: &Path, app: &str, conf: &AppConf) -> Result<(), String> {
     static EDIT: Mutex<()> = Mutex::new(());
     let _one = EDIT.lock().unwrap_or_else(|e| e.into_inner());
