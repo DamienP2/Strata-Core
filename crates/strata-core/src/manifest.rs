@@ -37,6 +37,8 @@
 //! [mos]               # facultatif : ses objets MOS, proposés à la rédaction (NRCS) par le Core
 //! objects = "/strata/mos/objects"
 //! plugin = "/mos/plugin"   # sa page de plugin HTML5 pour la rédaction
+//! kind = "cg"              # ce qu'il fournit : cg, video, audio, record, stream…
+//! channels = "/strata/mos/channels"   # ses canaux, qu'une régie se réserve
 //! ```
 //!
 //! `settings = "/strata/settings"` (avant les tables) : où elle décrit ses réglages propres, que le
@@ -110,14 +112,23 @@ pub struct AppManifest {
     pub mos: Option<MosDecl>,
 }
 
-/// `[mos]` : l'appli a des objets MOS à proposer à la rédaction (le service MOS du Core).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// `[mos]` : l'appli est un connecteur de la rédaction (le service MOS du Core) — des objets à
+/// placer dans les sujets, une page de plugin HTML5, des canaux (sorties, enregistreurs, programmes).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
 pub struct MosDecl {
     /// Où le Core lit ses objets (`GET`, JSON `{"objects": [...]}`) : `/strata/mos/objects`.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub objects: String,
     /// Sa page de plugin HTML5 pour la rédaction (`/mos/plugin`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
+    /// Ce qu'il fournit à une émission : `cg`, `video`, `audio`, `record`, `stream`…
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// Où le Core lit ses canaux (`GET`, JSON `{"channels": [{"id", "name"}]}`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channels: Option<String>,
 }
 
 /// Un espace où l'appli écrit (`[[storage]]`).
@@ -265,8 +276,17 @@ impl AppManifest {
             return Err("settings must be a path (/strata/settings)".into());
         }
         if let Some(m) = &self.mos {
-            if !valid_path(&m.objects) {
+            if !m.objects.is_empty() && !valid_path(&m.objects) {
                 return Err("[mos] objects must be a path (/strata/mos/objects)".into());
+            }
+            if m.objects.is_empty() && m.plugin.is_none() && m.channels.is_none() {
+                return Err("[mos] needs objects, plugin or channels".into());
+            }
+            if m.channels.as_deref().is_some_and(|p| !valid_path(p)) {
+                return Err("[mos] channels must be a path (/strata/mos/channels)".into());
+            }
+            if m.kind.len() > 24 || !m.kind.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+                return Err("[mos] kind is a short lowercase word (cg, video, stream…)".into());
             }
             if m.plugin.as_deref().is_some_and(|p| !valid_path(p)) {
                 return Err("[mos] plugin must be a path (/mos/plugin)".into());
@@ -399,7 +419,10 @@ core = ">=0.1, <1"
         let m = AppManifest::parse(&format!("{LIVECUT}\n[mos]\nobjects = \"/o\"\n"), "t").unwrap();
         assert!(m.mos.unwrap().plugin.is_none());
         assert!(AppManifest::parse(LIVECUT, "t").unwrap().mos.is_none());
-        assert!(AppManifest::parse(&format!("{LIVECUT}\n[mos]\nplugin = \"/p\"\n"), "t").is_err(), "objects is required");
+        assert!(AppManifest::parse(&format!("{LIVECUT}\n[mos]\n"), "t").is_err(), "objects, plugin or channels");
+        let m = AppManifest::parse(&format!("{LIVECUT}\n[mos]\nkind = \"stream\"\nchannels = \"/strata/mos/channels\"\n"), "t").unwrap().mos.unwrap();
+        assert_eq!((m.kind.as_str(), m.channels.as_deref(), m.objects.as_str()), ("stream", Some("/strata/mos/channels"), ""));
+        assert!(AppManifest::parse(&format!("{LIVECUT}\n[mos]\nobjects = \"/o\"\nkind = \"CG 1\"\n"), "t").is_err());
         assert!(AppManifest::parse(&text.replace("/strata/mos/objects", "strata/mos"), "t").is_err());
         assert!(AppManifest::parse(&text.replace("/mos/plugin", "/../x"), "t").is_err());
         assert!(AppManifest::parse(&text.replace("/mos/plugin", "/p?x=1"), "t").is_err());

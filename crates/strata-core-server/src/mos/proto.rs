@@ -52,6 +52,30 @@ pub struct RunningOrder {
     pub air: String,
     /// Prêt pour l'antenne (`roReadyToAir`).
     pub ready: bool,
+    /// La régie qui le produit (« » : aucune), dite par la rédaction.
+    pub room: String,
+    /// Les canaux de cette régie, par appli (`graphics` → `["pgm-a"]`).
+    pub channels: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// Le schéma du bloc `mosExternalMetadata` d'un conducteur qui nomme sa régie et ses canaux :
+/// `<room name="Régie A"><channel connector="graphics" id="pgm-a"/></room>`.
+pub const ROOM_SCHEMA: &str = "urn:strata:room";
+
+/// La régie d'un conducteur et ses canaux par appli (`roCreate`, `roReplace`, `roMetadataReplace`).
+pub fn parse_room(n: roxmltree::Node) -> (String, std::collections::BTreeMap<String, Vec<String>>) {
+    let mut channels = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let room = n
+        .children()
+        .filter(|c| c.has_tag_name("mosExternalMetadata") && text(*c, "mosSchema") == ROOM_SCHEMA)
+        .find_map(|m| child(m, "mosPayload").and_then(|p| child(p, "room")));
+    let Some(room) = room else { return (String::new(), channels) };
+    for c in room.children().filter(|c| c.has_tag_name("channel")) {
+        if let (Some(app), Some(id)) = (c.attribute("connector"), c.attribute("id")) {
+            channels.entry(app.to_string()).or_default().push(id.to_string());
+        }
+    }
+    (room.attribute("name").unwrap_or_default().to_string(), channels)
 }
 
 impl RunningOrder {
@@ -119,6 +143,8 @@ pub fn parse_ro(n: roxmltree::Node) -> RunningOrder {
         id: text(n, "roID"),
         slug: text(n, "roSlug"),
         stories: n.children().filter(|c| c.has_tag_name("story")).map(parse_story).collect(),
+        room: parse_room(n).0,
+        channels: parse_room(n).1,
         ..RunningOrder::default()
     }
 }

@@ -555,6 +555,8 @@ conducteurs et disent l'état de leurs éléments. Réglages : *Réglages › Ap
 [mos]
 objects = "/strata/mos/objects"   # où le Core lit ses objets MOS
 plugin = "/mos/plugin"            # facultatif : sa page de plugin HTML5 pour la rédaction
+kind = "cg"                       # facultatif : ce qu'elle fournit (cg, video, audio, record, stream…)
+channels = "/strata/mos/channels" # facultatif : ses canaux (sorties, enregistreurs, programmes)
 ```
 
 **Ses objets.** À chaque `mosReqAll` / `mosReqObj` de la rédaction, le Core appelle
@@ -648,6 +650,26 @@ GET $STRATA_CORE_URL/api/mos/device?at=<X-Forwarded-Host de la requête de la pe
 
 La rédaction parle MOS au Core comme à tout appareil (127.0.0.1, ports donnés) ; `plugins` : les
 plugins HTML5 des applis (`[mos] plugin`), à l'adresse où la personne les ouvre (`at`).
+
+`connectors` : toutes les applis qui ont un `[mos]`, objets ou non —
+`{"id": "graphics", "name": "Strata Graphics", "icon": "layers", "kind": "cg", "running": true,
+"base": "https://graphics.strata01.regie.fr", "url": "…/mos/plugin", "objects": true,
+"channels": [{"id": "pgm-a", "name": "PGM A"}]}`.
+
+**Les canaux et les régies.** Une appli dit ses canaux (`GET <channels>` →
+`{"channels": [{"id": "pgm-a", "name": "PGM A"}]}`) : ce qu'une régie de production se réserve
+(une sortie d'habillage, un enregistreur, un programme diffusé). La rédaction range ces canaux par
+régie et dit, pour chaque conducteur, la régie qui le produit — un bloc `mosExternalMetadata` du
+conducteur (`roCreate`, `roReplace`, `roMetadataReplace`), schéma `urn:strata:room` :
+
+```xml
+<room name="Régie A"><channel connector="graphics" id="pgm-a"/><channel connector="restream" id="p1"/></room>
+```
+
+Le Core le donne dans `/api/mos/running-orders` : `"room": "Régie A"`,
+`"channels": {"graphics": ["pgm-a"], "restream": ["p1"]}` (vides sans régie). Une appli ne joue,
+n'enregistre ou ne diffuse un conducteur que sur les canaux que sa régie lui donne ; sans régie,
+comme avant.
 
 ## Qui voit l'appli dans le cockpit
 
@@ -810,7 +832,7 @@ langue).
 
 Types : `switch`, `number` (`min`, `max`, `step`, `unit`), `select` (`options`), `text`, `secret`
 (`placeholder`), `sources` (une liste ordonnée de clés de sources du Core), `list` (des lignes de même
-forme : `columns: [{key, label, type: "text"|"number"|"switch", placeholder, width}]`, la valeur est un
+forme : `columns: [{key, label, type: "text"|"number"|"switch"|"select" (`options`), placeholder, width}]`, la valeur est un
 tableau d'objets). Un champ avec `space` est montré avec cet espace dans Stockage (la conservation),
 pas dans sa section. Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.

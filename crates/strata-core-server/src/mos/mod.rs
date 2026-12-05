@@ -483,10 +483,13 @@ pub fn handle(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>) -> Opt
         }
         "roMetadataReplace" => {
             let slug = text(cmd, "roSlug");
+            let (room, channels) = proto::parse_room(cmd);
             proto::ro_ack(
                 &ro_id,
                 &mos.update_ro(&ro_id, |ro| {
                     ro.slug = slug;
+                    ro.room = room;
+                    ro.channels = channels;
                     Ok(())
                 }),
             )
@@ -868,20 +871,40 @@ async fn device(
     app_or_admin(peer, &headers, user.is_some_and(|u| u.admin))?;
     let at = q.at.filter(|h| !h.is_empty() && h.len() <= 260 && !h.contains(|c: char| c.is_whitespace() || "/?#@".contains(c)));
     let s2 = s.clone();
-    let plugins = blocking(move || {
+    let (plugins, connectors) = blocking(move || {
         let cfg = s2.config.load();
-        mos_apps(&s2)
-            .into_iter()
-            .filter_map(|(a, on)| {
-                let p = a.manifest.mos.as_ref()?.plugin.clone()?;
-                let url = format!("{}{p}", cfg.app_url_at(&a.manifest.id, a.manifest.port, at.as_deref()).trim_end_matches('/'));
-                Some(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "url": url, "running": on}))
-            })
-            .collect::<Vec<_>>()
+        let apps = mos_apps(&s2);
+        // Les canaux de chaque appli en marche, lus en parallèle.
+        let channels: Vec<Vec<objects::Channel>> = std::thread::scope(|sc| {
+            let jobs: Vec<_> = apps
+                .iter()
+                .map(|(a, on)| {
+                    let path = a.manifest.mos.as_ref().and_then(|m| m.channels.clone()).filter(|_| *on);
+                    let port = a.manifest.port;
+                    sc.spawn(move || path.map(|p| objects::fetch_channels(port, &p)).unwrap_or_default())
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
+        });
+        let mut plugins = Vec::new();
+        let mut connectors = Vec::new();
+        for ((a, on), channels) in apps.iter().zip(channels) {
+            let Some(m) = a.manifest.mos.as_ref() else { continue };
+            let base = cfg.app_url_at(&a.manifest.id, a.manifest.port, at.as_deref()).trim_end_matches('/').to_string();
+            let url = m.plugin.as_ref().map(|p| format!("{base}{p}"));
+            if let Some(url) = &url {
+                plugins.push(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "url": url, "running": on}));
+            }
+            connectors.push(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "kind": m.kind, "running": on,
+                "base": base, "url": url, "objects": !m.objects.is_empty(), "channels": channels}));
+        }
+        (plugins, connectors)
     })
     .await?;
     let set = s.mos.settings();
-    Ok(Json(json!({"enabled": set.enabled, "mosId": set.mos_id, "lowerPort": set.lower_port, "upperPort": set.upper_port, "plugins": plugins})))
+    Ok(Json(
+        json!({"enabled": set.enabled, "mosId": set.mos_id, "lowerPort": set.lower_port, "upperPort": set.upper_port, "plugins": plugins, "connectors": connectors}),
+    ))
 }
 
 /// Ce que montrent les réglages.
@@ -1146,6 +1169,14 @@ mod tests {
         let r = handle(&mos, &msg(r#"<roElementAction operation="SWAP"><roID>RO-1</roID><element_target/><element_source><storyID>S1</storyID></element_source></roElementAction>"#), &none).unwrap();
         assert!(r.contains("SWAP needs two story ids"), "{r}");
         assert_eq!(mos.rev(), rev0 + 3);
+        // La régie du conducteur et ses canaux.
+        let room = r#"<mosExternalMetadata><mosScope>PLAYLIST</mosScope><mosSchema>urn:strata:room</mosSchema><mosPayload><room name="Régie A"><channel connector="graphics" id="pgm-a"/><channel connector="restream" id="p1"/><channel connector="restream" id="p2"/></room></mosPayload></mosExternalMetadata>"#;
+        let r = handle(&mos, &msg(&format!("<roMetadataReplace><roID>RO-1</roID><roSlug>Late news</roSlug>{room}</roMetadataReplace>")), &none).unwrap();
+        assert!(r.contains("<roStatus>OK</roStatus>"));
+        let ro = &mos.running_orders()[0];
+        assert_eq!((ro.room.as_str(), ro.channels["graphics"].as_slice(), ro.channels["restream"].len()), ("Régie A", &["pgm-a".to_string()][..], 2));
+        handle(&mos, &msg("<roMetadataReplace><roID>RO-1</roID><roSlug>Late news</roSlug></roMetadataReplace>"), &none).unwrap();
+        assert!(mos.running_orders()[0].room.is_empty() && mos.running_orders()[0].channels.is_empty());
         let r = handle(&mos, &msg("<roMetadataReplace><roID>nope</roID></roMetadataReplace>"), &none).unwrap();
         assert!(r.contains("unknown running order nope"));
         // roReq : le conducteur, ses éléments tels que reçus.
@@ -1155,7 +1186,7 @@ mod tests {
         assert!(handle(&mos, &msg("<roReqAll/>"), &none).unwrap().contains("<ro><roID>RO-1</roID>"));
         // Repris après un redémarrage.
         let again = Mos::new(&d);
-        assert_eq!(again.rev(), rev0 + 3);
+        assert_eq!(again.rev(), rev0 + 5);
         let ros = again.running_orders();
         assert_eq!((ros[0].slug.as_str(), ros[0].stories.len()), ("Late news", 1));
         assert!(ros[0].updated > 0);

@@ -43,8 +43,39 @@ struct Answer {
     objects: Vec<AppObject>,
 }
 
+/// Un canal d'une appli (une sortie, un enregistreur, un programme) : ce qu'une régie se réserve.
+#[derive(Deserialize, serde::Serialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct Channel {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Channels {
+    channels: Vec<Channel>,
+}
+
+/// Les canaux d'une appli (« » : aucune adresse), vides si elle ne répond pas.
+pub fn fetch_channels(port: u16, path: &str) -> Vec<Channel> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(2))).http_status_as_error(false).build().into();
+    let Ok(mut res) = agent.get(&format!("http://127.0.0.1:{port}{path}")).call() else { return Vec::new() };
+    if !res.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(body) = res.body_mut().with_config().limit(1024 * 1024).read_to_vec() else { return Vec::new() };
+    let mut c = serde_json::from_slice::<Channels>(&body).map(|c| c.channels).unwrap_or_default();
+    c.retain(|c| !c.id.trim().is_empty());
+    c.truncate(200);
+    c
+}
+
 /// Les objets d'une appli, ou `None` si elle ne répond pas (ou pas en JSON).
 pub fn fetch(port: u16, path: &str) -> Option<Vec<AppObject>> {
+    if path.is_empty() {
+        return Some(Vec::new());
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(2))).http_status_as_error(false).build().into();
     let mut res = agent.get(&format!("http://127.0.0.1:{port}{path}")).call().ok()?;
     if !res.status().is_success() {

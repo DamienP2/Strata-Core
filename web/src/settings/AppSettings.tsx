@@ -116,8 +116,10 @@ export interface SettingField {
 interface ListColumn {
   key: string;
   label: string;
-  type?: 'text' | 'number' | 'switch';
+  type?: 'text' | 'number' | 'switch' | 'select';
   placeholder?: string;
+  /** `select` : les choix. */
+  options?: { value: string; label: string; sub?: string }[];
   /** Largeur relative (1 par défaut). */
   width?: number;
 }
@@ -250,6 +252,8 @@ function ListField({ columns, value, onChange }: { columns: ListColumn[]; value:
               <Switch key={c.key} checked={!!r[c.key]} onChange={(v) => set(i, c.key, v)} label="" />
             ) : c.type === 'number' ? (
               <input key={c.key} type="number" value={typeof r[c.key] === 'number' ? String(r[c.key]) : ''} placeholder={c.placeholder} onChange={(e) => set(i, c.key, e.target.value === '' ? 0 : Number(e.target.value))} />
+            ) : c.type === 'select' ? (
+              <Dropdown key={c.key} value={String(r[c.key] ?? '')} options={[{ value: '', label: c.placeholder ?? '—' }, ...(c.options ?? [])]} onChange={(v) => set(i, c.key, v)} />
             ) : (
               <input key={c.key} value={String(r[c.key] ?? '')} placeholder={c.placeholder} onChange={(e) => set(i, c.key, e.target.value)} />
             ),
