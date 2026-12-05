@@ -672,13 +672,18 @@ Depuis la machine :
 
 ```
 GET  $STRATA_CORE_URL/api/apps/<id>/destinations
-→ {"destinations": [{id, name, kind, enabled, source, url (sans clé), hasKey, format, videoKbps, audioKbps, status}]}
-POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/start  {"source": "<flux du serveur>", "key": "<clé de ce live>"}
+→ {"destinations": [{id, name, kind, enabled, source, url (sans clé), hasKey, alpha, format, videoKbps, audioKbps, status}]}
+POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/start  {"source": "<flux du serveur>", "key": "<clé de ce live>", "alpha": "<flux de la key>"}
 POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/stop
 ```
 
 `source` : un flux du serveur ou un flux MXL écrit par l'appli ; `key` (facultative) remplace la
 clé réglée dans le Core (une clé donnée à chaque live).
+
+`alpha` (facultatif) : la key de l'image, un flux MXL v210 écrit par l'appli au même grain que
+`source` (alpha en luma, plage légale). Quand la destination la prend (`alpha: true`) : une sortie
+NDI l'envoie en alpha (UYVA) ; une sortie SDI l'envoie sur le connecteur suivant (fill + key pour
+un keyer externe), les deux sorties envoyant toujours la même image. Ignorée sinon.
 
 ### Ses réglages propres : `settings`
 

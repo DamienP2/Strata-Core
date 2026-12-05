@@ -35,6 +35,8 @@ pub struct WantedOut {
     pub idle: Video,
     /// Le flux MXL envoyé : celui qu'une appli écrit (`sdi-out/<carte>/<n>`) ou la source choisie.
     pub flow: String,
+    /// Une paire fill + key (`<carte>/<n du fill>`) : les deux sorties envoient la même image.
+    pub pair: Option<String>,
 }
 
 /// Les sorties à tenir d'après les réglages et les cartes présentes.
@@ -46,19 +48,32 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
     let mut out = Vec::new();
     for c in &cfg.cards {
         let Some(d) = detected.iter().find(|d| d.id == c.id) else { continue };
-        for (i, k) in c.connectors.iter().enumerate() {
+        let usable = |i: usize| {
             let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
-            if k.function != Function::Output || port == decklink::Port::In {
+            c.connectors.get(i).is_some_and(|k| k.function == Function::Output) && port != decklink::Port::In && d.devices.get(i).is_some()
+        };
+        // Les connecteurs qui envoient la key de celui d'avant.
+        let keyed: Vec<usize> = (0..c.connectors.len()).filter(|&i| i > 0 && usable(i) && usable(i - 1) && !c.connectors[i - 1].key.is_empty()).collect();
+        for (i, k) in c.connectors.iter().enumerate() {
+            if !usable(i) {
                 continue;
             }
-            let Some(&device) = d.devices.get(i) else { continue };
+            let device = d.devices[i];
+            let (flow, pair) = if keyed.contains(&i) {
+                (c.connectors[i - 1].key.clone(), Some(format!("{}/{i}", c.id)))
+            } else if keyed.contains(&(i + 1)) {
+                (k.out_flow(&c.id, i + 1), Some(format!("{}/{}", c.id, i + 1)))
+            } else {
+                (k.out_flow(&c.id, i + 1), None)
+            };
             out.push(WantedOut {
                 card: c.id.clone(),
                 connector: i as u32 + 1,
                 device: (!simulated).then_some(device),
                 genlock: c.genlock.then_some(c.genlock_offset),
                 idle,
-                flow: k.out_flow(&c.id, i + 1),
+                flow,
+                pair,
             });
         }
     }
@@ -205,6 +220,31 @@ fn start(w: WantedOut, mxl: Arc<Mxl>) -> Running {
     Running { wanted: w, stop, status, thread }
 }
 
+/// L'image choisie par une paire fill + key à cette image de la carte : la première des deux
+/// sorties réveillées la choisit (un grain derrière la tête : la key, écrite juste après son
+/// image, est là aussi), l'autre prend la même.
+fn pair_grain(pair: &str, period: Duration, head: Option<u64>, interlaced: bool) -> Option<u64> {
+    static PAIRS: Mutex<Option<HashMap<String, (u64, Instant)>>> = Mutex::new(None);
+    let mut m = PAIRS.lock().unwrap_or_else(|e| e.into_inner());
+    let m = m.get_or_insert_with(HashMap::new);
+    if let Some((g, at)) = m.get(pair) {
+        if at.elapsed() < period / 2 {
+            return Some(*g);
+        }
+    }
+    let h = head?.checked_sub(1)?;
+    // Entrelacé : le premier grain (pair) de la dernière image entière jusqu'à `h`.
+    let g = if !interlaced {
+        h
+    } else if h % 2 == 1 {
+        h - 1
+    } else {
+        h.checked_sub(2)?
+    };
+    m.insert(pair.to_string(), (g, Instant::now()));
+    Some(g)
+}
+
 fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
     let id = crate::sources::flow_of(&w.flow);
     let mut follow = strata_mxl::Follow::new(id);
@@ -262,7 +302,21 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
         let channels = o.audio_channels();
         let mut heard = None;
         if let Some(r) = follow.reader(mxl) {
-            if r.video.interlaced {
+            // Une paire fill + key : la même image sur les deux sorties.
+            let paired = w.pair.as_deref().and_then(|p| pair_grain(p, period, r.head(), r.video.interlaced));
+            if let Some(g) = paired.filter(|_| r.video == *v) {
+                if r.video.interlaced {
+                    if r.grain_into(g, &mut woven) {
+                        heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
+                        o.push_av(&woven, stride, &sound.pcm);
+                    }
+                } else {
+                    r.with_grain(g, |a, _| {
+                        heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
+                        o.push_av(a, stride, &sound.pcm);
+                    });
+                }
+            } else if r.video.interlaced {
                 if r.latest_into(period * 3, &mut woven) {
                     heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
                     o.push_av(&woven, stride, &sound.pcm);
@@ -456,5 +510,22 @@ mod decklink_out {
                 let _ = if o.audio_channels() > 0 { o.push_av(frame, stride, pcm) } else { o.push(frame, stride) };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fill_and_its_key_send_the_same_picture() {
+        let p = Duration::from_millis(40);
+        // Le premier réveillé choisit un grain derrière la tête ; l'autre prend le même.
+        assert_eq!(pair_grain("t/1", p, Some(100), false), Some(99));
+        assert_eq!(pair_grain("t/1", p, Some(101), false), Some(99));
+        // Entrelacé : le premier grain (pair) d'une image entière.
+        assert_eq!(pair_grain("t/3", p, Some(101), true), Some(98));
+        assert_eq!(pair_grain("t/5", p, Some(102), true), Some(100));
+        assert_eq!(pair_grain("t/7", p, None, false), None);
     }
 }

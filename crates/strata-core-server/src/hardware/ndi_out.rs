@@ -35,6 +35,9 @@ pub struct NdiOutput {
     pub source: String,
     /// Les groupes NDI de la source, séparés par des virgules ; vide : le groupe public.
     pub groups: String,
+    /// La key de l'image (le flux `…/key` d'une appli, alpha en luma) : envoyée en alpha (UYVA).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// L'appli qui a ouvert cette destination (par l'API des applis) ; aucune : réglée ici.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
@@ -63,6 +66,7 @@ pub fn check(list: &mut [NdiOutput]) -> Result<(), String> {
     for o in list.iter_mut() {
         o.name = o.name.trim().to_string();
         o.source = o.source.trim().to_string();
+        o.key = o.key.trim().to_string();
         o.groups = o.groups.split(',').map(str::trim).filter(|g| !g.is_empty()).collect::<Vec<_>>().join(",");
         if o.id.is_empty() || o.id.len() > 64 || !o.id.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
             return Err(format!("{}: bad NDI destination id", o.name));
@@ -242,6 +246,19 @@ fn black_uyvy(v: &Video) -> Vec<u8> {
     (0..v.width as usize * 2).map(|i| if i % 2 == 0 { 128 } else { 16 }).collect::<Vec<u8>>().repeat(v.height as usize)
 }
 
+/// La taille d'une image envoyée : UYVY, et son plan alpha avec une key.
+fn frame_len(v: &Video, alpha: bool) -> usize {
+    let (w, h) = (v.width as usize, v.height as usize);
+    w * 2 * h + if alpha { w * h } else { 0 }
+}
+
+/// Le plan alpha (0…255) d'une key UYVY : sa luma, de la plage légale (16…235) à la pleine.
+fn alpha_of(key_uyvy: &[u8], plane: &mut [u8]) {
+    for (a, px) in plane.iter_mut().zip(key_uyvy.as_chunks::<2>().0) {
+        *a = ((px[1].saturating_sub(16) as u32 * 255 + 109) / 219).min(255) as u8;
+    }
+}
+
 /// Le son entrelacé `ch` canaux en plans (un par canal), dans `out` (réutilisé).
 fn planar(interleaved: &[f32], ch: usize, out: &mut Vec<f32>) {
     let n = interleaved.len() / ch.max(1);
@@ -263,6 +280,11 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
     let (vid, aid) = (strata_mxl::flow_id(&flow), strata_mxl::flow_id(&crate::streams::audio_of(&flow)));
     let mut reader: Option<strata_mxl::VideoReader> = None;
     let mut areader: Option<strata_mxl::AudioReader> = None;
+    // La key (alpha) : lue au même grain que l'image.
+    let kid = (!w.out.key.is_empty()).then(|| strata_mxl::flow_id(&w.out.key));
+    let mut kreader: Option<strata_mxl::VideoReader> = None;
+    let mut kv210: Vec<u8> = Vec::new();
+    let mut kuyvy: Vec<u8> = Vec::new();
     let mut fmt = w.idle;
     let mut v210: Vec<u8> = Vec::new();
     let mut uyvy = black_uyvy(&fmt);
@@ -287,6 +309,16 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             } else {
                 reader = None;
             }
+            if let Some(kid) = kid {
+                if mxl.is_active(kid) {
+                    if kreader.as_ref().is_none_or(|r| mxl.stale(kid, r.stamp)) {
+                        drop(kreader.take());
+                        kreader = mxl.video_reader(kid).ok();
+                    }
+                } else {
+                    kreader = None;
+                }
+            }
             if mxl.is_active(aid) {
                 if areader.as_ref().is_none_or(|r| mxl.stale(aid, r.stamp)) {
                     drop(areader.take());
@@ -297,9 +329,12 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             }
             // Une autre forme : la source NDI suit (NDI accepte le changement en cours de route).
             let want = reader.as_ref().map(|r| r.video).unwrap_or(w.idle);
-            if want != fmt {
+            if want != fmt || uyvy.len() != frame_len(&fmt, kid.is_some()) {
                 fmt = want;
                 uyvy = black_uyvy(&fmt);
+                if kid.is_some() {
+                    uyvy.resize(frame_len(&fmt, true), 0);
+                }
                 is_black = true;
                 acc = 0;
             }
@@ -312,11 +347,42 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             for (src, dst) in v210.chunks_exact(stride).zip(uyvy.chunks_exact_mut(line)) {
                 strata_mxl::v210_to_uyvy(src, dst, fmt.width as usize);
             }
+            if kid.is_some() {
+                let at = reader.as_ref().and_then(|r| r.last_read_grain());
+                let k = kreader.as_ref().filter(|k| k.video == fmt);
+                // Écrite juste après l'image : on lui laisse quelques ms.
+                let mut got = false;
+                if let (Some(at), Some(k)) = (at, k) {
+                    for _ in 0..5 {
+                        if k.grain_into(at, &mut kv210) {
+                            got = true;
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                let (w0, h0) = (fmt.width as usize, fmt.height as usize);
+                let plane = &mut uyvy[line * h0..];
+                if got {
+                    kuyvy.resize(line * h0, 0);
+                    for (src, dst) in kv210.chunks_exact(stride).zip(kuyvy.chunks_exact_mut(line)) {
+                        strata_mxl::v210_to_uyvy(src, dst, w0);
+                    }
+                    alpha_of(&kuyvy, plane);
+                } else {
+                    // Sans key : opaque.
+                    plane.fill(255);
+                }
+            }
             is_black = false;
             last_live = Instant::now();
             audio_at = reader.as_ref().and_then(|r| r.last_frame_audio_index()).or(audio_at);
         } else if !is_black && last_live.elapsed() > Duration::from_secs(1) {
             uyvy = black_uyvy(&fmt);
+            if kid.is_some() {
+                // Le noir d'attente : transparent.
+                uyvy.resize(frame_len(&fmt, true), 0);
+            }
             is_black = true;
         }
         let live = last_live.elapsed() <= Duration::from_secs(1);
@@ -352,7 +418,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             channels = ch;
         }
         // Cadencé par NDI : rend la main à l'heure de l'image suivante.
-        sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced);
+        sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced, kid.is_some());
         // Et par nous, sur une échéance absolue (même période : pas d'image perdue), au cas où la
         // bibliothèque ne cadencerait pas ; un retard de plus d'une seconde est oublié.
         next += period;
@@ -418,6 +484,15 @@ mod tests {
         let mut p = Vec::new();
         planar(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 2, &mut p);
         assert_eq!(p, [1.0, 3.0, 5.0, 2.0, 4.0, 6.0]);
+    }
+
+    #[test]
+    fn key_luma_becomes_alpha() {
+        let mut a = [0u8; 3];
+        alpha_of(&[128, 16, 128, 235, 128, 126], &mut a);
+        assert_eq!(a, [0, 255, 128]);
+        let v = Video { width: 4, height: 2, rate: (25, 1), interlaced: false };
+        assert_eq!(frame_len(&v, true), 4 * 2 * 2 + 4 * 2);
     }
 
     #[test]

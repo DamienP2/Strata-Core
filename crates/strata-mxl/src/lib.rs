@@ -149,7 +149,15 @@ impl Mxl {
         let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let grains = r.to_grain_reader().map_err(|e| e.to_string())?;
         let rate = grains.get_config_info().map_err(|e| e.to_string())?.common().grain_rate().map_err(|e| e.to_string())?;
-        Ok(VideoReader { inst, grains, rate, video, read_at: std::sync::atomic::AtomicU64::new(u64::MAX), stamp })
+        Ok(VideoReader {
+            inst,
+            grains,
+            rate,
+            video,
+            read_at: std::sync::atomic::AtomicU64::new(u64::MAX),
+            read_grain: std::sync::atomic::AtomicU64::new(u64::MAX),
+            stamp,
+        })
     }
 
     /// Crée (ou reprend) le flux audio `id` (float32, 48 kHz, `channels` canaux).
@@ -509,6 +517,8 @@ pub struct VideoReader {
     pub video: Video,
     /// Le début de la dernière image lue, en échantillons à 48 kHz (`u64::MAX` : aucune).
     read_at: std::sync::atomic::AtomicU64,
+    /// Le premier grain de la dernière image lue (`u64::MAX` : aucune).
+    read_grain: std::sync::atomic::AtomicU64,
     /// L'empreinte du flux à l'ouverture (`Mxl::stale`).
     pub stamp: Option<u64>,
 }
@@ -575,6 +585,7 @@ impl VideoReader {
     }
 
     fn note_read(&self, first_grain: u64) {
+        self.read_grain.store(first_grain, std::sync::atomic::Ordering::Relaxed);
         let (num, den) = (self.rate.numerator.max(1) as u128, self.rate.denominator.max(1) as u128);
         let at = (first_grain as u128 * AUDIO_RATE as u128 * den / num) as u64;
         self.read_at.store(at, std::sync::atomic::Ordering::Relaxed);
@@ -584,6 +595,12 @@ impl VideoReader {
     /// là où l'appli a posé son son (`VideoWriter::last_frame_audio_index`).
     pub fn last_frame_audio_index(&self) -> Option<u64> {
         Some(self.read_at.load(std::sync::atomic::Ordering::Relaxed)).filter(|v| *v != u64::MAX)
+    }
+
+    /// Le premier grain de la dernière image lue : là où lire sa key (le flux `…/key` d'une appli,
+    /// écrit au même grain que son image).
+    pub fn last_read_grain(&self) -> Option<u64> {
+        Some(self.read_grain.load(std::sync::atomic::Ordering::Relaxed)).filter(|v| *v != u64::MAX)
     }
 
     /// L'image qui commence au grain `first` copiée dans `out`, trames entrelacées remises

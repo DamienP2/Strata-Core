@@ -167,6 +167,8 @@ const fn fourcc(s: &[u8; 4]) -> u32 {
     s[0] as u32 | (s[1] as u32) << 8 | (s[2] as u32) << 16 | (s[3] as u32) << 24
 }
 const FOURCC_UYVY: u32 = fourcc(b"UYVY");
+/// UYVY puis un plan alpha (8 bits, `xres` octets par ligne).
+const FOURCC_UYVA: u32 = fourcc(b"UYVA");
 const FOURCC_FLTP: u32 = fourcc(b"FLTP");
 /// NDI fabrique le timecode.
 const TIMECODE_SYNTHESIZE: i64 = i64::MAX;
@@ -598,15 +600,18 @@ impl Sender {
 
     /// Une image UYVY 8 bits (`stride` octets par ligne) ; en entrelacé, les deux trames
     /// entrelacées dans l'image ; `rate` : images par seconde.
-    pub fn video(&self, uyvy: &[u8], width: u32, height: u32, stride: usize, rate: (u32, u32), interlaced: bool) {
+    /// `alpha` : l'image est suivie de son plan alpha (UYVA, `width` octets par ligne).
+    #[allow(clippy::too_many_arguments)]
+    pub fn video(&self, uyvy: &[u8], width: u32, height: u32, stride: usize, rate: (u32, u32), interlaced: bool, alpha: bool) {
         let Some(f) = lib().ok().and_then(|r| r.send.as_ref()) else { return };
-        if uyvy.len() < stride * height as usize {
+        let need = stride * height as usize + if alpha { width as usize * height as usize } else { 0 };
+        if uyvy.len() < need {
             return;
         }
         let frame = VideoFrame {
             xres: width as i32,
             yres: height as i32,
-            fourcc: FOURCC_UYVY,
+            fourcc: if alpha { FOURCC_UYVA } else { FOURCC_UYVY },
             frame_rate_n: rate.0 as i32,
             frame_rate_d: rate.1.max(1) as i32,
             aspect: width as f32 / height.max(1) as f32,

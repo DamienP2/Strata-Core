@@ -641,45 +641,59 @@ pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
 }
 
 /// Une sortie NDI ou SDI du Core prise par une appli : elle envoie ce flux (vide : rendue).
-pub(crate) fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &str) -> Result<Value, String> {
+pub(crate) fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &str, alpha: &str) -> Result<Value, String> {
     let _w = crate::hardware::write_lock();
     let mut hw = crate::hardware::HardwareConfig::load(&s.data_dir);
-    let view = if let Some(n) = id.strip_prefix("ndi:") {
+    let alpha = if flow.is_empty() { "" } else { alpha };
+    if let Some(n) = id.strip_prefix("ndi:") {
         let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n && o.app.is_none()).ok_or("no such NDI destination")?;
         o.source = flow.to_string();
+        o.key = alpha.to_string();
         // Lancée par l'appli, arrêtée avec elle.
         o.enabled = !flow.is_empty();
-        json!({ "id": id, "name": o.name, "kind": "ndi", "enabled": !flow.is_empty(), "source": flow, "url": format!("NDI · {}", o.name), "hasKey": true })
     } else if let Some(rest) = id.strip_prefix("sdi:") {
         let (card, n) = rest.rsplit_once('/').ok_or("no such SDI output")?;
         let n: usize = n.parse().map_err(|_| "no such SDI output")?;
         let c = hw.cards.iter_mut().find(|c| c.id == card).ok_or("no such SDI output")?;
+        // La key part sur le connecteur suivant, s'il est une sortie.
+        let pair = sdi_pair(c, n);
         let k = c.connectors.get_mut(n.saturating_sub(1)).filter(|k| k.function == crate::hardware::Function::Output).ok_or("no such SDI output")?;
         k.source = flow.to_string();
-        json!({ "id": id, "name": format!("{} · SDI {n}", c.name), "kind": "sdi", "enabled": !flow.is_empty(), "source": flow, "url": format!("SDI {n}"), "hasKey": true })
+        k.key = if pair { alpha.to_string() } else { String::new() };
     } else {
         return Err("no such destination".into());
-    };
+    }
     strata_core::files::write_json(&crate::hardware::HardwareConfig::path(&s.data_dir), &hw, false).map_err(|e| e.to_string())?;
-    Ok(view)
+    hw_view(&hw, id).ok_or_else(|| "no such destination".into())
 }
 
-/// L'état d'une sortie NDI ou SDI prise par une appli.
-fn hw_destination_view(s: &crate::state::AppState, id: &str) -> Option<Value> {
-    let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
+/// Le connecteur `n` (1…) d'une carte a-t-il une sortie après lui pour sa key ?
+fn sdi_pair(c: &crate::hardware::Card, n: usize) -> bool {
+    c.connectors.get(n).is_some_and(|k| k.function == crate::hardware::Function::Output)
+}
+
+/// Une sortie NDI ou SDI, comme les applis la voient (`alpha` : elle envoie aussi une key).
+fn hw_view(hw: &crate::hardware::HardwareConfig, id: &str) -> Option<Value> {
     if let Some(n) = id.strip_prefix("ndi:") {
         let o = hw.ndi_outputs.iter().find(|o| o.id == n && o.app.is_none())?;
         return Some(
-            json!({ "id": id, "name": o.name, "kind": "ndi", "enabled": o.enabled && !o.source.is_empty(), "source": o.source, "url": format!("NDI · {}", o.name), "hasKey": true }),
+            json!({ "id": id, "name": o.name, "kind": "ndi", "enabled": o.enabled && !o.source.is_empty(), "source": o.source, "url": format!("NDI · {}", o.name), "hasKey": false, "alpha": true, "key": o.key }),
         );
     }
     let (card, n) = id.strip_prefix("sdi:")?.rsplit_once('/')?;
     let n: usize = n.parse().ok()?;
     let c = hw.cards.iter().find(|c| c.id == card)?;
     let k = c.connectors.get(n.checked_sub(1)?).filter(|k| k.function == crate::hardware::Function::Output)?;
+    let pair = sdi_pair(c, n);
+    let url = if pair { format!("SDI {n} + {}", n + 1) } else { format!("SDI {n}") };
     Some(
-        json!({ "id": id, "name": format!("{} · SDI {n}", c.name), "kind": "sdi", "enabled": !k.source.is_empty(), "source": k.source, "url": format!("SDI {n}"), "hasKey": true }),
+        json!({ "id": id, "name": format!("{} · SDI {n}", c.name), "kind": "sdi", "enabled": !k.source.is_empty(), "source": k.source, "url": url, "hasKey": false, "alpha": pair, "key": k.key }),
     )
+}
+
+/// L'état d'une sortie NDI ou SDI prise par une appli.
+fn hw_destination_view(s: &crate::state::AppState, id: &str) -> Option<Value> {
+    hw_view(&crate::hardware::HardwareConfig::load(&s.data_dir), id)
 }
 
 fn dest_view(s: &Shared, o: &OutputCfg) -> Value {
@@ -690,6 +704,7 @@ fn dest_view(s: &Shared, o: &OutputCfg) -> Value {
         "source": o.source,
         "url": super::redacted(&o.url),
         "hasKey": !o.key.is_empty(),
+        "alpha": false,
         "format": o.format,
         "videoKbps": o.video_kbps,
         "audioKbps": o.audio_kbps,
@@ -720,6 +735,10 @@ struct DestStart {
     /// La clé de ce live (donnée à chaque live) ; vide : celle réglée dans le Core.
     #[serde(default)]
     key: String,
+    /// La key de l'image (alpha en luma, un flux `…/key`) : envoyée avec elle quand la destination
+    /// la prend (NDI en alpha, SDI sur le connecteur suivant) ; ignorée sinon.
+    #[serde(default)]
+    alpha: String,
 }
 
 async fn dest_start(
@@ -739,7 +758,11 @@ async fn dest_start(
     blocking(move || {
         // Une sortie NDI ou SDI : elle envoie le flux de l'appli.
         if id.starts_with("ndi:") || id.starts_with("sdi:") {
-            let v = set_hw_destination(&s2, &id, &source).map_err(bad)?;
+            let alpha = b.alpha.trim();
+            if alpha.contains(char::is_whitespace) {
+                return Err(bad("give a key flow of the server"));
+            }
+            let v = set_hw_destination(&s2, &id, &source, alpha).map_err(bad)?;
             crate::hardware::reconcile_inputs(&s2);
             tracing::info!("{app}: {source} sent to {id}");
             return Ok(Json(v));
@@ -777,7 +800,7 @@ async fn dest_stop(
     let s2 = s.clone();
     blocking(move || {
         if id.starts_with("ndi:") || id.starts_with("sdi:") {
-            let v = set_hw_destination(&s2, &id, "").map_err(bad)?;
+            let v = set_hw_destination(&s2, &id, "", "").map_err(bad)?;
             crate::hardware::reconcile_inputs(&s2);
             tracing::info!("{app}: {id} given back");
             return Ok(Json(v));

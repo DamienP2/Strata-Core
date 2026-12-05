@@ -113,6 +113,10 @@ pub struct Connector {
     /// flux du serveur (`pattern/<id>`, `sdi/<carte>/<n>`, `stream-in/<id>`…).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
+    /// La key de cette sortie (le flux `…/key` d'une appli) : envoyée sur le connecteur suivant,
+    /// image par image avec elle (fill + key pour un keyer externe).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// Passé en entrée tout seul (un signal est arrivé sur un connecteur libre) : quand (ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_since: Option<i64>,
@@ -2055,6 +2059,7 @@ async fn ndi_app_put(
                 enabled: b.enabled,
                 source: String::new(),
                 groups: b.groups.trim().to_string(),
+                key: String::new(),
                 app: Some(b.app.clone()),
             };
             match cfg.ndi_outputs.iter_mut().find(|x| x.id == oid) {

@@ -509,7 +509,7 @@ async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
         // Une sortie NDI ou SDI réservée à l'appli : elle n'envoie plus ce qu'on y avait choisi,
         // seule l'appli la lance.
         for id in b.outputs.iter().filter(|o| is_hw(o) && !old.outputs.contains(o)) {
-            if let Err(e) = crate::streams::api::set_hw_destination(&s2, id, "") {
+            if let Err(e) = crate::streams::api::set_hw_destination(&s2, id, "", "") {
                 tracing::warn!("{}: cannot hand {id} over: {e}", m.id);
             }
         }
