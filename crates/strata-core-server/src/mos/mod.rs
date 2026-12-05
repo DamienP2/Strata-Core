@@ -7,7 +7,12 @@
 //!   dans `<données>/mos/` ; les applis les lisent (`GET /api/mos/running-orders`, en attente
 //!   longue) et y prennent ce qui les concerne.
 //! - Vers la rédaction : l'état des éléments (`roElementStat`) que les applis donnent
-//!   (`POST /api/mos/stat`), sur une connexion au port haut de la rédaction.
+//!   (`POST /api/mos/stat`), sur une connexion au port haut de la rédaction : celle des réglages,
+//!   sinon celle de ce serveur qui s'est annoncée (`POST /api/mos/ncs`, Strata Newsroom). Le
+//!   dernier état de chaque élément est gardé : redit tant qu'il n'est pas reçu, et redit en
+//!   entier à une rédaction qui renvoie son conducteur (`roCreate`).
+//! - La position d'antenne (`roCtrl`, `roReadyToAir`) : gardée dans le conducteur (`air`,
+//!   `ready`), pour les applis.
 //!
 //! Le protocole (codage, découpage, modèle) est repris de Strata Graphics : [`proto`].
 pub mod objects;
@@ -31,7 +36,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{mpsc, watch},
+    sync::{watch, Notify},
     task::{JoinHandle, JoinSet},
 };
 
@@ -51,6 +56,10 @@ const MAX_CONNECTIONS: u32 = 8;
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 /// L'attente longue de `/api/mos/running-orders`.
 const LONG_POLL: Duration = Duration::from_secs(25);
+/// Une rédaction annoncée l'est pour ce temps (elle se redit toutes les 30 s).
+const ANNOUNCE_TTL_MS: i64 = 120_000;
+/// Les états d'éléments gardés, au plus.
+const MAX_STATS: usize = 20_000;
 
 // ---------- Les réglages ----------
 
@@ -66,6 +75,7 @@ pub struct MosSettings {
     pub upper_port: u16,
     /// Où envoyer l'état des éléments (le port haut de la rédaction) ; vide : rien n'est envoyé.
     /// Donné, seules ses connexions sont acceptées.
+    /// Vide : l'état va à la rédaction de ce serveur qui s'est annoncée (Strata Newsroom).
     pub ncs_host: String,
     pub ncs_port: u16,
 }
@@ -146,6 +156,36 @@ pub struct Report {
     pub last_status: Option<String>,
     pub last_at: Option<i64>,
     pub sent: u64,
+    /// Les états pas encore reçus par la rédaction.
+    pub pending: usize,
+}
+
+/// La rédaction de ce serveur qui s'est annoncée : son NCS ID, son port haut, quand.
+#[derive(Debug, Clone)]
+struct Announced {
+    ncs_id: String,
+    port: u16,
+    at: i64,
+}
+
+/// Le dernier état d'un élément (conducteur, sujet, élément).
+#[derive(Debug, Clone)]
+struct Stat {
+    obj: String,
+    channel: String,
+    status: String,
+    /// La rédaction l'a reçu.
+    sent: bool,
+    /// L'ordre où il a été donné.
+    seq: u64,
+}
+
+type StatKey = (String, String, String);
+
+#[derive(Default)]
+struct Stats {
+    seq: u64,
+    by_item: BTreeMap<StatKey, Stat>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -167,8 +207,11 @@ pub struct Mos {
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// Un `apply` à la fois.
     applying: tokio::sync::Mutex<()>,
-    /// Les messages à envoyer à la rédaction (corps, sans l'enveloppe).
-    outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    /// Le dernier état de chaque élément, à dire à la rédaction.
+    stats: Mutex<Stats>,
+    /// Réveille l'envoi (un état donné, une rédaction annoncée).
+    wake: Arc<Notify>,
+    announced: Mutex<Option<Announced>>,
     /// Le NCS ID et le codage que la rédaction a utilisés en dernier.
     last_ncs: Mutex<String>,
     last_enc: Mutex<Option<Encoding>>,
@@ -187,7 +230,9 @@ impl Mos {
             status: Mutex::default(),
             tasks: Mutex::default(),
             applying: tokio::sync::Mutex::new(()),
-            outbox: Mutex::default(),
+            stats: Mutex::default(),
+            wake: Arc::default(),
+            announced: Mutex::default(),
             last_ncs: Mutex::default(),
             last_enc: Mutex::default(),
         }
@@ -247,7 +292,14 @@ impl Mos {
         }
         ro.updated = now_ms();
         tracing::info!("MOS: running order {} ({} stories)", ro.id, ro.stories.len());
+        // Un conducteur renvoyé garde sa position d'antenne.
         self.change(|ros| {
+            if let Some(old) = ros.get(&ro.id) {
+                ro.ready = old.ready;
+                if ro.stories.iter().any(|s| s.id == old.air) {
+                    ro.air = old.air.clone();
+                }
+            }
             ros.insert(ro.id.clone(), ro);
             (true, "OK".into())
         })
@@ -258,6 +310,7 @@ impl Mos {
             let Some(ro) = ros.get_mut(ro_id) else { return (false, format!("unknown running order {ro_id}")) };
             let mut copy = ro.clone();
             match f(&mut copy) {
+                Ok(()) if copy == *ro => (false, "OK".into()),
                 Ok(()) => {
                     copy.updated = now_ms();
                     *ro = copy;
@@ -282,9 +335,101 @@ impl Mos {
         changed
     }
 
-    /// Met un état d'élément dans la file vers la rédaction : faux s'il n'y a pas d'envoi.
-    pub fn queue_stat(&self, body: String) -> bool {
-        self.outbox.lock().unwrap().as_ref().is_some_and(|tx| tx.send(body).is_ok())
+    /// Garde l'état d'un élément pour la rédaction : faux s'il est déjà celui qu'elle a reçu.
+    pub fn put_stat(&self, key: StatKey, obj: String, channel: String, status: String) -> bool {
+        let mut st = self.stats.lock().unwrap();
+        if st.by_item.get(&key).is_some_and(|x| x.status == status && x.sent) {
+            return false;
+        }
+        if st.by_item.len() >= MAX_STATS && !st.by_item.contains_key(&key) {
+            // Plein : les plus anciens déjà reçus partent.
+            let mut old: Vec<(u64, StatKey)> = st.by_item.iter().filter(|(_, x)| x.sent).map(|(k, x)| (x.seq, k.clone())).collect();
+            old.sort();
+            for (_, k) in old.into_iter().take(MAX_STATS / 10) {
+                st.by_item.remove(&k);
+            }
+        }
+        st.seq += 1;
+        let seq = st.seq;
+        st.by_item.insert(key, Stat { obj, channel, status, sent: false, seq });
+        drop(st);
+        self.wake.notify_one();
+        true
+    }
+
+    /// Le plus ancien état pas encore reçu, et combien attendent.
+    fn next_stat(&self) -> (Option<(StatKey, Stat)>, usize) {
+        let st = self.stats.lock().unwrap();
+        let mut n = 0;
+        let mut first: Option<(&StatKey, &Stat)> = None;
+        for (k, x) in st.by_item.iter().filter(|(_, x)| !x.sent) {
+            n += 1;
+            if first.is_none_or(|(_, f)| x.seq < f.seq) {
+                first = Some((k, x));
+            }
+        }
+        (first.map(|(k, x)| (k.clone(), x.clone())), n)
+    }
+
+    /// La rédaction a reçu cet état (s'il n'a pas changé depuis).
+    fn stat_sent(&self, key: &StatKey, seq: u64) {
+        if let Some(x) = self.stats.lock().unwrap().by_item.get_mut(key).filter(|x| x.seq == seq) {
+            x.sent = true;
+        }
+    }
+
+    /// Tout redire à la rédaction : les états d'un conducteur (`Some`), ou tous.
+    fn replay_stats(&self, ro_id: Option<&str>) {
+        let mut st = self.stats.lock().unwrap();
+        for (_, x) in st.by_item.iter_mut().filter(|(k, _)| ro_id.is_none_or(|r| k.0 == r)) {
+            x.sent = false;
+        }
+        drop(st);
+        self.wake.notify_one();
+    }
+
+    /// Oublie les états des éléments qui ne sont plus dans leur conducteur.
+    fn prune_stats(&self) {
+        let ros = self.ros.lock().unwrap();
+        self.stats
+            .lock()
+            .unwrap()
+            .by_item
+            .retain(|(ro, story, item), _| ros.get(ro).is_some_and(|r| r.stories.iter().any(|s| &s.id == story && s.items.iter().any(|i| &i.id == item))));
+    }
+
+    /// Une rédaction de ce serveur s'annonce : vrai si c'est à elle que l'état est envoyé.
+    pub fn announce(&self, ncs_id: String, port: u16) -> bool {
+        let now = now_ms();
+        let mut a = self.announced.lock().unwrap();
+        let fresh = a.as_ref().is_none_or(|x| x.port != port || x.ncs_id != ncs_id || now - x.at > ANNOUNCE_TTL_MS);
+        *a = Some(Announced { ncs_id, port, at: now });
+        drop(a);
+        let used = self.settings().ncs_host.is_empty();
+        if fresh && used {
+            // Elle vient d'arriver (ou de revenir) : tout lui est redit.
+            self.replay_stats(None);
+        }
+        used
+    }
+
+    /// Où envoyer l'état : (hôte, port, NCS ID). La rédaction des réglages, sinon celle annoncée.
+    fn report_target(&self) -> Option<(String, u16, String)> {
+        let set = self.settings();
+        let last = || self.last_ncs.lock().unwrap().clone();
+        if !set.ncs_host.is_empty() {
+            let ncs = if set.ncs_id.is_empty() { last() } else { set.ncs_id };
+            return Some((set.ncs_host, set.ncs_port, ncs));
+        }
+        let a = self.announced.lock().unwrap().clone().filter(|a| now_ms() - a.at <= ANNOUNCE_TTL_MS)?;
+        let ncs = if !set.ncs_id.is_empty() {
+            set.ncs_id
+        } else if !a.ncs_id.is_empty() {
+            a.ncs_id
+        } else {
+            last()
+        };
+        Some(("127.0.0.1".into(), a.port, ncs))
     }
 }
 
@@ -328,7 +473,13 @@ pub fn handle(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>) -> Opt
         "roCreate" | "roReplace" => {
             let ro = proto::parse_ro(cmd);
             let id = ro.id.clone();
-            proto::ro_ack(&id, &mos.store_ro(ro))
+            let st = mos.store_ro(ro);
+            mos.prune_stats();
+            if name == "roCreate" {
+                // Une rédaction qui (re)crée son conducteur ne sait plus l'état de ses éléments.
+                mos.replay_stats(Some(&id));
+            }
+            proto::ro_ack(&id, &st)
         }
         "roMetadataReplace" => {
             let slug = text(cmd, "roSlug");
@@ -340,15 +491,56 @@ pub fn handle(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>) -> Opt
                 }),
             )
         }
-        "roElementAction" => proto::ro_ack(&ro_id, &mos.update_ro(&ro_id, |ro| ro.element_action(cmd))),
-        "roDelete" => proto::ro_ack(&ro_id, &mos.delete_ro(&ro_id)),
+        "roElementAction" => {
+            let st = mos.update_ro(&ro_id, |ro| {
+                ro.element_action(cmd)?;
+                if !ro.stories.iter().any(|s| s.id == ro.air) {
+                    ro.air.clear();
+                }
+                Ok(())
+            });
+            mos.prune_stats();
+            proto::ro_ack(&ro_id, &st)
+        }
+        "roDelete" => {
+            let st = mos.delete_ro(&ro_id);
+            mos.prune_stats();
+            proto::ro_ack(&ro_id, &st)
+        }
+        // La position d'antenne : le sujet lancé (EXECUTE), arrêté (STOP).
+        "roCtrl" => {
+            let story = text(cmd, "storyID");
+            let command = text(cmd, "command").to_ascii_uppercase();
+            proto::ro_ack(
+                &ro_id,
+                &mos.update_ro(&ro_id, |ro| {
+                    match command.as_str() {
+                        "EXECUTE" if story.is_empty() || ro.stories.iter().any(|s| s.id == story) => ro.air = story,
+                        "EXECUTE" => return Err(format!("unknown story {story}")),
+                        "STOP" if story.is_empty() || ro.air == story => ro.air.clear(),
+                        _ => {}
+                    }
+                    Ok(())
+                }),
+            )
+        }
+        "roReadyToAir" => {
+            let ready = text(cmd, "roAir").eq_ignore_ascii_case("READY");
+            proto::ro_ack(
+                &ro_id,
+                &mos.update_ro(&ro_id, |ro| {
+                    ro.ready = ready;
+                    Ok(())
+                }),
+            )
+        }
         "roReq" => match mos.ros.lock().unwrap().get(&ro_id) {
             Some(ro) => proto::ro_list(ro),
             None => proto::ro_ack(&ro_id, &format!("unknown running order {ro_id}")),
         },
         "roReqAll" => proto::ro_list_all(mos.ros.lock().unwrap().values()),
         // Reçus ; rien à faire pour le Core (les applis jouent).
-        "roReadyToAir" | "roItemCue" | "roCtrl" | "roStorySend" => proto::ro_ack(&ro_id, "OK"),
+        "roItemCue" | "roStorySend" => proto::ro_ack(&ro_id, "OK"),
         "mosAck" | "roAck" => return None,
         other => {
             tracing::info!("MOS: {other} not supported");
@@ -425,7 +617,6 @@ pub async fn apply(s: &Shared) {
         t.abort();
         let _ = t.await;
     }
-    *s.mos.outbox.lock().unwrap() = None;
     let set = s.mos.settings();
     s.mos.set_status(|st| *st = Status { generation: st.generation + 1, ..Status::default() });
     if !set.enabled {
@@ -445,16 +636,12 @@ pub async fn apply(s: &Shared) {
             }
         }
     }
-    let host = set.ncs_host.clone();
-    if !host.is_empty() {
-        let (tx, rx) = mpsc::unbounded_channel();
-        *s.mos.outbox.lock().unwrap() = Some(tx);
-        tasks.push(tokio::spawn(send_loop(Arc::downgrade(s), set.clone(), rx)));
-    }
+    tasks.push(tokio::spawn(send_loop(Arc::downgrade(s))));
+    let target = s.mos.report_target();
     s.mos.set_status(|st| {
         st.listening = errors.len() < 2;
         st.error = (!errors.is_empty()).then(|| errors.join("; "));
-        st.report.host = (!host.is_empty()).then(|| format!("{host}:{}", set.ncs_port));
+        st.report.host = target.map(|(h, p, _)| format!("{h}:{p}"));
     });
     *s.mos.tasks.lock().unwrap() = tasks;
 }
@@ -542,97 +729,110 @@ async fn connection(weak: Weak<AppState>, mut sock: TcpStream) -> std::io::Resul
 
 // ---------- L'état des éléments, vers la rédaction ----------
 
-/// Garde une connexion au port haut de la rédaction et y envoie chaque message, en attendant
-/// son accusé (une connexion perdue est rouverte pour le message suivant).
-async fn send_loop(weak: Weak<AppState>, set: MosSettings, mut rx: mpsc::UnboundedReceiver<String>) {
-    let report = |f: &dyn Fn(&mut Report)| {
-        if let Some(s) = weak.upgrade() {
-            s.mos.set_status(|st| f(&mut st.report));
-        }
-    };
-    let host = set.ncs_host.clone();
-    let mut conn: Option<TcpStream> = None;
-    let mut id: u64 = 1;
+/// Envoie `bytes` à la rédaction et rend son accusé : sur la connexion gardée, puis sur une
+/// nouvelle (une connexion perdue est rouverte).
+async fn send_one(conn: &mut Option<TcpStream>, host: &str, port: u16, bytes: &[u8]) -> Result<String, String> {
     let wait = Duration::from_secs(5);
-    while let Some(body) = rx.recv().await {
-        let Some(s) = weak.upgrade() else { return };
-        let ncs = if set.ncs_id.is_empty() { s.mos.last_ncs.lock().unwrap().clone() } else { set.ncs_id.clone() };
-        let enc = s.mos.last_enc.lock().unwrap().unwrap_or(Encoding::Utf16Be);
-        drop(s);
-        let bytes = proto::encode(&proto::wrap(&set.mos_id, &ncs, &id.to_string(), &body), enc);
-        id += 1;
-        let mut sent = false;
-        // Deux fois : sur la connexion gardée, puis sur une nouvelle.
-        for _ in 0..2 {
-            if conn.is_none() {
-                match tokio::time::timeout(wait, TcpStream::connect((host.as_str(), set.ncs_port))).await {
-                    Ok(Ok(c)) => {
-                        conn = Some(c);
-                        report(&|r| {
-                            r.connected = true;
-                            r.error = None;
-                        });
-                    }
-                    Ok(Err(e)) => {
-                        let why = format!("cannot reach {host}:{}: {e}", set.ncs_port);
-                        report(&|r| {
-                            r.connected = false;
-                            r.error = Some(why.clone());
-                        });
-                        break;
-                    }
-                    Err(_) => {
-                        let why = format!("{host}:{} does not answer", set.ncs_port);
-                        report(&|r| {
-                            r.connected = false;
-                            r.error = Some(why.clone());
-                        });
-                        break;
-                    }
-                }
-            }
-            let Some(sock) = conn.as_mut() else { break };
-            let answer = async {
-                sock.write_all(&bytes).await?;
-                // Son accusé (roAck), dans le codage où elle répond.
-                let mut buf = Vec::new();
-                let mut tmp = [0u8; 4096];
-                loop {
-                    let n = sock.read(&mut tmp).await?;
-                    if n == 0 {
-                        return Err(std::io::Error::other("closed"));
-                    }
-                    buf.extend_from_slice(&tmp[..n]);
-                    if let Some(e) = proto::detect(&buf) {
-                        if let Some(m) = proto::take_messages(&mut buf, e).into_iter().next() {
-                            return Ok::<String, std::io::Error>(m);
-                        }
-                    }
-                }
-            };
-            match tokio::time::timeout(wait, answer).await {
-                Ok(Ok(reply)) => {
-                    if reply.contains("NACK") {
-                        tracing::warn!("MOS: the newsroom system refused a state: {reply}");
-                    }
-                    sent = true;
-                    break;
-                }
-                _ => {
-                    conn = None;
-                    report(&|r| r.connected = false);
-                }
+    let mut why = String::from("no answer");
+    for _ in 0..2 {
+        if conn.is_none() {
+            match tokio::time::timeout(wait, TcpStream::connect((host, port))).await {
+                Ok(Ok(c)) => *conn = Some(c),
+                Ok(Err(e)) => return Err(format!("cannot reach {host}:{port}: {e}")),
+                Err(_) => return Err(format!("{host}:{port} does not answer")),
             }
         }
-        if sent {
-            let what = body.split("<status>").nth(1).and_then(|s| s.split('<').next()).unwrap_or("").to_string();
-            report(&|r| {
-                r.sent += 1;
-                r.connected = true;
-                r.error = None;
-                r.last_status = Some(what.clone());
-                r.last_at = Some(now_ms());
-            });
+        let Some(sock) = conn.as_mut() else { break };
+        let answer = async {
+            sock.write_all(bytes).await?;
+            // Son accusé (roAck), dans le codage où elle répond.
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut tmp).await?;
+                if n == 0 {
+                    return Err(std::io::Error::other("closed"));
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(e) = proto::detect(&buf) {
+                    if let Some(m) = proto::take_messages(&mut buf, e).into_iter().next() {
+                        return Ok::<String, std::io::Error>(m);
+                    }
+                }
+            }
+        };
+        match tokio::time::timeout(wait, answer).await {
+            Ok(Ok(reply)) => return Ok(reply),
+            Ok(Err(e)) => why = format!("{host}:{port}: {e}"),
+            Err(_) => why = format!("{host}:{port}: no answer"),
+        }
+        *conn = None;
+    }
+    Err(why)
+}
+
+/// Dit à la rédaction l'état des éléments, du plus ancien au plus récent : chaque état est
+/// gardé tant qu'elle ne l'a pas reçu, et redit plus tard si elle ne répond pas.
+async fn send_loop(weak: Weak<AppState>) {
+    let mut conn: Option<TcpStream> = None;
+    let mut at: Option<(String, u16)> = None;
+    let mut id: u64 = 1;
+    loop {
+        let Some(s) = weak.upgrade() else { return };
+        let wake = s.mos.wake.clone();
+        let (next, pending) = s.mos.next_stat();
+        let target = s.mos.report_target();
+        s.mos.set_status(|st| {
+            st.report.pending = pending;
+            st.report.host = target.as_ref().map(|(h, p, _)| format!("{h}:{p}"));
+            if target.is_none() {
+                st.report.connected = false;
+            }
+        });
+        let (Some((key, stat)), Some((host, port, ncs))) = (next, target) else {
+            drop(s);
+            tokio::select! {
+                _ = wake.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
+            continue;
+        };
+        if at.as_ref().is_some_and(|(h, p)| h != &host || *p != port) {
+            conn = None;
+        }
+        at = Some((host.clone(), port));
+        let enc = s.mos.last_enc.lock().unwrap().unwrap_or(Encoding::Utf16Be);
+        let mos_id = s.mos.settings().mos_id;
+        drop(s);
+        let body = proto::element_stat(&key.0, &key.1, &key.2, &stat.obj, &stat.channel, &stat.status);
+        let bytes = proto::encode(&proto::wrap(&mos_id, &ncs, &id.to_string(), &body), enc);
+        id += 1;
+        let r = send_one(&mut conn, &host, port, &bytes).await;
+        let Some(s) = weak.upgrade() else { return };
+        match r {
+            Ok(reply) => {
+                if reply.contains("NACK") {
+                    tracing::warn!("MOS: the newsroom system refused a state: {reply}");
+                }
+                s.mos.stat_sent(&key, stat.seq);
+                s.mos.set_status(|st| {
+                    let r = &mut st.report;
+                    r.sent += 1;
+                    r.connected = true;
+                    r.error = None;
+                    r.last_status = Some(stat.status.clone());
+                    r.last_at = Some(now_ms());
+                });
+            }
+            Err(why) => {
+                s.mos.set_status(|st| {
+                    st.report.connected = false;
+                    st.report.error = Some(why.clone());
+                });
+                drop(s);
+                // Plus tard : la rédaction n'est pas là.
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
         }
     }
 }
@@ -644,6 +844,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/mos", get(read).put(write))
         .route("/api/mos/running-orders", get(running_orders))
         .route("/api/mos/stat", post(stat))
+        .route("/api/mos/ncs", post(announce))
         .route("/api/mos/device", get(device))
 }
 
@@ -830,8 +1031,35 @@ async fn stat(
             }
         }
     }
-    let queued = s.mos.queue_stat(proto::element_stat(&b.ro_id, &b.story_id, &b.item_id, &obj, &channel, &status));
+    // Gardé jusqu'à ce que la rédaction l'ait reçu ; le même état, déjà reçu, n'est pas redit.
+    let queued = s.mos.put_stat((b.ro_id, b.story_id, b.item_id), obj, channel, status);
     Ok((StatusCode::ACCEPTED, Json(json!({"queued": queued}))))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnnounceBody {
+    #[serde(default)]
+    ncs_id: String,
+    upper_port: u16,
+}
+
+/// Une rédaction de ce serveur (Strata Newsroom) dit où elle écoute : l'état des éléments lui
+/// est envoyé si les réglages ne nomment pas une autre rédaction. À redire toutes les 30 s.
+async fn announce(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<AnnounceBody>,
+) -> ApiResult<Json<Value>> {
+    if !guard::this_machine(peer, &headers) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    let ncs_id = b.ncs_id.trim().to_string();
+    if b.upper_port == 0 || ncs_id.len() > 128 || !ncs_id.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(bad("ncsId (letters, digits and signs) and upperPort (1 to 65535) are needed"));
+    }
+    Ok(Json(json!({"reporting": s.mos.announce(ncs_id, b.upper_port)})))
 }
 
 #[cfg(test)]
@@ -846,6 +1074,40 @@ mod tests {
 
     fn msg(body: &str) -> String {
         format!("<mos><mosID>strata.mos</mosID><ncsID>SAGA</ncsID><messageID>7</messageID>{body}</mos>")
+    }
+
+    #[test]
+    fn mos_air_position_and_announced_newsroom() {
+        let d = dir();
+        let mos = Mos::new(&d);
+        let none = Vec::new;
+        handle(&mos, &msg(&proto::tests_ro()), &none).unwrap();
+        // roCtrl EXECUTE : le sujet à l'antenne ; un sujet inconnu est refusé.
+        let ctrl =
+            |story: &str, cmd: &str| msg(&format!("<roCtrl><roID>RO-1</roID><storyID>{story}</storyID><itemID></itemID><command>{cmd}</command></roCtrl>"));
+        assert!(handle(&mos, &ctrl("S1", "EXECUTE"), &none).unwrap().contains("<roStatus>OK</roStatus>"));
+        assert_eq!(mos.running_orders()[0].air, "S1");
+        assert!(!handle(&mos, &ctrl("nope", "EXECUTE"), &none).unwrap().contains("<roStatus>OK</roStatus>"));
+        handle(&mos, &msg("<roReadyToAir><roID>RO-1</roID><roAir>READY</roAir></roReadyToAir>"), &none).unwrap();
+        assert!(mos.running_orders()[0].ready);
+        // Un conducteur renvoyé garde sa position.
+        handle(&mos, &msg(&proto::tests_ro().replace("roCreate", "roReplace")), &none).unwrap();
+        let ro = &mos.running_orders()[0];
+        assert!(ro.air == "S1" && ro.ready);
+        handle(&mos, &ctrl("S1", "STOP"), &none).unwrap();
+        assert_eq!(mos.running_orders()[0].air, "");
+        // Sans rédaction dans les réglages : celle qui s'annonce reçoit l'état, tout lui est redit.
+        assert!(mos.report_target().is_none());
+        assert!(mos.put_stat(("RO-1".into(), "S1".into(), "1".into()), "x".into(), "CG1".into(), "READY".into()));
+        mos.stat_sent(&("RO-1".into(), "S1".into(), "1".into()), 1);
+        assert_eq!(mos.next_stat().1, 0);
+        assert!(mos.announce("strata.newsroom".into(), 10641));
+        assert_eq!(mos.report_target(), Some(("127.0.0.1".into(), 10641, "strata.newsroom".into())));
+        assert_eq!(mos.next_stat().1, 1, "replayed to the newsroom that arrives");
+        // L'état d'un élément retiré du conducteur est oublié.
+        handle(&mos, &msg("<roDelete><roID>RO-1</roID></roDelete>"), &none).unwrap();
+        assert_eq!(mos.next_stat().1, 0);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
@@ -957,7 +1219,7 @@ mod tests {
         // La rédaction : elle accuse chaque message reçu (en UTF-16).
         let ncs = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let ncs_port = ncs.local_addr().unwrap().port();
-        let (got_tx, mut got) = mpsc::unbounded_channel::<String>();
+        let (got_tx, mut got) = tokio::sync::mpsc::unbounded_channel::<String>();
         tokio::spawn(async move {
             let (mut c, _) = ncs.accept().await.unwrap();
             let mut buf = Vec::new();
@@ -999,7 +1261,8 @@ mod tests {
         assert_eq!(s.mos.status().connections, 1);
         assert_eq!(s.mos.running_orders().len(), 1);
         // L'état d'un élément part vers la rédaction, avec l'objet et la voie du conducteur.
-        assert!(s.mos.queue_stat(proto::element_stat("RO-1", "S1", "1", "x", "CG1", "PLAY")));
+        let key = || ("RO-1".to_string(), "S1".to_string(), "1".to_string());
+        assert!(s.mos.put_stat(key(), "x".into(), "CG1".into(), "PLAY".into()));
         let sent = tokio::time::timeout(Duration::from_secs(5), got.recv()).await.unwrap().unwrap();
         assert!(sent.contains("<ncsID>SAGA</ncsID>") && sent.contains("<status>PLAY</status>"), "{sent}");
         for _ in 0..50 {
@@ -1009,13 +1272,19 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(s.mos.status().report.last_status.as_deref(), Some("PLAY"));
+        // Le même état, déjà reçu, n'est pas redit ; la rédaction qui recrée son conducteur le
+        // reçoit de nouveau.
+        assert!(!s.mos.put_stat(key(), "x".into(), "CG1".into(), "PLAY".into()));
+        let s2 = s.clone();
+        tokio::task::spawn_blocking(move || handle(&s2.mos, &msg(&proto::tests_ro()), &Vec::new)).await.unwrap();
+        let again = tokio::time::timeout(Duration::from_secs(5), got.recv()).await.unwrap().unwrap();
+        assert!(again.contains("<status>PLAY</status>"), "{again}");
         // Coupé à chaud : plus d'écoute, plus de connexion.
         let off = MosSettings { enabled: false, ..s.mos.settings() };
         s.mos.set_settings(off).unwrap();
         apply(&s).await;
         assert!(!s.mos.status().listening);
         assert_eq!(s.mos.status().connections, 0);
-        assert!(!s.mos.queue_stat("x".into()));
         assert!(TcpStream::connect(("127.0.0.1", upper)).await.is_err());
         let _ = std::fs::remove_dir_all(d);
     }

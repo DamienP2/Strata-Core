@@ -562,7 +562,7 @@ plugin = "/mos/plugin"            # facultatif : sa page de plugin HTML5 pour la
 rassemble les réponses :
 
 ```json
-{"objects": [{"objID": "graphics/demo/lower-third", "objSlug": "Démo — Synthé",
+{"objects": [{"objID": "graphics:demo/lower-third", "objSlug": "Démo — Synthé",
   "objGroup": "Démo", "objType": "STILL", "objTB": 25, "objDur": 0, "description": "Nom, titre",
   "mosExternalMetadata": [{"mosSchema": "https://stratagraphics.io/mos/v1",
     "mosPayload": "<strata project=\"demo\" template=\"lower-third\"/>"}]}]}
@@ -585,9 +585,9 @@ montre l'adresse complète (`https://graphics.<serveur>/mos/plugin`) dans ses r�
 ```
 GET $STRATA_CORE_URL/api/mos/running-orders
 → {"rev": 42, "enabled": true, "mosId": "strata.mos", "runningOrders": [
-    {"id": "RO-1", "slug": "JT 20 h", "updated": 1764921600000, "stories": [
+    {"id": "RO-1", "slug": "JT 20 h", "updated": 1764921600000, "air": "S1", "ready": true, "stories": [
       {"id": "S1", "slug": "Ouverture", "items": [
-        {"id": "1", "slug": "Synthé Ada", "mosId": "strata.mos", "objId": "graphics/demo/lower-third",
+        {"id": "1", "slug": "Synthé Ada", "mosId": "strata.mos", "objId": "graphics:demo/lower-third",
          "channel": "CG1", "abstract": "…",
          "metadata": [{"schema": "https://stratagraphics.io/mos/v1", "payload": "<strata …/>"}],
          "xml": "<item><itemID>1</itemID>…</item>"}]}]}]}
@@ -603,23 +603,41 @@ GET $STRATA_CORE_URL/api/mos/running-orders
 - Les conducteurs sont gardés dans `<données du Core>/mos/` et survivent aux redémarrages ;
   `roReplace`, `roElementAction` (INSERT, REPLACE, MOVE, DELETE, SWAP de sujets ou d'éléments),
   `roMetadataReplace` et `roDelete` y sont appliqués.
+- `air` : le sujet à l'antenne (`roCtrl` EXECUTE de la rédaction ; vide : aucun, après STOP) ;
+  `ready` : le conducteur est prêt pour l'antenne (`roReadyToAir`). Un conducteur renvoyé
+  (`roReplace`) garde sa position.
 
 **L'état des éléments**, renvoyé à la rédaction (`roElementStat`), depuis la machine :
 
 ```
 POST $STRATA_CORE_URL/api/mos/stat
-{"roId": "RO-1", "storyId": "S1", "itemId": "1", "objId": "graphics/demo/lower-third",
+{"roId": "RO-1", "storyId": "S1", "itemId": "1", "objId": "graphics:demo/lower-third",
  "channel": "CG1", "status": "PLAY"}
 → 202 {"queued": true}
 ```
 
 - `status` : `READY`, `NOT READY`, `PLAY` ou `STOP` (sinon 400). `objId` et `channel` sont repris
   du conducteur s'ils manquent.
-- `{"queued": false}` : aucune adresse de rédaction n'est réglée (ou le MOS est coupé), rien n'est
-  envoyé. L'appli dit `READY` / `NOT READY` quand elle reçoit un conducteur (une fois par
-  élément), `PLAY` / `STOP` quand un élément passe à l'antenne ou en sort.
+- Le Core garde le **dernier état de chaque élément** : il le redit tant que la rédaction ne l'a
+  pas reçu (rédaction arrêtée, réseau coupé), et redit tout à une rédaction qui renvoie son
+  conducteur (`roCreate`) ou qui s'annonce. `{"queued": false}` : c'est déjà l'état que la
+  rédaction a reçu — l'appli peut donc redire ses états sans compter (à chaque conducteur lu).
+- L'appli dit `READY` / `NOT READY` pour chaque élément d'un conducteur reçu, `PLAY` / `STOP`
+  quand un élément passe à l'antenne ou en sort.
+- L'état va à la rédaction des réglages (« Adresse de la rédaction ») ; sans elle, à la
+  rédaction de ce serveur qui s'est annoncée (ci-dessous).
 
 **Pour une rédaction de ce serveur** (Strata Newsroom), depuis la machine :
+
+```
+POST $STRATA_CORE_URL/api/mos/ncs
+{"ncsId": "strata.newsroom", "upperPort": 10641}
+→ {"reporting": true}
+```
+
+Elle dit où elle écoute (son port haut, sur cette machine) : l'état des éléments lui est envoyé
+tant qu'elle le redit (toutes les 30 s ; oubliée après 2 min). `reporting` : faux si les réglages
+nomment une autre rédaction.
 
 ```
 GET $STRATA_CORE_URL/api/mos/device?at=<X-Forwarded-Host de la requête de la personne>

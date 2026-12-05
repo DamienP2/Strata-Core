@@ -48,6 +48,10 @@ pub struct RunningOrder {
     pub stories: Vec<Story>,
     /// Dernière modification (ms Unix).
     pub updated: i64,
+    /// Le sujet à l'antenne (`roCtrl` EXECUTE ; vide : aucun).
+    pub air: String,
+    /// Prêt pour l'antenne (`roReadyToAir`).
+    pub ready: bool,
 }
 
 impl RunningOrder {
@@ -115,7 +119,7 @@ pub fn parse_ro(n: roxmltree::Node) -> RunningOrder {
         id: text(n, "roID"),
         slug: text(n, "roSlug"),
         stories: n.children().filter(|c| c.has_tag_name("story")).map(parse_story).collect(),
-        updated: 0,
+        ..RunningOrder::default()
     }
 }
 

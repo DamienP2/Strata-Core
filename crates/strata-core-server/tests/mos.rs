@@ -116,8 +116,16 @@ async fn mos_item_state_from_the_apps() {
     for status in ["READY", "NOT READY", "PLAY", "stop"] {
         let (st, _, v) = call(&srv.local, "POST", "/api/mos/stat", LOCAL, None, Some(body(status))).await;
         assert_eq!(st, StatusCode::ACCEPTED);
-        assert_eq!(v, json!({"queued": false}), "no newsroom address: nothing sent");
+        assert_eq!(v, json!({"queued": true}), "kept until a newsroom takes it");
     }
+    // Une rédaction de ce serveur s'annonce : c'est à elle que l'état est envoyé.
+    let (st, _, _) = call(&srv.remote, "POST", "/api/mos/ncs", NAMED, None, Some(json!({"ncsId": "strata.newsroom", "upperPort": 10641}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, v) = call(&srv.local, "POST", "/api/mos/ncs", LOCAL, None, Some(json!({"ncsId": "strata.newsroom", "upperPort": 10641}))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v, json!({"reporting": true}));
+    let (st, _, _) = call(&srv.local, "POST", "/api/mos/ncs", LOCAL, None, Some(json!({"ncsId": "a b", "upperPort": 0}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
