@@ -1,10 +1,43 @@
-// Les icônes des applis Strata, d'après le nom donné par leur fiche ; une appli inconnue : une fenêtre.
-import type { ComponentType } from 'react';
-import { Activity, AppWindow, Archive, Clapperboard, Film, Layers, LayoutGrid, Network, Newspaper, Phone, Radio, Scissors } from 'lucide-react';
+// Les icônes des applis Strata, d'après le nom donné par leur fiche : le logo du plugin quand il en
+// a un (src/logos), sinon une icône lucide ; une appli inconnue : une fenêtre.
+import { createElement, type ComponentType } from 'react';
+import { AppWindow, Archive, Clapperboard } from 'lucide-react';
+import call from './logos/call.svg';
+import graphics from './logos/graphics.svg';
+import livecut from './logos/livecut.svg';
+import media from './logos/media.svg';
+import multiview from './logos/multiview.svg';
+import network from './logos/network.svg';
+import newsroom from './logos/newsroom.svg';
+import probe from './logos/probe.svg';
+import recplay from './logos/recplay.svg';
+import restream from './logos/restream.svg';
 
-const ICONS: Record<string, ComponentType<{ size?: number }>> = { scissors: Scissors, layers: Layers, 'layout-grid': LayoutGrid, network: Network, film: Film, phone: Phone, clapperboard: Clapperboard, newspaper: Newspaper, archive: Archive, activity: Activity, radio: Radio };
+type Icon = ComponentType<{ size?: number }>;
+
+/** Un logo en icône : dans une pastille (tuile, lanceur, fiche) il la remplit, voir `.core-logo`. */
+const logo = (src: string): Icon =>
+  function Logo({ size = 18 }) {
+    const s = Math.max(size, 18);
+    return createElement('img', { className: 'core-logo', src, width: s, height: s, alt: '' });
+  };
+
+const ICONS: Record<string, Icon> = {
+  scissors: logo(livecut),
+  layers: logo(graphics),
+  'layout-grid': logo(multiview),
+  network: logo(network),
+  film: logo(media),
+  phone: logo(call),
+  newspaper: logo(newsroom),
+  activity: logo(probe),
+  radio: logo(restream),
+  recplay: logo(recplay),
+  clapperboard: Clapperboard,
+  archive: Archive,
+};
 
 /** Le nom d'un plugin tel que le Core l'affiche : sans « Strata » (le plugin, lui, le garde). */
 export const plainName = (name: string): string => name.replace(/^Strata\s+/i, '') || name;
 
-export const appIcon = (name: string): ComponentType<{ size?: number }> => ICONS[name] ?? AppWindow;
+export const appIcon = (name: string): Icon => ICONS[name] ?? AppWindow;

@@ -11,6 +11,11 @@
 .core-app-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-2); flex: none; }
 .core-app-icon.big { width: 56px; height: 56px; border-radius: 14px; }
 .core-libcard.off .core-app-icon, .core-app-icon.off { background: var(--panel-3); color: var(--text-3); }
+/* Le logo d'un plugin : il remplit la pastille qui le porte (tuile, lanceur, fiche), sans son fond. */
+.core-logo { display: block; flex: none; border-radius: 22%; }
+.st-tile-icon:has(> .core-logo), .st-launcher-icon:has(> .core-logo), .core-app-icon:has(> .core-logo) { background: none; }
+:is(.st-tile-icon, .st-launcher-icon, .core-app-icon) > .core-logo { width: 100%; height: 100%; }
+.st-tile.off .core-logo, .core-libcard.off .core-logo, .core-app-icon.off > .core-logo { filter: grayscale(1); opacity: 0.55; }
 .core-apphead { display: flex; align-items: center; gap: 14px; }
 .core-apphead h1 { margin: 0; font-size: 22px; font-weight: 800; }
 .core-apphead p { margin: 4px 0 0; }

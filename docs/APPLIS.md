@@ -19,7 +19,7 @@ Livrée avec chaque release de l'appli, posée dans `<données du Core>/apps/<id
 id = "livecut"          # minuscules, chiffres, tirets : c'est aussi son sous-domaine
 name = "Strata LiveCut"  # le Core l'affiche sans « Strata » ; l'appli garde son nom entier
 version = "0.3.0"
-icon = "scissors"       # une icône lucide
+icon = "scissors"       # une icône lucide ; le Core montre à sa place le logo du plugin (web/src/logos)
 port = 8101             # son port interne, unique sur le serveur, 1024 ou plus
 access = "/strata/access"  # facultatif : où elle dit si quelqu'un y a accès (voir plus bas)
 
