@@ -85,6 +85,8 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
     if (upgrading || guard::needs_check(req.method(), req.headers())) && guard::other_site(req.headers(), &cfg.trusted_origins) {
         return (StatusCode::FORBIDDEN, "request sent by another site refused").into_response();
     }
+    // Seul un jeton de session du Core est retiré : une clé propre à l'appli (Bearer) passe.
+    let core_token = token.as_deref().filter(|t| user.is_some() || s.auth.user_for_token(t).is_some());
     // Une adresse publique ne dit pas qui est connecté.
     let user = if public { None } else { user };
     // Les groupes qui voient l'appli (réglé dans le Core).
@@ -94,7 +96,7 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
             return answer(&req, StatusCode::FORBIDDEN, fr, &id, text, &back, false);
         }
     }
-    forward(&s, &app, user.as_ref(), token.as_deref(), req, fr, &back).await
+    forward(&s, &app, user.as_ref(), core_token, req, fr, &back).await
 }
 
 /// Sans session : une page renvoie à la connexion du cockpit (qui ramène ici), le reste reçoit 401.

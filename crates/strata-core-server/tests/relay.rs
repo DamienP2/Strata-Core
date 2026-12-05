@@ -49,6 +49,7 @@ async fn fake_app() -> u16 {
     }
     let app = Router::new()
         .route("/echo", any(echo))
+        .route("/output/echo", any(echo))
         .route("/output/pgm", get(|| async { ([("content-security-policy", "default-src 'none'")], "program output").into_response() }))
         .route("/raw", get(raw));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -192,6 +193,14 @@ async fn relays_to_the_app() {
     assert_eq!(h.get("content-security-policy").unwrap(), "default-src 'none'", "the app's own headers");
     let (st, _, _) = e.get(demo, "/echo", &[]).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED, "only the public paths");
+    // La clé propre à l'appli passe sur un chemin public ; le jeton du Core, jamais.
+    let (st, _, body) = e.get(demo, "/output/echo", &[("authorization", "Bearer pcg_abc")]).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["headers"]["authorization"], "Bearer pcg_abc");
+    let (_, _, body) = e.get(demo, "/output/echo", &[("authorization", &bearer)]).await;
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["headers"].get("authorization").is_none());
+    assert!(v["headers"].get("x-strata-user").is_none());
 }
 
 #[tokio::test]
