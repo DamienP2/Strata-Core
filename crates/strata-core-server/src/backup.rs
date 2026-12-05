@@ -43,6 +43,7 @@ const SETTINGS: &[&str] = &[
     "patterns.json",
     "alerts.json",
     "snmp.json",
+    "mos.json",
     "nmos.json",
     "tls",
     "clock",

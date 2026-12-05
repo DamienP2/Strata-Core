@@ -33,6 +33,10 @@
 //!
 //! [scopes]            # facultatif : ses droits peuvent être limités par source du Core
 //! sources = true
+//!
+//! [mos]               # facultatif : ses objets MOS, proposés à la rédaction (NRCS) par le Core
+//! objects = "/strata/mos/objects"
+//! plugin = "/mos/plugin"   # sa page de plugin HTML5 pour la rédaction
 //! ```
 //!
 //! `settings = "/strata/settings"` (avant les tables) : où elle décrit ses réglages propres, que le
@@ -101,6 +105,19 @@ pub struct AppManifest {
     pub rights: Vec<RightDecl>,
     #[serde(default)]
     pub scopes: Scopes,
+    /// Ses objets MOS, que le Core propose à la rédaction (NRCS) ; absent : aucun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mos: Option<MosDecl>,
+}
+
+/// `[mos]` : l'appli a des objets MOS à proposer à la rédaction (le service MOS du Core).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MosDecl {
+    /// Où le Core lit ses objets (`GET`, JSON `{"objects": [...]}`) : `/strata/mos/objects`.
+    pub objects: String,
+    /// Sa page de plugin HTML5 pour la rédaction (`/mos/plugin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
 }
 
 /// Un espace où l'appli écrit (`[[storage]]`).
@@ -155,6 +172,11 @@ pub struct Scopes {
     /// onglet Accès), elle ne voit que celles-là dans `/api/sources`.
     #[serde(default)]
     pub app_sources: bool,
+}
+
+/// Un chemin de l'appli (`/strata/settings`) : commence par `/`, sans requête, espace ni `..`.
+fn valid_path(p: &str) -> bool {
+    p.starts_with('/') && !p.contains(['?', '#', ' ']) && !p.contains("..")
 }
 
 /// Un identifiant court : minuscules, chiffres et `extra`.
@@ -239,9 +261,15 @@ impl AppManifest {
         if let Some(p) = self.relay.public.iter().find(|p| !p.starts_with('/') || p.len() < 2 || p.contains("..")) {
             return Err(format!("[relay] public paths start with / and are not / alone: {p:?}"));
         }
-        if let Some(p) = &self.settings {
-            if !p.starts_with('/') || p.contains(['?', '#', ' ']) || p.contains("..") {
-                return Err("settings must be a path (/strata/settings)".into());
+        if self.settings.as_deref().is_some_and(|p| !valid_path(p)) {
+            return Err("settings must be a path (/strata/settings)".into());
+        }
+        if let Some(m) = &self.mos {
+            if !valid_path(&m.objects) {
+                return Err("[mos] objects must be a path (/strata/mos/objects)".into());
+            }
+            if m.plugin.as_deref().is_some_and(|p| !valid_path(p)) {
+                return Err("[mos] plugin must be a path (/mos/plugin)".into());
             }
         }
         let mut seen = std::collections::HashSet::new();
@@ -359,6 +387,22 @@ core = ">=0.1, <1"
         assert!(AppManifest::parse(&text.replace("\"clips\"", "\"loops\""), "t").is_err(), "two spaces with one id");
         assert!(AppManifest::parse(&text.replace("clips.create", "Clips Create"), "t").is_err(), "bad right id");
         assert!(AppManifest::parse(LIVECUT, "t").unwrap().storage.is_empty());
+    }
+
+    #[test]
+    fn mos() {
+        let text = format!("{LIVECUT}\n[mos]\nobjects = \"/strata/mos/objects\"\nplugin = \"/mos/plugin\"\n");
+        let m = AppManifest::parse(&text, "t").unwrap();
+        let mos = m.mos.as_ref().unwrap();
+        assert_eq!(mos.objects, "/strata/mos/objects");
+        assert_eq!(mos.plugin.as_deref(), Some("/mos/plugin"));
+        let m = AppManifest::parse(&format!("{LIVECUT}\n[mos]\nobjects = \"/o\"\n"), "t").unwrap();
+        assert!(m.mos.unwrap().plugin.is_none());
+        assert!(AppManifest::parse(LIVECUT, "t").unwrap().mos.is_none());
+        assert!(AppManifest::parse(&format!("{LIVECUT}\n[mos]\nplugin = \"/p\"\n"), "t").is_err(), "objects is required");
+        assert!(AppManifest::parse(&text.replace("/strata/mos/objects", "strata/mos"), "t").is_err());
+        assert!(AppManifest::parse(&text.replace("/mos/plugin", "/../x"), "t").is_err());
+        assert!(AppManifest::parse(&text.replace("/mos/plugin", "/p?x=1"), "t").is_err());
     }
 
     #[test]

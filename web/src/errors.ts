@@ -92,6 +92,9 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^not an address or a network: (.+)$/, 'not an address or a network: {a}', ['a']],
   [/^not an address for the traps: (.+)$/, 'not an address for the traps: {a}', ['a']],
   [/^cannot listen on UDP port (\d+): (.+)$/, 'cannot listen on UDP port {port}: {why}', ['port', 'why']],
+  // MOS
+  [/^not an address: (.+)$/, 'not an address: {a}', ['a']],
+  [/^cannot listen on TCP port (\d+): (.+)$/, 'cannot listen on TCP port {port}: {why}', ['port', 'why']],
   // Alertes
   [/^the webhook answered HTTP (\d+)$/, 'the webhook answered HTTP {code}', ['code']],
   // Horloge

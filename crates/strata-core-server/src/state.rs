@@ -72,6 +72,8 @@ pub struct AppState {
     /// Le SNMP : ses réglages, l'agent.
     pub snmp_settings: Mutex<crate::snmp::SnmpSettings>,
     pub snmp: crate::snmp::Agent,
+    /// Le service MOS (rédaction) : ses réglages, ses conducteurs, l'écoute.
+    pub mos: crate::mos::Mos,
     /// Les autres serveurs (maître et membres).
     pub cluster: crate::cluster::Cluster,
     /// Les mises à jour du Core et des applis.
@@ -124,6 +126,7 @@ impl AppState {
             alerts: crate::alerts::Alerts::new(&data_dir),
             snmp_settings: Mutex::new(crate::snmp::SnmpSettings::load(&data_dir)),
             snmp: Default::default(),
+            mos: crate::mos::Mos::new(&data_dir),
             cluster: crate::cluster::Cluster::load(&data_dir),
             restart: AtomicBool::new(false),
             restart_signal: tokio::sync::Notify::new(),

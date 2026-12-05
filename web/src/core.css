@@ -1119,3 +1119,8 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-upd-drop:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
 .core-upd-drop b { color: var(--text); font-weight: 600; }
 .core-upd-drop span { font-size: var(--fs-12); font-family: var(--mono); }
+
+/* Réglages › MOS : un réglage par ligne (libellé à gauche). */
+.st-modal .core-line { flex-direction: row; align-items: center; gap: 16px; }
+.st-modal .core-line > .st-field-label { flex: 0 0 180px; }
+.st-modal .core-line > input, .st-modal .core-line > .st-num-field { flex: 0 1 360px; }

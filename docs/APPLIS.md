@@ -142,7 +142,7 @@ Garanties du Core :
   ramène ensuite à la même adresse ; une requête de son code (API, WebSocket) reçoit `401`.
 - Les en-têtes `X-Strata-*` envoyés par le navigateur sont **retirés** : ceux que l'appli reçoit
   viennent du Core.
-- Le cookie de session du Core et son jeton `Bearer` **ne sont pas transmis**. Les cookies propres à
+- Le cookie de session du Core et son jeton `Bearer` **ne sont pas transmis**. Un autre `Bearer` (une clé propre à l'appli) passe tel quel, chemins publics compris. Les cookies propres à
   l'appli passent.
 - Une modification (POST, PUT, DELETE…) ou un WebSocket envoyé par un autre site avec le cookie est
   refusé (`403`) avant d'arriver à l'appli.
@@ -543,6 +543,81 @@ POST $STRATA_CORE_URL/api/health/alerts/app
 - `key` : une par problème (64 caractères au plus) ; renvoyer la même clé ne fait rien de plus.
 - Problème fini : la même requête avec `"active": false`.
 - Les alertes d'une appli tombent quand elle est désactivée.
+
+## Le MOS (rédaction)
+
+Le Core est **l'appareil MOS** (2.8.5, profils 0 à 2) du serveur face à la rédaction (NRCS :
+Saga, iNews, ENPS, Octopus…) : il écoute les ports MOS, garde les conducteurs et répond à la
+rédaction. Les applis n'écoutent aucun port MOS : elles donnent leurs objets, lisent les
+conducteurs et disent l'état de leurs éléments. Réglages : *Réglages › Applis › MOS*.
+
+```toml
+[mos]
+objects = "/strata/mos/objects"   # où le Core lit ses objets MOS
+plugin = "/mos/plugin"            # facultatif : sa page de plugin HTML5 pour la rédaction
+```
+
+**Ses objets.** À chaque `mosReqAll` / `mosReqObj` de la rédaction, le Core appelle
+`GET http://127.0.0.1:<port><objects>` chez chaque appli active en marche (2 s au plus) et
+rassemble les réponses :
+
+```json
+{"objects": [{"objID": "graphics/demo/lower-third", "objSlug": "Démo — Synthé",
+  "objGroup": "Démo", "objType": "STILL", "objTB": 25, "objDur": 0, "description": "Nom, titre",
+  "mosExternalMetadata": [{"mosSchema": "https://stratagraphics.io/mos/v1",
+    "mosPayload": "<strata project=\"demo\" template=\"lower-third\"/>"}]}]}
+```
+
+- `objID` et `objSlug` seuls sont obligatoires ; `objID` est pris tel quel : l'appli le préfixe
+  elle-même (son id) pour qu'il soit unique sur le serveur.
+- `objType` : `STILL` (par défaut), `AUDIO` ou `VIDEO` ; `objTB` (25 par défaut) et `objDur` :
+  la base de temps et la durée en images.
+- `mosPayload` : le XML **intérieur** de `<mosPayload>`, inséré tel quel s'il se lit comme du XML,
+  sinon envoyé en texte.
+
+**Le plugin.** La page `plugin` est celle que la rédaction ouvre dans son éditeur (plugin HTML5
+MOS) : elle fabrique les éléments de l'appli (`mosItemReplace`, glisser-déposer…). Le Core en
+montre l'adresse complète (`https://graphics.<serveur>/mos/plugin`) dans ses réglages, à donner
+à la rédaction.
+
+**Les conducteurs.** Depuis la machine (sans session) :
+
+```
+GET $STRATA_CORE_URL/api/mos/running-orders
+→ {"rev": 42, "enabled": true, "mosId": "strata.mos", "runningOrders": [
+    {"id": "RO-1", "slug": "JT 20 h", "updated": 1764921600000, "stories": [
+      {"id": "S1", "slug": "Ouverture", "items": [
+        {"id": "1", "slug": "Synthé Ada", "mosId": "strata.mos", "objId": "graphics/demo/lower-third",
+         "channel": "CG1", "abstract": "…",
+         "metadata": [{"schema": "https://stratagraphics.io/mos/v1", "payload": "<strata …/>"}],
+         "xml": "<item><itemID>1</itemID>…</item>"}]}]}]}
+```
+
+- `rev` monte à chaque changement (un conducteur reçu, modifié, supprimé ; les réglages MOS).
+  Avec `?rev=42` égal au numéro actuel, la requête **attend** un changement (25 s au plus) puis
+  répond le tout, ou `{"rev": 42, "unchanged": true}` : on la relance aussitôt (attente longue).
+- Tous les éléments sont donnés, ceux des autres appareils aussi : l'appli garde les siens
+  (`mosId` égal à `mosId` de la réponse, ou son préfixe dans `objId`, ou son schéma).
+- `payload` : le XML intérieur de `mosPayload` ; `xml` : l'élément `<item>` complet tel que la
+  rédaction l'a envoyé (l'appli y lit ce qu'elle veut).
+- Les conducteurs sont gardés dans `<données du Core>/mos/` et survivent aux redémarrages ;
+  `roReplace`, `roElementAction` (INSERT, REPLACE, MOVE, DELETE, SWAP de sujets ou d'éléments),
+  `roMetadataReplace` et `roDelete` y sont appliqués.
+
+**L'état des éléments**, renvoyé à la rédaction (`roElementStat`), depuis la machine :
+
+```
+POST $STRATA_CORE_URL/api/mos/stat
+{"roId": "RO-1", "storyId": "S1", "itemId": "1", "objId": "graphics/demo/lower-third",
+ "channel": "CG1", "status": "PLAY"}
+→ 202 {"queued": true}
+```
+
+- `status` : `READY`, `NOT READY`, `PLAY` ou `STOP` (sinon 400). `objId` et `channel` sont repris
+  du conducteur s'ils manquent.
+- `{"queued": false}` : aucune adresse de rédaction n'est réglée (ou le MOS est coupé), rien n'est
+  envoyé. L'appli dit `READY` / `NOT READY` quand elle reçoit un conducteur (une fois par
+  élément), `PLAY` / `STOP` quand un élément passe à l'antenne ou en sort.
 
 ## Qui voit l'appli dans le cockpit
 

@@ -26,6 +26,7 @@ pub mod hardware;
 pub mod health;
 pub mod install;
 pub mod logs;
+pub mod mos;
 pub mod nmos;
 pub mod patterns;
 pub mod prefs;
@@ -284,6 +285,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     alerts::start(&s);
     hardware::start_ptp_sampler(&s);
     snmp::apply(&s).await;
+    mos::apply(&s).await;
     nmos::apply(&s).await;
     cluster::start(&s);
     backup::start(&s);

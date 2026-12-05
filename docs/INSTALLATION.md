@@ -65,7 +65,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | --- | --- |
 | `/opt/strata/bin/strata-core` | le Core (au compte du service : il se met à jour lui-même) ; `strata-core` dans le PATH |
 | `/var/lib/strata-core` | ses données |
-| `strata-core.service` | le service, sous le compte `strata` (groupes `video` et `render` : cartes et GPU), port 80 (et 443, 161) |
+| `strata-core.service` | le service, sous le compte `strata` (groupes `video` et `render` : cartes et GPU), port 80 (et 443, 161, 10540-10541) |
 | `strata-ptp4l.service` | ptp4l, démarré seulement si le PTP est réglé (Matériel › Horloge) |
 | `strata-phc2sys.service` | phc2sys, démarré avec ptp4l : donne l'heure PTP à chrony une fois ptp4l synchronisé (carte avec horloge matérielle) |
 | `/etc/strata/`, `/etc/chrony/conf.d/strata.conf` | ce que le Core écrit pour l'heure |
@@ -122,6 +122,27 @@ répond sur le port 3212 (IS-04 Node API v1.2/v1.3, IS-05 Connection API v1.1). 
   *ST 2110*.
 - L'API n'a pas de mot de passe (comme NMOS le prévoit) : elle ne doit être joignable que depuis
   le réseau de la régie. L'installateur ouvre 3212/tcp et 5353/udp si ufw est actif.
+
+## MOS (rédaction : Saga, iNews, ENPS, Octopus)
+
+*Réglages › Applis › MOS* : le serveur est un appareil MOS 2.8.5 (profils 0, 1 et 2) partagé
+par les applis qui le déclarent (Strata Graphics…). Côté rédaction (NRCS), déclarer un appareil MOS :
+
+- **MOS ID** : celui des réglages (`strata.mos` par défaut ; un par serveur s'il y en a plusieurs) ;
+  **NCS ID** : celui de la rédaction (laissé vide dans le Core, il prend celui qu'elle envoie).
+- **Adresse** : celle du serveur ; **port bas** 10540 (objets, `heartbeat`), **port haut** 10541
+  (conducteurs). Codage : UCS-2 / UTF-16 (UTF-8 accepté) ; le Core répond dans celui reçu.
+- **Profils** : 0 (connexion), 1 (objets : les modèles des applis, `mosReqAll`), 2 (conducteurs :
+  `roCreate`, `roElementAction`…). Activer l'envoi des conducteurs vers cet appareil.
+- **Plugin** : l'adresse de la page de plugin HTML5 de chaque appli (copiable dans les réglages
+  MOS du Core) se déclare dans l'éditeur de la rédaction.
+- **État des éléments** (`roElementStat` : prêt, à l'antenne, fini) : donner l'**adresse de la
+  rédaction** et son port haut (10541) dans le Core. Donnée, seules ses connexions sont acceptées.
+- **Pare-feu** : l'installateur ouvre 10540-10541/tcp si ufw est actif ; la rédaction doit aussi
+  joindre ces ports (et le serveur, son port haut s'il renvoie l'état).
+
+Changer les réglages relance l'écoute aussitôt, sans redémarrer le Core. Les conducteurs reçus
+sont gardés (`<données>/mos/`) et relus au démarrage.
 
 ## Dante et AES67 (SAP)
 
