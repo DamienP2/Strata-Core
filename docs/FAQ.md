@@ -11,6 +11,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
   - [Le module blackmagic_io ne se charge pas](#le-module-blackmagic_io-ne-se-charge-pas)
   - [Dans une VM Proxmox](#dans-une-vm-proxmox)
 - [PTP : pertes de paquets au démarrage](#ptp--pertes-de-paquets-au-démarrage)
+  - [PTP seul : le NTP ne règle plus l'heure](#ptp-seul--le-ntp-ne-règle-plus-lheure)
   - [Le 2110 coupe toutes les 10 à 12 secondes pendant la stabilisation](#le-2110-coupe-toutes-les-10-à-12-secondes-pendant-la-stabilisation)
 - [Machine virtuelle : AVX2 absent](#machine-virtuelle--avx2-absent)
 - [Plugins : dépôt GitHub privé](#plugins--dépôt-github-privé)
@@ -143,6 +144,22 @@ journalctl -u chrony -b | grep -i -E "step|jump"
 
 Un saut de l'heure du système au démarrage de la machine (avant le PTP) est normal ; un saut à
 chaque démarrage de ptp4l ne l'est pas.
+
+### PTP seul : le NTP ne règle plus l'heure
+
+L'heure vient d'une seule source, réglée dans Synchro : **PTP seulement** ou **NTP seulement**.
+
+Avec le PTP, les serveurs NTP sont seulement mesurés (`noselect` dans chrony). Ils servent à montrer
+l'écart du grandmaster à la vraie heure, mais ne règlent jamais l'heure. Si le PTP est perdu, l'heure
+continue sur sa lancée, comme celle des autres appareils du réseau : quelques ms de dérive en dix
+minutes, sans saut au retour du grandmaster. Le bilan le signale. Si le PTP ne revient pas, passez la
+source sur NTP. Pour une vraie redondance, prévoyez un second grandmaster : le PTP bascule seul.
+
+Les serveurs NTP d'Ubuntu (le pool, ceux du DHCP) sont dans le fichier principal de chrony, hors de
+portée du Core. **Relancez l'installateur** (mise à jour) : il fait lire à chrony le fichier de Strata
+`/etc/chrony/strata-main.conf` (option `-f` dans `/etc/default/chrony`), sans ces serveurs, où l'heure
+saute plutôt que de glisser au-delà de 0,5 s. La désinstallation rend le fichier d'Ubuntu. Sans cette
+étape, le bilan affiche une information.
 
 ### Le 2110 coupe toutes les 10 à 12 secondes pendant la stabilisation
 

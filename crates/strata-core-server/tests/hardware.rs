@@ -236,7 +236,8 @@ async fn hardware_settings_and_what_apps_read() {
     assert_eq!(st, StatusCode::OK);
     assert!(!share.exists());
 
-    // L'horloge : PTP par ens2f0, NTP en secours ; enregistrer écrit les fichiers du système.
+    // L'horloge : PTP seul par ens2f0, NTP seulement mesuré ; enregistrer écrit les fichiers du
+    // système.
     let (_, h) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
     let mut cfg = h["config"].clone();
     assert_eq!(cfg["clock"]["house"], json!({"rate": "25", "offset": "local", "fixedMinutes": 0, "dropFrame": true, "dailyJam": "00:00"}));
@@ -248,7 +249,7 @@ async fn hardware_settings_and_what_apps_read() {
     assert!(v["clockApplied"].as_array().unwrap().iter().all(|s| s["ok"] == true), "{v}");
     let chrony = std::fs::read_to_string(srv.dir.join("root/etc/chrony/conf.d/strata.conf")).unwrap();
     assert!(chrony.contains("refclock PHC /dev/ptp1 poll 0 dpoll -2 offset -37 trust prefer refid PTP"), "{chrony}");
-    assert!(chrony.contains("server 10.0.0.1 iburst\nserver ntp.regie.lan iburst"));
+    assert!(chrony.contains("server 10.0.0.1 iburst noselect\nserver ntp.regie.lan iburst noselect\n"), "{chrony}");
     let ptp4l = std::fs::read_to_string(srv.dir.join("root/etc/strata/ptp4l.conf")).unwrap();
     assert!(ptp4l.contains("domainNumber            127") && ptp4l.ends_with("[ens2f0]\n"));
     assert!(srv.dir.join("root/etc/systemd/system/strata-ptp4l.service").exists());

@@ -30,6 +30,10 @@ pub const POLKIT: &str = "/etc/polkit-1/rules.d/50-strata-core.rules";
 /// Les réglages que le Core écrit pour le système.
 pub const ETC: &str = "/etc/strata";
 pub const CHRONY: &str = "/etc/chrony/conf.d/strata.conf";
+/// Le fichier principal de chrony de Strata (sans les serveurs NTP d'Ubuntu), lu par chronyd
+/// avec `-f` (ajouté à DAEMON_OPTS dans `/etc/default/chrony`).
+pub const CHRONY_MAIN: &str = "/etc/chrony/strata-main.conf";
+pub const DEFAULT_CHRONY: &str = "/etc/default/chrony";
 pub const SYSCTL: &str = "/etc/sysctl.d/60-strata.conf";
 pub const LOG: &str = "/var/log/strata-install.log";
 /// Le dépôt des releases du Core (et de l'installateur).

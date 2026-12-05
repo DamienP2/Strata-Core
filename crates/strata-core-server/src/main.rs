@@ -34,6 +34,8 @@ enum Cmd {
     Ptp4lUnit,
     /// Le service phc2sys de Strata, qui passe le PTP à chrony (posé par l'installateur).
     Phc2sysUnit,
+    /// Le fichier principal de chrony de Strata (posé par l'installateur).
+    ChronyMain,
     /// Le service strata-media (posé par l'installateur).
     MediaUnit,
     /// Essaie de charger une bibliothèque native (mxl, mtl) : le Core le fait dans un processus à
@@ -89,6 +91,10 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::Phc2sysUnit) => {
             print!("{}", strata_core_server::hardware::clock::PHC2SYS_UNIT);
+            Ok(())
+        }
+        Some(Cmd::ChronyMain) => {
+            print!("{}", strata_core_server::hardware::clock::CHRONY_MAIN);
             Ok(())
         }
         Some(Cmd::MediaUnit) => {

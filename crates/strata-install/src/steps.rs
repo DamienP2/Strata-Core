@@ -644,10 +644,61 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
         ctx.write(paths::CHRONY, "# Strata Core : réglé dans Réglages › Matériel › Horloge.\n", 0o644)?;
     }
     ctx.chown(paths::CHRONY, false)?;
+    // Le fichier principal de chrony de Strata (un Core plus ancien n'en a pas) : sans les
+    // serveurs NTP d'Ubuntu (le pool, ceux du DHCP), qui régleraient l'heure à la place du PTP ;
+    // lu par chronyd avec -f.
+    let main = ctx.core_plain(&["chrony-main"]).unwrap_or_default();
+    if !main.trim().is_empty() {
+        let mut changed = std::fs::read_to_string(ctx.p(paths::CHRONY_MAIN)).ok().as_deref() != Some(main.as_str());
+        if changed {
+            ctx.write(paths::CHRONY_MAIN, &main, 0o644)?;
+        }
+        let before = std::fs::read_to_string(ctx.p(paths::DEFAULT_CHRONY)).unwrap_or_default();
+        let after = with_strata_chrony(&before);
+        if after != before {
+            ctx.write(paths::DEFAULT_CHRONY, &after, 0o644)?;
+            changed = true;
+        }
+        if changed {
+            let _ = ctx.run("systemctl", &["restart", "chrony"]);
+        }
+    }
     ctx.write(paths::SYSCTL, SYSCTL_CONF, 0o644)?;
     let _ = ctx.run("sysctl", &["-q", "-p", &ctx.p(paths::SYSCTL).display().to_string()]);
     ctx.run("systemctl", &["daemon-reload"])?;
     Ok(format!("service, ptp4l, ST 2110, polkit, tampons réseau{warn}"))
+}
+
+/// L'option de chronyd qui lui fait lire le fichier principal de Strata.
+const CHRONY_MAIN_OPT: &str = " -f /etc/chrony/strata-main.conf";
+
+/// `/etc/default/chrony` avec le fichier principal de Strata dans DAEMON_OPTS (ses autres options
+/// gardées) ; la ligne ajoutée s'il n'y en a pas.
+fn with_strata_chrony(text: &str) -> String {
+    let mut found = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|l| match l.trim_start().strip_prefix("DAEMON_OPTS=") {
+            Some(v) if !found => {
+                found = true;
+                if v.contains("strata-main.conf") {
+                    return l.to_string();
+                }
+                let v = v.trim().trim_matches('"').trim_matches('\'');
+                format!("DAEMON_OPTS=\"{v}{CHRONY_MAIN_OPT}\"")
+            }
+            _ => l.to_string(),
+        })
+        .collect();
+    if !found {
+        out.push(format!("DAEMON_OPTS=\"-F 1{CHRONY_MAIN_OPT}\""));
+    }
+    out.join("\n") + "\n"
+}
+
+/// `/etc/default/chrony` rendu à Ubuntu (désinstallation).
+fn without_strata_chrony(text: &str) -> String {
+    text.replace(CHRONY_MAIN_OPT, "")
 }
 
 /// Le pilote Blackmagic : son paquet sorti de l'archive, installé avec DKMS.
@@ -998,7 +1049,15 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 Ok("arrêté".into())
             }));
             v.push(step("Fichiers du système", false, |ctx, _| {
+                // chrony revient à son fichier principal d'Ubuntu (relancé plus bas).
+                if let Ok(t) = std::fs::read_to_string(ctx.p(paths::DEFAULT_CHRONY)) {
+                    let back = without_strata_chrony(&t);
+                    if back != t {
+                        let _ = ctx.write(paths::DEFAULT_CHRONY, &back, 0o644);
+                    }
+                }
                 for f in [
+                    paths::CHRONY_MAIN,
                     paths::UNIT,
                     paths::PTP_UNIT,
                     paths::PHC2SYS_UNIT,
@@ -1088,6 +1147,19 @@ pub fn run(ctx: &Ctx, steps: &[Step], on: &(dyn Fn(Event) + Sync)) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn chrony_reads_the_strata_main_file() {
+        let ubuntu = "# Options to pass to chrony.\nDAEMON_OPTS=\"-F 1\"\n\nSYNC_IN_CONTAINER=\"no\"\n";
+        let with = super::with_strata_chrony(ubuntu);
+        assert_eq!(with, "# Options to pass to chrony.\nDAEMON_OPTS=\"-F 1 -f /etc/chrony/strata-main.conf\"\n\nSYNC_IN_CONTAINER=\"no\"\n");
+        // Déjà là : rien ne change.
+        assert_eq!(super::with_strata_chrony(&with), with);
+        // Rendu à Ubuntu à la désinstallation.
+        assert_eq!(super::without_strata_chrony(&with), ubuntu);
+        // Pas de fichier : la ligne ajoutée.
+        assert_eq!(super::with_strata_chrony(""), "DAEMON_OPTS=\"-F 1 -f /etc/chrony/strata-main.conf\"\n");
+    }
 
     #[test]
     fn apt_lines_said_plainly() {

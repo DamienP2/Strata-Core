@@ -1,9 +1,12 @@
 //! L'horloge du site (Réglages › Matériel › Horloge) : la cadence maison, d'où le serveur prend
 //! l'heure, le timecode maison, et un bilan.
 //!
-//! - **L'heure** : un seul service la règle, chrony. Avec le PTP, chrony suit l'horloge de la carte
-//!   réseau PTP (tenue par ptp4l, en TAI) et garde les serveurs NTP en secours ; sans PTP, il suit
-//!   les serveurs NTP. phc2sys ne règle pas l'horloge lui-même : il mesure l'horloge de la carte
+//! - **L'heure** : un seul service la règle, chrony, sur une seule source : le PTP ou le NTP.
+//!   Avec le PTP, chrony suit l'horloge de la carte réseau PTP (tenue par ptp4l, en TAI) ; les
+//!   serveurs NTP sont seulement mesurés (noselect), même le PTP perdu : l'heure continue alors sur
+//!   sa lancée, comme celle des autres appareils du réseau. Les serveurs NTP d'Ubuntu sont retirés
+//!   par le fichier principal de chrony de Strata (posé par l'installateur), où l'heure saute plutôt
+//!   que de glisser au-delà de 0,5 s. Avec le NTP, il suit les serveurs NTP. phc2sys ne règle pas l'horloge lui-même : il mesure l'horloge de la carte
 //!   contre celle du système et donne ses mesures à chrony, seulement une fois ptp4l synchronisé
 //!   (`-w`). Lue directement par chrony, l'horloge de la carte l'était aussi avant : à l'heure du
 //!   démarrage (l'UTC, pas encore le TAI du grandmaster) puis réglée par à-coups ; chrony faisait
@@ -34,7 +37,7 @@ use super::{capture, decklink, net, playout, sync::SyncStatus, HardwareConfig};
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum TimeSource {
-    /// Le PTP (l'horloge de la carte réseau PTP), les serveurs NTP en secours.
+    /// Le PTP seulement (l'horloge de la carte réseau PTP) ; les serveurs NTP sont mesurés.
     #[default]
     Ptp,
     /// Les serveurs NTP seulement.
@@ -119,6 +122,50 @@ const CHRONY: &str = "etc/chrony/conf.d/strata.conf";
 const PTP4L: &str = "etc/strata/ptp4l.conf";
 const UNIT: &str = "etc/systemd/system/strata-ptp4l.service";
 const PHC2SYS: &str = "etc/strata/phc2sys.env";
+const CHRONY_MAIN_PATH: &str = "etc/chrony/strata-main.conf";
+const DEFAULT_CHRONY: &str = "etc/default/chrony";
+
+/// Le fichier principal de chrony de Strata (posé par l'installateur, lu par chronyd avec `-f`
+/// dans `/etc/default/chrony`) : celui d'Ubuntu sans ses serveurs NTP (le pool, ceux du DHCP),
+/// qui régleraient l'heure à la place du PTP (au démarrage, le PTP perdu), et l'heure qui saute
+/// plutôt que de glisser.
+pub const CHRONY_MAIN: &str = "# Strata Core : le fichier principal de chrony (posé par l'installateur, lu avec -f dans\n\
+# /etc/default/chrony). Les sources de l'heure sont dans conf.d/strata.conf, écrit par le Core\n\
+# (Réglages › Matériel › Synchro). Pas de serveurs NTP ici : l'heure vient du PTP ou du NTP,\n\
+# l'un ou l'autre, comme réglé dans le Core.\n\
+confdir /etc/chrony/conf.d\n\
+keyfile /etc/chrony/chrony.keys\n\
+driftfile /var/lib/chrony/chrony.drift\n\
+ntsdumpdir /var/lib/chrony\n\
+logdir /var/log/chrony\n\
+maxupdateskew 100.0\n\
+rtcsync\n\
+# Plus de 0,5 s d'écart, à tout moment : l'heure saute. Rattrapée en glissant (jusqu'à 8 % trop\n\
+# vite), elle ferait couper les flux ST 2110 pendant des minutes.\n\
+makestep 0.5 -1\n\
+leapsectz right/UTC\n";
+
+/// chronyd lit le fichier principal de Strata (installateur assez récent) : seuls les serveurs
+/// NTP du Core existent, le Core décide s'ils règlent l'heure.
+fn chrony_main_installed() -> bool {
+    let root = system_root().0;
+    root.join(CHRONY_MAIN_PATH).exists()
+        && std::fs::read_to_string(root.join(DEFAULT_CHRONY))
+            .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("DAEMON_OPTS") && l.contains("strata-main.conf")))
+}
+
+/// Ce que la machine a de posé : le service phc2sys, le fichier principal de chrony de Strata.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Host {
+    pub phc2sys: bool,
+    pub main: bool,
+}
+
+impl Host {
+    fn now() -> Host {
+        Host { phc2sys: phc2sys_installed(), main: chrony_main_installed() }
+    }
+}
 const PHC2SYS_UNIT_PATH: &str = "etc/systemd/system/strata-phc2sys.service";
 
 /// Le service phc2sys de Strata (posé par l'installateur) : lancé et relancé avec ptp4l, il donne
@@ -161,12 +208,15 @@ RestartSec=2\n\
 WantedBy=multi-user.target\n";
 
 pub fn files(cfg: &HardwareConfig) -> SystemFiles {
-    files_with(cfg, phc2sys_installed(), net::phc_of)
+    files_with(cfg, Host::now(), net::phc_of)
 }
 
-/// `phc2sys` : le service phc2sys est posé ; sans lui, chrony lit l'horloge de la carte lui-même.
+/// `host.phc2sys` : le service phc2sys est posé ; sans lui, chrony lit l'horloge de la carte
+/// lui-même. `host.main` : chronyd lit le fichier principal de Strata (pas d'autres serveurs NTP
+/// que ceux écrits ici).
 /// `phc_of` : l'horloge matérielle d'une carte réseau (`ptp0`).
-fn files_with(cfg: &HardwareConfig, phc2sys: bool, phc_of: fn(&str) -> Option<String>) -> SystemFiles {
+fn files_with(cfg: &HardwareConfig, host: Host, phc_of: fn(&str) -> Option<String>) -> SystemFiles {
+    let phc2sys = host.phc2sys;
     let c = &cfg.clock;
     let p = &cfg.ptp;
     // Dès qu'une carte a le rôle PTP, le PTP est écouté : il tient l'heure (source PTP), ou il est
@@ -186,6 +236,8 @@ fn files_with(cfg: &HardwareConfig, phc2sys: bool, phc_of: fn(&str) -> Option<St
         "# Strata Core : l'heure du serveur (Réglages › Matériel › Horloge).\n# Écrit par le Core : modifiez les réglages plutôt que ce fichier.\n",
     );
     let mut phc2sys_env = None;
+    // chrony a le PTP pour source (une ligne refclock).
+    let mut ptp_ref = true;
     match (&iface, &phc) {
         (Some(i), Some(_)) if hardware && phc2sys => {
             chrony.push_str(&format!(
@@ -203,22 +255,40 @@ fn files_with(cfg: &HardwareConfig, phc2sys: bool, phc_of: fn(&str) -> Option<St
                 p.domain, p.tai_offset, p.tai_offset
             ));
         }
-        (Some(i), _) if !leads => chrony.push_str(&format!("\n# PTP : écouté sur {i} et mesuré contre l'heure du serveur, il ne la tient pas.\n")),
+        (Some(i), _) if !leads => {
+            ptp_ref = false;
+            chrony.push_str(&format!("\n# PTP : écouté sur {i} et mesuré contre l'heure du serveur, il ne la tient pas.\n"));
+        }
         (Some(i), _) if !hardware => chrony.push_str(&format!(
             "\n# PTP d'abord, tant qu'il répond : horodaté par le système sur {i} (pas d'horloge sur la carte),\n# ptp4l (domaine {}) donne ses mesures par la mémoire partagée 2. « trust » : le NTP ne peut pas\n# l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2 poll 2 precision 1e-5 trust prefer refid PTP\n",
             p.domain
         )),
-        (Some(i), _) => chrony.push_str(&format!("\n# PTP : {i} n'a pas d'horloge matérielle, le PTP ne peut pas tenir l'heure.\n")),
-        (None, _) if c.source == TimeSource::Ptp => chrony.push_str("\n# PTP : aucune carte réseau n'a le rôle PTP (Réglages › Matériel › Réseau).\n"),
-        _ => {}
-    }
-    if c.ntp_servers.is_empty() {
-        chrony.push_str("\n# NTP : aucun serveur réglé ; ceux du système restent utilisés.\n");
-    } else {
-        chrony.push_str(if c.source == TimeSource::Ptp { "\n# NTP en secours.\n" } else { "\n# NTP.\n" });
-        for s in &c.ntp_servers {
-            chrony.push_str(&format!("server {s} iburst\n"));
+        (Some(i), _) => {
+            ptp_ref = false;
+            chrony.push_str(&format!("\n# PTP : {i} n'a pas d'horloge matérielle, le PTP ne peut pas tenir l'heure.\n"));
         }
+        (None, _) => {
+            ptp_ref = false;
+            if c.source == TimeSource::Ptp {
+                chrony.push_str("\n# PTP : aucune carte réseau n'a le rôle PTP (Réglages › Matériel › Réseau).\n");
+            }
+        }
+    }
+    // L'un ou l'autre : avec le PTP, le NTP est seulement mesuré (noselect), pour l'écart du
+    // grandmaster à la vraie heure ; il ne règle jamais l'heure, même le PTP perdu (elle continue
+    // sur sa lancée, à quelques ms près en dix minutes, comme les autres appareils du réseau).
+    let (head, opt) = if ptp_ref { ("\n# NTP mesuré seulement (noselect) : seul le PTP règle l'heure.\n", " noselect") } else { ("\n# NTP.\n", "") };
+    if !c.ntp_servers.is_empty() {
+        chrony.push_str(head);
+        for s in &c.ntp_servers {
+            chrony.push_str(&format!("server {s} iburst{opt}\n"));
+        }
+    } else if host.main {
+        // Le fichier principal de Strata n'a pas de serveurs : ceux d'Ubuntu, ici.
+        chrony.push_str(head);
+        chrony.push_str(&format!("pool ntp.ubuntu.com iburst maxsources 4{opt}\n"));
+    } else {
+        chrony.push_str("\n# NTP : aucun serveur réglé ; ceux du système restent utilisés.\n");
     }
     let ptp4l = iface.as_ref().filter(|_| !hardware || phc.is_some()).map(|i| ptp4l_conf(p, i, hardware, leads));
     let unit = Some(PTP4L_UNIT.to_string());
@@ -365,12 +435,15 @@ fn put(path: &Path, content: Option<&str>) -> Result<bool, String> {
     }
 }
 
-/// Au démarrage du Core : les réglages de phc2sys en place s'ils manquent ou ont changé
-/// (service posé par une installation plus récente que les réglages de l'heure).
+/// Au démarrage du Core : les réglages de phc2sys et de chrony en place s'ils manquent ou ont
+/// changé (service phc2sys ou fichier principal de chrony posés par une installation plus récente
+/// que les réglages de l'heure).
 pub fn catch_up(data_dir: &Path, cfg: &HardwareConfig) -> Option<Vec<Step>> {
     let f = files(cfg);
-    let on_disk = std::fs::read_to_string(system_root().0.join(PHC2SYS)).ok();
-    (f.phc2sys != on_disk).then(|| apply(data_dir, &f, false))
+    let root = system_root().0;
+    let phc2sys = std::fs::read_to_string(root.join(PHC2SYS)).ok();
+    let chrony = std::fs::read_to_string(root.join(CHRONY)).ok();
+    (f.phc2sys != phc2sys || chrony.as_deref() != Some(f.chrony.as_str())).then(|| apply(data_dir, &f, false))
 }
 
 /// L'écart (ms) au-delà duquel chrony, relancé, fait sauter l'heure du serveur plutôt que de la
@@ -580,6 +653,9 @@ pub fn checks(
                 out.push(check("ptpRejected", Bad, json!({"offsetMs": st.ntp.ptp_ref_offset_ms, "server": st.ntp.source})));
             } else if st.ptp.locked {
                 out.push(check("ptpNotFollowed", Warn, json!({})));
+            } else if chrony_main_installed() {
+                // Seul le PTP règle l'heure : sans lui, elle continue sur sa lancée.
+                out.push(check("ptpHoldover", Bad, json!({"running": st.ptp.running})));
             } else if st.ntp.synced == Some(true) {
                 out.push(check("ptpFallbackNtp", Warn, json!({"server": st.ntp.source, "running": st.ptp.running})));
             } else {
@@ -600,6 +676,12 @@ pub fn checks(
                 out.push(if o.abs() > half { check("ptpDrift", Warn, params) } else { check("ptpMeasured", Ok, params) });
             }
         }
+    }
+    // Les serveurs NTP d'Ubuntu (le pool, ceux du DHCP) restent dans le fichier principal de
+    // chrony tant que l'installateur n'a pas posé celui de Strata : ils règlent l'heure tant que
+    // le PTP ne répond pas (au démarrage, quand il est perdu).
+    if cfg.clock.source == TimeSource::Ptp && !ptp_iface.is_empty() && !chrony_main_installed() {
+        out.push(check("ntpSystemServers", Info, json!({})));
     }
     if st.ptp.sets_clock && st.ntp.synced == Some(true) {
         out.push(check("twoClockSetters", Warn, json!({})));
@@ -692,6 +774,34 @@ mod tests {
         assert_eq!(half_frame_ns(&cfg), 20e6);
     }
 
+    fn host(phc2sys: bool) -> Host {
+        Host { phc2sys, main: false }
+    }
+
+    #[test]
+    fn either_ptp_or_ntp_sets_the_time() {
+        let mut cfg = HardwareConfig::default();
+        cfg.clock.source = TimeSource::Ptp;
+        cfg.network.ptp = "enp1s0".into();
+        cfg.clock.ntp_servers = vec!["10.0.0.1".into()];
+        let card = |_: &str| Some("ptp1".to_string());
+        let main = Host { phc2sys: true, main: true };
+        // Le PTP règle l'heure, le NTP est seulement mesuré.
+        let f = files_with(&cfg, main, card).chrony;
+        assert!(f.contains("refclock SHM 2") && f.contains("server 10.0.0.1 iburst noselect\n"), "{f}");
+        // Sans serveur réglé, le fichier principal de Strata n'en a pas : ceux d'Ubuntu, mesurés.
+        cfg.clock.ntp_servers.clear();
+        let f = files_with(&cfg, main, card).chrony;
+        assert!(f.contains("pool ntp.ubuntu.com iburst maxsources 4 noselect\n"), "{f}");
+        // Fichier principal d'Ubuntu : ses serveurs restent, rien à ajouter.
+        assert!(files_with(&cfg, Host { main: false, ..main }, card).chrony.contains("ceux du système restent utilisés"));
+        // L'heure sur le NTP : il la règle, le PTP est seulement mesuré.
+        cfg.clock.source = TimeSource::Ntp;
+        cfg.clock.ntp_servers = vec!["10.0.0.1".into()];
+        let f = files_with(&cfg, main, card).chrony;
+        assert!(f.contains("server 10.0.0.1 iburst\n") && !f.contains("noselect") && !f.contains("refclock"), "{f}");
+    }
+
     #[test]
     fn far_from_ptp_only_once_ptp4l_is_locked() {
         let mut st = SyncStatus::default();
@@ -724,7 +834,7 @@ mod tests {
         cfg.network.ptp = "enp1s0".into();
         cfg.ptp.domain = 127;
         let card = |_: &str| Some("ptp1".to_string());
-        let f = files_with(&cfg, true, card);
+        let f = files_with(&cfg, host(true), card);
         assert!(f.chrony.contains("refclock SHM 2 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP"), "{}", f.chrony);
         assert!(!f.chrony.contains("refclock PHC"));
         let env = f.phc2sys.unwrap();
@@ -732,17 +842,17 @@ mod tests {
         assert!(env.contains(&format!("PHC2SYS_ARGS=-s enp1s0 -c CLOCK_REALTIME -E ntpshm -M 2 -w -n 127 -O -{tai} -R 4\n")), "{env}");
         assert!(f.ptp4l.is_some());
         // Le service pas encore posé (installation plus ancienne) : chrony lit l'horloge de la carte.
-        let f = files_with(&cfg, false, card);
+        let f = files_with(&cfg, host(false), card);
         assert!(f.chrony.contains("refclock PHC /dev/ptp1 poll 0 dpoll -2"), "{}", f.chrony);
         assert!(f.phc2sys.is_none());
         // Horodaté par le système : pas de phc2sys, ptp4l donne lui-même ses mesures à chrony.
         cfg.ptp.timestamping = super::super::PtpStamping::Software;
-        let f = files_with(&cfg, true, card);
+        let f = files_with(&cfg, host(true), card);
         assert!(f.phc2sys.is_none() && f.chrony.contains("refclock SHM 2 poll 2"));
         // L'heure sur le NTP : rien pour phc2sys.
         cfg.ptp.timestamping = super::super::PtpStamping::Auto;
         cfg.clock.source = TimeSource::Ntp;
-        assert!(files_with(&cfg, true, card).phc2sys.is_none());
+        assert!(files_with(&cfg, host(true), card).phc2sys.is_none());
     }
 
     #[test]

@@ -103,6 +103,8 @@ const CHECK_TEXT: Record<string, string> = {
   ptpRejected: 'PTP is locked, but its time differs from the NTP servers by {offset}: the server follows NTP ({server}), and the ST 2110 streams are not timed on the grandmaster',
   refMismatch: '{card}: the REF ({format}) cannot lock SDI {output} in {outputFormat} (another frame rate family)',
   ptpFallbackNtp: 'PTP is not locked: the server time comes from NTP ({server}) meanwhile',
+  ptpHoldover: 'PTP is lost: the server time runs on by itself (NTP never sets it while the source is PTP); if PTP stays away, set the source to NTP',
+  ntpSystemServers: "Ubuntu's NTP servers can still set the time while PTP does not answer (at start, PTP lost): run the installer again (update) so that only PTP sets it",
   noTime: 'The server time is not synchronised',
   timeFromNtp: 'The server time follows NTP ({server})',
   ptpNoInterface: 'No network card has the PTP role (Hardware › Network)',
@@ -899,13 +901,13 @@ export function ClockPage() {
                 <Segmented<'ptp' | 'ntp'>
                   value={c.source}
                   options={[
-                    { value: 'ptp', label: t('PTP, NTP as a backup') },
+                    { value: 'ptp', label: t('PTP only') },
                     { value: 'ntp', label: t('NTP only') },
                   ]}
                   onChange={(v) => editHw((x) => void (x.clock.source = v))}
                 />
               </Field>
-              <Field label={t('NTP servers')} hint={t('One per line')}>
+              <Field label={t('NTP servers')} hint={usePtp ? t('One per line; measured only: how far the grandmaster is from the true time') : t('One per line')}>
                 <textarea rows={4} className="st-mono" value={c.ntpServers.join('\n')} placeholder="10.0.0.1" onChange={(e) => editHw((x) => void (x.clock.ntpServers = e.target.value.split("\n")))} />
               </Field>
             </div>

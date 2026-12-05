@@ -69,6 +69,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `strata-ptp4l.service` | ptp4l, démarré seulement si le PTP est réglé (Matériel › Horloge) |
 | `strata-phc2sys.service` | phc2sys, démarré avec ptp4l : donne l'heure PTP à chrony une fois ptp4l synchronisé (carte avec horloge matérielle) |
 | `/etc/strata/`, `/etc/chrony/conf.d/strata.conf` | ce que le Core écrit pour l'heure |
+| `/etc/chrony/strata-main.conf` | le fichier principal de chrony de Strata, sans les serveurs NTP d'Ubuntu (lu avec `-f`, ajouté à `DAEMON_OPTS` dans `/etc/default/chrony`) : l'heure vient du PTP ou du NTP, jamais des deux |
 | `ffmpeg` (paquet Ubuntu) | les flux réseau (SRT, RTMP, HLS, RTSP…) reçus et envoyés par le Core |
 | `yt-dlp` (dans le dossier de données, tenu à jour chaque jour) et `nodejs` | les directs YouTube reçus par le Core |
 | `cloud-guest-utils` (growpart) et `lvm2` | agrandir un volume de données depuis Ce serveur › Disques (service `strata-disks`, en root, autorisé par polkit) |
