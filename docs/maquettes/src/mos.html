@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Core MOS</title>
+<style>
+/*CSS*/
+
+
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); padding-bottom: 44px; box-sizing: border-box; }
+.mq-root { height: 100%; }
+.mq-link { display: grid; grid-template-columns: 1fr minmax(260px, 1.3fr) 1fr; gap: 0; align-items: stretch; }
+.mq-end { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.mq-end .mq-end-top { display: flex; align-items: center; gap: 10px; }
+.mq-end .mq-ico { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); flex: none; }
+.mq-end b { font-size: 14px; }
+.mq-end small { font: 11.5px var(--mono); color: var(--text-3); }
+.mq-wires { display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 0 14px; }
+.mq-wire { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; font-size: 12px; color: var(--text-2); }
+.mq-wire .mq-line { position: relative; height: 22px; display: flex; align-items: center; gap: 8px; }
+.mq-wire .mq-line::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--line-2); }
+.mq-wire.on .mq-line::before { border-top: 1px solid var(--text-3); }
+.mq-wire .mq-line span { position: relative; background: var(--panel); padding: 0 6px; display: inline-flex; align-items: center; gap: 6px; margin: 0 auto; }
+.mq-wire .mq-line svg.arrow { position: absolute; top: 50%; transform: translateY(-50%); color: var(--text-3); background: var(--panel); }
+.mq-wire .mq-line svg.arrow.r { right: -2px; } .mq-wire .mq-line svg.arrow.l { left: -2px; }
+.mq-wire .mq-when { font: 11px var(--mono); color: var(--text-3); min-width: 64px; text-align: right; }
+.mq-mono { font-family: var(--mono); font-size: 12px; }
+.mq-ros { display: flex; flex-direction: column; }
+.mq-ro { border-top: 1px solid var(--line); }
+.mq-ro:first-child { border-top: 0; }
+.mq-ro-head { display: grid; grid-template-columns: 18px 1fr 90px 90px 110px 90px; gap: 10px; align-items: center; padding: 9px 6px; cursor: pointer; border-radius: 8px; }
+.mq-ro-head:hover { background: var(--panel-2); }
+.mq-ro-head > svg { color: var(--text-3); transition: transform .15s; }
+.mq-ro.open .mq-ro-head > svg { transform: rotate(90deg); }
+.mq-ro-head b { font-size: 13px; font-weight: 600; }
+.mq-ro-head .num { text-align: right; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.mq-ro-head .st-muted { font-size: 12px; text-align: right; }
+.mq-ro-body { padding: 2px 6px 12px 34px; display: flex; flex-direction: column; gap: 10px; }
+.mq-story-t { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3); font-weight: 600; padding: 4px 0; }
+.mq-story-t .n { font: 11px var(--mono); color: var(--text-3); width: 22px; }
+.mq-item { display: grid; grid-template-columns: 22px 20px 1fr 1.2fr 100px; gap: 10px; align-items: center; padding: 6px 0 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.mq-item .ap { color: var(--text-2); display: grid; place-items: center; }
+.mq-item .ap.none { color: var(--text-3); opacity: .5; }
+.mq-item .obj { font: 11.5px var(--mono); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mq-item.other { color: var(--text-3); }
+.mq-item > .st-badge { justify-self: end; }
+.mq-live { background: var(--live-soft); color: var(--t-red); font-weight: 700; letter-spacing: .04em; }
+.mq-plug { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; }
+.mq-plug .mq-ico { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); }
+.mq-plug b { display: block; font-size: 13px; }
+.mq-plug small { font-size: 11.5px; color: var(--text-3); }
+.mq-url { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font: 12px var(--mono); color: var(--text-2); max-width: 520px; }
+.mq-url span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mq-log { width: 100%; border-collapse: collapse; font-size: 12px; }
+.mq-log td { padding: 5px 6px; border-top: 1px solid var(--line); color: var(--text-2); }
+.mq-log tr:first-child td { border-top: 0; }
+.mq-log td.t { font-family: var(--mono); color: var(--text-3); width: 80px; }
+.mq-log td.d { width: 22px; color: var(--text-3); }
+.mq-log td.m { font-family: var(--mono); color: var(--text); width: 170px; }
+.mq-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.mq-modal-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 16px; padding: 8px 0; border-top: 1px solid var(--line); }
+.mq-modal-row:first-of-type { border-top: 0; }
+.mq-modal-row > span { font-size: 13px; color: var(--text-2); }
+.mq-modal-row input[type=text], .mq-modal-row input[type=number] { width: 100%; max-width: 360px; }
+.mq-modal-sec { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin-top: 6px; }
+/* Barre de la maquette (hors produit) */
+.mq-ctl { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 14px; background: #050608; border-top: 1px solid #23262f; color: #c9ccd6; font: 12px Inter, system-ui, sans-serif; z-index: 40; }
+.mq-ctl b { color: #fff; font-weight: 600; }
+.mq-ctl .seg { display: inline-flex; border: 1px solid #2b2f3a; border-radius: 7px; overflow: hidden; }
+.mq-ctl .seg button { border: 0; background: #12141a; color: #aab; padding: 5px 11px; cursor: pointer; font: inherit; border-right: 1px solid #2b2f3a; }
+.mq-ctl .seg button:last-child { border-right: 0; }
+.mq-ctl .seg button.on { background: #2b3350; color: #fff; }
+.mq-ctl .sp { flex: 1; }
+.mq-ctl .hint { color: #8a8fa3; }
+</style>
+</head>
+<body>
+<div class="mq-root" id="root"></div>
+<div class="mq-ctl" id="ctl"></div>
+<div id="st-tip" class="st-tip" role="tooltip"></div>
+<script>
+const ICONS = /*ICONS*/{};
+const F_PATH = '/*F*/';
+const ic = (n, s = 16, cls = '') => `<svg class="${cls}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+const F = (s = 22) => `<svg viewBox="93.8 -0.2 52.3 52.95" width="${s}" height="${s}" aria-hidden="true"><path fill="currentColor" d="${F_PATH}"/></svg>`;
+const _icons = ['newspaper','settings-2','list-ordered','puzzle','copy','chevron-right','scroll-text','layers','film','arrow-right','arrow-left','x','grid-3x3','circle-question-mark','settings','chevron-down','layout-dashboard','globe','lock','server','toggle-right','cloud-download','archive','hard-drive','layout-grid','monitor-play','ethernet-port','gpu','clock','activity','bell-ring','network','users','users-round','key-round','waves','radio','cast','scissors','plug','unplug','radio-tower','check','video','mic','type'];
+
+const RO = [
+  { id: 'JT13-0512', slug: 'JT 13H · 05/12', upd: 'il y a 12 s', stories: [
+    { slug: 'OUVERTURE', items: [{ app: 'graphics', slug: 'Titre JT', obj: 'graphics:jt/titre', st: 'STOP' }, { app: null, slug: 'Générique', obj: 'video.server/OPEN_13H', st: '' }] },
+    { slug: 'GRÈVE SNCF', items: [{ app: 'graphics', slug: 'Lower third · Ada Lovelace', obj: 'graphics:jt/lower-third', st: 'PLAY' }, { app: 'graphics', slug: 'Carte · trafic', obj: 'graphics:jt/carte', st: 'READY' }, { app: null, slug: 'Sujet', obj: 'video.server/SNCF_V2', st: '' }] },
+    { slug: 'MÉTÉO', items: [{ app: 'graphics', slug: 'Météo 3 jours', obj: 'graphics:meteo/3j', st: 'READY' }, { app: 'graphics', slug: 'Alerte vigilance', obj: 'graphics:meteo/alerte', st: 'NOT READY' }] },
+    { slug: 'SPORT', items: [{ app: 'graphics', slug: 'Score · Ligue 1', obj: 'graphics:sport/score', st: 'READY' }] },
+  ] },
+  { id: 'JT20-0512', slug: 'JT 20H · 05/12', upd: 'il y a 6 min', stories: [
+    { slug: 'TITRES', items: [{ app: 'graphics', slug: 'Titre JT', obj: 'graphics:jt/titre', st: 'READY' }, { app: 'graphics', slug: 'Bandeau titres', obj: 'graphics:jt/bandeau', st: 'READY' }] },
+    { slug: 'POLITIQUE', items: [{ app: 'graphics', slug: 'Lower third · invité', obj: 'graphics:jt/lower-third', st: 'READY' }, { app: null, slug: 'Prompteur', obj: 'prompter/POL', st: '' }] },
+  ] },
+  { id: 'MAG-0512', slug: 'Magazine éco', upd: 'hier 18:42', stories: [
+    { slug: 'PLATEAU', items: [{ app: 'graphics', slug: 'Lower third · chroniqueur', obj: 'graphics:mag/lt', st: 'READY' }] },
+  ] },
+];
+const LOG = [
+  ['13:04:31', 'out', 'roElementStat', 'PLAY · GRÈVE SNCF · Lower third'],
+  ['13:04:19', 'in', 'roElementAction', 'REPLACE · MÉTÉO'],
+  ['13:04:19', 'out', 'roAck', 'OK'],
+  ['13:03:52', 'out', 'roElementStat', 'STOP · OUVERTURE · Titre JT'],
+  ['13:03:40', 'in', 'heartbeat', ''],
+  ['13:02:05', 'in', 'mosReqAll', '42 objets'],
+];
+
+const S = { theme: 'dark', state: 'connected', empty: false, open: { 'JT13-0512': true }, modal: false };
+const counts = (r) => [r.stories.length, r.stories.reduce((n, s) => n + s.items.length, 0)];
+const onAir = (r) => r.stories.some((s) => s.items.some((i) => i.st === 'PLAY'));
+
+const item = (icon, label, on) => `<div class="st-side-item ${on ? 'on' : ''}" role="link" tabindex="0">${ic(icon)}<span class="st-grow">${label}</span></div>`;
+const section = (title) => `<div class="st-side-section"><span class="st-grow">${title}</span></div>`;
+const card = (icon, title, body, headR = '') => `<section class="st-card"><header>${ic(icon)}<h2>${title}</h2><div class="st-spacer"></div>${headR}</header><div class="st-card-body">${body}</div></section>`;
+const topbar = (module, gearOn = true) => `<nav class="st-topbar"><div class="st-launcher"><button type="button" class="st-launcher-btn" title="Applis">${ic('grid-3x3')}</button></div>
+  <div class="st-brand"><span class="st-brand-lockup">${F(24)}<span class="st-brand-name">Strata</span><span class="st-brand-module">${module}</span></span></div><div class="st-spacer"></div>
+  <button type="button" class="st-help" title="Aide">${ic('circle-question-mark')}</button>
+  ${gearOn ? `<button type="button" class="st-help on" title="Réglages">${ic('settings')}</button>` : ''}
+  <div class="st-user"><button type="button" class="st-user-btn named"><span class="st-avatar">D</span><span class="st-user-name">damien</span>${ic('chevron-down')}</button></div></nav>`;
+
+
+function nav() {
+  return `<div>${section('Ce serveur')}${[['layout-dashboard','Vue d’ensemble'],['globe','Nom et adresses'],['lock','HTTPS'],['server','Serveurs'],['toggle-right','Fonctions'],['cloud-download','Mises à jour'],['archive','Sauvegardes'],['hard-drive','Stockage']].map(([i,n]) => item(i,n)).join('')}</div>
+  <div>${section('Flux')}${[['waves','ST 2110'],['monitor-play','SDI'],['radio','NDI'],['cast','IP']].map(([i,n]) => item(i,n)).join('')}</div>
+  <div>${section('Applis')}${item('layout-grid','Bibliothèque')}${item('newspaper','MOS',true)}${item('scissors','Strata LiveCut')}${item('layers','Strata Graphics')}${item('radio-tower','Strata Restream')}${item('activity','Strata Probe')}</div>
+  <div>${section('Matériel et synchro')}${[['monitor-play','Cartes SDI'],['ethernet-port','Réseau'],['clock','Synchro']].map(([i,n]) => item(i,n)).join('')}</div>
+  <div>${section('Santé')}${[['activity','Ressources'],['scroll-text','Journal'],['bell-ring','Alertes'],['network','SNMP']].map(([i,n]) => item(i,n)).join('')}</div>
+  <div>${section('Personnes')}${[['users','Utilisateurs'],['users-round','Groupes'],['key-round','Annuaire']].map(([i,n]) => item(i,n)).join('')}</div>`;
+}
+
+function pill() {
+  return S.state === 'connected' ? `<span class="st-badge ok">${ic('plug', 12)} Connecté · 2</span>`
+    : S.state === 'listening' ? `<span class="st-badge accent">En écoute</span>`
+    : `<span class="st-badge">Arrêté</span>`;
+}
+
+function link() {
+  const on = S.state === 'connected', off = S.state === 'off';
+  const w = (dir, port, label, when, ok) => `<div class="mq-wire ${ok ? 'on' : ''}"><div class="mq-line">${dir === 'r' ? ic('arrow-right', 14, 'arrow r') : ic('arrow-left', 14, 'arrow l')}<span><span class="st-dot ${ok ? 'ok' : ''}"></span><b class="mq-mono">${port}</b> ${label}</span></div><span class="mq-when">${ok ? when : '—'}</span></div>`;
+  return `<div class="mq-link">
+    <div class="mq-end"><div class="mq-end-top"><span class="mq-ico">${ic('newspaper', 18)}</span><div><b>Saga</b><br><small>10.0.0.20 · saga.ncs</small></div></div></div>
+    <div class="mq-wires">
+      ${w('r', '10540', 'Objets', 'il y a 2 min', on)}
+      ${w('r', '10541', 'Conducteurs', 'il y a 12 s', on)}
+      ${w('l', '10541', 'États', 'il y a 4 s', on)}
+    </div>
+    <div class="mq-end"><div class="mq-end-top"><span class="mq-ico">${F(18)}</span><div><b>Strata Core</b><br><small>strata.mos${off ? '' : ' · en écoute'}</small></div></div></div>
+  </div>`;
+}
+
+const stBadge = (s) => s === 'PLAY' ? `<span class="st-badge mq-live">À L’ANTENNE</span>` : s === 'READY' ? `<span class="st-badge ok">Prêt</span>` : s === 'NOT READY' ? `<span class="st-badge warn" data-tip="Template absent du projet">Non prêt</span>` : s === 'STOP' ? `<span class="st-badge">Sorti</span>` : `<span class="st-muted" style="font-size:11.5px">—</span>`;
+
+function ros() {
+  if (S.empty || S.state === 'off') return `<div class="st-empty"><div class="st-empty-text">Aucun conducteur</div></div>`;
+  return `<div class="mq-ros">${RO.map((r) => { const [ns, ni] = counts(r); const o = S.open[r.id];
+    return `<div class="mq-ro ${o ? 'open' : ''}"><div class="mq-ro-head" data-ro="${r.id}">${ic('chevron-right', 14)}<b>${r.slug}</b><span class="num">${ns} sujet${ns > 1 ? "s" : ""}</span><span class="num">${ni} élément${ni > 1 ? "s" : ""}</span><span style="text-align:right">${onAir(r) ? `<span class="st-badge mq-live">À L’ANTENNE</span>` : ''}</span><span class="st-muted">${r.upd}</span></div>
+    ${o ? `<div class="mq-ro-body">${r.stories.map((s, k) => `<div><div class="mq-story-t"><span class="n">${String(k + 1).padStart(2, '0')}</span>${s.slug}</div>
+      ${s.items.map((i) => `<div class="mq-item ${i.app ? '' : 'other'}"><span></span><span class="ap ${i.app ? '' : 'none'}" ${i.app ? 'data-tip="Strata Graphics"' : ''}>${ic(i.app ? 'layers' : 'film', 14)}</span><span>${i.slug}</span><span class="obj">${i.obj}</span>${stBadge(i.st)}</div>`).join('')}</div>`).join('')}</div>` : ''}</div>`; }).join('')}</div>`;
+}
+
+function plugins() {
+  return `<div class="mq-plug"><span class="mq-ico">${ic('layers', 18)}</span><div><b>Strata Graphics</b><small>42 objets</small></div>
+    <div class="mq-url"><span>https://graphics.strata01.local/mos/plugin?key=pcg_…</span><button type="button" class="st-btn small ghost" data-tip="Copier">${ic('copy', 13)}</button></div></div>`;
+}
+
+function log() {
+  if (S.state === 'off') return `<div class="st-empty"><div class="st-empty-text">—</div></div>`;
+  return `<table class="mq-log">${LOG.map(([t, d, m, x]) => `<tr><td class="t">${t}</td><td class="d">${ic(d === 'in' ? 'arrow-right' : 'arrow-left', 13)}</td><td class="m">${m}</td><td>${x}</td></tr>`).join('')}</table>`;
+}
+
+function modal() {
+  const row = (l, inner) => `<label class="mq-modal-row"><span>${l}</span>${inner}</label>`;
+  return `<div class="st-modal-back" data-act="close"><form class="st-modal wide" onsubmit="return false" data-stop>
+    <header>${ic('settings-2')}<h2>MOS</h2><button type="button" class="st-icon-btn ghost" data-act="close">${ic('x')}</button></header>
+    <div>
+      ${row('Activé', `<label class="st-switch"><input type="checkbox" ${S.state !== 'off' ? 'checked' : ''}></label>`)}
+      ${row('MOS ID', `<input type="text" value="strata.mos">`)}
+      ${row('Port bas', `<input type="number" value="10540">`)}
+      ${row('Port haut', `<input type="number" value="10541">`)}
+      <div class="mq-modal-sec">Rédaction</div>
+      ${row('Adresse', `<input type="text" value="10.0.0.20">`)}
+      ${row('Port', `<input type="number" value="10541">`)}
+      ${row('NCS ID', `<input type="text" placeholder="Automatique" value="saga.ncs">`)}
+    </div>
+    <footer><button type="button" class="st-btn" data-act="close">Annuler</button><button type="button" class="st-btn primary" data-act="close">Enregistrer</button></footer>
+  </form></div>`;
+}
+
+function page() {
+  return `<div class="st-page-head"><div><h1>MOS</h1><p class="st-muted mq-mono">strata.mos</p></div><div class="st-spacer"></div>${pill()}<button type="button" class="st-btn" data-act="settings">${ic('settings-2', 14)} Réglages</button></div>
+    ${card('plug', 'Liaison', link())}
+    ${card('list-ordered', 'Conducteurs', ros(), S.state === 'off' || S.empty ? '' : `<span class="st-count">${RO.length}</span>`)}
+    <div class="mq-grid2">${card('puzzle', 'Plugins', plugins())}${card('scroll-text', 'Messages', log())}</div>`;
+}
+
+function ctl() {
+  const seg = (k, opts) => `<span class="seg">${opts.map(([v, l]) => `<button class="${String(S[k]) === v ? 'on' : ''}" data-ctl="${k}:${v}">${l}</button>`).join('')}</span>`;
+  return `<b>Maquette · Core › MOS</b>${seg('state', [['connected', 'Connecté'], ['listening', 'En écoute'], ['off', 'Arrêté']])}${seg('empty', [['false', 'Conducteurs'], ['true', 'Vide']])}${seg('theme', [['dark', 'Sombre'], ['light', 'Clair']])}`;
+}
+
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  document.getElementById('root').innerHTML = `<div class="st-app">${topbar('Core')}<div class="st-content"><div class="st-side-page st-page core-settings"><aside class="st-side-nav">${nav()}</aside><main class="st-page-main"><div class="st-page-inner wide">${page()}</div></main></div></div></div>${S.modal ? modal() : ''}`;
+  document.getElementById('ctl').innerHTML = ctl();
+}
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-ctl]');
+  if (c) { const [k, v] = c.dataset.ctl.split(':'); S[k] = v === 'true' ? true : v === 'false' ? false : v; render(); return; }
+  const r = e.target.closest('[data-ro]');
+  if (r) { S.open[r.dataset.ro] = !S.open[r.dataset.ro]; render(); return; }
+  const a = e.target.closest('[data-act]');
+  if (a && a.dataset.act === 'settings') { S.modal = true; render(); return; }
+  if (a && a.dataset.act === 'close' && (e.target === a || a.tagName === 'BUTTON' || !e.target.closest('[data-stop]'))) { S.modal = false; render(); return; }
+});
+const tip = document.getElementById('st-tip');
+document.addEventListener('mouseover', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { tip.classList.remove('on'); return; }
+  tip.textContent = t.dataset.tip; const r = t.getBoundingClientRect();
+  tip.style.transform = `translate(${Math.min(innerWidth - 310, r.left)}px, ${r.bottom + 6}px)`; tip.classList.add('on');
+});
+render();
+</script>
+</body>
+</html>
