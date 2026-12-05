@@ -1,14 +1,16 @@
-// Réglages › Applis : la Bibliothèque (toutes les applis du serveur) et la page de chaque appli.
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Cloud, Download, KeyRound, LayoutGrid, PackagePlus, Power, RefreshCw, RotateCw, ScrollText, Server, Store } from 'lucide-react';
-import { Badge, Card, Empty, Field, FieldGrid, PageHead, Switch, formatDuration, formatTime, openAppTab, t, tn, toast } from '@strata/ui';
+// Réglages › Applis : la Bibliothèque (toutes les applis du serveur, leurs mises à jour, le catalogue)
+// et la page de chaque appli.
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { create } from 'zustand';
+import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGrid, Loader2, PackagePlus, Power, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
+import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, PageHead, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly, pollError } from '../errors';
 import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { useJsonState, useMounted, useRepeat } from '../poll';
 import { InstallModal, JobLine, RemoveCard, SourceCard, running, type Job } from './Install';
-import { KeyDialog } from './Updates';
+import { KeyDialog, useUpdates, type UpdatesInfo } from './Updates';
 
 export interface AppInfo {
   id: string;
@@ -117,15 +119,20 @@ export function useApps() {
 
 export const open = (a: AppInfo) => openAppTab(a.url, `${a.id}@local`);
 
+/** Ce que fait son service, en quelques mots. */
+function serviceText(a: AppInfo): string {
+  const r = a.run;
+  if (!a.active) return t('Stopped');
+  if (r.answers) return t('Running');
+  if (r.managed && r.state === 'starting') return t('Starting');
+  if (r.managed && r.state === 'crashed') return t('Stopped by itself, restarting');
+  return t('Does not answer');
+}
+
 /** Ce que fait son service, en une pastille. */
 function ServiceBadge({ a }: { a: AppInfo }) {
-  const r = a.run;
-  if (!a.active) return <Badge>{t('Stopped')}</Badge>;
-  if (r.answers) return <Badge tone="ok">{t('Running')}</Badge>;
-  if (!r.managed) return <Badge tone="bad">{t('Does not answer')}</Badge>;
-  if (r.state === 'starting') return <Badge tone="warn">{t('Starting')}</Badge>;
-  if (r.state === 'crashed') return <Badge tone="bad">{t('Stopped by itself, restarting')}</Badge>;
-  return <Badge tone="bad">{t('Does not answer')}</Badge>;
+  const tone = serviceTone(a);
+  return <Badge tone={tone ?? undefined}>{serviceText(a)}</Badge>;
 }
 
 function StateBadge({ a }: { a: AppInfo }) {
@@ -133,69 +140,21 @@ function StateBadge({ a }: { a: AppInfo }) {
   return a.active ? <Badge tone="ok">{t('Active')}</Badge> : <Badge>{t('Inactive')}</Badge>;
 }
 
-export function Library({ apps, jobs, setActive, reload, dismiss }: {
-  apps: AppInfo[];
-  jobs: Job[];
-  setActive: (a: AppInfo, on: boolean) => void;
-  reload: () => Promise<void>;
-  dismiss: (j: Job) => Promise<void>;
-}) {
-  const active = apps.filter((a) => a.active).length;
-  const [installing, setInstalling] = useState(false);
-  const shown = jobs.filter((j) => running(j) || j.step === 'failed');
-  return (
-    <>
-      <PageHead title={t('Library')} sub={`${tn(apps.length, '{n} app', '{n} apps')} · ${tn(active, '{n} active', '{n} actives')}`}>
-        <button type="button" className="st-btn primary" onClick={() => setInstalling(true)}>
-          <PackagePlus size={14} /> {t('Install an app')}
-        </button>
-      </PageHead>
-      {shown.length > 0 && (
-        <div className="core-jobs">
-          {shown.map((j) => (
-            <JobLine key={j.repo} job={j} name={plainName(apps.find((a) => a.id === j.app)?.name ?? '') || undefined} onDismiss={() => void dismiss(j)} />
-          ))}
-        </div>
-      )}
-      {installing && <InstallModal onClose={() => setInstalling(false)} onStarted={() => void reload()} />}
-      {apps.length === 0 ? (
-        <div className="core-empty">
-          <Empty icon={LayoutGrid} text={t('No app installed')} />
-        </div>
-      ) : (
-        <div className="core-cards">
-          {apps.map((a) => {
-            const Icon = appIcon(a.icon);
-            return (
-              <div key={a.id} className={`core-libcard ${a.active ? '' : 'off'}`}>
-                <button type="button" className="core-libcard-h" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
-                  <span className="core-app-icon">
-                    <Icon size={18} />
-                  </span>
-                  <span className="core-libcard-name">
-                    <strong>{plainName(a.name)}</strong>
-                    <span className="st-muted st-mono">{a.version}</span>
-                  </span>
-                  {!a.compatible && <StateBadge a={a} />}
-                </button>
-                <div className="core-libcard-f">
-                  <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} label={t('Active')} />
-                  <div className="st-spacer" />
-                  {a.active && <ServiceBadge a={a} />}
-                  {a.active && (
-                    <button type="button" className="st-btn small" disabled={!a.run.answers} onClick={() => open(a)}>
-                      <ArrowUpRight size={13} /> {t('Open')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <Catalog jobs={jobs} reload={reload} />
-    </>
-  );
+/** Les mises à jour d'applis qui attendent (dernière recherche) ; tenu à jour par la Bibliothèque. */
+const usePluginCount = create<{ n: number }>(() => ({ n: 0 }));
+const pluginCount = (u: UpdatesInfo) => Object.values(u.checked.apps).filter((x) => x.newer).length;
+
+/**
+ * Le nombre de mises à jour d'applis disponibles (pour le menu). Relu quand `key` change (la page,
+ * par exemple) ; suit aussi, en direct, ce que voit la Bibliothèque.
+ */
+export function usePluginUpdates(key?: unknown): number {
+  useEffect(() => {
+    api<UpdatesInfo>('GET', '/api/updates')
+      .then((u) => usePluginCount.setState({ n: pluginCount(u) }))
+      .catch(() => {});
+  }, [key]);
+  return usePluginCount((s) => s.n);
 }
 
 interface CatalogApp {
@@ -213,37 +172,159 @@ interface CatalogApp {
   active: boolean;
 }
 
-/** Le catalogue des applis Strata : ce qui peut s'installer d'un clic. */
-function Catalog({ jobs, reload }: { jobs: Job[]; reload: () => Promise<void> }) {
+/** Le catalogue des applis Strata ; relu à l'ouverture et quand une installation se termine. */
+function useCatalog(jobs: Job[]) {
   const [list, setList] = useState<CatalogApp[] | null>(null);
   const [hasKey, setHasKey] = useState(false);
-  const [keying, setKeying] = useState(false);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async (refresh = false) => {
-    setBusy(true);
-    try {
-      const r = await api<{ apps: CatalogApp[]; key: boolean }>('GET', `/api/apps/catalog${refresh ? '?refresh=true' : ''}`);
-      setList(r.apps);
-      setHasKey(!!r.key);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setBusy(false);
-  }, []);
-  // Relu à l'ouverture, et quand une installation se termine.
+  const mounted = useMounted();
+  const load = useCallback(
+    async (refresh = false) => {
+      setBusy(true);
+      try {
+        const r = await api<{ apps: CatalogApp[]; key: boolean }>('GET', `/api/apps/catalog${refresh ? '?refresh=true' : ''}`);
+        if (!mounted()) return;
+        setList(r.apps);
+        setHasKey(!!r.key);
+      } catch (e) {
+        toast(friendly(e), 'error');
+      }
+      if (mounted()) setBusy(false);
+    },
+    [mounted],
+  );
   const done = jobs.filter((j) => !running(j)).length;
   useEffect(() => {
     void load();
   }, [load, done]);
-  const saveKey = async (key: string) => {
+  return { list, hasKey, busy, load };
+}
+
+const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const jobPct = (j: Job) => (j.step === 'downloading' && j.total ? Math.min(1, j.done / j.total) : null);
+
+/** La barre fine d'une installation en cours, au pied d'une carte. */
+function CardBar({ job }: { job: Job }) {
+  const pct = jobPct(job);
+  return (
+    <div className={`core-lib-bar ${pct === null ? 'busy' : ''}`}>
+      <span style={pct === null ? undefined : { width: `${Math.round(pct * 100)}%` }} />
+    </div>
+  );
+}
+
+/** L'état d'une installation en cours, en un bouton inactif. */
+function JobButton({ job, label }: { job: Job; label: string }) {
+  const pct = jobPct(job);
+  return (
+    <button type="button" className="st-btn small" disabled>
+      <Loader2 size={13} className="spin" /> {pct === null ? label : `${Math.round(pct * 100)} %`}
+    </button>
+  );
+}
+
+/** L'échec d'une installation, sous la carte. */
+function CardError({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
+  return (
+    <div className="core-lib-err">
+      <span>{friendly(job.error ?? '')}</span>
+      <button type="button" className="st-icon-btn ghost small" title={t('Close')} onClick={onDismiss}>
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
+
+/** Désinstaller une appli (désactivée) ; ses données restent, sauf demande. */
+function RemoveModal({ app, onClose, reload }: { app: AppInfo; onClose: () => void; reload: () => Promise<void> }) {
+  const [data, setData] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const remove = async () => {
+    setBusy(true);
     try {
-      await api('PUT', '/api/updates/core/key', { key });
-      setKeying(false);
-      toast(key ? t('GitHub key saved') : t('GitHub key removed'));
-      await load(true);
+      await api('DELETE', `/api/apps/${app.id}${data ? '?data=true' : ''}`);
+      toast(t('{app} uninstalled', { app: plainName(app.name) }));
+      onClose();
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title={t('Uninstall {app}?', { app: plainName(app.name) })}
+      icon={<Trash2 size={16} />}
+      onClose={onClose}
+      onSubmit={() => void remove()}
+      footer={
+        <>
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn danger-solid" disabled={busy}>
+            {t('Uninstall')}
+          </button>
+        </>
+      }
+    >
+      <Switch checked={data} onChange={setData} label={t('Also erase its data')} />
+    </Modal>
+  );
+}
+
+/** La Bibliothèque : les applis installées (avec leur mise à jour), puis celles du catalogue. */
+export function Library({ apps, jobs, setActive, reload, dismiss }: {
+  apps: AppInfo[];
+  jobs: Job[];
+  setActive: (a: AppInfo, on: boolean) => void;
+  reload: () => Promise<void>;
+  dismiss: (j: Job) => Promise<void>;
+}) {
+  const { info, setInfo } = useUpdates();
+  const catalog = useCatalog(jobs);
+  const [q, setQ] = useState('');
+  const [installing, setInstalling] = useState(false);
+  const [keying, setKeying] = useState(false);
+  const [removing, setRemoving] = useState<AppInfo | null>(null);
+  const [asked, setAsked] = useState(false);
+
+  // À l'ouverture : une recherche si la dernière date de plus de 10 minutes (sans attendre).
+  useEffect(() => {
+    api<UpdatesInfo>('POST', '/api/updates/check?maxAge=600&background=true')
+      .then(setInfo)
+      .catch(() => {});
+  }, [setInfo]);
+  // Le compteur du menu suit.
+  useEffect(() => {
+    if (info) usePluginCount.setState({ n: pluginCount(info) });
+  }, [info]);
+
+  const checks = info?.checked.apps ?? {};
+  const checking = asked || !!info?.checking || catalog.busy;
+  const jobOf = (a: AppInfo) => jobs.find((j) => (j.app === a.id || (!!a.source && sameRepo(j.repo, a.source.repo))) && (running(j) || j.step === 'failed'));
+  const outdated = apps.filter((a) => checks[a.id]?.newer && !(jobOf(a) && running(jobOf(a)!)));
+
+  const check = async () => {
+    setAsked(true);
+    try {
+      const [u] = await Promise.all([api<UpdatesInfo>('POST', '/api/updates/check?background=true'), catalog.load(true), reload()]);
+      setInfo(u);
     } catch (e) {
       toast(friendly(e), 'error');
     }
+    setAsked(false);
+  };
+  const update = async (a: AppInfo) => {
+    try {
+      await api('POST', `/api/apps/${a.id}/update`);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const updateAll = async () => {
+    for (const a of outdated) await update(a);
+    await reload();
   };
   const install = async (c: CatalogApp) => {
     try {
@@ -253,71 +334,205 @@ function Catalog({ jobs, reload }: { jobs: Job[]; reload: () => Promise<void> })
       toast(friendly(e), 'error');
     }
   };
+  const restart = async (a: AppInfo) => {
+    try {
+      await api('POST', `/api/apps/${a.id}/restart`);
+      toast(t('{name} restarted', { name: plainName(a.name) }));
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const saveKey = async (key: string) => {
+    try {
+      await api('PUT', '/api/updates/core/key', { key });
+      setKeying(false);
+      toast(key ? t('GitHub key saved') : t('GitHub key removed'));
+      await catalog.load(true);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const menu = (e: MouseEvent, a: AppInfo) =>
+    openContextMenu(e, [
+      { label: t('Settings'), icon: <Settings2 size={14} />, onClick: () => navigate(`/reglages/applis/${a.id}`) },
+      ...(a.active && a.run.managed ? [{ label: t('Restart'), icon: <RotateCw size={14} />, onClick: () => void restart(a) }] : []),
+      ...(a.source ? [{ label: 'GitHub', icon: <ArrowUpRight size={14} />, onClick: () => window.open(`https://github.com/${a.source!.repo}`, '_blank', 'noopener') }] : []),
+      'sep',
+      { label: t('Uninstall'), icon: <Trash2 size={14} />, danger: true, disabled: a.active, onClick: () => setRemoving(a) },
+    ]);
+
+  const needle = q.trim().toLowerCase();
+  const match = (...s: (string | null | undefined)[]) => !needle || s.some((x) => x?.toLowerCase().includes(needle));
+  const shownApps = apps.filter((a) => match(a.name, a.id, a.source?.repo));
+  const others = (catalog.list ?? []).filter((c) => !c.installed && !apps.some((a) => a.id === c.app || (a.source && sameRepo(a.source.repo, c.repo))));
+  const shownOthers = others.filter((c) => match(c.name, c.repo, c.description));
+  // Les installations qui ne sont sur aucune carte (une appli nouvelle, depuis son dépôt).
+  const loose = jobs.filter((j) => (running(j) || j.step === 'failed') && !apps.some((a) => jobOf(a) === j) && !others.some((c) => sameRepo(c.repo, j.repo)));
+  const active = apps.filter((a) => a.active).length;
+
   return (
-    <Card
-      icon={<Store size={16} />}
-      title={t('Strata apps')}
-      actions={
-        <>
-          <button
-            type="button"
-            className="st-btn small"
-            onClick={() => setKeying(true)}
-            data-tip={hasKey ? t('A GitHub key is set: the private repositories it can read are listed') : t('Private repositories are listed only with a GitHub key')}
-          >
-            <KeyRound size={13} /> {hasKey ? t('GitHub key') : t('Add a GitHub key')}
+    <>
+      <PageHead title={t('Library')} sub={`${tn(apps.length, '{n} app', '{n} apps')} · ${tn(active, '{n} active', '{n} actives')}`}>
+        <label className="st-search core-lib-search">
+          <Search size={14} />
+          <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        <button type="button" className="st-icon-btn" disabled={checking} onClick={() => void check()} data-tip={t('Check for updates')}>
+          <RefreshCw size={14} className={checking ? 'spin' : undefined} />
+        </button>
+        <button type="button" className="st-icon-btn" onClick={() => setKeying(true)} data-tip={t('GitHub key')}>
+          <KeyRound size={14} />
+        </button>
+        {outdated.length > 1 && (
+          <button type="button" className="st-btn primary" onClick={() => void updateAll()}>
+            <Download size={14} /> {t('Update all ({n})', { n: outdated.length })}
           </button>
-          <button type="button" className="st-btn small" disabled={busy} onClick={() => void load(true)} data-tip={t('Ask GitHub again')}>
-            <RefreshCw size={13} className={busy ? 'spin' : undefined} /> {t('Refresh')}
-          </button>
-        </>
-      }
-    >
-      {keying && (
-        <KeyDialog
-          repo=""
-          title={t('GitHub key')}
-          hint={t('A GitHub token that can read the private repositories (Contents: read). It serves every repository without its own key. Kept on the server, never shown again.')}
-          has={hasKey}
-          onClose={() => setKeying(false)}
-          onSave={saveKey}
-        />
+        )}
+        <button type="button" className={`st-btn ${outdated.length > 1 ? '' : 'primary'}`} onClick={() => setInstalling(true)}>
+          <PackagePlus size={14} /> {t('Install')}
+        </button>
+      </PageHead>
+
+      {loose.length > 0 && (
+        <div className="core-jobs core-lib-jobs">
+          {loose.map((j) => (
+            <JobLine key={j.repo} job={j} onDismiss={() => void dismiss(j)} />
+          ))}
+        </div>
       )}
-      {list === null ? (
-        <p className="st-muted core-note">{t('Asking GitHub…')}</p>
-      ) : (
-        <div className="core-catalog">
-          {list.map((c) => {
-            const Icon = appIcon(c.icon);
-            const job = jobs.find((j) => j.repo.toLowerCase() === c.repo.toLowerCase() && running(j));
-            const newer = !!(c.installed && c.version && c.version !== c.installed);
+
+      {apps.length === 0 && others.length === 0 ? (
+        <div className="core-empty">
+          <Empty icon={LayoutGrid} text={t('No app installed')} />
+        </div>
+      ) : shownApps.length === 0 && shownOthers.length === 0 ? (
+        <div className="core-empty">
+          <Empty icon={Search} text={t('No match')} />
+        </div>
+      ) : null}
+
+      {shownApps.length > 0 && (
+        <div className="core-lib-grid">
+          {shownApps.map((a) => {
+            const Icon = appIcon(a.icon);
+            const job = jobOf(a);
+            const busy = !!job && running(job);
+            const x = checks[a.id];
+            const tone = serviceTone(a);
             return (
-              <div key={c.repo} className="core-catalog-item">
-                <span className="core-app-icon">
-                  <Icon size={18} />
-                </span>
-                <div className="core-catalog-text">
-                  <strong>{plainName(c.name)}</strong>
-                  {c.description && <span className="st-muted">{c.description}</span>}
-                  <span className="st-mono st-muted core-catalog-repo">{c.repo}</span>
+              <div key={a.id} className={`core-lib-card ${a.active ? '' : 'off'}`}>
+                <div className="core-lib-top">
+                  <button type="button" className="core-lib-id" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
+                    <span className="core-app-icon">
+                      <Icon size={18} />
+                    </span>
+                    <span className="core-lib-name">
+                      <strong>{plainName(a.name)}</strong>
+                      <span className="core-lib-ver">
+                        {a.version}
+                        {x?.newer && x.latest && (
+                          <>
+                            <ArrowRight size={12} />
+                            <Badge tone="accent">{x.latest}</Badge>
+                          </>
+                        )}
+                        {x?.error && !busy && (
+                          <Badge tone="bad" title={friendly(x.error)}>
+                            {t('Cannot check')}
+                          </Badge>
+                        )}
+                        {!a.compatible && <StateBadge a={a} />}
+                      </span>
+                    </span>
+                  </button>
+                  {tone && <Dot tone={tone} title={serviceText(a)} />}
+                  <button type="button" className="st-icon-btn ghost small" title={t('More')} onClick={(e) => menu(e, a)}>
+                    <Ellipsis size={15} />
+                  </button>
                 </div>
-                <div className="core-catalog-state">
-                  {c.installed ? (
-                    <Badge tone="ok">{newer ? t('Installed {v} · {n} available', { v: c.installed, n: c.version ?? '' }) : t('Installed {v}', { v: c.installed })}</Badge>
-                  ) : c.version ? (
-                    <button type="button" className="st-btn small primary" disabled={!!job} onClick={() => void install(c)}>
-                      <Download size={13} /> {job ? t('Installing…') : t('Install {v}', { v: c.version })}
-                    </button>
+                {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
+                <div className="core-lib-bot">
+                  <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} label={t('Active')} />
+                  <div className="st-spacer" />
+                  {busy ? (
+                    <JobButton job={job} label={t('Updating…')} />
                   ) : (
-                    <span className="st-muted core-catalog-why">{!c.error || / has no Strata release$/.test(c.error) ? t('No release yet') : friendly(new Error(c.error))}</span>
+                    x?.newer && (
+                      <button type="button" className="st-btn small primary" onClick={() => void update(a).then(reload)}>
+                        <Download size={13} /> {t('Update')}
+                      </button>
+                    )
+                  )}
+                  {a.active && (
+                    <button type="button" className="st-btn small" disabled={!a.run.answers} onClick={() => open(a)}>
+                      <ArrowUpRight size={13} /> {t('Open')}
+                    </button>
                   )}
                 </div>
+                {busy && <CardBar job={job} />}
               </div>
             );
           })}
         </div>
       )}
-    </Card>
+
+      {shownOthers.length > 0 && (
+        <>
+          <h3 className="core-lib-sec">{t('Catalog')}</h3>
+          <div className="core-lib-grid">
+            {shownOthers.map((c) => {
+              const Icon = appIcon(c.icon);
+              const job = jobs.find((j) => sameRepo(j.repo, c.repo) && (running(j) || j.step === 'failed'));
+              const busy = !!job && running(job);
+              return (
+                <div key={c.repo} className="core-lib-card">
+                  <div className="core-lib-top">
+                    <div className="core-lib-id">
+                      <span className="core-app-icon">
+                        <Icon size={18} />
+                      </span>
+                      <span className="core-lib-name">
+                        <strong title={c.repo}>{plainName(c.name)}</strong>
+                        {c.description && <span className="core-lib-desc">{c.description}</span>}
+                      </span>
+                    </div>
+                  </div>
+                  {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
+                  <div className="core-lib-bot">
+                    {c.version ? <span className="core-lib-ver">{c.version}</span> : <span className="core-lib-why">{!c.error || / has no Strata release$/.test(c.error) ? t('No release yet') : friendly(new Error(c.error))}</span>}
+                    <div className="st-spacer" />
+                    {busy ? (
+                      <JobButton job={job} label={t('Installing…')} />
+                    ) : (
+                      c.version && (
+                        <button type="button" className="st-btn small" onClick={() => void install(c)}>
+                          <Download size={13} /> {t('Install')}
+                        </button>
+                      )
+                    )}
+                  </div>
+                  {busy && <CardBar job={job} />}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {installing && <InstallModal onClose={() => setInstalling(false)} onStarted={() => void reload()} />}
+      {removing && <RemoveModal app={removing} onClose={() => setRemoving(null)} reload={reload} />}
+      {keying && (
+        <KeyDialog
+          repo=""
+          title={t('GitHub key')}
+          hint={t('A GitHub token that can read the private repositories (Contents: read). It serves every repository without its own key. Kept on the server, never shown again.')}
+          has={catalog.hasKey}
+          onClose={() => setKeying(false)}
+          onSave={saveKey}
+        />
+      )}
+    </>
   );
 }
 

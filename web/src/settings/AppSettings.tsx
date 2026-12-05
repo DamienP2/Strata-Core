@@ -51,6 +51,7 @@ interface Manifest {
   outputs?: { name: string } | null;
   rights?: RightDecl[];
   scopes?: { sources?: boolean; app_sources?: boolean };
+  mos?: unknown;
 }
 interface Space {
   place: string;
@@ -89,7 +90,7 @@ export interface ConfView {
   spaces: SpaceView[];
   volumes: Volume[];
   servers: { id: string; name: string; kind: string; address: string }[];
-  outputs: { id: string; name: string; url: string; kind?: 'stream' | 'ndi' | 'sdi'; heldBy?: { id: string; name: string }[] }[];
+  outputs: { id: string; name: string; url: string; kind?: 'stream' | 'ndi' | 'sdi' | '2110'; heldBy?: { id: string; name: string }[] }[];
   groups: { id: string; name: string }[];
   sources: { key: string; label: string; kind: string }[];
 }
@@ -372,7 +373,7 @@ export function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingFie
 }
 
 /** Les valeurs changées d'un document de réglages, et leur enregistrement. */
-function useEdits(id: string, doc: SettingsDoc | null, setDoc: (d: SettingsDoc) => void) {
+export function useEdits(id: string, doc: SettingsDoc | null, setDoc: (d: SettingsDoc) => void) {
   const [edits, setEdits] = useState<Record<string, unknown>>({});
   const [saving, setSaving] = useState(false);
   const valueOf = (f: SettingField) => (f.key in edits ? edits[f.key] : f.value);

@@ -1,4 +1,4 @@
-// Une destination du Core (sortie SDI, destination NDI) : même présentation sur les deux pages.
+// Une destination du Core (sortie SDI, destination NDI, flux ST 2110 envoyé) : même présentation partout.
 // Elle sert à une appli (qui la lance quand elle l'a dans ses Accès) ou envoie une source choisie
 // ici. Réservée par les Accès d'une appli : le choix est grisé, seule l'appli la pilote.
 import { plainName } from '../../icons';

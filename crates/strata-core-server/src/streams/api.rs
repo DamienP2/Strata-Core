@@ -588,6 +588,53 @@ mod tests {
         keep_keys(&mut changed, &old);
         assert_eq!(changed.outputs[0].key, "new");
     }
+
+    #[test]
+    fn an_app_sends_its_flow_to_a_st2110_sender() {
+        use crate::hardware::{Direction, Essence, Flow, HardwareConfig};
+        let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow {
+            id: id.into(),
+            name: group.into(),
+            direction: dir,
+            essence,
+            group: group.into(),
+            ..Default::default()
+        };
+        let mut hw = HardwareConfig {
+            flows: vec![
+                f("pgm", Direction::Output, Essence::Video, "pgm"),
+                f("pgm-a", Direction::Output, Essence::Audio, "pgm"),
+                f("pgm-anc", Direction::Output, Essence::Data, "pgm"),
+                f("snd", Direction::Output, Essence::Audio, "snd"),
+                f("cam", Direction::Input, Essence::Video, "cam"),
+            ],
+            ..Default::default()
+        };
+        // Les flux envoyés qui ont une image : ni le son seul, ni un flux reçu.
+        let ids: Vec<String> = st2110_senders(&hw).map(|f| crate::hardware::st2110_dest(f.group_key())).collect();
+        assert_eq!(ids, vec!["2110:pgm"]);
+        assert!(crate::appconf::is_hw("2110:pgm"));
+        // Toutes ses essences envoient le flux de l'appli ; une key est ignorée.
+        apply_hw_destination(&mut hw, "2110:pgm", "graphics/pgm", "graphics/pgm/key").unwrap();
+        assert!(hw.flows.iter().filter(|x| x.group == "pgm").all(|x| x.feed == "graphics/pgm"));
+        let m = hw.send_flows();
+        assert_eq!((m["pgm"].as_str(), m["pgm-a"].as_str()), ("graphics/pgm", "graphics/pgm/audio"));
+        let v = hw_view(&hw, "2110:pgm").unwrap();
+        assert_eq!(
+            (v["kind"].as_str(), v["source"].as_str(), v["alpha"].as_bool(), v["enabled"].as_bool()),
+            (Some("2110"), Some("graphics/pgm"), Some(false), Some(true))
+        );
+        // Rendu : il envoie de nouveau le flux `2110/<id>`.
+        apply_hw_destination(&mut hw, "2110:pgm", "", "").unwrap();
+        assert!(hw.flows.iter().all(|x| x.feed.is_empty()));
+        assert_eq!(hw.send_flows()["pgm"], "2110/pgm");
+        assert_eq!(hw_view(&hw, "2110:pgm").unwrap()["enabled"], false);
+        // Lui-même, un flux sans image, un flux reçu : refusés.
+        assert!(apply_hw_destination(&mut hw, "2110:pgm", "2110/pgm-a", "").is_err());
+        assert!(apply_hw_destination(&mut hw, "2110:snd", "graphics/pgm", "").is_err());
+        assert!(apply_hw_destination(&mut hw, "2110:cam", "graphics/pgm", "").is_err());
+        assert!(hw_view(&hw, "2110:cam").is_none());
+    }
 }
 
 // ---------- Les destinations du Core qu'une appli utilise (`[outputs]` de sa fiche) ----------
@@ -617,8 +664,9 @@ fn dest_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, 
 }
 
 /// Les destinations du Core qu'une appli peut utiliser (Réglages › son appli › Destinations) :
-/// les flux réseau (leur id), les sorties NDI (`ndi:<id>`) et les sorties des cartes SDI
-/// (`sdi:<carte>/<n>`) réglées dans le Core.
+/// les flux réseau (leur id), les sorties NDI (`ndi:<id>`), les sorties des cartes SDI
+/// (`sdi:<carte>/<n>`) et les flux ST 2110 envoyés (`2110:<flux>`, ceux qui ont une image)
+/// réglés dans le Core.
 pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
     let mut v: Vec<Value> = StreamsConfig::load(&s.data_dir)
         .outputs
@@ -637,6 +685,9 @@ pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
             v.push(json!({ "id": format!("sdi:{}/{n}", c.id), "name": name, "kind": "sdi", "url": format!("SDI {n}") }));
         }
     }
+    for f in st2110_senders(&hw) {
+        v.push(json!({ "id": crate::hardware::st2110_dest(f.group_key()), "name": f.name, "kind": "2110", "url": format!("ST 2110 · {}", f.red) }));
+    }
     for d in &mut v {
         let id = d["id"].as_str().unwrap_or_default().to_string();
         d["heldBy"] = json!(crate::appconf::holders(s, &id));
@@ -644,10 +695,23 @@ pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
     v
 }
 
-/// Une sortie NDI ou SDI du Core prise par une appli : elle envoie ce flux (vide : rendue).
+/// Les flux ST 2110 envoyés qu'une appli peut prendre : la vidéo de chacun (un flux sans image
+/// n'en est pas une destination).
+fn st2110_senders(hw: &crate::hardware::HardwareConfig) -> impl Iterator<Item = &crate::hardware::Flow> {
+    hw.flows.iter().filter(|f| f.direction == crate::hardware::Direction::Output && f.essence == crate::hardware::Essence::Video)
+}
+
+/// Une sortie NDI, SDI ou ST 2110 du Core prise par une appli : elle envoie ce flux (vide : rendue).
 pub(crate) fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &str, alpha: &str) -> Result<Value, String> {
     let _w = crate::hardware::write_lock();
     let mut hw = crate::hardware::HardwareConfig::load(&s.data_dir);
+    apply_hw_destination(&mut hw, id, flow, alpha)?;
+    strata_core::files::write_json(&crate::hardware::HardwareConfig::path(&s.data_dir), &hw, false).map_err(|e| e.to_string())?;
+    hw_view(&hw, id).ok_or_else(|| "no such destination".into())
+}
+
+/// Règle une sortie NDI, SDI ou ST 2110 sur le flux d'une appli (vide : rendue), sans l'enregistrer.
+fn apply_hw_destination(hw: &mut crate::hardware::HardwareConfig, id: &str, flow: &str, alpha: &str) -> Result<(), String> {
     let alpha = if flow.is_empty() { "" } else { alpha };
     if let Some(n) = id.strip_prefix("ndi:") {
         let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n && o.app.is_none()).ok_or("no such NDI destination")?;
@@ -664,11 +728,23 @@ pub(crate) fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &st
         let k = c.connectors.get_mut(n.saturating_sub(1)).filter(|k| k.function == crate::hardware::Function::Output).ok_or("no such SDI output")?;
         k.source = flow.to_string();
         k.key = if pair { alpha.to_string() } else { String::new() };
+    } else if let Some(g) = id.strip_prefix("2110:") {
+        // Comme un flux du serveur choisi pour lui (`/api/hardware/flows/{id}/feed`) : toutes ses
+        // essences, l'image et ses sons (`<flux>/audio`). Pas de key en ST 2110.
+        if !st2110_senders(hw).any(|f| f.group_key() == g) {
+            return Err("no such ST 2110 flow".into());
+        }
+        let sent = |f: &crate::hardware::Flow| f.direction == crate::hardware::Direction::Output && f.group_key() == g;
+        if hw.flows.iter().any(|f| sent(f) && flow == format!("2110/{}", f.id)) {
+            return Err("a flow cannot send itself".into());
+        }
+        for f in hw.flows.iter_mut().filter(|f| sent(f)) {
+            f.feed = flow.to_string();
+        }
     } else {
         return Err("no such destination".into());
     }
-    strata_core::files::write_json(&crate::hardware::HardwareConfig::path(&s.data_dir), &hw, false).map_err(|e| e.to_string())?;
-    hw_view(&hw, id).ok_or_else(|| "no such destination".into())
+    Ok(())
 }
 
 /// Le connecteur `n` (1…) d'une carte a-t-il une sortie après lui pour sa key ?
@@ -676,8 +752,15 @@ fn sdi_pair(c: &crate::hardware::Card, n: usize) -> bool {
     c.connectors.get(n).is_some_and(|k| k.function == crate::hardware::Function::Output)
 }
 
-/// Une sortie NDI ou SDI, comme les applis la voient (`alpha` : elle envoie aussi une key).
+/// Une sortie NDI, SDI ou ST 2110, comme les applis la voient (`alpha` : elle envoie aussi une key).
 fn hw_view(hw: &crate::hardware::HardwareConfig, id: &str) -> Option<Value> {
+    if let Some(g) = id.strip_prefix("2110:") {
+        let f = st2110_senders(hw).find(|f| f.group_key() == g)?;
+        let on = hw.flows.iter().any(|x| x.direction == crate::hardware::Direction::Output && x.group_key() == g && x.enabled);
+        return Some(
+            json!({ "id": id, "name": f.name, "kind": "2110", "enabled": on && !f.feed.is_empty(), "source": f.feed, "url": format!("ST 2110 · {}", f.red), "hasKey": false, "alpha": false, "key": "" }),
+        );
+    }
     if let Some(n) = id.strip_prefix("ndi:") {
         let o = hw.ndi_outputs.iter().find(|o| o.id == n && o.app.is_none())?;
         return Some(
@@ -695,7 +778,7 @@ fn hw_view(hw: &crate::hardware::HardwareConfig, id: &str) -> Option<Value> {
     )
 }
 
-/// L'état d'une sortie NDI ou SDI prise par une appli.
+/// L'état d'une sortie NDI, SDI ou ST 2110 prise par une appli.
 fn hw_destination_view(s: &crate::state::AppState, id: &str) -> Option<Value> {
     hw_view(&crate::hardware::HardwareConfig::load(&s.data_dir), id)
 }
@@ -736,7 +819,7 @@ async fn dest_list(
     allowed.extend(free.iter().cloned());
     let cfg = StreamsConfig::load(&s.data_dir);
     let mut list: Vec<Value> = cfg.outputs.iter().filter(|o| o.app.is_none() && allowed.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
-    // Les sorties NDI et SDI.
+    // Les sorties NDI, SDI et ST 2110.
     list.extend(allowed.iter().filter_map(|id| hw_destination_view(&s, id)));
     for d in &mut list {
         let free = d["id"].as_str().is_some_and(|id| free.iter().any(|f| f == id));
@@ -752,7 +835,7 @@ struct DestStart {
     #[serde(default)]
     key: String,
     /// La key de l'image (alpha en luma, un flux `…/key`) : envoyée avec elle quand la destination
-    /// la prend (NDI en alpha, SDI sur le connecteur suivant) ; ignorée sinon.
+    /// la prend (NDI en alpha, SDI sur le connecteur suivant) ; ignorée sinon (ST 2110, flux réseau).
     #[serde(default)]
     alpha: String,
 }
@@ -772,8 +855,8 @@ async fn dest_start(
     }
     let s2 = s.clone();
     blocking(move || {
-        // Une sortie NDI ou SDI : elle envoie le flux de l'appli.
-        if id.starts_with("ndi:") || id.starts_with("sdi:") {
+        // Une sortie NDI, SDI ou ST 2110 : elle envoie le flux de l'appli.
+        if crate::appconf::is_hw(&id) {
             let alpha = b.alpha.trim();
             if alpha.contains(char::is_whitespace) {
                 return Err(bad("give a key flow of the server"));
@@ -815,7 +898,7 @@ async fn dest_stop(
     dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, Some(&id))?;
     let s2 = s.clone();
     blocking(move || {
-        if id.starts_with("ndi:") || id.starts_with("sdi:") {
+        if crate::appconf::is_hw(&id) {
             let v = set_hw_destination(&s2, &id, "", "").map_err(bad)?;
             crate::hardware::reconcile_inputs(&s2);
             tracing::info!("{app}: {id} given back");

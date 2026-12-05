@@ -327,6 +327,11 @@ impl Flow {
     }
 }
 
+/// Le flux ST 2110 envoyé `group` comme destination d'une appli (`[outputs]`, ses Accès).
+pub fn st2110_dest(group: &str) -> String {
+    format!("2110:{group}")
+}
+
 impl HardwareConfig {
     /// Les flux MXL que lit chaque essence d'un flux envoyé : par id, le nom du flux MXL. Celui
     /// de l'appli (`2110/<id>`), ou, le flux réglé sur un flux du serveur, son image, ses sons
@@ -1393,6 +1398,9 @@ async fn set_flow_feed(
             .find(|f| f.id == id && f.direction == Direction::Output)
             .map(|f| f.group_key().to_string())
             .ok_or_else(|| bad("no such sent flow"))?;
+        if let Some(h) = crate::appconf::holders(&s2, &st2110_dest(&group)).first() {
+            return Err((StatusCode::CONFLICT, format!("this flow is reserved for {}", h["name"].as_str().unwrap_or_default())));
+        }
         // Lui-même : il s'enverrait ce qu'il envoie.
         if cfg.flows.iter().any(|f| f.group_key() == group && f.direction == Direction::Output && source == format!("2110/{}", f.id)) {
             return Err(bad("a flow cannot send itself"));
@@ -1560,6 +1568,10 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
                     }
                 }
                 v["id"] = json!(f.id);
+                // Réservé par les accès d'une appli : elle seule le pilote.
+                if f.direction == Direction::Output {
+                    v["heldBy"] = json!(crate::appconf::holders(&s2, &st2110_dest(f.group_key())));
+                }
                 v
             })
             .collect();
@@ -1822,6 +1834,13 @@ fn keep_held(s: &crate::state::AppState, cfg: &mut HardwareConfig, before: &Hard
             let was = before.cards.iter().find(|b| b.id == c.id).and_then(|b| b.connectors.get(i));
             k.source = was.map(|b| b.source.clone()).unwrap_or_default();
         }
+    }
+    for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Output) {
+        if crate::appconf::holders(s, &st2110_dest(f.group_key())).is_empty() {
+            continue;
+        }
+        let was = before.flows.iter().find(|b| b.direction == Direction::Output && b.group_key() == f.group_key() && !b.feed.is_empty());
+        f.feed = was.map(|b| b.feed.clone()).unwrap_or_default();
     }
 }
 

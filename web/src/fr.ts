@@ -2086,4 +2086,18 @@ export const fr: Record<string, string> = {
   'the lower and upper ports must differ': 'Le port bas et le port haut doivent être différents',
   'not an address: {a}': 'Pas une adresse : {a}',
   'cannot listen on TCP port {port}: {why}': 'Impossible d’écouter sur le port TCP {port} : {why}',
+  // Bibliothèque (applis et leurs mises à jour)
+  'Check for updates': 'Rechercher les mises à jour',
+  'Update all ({n})': 'Tout mettre à jour ({n})',
+  'No match': 'Aucun résultat',
+  Catalog: 'Catalogue',
+  // MOS : Production, appareils propres des plugins
+  Production: 'Production',
+  External: 'Externes',
+  'Own MOS device': 'Appareil MOS propre',
+  'Own device': 'Appareil propre',
+  'Own device · connected': 'Appareil propre · connecté',
+  'In the MOS of Strata Core': 'Dans le MOS de Strata Core',
+  'ports {a}/{b} are used by the MOS device of {name}': 'Les ports {a}/{b} sont pris par l’appareil MOS de {name}',
+  'these ports are already used by another MOS device': 'Ces ports sont déjà pris par un autre appareil MOS',
 };

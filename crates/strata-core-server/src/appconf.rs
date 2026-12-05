@@ -93,13 +93,13 @@ pub fn get(data_dir: &Path, app: &str) -> AppConf {
     all(data_dir).remove(app).unwrap_or_default()
 }
 
-/// Une sortie matérielle (NDI, SDI) : une seule appli la pilote.
+/// Une sortie matérielle (NDI, SDI, ST 2110) : une seule appli la pilote.
 pub fn is_hw(id: &str) -> bool {
-    id.starts_with("ndi:") || id.starts_with("sdi:")
+    id.starts_with("ndi:") || id.starts_with("sdi:") || id.starts_with("2110:")
 }
 
 /// Les applis installées dont les accès comprennent cette destination du Core (`ndi:<id>`,
-/// `sdi:<carte>/<n>` ou l'id d'une destination réseau) : `[{id, name}]`.
+/// `sdi:<carte>/<n>`, `2110:<flux>` ou l'id d'une destination réseau) : `[{id, name}]`.
 pub fn holders(s: &crate::state::AppState, id: &str) -> Vec<Value> {
     let confs = all(&s.data_dir);
     s.apps
@@ -523,7 +523,7 @@ async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             }
         }
         save(&s2.data_dir, &m.id, &b)?;
-        // Une sortie NDI ou SDI réservée à l'appli : elle n'envoie plus ce qu'on y avait choisi,
+        // Une sortie NDI, SDI ou ST 2110 réservée à l'appli : elle n'envoie plus ce qu'on y avait choisi,
         // seule l'appli la lance.
         for id in b.outputs.iter().filter(|o| is_hw(o) && !old.outputs.contains(o)) {
             if let Err(e) = crate::streams::api::set_hw_destination(&s2, id, "", "") {
@@ -597,7 +597,7 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     b.outputs.retain(|id| known.contains(id));
     b.outputs.sort();
     b.outputs.dedup();
-    // Une sortie NDI ou SDI n'est pilotée que par une appli.
+    // Une sortie NDI, SDI ou ST 2110 n'est pilotée que par une appli.
     for id in b.outputs.iter().filter(|o| is_hw(o)) {
         if let Some(other) = holders(s, id).into_iter().find(|h| h["id"] != m.id.as_str()) {
             return Err(format!("{id} is already reserved for {}", other["name"].as_str().unwrap_or_default()));

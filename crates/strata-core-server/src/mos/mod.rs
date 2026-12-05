@@ -215,15 +215,30 @@ pub struct Mos {
     /// Le NCS ID et le codage que la rédaction a utilisés en dernier.
     last_ncs: Mutex<String>,
     last_enc: Mutex<Option<Encoding>>,
+    /// `None` : l'appareil du Core ; `Some(appli)` : l'appareil propre d'une appli (Réglages ›
+    /// <appli> › MOS), pour une autre rédaction.
+    scope: Option<String>,
+    /// Du Core : `<données>`, où sont les appareils des applis (`mos/apps/<appli>/`).
+    data_dir: PathBuf,
+    /// Du Core : les appareils des applis, lus à la demande.
+    apps: Mutex<BTreeMap<String, Arc<Mos>>>,
+    /// Du Core : les applis sorties du MOS du Core (`mos/apps.json`, `{"<appli>": false}`).
+    in_core: Mutex<BTreeMap<String, bool>>,
 }
 
 impl Mos {
     pub fn new(data_dir: &Path) -> Self {
-        let path = data_dir.join("mos").join("running-orders.json");
+        let mut m = Mos::at(MosSettings::path(data_dir), data_dir.join("mos").join("running-orders.json"), None, MosSettings::default());
+        m.data_dir = data_dir.to_path_buf();
+        m.in_core = Mutex::new(strata_core::files::read_json(&data_dir.join("mos").join("apps.json")).unwrap_or_default());
+        m
+    }
+
+    fn at(settings_path: PathBuf, path: PathBuf, scope: Option<String>, default: MosSettings) -> Self {
         let saved: Saved = strata_core::files::read_json(&path).unwrap_or_default();
         Mos {
-            settings: Mutex::new(MosSettings::load(data_dir)),
-            settings_path: MosSettings::path(data_dir),
+            settings: Mutex::new(strata_core::files::read_json(&settings_path).unwrap_or(default)),
+            settings_path,
             path,
             ros: Mutex::new(saved.running_orders.into_iter().map(|r| (r.id.clone(), r)).collect()),
             rev: watch::Sender::new(saved.rev),
@@ -235,6 +250,48 @@ impl Mos {
             announced: Mutex::default(),
             last_ncs: Mutex::default(),
             last_enc: Mutex::default(),
+            scope,
+            data_dir: PathBuf::new(),
+            apps: Mutex::default(),
+            in_core: Mutex::default(),
+        }
+    }
+
+    /// L'appareil propre d'une appli (du Core), créé à la demande : coupé, MOS ID `strata.<appli>`.
+    pub fn app(&self, id: &str) -> Arc<Mos> {
+        let mut apps = self.apps.lock().unwrap();
+        apps.entry(id.to_string())
+            .or_insert_with(|| {
+                let dir = self.data_dir.join("mos").join("apps").join(id);
+                let default = MosSettings { mos_id: format!("strata.{id}"), lower_port: 10640, upper_port: 10641, ..MosSettings::default() };
+                Arc::new(Mos::at(dir.join("mos.json"), dir.join("running-orders.json"), Some(id.to_string()), default))
+            })
+            .clone()
+    }
+
+    /// L'appli est-elle dans le MOS du Core (oui, sauf si on l'en a sortie) ?
+    pub fn in_core(&self, app: &str) -> bool {
+        self.in_core.lock().unwrap().get(app).copied().unwrap_or(true)
+    }
+
+    pub fn set_in_core(&self, app: &str, on: bool) -> Result<(), String> {
+        let mut m = self.in_core.lock().unwrap();
+        if on {
+            m.remove(app);
+        } else {
+            m.insert(app.to_string(), false);
+        }
+        strata_core::files::write_json(&self.data_dir.join("mos").join("apps.json"), &*m, false).map_err(|e| format!("cannot save the MOS settings: {e}"))?;
+        drop(m);
+        self.rev.send_modify(|r| *r += 1);
+        Ok(())
+    }
+
+    /// Cet appareil sert-il l'appli (ses objets, ses places) ?
+    fn serves(&self, app: &str) -> bool {
+        match &self.scope {
+            None => self.in_core(app),
+            Some(own) => own == app,
         }
     }
 
@@ -616,21 +673,21 @@ fn objects_by_app(apps: &[(crate::apps::Installed, bool)]) -> Vec<Option<Vec<App
     })
 }
 
-/// Les objets de toutes les applis en marche.
-pub fn app_objects(s: &AppState) -> Vec<AppObject> {
-    let apps: Vec<_> = mos_apps(s).into_iter().filter(|(_, on)| *on).collect();
+/// Les objets des applis en marche que sert l'appareil.
+pub fn app_objects(s: &AppState, dev: &Mos) -> Vec<AppObject> {
+    let apps: Vec<_> = mos_apps(s).into_iter().filter(|(a, on)| *on && dev.serves(&a.manifest.id)).collect();
     objects_by_app(&apps).into_iter().flatten().flatten().collect()
 }
 
 /// Demande une place à l'appli voulue : celle nommée, celle de l'objet (`<appli>:…`), sinon la
 /// première en marche qui en réserve.
-pub fn app_ask(s: &AppState, a: objects::Ask) -> Result<AppObject, String> {
+pub fn app_ask(s: &AppState, dev: &Mos, a: objects::Ask) -> Result<AppObject, String> {
     let of_obj = a.obj_id.split_once(':').map(|(app, _)| app.to_string()).unwrap_or_default();
     let want = if a.connector.is_empty() { of_obj } else { a.connector.clone() };
     let apps = mos_apps(s);
     let (app, path) = apps
         .iter()
-        .filter(|(x, on)| *on && (want.is_empty() || x.manifest.id == want))
+        .filter(|(x, on)| *on && dev.serves(&x.manifest.id) && (want.is_empty() || x.manifest.id == want))
         .find_map(|(x, _)| x.manifest.mos.as_ref().and_then(|m| m.create.clone()).map(|p| (x, p)))
         .ok_or("no app takes this")?;
     objects::ask(app.manifest.port, &path, &a)
@@ -639,12 +696,12 @@ pub fn app_ask(s: &AppState, a: objects::Ask) -> Result<AppObject, String> {
 // ---------- L'écoute ----------
 
 /// Une connexion comptée tant qu'elle vit (même arrêtée de force), dans son tour d'écoute.
-struct Counted(Weak<AppState>, u64);
+struct Counted(Weak<Mos>, u64);
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        if let Some(s) = self.0.upgrade() {
-            s.mos.set_status(|st| {
+        if let Some(dev) = self.0.upgrade() {
+            dev.set_status(|st| {
                 if st.generation == self.1 {
                     st.connections = st.connections.saturating_sub(1);
                 }
@@ -653,18 +710,44 @@ impl Drop for Counted {
     }
 }
 
-/// (Re)lance l'écoute des deux ports et l'envoi vers la rédaction selon les réglages.
+/// (Re)lance l'écoute des appareils (celui du Core, ceux des applis) et l'envoi vers les
+/// rédactions selon les réglages.
 pub async fn apply(s: &Shared) {
-    let _one = s.mos.applying.lock().await;
-    let old: Vec<JoinHandle<()>> = std::mem::take(&mut *s.mos.tasks.lock().unwrap());
+    let ids: Vec<String> = {
+        let s2 = s.clone();
+        blocking(move || mos_apps(&s2).into_iter().map(|(a, _)| a.manifest.id).collect()).await.unwrap_or_default()
+    };
+    // Les ports pris, d'abord par le Core : un appareil d'appli sur les mêmes reste coupé.
+    let core = s.mos.settings();
+    let mut taken: Vec<u16> = if core.enabled { vec![core.lower_port, core.upper_port] } else { Vec::new() };
+    apply_dev(s, &s.mos, true).await;
+    let known: Vec<String> = s.mos.apps.lock().unwrap().keys().cloned().collect();
+    for id in ids.iter().chain(known.iter().filter(|k| !ids.contains(k))) {
+        let dev = s.mos.app(id);
+        let set = dev.settings();
+        let free = !taken.contains(&set.lower_port) && !taken.contains(&set.upper_port);
+        let on = ids.contains(id) && free;
+        if set.enabled && on {
+            taken.extend([set.lower_port, set.upper_port]);
+        }
+        apply_dev(s, &dev, on).await;
+        if set.enabled && ids.contains(id) && !free {
+            dev.set_status(|st| st.error = Some("these ports are already used by another MOS device".into()));
+        }
+    }
+}
+
+async fn apply_dev(s: &Shared, dev: &Arc<Mos>, allowed: bool) {
+    let _one = dev.applying.lock().await;
+    let old: Vec<JoinHandle<()>> = std::mem::take(&mut *dev.tasks.lock().unwrap());
     for t in old {
         // Fini avant de rouvrir les ports (ses connexions avec).
         t.abort();
         let _ = t.await;
     }
-    let set = s.mos.settings();
-    s.mos.set_status(|st| *st = Status { generation: st.generation + 1, ..Status::default() });
-    if !set.enabled {
+    let set = dev.settings();
+    dev.set_status(|st| *st = Status { generation: st.generation + 1, ..Status::default() });
+    if !set.enabled || !allowed {
         return;
     }
     let mut tasks = Vec::new();
@@ -673,7 +756,7 @@ pub async fn apply(s: &Shared) {
         match TcpListener::bind(("0.0.0.0", port)).await {
             Ok(l) => {
                 tracing::info!("MOS device {} on TCP {port}", set.mos_id);
-                tasks.push(tokio::spawn(accept_loop(Arc::downgrade(s), l)));
+                tasks.push(tokio::spawn(accept_loop(Arc::downgrade(s), Arc::downgrade(dev), l)));
             }
             Err(e) => {
                 tracing::warn!("MOS: cannot listen on TCP port {port}: {e}");
@@ -681,17 +764,17 @@ pub async fn apply(s: &Shared) {
             }
         }
     }
-    tasks.push(tokio::spawn(send_loop(Arc::downgrade(s))));
-    let target = s.mos.report_target();
-    s.mos.set_status(|st| {
+    tasks.push(tokio::spawn(send_loop(Arc::downgrade(dev))));
+    let target = dev.report_target();
+    dev.set_status(|st| {
         st.listening = errors.len() < 2;
         st.error = (!errors.is_empty()).then(|| errors.join("; "));
         st.report.host = target.map(|(h, p, _)| format!("{h}:{p}"));
     });
-    *s.mos.tasks.lock().unwrap() = tasks;
+    *dev.tasks.lock().unwrap() = tasks;
 }
 
-async fn accept_loop(weak: Weak<AppState>, listener: TcpListener) {
+async fn accept_loop(weak: Weak<AppState>, wdev: Weak<Mos>, listener: TcpListener) {
     // Les connexions : arrêtées avec l'écoute.
     let mut conns = JoinSet::new();
     loop {
@@ -701,27 +784,28 @@ async fn accept_loop(weak: Weak<AppState>, listener: TcpListener) {
             continue;
         };
         while conns.try_join_next().is_some() {}
-        let Some(s) = weak.upgrade() else { return };
-        let host = s.mos.settings().ncs_host;
+        let Some(dev) = wdev.upgrade() else { return };
+        let host = dev.settings().ncs_host;
         if !from_ncs(&host, peer.ip()).await {
             tracing::warn!("MOS: {peer} refused (not the newsroom system of the settings)");
             continue;
         }
-        if s.mos.status().connections >= MAX_CONNECTIONS {
+        if dev.status().connections >= MAX_CONNECTIONS {
             tracing::warn!("MOS: {peer} refused (too many connections)");
             continue;
         }
         tracing::info!("MOS: newsroom system {peer} connected");
         let generation = {
-            let mut st = s.mos.status.lock().unwrap();
+            let mut st = dev.status.lock().unwrap();
             st.connections += 1;
             st.generation
         };
-        let guard = Counted(weak.clone(), generation);
-        let weak = weak.clone();
+        drop(dev);
+        let guard = Counted(wdev.clone(), generation);
+        let (weak, wdev) = (weak.clone(), wdev.clone());
         conns.spawn(async move {
             let _guard = guard;
-            if let Err(e) = connection(weak, sock).await {
+            if let Err(e) = connection(weak, wdev, sock).await {
                 tracing::debug!("MOS: connection {peer} closed: {e}");
             }
         });
@@ -741,7 +825,7 @@ async fn from_ncs(host: &str, ip: std::net::IpAddr) -> bool {
     }
 }
 
-async fn connection(weak: Weak<AppState>, mut sock: TcpStream) -> std::io::Result<()> {
+async fn connection(weak: Weak<AppState>, wdev: Weak<Mos>, mut sock: TcpStream) -> std::io::Result<()> {
     let mut buf = Vec::new();
     let mut enc = None;
     let mut tmp = [0u8; 16 * 1024];
@@ -759,9 +843,9 @@ async fn connection(weak: Weak<AppState>, mut sock: TcpStream) -> std::io::Resul
         }
         let Some(e) = enc else { continue };
         for msg in proto::take_messages(&mut buf, e) {
-            let Some(s) = weak.upgrade() else { return Ok(()) };
-            *s.mos.last_enc.lock().unwrap() = Some(e);
-            let reply = tokio::task::spawn_blocking(move || handle_with(&s.mos, &msg, &|| app_objects(&s), &|a| app_ask(&s, a))).await.ok().flatten();
+            let (Some(s), Some(dev)) = (weak.upgrade(), wdev.upgrade()) else { return Ok(()) };
+            *dev.last_enc.lock().unwrap() = Some(e);
+            let reply = tokio::task::spawn_blocking(move || handle_with(&dev, &msg, &|| app_objects(&s, &dev), &|a| app_ask(&s, &dev, a))).await.ok().flatten();
             if let Some(r) = reply {
                 sock.write_all(&proto::encode(&r, e)).await?;
             }
@@ -818,16 +902,16 @@ async fn send_one(conn: &mut Option<TcpStream>, host: &str, port: u16, bytes: &[
 
 /// Dit à la rédaction l'état des éléments, du plus ancien au plus récent : chaque état est
 /// gardé tant qu'elle ne l'a pas reçu, et redit plus tard si elle ne répond pas.
-async fn send_loop(weak: Weak<AppState>) {
+async fn send_loop(weak: Weak<Mos>) {
     let mut conn: Option<TcpStream> = None;
     let mut at: Option<(String, u16)> = None;
     let mut id: u64 = 1;
     loop {
         let Some(s) = weak.upgrade() else { return };
-        let wake = s.mos.wake.clone();
-        let (next, pending) = s.mos.next_stat();
-        let target = s.mos.report_target();
-        s.mos.set_status(|st| {
+        let wake = s.wake.clone();
+        let (next, pending) = s.next_stat();
+        let target = s.report_target();
+        s.set_status(|st| {
             st.report.pending = pending;
             st.report.host = target.as_ref().map(|(h, p, _)| format!("{h}:{p}"));
             if target.is_none() {
@@ -846,8 +930,8 @@ async fn send_loop(weak: Weak<AppState>) {
             conn = None;
         }
         at = Some((host.clone(), port));
-        let enc = s.mos.last_enc.lock().unwrap().unwrap_or(Encoding::Utf16Be);
-        let mos_id = s.mos.settings().mos_id;
+        let enc = s.last_enc.lock().unwrap().unwrap_or(Encoding::Utf16Be);
+        let mos_id = s.settings().mos_id;
         drop(s);
         let body = proto::element_stat(&key.0, &key.1, &key.2, &stat.obj, &stat.channel, &stat.status);
         let bytes = proto::encode(&proto::wrap(&mos_id, &ncs, &id.to_string(), &body), enc);
@@ -859,8 +943,8 @@ async fn send_loop(weak: Weak<AppState>) {
                 if reply.contains("NACK") {
                     tracing::warn!("MOS: the newsroom system refused a state: {reply}");
                 }
-                s.mos.stat_sent(&key, stat.seq);
-                s.mos.set_status(|st| {
+                s.stat_sent(&key, stat.seq);
+                s.set_status(|st| {
                     let r = &mut st.report;
                     r.sent += 1;
                     r.connected = true;
@@ -870,7 +954,7 @@ async fn send_loop(weak: Weak<AppState>) {
                 });
             }
             Err(why) => {
-                s.mos.set_status(|st| {
+                s.set_status(|st| {
                     st.report.connected = false;
                     st.report.error = Some(why.clone());
                 });
@@ -891,6 +975,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/mos/stat", post(stat))
         .route("/api/mos/ncs", post(announce))
         .route("/api/mos/device", get(device))
+        .route("/api/mos/apps/{id}", get(app_read).put(app_write))
 }
 
 #[derive(Deserialize, Default)]
@@ -915,7 +1000,7 @@ async fn device(
     let s2 = s.clone();
     let (plugins, connectors) = blocking(move || {
         let cfg = s2.config.load();
-        let apps = mos_apps(&s2);
+        let apps: Vec<_> = mos_apps(&s2).into_iter().filter(|(a, _)| s2.mos.in_core(&a.manifest.id)).collect();
         let channels = channels_by_app(&apps);
         let mut plugins = Vec::new();
         let mut connectors = Vec::new();
@@ -938,6 +1023,18 @@ async fn device(
     ))
 }
 
+/// off, listening ou connected.
+fn dev_state(dev: &Mos) -> &'static str {
+    let st = dev.status();
+    if !st.listening {
+        "off"
+    } else if st.connections > 0 {
+        "connected"
+    } else {
+        "listening"
+    }
+}
+
 /// Ce que montrent les réglages.
 async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
     let s2 = s.clone();
@@ -955,8 +1052,10 @@ async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
                 let m = a.manifest.mos.as_ref();
                 let plugin = m.and_then(|m| m.plugin.clone());
                 let url = plugin.as_ref().map(|p| format!("{}{p}", cfg.app_url_at(&a.manifest.id, a.manifest.port, at.as_deref()).trim_end_matches('/')));
+                let dev = s2.mos.app(&a.manifest.id);
                 json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "kind": m.map(|m| m.kind.clone()), "running": on,
-                    "objects": objs.map(|o| o.len()), "channels": channels, "plugin": plugin, "url": url})
+                    "objects": objs.map(|o| o.len()), "channels": channels, "plugin": plugin, "url": url,
+                    "inCore": s2.mos.in_core(&a.manifest.id), "device": dev_state(&dev)})
             })
             .collect::<Vec<_>>();
         // Les applis en marche qui décrivent des réglages : certaines sections se montrent ici.
@@ -972,13 +1071,7 @@ async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
     })
     .await?;
     let st = s.mos.status();
-    let state = if !st.listening {
-        "off"
-    } else if st.connections > 0 {
-        "connected"
-    } else {
-        "listening"
-    };
+    let state = dev_state(&s.mos);
     let ros: Vec<Value> = s
         .mos
         .running_orders()
@@ -1008,6 +1101,9 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
 
 async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap, Json(b): Json<MosSettings>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    if b.enabled {
+        ports_free(&s, None, &b).map_err(bad)?;
+    }
     let s2 = s.clone();
     blocking(move || s2.mos.set_settings(b)).await?.map_err(bad)?;
     apply(&s).await;
@@ -1041,19 +1137,163 @@ async fn running_orders(
     Query(q): Query<RosQ>,
 ) -> ApiResult<Json<Value>> {
     app_or_admin(peer, &headers, user.is_some_and(|u| u.admin))?;
+    // L'appli qui demande : son appareil propre en plus.
+    let own = crate::sources::app_of(&headers).filter(|a| s.mos.apps.lock().unwrap().contains_key(a) || app_has_mos(&s, a)).map(|a| s.mos.app(&a));
     if let Some(rev) = q.rev {
         let max = q.wait.map_or(LONG_POLL, |w| Duration::from_secs(w).min(LONG_POLL));
-        if !s.mos.wait_change(rev, max).await {
+        if !wait_any(&s.mos, own.as_deref(), rev, max).await {
             return Ok(Json(json!({"rev": rev, "unchanged": true})));
         }
     }
-    // Le numéro lu avec les conducteurs (sous le même verrou que les changements).
-    let (rev, ros) = {
-        let ros = s.mos.ros.lock().unwrap();
-        (s.mos.rev(), ros.values().cloned().collect::<Vec<_>>())
+    Ok(Json(for_app(&s.mos, own.as_deref())))
+}
+
+fn app_has_mos(s: &AppState, app: &str) -> bool {
+    s.apps.list().into_iter().any(|a| a.manifest.id == app && a.manifest.mos.is_some())
+}
+
+/// Le numéro vu par une appli : celui du Core plus celui de son appareil.
+fn rev_of(core: &Mos, own: Option<&Mos>) -> u64 {
+    core.rev() + own.map_or(0, |o| o.rev())
+}
+
+/// Attend un changement du Core ou de l'appareil de l'appli.
+async fn wait_any(core: &Mos, own: Option<&Mos>, rev: u64, max: Duration) -> bool {
+    let mut a = core.rev.subscribe();
+    let mut b = own.map(|o| o.rev.subscribe());
+    let now = |a: &mut watch::Receiver<u64>, b: &mut Option<watch::Receiver<u64>>| *a.borrow_and_update() + b.as_mut().map_or(0, |b| *b.borrow_and_update());
+    if now(&mut a, &mut b) != rev {
+        return true;
+    }
+    let wait = async {
+        loop {
+            match b.as_mut() {
+                Some(rb) => tokio::select! { r = a.changed() => r.ok()?, r = rb.changed() => r.ok()? },
+                None => a.changed().await.ok()?,
+            }
+            if now(&mut a, &mut b) != rev {
+                return Some(());
+            }
+        }
     };
-    let set = s.mos.settings();
-    Ok(Json(json!({"rev": rev, "enabled": set.enabled, "mosId": set.mos_id, "runningOrders": ros})))
+    matches!(tokio::time::timeout(max, wait).await, Ok(Some(())))
+}
+
+/// Les conducteurs pour une appli : ceux du Core si elle y est, et ceux de son appareil propre
+/// (`@<appli>/<roID>`, ses éléments donnés au MOS ID du Core, celui que l'appli cherche).
+fn for_app(core: &Mos, own: Option<&Mos>) -> Value {
+    let set = core.settings();
+    let app = own.and_then(|o| o.scope.clone());
+    let in_core = app.as_deref().is_none_or(|a| core.in_core(a));
+    let rev = rev_of(core, own);
+    let mut ros: Vec<RunningOrder> = if in_core { core.running_orders() } else { Vec::new() };
+    let mut enabled = in_core && set.enabled;
+    if let (Some(o), Some(app)) = (own, app) {
+        let oset = o.settings();
+        enabled |= oset.enabled;
+        for mut ro in o.running_orders() {
+            ro.id = format!("@{app}/{}", ro.id);
+            for st in &mut ro.stories {
+                for i in &mut st.items {
+                    if i.mos_id == oset.mos_id {
+                        i.mos_id = set.mos_id.clone();
+                    }
+                }
+            }
+            ros.push(ro);
+        }
+    }
+    json!({"rev": rev, "enabled": enabled, "mosId": set.mos_id, "runningOrders": ros})
+}
+
+/// Les ports d'un appareil qui s'allume : pas ceux d'un autre appareil allumé.
+fn ports_free(s: &AppState, app: Option<&str>, set: &MosSettings) -> Result<(), String> {
+    let mut others: Vec<(String, MosSettings)> = Vec::new();
+    if app.is_some() {
+        others.push(("Strata Core".into(), s.mos.settings()));
+    }
+    for a in s.apps.list().into_iter().filter(|a| a.manifest.mos.is_some() && Some(a.manifest.id.as_str()) != app) {
+        others.push((a.manifest.name.clone(), s.mos.app(&a.manifest.id).settings()));
+    }
+    for (name, o) in others.iter().filter(|(_, o)| o.enabled) {
+        if [set.lower_port, set.upper_port].iter().any(|p| *p == o.lower_port || *p == o.upper_port) {
+            return Err(format!("ports {}/{} are used by the MOS device of {name}", set.lower_port, set.upper_port));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppMosBody {
+    in_core: Option<bool>,
+    settings: Option<MosSettings>,
+}
+
+/// Le MOS d'une appli : dans celui du Core, et son appareil propre.
+async fn app_view(s: &Shared, id: &str, headers: &HeaderMap) -> ApiResult<Value> {
+    let a =
+        s.apps.list().into_iter().find(|a| a.manifest.id == id && a.manifest.mos.is_some()).ok_or((StatusCode::NOT_FOUND, "no MOS in this app".to_string()))?;
+    let dev = s.mos.app(id);
+    let st = dev.status();
+    let at = crate::auth::host(headers).map(str::to_string);
+    let plugin = a.manifest.mos.as_ref().and_then(|m| m.plugin.clone());
+    let set = dev.settings();
+    let url = plugin.map(|p| {
+        let base = s.config.load().app_url_at(id, a.manifest.port, at.as_deref()).trim_end_matches('/').to_string();
+        let sep = if p.contains('?') { '&' } else { '?' };
+        format!("{base}{p}{sep}mosID={}", set.mos_id)
+    });
+    Ok(json!({
+        "inCore": s.mos.in_core(id),
+        "settings": set,
+        "status": {"state": dev_state(&dev), "connections": st.connections, "lastMessage": st.last_message, "lastMessageAt": st.last_message_at,
+            "error": st.error, "report": st.report},
+        "runningOrders": dev.running_orders().len(),
+        "url": url,
+    }))
+}
+
+async fn app_read(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    Ok(Json(app_view(&s, &id, &headers).await?))
+}
+
+async fn app_write(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(b): Json<AppMosBody>,
+) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    if !app_has_mos(&s, &id) {
+        return Err((StatusCode::NOT_FOUND, "no MOS in this app".into()));
+    }
+    if let Some(set) = b.settings.as_ref().filter(|x| x.enabled) {
+        ports_free(&s, Some(&id), set).map_err(bad)?;
+    }
+    let s2 = s.clone();
+    let id2 = id.clone();
+    blocking(move || -> Result<(), String> {
+        if let Some(on) = b.in_core {
+            s2.mos.set_in_core(&id2, on)?;
+        }
+        if let Some(set) = b.settings {
+            s2.mos.app(&id2).set_settings(set)?;
+        }
+        Ok(())
+    })
+    .await?
+    .map_err(bad)?;
+    apply(&s).await;
+    tracing::info!("MOS of {id} changed by {}", me.username);
+    Ok(Json(app_view(&s, &id, &headers).await?))
 }
 
 #[derive(Deserialize)]
@@ -1086,12 +1326,16 @@ async fn stat(
     if b.ro_id.trim().is_empty() || b.item_id.trim().is_empty() {
         return Err(bad("roId and itemId are needed"));
     }
+    // Un conducteur de l'appareil propre d'une appli : `@<appli>/<roID>`.
+    let (dev, ro_id) = match b.ro_id.strip_prefix('@').and_then(|r| r.split_once('/')) {
+        Some((app, ro)) if s.mos.apps.lock().unwrap().contains_key(app) => (s.mos.app(app), ro.to_string()),
+        _ => (s.mos.clone(), b.ro_id.clone()),
+    };
     // L'objet et la voie de l'élément s'ils ne sont pas donnés.
     let (mut obj, mut channel) = (b.obj_id, b.channel);
     if obj.is_empty() || channel.is_empty() {
-        let ros = s.mos.ros.lock().unwrap();
-        let found =
-            ros.get(&b.ro_id).and_then(|ro| ro.stories.iter().find(|st| st.id == b.story_id)).and_then(|st| st.items.iter().find(|i| i.id == b.item_id));
+        let ros = dev.ros.lock().unwrap();
+        let found = ros.get(&ro_id).and_then(|ro| ro.stories.iter().find(|st| st.id == b.story_id)).and_then(|st| st.items.iter().find(|i| i.id == b.item_id));
         if let Some(i) = found {
             if obj.is_empty() {
                 obj = i.obj_id.clone();
@@ -1102,7 +1346,7 @@ async fn stat(
         }
     }
     // Gardé jusqu'à ce que la rédaction l'ait reçu ; le même état, déjà reçu, n'est pas redit.
-    let queued = s.mos.put_stat((b.ro_id, b.story_id, b.item_id), obj, channel, status);
+    let queued = dev.put_stat((ro_id, b.story_id, b.item_id), obj, channel, status);
     Ok((StatusCode::ACCEPTED, Json(json!({"queued": queued}))))
 }
 
@@ -1293,6 +1537,27 @@ mod tests {
         assert!(r.contains("<mosObj><objID>cut/b</objID>") && !r.contains("mosListAll"));
         let r = handle(&mos, &msg("<mosReqObj><objID>zz</objID></mosReqObj>"), &objs).unwrap();
         assert!(r.contains("NACK"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn mos_own_device_of_an_app() {
+        let d = dir();
+        let core = Mos::new(&d);
+        let own = core.app("graphics");
+        own.set_settings(MosSettings { enabled: true, mos_id: "gfx.other".into(), ..own.settings() }).unwrap();
+        handle(&own, &msg(&proto::tests_ro()).replace("strata.mos", "gfx.other"), &Vec::new).unwrap();
+        let v = for_app(&core, Some(&own));
+        let ros = v["runningOrders"].as_array().unwrap();
+        assert_eq!(ros.len(), 1);
+        assert_eq!(ros[0]["id"], "@graphics/RO-1");
+        assert!(v["enabled"].as_bool().unwrap());
+        // Hors du MOS du Core : seulement son appareil.
+        handle(&core, &msg(&proto::tests_ro()), &Vec::new).unwrap();
+        assert_eq!(for_app(&core, Some(&own))["runningOrders"].as_array().unwrap().len(), 2);
+        core.set_in_core("graphics", false).unwrap();
+        assert_eq!(for_app(&core, Some(&own))["runningOrders"].as_array().unwrap().len(), 1);
+        assert!(!Mos::new(&d).in_core("graphics"));
         let _ = std::fs::remove_dir_all(d);
     }
 

@@ -607,6 +607,13 @@ GET $STRATA_CORE_URL/api/mos/running-orders
   répond le tout, ou `{"rev": 42, "unchanged": true}` : on la relance aussitôt (attente longue).
 - Tous les éléments sont donnés, ceux des autres appareils aussi : l'appli garde les siens
   (`mosId` égal à `mosId` de la réponse, ou son préfixe dans `objId`, ou son schéma).
+- Avec `X-Strata-App` : les conducteurs du Core si l'appli est dans son MOS (*MOS › Connecteurs*,
+  oui par défaut), et ceux de **son appareil propre** (*Réglages › <appli> › MOS* : son MOS ID,
+  ses ports, sa rédaction externe), d'id `@<appli>/<roID>`, leurs éléments à son MOS ID donnés
+  au `mosId` de la réponse. `enabled` : l'un ou l'autre est allumé. L'état d'un élément d'un de
+  ces conducteurs (`roId` `@<appli>/…`) part vers la rédaction de cet appareil. Le plugin HTML5
+  ouvert par une autre rédaction reçoit `?mosID=<son MOS ID>` à son adresse (`GET
+  /api/mos/apps/<appli>`, `url`).
 - `payload` : le XML intérieur de `mosPayload` ; `xml` : l'élément `<item>` complet tel que la
   rédaction l'a envoyé (l'appli y lit ce qu'elle veut).
 - Les conducteurs sont gardés dans `<données du Core>/mos/` et survivent aux redémarrages ;
@@ -816,13 +823,17 @@ name = "Destinations"
 ```
 
 Les destinations se règlent dans le Core : les flux réseau (adresse, clé, encodage ; Destinations ›
-Flux réseau), les sorties NDI (Destinations › NDI) et les sorties des cartes SDI (un connecteur en
-sortie). L'onglet Accès de l'appli dit lesquelles elle peut utiliser. Leur `kind` : `stream`,
-`ndi` (id `ndi:<id>`) ou `sdi` (id `sdi:<carte>/<n>`) ; une sortie NDI ou SDI n'a ni adresse ni clé,
-le Core y envoie le flux donné tel quel, et l'arrêt la rend (elle n'envoie plus rien). Une sortie NDI
-ou SDI dans les Accès d'une appli lui est réservée : une seule appli à la fois, et le Core ne laisse
-plus y choisir une source (`heldBy` : `[{id, name}]` dans les vues des sorties et des destinations).
-Depuis la machine :
+Flux réseau), les sorties NDI (Destinations › NDI), les sorties des cartes SDI (un connecteur en
+sortie) et les flux ST 2110 envoyés (Flux › 2110 › Senders, ceux qui ont une vidéo ; IPMX compris).
+L'onglet Accès de l'appli dit lesquelles elle peut utiliser. Leur `kind` : `stream`, `ndi` (id
+`ndi:<id>`), `sdi` (id `sdi:<carte>/<n>`) ou `2110` (id `2110:<flux>`, le `group` de ses essences,
+sinon l'id de sa vidéo). Une sortie NDI, SDI ou ST 2110 n'a ni adresse ni clé pour l'appli : le Core
+y envoie le flux donné tel quel (en ST 2110, toutes les essences du flux : l'image, ses sons
+`<source>/audio`, comme une source choisie pour lui dans le Core), et l'arrêt la rend (une sortie
+NDI ou SDI n'envoie plus rien ; un flux ST 2110 envoie de nouveau son flux `2110/<id>`, du noir et du
+silence quand personne ne l'écrit). Une sortie NDI, SDI ou ST 2110 dans les Accès d'une appli lui est
+réservée : une seule appli à la fois, et le Core ne laisse plus y choisir une source (`heldBy` :
+`[{id, name}]` dans les vues des sorties, des flux envoyés et des destinations). Depuis la machine :
 
 ```
 GET  $STRATA_CORE_URL/api/apps/<id>/destinations
@@ -837,7 +848,8 @@ clé réglée dans le Core (une clé donnée à chaque live).
 `alpha` (facultatif) : la key de l'image, un flux MXL v210 écrit par l'appli au même grain que
 `source` (alpha en luma, plage légale). Quand la destination la prend (`alpha: true`) : une sortie
 NDI l'envoie en alpha (UYVA) ; une sortie SDI l'envoie sur le connecteur suivant (fill + key pour
-un keyer externe), les deux sorties envoyant toujours la même image. Ignorée sinon.
+un keyer externe), les deux sorties envoyant toujours la même image. Ignorée sinon : un flux ST 2110
+(`alpha: false`) n'envoie que l'image, sans key.
 
 ### Ses réglages propres : `settings`
 
@@ -864,10 +876,11 @@ tableau d'objets), `sets` (des ensembles nommés qui cochent chacun leurs choix 
 label, group}]`, la valeur est `[{"name": "Régie A", "items": ["graphics/pgm-a"]}]`). Un champ avec
 `space` est montré avec cet espace dans Stockage (la conservation), pas dans sa section.
 
-Une section avec `place` n'est pas un onglet de l'appli : le Core la montre dans *Réglages ›
-Rédaction*, avec ce que les autres règlent sur le même sujet. `"newsroom/connectors"` :
-l'onglet Connecteurs (sur la ligne de l'appli si elle a un `[mos]`, sinon dans ses cartes) ;
-`"newsroom/rooms"` : l'onglet Régies ; `"newsroom/protocol"` : l'onglet Protocole. Les valeurs
+Une section avec `place` n'est pas un onglet de l'appli : le Core la montre ailleurs, avec ce que
+les autres règlent sur le même sujet. `"newsroom/connectors"` : *Production › MOS › Connecteurs*
+(sur la ligne de l'appli si elle a un `[mos]`, sinon dans ses cartes) ; `"newsroom/protocol"` :
+*MOS › Externes* ; `"newsroom/rooms"` : *Production › Régies* ; `"app/mos"` : l'onglet MOS de
+l'appli (avec son appareil propre). Les valeurs
 restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 

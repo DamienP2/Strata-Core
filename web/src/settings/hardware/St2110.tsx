@@ -18,7 +18,7 @@ import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { FlowCard, FlowGrid, FlowLine } from '../FlowCard';
 import { RxDiag } from './RxDiag';
-import { DestUse, type SourceChoice } from './Dest';
+import { DestUse, type Holder, type SourceChoice } from './Dest';
 import { SourceSwitch, useSource } from '../SourceIdentity';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
@@ -46,7 +46,7 @@ interface FlowIo {
 }
 
 interface FlowsState {
-  flows: { id: string; io?: FlowIo | null; sending?: boolean; appName?: string | null }[];
+  flows: { id: string; io?: FlowIo | null; sending?: boolean; appName?: string | null; heldBy?: Holder[] }[];
   io?: { active: boolean; problem?: string | null };
   /** La révision des réglages : change quand NMOS (ou un autre) les écrit. */
   revision?: string;
@@ -277,7 +277,7 @@ function GroupCard({
   house: string;
   ioOf: (id: string) => FlowIo | null;
   /** Un flux envoyé : l'appli qui écrit son flux MXL. */
-  senderOf: (id: string) => { sending?: boolean; appName?: string | null } | undefined;
+  senderOf: (id: string) => { sending?: boolean; appName?: string | null; heldBy?: Holder[] } | undefined;
   /** Un flux envoyé : les flux du serveur qu'il peut envoyer à la place de celui d'une appli. */
   sources: SourceChoice[];
   nmosOn: boolean;
@@ -325,6 +325,8 @@ function GroupCard({
   const sender = input ? undefined : senderOf(video?.id ?? head.id);
   // Envoyé : le flux d'une appli, ou un flux du serveur choisi ici (comme une sortie SDI).
   const feed = flows.find((f) => f.feed)?.feed ?? '';
+  // Réservé par les Accès d'une appli : elle seule le lance et l'arrête.
+  const held = sender?.heldBy ?? [];
   const [picking, setPicking] = useState(false);
   const setFeed = async (source: string) => {
     try {
@@ -383,7 +385,7 @@ function GroupCard({
         <>
           <DestUse
             mode={feed || picking ? 'source' : 'app'}
-            held={[]}
+            held={held}
             onMode={(m) => {
               setPicking(m === 'source');
               if (m === 'app' && feed) void setFeed('');
@@ -395,7 +397,7 @@ function GroupCard({
               void setFeed(v);
             }}
           />
-          {!feed && !picking && <FlowLine label={t('Sends')}>{sender?.sending ? sender.appName || t('an app') : t('Black and silence')}</FlowLine>}
+          {!feed && !picking && !held.length && <FlowLine label={t('Sends')}>{sender?.sending ? sender.appName || t('an app') : t('Black and silence')}</FlowLine>}
         </>
       )}
       <div className="core-ess-lines">

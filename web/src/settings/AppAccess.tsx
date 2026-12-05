@@ -5,7 +5,7 @@
 //   de stockage et les destinations du Core qu'elle peut utiliser, et ses limites.
 import { plainName } from '../icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Cable, Cast, Cog, Copy, HardDrive, Lock, Radio, Users } from 'lucide-react';
+import { Cable, Cast, Cog, Copy, HardDrive, Lock, Radio, Users, Waves } from 'lucide-react';
 import { Badge, Card, Dropdown, Empty, NumberField, SaveBar, Switch, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -379,14 +379,15 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
             <Empty icon={Cast} text={t('No destination')} />
           ) : (
             view.outputs.map((o) => {
-              // Une sortie NDI ou SDI n'est pilotée que par une appli : prise par une autre, grisée.
-              const other = o.kind !== 'stream' ? (o.heldBy ?? []).filter((h) => h.id !== id) : [];
+              // Une sortie NDI, SDI ou ST 2110 n'est pilotée que par une appli : prise par une autre, grisée.
+              const kind: string = o.kind ?? 'stream';
+              const other = kind !== 'stream' ? (o.heldBy ?? []).filter((h) => h.id !== id) : [];
               return (
                 <label key={o.id} className={other.length ? 'acc-line off' : 'acc-line'} title={other.length ? t('Reserved for {app}', { app: other.map((h) => plainName(h.name)).join(', ') }) : undefined}>
                   <span className="acc-dest">
-                    {o.kind === 'ndi' ? <Radio size={15} /> : o.kind === 'sdi' ? <Cable size={15} /> : <Cast size={15} />}
+                    {kind === 'ndi' ? <Radio size={15} /> : kind === 'sdi' ? <Cable size={15} /> : kind === '2110' ? <Waves size={15} /> : <Cast size={15} />}
                     <b>{o.name}</b>
-                    <small className="st-mono st-muted">{o.kind === 'ndi' ? 'NDI' : o.kind === 'sdi' ? t('SDI output') : o.url}</small>
+                    <small className="st-mono st-muted">{kind === 'ndi' ? 'NDI' : kind === 'sdi' ? t('SDI output') : kind === '2110' ? 'ST 2110' : o.url}</small>
                     {other.length > 0 && (
                       <Badge>
                         <Lock size={11} /> {t('Reserved for {app}', { app: other.map((h) => plainName(h.name)).join(', ') })}

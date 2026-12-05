@@ -1,21 +1,37 @@
 /* Les pages du Core qui n'ont pas leur place dans @strata/ui. Jetons uniquement. */
 .core-empty { height: 220px; display: flex; }
-.core-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-.core-libcard { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; }
-.core-libcard-h { display: flex; align-items: center; gap: 12px; padding: 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 14px 14px 0 0; }
-.core-libcard-h:hover { background: var(--panel-2); }
-.core-libcard-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.core-libcard-name strong { font-size: 14.5px; }
-.core-libcard-f { display: flex; align-items: center; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
-.core-libcard-f .st-switch { font-size: 12.5px; }
+.core-lib-search { width: 220px; }
+.core-lib-jobs { margin-bottom: 14px; }
+.core-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.core-lib-card { position: relative; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.core-lib-top { display: flex; align-items: center; gap: 8px; padding: 14px 10px 12px 14px; }
+.core-lib-id { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.core-lib-id { cursor: pointer; }
+button.core-lib-id:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.core-lib-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.core-lib-name strong { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-lib-ver { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-family: var(--mono); font-size: var(--fs-12); color: var(--text-3); min-width: 0; }
+.core-lib-ver .st-badge { font-family: var(--mono); }
+.core-lib-desc { font-size: var(--fs-12); color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.core-lib-bot { display: flex; align-items: center; gap: 8px; min-height: 48px; margin-top: auto; padding: 8px 14px; border-top: 1px solid var(--line); }
+.core-lib-bot .st-switch { font-size: 12.5px; }
+.core-lib-why { min-width: 0; font-size: var(--fs-12); color: var(--text-3); }
+.core-lib-err { display: flex; align-items: center; gap: 8px; padding: 0 10px 10px 14px; font-size: var(--fs-12); color: var(--t-red); }
+.core-lib-err > span { flex: 1; min-width: 0; }
+.core-lib-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--panel-3); overflow: hidden; }
+.core-lib-bar > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.core-lib-bar.busy > span { width: 30%; animation: core-busy 1.2s ease-in-out infinite; }
+.core-lib-sec { margin: 26px 0 10px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.core-lib-card.off .core-lib-name strong { color: var(--text-2); }
+@media (max-width: 640px) { .core-lib-grid { grid-template-columns: 1fr; } .core-lib-search { width: 100%; } }
 .core-app-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-2); flex: none; }
 .core-app-icon.big { width: 56px; height: 56px; border-radius: 14px; }
-.core-libcard.off .core-app-icon, .core-app-icon.off { background: var(--panel-3); color: var(--text-3); }
+.core-lib-card.off .core-app-icon, .core-app-icon.off { background: var(--panel-3); color: var(--text-3); }
 /* Le logo d'un plugin : il remplit la pastille qui le porte (tuile, lanceur, fiche), sans son fond. */
 .core-logo { display: block; flex: none; border-radius: 22%; }
 .st-tile-icon:has(> .core-logo), .st-launcher-icon:has(> .core-logo), .core-app-icon:has(> .core-logo) { background: none; }
 :is(.st-tile-icon, .st-launcher-icon, .core-app-icon) > .core-logo { width: 100%; height: 100%; }
-.st-tile.off .core-logo, .core-libcard.off .core-logo, .core-app-icon.off > .core-logo { filter: grayscale(1); opacity: 0.55; }
+.st-tile.off .core-logo, .core-lib-card.off .core-logo, .core-app-icon.off > .core-logo { filter: grayscale(1); opacity: 0.55; }
 .core-apphead { display: flex; align-items: center; gap: 14px; }
 .core-apphead h1 { margin: 0; font-size: 22px; font-weight: 800; }
 .core-apphead p { margin: 4px 0 0; }
@@ -314,15 +330,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-grow { flex: 1; }
 
 /* Bibliothèque › applis Strata */
-.core-catalog { display: flex; flex-direction: column; }
-.core-catalog-item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
-.core-catalog-item:first-child { border-top: 0; }
-.core-catalog-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.core-catalog-text > span { font-size: var(--fs-12, 12px); overflow: hidden; text-overflow: ellipsis; }
-.core-catalog-repo { font-size: 11px; }
-.core-catalog-state { flex: none; display: flex; justify-content: flex-end; max-width: 45%; text-align: right; }
-.core-catalog-why { font-size: var(--fs-12, 12px); }
-@media (max-width: 640px) { .core-catalog-item { flex-wrap: wrap; } .core-catalog-state { max-width: none; width: 100%; justify-content: flex-start; padding-left: 48px; } }
 
 /* Matériel › ST 2110 : un flux, ses essences */
 .core-2110-status { display: flex; gap: 8px; flex-wrap: wrap; margin: -8px 0 14px; }
@@ -1086,42 +1093,26 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-upd-hero { display: flex; align-items: center; gap: 14px; padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .core-upd-hero-ico { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); }
 .core-upd-hero.ok .core-upd-hero-ico { background: color-mix(in srgb, var(--pvw) 16%, transparent); color: var(--pvw); }
-.core-upd-hero.newer { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .core-upd-hero.newer .core-upd-hero-ico, .core-upd-hero.busy .core-upd-hero-ico { background: var(--accent-soft); color: var(--accent); }
 .core-upd-hero.bad .core-upd-hero-ico { background: color-mix(in srgb, var(--live) 16%, transparent); color: var(--live); }
 .core-upd-hero-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.core-upd-hero-text b { font-size: var(--fs-15); font-weight: 600; }
+.core-upd-hero-text b { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--fs-15); font-weight: 600; }
 .core-upd-hero-text span { font-size: var(--fs-12); color: var(--text-2); }
 .core-upd-daily { padding-left: 14px; border-left: 1px solid var(--line); }
-.core-upd-list { display: flex; flex-direction: column; }
-.core-upd-head, .core-upd-row { display: grid; grid-template-columns: 36px minmax(0, 1.4fr) minmax(0, 1fr) 200px 140px; align-items: center; gap: 12px; }
-.core-upd-head { padding: 0 12px 8px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); }
-.core-upd-row { padding: 12px; border-bottom: 1px solid var(--line); }
-.core-upd-row:last-child { border-bottom: 0; }
-.core-upd-row.core { background: color-mix(in srgb, var(--accent) 4%, transparent); }
-.core-upd-ico { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
-.core-upd-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.core-upd-id b { font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.core-upd-id span { font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-upd-vers { display: flex; align-items: center; gap: 8px; }
 .core-upd-v { font-family: var(--mono); font-size: var(--fs-12); padding: 3px 8px; border-radius: 6px; background: var(--panel-3); }
 .core-upd-v.next { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .core-upd-arrow { color: var(--text-3); }
-.core-upd-state .st-badge { display: inline-flex; align-items: center; gap: 4px; }
-.core-upd-wait { font-size: var(--fs-12); color: var(--text-3); }
-.core-upd-act { display: flex; justify-content: flex-end; }
-.core-upd-extra { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 6px; }
-.core-upd-extra:empty { display: none; }
-.core-upd-warn { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--warn); }
+.core-upd-warn { display: flex; align-items: center; gap: 6px; margin: -6px 0 16px; font-size: var(--fs-12); color: var(--warn); }
 .core-upd-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
-@media (max-width: 1000px) { .core-upd-grid { grid-template-columns: 1fr; } .core-upd-head, .core-upd-row { grid-template-columns: 36px minmax(0, 1fr) auto; } .core-upd-head span:nth-child(n+4), .core-upd-state { display: none; } }
+@media (max-width: 1000px) { .core-upd-grid { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .core-upd-hero { flex-wrap: wrap; } .core-upd-daily { padding-left: 0; border-left: 0; } }
 .core-upd-keys { display: flex; flex-direction: column; }
 .core-upd-key { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .core-upd-key:last-child { border-bottom: 0; }
 .core-upd-key > div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .core-upd-key > div span { font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-upd-drop { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 12px; margin: 4px 0 8px; border: 1px dashed var(--line-2); border-radius: 10px; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; }
-.core-upd-drop:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.core-upd-drop:hover:not(:disabled) { border-color: var(--text-3); color: var(--text); }
 .core-upd-drop b { color: var(--text); font-weight: 600; }
 .core-upd-drop span { font-size: var(--fs-12); font-family: var(--mono); }
 
@@ -1152,3 +1143,9 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .st-grid > .core-wide { grid-column: 1 / -1; }
 /* Une section de réglages qui est une page de l'appli. */
 .core-appframe { display: block; width: 100%; height: calc(100vh - 230px); min-height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+
+/* MOS : le nom d'un connecteur mène à son onglet MOS ; une adresse à copier. */
+.core-linkish { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.core-linkish:hover { text-decoration: underline; }
+.core-copyline { display: flex; gap: 6px; align-items: center; width: 100%; }
+.core-copyline input { flex: 1; min-width: 0; font-family: var(--st-mono, monospace); font-size: 12px; }

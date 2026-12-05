@@ -1,19 +1,19 @@
-// Les réglages du serveur (administrateurs), rangés par objet comme dans la maquette C : Ce serveur
-// (vue d'ensemble, nom et adresses, HTTPS), Applis (la Bibliothèque, puis une page par appli installée)
+// Les réglages du serveur (administrateurs), rangés par objet comme dans la maquette C : le serveur
+// (vue d'ensemble, nom et adresses, HTTPS), Production (Régies, MOS), Applis (la Bibliothèque, puis une page par appli installée)
 // et Personnes (Utilisateurs, Groupes, Annuaire). Les autres sections viendront avec leurs briques
 // Matériel (Cartes SDI, NDI, ST 2110, Réseau, GPU, Horloge) ; Santé (Ressources, Journal, Alertes, SNMP).
-import { Activity, Archive, BellRing, Cable, Clock, Earth, Rainbow, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, Newspaper, MonitorPlay, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
+import { Activity, Archive, BellRing, Cable, Clock, Earth, Rainbow, Gpu as GpuIcon, Server as ServersIcon, Network as SnmpIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, Newspaper, MonitorPlay, Clapperboard, Radio, ToggleRight, Users as UsersIcon, UsersRound, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { navigate } from '../router';
-import { Library, useApps } from './Library';
+import { Library, useApps, usePluginUpdates } from './Library';
 import { AppScope } from './AppScope';
 import { appIcon, plainName } from '../icons';
 import { Directory } from './Directory';
 import { Groups } from './Groups';
 import { Users } from './Users';
 import { Addresses, Https, Overview } from './Server';
-import { Updates } from './Updates';
+import { Updates, coreUpdateCount, type UpdatesInfo } from './Updates';
 import { Backups } from './Backups';
 import { StoragePage } from './Disks';
 import { Servers } from './Servers';
@@ -36,12 +36,13 @@ const ResourcesPage = lazy(() => import('./health/Resources').then((m) => ({ def
 const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: m.AlertsPage })));
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
-/** Les onglets de Rédaction (`/reglages/redaction/<onglet>`). */
-const MOS_TABS = ['connecteurs', 'regies', 'conducteurs', 'protocole'] as const;
-/** L'onglet de Rédaction laissé la dernière fois. */
+const RoomsPage = lazy(() => import('./Mos').then((m) => ({ default: m.RoomsPage })));
+/** Les onglets de MOS (`/reglages/mos/<onglet>`). */
+const MOS_TABS = ['connecteurs', 'externes'] as const;
+/** L'onglet de MOS laissé la dernière fois. */
 const mosPath = () => {
   const last = recall('mos', '');
-  return `/reglages/redaction/${(MOS_TABS as readonly string[]).includes(last) ? last : 'connecteurs'}`;
+  return `/reglages/mos/${(MOS_TABS as readonly string[]).includes(last) ? last : 'connecteurs'}`;
 };
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
@@ -54,9 +55,10 @@ export function Settings({ path }: { path: string }) {
   const [pending, setPending] = useState(0);
   // Les problèmes en cours (Santé › Alertes).
   const [problems, setProblems] = useState(0);
+  const pluginUpdates = usePluginUpdates(path);
   useEffect(() => {
-    api<{ count: number }>('GET', '/api/updates')
-      .then((u) => setPending(u.count))
+    api<UpdatesInfo>('GET', '/api/updates')
+      .then((u) => setPending(coreUpdateCount(u)))
       .catch(() => {});
     api<{ active: unknown[] }>('GET', '/api/health/alerts')
       .then((a) => setProblems(a.active.length))
@@ -80,12 +82,11 @@ export function Settings({ path }: { path: string }) {
   useEffect(() => {
     if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
   }, [flowKind, flowTab]);
-  const mosTab = MOS_TABS.find((x) => path === `redaction/${x}`);
+  const mosTab = MOS_TABS.find((x) => path === `mos/${x}`);
   const fixed = isFixed(path);
   const nav = (
     <>
       <div>
-        <NavSection title={t('This server')} />
         <NavItem icon={LayoutDashboard} label={t('Overview')} on={path === 'serveur'} onClick={() => navigate('/reglages/serveur')} />
         <NavItem icon={Globe} label={t('Name and addresses')} on={path === 'adresses'} onClick={() => navigate('/reglages/adresses')} />
         <NavItem icon={Lock} label="HTTPS" on={path === 'https'} onClick={() => navigate('/reglages/https')} />
@@ -94,7 +95,11 @@ export function Settings({ path }: { path: string }) {
         <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending || undefined} />
         <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
         <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage' || path === 'disques'} onClick={() => navigate('/reglages/stockage')} />
-        <NavItem icon={Newspaper} label={t('Newsroom system')} on={path === 'redaction' || path.startsWith('redaction/')} onClick={() => navigate(mosPath())} />
+      </div>
+      <div>
+        <NavSection title={t('Production')} />
+        <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} />
+        <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate(mosPath())} />
       </div>
       <div>
         <NavSection title={t('Flows')} />
@@ -104,7 +109,7 @@ export function Settings({ path }: { path: string }) {
       </div>
       <div>
         <NavSection title={t('Apps')} />
-        <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={apps?.length} />
+        <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={pluginUpdates || undefined} />
         {(apps ?? []).map((a) => (
           <NavItem key={a.id} icon={appIcon(a.icon)} label={plainName(a.name)} on={appId === a.id} onClick={() => { const s = recall(`app.${a.id}`, ''); navigate(`/reglages/applis/${a.id}${s ? `/${s}` : ''}`); }} />
         ))}
@@ -163,8 +168,12 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'alertes') page = <AlertsPage onCount={setProblems} />;
   else if (path === 'snmp') page = <SnmpPage />;
   else if (mosTab) page = <MosPage tab={mosTab} />;
-  // Sans onglet (ou l'ancien lien « MOS ») : l'onglet laissé.
-  else if (path === 'mos' || path === 'redaction' || path.startsWith('redaction/')) redirect = mosPath();
+  else if (path === 'regies' || path === 'redaction/regies') {
+    if (path === 'regies') page = <RoomsPage />;
+    else redirect = '/reglages/regies';
+  }
+  // Sans onglet (ou un ancien lien « Rédaction ») : l'onglet laissé.
+  else if (path === 'mos' || path.startsWith('mos/') || path === 'redaction' || path.startsWith('redaction/')) redirect = mosPath();
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
   else if (path === 'stockage' || path === 'disques') page = <StoragePage />;
@@ -207,6 +216,6 @@ function Redirect({ to }: { to: string }) {
 
 /** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(flux|sources|destinations|redaction)(\/|$)/.test(path)) return true;
-  return ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  if (/^(flux|sources|destinations|redaction|mos)(\/|$)/.test(path)) return true;
+  return ['regies', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }
