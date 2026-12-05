@@ -1,6 +1,7 @@
 // Les réglages en deux niveaux : un sélecteur en tête du menu passe du Core (Réglages du serveur) à
 // une appli installée. Le menu d'une appli : ce qui est commun à toutes (Vue d'ensemble, Accès et
 // droits, Stockage), puis ses sections à elle (qu'elle décrit et que le Core affiche).
+import { useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
 import { appIcon } from '../icons';
@@ -41,6 +42,12 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
     ...own.map((x) => ({ id: x.id, label: x.name })),
   ];
+  // Un lien gardé vers une section rangée ailleurs depuis (Rédaction) : l'aperçu.
+  const lost = !!doc && !!view && section !== '' && !tabs.some((x) => x.id === section);
+  useEffect(() => {
+    if (lost) to('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lost]);
   const AIcon = appIcon(app.icon);
   const head = (
     <>

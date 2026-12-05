@@ -98,7 +98,8 @@ export interface ConfView {
 export interface SettingField {
   key: string;
   /** `sources` : une liste ordonnée de sources du Core (leurs clés). */
-  type: 'switch' | 'number' | 'select' | 'text' | 'secret' | 'sources' | 'list';
+  /** `sets` : des ensembles nommés de choix (`[{name, items}]`, les choix dans `options`). */
+  type: 'switch' | 'number' | 'select' | 'text' | 'secret' | 'sources' | 'list' | 'sets';
   label: string;
   hint?: string;
   value: unknown;
@@ -107,7 +108,7 @@ export interface SettingField {
   max?: number;
   step?: number;
   placeholder?: string;
-  options?: { value: string; label: string; sub?: string }[];
+  options?: { value: string; label: string; sub?: string; group?: string }[];
   /** Montré avec cet espace de stockage (Stockage), et pas dans sa section. */
   space?: string;
   /** `list` : les colonnes d'une ligne. */
@@ -132,6 +133,9 @@ interface SettingCard {
 export interface SettingSection {
   id: string;
   name: string;
+  /** Montrée ailleurs que dans la page de l'appli : `newsroom/connectors`, `newsroom/rooms`,
+   *  `newsroom/protocol` (Réglages › Rédaction). */
+  place?: string;
   icon?: string;
   description?: string;
   cards: SettingCard[];
@@ -156,9 +160,10 @@ const ICONS: Record<string, ComponentType<{ size?: number }>> = {
 };
 export const sectionIcon = (name?: string): ComponentType<{ size?: number }> => (name && ICONS[name]) || SlidersHorizontal;
 
-/** Les sections qui ont encore des champs une fois ceux des espaces de stockage mis à part. */
+/** Les sections qui ont encore des champs une fois ceux des espaces de stockage mis à part, et
+ *  celles montrées ailleurs (`place`) laissées de côté. */
 export const ownSections = (doc: SettingsDoc | null) =>
-  (doc?.sections ?? []).filter((s) => s.cards.some((c) => c.fields.some((f) => !f.space)));
+  (doc?.sections ?? []).filter((s) => !s.place && s.cards.some((c) => c.fields.some((f) => !f.space)));
 
 /** Ce que le Core règle pour l'appli, relu à la demande. */
 export function useConf(id: string) {
@@ -272,11 +277,57 @@ function ListField({ columns, value, onChange }: { columns: ListColumn[]; value:
   );
 }
 
+type NamedSet = { name: string; items: string[] };
+
+/** Des ensembles nommés (des régies…) : chacun coche ses choix parmi ceux proposés. */
+function SetsField({ options, value, onChange, placeholder }: { options: NonNullable<SettingField['options']>; value: NamedSet[]; onChange: (v: NamedSet[]) => void; placeholder?: string }) {
+  const groups = [...new Set(options.map((o) => o.group ?? ''))];
+  const set = (i: number, p: Partial<NamedSet>) => onChange(value.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  return (
+    <div className="core-sets">
+      {value.map((r, i) => (
+        <div key={i} className="core-set">
+          <div className="core-set-head">
+            <input value={r.name} placeholder={placeholder} onChange={(e) => set(i, { name: e.target.value })} />
+            <button type="button" className="st-icon-btn ghost" aria-label={t('Remove')} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+              ×
+            </button>
+          </div>
+          {groups.map((g) => (
+            <div key={g} className="core-set-line">
+              {g && <span className="st-muted">{g}</span>}
+              <div className="core-chips">
+                {options
+                  .filter((o) => (o.group ?? '') === g)
+                  .map((o) => {
+                    const on = r.items.includes(o.value);
+                    return (
+                      <button key={o.value} type="button" aria-pressed={on} className={`core-pick${on ? ' on' : ''}`} onClick={() => set(i, { items: on ? r.items.filter((x) => x !== o.value) : [...r.items, o.value] })}>
+                        {o.label}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
+      <div>
+        <button type="button" className="st-btn small ghost" onClick={() => onChange([...value, { name: '', items: [] }])}>
+          {t('+ Add')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Un réglage tel que l'appli l'a décrit. */
 function OwnField({ f, value, onChange, sources = [] }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; sources?: SourceRef[] }) {
   switch (f.type) {
     case 'list':
       return <ListField columns={f.columns ?? []} value={Array.isArray(value) ? (value as Row[]) : []} onChange={onChange} />;
+    case 'sets':
+      return <SetsField options={f.options ?? []} value={Array.isArray(value) ? (value as NamedSet[]) : []} onChange={onChange} placeholder={f.placeholder} />;
     case 'sources':
       return <SourcesField value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} sources={sources} />;
     case 'switch':
@@ -298,7 +349,7 @@ function OwnField({ f, value, onChange, sources = [] }: { f: SettingField; value
 }
 
 /** Un champ et son libellé (un interrupteur porte son libellé lui-même). */
-function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string; sources?: SourceRef[] }) {
+export function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string; sources?: SourceRef[] }) {
   const label = (
     <>
       {f.type === 'switch' ? '' : f.label}
@@ -306,7 +357,7 @@ function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingField; val
     </>
   );
   return (
-    <Field label={label} hint={f.hint} group={f.type === 'list'} className={f.type === 'list' ? 'core-wide' : undefined}>
+    <Field label={label} hint={f.hint} group={f.type === 'list' || f.type === 'sets'} className={f.type === 'list' || f.type === 'sets' ? 'core-wide' : undefined}>
       <OwnField f={f} value={value} onChange={onChange} sources={sources} />
     </Field>
   );

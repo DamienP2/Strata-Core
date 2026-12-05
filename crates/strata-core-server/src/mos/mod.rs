@@ -1,4 +1,4 @@
-//! Le service MOS (Réglages › Applis › MOS) : le serveur est un appareil MOS 2.8.5 face à la
+//! Le service MOS (Réglages › Applis › Rédaction) : le serveur est un appareil MOS 2.8.5 face à la
 //! rédaction (NRCS : Saga, iNews, ENPS, Octopus…), partagé par toutes les applis.
 //!
 //! - Port bas (10540) : `heartbeat`, `reqMachInfo`, et les objets des applis qui déclarent `[mos]`
@@ -586,6 +586,21 @@ fn mos_apps(s: &AppState) -> Vec<(crate::apps::Installed, bool)> {
         .collect()
 }
 
+/// Les canaux de chaque appli en marche, lus en parallèle.
+fn channels_by_app(apps: &[(crate::apps::Installed, bool)]) -> Vec<Vec<objects::Channel>> {
+    std::thread::scope(|sc| {
+        let jobs: Vec<_> = apps
+            .iter()
+            .map(|(a, on)| {
+                let path = a.manifest.mos.as_ref().and_then(|m| m.channels.clone()).filter(|_| *on);
+                let port = a.manifest.port;
+                sc.spawn(move || path.map(|p| objects::fetch_channels(port, &p)).unwrap_or_default())
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
+    })
+}
+
 /// Les objets de chaque appli (en parallèle) : `None` pour une appli arrêtée ou qui ne répond pas.
 fn objects_by_app(apps: &[(crate::apps::Installed, bool)]) -> Vec<Option<Vec<AppObject>>> {
     std::thread::scope(|sc| {
@@ -901,18 +916,7 @@ async fn device(
     let (plugins, connectors) = blocking(move || {
         let cfg = s2.config.load();
         let apps = mos_apps(&s2);
-        // Les canaux de chaque appli en marche, lus en parallèle.
-        let channels: Vec<Vec<objects::Channel>> = std::thread::scope(|sc| {
-            let jobs: Vec<_> = apps
-                .iter()
-                .map(|(a, on)| {
-                    let path = a.manifest.mos.as_ref().and_then(|m| m.channels.clone()).filter(|_| *on);
-                    let port = a.manifest.port;
-                    sc.spawn(move || path.map(|p| objects::fetch_channels(port, &p)).unwrap_or_default())
-                })
-                .collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
-        });
+        let channels = channels_by_app(&apps);
         let mut plugins = Vec::new();
         let mut connectors = Vec::new();
         for ((a, on), channels) in apps.iter().zip(channels) {
@@ -938,18 +942,33 @@ async fn device(
 async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
     let s2 = s.clone();
     let at = crate::auth::host(headers).map(str::to_string);
-    let apps = blocking(move || {
+    let (apps, placed) = blocking(move || {
         let apps = mos_apps(&s2);
         let counts = objects_by_app(&apps);
+        let channels = channels_by_app(&apps);
         let cfg = s2.config.load();
-        apps.iter()
+        let apps = apps
+            .iter()
             .zip(counts)
-            .map(|((a, _), objs)| {
-                let plugin = a.manifest.mos.as_ref().and_then(|m| m.plugin.clone());
+            .zip(channels)
+            .map(|(((a, on), objs), channels)| {
+                let m = a.manifest.mos.as_ref();
+                let plugin = m.and_then(|m| m.plugin.clone());
                 let url = plugin.as_ref().map(|p| format!("{}{p}", cfg.app_url_at(&a.manifest.id, a.manifest.port, at.as_deref()).trim_end_matches('/')));
-                json!({"id": a.manifest.id, "name": a.manifest.name, "objects": objs.map(|o| o.len()), "plugin": plugin, "url": url})
+                json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "kind": m.map(|m| m.kind.clone()), "running": on,
+                    "objects": objs.map(|o| o.len()), "channels": channels, "plugin": plugin, "url": url})
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        // Les applis en marche qui décrivent des réglages : certaines sections se montrent ici.
+        let running = s2.supervisor.running();
+        let placed: Vec<String> = s2
+            .apps
+            .list()
+            .into_iter()
+            .filter(|a| a.active && a.manifest.settings.is_some() && (a.manifest.run.is_none() || running.contains(&a.manifest.id)))
+            .map(|a| a.manifest.id)
+            .collect();
+        (apps, placed)
     })
     .await?;
     let st = s.mos.status();
@@ -964,7 +983,7 @@ async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
         .mos
         .running_orders()
         .iter()
-        .map(|r| json!({"id": r.id, "slug": r.slug, "stories": r.stories.len(), "items": r.items(), "updated": r.updated}))
+        .map(|r| json!({"id": r.id, "slug": r.slug, "room": r.room, "stories": r.stories.len(), "items": r.items(), "updated": r.updated}))
         .collect();
     Ok(json!({
         "settings": s.mos.settings(),
@@ -978,6 +997,7 @@ async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
         },
         "runningOrders": ros,
         "apps": apps,
+        "settingsOf": placed,
     }))
 }
 

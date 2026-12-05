@@ -36,6 +36,13 @@ const ResourcesPage = lazy(() => import('./health/Resources').then((m) => ({ def
 const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: m.AlertsPage })));
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
+/** Les onglets de Rédaction (`/reglages/redaction/<onglet>`). */
+const MOS_TABS = ['connecteurs', 'regies', 'conducteurs', 'protocole'] as const;
+/** L'onglet de Rédaction laissé la dernière fois. */
+const mosPath = () => {
+  const last = recall('mos', '');
+  return `/reglages/redaction/${(MOS_TABS as readonly string[]).includes(last) ? last : 'connecteurs'}`;
+};
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
 import { recall, remember } from '../remember';
@@ -73,6 +80,7 @@ export function Settings({ path }: { path: string }) {
   useEffect(() => {
     if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
   }, [flowKind, flowTab]);
+  const mosTab = MOS_TABS.find((x) => path === `redaction/${x}`);
   const fixed = isFixed(path);
   const nav = (
     <>
@@ -96,7 +104,7 @@ export function Settings({ path }: { path: string }) {
       <div>
         <NavSection title={t('Apps')} />
         <NavItem icon={LayoutGrid} label={t('Library')} on={!appId && !fixed} onClick={() => navigate('/reglages/bibliotheque')} count={apps?.length} />
-        <NavItem icon={Newspaper} label="MOS" on={path === 'mos'} onClick={() => navigate('/reglages/mos')} />
+        <NavItem icon={Newspaper} label={t('Newsroom system')} on={path === 'redaction' || path.startsWith('redaction/')} onClick={() => navigate(mosPath())} />
         {(apps ?? []).map((a) => (
           <NavItem key={a.id} icon={appIcon(a.icon)} label={a.name} on={appId === a.id} onClick={() => { const s = recall(`app.${a.id}`, ''); navigate(`/reglages/applis/${a.id}${s ? `/${s}` : ''}`); }} />
         ))}
@@ -154,7 +162,9 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'journal') page = <JournalPage />;
   else if (path === 'alertes') page = <AlertsPage onCount={setProblems} />;
   else if (path === 'snmp') page = <SnmpPage />;
-  else if (path === 'mos') page = <MosPage />;
+  else if (mosTab) page = <MosPage tab={mosTab} />;
+  // Sans onglet (ou l'ancien lien « MOS ») : l'onglet laissé.
+  else if (path === 'mos' || path === 'redaction' || path.startsWith('redaction/')) redirect = mosPath();
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
   else if (path === 'stockage' || path === 'disques') page = <StoragePage />;
@@ -197,6 +207,6 @@ function Redirect({ to }: { to: string }) {
 
 /** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(flux|sources|destinations)(\/|$)/.test(path)) return true;
+  if (/^(flux|sources|destinations|redaction)(\/|$)/.test(path)) return true;
   return ['sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

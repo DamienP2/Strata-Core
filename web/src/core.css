@@ -1125,6 +1125,22 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .st-modal .core-line > .st-field-label { flex: 0 0 180px; }
 .st-modal .core-line > input, .st-modal .core-line > .st-num-field { flex: 0 1 360px; }
 .core-list-field { display: flex; flex-direction: column; gap: 6px; }
+.core-sets { display: flex; flex-direction: column; gap: 10px; }
+.core-set { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.core-set-head { display: flex; align-items: center; gap: 8px; }
+.core-set-head input { flex: 0 1 320px; min-width: 0; font-weight: 600; }
+.core-set-head .st-icon-btn { margin-left: auto; }
+.core-set-line { display: flex; align-items: center; gap: 12px; }
+.core-set-line > .st-muted { flex: 0 0 110px; font-size: var(--fs-12); }
+.core-pick { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--text-3); font: inherit; font-size: var(--fs-12); cursor: pointer; }
+.core-pick:hover { color: var(--text); }
+.core-pick.on { background: var(--accent); border-color: transparent; color: #fff; }
+.core-conn-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.core-conn tr.has-own td { border-bottom: 0; }
+.core-conn-own td { padding: 0 8px 10px 31px; }
+.core-conn-own .st-field { flex-direction: row; align-items: center; gap: 12px; }
+.core-conn-own .st-field-label { flex: 0 0 auto; }
+.core-conn-own :is(.st-dd-btn, input, .st-num-field) { flex: 0 1 320px; width: 320px; max-width: 100%; }
 .core-list-row { display: grid; gap: 8px; align-items: center; }
 .core-list-row input { min-width: 0; }
 .core-list-row.head span { font-size: 11.5px; color: var(--text-3); }

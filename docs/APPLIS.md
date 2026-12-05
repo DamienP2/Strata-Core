@@ -549,7 +549,8 @@ POST $STRATA_CORE_URL/api/health/alerts/app
 Le Core est **l'appareil MOS** (2.8.5, profils 0 à 2) du serveur face à la rédaction (NRCS :
 Saga, iNews, ENPS, Octopus…) : il écoute les ports MOS, garde les conducteurs et répond à la
 rédaction. Les applis n'écoutent aucun port MOS : elles donnent leurs objets, lisent les
-conducteurs et disent l'état de leurs éléments. Réglages : *Réglages › Applis › MOS*.
+conducteurs et disent l'état de leurs éléments. Réglages : *Réglages › Applis › Rédaction*
+(Connecteurs, Régies, Conducteurs, Protocole).
 
 ```toml
 [mos]
@@ -858,8 +859,15 @@ langue).
 Types : `switch`, `number` (`min`, `max`, `step`, `unit`), `select` (`options`), `text`, `secret`
 (`placeholder`), `sources` (une liste ordonnée de clés de sources du Core), `list` (des lignes de même
 forme : `columns: [{key, label, type: "text"|"number"|"switch"|"select" (`options`), placeholder, width}]`, la valeur est un
-tableau d'objets). Un champ avec `space` est montré avec cet espace dans Stockage (la conservation),
-pas dans sa section. Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
+tableau d'objets), `sets` (des ensembles nommés qui cochent chacun leurs choix : `options: [{value,
+label, group}]`, la valeur est `[{"name": "Régie A", "items": ["graphics/pgm-a"]}]`). Un champ avec
+`space` est montré avec cet espace dans Stockage (la conservation), pas dans sa section.
+
+Une section avec `place` n'est pas un onglet de l'appli : le Core la montre dans *Réglages ›
+Applis › Rédaction*, avec ce que les autres règlent sur le même sujet. `"newsroom/connectors"` :
+l'onglet Connecteurs (sur la ligne de l'appli si elle a un `[mos]`, sinon dans ses cartes) ;
+`"newsroom/rooms"` : l'onglet Régies ; `"newsroom/protocol"` : l'onglet Protocole. Les valeurs
+restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 
 `PUT` reçoit `{"values": {"<key>": <valeur>, …}}` (seulement les champs changés) et renvoie le
