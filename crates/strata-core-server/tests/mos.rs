@@ -121,6 +121,19 @@ async fn mos_item_state_from_the_apps() {
 }
 
 #[tokio::test]
+async fn mos_device_for_a_newsroom_of_this_server() {
+    let srv = server();
+    let (st, _, _) = call(&srv.remote, "GET", "/api/mos/device", NAMED, None, None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "only the apps of this server");
+    let (st, _, v) = call(&srv.local, "GET", "/api/mos/device?at=newsroom.example.org", LOCAL, None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!((v["mosId"].as_str(), v["lowerPort"].as_u64(), v["upperPort"].as_u64()), (Some("strata.mos"), Some(10540), Some(10541)));
+    assert_eq!(v["plugins"], json!([]), "no app with a MOS plugin");
+    let (st, _, _) = call(&srv.local, "GET", "/api/mos/device?at=a%20b", LOCAL, None, None).await;
+    assert_eq!(st, StatusCode::OK, "a strange address is left out");
+}
+
+#[tokio::test]
 async fn mos_settings_for_administrators() {
     let srv = server();
     // Une appli qui déclare [mos] (arrêtée : ses objets ne se comptent pas).

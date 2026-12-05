@@ -619,6 +619,18 @@ POST $STRATA_CORE_URL/api/mos/stat
   envoyé. L'appli dit `READY` / `NOT READY` quand elle reçoit un conducteur (une fois par
   élément), `PLAY` / `STOP` quand un élément passe à l'antenne ou en sort.
 
+**Pour une rédaction de ce serveur** (Strata Newsroom), depuis la machine :
+
+```
+GET $STRATA_CORE_URL/api/mos/device?at=<X-Forwarded-Host de la requête de la personne>
+→ {"enabled": true, "mosId": "strata.mos", "lowerPort": 10540, "upperPort": 10541,
+   "plugins": [{"id": "graphics", "name": "Strata Graphics", "icon": "layers",
+                "url": "https://graphics.strata01.regie.fr/mos/plugin", "running": true}]}
+```
+
+La rédaction parle MOS au Core comme à tout appareil (127.0.0.1, ports donnés) ; `plugins` : les
+plugins HTML5 des applis (`[mos] plugin`), à l'adresse où la personne les ouvre (`at`).
+
 ## Qui voit l'appli dans le cockpit
 
 Avec `access = "/strata/access"` dans la fiche, le Core demande à l'appli, pour chaque personne qui
@@ -779,7 +791,9 @@ langue).
 ```
 
 Types : `switch`, `number` (`min`, `max`, `step`, `unit`), `select` (`options`), `text`, `secret`
-(`placeholder`), `sources` (une liste ordonnée de clés de sources du Core). Un champ avec `space` est montré avec cet espace dans Stockage (la conservation),
+(`placeholder`), `sources` (une liste ordonnée de clés de sources du Core), `list` (des lignes de même
+forme : `columns: [{key, label, type: "text"|"number"|"switch", placeholder, width}]`, la valeur est un
+tableau d'objets). Un champ avec `space` est montré avec cet espace dans Stockage (la conservation),
 pas dans sa section. Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 

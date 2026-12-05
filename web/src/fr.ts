@@ -1713,6 +1713,7 @@ export const fr: Record<string, string> = {
   'No network destination yet: add one in Destinations › Network streams.': 'Pas encore de destination réseau\u00a0: ajoutez-en une dans Destinations › Flux réseau.',
   Usable: 'Utilisable',
   '+ Add a source': '+ Ajouter une source',
+  '+ Add': '+ Ajouter',
   lines: 'lignes',
   '0: no limit.': '0 : pas de limite.',
   '0: no limit. Beyond it, what is started by hand is refused.': '0 : pas de limite. Au-delà, ce qu\u2019on lance à la main est refusé.',

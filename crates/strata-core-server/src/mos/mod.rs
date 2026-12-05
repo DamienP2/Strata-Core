@@ -640,7 +640,47 @@ async fn send_loop(weak: Weak<AppState>, set: MosSettings, mut rx: mpsc::Unbound
 // ---------- Les routes ----------
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/mos", get(read).put(write)).route("/api/mos/running-orders", get(running_orders)).route("/api/mos/stat", post(stat))
+    Router::new()
+        .route("/api/mos", get(read).put(write))
+        .route("/api/mos/running-orders", get(running_orders))
+        .route("/api/mos/stat", post(stat))
+        .route("/api/mos/device", get(device))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct DeviceQ {
+    /// L'adresse par laquelle la personne arrive sur l'appli qui demande (son `X-Forwarded-Host`) :
+    /// les adresses des plugins HTML5 sont données pour elle.
+    at: Option<String>,
+}
+
+/// Pour une rédaction de ce serveur (Strata Newsroom) : l'appareil MOS du Core (son MOS ID, ses
+/// ports) et les plugins HTML5 des applis, à l'adresse où la personne les ouvre.
+async fn device(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    Query(q): Query<DeviceQ>,
+) -> ApiResult<Json<Value>> {
+    app_or_admin(peer, &headers, user.is_some_and(|u| u.admin))?;
+    let at = q.at.filter(|h| !h.is_empty() && h.len() <= 260 && !h.contains(|c: char| c.is_whitespace() || "/?#@".contains(c)));
+    let s2 = s.clone();
+    let plugins = blocking(move || {
+        let cfg = s2.config.load();
+        mos_apps(&s2)
+            .into_iter()
+            .filter_map(|(a, on)| {
+                let p = a.manifest.mos.as_ref()?.plugin.clone()?;
+                let url = format!("{}{p}", cfg.app_url_at(&a.manifest.id, a.manifest.port, at.as_deref()).trim_end_matches('/'));
+                Some(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "url": url, "running": on}))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await?;
+    let set = s.mos.settings();
+    Ok(Json(json!({"enabled": set.enabled, "mosId": set.mos_id, "lowerPort": set.lower_port, "upperPort": set.upper_port, "plugins": plugins})))
 }
 
 /// Ce que montrent les réglages.

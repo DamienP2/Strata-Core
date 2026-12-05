@@ -98,7 +98,7 @@ export interface ConfView {
 export interface SettingField {
   key: string;
   /** `sources` : une liste ordonnée de sources du Core (leurs clés). */
-  type: 'switch' | 'number' | 'select' | 'text' | 'secret' | 'sources';
+  type: 'switch' | 'number' | 'select' | 'text' | 'secret' | 'sources' | 'list';
   label: string;
   hint?: string;
   value: unknown;
@@ -110,6 +110,16 @@ export interface SettingField {
   options?: { value: string; label: string; sub?: string }[];
   /** Montré avec cet espace de stockage (Stockage), et pas dans sa section. */
   space?: string;
+  /** `list` : les colonnes d'une ligne. */
+  columns?: ListColumn[];
+}
+interface ListColumn {
+  key: string;
+  label: string;
+  type?: 'text' | 'number' | 'switch';
+  placeholder?: string;
+  /** Largeur relative (1 par défaut). */
+  width?: number;
 }
 interface SettingCard {
   title: string;
@@ -216,9 +226,53 @@ function SourcesField({ value, onChange, sources }: { value: string[]; onChange:
   );
 }
 
+type Row = Record<string, unknown>;
+
+/** Des lignes de même forme (des appareils, des adresses…) : ajoutées, changées, retirées. */
+function ListField({ columns, value, onChange }: { columns: ListColumn[]; value: Row[]; onChange: (v: Row[]) => void }) {
+  const grid = { gridTemplateColumns: `${columns.map((c) => (c.type === 'switch' ? 'auto' : `${c.width ?? 1}fr`)).join(' ')} 28px` };
+  const blank = (): Row => Object.fromEntries(columns.map((c) => [c.key, c.type === 'switch' ? true : c.type === 'number' ? 0 : '']));
+  const set = (i: number, k: string, v: unknown) => onChange(value.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  return (
+    <div className="core-list-field">
+      {value.length > 0 && (
+        <div className="core-list-row head" style={grid}>
+          {columns.map((c) => (
+            <span key={c.key}>{c.label}</span>
+          ))}
+          <span />
+        </div>
+      )}
+      {value.map((r, i) => (
+        <div key={i} className="core-list-row" style={grid}>
+          {columns.map((c) =>
+            c.type === 'switch' ? (
+              <Switch key={c.key} checked={!!r[c.key]} onChange={(v) => set(i, c.key, v)} label="" />
+            ) : c.type === 'number' ? (
+              <input key={c.key} type="number" value={typeof r[c.key] === 'number' ? String(r[c.key]) : ''} placeholder={c.placeholder} onChange={(e) => set(i, c.key, e.target.value === '' ? 0 : Number(e.target.value))} />
+            ) : (
+              <input key={c.key} value={String(r[c.key] ?? '')} placeholder={c.placeholder} onChange={(e) => set(i, c.key, e.target.value)} />
+            ),
+          )}
+          <button type="button" className="st-icon-btn ghost" aria-label={t('Remove')} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+            ×
+          </button>
+        </div>
+      ))}
+      <div>
+        <button type="button" className="st-btn small ghost" onClick={() => onChange([...value, blank()])}>
+          {t('+ Add')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Un réglage tel que l'appli l'a décrit. */
 function OwnField({ f, value, onChange, sources = [] }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; sources?: SourceRef[] }) {
   switch (f.type) {
+    case 'list':
+      return <ListField columns={f.columns ?? []} value={Array.isArray(value) ? (value as Row[]) : []} onChange={onChange} />;
     case 'sources':
       return <SourcesField value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} sources={sources} />;
     case 'switch':
@@ -248,7 +302,7 @@ function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingField; val
     </>
   );
   return (
-    <Field label={label} hint={f.hint}>
+    <Field label={label} hint={f.hint} group={f.type === 'list'} className={f.type === 'list' ? 'core-wide' : undefined}>
       <OwnField f={f} value={value} onChange={onChange} sources={sources} />
     </Field>
   );

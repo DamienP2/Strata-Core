@@ -1124,3 +1124,8 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .st-modal .core-line { flex-direction: row; align-items: center; gap: 16px; }
 .st-modal .core-line > .st-field-label { flex: 0 0 180px; }
 .st-modal .core-line > input, .st-modal .core-line > .st-num-field { flex: 0 1 360px; }
+.core-list-field { display: flex; flex-direction: column; gap: 6px; }
+.core-list-row { display: grid; gap: 8px; align-items: center; }
+.core-list-row input { min-width: 0; }
+.core-list-row.head span { font-size: 11.5px; color: var(--text-3); }
+.st-grid > .core-wide { grid-column: 1 / -1; }
