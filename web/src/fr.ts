@@ -821,6 +821,8 @@ export const fr: Record<string, string> = {
   'Advanced': 'Avancé',
   'Choose the ports': 'Choisir les ports',
   'Flows': 'Flux',
+  Monitoring: 'Surveillance',
+  'Media throughput': 'Débit média',
   'Absent since': 'Absente depuis',
   'Connector layout': 'Disposition des connecteurs',
   'Drawn from the format the card detects: the card does not pass the analogue signal on.': 'Forme dessinée d’après le format détecté : la carte ne transmet pas le signal analogique.',

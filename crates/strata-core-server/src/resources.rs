@@ -319,8 +319,47 @@ async fn resources(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Api
     Ok(Json(v))
 }
 
+/// Les jauges de la barre du haut, à l'instant : processeurs et mémoire (%), le GPU le plus pris
+/// (%, aucun GPU : null), le débit des ports média (b/s ; sans port média vu du noyau : toutes les
+/// cartes physiques) et le nombre de problèmes en cours.
+async fn gauges(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let v = crate::api::blocking(move || {
+        let now = s2.resources.now();
+        let gpu = crate::hardware::gpu::detect()
+            .iter()
+            .filter_map(|g| g.usage.as_ref().map(|u| u.gpu))
+            .fold(None, |m: Option<f32>, x| Some(m.map_or(x, |m| m.max(x))));
+        let cfg = crate::hardware::HardwareConfig::load(&s2.data_dir);
+        let media: Vec<&str> = [cfg.network.media1.as_str(), cfg.network.media2.as_str()].into_iter().filter(|n| !n.is_empty()).collect();
+        let nics = crate::hardware::net::nics();
+        let (rx, tx, cap) = now.as_ref().map_or((0.0, 0.0, 0.0), |n| {
+            let mine: Vec<&Net> = n.nets.iter().filter(|x| media.contains(&x.name.as_str())).collect();
+            let list: Vec<&Net> =
+                if mine.is_empty() { n.nets.iter().filter(|x| !nics.iter().any(|c| c.name == x.name && c.kind == Some("virtual"))).collect() } else { mine };
+            // Le débit des liens comptés (b/s) : la jauge en est la part prise.
+            let cap: f64 =
+                list.iter().filter_map(|x| nics.iter().find(|c| c.name == x.name).and_then(|c| c.speed)).map(|mb| mb as f64 * 1e6).fold(0.0, |a, b| a + b);
+            (list.iter().map(|x| x.rx).sum::<f64>(), list.iter().map(|x| x.tx).sum::<f64>(), cap)
+        });
+        json!({
+            "cpu": now.as_ref().map(|n| n.cpu),
+            "mem": now.as_ref().filter(|n| n.mem_total > 0).map(|n| (n.mem_used as f64 * 1000.0 / n.mem_total as f64).round() / 10.0),
+            "gpu": gpu,
+            "rx": rx,
+            "tx": tx,
+            "cap": cap,
+            "media": !media.is_empty(),
+            "problems": s2.alerts.active().len(),
+        })
+    })
+    .await?;
+    Ok(Json(v))
+}
+
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/health/resources", get(resources))
+    Router::new().route("/api/health/resources", get(resources)).route("/api/health/gauges", get(gauges))
 }
 
 #[cfg(test)]

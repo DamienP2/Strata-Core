@@ -1178,3 +1178,30 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-room-dot.on { background: var(--t-green); }
 .core-room-none { flex: 1; display: grid; place-items: center; color: var(--text-3); }
 @media (max-width: 760px) { .core-rooms-list { border-right: 0; border-bottom: 1px solid var(--line); } }
+
+/* ---------- Barre du haut : jauges et cloche ---------- */
+.core-gauges { display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 10px; margin-right: 6px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; cursor: pointer; min-width: 0; }
+.core-gauges:hover { background: var(--panel-3); color: var(--text); }
+.core-gauge { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-11); white-space: nowrap; }
+.core-gauge-l { color: var(--text-3); font-weight: 600; }
+.core-gauge-bar { position: relative; width: 36px; height: 4px; border-radius: 2px; background: var(--panel-3); overflow: hidden; flex: none; }
+.core-gauge-bar > i { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 2px; transition: width .4s; }
+.core-gauge-bar.warn > i { background: var(--t-orange); }
+.core-gauge-bar.bad > i { background: var(--live); }
+.core-gauge-v { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text); min-width: 3ch; }
+.core-bell { position: relative; }
+.core-bell-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+@media (max-width: 1100px) { .core-gauge-bar { display: none; } .core-gauges { gap: 10px; } }
+@media (max-width: 860px) { .core-gauge:nth-child(n + 3) { display: none; } }
+@media (max-width: 640px) { .core-gauges { display: none; } }
+
+/* ---------- Réglages : une entrée à onglets (la page dessous perd son titre) ---------- */
+.core-settings:not(.core-flow) .st-page-inner > .st-page-head:first-child:has(+ .st-subtabrow) { border-bottom: 0; }
+.core-settings .st-page-inner > .st-page-head:first-child + .st-subtabrow { margin-top: -34px; }
+.core-grouped > .st-page-head:first-child h1, .core-grouped > .st-page-head:first-child p { display: none; }
+.core-grouped { position: relative; }
+/* Ses actions : à droite, sur la ligne des onglets. */
+.core-grouped > .st-page-head:first-child { position: absolute; top: -68px; right: 0; margin: 0; z-index: 1; }
+.core-grouped > .st-page-head:first-child .st-btn { height: 30px; }
+.core-grouped > .st-page-head:first-child:not(:has(button, a)) { display: none; }
+.core-grouped > .st-page-head:first-child + .st-subtabrow { margin-top: -34px; }

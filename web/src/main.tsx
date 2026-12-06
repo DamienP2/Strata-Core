@@ -1,7 +1,7 @@
 // L'interface du Core : la connexion (et le premier administrateur), puis le cockpit.
 import { StrictMode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CircleHelp, CloudDownload, LoaderCircle, Moon, RotateCw, Settings as SettingsIcon, Sun, Unplug } from 'lucide-react';
+import { Bell, CircleHelp, CloudDownload, LoaderCircle, Moon, RotateCw, Settings as SettingsIcon, Sun, Unplug } from 'lucide-react';
 import '@strata/ui/styles.css';
 import './core.css';
 import {
@@ -121,6 +121,56 @@ function useHeartbeat() {
 }
 
 /** Ce qui ne marche pas faute d'une bibliothèque : le Core tourne sans, on dit ce qui manque. */
+interface GaugeData {
+  cpu: number | null;
+  mem: number | null;
+  gpu: number | null;
+  rx: number;
+  tx: number;
+  cap: number;
+  problems: number;
+}
+
+/** Les jauges de la barre du haut (administrateurs) : CPU, RAM, GPU s'il y en a un, débit média ; la cloche des alertes. */
+function Gauges() {
+  useLang((s) => s.lang);
+  const [g, setG] = useState<GaugeData | null>(null);
+  useRepeat('gauges', 2000, async (alive) => {
+    const v = await api<GaugeData>('GET', '/api/health/gauges');
+    if (alive()) setG(v);
+  });
+  if (!g) return null;
+  const gb = (v: number) => (v / 1e9).toFixed(v < 1e10 ? 2 : 1);
+  const bw = g.cap > 0 ? (Math.max(g.rx, g.tx) * 100) / g.cap : null;
+  const one = (label: string, pct: number | null, text: string, title?: string) => {
+    const p = Math.max(0, Math.min(100, pct ?? 0));
+    return (
+      <span className="core-gauge" title={title}>
+        <span className="core-gauge-l">{label}</span>
+        <span className={`core-gauge-bar${p >= 90 ? ' bad' : p >= 70 ? ' warn' : ''}`}>
+          <i style={{ width: `${p}%` }} />
+        </span>
+        <span className="core-gauge-v">{text}</span>
+      </span>
+    );
+  };
+  const pct = (v: number | null) => (v == null ? '—' : `${Math.round(v)}%`);
+  return (
+    <>
+      <button type="button" className="core-gauges" onClick={() => navigate('/reglages/ressources')}>
+        {one('CPU', g.cpu, pct(g.cpu))}
+        {one('RAM', g.mem, pct(g.mem))}
+        {g.gpu != null && one('GPU', g.gpu, pct(g.gpu))}
+        {one('BP', bw, `↓${gb(g.rx)} ↑${gb(g.tx)}`, `${t('Media throughput')} (Gb/s)`)}
+      </button>
+      <button type="button" className="st-help core-bell" title={t('Alerts')} onClick={() => navigate('/reglages/alertes')}>
+        <Bell size={17} />
+        {g.problems > 0 && <span className="core-bell-dot" />}
+      </button>
+    </>
+  );
+}
+
 function Degraded() {
   useLang((s) => s.lang);
   const { unavailable, safeMode } = useApp();
@@ -334,6 +384,7 @@ function App() {
         start={<Launcher data={data ?? empty} onOpen={open} onCockpit={() => navigate('/')} />}
         end={
           <>
+            {user.admin && <Gauges />}
             <ServerClock name={auth.serverName} now={serverNow} tz={auth.timezone} title={t('Server time')} />
             <button
               type="button"
