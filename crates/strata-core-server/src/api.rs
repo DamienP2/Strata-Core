@@ -58,6 +58,7 @@ pub fn router() -> Router<Shared> {
         .merge(crate::sso::routes())
         .merge(crate::backup::routes())
         .merge(crate::storage::routes())
+        .merge(crate::profiles::routes())
         .merge(crate::disks::routes())
         .merge(crate::catalog::routes())
         .merge(crate::features::routes())

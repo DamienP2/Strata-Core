@@ -49,6 +49,7 @@ const SETTINGS: &[&str] = &[
     "clock",
     "ndi",
     "storage.json",
+    "profiles.json",
     "backup-copy.json",
 ];
 /// Les applis installées, leurs sources et leurs données (au choix : elles peuvent peser lourd).

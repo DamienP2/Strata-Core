@@ -796,7 +796,10 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
 - au lancement : `STRATA_STORAGE_<ID>` = le dossier (sans place choisie :
   `<données>/app-storage/<appli>/<espace>`) ;
 - `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
-  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, sources, appSources, visible, guard}`
+  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, sources, appSources, visible, guard, profiles}`
+  — `profiles` : les profils de fichiers (*Production › Profils*) : `[{id, name, kind: "video"|"audio"|"image", codec, rate, mode, container, size, fps, gop, audio, hz, channels, format, quality, max, summary, ext, ffmpeg}]`,
+  `ffmpeg` : les arguments de sortie (codecs et format, sans le fichier ; une vidéo avec le son de son profil `audio`), `ext` : l'extension ;
+  relus après `POST /strata/changed` (un profil changé le dit à toutes les applis)
   — `appSources` : les sources choisies dans l'onglet Accès (`app_sources`), vide : toutes
   — `limit` en octets (la limite réglée en Go de 1024³ octets), 0 : pas de limite. **L'appli tient sa limite** (elle sait quoi effacer en
   premier) ; le Core mesure l'occupation (Disques › Dossiers des applis).
@@ -873,7 +876,10 @@ Types : `switch`, `number` (`min`, `max`, `step`, `unit`), `select` (`options`),
 (`placeholder`), `sources` (une liste ordonnée de clés de sources du Core), `list` (des lignes de même
 forme : `columns: [{key, label, type: "text"|"number"|"switch"|"select" (`options`), placeholder, width}]`, la valeur est un
 tableau d'objets), `sets` (des ensembles nommés qui cochent chacun leurs choix : `options: [{value,
-label, group}]`, la valeur est `[{"name": "Régie A", "items": ["graphics/pgm-a"]}]`). Un champ avec
+label, group}]`, la valeur est `[{"name": "Régie A", "items": ["graphics/pgm-a"]}]`). `profile` (`kind` :
+`video`, `audio` ou `image`) : un profil de fichiers du Core, la valeur est son `id` (le Core en fait une liste
+des profils de ce type ; aussi en colonne d'un `list`) ; la page *Production › Profils* dit quelles applis
+l'ont choisi (elle lit leurs réglages) et refuse de le supprimer. Un champ avec
 `space` est montré avec cet espace dans Stockage (la conservation), pas dans sa section.
 
 Une section avec `place` n'est pas un onglet de l'appli : le Core la montre ailleurs, avec ce que

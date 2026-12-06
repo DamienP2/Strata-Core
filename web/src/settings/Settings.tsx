@@ -2,7 +2,7 @@
 // SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
 // GPU, Synchro) ; Surveillance (Alertes, Journal) ; Accès (Personnes, Annuaire) ; Système (Serveur,
 // Serveurs, Fonctions, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
-import { Archive, BellRing, Cable, Clock, Radio, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+import { Archive, BellRing, Cable, Clock, Radio, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, PageHead, SidePage, SubTabs, t } from '@strata/ui';
 import { navigate } from '../router';
@@ -39,6 +39,7 @@ const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: 
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
 const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
+const ProfilesPage = lazy(() => import('./Profiles').then((m) => ({ default: m.ProfilesPage })));
 /** Les onglets de MOS (`/reglages/mos/<onglet>`). */
 const MOS_TABS = ['connecteurs', 'externes'] as const;
 /** L'onglet de MOS laissé la dernière fois. */
@@ -117,6 +118,7 @@ export function Settings({ path }: { path: string }) {
         <NavSection title={t('Production')} />
         <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} />
         <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate(mosPath())} />
+        <NavItem icon={FileCog} label={t('Profiles')} on={path === 'profils'} onClick={() => navigate('/reglages/profils')} />
       </div>
       <div>
         <NavSection title={t('Flows')} />
@@ -189,6 +191,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'alertes') page = <AlertsPage onCount={setProblems} />;
   else if (path === 'snmp') page = <SnmpPage />;
   else if (mosTab) page = <MosPage tab={mosTab} />;
+  else if (path === 'profils') page = <ProfilesPage />;
   else if (path === 'regies' || path === 'redaction/regies') {
     if (path === 'regies') page = <RoomsPage apps={apps} />;
     else redirect = '/reglages/regies';
@@ -246,5 +249,5 @@ function Redirect({ to }: { to: string }) {
 /** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
   if (/^(flux|sources|destinations|redaction|mos)(\/|$)/.test(path)) return true;
-  return ['regies', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

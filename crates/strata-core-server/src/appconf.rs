@@ -428,6 +428,8 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         // Les sources choisies pour toute l'appli (son onglet Accès) ; vide : toutes.
         "appSources": crate::sources::quota::of(&s.data_dir, &m.id).allowed,
         "guard": crate::appguard::status(s, None),
+        // Les profils de fichiers (Production › Profils), avec leur extension et leurs arguments ffmpeg.
+        "profiles": crate::profiles::for_apps(&s.data_dir),
     })
 }
 
@@ -652,14 +654,21 @@ fn ask_app(a: &Installed, who: &crate::access::Who, body: Option<Value>) -> Resu
     Ok((status, v))
 }
 
+/// Les réglages de l'appli, tels qu'elle les donne (pour voir quels profils elle a choisis).
+pub fn ask_settings(a: &Installed, who: &crate::access::Who) -> Result<(u16, Value), String> {
+    ask_app(a, who, None)
+}
+
 async fn settings_get(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let a = app_of(&s, &id)?;
     let who = crate::access::Who::of(&s, &me);
-    let (status, v) = blocking(move || ask_app(&a, &who, None)).await?.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    let (status, mut v) = blocking(move || ask_app(&a, &who, None)).await?.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     if status >= 400 {
         return Err((StatusCode::BAD_GATEWAY, v["error"].as_str().unwrap_or("the app refused").to_string()));
     }
+    // Les champs `profile` : la liste des profils de leur type.
+    crate::profiles::expand_fields(&mut v, &crate::profiles::load(&s.data_dir));
     Ok(Json(v))
 }
 

@@ -30,6 +30,7 @@ pub mod mos;
 pub mod nmos;
 pub mod patterns;
 pub mod prefs;
+pub mod profiles;
 pub mod recette;
 pub mod relay;
 pub mod resources;
