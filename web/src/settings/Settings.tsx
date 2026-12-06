@@ -2,7 +2,7 @@
 // SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
 // GPU, Synchro) ; Surveillance (Alertes, Journal) ; Accès (Personnes, Annuaire) ; Système (Serveur,
 // Serveurs, Fonctions, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
-import { Archive, BellRing, Clock, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+import { Archive, BellRing, Cable, Clock, Radio, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, PageHead, SidePage, SubTabs, t } from '@strata/ui';
 import { navigate } from '../router';
@@ -21,6 +21,8 @@ import { FeaturesPage, featureOn, loadFeatures, useFeatures } from './Features';
 import { FLOW_KINDS, FLOW_ORDER, flowLabel, flowPath, type FlowKind } from './FlowHead';
 // Le matériel (et three.js, pour ses cartes en 3D) n'est chargé qu'en ouvrant ses pages.
 const hw = () => import('./hardware/Hardware');
+/** L'icône de chaque type de flux. */
+const FLOW_ICON: Record<FlowKind, typeof Waves> = { st2110: Waves, sdi: Cable, ndi: Radio, ip: Globe, mire: Rainbow };
 const SdiPage = lazy(() => hw().then((m) => ({ default: m.SdiPage })));
 const NdiPage = lazy(() => hw().then((m) => ({ default: m.NdiPage })));
 // La page ST 2110 et celle de Dante (AES67) : à part.
@@ -119,7 +121,7 @@ export function Settings({ path }: { path: string }) {
       <div>
         <NavSection title={t('Flows')} />
         {kinds.map((k) => (
-          <NavItem key={k} icon={k === 'mire' ? Rainbow : Waves} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} />
+          <NavItem key={k} icon={FLOW_ICON[k]} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} />
         ))}
       </div>
       <div>
