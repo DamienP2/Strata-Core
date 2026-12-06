@@ -110,6 +110,24 @@ function gather(docs: Record<string, SettingsDoc>, mos: MosApp[]) {
       }
     }
   }
+  // Les voies MOS de chaque plugin (players, recorders…), même sans Newsroom relié au Core : gardées
+  // dans le champ de Newsroom (`<plugin>/<voie>`), sinon dans celui du plugin.
+  const nr = fields.find((f) => f.app === 'newsroom');
+  for (const m of mos) {
+    const own = fields.find((f) => f.app === m.id);
+    for (const ch of m.channels ?? []) {
+      const [field, value] = nr ? [nr, `${m.id}/${ch.id}`] : own ? [own, ch.id] : [null, ''];
+      if (!field) continue;
+      const k = keyOf(field.app, field.key, value);
+      const had = items.get(k);
+      if (had && had.tag !== '?') {
+        if (had.cat === 'out') had.cat = catOf(ch.kind ?? m.kind ?? '');
+        continue;
+      }
+      const name = plainName(m.name);
+      items.set(k, { key: k, app: field.app, field: field.key, value, name: ch.name || ch.id, tag: tagOf(name), group: name, cat: catOf(ch.kind ?? m.kind ?? '') });
+    }
+  }
   const rooms: Room[] = names.map((name) => ({
     name,
     items: fields.flatMap((f) => (f.value.find((r) => r.name === name)?.items ?? []).map((v) => keyOf(f.app, f.key, v))),
