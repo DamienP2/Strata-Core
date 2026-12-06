@@ -3,8 +3,8 @@
 // `sets` d'une section `place: "newsroom/rooms"` (docs/APPLIS.md) ; la page les réunit par nom de
 // régie et renvoie à chacun sa part (PUT /api/apps/<id>/settings), toutes les régies dans chacun.
 import { useEffect, useMemo, useState } from 'react';
-import { Check, CircleDot, MonitorPlay, Play, Plus, Trash2, X } from 'lucide-react';
-import { Empty, PageHead, SaveBar, confirmDialog, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
+import { Check, CircleDot, Monitor, MonitorPlay, Play, Plus, Trash2, X } from 'lucide-react';
+import { Empty, PageHead, SaveBar, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
@@ -45,6 +45,15 @@ interface Item {
 interface Room {
   name: string;
   items: string[];
+  /** Ses postes (identifiants). */
+  stations: string[];
+}
+
+interface Station {
+  id: string;
+  name: string;
+  rooms: string[];
+  lastSeen: number | null;
 }
 
 /** Un champ `sets` d'un plugin, et sa valeur reçue. */
@@ -69,7 +78,7 @@ function catOf(kind: string): Cat {
 }
 
 /** Les choix de tous les plugins, leurs champs `sets` et les régies qu'ils nomment. */
-function gather(docs: Record<string, SettingsDoc>, mos: MosApp[]) {
+function gather(docs: Record<string, SettingsDoc>, mos: MosApp[], stations: Station[]) {
   const items = new Map<string, Item>();
   const fields: SetsField[] = [];
   const names: string[] = [];
@@ -110,15 +119,18 @@ function gather(docs: Record<string, SettingsDoc>, mos: MosApp[]) {
       }
     }
   }
-  // Les voies MOS de chaque plugin (players, recorders…), même sans Newsroom relié au Core : gardées
-  // dans le champ de Newsroom (`<plugin>/<voie>`), sinon dans celui du plugin.
+  // Les voies MOS de chaque plugin (players, recorders…) : gardées dans le champ du plugin s'il en a
+  // un, sinon dans celui de Newsroom (`<plugin>/<voie>`) ; Newsroom reçoit aussi une copie des
+  // premières (`twin`), pour envoyer ses conducteurs aux régies.
   const nr = fields.find((f) => f.app === 'newsroom');
+  const twin = new Map<string, string>();
   for (const m of mos) {
     const own = fields.find((f) => f.app === m.id);
     for (const ch of m.channels ?? []) {
-      const [field, value] = nr ? [nr, `${m.id}/${ch.id}`] : own ? [own, ch.id] : [null, ''];
+      const [field, value] = own ? [own, ch.id] : nr ? [nr, `${m.id}/${ch.id}`] : [null, ''];
       if (!field) continue;
       const k = keyOf(field.app, field.key, value);
+      if (own && nr) twin.set(k, `${m.id}/${ch.id}`);
       const had = items.get(k);
       if (had && had.tag !== '?') {
         if (had.cat === 'out') had.cat = catOf(ch.kind ?? m.kind ?? '');
@@ -128,21 +140,35 @@ function gather(docs: Record<string, SettingsDoc>, mos: MosApp[]) {
       items.set(k, { key: k, app: field.app, field: field.key, value, name: ch.name || ch.id, tag: tagOf(name), group: name, cat: catOf(ch.kind ?? m.kind ?? '') });
     }
   }
+  // La copie chez Newsroom d'une voie gardée par son plugin : la même ligne.
+  const alias = new Map<string, string>();
+  if (nr) for (const [k, v] of twin) alias.set(keyOf(nr.app, nr.key, v), k);
+  for (const k of alias.keys()) items.delete(k);
   const rooms: Room[] = names.map((name) => ({
     name,
-    items: fields.flatMap((f) => (f.value.find((r) => r.name === name)?.items ?? []).map((v) => keyOf(f.app, f.key, v))),
+    items: [...new Set(fields.flatMap((f) => (f.value.find((r) => r.name === name)?.items ?? []).map((v) => keyOf(f.app, f.key, v))).map((k) => alias.get(k) ?? k))],
+    stations: stations.filter((st) => st.rooms.includes(name)).map((st) => st.id),
   }));
-  return { items, fields, rooms };
+  for (const st of stations)
+    for (const name of st.rooms)
+      if (!rooms.some((r) => r.name === name)) rooms.push({ name, items: [], stations: stations.filter((x) => x.rooms.includes(name)).map((x) => x.id) });
+  return { items, fields, rooms, twin };
 }
 
-/** La valeur d'un champ pour ces régies : toutes, avec leurs choix de ce champ. */
-const valueFor = (f: SetsField, rooms: Room[], items: Map<string, Item>): Room[] =>
+/** La valeur d'un champ pour ces régies : toutes, avec leurs choix de ce champ (Newsroom : avec la
+ * copie des voies gardées par leur plugin). */
+const valueFor = (f: SetsField, rooms: Room[], items: Map<string, Item>, twin: Map<string, string>) =>
   rooms.map((r) => ({
     name: r.name.trim(),
-    items: r.items
-      .map((k) => items.get(k))
-      .filter((i): i is Item => !!i && i.app === f.app && i.field === f.key)
-      .map((i) => i.value),
+    items: [
+      ...new Set([
+        ...r.items
+          .map((k) => items.get(k))
+          .filter((i): i is Item => !!i && i.app === f.app && i.field === f.key)
+          .map((i) => i.value),
+        ...(f.app === 'newsroom' ? r.items.map((k) => twin.get(k)).filter((v): v is string => !!v) : []),
+      ]),
+    ],
   }));
 
 const COLS: { cat: Cat[]; title: string; icon: typeof Play }[] = [
@@ -159,6 +185,12 @@ export function RoomsPage() {
   const [rooms, setRooms] = useState<Room[] | null>(null);
   const [sel, setSel] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [sts, setSts] = useState<{ stations: Station[]; here: string | null } | null>(null);
+  const loadStations = () =>
+    api<{ stations: Station[]; here: string | null }>('GET', '/api/stations')
+      .then(setSts)
+      .catch(() => setSts({ stations: [], here: null }));
+  useEffect(() => void loadStations(), []);
   useEffect(() => {
     if (!ready) return;
     let gone = false;
@@ -174,7 +206,7 @@ export function RoomsPage() {
       gone = true;
     };
   }, [ids, ready]);
-  const g = useMemo(() => (docs ? gather(docs, st?.apps ?? []) : null), [docs, st?.apps]);
+  const g = useMemo(() => (docs && sts ? gather(docs, st?.apps ?? [], sts.stations) : null), [docs, st?.apps, sts]);
   if (!g) return <PageHead title={t('Control rooms')} />;
   const list = rooms ?? g.rooms;
   const dirty = !!rooms && JSON.stringify(rooms) !== JSON.stringify(g.rooms);
@@ -190,7 +222,7 @@ export function RoomsPage() {
     let name = '';
     do name = `${base} ${String.fromCharCode(65 + n++)}`;
     while (list.some((r) => r.name === name));
-    edit([...list, { name, items: [] }]);
+    edit([...list, { name, items: [], stations: [] }]);
     setSel(list.length);
   };
   const remove = async () => {
@@ -228,6 +260,67 @@ export function RoomsPage() {
     openContextMenu({ clientX: r.right - 240, clientY: r.bottom + 4 }, entries);
   };
 
+  // Les postes : cet ordinateur déclaré (tout de suite), mis dans la régie ou retiré (à enregistrer).
+  const stationOf = (id: string) => sts?.stations.find((x) => x.id === id);
+  const toggleStation = (id: string) => {
+    if (!cur) return;
+    const stations = cur.stations.includes(id) ? cur.stations.filter((x) => x !== id) : [...cur.stations, id];
+    edit(list.map((r) => (r === cur ? { ...r, stations } : r)));
+  };
+  const declareHere = async () => {
+    if (!cur) return;
+    const name = await promptDialog({ title: t('Declare this computer'), label: t('Name'), placeholder: t('Station 1'), confirm: t('Declare') });
+    if (!name?.trim()) return;
+    try {
+      const saved = g.rooms.some((r) => r.name === cur.name);
+      const x = await api<Station>('POST', '/api/stations', { name: name.trim(), rooms: saved ? [cur.name] : [] });
+      if (rooms) edit(list.map((r) => (r === cur ? { ...r, stations: [...r.stations, x.id] } : r)));
+      else if (!saved) setRooms(list.map((r) => (r === cur ? { ...r, stations: [...r.stations, x.id] } : r)));
+      await loadStations();
+    } catch (err) {
+      toast(friendly(err), 'error');
+    }
+  };
+  const pickStation = (e: React.MouseEvent) => {
+    if (!cur) return;
+    const entries: MenuEntry[] = (sts?.stations ?? []).map((x) => ({
+      label: x.name,
+      icon: cur.stations.includes(x.id) ? <Check size={14} /> : <span style={{ width: 14 }} />,
+      side: x.id === sts?.here ? t('This computer') : undefined,
+      onClick: () => toggleStation(x.id),
+    }));
+    if (!sts?.here) {
+      if (entries.length) entries.push('sep');
+      entries.push({ label: t('Declare this computer…'), icon: <Plus size={14} />, onClick: () => void declareHere() });
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    openContextMenu({ clientX: r.right - 240, clientY: r.bottom + 4 }, entries);
+  };
+  const stationMenu = (e: React.MouseEvent, x: Station) => {
+    e.preventDefault();
+    openContextMenu(e, [
+      {
+        label: t('Rename…'),
+        onClick: async () => {
+          const name = await promptDialog({ title: t('Rename'), label: t('Name'), value: x.name, confirm: t('Rename') });
+          if (!name?.trim()) return;
+          await api('PUT', `/api/stations/${x.id}`, { name: name.trim() }).catch((err) => toast(friendly(err), 'error'));
+          await loadStations();
+        },
+      },
+      {
+        label: t('Delete the station'),
+        danger: true,
+        onClick: async () => {
+          if (!(await confirmDialog({ title: t('Delete {name}?', { name: x.name }), confirm: t('Delete'), danger: true }))) return;
+          await api('DELETE', `/api/stations/${x.id}`).catch((err) => toast(friendly(err), 'error'));
+          if (rooms) edit(list.map((r) => ({ ...r, stations: r.stations.filter((y) => y !== x.id) })));
+          await loadStations();
+        },
+      },
+    ]);
+  };
+
   const save = async () => {
     const names = list.map((r) => r.name.trim());
     if (names.some((n) => !n) || new Set(names).size !== names.length) {
@@ -238,12 +331,17 @@ export function RoomsPage() {
     try {
       const byApp = new Map<string, Record<string, unknown>>();
       for (const f of g.fields) {
-        const v = valueFor(f, list, g.items);
-        if (JSON.stringify(v) === JSON.stringify(valueFor(f, g.rooms, g.items))) continue;
+        const v = valueFor(f, list, g.items, g.twin);
+        if (JSON.stringify(v) === JSON.stringify(valueFor(f, g.rooms, g.items, g.twin))) continue;
         byApp.set(f.app, { ...byApp.get(f.app), [f.key]: v });
       }
       const next = { ...docs };
       for (const [app, values] of byApp) next[app] = await api<SettingsDoc>('PUT', `/api/apps/${app}/settings`, { values });
+      for (const x of sts?.stations ?? []) {
+        const want = list.filter((r) => r.stations.includes(x.id)).map((r) => r.name.trim());
+        if (JSON.stringify(want) !== JSON.stringify(x.rooms)) await api('PUT', `/api/stations/${x.id}`, { rooms: want });
+      }
+      await loadStations();
       setDocs(next);
       setRooms(null);
       toast(t('Settings saved'));
@@ -253,7 +351,7 @@ export function RoomsPage() {
     setSaving(false);
   };
 
-  if (!g.fields.length)
+  if (!g.fields.length && !g.rooms.length)
     return (
       <>
         <PageHead title={t('Control rooms')} />
@@ -280,6 +378,9 @@ export function RoomsPage() {
                       <c.icon size={12} /> {count(r, c.cat)}
                     </span>
                   ))}
+                  <span title={t('Stations')}>
+                    <Monitor size={12} /> {r.stations.length}
+                  </span>
                 </span>
               </span>
             </button>
@@ -330,6 +431,33 @@ export function RoomsPage() {
                   );
                 })}
               </div>
+              <section className="core-room-col">
+                <header>
+                  <Monitor size={15} />
+                  <b>{t('Stations')}</b>
+                  <span className="core-room-count">{cur.stations.length}</span>
+                  <div className="st-spacer" />
+                  <button type="button" className="st-btn small ghost" onClick={pickStation}>
+                    <Plus size={13} /> {t('Add')}
+                  </button>
+                </header>
+                {!cur.stations.length && <div className="core-room-empty">{t('None')}</div>}
+                {cur.stations.map((id) => {
+                  const x = stationOf(id);
+                  if (!x) return null;
+                  const live = x.lastSeen != null && Date.now() - x.lastSeen < 120000;
+                  return (
+                    <div key={id} className="core-room-row" onContextMenu={(e) => stationMenu(e, x)}>
+                      <span className={`core-room-dot${live ? ' on' : ''}`} />
+                      <span className="core-room-name">{x.name}</span>
+                      {x.id === sts?.here && <span className="core-room-tag">{t('This computer')}</span>}
+                      <button type="button" className="st-icon-btn ghost small" title={t('Remove')} onClick={() => toggleStation(id)}>
+                        <X size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </section>
             </>
           ) : (
             <div className="core-room-none">{t('No control room')}</div>

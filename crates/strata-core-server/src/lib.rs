@@ -21,6 +21,7 @@ pub mod config;
 pub mod disks;
 pub mod features;
 pub mod groups;
+pub mod stations;
 pub mod guard;
 pub mod hardware;
 pub mod health;

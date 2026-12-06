@@ -1174,5 +1174,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-room-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 10px; border-top: 1px solid var(--line); }
 .core-room-tag { min-width: 32px; height: 22px; padding: 0 5px; display: grid; place-items: center; border-radius: 5px; background: var(--panel-3); color: var(--text-2); font-size: 11px; font-weight: 600; flex: none; }
 .core-room-name { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-room-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+.core-room-dot.on { background: var(--t-green); }
 .core-room-none { flex: 1; display: grid; place-items: center; color: var(--text-3); }
 @media (max-width: 760px) { .core-rooms-list { border-right: 0; border-bottom: 1px solid var(--line); } }

@@ -882,10 +882,20 @@ les autres règlent sur le même sujet. `"newsroom/connectors"` : *Production �
 *MOS › Externes* ; `"newsroom/rooms"` : *Production › Régies* (la page réunit les champs `sets` de
 tous les plugins par nom de régie : players, recorders et sorties ; une option peut dire son `kind`,
 `player`, `recorder`, `graphics` ou `output`, sinon celui du canal MOS ou du type de l'appli ; chaque
-plugin reçoit toutes les régies, vides comprises) ; `"app/mos"` : l'onglet MOS de
+plugin reçoit toutes les régies, vides comprises ; un plugin met ses voies MOS dans ses options avec
+pour `value` l'identifiant du canal MOS : le Core en recopie l'appartenance chez Newsroom,
+`<plugin>/<voie>`) ; `"app/mos"` : l'onglet MOS de
 l'appli (avec son appareil propre). Les valeurs
 restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
+
+**Postes de travail.** Un poste est un ordinateur déclaré dans *Production › Régies* (depuis cet
+ordinateur : un cookie secret), dans une ou plusieurs régies. Sur une requête qui passe par le Core
+avec un utilisateur, le Core ajoute `x-strata-station` (identifiant), `x-strata-station-name`
+(encodé %) et `x-strata-station-rooms` (noms de régies encodés %, séparés par des virgules) ; rien
+hors d'un poste. Règle commune : une commande d'antenne n'est permise qu'avec le droit **et** depuis
+un poste d'une régie qui possède la ressource ; ailleurs, préparation seulement. MOS, programmations
+et clés API n'y sont pas soumis.
 
 Une section avec `page` (un chemin chez l'appli, `"page": "/outputs?embed=1"`, `cards` vide) est un
 onglet qui montre cette page de l'appli telle quelle (un cadre) : pour un réglage que les champs ne

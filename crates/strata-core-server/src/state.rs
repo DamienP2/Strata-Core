@@ -19,6 +19,7 @@ pub struct AppState {
     pub config: ArcSwap<ServerConfig>,
     pub apps: Apps,
     pub groups: Groups,
+    pub stations: crate::stations::Stations,
     /// Les applis lancées par le Core.
     pub supervisor: Supervisor,
     /// Les installations et mises à jour d'applis.
@@ -98,6 +99,7 @@ impl AppState {
             config: ArcSwap::from_pointee(config),
             apps: Apps::new(&data_dir),
             groups: Groups::load(&data_dir),
+            stations: crate::stations::Stations::load(&data_dir),
             supervisor: Supervisor::default(),
             installer: Installer::new(&data_dir),
             relay: relay::client(),

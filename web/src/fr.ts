@@ -2103,4 +2103,12 @@ export const fr: Record<string, string> = {
   'In the MOS of Strata Core': 'Dans le MOS de Strata Core',
   'ports {a}/{b} are used by the MOS device of {name}': 'Les ports {a}/{b} sont pris par l’appareil MOS de {name}',
   'these ports are already used by another MOS device': 'Ces ports sont déjà pris par un autre appareil MOS',
+  'Stations': 'Postes',
+  'Declare this computer': 'Déclarer cet ordinateur',
+  'Declare this computer…': 'Déclarer cet ordinateur…',
+  'Station 1': 'Poste 1',
+  'Declare': 'Déclarer',
+  'This computer': 'Cet ordinateur',
+  'Rename…': 'Renommer…',
+  'Delete the station': 'Supprimer le poste',
 };

@@ -158,7 +158,7 @@ fn without_core_cookie(h: &mut HeaderMap) {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .map(str::trim)
-        .filter(|c| !c.is_empty() && !c.starts_with(&format!("{}=", auth::COOKIE)))
+        .filter(|c| !c.is_empty() && !c.starts_with(&format!("{}=", auth::COOKIE)) && !c.starts_with(&format!("{}=", crate::stations::COOKIE)))
         .map(str::to_string)
         .collect();
     h.remove(header::COOKIE);
@@ -198,6 +198,7 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     let proto = if auth::is_https(h) { "https" } else { "http" };
     let host = auth::host(h).map(str::to_string);
     drop_hop_headers(h);
+    let station = user.and_then(|_| s.stations.of(h));
     without_core_cookie(h);
     if let Some(t) = token {
         if h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).is_some_and(|v| v.strip_prefix("Bearer ").is_some_and(|b| b.trim() == t)) {
@@ -207,6 +208,12 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     let theirs: Vec<HeaderName> = h.keys().filter(|k| k.as_str().starts_with("x-strata-")).cloned().collect();
     for k in theirs {
         h.remove(k);
+    }
+    if let Some(st) = &station {
+        // Le poste d'où vient la requête et ses régies : l'antenne n'est permise que là.
+        set(h, "x-strata-station", &st.id);
+        set(h, "x-strata-station-name", &enc(&st.name));
+        set(h, "x-strata-station-rooms", &st.rooms.iter().map(|r| enc(r)).collect::<Vec<_>>().join(","));
     }
     if let Some(u) = user {
         identity(s, h, u);
