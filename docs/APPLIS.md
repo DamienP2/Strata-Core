@@ -671,7 +671,7 @@ plugins HTML5 des applis (`[mos] plugin`), à l'adresse où la personne les ouvr
 "channels": [{"id": "pgm-a", "name": "PGM A"}]}`.
 
 **Les canaux et les régies.** Une appli dit ses canaux (`GET <channels>` →
-`{"channels": [{"id": "pgm-a", "name": "PGM A"}]}`) : ce qu'une régie de production se réserve
+`{"channels": [{"id": "pgm-a", "name": "PGM A", "kind": "graphics"}]}`, `kind` facultatif : `player`, `recorder`, `graphics`, `output`) : ce qu'une régie de production se réserve
 (une sortie d'habillage, un enregistreur, un programme diffusé). La rédaction range ces canaux par
 régie et dit, pour chaque conducteur, la régie qui le produit — un bloc `mosExternalMetadata` du
 conducteur (`roCreate`, `roReplace`, `roMetadataReplace`), schéma `urn:strata:room` :
@@ -879,7 +879,10 @@ label, group}]`, la valeur est `[{"name": "Régie A", "items": ["graphics/pgm-a"
 Une section avec `place` n'est pas un onglet de l'appli : le Core la montre ailleurs, avec ce que
 les autres règlent sur le même sujet. `"newsroom/connectors"` : *Production › MOS › Connecteurs*
 (sur la ligne de l'appli si elle a un `[mos]`, sinon dans ses cartes) ; `"newsroom/protocol"` :
-*MOS › Externes* ; `"newsroom/rooms"` : *Production › Régies* ; `"app/mos"` : l'onglet MOS de
+*MOS › Externes* ; `"newsroom/rooms"` : *Production › Régies* (la page réunit les champs `sets` de
+tous les plugins par nom de régie : players, recorders et sorties ; une option peut dire son `kind`,
+`player`, `recorder`, `graphics` ou `output`, sinon celui du canal MOS ou du type de l'appli ; chaque
+plugin reçoit toutes les régies, vides comprises) ; `"app/mos"` : l'onglet MOS de
 l'appli (avec son appareil propre). Les valeurs
 restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.

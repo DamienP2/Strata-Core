@@ -4,7 +4,7 @@
 // règle sur ce sujet se montre ici : ses sections de réglages qui portent `place` (docs/APPLIS.md).
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Cast, Copy, Newspaper, Puzzle } from 'lucide-react';
-import { Badge, Card, Empty, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, t, toast } from '@strata/ui';
+import { Badge, Card, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -367,31 +367,6 @@ function NcsFields({ cur, edit }: { cur: MosSettings; edit: (x: Partial<MosSetti
         </div>
       </Field>
     </FieldGrid>
-  );
-}
-
-/** Production › Régies : ce que les plugins règlent par régie (`newsroom/rooms`). */
-export function RoomsPage() {
-  const [st] = useMos();
-  const p = usePlaced((st?.settingsOf ?? []).join(','));
-  const [saving, setSaving] = useState(false);
-  const rooms = p.cards(p.placed('newsroom/rooms')).filter(Boolean);
-  const save = async () => {
-    setSaving(true);
-    try {
-      await p.save();
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setSaving(false);
-  };
-  return (
-    <>
-      <PageHead title={t('Control rooms')} />
-      {st && (rooms.length ? rooms : <Empty text={t('None')} />)}
-      <SaveBar dirty={p.dirty} saving={saving} onSave={() => void save()} onDiscard={p.discard} />
-    </>
   );
 }
 

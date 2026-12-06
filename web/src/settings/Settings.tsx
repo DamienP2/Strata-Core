@@ -36,7 +36,7 @@ const ResourcesPage = lazy(() => import('./health/Resources').then((m) => ({ def
 const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: m.AlertsPage })));
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
-const RoomsPage = lazy(() => import('./Mos').then((m) => ({ default: m.RoomsPage })));
+const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
 /** Les onglets de MOS (`/reglages/mos/<onglet>`). */
 const MOS_TABS = ['connecteurs', 'externes'] as const;
 /** L'onglet de MOS laissé la dernière fois. */

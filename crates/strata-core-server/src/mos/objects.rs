@@ -100,6 +100,9 @@ struct Answer {
 pub struct Channel {
     pub id: String,
     pub name: String,
+    /// `player`, `recorder`, `graphics`, `output`… (« » : selon le type de l'appli).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
 }
 
 #[derive(Deserialize, Default)]
