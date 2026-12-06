@@ -44,6 +44,8 @@ interface Item {
   cat: Cat;
   /** Le plugin dont c'est la voie (sa section). */
   plugin: string;
+  /** Ce qu'il amène avec lui dans une régie (la sortie d'un player). */
+  with?: string[];
 }
 
 /** Un poste dans une régie, et les plugins auxquels il y a accès (`*` : tous). */
@@ -102,7 +104,7 @@ function gather(docs: Record<string, SettingsDoc>, mos: MosApp[], stations: Stat
       for (const c of s.cards) {
         for (const f of c.fields.filter((x): x is SettingField => x.type === 'sets')) {
           for (const o of f.options ?? []) {
-            const kind = (o as { kind?: string }).kind;
+            const { kind, with: linked } = o as { kind?: string; with?: string[] };
             const [conn, ch] = o.value.split('/');
             const m = ch !== undefined ? mos.find((x) => x.id === conn) : undefined;
             const channel = m?.channels.find((x) => x.id === ch);
@@ -118,6 +120,7 @@ function gather(docs: Record<string, SettingsDoc>, mos: MosApp[], stations: Stat
               group,
               cat,
               plugin: m ? m.id : app,
+              with: linked?.map((v) => keyOf(app, f.key, v)),
             });
           }
           const value = (Array.isArray(f.value) ? f.value : []) as Room[];
@@ -253,7 +256,10 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
   const setCur = (patch: Partial<Room>) => edit(list.map((r) => (r === cur ? { ...r, ...patch } : r)));
   const toggle = (k: string) => {
     if (!cur) return;
-    setCur({ items: cur.items.includes(k) ? cur.items.filter((x) => x !== k) : [...cur.items, k] });
+    // Un player amène sa sortie (si aucune autre régie ne l'a) et la remporte.
+    const linked = g.items.get(k)?.with ?? [];
+    if (cur.items.includes(k)) setCur({ items: cur.items.filter((x) => x !== k && !linked.includes(x)) });
+    else setCur({ items: [...new Set([...cur.items, k, ...linked.filter((x) => !owner(x))])] });
   };
   /** « Ajouter » d'une section : les voies de ce plugin, par sorte. */
   const pick = (e: React.MouseEvent, plugin: string) => {

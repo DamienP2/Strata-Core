@@ -1000,19 +1000,22 @@ async fn device(
     let s2 = s.clone();
     let (plugins, connectors) = blocking(move || {
         let cfg = s2.config.load();
-        let apps: Vec<_> = mos_apps(&s2).into_iter().filter(|(a, _)| s2.mos.in_core(&a.manifest.id)).collect();
+        // Toutes les applis MOS : leurs voies (players, recorders…) se choisissent dans les régies
+        // même quand l'appli parle MOS elle-même ; ses objets et son plugin, seulement par le Core.
+        let apps = mos_apps(&s2);
         let channels = channels_by_app(&apps);
         let mut plugins = Vec::new();
         let mut connectors = Vec::new();
         for ((a, on), channels) in apps.iter().zip(channels) {
             let Some(m) = a.manifest.mos.as_ref() else { continue };
+            let here = s2.mos.in_core(&a.manifest.id);
             let base = cfg.app_url_at(&a.manifest.id, a.manifest.port, at.as_deref()).trim_end_matches('/').to_string();
-            let url = m.plugin.as_ref().map(|p| format!("{base}{p}"));
+            let url = m.plugin.as_ref().filter(|_| here).map(|p| format!("{base}{p}"));
             if let Some(url) = &url {
                 plugins.push(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "url": url, "running": on}));
             }
             connectors.push(json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "kind": m.kind, "running": on,
-                "base": base, "url": url, "objects": !m.objects.is_empty(), "create": m.create.is_some(), "channels": channels}));
+                "base": base, "url": url, "objects": here && !m.objects.is_empty(), "create": here && m.create.is_some(), "channels": channels}));
         }
         (plugins, connectors)
     })
