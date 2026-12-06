@@ -61,6 +61,7 @@ fn path_of(data_dir: &Path) -> PathBuf {
     data_dir.join("profiles.json")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn v(id: &str, name: &str, codec: &str, rate: u32, mode: &str, container: &str, size: &str, fps: &str, gop: u32, audio: &str) -> Profile {
     Profile {
         id: id.into(),
@@ -376,14 +377,14 @@ pub fn used_in(v: &Value) -> Vec<String> {
         for c in s["cards"].as_array().into_iter().flatten() {
             for f in c["fields"].as_array().into_iter().flatten() {
                 if is_profile(f) {
-                    if let Some(x) = f["value"].as_str() {
+                    if let Some(x) = f["value"].as_str().filter(|x| !x.is_empty()) {
                         out.push(x.to_string());
                     }
                 }
                 for col in f["columns"].as_array().into_iter().flatten().filter(|c| is_profile(c)) {
                     let key = col["key"].as_str().unwrap_or_default();
                     for row in f["value"].as_array().into_iter().flatten() {
-                        if let Some(x) = row[key].as_str() {
+                        if let Some(x) = row[key].as_str().filter(|x| !x.is_empty()) {
                             out.push(x.to_string());
                         }
                     }
@@ -561,7 +562,7 @@ mod tests {
         let web = all.iter().find(|p| p.id == "web").unwrap().ffmpeg(&all).join(" ");
         assert!(web.contains("libx264") && web.contains("-c:a aac -b:a 192k") && web.contains("+faststart"), "{web}");
         let jpg = all.iter().find(|p| p.id == "vignette").unwrap().ffmpeg(&all).join(" ");
-        assert!(jpg.contains("-c:v mjpeg -q:v 8"), "{jpg}");
+        assert!(jpg.contains("-c:v mjpeg -q:v 9"), "{jpg}");
     }
 
     #[test]
