@@ -1,7 +1,8 @@
 // Réglages › Santé › Ressources : processeurs, mémoire, disques, réseau, ce que prend chaque
 // programme, ce qui reste, et les 10 dernières minutes. Relu toutes les 2 s.
 import { Activity, Cpu, HardDrive, Network } from 'lucide-react';
-import { Badge, Card, Kpi, PageHead, formatBytes, formatDuration, locale, t } from '@strata/ui';
+import type { ReactNode } from 'react';
+import { Badge, Card, Kpi, formatBytes, locale, t } from '@strata/ui';
 import { usePoll } from '../../poll';
 import { UseBar, type Gpu } from '../hardware/Gpu';
 import { LineChart } from './LineChart';
@@ -61,9 +62,10 @@ export function Meter({ value, warn = 80, bad = 95 }: { value: number; warn?: nu
   );
 }
 
-export function ResourcesPage() {
+/** Les ressources de la machine, dans la vue d'ensemble : `middle` (ce serveur, ses plugins) se range près des disques. */
+export function ResourcesPage({ middle }: { middle?: ReactNode }) {
   const r = usePoll<Res>('/api/health/resources', 2000);
-  if (!r?.now) return <PageHead title={t('Resources')} />;
+  if (!r?.now) return <div className="core-cols">{middle}</div>;
   const { now, machine, history } = r;
   const times = history.map((p) => p.t);
   const memPct = now.memTotal ? (now.memUsed / now.memTotal) * 100 : 0;
@@ -74,16 +76,43 @@ export function ResourcesPage() {
   const tx = now.nets.reduce((n, x) => n + x.tx, 0);
   return (
     <>
-      <PageHead
-        title={t('Resources')}
-        sub={[machine.cpu ? `${machine.cpu} × ${machine.cores}` : null, machine.os, t('machine up for {time}', { time: formatDuration(machine.uptimeSecs) })].filter(Boolean).join(' · ')}
-      />
-
       <div className="st-kpis core-kpis">
-        <Kpi label={t('Processors')} value={pct(now.cpu)} detail={t('{n} cores free', { n: num(freeCores, 1) })} />
+        <Kpi label={t('Processors')} value={pct(now.cpu)} detail={[machine.cpu ? `${machine.cpu} × ${machine.cores}` : null, t('{n} cores free', { n: num(freeCores, 1) })].filter(Boolean).join(' · ')} />
         <Kpi label={t('Memory')} value={pct(memPct)} detail={t('{free} available of {total}', { free: formatBytes(now.memAvailable), total: formatBytes(now.memTotal) })} />
+        {(r.gpus ?? []).slice(0, 1).map((g) => (
+          <Kpi key={g.pci} label="GPU" value={pct(g.usage?.gpu ?? 0)} detail={g.name} />
+        ))}
         <Kpi label={t('Data disk')} value={dataDisk ? pct(((dataDisk.total - dataDisk.free) / dataDisk.total) * 100) : '—'} detail={dataDisk ? t('{free} free', { free: formatBytes(dataDisk.free) }) : ''} />
         <Kpi label={t('Network')} value={<>↓ {bits(rx)}</>} detail={<>↑ {bits(tx)}</>} />
+      </div>
+
+      <div className="core-cols">
+        {middle}
+        <Card icon={<HardDrive size={16} />} title={t('Disks')}>
+          <div className="core-lines">
+            {now.disks.map((d) => {
+              const used = d.total ? ((d.total - d.free) / d.total) * 100 : 0;
+              return (
+                <div key={d.mount} className="core-line">
+                  <span>
+                    <span className="st-mono">{d.mount}</span>
+                    {d.data && <Badge>{t('data')}</Badge>}
+                  </span>
+                  <span className="core-use">
+                    <Meter value={used} />
+                    <span className="st-muted st-mono">{t('{free} free of {total}', { free: formatBytes(d.free), total: formatBytes(d.total) })}</span>
+                  </span>
+                </div>
+              );
+            })}
+            {now.swapTotal > 0 && (
+              <div className="core-line">
+                <span>{t('Swap')}</span>
+                <span className="st-muted st-mono">{t('{used} used of {total}', { used: formatBytes(now.swapUsed), total: formatBytes(now.swapTotal) })}</span>
+              </div>
+            )}
+          </div>
+        </Card>
       </div>
 
       <Card icon={<Activity size={16} />} title={t('Last 10 minutes')}>
@@ -160,31 +189,6 @@ export function ResourcesPage() {
       )}
 
       <div className="core-cols">
-        <Card icon={<HardDrive size={16} />} title={t('Disks')}>
-          <div className="core-lines">
-            {now.disks.map((d) => {
-              const used = d.total ? ((d.total - d.free) / d.total) * 100 : 0;
-              return (
-                <div key={d.mount} className="core-line">
-                  <span>
-                    <span className="st-mono">{d.mount}</span>
-                    {d.data && <Badge>{t('data')}</Badge>}
-                  </span>
-                  <span className="core-use">
-                    <Meter value={used} />
-                    <span className="st-muted st-mono">{t('{free} free of {total}', { free: formatBytes(d.free), total: formatBytes(d.total) })}</span>
-                  </span>
-                </div>
-              );
-            })}
-            {now.swapTotal > 0 && (
-              <div className="core-line">
-                <span>{t('Swap')}</span>
-                <span className="st-muted st-mono">{t('{used} used of {total}', { used: formatBytes(now.swapUsed), total: formatBytes(now.swapTotal) })}</span>
-              </div>
-            )}
-          </div>
-        </Card>
         <Card icon={<Network size={16} />} title={t('Network cards')}>
           <div className="core-lines">
             {now.nets.map((n) => (

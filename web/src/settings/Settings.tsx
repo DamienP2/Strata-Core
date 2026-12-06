@@ -1,5 +1,5 @@
-// Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS) ; Flux (Flux,
-// Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
+// Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS) ; Flux (2110,
+// SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
 // GPU, Synchro) ; Surveillance (Alertes, Journal) ; Accès (Personnes, Annuaire) ; Système (Serveur,
 // Serveurs, Fonctions, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
 import { Archive, BellRing, Clock, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
@@ -80,13 +80,11 @@ export function Settings({ path }: { path: string }) {
   const flowTab = flowKind ? (fm![2] ?? null) : null;
   useEffect(() => {
     if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
-    if (flowKind && flowKind !== 'mire') remember('flux', flowKind);
   }, [flowKind, flowTab]);
   const mosTab = MOS_TABS.find((x) => path === `mos/${x}`);
   const fixed = isFixed(path);
   // Les entrées à onglets : chaque onglet garde son adresse d'avant (les anciens liens y mènent).
   const groups: Record<string, { title: string; tabs: { path: string; label: string; count?: number }[] }> = {
-    overview: { title: t('Overview'), tabs: [{ path: 'serveur', label: t('Server') }, { path: 'ressources', label: t('Resources') }] },
     network: {
       title: t('Network'),
       tabs: [
@@ -107,12 +105,12 @@ export function Settings({ path }: { path: string }) {
     const last = recall(`grp.${k}`, '');
     navigate(`/reglages/${groups[k].tabs.some((x) => x.path === last) ? last : groups[k].tabs[0].path}`);
   };
-  // Flux : un onglet par type (la mire a son entrée).
-  const flowTabs = kinds.filter((k) => k !== 'mire');
   const item = (k: string, icon: typeof Waves, label: string, count?: number) => <NavItem icon={icon} label={label} on={group === k} onClick={() => goGroup(k)} count={count || undefined} />;
   const nav = (
     <>
-      <div>{item('overview', LayoutDashboard, t('Overview'))}</div>
+      <div>
+        <NavItem icon={LayoutDashboard} label={t('Overview')} on={path === 'serveur'} onClick={() => navigate('/reglages/serveur')} />
+      </div>
       <div>
         <NavSection title={t('Production')} />
         <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} />
@@ -120,8 +118,9 @@ export function Settings({ path }: { path: string }) {
       </div>
       <div>
         <NavSection title={t('Flows')} />
-        {flowTabs.length > 0 && <NavItem icon={Waves} label={t('Flows')} on={!!flowKind && flowKind !== 'mire'} onClick={() => { const k = recall('flux', ''); navigate(flowPath((flowTabs as string[]).includes(k) ? (k as FlowKind) : flowTabs[0])); }} />}
-        <NavItem icon={Rainbow} label={t('Test patterns')} on={flowKind === 'mire'} onClick={() => navigate(flowPath('mire'))} />
+        {kinds.map((k) => (
+          <NavItem key={k} icon={k === 'mire' ? Rainbow : Waves} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} />
+        ))}
       </div>
       <div>
         <NavSection title={t('Plugins')} />
@@ -164,7 +163,8 @@ export function Settings({ path }: { path: string }) {
 
   let page: React.ReactNode = null;
   let redirect: string | null = null;
-  if (path === 'serveur') page = <Overview apps={apps} />;
+  if (path === 'serveur') page = <Overview apps={apps} body={(cards) => <ResourcesPage middle={cards} />} />;
+  else if (path === 'ressources') redirect = '/reglages/serveur';
   else if (path === 'adresses') page = <Addresses />;
   else if (path === 'https') page = <Https />;
   else if (path === 'serveurs') page = <Servers />;
@@ -183,13 +183,12 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'reseau') page = <NetworkPage />;
   else if (path === 'horloge') page = <ClockPage />;
   else if (path === 'gpu') page = <GpuPage />;
-  else if (path === 'ressources') page = <ResourcesPage />;
   else if (path === 'journal') page = <JournalPage />;
   else if (path === 'alertes') page = <AlertsPage onCount={setProblems} />;
   else if (path === 'snmp') page = <SnmpPage />;
   else if (mosTab) page = <MosPage tab={mosTab} />;
   else if (path === 'regies' || path === 'redaction/regies') {
-    if (path === 'regies') page = <RoomsPage />;
+    if (path === 'regies') page = <RoomsPage apps={apps} />;
     else redirect = '/reglages/regies';
   }
   // Sans onglet (ou un ancien lien « Rédaction ») : l'onglet laissé.
@@ -209,11 +208,9 @@ export function Settings({ path }: { path: string }) {
       <PageHead title={groups[group].title} />
       <SubTabs<string> items={groups[group].tabs.map((x) => ({ id: x.path, label: x.label, count: x.count }))} value={path} onChange={(v) => navigate(`/reglages/${v}`)} />
     </>
-  ) : flowKind && flowKind !== 'mire' && flowTabs.length > 1 ? (
-    <SubTabs<string> items={flowTabs.map((k) => ({ id: k, label: flowLabel(k) }))} value={flowKind} onChange={(v) => navigate(flowPath(v as FlowKind))} />
   ) : null;
   return (
-    <SidePage nav={nav} className={`core-settings${flowKind ? ' core-flow' : ''}`}>
+    <SidePage nav={nav} className="core-settings">
       {redirect && <Redirect to={redirect} />}
       {head}
       <Suspense fallback={null}>{head ? <div className="core-grouped">{page}</div> : page}</Suspense>

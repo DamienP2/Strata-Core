@@ -1,9 +1,9 @@
 // Réglages › Applis : la Bibliothèque (toutes les applis du serveur, leurs mises à jour, le catalogue)
 // et la page de chaque appli.
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGrid, Loader2, PackagePlus, Power, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
-import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, PageHead, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tn, toast } from '@strata/ui';
+import { ArrowUpRight, Cloud, Download, KeyRound, LayoutGrid, Loader2, PackagePlus, Power, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
+import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, PageHead, Switch, formatDuration, formatTime, openAppTab, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly, pollError } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -276,7 +276,8 @@ function RemoveModal({ app, onClose, reload }: { app: AppInfo; onClose: () => vo
   );
 }
 
-/** La Bibliothèque : les applis installées (avec leur mise à jour), puis celles du catalogue. */
+/** La Bibliothèque : une grande carte par plugin installé (tout ce qu'on en sait, ses actions) ;
+ * « Ajouter un plugin » : son dépôt et sa clé, le catalogue ou une archive. */
 export function Library({ apps, jobs, setActive, reload, dismiss }: {
   apps: AppInfo[];
   jobs: Job[];
@@ -290,6 +291,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   const [installing, setInstalling] = useState(false);
   const [keying, setKeying] = useState(false);
   const [removing, setRemoving] = useState<AppInfo | null>(null);
+  const [logOf, setLogOf] = useState<AppInfo | null>(null);
   const [asked, setAsked] = useState(false);
 
   // À l'ouverture : une recherche si la dernière date de plus de 10 minutes (sans attendre).
@@ -356,90 +358,116 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
       toast(friendly(e), 'error');
     }
   };
-  const menu = (e: MouseEvent, a: AppInfo) =>
-    openContextMenu(e, [
-      { label: t('Settings'), icon: <Settings2 size={14} />, onClick: () => navigate(`/reglages/applis/${a.id}`) },
-      ...(a.active && a.run.managed ? [{ label: t('Restart'), icon: <RotateCw size={14} />, onClick: () => void restart(a) }] : []),
-      ...(a.source ? [{ label: 'GitHub', icon: <ArrowUpRight size={14} />, onClick: () => window.open(`https://github.com/${a.source!.repo}`, '_blank', 'noopener') }] : []),
-      'sep',
-      { label: t('Uninstall'), icon: <Trash2 size={14} />, danger: true, disabled: a.active, onClick: () => setRemoving(a) },
-    ]);
-
   const needle = q.trim().toLowerCase();
   const match = (...s: (string | null | undefined)[]) => !needle || s.some((x) => x?.toLowerCase().includes(needle));
-  const shownApps = apps.filter((a) => match(a.name, a.id, a.source?.repo));
   const others = (catalog.list ?? []).filter((c) => !c.installed && !apps.some((a) => a.id === c.app || (a.source && sameRepo(a.source.repo, c.repo))));
-  const shownOthers = others.filter((c) => match(c.name, c.repo, c.description));
   // Les installations qui ne sont sur aucune carte (une appli nouvelle, depuis son dépôt).
   const loose = jobs.filter((j) => (running(j) || j.step === 'failed') && !apps.some((a) => jobOf(a) === j) && !others.some((c) => sameRepo(c.repo, j.repo)));
   const active = apps.filter((a) => a.active).length;
-
-  return (
-    <>
-      <PageHead title={t('Library')} sub={`${tn(apps.length, '{n} app', '{n} apps')} · ${tn(active, '{n} active', '{n} actives')}`}>
-        <label className="st-search core-lib-search">
+  const catalogCard = (c: CatalogApp) => {
+    const Icon = appIcon(c.icon);
+    const job = jobs.find((j) => sameRepo(j.repo, c.repo) && (running(j) || j.step === 'failed'));
+    const busy = !!job && running(job);
+    return (
+      <div key={c.repo} className="core-lib-card">
+        <div className="core-lib-top">
+          <div className="core-lib-id">
+            <span className="core-app-icon">
+              <Icon size={18} />
+            </span>
+            <span className="core-lib-name">
+              <strong title={c.repo}>{plainName(c.name)}</strong>
+              {c.description && <span className="core-lib-desc">{c.description}</span>}
+            </span>
+          </div>
+        </div>
+        {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
+        <div className="core-lib-bot">
+          {c.version ? <span className="core-lib-ver">{c.version}</span> : <span className="core-lib-why">{!c.error || / has no Strata release$/.test(c.error) ? t('No release yet') : friendly(new Error(c.error))}</span>}
+          <div className="st-spacer" />
+          {busy ? (
+            <JobButton job={job} label={t('Installing…')} />
+          ) : (
+            c.version && (
+              <button type="button" className="st-btn small primary" onClick={() => void install(c)}>
+                <Download size={13} /> {t('Install')}
+              </button>
+            )
+          )}
+        </div>
+        {busy && <CardBar job={job} />}
+      </div>
+    );
+  };
+  // « Ajouter un plugin › Rechercher » : le catalogue, filtré.
+  const search = (
+    <div className="core-lib-find">
+      <div className="st-row">
+        <label className="st-search">
           <Search size={14} />
-          <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
+          <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} autoFocus />
         </label>
-        <button type="button" className="st-icon-btn" disabled={checking} onClick={() => void check()} data-tip={t('Check for updates')}>
-          <RefreshCw size={14} className={checking ? 'spin' : undefined} />
-        </button>
         <button type="button" className="st-icon-btn" onClick={() => setKeying(true)} data-tip={t('GitHub key')}>
           <KeyRound size={14} />
         </button>
+      </div>
+      <div className="core-lib-results">
+        {others.filter((c) => match(c.name, c.repo, c.description)).map(catalogCard)}
+        {!others.some((c) => match(c.name, c.repo, c.description)) && <Empty icon={Search} text={catalog.list ? t('No match') : t('Loading…')} />}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <PageHead title={t('Library')} sub={`${tn(apps.length, '{n} plugin', '{n} plugins')} · ${tn(active, '{n} active', '{n} actives')}`}>
+        <button type="button" className="st-btn" disabled={checking} onClick={() => void check()}>
+          <RefreshCw size={14} className={checking ? 'spin' : undefined} /> {t('Check for updates')}
+        </button>
         {outdated.length > 1 && (
-          <button type="button" className="st-btn primary" onClick={() => void updateAll()}>
+          <button type="button" className="st-btn" onClick={() => void updateAll()}>
             <Download size={14} /> {t('Update all ({n})', { n: outdated.length })}
           </button>
         )}
-        <button type="button" className={`st-btn ${outdated.length > 1 ? '' : 'primary'}`} onClick={() => setInstalling(true)}>
-          <PackagePlus size={14} /> {t('Install')}
+        <button type="button" className="st-btn primary" onClick={() => setInstalling(true)}>
+          <PackagePlus size={14} /> {t('Add a plugin')}
         </button>
       </PageHead>
 
       {loose.length > 0 && (
-        <div className="core-jobs core-lib-jobs">
+        <div className="core-jobs">
           {loose.map((j) => (
             <JobLine key={j.repo} job={j} onDismiss={() => void dismiss(j)} />
           ))}
         </div>
       )}
 
-      {apps.length === 0 && others.length === 0 ? (
+      {apps.length === 0 && (
         <div className="core-empty">
           <Empty icon={LayoutGrid} text={t('No app installed')} />
         </div>
-      ) : shownApps.length === 0 && shownOthers.length === 0 ? (
-        <div className="core-empty">
-          <Empty icon={Search} text={t('No match')} />
-        </div>
-      ) : null}
+      )}
 
-      {shownApps.length > 0 && (
-        <div className="core-lib-grid">
-          {shownApps.map((a) => {
+      {apps.length > 0 && (
+        <div className="core-lib-grid big">
+          {apps.map((a) => {
             const Icon = appIcon(a.icon);
             const job = jobOf(a);
             const busy = !!job && running(job);
             const x = checks[a.id];
             const tone = serviceTone(a);
             return (
-              <div key={a.id} className={`core-lib-card ${a.active ? '' : 'off'}`}>
+              <div key={a.id} className={`core-lib-card big ${a.active ? '' : 'off'}`}>
                 <div className="core-lib-top">
                   <button type="button" className="core-lib-id" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
-                    <span className="core-app-icon">
-                      <Icon size={18} />
+                    <span className="core-app-icon big">
+                      <Icon size={22} />
                     </span>
                     <span className="core-lib-name">
-                      <strong>{plainName(a.name)}</strong>
                       <span className="core-lib-ver">
-                        {a.version}
-                        {x?.newer && x.latest && (
-                          <>
-                            <ArrowRight size={12} />
-                            <Badge tone="accent">{x.latest}</Badge>
-                          </>
-                        )}
+                        <strong>{plainName(a.name)}</strong>
+                        <Badge>{a.version}</Badge>
+                        {x?.newer && x.latest && <Badge tone="accent">{t('{v} available', { v: x.latest })}</Badge>}
                         {x?.error && !busy && (
                           <Badge tone="bad" title={friendly(x.error)}>
                             {t('Cannot check')}
@@ -447,31 +475,72 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                         )}
                         {!a.compatible && <StateBadge a={a} />}
                       </span>
+                      <span className="core-lib-state">
+                        {tone && <Dot tone={tone} />} {serviceText(a)}
+                      </span>
                     </span>
                   </button>
-                  {tone && <Dot tone={tone} title={serviceText(a)} />}
-                  <button type="button" className="st-icon-btn ghost small" title={t('More')} onClick={(e) => menu(e, a)}>
-                    <Ellipsis size={15} />
-                  </button>
+                  <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} label={t('Active')} />
                 </div>
                 {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
+                <div className="core-lines core-lib-lines">
+                  <div className="core-line">
+                    <span>{t('Address')}</span>
+                    <span className="st-mono st-muted">{a.url}</span>
+                  </div>
+                  <div className="core-line">
+                    <span>{t('Internal port')}</span>
+                    <span className="st-mono st-muted">{a.port}</span>
+                  </div>
+                  <div className="core-line">
+                    <span>{t('Service')}</span>
+                    <span className="st-mono st-muted">{a.run.managed && a.run.pid ? t('Process {pid} · for {time}', { pid: a.run.pid, time: a.run.since ? formatDuration(Date.now() / 1000 - a.run.since) : '' }) : serviceText(a)}</span>
+                  </div>
+                  <div className="core-line">
+                    <span>{t('Accepted Core versions')}</span>
+                    <span className="st-mono st-muted">{a.requires}</span>
+                  </div>
+                  {a.source && (
+                    <div className="core-line">
+                      <span>{t('Repository')}</span>
+                      <a className="st-mono st-muted" href={`https://github.com/${a.source.repo}`} target="_blank" rel="noopener noreferrer">
+                        {a.source.repo}
+                      </a>
+                    </div>
+                  )}
+                </div>
                 <div className="core-lib-bot">
-                  <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} label={t('Active')} />
-                  <div className="st-spacer" />
+                  {a.active && (
+                    <button type="button" className="st-btn small primary" disabled={!a.run.answers} onClick={() => open(a)}>
+                      <ArrowUpRight size={13} /> {t('Open')}
+                    </button>
+                  )}
                   {busy ? (
                     <JobButton job={job} label={t('Updating…')} />
                   ) : (
                     x?.newer && (
-                      <button type="button" className="st-btn small primary" onClick={() => void update(a).then(reload)}>
+                      <button type="button" className="st-btn small" onClick={() => void update(a).then(reload)}>
                         <Download size={13} /> {t('Update')}
                       </button>
                     )
                   )}
-                  {a.active && (
-                    <button type="button" className="st-btn small" disabled={!a.run.answers} onClick={() => open(a)}>
-                      <ArrowUpRight size={13} /> {t('Open')}
+                  <button type="button" className="st-btn small" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
+                    <Settings2 size={13} /> {t('Settings')}
+                  </button>
+                  {a.active && a.run.managed && (
+                    <button type="button" className="st-btn small" onClick={() => void restart(a)}>
+                      <RotateCw size={13} /> {t('Restart')}
                     </button>
                   )}
+                  {a.run.managed && (
+                    <button type="button" className="st-btn small" onClick={() => setLogOf(a)}>
+                      <ScrollText size={13} /> {t('Log')}
+                    </button>
+                  )}
+                  <div className="st-spacer" />
+                  <button type="button" className="st-btn small ghost" disabled={a.active} data-tip={a.active ? t('Turn it off first') : undefined} onClick={() => setRemoving(a)}>
+                    {t('Uninstall')}
+                  </button>
                 </div>
                 {busy && <CardBar job={job} />}
               </div>
@@ -480,51 +549,13 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
         </div>
       )}
 
-      {shownOthers.length > 0 && (
-        <>
-          <h3 className="core-lib-sec">{t('Catalog')}</h3>
-          <div className="core-lib-grid">
-            {shownOthers.map((c) => {
-              const Icon = appIcon(c.icon);
-              const job = jobs.find((j) => sameRepo(j.repo, c.repo) && (running(j) || j.step === 'failed'));
-              const busy = !!job && running(job);
-              return (
-                <div key={c.repo} className="core-lib-card">
-                  <div className="core-lib-top">
-                    <div className="core-lib-id">
-                      <span className="core-app-icon">
-                        <Icon size={18} />
-                      </span>
-                      <span className="core-lib-name">
-                        <strong title={c.repo}>{plainName(c.name)}</strong>
-                        {c.description && <span className="core-lib-desc">{c.description}</span>}
-                      </span>
-                    </div>
-                  </div>
-                  {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
-                  <div className="core-lib-bot">
-                    {c.version ? <span className="core-lib-ver">{c.version}</span> : <span className="core-lib-why">{!c.error || / has no Strata release$/.test(c.error) ? t('No release yet') : friendly(new Error(c.error))}</span>}
-                    <div className="st-spacer" />
-                    {busy ? (
-                      <JobButton job={job} label={t('Installing…')} />
-                    ) : (
-                      c.version && (
-                        <button type="button" className="st-btn small" onClick={() => void install(c)}>
-                          <Download size={13} /> {t('Install')}
-                        </button>
-                      )
-                    )}
-                  </div>
-                  {busy && <CardBar job={job} />}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {installing && <InstallModal onClose={() => setInstalling(false)} onStarted={() => void reload()} />}
+      {installing && <InstallModal search={search} from={others.length && !apps.length ? 'search' : 'github'} onClose={() => setInstalling(false)} onStarted={() => void reload()} />}
       {removing && <RemoveModal app={removing} onClose={() => setRemoving(null)} reload={reload} />}
+      {logOf && (
+        <Modal title={t('Log of {app}', { app: plainName(logOf.name) })} icon={<ScrollText size={16} />} wide onClose={() => setLogOf(null)}>
+          <AppLog id={logOf.id} />
+        </Modal>
+      )}
       {keying && (
         <KeyDialog
           repo=""

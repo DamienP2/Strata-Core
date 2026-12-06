@@ -1,8 +1,19 @@
 /* Les pages du Core qui n'ont pas leur place dans @strata/ui. Jetons uniquement. */
 .core-empty { height: 220px; display: flex; }
-.core-lib-search { width: 220px; }
-.core-lib-jobs { margin-bottom: 14px; }
-.core-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.core-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+.core-lib-grid.big { grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); }
+.core-lib-card.big .core-lib-top { gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
+.core-lib-card.big .core-lib-name { gap: 5px; }
+.core-lib-card.big .core-lib-ver strong { font-family: var(--font, inherit); color: var(--text); font-size: 15px; }
+.core-lib-card.big .core-app-icon.big { width: 44px; height: 44px; border-radius: 10px; }
+.core-lib-state { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--text-2); }
+.core-lib-lines { padding: 6px 16px; }
+.core-lib-lines .core-line a { text-decoration: none; }
+.core-lib-lines .core-line a:hover { text-decoration: underline; }
+.core-lib-card.big .core-lib-bot { flex-wrap: wrap; padding: 12px 16px; }
+.core-lib-find { display: flex; flex-direction: column; gap: 12px; }
+.core-lib-find .st-search { flex: 1; }
+.core-lib-results { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow: auto; }
 .core-lib-card { position: relative; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .core-lib-top { display: flex; align-items: center; gap: 8px; padding: 14px 10px 12px 14px; }
 .core-lib-id { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
@@ -23,7 +34,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-lib-bar.busy > span { width: 30%; animation: core-busy 1.2s ease-in-out infinite; }
 .core-lib-sec { margin: 26px 0 10px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .core-lib-card.off .core-lib-name strong { color: var(--text-2); }
-@media (max-width: 640px) { .core-lib-grid { grid-template-columns: 1fr; } .core-lib-search { width: 100%; } }
+@media (max-width: 640px) { .core-lib-grid, .core-lib-grid.big { grid-template-columns: 1fr; } }
 .core-app-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-2); flex: none; }
 .core-app-icon.big { width: 56px; height: 56px; border-radius: 14px; }
 .core-lib-card.off .core-app-icon, .core-app-icon.off { background: var(--panel-3); color: var(--text-3); }
@@ -102,7 +113,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-hw-genlock { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 8px 8px 0; border-top: 1px solid var(--line); margin-top: 4px; }
 .core-hw-role { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
 /* La santé */
-.core-kpis { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.core-kpis { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
 .core-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
 .core-chart { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .core-chart-head { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--text-2); }
@@ -1161,10 +1172,17 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-room-txt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-room-n { display: flex; gap: 10px; color: var(--text-3); font-size: 11.5px; }
 .core-room-n span { display: inline-flex; align-items: center; gap: 4px; }
-.core-room-main { flex: 999 1 520px; min-width: 0; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+.core-room-main { flex: 999 1 520px; min-width: 0; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 16px; }
 .core-room-head { display: flex; align-items: center; gap: 8px; }
 .core-room-head input { flex: 0 1 320px; min-width: 0; font-size: 16px; font-weight: 600; }
-.core-room-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; align-items: start; }
+.core-room-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.core-seat { flex-wrap: wrap; row-gap: 6px; padding-top: 9px; padding-bottom: 9px; }
+.core-seat-name { display: inline-flex; align-items: center; gap: 8px; min-width: 200px; flex: 0 1 260px; }
+.core-seat-name .core-room-tag { white-space: nowrap; }
+.core-seat-apps { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.core-pill { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 13px; background: none; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
+.core-pill:hover { color: var(--text); }
+.core-pill.on { background: var(--panel-3); color: var(--text); }
 .core-room-col { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
 .core-room-col header { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; background: var(--panel-2); color: var(--text-2); }
 .core-room-col header b { color: var(--text); font-weight: 600; }
@@ -1199,7 +1217,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-settings:not(.core-flow) .st-page-inner > .st-page-head:first-child:has(+ .st-subtabrow) { border-bottom: 0; }
 .core-settings .st-page-inner > .st-page-head:first-child + .st-subtabrow { margin-top: -34px; }
 .core-grouped > .st-page-head:first-child h1, .core-grouped > .st-page-head:first-child p { display: none; }
-.core-grouped { position: relative; }
+.core-grouped { position: relative; display: flex; flex-direction: column; gap: 16px; }
 /* Ses actions : à droite, sur la ligne des onglets. */
 .core-grouped > .st-page-head:first-child { position: absolute; top: -68px; right: 0; margin: 0; z-index: 1; }
 .core-grouped > .st-page-head:first-child .st-btn { height: 30px; }

@@ -210,10 +210,10 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
         h.remove(k);
     }
     if let Some(st) = &station {
-        // Le poste d'où vient la requête et ses régies : l'antenne n'est permise que là.
+        // Le poste d'où vient la requête et les régies où il a accès à ce plugin : l'antenne n'est permise que là.
         set(h, "x-strata-station", &st.id);
         set(h, "x-strata-station-name", &enc(&st.name));
-        set(h, "x-strata-station-rooms", &st.rooms.iter().map(|r| enc(r)).collect::<Vec<_>>().join(","));
+        set(h, "x-strata-station-rooms", &st.rooms_for(&app.manifest.id).map(enc).collect::<Vec<_>>().join(","));
     }
     if let Some(u) = user {
         identity(s, h, u);

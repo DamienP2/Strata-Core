@@ -890,10 +890,11 @@ restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, 
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 
 **Postes de travail.** Un poste est un ordinateur déclaré dans *Production › Régies* (depuis cet
-ordinateur : un cookie secret), dans une ou plusieurs régies. Sur une requête qui passe par le Core
-avec un utilisateur, le Core ajoute `x-strata-station` (identifiant), `x-strata-station-name`
-(encodé %) et `x-strata-station-rooms` (noms de régies encodés %, séparés par des virgules) ; rien
-hors d'un poste. Règle commune : une commande d'antenne n'est permise qu'avec le droit **et** depuis
+ordinateur : un cookie secret), dans une ou plusieurs régies ; dans chacune, il a accès à un ou
+plusieurs plugins (tous par défaut). Sur une requête qui passe par le Core avec un utilisateur, le
+Core ajoute `x-strata-station` (identifiant), `x-strata-station-name` (encodé %) et
+`x-strata-station-rooms` (noms encodés %, séparés par des virgules, des seules régies où ce poste a
+accès à **ce** plugin : vide s'il n'y en a aucune) ; rien hors d'un poste. Règle commune : une commande d'antenne n'est permise qu'avec le droit **et** depuis
 un poste d'une régie qui possède la ressource ; ailleurs, préparation seulement. MOS, programmations
 et clés API n'y sont pas soumis.
 

@@ -1,7 +1,7 @@
 // Réglages › Applis : installer une appli (depuis GitHub ou une archive), suivre l'installation, sa
 // source et ses mises à jour, la désinstaller.
 import { plainName } from '../icons';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Download, FileArchive, GitBranch, KeyRound, PackagePlus, RefreshCw, Trash2, X } from 'lucide-react';
 import { Badge, Card, Field, Modal, Segmented, Switch, t, toast } from '@strata/ui';
 import { api, upload } from '../api';
@@ -61,7 +61,9 @@ export function JobLine({ job, name, onDismiss }: { job: Job; name?: string; onD
 }
 
 /** Installer une appli : depuis son dépôt GitHub, ou depuis une archive (serveur sans internet). */
-export function InstallModal({ from: start = 'github', onClose, onStarted }: { from?: 'github' | 'file'; onClose: () => void; onStarted: () => void }) {
+/** Ajouter un plugin : depuis son dépôt GitHub (et sa clé), en cherchant dans le catalogue (`search`),
+ * ou depuis l'archive d'une release. */
+export function InstallModal({ from: start = 'github', search, onClose, onStarted }: { from?: 'github' | 'search' | 'file'; search?: ReactNode; onClose: () => void; onStarted: () => void }) {
   const [from, setFrom] = useState(start);
   const [repo, setRepo] = useState('');
   const [key, setKey] = useState('');
@@ -81,7 +83,7 @@ export function InstallModal({ from: start = 'github', onClose, onStarted }: { f
       }
       return;
     }
-    if (!file) return;
+    if (from === 'search' || !file) return;
     setSent(0);
     try {
       const app = await upload<AppInfo>('/api/apps/upload', file, setSent);
@@ -97,40 +99,45 @@ export function InstallModal({ from: start = 'github', onClose, onStarted }: { f
 
   return (
     <Modal
-      title={t('Install an app')}
+      title={t('Add a plugin')}
       icon={<PackagePlus size={16} />}
       onClose={busy ? () => {} : onClose}
       onSubmit={() => void submit()}
       footer={
-        <>
-          <button type="button" className="st-btn" disabled={busy} onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={busy || (from === 'github' ? !repo.trim() : !file)}>
-            <Download size={14} /> {t('Install')}
-          </button>
-        </>
+        from === 'search' ? undefined : (
+          <>
+            <button type="button" className="st-btn" disabled={busy} onClick={onClose}>
+              {t('Cancel')}
+            </button>
+            <button type="submit" className="st-btn primary" disabled={busy || (from === 'github' ? !repo.trim() : !file)}>
+              <Download size={14} /> {t('Install')}
+            </button>
+          </>
+        )
       }
     >
-      <Segmented<'github' | 'file'>
+      <Segmented<'github' | 'search' | 'file'>
         value={from}
         onChange={(v) => !busy && setFrom(v)}
         options={[
-          { value: 'github', label: t('From GitHub') },
-          { value: 'file', label: t('From a file') },
+          { value: 'github', label: t('GitHub repository') },
+          ...(search ? [{ value: 'search' as const, label: t('Search') }] : []),
+          { value: 'file', label: t('File') },
         ]}
       />
-      {from === 'github' ? (
+      {from === 'search' ? (
+        search
+      ) : from === 'github' ? (
         <>
-          <Field label={t('Repository')} hint={t('The latest release that accepts this Core is installed, after checking its fingerprint.')}>
+          <Field label={t('Repository')}>
             <input value={repo} placeholder="DamienP2/Strata-Cut" spellCheck={false} autoCapitalize="none" onChange={(e) => setRepo(e.target.value)} />
           </Field>
-          <Field label={t('Access key')} hint={t('For a private repository: a read-only GitHub token. Kept on the server, never shown again.')}>
+          <Field label={t('Key')}>
             <input type="password" value={key} autoComplete="off" placeholder={t('Optional')} onChange={(e) => setKey(e.target.value)} />
           </Field>
         </>
       ) : (
-        <Field label={t('Release archive')} hint={t('The app’s .tar.gz archive, taken from its release (for a server without internet).')} group>
+        <Field label={t('Release archive')} group>
           <div className="core-file">
             <input ref={picker} type="file" accept=".gz,.tgz,application/gzip" hidden onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
             <button type="button" className="st-btn" disabled={busy} onClick={() => picker.current?.click()}>

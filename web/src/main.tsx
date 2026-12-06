@@ -157,7 +157,7 @@ function Gauges() {
   const pct = (v: number | null) => (v == null ? '—' : `${Math.round(v)}%`);
   return (
     <>
-      <button type="button" className="core-gauges" onClick={() => navigate('/reglages/ressources')}>
+      <button type="button" className="core-gauges" onClick={() => navigate('/reglages/serveur')}>
         {one('CPU', g.cpu, pct(g.cpu))}
         {one('RAM', g.mem, pct(g.mem))}
         {g.gpu != null && one('GPU', g.gpu, pct(g.gpu))}

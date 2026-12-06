@@ -1,4 +1,5 @@
 // Réglages › Ce serveur : la vue d'ensemble, le nom et les adresses, le HTTPS.
+import type { ReactNode } from 'react';
 import { plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CircleCheck, Download, FileKey, Globe, Lock, Package, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
@@ -78,7 +79,8 @@ function httpsLine(h: ServerInfo['https']) {
 }
 
 /** Vue d'ensemble : ce serveur, ses applis, le redémarrage du Core. */
-export function Overview({ apps }: { apps: AppInfo[] | null }) {
+/** La vue d'ensemble : ce serveur et ses plugins, glissés par `body` parmi ses ressources (une seule page). */
+export function Overview({ apps, body }: { apps: AppInfo[] | null; body: (cards: ReactNode) => ReactNode }) {
   const { info } = useServer();
   const [restarting, setRestarting] = useState(false);
   if (!info) return null;
@@ -100,12 +102,13 @@ export function Overview({ apps }: { apps: AppInfo[] | null }) {
   };
   return (
     <>
-      <PageHead title={info.name} sub={`${info.dnsName} · Core ${info.version} · ${t('running for {time}', { time: formatDuration(info.uptimeSecs) })}`}>
+      <PageHead title={t('Overview')} sub={`${info.name} · ${info.dnsName} · Core ${info.version} · ${t('running for {time}', { time: formatDuration(info.uptimeSecs) })}`}>
         <button type="button" className="st-btn" disabled={restarting} onClick={() => void restart()}>
           <RotateCw size={14} /> {restarting ? t('Restarting…') : t('Restart the Core')}
         </button>
       </PageHead>
-      <div className="core-cols">
+      {body(
+        <>
         <Card icon={<ServerIcon size={16} />} title={t('This server')}>
           <div className="core-lines">
             <div className="core-line">
@@ -130,7 +133,7 @@ export function Overview({ apps }: { apps: AppInfo[] | null }) {
             </div>
           </div>
         </Card>
-        <Card icon={<Package size={16} />} title={t('Apps')}>
+        <Card icon={<Package size={16} />} title={t('Plugins')}>
           {apps && apps.length > 0 ? (
             <div className="core-lines">
               {apps.map((a) => {
@@ -149,7 +152,8 @@ export function Overview({ apps }: { apps: AppInfo[] | null }) {
             <span className="st-muted">{t('No app installed')}</span>
           )}
         </Card>
-      </div>
+        </>,
+      )}
     </>
   );
 }
