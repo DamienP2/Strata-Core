@@ -199,6 +199,16 @@ impl ServerConfig {
     }
 
     /// L'adresse du cockpit vue depuis une requête arrivée par `host`.
+    /// L'adresse de ce Core telle que le navigateur l'a jointe : par son adresse IP (ou un nom court)
+    /// quand c'est ainsi qu'il est arrivé (les noms ne se résolvent peut-être pas), sinon par son nom.
+    pub fn core_url_by(&self, host: Option<&str>) -> String {
+        match (self.by_address(host), host_port(host)) {
+            (Some(name), Some(port)) => format!("{}://{}:{port}/", self.scheme(), bracket(&name)),
+            (Some(name), None) => format!("{}://{}/", self.scheme(), bracket(&name)),
+            _ => self.core_url_at(host),
+        }
+    }
+
     pub fn core_url_at(&self, host: Option<&str>) -> String {
         match host_port(host) {
             Some(port) => format!("{}://{}:{port}/", self.scheme(), self.dns_name),

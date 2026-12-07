@@ -16,6 +16,7 @@
 //! - **Détacher** : depuis le maître ou depuis le membre ; le membre redevient autonome.
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
@@ -23,7 +24,7 @@ use std::{
 
 use axum::{
     body::Bytes,
-    extract::{Path as UrlPath, Query, State},
+    extract::{ConnectInfo, Path as UrlPath, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
     routing::{delete, get, post},
@@ -66,6 +67,10 @@ pub struct Member {
     /// Sa clé publique (base64url).
     pub key: String,
     pub joined: i64,
+    /// L'adresse IP d'où il parle au maître (relevée au rattachement et à chaque battement) : le
+    /// maître le joint par elle, son nom ne se résolvant peut-être pas ici.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addr: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -345,6 +350,26 @@ fn new_agent(insecure: bool, ca: Option<&str>) -> ureq::Agent {
         .into()
 }
 
+/// Une adresse par nom DNS (avec un point, pas une adresse IP) : son certificat peut être vérifié.
+fn by_name(url: &str) -> bool {
+    let h = host_of(url);
+    h.contains('.') && h.parse::<std::net::IpAddr>().is_err()
+}
+
+/// L'adresse d'un membre pour le joindre : son adresse, avec l'IP d'où il parle quand on la connaît
+/// (son nom ne se résout peut-être pas ici ; son certificat n'est pas vérifié, voir `call_member`).
+fn reach(m: &Member) -> String {
+    let Some(ip) = m.addr.as_deref().filter(|a| !a.is_empty()) else { return m.url.clone() };
+    let (scheme, rest) = m.url.split_once("://").unwrap_or(("http", m.url.as_str()));
+    let (auth, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let port = if auth.ends_with(']') { None } else { auth.rsplit_once(':').map(|(_, p)| p).filter(|p| p.chars().all(|c| c.is_ascii_digit())) };
+    let host = if ip.contains(':') { format!("[{ip}]") } else { ip.to_string() };
+    match port {
+        Some(p) => format!("{scheme}://{host}:{p}/{path}"),
+        None => format!("{scheme}://{host}/{path}"),
+    }
+}
+
 fn join_url(base: &str, path: &str) -> String {
     format!("{}{path}", base.trim_end_matches('/'))
 }
@@ -354,7 +379,9 @@ fn call_master(c: &Cluster, m: &MasterRef, path: &str, body: &Value) -> Result<(
     let bytes = body.to_string().into_bytes();
     let date = now_ms();
     let sig = c.sign(&request_msg("POST", path, date, &bytes));
-    let res = agent(false, m.ca.as_deref())
+    // Joint par une adresse IP ou un nom court (les noms ne se résolvent pas partout), son certificat
+    // ne la couvre pas : la signature de la réponse suffit, comme vers un membre.
+    let res = agent(!by_name(&m.url), m.ca.as_deref())
         .post(&join_url(&m.url, path))
         .header("content-type", "application/json")
         .header("x-strata-server", &c.id)
@@ -387,7 +414,7 @@ fn call_member(c: &Cluster, m: &Member, path: &str, body: &Value) -> Result<(u16
         .build()
         .into();
     let res = agent
-        .post(&join_url(&m.url, path))
+        .post(&join_url(&reach(m), path))
         .header("content-type", "application/json")
         .header("x-strata-server", &c.id)
         .header("x-strata-date", &date.to_string())
@@ -575,7 +602,7 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     let members: Vec<Value> = c
         .live_members()
         .into_iter()
-        .map(|(m, b)| json!({"id": m.id, "name": b.as_ref().map_or(m.name.clone(), |b| b.name.clone()), "url": m.url, "joined": m.joined, "up": b.is_some(), "version": b.as_ref().map(|b| b.version.clone()), "apps": b.as_ref().map_or(0, |b| b.apps.len()), "problems": b.as_ref().map_or(0, |b| b.problems)}))
+        .map(|(m, b)| json!({"id": m.id, "name": b.as_ref().map_or(m.name.clone(), |b| b.name.clone()), "url": m.url, "addr": m.addr, "joined": m.joined, "up": b.is_some(), "version": b.as_ref().map(|b| b.version.clone()), "apps": b.as_ref().map_or(0, |b| b.apps.len()), "problems": b.as_ref().map_or(0, |b| b.problems)}))
         .collect();
     Ok(Json(json!({"id": c.id, "role": if master.is_some() { "member" } else { "master" }, "master": master, "members": members})))
 }
@@ -604,7 +631,7 @@ struct Enrol {
 }
 
 /// Côté maître : un serveur se rattache avec un code. Scellé par le code dans les deux sens.
-async fn enrol(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+async fn enrol(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Bytes) -> Response {
     let given = headers.get("x-strata-mac").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let code = {
         let mut inv = s.cluster.invites.lock().unwrap_or_else(|e| e.into_inner());
@@ -623,7 +650,14 @@ async fn enrol(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Resp
     if B64.decode(&e.key).map(|k| sha256(&k)[..12].to_string()).ok().as_deref() != Some(e.id.as_str()) {
         return (StatusCode::BAD_REQUEST, "the server id does not match its key").into_response();
     }
-    let member = Member { id: e.id.clone(), name: e.name.trim().chars().take(80).collect(), url: e.url.clone(), key: e.key.clone(), joined: now_ms() };
+    let member = Member {
+        id: e.id.clone(),
+        name: e.name.trim().chars().take(80).collect(),
+        url: e.url.clone(),
+        key: e.key.clone(),
+        joined: now_ms(),
+        addr: Some(peer.ip().to_canonical().to_string()),
+    };
     {
         let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
         f.members.retain(|m| m.id != member.id);
@@ -657,17 +691,30 @@ pub(crate) fn host_of(url: &str) -> String {
 fn members_mos(c: &Cluster) -> Vec<crate::mos::Peer> {
     c.live_members()
         .into_iter()
-        .filter_map(|(m, b)| b.map(|b| crate::mos::Peer { host: host_of(&m.url), name: b.name.clone(), id: m.id, mos: b.mos }))
+        .filter_map(|(m, b)| {
+            b.map(|b| crate::mos::Peer { host: m.addr.clone().unwrap_or_else(|| host_of(&m.url)), name: b.name.clone(), id: m.id, mos: b.mos })
+        })
         .collect()
 }
 
 /// Côté maître : le battement d'un membre. Répond avec le MOS de tous les serveurs (le maître,
 /// les membres).
-async fn beat(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
+async fn beat(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, body: Bytes) -> Response {
     let m = match s.cluster.check_member("POST", "/api/cluster/beat", &headers, &body) {
         Ok(m) => m,
         Err((code, e)) => return s.cluster.signed(code, json!(e)),
     };
+    // L'adresse d'où il parle : gardée si elle change (DHCP, autre carte).
+    let ip = peer.ip().to_canonical().to_string();
+    if m.addr.as_deref() != Some(ip.as_str()) {
+        let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(x) = f.members.iter_mut().find(|x| x.id == m.id) {
+            x.addr = Some(ip);
+            let f2 = f.clone();
+            drop(f);
+            let _ = s.cluster.save(&f2);
+        }
+    }
     let b: Beat = serde_json::from_slice(&body).unwrap_or_default();
     s.cluster.live.lock().unwrap_or_else(|e| e.into_inner()).insert(m.id.clone(), Live { at: Instant::now(), beat: b });
     let groups: Vec<Value> = s.groups.list().into_iter().map(|g| json!({"id": g.id, "name": g.name})).collect();
@@ -734,7 +781,7 @@ async fn join(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     }
     let cfg = s.config.load();
     // L'adresse de ce Core, vue du navigateur qui l'administre (avec son port s'il en a un).
-    let my_url = cfg.core_url_at(auth::host(&headers));
+    let my_url = cfg.core_url_by(auth::host(&headers));
     let req = json!({"id": s.cluster.id, "name": cfg.name, "url": my_url, "key": s.cluster.public_key()}).to_string();
     let code = b.code.clone();
     let req_mac = mac(&code, req.as_bytes());

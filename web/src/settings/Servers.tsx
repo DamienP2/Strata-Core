@@ -1,6 +1,6 @@
-// Réglages › Serveurs : un seul cockpit pour plusieurs serveurs (brief § 4 bis). Sur le maître : ses
-// membres, en ajouter (un code d'invitation), en détacher. Sur un membre : son maître, s'en détacher.
-// Un serveur seul peut rejoindre un cockpit.
+// Réglages › Serveurs : un maître et ses esclaves (brief § 4 bis). Sur le maître : ses esclaves, en
+// ajouter (un code d'invitation), en détacher. Sur un esclave : son maître, s'en détacher. Un serveur
+// seul peut se rattacher à un maître.
 import { useEffect, useState } from 'react';
 import { ExternalLink, Link2, Plus, Server as ServerIcon, Unlink } from 'lucide-react';
 import { Badge, Card, Empty, Field, Modal, PageHead, confirmDialog, t, timeAgo, tn, toast } from '@strata/ui';
@@ -12,6 +12,7 @@ interface Member {
   id: string;
   name: string;
   url: string;
+  addr?: string | null;
   joined: number;
   up: boolean;
   version?: string | null;
@@ -47,9 +48,9 @@ function Invite({ onClose }: { onClose: () => void }) {
     <Modal title={t('Add a server')} icon={<Plus size={16} />} onClose={onClose} footer={<button type="button" className="st-btn" onClick={onClose}>{t('Close')}</button>}>
       {inv && (
         <div className="core-invite">
-          <p>{t('On the new server: Settings › Servers › Join a cockpit, with this address and this code.')}</p>
+          <p>{t('On the slave: Settings › Servers › Join a master, with this address and this code.')}</p>
           <div className="core-line">
-            <span>{t('Address of this cockpit')}</span>
+            <span>{t('Address of this master')}</span>
             <span className="st-mono">{location.origin}</span>
           </div>
           <div className="core-invite-code st-mono">{left > 0 ? inv.code : '— — —'}</div>
@@ -68,7 +69,7 @@ function JoinCard({ onDone }: { onDone: () => void }) {
     setBusy(true);
     try {
       const r = await api<{ master: { name: string } }>('POST', '/api/cluster/join', { masterUrl: url, code });
-      toast(t('This server joined the cockpit of {name}', { name: r.master.name }));
+      toast(t('This server is now a slave of {name}', { name: r.master.name }));
       onDone();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -76,11 +77,10 @@ function JoinCard({ onDone }: { onDone: () => void }) {
     setBusy(false);
   };
   return (
-    <Card icon={<Link2 size={16} />} title={t('Join a cockpit')}>
+    <Card icon={<Link2 size={16} />} title={t('Join a master')}>
       <div className="core-clock-form">
-        <p className="st-muted core-note">{t('This server then shows its apps in the cockpit of the master; people sign in there.')}</p>
         <Field label={t('Address of the master')}>
-          <input value={url} placeholder="https://strata01.regie.exemple.fr" onChange={(e) => setUrl(e.target.value)} />
+          <input value={url} placeholder="https://192.168.1.10" onChange={(e) => setUrl(e.target.value)} />
         </Field>
         <Field label={t('Invitation code')}>
           <input className="st-mono" value={code} placeholder="ABCD-EFGH-JK" onChange={(e) => setCode(e.target.value)} />
@@ -108,7 +108,7 @@ export function Servers() {
   if (!st) return <PageHead title={t('Servers')} />;
 
   const detachMember = async (m: Member) => {
-    const ok = await confirmDialog({ title: t('Detach {name}?', { name: m.name }), message: t('Its apps leave this cockpit; it becomes a server on its own again.'), confirm: t('Detach'), danger: true });
+    const ok = await confirmDialog({ title: t('Detach {name}?', { name: m.name }), message: t('It becomes a server on its own again.'), confirm: t('Detach'), danger: true });
     if (!ok) return;
     try {
       await api('DELETE', `/api/cluster/members/${m.id}`);
@@ -118,7 +118,7 @@ export function Servers() {
     }
   };
   const leave = async () => {
-    const ok = await confirmDialog({ title: t('Detach this server?'), message: t('It shows its own cockpit again, and people sign in here.'), confirm: t('Detach'), danger: true });
+    const ok = await confirmDialog({ title: t('Detach this server?'), message: t('It becomes a server on its own again.'), confirm: t('Detach'), danger: true });
     if (!ok) return;
     try {
       await api('POST', '/api/cluster/detach');
@@ -132,7 +132,7 @@ export function Servers() {
     const m = st.master;
     return (
       <>
-        <PageHead title={t('Servers')} sub={t('Member of the cockpit of {name}', { name: m.name })} />
+        <PageHead title={t('Servers')} sub={t('Slave of {name}', { name: m.name })} />
         <Card
           icon={<ServerIcon size={16} />}
           title={m.name}
@@ -156,10 +156,9 @@ export function Servers() {
               </div>
             )}
           </div>
-          <p className="st-muted core-note">{t('If the master does not answer, the apps keep running and the local accounts of this server still sign in.')}</p>
           <div>
             <button type="button" className="st-btn danger" onClick={() => void leave()}>
-              <Unlink size={14} /> {t('Detach from this cockpit')}
+              <Unlink size={14} /> {t('Detach from the master')}
             </button>
           </div>
         </Card>
@@ -169,12 +168,12 @@ export function Servers() {
 
   return (
     <>
-      <PageHead title={t('Servers')} sub={st.members.length ? tn(st.members.length, '{n} member server', '{n} member servers') : t('This server on its own')}>
+      <PageHead title={t('Servers')} sub={st.members.length ? tn(st.members.length, '{n} slave', '{n} slaves') : t('This server on its own')}>
         <button type="button" className="st-btn primary" onClick={() => setInviting(true)}>
           <Plus size={14} /> {t('Add a server')}
         </button>
       </PageHead>
-      <Card icon={<ServerIcon size={16} />} title={t('Servers of this cockpit')}>
+      <Card icon={<ServerIcon size={16} />} title={t('Slaves')}>
         {st.members.length === 0 ? (
           <Empty text={t('No other server yet')} />
         ) : (
@@ -196,7 +195,10 @@ export function Servers() {
                     {m.name}
                     {m.version && <span className="st-muted"> · {m.version}</span>}
                   </td>
-                  <td className="st-mono st-muted">{m.url}</td>
+                  <td className="st-mono st-muted">
+                    {m.url}
+                    {m.addr && !m.url.includes(m.addr) && <> · {m.addr}</>}
+                  </td>
                   <td>{m.up ? <Badge tone="ok">{t('Reachable')}</Badge> : <Badge tone="bad">{t('Unreachable')}</Badge>}</td>
                   <td className="num">{m.up ? m.apps : '—'}</td>
                   <td className="num">{m.up ? m.problems : '—'}</td>

@@ -137,7 +137,11 @@ async fn two_servers_one_cockpit() {
     assert!(cockpit["apps"].as_array().unwrap().iter().any(|a| a["id"] == "livecut"));
     let inst = cockpit["instances"].as_array().unwrap().iter().find(|i| i["app"] == "livecut").unwrap().clone();
     assert_eq!(inst["server"], servers[1]["id"]);
-    assert!(inst["url"].as_str().unwrap().starts_with("http://livecut.localhost:"), "{inst}");
+    // Rattaché depuis un navigateur venu par l'adresse IP : ses applis aussi, par leur port.
+    assert!(inst["url"].as_str().unwrap().starts_with("http://127.0.0.1:"), "{inst}");
+    // Le maître garde l'adresse IP d'où il parle.
+    let (_, _, _, v) = call("GET", format!("{}/api/cluster", master.url), Some(mc.clone()), None).await;
+    assert_eq!(v["members"][0]["addr"], "127.0.0.1");
     assert!(member.s.groups.exists(&group.id));
     let (_, _, _, v) = call("GET", format!("{}/api/cluster", master.url), Some(mc.clone()), None).await;
     assert_eq!(v["members"][0]["apps"], 1);
@@ -156,8 +160,8 @@ async fn two_servers_one_cockpit() {
     assert!(loc.unwrap().contains("?next=%2Fapi%2Fcluster%2Fauthorize"));
     let (st, loc, _, _) = call("GET", to_master, Some(ann_cookie), None).await;
     assert_eq!(st, 303);
-    // Le membre est connu par son nom DNS (localhost ici) et son port.
-    let back = loc.unwrap().replace("://localhost:", "://127.0.0.1:");
+    // Le membre est connu par l'adresse par laquelle on l'a rattaché (son IP ici) et son port.
+    let back = loc.unwrap();
     assert!(back.starts_with(&format!("{}/api/cluster/callback?token=", member.url)), "{back}");
     let (st, loc, set, v) = call("GET", back.clone(), Some(state.clone()), None).await;
     assert_eq!(st, 303, "{v}");
