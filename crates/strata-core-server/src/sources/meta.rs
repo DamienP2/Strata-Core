@@ -98,7 +98,12 @@ fn path(data_dir: &Path) -> std::path::PathBuf {
 
 /// Toutes les sources renommées ou avec un logo, par clé.
 pub fn load(data_dir: &Path) -> BTreeMap<String, Meta> {
-    strata_core::files::read_json(&path(data_dir)).unwrap_or_default()
+    (*shared(data_dir)).clone()
+}
+
+/// Les mêmes, sans copie (lus à chaque requête : gardés tant que le fichier ne change pas).
+pub fn shared(data_dir: &Path) -> std::sync::Arc<BTreeMap<String, Meta>> {
+    crate::cached::json(&path(data_dir))
 }
 
 /// Un logo acceptable : une image matricielle en base64, pas trop lourde.
@@ -120,7 +125,7 @@ pub fn check_logo(logo: &str) -> Result<(), &'static str> {
 
 /// Change ce qu'on a donné à une source (le reste est gardé).
 pub fn update(data_dir: &Path, key: &str, f: impl FnOnce(&mut Meta)) -> Result<(), String> {
-    let _g = LOCK.lock().unwrap();
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = load(data_dir);
     let mut m = all.get(key).cloned().unwrap_or_default();
     f(&mut m);

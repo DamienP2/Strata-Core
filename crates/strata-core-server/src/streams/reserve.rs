@@ -39,17 +39,17 @@ pub struct Reserve {
 impl Reserve {
     /// Ce que la réserve tient, en temps de lecture (ms) ; None tant que le débit n'est pas connu.
     pub fn held_ms(&self) -> Option<u32> {
-        let s = self.state.lock().unwrap();
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         (s.rate > 0.0).then(|| (s.bytes as f64 * 1000.0 / s.rate).min(u32::MAX as f64) as u32)
     }
 
     /// Les fois où elle s'est vidée (les segments sont arrivés plus en retard qu'elle ne tient).
     pub fn dry(&self) -> u32 {
-        self.state.lock().unwrap().dry
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).dry
     }
 
     fn push(&self, chunk: Vec<u8>) -> bool {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while s.bytes >= MAX_BYTES && !s.closed {
             s = self.cv.wait(s).unwrap();
         }
@@ -65,7 +65,7 @@ impl Reserve {
     /// Le prochain morceau ; None : fini. `fed` : il y a déjà eu de quoi lire (une réserve vide
     /// plus d'une seconde après cela est une disette, comptée une fois).
     fn pop(&self, fed: bool, starving: &mut bool) -> Option<Vec<u8>> {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if let Some(c) = s.chunks.pop_front() {
                 s.bytes -= c.len();
@@ -106,7 +106,7 @@ pub fn run(from: impl Read + Send + 'static, to: impl Write + Send + 'static) ->
                 }
             }
         }
-        a.state.lock().unwrap().eof = true;
+        a.state.lock().unwrap_or_else(|e| e.into_inner()).eof = true;
         a.cv.notify_all();
     });
     let drain = std::thread::spawn(move || {
@@ -125,14 +125,14 @@ pub fn run(from: impl Read + Send + 'static, to: impl Write + Send + 'static) ->
                 // reconnaître la source.
                 if warm {
                     let now = window as f64 / t;
-                    let mut s = b.state.lock().unwrap();
+                    let mut s = b.state.lock().unwrap_or_else(|e| e.into_inner());
                     s.rate = if s.rate > 0.0 { s.rate * 0.7 + now * 0.3 } else { now };
                 }
                 warm = true;
                 (window, since) = (0, Instant::now());
             }
         }
-        b.state.lock().unwrap().closed = true;
+        b.state.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
         b.cv.notify_all();
     });
     (r, [fill, drain])

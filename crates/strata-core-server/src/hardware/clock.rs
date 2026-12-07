@@ -26,8 +26,7 @@ use serde_json::{json, Map, Value};
 use std::{
     net::IpAddr,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use strata_core::timecode::{house_timecode, HouseClock, TcRate, Timecode};
 
@@ -360,11 +359,17 @@ pub fn half_frame_ns(cfg: &HardwareConfig) -> f64 {
 pub fn linuxptp_version() -> Option<String> {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| {
-        let out = run("ptp4l", &["-v"])?;
-        let v = out.split_whitespace().next()?.trim().to_string();
-        v.chars().next().is_some_and(|c| c.is_ascii_digit()).then_some(v)
+        // `ptp4l -v` écrit sa version (sur la sortie d'erreur pour certaines versions).
+        let d = crate::cmd::run("ptp4l", &["-v"], Duration::from_secs(15)).ok()?;
+        parse_linuxptp_version(&d.stdout).or_else(|| parse_linuxptp_version(&d.stderr))
     })
     .clone()
+}
+
+/// `4.0` (ou `3.1.1`) au début de ce qu'écrit `ptp4l -v`.
+fn parse_linuxptp_version(out: &str) -> Option<String> {
+    let v = out.split_whitespace().next()?.trim().to_string();
+    v.chars().next().is_some_and(|c| c.is_ascii_digit()).then_some(v)
 }
 
 /// Une étape de la mise en place.
@@ -391,30 +396,11 @@ pub(crate) fn run(program: &str, args: &[&str]) -> Option<String> {
 
 /// Comme `run`, avec son délai.
 pub(crate) fn run_for(program: &str, args: &[&str], limit: Duration) -> Option<String> {
-    let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) => return Some(format!("{program}: {e}")),
-    };
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(st)) if st.success() => return None,
-            Ok(Some(_)) => {
-                let mut err = String::new();
-                if let Some(mut e) = child.stderr.take() {
-                    let _ = std::io::Read::read_to_string(&mut e, &mut err);
-                }
-                return Some(err.trim().lines().last().unwrap_or("failed").to_string());
-            }
-            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                // Récupéré : pas de processus zombie.
-                let _ = child.wait();
-                return Some(format!("{program} did not finish"));
-            }
-        }
+    match crate::cmd::run(program, args, limit) {
+        Ok(d) if d.ok => None,
+        Ok(d) => Some(d.stderr.trim().lines().last().unwrap_or("failed").to_string()),
+        Err(crate::cmd::Fail::Spawn(e)) => Some(e),
+        Err(crate::cmd::Fail::Timeout) => Some(format!("{program} did not finish")),
     }
 }
 
@@ -875,5 +861,16 @@ mod tests {
         assert_eq!(family("1080i60"), Some("60"));
         assert_ne!(family("625i50"), family("1080i59.94"));
         assert_eq!(family("?"), None);
+    }
+}
+
+#[cfg(test)]
+mod linuxptp_tests {
+    #[test]
+    fn linuxptp_version_is_read() {
+        assert_eq!(super::parse_linuxptp_version("4.0\n").as_deref(), Some("4.0"));
+        assert_eq!(super::parse_linuxptp_version("3.1.1\n").as_deref(), Some("3.1.1"));
+        assert_eq!(super::parse_linuxptp_version("ptp4l: invalid option\n"), None);
+        assert_eq!(super::parse_linuxptp_version(""), None);
     }
 }

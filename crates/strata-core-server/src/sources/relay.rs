@@ -122,7 +122,7 @@ impl Relays {
     }
 
     fn port(&self, data_dir: &Path, key: &str) -> Option<u16> {
-        let mut g = self.ports.lock().unwrap();
+        let mut g = self.ports.lock().unwrap_or_else(|e| e.into_inner());
         let map = g.get_or_insert_with(|| strata_core::files::read_json(&ports_path(data_dir)).unwrap_or_default());
         if let Some(p) = map.get(key) {
             return Some(*p);
@@ -136,12 +136,12 @@ impl Relays {
     }
 
     pub fn status(&self, key: &str) -> Option<Status> {
-        self.run.lock().unwrap().get(key).map(|r| r.status.lock().unwrap().clone())
+        self.run.lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     /// Tient un relais à l'écoute pour chaque source voulue ; les autres s'arrêtent.
     pub fn keep(&self, app: &crate::state::Shared, wanted: &[Source]) {
-        let mut run = self.run.lock().unwrap();
+        let mut run = self.run.lock().unwrap_or_else(|e| e.into_inner());
         run.retain(|key, r| {
             let keep = wanted.iter().any(|s| &s.key == key);
             if !keep {
@@ -165,7 +165,7 @@ impl Relays {
 
     /// Le port des relais en service (pour l'état).
     pub fn ports(&self) -> Vec<(String, u16, u16)> {
-        self.run.lock().unwrap().iter().map(|(k, r)| (k.clone(), r.port, r.proxy)).collect()
+        self.run.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, r)| (k.clone(), r.port, r.proxy)).collect()
     }
 }
 
@@ -215,19 +215,19 @@ impl NvencFailed {
         if interlaced && self.interlaced.load(Ordering::Relaxed) {
             return false;
         }
-        self.at.lock().unwrap().is_none_or(|t| t.elapsed() >= NVENC_RETRY)
+        self.at.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| t.elapsed() >= NVENC_RETRY)
     }
     fn failed(&self, interlaced: bool) {
         if interlaced {
             self.interlaced.store(true, Ordering::Relaxed);
         } else {
-            *self.at.lock().unwrap() = Some(Instant::now());
+            *self.at.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         }
     }
 }
 
 fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &AtomicBool, status: &Mutex<Status>, nvenc_failed: &NvencFailed) {
-    let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap());
+    let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     let fanout = loop {
         match Fanout::start(ports.0, key).and_then(|main| Ok(Outs { main, proxy: Fanout::start(ports.1, key)? })) {
             Ok(f) => break f,
@@ -637,7 +637,7 @@ fn pump(
     let mut last_client = Instant::now();
     let (mut repeated, mut silent, mut resynced) = (0u64, 0u64, 0u64);
     let mut last_report = Instant::now();
-    let failed = |p: &ffmpeg::Proc| End::Failed(p.log.lock().unwrap().cause().unwrap_or_else(|| "the encoder stopped".into()));
+    let failed = |p: &ffmpeg::Proc| End::Failed(p.log.lock().unwrap_or_else(|e| e.into_inner()).cause().unwrap_or_else(|| "the encoder stopped".into()));
     // Vers un fil d'écriture, en attendant la place (rien n'est jeté : une image et son son vont ensemble).
     let send = |tx: &mpsc::SyncSender<Arc<Vec<u8>>>, mut item: Arc<Vec<u8>>| -> bool {
         loop {
@@ -670,7 +670,7 @@ fn pump(
             } else if last_client.elapsed() > IDLE {
                 return End::Idle;
             }
-            let log = p.log.lock().unwrap().clone();
+            let log = p.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
             set(&|s| {
                 s.state = "running";
                 s.clients = clients;

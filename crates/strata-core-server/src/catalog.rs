@@ -108,7 +108,7 @@ fn discover(api: &str, owner: &str, keys: &[String]) -> Vec<(Entry, String)> {
 
 /// Oublie ce que GitHub a dit (une clé vient de changer).
 pub fn forget() {
-    *CACHE.lock().unwrap() = None;
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// La fiche `strata-app.toml` d'un dépôt (sa branche par défaut).
@@ -167,7 +167,12 @@ struct Ask {
 
 async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Ask>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let cached = CACHE.lock().unwrap().as_ref().filter(|(at, _, _)| !q.refresh && at.elapsed() < KEEP).map(|(at, l, v)| (*at, l.clone(), v.clone()));
+    let cached = CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(at, _, _)| !q.refresh && at.elapsed() < KEEP)
+        .map(|(at, l, v)| (*at, l.clone(), v.clone()));
     let sources = s.installer.sources();
     let (checked_at, list, remote) = match cached {
         Some(c) => c,
@@ -204,7 +209,7 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
             })
             .await?;
             let now = Instant::now();
-            *CACHE.lock().unwrap() = Some((now, list.clone(), remote.clone()));
+            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, list.clone(), remote.clone()));
             (now, list, remote)
         }
     };

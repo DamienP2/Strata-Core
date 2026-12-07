@@ -47,9 +47,10 @@ struct ActiveFile {
 /// Combien de temps la liste lue sur le disque sert (le relais la consulte à chaque requête). Elle
 /// est relue aussitôt quand le Core la change, ou quand `apps.json` ou le dossier `apps/` changent
 /// (commande `app`) ; une fiche modifiée à la main se voit au plus tard après ce délai.
-const FRESH: Duration = Duration::from_secs(2);
+const FRESH: Duration = Duration::from_secs(10);
 
-type Stamp = (Option<SystemTime>, Option<SystemTime>);
+/// `apps.json` (date, taille, inode : chaque écriture est un nouveau fichier) et le dossier `apps/`.
+type Stamp = (Option<(SystemTime, u64, u64)>, Option<SystemTime>);
 /// La liste lue, quand, et l'état des fichiers à ce moment.
 type Cached = (Instant, Stamp, Arc<Vec<Installed>>);
 
@@ -73,17 +74,19 @@ impl Apps {
         self.all().as_ref().clone()
     }
 
-    fn all(&self) -> Arc<Vec<Installed>> {
-        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let stamp = (modified(&self.state), modified(&self.dir));
-        let mut cache = self.cache.lock().unwrap();
-        if let Some((at, was, list)) = cache.as_ref() {
+    /// Les mêmes, sans copie.
+    pub fn all(&self) -> Arc<Vec<Installed>> {
+        use std::os::unix::fs::MetadataExt;
+        let state = std::fs::metadata(&self.state).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), m.ino()));
+        let stamp = (state, std::fs::metadata(&self.dir).and_then(|m| m.modified()).ok());
+        if let Some((at, was, list)) = self.cache.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             if at.elapsed() < FRESH && *was == stamp {
                 return list.clone();
             }
         }
+        // Lue hors du verrou : les autres requêtes relayées n'attendent pas la lecture des fiches.
         let list = Arc::new(self.read());
-        *cache = Some((Instant::now(), stamp, list.clone()));
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stamp, list.clone()));
         list
     }
 
@@ -93,7 +96,7 @@ impl Apps {
     }
 
     pub(crate) fn forget(&self) {
-        *self.cache.lock().unwrap() = None;
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn read(&self) -> Vec<Installed> {
@@ -260,10 +263,9 @@ fn not_found(e: String) -> (StatusCode, String) {
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let cfg = s.config.load();
-    let mut apps = Vec::new();
-    for a in s.apps.list() {
-        apps.push(app_json(&s, &a, &cfg, host(&headers)).await);
-    }
+    // Toutes à la fois : chacune peut mettre un moment à répondre.
+    let list = s.apps.all();
+    let apps = futures_util::future::join_all(list.iter().map(|a| app_json(&s, a, &cfg, host(&headers)))).await;
     Ok(Json(json!({ "core": strata_core::VERSION, "apps": apps, "jobs": s.installer.jobs() })))
 }
 

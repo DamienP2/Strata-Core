@@ -295,11 +295,11 @@ impl Receiver {
     }
 
     pub fn status(&self) -> Status {
-        self.shared.lock().unwrap().0.clone()
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
     }
 
     pub fn picture(&self) -> Option<Picture> {
-        self.shared.lock().unwrap().1.clone()
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).1.clone()
     }
 }
 
@@ -322,7 +322,7 @@ fn run(legs: &[Leg], stop: &AtomicBool, shared: &Mutex<(Status, Option<Picture>)
     while !stop.load(Ordering::Relaxed) {
         let leg = &legs[k % legs.len()];
         tracing::debug!("previewing ST 2110 flow {} ({})", leg.group, leg.name);
-        shared.lock().unwrap().0 = Status { leg: Some(leg.name), ..Status::default() };
+        shared.lock().unwrap_or_else(|e| e.into_inner()).0 = Status { leg: Some(leg.name), ..Status::default() };
         let mut last_packet = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             let window = Instant::now();
@@ -332,7 +332,8 @@ fn run(legs: &[Leg], stop: &AtomicBool, shared: &Mutex<(Status, Option<Picture>)
             let sock = match open(leg) {
                 Ok(s) => s,
                 Err(e) => {
-                    shared.lock().unwrap().0 = Status { leg: Some(leg.name), error: Some(format!("cannot join {}: {e}", leg.group)), ..Status::default() };
+                    shared.lock().unwrap_or_else(|e| e.into_inner()).0 =
+                        Status { leg: Some(leg.name), error: Some(format!("cannot join {}: {e}", leg.group)), ..Status::default() };
                     if sleep(stop, Duration::from_secs(2)) {
                         return;
                     }
@@ -361,7 +362,7 @@ fn run(legs: &[Leg], stop: &AtomicBool, shared: &Mutex<(Status, Option<Picture>)
                 last_packet = Instant::now();
             }
             {
-                let mut g = shared.lock().unwrap();
+                let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
                 g.0.receiving = got > 0;
                 g.0.format = canvas.format();
                 g.0.error = None;

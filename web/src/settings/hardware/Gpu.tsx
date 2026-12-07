@@ -89,7 +89,7 @@ export function GpuCard({ g }: { g: Gpu }) {
 
 export function GpuPage() {
   // Les GPU seulement (pas tout le matériel), et seulement quand l'onglet est visible.
-  const polled = usePoll<{ gpus: Gpu[] }>('/api/hardware/gpus');
+  const polled = usePoll<{ gpus: Gpu[] }>('/api/hardware/gpus', 3000);
   // « Regarder à nouveau » : sa réponse sert jusqu'à la lecture régulière suivante (sans rendu de plus).
   const [fresh, setFresh] = useState<{ gpus: Gpu[]; after: typeof polled } | null>(null);
   const gpus = (fresh && fresh.after === polled ? fresh.gpus : null) ?? polled?.gpus ?? null;

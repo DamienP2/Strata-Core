@@ -285,6 +285,10 @@ pub struct StreamsConfig {
     pub youtube: web::Youtube,
 }
 
+/// Les réglages lus, par fichier, et le tampon du fichier (date, taille, inode) quand ils l'ont été.
+type Cache = std::collections::HashMap<PathBuf, (Option<(std::time::SystemTime, u64, u64)>, Result<StreamsConfig, String>)>;
+static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+
 /// Le premier port du relais local des entrées.
 pub const RELAY_BASE: u16 = 20000;
 
@@ -293,13 +297,45 @@ impl StreamsConfig {
         data_dir.join("streams.json")
     }
 
+    /// Les réglages ; illisibles : vides (voir `try_load`).
     pub fn load(data_dir: &Path) -> StreamsConfig {
-        let mut c: StreamsConfig = std::fs::read_to_string(Self::path(data_dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        c.split_old_outputs();
-        // Une entrée d'avant le relais systématique : son relais et son port, gardés.
-        if c.give_relays() {
-            let _ = c.save(data_dir);
+        Self::try_load(data_dir).unwrap_or_default()
+    }
+
+    /// Les réglages, gardés tant que le fichier ne change pas (lus à chaque requête des pages et
+    /// des applis, jusqu'aux segments HLS) ; absent : vides ; illisible : l'erreur (au journal
+    /// une fois), pour que rien ne soit arrêté sur un fichier cassé.
+    pub fn try_load(data_dir: &Path) -> Result<StreamsConfig, String> {
+        use std::os::unix::fs::MetadataExt;
+        let path = Self::path(data_dir);
+        // Chaque écriture est un nouveau fichier (renommé) : son inode change aussi.
+        let stamp = std::fs::metadata(&path).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), m.ino()));
+        if let Some((at, c)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(&path) {
+            if *at == stamp {
+                return c.clone();
+            }
         }
+        let read: Result<StreamsConfig, String> = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StreamsConfig::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", path.display())),
+        };
+        let c = read.map(|mut c| {
+            c.split_old_outputs();
+            // Une entrée d'avant le relais systématique : son relais et son port, gardés (écrits
+            // si personne n'écrit le fichier à ce moment ; sinon celui qui l'écrit les garde).
+            if c.give_relays() {
+                if let Ok(_w) = write_lock_try() {
+                    let _ = c.save(data_dir);
+                }
+            }
+            c
+        });
+        if let Err(e) = &c {
+            tracing::error!("network streams settings unreadable, nothing changed: {e}");
+        }
+        // Gardé sous le tampon lu avant (un fichier réécrit entre-temps sera relu).
+        CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(path, (stamp, c.clone()));
         c
     }
 
@@ -361,21 +397,12 @@ impl StreamsConfig {
 
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {
         let p = Self::path(data_dir);
-        let tmp = p.with_extension("json.new");
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)
-                .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-            f.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+        // Atomique, un fichier temporaire par écriture, mis sur le disque avant le renommage.
+        let done = strata_core::files::write_json(&p, self, true).map_err(|e| format!("cannot write {}: {e}", p.display()));
+        if let Some(c) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            c.remove(&p);
         }
-        std::fs::rename(&tmp, &p).map_err(|e| format!("cannot write {}: {e}", p.display()))
+        done
     }
 
     /// Vérifie et complète : identifiants, noms, ports du relais (uniques).
@@ -477,7 +504,15 @@ pub fn reconcile(s: &crate::state::AppState) {
     static YTDLP: std::sync::Once = std::sync::Once::new();
     YTDLP.call_once(|| web::keep_updated(s.data_dir.clone()));
     // Coupés (Réglages › Fonctions) : rien ne tourne.
-    let mut cfg = if s.features.on(crate::features::STREAMS) { StreamsConfig::load(&s.data_dir) } else { StreamsConfig::default() };
+    let mut cfg = if s.features.on(crate::features::STREAMS) {
+        // Un fichier illisible n'arrête rien : ce qui tourne continue tel quel.
+        match StreamsConfig::try_load(&s.data_dir) {
+            Ok(c) => c,
+            Err(_) => return,
+        }
+    } else {
+        StreamsConfig::default()
+    };
     let given = crate::sources::meta::load(&s.data_dir);
     for i in &mut cfg.inputs {
         i.limits = given.get(&format!("stream-in/{}", i.id)).map(|m| m.limits.clone()).unwrap_or_default();
@@ -551,8 +586,19 @@ pub fn audio_of(flow: &str) -> String {
 /// Une seule écriture de `streams.json` à la fois (la page, les applis) : relu, changé, écrit
 /// sous ce verrou.
 pub fn write_lock() -> std::sync::MutexGuard<'static, ()> {
-    static W: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    W.lock().unwrap_or_else(|e| e.into_inner())
+    WRITE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Le verrou d'écriture s'il est libre (une lecture ne l'attend jamais : celui qui le tient peut
+/// être en train de lire).
+fn write_lock_try() -> Result<std::sync::MutexGuard<'static, ()>, ()> {
+    match WRITE.try_lock() {
+        Ok(g) => Ok(g),
+        Err(std::sync::TryLockError::Poisoned(e)) => Ok(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => Err(()),
+    }
 }
 
 /// Une adresse de flux pour le journal : sans identifiants ni paramètres (mot de passe RTSP,
@@ -578,6 +624,28 @@ pub fn redacted(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn settings_are_kept_until_the_file_changes_and_a_broken_file_stops_nothing() {
+        let dir = std::env::temp_dir().join(format!("strata-streams-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(super::StreamsConfig::try_load(&dir).unwrap(), super::StreamsConfig::default());
+        let mut c = super::StreamsConfig::default();
+        c.inputs.push(super::InputCfg { id: "a".into(), name: "A".into(), url: "srt://1.2.3.4:9000".into(), ..Default::default() });
+        c.save(&dir).unwrap();
+        let read = super::StreamsConfig::load(&dir);
+        assert_eq!(read.inputs.len(), 1);
+        // Le relais donné au chargement.
+        assert!(read.inputs[0].relay && read.inputs[0].relay_port != 0);
+        c.inputs.push(super::InputCfg { id: "b".into(), name: "B".into(), url: "srt://1.2.3.4:9002".into(), ..Default::default() });
+        c.save(&dir).unwrap();
+        assert_eq!(super::StreamsConfig::load(&dir).inputs.len(), 2);
+        std::fs::write(super::StreamsConfig::path(&dir), b"{ broken").unwrap();
+        assert!(super::StreamsConfig::try_load(&dir).is_err());
+        assert_eq!(super::StreamsConfig::load(&dir), super::StreamsConfig::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

@@ -29,11 +29,11 @@ pub struct AppPorts {
 impl AppPorts {
     /// Le port ouvert pour une appli, ou pourquoi il ne l'est pas.
     pub fn status_of(&self, id: &str) -> (Option<u16>, Option<String>) {
-        (self.open.lock().unwrap().get(id).map(|o| o.port), self.errors.lock().unwrap().get(id).cloned())
+        (self.open.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|o| o.port), self.errors.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned())
     }
 
     pub fn stop_all(&self) {
-        for (_, o) in self.open.lock().unwrap().drain() {
+        for (_, o) in self.open.lock().unwrap_or_else(|e| e.into_inner()).drain() {
             o.handle.abort();
         }
     }
@@ -55,7 +55,7 @@ pub async fn reconcile(s: &Shared) {
         .collect();
     // Fermées d'abord : celles qui ne sont plus voulues, ou plus pareilles.
     {
-        let mut open = s.app_ports.open.lock().unwrap();
+        let mut open = s.app_ports.open.lock().unwrap_or_else(|e| e.into_inner());
         let stale: Vec<String> =
             open.iter().filter(|(id, o)| wanted.get(*id) != Some(&o.port) || o.secure != secure || o.handle.is_finished()).map(|(id, _)| id.clone()).collect();
         for id in stale {
@@ -63,22 +63,22 @@ pub async fn reconcile(s: &Shared) {
                 o.handle.abort();
             }
         }
-        s.app_ports.errors.lock().unwrap().retain(|id, _| wanted.contains_key(id));
+        s.app_ports.errors.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, _| wanted.contains_key(id));
     }
     for (id, port) in wanted {
-        if s.app_ports.open.lock().unwrap().contains_key(&id) {
+        if s.app_ports.open.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id) {
             continue;
         }
         match tokio::net::TcpListener::bind(SocketAddr::new(ip, port)).await {
             Ok(l) => {
                 let handle = tokio::spawn(crate::tls::accept(l, router.clone(), certs.clone(), Some(id.clone())));
                 tracing::info!("app {id} reachable by IP address on port {port}{}", if secure { " (HTTPS)" } else { "" });
-                s.app_ports.errors.lock().unwrap().remove(&id);
-                s.app_ports.open.lock().unwrap().insert(id, Open { port, secure, handle });
+                s.app_ports.errors.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                s.app_ports.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Open { port, secure, handle });
             }
             Err(e) => {
                 let why = format!("cannot listen on port {port}: {e}");
-                if s.app_ports.errors.lock().unwrap().insert(id.clone(), why.clone()).as_deref() != Some(why.as_str()) {
+                if s.app_ports.errors.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), why.clone()).as_deref() != Some(why.as_str()) {
                     tracing::warn!("app {id}: {why}");
                 }
             }

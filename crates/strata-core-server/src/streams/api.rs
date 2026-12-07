@@ -872,7 +872,7 @@ async fn dest_start(
         o.source = source.clone();
         if !b.key.trim().is_empty() {
             o.key = b.key.trim().to_string();
-            let mut keys = LIVE_KEYS.lock().unwrap();
+            let mut keys = LIVE_KEYS.lock().unwrap_or_else(|e| e.into_inner());
             if !keys.contains(&id) {
                 keys.push(id.clone());
             }
@@ -911,9 +911,9 @@ async fn dest_stop(
         // Rendue : elle attend que l'appli la relance.
         o.source.clear();
         // Une clé donnée pour ce live seulement : oubliée.
-        if LIVE_KEYS.lock().unwrap().contains(&id) {
+        if LIVE_KEYS.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
             o.key.clear();
-            LIVE_KEYS.lock().unwrap().retain(|x| *x != id);
+            LIVE_KEYS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != id);
         }
         cfg.save(&s2.data_dir).map_err(bad)?;
         super::reconcile(&s2);

@@ -113,11 +113,11 @@ impl Tls {
     /// Ce que sert l'écoute HTTPS, et où écoute le HTTP.
     pub fn set_router(&self, router: Router, http: SocketAddr) {
         let _ = self.router.set(router);
-        *self.http.lock().unwrap() = Some(http);
+        *self.http.lock().unwrap_or_else(|e| e.into_inner()) = Some(http);
     }
 
     pub fn http_addr(&self) -> Option<SocketAddr> {
-        *self.http.lock().unwrap()
+        *self.http.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Ce que servent les écoutes (le même routeur partout).
@@ -131,12 +131,12 @@ impl Tls {
     }
 
     pub fn listening(&self) -> Listening {
-        self.status.lock().unwrap().clone()
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Le certificat servi.
     pub fn info(&self) -> Option<CertInfo> {
-        self.info.lock().unwrap().clone()
+        self.info.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// L'autorité de ce serveur, à installer sur les postes (si Strata l'a faite).
@@ -150,10 +150,10 @@ impl Tls {
     }
 
     fn stop(&self) {
-        if let Some((_, h)) = self.listener.lock().unwrap().take() {
+        if let Some((_, h)) = self.listener.lock().unwrap_or_else(|e| e.into_inner()).take() {
             h.abort();
         }
-        self.status.lock().unwrap().port = None;
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).port = None;
     }
 }
 
@@ -311,20 +311,20 @@ pub async fn apply(s: &Shared) {
         Err(e) => {
             tracing::warn!("HTTPS: {e}");
             s.tls.stop();
-            s.tls.status.lock().unwrap().error = Some(e);
+            s.tls.status.lock().unwrap_or_else(|e| e.into_inner()).error = Some(e);
             return;
         }
     };
-    *s.tls.info.lock().unwrap() = cert.as_ref().map(|(_, i)| i.clone());
+    *s.tls.info.lock().unwrap_or_else(|e| e.into_inner()) = cert.as_ref().map(|(_, i)| i.clone());
     s.tls.current.store(cert.map(|(ck, _)| Arc::new(ck)));
     if !cfg.https.served() {
         s.tls.stop();
-        s.tls.status.lock().unwrap().error = None;
+        s.tls.status.lock().unwrap_or_else(|e| e.into_inner()).error = None;
         return;
     }
     let ip = s.tls.http_addr().map(|a| a.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let addr = SocketAddr::new(ip, cfg.https.port);
-    if s.tls.listener.lock().unwrap().as_ref().is_some_and(|(a, h)| *a == addr && !h.is_finished()) {
+    if s.tls.listener.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(a, h)| *a == addr && !h.is_finished()) {
         return;
     }
     s.tls.stop();
@@ -333,14 +333,14 @@ pub async fn apply(s: &Shared) {
         Ok(l) => {
             let port = l.local_addr().map(|a| a.port()).unwrap_or(addr.port());
             let handle = tokio::spawn(accept(l, router, Some(s.tls.current.clone()), None));
-            *s.tls.listener.lock().unwrap() = Some((addr, handle));
-            *s.tls.status.lock().unwrap() = Listening { port: Some(port), error: None };
+            *s.tls.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some((addr, handle));
+            *s.tls.status.lock().unwrap_or_else(|e| e.into_inner()) = Listening { port: Some(port), error: None };
             tracing::info!("HTTPS on {}", SocketAddr::new(ip, port));
         }
         Err(e) => {
             let why = format!("cannot listen on port {}: {e}", addr.port());
             tracing::warn!("HTTPS: {why}");
-            *s.tls.status.lock().unwrap() = Listening { port: None, error: Some(why) };
+            *s.tls.status.lock().unwrap_or_else(|e| e.into_inner()) = Listening { port: None, error: Some(why) };
         }
     }
 }

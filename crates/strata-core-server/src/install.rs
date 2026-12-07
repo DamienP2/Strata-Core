@@ -134,7 +134,7 @@ impl Installer {
 
     /// Les installations en cours, et celles finies depuis peu (pour que l'interface voie la fin).
     pub fn jobs(&self) -> Vec<Job> {
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         jobs.retain(|_, j| match (j.step, j.ended) {
             (Step::Done, Some(t)) => t.elapsed() < Duration::from_secs(20),
             (Step::Failed, Some(t)) => t.elapsed() < Duration::from_secs(600),
@@ -146,7 +146,7 @@ impl Installer {
     }
 
     fn job(&self, repo: &str, f: impl FnOnce(&mut Job)) {
-        if let Some(j) = self.jobs.lock().unwrap().get_mut(&repo.to_lowercase()) {
+        if let Some(j) = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&repo.to_lowercase()) {
             f(j);
             if matches!(j.step, Step::Done | Step::Failed) {
                 j.ended = Some(Instant::now());
@@ -156,7 +156,7 @@ impl Installer {
 
     /// Oublie une installation finie (l'interface a montré son résultat).
     pub fn dismiss(&self, repo: &str) {
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         if jobs.get(&repo.to_lowercase()).is_some_and(|j| j.ended.is_some()) {
             jobs.remove(&repo.to_lowercase());
         }
@@ -460,7 +460,7 @@ fn commit(s: &Shared, st: Staged, source: Option<Source>, release: Option<&Relea
     if !m.accepts(&core) {
         return Err(format!("{} {} needs the Core {} (this one is {})", m.name, m.version, m.requires.core, strata_core::VERSION));
     }
-    let _one = s.installer.swap.lock().unwrap();
+    let _one = s.installer.swap.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(o) = s.apps.list().into_iter().find(|a| a.manifest.id != m.id && a.manifest.port == m.port) {
         return Err(format!("{} already uses port {}", o.manifest.name, m.port));
     }
@@ -513,7 +513,7 @@ pub fn start(s: &Shared, repo: &str, key: Option<String>, only: Option<String>) 
     let key = s.installer.key_or_core(&key.unwrap_or_else(|| s.installer.key_of(&repo)));
     let job = Job { repo: repo.clone(), step: Step::Looking, done: 0, total: 0, version: None, app: only.clone(), error: None, ended: None };
     {
-        let mut jobs = s.installer.jobs.lock().unwrap();
+        let mut jobs = s.installer.jobs.lock().unwrap_or_else(|e| e.into_inner());
         if jobs.get(&repo.to_lowercase()).is_some_and(|j| j.ended.is_none()) {
             return Err(format!("{repo} is already being installed"));
         }
@@ -620,7 +620,7 @@ pub fn uninstall(s: &Shared, id: &str, data: bool) -> Result<Installed, String> 
     if app.active {
         return Err(format!("{} is active: deactivate it first", app.manifest.name));
     }
-    let _one = s.installer.swap.lock().unwrap();
+    let _one = s.installer.swap.lock().unwrap_or_else(|e| e.into_inner());
     let apps_dir = s.apps.dir();
     let trash = apps_dir.join(format!(".old-{id}-{}", strata_core::new_id()));
     std::fs::rename(&app.dir, &trash).map_err(|e| format!("cannot remove {}: {e}", app.manifest.name))?;

@@ -63,16 +63,16 @@ impl Groups {
     }
 
     pub fn list(&self) -> Vec<Group> {
-        self.list.lock().unwrap().clone()
+        self.list.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn exists(&self, id: &str) -> bool {
-        self.list.lock().unwrap().iter().any(|g| g.id == id)
+        self.list.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g.id == id)
     }
 
     /// Les noms de ces groupes, dans l'ordre des noms.
     pub fn names_of(&self, ids: &[String]) -> Vec<String> {
-        let list = self.list.lock().unwrap();
+        let list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         let mut names: Vec<String> = list.iter().filter(|g| ids.contains(&g.id)).map(|g| g.name.clone()).collect();
         names.sort_by_key(|n| n.to_lowercase());
         names
@@ -81,12 +81,18 @@ impl Groups {
     /// Les groupes du Core associés à ces groupes de l'annuaire.
     pub fn from_directory(&self, directory_groups: &[String]) -> Vec<String> {
         let mine: Vec<String> = directory_groups.iter().map(|g| clean_directory_group(g)).collect();
-        self.list.lock().unwrap().iter().filter(|g| g.directory.iter().any(|d| mine.contains(&clean_directory_group(d)))).map(|g| g.id.clone()).collect()
+        self.list
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|g| g.directory.iter().any(|d| mine.contains(&clean_directory_group(d))))
+            .map(|g| g.id.clone())
+            .collect()
     }
 
     /// Change la liste d'un coup : noms vérifiés (non vides, uniques sans casse), enregistrée.
     fn edit<R>(&self, f: impl FnOnce(&mut Vec<Group>) -> Result<R, String>) -> Result<R, String> {
-        let mut list = self.list.lock().unwrap();
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = list.clone();
         let r = f(&mut next)?;
         let mut names = std::collections::HashSet::new();
@@ -133,7 +139,7 @@ impl Groups {
     /// quelque chose a changé.
     pub fn mirror(&self, groups: Vec<(String, String)>) -> bool {
         let next: Vec<Group> = groups.into_iter().map(|(id, name)| Group { id, name, directory: Vec::new() }).collect();
-        let mut list = self.list.lock().unwrap();
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         if *list == next {
             return false;
         }

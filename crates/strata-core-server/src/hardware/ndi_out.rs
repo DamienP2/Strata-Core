@@ -168,7 +168,7 @@ impl NdiOutputs {
             wanted.clear();
         }
         let stopped: Vec<Running> = {
-            let mut run = self.running.lock().unwrap();
+            let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
             let gone: Vec<String> = run.iter().filter(|(_, r)| !wanted.contains(&r.wanted)).map(|(k, _)| k.clone()).collect();
             gone.into_iter().filter_map(|k| run.remove(&k)).collect()
         };
@@ -178,7 +178,7 @@ impl NdiOutputs {
             r.halt();
         }
         let Some(mxl) = mxl else { return };
-        let mut run = self.running.lock().unwrap();
+        let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
         for w in wanted {
             if run.contains_key(&w.out.id) {
                 continue;
@@ -193,7 +193,7 @@ impl NdiOutputs {
     }
 
     pub fn status_of(&self, id: &str) -> Option<Status> {
-        self.running.lock().unwrap().get(id).map(|r| r.status.lock().unwrap().clone())
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 }
 
@@ -222,7 +222,7 @@ fn pause(stop: &AtomicBool, d: Duration) {
 }
 
 fn run(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<Status>) {
-    let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap());
+    let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     while !stop.load(Ordering::Relaxed) {
         let sender = match ndi::can_send().and_then(|_| ndi::Sender::open(&w.out.name, &w.out.groups)) {
             Ok(s) => s,

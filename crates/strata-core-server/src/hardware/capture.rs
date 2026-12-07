@@ -250,14 +250,14 @@ pub struct Captures {
 impl Captures {
     /// MXL, s'il est là : les entrées ouvertes ensuite sont des flux MXL.
     pub fn set_mxl(&self, mxl: Option<Arc<strata_mxl::Mxl>>) {
-        *self.mxl.lock().unwrap() = mxl;
+        *self.mxl.lock().unwrap_or_else(|e| e.into_inner()) = mxl;
     }
 
     /// Ouvre les entrées voulues, ferme les autres (bloquant : attend la fin des fils fermés).
     pub fn reconcile(&self, wanted: Vec<Wanted>) {
         let mut stopped = Vec::new();
         {
-            let mut run = self.running.lock().unwrap();
+            let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
             let keys: Vec<_> = run.keys().cloned().collect();
             for k in keys {
                 if !wanted.iter().any(|w| run[&k].wanted == *w) {
@@ -271,14 +271,14 @@ impl Captures {
             tracing::info!("no longer capturing SDI {} of card {}", r.wanted.connector, r.wanted.card);
             r.halt();
         }
-        let mut run = self.running.lock().unwrap();
+        let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
         for w in wanted {
             let key = (w.card.clone(), w.connector);
             if run.contains_key(&key) {
                 continue;
             }
             tracing::info!("capturing SDI {} of card {}{}", w.connector, w.card, if w.device.is_none() { " (simulated)" } else { "" });
-            let mxl = self.mxl.lock().unwrap().clone();
+            let mxl = self.mxl.lock().unwrap_or_else(|e| e.into_inner()).clone();
             run.insert(key, start(w, mxl));
         }
     }
@@ -289,22 +289,26 @@ impl Captures {
 
     /// L'état de chaque entrée captée.
     pub fn list(&self) -> Vec<Status> {
-        let run = self.running.lock().unwrap();
-        let mut v: Vec<Status> = run.values().map(|r| r.status.lock().unwrap().clone()).collect();
+        let run = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let mut v: Vec<Status> = run.values().map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
         v.sort_by(|a, b| (&a.card, a.connector).cmp(&(&b.card, b.connector)));
         v
     }
 
     /// Le fichier du partage d'une entrée captée (sans MXL).
     pub fn share_of(&self, card: &str, connector: u32) -> Option<PathBuf> {
-        let run = self.running.lock().unwrap();
-        let s = run.get(&(card.to_string(), connector))?.status.lock().unwrap().clone();
+        let run = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let s = run.get(&(card.to_string(), connector))?.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
         s.mxl_flow.is_none().then_some(s.share)
     }
 
     /// Le flux MXL d'une entrée captée.
     pub fn mxl_flow_of(&self, card: &str, connector: u32) -> Option<String> {
-        self.running.lock().unwrap().get(&(card.to_string(), connector)).and_then(|r| r.status.lock().unwrap().mxl_flow.clone())
+        self.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(card.to_string(), connector))
+            .and_then(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).mxl_flow.clone())
     }
 }
 
@@ -443,7 +447,7 @@ fn start(w: Wanted, mxl: Option<Arc<strata_mxl::Mxl>>) -> Running {
             .spawn(move || {
                 let _use = crate::sources::usage::this_thread(&format!("sdi/{}/{}", w.card, w.connector));
                 let fail = |e: String| {
-                    let mut s = status.lock().unwrap();
+                    let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
                     s.state = CaptureState::Error;
                     s.error = Some(e);
                 };
@@ -506,7 +510,7 @@ impl Meter {
 
     fn tick(&mut self, got: bool, writer: &Sink, status: &Mutex<Status>, update: impl FnOnce(&mut Status)) {
         self.frames += got as u64;
-        let mut s = status.lock().unwrap();
+        let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
         update(&mut s);
         s.frames = writer.published();
         let dt = self.since.elapsed();
@@ -532,13 +536,13 @@ fn gcd(a: u64, b: u64) -> u64 {
 
 /// Une vraie entrée DeckLink.
 fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Status>) {
-    let card = status.lock().unwrap().card.clone();
+    let card = status.lock().unwrap_or_else(|e| e.into_inner()).card.clone();
     while !stop.load(Ordering::Relaxed) {
         // 1080i50 par défaut ; une carte qui détecte le format suit le signal d'elle-même.
         let input = match strata_decklink::InputHandle::open(device, 1920, 1080, (25, 1), true) {
             Ok(h) => h,
             Err(e) => {
-                let mut s = status.lock().unwrap();
+                let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
                 s.state = CaptureState::Error;
                 s.error = Some(format!("cannot open the input: {e}"));
                 drop(s);
@@ -550,7 +554,7 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
             }
         };
         {
-            let mut s = status.lock().unwrap();
+            let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
             s.state = CaptureState::Capturing;
             s.error = None;
         }
@@ -623,7 +627,7 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                     let timing = input.timing().and_then(|tm| sync.update(tm, 1e6 * den as f64 / num as f64, h, super::decklink::ref_grid(&card)));
                     if !published {
                         // Reçue mais pas partagée : la page le dit quand même (le signal est là).
-                        status.lock().unwrap().format = Some(m.name.clone());
+                        status.lock().unwrap_or_else(|e| e.into_inner()).format = Some(m.name.clone());
                     }
                     if published {
                         meter.tick(true, writer, status, |s| {
@@ -709,7 +713,7 @@ fn simulate(writer: &mut Sink, connector: u32, p: &Pattern, stop: &AtomicBool, s
     let start = Instant::now();
     let mut meter = Meter::new();
     {
-        let mut s = status.lock().unwrap();
+        let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
         s.state = CaptureState::Capturing;
         s.signal = Some(true);
         s.format = Some(format);

@@ -106,11 +106,15 @@ struct Pick {
 /// La source demandée, si celui qui demande la voit ; une appli qui se nomme est comptée comme
 /// la lisant (son quota de sources).
 fn pick(s: &crate::state::AppState, headers: &HeaderMap, admin: bool, key: &str) -> Result<sources::Source, (StatusCode, String)> {
-    let src = visible(s, headers, admin, admin)
-        .into_iter()
-        .find(|x| x.key == key)
+    // Comme `visible` (un administrateur voit tout, les autres les sources actives, une appli
+    // celles de son quota), sur la liste gardée une seconde.
+    let app = sources::app_of(headers);
+    let src = sources::recent(s)
+        .iter()
+        .find(|x| x.key == key && (admin || (x.enabled && app.as_ref().is_none_or(|a| sources::quota::of(&s.data_dir, a).allows(key)))))
+        .cloned()
         .ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
-    if let Some(app) = sources::app_of(headers) {
+    if let Some(app) = app {
         sources::quota::note_read(&s.data_dir, &app, key).map_err(|e| (StatusCode::TOO_MANY_REQUESTS, e))?;
     }
     Ok(src)

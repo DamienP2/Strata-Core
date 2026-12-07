@@ -205,7 +205,7 @@ pub fn apply(s: &crate::state::Shared) {
         }
     }
     if want.ifaces.is_empty() {
-        *s.sap.error.lock().unwrap() =
+        *s.sap.error.lock().unwrap_or_else(|e| e.into_inner()) =
             s.features.on(crate::features::DANTE).then(|| "no network interface to listen on (management or media port)".to_string());
         return;
     }
@@ -213,7 +213,7 @@ pub fn apply(s: &crate::state::Shared) {
     let socket = match shared_socket(PORT) {
         Ok(sock) => sock,
         Err(e) => {
-            *s.sap.error.lock().unwrap() = Some(format!("cannot listen on UDP port {PORT}: {e}"));
+            *s.sap.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("cannot listen on UDP port {PORT}: {e}"));
             return;
         }
     };
@@ -224,7 +224,7 @@ pub fn apply(s: &crate::state::Shared) {
         }
     }
     let _ = socket.set_read_timeout(Some(Duration::from_secs(1)));
-    *s.sap.error.lock().unwrap() = if joined.is_empty() { Some("cannot join the SAP group on any interface".into()) } else { None };
+    *s.sap.error.lock().unwrap_or_else(|e| e.into_inner()) = if joined.is_empty() { Some("cannot join the SAP group on any interface".into()) } else { None };
     let mut threads = Vec::new();
     // L'écoute.
     {

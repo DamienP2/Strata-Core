@@ -200,7 +200,7 @@ fn discover(issuer: &str, fresh: bool) -> Result<Discovery, String> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Discovery)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if !fresh {
-        if let Some((at, d)) = cache.lock().unwrap().get(issuer) {
+        if let Some((at, d)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(issuer) {
             if at.elapsed() < Duration::from_secs(3600) {
                 return Ok(d.clone());
             }
@@ -213,7 +213,7 @@ fn discover(issuer: &str, fresh: bool) -> Result<Discovery, String> {
     if d.issuer.trim_end_matches('/') != issuer.trim_end_matches('/') {
         return Err(format!("{url} announces another issuer ({})", d.issuer));
     }
-    cache.lock().unwrap().insert(issuer.to_string(), (Instant::now(), d.clone()));
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(issuer.to_string(), (Instant::now(), d.clone()));
     Ok(d)
 }
 
@@ -221,12 +221,12 @@ fn jwks(uri: &str, fresh: bool) -> Result<Vec<Value>, String> {
     static CACHE: OnceLock<Mutex<HashMap<String, Vec<Value>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if !fresh {
-        if let Some(k) = cache.lock().unwrap().get(uri) {
+        if let Some(k) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(uri) {
             return Ok(k.clone());
         }
     }
     let keys = get_json(uri)?.get("keys").and_then(Value::as_array).cloned().ok_or_else(|| format!("{uri}: no keys"))?;
-    cache.lock().unwrap().insert(uri.to_string(), keys.clone());
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(uri.to_string(), keys.clone());
     Ok(keys)
 }
 
@@ -331,7 +331,7 @@ async fn start(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<Star
         challenge
     );
     {
-        let mut p = pending().lock().unwrap();
+        let mut p = pending().lock().unwrap_or_else(|e| e.into_inner());
         p.retain(|_, v| v.created.elapsed() < PENDING_TTL);
         while p.len() >= PENDING_MAX {
             let Some(old) = p.iter().min_by_key(|(_, v)| v.created).map(|(k, _)| k.clone()) else { break };
@@ -498,7 +498,7 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
     }
     // L'état donné à ce navigateur au départ : un lien de retour envoyé d'ailleurs ne le connecte pas.
     let mine = auth::cookie(&headers, STATE_COOKIE);
-    let p = q.state.as_deref().filter(|st| mine.as_deref() == Some(*st)).and_then(|st| pending().lock().unwrap().remove(st));
+    let p = q.state.as_deref().filter(|st| mine.as_deref() == Some(*st)).and_then(|st| pending().lock().unwrap_or_else(|e| e.into_inner()).remove(st));
     let Some(p) = p.filter(|p| p.created.elapsed() < PENDING_TTL) else { return fail("expired", "") };
     let Some(code) = q.code else { return fail("failed", "no code") };
     let cfg = s.config.load().sso.clone();

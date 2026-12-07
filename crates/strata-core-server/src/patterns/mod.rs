@@ -266,7 +266,7 @@ impl Engine {
     pub fn apply(&self, wanted: Vec<Wanted>, mxl: Option<Arc<Mxl>>) {
         let wanted = if mxl.is_some() { wanted } else { Vec::new() };
         let stopped: Vec<Running> = {
-            let mut run = self.running.lock().unwrap();
+            let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
             let gone: Vec<String> = run.iter().filter(|(_, r)| !wanted.contains(&r.wanted)).map(|(k, _)| k.clone()).collect();
             gone.into_iter().filter_map(|k| run.remove(&k)).collect()
         };
@@ -275,7 +275,7 @@ impl Engine {
             r.halt();
         }
         let Some(mxl) = mxl else { return };
-        let mut run = self.running.lock().unwrap();
+        let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
         for w in wanted {
             if run.contains_key(&w.gen.id) {
                 continue;
@@ -302,7 +302,7 @@ impl Engine {
     }
 
     pub fn status_of(&self, id: &str) -> Option<GenStatus> {
-        self.running.lock().unwrap().get(id).map(|r| r.status.lock().unwrap().clone())
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 }
 
@@ -336,7 +336,7 @@ fn now_unix_ns() -> i128 {
 }
 
 fn run_gen(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<GenStatus>) {
-    let set = |f: &dyn Fn(&mut GenStatus)| f(&mut status.lock().unwrap());
+    let set = |f: &dyn Fn(&mut GenStatus)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     let format = crate::streams::engine::format_name(&w.video);
     set(&|s| s.format = Some(format.clone()));
     while !stop.load(Ordering::Relaxed) {

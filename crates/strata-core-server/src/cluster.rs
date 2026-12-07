@@ -217,21 +217,21 @@ impl Cluster {
     }
 
     pub fn master(&self) -> Option<MasterRef> {
-        self.file.lock().unwrap().master.clone()
+        self.file.lock().unwrap_or_else(|e| e.into_inner()).master.clone()
     }
 
     pub fn members(&self) -> Vec<Member> {
-        self.file.lock().unwrap().members.clone()
+        self.file.lock().unwrap_or_else(|e| e.into_inner()).members.clone()
     }
 
     /// Côté membre : le maître a répondu il y a moins de 10 s.
     pub fn master_up(&self) -> bool {
-        self.master_ok.lock().unwrap().is_some_and(|t| t.elapsed() < UP_FOR)
+        self.master_ok.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < UP_FOR)
     }
 
     /// Côté maître : les membres joignables, avec leur dernier battement.
     pub fn live_members(&self) -> Vec<(Member, Option<Beat>)> {
-        let live = self.live.lock().unwrap();
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         self.members()
             .into_iter()
             .map(|m| {
@@ -254,7 +254,7 @@ impl Cluster {
         if !verify(&m.key, &request_msg(method, path, date, body), &sig) {
             return Err((StatusCode::UNAUTHORIZED, "bad signature".into()));
         }
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_ms();
         seen.retain(|_, at| now - *at <= 2 * SKEW_MS);
         if seen.insert(sig, now).is_some() {
@@ -276,7 +276,7 @@ impl Cluster {
         if !verify(&m.key, &request_msg(method, path, date, body), &sig) {
             return Err((StatusCode::UNAUTHORIZED, "bad signature".into()));
         }
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_ms();
         seen.retain(|_, at| now - *at <= 2 * SKEW_MS);
         if seen.insert(sig, now).is_some() {
@@ -301,7 +301,22 @@ impl Cluster {
 
 // ---------- Les appels vers le maître (côté membre) ----------
 
+/// Le client HTTP vers un serveur, gardé (connexions et TLS réutilisés d'un battement à l'autre ;
+/// le certificat n'est lu qu'une fois). Un client par (vérification, certificat).
 fn agent(insecure: bool, ca: Option<&str>) -> ureq::Agent {
+    type Agents = std::collections::HashMap<(bool, Option<String>), ureq::Agent>;
+    static AGENTS: std::sync::Mutex<Option<Agents>> = std::sync::Mutex::new(None);
+    let key = (insecure, ca.map(str::to_string));
+    let mut all = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_with(Default::default);
+    // Un certificat remplacé laisse l'ancien client : on n'en garde que quelques-uns.
+    if all.len() > 16 {
+        all.clear();
+    }
+    all.entry(key).or_insert_with(|| new_agent(insecure, ca)).clone()
+}
+
+fn new_agent(insecure: bool, ca: Option<&str>) -> ureq::Agent {
     let mut tls = ureq::tls::TlsConfig::builder();
     if insecure {
         // Le rattachement : le code scelle les deux messages, le certificat n'est pas encore connu.
@@ -461,8 +476,8 @@ pub fn start(s: &Shared) {
             let r = tokio::task::spawn_blocking(move || call_master(&s2.cluster, &m, "/api/cluster/beat", &json!(beat))).await;
             match r {
                 Ok(Ok((200, v))) => {
-                    *s.cluster.master_ok.lock().unwrap() = Some(Instant::now());
-                    *s.cluster.master_error.lock().unwrap() = None;
+                    *s.cluster.master_ok.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                    *s.cluster.master_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     // Les groupes du maître, et son nom.
                     let groups: Vec<(String, String)> = v["groups"]
                         .as_array()
@@ -474,7 +489,7 @@ pub fn start(s: &Shared) {
                         tracing::info!("groups of the master copied");
                     }
                     if let Some(name) = v["name"].as_str() {
-                        let mut f = s.cluster.file.lock().unwrap();
+                        let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(mm) = f.master.as_mut().filter(|mm| mm.name != name) {
                             mm.name = name.to_string();
                             let f2 = f.clone();
@@ -488,8 +503,10 @@ pub fn start(s: &Shared) {
                     tracing::warn!("detached by the master");
                     forget_master(&s);
                 }
-                Ok(Ok((code, v))) => *s.cluster.master_error.lock().unwrap() = Some(v.as_str().map_or_else(|| format!("HTTP {code}"), str::to_string)),
-                Ok(Err(e)) => *s.cluster.master_error.lock().unwrap() = Some(e),
+                Ok(Ok((code, v))) => {
+                    *s.cluster.master_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.as_str().map_or_else(|| format!("HTTP {code}"), str::to_string))
+                }
+                Ok(Err(e)) => *s.cluster.master_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e),
                 Err(_) => {}
             }
         }
@@ -497,13 +514,13 @@ pub fn start(s: &Shared) {
 }
 
 fn forget_master(s: &AppState) {
-    let mut f = s.cluster.file.lock().unwrap();
+    let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
     f.master = None;
     let f2 = f.clone();
     drop(f);
     let _ = s.cluster.save(&f2);
-    *s.cluster.master_ok.lock().unwrap() = None;
-    *s.cluster.master_error.lock().unwrap() = None;
+    *s.cluster.master_ok.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *s.cluster.master_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = s.update_config(|c| {
         c.member_url = None;
         Ok(())
@@ -534,7 +551,7 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     let c = &s.cluster;
     let master = c
         .master()
-        .map(|m| json!({"id": m.id, "name": m.name, "url": m.url, "joined": m.joined, "up": c.master_up(), "error": c.master_error.lock().unwrap().clone()}));
+        .map(|m| json!({"id": m.id, "name": m.name, "url": m.url, "joined": m.joined, "up": c.master_up(), "error": c.master_error.lock().unwrap_or_else(|e| e.into_inner()).clone()}));
     let members: Vec<Value> = c
         .live_members()
         .into_iter()
@@ -550,7 +567,7 @@ async fn invite(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRes
         return Err(bad("this server is a member: invite from its master"));
     }
     let code = new_code();
-    let mut inv = s.cluster.invites.lock().unwrap();
+    let mut inv = s.cluster.invites.lock().unwrap_or_else(|e| e.into_inner());
     inv.retain(|(_, t)| t.elapsed() < INVITE_TTL);
     inv.push((code.clone(), Instant::now()));
     tracing::info!("invitation made by {}", me.username);
@@ -570,7 +587,7 @@ struct Enrol {
 async fn enrol(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
     let given = headers.get("x-strata-mac").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let code = {
-        let mut inv = s.cluster.invites.lock().unwrap();
+        let mut inv = s.cluster.invites.lock().unwrap_or_else(|e| e.into_inner());
         inv.retain(|(_, t)| t.elapsed() < INVITE_TTL);
         let i = inv.iter().position(|(c, _)| mac_ok(c, &body, given));
         i.map(|i| inv.remove(i).0)
@@ -588,7 +605,7 @@ async fn enrol(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Resp
     }
     let member = Member { id: e.id.clone(), name: e.name.trim().chars().take(80).collect(), url: e.url.clone(), key: e.key.clone(), joined: now_ms() };
     {
-        let mut f = s.cluster.file.lock().unwrap();
+        let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
         f.members.retain(|m| m.id != member.id);
         f.members.push(member.clone());
         let f2 = f.clone();
@@ -612,19 +629,19 @@ async fn beat(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Respo
         Err((code, e)) => return s.cluster.signed(code, json!(e)),
     };
     let b: Beat = serde_json::from_slice(&body).unwrap_or_default();
-    s.cluster.live.lock().unwrap().insert(m.id.clone(), Live { at: Instant::now(), beat: b });
+    s.cluster.live.lock().unwrap_or_else(|e| e.into_inner()).insert(m.id.clone(), Live { at: Instant::now(), beat: b });
     let groups: Vec<Value> = s.groups.list().into_iter().map(|g| json!({"id": g.id, "name": g.name})).collect();
     s.cluster.signed(StatusCode::OK, json!({"name": s.config.load().name, "groups": groups}))
 }
 
 fn drop_member(s: &AppState, id: &str) -> Option<Member> {
-    let mut f = s.cluster.file.lock().unwrap();
+    let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
     let i = f.members.iter().position(|m| m.id == id)?;
     let m = f.members.remove(i);
     let f2 = f.clone();
     drop(f);
     let _ = s.cluster.save(&f2);
-    s.cluster.live.lock().unwrap().remove(id);
+    s.cluster.live.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     Some(m)
 }
 
@@ -705,7 +722,7 @@ async fn join(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
         joined: now_ms(),
     };
     {
-        let mut f = s.cluster.file.lock().unwrap();
+        let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
         f.master = Some(m.clone());
         let f2 = f.clone();
         drop(f);
@@ -850,7 +867,7 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
         return fail("token not for this server, expired or not asked here");
     }
     {
-        let mut used = s.cluster.used.lock().unwrap();
+        let mut used = s.cluster.used.lock().unwrap_or_else(|e| e.into_inner());
         used.retain(|_, exp| *exp > now_ms());
         if used.insert(t.nonce.clone(), t.exp).is_some() {
             return fail("token already used");

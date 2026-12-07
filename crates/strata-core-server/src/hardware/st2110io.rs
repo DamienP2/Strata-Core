@@ -497,14 +497,14 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
 
 impl Engine {
     pub fn set_kick(&self, kick: Kick) {
-        *self.kick.lock().unwrap() = Some(kick);
+        *self.kick.lock().unwrap_or_else(|e| e.into_inner()) = Some(kick);
     }
 
     /// Tient MTL en accord avec les réglages (bloquant ; rouvre tout quand ils changent).
     /// `ipmx` : l'horloge de référence (`ts-refclk`) quand IPMX est actif.
     pub fn apply(&self, cfg: &HardwareConfig, mtl_loaded: Result<(), String>, mxl: Option<Arc<Mxl>>, ipmx: Option<String>) {
         let planned = plan(cfg, ipmx.as_deref());
-        let running_ports = self.running.lock().unwrap().as_ref().map(|r| r.ports.clone());
+        let running_ports = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.ports.clone());
         // MTL ouvert reste ouvert tant que ST 2110 est en marche (même sans flux : DPDK ne se
         // rouvre pas dans le même processus). Ses ports changés, ou ST 2110 coupé : il est fermé,
         // et ne repartira qu'au redémarrage du Core.
@@ -516,11 +516,11 @@ impl Engine {
             _ => false,
         };
         if ports_change {
-            let old = self.running.lock().unwrap().take();
+            let old = self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
             if let Some(r) = old {
                 halt(r);
             }
-            self.status.lock().unwrap().clear();
+            self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
         let keep_system = !ports_change && running_ports.is_some() && matches!(&planned, Ok(Some(p)) if p.flows.is_empty());
         // Les hugepages et les ports DPDK ensuite (et rendus quand on n'en veut plus) ; pas pendant
@@ -545,25 +545,25 @@ impl Engine {
         // Les hugepages ou les ports refusés pendant que MTL tourne (un flux ajouté en demande
         // plus) : MTL garde ce qu'il a, les flux en place continuent ; un nouveau flux dira s'il
         // manque de mémoire.
-        let opened = self.running.lock().unwrap().is_some();
+        let opened = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         if let (Some(_), Err(e)) = (&want, &system) {
             if !opened {
                 self.stop(Some(e.clone()));
                 return;
             }
         }
-        let mut run = self.running.lock().unwrap();
+        let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let Some(plan) = want else {
             if let Some(r) = run.take() {
                 halt(r);
-                self.status.lock().unwrap().clear();
+                self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
             }
-            *self.problem.lock().unwrap() = None;
+            *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return;
         };
         // Pas encore ouvert et aucun flux : rien à ouvrir.
         if run.is_none() && plan.flows.is_empty() {
-            *self.problem.lock().unwrap() = None;
+            *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return;
         }
         let Some(mxl) = mxl else { return };
@@ -572,14 +572,15 @@ impl Engine {
             // DPDK s'initialise une fois par processus : déjà ouvert puis fermé, MTL ne repart
             // qu'avec un Core relancé.
             if OPENED.load(Ordering::Relaxed) {
-                *self.problem.lock().unwrap() = Some("MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it".into());
+                *self.problem.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some("MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it".into());
                 return;
             }
-            if let Some(e) = OPEN_FAILED.lock().unwrap().clone() {
-                *self.problem.lock().unwrap() = Some(e);
+            if let Some(e) = OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
                 return;
             }
-            *self.problem.lock().unwrap() = None;
+            *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = None;
             let list: Vec<Port> = plan
                 .ports
                 .iter()
@@ -599,8 +600,8 @@ impl Engine {
                         if xdp { "; AF_XDP needs the MTL Manager service running (or choose the kernel or DPDK mode)" } else { "" }
                     );
                     tracing::warn!("MTL: {e}");
-                    *OPEN_FAILED.lock().unwrap() = Some(e.clone());
-                    *self.problem.lock().unwrap() = Some(e);
+                    *OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+                    *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
                     return;
                 }
             };
@@ -609,7 +610,7 @@ impl Engine {
             *run = Some(Running { ports, flows: HashMap::new(), mtl });
         }
         let Some(r) = run.as_mut() else { return };
-        *self.problem.lock().unwrap() = system.err();
+        *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = system.err();
         // Les flux retirés ou changés s'arrêtent (ensemble, puis on attend leurs fils)…
         // Un flux dont le fil s'est arrêté sur une erreur (lien pas encore monté, file occupée) est
         // relancé, 5 s au plus tôt après son départ.
@@ -628,11 +629,11 @@ impl Engine {
             // Un flux relancé sur une erreur garde son état (son erreur reste visible jusqu'à ce
             // qu'il reparte) ; retiré ou changé (une route NMOS), il repart de compteurs neufs.
             if !plan.flows.iter().any(|p| p.id == f.plan.id && *p == f.plan) {
-                self.status.lock().unwrap().remove(&f.plan.id);
+                self.status.lock().unwrap_or_else(|e| e.into_inner()).remove(&f.plan.id);
             }
         }
         for (id, e) in &plan.bad {
-            let mut st = self.status.lock().unwrap();
+            let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
             let s = st.entry(id.clone()).or_default();
             s.state = IoState::Error;
             s.error = Some(e.clone());
@@ -641,7 +642,7 @@ impl Engine {
         let new: Vec<&FlowPlan> = plan.flows.iter().filter(|p| !r.flows.contains_key(&p.id)).collect();
         for f in new {
             let stop = Arc::new(AtomicBool::new(false));
-            let kick = self.kick.lock().unwrap().clone();
+            let kick = self.kick.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(thread) = spawn_flow(f, &r.mtl, &mxl, &stop, &self.status, kick) {
                 r.flows.insert(f.id.clone(), FlowRun { plan: f.clone(), stop, thread, started: Instant::now() });
             }
@@ -651,7 +652,7 @@ impl Engine {
     /// Arrête les flux sur une erreur. MTL ouvert le reste : DPDK ne se rouvre pas sans
     /// redémarrer le Core, les flux repartiront quand l'erreur sera passée.
     fn stop(&self, problem: Option<String>) {
-        if let Some(r) = self.running.lock().unwrap().as_mut() {
+        if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             for f in r.flows.values() {
                 f.stop.store(true, Ordering::Relaxed);
             }
@@ -659,16 +660,16 @@ impl Engine {
                 let _ = f.thread.join();
             }
         }
-        self.status.lock().unwrap().clear();
-        *self.problem.lock().unwrap() = problem;
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = problem;
     }
 
     /// Ferme tout, MTL compris (arrêt du Core).
     pub fn stop_all(&self) {
-        if let Some(r) = self.running.lock().unwrap().take() {
+        if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).take() {
             halt(r);
         }
-        self.status.lock().unwrap().clear();
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// Le Core tient-il les flux (MTL ouvert) ?
@@ -690,11 +691,11 @@ impl Engine {
     }
 
     pub fn status_of(&self, id: &str) -> Option<IoStatus> {
-        self.status.lock().unwrap().get(id).cloned()
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
     }
 
     pub fn problem(&self) -> Option<String> {
-        self.problem.lock().unwrap().clone()
+        self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -1142,7 +1143,7 @@ fn spawn_flow(
         .name(name)
         .spawn(move || {
             set_thread_nice(MEDIA_NICE);
-            let set = |s: &dyn Fn(&mut IoStatus)| s(status.lock().unwrap().entry(f.id.clone()).or_default());
+            let set = |s: &dyn Fn(&mut IoStatus)| s(status.lock().unwrap_or_else(|e| e.into_inner()).entry(f.id.clone()).or_default());
             let r = match (&f.kind, f.input) {
                 (Kind::Video(v), true) => receive(&f, v, &mtl, &mxl, &stop, &set),
                 (Kind::Video(v), false) => send(&f, v, &mtl, &mxl, &stop, &set, kick.as_ref()),

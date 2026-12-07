@@ -120,7 +120,7 @@ static LAST: Mutex<Option<Asked>> = Mutex::new(None);
 /// pourra pas s'ouvrir.
 pub fn prepare(cfg: &HardwareConfig) -> Result<(), String> {
     let mut want = wanted(cfg);
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((w, r, at)) = last.as_ref() {
         // MTL ouvert garde ses hugepages jusqu'à l'arrêt du Core : moins de flux (un flux retiré, un
         // format plus petit) ne les rend pas maintenant, ce qui relancerait le service pour rien.

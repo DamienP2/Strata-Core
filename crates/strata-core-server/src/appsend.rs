@@ -44,7 +44,7 @@ static JOBS: Mutex<Option<HashMap<String, Job>>> = Mutex::new(None);
 static SLOTS: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
 
 fn set(id: &str, f: impl FnOnce(&mut Job)) {
-    if let Some(j) = JOBS.lock().unwrap().get_or_insert_with(HashMap::new).get_mut(id) {
+    if let Some(j) = JOBS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get_mut(id) {
         f(j);
     }
 }
@@ -109,7 +109,7 @@ async fn send(
     let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     let id = strata_core::new_id();
     {
-        let mut g = JOBS.lock().unwrap();
+        let mut g = JOBS.lock().unwrap_or_else(|e| e.into_inner());
         let jobs = g.get_or_insert_with(HashMap::new);
         // Les envois finis depuis plus d'un jour sont oubliés.
         jobs.retain(|_, j| !(matches!(j.state, "done" | "error") && j.at.elapsed() > Duration::from_secs(86_400)));
@@ -167,6 +167,12 @@ async fn status(ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, 
     if !guard::this_machine(peer, &headers) {
         return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
     }
-    let j = JOBS.lock().unwrap().as_ref().and_then(|m| m.get(&job).cloned()).filter(|j| j.app == app).ok_or((StatusCode::NOT_FOUND, "no such send".into()))?;
+    let j = JOBS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&job).cloned())
+        .filter(|j| j.app == app)
+        .ok_or((StatusCode::NOT_FOUND, "no such send".into()))?;
     Ok(Json(json!({ "state": j.state, "error": j.error, "bytes": j.bytes, "name": j.name })))
 }

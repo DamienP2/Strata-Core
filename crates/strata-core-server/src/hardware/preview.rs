@@ -62,7 +62,7 @@ impl Previews {
     /// Refait au plus tous les `EVERY` : une image faite sert à tous ceux qui la demandent dans ce délai.
     pub fn jpeg(&self, key: &str, make: impl FnOnce() -> Feed) -> Result<Arc<Vec<u8>>, String> {
         let entry = {
-            let mut map = self.entries.lock().unwrap();
+            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             map.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(Entry { asked: Instant::now(), made: None, feed: make() }))).clone()
         };
         // Une panique d'une requête précédente n'empêche pas les suivantes.
@@ -113,7 +113,7 @@ impl Previews {
 
     /// L'état de la réception d'un flux entrant, s'il est regardé.
     pub fn flow_status(&self, key: &str) -> Option<st2110::Status> {
-        let e = self.entries.lock().unwrap().get(key).cloned()?;
+        let e = self.entries.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()?;
         let e = e.lock().unwrap_or_else(|p| p.into_inner());
         match &e.feed {
             Feed::Flow(rx) => Some(rx.status()),
@@ -124,7 +124,7 @@ impl Previews {
     /// Ferme les aperçus que personne ne regarde plus (une réception ST 2110 quitte son groupe).
     pub fn sweep(&self) {
         let idle: Vec<Arc<Mutex<Entry>>> = {
-            let mut map = self.entries.lock().unwrap();
+            let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             let keys: Vec<String> = map
                 .iter()
                 .filter(|(_, e)| match e.try_lock() {
@@ -142,7 +142,7 @@ impl Previews {
 
     #[cfg(test)]
     pub fn keys(&self) -> Vec<String> {
-        self.entries.lock().unwrap().keys().cloned().collect()
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
     }
 }
 

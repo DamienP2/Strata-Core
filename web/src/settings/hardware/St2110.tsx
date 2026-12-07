@@ -129,8 +129,9 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const [diagOf, setDiagOf] = useState<Flow[] | null>(null);
   const io = usePoll<FlowsState>('/api/hardware/flows');
   const nmos = usePoll<NmosStatus>('/api/hardware/nmos', 5000);
-  const clock = usePoll<ClockState>('/api/hardware/clock', 5000);
-  const cap = usePoll<Capacity>('/api/hardware/ports', tab === 'settings' ? 1000 : 5000);
+  // La fenêtre de diagnostic les lit d'ici : plus souvent tant qu'elle est ouverte.
+  const clock = usePoll<ClockState>('/api/hardware/clock', diagOf ? 2000 : 5000);
+  const cap = usePoll<Capacity>('/api/hardware/ports', tab === 'settings' || diagOf ? 1000 : 5000);
   const features = useFeatures((s) => s.list);
   useEffect(() => {
     void loadFeatures();
@@ -233,7 +234,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
         />
       )}
       {sdpOf && <SdpModal flows={sdpOf} onClose={() => setSdpOf(null)} />}
-      {diagOf && <RxDiag name={diagOf[0].name} items={diagOf.map((f) => ({ flow: f, label: essenceName(f, diagOf) }))} redundant={redundant} house={house} onClose={() => setDiagOf(null)} />}
+      {diagOf && <RxDiag name={diagOf[0].name} items={diagOf.map((f) => ({ flow: f, label: essenceName(f, diagOf) }))} redundant={redundant} house={house} flows={io} clock={clock} cap={cap} onClose={() => setDiagOf(null)} />}
       <HwSaveBar />
     </>
   );

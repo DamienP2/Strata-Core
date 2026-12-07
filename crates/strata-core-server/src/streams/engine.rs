@@ -247,7 +247,7 @@ impl Engine {
             (Ok(e), None) => Some(e),
             _ => None,
         };
-        *self.problem.lock().unwrap() = problem;
+        *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = problem;
         // Ce qu'on veut : les entrées actives, les sorties qui ont une destination active.
         let wanted_in: Vec<(InputCfg, Video)> = match &env {
             Some(e) => cfg.inputs.iter().filter(|i| i.enabled).map(|i| (i.clone(), e.idle)).collect(),
@@ -266,23 +266,23 @@ impl Engine {
         };
         // D'abord arrêtées : une entrée changée libère son port d'écoute (RTMP, SRT en écoute), une
         // sortie changée ferme sa publication, avant que la nouvelle ne parte.
-        let stopped = take_stale(&mut self.inputs.lock().unwrap(), &wanted_in, |c| &c.id);
-        let stopped_out = take_stale(&mut self.outputs.lock().unwrap(), &wanted_out, |c| &c.id);
+        let stopped = take_stale(&mut self.inputs.lock().unwrap_or_else(|e| e.into_inner()), &wanted_in, |c| &c.id);
+        let stopped_out = take_stale(&mut self.outputs.lock().unwrap_or_else(|e| e.into_inner()), &wanted_out, |c| &c.id);
         for r in stopped {
             tracing::info!("network input {} stopped", r.key.0.name);
             let id = r.key.0.id.clone();
             r.halt();
             // Après l'arrêt du fil : il ne peut plus remettre son état.
-            self.in_status.lock().unwrap().remove(&id);
+            self.in_status.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         }
         for r in stopped_out {
             tracing::info!("network output {} stopped", r.key.0.name);
             let id = r.key.0.id.clone();
             r.halt();
-            self.out_status.lock().unwrap().remove(&id);
+            self.out_status.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         }
         {
-            let mut run = self.inputs.lock().unwrap();
+            let mut run = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
             for w in wanted_in {
                 if run.contains_key(&w.0.id) {
                     continue;
@@ -297,7 +297,7 @@ impl Engine {
             }
         }
         {
-            let mut run = self.outputs.lock().unwrap();
+            let mut run = self.outputs.lock().unwrap_or_else(|e| e.into_inner());
             for w in wanted_out {
                 if run.contains_key(&w.0.id) {
                     continue;
@@ -318,7 +318,7 @@ impl Engine {
     }
 
     pub fn input_status(&self, id: &str) -> Option<InputStatus> {
-        let mut s = self.in_status.lock().unwrap().get(id).cloned()?;
+        let mut s = self.in_status.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()?;
         if let Some(link) = super::srt::stats(id) {
             // Pas encore d'image et pas de lien : on attend la source, et le lien dit pourquoi.
             if s.state != State::Running && link.state != "connected" {
@@ -334,11 +334,11 @@ impl Engine {
     }
 
     pub fn output_status(&self, id: &str) -> Option<OutputStatus> {
-        self.out_status.lock().unwrap().get(id).cloned()
+        self.out_status.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
     }
 
     pub fn problem(&self) -> Option<String> {
-        self.problem.lock().unwrap().clone()
+        self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -751,7 +751,7 @@ fn remember_epg(path: &std::path::Path, id: &str) {
 const SETTLED: Duration = Duration::from_secs(4);
 
 fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, InputStatus>>) {
-    let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
+    let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap_or_else(|e| e.into_inner()).entry(c.id.clone()).or_default());
     let key = format!("stream-in/{}", c.id);
     let _use = crate::sources::usage::this_thread(&key);
     // Écrite dans le format d'origine de la source (taille, cadence, balayage), dès qu'il est
@@ -947,7 +947,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                         std::thread::spawn(move || {
                             use std::io::BufRead;
                             for line in std::io::BufReader::new(err).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()) {
-                                *said.lock().unwrap() = line;
+                                *said.lock().unwrap_or_else(|e| e.into_inner()) = line;
                             }
                         });
                     }
@@ -1025,7 +1025,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                             heard.store(true, Ordering::Relaxed);
                             carry.extend_from_slice(&buf[..n]);
                             let whole = carry.len() - carry.len() % 4;
-                            let mut q = queue.lock().unwrap();
+                            let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
                             q.push(carry[..whole].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)));
                             carry.drain(..whole);
                         }
@@ -1177,7 +1177,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // par morceaux séparés : YouTube, HLS) : l'image d'avant repart, et l'image attend
                 // son son, une seconde au plus. Plutôt qu'un silence glissé à sa place et son son
                 // jeté à son arrivée (une micro-coupure).
-                let sound_late = audio && heard.load(Ordering::Relaxed) && !jb.is_empty() && queue.lock().unwrap().end() < sound_at(rank + 1);
+                let sound_late =
+                    audio && heard.load(Ordering::Relaxed) && !jb.is_empty() && queue.lock().unwrap_or_else(|e| e.into_inner()).end() < sound_at(rank + 1);
                 if !sound_late {
                     wait_sound = true;
                 }
@@ -1222,7 +1223,8 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // Le son de l'image écrite : celui de son rang (ce qui en manque : du silence ; s'il
                 // arrive plus tard, il est jeté). Une image répétée (rien n'est arrivé) part avec
                 // du silence, sans prendre le son de l'image suivante.
-                let mut pcm: Vec<f32> = if fresh { queue.lock().unwrap().take(sound_at(rank - 1), sound_at(rank)) } else { Vec::new() };
+                let mut pcm: Vec<f32> =
+                    if fresh { queue.lock().unwrap_or_else(|e| e.into_inner()).take(sound_at(rank - 1), sound_at(rank)) } else { Vec::new() };
                 pcm.resize(n * 2, 0.0);
                 let Some(vw) = vw.as_mut() else { continue };
                 if let Some(f) = last_written.as_ref() {
@@ -1248,7 +1250,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             }
             if window_start.elapsed() >= Duration::from_secs(1) {
                 let measured = window as f64 / window_start.elapsed().as_secs_f64();
-                let log = p.log.lock().unwrap().clone();
+                let log = p.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 // La source est connue : un autre format que ce qui s'écrit fait relancer ffmpeg
                 // à son format d'origine.
                 if !reformat {
@@ -1307,7 +1309,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // 10 s alors que l'image vient, ou son et image écartés de plus de 4 s depuis
                 // 20 s : la lecture est reprise (son et image repartent ensemble).
                 if audio && frames > 0 && log.has_audio(ts_program) && last_frame.elapsed() < Duration::from_secs(2) {
-                    let end = queue.lock().unwrap().end();
+                    let end = queue.lock().unwrap_or_else(|e| e.into_inner()).end();
                     if end != sound_end {
                         sound_end = end;
                         sound_still = None;
@@ -1358,7 +1360,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     break;
                 }
                 let has_audio = audio && heard.load(Ordering::Relaxed);
-                let guide = epg.lock().unwrap().clone();
+                let guide = epg.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 // La réserve vidée : dit au journal (une fois par disette), c'est le signe d'un
                 // réseau ou d'un diffuseur qui livre ses segments en retard.
                 let (held, dry) = reserve.as_ref().map_or((None, 0), |r| (r.held_ms(), r.dry()));
@@ -1448,7 +1450,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             }
             continue;
         }
-        let log = p.log.lock().unwrap().clone();
+        let log = p.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let errors = log.errors.join(" ");
         // Une source sans son : relancée sans sortie audio (du silence à la place).
         // Le GPU ne décode pas ce flux (pilote, codec) : décodé par le processeur.
@@ -1479,7 +1481,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         }
         failures += 1;
         // Une source téléchargée à part : c'est le téléchargement qui dit pourquoi.
-        let fetch_said = fetch_error.lock().unwrap().clone();
+        let fetch_said = fetch_error.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let why = if fetch_said.is_empty() { log.last_error().unwrap_or_else(|| "the source stopped".into()) } else { fetch_said };
         set(&|s| {
             set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
@@ -1730,10 +1732,14 @@ static HUBS: Mutex<Vec<Arc<Hub>>> = Mutex::new(Vec::new());
 /// L'encodeur de cette sortie (lancé si aucune sortie pareille ne tourne), la sortie inscrite.
 fn join_hub(c: &OutputCfg, env: &Env, tx: TsSender) -> Arc<Hub> {
     let key = hub_key(c);
-    let mut hubs = HUBS.lock().unwrap();
+    let mut hubs = HUBS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(h) = hubs.iter().find(|h| h.key == key && h.alive.load(Ordering::Relaxed)) {
-        h.subs.lock().unwrap().push((c.id.clone(), tx));
-        tracing::info!("network output {}: shares the encoder of {}", c.name, h.subs.lock().unwrap().first().map(|s| s.0.clone()).unwrap_or_default());
+        h.subs.lock().unwrap_or_else(|e| e.into_inner()).push((c.id.clone(), tx));
+        tracing::info!(
+            "network output {}: shares the encoder of {}",
+            c.name,
+            h.subs.lock().unwrap_or_else(|e| e.into_inner()).first().map(|s| s.0.clone()).unwrap_or_default()
+        );
         return h.clone();
     }
     let hub = Arc::new(Hub {
@@ -1754,7 +1760,7 @@ fn join_hub(c: &OutputCfg, env: &Env, tx: TsSender) -> Arc<Hub> {
 
 /// Une sortie : son envoi, branché sur l'encodeur de son flux (partagé avec les sorties pareilles).
 fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<String, OutputStatus>>) {
-    let set = |f: &dyn Fn(&mut OutputStatus)| f(status.lock().unwrap().entry(c.id.clone()).or_default());
+    let set = |f: &dyn Fn(&mut OutputStatus)| f(status.lock().unwrap_or_else(|e| e.into_inner()).entry(c.id.clone()).or_default());
     let hls_dir = env.hls_dir.join(&c.id);
     if c.url == "hls" {
         let _ = std::fs::create_dir_all(&hls_dir);
@@ -1772,8 +1778,8 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
         };
         // L'état de la sortie : celui de son encodeur et celui de son envoi.
         while !stop.load(Ordering::Relaxed) && hub.alive.load(Ordering::Relaxed) {
-            let i = hub.info.lock().unwrap().clone();
-            let ds = dstatus.lock().unwrap().clone();
+            let i = hub.info.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let ds = dstatus.lock().unwrap_or_else(|e| e.into_inner()).clone();
             set(&|s| {
                 s.encoder = i.encoder.clone();
                 s.format = i.format.clone();
@@ -1798,7 +1804,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
             pause(stop, Duration::from_millis(250));
         }
         // Désinscrite : l'encodeur s'arrête de lui-même s'il n'a plus personne.
-        hub.subs.lock().unwrap().retain(|s| s.0 != c.id);
+        hub.subs.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s.0 != c.id);
         dstop.store(true, Ordering::Relaxed);
         if let Some(t) = thread {
             let _ = t.join();
@@ -1808,7 +1814,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
 
 /// L'encodeur d'un flux, tant qu'une sortie le prend.
 fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
-    let set = |f: &dyn Fn(&mut HubInfo)| f(&mut hub.info.lock().unwrap());
+    let set = |f: &dyn Fn(&mut HubInfo)| f(&mut hub.info.lock().unwrap_or_else(|e| e.into_inner()));
     let src = source_of(c);
     let (vid, aid) = (strata_mxl::flow_id(&src), strata_mxl::flow_id(&audio_of(&src)));
     let (mut encoder, mut node) = encoder_of(c, env);
@@ -1817,8 +1823,8 @@ fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
         // Plus aucune sortie : retiré sous le verrou des encodeurs (une sortie qui arrive au même
         // moment s'inscrit avant, ou en lance un autre).
         {
-            let mut hubs = HUBS.lock().unwrap();
-            if hub.subs.lock().unwrap().is_empty() {
+            let mut hubs = HUBS.lock().unwrap_or_else(|e| e.into_inner());
+            if hub.subs.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
                 hub.alive.store(false, Ordering::Relaxed);
                 hubs.retain(|x| !Arc::ptr_eq(x, hub));
                 return;
@@ -1892,7 +1898,7 @@ fn feed_encoder(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let chunk = Arc::new(buf[..n].to_vec());
-                    for s in subs.subs.lock().unwrap().iter() {
+                    for s in subs.subs.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                         let _ = s.1.try_send(chunk.clone());
                     }
                 }
@@ -1944,7 +1950,7 @@ fn feed_encoder(
         if checked.elapsed() >= Duration::from_millis(500) {
             checked = Instant::now();
             // Plus aucune sortie ne prend ce flux.
-            if hub.subs.lock().unwrap().is_empty() {
+            if hub.subs.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
                 stop.store(true, Ordering::Relaxed);
                 break;
             }
@@ -2027,13 +2033,13 @@ fn feed_encoder(
         // Sans attendre : au démarrage, ffmpeg ouvre une entrée puis l'autre ; un encodeur en retard
         // perd des images plutôt que de bloquer la cadence.
         if gone(atx.try_send(bytes)) || gone(vtx.try_send(last.clone())) || !p.running() {
-            result = Err(p.log.lock().unwrap().last_error().unwrap_or_else(|| "the encoder stopped".into()));
+            result = Err(p.log.lock().unwrap_or_else(|e| e.into_inner()).last_error().unwrap_or_else(|| "the encoder stopped".into()));
             break;
         }
         frames += 1;
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
-            let log = p.log.lock().unwrap().clone();
+            let log = p.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
             set(&|s| {
                 s.frames = frames;
                 s.fps = log.num("fps").unwrap_or(0.0);
@@ -2077,7 +2083,7 @@ fn run_destination(
     i: usize,
 ) {
     let set = |f: &dyn Fn(&mut DestStatus)| {
-        if let Some(s) = status.lock().unwrap().get_mut(i) {
+        if let Some(s) = status.lock().unwrap_or_else(|e| e.into_inner()).get_mut(i) {
             f(s)
         }
     };
@@ -2153,7 +2159,7 @@ fn run_destination(
             }
             if tick.elapsed() >= Duration::from_secs(1) {
                 tick = Instant::now();
-                let log = p.log.lock().unwrap().clone();
+                let log = p.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let kbps = log.num("bitrate").unwrap_or(0.0);
                 // HLS n'a pas de taille (plusieurs fichiers) : le temps écrit suffit.
                 let sending = log.num("total_size").unwrap_or(0.0) > 0.0 || log.num("out_time_us").unwrap_or(0.0) > 0.0;
@@ -2174,7 +2180,7 @@ fn run_destination(
         if let Some(f) = feeder {
             let _ = f.join();
         }
-        let why = p.log.lock().unwrap().last_error().unwrap_or_else(|| "the destination closed the connection".into());
+        let why = p.log.lock().unwrap_or_else(|e| e.into_inner()).last_error().unwrap_or_else(|| "the destination closed the connection".into());
         failures += 1;
         set(&|s| {
             set_state(s, State::Error, |s| (&mut s.state, &mut s.since));

@@ -4,7 +4,6 @@
 import { useRef } from 'react';
 import { Activity, CircleAlert, CircleCheck, TriangleAlert } from 'lucide-react';
 import { Modal, t, tn } from '@strata/ui';
-import { usePoll } from '../../poll';
 import type { Capacity, Flow } from './store';
 
 interface RxIo {
@@ -74,10 +73,8 @@ export function videoMbps(format: string): number | null {
   return (w * h * 2.5 * 8 * fps * 1.045) / 1e6;
 }
 
-export function RxDiag({ name, items, redundant, house, onClose }: { name: string; items: DiagItem[]; redundant: boolean; house: string; onClose: () => void }) {
-  const flows = usePoll<FlowsState>('/api/hardware/flows', 1000);
-  const clock = usePoll<ClockState>('/api/hardware/clock', 2000);
-  const cap = usePoll<Capacity>('/api/hardware/ports', 1000);
+/** `flows`, `clock`, `cap` : relus par la page (plus souvent tant que la fenêtre est ouverte). */
+export function RxDiag({ name, items, redundant, house, flows, clock, cap, onClose }: { name: string; items: DiagItem[]; redundant: boolean; house: string; flows: FlowsState | null; clock: ClockState | null; cap: Capacity | null; onClose: () => void }) {
   // Le premier relevé (depuis l'ouverture de la fenêtre) et le précédent (la dernière seconde).
   const first = useRef<Sample | null>(null);
   const prev = useRef<Sample | null>(null);

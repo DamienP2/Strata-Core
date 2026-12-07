@@ -108,7 +108,7 @@ type Keeper = (watch::Sender<bool>, JoinHandle<()>, Launch);
 
 impl Watch {
     fn set(&self, state: RunState, pid: Option<u32>) {
-        let mut st = self.status.lock().unwrap();
+        let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
         st.state = state;
         st.pid = pid;
         st.since = now_ms() / 1000;
@@ -124,7 +124,7 @@ impl Watch {
             text.truncate(cut);
             text.push('…');
         }
-        let mut log = self.log.lock().unwrap();
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
         if log.len() >= LOG_LINES {
             log.pop_front();
         }
@@ -140,21 +140,26 @@ pub struct Supervisor {
 
 impl Supervisor {
     fn watch(&self, id: &str) -> Arc<Watch> {
-        self.apps.lock().unwrap().entry(id.to_string()).or_default().clone()
+        self.apps.lock().unwrap_or_else(|e| e.into_inner()).entry(id.to_string()).or_default().clone()
     }
 
     pub fn status(&self, id: &str) -> Status {
-        self.apps.lock().unwrap().get(id).map(|w| w.status.lock().unwrap().clone()).unwrap_or_default()
+        self.apps.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|w| w.status.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default()
     }
 
     pub fn log(&self, id: &str) -> Vec<LogLine> {
-        self.apps.lock().unwrap().get(id).map(|w| w.log.lock().unwrap().iter().cloned().collect()).unwrap_or_default()
+        self.apps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .map(|w| w.log.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// Les applis que le Core garde en marche.
     pub fn running(&self) -> Vec<String> {
-        let apps = self.apps.lock().unwrap();
-        let mut ids: Vec<String> = apps.iter().filter(|(_, w)| w.task.lock().unwrap().is_some()).map(|(id, _)| id.clone()).collect();
+        let apps = self.apps.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ids: Vec<String> = apps.iter().filter(|(_, w)| w.task.lock().unwrap_or_else(|e| e.into_inner()).is_some()).map(|(id, _)| id.clone()).collect();
         ids.sort();
         ids
     }
@@ -169,7 +174,7 @@ impl Supervisor {
 
     /// Arrête l'appli (et attend qu'elle soit arrêtée). Son journal reste.
     pub async fn stop(&self, id: &str) {
-        let Some(w) = self.apps.lock().unwrap().get(id).cloned() else { return };
+        let Some(w) = self.apps.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned() else { return };
         let _one = w.ops.lock().await;
         stop_now(&w).await;
     }
@@ -185,7 +190,7 @@ impl Supervisor {
 
     /// Arrête tout (à l'arrêt du Core).
     pub async fn stop_all(&self) {
-        let ids: Vec<String> = self.apps.lock().unwrap().keys().cloned().collect();
+        let ids: Vec<String> = self.apps.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         // Toutes ensemble : le délai d'arrêt de systemd (20 s) tient même avec plusieurs applis
         // lentes à finir (10 s chacune au plus).
         futures_util::future::join_all(ids.iter().map(|id| self.stop(id))).await;
@@ -194,24 +199,24 @@ impl Supervisor {
 
 /// Lance (sous `ops`) ; déjà lancée de la même façon : rien ; autrement : relancée.
 async fn start_now(id: &str, w: &Arc<Watch>, launch: Launch) {
-    let same = w.task.lock().unwrap().as_ref().is_some_and(|(_, _, l)| l.same_run(&launch));
+    let same = w.task.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(_, _, l)| l.same_run(&launch));
     if same {
         return;
     }
     stop_now(w).await;
     {
-        let mut st = w.status.lock().unwrap();
+        let mut st = w.status.lock().unwrap_or_else(|e| e.into_inner());
         st.restarts = 0;
         st.exit = None;
     }
     let (tx, rx) = watch::channel(false);
     let handle = tokio::spawn(keep(id.to_string(), w.clone(), launch.clone(), rx));
-    *w.task.lock().unwrap() = Some((tx, handle, launch));
+    *w.task.lock().unwrap_or_else(|e| e.into_inner()) = Some((tx, handle, launch));
 }
 
 /// Arrête (sous `ops`) et attend la fin.
 async fn stop_now(w: &Watch) {
-    let task = w.task.lock().unwrap().take();
+    let task = w.task.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some((tx, handle, _)) = task {
         let _ = tx.send(true);
         let _ = handle.await;
@@ -250,7 +255,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 tracing::warn!("{id}: {why}");
                 w.line("core", &why);
                 w.set(RunState::Crashed, None);
-                w.status.lock().unwrap().exit = Some(why);
+                w.status.lock().unwrap_or_else(|e| e.into_inner()).exit = Some(why);
             }
             Ok(mut child) => {
                 let pid = child.id();
@@ -301,7 +306,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 }
                 // Un rapport de plantage, avec la fin de son journal.
                 let tail: Vec<String> = {
-                    let log = w.log.lock().unwrap();
+                    let log = w.log.lock().unwrap_or_else(|e| e.into_inner());
                     log.iter().skip(log.len().saturating_sub(50)).map(|l| l.text.clone()).collect()
                 };
                 let version = l.env.iter().find(|(k, _)| k == "STRATA_APP_VERSION").map(|(_, v)| v.clone()).unwrap_or_default();
@@ -310,7 +315,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 tracing::warn!("{id} {msg}");
                 w.line("core", &msg);
                 w.set(RunState::Crashed, None);
-                w.status.lock().unwrap().exit = Some(how);
+                w.status.lock().unwrap_or_else(|e| e.into_inner()).exit = Some(how);
             }
         }
         tokio::select! {
@@ -321,7 +326,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 return;
             }
         }
-        w.status.lock().unwrap().restarts += 1;
+        w.status.lock().unwrap_or_else(|e| e.into_inner()).restarts += 1;
         delay = (delay * 2).min(RESTART_MAX);
     }
 }

@@ -191,8 +191,9 @@ fn physical_in(lsblk: &Value, mount: &str) -> Option<Physical> {
 }
 
 fn lsblk() -> Option<Value> {
-    let out = Command::new("lsblk").args(["-b", "-J", "-o", "NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS"]).output().ok()?;
-    serde_json::from_slice(&out.stdout).ok()
+    // Un disque qui ne répond plus ne doit pas figer la page (relu toutes les 5 s).
+    let out = crate::cmd::run("lsblk", &["-b", "-J", "-o", "NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS"], std::time::Duration::from_secs(5)).ok()?;
+    serde_json::from_str(&out.stdout).ok()
 }
 
 /// La taille d'un dossier (ses fichiers, sous-dossiers compris ; les liens ne sont pas suivis).
@@ -219,7 +220,7 @@ pub struct Usage {
 impl Usage {
     /// Les tailles connues (`core`, et l'id de chaque appli) ; une mesure repart si elle date.
     pub fn sizes(&self, data_dir: &Path) -> HashMap<String, u64> {
-        let mut g = self.last.lock().unwrap();
+        let mut g = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let stale = g.0.is_none_or(|t| t.elapsed() > Duration::from_secs(120));
         if stale && !g.2 {
             g.2 = true;
@@ -236,7 +237,7 @@ impl Usage {
                 let all = dir_size(&data);
                 let apps_total: u64 = m.values().sum();
                 m.insert("core".into(), all.saturating_sub(apps_total));
-                *last.lock().unwrap() = (Some(Instant::now()), m, false);
+                *last.lock().unwrap_or_else(|e| e.into_inner()) = (Some(Instant::now()), m, false);
             });
         }
         g.1.clone()

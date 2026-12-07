@@ -107,19 +107,19 @@ fn taps() -> &'static Mutex<HashMap<String, Tap>> {
 
 /// L'adresse du flux d'origine d'une source (`stream-in/<id>`), quand elle en a un.
 pub fn url(key: &str) -> Option<String> {
-    taps().lock().unwrap().get(key).map(|t| format!("tcp://127.0.0.1:{}", t.port))
+    taps().lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|t| format!("tcp://127.0.0.1:{}", t.port))
 }
 
 /// Où pousser les paquets d'origine d'une source (le port interne de son relais), tant qu'une
 /// appli les lit.
 pub fn pushed(key: &str) -> Option<u16> {
-    taps().lock().unwrap().get(key).and_then(|t| t.fan.as_ref()).filter(|f| f.clients() > 0).map(|f| f.internal)
+    taps().lock().unwrap_or_else(|e| e.into_inner()).get(key).and_then(|t| t.fan.as_ref()).filter(|f| f.clients() > 0).map(|f| f.internal)
 }
 
 /// Tient une prise à l'écoute pour chaque entrée voulue (clé de la source, origine, port) ; les
 /// autres s'arrêtent.
 pub fn keep(wanted: Vec<(String, Feed, u16)>) {
-    let mut g = taps().lock().unwrap();
+    let mut g = taps().lock().unwrap_or_else(|e| e.into_inner());
     g.retain(|key, t| wanted.iter().any(|(k, f, p)| k == key && *f == t.feed && *p == t.port));
     for (key, feed, port) in wanted {
         if g.contains_key(&key) {

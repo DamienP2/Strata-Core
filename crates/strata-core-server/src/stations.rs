@@ -145,17 +145,17 @@ impl Stations {
     pub fn of(&self, headers: &HeaderMap) -> Option<Station> {
         let secret = auth::cookie(headers, COOKIE)?;
         let h = digest(&secret);
-        let st = self.list.lock().unwrap().iter().find(|s| s.hash == h).cloned()?;
-        self.seen.lock().unwrap().insert(st.id.clone(), now_ms());
+        let st = self.list.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|s| s.hash == h).cloned()?;
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(st.id.clone(), now_ms());
         Some(st)
     }
 
     fn view(&self, s: &Station) -> Value {
-        json!({"id": s.id, "name": s.name, "rooms": s.rooms, "createdAt": s.created_at, "lastSeen": self.seen.lock().unwrap().get(&s.id)})
+        json!({"id": s.id, "name": s.name, "rooms": s.rooms, "createdAt": s.created_at, "lastSeen": self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(&s.id)})
     }
 
     pub fn list(&self) -> Vec<Station> {
-        self.list.lock().unwrap().clone()
+        self.list.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn declare(&self, name: &str, rooms: Vec<RoomAccess>) -> Result<(Station, String), String> {
@@ -165,7 +165,7 @@ impl Stations {
         }
         let secret = auth::new_token();
         let st = Station { id: strata_core::new_id(), name, hash: digest(&secret), rooms: clean_rooms(rooms), created_at: now_ms() };
-        let mut list = self.list.lock().unwrap();
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = list.clone();
         next.push(st.clone());
         self.save(&next)?;
@@ -174,7 +174,7 @@ impl Stations {
     }
 
     fn modify(&self, id: &str, name: Option<String>, rooms: Option<Vec<RoomAccess>>) -> Result<Station, String> {
-        let mut list = self.list.lock().unwrap();
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = list.clone();
         let st = next.iter_mut().find(|s| s.id == id).ok_or("no such station")?;
         if let Some(n) = name {
@@ -194,7 +194,7 @@ impl Stations {
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {
-        let mut list = self.list.lock().unwrap();
+        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = list.clone();
         let before = next.len();
         next.retain(|s| s.id != id);

@@ -64,10 +64,10 @@ impl OnDemand {
     /// La source est voulue : reçue (lancée au besoin) au moins 20 s encore. `peek` : seulement
     /// regardée dans le Core (elle n'est pas active).
     pub fn touch(&self, key: &str, want: Want, limits: super::meta::Limits, peek: bool, mxl: Arc<Mxl>, data_dir: &std::path::Path) {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, r| !r.done.load(Ordering::Relaxed));
         if let Some(r) = map.get(key).filter(|r| r.want == want && r.limits == limits) {
-            *r.last.lock().unwrap() = Instant::now();
+            *r.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             if !peek {
                 r.peek.store(false, Ordering::Relaxed);
             }
@@ -99,12 +99,12 @@ impl OnDemand {
     }
 
     pub fn status(&self, key: &str) -> Option<RxStatus> {
-        self.map.lock().unwrap().get(key).map(|r| r.status.lock().unwrap().clone())
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     /// Arrête ce qui n'est plus voulu (sauf un aperçu en cours dans le Core, qui s'arrête seul).
     pub fn keep_only(&self, keep: impl Fn(&str) -> bool) {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|k, r| {
             let ok = keep(k) || r.peek.load(Ordering::Relaxed);
             if !ok {
@@ -115,7 +115,7 @@ impl OnDemand {
     }
 
     pub fn stop_all(&self) {
-        for r in self.map.lock().unwrap().drain().map(|(_, r)| r) {
+        for r in self.map.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, r)| r) {
             r.stop.store(true, Ordering::Relaxed);
         }
     }
@@ -123,11 +123,11 @@ impl OnDemand {
 
 impl Rx {
     fn over(&self) -> bool {
-        self.stop.load(Ordering::Relaxed) || self.last.lock().unwrap().elapsed() > IDLE
+        self.stop.load(Ordering::Relaxed) || self.last.lock().unwrap_or_else(|e| e.into_inner()).elapsed() > IDLE
     }
 
     fn set(&self, f: impl FnOnce(&mut RxStatus)) {
-        f(&mut self.status.lock().unwrap());
+        f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
 }
 
@@ -140,7 +140,7 @@ pub fn ndi_names() -> Vec<String> {
         let c2 = c.clone();
         let _ = std::thread::Builder::new().name("ndi-find".into()).spawn(move || loop {
             match ndi::sources(1500) {
-                Ok(list) => *c2.lock().unwrap() = list,
+                Ok(list) => *c2.lock().unwrap_or_else(|e| e.into_inner()) = list,
                 // Pas de bibliothèque NDI : rien à chercher, on réessaie de temps en temps.
                 Err(_) => std::thread::sleep(Duration::from_secs(25)),
             }
@@ -148,7 +148,7 @@ pub fn ndi_names() -> Vec<String> {
         });
         c
     });
-    cache.lock().unwrap().clone()
+    cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
@@ -389,7 +389,7 @@ fn run_aes67(rx: &Rx, key: &str, sdp: &str, channels: u16, mxl: &Mxl, data_dir: 
         p.stop();
         let _ = reader.join();
         if !rx.over() {
-            let why = p.log.lock().unwrap().last_error();
+            let why = p.log.lock().unwrap_or_else(|e| e.into_inner()).last_error();
             rx.set(|s| {
                 s.state = "error".into();
                 s.error = why.clone();

@@ -299,7 +299,7 @@ fn recent_snapshot(s: &AppState) -> std::sync::Arc<Walk> {
 
 pub fn snapshot(s: &AppState) -> Vec<(Vec<u32>, String, Val)> {
     let mut v: Vec<(Vec<u32>, String, Val)> = Vec::new();
-    let set = s.snmp_settings.lock().unwrap().clone();
+    let set = s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let cfg = s.config.load();
     let up = (crate::health::uptime_secs().max(0) as u64 * 100).min(u32::MAX as u64) as u32;
     let sys = |n: u32| [&SYS[..], &[n, 0]].concat();
@@ -521,7 +521,7 @@ pub fn trap_bytes(community: &str, uptime_ticks: u32, level: &str, key: &str, te
 
 /// Envoie un trap aux destinations réglées (appelé avec les alertes) : faux s'il n'y en a pas.
 pub fn send_trap(s: &AppState, level: &str, key: &str, text: &str) -> bool {
-    let set = s.snmp_settings.lock().unwrap().clone();
+    let set = s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if !set.enabled || set.traps.is_empty() {
         return false;
     }
@@ -548,21 +548,21 @@ pub struct Agent {
 
 impl Agent {
     pub fn listening(&self) -> Option<SocketAddr> {
-        self.task.lock().unwrap().as_ref().map(|(_, a)| *a)
+        self.task.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, a)| *a)
     }
 }
 
 /// (Re)lance l'agent selon les réglages.
 pub async fn apply(s: &Shared) {
     let _one = s.snmp.applying.lock().await;
-    let old = s.snmp.task.lock().unwrap().take();
+    let old = s.snmp.task.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some((t, _)) = old {
         // Fini avant de rouvrir le port : sa socket est alors fermée.
         t.abort();
         let _ = t.await;
     }
-    *s.snmp.error.lock().unwrap() = None;
-    let set = s.snmp_settings.lock().unwrap().clone();
+    *s.snmp.error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let set = s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if !set.enabled {
         return;
     }
@@ -571,7 +571,7 @@ pub async fn apply(s: &Shared) {
         Err(e) => {
             let why = format!("cannot listen on UDP port {}: {e}", set.port);
             tracing::warn!("SNMP: {why}");
-            *s.snmp.error.lock().unwrap() = Some(why);
+            *s.snmp.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
             return;
         }
     };
@@ -583,7 +583,7 @@ pub async fn apply(s: &Shared) {
         loop {
             let Ok((n, from)) = sock.recv_from(&mut buf).await else { continue };
             let Some(s) = weak.upgrade() else { return };
-            let set = s.snmp_settings.lock().unwrap().clone();
+            let set = s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let allowed = set.allowed.is_empty() || set.allowed.iter().filter_map(|a| net_of(a)).any(|net| in_net(from.ip(), net));
             if !allowed {
                 continue;
@@ -594,7 +594,7 @@ pub async fn apply(s: &Shared) {
             let _ = sock.send_to(&resp, from).await;
         }
     });
-    *s.snmp.task.lock().unwrap() = Some((task, addr));
+    *s.snmp.task.lock().unwrap_or_else(|e| e.into_inner()) = Some((task, addr));
 }
 
 // ---------- Les routes ----------
@@ -609,9 +609,9 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     let walk = crate::api::blocking(move || snapshot(&s2)).await?;
     let root = ROOT.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
     Ok(Json(json!({
-        "settings": s.snmp_settings.lock().unwrap().masked(),
+        "settings": s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()).masked(),
         "listening": s.snmp.listening(),
-        "error": s.snmp.error.lock().unwrap().clone(),
+        "error": s.snmp.error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         "root": root,
         "walk": walk.iter().map(|(o, n, v)| json!({"oid": o.iter().map(u32::to_string).collect::<Vec<_>>().join("."), "name": n, "value": v.text()})).collect::<Vec<_>>(),
     })))
@@ -620,14 +620,14 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
 async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut b): Json<SnmpSettings>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     if b.community == MASK {
-        b.community = s.snmp_settings.lock().unwrap().community.clone();
+        b.community = s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()).community.clone();
     }
     b.check().map_err(bad)?;
     strata_core::files::write_json(&SnmpSettings::path(&s.data_dir), &b, true).map_err(|e| bad(format!("cannot save the SNMP settings: {e}")))?;
-    *s.snmp_settings.lock().unwrap() = b.clone();
+    *s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()) = b.clone();
     apply(&s).await;
     tracing::info!("SNMP settings changed by {}", me.username);
-    let error = s.snmp.error.lock().unwrap().clone();
+    let error = s.snmp.error.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Ok(Json(json!({ "settings": b.masked(), "listening": s.snmp.listening(), "error": error })))
 }
 

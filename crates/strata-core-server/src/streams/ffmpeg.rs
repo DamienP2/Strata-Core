@@ -292,7 +292,7 @@ pub fn spawn_niced(args: &[String], stdin: bool, stdout: bool, fd3: Fd3, nice: i
         let log = log.clone();
         let _ = std::thread::Builder::new().name("ffmpeg-log".into()).spawn(move || {
             for line in BufReader::new(err).lines().map_while(Result::ok) {
-                log.lock().unwrap().take(&line);
+                log.lock().unwrap_or_else(|e| e.into_inner()).take(&line);
             }
         });
     }

@@ -259,7 +259,7 @@ impl Mos {
 
     /// L'appareil propre d'une appli (du Core), créé à la demande : coupé, MOS ID `strata.<appli>`.
     pub fn app(&self, id: &str) -> Arc<Mos> {
-        let mut apps = self.apps.lock().unwrap();
+        let mut apps = self.apps.lock().unwrap_or_else(|e| e.into_inner());
         apps.entry(id.to_string())
             .or_insert_with(|| {
                 let dir = self.data_dir.join("mos").join("apps").join(id);
@@ -271,11 +271,11 @@ impl Mos {
 
     /// L'appli est-elle dans le MOS du Core (oui, sauf si on l'en a sortie) ?
     pub fn in_core(&self, app: &str) -> bool {
-        self.in_core.lock().unwrap().get(app).copied().unwrap_or(true)
+        self.in_core.lock().unwrap_or_else(|e| e.into_inner()).get(app).copied().unwrap_or(true)
     }
 
     pub fn set_in_core(&self, app: &str, on: bool) -> Result<(), String> {
-        let mut m = self.in_core.lock().unwrap();
+        let mut m = self.in_core.lock().unwrap_or_else(|e| e.into_inner());
         if on {
             m.remove(app);
         } else {
@@ -296,14 +296,14 @@ impl Mos {
     }
 
     pub fn settings(&self) -> MosSettings {
-        self.settings.lock().unwrap().clone()
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Enregistre et prend de nouveaux réglages (sans relancer l'écoute : [`apply`]).
     pub fn set_settings(&self, mut s: MosSettings) -> Result<MosSettings, String> {
         s.check()?;
         strata_core::files::write_json(&self.settings_path, &s, false).map_err(|e| format!("cannot save the MOS settings: {e}"))?;
-        *self.settings.lock().unwrap() = s.clone();
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
         self.rev.send_modify(|r| *r += 1);
         Ok(s)
     }
@@ -313,15 +313,15 @@ impl Mos {
     }
 
     pub fn running_orders(&self) -> Vec<RunningOrder> {
-        self.ros.lock().unwrap().values().cloned().collect()
+        self.ros.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
     }
 
     pub fn status(&self) -> Status {
-        self.status.lock().unwrap().clone()
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn set_status(&self, f: impl FnOnce(&mut Status)) {
-        f(&mut self.status.lock().unwrap());
+        f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
     /// Change les conducteurs (sous le verrou), puis les enregistre et monte le numéro si `f`
@@ -394,7 +394,7 @@ impl Mos {
 
     /// Garde l'état d'un élément pour la rédaction : faux s'il est déjà celui qu'elle a reçu.
     pub fn put_stat(&self, key: StatKey, obj: String, channel: String, status: String) -> bool {
-        let mut st = self.stats.lock().unwrap();
+        let mut st = self.stats.lock().unwrap_or_else(|e| e.into_inner());
         if st.by_item.get(&key).is_some_and(|x| x.status == status && x.sent) {
             return false;
         }
@@ -416,7 +416,7 @@ impl Mos {
 
     /// Le plus ancien état pas encore reçu, et combien attendent.
     fn next_stat(&self) -> (Option<(StatKey, Stat)>, usize) {
-        let st = self.stats.lock().unwrap();
+        let st = self.stats.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
         let mut first: Option<(&StatKey, &Stat)> = None;
         for (k, x) in st.by_item.iter().filter(|(_, x)| !x.sent) {
@@ -430,14 +430,14 @@ impl Mos {
 
     /// La rédaction a reçu cet état (s'il n'a pas changé depuis).
     fn stat_sent(&self, key: &StatKey, seq: u64) {
-        if let Some(x) = self.stats.lock().unwrap().by_item.get_mut(key).filter(|x| x.seq == seq) {
+        if let Some(x) = self.stats.lock().unwrap_or_else(|e| e.into_inner()).by_item.get_mut(key).filter(|x| x.seq == seq) {
             x.sent = true;
         }
     }
 
     /// Tout redire à la rédaction : les états d'un conducteur (`Some`), ou tous.
     fn replay_stats(&self, ro_id: Option<&str>) {
-        let mut st = self.stats.lock().unwrap();
+        let mut st = self.stats.lock().unwrap_or_else(|e| e.into_inner());
         for (_, x) in st.by_item.iter_mut().filter(|(k, _)| ro_id.is_none_or(|r| k.0 == r)) {
             x.sent = false;
         }
@@ -447,7 +447,7 @@ impl Mos {
 
     /// Oublie les états des éléments qui ne sont plus dans leur conducteur.
     fn prune_stats(&self) {
-        let ros = self.ros.lock().unwrap();
+        let ros = self.ros.lock().unwrap_or_else(|e| e.into_inner());
         self.stats
             .lock()
             .unwrap()
@@ -458,7 +458,7 @@ impl Mos {
     /// Une rédaction de ce serveur s'annonce : vrai si c'est à elle que l'état est envoyé.
     pub fn announce(&self, ncs_id: String, port: u16) -> bool {
         let now = now_ms();
-        let mut a = self.announced.lock().unwrap();
+        let mut a = self.announced.lock().unwrap_or_else(|e| e.into_inner());
         let fresh = a.as_ref().is_none_or(|x| x.port != port || x.ncs_id != ncs_id || now - x.at > ANNOUNCE_TTL_MS);
         *a = Some(Announced { ncs_id, port, at: now });
         drop(a);
@@ -473,12 +473,12 @@ impl Mos {
     /// Où envoyer l'état : (hôte, port, NCS ID). La rédaction des réglages, sinon celle annoncée.
     fn report_target(&self) -> Option<(String, u16, String)> {
         let set = self.settings();
-        let last = || self.last_ncs.lock().unwrap().clone();
+        let last = || self.last_ncs.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if !set.ncs_host.is_empty() {
             let ncs = if set.ncs_id.is_empty() { last() } else { set.ncs_id };
             return Some((set.ncs_host, set.ncs_port, ncs));
         }
-        let a = self.announced.lock().unwrap().clone().filter(|a| now_ms() - a.at <= ANNOUNCE_TTL_MS)?;
+        let a = self.announced.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|a| now_ms() - a.at <= ANNOUNCE_TTL_MS)?;
         let ncs = if !set.ncs_id.is_empty() {
             set.ncs_id
         } else if !a.ncs_id.is_empty() {
@@ -511,7 +511,7 @@ pub fn handle_with(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>, a
     let root = doc.root_element();
     let ncs_id = text(root, "ncsID");
     if !ncs_id.is_empty() {
-        *mos.last_ncs.lock().unwrap() = ncs_id.clone();
+        *mos.last_ncs.lock().unwrap_or_else(|e| e.into_inner()) = ncs_id.clone();
     }
     let cmd = root.children().find(|c| c.is_element() && !matches!(c.tag_name().name(), "mosID" | "ncsID" | "messageID"))?;
     let name = cmd.tag_name().name().to_string();
@@ -607,11 +607,11 @@ pub fn handle_with(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>, a
                 }),
             )
         }
-        "roReq" => match mos.ros.lock().unwrap().get(&ro_id) {
+        "roReq" => match mos.ros.lock().unwrap_or_else(|e| e.into_inner()).get(&ro_id) {
             Some(ro) => proto::ro_list(ro),
             None => proto::ro_ack(&ro_id, &format!("unknown running order {ro_id}")),
         },
-        "roReqAll" => proto::ro_list_all(mos.ros.lock().unwrap().values()),
+        "roReqAll" => proto::ro_list_all(mos.ros.lock().unwrap_or_else(|e| e.into_inner()).values()),
         // Reçus ; rien à faire pour le Core (les applis jouent).
         "roItemCue" | "roStorySend" => proto::ro_ack(&ro_id, "OK"),
         "mosAck" | "roAck" => return None,
@@ -721,7 +721,7 @@ pub async fn apply(s: &Shared) {
     let core = s.mos.settings();
     let mut taken: Vec<u16> = if core.enabled { vec![core.lower_port, core.upper_port] } else { Vec::new() };
     apply_dev(s, &s.mos, true).await;
-    let known: Vec<String> = s.mos.apps.lock().unwrap().keys().cloned().collect();
+    let known: Vec<String> = s.mos.apps.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
     for id in ids.iter().chain(known.iter().filter(|k| !ids.contains(k))) {
         let dev = s.mos.app(id);
         let set = dev.settings();
@@ -739,7 +739,7 @@ pub async fn apply(s: &Shared) {
 
 async fn apply_dev(s: &Shared, dev: &Arc<Mos>, allowed: bool) {
     let _one = dev.applying.lock().await;
-    let old: Vec<JoinHandle<()>> = std::mem::take(&mut *dev.tasks.lock().unwrap());
+    let old: Vec<JoinHandle<()>> = std::mem::take(&mut *dev.tasks.lock().unwrap_or_else(|e| e.into_inner()));
     for t in old {
         // Fini avant de rouvrir les ports (ses connexions avec).
         t.abort();
@@ -771,7 +771,7 @@ async fn apply_dev(s: &Shared, dev: &Arc<Mos>, allowed: bool) {
         st.error = (!errors.is_empty()).then(|| errors.join("; "));
         st.report.host = target.map(|(h, p, _)| format!("{h}:{p}"));
     });
-    *dev.tasks.lock().unwrap() = tasks;
+    *dev.tasks.lock().unwrap_or_else(|e| e.into_inner()) = tasks;
 }
 
 async fn accept_loop(weak: Weak<AppState>, wdev: Weak<Mos>, listener: TcpListener) {
@@ -796,7 +796,7 @@ async fn accept_loop(weak: Weak<AppState>, wdev: Weak<Mos>, listener: TcpListene
         }
         tracing::info!("MOS: newsroom system {peer} connected");
         let generation = {
-            let mut st = dev.status.lock().unwrap();
+            let mut st = dev.status.lock().unwrap_or_else(|e| e.into_inner());
             st.connections += 1;
             st.generation
         };
@@ -844,7 +844,7 @@ async fn connection(weak: Weak<AppState>, wdev: Weak<Mos>, mut sock: TcpStream) 
         let Some(e) = enc else { continue };
         for msg in proto::take_messages(&mut buf, e) {
             let (Some(s), Some(dev)) = (weak.upgrade(), wdev.upgrade()) else { return Ok(()) };
-            *dev.last_enc.lock().unwrap() = Some(e);
+            *dev.last_enc.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
             let reply = tokio::task::spawn_blocking(move || handle_with(&dev, &msg, &|| app_objects(&s, &dev), &|a| app_ask(&s, &dev, a))).await.ok().flatten();
             if let Some(r) = reply {
                 sock.write_all(&proto::encode(&r, e)).await?;
@@ -930,7 +930,7 @@ async fn send_loop(weak: Weak<Mos>) {
             conn = None;
         }
         at = Some((host.clone(), port));
-        let enc = s.last_enc.lock().unwrap().unwrap_or(Encoding::Utf16Be);
+        let enc = s.last_enc.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(Encoding::Utf16Be);
         let mos_id = s.settings().mos_id;
         drop(s);
         let body = proto::element_stat(&key.0, &key.1, &key.2, &stat.obj, &stat.channel, &stat.status);
@@ -1141,7 +1141,9 @@ async fn running_orders(
 ) -> ApiResult<Json<Value>> {
     app_or_admin(peer, &headers, user.is_some_and(|u| u.admin))?;
     // L'appli qui demande : son appareil propre en plus.
-    let own = crate::sources::app_of(&headers).filter(|a| s.mos.apps.lock().unwrap().contains_key(a) || app_has_mos(&s, a)).map(|a| s.mos.app(&a));
+    let own = crate::sources::app_of(&headers)
+        .filter(|a| s.mos.apps.lock().unwrap_or_else(|e| e.into_inner()).contains_key(a) || app_has_mos(&s, a))
+        .map(|a| s.mos.app(&a));
     if let Some(rev) = q.rev {
         let max = q.wait.map_or(LONG_POLL, |w| Duration::from_secs(w).min(LONG_POLL));
         if !wait_any(&s.mos, own.as_deref(), rev, max).await {
@@ -1331,13 +1333,13 @@ async fn stat(
     }
     // Un conducteur de l'appareil propre d'une appli : `@<appli>/<roID>`.
     let (dev, ro_id) = match b.ro_id.strip_prefix('@').and_then(|r| r.split_once('/')) {
-        Some((app, ro)) if s.mos.apps.lock().unwrap().contains_key(app) => (s.mos.app(app), ro.to_string()),
+        Some((app, ro)) if s.mos.apps.lock().unwrap_or_else(|e| e.into_inner()).contains_key(app) => (s.mos.app(app), ro.to_string()),
         _ => (s.mos.clone(), b.ro_id.clone()),
     };
     // L'objet et la voie de l'élément s'ils ne sont pas donnés.
     let (mut obj, mut channel) = (b.obj_id, b.channel);
     if obj.is_empty() || channel.is_empty() {
-        let ros = dev.ros.lock().unwrap();
+        let ros = dev.ros.lock().unwrap_or_else(|e| e.into_inner());
         let found = ros.get(&ro_id).and_then(|ro| ro.stories.iter().find(|st| st.id == b.story_id)).and_then(|st| st.items.iter().find(|i| i.id == b.item_id));
         if let Some(i) = found {
             if obj.is_empty() {
@@ -1491,7 +1493,7 @@ mod tests {
         assert!(handle(&mos, &msg("<roAck><roID>RO-1</roID></roAck>"), &none).is_none());
         assert!(handle(&mos, &msg("<fly/>"), &none).unwrap().contains("<status>NACK</status>"));
         assert!(handle(&mos, "<mos>broken", &none).is_none());
-        assert_eq!(*mos.last_ncs.lock().unwrap(), "SAGA");
+        assert_eq!(*mos.last_ncs.lock().unwrap_or_else(|e| e.into_inner()), "SAGA");
         assert_eq!(handle(&mos, &msg("<roDelete><roID>RO-1</roID></roDelete>"), &none).map(|r| r.contains("OK")), Some(true));
         assert!(Mos::new(&d).running_orders().is_empty());
         let _ = std::fs::remove_dir_all(d);
@@ -1503,7 +1505,7 @@ mod tests {
         let none = || Vec::new();
         let asked = std::sync::Mutex::new(Vec::new());
         let ask = |a: objects::Ask| {
-            asked.lock().unwrap().push(a.clone());
+            asked.lock().unwrap_or_else(|e| e.into_inner()).push(a.clone());
             if a.op == "delete" {
                 return Ok(AppObject::default());
             }
@@ -1514,7 +1516,7 @@ mod tests {
         assert!(r.contains("<objID>livecut:p1</objID>") && r.contains("<status>ACK</status>"), "{r}");
         let del = msg("<mosReqObjAction operation=\"DELETE\" objID=\"livecut:p1\"></mosReqObjAction>");
         assert!(handle_with(&mos, &del, &none, &ask).unwrap().contains("<objID>livecut:p1</objID><objRev>1</objRev><status>ACK</status>"));
-        let a = asked.lock().unwrap();
+        let a = asked.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(
             (a[0].op.as_str(), a[0].connector.as_str(), a[0].obj_slug.as_str(), a[0].obj_dur, a[0].created_by.as_str()),
             ("new", "livecut", "GREVE SNCF sujet", 2625, "Damien")

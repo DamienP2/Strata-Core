@@ -236,6 +236,10 @@ function RefScope({ r }: { r: RefState }) {
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let raf = 0;
     let last = 0;
+    // La trace ne bouge pas : dessinée le temps que la rémanence se fonde après un changement
+    // (état, format, taille), puis plus rien jusqu'au suivant.
+    let shown = '';
+    let frames = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
       if (still && now - last < 500) return;
@@ -243,6 +247,12 @@ function RefScope({ r }: { r: RefState }) {
       const dpr = devicePixelRatio || 1;
       const w = cv.clientWidth;
       const h = cv.clientHeight;
+      const sig = `${live.current.locked}|${live.current.kind}|${w}x${h}|${dpr}`;
+      if (sig !== shown) {
+        shown = sig;
+        frames = 0;
+      }
+      if (frames++ > 45) return;
       if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
         cv.width = Math.round(w * dpr);
         cv.height = Math.round(h * dpr);

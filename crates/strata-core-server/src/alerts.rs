@@ -236,7 +236,7 @@ impl Alerts {
     }
 
     pub fn active(&self) -> Vec<Problem> {
-        self.active.lock().unwrap().clone()
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -296,7 +296,7 @@ fn look(s: &AppState) -> Vec<Problem> {
     }
 
     if a.apps {
-        let mut down = s.alerts.down.lock().unwrap();
+        let mut down = s.alerts.down.lock().unwrap_or_else(|e| e.into_inner());
         let mut still = HashMap::new();
         for app in s.apps.list().into_iter().filter(|x| x.active && x.manifest.run.is_some()) {
             let st = s.supervisor.status(&app.manifest.id);
@@ -511,7 +511,7 @@ fn look(s: &AppState) -> Vec<Problem> {
         }
     }
 
-    if a.restart && crate::health::crashed_before() && !*s.alerts.restart_told.lock().unwrap() {
+    if a.restart && crate::health::crashed_before() && !*s.alerts.restart_told.lock().unwrap_or_else(|e| e.into_inner()) {
         push(
             "restart".into(),
             "restart",
@@ -527,7 +527,7 @@ fn look(s: &AppState) -> Vec<Problem> {
 
     // Les alertes des applis (celles d'une appli désactivée tombent).
     let active_apps: Vec<String> = s.apps.list().into_iter().filter(|x| x.active).map(|x| x.manifest.id).collect();
-    let mut declared = s.alerts.declared.lock().unwrap();
+    let mut declared = s.alerts.declared.lock().unwrap_or_else(|e| e.into_inner());
     declared.retain(|(app, _), _| active_apps.contains(app));
     for ((app, key), (since, text, over)) in declared.iter() {
         let name = s.apps.get(app).map(|x| x.manifest.name).unwrap_or_else(|| app.clone());
@@ -556,7 +556,7 @@ fn round(s: &AppState) -> Vec<(&'static str, String, String)> {
     let mut seen = look(s);
     let now = now_ms();
     let delay = a.delay_secs as i64 * 1000;
-    let mut active = s.alerts.active.lock().unwrap();
+    let mut active = s.alerts.active.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = Vec::new();
     for p in seen.iter_mut() {
         if let Some(before) = active.iter().find(|b| b.key == p.key) {
@@ -570,7 +570,7 @@ fn round(s: &AppState) -> Vec<(&'static str, String, String)> {
         // Le redémarrage n'est qu'un événement : vu un tour (dit si les alertes sont actives),
         // puis fini — il ne reste pas compté dans les problèmes jusqu'au prochain redémarrage.
         if p.key == "restart" {
-            *s.alerts.restart_told.lock().unwrap() = true;
+            *s.alerts.restart_told.lock().unwrap_or_else(|e| e.into_inner()) = true;
         }
     }
     // Fini : dit s'il avait été dit.
@@ -615,7 +615,7 @@ pub fn start(s: &Shared) {
                             tracing::warn!("alert by {channel}: {e}");
                         }
                     }
-                    let mut recent = s2.alerts.recent.lock().unwrap();
+                    let mut recent = s2.alerts.recent.lock().unwrap_or_else(|e| e.into_inner());
                     if recent.len() == 50 {
                         recent.pop_back();
                     }
@@ -826,7 +826,7 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     Ok(Json(json!({
         "settings": s.alerts.settings.load().masked(),
         "active": s.alerts.active(),
-        "recent": s.alerts.recent.lock().unwrap().iter().cloned().collect::<Vec<_>>(),
+        "recent": s.alerts.recent.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect::<Vec<_>>(),
         "apps": names,
     })))
 }
@@ -858,7 +858,7 @@ async fn test(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut a)
     unmask(&mut a, &s.alerts.settings.load()).map_err(bad)?;
     a.check().map_err(bad)?;
     let traps = a.snmp_traps && {
-        let t = s.snmp_settings.lock().unwrap();
+        let t = s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner());
         t.enabled && !t.traps.is_empty()
     };
     if !(a.webhook_enabled && !a.webhook.is_empty()) && !(a.email_enabled && !a.email_to.is_empty()) && !traps {
@@ -901,7 +901,7 @@ async fn declare(
     if [key, d.text.as_str(), d.over.as_str()].iter().any(|t| t.chars().any(char::is_control)) {
         return Err(bad("an alert is one line of text, without control characters"));
     }
-    let mut declared = s.alerts.declared.lock().unwrap();
+    let mut declared = s.alerts.declared.lock().unwrap_or_else(|e| e.into_inner());
     let k = (d.app.clone(), key.to_string());
     if d.active {
         if d.text.trim().is_empty() {
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(active[0].key, "card:gone");
         assert!(active[0].text.contains("« Plateau » (DeckLink Quad 2) plus vue"));
         // Il dure.
-        s.alerts.active.lock().unwrap()[0].since -= 10_000;
+        s.alerts.active.lock().unwrap_or_else(|e| e.into_inner())[0].since -= 10_000;
         let out = round(&s);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].0, "problem");

@@ -120,25 +120,25 @@ impl Default for Updates {
 
 impl Updates {
     pub fn exe(&self) -> PathBuf {
-        self.exe.lock().unwrap().clone()
+        self.exe.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Un autre programme à remplacer (crochet des essais).
     #[doc(hidden)]
     pub fn set_exe(&self, path: PathBuf) {
-        *self.exe.lock().unwrap() = path;
+        *self.exe.lock().unwrap_or_else(|e| e.into_inner()) = path;
     }
 
     pub fn checked(&self) -> Checked {
-        self.checked.lock().unwrap().clone()
+        self.checked.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn job(&self) -> Option<Job> {
-        self.job.lock().unwrap().clone()
+        self.job.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn set_job(&self, f: impl FnOnce(&mut Job)) {
-        if let Some(j) = self.job.lock().unwrap().as_mut() {
+        if let Some(j) = self.job.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             f(j);
         }
     }
@@ -206,7 +206,7 @@ pub fn check(s: &Shared) -> Checked {
         out.insert(id, c);
     }
     let checked = Checked { at: Some(unix_now()), core: Some(core), apps: out };
-    *s.updates.checked.lock().unwrap() = checked.clone();
+    *s.updates.checked.lock().unwrap_or_else(|e| e.into_inner()) = checked.clone();
     tracing::info!("updates checked: {} available", checked.count());
     checked
 }
@@ -218,7 +218,7 @@ pub async fn tick(s: &Shared) {
         return;
     }
     {
-        let mut last = s.updates.last_auto.lock().unwrap();
+        let mut last = s.updates.last_auto.lock().unwrap_or_else(|e| e.into_inner());
         if last.is_some_and(|t| t.elapsed() < Duration::from_secs(24 * 3600)) {
             return;
         }
@@ -251,6 +251,7 @@ fn version_of(program: &Path) -> Result<Version, String> {
             Ok(None) if start.elapsed() < Duration::from_secs(10) => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err("the new Core does not answer".into());
             }
         }
@@ -398,7 +399,7 @@ pub fn start_core(s: &Shared) -> Result<Job, String> {
     let repo = s.config.load().updates.core_repo.clone();
     let job = Job::new(&repo);
     {
-        let mut slot = s.updates.job.lock().unwrap();
+        let mut slot = s.updates.job.lock().unwrap_or_else(|e| e.into_inner());
         if slot.as_ref().is_some_and(|j| j.running()) {
             return Err("the Core is already being updated".into());
         }
@@ -606,7 +607,7 @@ async fn upload_core(State(s): State<Shared>, CurrentUser(me): CurrentUser, mut 
     // Une mise à jour à la fois (depuis GitHub ou une archive) : le même fichier `.new` et un
     // seul redémarrage.
     {
-        let mut slot = s.updates.job.lock().unwrap();
+        let mut slot = s.updates.job.lock().unwrap_or_else(|e| e.into_inner());
         if slot.as_ref().is_some_and(|j| j.running()) {
             return Err((StatusCode::CONFLICT, "the Core is already being updated".into()));
         }

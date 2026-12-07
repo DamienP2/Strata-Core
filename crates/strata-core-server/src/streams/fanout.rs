@@ -44,6 +44,9 @@ impl Fanout {
                         Ok((mut sock, _)) => {
                             let _ = sock.set_nonblocking(false);
                             let _ = sock.set_nodelay(true);
+                            // Une appli figée qui garde sa connexion ouverte : l'écriture abandonne
+                            // au lieu de bloquer ce fil (et sa file) pour toujours.
+                            let _ = sock.set_write_timeout(Some(Duration::from_secs(2)));
                             let (tx, rx) = mpsc::sync_channel::<Arc<[u8]>>(BACKLOG);
                             std::thread::spawn(move || {
                                 for packet in rx {
@@ -52,7 +55,7 @@ impl Fanout {
                                     }
                                 }
                             });
-                            clients.lock().unwrap().push(tx);
+                            clients.lock().unwrap_or_else(|e| e.into_inner()).push(tx);
                             tracing::debug!("network input {name}: an app reads its relay");
                         }
                         Err(_) => std::thread::sleep(Duration::from_millis(100)),
@@ -67,7 +70,7 @@ impl Fanout {
                 while !stop.load(Ordering::Relaxed) {
                     let Ok(n) = udp.recv(&mut buf) else { continue };
                     let packet: Arc<[u8]> = Arc::from(&buf[..n]);
-                    clients.lock().unwrap().retain(|tx| match tx.try_send(packet.clone()) {
+                    clients.lock().unwrap_or_else(|e| e.into_inner()).retain(|tx| match tx.try_send(packet.clone()) {
                         Ok(()) => true,
                         Err(mpsc::TrySendError::Full(_)) => {
                             tracing::warn!("network input {name}: an app reads its relay too slowly, disconnected");
@@ -85,7 +88,7 @@ impl Fanout {
 impl Fanout {
     /// Les applis connectées (celles parties sont retirées au paquet suivant).
     pub fn clients(&self) -> usize {
-        self.clients.lock().unwrap().len()
+        self.clients.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 }
 

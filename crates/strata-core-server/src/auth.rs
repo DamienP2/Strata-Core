@@ -295,7 +295,7 @@ impl Auth {
     }
 
     fn with_store<R>(&self, f: impl FnOnce(&Store) -> R) -> R {
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let ended = self.refresh(&mut store);
         let r = f(&store);
         drop(store);
@@ -324,7 +324,7 @@ impl Auth {
 
     /// Change la liste d'un coup : règles vérifiées, enregistrée (0600), sessions arrêtées si besoin.
     pub fn edit<R>(&self, f: impl FnOnce(&mut Vec<User>) -> Result<R, String>) -> Result<R, String> {
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let mut ended = self.refresh(&mut store);
         let mut list = store.list.clone();
         let r = f(&mut list)?;
@@ -438,7 +438,7 @@ impl Auth {
     pub fn open_session(&self, user_id: &str) -> String {
         let token = new_token();
         let now = unix_now();
-        let mut list = self.sessions.lock().unwrap();
+        let mut list = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         list.map.retain(|_, s| s.expires > now);
         list.map.insert(token_key(&token), Session { user: user_id.to_string(), expires: now + SESSION_TTL.as_secs() });
         self.save_sessions(&mut list, true);
@@ -446,7 +446,7 @@ impl Auth {
     }
 
     pub fn close_session(&self, token: &str) {
-        let mut list = self.sessions.lock().unwrap();
+        let mut list = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if list.map.remove(&token_key(token)).is_some() {
             self.save_sessions(&mut list, true);
         }
@@ -456,14 +456,14 @@ impl Auth {
         if user_ids.is_empty() {
             return;
         }
-        let mut list = self.sessions.lock().unwrap();
+        let mut list = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         list.map.retain(|_, s| !user_ids.contains(&s.user));
         self.save_sessions(&mut list, true);
     }
 
     /// Écrit les prolongations en attente (à l'arrêt du Core).
     pub fn flush_sessions(&self) {
-        let mut list = self.sessions.lock().unwrap();
+        let mut list = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if list.dirty {
             self.save_sessions(&mut list, true);
         }
@@ -474,7 +474,7 @@ impl Auth {
         let now = unix_now();
         let key = token_key(token);
         let user_id = {
-            let mut list = self.sessions.lock().unwrap();
+            let mut list = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let s = list.map.get_mut(&key)?;
             if s.expires <= now {
                 list.map.remove(&key);

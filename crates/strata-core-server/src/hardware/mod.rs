@@ -1976,7 +1976,10 @@ async fn clock_apply(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> A
 /// Les sources NDI vues sur le réseau.
 async fn ndi_sources(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let list = blocking(|| ndi::sources(3000)).await?.map_err(bad)?;
+    // La liste tenue à jour en fond (fil `ndi-find`) ; vide (au démarrage, ou rien vu), on
+    // cherche ici, ce qui dit aussi pourquoi quand la bibliothèque NDI manque.
+    let known = crate::sources::ondemand::ndi_names();
+    let list = if known.is_empty() { blocking(|| ndi::sources(3000)).await?.map_err(bad)? } else { known };
     Ok(Json(json!({ "sources": list })))
 }
 

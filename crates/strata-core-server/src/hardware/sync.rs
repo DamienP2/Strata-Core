@@ -6,7 +6,6 @@
 //! (chrony / systemd-timesyncd for NTP, ptp4l and phc2sys for PTP). This only reads their state,
 //! when asked and at most every 5 s, with their own tools.
 
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -261,23 +260,7 @@ fn fake_ntp(mode: &str) -> NtpStatus {
 
 /// Runs a tool, its output if it ends well within 3 s.
 fn output(program: &str, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = cmd.spawn().ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let out = child.wait_with_output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    crate::cmd::output(program, args, Duration::from_secs(3))
 }
 
 /// `key : value` / `key: value` lines.

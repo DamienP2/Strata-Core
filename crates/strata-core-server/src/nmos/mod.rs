@@ -487,7 +487,7 @@ impl Inner {
 
 impl Nmos {
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Les ressources du moment, avec leurs versions.

@@ -445,7 +445,13 @@ pub(crate) fn fake_devices(models: &[String]) -> Vec<DeviceInfo> {
             _ => continue,
         };
         let n = order.len();
-        let active = FAKE_PROFILES.lock().unwrap().iter().find(|(g, _)| *g == group).map(|(_, p)| *p).or_else(|| profiles.last().and_then(|p| from_fourcc(p)));
+        let active = FAKE_PROFILES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(g, _)| *g == group)
+            .map(|(_, p)| *p)
+            .or_else(|| profiles.last().and_then(|p| from_fourcc(p)));
         // Sub-devices that work: all in half duplex ; 1 or 2 in « 1dfd » / « 2dfd ».
         // Duo 2, Quad 2 : un profil par paire (« 1dfd » : la paire en full duplex) ; 8K Pro : un
         // profil pour la carte.
@@ -628,10 +634,11 @@ fn count_nodes() -> usize {
 }
 
 fn firmware_status() -> Vec<Firmware> {
-    let Ok(out) = std::process::Command::new("BlackmagicFirmwareUpdater").arg("status").stdin(std::process::Stdio::null()).output() else {
+    // L'outil interroge chaque carte ; un pilote bloqué ne doit pas figer le Core.
+    let Ok(out) = crate::cmd::run("BlackmagicFirmwareUpdater", &["status"], std::time::Duration::from_secs(10)) else {
         return Vec::new();
     };
-    String::from_utf8_lossy(&out.stdout).lines().filter_map(parse_firmware_line).collect()
+    out.stdout.lines().filter_map(parse_firmware_line).collect()
 }
 
 static DIAGNOSIS: std::sync::Mutex<Option<(std::time::Instant, Diagnosis)>> = std::sync::Mutex::new(None);
@@ -641,12 +648,12 @@ pub fn diagnose() -> Diagnosis {
     if fake_models().is_some() {
         return Diagnosis { loaded: true, ..Default::default() };
     }
-    let mut cache = DIAGNOSIS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, d)) = cache.as_ref() {
+    if let Some((at, d)) = DIAGNOSIS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if at.elapsed() < std::time::Duration::from_secs(30) {
             return Diagnosis { loaded: LOADED.load(std::sync::atomic::Ordering::Relaxed), ..d.clone() };
         }
     }
+    // Hors du verrou : l'outil du firmware peut prendre des secondes.
     let nodes = count_nodes();
     let d = Diagnosis {
         pci: count_pci(),
@@ -654,7 +661,7 @@ pub fn diagnose() -> Diagnosis {
         loaded: LOADED.load(std::sync::atomic::Ordering::Relaxed),
         firmware: if nodes > 0 { firmware_status() } else { Vec::new() },
     };
-    *cache = Some((std::time::Instant::now(), d.clone()));
+    *DIAGNOSIS.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), d.clone()));
     d
 }
 
@@ -674,7 +681,7 @@ fn set_card_profile_now(card: &DetectedCard, profile: &str, simulated: bool) -> 
     }
     if simulated {
         let group = i64::from_str_radix(&card.id, 16).map_err(|e| e.to_string())?;
-        let mut f = FAKE_PROFILES.lock().unwrap();
+        let mut f = FAKE_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
         f.retain(|(g, _)| *g != group);
         f.push((group, target));
         return Ok(());

@@ -78,7 +78,7 @@ pub fn rev() -> u64 {
 /// pages ouvertes reprennent les droits de chacun sans être rechargées.
 pub fn changed(s: &crate::state::Shared) {
     REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    *CACHE.lock().unwrap() = None;
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     for a in s.apps.list() {
         crate::appconf::notify(s, &a.manifest.id);
     }
@@ -117,7 +117,7 @@ fn ask(port: u16, path: &str, who: &Who, rights: Option<&str>) -> Option<bool> {
 pub async fn allowed(app: &Installed, who: &Who, rights: Option<String>) -> bool {
     let Some(path) = app.manifest.access.clone() else { return true };
     let key = (app.manifest.id.clone(), format!("{}|{}", who.key(), rights.as_deref().unwrap_or("-")));
-    if let Some((v, at)) = CACHE.lock().unwrap().as_ref().and_then(|c| c.get(&key).copied()) {
+    if let Some((v, at)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(&key).copied()) {
         if at.elapsed() < KEEP {
             return v;
         }
@@ -126,7 +126,7 @@ pub async fn allowed(app: &Installed, who: &Who, rights: Option<String>) -> bool
     let answer = tokio::task::spawn_blocking(move || ask(port, &path, &who2, rights.as_deref())).await.ok().flatten();
     match answer {
         Some(v) => {
-            let mut c = CACHE.lock().unwrap();
+            let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
             let c = c.get_or_insert_with(HashMap::new);
             c.retain(|_, (_, at)| at.elapsed() < KEEP);
             c.insert(key, (v, Instant::now()));

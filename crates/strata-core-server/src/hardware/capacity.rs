@@ -142,7 +142,7 @@ impl Meter {
     fn rate(&self, iface: &str, counters: Option<(u64, u64, u64)>) -> Option<(Both, f64)> {
         let (rx, tx, dropped) = counters?;
         let now = Instant::now();
-        let mut last = self.last.lock().unwrap();
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let e = last.entry(iface.to_string()).or_insert(Sample { at: now, rx, tx, dropped, rate: None });
         let dt = now.duration_since(e.at);
         if dt < Duration::from_millis(500) {
@@ -179,7 +179,7 @@ pub fn evaluate(s: &AppState) -> Capacity {
         }
         let nic = nics.iter().find(|n| &n.name == iface);
         let speed = {
-            let mut known = s.port_meter.speeds.lock().unwrap();
+            let mut known = s.port_meter.speeds.lock().unwrap_or_else(|e| e.into_inner());
             match nic.and_then(|n| n.speed) {
                 Some(v) => {
                     known.insert(iface.clone(), v);

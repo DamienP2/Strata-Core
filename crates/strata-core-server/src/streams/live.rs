@@ -43,26 +43,26 @@ impl Channel {
     /// L'en-tête, ses codecs (`avc1.64002a,mp4a.40.2`), son numéro ; et les fragments à venir.
     pub fn join(&self) -> Option<(Bytes, String, u64, broadcast::Receiver<Frag>)> {
         let rx = self.tx.subscribe();
-        let h = self.head.lock().unwrap();
+        let h = self.head.lock().unwrap_or_else(|e| e.into_inner());
         h.init.clone().map(|i| (i, h.codecs.clone(), h.gen, rx))
     }
 
     /// Les codecs, quand le flux est là.
     pub fn codecs(&self) -> Option<String> {
-        let h = self.head.lock().unwrap();
+        let h = self.head.lock().unwrap_or_else(|e| e.into_inner());
         h.init.as_ref().map(|_| h.codecs.clone())
     }
 
     /// Plus de flux (destination arrêtée, ffmpeg relancé).
     pub fn reset(&self) {
-        let mut h = self.head.lock().unwrap();
+        let mut h = self.head.lock().unwrap_or_else(|e| e.into_inner());
         h.init = None;
         h.gen += 1;
     }
 
     fn set_init(&self, init: Vec<u8>) -> (u64, Option<u32>, HashMap<u32, u32>) {
         let info = parse_init(&init);
-        let mut h = self.head.lock().unwrap();
+        let mut h = self.head.lock().unwrap_or_else(|e| e.into_inner());
         h.gen += 1;
         h.codecs = info.codecs;
         h.init = Some(Bytes::from(init));
@@ -127,11 +127,11 @@ pub struct Hubs {
 impl Hubs {
     /// Celui d'une sortie (créé au besoin).
     pub fn channel(&self, id: &str) -> Arc<Channel> {
-        self.map.lock().unwrap().entry(id.to_string()).or_insert_with(|| Arc::new(Channel::new())).clone()
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).entry(id.to_string()).or_insert_with(|| Arc::new(Channel::new())).clone()
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Channel>> {
-        self.map.lock().unwrap().get(id).cloned()
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
     }
 }
 
@@ -149,7 +149,9 @@ fn box_at(b: &[u8]) -> Option<([u8; 4], usize)> {
             if b.len() < 16 {
                 return None;
             }
-            usize::try_from(u64::from_be_bytes(b[8..16].try_into().ok()?)).ok()?
+            // Plus court que son propre en-tête : une boîte cassée, sautée (sinon `feed` tourne
+            // en rond sur une longueur nulle).
+            usize::try_from(u64::from_be_bytes(b[8..16].try_into().ok()?)).ok()?.max(16)
         }
         // 0 (jusqu'à la fin) n'existe pas dans un flux sans fin : traité comme une boîte cassée.
         0..=7 => 8,
@@ -363,6 +365,18 @@ play().catch(() => again());
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_broken_large_box_moves_on() {
+        // size 1 (longueur sur 64 bits) mais longueur 0 : sautée, jamais de longueur nulle.
+        let mut b = vec![0, 0, 0, 1];
+        b.extend_from_slice(b"free");
+        b.extend_from_slice(&0u64.to_be_bytes());
+        assert_eq!(super::box_at(&b), Some((*b"free", 16)));
+        let mut b = vec![0, 0, 0, 3];
+        b.extend_from_slice(b"free");
+        assert_eq!(super::box_at(&b), Some((*b"free", 8)));
+    }
+
     use super::*;
 
     fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {

@@ -369,7 +369,7 @@ fn gateways() -> &'static Mutex<HashMap<String, Gateway>> {
 /// source pour son flux d'origine) ; les autres s'arrêtent.
 pub fn keep(wanted: Vec<(String, Params, String, String)>) {
     let Some(lib) = lib() else { return };
-    let mut g = gateways().lock().unwrap();
+    let mut g = gateways().lock().unwrap_or_else(|e| e.into_inner());
     g.retain(|id, gw| wanted.iter().any(|(i, p, _, _)| i == id && *p == gw.params));
     for (id, params, name, key) in wanted {
         if g.contains_key(&id) {
@@ -388,12 +388,12 @@ pub fn keep(wanted: Vec<(String, Params, String, String)>) {
 
 /// L'adresse locale où ffmpeg lit une entrée SRT reçue par le Core.
 pub fn local_url(id: &str) -> Option<String> {
-    gateways().lock().unwrap().get(id).map(|g| format!("udp://127.0.0.1:{}", g.port))
+    gateways().lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|g| format!("udp://127.0.0.1:{}", g.port))
 }
 
 /// L'état du lien d'une entrée SRT reçue par le Core.
 pub fn stats(id: &str) -> Option<Stats> {
-    gateways().lock().unwrap().get(id).map(|g| g.stats.lock().unwrap().clone())
+    gateways().lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|g| g.stats.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
 fn error_text(lib: &Lib) -> String {
@@ -538,7 +538,7 @@ fn open(lib: &Lib, p: &Params, stop: &AtomicBool, stats: &Mutex<Stats>) -> Resul
                     return fail(error_text(lib));
                 }
             }
-            stats.lock().unwrap().state = "connecting";
+            stats.lock().unwrap_or_else(|e| e.into_inner()).state = "connecting";
             let (ss, len) = sockaddr(to);
             // SAFETY: a valid sockaddr of `len` bytes; blocks until connected or refused.
             if unsafe { (lib.connect)(s, (&ss as *const libc::sockaddr_storage).cast(), len) } < 0 {
@@ -552,7 +552,7 @@ fn open(lib: &Lib, p: &Params, stop: &AtomicBool, stats: &Mutex<Stats>) -> Resul
                 };
                 return fail(text);
             }
-            stats.lock().unwrap().peer = Some(to.to_string());
+            stats.lock().unwrap_or_else(|e| e.into_inner()).peer = Some(to.to_string());
             Ok(s)
         }
         Mode::Listener => {
@@ -570,7 +570,7 @@ fn open(lib: &Lib, p: &Params, stop: &AtomicBool, stats: &Mutex<Stats>) -> Resul
             // L'attente d'un appelant, sans bloquer : l'arrêt de l'entrée reste entendu.
             set_int(lib, s, SRTO_RCVSYN, 0);
             {
-                let mut st = stats.lock().unwrap();
+                let mut st = stats.lock().unwrap_or_else(|e| e.into_inner());
                 st.state = "listening";
                 st.error = None;
             }
@@ -588,7 +588,7 @@ fn open(lib: &Lib, p: &Params, stop: &AtomicBool, stats: &Mutex<Stats>) -> Resul
                     close(lib, s);
                     set_int(lib, c, SRTO_RCVSYN, 1);
                     set_int(lib, c, SRTO_RCVTIMEO, 500);
-                    stats.lock().unwrap().peer = peer_of(&peer);
+                    stats.lock().unwrap_or_else(|e| e.into_inner()).peer = peer_of(&peer);
                     return Ok(c);
                 }
                 std::thread::sleep(Duration::from_millis(200));
@@ -612,7 +612,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
                     break;
                 }
                 {
-                    let mut st = stats.lock().unwrap();
+                    let mut st = stats.lock().unwrap_or_else(|e| e.into_inner());
                     if st.error.as_deref() != Some(e.as_str()) {
                         tracing::info!("network input {name}: SRT: {e}");
                     }
@@ -631,7 +631,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
         };
         failures = 0;
         {
-            let mut st = stats.lock().unwrap();
+            let mut st = stats.lock().unwrap_or_else(|e| e.into_inner());
             st.state = "connected";
             st.error = None;
             st.connections += 1;
@@ -661,7 +661,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
                 if state != SRTS_CONNECTED {
                     let e = error_text(lib);
                     tracing::info!("network input {name}: SRT connection lost ({e})");
-                    stats.lock().unwrap().error = Some(format!("connection lost ({e})"));
+                    stats.lock().unwrap_or_else(|e| e.into_inner()).error = Some(format!("connection lost ({e})"));
                     break;
                 }
             }
@@ -674,7 +674,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
                 // SAFETY: the buffer is larger than CBytePerfMon of any libsrt version, aligned to 8.
                 if unsafe { (lib.bistats)(s, perf.0.as_mut_ptr().cast(), 1, 1) } == 0 {
                     let km = get_int(lib, s, SRTO_RCVKMSTATE);
-                    let mut st = stats.lock().unwrap();
+                    let mut st = stats.lock().unwrap_or_else(|e| e.into_inner());
                     st.add(&perf, &mut undecrypted);
                     st.encryption = km.map(|k| match k {
                         1 => "securing",
@@ -687,7 +687,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
             }
         }
         close(lib, s);
-        let mut st = stats.lock().unwrap();
+        let mut st = stats.lock().unwrap_or_else(|e| e.into_inner());
         st.state = "connecting";
         st.connected_since = None;
         st.peer = None;

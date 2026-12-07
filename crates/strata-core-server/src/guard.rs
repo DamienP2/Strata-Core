@@ -204,7 +204,7 @@ impl Logins {
     /// A try begins: counted at once (tries sent together all count), or the seconds to wait.
     pub fn begin(&self, ip: IpAddr, name: &str) -> Result<(), u64> {
         let now = Instant::now();
-        let mut map = self.tries.lock().unwrap();
+        let mut map = self.tries.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, t| now.duration_since(t.last) < FORGET_AFTER);
         let keys = Self::keys(ip, name);
         if let Some(w) = keys.iter().filter_map(|(k, free)| map.get(k).and_then(|t| wait_for(t.failures, *free, now.duration_since(t.last)))).max() {
@@ -221,7 +221,7 @@ impl Logins {
     /// A success: its try given back (to the address), the name's counts cleared.
     pub fn succeeded(&self, ip: IpAddr, name: &str) {
         let [(named, _), (net, _), (account, _)] = Self::keys(ip, name);
-        let mut map = self.tries.lock().unwrap();
+        let mut map = self.tries.lock().unwrap_or_else(|e| e.into_inner());
         map.remove(&named);
         map.remove(&account);
         if let Some(t) = map.get_mut(&net) {

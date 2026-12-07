@@ -14,9 +14,11 @@ pub mod apps;
 pub mod appsend;
 pub mod auth;
 pub mod backup;
+pub mod cached;
 pub mod catalog;
 pub mod cli;
 pub mod cluster;
+pub mod cmd;
 pub mod config;
 pub mod disks;
 pub mod features;
@@ -209,6 +211,7 @@ fn probe(lib: &str) -> Result<(), String> {
             }
             Ok(None) if start.elapsed() > std::time::Duration::from_secs(30) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!("{lib} does not load (no answer in 30 s)"));
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),

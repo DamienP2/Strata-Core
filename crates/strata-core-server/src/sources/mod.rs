@@ -114,6 +114,35 @@ pub fn cost_of(s: &crate::state::AppState, src: &Source, limits: &meta::Limits) 
     cost::estimate(src, format_now(s, &src.key).as_deref(), limits, gpu)
 }
 
+/// Ce dont dépend la liste des sources : leurs fichiers de réglages (date, taille, inode : chaque
+/// écriture est un nouveau fichier) et le dossier des flux MXL (un flux créé ou retiré).
+fn sources_stamp(s: &crate::state::AppState) -> Vec<Option<(std::time::SystemTime, u64, u64)>> {
+    use std::os::unix::fs::MetadataExt;
+    let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), m.ino()));
+    let mut v: Vec<_> = ["hardware.json", "streams.json", "patterns.json", "source-meta.json"].iter().map(|f| stamp(&s.data_dir.join(f))).collect();
+    v.push(crate::hardware::mxl_of(s).and_then(|m| stamp(m.domain())));
+    v
+}
+
+/// Les sources, pour les aperçus et les états qui les demandent une par une à chaque image
+/// (8 vignettes à 1 image/s : 8 listes complètes par seconde sinon). Relues dès qu'une source
+/// change (réglages, nom, logo, flux MXL), et au plus tard après une seconde (l'état des relais
+/// et des sources du réseau).
+pub fn recent(s: &crate::state::AppState) -> std::sync::Arc<Vec<Source>> {
+    type Stamp = Vec<Option<(std::time::SystemTime, u64, u64)>>;
+    type Last = Option<(std::time::Instant, std::path::PathBuf, Stamp, std::sync::Arc<Vec<Source>>)>;
+    static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
+    let stamp = sources_stamp(s);
+    if let Some((at, dir, was, v)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(1) && *dir == s.data_dir && *was == stamp {
+            return v.clone();
+        }
+    }
+    let v = std::sync::Arc::new(sources(s));
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), s.data_dir.clone(), stamp, v.clone()));
+    v
+}
+
 /// Les sources actives : celles que voient les applis.
 pub fn active(s: &crate::state::AppState) -> Vec<Source> {
     sources(s).into_iter().filter(|x| x.enabled).collect()
@@ -121,7 +150,7 @@ pub fn active(s: &crate::state::AppState) -> Vec<Source> {
 
 /// Les entrées SDI rendues inactives (leur capture ne tourne pas).
 pub fn inactive_sdi(data_dir: &std::path::Path) -> std::collections::HashSet<String> {
-    let given = meta::load(data_dir);
+    let given = meta::shared(data_dir);
     let mut off: std::collections::HashSet<String> =
         given.iter().filter(|(k, m)| k.starts_with("sdi/") && m.enabled == Some(false)).map(|(k, _)| k.clone()).collect();
     // Devenue entrée d'elle-même (un signal arrivé) : coupée tant qu'on ne l'a pas activée.
@@ -268,7 +297,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             disconnected: false,
         });
     }
-    let given = meta::load(&s.data_dir);
+    let given = meta::shared(&s.data_dir);
     // Les sources du réseau actives mais plus vues (une source NDI éteinte, une annonce SAP qui
     // manque) : toujours là pour les applis, reçues dès qu'elles reviennent.
     for (key, m) in given.iter().filter(|(k, m)| discovered(k) && m.enabled == Some(true)) {

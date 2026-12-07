@@ -37,11 +37,11 @@ fn path(data_dir: &Path) -> std::path::PathBuf {
 }
 
 pub fn load(data_dir: &Path) -> BTreeMap<String, Quota> {
-    strata_core::files::read_json(&path(data_dir)).unwrap_or_default()
+    (*crate::cached::json::<BTreeMap<String, Quota>>(&path(data_dir))).clone()
 }
 
 pub fn of(data_dir: &Path, app: &str) -> Quota {
-    load(data_dir).remove(app).unwrap_or_default()
+    crate::cached::json::<BTreeMap<String, Quota>>(&path(data_dir)).get(app).cloned().unwrap_or_default()
 }
 
 pub fn set(data_dir: &Path, app: &str, q: Quota) -> Result<(), String> {

@@ -132,19 +132,19 @@ pub struct Playouts {
 
 impl Playouts {
     pub fn set_mxl(&self, mxl: Option<Arc<Mxl>>) {
-        *self.mxl.lock().unwrap() = mxl;
+        *self.mxl.lock().unwrap_or_else(|e| e.into_inner()) = mxl;
     }
 
     /// Ouvre les sorties voulues, ferme les autres. Sans MXL : aucune (les applis gardent leurs
     /// sorties).
     pub fn reconcile(&self, mut wanted: Vec<WantedOut>) {
-        let mxl = self.mxl.lock().unwrap().clone();
+        let mxl = self.mxl.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if mxl.is_none() {
             wanted.clear();
         }
         let mut stopped = Vec::new();
         {
-            let mut run = self.running.lock().unwrap();
+            let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
             let keys: Vec<_> = run.keys().cloned().collect();
             for k in keys {
                 if !wanted.iter().any(|w| run[&k].wanted == *w) {
@@ -158,7 +158,7 @@ impl Playouts {
             tracing::info!("no longer playing out SDI {} of card {}", r.wanted.connector, r.wanted.card);
             r.halt();
         }
-        let mut run = self.running.lock().unwrap();
+        let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
         for w in wanted {
             let key = (w.card.clone(), w.connector);
             if run.contains_key(&key) {
@@ -178,11 +178,15 @@ impl Playouts {
     /// L'état d'une sortie tenue par le Core.
     /// L'état de chaque sortie tenue.
     pub fn list(&self) -> Vec<OutStatus> {
-        self.running.lock().unwrap().values().map(|r| r.status.lock().unwrap().clone()).collect()
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).values().map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect()
     }
 
     pub fn status_of(&self, card: &str, connector: u32) -> Option<OutStatus> {
-        self.running.lock().unwrap().get(&(card.to_string(), connector)).map(|r| r.status.lock().unwrap().clone())
+        self.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(card.to_string(), connector))
+            .map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 }
 
@@ -255,7 +259,7 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
     let mut last_new = Instant::now() - Duration::from_secs(10);
     let mut black_frame: Option<(Video, Vec<u8>)> = None;
     let mut woven: Vec<u8> = Vec::new();
-    let set = |f: &dyn Fn(&mut OutStatus)| f(&mut status.lock().unwrap());
+    let set = |f: &dyn Fn(&mut OutStatus)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     while !stop.load(Ordering::Relaxed) {
         // Le flux de l'appli : ouvert quand il apparaît, fermé quand il disparaît, rouvert quand
         // l'appli le recrée à un autre format.

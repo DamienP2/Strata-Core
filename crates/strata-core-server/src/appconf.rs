@@ -17,7 +17,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
 use strata_core::manifest::AppManifest;
@@ -71,26 +71,33 @@ fn path_of(data_dir: &Path) -> PathBuf {
     data_dir.join("app-config.json")
 }
 
-type Cache = Option<(Option<SystemTime>, Instant, BTreeMap<String, AppConf>)>;
+/// Le fichier lu (date, taille, inode : chaque écriture est un nouveau fichier) et son contenu.
+type Cache = Option<(Option<(SystemTime, u64, u64)>, Arc<BTreeMap<String, AppConf>>)>;
 static CACHE: Mutex<Cache> = Mutex::new(None);
 
 /// Tous les réglages (relus quand le fichier change ; le relais les consulte à chaque requête).
 pub fn all(data_dir: &Path) -> BTreeMap<String, AppConf> {
+    (*shared(data_dir)).clone()
+}
+
+/// Les mêmes, sans copie.
+pub fn shared(data_dir: &Path) -> Arc<BTreeMap<String, AppConf>> {
+    use std::os::unix::fs::MetadataExt;
     let path = path_of(data_dir);
-    let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    let mut g = CACHE.lock().unwrap();
-    if let Some((was, at, map)) = g.as_ref() {
-        if *was == stamp && at.elapsed() < Duration::from_secs(2) {
+    let stamp = std::fs::metadata(&path).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), m.ino()));
+    if let Some((was, map)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if *was == stamp {
             return map.clone();
         }
     }
-    let map: BTreeMap<String, AppConf> = strata_core::files::read_json(&path).unwrap_or_default();
-    *g = Some((stamp, Instant::now(), map.clone()));
+    // Lu hors du verrou, gardé sous le tampon d'avant (réécrit entre-temps : relu).
+    let map: Arc<BTreeMap<String, AppConf>> = Arc::new(strata_core::files::read_json(&path).unwrap_or_default());
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((stamp, map.clone()));
     map
 }
 
 pub fn get(data_dir: &Path, app: &str) -> AppConf {
-    all(data_dir).remove(app).unwrap_or_default()
+    shared(data_dir).get(app).cloned().unwrap_or_default()
 }
 
 /// Une sortie matérielle (NDI, SDI, ST 2110) : une seule appli la pilote.
@@ -101,10 +108,10 @@ pub fn is_hw(id: &str) -> bool {
 /// Les applis installées dont les accès comprennent cette destination du Core (`ndi:<id>`,
 /// `sdi:<carte>/<n>`, `2110:<flux>` ou l'id d'une destination réseau) : `[{id, name}]`.
 pub fn holders(s: &crate::state::AppState, id: &str) -> Vec<Value> {
-    let confs = all(&s.data_dir);
+    let confs = shared(&s.data_dir);
     s.apps
-        .list()
-        .into_iter()
+        .all()
+        .iter()
         .filter(|a| a.manifest.outputs.is_some() && confs.get(&a.manifest.id).is_some_and(|c| c.outputs.iter().any(|o| o == id)))
         .map(|a| json!({ "id": a.manifest.id, "name": a.manifest.name }))
         .collect()
@@ -131,7 +138,7 @@ fn save(data_dir: &Path, app: &str, conf: &AppConf) -> Result<(), String> {
     let mut map = all(data_dir);
     map.insert(app.to_string(), conf.clone());
     strata_core::files::write_json(&path_of(data_dir), &map, false).map_err(|e| format!("cannot save the apps' settings: {e}"))?;
-    *CACHE.lock().unwrap() = None;
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(())
 }
 
@@ -357,17 +364,17 @@ static SIZES: Mutex<Option<HashMap<PathBuf, (Instant, u64)>>> = Mutex::new(None)
 static MEASURING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 pub fn size_of(dir: &Path) -> Option<u64> {
-    let known = SIZES.lock().unwrap().as_ref().and_then(|m| m.get(dir).copied());
+    let known = SIZES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(dir).copied());
     let stale = known.is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(60));
     if stale {
-        let mut busy = MEASURING.lock().unwrap();
+        let mut busy = MEASURING.lock().unwrap_or_else(|e| e.into_inner());
         if !busy.contains(&dir.to_path_buf()) {
             busy.push(dir.to_path_buf());
             let d = dir.to_path_buf();
             std::thread::spawn(move || {
                 let n = crate::disks::dir_size(&d);
-                SIZES.lock().unwrap().get_or_insert_with(HashMap::new).insert(d.clone(), (Instant::now(), n));
-                MEASURING.lock().unwrap().retain(|x| *x != d);
+                SIZES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(d.clone(), (Instant::now(), n));
+                MEASURING.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != d);
             });
         }
     }

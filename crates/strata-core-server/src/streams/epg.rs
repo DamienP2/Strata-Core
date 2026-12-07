@@ -110,7 +110,7 @@ pub fn follow(fifo: &Path, epg: Arc<Mutex<Option<Epg>>>, stop: Arc<AtomicBool>) 
                 break;
             }
             if let Some((sec, ev)) = parse_section(&buf[..len]) {
-                let mut e = epg.lock().unwrap();
+                let mut e = epg.lock().unwrap_or_else(|e| e.into_inner());
                 let cur = e.get_or_insert_with(Epg::default);
                 match sec {
                     0 => cur.now = ev,
