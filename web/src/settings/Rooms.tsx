@@ -19,6 +19,7 @@ import { usePoll } from '../poll';
 import type { SettingField, SettingsDoc } from './AppSettings';
 import type { AppInfo } from './Library';
 import { PageHero } from './PageHero';
+import { fill } from './Bento';
 
 interface MosChannel {
   id: string;
@@ -231,23 +232,6 @@ const valueFor = (f: SetsField, rooms: Room[], items: Map<string, Item>, twin: M
       ]),
     ],
   }));
-
-/** Les largeurs des cartes d'une grille de `cols` colonnes, dans l'ordre : la dernière d'une rangée
- * s'allonge pour la finir. */
-function fill(spans: number[], cols = 4): number[] {
-  const out: number[] = [];
-  let used = 0;
-  for (const s of spans) {
-    if (used + s > cols) {
-      out[out.length - 1] += cols - used;
-      used = 0;
-    }
-    out.push(s);
-    used = (used + s) % cols;
-  }
-  if (used) out[out.length - 1] += cols - used;
-  return out;
-}
 
 /** L'heure d'une mise à jour : « 13:00 » aujourd'hui, la date sinon. */
 function when(ms: number): string {

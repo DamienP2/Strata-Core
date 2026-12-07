@@ -4,7 +4,8 @@
 // Serveurs, Fonctions, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
 import { Archive, BellRing, Cable, Clock, Radio, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { NavItem, NavSection, PageHead, SidePage, SubTabs, t } from '@strata/ui';
+import { NavItem, NavSection, SidePage, t } from '@strata/ui';
+import { HeroTabs } from './PageHero';
 import { navigate } from '../router';
 import { Library, useApps, usePluginUpdates } from './Library';
 import { AppScope } from './AppScope';
@@ -210,18 +211,16 @@ export function Settings({ path }: { path: string }) {
   else if (apps) page = <Library apps={apps} jobs={jobs} setActive={setActive} reload={reload} dismiss={dismiss} />;
 
 
-  // Une entrée à onglets : son titre et ses onglets, la page dessous (sans son propre titre).
-  const head = group ? (
-    <>
-      <PageHead title={groups[group].title} />
-      <SubTabs<string> items={groups[group].tabs.map((x) => ({ id: x.path, label: x.label, count: x.count }))} value={path} onChange={(v) => navigate(`/reglages/${v}`)} />
-    </>
-  ) : null;
+  // Une entrée à onglets : ses onglets, que la page affiche sous son en-tête.
+  const tabs = group
+    ? { tabs: groups[group].tabs.map((x) => ({ id: x.path, label: x.label, count: x.count })), value: path, onTab: (v: string) => navigate(`/reglages/${v}`), label: groups[group].title }
+    : null;
   return (
     <SidePage nav={nav} className="core-settings">
       {redirect && <Redirect to={redirect} />}
-      {head}
-      <Suspense fallback={null}>{head ? <div className="core-grouped">{page}</div> : page}</Suspense>
+      <HeroTabs.Provider value={tabs}>
+        <Suspense fallback={null}>{page}</Suspense>
+      </HeroTabs.Provider>
     </SidePage>
   );
 }

@@ -1295,17 +1295,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 @media (max-width: 860px) { .core-gauge:nth-child(n + 3) { display: none; } }
 @media (max-width: 640px) { .core-gauges { display: none; } }
 
-/* ---------- Réglages : une entrée à onglets (la page dessous perd son titre) ---------- */
-.core-settings:not(.core-flow) .st-page-inner > .st-page-head:first-child:has(+ .st-subtabrow) { border-bottom: 0; }
-.core-settings .st-page-inner > .st-page-head:first-child + .st-subtabrow { margin-top: -34px; }
-.core-grouped > .st-page-head:first-child h1, .core-grouped > .st-page-head:first-child p { display: none; }
-.core-grouped { position: relative; display: flex; flex-direction: column; gap: 16px; }
-/* Ses actions : à droite, sur la ligne des onglets. */
-.core-grouped > .st-page-head:first-child { position: absolute; top: -68px; right: 0; margin: 0; z-index: 1; }
-.core-grouped > .st-page-head:first-child .st-btn { height: 30px; }
-.core-grouped > .st-page-head:first-child:not(:has(button, a)) { display: none; }
-.core-grouped > .st-page-head:first-child + .st-subtabrow { margin-top: -34px; }
-
 /* Production › Profils */
 .core-prof-sum { color: var(--text-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-profiles .core-room-head .core-prof-sum { margin-left: auto; }
@@ -1319,3 +1308,13 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-prof-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
 .core-prof-used { flex: 1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-3); font-size: 12px; }
 .core-prof-used .core-pill { height: 22px; display: inline-flex; align-items: center; cursor: default; }
+
+/* Les cartes du bento (Bento.tsx) : l'en-tête (icône, titre, éléments à droite), le contenu. */
+.core-tile > header { gap: 10px; }
+.core-tile > header > svg { flex: none; color: var(--text-2); }
+.core-tile > header .st-btn { height: 28px; }
+.core-tile-body { flex: 1; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.core-tile-body.flush { padding: 0; gap: 0; }
+.core-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.core-field > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.core-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px 16px; }
