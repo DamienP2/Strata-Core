@@ -98,6 +98,8 @@ ces variables :
 - **Plantage** : un arrêt qu'elle n'a pas demandé laisse un rapport (90 jours) avec la fin de son
   journal.
 - « En marche » veut dire que son port répond.
+- **Ses processus** : *Vue d'ensemble › Utilisation* montre ce que prend chacun. Un processus lancé pour une
+  tâche la nomme dans `STRATA_TASK` (`STRATA_TASK="Lecteur A · décodage ProRes"` pour un ffmpeg) ; sinon, le nom de son programme.
 
 Aujourd'hui, ce sont des processus enfants du Core. L'installateur en fera des services systemd
 (`strata-app@<id>`), qui survivront à un redémarrage du Core.

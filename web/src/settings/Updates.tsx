@@ -103,6 +103,27 @@ function Ago({ at }: { at: number }) {
 /** Le nombre de mises à jour du Core qui attendent (0 ou 1) : celles des applis sont dans la Bibliothèque. */
 export const coreUpdateCount = (u: Pick<UpdatesInfo, 'checked'>) => (u.checked.core?.newer ? 1 : 0);
 
+/** Met le Core à jour (après confirmation) ; il redémarre à la fin, la page suit. */
+export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo | null> {
+  const blocked = c.core?.blocked ?? [];
+  const lines = blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs }));
+  const ok = await confirmDialog({
+    title: t('Update the Core to {version}?', { version: c.core?.latest ?? '' }),
+    message: [t('The Core restarts at the end, with the apps it starts.'), ...lines].join('\n'),
+    confirm: t('Update'),
+    danger: blocked.length > 0,
+  });
+  if (!ok) return null;
+  try {
+    const r = await api<UpdatesInfo>('POST', '/api/updates/core');
+    expectRestart('update');
+    return r;
+  } catch (e) {
+    toast(friendly(e), 'error');
+    return null;
+  }
+}
+
 /** La page Mises à jour : le Core seul (les applis se mettent à jour depuis la Bibliothèque). */
 export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; reloadApps?: () => Promise<void>; onCount: (n: number) => void }) {
   const { info, setInfo } = useUpdates();
@@ -143,22 +164,9 @@ export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; re
     }
     setAsked(false);
   };
-  const updateCore = async () => {
-    const blocked = c.core?.blocked ?? [];
-    const lines = blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs }));
-    const ok = await confirmDialog({
-      title: t('Update the Core to {version}?', { version: c.core?.latest ?? '' }),
-      message: [t('The Core restarts at the end, with the apps it starts.'), ...lines].join('\n'),
-      confirm: t('Update'),
-      danger: blocked.length > 0,
-    });
-    if (!ok) return;
-    try {
-      setInfo(await api<UpdatesInfo>('POST', '/api/updates/core'));
-      expectRestart('update');
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
+  const updateCoreNow = async () => {
+    const r = await updateCore(c);
+    if (r) setInfo(r);
   };
   const sendArchive = async (file: File) => {
     setSent(0);
@@ -234,7 +242,7 @@ export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; re
           </span>
         </div>
         {newer && !coreBusy && (
-          <button type="button" className="st-btn primary" onClick={() => void updateCore()}>
+          <button type="button" className="st-btn primary" onClick={() => void updateCoreNow()}>
             <Download size={14} /> {t('Update')}
           </button>
         )}
