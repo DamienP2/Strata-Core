@@ -621,8 +621,6 @@ export const fr: Record<string, string> = {
   'Cards': 'Cartes',
   'Usage': 'Utilisation',
   'Disk': 'Disque',
-  '{n} update': '{n} mise à jour',
-  '{n} updates': '{n} mises à jour',
   'The Core crashed: {message}': 'Le Core a planté : {message}',
   'The Core stopped unexpectedly (power cut, forced stop or crash)': 'Le Core s’est arrêté sans le vouloir (coupure, arrêt forcé ou plantage)',
   'Warnings': 'Avertissements',
@@ -2140,6 +2138,8 @@ export const fr: Record<string, string> = {
   'Allowed e-mail': 'E-mail autorisés',
   // Lot A
   'Update all': 'Tout mettre à jour',
+  'tile|Update': 'Mise à jour',
+  'Checked at {time}': 'Vérifié à {time}',
   // Lot E
   'Open the cockpit': 'Ouvrir le cockpit',
   'Valid': 'Valide',

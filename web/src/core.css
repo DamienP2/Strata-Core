@@ -92,8 +92,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; padding: 4px 0; border-top: 1px solid var(--line); font: inherit; color: inherit; background: none; border-left: 0; border-right: 0; border-bottom: 0; text-align: left; }
 .core-line:first-child { border-top: 0; }
 .core-line > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
-.core-line.click { cursor: pointer; border-radius: 6px; padding: 4px 6px; margin: 0 -6px; }
-.core-line.click:hover { background: var(--panel-2); }
 .core-warn { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--warn); font-size: var(--fs-12); }
 /* Matériel : une carte en 3D à gauche, ses prises à droite. */
 .core-hw-body { display: flex; gap: 28px; align-items: flex-start; }
@@ -143,10 +141,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-ov-kv span { white-space: nowrap; }
 .core-ov-kv b { font-weight: 400; font-family: var(--mono); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-spark { display: block; width: 100%; height: 34px; margin-top: auto; }
-.core-ov-upd { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-.core-ov-up { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--panel-3, var(--panel-2)); color: var(--text); font-size: 11px; font-weight: 400; white-space: nowrap; }
-.core-ov-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-line > .core-ov-names { display: block; }
 .core-ov-use .num { white-space: nowrap; }
 .core-ov-prog { cursor: pointer; }
 .core-ov-prog:hover td { background: var(--panel-2); }
@@ -1149,7 +1143,25 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-ov-block .core-ov-big { margin-bottom: 4px; }
 .core-ov-block .core-ov-meter { margin-bottom: 6px; }
 .core-ov-get { width: 28px; height: 28px; }
-.core-ov-upd .st-btn.small { height: 28px; }
+/* La mise à jour : le Core puis les plugins, une ligne chacun (nom, version, état, action). */
+.core-maj > header { gap: 8px; }
+.core-maj > header > svg:first-child { margin-right: 2px; }
+.core-maj > header :is(.st-btn, .st-icon-btn) { margin-block: -4px; }
+.core-maj .core-tile-body { padding: 4px 16px 8px; gap: 0; }
+.core-maj-row { display: grid; grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr) 104px; align-items: center; gap: 12px; min-height: 42px; padding: 0 8px; margin: 0 -8px; border-top: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.core-maj-row:first-child { border-top: 0; }
+.core-maj-row:hover { background: var(--panel-2); }
+.core-maj-row:hover, .core-maj-row:hover + .core-maj-row { border-top-color: transparent; }
+.core-maj-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.core-maj-n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-maj-core { background: var(--panel-3); border-radius: 5px; color: var(--text-2); }
+.core-maj-ver { font-size: 12px; }
+.core-maj-to { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
+.core-maj-fail { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.core-maj-fail svg { color: var(--t-red); flex: none; }
+.core-maj-act { display: flex; justify-content: flex-end; }
+.core-maj-act .st-btn.small { height: 28px; min-height: 28px; }
+.core-maj-act .st-btn[disabled] { opacity: .6; }
 .core-bento .core-ov-use { margin-top: -4px; }
 /* MOS : l'appareil et la rédaction, les plugins en table, les cartes des plugins. */
 .core-mos-nr { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px 14px; }

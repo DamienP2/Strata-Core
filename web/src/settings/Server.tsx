@@ -1,10 +1,10 @@
-// Réglages › Ce serveur : la vue d'ensemble (avec ses mises à jour et ses plugins), le nom et les adresses, le HTTPS.
+// Réglages › Ce serveur : la vue d'ensemble (avec la mise à jour du Core et des plugins), le nom et les adresses, le HTTPS.
 import type { ReactElement, ReactNode } from 'react';
 import { appIcon, plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CloudDownload, Download, FileKey, Globe, LayoutDashboard, Lock, Package, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { ArrowRight, CloudDownload, Download, FileKey, Globe, LayoutDashboard, Lock, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
 import {
-  Field, SaveBar, Segmented, confirmDialog, formatDate, formatDuration, formatTime, setTimezone, t, tn, toast,
+  Field, SaveBar, Segmented, confirmDialog, formatDate, formatDuration, formatTime, setTimezone, t, tc, tn, toast,
 } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { api, expectRestart } from '../api';
@@ -110,111 +110,130 @@ function useUpdateAll(apps: AppInfo[], jobs: Job[], reload: () => Promise<void>,
     const j = appJob(jobs, a);
     return j && running(j) ? j : null;
   };
-  const outdated = apps.filter((a) => checks[a.id]?.newer);
-  const coreNewer = !!info?.checked.core?.newer;
+  const coreJob = info?.job && running(info.job) ? info.job : null;
+  const outdated = apps.filter((a) => checks[a.id]?.newer && !busy(a));
+  const coreNewer = !!info?.checked.core?.newer && !coreJob && !coreNext;
   const updateAll = async () => {
-    for (const a of outdated) if (!busy(a)) await updateApp(a);
+    for (const a of outdated) await updateApp(a);
     await reload();
     if (coreNewer) setCoreNext(true);
   };
-  return { n: outdated.length + (coreNewer ? 1 : 0), outdated, coreNewer, busy, coreNext, updateAll };
+  return { n: outdated.length + (coreNewer ? 1 : 0), coreJob, busy, coreNext, updateAll };
 }
 
-/** Les mises à jour qui attendent, chacune installable ; ce qui est à jour ; la dernière recherche. */
-function UpdatesCard({ apps, reload, updates: { info, setInfo }, all, span }: { apps: AppInfo[]; reload: () => Promise<void>; updates: ReturnType<typeof useUpdates>; all: ReturnType<typeof useUpdateAll>; span?: number }) {
+/** L'heure sans les secondes : « 14:32 ». */
+const hhmm = (secs: number) => formatTime(secs * 1000).replace(/(\d{1,2}:\d{2}):\d{2}/, '$1');
+
+/** La mise à jour : le Core puis chaque plugin, sa version, ce qui l'attend, son installation. */
+function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { apps: AppInfo[]; reload: () => Promise<void>; updates: ReturnType<typeof useUpdates>; all: ReturnType<typeof useUpdateAll>; span?: number }) {
+  const [asked, setAsked] = useState(false);
   const c = info?.checked;
   const checks = c?.apps ?? {};
-  const coreJob = info?.job && running(info.job) ? info.job : null;
-  const fresh = [...(c?.core && !all.coreNewer && !c.core.error ? ['Core'] : []), ...apps.filter((a) => checks[a.id] && !checks[a.id].newer && !checks[a.id].error).map((a) => plainName(a.name))];
-  const failed = [...(c?.core?.error ? ['Core'] : []), ...apps.filter((a) => checks[a.id]?.error).map((a) => plainName(a.name))];
-  const installCore = () => info && void updateCore(info.checked).then((r) => r && setInfo(r));
-  const line = (key: string, name: string, from: string, to: string, job: Job | null, install: () => void) => (
-    <div key={key} className="core-line">
-      <span>{name}</span>
-      <span className="core-ov-upd st-mono">
-        <span className="st-muted">{from}</span>
-        <ArrowRight size={12} className="st-muted" />
-        <span>{to}</span>
-        {job ? (
-          <JobButton job={job} label={t('Updating…')} />
-        ) : (
-          <button type="button" className="st-icon-btn core-ov-get" title={t('Install')} aria-label={t('Install')} onClick={install}>
-            <Download size={14} />
-          </button>
-        )}
+  const checking = asked || !!info?.checking;
+  const check = async () => {
+    setAsked(true);
+    try {
+      setInfo(await api<UpdatesInfo>('POST', '/api/updates/check'));
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+    setAsked(false);
+  };
+  const state = (x?: { latest?: string; newer: boolean; error?: string }) =>
+    !x ? null : x.error ? (
+      <span className="core-maj-fail">
+        <TriangleAlert size={13} />
+        {t('Cannot check')}
       </span>
+    ) : x.newer && x.latest ? (
+      <span className="core-maj-to st-mono">
+        <ArrowRight size={12} className="st-muted" />
+        {x.latest}
+      </span>
+    ) : (
+      <span className="st-muted">{t('Up to date')}</span>
+    );
+  const install = (onClick: () => void, disabled = false) => (
+    <button
+      type="button"
+      className="st-btn small"
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      <Download size={13} />
+      {t('Install')}
+    </button>
+  );
+  const row = (key: string, tone: string | null, logo: ReactNode, name: string, version: string, st: ReactNode, act: ReactNode, to: string) => (
+    <div key={key} className="core-maj-row" role="link" tabIndex={0} onClick={() => navigate(to)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && navigate(to)}>
+      <span className="core-maj-name">
+        <span className={`st-dot ${tone ?? ''}`} />
+        {logo}
+        <span className="core-maj-n">{name}</span>
+      </span>
+      <span className="core-maj-ver st-mono st-muted">{version}</span>
+      <span>{st}</span>
+      <span className="core-maj-act">{act}</span>
     </div>
   );
   return (
-    <Tile icon={<CloudDownload size={15} />} title={t('Updates')} span={span}>
-      <div className="core-lines">
-        {all.coreNewer && line('core', 'Core', info!.core.version, c!.core!.latest ?? '', coreJob, installCore)}
-        {all.outdated.map((a) => line(a.id, plainName(a.name), a.version, checks[a.id].latest ?? '', all.busy(a), () => void updateApp(a).then(reload)))}
-        {fresh.length > 0 && (
-          <div className="core-line">
-            <span className="core-ov-names" title={fresh.join(' · ')}>
-              {fresh.join(' · ')}
-            </span>
-            <span className="st-muted">{t('Up to date')}</span>
-          </div>
+    <Tile
+      icon={<CloudDownload size={15} />}
+      title={tc('tile', 'Update')}
+      span={span}
+      className="core-maj"
+      right={
+        <>
+          <span className="st-muted">{checking ? t('Checking…') : c?.at ? t('Checked at {time}', { time: hhmm(c.at) }) : null}</span>
+          <button type="button" className="st-icon-btn ghost" title={t('Check now')} aria-label={t('Check now')} disabled={checking} onClick={() => void check()}>
+            <RefreshCw size={14} className={checking ? 'st-spin' : undefined} />
+          </button>
+          {all.n > 0 && (
+            <button type="button" className="st-btn small primary" onClick={() => void all.updateAll()}>
+              <Download size={13} />
+              {t('Update all')} <span className="core-hero-n">{all.n}</span>
+            </button>
+          )}
+        </>
+      }
+    >
+      {info &&
+        row(
+          'core',
+          'ok',
+          <span className="core-room-logo core-maj-core">
+            <ServerIcon size={13} />
+          </span>,
+          'Core',
+          info.core.version,
+          state(c?.core),
+          all.coreJob ? <JobButton job={all.coreJob} label={t('Updating…')} /> : c?.core?.newer && install(() => void updateCore(c).then((r) => r && setInfo(r)), all.coreNext),
+          '/reglages/mises-a-jour',
         )}
-        {failed.length > 0 && (
-          <div className="core-line">
-            <span className="core-ov-names">{failed.join(' · ')}</span>
-            <span className="core-state">
-              <span className="st-dot bad" />
-              {t('Cannot check')}
-            </span>
-          </div>
-        )}
-        <div className="core-line">
-          <span>{t('Last check')}</span>
-          <span className="st-muted">{info?.checking ? t('Checking…') : c?.at ? formatTime(c.at * 1000) : '—'}</span>
-        </div>
-      </div>
+      {apps.map((a) => {
+        const Icon = appIcon(a.icon);
+        const job = all.busy(a);
+        return row(
+          a.id,
+          serviceTone(a),
+          <span className="core-room-logo">
+            <Icon size={18} />
+          </span>,
+          plainName(a.name),
+          a.version,
+          state(checks[a.id]),
+          job ? <JobButton job={job} label={t('Updating…')} /> : checks[a.id]?.newer && install(() => void updateApp(a).then(reload)),
+          `/reglages/applis/${a.id}`,
+        );
+      })}
     </Tile>
   );
 }
 
-/** Les plugins, leur état et leur version (une nouvelle qui attend : en pastille). */
-function PluginsCard({ apps, checks, span }: { apps: AppInfo[] | null; checks: UpdatesInfo['checked']['apps']; span?: number }) {
-  const n = (apps ?? []).filter((a) => checks[a.id]?.newer).length;
-  return (
-    <Tile icon={<Package size={15} />} title={t('Plugins')} span={span} right={n > 0 && <span className="st-badge">{tn(n, '{n} update', '{n} updates')}</span>}>
-      {apps && apps.length > 0 ? (
-        <div className="core-lines">
-          {apps.map((a) => {
-            const x = checks[a.id];
-            const Icon = appIcon(a.icon);
-            return (
-              <button key={a.id} type="button" className="core-line click" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
-                <span>
-                  <span className={`st-dot ${serviceTone(a) ?? ''}`} />
-                  <span className="core-room-logo">
-                    <Icon size={18} />
-                  </span>
-                  {plainName(a.name)}
-                </span>
-                <span className="core-ov-upd st-mono">
-                  {x?.newer && x.latest && (
-                    <span className="core-ov-up">
-                      <Download size={11} /> {x.latest}
-                    </span>
-                  )}
-                  <span className="st-muted">{a.version}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <span className="st-muted">{t('No app installed')}</span>
-      )}
-    </Tile>
-  );
-}
-
-/** La vue d'ensemble : les mises à jour, les plugins et ce serveur, glissés par `body` parmi ses ressources (une seule page). */
+/** La vue d'ensemble : la mise à jour (Core et plugins) et ce serveur, glissés par `body` parmi ses ressources (une seule page). */
 export function Overview({ apps, jobs, reload, body }: { apps: AppInfo[] | null; jobs: Job[]; reload: () => Promise<void>; body: (cards: ReactElement[]) => ReactNode }) {
   const { info } = useServer();
   const updates = useUpdates();
@@ -241,16 +260,9 @@ export function Overview({ apps, jobs, reload, body }: { apps: AppInfo[] | null;
       icon={<LayoutDashboard size={26} />}
       title={t('Overview')}
       actions={
-        <>
-          <button type="button" className="st-btn" disabled={restarting} onClick={() => void restart()}>
-            <RotateCw size={14} /> {restarting ? t('Restarting…') : t('Restart the Core')}
-          </button>
-          {all.n > 0 && (
-            <button type="button" className="st-btn primary" disabled={all.coreNext} onClick={() => void all.updateAll()}>
-              <Download size={14} /> {t('Update all')} <span className="core-hero-n">{all.n}</span>
-            </button>
-          )}
-        </>
+        <button type="button" className="st-btn" disabled={restarting} onClick={() => void restart()}>
+          <RotateCw size={14} /> {restarting ? t('Restarting…') : t('Restart the Core')}
+        </button>
       }
     />
   );
@@ -265,8 +277,7 @@ export function Overview({ apps, jobs, reload, body }: { apps: AppInfo[] | null;
     <>
       {hero}
       {body([
-        <UpdatesCard key="upd" apps={apps ?? []} reload={reload} updates={updates} all={all} />,
-        <PluginsCard key="plugins" apps={apps} checks={updates.info?.checked.apps ?? {}} />,
+        <UpdateTile key="upd" apps={apps ?? []} reload={reload} updates={updates} all={all} span={2} />,
         <Tile key="server" icon={<ServerIcon size={15} />} title={t('This server')}>
           <div className="core-lines">
             {kv(t('Machine'), info.hostname, true)}
