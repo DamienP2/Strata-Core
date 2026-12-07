@@ -127,13 +127,9 @@ export function useSources(): SourceInfo[] | null {
 export function SourceLogo({ s, size = 32 }: { s?: Pick<SourceInfo, 'label' | 'logo'>; size?: number }) {
   const style = { width: size, height: size };
   if (s?.logo) return <img className="core-src-logo" style={style} src={s.logo} alt="" />;
-  const letters = (s?.label ?? '')
-    .split(/[\s·/:-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
+  // Deux mots : leurs initiales (« Caméra 1 » : C1) ; un seul : ses deux premières lettres.
+  const words = (s?.label ?? '').split(/[\s·/:()-]+/).filter(Boolean);
+  const letters = (words.length > 1 ? words.slice(0, 2).map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 2)).toUpperCase();
   return (
     <span className="core-src-logo empty" style={style} aria-hidden>
       {letters || '·'}
@@ -225,7 +221,7 @@ export function SourceModal({ s, onClose, onSaved }: { s: SourceInfo; onClose: (
       }
     >
       <FieldGrid>
-        <Field label={t('Label in the apps')} hint={t('Empty: its own name, {name}.', { name: s.name })}>
+        <Field label={t('Label in the plugins')}>
           <input value={label} maxLength={80} placeholder={s.name} onChange={(e) => setLabel(e.target.value)} />
         </Field>
         <Field label={t('Logo')}>

@@ -8,7 +8,7 @@ import { friendly } from '../../errors';
 import { FlowHead } from '../FlowHead';
 import { HwSaveBar, useHardware } from './common';
 import { Preview } from './Inputs';
-import { FlowCard, FlowEdit, FlowGrid, FlowLine, PreviewHead, SourcePreview } from '../FlowCard';
+import { FlowCard, FlowEdit, FlowGrid, FlowLine, FlowState, PreviewHead, SourcePreview } from '../FlowCard';
 import { DestUse, ModeCards, heldNames, type DestMode, type Holder } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
@@ -45,6 +45,8 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const [editing, setEditing] = useState<NdiOutput | null>(null);
   // « Une source » choisi, la source pas encore.
   const [picking, setPicking] = useState<string[]>([]);
+  // Les sources vues : relues pour les deux onglets (leur nombre est sur l'onglet Sources).
+  const seen = useNdiSources((only === 'sources' || only === 'destinations') && (!hw || !!hw[0].ndi.path));
   if (!hw) return null;
   const [snap, draft] = hw;
   const outs = draft.ndiOutputs ?? [];
@@ -57,7 +59,15 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   return (
     <>
       {only === 'sources' || only === 'destinations' ? (
-        <FlowHead kind="ndi" tab={only}>{only === 'destinations' && addOut}</FlowHead>
+        <FlowHead kind="ndi" tab={only} counts={{ sources: seen.sources?.length, destinations: outs.length }}>
+          {only === 'destinations' ? (
+            addOut
+          ) : (
+            <button type="button" className="st-btn" disabled={seen.looking || !snap.ndi.path} onClick={() => void seen.look()}>
+              <RefreshCw size={14} className={seen.looking ? 'st-spin' : undefined} /> {t('Look again')}
+            </button>
+          )}
+        </FlowHead>
       ) : (
         <PageHead title="NDI" sub={snap.ndi.version ? `NDI ${snap.ndi.version}` : undefined} />
       )}
@@ -101,7 +111,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           </Card>
           </>
           ) : null}
-          {tab === 'sources' && (snap.ndi.path ? <NdiSources /> : <p className="core-warn">{t('NDI is not installed on this server.')}</p>)}
+          {tab === 'sources' && (snap.ndi.path ? <NdiSources seen={seen} /> : <p className="core-warn">{t('NDI is not installed on this server.')}</p>)}
         </>
       )}
 
@@ -111,7 +121,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {view?.on && view.sendError && outs.some((o) => o.enabled) && <p className="core-warn">{t('Nothing is sent in NDI: {why}', { why: friendly(view.sendError) })}</p>}
           {view && !view.mxl && outs.length > 0 && <p className="core-warn">{t('MXL is not available: the NDI destinations need it.')}</p>}
           {outs.length === 0 ? (
-            <Empty icon={Send} text={t('No NDI destination yet: add one (the apps may also open theirs).')} />
+            <Empty icon={Send} text={t('No NDI destination')} />
           ) : (
             <FlowGrid>
               {outs.map((o) => {
@@ -120,23 +130,25 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                 const st = live && live.name === o.name ? live.status : null;
                 const held: Holder[] = o.app ? [{ id: o.app, name: o.app }] : (live?.heldBy ?? []);
                 const mode: DestMode = o.source || picking.includes(o.id) ? 'source' : 'app';
-                const meta = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null, st?.connections != null ? tn(st.connections, '{n} receiver connected', '{n} receivers connected') : null].filter(Boolean).join(' · ');
+                const meta = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
                 const edit = (f: (y: NdiOutput) => NdiOutput) => editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? f(y) : y))));
                 return (
                   <FlowCard
                     key={o.id || o.name}
-                    pic={<Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : t('Off')} />}
-                    state={!o.enabled ? (mode === 'app' && !o.app ? <Badge>{t('Ready: started by an app')}</Badge> : null) : stateBadge(st)}
+                    out
+                    pic={<Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : mode === 'app' && !o.app ? '' : t('Off')} />}
+                    state={!o.enabled ? (mode === 'app' && !o.app ? <FlowState>{t('Ready: started by a plugin')}</FlowState> : null) : stateBadge(st)}
                     name={o.name}
                     meta={meta || undefined}
                     dim={!o.enabled}
                     toggle={o.app || (!held.length && o.source) ? <Switch checked={o.enabled} title={o.enabled ? t('On air') : t('Cut')} onChange={(on) => edit((y) => ({ ...y, enabled: on }))} /> : false}
                     error={o.enabled && st?.error ? friendly(st.error) : null}
                     address={o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group')}
+                    plain
                     actions={
                       <>
                         {!o.app && (
-                          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditing(o)}>
+                          <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditing(o)}>
                             <Pencil size={14} />
                           </button>
                         )}
@@ -156,6 +168,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                       </>
                     }
                   >
+                    {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
                     <DestUse
                       mode={mode}
                       held={held}
@@ -173,9 +186,11 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                         edit((y) => ({ ...y, source: v }));
                       }}
                     />
-                    {!o.source && live?.mxlFlow && !held.length ? (
-                      <FlowLine label="MXL">
-                        <span className="st-mono">{live.mxlFlow}</span>
+                    {mode === 'app' && !held.length ? (
+                      <FlowLine label={t('Sends')}>
+                        <span className="core-fc-none" title={live?.mxlFlow ? `MXL : ${live.mxlFlow}` : undefined}>
+                          {t('A plugin')}
+                        </span>
                       </FlowLine>
                     ) : null}
                   </FlowCard>
@@ -213,17 +228,18 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
 function stateBadge(st: OutStatus | null | undefined) {
   switch (st?.state) {
     case 'live':
-      return <Badge tone="ok">{t('On air')}</Badge>;
+      return <FlowState tone="ok">{t('On air')}</FlowState>;
     case 'black':
-      return <Badge tone="warn">{t('Black on air')}</Badge>;
+      return <FlowState tone="warn">{t('Black on air')}</FlowState>;
     case 'error':
-      return <Badge tone="bad">{t('Error')}</Badge>;
+      return <FlowState tone="bad">{t('Error')}</FlowState>;
     default:
-      return <Badge>{st ? t('Starting…') : t('Not saved')}</Badge>;
+      return <FlowState>{st ? t('Starting…') : t('Not saved')}</FlowState>;
   }
 }
 
-function NdiSources() {
+/** Les sources NDI vues sur le réseau, relues toutes les 10 s (`on` : sinon, aucune). */
+function useNdiSources(on: boolean) {
   const [sources, setSources] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
@@ -242,18 +258,17 @@ function NdiSources() {
     }
     if (mounted()) setLooking(false);
   };
-  useRepeat('ndi', 10000, (alive) => look(alive));
+  useRepeat(on && 'ndi', 10000, (alive) => look(alive));
+  return { sources, error, looking, look };
+}
+
+function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
+  const { sources, error } = seen;
   // Les sources NDI activées un jour mais plus vues : grisées, à couper pour les retirer.
   const all = useSources();
   const gone = sources === null ? [] : (all ?? []).filter((s) => s.key.startsWith('ndi-in/') && s.enabled && !sources.includes(s.key.slice('ndi-in/'.length)));
   return (
     <>
-      <div className="core-flow-bar">
-        <span className="st-muted">{sources ? tn(sources.length, '{n} visible source', '{n} visible sources') : t('Looking…')}</span>
-        <button type="button" className="st-btn small ghost" disabled={looking} onClick={() => void look()}>
-          <RefreshCw size={13} className={looking ? 'st-spin' : undefined} /> {t('Look again')}
-        </button>
-      </div>
       {error && <p className="core-warn">{error}</p>}
       {sources !== null && sources.length === 0 && gone.length === 0 ? (
         <Empty icon={Search} text={t('No source seen')} />
@@ -266,20 +281,34 @@ function NdiSources() {
               <FlowCard
                 key={s.key}
                 source={s.key}
+                dim
                 pic={
                   <div className="core-input-pic">
                     <span>{t('Source gone')}</span>
                   </div>
                 }
-                state={<Badge tone="warn">{t('Gone')}</Badge>}
+                state={<FlowState tone="warn">{t('Gone')}</FlowState>}
                 name={m ? m[2] : name}
-                meta={m ? m[1] : undefined}
-              />
+              >
+                {m && (
+                  <FlowLine label={t('Machine')}>
+                    <span className="st-mono">{m[1]}</span>
+                  </FlowLine>
+                )}
+              </FlowCard>
             );
           })}
           {(sources ?? []).map((name) => {
             const m = /^(.*?) \((.*)\)$/.exec(name);
-            return <FlowCard key={name} source={`ndi-in/${name}`} pic={<Preview src={`/api/hardware/ndi/${enc(name)}/preview.jpg`} on empty={t('No picture')} />} name={m ? m[2] : name} meta={m ? m[1] : undefined} />;
+            return (
+              <FlowCard key={name} source={`ndi-in/${name}`} pic={<Preview src={`/api/hardware/ndi/${enc(name)}/preview.jpg`} on empty={t('No picture')} />} name={m ? m[2] : name}>
+                {m && (
+                  <FlowLine label={t('Machine')}>
+                    <span className="st-mono">{m[1]}</span>
+                  </FlowLine>
+                )}
+              </FlowCard>
+            );
           })}
         </FlowGrid>
       )}
@@ -341,11 +370,11 @@ function OutputEditor({ value, sources, held, taken, onClose, onSave }: { value:
             <SourcePreview source={v.source} />
           ) : value.id ? (
             <>
-              <PreviewHead>{locked ? heldNames(held) : t('An app')}</PreviewHead>
+              <PreviewHead>{locked ? heldNames(held) : t('A plugin')}</PreviewHead>
               <Preview src={`/api/hardware/ndi/outputs/${encodeURIComponent(value.id)}/preview.jpg`} on={value.enabled} empty={t('Nothing sent')} />
             </>
           ) : (
-            <SourcePreview source="" none={t('The programme of an app')} />
+            <SourcePreview source="" none={t('The programme of a plugin')} />
           )
         }
       >

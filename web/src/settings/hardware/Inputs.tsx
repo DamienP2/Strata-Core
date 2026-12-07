@@ -6,7 +6,7 @@ import { Cable, Loader2 } from 'lucide-react';
 import { Badge, Empty, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { usePageVisible, usePoll } from '../../poll';
-import { FlowCard, FlowGrid, FlowLine } from '../FlowCard';
+import { FlowCard, FlowGrid, FlowLine, FlowState, Plugins } from '../FlowCard';
 import { friendly } from '../../errors';
 import type { HwConfig } from './store';
 import { DestUse, type DestMode, type Holder, type SourceChoice } from './Dest';
@@ -42,8 +42,9 @@ export interface SyncTiming {
 
 const num = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',');
 
-/** Le synchronisme d'une entrée en une pastille : synchrone de la REF (et sa phase), ou sa dérive. */
-export function SyncBadge({ s }: { s?: SyncTiming | null }) {
+/** Le synchronisme d'une entrée en une pastille : synchrone de la REF (et sa phase), ou sa dérive.
+ * `plain` : en texte seul (la ligne Synchro d'une carte de flux). */
+export function SyncBadge({ s, plain }: { s?: SyncTiming | null; plain?: boolean }) {
   if (!s) return null;
   const phase = s.phaseLines != null ? `${s.phaseLines > 0 ? '+' : ''}${num(s.phaseLines)} ${s.phaseLines === 1 || s.phaseLines === -1 ? t('line') : t('lines')}` : '';
   const title = [
@@ -54,6 +55,17 @@ export function SyncBadge({ s }: { s?: SyncTiming | null }) {
   ]
     .filter(Boolean)
     .join(' · ');
+  if (plain) {
+    const text =
+      s.against === 'card'
+        ? s.driftPpm != null ? `${t('Clock')} ${num(s.driftPpm, 1)} ppm` : t('Measuring…')
+        : s.synchronous == null
+          ? t('Measuring…')
+          : s.synchronous
+            ? [t('Synchronous'), phase].filter(Boolean).join(' · ')
+            : t('Not synchronous · {d} ppm', { d: num(s.driftPpm ?? 0, 1) });
+    return <span title={s.against === 'card' ? `${t('No output of this card locked to the REF: measured against the card clock.')} ${title}` : title}>{text}</span>;
+  }
   if (s.against === 'card')
     return (
       <Badge>
@@ -173,25 +185,6 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
   );
 }
 
-function Apps({ label, none, names }: { label: string; none: string; names: string[] }) {
-  return (
-    <div className="core-input-readers">
-      {names.length === 0 ? (
-        <span className="st-muted">{none}</span>
-      ) : (
-        <>
-          <span className="st-muted">{label}</span>
-          {names.map((a) => (
-            <span key={a} className="core-input-app">
-              {a}
-            </span>
-          ))}
-        </>
-      )}
-    </div>
-  );
-}
-
 function Tc({ tc }: { tc?: string | null }) {
   return tc ? <span className="core-input-tc">{tc}</span> : null;
 }
@@ -209,22 +202,19 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
   const { wire, card } = wireOf(cfg, i.card, i.connector);
   const live = i.state === 'capturing' && i.signal !== false && i.frames > 0;
   const status =
-    i.state === 'off' ? (
-      <Badge>{t('Off')}</Badge>
-    ) : i.state === 'error' ? (
-      <Badge tone="bad">{t('Error')}</Badge>
+    i.state === 'off' ? null : i.state === 'error' ? (
+      <FlowState tone="bad">{t('Error')}</FlowState>
     ) : i.signal === false ? (
-      <Badge tone="warn">{t('No signal')}</Badge>
+      <FlowState tone="warn">{t('No signal')}</FlowState>
     ) : i.error && !i.frames ? (
-      <Badge tone="bad" title={i.error}>
+      <FlowState tone="bad" title={i.error}>
         {[t('Signal received, not shared'), i.format].filter(Boolean).join(' · ')}
-      </Badge>
+      </FlowState>
     ) : i.state === 'opening' || i.signal == null ? (
-      <Badge>{t('Waiting for a signal')}</Badge>
+      <FlowState>{t('Waiting for a signal')}</FlowState>
     ) : (
-      <Badge tone="ok">{[i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ')}</Badge>
+      <FlowState tone="ok">{[i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ')}</FlowState>
     );
-  const readers = [...new Set(i.readers.map((r) => r.name || r.app || t('a program')))];
   return (
     <FlowCard
       source={`sdi/${i.card}/${i.connector}`}
@@ -235,14 +225,22 @@ function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
         </Preview>
       }
       state={status}
-      name={wire ? `SDI ${i.connector} · ${wire}` : `SDI ${i.connector}`}
-      meta={card}
+      name={wire || `SDI ${i.connector}`}
       error={i.error ? friendly(i.error) : null}
     >
-      {i.timing && <FlowLine label={t('Sync')}>{<SyncBadge s={i.timing} />}</FlowLine>}
-      <FlowLine label={t('Read by')}>{readers.length ? readers.join(', ') : <span className="st-muted">{t('No app')}</span>}</FlowLine>
+      <FlowLine label={t('Connector')}>{[`SDI ${i.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
+      <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
+      <FlowLine label={t('Read by')}>
+        <Plugins list={i.readers.map((r) => ({ id: r.app, name: r.name || r.app || t('a program') }))} />
+      </FlowLine>
     </FlowCard>
   );
+}
+
+/** Le nombre d'entrées et de sorties SDI réglées (les onglets In et Out). */
+export function sdiCounts(cfg: HwConfig): { in: number; out: number } {
+  const all = cfg.cards.flatMap((c) => c.connectors);
+  return { in: all.filter((x) => x.function === 'input').length, out: all.filter((x) => x.function === 'output').length };
 }
 
 /** Les entrées partagées (rien quand aucun connecteur n'est réglé en entrée). */
@@ -259,12 +257,11 @@ export function InputsCard({ cfg }: { cfg: HwConfig }) {
   );
 }
 
-function sentBadge(s: Partial<Sent>) {
-  return s.sending ? <Badge tone="ok">{s.format || t('Sending')}</Badge> : <Badge>{t('Nothing sent')}</Badge>;
-}
-
-function sentApps(s: Partial<Sent>) {
-  return <Apps label={t('Sent by')} none={s.sending ? t('a program') : t('No app sends to it')} names={s.sending && (s.appName || s.app) ? [s.appName || s.app || ''] : []} />;
+/** Ce qui part sur une sortie : son état sur l'aperçu. */
+function sentState(o: OutputStatus) {
+  const p = o.playout;
+  const text = [o.sending ? o.format || t('Sending') : t('Nothing sent'), p?.state === 'playing' ? (p.audio ? t('with sound') : t('no sound')) : '', p?.state === 'black' ? t('black on the output') : ''].filter(Boolean).join(' · ');
+  return <FlowState tone={o.sending ? 'ok' : undefined}>{text}</FlowState>;
 }
 
 /** Les sorties SDI : pour une appli (celle qui l'a dans ses Accès la lance) ou une source choisie ici. */
@@ -292,17 +289,18 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
         return (
           <FlowCard
             key={key}
+            out
             pic={
-              <Preview src={`/api/hardware/outputs/${enc(o.card)}/${o.connector}/preview.jpg`} on={o.sending} empty={o.sending ? t('No picture') : t('Nothing sent')}>
+              <Preview src={`/api/hardware/outputs/${enc(o.card)}/${o.connector}/preview.jpg`} on={o.sending} empty={o.sending ? t('No picture') : ''}>
                 <Tc tc={o.timecode} />
               </Preview>
             }
-            state={sentBadge(o)}
-            name={wire ? `SDI ${o.connector} · ${wire}` : `SDI ${o.connector}`}
-            meta={[card, o.playout?.state === 'black' ? t('black on the output') : '', o.playout?.state === 'playing' ? (o.playout.audio ? t('with sound') : t('no sound')) : ''].filter(Boolean).join(' · ')}
+            state={sentState(o)}
+            name={wire || `SDI ${o.connector}`}
             toggle={false}
             error={o.playout?.error ? friendly(o.playout.error) : null}
           >
+            <FlowLine label={t('Connector')}>{[`SDI ${o.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
             <DestUse
               mode={mode}
               held={held}
@@ -320,7 +318,11 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
                 void setSource(o, v);
               }}
             />
-            {!held.length && mode === 'app' && o.sending ? sentApps(o) : null}
+            {!held.length && mode === 'app' ? (
+              <FlowLine label={t('Sends')}>
+                <Plugins list={o.sending && (o.app || o.appName) ? [{ id: o.app ?? '', name: o.appName }] : []} none={o.sending ? t('a program') : t('No plugin sends to it')} />
+              </FlowLine>
+            ) : null}
           </FlowCard>
         );
       })}
