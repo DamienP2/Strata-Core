@@ -2178,4 +2178,9 @@ export const fr: Record<string, string> = {
   Connector: 'Connecteur',
   Synchronous: 'Synchrone',
   Receivers: 'Récepteurs',
+  // Lot C
+  'Not seen any more': 'N’est plus vue',
+  'Missed announces': 'Annonces manquées',
+  '{rx} received · {tx} sent': '{rx} reçus · {tx} envoyés',
+  'The server time follows NTP: PTP is only measured.': 'L’heure du serveur suit le NTP : le PTP est seulement mesuré.',
 };

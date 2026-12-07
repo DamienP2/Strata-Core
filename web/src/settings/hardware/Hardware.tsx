@@ -1,13 +1,15 @@
 // Réglages › Matériel : Cartes SDI, NDI, ST 2110, Réseau, Horloge. Les réglages sont partagés par
 // les cinq pages (store.ts) et enregistrés d'un coup.
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { Cable, Gauge, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, Field, FieldGrid, InfoTip, Modal, NumberField, PageHead, Segmented, Switch, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
+import { Activity, Cable, EthernetPort, Gauge, ListChecks, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
+import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
 import { navigate } from '../../router';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
 import { HwSaveBar, useHardware } from './common';
-import { Meter } from '../health/Resources';
+import { BigMeter, State, type Tone } from './bits';
+import { PageHero } from '../PageHero';
+import { Bento, Tile } from '../Bento';
 import { TagInput } from '../TagInput';
 import { InputsCard, OutputsCard, Preview, SyncBadge, sdiCounts, type InputStatus, type OutputStatus } from './Inputs';
 import { usePoll } from '../../poll';
@@ -83,6 +85,7 @@ function DuplexChoice({ d }: { d: DetectedCard }) {
   };
   return (
     <Segmented<string>
+      className="core-seg-full"
       value={d.profile}
       options={profiles.map((p) => ({ value: p, label: label(p), disabled: busy }))}
       onChange={async (p) => {
@@ -107,13 +110,13 @@ function DuplexChoice({ d }: { d: DetectedCard }) {
   );
 }
 
-/** La ligne d'un connecteur : son image, ce qui y passe, son rôle. */
-function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard; i: number; k: { function: Fn; autoSince?: number | null; source?: string }; printed: number | null; ins?: InputStatus[]; outs?: OutputStatus[]; sel: boolean; onSel: () => void }) {
+/** La carte d'un connecteur : son image, ce qui y passe, son rôle. */
+function PortTile({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard; i: number; k: { function: Fn; autoSince?: number | null; source?: string }; printed: number | null; ins?: InputStatus[]; outs?: OutputStatus[]; sel: boolean; onSel: () => void }) {
   const enc = encodeURIComponent;
   const n = i + 1;
   const fn = k.function;
   let pic: React.ReactNode = <span className="core-sdi-pic" aria-hidden />;
-  let pill: React.ReactNode = null;
+  let pill: { tone?: Tone; text: string; title?: string } | null = null;
   let note = '';
   // Ce que la carte voit arriver sur le connecteur, même quand rien ne le capte (entrée coupée dans
   // Sources, connecteur libre) : dit à part, la capture ne pouvant pas le dire.
@@ -123,7 +126,7 @@ function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard;
   const captured = ins?.find((x) => x.card === d.id && x.connector === n);
   const uncaptured = fn === 'unused' || (fn === 'input' && (!captured || captured.state === 'off'));
   if (uncaptured && sig != null) {
-    seen = sig ? <Badge tone="ok">{[t('Signal'), sigFmt].filter(Boolean).join(' · ')}</Badge> : <Badge>{t('No signal')}</Badge>;
+    seen = sig ? <State tone="ok">{[t('Signal'), sigFmt].filter(Boolean).join(' · ')}</State> : <State>{t('No signal')}</State>;
   }
   if (fn === 'input') {
     const st = ins?.find((x) => x.card === d.id && x.connector === n);
@@ -136,21 +139,21 @@ function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard;
     // Ce qui se passe vraiment sur le connecteur : coupé dans Sources, en erreur, un signal reçu mais
     // pas partagé (la raison est dite), pas de signal, ou seulement en attente.
     const fmt = [st?.format, st?.fps ? `${Math.round(st.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ');
-    pill = !st ? null : st.state === 'off' ? (
-      <Badge title={t('This input is switched off in Sources: nothing is received on it.')}>{t('Off in Sources')}</Badge>
-    ) : st.state === 'error' ? (
-      <Badge tone="bad">{t('Error')}</Badge>
-    ) : live ? (
-      <Badge tone="ok">{[t('Input'), fmt].filter(Boolean).join(' · ')}</Badge>
-    ) : st.signal === false ? (
-      <Badge tone="warn">{t('No signal')}</Badge>
-    ) : st.error ? (
-      <Badge tone="bad">{[t('Signal received, not shared'), st.format].filter(Boolean).join(' · ')}</Badge>
-    ) : st.state === 'opening' ? (
-      <Badge>{t('Opening the input')}</Badge>
-    ) : (
-      <Badge>{t('Waiting for a signal')}</Badge>
-    );
+    pill = !st
+      ? null
+      : st.state === 'off'
+        ? { text: t('Off in Sources'), title: t('This input is switched off in Sources: nothing is received on it.') }
+        : st.state === 'error'
+          ? { tone: 'bad', text: t('Error') }
+          : live
+            ? { tone: 'ok', text: [t('Input'), fmt].filter(Boolean).join(' · ') }
+            : st.signal === false
+              ? { tone: 'warn', text: t('No signal') }
+              : st.error
+                ? { tone: 'bad', text: [t('Signal received, not shared'), st.format].filter(Boolean).join(' · ') }
+                : st.state === 'opening'
+                  ? { text: t('Opening the input') }
+                  : { text: t('Waiting for a signal') };
     const readers = [...new Set((st?.readers ?? []).map((r) => r.name || r.app))];
     note = st?.error ? friendly(st.error) : readers.length ? t('Read by {apps}', { apps: readers.join(', ') }) : '';
   } else if (fn === 'output') {
@@ -160,31 +163,37 @@ function PortRow({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard;
         <Preview src={`/api/hardware/outputs/${enc(d.id)}/${n}/preview.jpg`} on={!!o?.sending} empty="" />
       </span>
     );
-    pill = o ? o.sending ? <Badge tone="accent">{[t('Output'), o.format].filter(Boolean).join(' · ')}</Badge> : <Badge>{t('Nothing sent')}</Badge> : null;
+    pill = o ? (o.sending ? { tone: 'accent', text: [t('Output'), o.format].filter(Boolean).join(' · ') } : { text: t('Nothing sent') }) : null;
     note = d.paired?.[i] ? t('Output of its pair') : o?.sending && (o.appName || o.app) ? t('Sent by {app}', { app: o.appName || o.app || '' }) : '';
   }
   return (
-    <div className={`core-sdi-row${sel ? ' sel' : ''}`} onClick={onSel}>
-      <span className="core-sdi-n">
-        <b>SDI {n}</b>
-        {printed !== null && printed !== n && <small>{t('n° {n}', { n: printed })}</small>}
-      </span>
-      {pic}
-      <span className="core-sdi-state">
+    <Tile
+      icon={<Cable size={15} />}
+      title={`SDI ${n}`}
+      right={printed !== null && printed !== n && <span className="st-muted core-sdi-printed">{t('n° {n}', { n: printed })}</span>}
+      className={`core-sdi-port${sel ? ' sel' : ''}`}
+    >
+      <div className="core-sdi-port-body" onClick={onSel}>
+        {pic}
         <span className="core-sdi-pills">
-          {pill}
+          {pill && (
+            <State tone={pill.tone} title={pill.title}>
+              {pill.text}
+            </State>
+          )}
           {seen}
           {fn === 'input' && k.autoSince && <Badge tone="accent">AUTO</Badge>}
           {fn === 'input' && <SyncBadge s={ins?.find((x) => x.card === d.id && x.connector === n)?.timing} />}
         </span>
-        {note && <small>{note}</small>}
-      </span>
-      <Segmented<Fn>
-        value={fn}
-        options={fnOptions(d.ports[i] ?? 'both').map((o) => (o.value === 'unused' ? { ...o, label: '—' } : o))}
-        onChange={(f) => editCard(d, (x) => void (x.connectors[i].function = f))}
-      />
-    </div>
+        <small className="core-sdi-note">{note}</small>
+        <Segmented<Fn>
+          className="core-seg-full"
+          value={fn}
+          options={fnOptions(d.ports[i] ?? 'both').map((o) => (o.value === 'unused' ? { ...o, label: '—' } : o))}
+          onChange={(f) => editCard(d, (x) => void (x.connectors[i].function = f))}
+        />
+      </div>
+    </Tile>
   );
 }
 
@@ -280,35 +289,35 @@ function RefScope({ r }: { r: RefState }) {
         ctx.lineTo(w, Math.round(y(mv)) + 0.5);
       }
       ctx.stroke();
-      // Les niveaux attendus et leur tolérance (±10 %).
+      // Les niveaux attendus, en pointillés.
       const levels = tri ? [-300, 0, 300] : [-300, 0];
+      ctx.strokeStyle = 'rgba(150, 160, 190, 0.3)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
       for (const mv of levels) {
-        ctx.fillStyle = 'rgba(95, 212, 154, 0.07)';
-        ctx.fillRect(0, y(mv + 30), w, y(mv - 30) - y(mv + 30));
-        ctx.strokeStyle = 'rgba(95, 212, 154, 0.35)';
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
         ctx.moveTo(0, Math.round(y(mv)) + 0.5);
         ctx.lineTo(w, Math.round(y(mv)) + 0.5);
-        ctx.stroke();
-        ctx.setLineDash([]);
       }
+      ctx.stroke();
       // 0H : le point de calage, au centre.
-      ctx.strokeStyle = 'rgba(245, 165, 36, 0.55)';
+      ctx.strokeStyle = 'rgba(150, 160, 190, 0.55)';
+      ctx.setLineDash([2, 3]);
       ctx.beginPath();
       ctx.moveTo(Math.round(x(0)) + 0.5, 0);
       ctx.lineTo(Math.round(x(0)) + 0.5, h);
       ctx.stroke();
+      ctx.setLineDash([]);
       ctx.font = '10px "JetBrains Mono", monospace';
       ctx.fillStyle = 'rgba(160, 170, 190, 0.75)';
       for (const mv of [300, 0, -300]) ctx.fillText(`${mv > 0 ? '+' : ''}${mv} mV`, 6, y(mv) - 4);
       ctx.fillText('0H', x(0) + 5, 12);
       ctx.fillText(`${span} µs`, w - 44, h - 6);
       // La trace : la forme du signal détecté, stable.
-      ctx.strokeStyle = present ? '#5fd49a' : 'rgba(150, 160, 180, 0.6)';
+      const accent = getComputedStyle(cv).getPropertyValue('--accent-2').trim() || '#bfcaff';
+      ctx.strokeStyle = present ? accent : 'rgba(150, 160, 180, 0.6)';
       ctx.lineWidth = 1.6;
-      ctx.shadowColor = present ? 'rgba(95, 212, 154, 0.6)' : 'transparent';
-      ctx.shadowBlur = 6;
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
       ctx.beginPath();
       for (let px = 0; px <= w; px += 1) {
         const us = (px / w) * 2 * span - span;
@@ -334,24 +343,37 @@ function RefScope({ r }: { r: RefState }) {
 
 /** La référence de la carte : l'oscilloscope, ce que font les sorties, depuis quand elle est
  *  calée, ses pertes de calage. */
-function RefPanel({ d }: { d: DetectedCard }) {
+function RefPanel({ d, span }: { d: DetectedCard; span?: number }) {
   const r = usePoll<RefState>(`/api/hardware/sdi/${encodeURIComponent(d.id)}/reference`, 1000);
-  if (!r) return null;
-  const present = r.locked === true;
-  const kind = r.kind === 'triLevel' ? 'Tri-level' : r.kind === 'blackBurst' ? 'Black burst' : '';
+  const present = r?.locked === true;
+  const kind = r?.kind === 'triLevel' ? 'Tri-level' : r?.kind === 'blackBurst' ? 'Black burst' : '';
   return (
-    <section className="core-sdi-ref" aria-label={t('Reference (REF IN)')}>
-      <header>
-        <b>REF IN</b>
-        <span className="st-mono">{present ? [kind, r.format].filter(Boolean).join(' · ') : t('absent')}</span>
-        <span className="st-grow" />
-        <Badge tone={present ? 'ok' : 'warn'}>{present ? t('REF locked') : t('REF absent')}</Badge>
-      </header>
+    <Tile
+      icon={<Activity size={15} />}
+      title="REF IN"
+      span={span}
+      right={
+        r && (
+          <>
+            <span className="st-mono st-muted core-sdi-refkind">{present ? [kind, r.format].filter(Boolean).join(' · ') : t('absent')}</span>
+            <State tone={present ? 'ok' : 'warn'}>{present ? t('REF locked') : t('REF absent')}</State>
+          </>
+        )
+      }
+    >
+      {r && <RefBody r={r} present={present} />}
+    </Tile>
+  );
+}
+
+function RefBody({ r, present }: { r: RefState; present: boolean }) {
+  return (
+    <>
       <RefScope r={r} />
       <dl className="core-sdi-dl">
         <div>
           <dt>{t('Outputs')}</dt>
-          <dd className={present && r.genlock ? 'core-ok' : ''}>{r.genlock ? (present ? t('Locked to REF') : t('Waiting for the REF')) : t('Internal clock')}</dd>
+          <dd className="st-mono">{r.genlock ? (present ? t('Locked to REF') : t('Waiting for the REF')) : t('Internal clock')}</dd>
         </div>
         <div>
           <dt>{present ? t('Locked since') : t('Absent since')}</dt>
@@ -362,9 +384,12 @@ function RefPanel({ d }: { d: DetectedCard }) {
           <dd className="st-mono">{t('{n} in 24 h', { n: r.losses })}</dd>
         </div>
       </dl>
-    </section>
+    </>
   );
 }
+
+/** Le bus de la carte, tel qu'on l'écrit. */
+const BUS: Record<string, string> = { pcie: 'PCIe', thunderbolt: 'Thunderbolt', usb: 'USB' };
 
 /** Une carte : sa 3D, son nom et la disposition de ses connecteurs ; ses connecteurs ; la synchro
  *  de ses sorties et sa référence. */
@@ -377,76 +402,88 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
   const order = m && m.order.length === d.connectors ? m.order : Array.from({ length: d.connectors }, (_, i) => i + 1);
   const jack = m?.jack ?? (d.connectors > 4 ? 'din' : 'bnc');
   const reference = m?.reference ?? d.hasReference;
-  const functions = c.connectors.map((k) => k.function);
   return (
-    <div className="core-sdi">
-      <div className="core-sdi-top">
-        <div className="core-sdi-3d">
-          <Suspense fallback={<div className="core-hw-card3d" style={{ aspectRatio: '1.6' }} />}>
-            <DeckLink3D model={d.modelName} jack={jack} order={order} reference={reference} functions={functions} genlock={c.genlock} sel={sel} onPick={setSel} />
-          </Suspense>
-        </div>
-        <div className="core-sdi-side">
-          <div className="core-sdi-set">
-            <input className="core-sdi-name" value={c.name} placeholder={d.modelName} aria-label={t('Card name')} onChange={(e) => editCard(d, (x) => void (x.name = e.target.value))} />
-            <div className="core-sdi-line">
-              <span>{t('Connectors')}</span>
-              <DuplexChoice d={d} />
+    <>
+      <Bento>
+        <Tile icon={<MonitorPlay size={15} />} title={c.name || d.modelName} span={reference ? 2 : 4} right={d.interface && <span className="st-badge">{BUS[d.interface] ?? d.interface}</span>}>
+          <div className="core-sdi-top">
+            <div className="core-sdi-3d">
+              <Suspense fallback={<div className="core-hw-card3d" style={{ aspectRatio: '1.6' }} />}>
+                <DeckLink3D model={d.modelName} jack={jack} order={order} reference={reference} sel={sel} onPick={setSel} />
+              </Suspense>
             </div>
-            <div className="core-sdi-line">
-              <span>{t('Outputs')}</span>
-              <Segmented<'internal' | 'genlock'>
-                value={c.genlock ? 'genlock' : 'internal'}
-                options={[
-                  { value: 'internal', label: t('Internal clock') },
-                  { value: 'genlock', label: t('Locked to REF'), disabled: !reference },
-                ]}
-                onChange={(v) => editCard(d, (x) => void (x.genlock = v === 'genlock'))}
-              />
+            <div className="core-sdi-set">
+              <Field label={t('Name')}>
+                <input value={c.name} placeholder={d.modelName} onChange={(e) => editCard(d, (x) => void (x.name = e.target.value))} />
+              </Field>
+              {d.profiles.length > 1 && d.profile && (
+                <Field label={t('Connectors')} group>
+                  <DuplexChoice d={d} />
+                </Field>
+              )}
+              <Field label={t('Outputs')} group>
+                <Segmented<'internal' | 'genlock'>
+                  className="core-seg-full"
+                  value={c.genlock ? 'genlock' : 'internal'}
+                  options={[
+                    { value: 'internal', label: t('Internal clock') },
+                    { value: 'genlock', label: t('Locked to REF'), disabled: !reference },
+                  ]}
+                  onChange={(v) => editCard(d, (x) => void (x.genlock = v === 'genlock'))}
+                />
+              </Field>
               {c.genlock && (
-                <span className="core-sdi-offset">
-                  <NumberField value={c.genlockOffset} min={-1485000} max={1485000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
-                  <small className="st-muted" title={t('Timing of the outputs against the REF, in pixels (a 1080i50 line is 2640 pixels). Depending on the card: a few hundred pixels at most, or up to half a frame.')}>
-                    {t('pixels')}
-                  </small>
-                </span>
+                <Field label={t('Offset')} group>
+                  <span className="core-sdi-offset">
+                    <NumberField value={c.genlockOffset} min={-1485000} max={1485000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
+                    <small className="st-muted">{t('pixels')}</small>
+                  </span>
+                </Field>
               )}
             </div>
           </div>
-          {reference && <RefPanel d={d} />}
-        </div>
-      </div>
-      <section className="core-sdi-ports" aria-label={t('Connectors')}>
+        </Tile>
+        {reference && <RefPanel d={d} span={2} />}
+      </Bento>
+      <div className="core-bento core-sdi-ports" aria-label={t('Connectors')}>
         {c.connectors.map((k, i) => (
-          <PortRow key={i} d={d} i={i} k={k} printed={printedOf(d.modelName, order, i + 1)} ins={ins?.inputs} outs={outs?.outputs} sel={sel === i} onSel={() => setSel(i)} />
+          <PortTile key={i} d={d} i={i} k={k} printed={printedOf(d.modelName, order, i + 1)} ins={ins?.inputs} outs={outs?.outputs} sel={sel === i} onSel={() => setSel(i)} />
         ))}
-      </section>
-    </div>
+      </div>
+    </>
   );
 }
 
-/** Les cartes : un onglet par carte (gardé par utilisateur). */
+/** Les cartes : un onglet par carte (gardé par utilisateur), dans l'en-tête de la page. */
 function SdiTabs({ cards, snap, draft }: { cards: DetectedCard[]; snap: Snapshot; draft: HwConfig }) {
   const ids = cards.map((c) => c.id);
   const [cur, setCur] = useRememberedTab<string>('sdi.card', ids[0], ids);
   const d = cards.find((c) => c.id === cur) ?? cards[0];
   return (
     <>
-      <div className="core-ptabs" role="tablist" aria-label={t('SDI cards')}>
-        {cards.map((c) => {
+      <PageHero
+        icon={<MonitorPlay size={26} />}
+        title={t('SDI cards')}
+        actions={<Rescan />}
+        tabs={cards.map((c) => {
           const k = cardOf(draft, c);
+          // Une carte calée sur une REF qu'elle ne voit pas : sa pastille le dit.
           const warn = k.genlock && c.hasReference && c.referenceLocked === false;
-          return (
-            <button key={c.id} type="button" role="tab" aria-selected={c.id === d.id} className={c.id === d.id ? 'on' : ''} onClick={() => setCur(c.id)}>
-              <span className={`st-dot ${warn ? 'warn' : 'ok'}`} />
-              {k.name || c.modelName}
-              <small>{`${c.modelName.replace('DeckLink ', '')} · ${c.connectors} SDI`}</small>
-            </button>
-          );
+          return {
+            id: c.id,
+            label: (
+              <>
+                {warn && <span className="st-dot warn" />}
+                {k.name || c.modelName}
+              </>
+            ),
+            count: c.connectors,
+          };
         })}
-        <span className="core-ptabs-fill" />
-        <Rescan />
-      </div>
+        value={d.id}
+        onTab={setCur}
+        tabsLabel={t('SDI cards')}
+      />
       <SdiCard key={d.id} d={d} snap={snap} draft={draft} />
     </>
   );
@@ -458,14 +495,8 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
   if (!hw) return null;
   const [snap, draft] = hw;
   const dl = snap.decklink;
-  const connectors = dl.cards.reduce((n, c) => n + c.connectors, 0);
   const absent = draft.cards.filter((c) => !dl.cards.some((d) => d.id === c.id));
   const diag = dl.built && !dl.fake && dl.diagnosis ? diagnosisOf(dl.diagnosis, dl.driver, dl.cards.length) : null;
-  const sub = !dl.built
-    ? t('DeckLink support is not built into this Core')
-    : !dl.driver
-      ? t('Desktop Video not found')
-      : `${tn(dl.cards.length, '{n} card', '{n} cards')} · ${tn(connectors, '{n} connector', '{n} connectors')}${dl.version ? ` · Desktop Video ${dl.version}` : ''}${dl.fake ? ` · ${t('simulated')}` : ''}`;
   return (
     <>
       {only === 'inputs' || only === 'outputs' ? (
@@ -473,17 +504,13 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
           <Rescan />
         </FlowHead>
       ) : (
-        dl.cards.length === 0 && (
-          <PageHead title={t('SDI cards')} sub={sub}>
-            <Rescan />
-          </PageHead>
-        )
+        dl.cards.length === 0 && <PageHero icon={<MonitorPlay size={26} />} title={t('SDI cards')} actions={<Rescan />} />
       )}
       {only !== 'inputs' && only !== 'outputs' && diag && <SdiDiagnosis diag={diag} />}
       {only !== 'inputs' && only !== 'outputs' && (dl.cards.length === 0 ? (
         !diag && (
         <div className="core-empty">
-          <Empty icon={MonitorPlay} text={dl.driver ? t('No DeckLink card') : t('No DeckLink card: Blackmagic Desktop Video is not installed (the installer can set it up).')} />
+          <Empty icon={MonitorPlay} text={!dl.built ? t('DeckLink support is not built into this Core') : dl.driver ? t('No DeckLink card') : t('No DeckLink card: Blackmagic Desktop Video is not installed (the installer can set it up).')} />
         </div>
         )
       ) : (
@@ -492,18 +519,18 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
       {(!only || only === 'inputs') && <InputsCard cfg={snap.config} />}
       {(!only || only === 'outputs') && <OutputsCard cfg={snap.config} />}
       {only !== 'inputs' && only !== 'outputs' && absent.map((c) => (
-        <Card
+        <Tile
           key={c.id}
-          icon={<MonitorPlay size={16} />}
+          icon={<MonitorPlay size={15} />}
           title={c.name || c.modelName}
-          actions={
+          right={
             <button type="button" className="st-btn small danger" onClick={() => editHw((x) => void (x.cards = x.cards.filter((y) => y.id !== c.id)))}>
               <Trash2 size={13} /> {t('Forget')}
             </button>
           }
         >
-          <p className="core-warn">{t('{model} is not seen any more (removed, or Desktop Video stopped). Its settings are kept.', { model: c.modelName || c.id })}</p>
-        </Card>
+          <State tone="warn">{t('Not seen any more')}</State>
+        </Tile>
       ))}
       <HwSaveBar />
     </>
@@ -558,32 +585,33 @@ function diagnosisOf(d: Diagnosis, driver: boolean, cards: number): { title: str
 
 function SdiDiagnosis({ diag }: { diag: NonNullable<ReturnType<typeof diagnosisOf>> }) {
   return (
-    <Card icon={<MonitorPlay size={16} />} title={diag.title}>
-      <p className="core-warn">{diag.text}</p>
-      <pre className="core-pre">{diag.cmds.join('\n')}</pre>
-      <p className="st-muted core-note">
-        <a href={FAQ + diag.faq} target="_blank" rel="noreferrer">
+    <Tile
+      icon={<MonitorPlay size={15} />}
+      title={diag.title}
+      right={
+        <a className="st-btn small" href={FAQ + diag.faq} target="_blank" rel="noreferrer">
           {t('More in the FAQ')}
         </a>
-      </p>
-    </Card>
+      }
+    >
+      <p className="core-warn">{diag.text}</p>
+      <pre className="core-pre">{diag.cmds.join('\n')}</pre>
+    </Tile>
   );
 }
 
 // ---------- Réseau ----------
 
-const ROLE_COLOR = { management: '#a1a7b3', ndi: '#c084fc', media1: '#2dd4bf', media2: '#f59e0b', ptp: '#f5c542', red: '#f87171', blue: '#60a5fa' };
-
-/** Les rôles d'une interface, avec leur nom et leur couleur. */
-function rolesOf(cfg: HwConfig, name: string): { label: string; color: string }[] {
+/** Les rôles d'une interface, par leur nom. */
+function rolesOf(cfg: HwConfig, name: string): string[] {
   const n = cfg.network;
   const redundant = n.mediaMode !== 'separate';
-  const out: { label: string; color: string }[] = [];
-  if (n.media1 === name) out.push(redundant ? { label: t('ST 2110 red'), color: ROLE_COLOR.red } : { label: t('Media 1'), color: ROLE_COLOR.media1 });
-  if (n.media2 === name) out.push(redundant ? { label: t('ST 2110 blue'), color: ROLE_COLOR.blue } : { label: t('Media 2'), color: ROLE_COLOR.media2 });
-  if (n.ptp === name) out.push({ label: 'PTP', color: ROLE_COLOR.ptp });
-  if (n.ndi === name) out.push({ label: 'NDI', color: ROLE_COLOR.ndi });
-  if (n.management === name) out.push({ label: t('Management'), color: ROLE_COLOR.management });
+  const out: string[] = [];
+  if (n.media1 === name) out.push(redundant ? t('ST 2110 red') : t('Media 1'));
+  if (n.media2 === name) out.push(redundant ? t('ST 2110 blue') : t('Media 2'));
+  if (n.ptp === name) out.push('PTP');
+  if (n.ndi === name) out.push('NDI');
+  if (n.management === name) out.push(t('Management'));
   return out;
 }
 
@@ -598,44 +626,29 @@ export function nicOptions(nics: Nic[]): DropOption<string>[] {
 
 type RoleKey = 'management' | 'ndi' | 'ptp' | 'media1' | 'media2';
 
-/** Les rôles qu'un port peut prendre, dans l'ordre où on les propose. */
-function roleChoices(cfg: HwConfig): { k: RoleKey; label: string; color: string }[] {
+/** Les rôles, dans l'ordre où on les règle. */
+function roleRows(cfg: HwConfig): { k: RoleKey; label: string }[] {
   const redundant = cfg.network.mediaMode !== 'separate';
   return [
-    { k: 'media1', label: redundant ? t('ST 2110 red') : t('Media 1'), color: redundant ? ROLE_COLOR.red : ROLE_COLOR.media1 },
-    { k: 'media2', label: redundant ? t('ST 2110 blue') : t('Media 2'), color: redundant ? ROLE_COLOR.blue : ROLE_COLOR.media2 },
-    { k: 'ptp', label: 'PTP', color: ROLE_COLOR.ptp },
-    { k: 'ndi', label: 'NDI', color: ROLE_COLOR.ndi },
-    { k: 'management', label: t('Management'), color: ROLE_COLOR.management },
+    { k: 'management', label: t('Management') },
+    { k: 'ptp', label: 'PTP' },
+    { k: 'media1', label: redundant ? t('ST 2110 red') : t('Media 1') },
+    { k: 'media2', label: redundant ? t('ST 2110 blue') : t('Media 2') },
+    { k: 'ndi', label: 'NDI' },
   ];
 }
 
-/** Ce que fait chaque rôle, dans l'ordre où on les règle. */
-function roleRows(cfg: HwConfig): { k: RoleKey; label: string; color: string; help: string }[] {
-  const redundant = cfg.network.mediaMode !== 'separate';
-  const by = Object.fromEntries(roleChoices(cfg).map((r) => [r.k, r]));
-  return [
-    { ...by.management, help: t('The cockpit, the apps, SSH and the updates (the port of the default route)') },
-    { ...by.ptp, help: t('The clock: the port that hears the PTP grandmaster, ideally with a hardware clock') },
-    { ...by.media1, help: redundant ? t('ST 2110 flows, red network (SMPTE 2022-7)') : t('ST 2110 flows, first media port') },
-    { ...by.media2, help: redundant ? t('ST 2110 flows, blue network (SMPTE 2022-7)') : t('ST 2110 flows, second media port') },
-    { ...by.ndi, help: t('NDI sources and outputs (empty: the management port)') },
-  ];
-}
-
-/** L'état d'un port en une ligne : lien, vitesse, adresse. */
-function NicState({ n }: { n?: Nic }) {
-  if (!n) return <span className="st-muted">—</span>;
+/** L'état d'un port : son lien et sa vitesse, son adresse dessous. */
+function NicState({ n }: { n: Nic }) {
   return (
     <span className="core-nic-state">
-      <span className={`st-dot ${n.up ? 'ok' : n.up === false ? 'bad' : ''}`} />
-      <span>{n.up === false ? t('No link') : speed(n.speed)}</span>
+      <State tone={n.up ? 'ok' : n.up === false ? 'bad' : undefined}>{n.up === false ? t('No link') : speed(n.speed)}</State>
       <span className="st-muted st-mono">{n.ipv4[0] ?? t('no address')}</span>
     </span>
   );
 }
 
-/** Les rôles des ports : une ligne par rôle, le port choisi dans une liste. */
+/** Les rôles des ports : une colonne par rôle, le port choisi dans une liste, son état dessous. */
 function RolesCard({ nics, cfg }: { nics: Nic[]; cfg: HwConfig }) {
   const n = cfg.network as Record<RoleKey, string>;
   const usable = nics.filter((x) => x.kind !== 'virtual' || x.ipv4.length > 0);
@@ -655,38 +668,28 @@ function RolesCard({ nics, cfg }: { nics: Nic[]; cfg: HwConfig }) {
       if (v && k === 'media2' && m.media1 === v) m.media1 = '';
     });
   return (
-    <Card icon={<Cable size={16} />} title={t('Roles of the ports')}>
-      <table className="st-table core-roles">
-        <tbody>
-          {roleRows(cfg).map((r) => {
-            const nic = nics.find((x) => x.name === n[r.k]);
-            return (
-              <tr key={r.k}>
-                <td>
-                  <span className="core-hw-role on" style={{ ['--c' as string]: r.color }}>
-                    {r.label}
-                  </span>
-                  <div className="st-muted core-role-help">{r.help}</div>
-                </td>
-                <td className="core-role-port">
-                  <Dropdown value={n[r.k] ?? ''} options={options(n[r.k] ?? '')} onChange={(v) => set(r.k, v)} />
-                </td>
-                <td>
-                  {!n[r.k] ? (
-                    <Badge tone={r.k === 'management' ? 'warn' : undefined}>{t('Not given')}</Badge>
-                  ) : nic ? (
-                    <NicState n={nic} />
-                  ) : (
-                    <Badge tone="bad">{t('Not on this server')}</Badge>
-                  )}
-                  {r.k === 'ptp' && nic && !nic.phc && <div className="st-muted">{t('no hardware clock: less precise')}</div>}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </Card>
+    <Tile icon={<NetIcon size={15} />} title={t('Roles of the ports')} span={4}>
+      <div className="core-roles">
+        {roleRows(cfg).map((r) => {
+          const nic = nics.find((x) => x.name === n[r.k]);
+          return (
+            <div key={r.k} className="core-role">
+              <Field label={r.label}>
+                <Dropdown value={n[r.k] ?? ''} options={options(n[r.k] ?? '')} onChange={(v) => set(r.k, v)} />
+              </Field>
+              {!n[r.k] ? (
+                <State tone={r.k === 'management' ? 'warn' : undefined}>{t('Not given')}</State>
+              ) : nic ? (
+                <NicState n={nic} />
+              ) : (
+                <State tone="bad">{t('Not on this server')}</State>
+              )}
+              {r.k === 'ptp' && nic && !nic.phc && <span className="st-muted core-role-note">{t('no hardware clock: less precise')}</span>}
+            </div>
+          );
+        })}
+      </div>
+    </Tile>
   );
 }
 
@@ -847,10 +850,10 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
   if (wifi.length) groups.push({ title: 'Wi-Fi', list: wifi });
   const shown = virt.filter((x) => x.ipv4.length > 0 || rolesOf(cfg, x.name).length > 0);
   if (shown.length) groups.push({ title: t('Virtual'), list: shown });
-  const hidden = virt.length - shown.length;
+  const count = groups.reduce((k, g) => k + g.list.length, 0);
   return (
-    <Card icon={<NetIcon size={16} />} title={t('Interfaces')}>
-      <table className="st-table">
+    <Tile icon={<EthernetPort size={15} />} title={t('Interfaces')} span={4} right={<span className="st-badge">{count}</span>}>
+      <table className="core-ctbl">
         <thead>
           <tr>
             <th>{t('Interface')}</th>
@@ -863,7 +866,7 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
         </thead>
         <tbody>
           {groups.map((g) => [
-            <tr key={`g-${g.title}-${g.note ?? ''}`} className="core-table-group">
+            <tr key={`g-${g.title}-${g.note ?? ''}`} className="grp">
               <td colSpan={6}>
                 {g.title} {g.note && <span className="st-mono">{g.note}</span>}
               </td>
@@ -878,21 +881,18 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
                   <span className="st-mono">{x.ipv4.join(', ') || <span className="st-muted">—</span>}</span>{' '}
                   {(() => {
                     const set = ip?.interfaces.find((i) => i.name === x.name);
-                    return set ? <Badge tone="ok">{set.mode === 'dhcp' ? 'DHCP' : t('fixed')}</Badge> : null;
+                    return set ? <span className="st-badge">{set.mode === 'dhcp' ? 'DHCP' : t('fixed')}</span> : null;
                   })()}
                 </td>
                 <td>
-                  <span className="core-nic-state">
-                    <span className={`st-dot ${x.up ? 'ok' : x.up === false ? 'bad' : ''}`} />
-                    {x.up === false ? t('No link') : speed(x.speed)}
-                  </span>
+                  <State tone={x.up ? 'ok' : x.up === false ? 'bad' : undefined}>{x.up === false ? t('No link') : speed(x.speed)}</State>
                 </td>
                 <td className="st-mono st-muted">{x.mtu ?? '—'}</td>
                 <td>
                   <span className="core-chips">
                     {rolesOf(cfg, x.name).map((r) => (
-                      <span key={r.label} className="core-hw-role" style={{ ['--c' as string]: r.color }}>
-                        {r.label}
+                      <span key={r} className="st-badge core-crole">
+                        {r}
                       </span>
                     ))}
                   </span>
@@ -909,10 +909,9 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
           ])}
         </tbody>
       </table>
-      {hidden > 0 && <p className="st-muted core-note">{tn(hidden, '{n} virtual interface without address is not shown', '{n} virtual interfaces without address are not shown')}</p>}
       {ip?.error && <p className="core-warn">{friendly(ip.error)}</p>}
       {editing && <IpModal nic={editing} current={ip?.interfaces.find((i) => i.name === editing.name)} onClose={() => setEditing(null)} />}
-    </Card>
+    </Tile>
   );
 }
 
@@ -921,237 +920,192 @@ function rate(mbps: number): string {
   return mbps >= 1000 ? `${(mbps / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} Gb/s` : `${Math.round(mbps)} Mb/s`;
 }
 
-/** La charge des ports média : une tuile par port, la place restante au format maison, le détail
- *  par format replié. */
-export function PortsLoad({ cap }: { cap: Capacity | null }) {
-  if (!cap || cap.ports.length === 0) return null;
+/** La charge d'un port média : reçu et envoyé (part du lien), la place restante au format maison. */
+function PortLoadTile({ p, cap, span = 1 }: { p: Capacity['ports'][number]; cap: Capacity; span?: number }) {
   const margin = Math.round(cap.headroom * 100);
-  const row = (p: Capacity['ports'][number], dir: 'rx' | 'tx') => {
+  const house = cap.formats.find((f) => f.name === cap.house) ?? cap.formats[0];
+  const gauge = (dir: 'rx' | 'tx') => {
     const used = p.used[dir];
-    const pctOf = p.speed ? (used / p.speed) * 100 : 0;
+    const pct = p.speed ? (used / p.speed) * 100 : null;
     return (
-      <div className="core-port-row" title={p.measured ? t('Measured {m} · planned {p}', { m: rate(p.measured[dir]), p: rate(p.planned[dir]) }) : t('Planned {p}', { p: rate(p.planned[dir]) })}>
-        <span className="st-muted">{dir === 'rx' ? t('Received') : t('Sent')}</span>
-        {p.speed ? <Meter value={pctOf} warn={margin - 10} bad={margin} /> : <span />}
-        <span className="st-mono">
-          {rate(used)}
-          {p.speed ? <span className="st-muted"> · {Math.round(pctOf)} %</span> : null}
-        </span>
-      </div>
+      <BigMeter
+        label={dir === 'rx' ? t('Received') : t('Sent')}
+        value={rate(used)}
+        right={pct != null ? `${Math.round(pct)} %` : undefined}
+        pct={pct}
+        tone={pct == null ? undefined : pct >= margin ? 'bad' : pct >= margin - 10 ? 'warn' : undefined}
+        title={p.measured ? t('Measured {m} · planned {p}', { m: rate(p.measured[dir]), p: rate(p.planned[dir]) }) : t('Planned {p}', { p: rate(p.planned[dir]) })}
+      />
     );
   };
-  const house = cap.formats.find((f) => f.name === cap.house) ?? cap.formats[0];
-  const help = cap.redundant
-    ? t('Used: the larger of the measured rate and what the flows set need. Margin: {m} % of the link. In SMPTE 2022-7 each flow uses both ports.', { m: margin })
-    : t('Used: the larger of the measured rate and what the flows set need. Margin: {m} % of the link.', { m: margin });
   return (
-    <Card
-      icon={<Gauge size={16} />}
-      title={
-        <>
-          {t('Load')} <InfoTip text={help} />
-        </>
-      }
+    <Tile
+      icon={<Gauge size={15} />}
+      title={cap.redundant ? (p.n === 1 ? t('Port 1 · red') : t('Port 2 · blue')) : t('Port {n}', { n: p.n })}
+      span={span}
+      right={p.up === false ? <State tone="bad">{t('Down')}</State> : <span className="st-mono st-muted">{p.iface}</span>}
     >
-      <div className="core-port-tiles">
-        {cap.ports.map((p) => (
-          <div key={p.iface} className="core-port-tile">
-            <header>
-              <strong>{cap.redundant ? (p.n === 1 ? t('Port 1 · red') : t('Port 2 · blue')) : t('Port {n}', { n: p.n })}</strong>
-              <span className="st-mono st-muted">{p.iface}</span>
-              <span className="st-spacer" />
-              {p.up === false ? <Badge tone="bad">{t('Down')}</Badge> : <span className="st-muted">{p.speed ? rate(p.speed) : t('Unknown')}</span>}
-            </header>
-            {row(p, 'rx')}
-            {row(p, 'tx')}
-            {p.dropped ? <span className="st-muted">{tn(Math.round(p.dropped), '{n} packet dropped/s', '{n} packets dropped/s')}</span> : null}
-          </div>
-        ))}
-      </div>
+      {gauge('rx')}
+      {gauge('tx')}
+      {p.dropped ? <State tone="warn">{tn(Math.round(p.dropped), '{n} packet dropped/s', '{n} packets dropped/s')}</State> : null}
       {house && house.rx != null && house.tx != null && (
-        <p className="core-room">{t('Still room for {rx} received and {tx} sent flows in {format}.', { rx: String(house.rx), tx: String(house.tx), format: house.name })}</p>
-      )}
-      <details className="core-fold core-fold-inline">
-        <summary>{t('Room by format')}</summary>
-        <div className="core-fold-body">
-          <table className="st-table">
-            <thead>
-              <tr>
-                <th>{t('Format')}</th>
-                <th>{t('Rate')}</th>
-                <th>{t('Still room to receive')}</th>
-                <th>{t('Still room to send')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cap.formats.map((f) => (
-                <tr key={f.name}>
-                  <td>{f.name}</td>
-                  <td className="st-mono">{rate(f.mbps)}</td>
-                  <td>{f.rx ?? '—'}</td>
-                  <td>{f.tx ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="core-port-foot">
+          <span className="st-muted">{house.name}</span>
+          <span className="st-mono">{t('{rx} received · {tx} sent', { rx: String(house.rx), tx: String(house.tx) })}</span>
         </div>
-      </details>
-    </Card>
+      )}
+    </Tile>
   );
 }
 
-const IO_HELP: Record<'off' | 'kernel' | 'afXdp' | 'dpdk', string> = {
-  off: 'The flows are only set: the apps receive and send them themselves.',
-  kernel: 'Through the kernel: simple, for a few HD flows.',
-  afXdp: 'AF_XDP: the port stays with the kernel, much faster.',
-  dpdk: 'DPDK: the fastest (UHD, many flows); the ports are reserved for ST 2110 and need their own address.',
-};
+/** La place par format : combien de flux tiennent encore, reçus et envoyés. */
+function RoomTile({ cap, span = 2 }: { cap: Capacity; span?: number }) {
+  return (
+    <Tile icon={<ListChecks size={15} />} title={t('Room by format')} span={span}>
+      <table className="core-ctbl dense">
+        <thead>
+          <tr>
+            <th>{t('Format')}</th>
+            <th>{t('Rate')}</th>
+            <th className="r">{t('Still room to receive')}</th>
+            <th className="r">{t('Still room to send')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cap.formats.map((f) => (
+            <tr key={f.name}>
+              <td>{f.name}</td>
+              <td className="st-mono st-muted">{rate(f.mbps)}</td>
+              <td className="r st-mono">{f.rx ?? '—'}</td>
+              <td className="r st-mono">{f.tx ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Tile>
+  );
+}
 
-/** Les ports média du ST 2110 : leur usage (2022-7 ou séparés), qui les tient (MTL), lesquels. */
-export function MediaPortsCard({ draft }: { draft: HwConfig }) {
+/** Les ports média du ST 2110 : lesquels, leur usage (2022-7 ou séparés), qui les tient (MTL). */
+function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[]; span?: number }) {
   const r = draft.network;
   const redundant = r.mediaMode !== 'separate';
   const set = (k: keyof HwConfig['network'], v: string) => editHw((x) => void ((x.network as Record<string, string>)[k] = v));
   const io = r.mediaIo ?? 'off';
-  const modeHelp = redundant
-    ? t('Each flow goes through both ports at once, on two networks: if one fails, the other carries on.')
-    : t('Each flow goes through one port or the other: twice the bandwidth, no redundancy.');
+  const port = (name: string) => {
+    const nic = nics.find((x) => x.name === name);
+    return (
+      <span className="core-port-name">
+        <strong className="st-mono">{name || '—'}</strong>
+        {nic && <State tone={nic.up ? 'ok' : nic.up === false ? 'bad' : undefined}>{nic.up === false ? t('No link') : speed(nic.speed)}</State>}
+      </span>
+    );
+  };
   return (
-    <Card
-      icon={<Waves size={16} />}
+    <Tile
+      icon={<Waves size={15} />}
       title={t('Media ports')}
-      actions={
+      span={span}
+      right={
         <button type="button" className="st-btn small" onClick={() => navigate('/reglages/reseau')}>
           <NetIcon size={13} /> {t('Choose the ports')}
         </button>
       }
     >
-      <p className="core-room">
-        {redundant
-          ? t('Port 1 (red): {a} · port 2 (blue): {b}', { a: r.media1 || '—', b: r.media2 || '—' })
-          : t('Port 1: {a} · port 2: {b}', { a: r.media1 || '—', b: r.media2 || '—' })}
-      </p>
-      <FieldGrid two>
-        <Field
-          label={
-            <>
-              {t('Use of the two ports')} <InfoTip text={modeHelp} />
-            </>
-          }
-          group
-        >
-          <Segmented<'redundant' | 'separate'>
-            value={redundant ? 'redundant' : 'separate'}
-            onChange={(v) => set('mediaMode', v)}
-            options={[
-              { value: 'redundant', label: t('SMPTE 2022-7 (red + blue)') },
-              { value: 'separate', label: t('Two separate ports') },
-            ]}
-          />
-        </Field>
-        <Field
-          label={
-            <>
-              {t('Flows received and sent by the Core (MTL)')} <InfoTip text={t(IO_HELP[io])} />
-            </>
-          }
-          group
-        >
-          <Segmented<'off' | 'kernel' | 'afXdp' | 'dpdk'>
-            value={io}
-            onChange={(v) => set('mediaIo', v)}
-            options={[
-              { value: 'off', label: t('No') },
-              { value: 'kernel', label: t('Kernel') },
-              { value: 'afXdp', label: 'AF_XDP' },
-              { value: 'dpdk', label: 'DPDK' },
-            ]}
-          />
-        </Field>
-      </FieldGrid>
+      <div className="core-fields">
+        <Field label={redundant ? t('Port 1 · red') : t('Port {n}', { n: 1 })}>{port(r.media1)}</Field>
+        <Field label={redundant ? t('Port 2 · blue') : t('Port {n}', { n: 2 })}>{port(r.media2)}</Field>
+      </div>
+      <Field label={t('Use of the two ports')} group>
+        <Segmented<'redundant' | 'separate'>
+          className="core-seg-full"
+          value={redundant ? 'redundant' : 'separate'}
+          onChange={(v) => set('mediaMode', v)}
+          options={[
+            { value: 'redundant', label: t('SMPTE 2022-7 (red + blue)') },
+            { value: 'separate', label: t('Two separate ports') },
+          ]}
+        />
+      </Field>
+      <Field label={t('Flows received and sent by the Core (MTL)')} group>
+        <Segmented<'off' | 'kernel' | 'afXdp' | 'dpdk'>
+          className="core-seg-full"
+          value={io}
+          onChange={(v) => set('mediaIo', v)}
+          options={[
+            { value: 'off', label: t('No') },
+            { value: 'kernel', label: t('Kernel') },
+            { value: 'afXdp', label: 'AF_XDP' },
+            { value: 'dpdk', label: 'DPDK' },
+          ]}
+        />
+      </Field>
       {io === 'dpdk' && (
-        <>
-          <p className="st-muted core-note">{t(IO_HELP.dpdk)}</p>
-          <FieldGrid two>
-            <Field label={t('Address of port 1')}>
-              <input className="st-mono" value={r.media1Address ?? ''} placeholder="10.10.1.21/24" onChange={(e) => set('media1Address', e.target.value)} />
-            </Field>
-            <Field label={t('Address of port 2')}>
-              <input className="st-mono" value={r.media2Address ?? ''} placeholder="10.20.1.21/24" onChange={(e) => set('media2Address', e.target.value)} />
-            </Field>
-          </FieldGrid>
-        </>
+        <div className="core-fields">
+          <Field label={t('Address of port 1')}>
+            <input className="st-mono" value={r.media1Address ?? ''} placeholder="10.10.1.21/24" onChange={(e) => set('media1Address', e.target.value)} />
+          </Field>
+          <Field label={t('Address of port 2')}>
+            <input className="st-mono" value={r.media2Address ?? ''} placeholder="10.20.1.21/24" onChange={(e) => set('media2Address', e.target.value)} />
+          </Field>
+        </div>
       )}
-    </Card>
+    </Tile>
   );
 }
 
 /** NMOS : le Core annoncé en mDNS (sans registre) et branché par un contrôleur (Buttons…). */
-export function NmosCard({ draft, opts, status }: { draft: HwConfig; opts: DropOption<string>[]; status: NmosStatus | null }) {
+function NmosTile({ draft, opts, status, span = 2 }: { draft: HwConfig; opts: DropOption<string>[]; status: NmosStatus | null; span?: number }) {
   const n = draft.nmos ?? { enabled: false, port: 3212, interface: '' };
   const set = (fn: (x: NonNullable<HwConfig['nmos']>) => void) =>
     editHw((x) => {
       x.nmos = { ...(x.nmos ?? { enabled: false, port: 3212, interface: '' }) };
       fn(x.nmos);
     });
-  const badge = !n.enabled ? undefined : status?.error ? <Badge tone="bad">{t('Error')}</Badge> : status?.running ? <Badge tone="ok">{t('Announced')}</Badge> : undefined;
+  const state = !n.enabled ? undefined : status?.error ? <State tone="bad">{t('Error')}</State> : status?.running ? <State tone="ok">{t('Announced')}</State> : undefined;
   return (
-    <Card icon={<Cable size={16} />} title="NMOS (IS-04 · IS-05)" actions={badge}>
-      <span className="core-service">
-        <Switch checked={n.enabled} onChange={(v) => set((x) => void (x.enabled = v))} label={t('Announce the ST 2110 flows to an NMOS controller')} />
-        <InfoTip text={t('Without a registry: the Core announces itself in mDNS (peer-to-peer) and the controller connects the receivers. The addresses of the flows sent stay those set here.')} />
-      </span>
+    <Tile icon={<Cable size={15} />} title="NMOS (IS-04 · IS-05)" span={span} right={state}>
+      <Switch checked={n.enabled} onChange={(v) => set((x) => void (x.enabled = v))} label={t('Announce the ST 2110 flows to an NMOS controller')} />
       {n.enabled && (
         <>
-          {status?.error ? <p className="core-warn">{friendly(status.error)}</p> : status?.running && status.url ? <p className="core-note st-mono">{status.url}</p> : null}
-          <FieldGrid two>
-            <Field
-              label={
-                <>
-                  {t('Interface')} <InfoTip text={t('The controller reaches the Core through it.')} />
-                </>
-              }
-              group
-            >
+          {status?.error ? <p className="core-warn">{friendly(status.error)}</p> : status?.running && status.url ? <span className="st-mono st-muted">{status.url}</span> : null}
+          <div className="core-nmos-row">
+            <Field label={t('Interface')} group>
               <Dropdown value={n.interface} options={[{ value: '', label: t('Management interface') }, ...opts.filter((o) => o.value !== '')]} onChange={(v) => set((x) => void (x.interface = v))} />
             </Field>
             <Field label={t('Port')}>
               <NumberField value={n.port} min={1} max={65535} onChange={(v) => set((x) => void (x.port = v))} />
             </Field>
-          </FieldGrid>
-          <details className="core-fold core-fold-inline" open={(n.allowed?.length ?? 0) + (n.origins?.length ?? 0) > 0 || undefined}>
-            <summary>{t('Who may connect')}</summary>
-            <div className="core-fold-body">
-              <FieldGrid two>
-                <Field
-                  label={
-                    <>
-                      {t('Allowed controllers')} <InfoTip text={t('Addresses or networks (10.0.0.0/24); empty: any address of this network.')} />
-                    </>
-                  }
-                >
-                  <TagInput value={n.allowed ?? []} onChange={(v) => set((x) => void (x.allowed = v))} placeholder="10.10.0.0/24" />
-                </Field>
-                <Field
-                  label={
-                    <>
-                      {t('Web pages allowed to connect')} <InfoTip text={t('Only for a controller that runs in a web browser (http://10.0.0.5:8080). Others can only read.')} />
-                    </>
-                  }
-                >
-                  <TagInput value={n.origins ?? []} onChange={(v) => set((x) => void (x.origins = v))} placeholder="http://10.10.0.5:8080" />
-                </Field>
-              </FieldGrid>
-            </div>
-          </details>
+          </div>
+          <Field label={t('Allowed controllers')}>
+            <TagInput value={n.allowed ?? []} onChange={(v) => set((x) => void (x.allowed = v))} placeholder="10.10.0.0/24" />
+          </Field>
+          <Field label={t('Web pages allowed to connect')}>
+            <TagInput value={n.origins ?? []} onChange={(v) => set((x) => void (x.origins = v))} placeholder="http://10.10.0.5:8080" />
+          </Field>
         </>
       )}
-    </Card>
+    </Tile>
   );
 }
 
-/** Réseau : les cartes de la machine et leurs rôles (un clic sur un port). Le ST 2110 (usage des
- *  ports, charge, NMOS) est sur sa page. */
+/** Réseau › ST 2110 : les ports média et leur charge, NMOS, la place par format. */
+export function St2110Settings({ snap, draft, cap, nmos }: { snap: Snapshot; draft: HwConfig; cap: Capacity | null; nmos: NmosStatus | null }) {
+  const ports = cap?.ports ?? [];
+  return (
+    <Bento>
+      <MediaPortsTile span={2} draft={draft} nics={snap.nics} />
+      {ports.map((p) => (
+        <PortLoadTile key={p.iface} span={1} p={p} cap={cap!} />
+      ))}
+      <NmosTile span={2} draft={draft} opts={nicOptions(snap.nics)} status={nmos} />
+      {cap && cap.formats.length > 0 && <RoomTile span={2} cap={cap} />}
+    </Bento>
+  );
+}
+
+/** Réseau › Interfaces : les rôles des ports, puis les interfaces rangées par carte. Le ST 2110
+ *  (usage des ports, charge, NMOS) et le NDI ont leur onglet. */
 export function NetworkPage() {
   const ip = usePoll<IpState>('/api/hardware/ip');
   const hw = useHardware();
@@ -1159,12 +1113,12 @@ export function NetworkPage() {
   const [snap, draft] = hw;
   return (
     <>
-      <PageHead title={t('Network')} sub={tn(snap.nics.length, '{n} interface', '{n} interfaces')}>
-        <Rescan />
-      </PageHead>
+      <PageHero icon={<EthernetPort size={26} />} title={t('Network')} actions={<Rescan />} />
       {ip && <PendingIp ip={ip} />}
-      <RolesCard nics={snap.nics} cfg={draft} />
-      <InterfacesCard nics={snap.nics} cfg={draft} ip={ip} />
+      <div className="core-bento">
+        <RolesCard nics={snap.nics} cfg={draft} />
+        <InterfacesCard nics={snap.nics} cfg={draft} ip={ip} />
+      </div>
       <HwSaveBar />
     </>
   );

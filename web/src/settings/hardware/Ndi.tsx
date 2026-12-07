@@ -2,7 +2,7 @@
 // NDI). Matériel › NDI : la bibliothèque et le réseau NDI.
 import { useState } from 'react';
 import { Network as NetIcon, Pencil, Plus, Radio, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, SubTabs, Switch, confirmDialog, t, tn } from '@strata/ui';
+import { Dropdown, Empty, Field, Modal, PageHead, SubTabs, Switch, confirmDialog, t, tn } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { FlowHead } from '../FlowHead';
@@ -15,6 +15,11 @@ import { nicOptions } from './Hardware';
 import { editHw, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
 import { useSources } from '../SourceIdentity';
+import { EthernetPort } from 'lucide-react';
+import { PageHero } from '../PageHero';
+import { Bento, Tile } from '../Bento';
+import { State } from './bits';
+import type { HwConfig, Snapshot } from './store';
 
 const enc = encodeURIComponent;
 
@@ -68,6 +73,8 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
             </button>
           )}
         </FlowHead>
+      ) : only === 'settings' ? (
+        <PageHero icon={<EthernetPort size={26} />} title={t('Network')} />
       ) : (
         <PageHead title="NDI" sub={snap.ndi.version ? `NDI ${snap.ndi.version}` : undefined} />
       )}
@@ -85,31 +92,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
       {(tab === 'sources' || tab === 'settings') && (
         <>
           {tab !== 'sources' || !only ? (
-          <>
-          <Card icon={<Radio size={16} />} title={t('NDI library')}>
-            {snap.ndi.path ? (
-              <div className="core-service">
-                <Badge tone="ok">{t('Installed')}</Badge>
-                {snap.ndi.version && <span className="st-muted">{snap.ndi.version}</span>}
-              </div>
-            ) : (
-              <Badge tone="warn">{t('Not installed')}</Badge>
-            )}
-          </Card>
-          <Card icon={<NetIcon size={16} />} title={t('NDI network')}>
-            <FieldGrid>
-              <Field label={t('Interface')} hint={t('Also set in Network.')} group>
-                <Dropdown value={draft.network.ndi} options={nicOptions(snap.nics)} onChange={(v) => editHw((x) => void (x.network.ndi = v))} />
-              </Field>
-              <Field label={t('Discovery server')} hint={t('Empty: the sources announce themselves (mDNS).')}>
-                <input className="st-mono" value={draft.ndi.discovery} placeholder="10.0.0.2" onChange={(e) => editHw((x) => void (x.ndi.discovery = e.target.value))} />
-              </Field>
-              <Field label={t('Machine name')} hint={t('Receivers see “NAME (source)”.')}>
-                <input value={draft.ndi.machine} placeholder={t('The computer’s')} onChange={(e) => editHw((x) => void (x.ndi.machine = e.target.value))} />
-              </Field>
-            </FieldGrid>
-          </Card>
-          </>
+          <NdiSettings snap={snap} draft={draft} />
           ) : null}
           {tab === 'sources' && (snap.ndi.path ? <NdiSources seen={seen} /> : <p className="core-warn">{t('NDI is not installed on this server.')}</p>)}
         </>
@@ -399,5 +382,32 @@ function OutputEditor({ value, sources, held, taken, onClose, onSave }: { value:
         </Field>
       </FlowEdit>
     </Modal>
+  );
+}
+
+/** Réseau › NDI : la bibliothèque NDI, puis le réseau NDI (interface, découverte, nom de machine). */
+function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
+  return (
+    <Bento>
+      <Tile icon={<Radio size={15} />} title={t('NDI library')} span={1}>
+        <div className="core-ndi-lib">
+          {snap.ndi.path ? <State tone="ok">{t('Installed')}</State> : <State tone="warn">{t('Not installed')}</State>}
+          {snap.ndi.version && <span className="st-mono st-muted">{snap.ndi.version}</span>}
+        </div>
+      </Tile>
+      <Tile icon={<NetIcon size={15} />} title={t('NDI network')} span={3}>
+        <div className="core-fields">
+          <Field label={t('Interface')} group>
+            <Dropdown value={draft.network.ndi} options={nicOptions(snap.nics)} onChange={(v) => editHw((x) => void (x.network.ndi = v))} />
+          </Field>
+          <Field label={t('Discovery server')}>
+            <input className="st-mono" value={draft.ndi.discovery} placeholder="10.0.0.2" onChange={(e) => editHw((x) => void (x.ndi.discovery = e.target.value))} />
+          </Field>
+          <Field label={t('Machine name')}>
+            <input value={draft.ndi.machine} placeholder={t('The computer’s')} onChange={(e) => editHw((x) => void (x.ndi.machine = e.target.value))} />
+          </Field>
+        </div>
+      </Tile>
+    </Bento>
   );
 }

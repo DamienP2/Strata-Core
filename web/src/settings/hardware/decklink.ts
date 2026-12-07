@@ -1,9 +1,6 @@
-// Les cartes DeckLink, sans three.js : les couleurs des fonctions, l'allure de chaque modèle et ses
-// numéros imprimés. Les pages qui ne dessinent pas de carte s'en servent sans charger le rendu 3D.
+// Les cartes DeckLink, sans three.js : l'allure de chaque modèle et ses numéros imprimés. Les pages
+// qui ne dessinent pas de carte s'en servent sans charger le rendu 3D.
 import type { Look } from './render3d';
-
-/** Les couleurs des fonctions des connecteurs SDI. */
-export const SDI_COLOR = { input: '#22c55e', output: '#8fa3ff', unused: '', ref: '#f5c542' } as const;
 
 export interface DeckLinkLook extends Look {
   /** Les numéros imprimés sur l'équerre, de haut en bas (sinon : les numéros logiciels). */
