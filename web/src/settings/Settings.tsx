@@ -1,8 +1,8 @@
-// Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS) ; Flux (2110,
-// SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
+// Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS, Profils,
+// Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
 // GPU, Synchro) ; Surveillance (Alertes, Journal) ; Accès (Personnes, Annuaire) ; Système (Serveur,
 // Serveurs, Fonctions, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
-import { Archive, BellRing, Cable, Clock, Radio, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+import { Archive, BellRing, Cable, Clock, Radio, Rainbow, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, PageHead, SidePage, SubTabs, t } from '@strata/ui';
 import { navigate } from '../router';
@@ -16,6 +16,7 @@ import { Addresses, Https, Overview } from './Server';
 import { Updates, coreUpdateCount, type UpdatesInfo } from './Updates';
 import { Backups } from './Backups';
 import { StoragePage } from './Disks';
+import { StorageServersPage } from './Storage';
 import { Servers } from './Servers';
 import { FeaturesPage, featureOn, loadFeatures, useFeatures } from './Features';
 import { FLOW_KINDS, FLOW_ORDER, flowLabel, flowPath, type FlowKind } from './FlowHead';
@@ -39,6 +40,8 @@ const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: 
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
 const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
+/** Les onglets de Production › Profils (/reglages/profils/<onglet>). */
+const PROFILE_SLUGS = ['video', 'image', 'son'];
 const ProfilesPage = lazy(() => import('./Profiles').then((m) => ({ default: m.ProfilesPage })));
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
@@ -77,6 +80,11 @@ export function Settings({ path }: { path: string }) {
   useEffect(() => {
     if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
   }, [flowKind, flowTab]);
+  // /reglages/profils/<onglet>
+  const profileTab = PROFILE_SLUGS.find((x) => path === `profils/${x}`) ?? null;
+  useEffect(() => {
+    if (profileTab) remember('profils', profileTab);
+  }, [profileTab]);
   const fixed = isFixed(path);
   // Les entrées à onglets : chaque onglet garde son adresse d'avant (les anciens liens y mènent).
   const groups: Record<string, { title: string; tabs: { path: string; label: string; count?: number }[] }> = {
@@ -110,7 +118,8 @@ export function Settings({ path }: { path: string }) {
         <NavSection title={t('Production')} />
         <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} />
         <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate('/reglages/mos')} />
-        <NavItem icon={FileCog} label={t('Profiles')} on={path === 'profils'} onClick={() => navigate('/reglages/profils')} />
+        <NavItem icon={FileCog} label={t('Profiles')} on={path === 'profils' || path.startsWith('profils/')} onClick={() => navigate('/reglages/profils')} />
+        <NavItem icon={ServerCog} label={t('Storage servers')} on={path === 'serveurs-stockage'} onClick={() => navigate('/reglages/serveurs-stockage')} />
       </div>
       <div>
         <NavSection title={t('Flows')} />
@@ -183,7 +192,9 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'alertes') page = <AlertsPage onCount={setProblems} />;
   else if (path === 'snmp') page = <SnmpPage />;
   else if (path === 'mos') page = <MosPage />;
-  else if (path === 'profils') page = <ProfilesPage />;
+  else if (profileTab) page = <ProfilesPage tab={profileTab} />;
+  else if (path === 'profils' || path.startsWith('profils/')) redirect = `/reglages/profils/${PROFILE_SLUGS.find((x) => x === recall('profils', '')) ?? 'video'}`;
+  else if (path === 'serveurs-stockage') page = <StorageServersPage />;
   else if (path === 'regies' || path === 'redaction/regies') {
     if (path === 'regies') page = <RoomsPage apps={apps} />;
     else redirect = '/reglages/regies';
@@ -240,6 +251,6 @@ function Redirect({ to }: { to: string }) {
 
 /** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(flux|sources|destinations|redaction|mos)(\/|$)/.test(path)) return true;
-  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  if (/^(flux|sources|destinations|redaction|mos|profils)(\/|$)/.test(path)) return true;
+  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'serveurs-stockage', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

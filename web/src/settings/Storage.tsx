@@ -1,9 +1,9 @@
-// Réglages › Ce serveur › Stockage : les serveurs où le Core range des fichiers (ses sauvegardes,
-// et plus tard ce que les applis y déposent) — un partage d'un NAS (SMB), SFTP, FTP/FTPS, WebDAV,
+// Réglages › Production › Serveurs de stockage : les serveurs où le Core range des fichiers (ses
+// sauvegardes, et ce que les plugins y déposent) — un partage d'un NAS (SMB), SFTP, FTP/FTPS, WebDAV,
 // ou un dossier du serveur (un NAS monté là). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Plug, X } from 'lucide-react';
-import { Field, FieldGrid, Modal, Segmented, t, tn, toast } from '@strata/ui';
+import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Pencil, Plug, Plus, Server, Trash2, X } from 'lucide-react';
+import { Empty, Field, FieldGrid, Modal, PageHead, Segmented, confirmDialog, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 
@@ -83,6 +83,39 @@ export function TestLine({ test }: { test: Test }) {
     <span className={`core-storage-test ${test.ok ? 'ok' : 'bad'}`}>
       {test.ok ? <Check size={12} /> : <AlertTriangle size={12} />} {test.text}
     </span>
+  );
+}
+
+/** La page : les serveurs de stockage, leur ajout et leur modification. */
+export function StorageServersPage() {
+  const [servers, reload] = useStorage();
+  const [edit, setEdit] = useState<StorageTarget | null>(null);
+  return (
+    <>
+      <PageHead title={t('Storage servers')}>
+        <button type="button" className="st-btn" onClick={() => setEdit(blank())}>
+          <Plus size={14} /> {t('Storage server')}
+        </button>
+      </PageHead>
+      {servers && servers.length === 0 && <Empty icon={Server} text={t('No storage server yet.')} />}
+      {!!servers?.length && (
+        <div className="core-sto-servers">
+          {servers.map((x) => (
+            <ServerCard key={x.id} x={x} onEdit={() => setEdit(x)} reload={reload} />
+          ))}
+        </div>
+      )}
+      {edit && (
+        <StorageModal
+          target={edit}
+          onClose={() => setEdit(null)}
+          onSaved={() => {
+            setEdit(null);
+            void reload();
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -311,5 +344,49 @@ function FolderField({ x, set, can }: { x: StorageTarget; set: (p: Partial<Stora
         </div>
       )}
     </Field>
+  );
+}
+
+function ServerCard({ x, onEdit, reload }: { x: StorageTarget; onEdit: () => void; reload: () => Promise<void> }) {
+  const [test, setTest] = useState<Test>({ busy: false });
+  const remove = async () => {
+    if (!(await confirmDialog({ title: t('Delete the storage server “{name}”?', { name: x.name }), message: t('The files already there stay.'), confirm: t('Delete'), danger: true }))) return;
+    try {
+      await api('DELETE', `/api/storage/${x.id}`);
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  return (
+    <div className="core-sto-server">
+      <div className="top">
+        <span className="ico">
+          <Server size={16} />
+        </span>
+        <div className="id">
+          <b>{x.name}</b>
+          <span className="st-mono">
+            {x.address} · {t(KIND_TAG[x.kind])}
+          </span>
+        </div>
+        <button type="button" className="st-btn small ghost" data-tip={t('Edit')} onClick={onEdit}>
+          <Pencil size={13} />
+        </button>
+        <button type="button" className="st-btn small ghost" data-tip={t('Delete')} onClick={() => void remove()}>
+          <Trash2 size={13} />
+        </button>
+      </div>
+      <div className="tags">
+        {(x.usedBy?.length ?? 0) > 0 ? x.usedBy!.map((u) => <span key={u.id}>{u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}</span>) : <span className="none">{t('Nobody uses it')}</span>}
+      </div>
+      <div className="foot">
+        <TestLine test={test} />
+        <span className="st-spacer" />
+        <button type="button" className="st-btn small" disabled={test.busy} onClick={() => void runTest(x, setTest)} data-tip={t('Writes a small file there, then removes it')}>
+          <Plug size={12} /> {t('Test')}
+        </button>
+      </div>
+    </div>
   );
 }

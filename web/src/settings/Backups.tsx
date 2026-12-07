@@ -288,7 +288,7 @@ function CopyCard({ saved, last, defaultFolder, onSaved, reload }: { saved: Copy
       {storage && storage.length === 0 ? (
         <p className="core-note">
           {t('No storage server yet.')}{' '}
-          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/stockage')}>
+          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/serveurs-stockage')}>
             <Plus size={13} /> {t('Add one')}
           </button>
         </p>

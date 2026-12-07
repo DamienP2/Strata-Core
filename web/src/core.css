@@ -1062,8 +1062,8 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 
 /* Ce serveur › Stockage. */
 .core-sto { display: flex; flex-direction: column; gap: 16px; }
-.core-sto-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 900px) { .core-sto-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.core-sto-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 700px) { .core-sto-kpis { grid-template-columns: minmax(0, 1fr); } }
 .core-sto-vol { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 28px; align-items: center; }
 @media (max-width: 900px) { .core-sto-vol { grid-template-columns: 1fr; } }
 .core-sto-bar { display: flex; height: 18px; border-radius: 6px; background: var(--panel-3); overflow: hidden; gap: 2px; }
@@ -1104,9 +1104,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-sto-server .tags span { padding: 2px 8px; border-radius: 5px; background: var(--panel-3); }
 .core-sto-server .tags .none { color: var(--text-3); }
 .core-sto-server .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; min-height: 28px; }
-.core-sto-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 132px; border: 1px dashed var(--line-2); border-radius: 10px; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
-.core-sto-add:hover { border-color: var(--accent); color: var(--text); }
-.core-sto-add small { color: var(--text-3); font-size: 12px; }
 
 /* Mises à jour */
 .core-upd-hero { display: flex; align-items: center; gap: 14px; padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
@@ -1158,7 +1155,7 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-appframe { display: block; width: 100%; height: calc(100vh - 230px); min-height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 
 /* Réglages › MOS : l'appareil du Core et sa rédaction côte à côte, puis une ligne par plugin. */
-.core-mos { display: flex; flex-direction: column; gap: 16px; max-width: 1100px; }
+.core-mos { display: flex; flex-direction: column; gap: 16px; }
 .core-mos-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .core-mos-two .st-card-body { padding: 6px 16px; }
 .core-mos-fields { display: flex; flex-direction: column; }
@@ -1170,11 +1167,11 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-mono { font-family: var(--mono); font-size: 12.5px; }
 .core-mos-ports { display: flex; gap: 6px; min-width: 0; }
 .core-mos-ports input { width: 72px; min-width: 0; height: 30px; font-family: var(--mono); font-size: 12.5px; }
-.core-mos-ports input.core-mos-host { flex: 1; width: auto; max-width: 200px; }
+.core-mos-ports input.core-mos-host { flex: 1; width: auto; max-width: 360px; }
 .core-mos-state { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 400; color: var(--text-2); white-space: nowrap; }
 .core-mos-mut { font-family: var(--mono); font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-mosl { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-.core-mosl-hdr, .core-mosl-row { display: grid; grid-template-columns: 36px minmax(120px, 1fr) 232px 160px 228px 130px 32px; align-items: center; gap: 14px; padding: 0 14px; }
+.core-mosl-hdr, .core-mosl-row { display: grid; grid-template-columns: 36px minmax(120px, 1.4fr) 232px minmax(160px, 1fr) 228px minmax(130px, 0.6fr) 32px; align-items: center; gap: 14px; padding: 0 14px; }
 .core-mosl-hdr { height: 36px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); }
 .core-mosl-row { min-height: 60px; border-top: 1px solid var(--line); }
 .core-mosl-hdr + .core-mosl-row { border-top: 0; }
@@ -1190,8 +1187,9 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-mosl-sub .core-mos-host { width: 150px; }
 .core-mosl-sub .core-mos-port { width: 70px; }
 .core-mosl-sub .core-mos-ncs { width: 130px; }
-@media (max-width: 1000px) {
-  .core-mos-two { grid-template-columns: 1fr; }
+@media (max-width: 1000px) { .core-mos-two { grid-template-columns: 1fr; } }
+/* La table des plugins tient à partir de ~1040 px de large ; en dessous, une ligne par réglage. */
+@media (max-width: 1340px) {
   .core-mosl-hdr { display: none; }
   .core-mosl-row { grid-template-columns: 36px 1fr auto; padding: 10px 14px; row-gap: 8px; }
   .core-mosl-row > :nth-child(n + 3) { grid-column: 2 / -1; }
@@ -1261,7 +1259,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-grouped > .st-page-head:first-child + .st-subtabrow { margin-top: -34px; }
 
 /* Production › Profils */
-.core-seg-n { color: var(--text-3); font-size: 10.5px; margin-left: 4px; }
 .core-prof-sum { color: var(--text-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-profiles .core-room-head .core-prof-sum { margin-left: auto; }
 .core-prof-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 16px; align-items: start; }

@@ -2,11 +2,19 @@
 // par les plugins (leurs champs « profil ») ; « Utilisé par » dit lesquels.
 import { useEffect, useState } from 'react';
 import { Copy, Plus, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Field, PageHead, Segmented, confirmDialog, t, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, PageHead, Segmented, SubTabs, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
+import { navigate } from '../router';
 import { friendly } from '../errors';
 
 type Kind = 'video' | 'audio' | 'image';
+
+/** Les onglets (dans l'ordre) et leur adresse : /reglages/profils/<slug>. */
+export const PROFILE_TABS: { slug: string; kind: Kind; label: string }[] = [
+  { slug: 'video', kind: 'video', label: 'Video' },
+  { slug: 'image', kind: 'image', label: 'Image' },
+  { slug: 'son', kind: 'audio', label: 'Sound' },
+];
 
 interface Profile {
   id: string;
@@ -69,10 +77,11 @@ function Num({ value, unit, onChange }: { value: number; unit: string; onChange:
   );
 }
 
-export function ProfilesPage() {
+/** `tab` : « video », « image » ou « son ». */
+export function ProfilesPage({ tab }: { tab: string }) {
+  const kind = PROFILE_TABS.find((x) => x.slug === tab)?.kind ?? 'video';
   const [all, setAll] = useState<Profile[] | null>(null);
   const [o, setO] = useState<Options | null>(null);
-  const [kind, setKind] = useState<Kind>('video');
   const [sel, setSel] = useState<string | null>(null);
   const [draft, setDraft] = useState<Profile | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,6 +96,7 @@ export function ProfilesPage() {
     }
   };
   useEffect(() => void load(), []);
+  useEffect(() => setSel(null), [kind]);
   const list = (all ?? []).filter((p) => p.kind === kind);
   const cur = list.find((p) => p.id === sel) ?? list[0] ?? null;
   useEffect(() => setDraft(cur ? { ...cur } : null), [cur?.id, all]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -133,22 +143,11 @@ export function ProfilesPage() {
   return (
     <>
       <PageHead title={t('Profiles')}>
-        <Segmented<Kind>
-          value={kind}
-          onChange={(k) => {
-            setKind(k);
-            setSel(null);
-          }}
-          options={[
-            { value: 'video', label: <>{t('Video')} <small className="core-seg-n">{count('video')}</small></> },
-            { value: 'audio', label: <>{t('Audio')} <small className="core-seg-n">{count('audio')}</small></> },
-            { value: 'image', label: <>{t('Image')} <small className="core-seg-n">{count('image')}</small></> },
-          ]}
-        />
         <button type="button" className="st-btn" disabled={busy || !all} onClick={() => void create(NEW[kind], t('New profile'))}>
           <Plus size={14} /> {t('New')}
         </button>
       </PageHead>
+      <SubTabs<string> items={PROFILE_TABS.map((x) => ({ id: x.slug, label: t(x.label), count: all ? count(x.kind) : undefined }))} value={tab} onChange={(v) => navigate(`/reglages/profils/${v}`)} />
       {all && !list.length && <Empty text={t('No profile')} />}
       {all && list.length > 0 && (
         <div className="core-rooms core-profiles">

@@ -343,7 +343,7 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
           icon={<HardDrive size={16} />}
           title={m.sends.name}
           actions={
-            <button type="button" className="st-btn small ghost" onClick={() => navigate('/reglages/stockage')}>
+            <button type="button" className="st-btn small ghost" onClick={() => navigate('/reglages/serveurs-stockage')}>
               <Cog size={13} /> {t('Storage servers')}
             </button>
           }

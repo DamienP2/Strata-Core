@@ -1,16 +1,15 @@
-// Ce serveur › Stockage : les volumes de données du serveur et ce qui prend leur place (le Core,
+// Système › Stockage : les volumes de données du serveur et ce qui prend leur place (le Core,
 // chaque appli), le disque physique dessous et la place qu'il garde sans s'en servir (un clic la
 // donne au volume : LVM, ou la dernière partition et son système de fichiers) ; les espaces donnés
-// aux applis ; les serveurs de stockage où le Core et les applis copient des fichiers.
+// aux applis. Les serveurs de stockage ont leur page (Production › Serveurs de stockage).
 import { useState } from 'react';
-import { ChevronRight, Copy, FolderLock, HardDrive, Maximize2, Pencil, Plug, Plus, Server, Trash2 } from 'lucide-react';
+import { ChevronRight, Copy, FolderLock, HardDrive, Maximize2 } from 'lucide-react';
 import { Badge, Card, Empty, Kpi, PageHead, confirmDialog, formatBytes, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { usePoll } from '../poll';
 import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
-import { KIND_TAG, StorageModal, TestLine, blank, runTest, useStorage, type StorageTarget, type Test } from './Storage';
 
 interface Physical {
   disk: string;
@@ -62,8 +61,6 @@ const fullness = (used: number, total: number) => (total <= 0 ? undefined : used
 
 export function StoragePage() {
   const data = usePoll<{ disks: Disk[]; spaces: AppSpace[]; canExtend: boolean }>('/api/disks', 5000);
-  const [servers, reload] = useStorage();
-  const [edit, setEdit] = useState<StorageTarget | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const extend = async (d: Disk) => {
     const p = d.physical;
@@ -88,11 +85,7 @@ export function StoragePage() {
     }
   };
   const head = (
-    <PageHead title={t('Storage')} sub={t('The disks of this server, the spaces given to the apps and the servers where files are copied.')}>
-      <button type="button" className="st-btn" onClick={() => setEdit(blank())}>
-        <Plus size={14} /> {t('Storage server')}
-      </button>
-    </PageHead>
+    <PageHead title={t('Storage')} sub={t('The disks of this server and the spaces given to the plugins.')} />
   );
   if (!data) return head;
   // Les tuiles : les volumes de données de Strata (tous s'il n'y en a pas de marqué).
@@ -103,7 +96,6 @@ export function StoragePage() {
   const spaces = data.spaces ?? [];
   const spaceBytes = spaces.reduce((n, x) => n + (x.bytes ?? 0), 0);
   const given = spaces.reduce((n, x) => n + x.limit, 0);
-  const usedBy = (servers ?? []).filter((x) => (x.usedBy?.length ?? 0) > 0).length;
   return (
     <>
       {head}
@@ -112,7 +104,6 @@ export function StoragePage() {
           <Kpi label={t('Used')} value={formatBytes(used)} unit={pctText(used, total)} tone={fullness(used, total) === 'ok' ? undefined : fullness(used, total)} detail={vols.length === 1 ? t('of {total} · volume {mount}', { total: formatBytes(total), mount: vols[0].mount }) : t('of {total}', { total: formatBytes(total) })} />
           <Kpi label={t('Free')} value={formatBytes(free)} detail={pctText(free, total)} />
           <Kpi label={t('Apps')} value={formatBytes(spaceBytes)} detail={spaces.length ? `${tn(spaces.length, '{n} space', '{n} spaces')}${given ? ` · ${t('{size} given', { size: formatBytes(given) })}` : ''}` : t('no space given')} />
-          <Kpi label={t('Storage servers')} value={servers?.length ?? '—'} detail={servers ? (servers.length ? tn(usedBy, '{n} in use', '{n} are in use') : t('none yet')) : undefined} />
         </div>
 
         {data.disks.length === 0 && <Empty icon={HardDrive} text={t('No data volume found')} />}
@@ -256,30 +247,7 @@ export function StoragePage() {
             </table>
           )}
         </Card>
-
-        <Card icon={<Server size={16} />} title={t('Storage servers')} actions={<span className="st-muted">{t('Where the Core and the apps copy files')}</span>}>
-          <div className="core-sto-servers">
-            {(servers ?? []).map((x) => (
-              <ServerCard key={x.id} x={x} onEdit={() => setEdit(x)} reload={reload} />
-            ))}
-            <button type="button" className="core-sto-add" onClick={() => setEdit(blank())}>
-              <Plus size={18} />
-              <span>{t('Add a storage server')}</span>
-              <small>{t('NAS (SMB), SFTP, FTP, WebDAV or folder')}</small>
-            </button>
-          </div>
-        </Card>
       </div>
-      {edit && (
-        <StorageModal
-          target={edit}
-          onClose={() => setEdit(null)}
-          onSaved={() => {
-            setEdit(null);
-            void reload();
-          }}
-        />
-      )}
     </>
   );
 }
@@ -292,49 +260,5 @@ function Legend({ color, name, bytes, total }: { color: string; name: string; by
       <b>{formatBytes(bytes)}</b>
       <span className="p">{pctText(bytes, total)}</span>
     </>
-  );
-}
-
-function ServerCard({ x, onEdit, reload }: { x: StorageTarget; onEdit: () => void; reload: () => Promise<void> }) {
-  const [test, setTest] = useState<Test>({ busy: false });
-  const remove = async () => {
-    if (!(await confirmDialog({ title: t('Delete the storage server “{name}”?', { name: x.name }), message: t('The files already there stay.'), confirm: t('Delete'), danger: true }))) return;
-    try {
-      await api('DELETE', `/api/storage/${x.id}`);
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  return (
-    <div className="core-sto-server">
-      <div className="top">
-        <span className="ico">
-          <Server size={16} />
-        </span>
-        <div className="id">
-          <b>{x.name}</b>
-          <span className="st-mono">
-            {x.address} · {t(KIND_TAG[x.kind])}
-          </span>
-        </div>
-        <button type="button" className="st-btn small ghost" data-tip={t('Edit')} onClick={onEdit}>
-          <Pencil size={13} />
-        </button>
-        <button type="button" className="st-btn small ghost" data-tip={t('Delete')} onClick={() => void remove()}>
-          <Trash2 size={13} />
-        </button>
-      </div>
-      <div className="tags">
-        {(x.usedBy?.length ?? 0) > 0 ? x.usedBy!.map((u) => <span key={u.id}>{u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}</span>) : <span className="none">{t('Nobody uses it')}</span>}
-      </div>
-      <div className="foot">
-        <TestLine test={test} />
-        <span className="st-spacer" />
-        <button type="button" className="st-btn small" disabled={test.busy} onClick={() => void runTest(x, setTest)} data-tip={t('Writes a small file there, then removes it')}>
-          <Plug size={12} /> {t('Test')}
-        </button>
-      </div>
-    </div>
   );
 }
