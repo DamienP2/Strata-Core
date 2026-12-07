@@ -418,7 +418,7 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         conf.sends
             .iter()
             .filter_map(|id| targets.iter().find(|t| t.id == *id))
-            .map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address() }))
+            .map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address(), "health": crate::storehealth::of(&t.id) }))
             .collect()
     } else {
         Vec::new()

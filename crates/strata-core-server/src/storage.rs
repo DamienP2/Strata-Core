@@ -583,6 +583,57 @@ impl Transfer<'_> {
         }
     }
 
+    /// La place du serveur, sans rien y écrire : Ok(Some((libre, totale))) en octets quand le
+    /// protocole la donne (dossier : statvfs ; SMB : `du` ; SFTP : statvfs ; WebDAV : quota RFC
+    /// 4331), Ok(None) s'il répond sans la donner (FTP, quota non tenu), Err s'il ne répond pas.
+    pub async fn space(&self) -> Result<Option<(u64, u64)>, String> {
+        let t = self.target;
+        let base = self.base();
+        match t.kind.as_str() {
+            "dir" => {
+                let path = PathBuf::from(&t.path);
+                if !path.is_dir() {
+                    return Err("this folder does not exist on the server".into());
+                }
+                let sp = tokio::task::spawn_blocking(move || crate::disks::space(&path)).await.map_err(|e| e.to_string())?;
+                Ok(sp.map(|(total, free)| (free, total)))
+            }
+            "smb" => {
+                let (ok, said) = self.smb(&base, "du").await?;
+                if !ok {
+                    return Err(explain("smb", None, &said));
+                }
+                Ok(smb_space(&said))
+            }
+            "sftp" => {
+                let at = if t.path.starts_with('/') {
+                    format!("/{base}")
+                } else if base.is_empty() {
+                    ".".into()
+                } else {
+                    base.clone()
+                };
+                let (code, said) = self.curl(&["-I".into(), "-Q".into(), format!("statvfs \"{}\"", at.replace('"', "")), self.url(&base, "")], 30).await?;
+                if code != Some(0) {
+                    return Err(explain("sftp", code, &said));
+                }
+                Ok(statvfs_space(&said))
+            }
+            "webdav" => {
+                let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:quota-available-bytes/><d:quota-used-bytes/></d:prop></d:propfind>";
+                let args = ["-X", "PROPFIND", "-H", "Depth: 0", "-H", "Content-Type: application/xml", "--data", body].map(String::from);
+                let mut args = args.to_vec();
+                args.push(self.url(&base, ""));
+                let (code, said) = self.curl(&args, 30).await?;
+                if code != Some(0) {
+                    return Err(explain("webdav", code, &said));
+                }
+                Ok(dav_space(&said))
+            }
+            _ => self.entries(&base).await.map(|_| None),
+        }
+    }
+
     /// Écrit un petit fichier dans le dossier du serveur, puis l'efface : Ok(ms).
     pub async fn test(&self) -> Result<u64, String> {
         let t = self.target;
@@ -603,6 +654,32 @@ impl Transfer<'_> {
         self.remove(&base, &name).await?;
         Ok(started.elapsed().as_millis() as u64)
     }
+}
+
+/// `smbclient -c du` : « 30428180 blocks of size 4096. 1234567 blocks available ».
+fn smb_space(said: &str) -> Option<(u64, u64)> {
+    let l = said.lines().find(|l| l.contains("blocks of size") && l.contains("available"))?;
+    let n: Vec<u64> = l.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).filter_map(|x| x.parse().ok()).collect();
+    let [blocks, size, avail] = n[..] else { return None };
+    Some((avail.saturating_mul(size), blocks.saturating_mul(size)))
+}
+
+/// curl `statvfs` en SFTP : `f_frsize: 4096`, `f_blocks: …`, `f_bavail: …` (une ligne chacun).
+fn statvfs_space(said: &str) -> Option<(u64, u64)> {
+    let field =
+        |k: &str| said.lines().find_map(|l| l.trim().strip_prefix(k).and_then(|r| r.trim_start().strip_prefix(':')).and_then(|v| v.trim().parse::<u64>().ok()));
+    let size = field("f_frsize").filter(|s| *s > 0).or_else(|| field("f_bsize"))?;
+    Some((field("f_bavail")?.saturating_mul(size), field("f_blocks")?.saturating_mul(size)))
+}
+
+/// WebDAV (RFC 4331) : `quota-available-bytes` et `quota-used-bytes`, quel que soit le préfixe.
+fn dav_space(said: &str) -> Option<(u64, u64)> {
+    let value = |k: &str| {
+        let i = said.find(&format!("{k}>"))? + k.len() + 1;
+        said[i..].split('<').next()?.trim().parse::<u64>().ok()
+    };
+    let free = value("quota-available-bytes")?;
+    Some((free, free.saturating_add(value("quota-used-bytes").unwrap_or(0))))
 }
 
 fn decode(s: &str) -> String {
@@ -671,6 +748,12 @@ fn keep_password(t: &mut Target, old: Option<&Target>) -> Result<(), String> {
     Ok(())
 }
 
+/// Un serveur ajouté ou changé : son état est mesuré tout de suite.
+fn remeasure(s: &Shared) {
+    let s = s.clone();
+    tokio::spawn(async move { crate::storehealth::measure(&s).await });
+}
+
 static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut t): Json<Target>) -> ApiResult<Json<Value>> {
@@ -684,6 +767,7 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut 
     all.push(t.clone());
     save(&s.data_dir, &all).map_err(bad)?;
     tracing::info!("{} adds the storage server {} ({})", me.username, t.name, t.address());
+    remeasure(&s);
     Ok(Json(t.public()))
 }
 
@@ -698,6 +782,7 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     t.id = id;
     all[i] = t.clone();
     save(&s.data_dir, &all).map_err(bad)?;
+    remeasure(&s);
     Ok(Json(t.public()))
 }
 
@@ -764,6 +849,18 @@ async fn browse(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_as_each_protocol_says_it() {
+        let smb = "  .  D  0  Mon Dec  7 10:00:00 2026\n\n\t\t30428180 blocks of size 4096. 1234567 blocks available\nTotal number of bytes: 0\n";
+        assert_eq!(smb_space(smb), Some((1234567 * 4096, 30428180 * 4096)));
+        let sftp = "f_bsize: 4096\nf_frsize: 1024\nf_blocks: 1000\nf_bfree: 600\nf_bavail: 500\n";
+        assert_eq!(statvfs_space(sftp), Some((500 * 1024, 1000 * 1024)));
+        let dav = "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:propstat><d:prop><d:quota-available-bytes>700</d:quota-available-bytes><d:quota-used-bytes>300</d:quota-used-bytes></d:prop></d:propstat></d:response></d:multistatus>";
+        assert_eq!(dav_space(dav), Some((700, 1000)));
+        assert_eq!(dav_space("<D:multistatus/>"), None);
+        assert_eq!(smb_space("NT_STATUS_OK"), None);
+    }
 
     #[test]
     fn checks_and_addresses() {

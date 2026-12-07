@@ -818,6 +818,18 @@ GET  $STRATA_CORE_URL/api/apps/<id>/sends/<envoi>  → {"state": "queued|running
 Le fichier doit être dans un des dossiers de l'appli (ses espaces, `STRATA_APP_DATA`). Le Core fait la
 copie (SMB, SFTP, FTP/FTPS, WebDAV, dossier), deux envois à la fois.
 
+L'état des serveurs permis, mesuré par le Core toutes les 30 s (et dès qu'un serveur est ajouté ou
+changé), sans rien y écrire :
+
+```
+GET $STRATA_CORE_URL/api/apps/<id>/storage-health
+→ {"servers": [{"id": "<serveur>", "reachable": true, "free": 123, "total": 456, "at": 1765000000000, "error": null}]}
+```
+
+`reachable` : `null` tant qu'il n'a pas été mesuré ; `free`, `total` en octets, `null` quand le
+protocole ne les donne pas (FTP, WebDAV sans quota RFC 4331) ; `at` en ms depuis 1970. Le même état
+est dans `runtime` (`sends[].health`), au moment de la lecture.
+
 ### Destinations réseau : `[outputs]`
 
 ```toml
