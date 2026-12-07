@@ -94,7 +94,7 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^cannot listen on UDP port (\d+): (.+)$/, 'cannot listen on UDP port {port}: {why}', ['port', 'why']],
   // MOS
   [/^not an address: (.+)$/, 'not an address: {a}', ['a']],
-  [/^ports (\d+)\/(\d+) are used by the MOS device of (.+)$/, 'ports {a}/{b} are used by the MOS device of {name}', ['a', 'b', 'name']],
+  [/^port (\d+) is used by the MOS devices of (.+) and (.+)$/, 'port {p} is used by the MOS devices of {a} and {b}', ['p', 'a', 'b']],
   [/^cannot listen on TCP port (\d+): (.+)$/, 'cannot listen on TCP port {port}: {why}', ['port', 'why']],
   // Alertes
   [/^the webhook answered HTTP (\d+)$/, 'the webhook answered HTTP {code}', ['code']],
@@ -118,6 +118,9 @@ export function friendly(e: unknown): string {
     const m = re.exec(raw);
     if (m) return t(text, Object.fromEntries(names.map((n, i) => [n, m[i + 1]])));
   }
+  // « <nom> : <message connu> » (un plugin et ce qui ne va pas dans ses réglages MOS).
+  const named = /^([^:]{1,60}): (.+)$/.exec(raw);
+  if (named && t(raw) === raw && friendly(named[2]) !== named[2]) return `${named[1]} : ${friendly(named[2])}`;
   return t(raw);
 }
 

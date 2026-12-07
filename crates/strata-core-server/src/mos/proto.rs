@@ -177,6 +177,17 @@ pub fn parse_ask(n: roxmltree::Node) -> super::objects::Ask {
     }
 }
 
+/// `mosReqObjList` (profil 3) : la recherche demandée.
+pub fn parse_query(n: roxmltree::Node) -> super::objects::Query {
+    super::objects::Query {
+        username: n.attribute("username").unwrap_or_default().to_string(),
+        query_id: text(n, "queryID"),
+        start: text(n, "listReturnStart").trim().parse().unwrap_or(1),
+        end: text(n, "listReturnEnd").trim().parse().unwrap_or(0),
+        general: text(n, "generalSearch"),
+    }
+}
+
 pub fn mos_ack(obj_id: &str) -> String {
     format!("<mosAck><objID>{}</objID><objRev>1</objRev><status>ACK</status><statusDescription></statusDescription></mosAck>", esc(obj_id))
 }
@@ -281,10 +292,17 @@ pub fn heartbeat() -> String {
     format!("<heartbeat><time>{}</time></heartbeat>", mos_time())
 }
 
-/// listMachInfo : profils 0 (connexion), 1 (objets) et 2 (conducteurs).
+/// Les profils servis : 0 (connexion), 1 (objets : `mosReqObj`, `mosReqAll`), 2 (conducteurs),
+/// 3 (`mosObjCreate`, `mosReqObjAction`, `mosReqObjList`, `mosReqSearchableSchema` sur le port de
+/// requête), 4 (`roReqAll`, `roStorySend`), 5 (`roItemCue`, `roCtrl`). Ni 6 (redirection) ni 7
+/// (conducteurs créés par l'appareil).
+pub const PROFILES: [bool; 8] = [true, true, true, true, true, true, false, false];
+
+/// listMachInfo : ce que l'appareil est, et ses profils.
 pub fn list_mach_info() -> String {
     let host = gethostname::gethostname().to_string_lossy().into_owned();
-    let profiles: String = (0..8).map(|n| format!("<mosProfile number=\"{n}\">{}</mosProfile>", if n <= 2 { "YES" } else { "NO" })).collect();
+    let profiles: String =
+        PROFILES.iter().enumerate().map(|(n, on)| format!("<mosProfile number=\"{n}\">{}</mosProfile>", if *on { "YES" } else { "NO" })).collect();
     format!(
         "<listMachInfo><manufacturer>Strata</manufacturer><model>Strata Core</model><hwRev></hwRev><swRev>{}</swRev><DOM></DOM><SN>{}</SN><ID>{}</ID><time>{}</time><mosRev>2.8.5</mosRev><supportedProfiles deviceType=\"MOS\">{profiles}</supportedProfiles></listMachInfo>",
         esc(strata_core::VERSION),

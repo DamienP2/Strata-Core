@@ -1,7 +1,7 @@
 // Les réglages en deux niveaux : un sélecteur en tête du menu passe du Core (Réglages du serveur) à
 // une appli installée. Le menu d'une appli : ce qui est commun à toutes (Vue d'ensemble, Accès et
 // droits, Stockage), puis ses sections à elle (qu'elle décrit et que le Core affiche).
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
 import { appIcon, plainName } from '../icons';
@@ -11,7 +11,6 @@ import { AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
 import { AccessTab, RightsPage } from './AppAccess';
 import { AppFramePage, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
-const AppMosPage = lazy(() => import('./Mos').then((m) => ({ default: m.AppMosPage })));
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -42,7 +41,6 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     { id: 'acces', label: t('Access') },
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
     ...own.map((x) => ({ id: x.id, label: x.name })),
-    ...(m?.mos ? [{ id: 'mos', label: 'MOS' }] : []),
   ];
   // Un lien gardé vers une section rangée ailleurs depuis (Rédaction) : l'aperçu.
   const lost = !!doc && !!view && section !== '' && !tabs.some((x) => x.id === section);
@@ -86,7 +84,6 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'acces') page = <AccessTab id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
-  else if (section === 'mos' && m?.mos) page = <AppMosPage id={app.id} doc={doc} setDoc={setDoc} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
   else {
     const s = own.find((x) => x.id === section);

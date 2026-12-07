@@ -40,13 +40,6 @@ const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.Sn
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
 const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
 const ProfilesPage = lazy(() => import('./Profiles').then((m) => ({ default: m.ProfilesPage })));
-/** Les onglets de MOS (`/reglages/mos/<onglet>`). */
-const MOS_TABS = ['connecteurs', 'externes'] as const;
-/** L'onglet de MOS laissé la dernière fois. */
-const mosPath = () => {
-  const last = recall('mos', '');
-  return `/reglages/mos/${(MOS_TABS as readonly string[]).includes(last) ? last : 'connecteurs'}`;
-};
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
 import { recall, remember } from '../remember';
@@ -84,7 +77,6 @@ export function Settings({ path }: { path: string }) {
   useEffect(() => {
     if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
   }, [flowKind, flowTab]);
-  const mosTab = MOS_TABS.find((x) => path === `mos/${x}`);
   const fixed = isFixed(path);
   // Les entrées à onglets : chaque onglet garde son adresse d'avant (les anciens liens y mènent).
   const groups: Record<string, { title: string; tabs: { path: string; label: string; count?: number }[] }> = {
@@ -117,7 +109,7 @@ export function Settings({ path }: { path: string }) {
       <div>
         <NavSection title={t('Production')} />
         <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} />
-        <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate(mosPath())} />
+        <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate('/reglages/mos')} />
         <NavItem icon={FileCog} label={t('Profiles')} on={path === 'profils'} onClick={() => navigate('/reglages/profils')} />
       </div>
       <div>
@@ -190,14 +182,14 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'journal') page = <JournalPage />;
   else if (path === 'alertes') page = <AlertsPage onCount={setProblems} />;
   else if (path === 'snmp') page = <SnmpPage />;
-  else if (mosTab) page = <MosPage tab={mosTab} />;
+  else if (path === 'mos') page = <MosPage />;
   else if (path === 'profils') page = <ProfilesPage />;
   else if (path === 'regies' || path === 'redaction/regies') {
     if (path === 'regies') page = <RoomsPage apps={apps} />;
     else redirect = '/reglages/regies';
   }
-  // Sans onglet (ou un ancien lien « Rédaction ») : l'onglet laissé.
-  else if (path === 'mos' || path.startsWith('mos/') || path === 'redaction' || path.startsWith('redaction/')) redirect = mosPath();
+  // Un ancien lien (ses onglets, « Rédaction ») : la page MOS.
+  else if (path.startsWith('mos/') || path === 'redaction' || path.startsWith('redaction/')) redirect = '/reglages/mos';
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
   else if (path === 'stockage' || path === 'disques') page = <StoragePage />;

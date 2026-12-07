@@ -6,8 +6,10 @@
 //!   avec sa clé publique, le maître répond avec la sienne. Les deux messages sont scellés par le code
 //!   (HMAC) : sans lui, personne ne s'interpose. Ensuite, chaque requête entre eux est signée.
 //! - **Battement** : le membre ouvre la connexion vers le maître (jamais l'inverse) toutes les 3 s :
-//!   son nom, ses applis actives et leur état, ses problèmes en cours. Le maître répond avec ses
-//!   groupes. Sans battement depuis 10 s, le membre est injoignable.
+//!   son nom, ses applis actives et leur état, ses problèmes en cours, son MOS (sa Newsroom, ses
+//!   appareils). Le maître répond avec ses groupes et le MOS de tous les serveurs (le sien, celui
+//!   des membres) : chacun sait quelles Newsroom tournent ailleurs et quels appareils les suivent.
+//!   Sans battement depuis 10 s, le membre est injoignable.
 //! - **Connexion unique** : sans session, un membre renvoie au maître, qui renvoie aussitôt avec un
 //!   jeton signé (identité, groupes, 60 s, une fois). Le maître tombé, le membre garde ses comptes
 //!   locaux (secours).
@@ -101,6 +103,8 @@ pub struct Beat {
     pub version: String,
     pub apps: Vec<BeatApp>,
     pub problems: usize,
+    /// Son MOS : sa Newsroom, ses appareils.
+    pub mos: crate::mos::PeerMos,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -441,7 +445,7 @@ async fn access(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Res
 }
 
 /// Ce que le membre dit de lui.
-async fn beat_of(s: &AppState) -> Beat {
+async fn beat_of(s: &Shared) -> Beat {
     let cfg = s.config.load();
     let host = member_host(s);
     let mut apps = Vec::new();
@@ -455,11 +459,13 @@ async fn beat_of(s: &AppState) -> Beat {
             up,
         });
     }
-    Beat { name: cfg.name.clone(), version: strata_core::VERSION.into(), apps, problems: s.alerts.active().len() }
+    let s2 = s.clone();
+    let mos = tokio::task::spawn_blocking(move || crate::mos::peer_mos(&s2)).await.unwrap_or_default();
+    Beat { name: cfg.name.clone(), version: strata_core::VERSION.into(), apps, problems: s.alerts.active().len(), mos }
 }
 
 /// Le nom (et le port) sous lequel ce membre s'est rattaché : `strata02.regie.fr:8080`.
-fn member_host(s: &AppState) -> Option<String> {
+pub(crate) fn member_host(s: &AppState) -> Option<String> {
     s.config.load().member_url.as_deref().and_then(|u| u.split("://").nth(1)).map(|r| r.trim_end_matches('/').to_string())
 }
 
@@ -488,6 +494,20 @@ pub fn start(s: &Shared) {
                     if s.groups.mirror(groups) {
                         tracing::info!("groups of the master copied");
                     }
+                    // Le MOS des autres serveurs ; le maître, joint par l'adresse où on l'a rattaché.
+                    let master_host = s.cluster.master().map(|m| host_of(&m.url)).unwrap_or_default();
+                    let peers: Vec<crate::mos::Peer> = serde_json::from_value::<Vec<crate::mos::Peer>>(v["mos"].clone())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|p| p.id != s.cluster.id)
+                        .map(|mut p| {
+                            if p.host.is_empty() {
+                                p.host = master_host.clone();
+                            }
+                            p
+                        })
+                        .collect();
+                    s.mos.set_peers(peers);
                     if let Some(name) = v["name"].as_str() {
                         let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(mm) = f.master.as_mut().filter(|mm| mm.name != name) {
@@ -622,7 +642,27 @@ async fn enrol(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Resp
     ([(header::CONTENT_TYPE, "application/json".to_string()), (header::HeaderName::from_static("x-strata-mac"), m)], answer).into_response()
 }
 
-/// Côté maître : le battement d'un membre.
+/// Le nom d'hôte d'une adresse (`https://strata02.regie.fr:8080/` → `strata02.regie.fr`).
+pub(crate) fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let auth = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
+    if let Some(v6) = auth.strip_prefix('[') {
+        return v6.split(']').next().unwrap_or("").to_string();
+    }
+    auth.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(auth, |(h, _)| h).to_string()
+}
+
+/// Côté maître : le MOS des membres joignables (chacun joint par l'adresse de son rattachement).
+fn members_mos(c: &Cluster) -> Vec<crate::mos::Peer> {
+    c.live_members()
+        .into_iter()
+        .filter_map(|(m, b)| b.map(|b| crate::mos::Peer { host: host_of(&m.url), name: b.name.clone(), id: m.id, mos: b.mos }))
+        .collect()
+}
+
+/// Côté maître : le battement d'un membre. Répond avec le MOS de tous les serveurs (le maître,
+/// les membres).
 async fn beat(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Response {
     let m = match s.cluster.check_member("POST", "/api/cluster/beat", &headers, &body) {
         Ok(m) => m,
@@ -631,7 +671,14 @@ async fn beat(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Respo
     let b: Beat = serde_json::from_slice(&body).unwrap_or_default();
     s.cluster.live.lock().unwrap_or_else(|e| e.into_inner()).insert(m.id.clone(), Live { at: Instant::now(), beat: b });
     let groups: Vec<Value> = s.groups.list().into_iter().map(|g| json!({"id": g.id, "name": g.name})).collect();
-    s.cluster.signed(StatusCode::OK, json!({"name": s.config.load().name, "groups": groups}))
+    let members = members_mos(&s.cluster);
+    s.mos.set_peers(members.clone());
+    let s2 = s.clone();
+    let own = tokio::task::spawn_blocking(move || crate::mos::peer_mos(&s2)).await.unwrap_or_default();
+    let name = s.config.load().name.clone();
+    let mut mos = vec![crate::mos::Peer { id: s.cluster.id.clone(), name: name.clone(), host: String::new(), mos: own }];
+    mos.extend(members);
+    s.cluster.signed(StatusCode::OK, json!({"name": name, "groups": groups, "mos": mos}))
 }
 
 fn drop_member(s: &AppState, id: &str) -> Option<Member> {

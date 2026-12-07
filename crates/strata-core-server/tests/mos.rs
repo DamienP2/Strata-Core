@@ -163,7 +163,7 @@ async fn mos_settings_for_administrators() {
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!(
         v["settings"],
-        json!({"enabled": false, "mosId": "strata.mos", "ncsId": "", "lowerPort": 10540, "upperPort": 10541, "ncsHost": "", "ncsPort": 10541})
+        json!({"enabled": false, "mosId": "strata.mos", "ncsId": "", "lowerPort": 10540, "upperPort": 10541, "queryPort": 10542, "source": "local", "ncsHost": "", "ncsPort": 10541})
     );
     assert_eq!(v["status"]["state"], "off");
     let apps = v["apps"].as_array().unwrap();
@@ -171,23 +171,29 @@ async fn mos_settings_for_administrators() {
     assert_eq!((apps[0]["id"].as_str(), apps[0]["plugin"].as_str()), (Some("graphics"), Some("/mos/plugin")));
     assert!(apps[0]["objects"].is_null(), "unreachable");
     assert_eq!(apps[0]["url"], format!("https://graphics.{NAMED}/mos/plugin"));
+    assert_eq!(apps[0]["mode"], "shared", "a new server shares its device");
 
-    // Les réglages : vérifiés, enregistrés.
+    // Les réglages : vérifiés, enregistrés (le plugin désactivé : rien n'écoute ici).
     let mut set = v["settings"].clone();
+    let body = |set: &Value| json!({"settings": set, "apps": {"graphics": {"mode": "off"}}});
     set["upperPort"] = json!(10540);
-    let (st, _, _) = call(&srv.remote, "PUT", "/api/mos", NAMED, Some(&admin), Some(set.clone())).await;
+    let (st, _, _) = call(&srv.remote, "PUT", "/api/mos", NAMED, Some(&admin), Some(body(&set))).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     set["upperPort"] = json!(10541);
     set["mosId"] = json!("");
-    let (st, _, _) = call(&srv.remote, "PUT", "/api/mos", NAMED, Some(&admin), Some(set.clone())).await;
+    let (st, _, _) = call(&srv.remote, "PUT", "/api/mos", NAMED, Some(&admin), Some(body(&set))).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     set["mosId"] = json!("strata.regie-a");
     set["ncsId"] = json!("SAGA");
     let rev = srv.s.mos.rev();
-    let (st, _, v) = call(&srv.remote, "PUT", "/api/mos", NAMED, Some(&admin), Some(set.clone())).await;
+    let (st, _, v) = call(&srv.remote, "PUT", "/api/mos", NAMED, Some(&admin), Some(body(&set))).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!(v["settings"]["mosId"], "strata.regie-a");
-    assert_eq!(srv.s.mos.rev(), rev + 1, "the apps see the new MOS ID");
+    assert_eq!(v["apps"][0]["mode"], "off");
+    assert_eq!(v["settings"]["enabled"], false, "no plugin shares the device");
+    assert!(srv.s.mos.rev() > rev, "the apps see the new MOS ID");
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(srv.dir.join("mos.json")).unwrap()).unwrap();
     assert_eq!(saved["ncsId"], "SAGA");
+    let modes: Value = serde_json::from_str(&std::fs::read_to_string(srv.dir.join("mos").join("modes.json")).unwrap()).unwrap();
+    assert_eq!(modes["apps"]["graphics"], "off");
 }

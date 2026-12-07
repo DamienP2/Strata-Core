@@ -134,6 +134,7 @@
 .st-dd-list { position: fixed; z-index: 2000; max-width: 320px; max-height: 300px; overflow-y: auto; padding: 4px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--panel); box-shadow: var(--shadow-float); font-size: 12.5px; animation: st-dd-in 0.12s ease-out; }
 .st-dd-list.up { animation-name: st-dd-in-up; }
 .st-dd-group { padding: 8px 8px 4px; font-size: var(--fs-11); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+.st-dd-sep { height: 1px; margin: 4px 2px; background: var(--line); }
 .st-dd-opt { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 6px; border-radius: 6px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
 .st-dd-opt.hover { background: var(--panel-3); color: var(--text); }
 .st-dd-opt.on { color: var(--text); font-weight: 600; }

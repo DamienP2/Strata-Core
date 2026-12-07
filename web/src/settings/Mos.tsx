@@ -1,17 +1,15 @@
-// Réglages › Production : MOS et Régies. MOS : le service MOS du Core (un appareil partagé) et les
-// plugins qui y sont (Connecteurs), l'appareil et la rédaction externe (Externes). Chaque plugin a
-// aussi son appareil propre, pour une autre rédaction (Réglages › <plugin> › MOS). Ce qu'un plugin
-// règle sur ce sujet se montre ici : ses sections de réglages qui portent `place` (docs/APPLIS.md).
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { Cast, Copy, Newspaper, Puzzle } from 'lucide-react';
-import { Badge, Card, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, t, toast } from '@strata/ui';
+// Réglages › Production › MOS : l'appareil MOS du Core, sa rédaction, et chaque plugin qui déclare
+// `[mos]` — partagé (dans l'appareil du Core), dédié (son appareil, avec sa rédaction) ou désactivé.
+// Ce que les plugins règlent sur ce sujet (`place` : `newsroom/connectors`, `newsroom/protocol`,
+// `app/mos`, docs/APPLIS.md) suit, en cartes.
+import { useEffect, useRef, useState } from 'react';
+import { Copy } from 'lucide-react';
+import { Card, Dot, Dropdown, FieldGrid, PageHead, SaveBar, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
 import { useJsonState, useRepeat } from '../poll';
-import { remember } from '../remember';
-import { navigate } from '../router';
-import { OwnFieldRow, sectionIcon, useEdits, type SettingField, type SettingSection, type SettingsDoc } from './AppSettings';
+import { OwnFieldRow, sectionIcon, type SettingField, type SettingSection, type SettingsDoc } from './AppSettings';
 
 export interface MosSettings {
   enabled: boolean;
@@ -19,79 +17,109 @@ export interface MosSettings {
   ncsId: string;
   lowerPort: number;
   upperPort: number;
+  queryPort: number;
+  /** `local`, `cluster:<serveur>` ou `external`. */
+  source: string;
   ncsHost: string;
   ncsPort: number;
 }
 
-type DevState = 'off' | 'listening' | 'connected';
+type Mode = 'shared' | 'dedicated' | 'off';
 
 interface DevStatus {
-  state: DevState;
+  state: 'off' | 'listening' | 'connected';
   connections: number;
-  lastMessage: string | null;
   error: string | null;
-  report: { host: string | null; connected: boolean; error: string | null; lastStatus: string | null };
+  /** Un autre appareil donne ce MOS ID à la même rédaction : son nom. */
+  taken: string | null;
+  report: { host: string | null; connected: boolean; error: string | null };
 }
 
-interface Connector {
+interface MosApp {
   id: string;
   name: string;
   icon: string;
   kind: string | null;
   running: boolean;
-  objects: number | null;
-  channels: { id: string; name: string }[];
   plugin: string | null;
   url: string | null;
-  inCore: boolean;
-  device: DevState;
+  mode: Mode;
+  settings: MosSettings;
+  status: DevStatus;
 }
 
 interface State {
   settings: MosSettings;
   status: DevStatus;
-  apps: Connector[];
+  /** Les Newsroom des serveurs reliés. */
+  sources: { id: string; name: string }[];
+  apps: MosApp[];
   /** Les plugins en marche qui décrivent des réglages. */
   settingsOf?: string[];
 }
 
-type Tab = 'connecteurs' | 'externes';
+type AppDraft = { mode: Mode; settings: MosSettings };
 
-const KINDS: Record<string, string> = { cg: 'Graphics', video: 'Video', stream: 'Streaming' };
+const KINDS: Record<string, string> = { cg: 'Graphics', video: 'Video', stream: 'Streaming', playout: 'Playout' };
 
-/** Une section d'un plugin montrée ici, et le plugin qui la règle. */
-interface Placed {
-  app: string;
-  section: SettingSection;
+/** Un état : un point et un mot. */
+function StateOf({ tone, text, title }: { tone?: Exclude<Tone, 'accent'>; text: string; title?: string }) {
+  return (
+    <span className="core-mos-state" title={title}>
+      <Dot tone={tone} /> {text}
+    </span>
+  );
 }
 
-/** L'état d'un appareil MOS. */
-function DevPill({ s }: { s: Pick<DevStatus, 'state' | 'error'> & { connections?: number } }) {
-  if (s.error && s.state === 'off')
-    return (
-      <Badge tone="bad" title={friendly(s.error)}>
-        {t('Error')}
-      </Badge>
-    );
-  if (s.state === 'connected')
-    return (
-      <Badge tone="ok">
-        {t('Connected')}
-        {s.connections ? ` · ${s.connections}` : ''}
-      </Badge>
-    );
-  if (s.state === 'listening')
-    return (
-      <Badge tone={s.error ? 'warn' : 'accent'} title={s.error ? friendly(s.error) : undefined}>
-        {t('Listening')}
-      </Badge>
-    );
-  return <Badge>{t('Off')}</Badge>;
+/** L'appareil : il écoute, la rédaction s'y connecte. */
+function deviceState(s: DevStatus) {
+  if (s.error && s.state === 'off') return <StateOf tone="bad" text={t('Error')} title={friendly(s.error)} />;
+  if (s.state === 'off') return <StateOf text={t('Off')} />;
+  if (s.taken) return <StateOf tone="warn" text={t('MOS ID in use')} title={s.taken} />;
+  if (s.error) return <StateOf tone="warn" text={t('Error')} title={friendly(s.error)} />;
+  if (s.state === 'connected' || s.report.connected) return <StateOf tone="ok" text={t('Connected')} />;
+  return <StateOf text={t('Listening')} />;
 }
 
-const port = (v: number) => Math.min(65535, Math.max(1, Math.round(v)));
+/** La rédaction : l'état des éléments lui parvient. */
+function newsroomState(s: DevStatus) {
+  if (s.state === 'off') return <StateOf text="—" />;
+  if (s.report.connected) return <StateOf tone="ok" text={t('Connected')} />;
+  if (s.report.error) return <StateOf tone="bad" text={t('Unreachable')} title={friendly(s.report.error)} />;
+  if (!s.report.host) return <StateOf tone="warn" text={t('Not found')} />;
+  return <StateOf text={t('Not connected')} />;
+}
 
-/** Les sections que les plugins placent ailleurs (`place`), et leurs changements. */
+const portOf = (v: string, old: number) => {
+  const n = Number(v.replace(/\D/g, ''));
+  return v.trim() === '' ? 0 : Number.isFinite(n) && n <= 65535 ? n : old;
+};
+
+/** Les trois ports d'un appareil : bas, haut, requête. */
+function Ports({ s, edit }: { s: MosSettings; edit: (x: Partial<MosSettings>) => void }) {
+  const one = (k: 'lowerPort' | 'upperPort' | 'queryPort', label: string) => (
+    <input inputMode="numeric" aria-label={label} value={s[k] || ''} onChange={(e) => edit({ [k]: portOf(e.target.value, s[k]) })} />
+  );
+  return (
+    <span className="core-mos-ports">
+      {one('lowerPort', t('Lower port'))}
+      {one('upperPort', t('Upper port'))}
+      {one('queryPort', t('Query port'))}
+    </span>
+  );
+}
+
+/** Les rédactions qu'un appareil peut suivre : celle de ce serveur, celles des serveurs reliés, une externe. */
+function sourceOptions(st: State, cur: string): DropOption[] {
+  const opts: DropOption[] = [{ value: 'local', label: t('Strata Newsroom · this server') }];
+  for (const x of st.sources) opts.push({ value: x.id, label: `Strata Newsroom · ${x.name}` });
+  // Un serveur relié qui ne répond plus reste choisi.
+  if (cur.startsWith('cluster:') && !st.sources.some((x) => x.id === cur)) opts.push({ value: cur, label: `Strata Newsroom · ${cur.slice(8)}` });
+  opts.push({ value: 'external', label: t('External…'), group: '' });
+  return opts;
+}
+
+/** Les sections que les plugins placent ici (`place`), et leurs changements. */
 function usePlaced(ids: string) {
   const [docs, setDocs] = useState<Record<string, SettingsDoc>>({});
   const [edits, setEdits] = useState<Record<string, Record<string, unknown>>>({});
@@ -109,7 +137,7 @@ function usePlaced(ids: string) {
       gone = true;
     };
   }, [ids]);
-  const placed = (place: string): Placed[] =>
+  const placed = (place: string): { app: string; section: SettingSection }[] =>
     Object.entries(docs).flatMap(([app, d]) => d.sections.filter((s) => s.place === place).map((section) => ({ app, section })));
   const valueOf = (app: string, f: SettingField) => (edits[app] && f.key in edits[app] ? edits[app][f.key] : f.value);
   const setField = (app: string, f: SettingField, v: unknown) => setEdits((e) => ({ ...e, [app]: { ...e[app], [f.key]: v } }));
@@ -122,15 +150,16 @@ function usePlaced(ids: string) {
       setEdits((e) => ({ ...e, [app]: {} }));
     }
   };
-  /** Les champs d'une section placée, dans ses cartes. */
-  const cards = (list: Placed[]) =>
+  /** Les champs des sections placées, dans leurs cartes ; `named` : le nom du plugin devant le titre. */
+  const cards = (list: { app: string; section: SettingSection }[], named?: (app: string) => string | undefined) =>
     list.flatMap(({ app, section }) =>
       section.cards.map((c, i) => {
         const fields = c.fields.filter((f) => !f.space);
         if (!fields.length) return null;
         const Icon = sectionIcon(c.icon ?? section.icon);
+        const who = named?.(app);
         return (
-          <Card key={`${app}.${section.id}.${i}`} icon={<Icon size={16} />} title={c.title}>
+          <Card key={`${app}.${section.id}.${i}`} icon={<Icon size={16} />} title={who ? `${who} · ${c.title}` : c.title}>
             <FieldGrid>
               {fields.map((f) => (
                 <OwnFieldRow key={f.key} f={f} value={valueOf(app, f)} onChange={(v) => setField(app, f, v)} />
@@ -140,7 +169,7 @@ function usePlaced(ids: string) {
         );
       }),
     );
-  return { placed, valueOf, setField, dirty, save, discard: () => setEdits({}), cards };
+  return { placed, dirty, save, discard: () => setEdits({}), cards };
 }
 
 /** L'état MOS du Core, relu toutes les 3 s. */
@@ -161,42 +190,60 @@ function useMos() {
   return [st, setSt] as const;
 }
 
-export function MosPage({ tab }: { tab: Tab }) {
+/** Une ligne « Rédaction » : la source, et pour une externe son adresse, son port, son NCS ID. */
+function SourceRow({ st, s, edit }: { st: State; s: MosSettings; edit: (x: Partial<MosSettings>) => void }) {
+  return (
+    <>
+      <Dropdown className="core-mos-src" value={s.source} options={sourceOptions(st, s.source)} onChange={(v) => edit({ source: v })} />
+      {s.source === 'external' && (
+        <>
+          <input className="core-mos-host" aria-label={t('Address')} placeholder={t('Address')} value={s.ncsHost} onChange={(e) => edit({ ncsHost: e.target.value })} />
+          <input className="core-mos-port" inputMode="numeric" aria-label={t('Port')} value={s.ncsPort || ''} onChange={(e) => edit({ ncsPort: portOf(e.target.value, s.ncsPort) })} />
+          <input className="core-mos-ncs" aria-label="NCS ID" placeholder="NCS ID" value={s.ncsId} onChange={(e) => edit({ ncsId: e.target.value })} />
+        </>
+      )}
+    </>
+  );
+}
+
+export function MosPage() {
   const [st, setSt] = useMos();
   const p = usePlaced((st?.settingsOf ?? []).join(','));
-  const [draft, setDraft] = useState<MosSettings | null>(null);
-  const [inCore, setInCore] = useState<Record<string, boolean>>({});
+  const [core, setCore] = useState<MosSettings | null>(null);
+  const [apps, setApps] = useState<Record<string, AppDraft>>({});
   const [saving, setSaving] = useState(false);
-  useEffect(() => remember('mos', tab), [tab]);
 
   if (!st) return <PageHead title="MOS" />;
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'connecteurs', label: t('Connectors') },
-    { id: 'externes', label: t('External') },
-  ];
-  const shown: Tab = tabs.some((x) => x.id === tab) ? tab : 'connecteurs';
-
-  const cur = draft ?? st.settings;
-  const edit = (x: Partial<MosSettings>) => setDraft({ ...cur, ...x });
-  const coreDirty = !!draft && JSON.stringify(draft) !== JSON.stringify(st.settings);
-  const inCoreOf = (a: Connector) => inCore[a.id] ?? a.inCore;
-  const appsDirty = st.apps.filter((a) => inCore[a.id] !== undefined && inCore[a.id] !== a.inCore);
-  const dirty = coreDirty || appsDirty.length > 0 || p.dirty;
-  const discard = () => (setDraft(null), setInCore({}), p.discard());
+  const cur = core ?? st.settings;
+  const edit = (x: Partial<MosSettings>) => setCore({ ...cur, ...x });
+  const draftOf = (a: MosApp): AppDraft => apps[a.id] ?? { mode: a.mode, settings: a.settings };
+  const editApp = (a: MosApp, x: Partial<AppDraft>) => setApps((m) => ({ ...m, [a.id]: { ...draftOf(a), ...x } }));
+  const trio = (s: MosSettings) => [s.lowerPort, s.upperPort, s.queryPort];
+  /** Un plugin qui devient dédié : des ports libres (par dizaines depuis 10640) si les siens sont pris. */
+  const setMode = (a: MosApp, mode: Mode) => {
+    let settings = draftOf(a).settings;
+    if (mode === 'dedicated') {
+      const others = st.apps.filter((x) => x.id !== a.id).map(draftOf);
+      const taken = new Set([...(others.some((x) => x.mode === 'shared') ? trio(cur) : []), ...others.filter((x) => x.mode === 'dedicated').flatMap((x) => trio(x.settings))]);
+      for (let base = 10640; trio(settings).some((p) => taken.has(p)) && base < 65000; base += 10) settings = { ...settings, lowerPort: base, upperPort: base + 1, queryPort: base + 2 };
+    }
+    editApp(a, { mode, settings });
+  };
+  const coreDirty = !!core && JSON.stringify(core) !== JSON.stringify(st.settings);
+  const changed = st.apps.filter((a) => apps[a.id] && JSON.stringify(apps[a.id]) !== JSON.stringify({ mode: a.mode, settings: a.settings }));
+  const dirty = coreDirty || changed.length > 0 || p.dirty;
+  const discard = () => (setCore(null), setApps({}), p.discard());
   const save = async () => {
     setSaving(true);
     try {
       let error: string | null = null;
-      if (coreDirty) {
-        const r = await api<State>('PUT', '/api/mos', draft);
-        error = r.status.error;
+      if (coreDirty || changed.length) {
+        const body = { settings: cur, apps: Object.fromEntries(changed.map((a) => [a.id, apps[a.id]])) };
+        const r = await api<State>('PUT', '/api/mos', body);
+        error = r.status.error ?? r.apps.find((a) => a.status.error)?.status.error ?? null;
         setSt(r);
-        setDraft(null);
-      }
-      for (const a of appsDirty) await api('PUT', `/api/mos/apps/${a.id}`, { inCore: inCore[a.id] });
-      if (appsDirty.length) {
-        setSt(await api<State>('GET', '/api/mos'));
-        setInCore({});
+        setCore(null);
+        setApps({});
       }
       await p.save();
       if (error) toast(friendly(error), 'error');
@@ -206,268 +253,118 @@ export function MosPage({ tab }: { tab: Tab }) {
     }
     setSaving(false);
   };
-
-  const here = p.placed('newsroom/connectors');
-  // Ce qu'un connecteur règle lui-même se montre sur sa ligne ; le reste, dans des cartes.
-  const onRow = (id: string) => here.filter((x) => x.app === id).flatMap((x) => x.section.cards.flatMap((c) => c.fields.filter((f) => !f.space)));
-  const apart = here.filter((x) => !st.apps.some((a) => a.id === x.app));
+  const external = cur.source === 'external';
+  const ports = (s: MosSettings) => `${s.lowerPort} · ${s.upperPort} · ${s.queryPort}`;
+  const nameOf = (id: string) => {
+    const a = st.apps.find((x) => x.id === id);
+    return a ? plainName(a.name) : undefined;
+  };
 
   return (
     <>
       <PageHead title="MOS">
-        <DevPill s={st.status} />
+        <span className="st-muted">MOS 2.8.5</span>
       </PageHead>
-      <div className="core-ptabs" role="tablist">
-        {tabs.map((x) => (
-          <button key={x.id} type="button" role="tab" aria-selected={shown === x.id} className={shown === x.id ? 'on' : ''} onClick={() => navigate(`/reglages/mos/${x.id}`)}>
-            {x.label}
-          </button>
-        ))}
+      <div className="core-mos">
+        <div className="core-mos-two">
+          <Card title={t('Strata device')} actions={deviceState(st.status)}>
+            <div className="core-mos-fields">
+              <label className="core-mos-f">
+                <span>MOS ID</span>
+                <input className="core-mono" value={cur.mosId} onChange={(e) => edit({ mosId: e.target.value })} />
+              </label>
+              <div className="core-mos-f">
+                <span>{t('Ports')}</span>
+                <Ports s={cur} edit={edit} />
+              </div>
+            </div>
+          </Card>
+          <Card title={t('Newsroom')} actions={newsroomState(st.status)}>
+            <div className="core-mos-fields">
+              <div className="core-mos-f">
+                <span>{t('Source')}</span>
+                <Dropdown value={cur.source} options={sourceOptions(st, cur.source)} onChange={(v) => edit({ source: v })} />
+              </div>
+              <label className={`core-mos-f ${external ? '' : 'off'}`}>
+                <span>NCS ID</span>
+                <input className="core-mono" disabled={!external} value={external ? cur.ncsId : ''} placeholder={t('Automatic')} onChange={(e) => edit({ ncsId: e.target.value })} />
+              </label>
+              <div className={`core-mos-f ${external ? '' : 'off'}`}>
+                <span>{t('Address')}</span>
+                <span className="core-mos-ports">
+                  <input className="core-mos-host" disabled={!external} aria-label={t('Address')} placeholder="iNews, ENPS…" value={external ? cur.ncsHost : ''} onChange={(e) => edit({ ncsHost: e.target.value })} />
+                  <input disabled={!external} inputMode="numeric" aria-label={t('Port')} value={cur.ncsPort || ''} onChange={(e) => edit({ ncsPort: portOf(e.target.value, cur.ncsPort) })} />
+                </span>
+              </div>
+            </div>
+          </Card>
+        </div>
+
+        {st.apps.length > 0 && (
+          <div className="core-mosl">
+            <div className="core-mosl-hdr">
+              <span />
+              <span>{t('Plugin')}</span>
+              <span>MOS</span>
+              <span>MOS ID</span>
+              <span>{t('Ports')}</span>
+              <span>{t('State')}</span>
+              <span />
+            </div>
+            {st.apps.map((a) => {
+              const Icon = appIcon(a.icon);
+              const d = draftOf(a);
+              const s = d.settings;
+              const editDev = (x: Partial<MosSettings>) => editApp(a, { settings: { ...s, ...x } });
+              const url = a.url && d.mode === 'dedicated' ? a.url.replace(/mosID=[^&]*/, `mosID=${encodeURIComponent(s.mosId)}`) : a.url;
+              return (
+                <div key={a.id} className={`core-mosl-row ${d.mode === 'off' ? 'off' : ''}`}>
+                  <span className={`core-app-icon ${a.running ? '' : 'off'}`}>
+                    <Icon size={18} />
+                  </span>
+                  <span className="core-mosl-name">
+                    <strong>{plainName(a.name)}</strong>
+                    {a.kind && <span>{tc('kind', KINDS[a.kind] ?? a.kind)}</span>}
+                  </span>
+                  <Segmented<Mode>
+                    value={d.mode}
+                    onChange={(mode) => setMode(a, mode)}
+                    options={[
+                      { value: 'shared', label: t('Shared') },
+                      { value: 'dedicated', label: t('Dedicated') },
+                      { value: 'off', label: t('Off') },
+                    ]}
+                  />
+                  {d.mode === 'dedicated' ? (
+                    <input className="core-mono" aria-label="MOS ID" value={s.mosId} onChange={(e) => editDev({ mosId: e.target.value })} />
+                  ) : (
+                    <span className="core-mos-mut">{d.mode === 'shared' ? cur.mosId : '—'}</span>
+                  )}
+                  {d.mode === 'dedicated' ? <Ports s={s} edit={editDev} /> : <span className="core-mos-mut">{d.mode === 'shared' ? ports(cur) : '—'}</span>}
+                  {d.mode === 'off' ? <StateOf text="—" /> : !a.running ? <StateOf text={tc('plugin', 'Stopped')} /> : deviceState(d.mode === 'shared' ? st.status : a.status)}
+                  {url && d.mode !== 'off' ? (
+                    <button type="button" className="st-btn small ghost" data-tip={t('Copy the address of the HTML5 plugin')} aria-label={t('Copy the address of the HTML5 plugin')} onClick={() => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')))}>
+                      <Copy size={14} />
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  {d.mode === 'dedicated' && (
+                    <div className="core-mosl-sub">
+                      {t('Newsroom')}
+                      <SourceRow st={st} s={s} edit={editDev} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {p.cards([...p.placed('newsroom/connectors'), ...p.placed('newsroom/protocol')])}
+        {p.cards(p.placed('app/mos'), nameOf)}
       </div>
 
-      {shown === 'connecteurs' && (
-        <>
-          <Card icon={<Puzzle size={16} />} title={t('Connectors')}>
-            <table className="core-table core-conn">
-              <thead>
-                <tr>
-                  <th>{t('Name')}</th>
-                  <th>{t('Type')}</th>
-                  <th>{t('State')}</th>
-                  <th className="num">{t('Objects')}</th>
-                  <th>{t('Channels')}</th>
-                  <th />
-                  <th className="num">MOS</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>
-                    <span className="core-conn-name">
-                      <Cast size={15} /> Strata Core
-                    </span>
-                  </td>
-                  <td className="st-muted">—</td>
-                  <td>
-                    <DevPill s={st.status} />
-                  </td>
-                  <td className="num">—</td>
-                  <td className="st-muted">—</td>
-                  <td />
-                  <td className="num">
-                    <Switch checked={cur.enabled} onChange={(v) => edit({ enabled: v })} label="" />
-                  </td>
-                </tr>
-                {st.apps.map((a) => {
-                  const Icon = appIcon(a.icon);
-                  const fields = onRow(a.id);
-                  return (
-                    <Fragment key={a.id}>
-                      <tr className={fields.length ? 'has-own' : undefined}>
-                        <td>
-                          <button type="button" className="core-conn-name core-linkish" onClick={() => navigate(`/reglages/applis/${a.id}/mos`)}>
-                            <Icon size={15} /> {plainName(a.name)}
-                          </button>
-                        </td>
-                        <td className="st-muted">{a.kind ? t(KINDS[a.kind] ?? a.kind) : '—'}</td>
-                        <td>
-                          {a.running ? <Badge tone="ok">{t('Running')}</Badge> : <Badge>{t('Stopped')}</Badge>}
-                          {a.device !== 'off' && (
-                            <>
-                              {' '}
-                              <Badge tone="accent">{a.device === 'connected' ? t('Own device · connected') : t('Own device')}</Badge>
-                            </>
-                          )}
-                        </td>
-                        <td className="num">{a.objects ?? '—'}</td>
-                        <td className="st-muted" title={a.channels.map((c) => c.name || c.id).join(', ')}>
-                          {a.channels.length === 0 ? '—' : a.channels.length > 3 ? a.channels.length : a.channels.map((c) => c.name || c.id).join(', ')}
-                        </td>
-                        <td className="num">
-                          {a.url && (
-                            <button type="button" className="st-btn small ghost" data-tip={a.url} aria-label={t('Copy')} onClick={() => void navigator.clipboard?.writeText(a.url!).then(() => toast(t('Copied')))}>
-                              <Copy size={13} />
-                            </button>
-                          )}
-                        </td>
-                        <td className="num">
-                          <Switch checked={inCoreOf(a)} onChange={(v) => setInCore((m) => ({ ...m, [a.id]: v }))} label="" />
-                        </td>
-                      </tr>
-                      {fields.length > 0 && (
-                        <tr className="core-conn-own">
-                          <td colSpan={7}>
-                            {fields.map((f) => (
-                              <OwnFieldRow key={f.key} f={f} value={p.valueOf(a.id, f)} onChange={(v) => p.setField(a.id, f, v)} />
-                            ))}
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </Card>
-          {p.cards(apart)}
-        </>
-      )}
-
-      {shown === 'externes' && (
-        <>
-          <Card icon={<Cast size={16} />} title={t('MOS device')}>
-            <DeviceFields cur={cur} edit={edit} />
-          </Card>
-          {p.cards(p.placed('newsroom/protocol'))}
-          <Card icon={<Newspaper size={16} />} title={t('External newsroom system')}>
-            <NcsFields cur={cur} edit={edit} />
-          </Card>
-        </>
-      )}
-
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} leave={{ keeps: (to) => to.startsWith('/reglages/mos'), onDiscard: discard }} />
-    </>
-  );
-}
-
-/** MOS ID et ports d'un appareil. */
-function DeviceFields({ cur, edit }: { cur: MosSettings; edit: (x: Partial<MosSettings>) => void }) {
-  return (
-    <FieldGrid>
-      <Field label="MOS ID">
-        <input value={cur.mosId} onChange={(e) => edit({ mosId: e.target.value })} />
-      </Field>
-      <Field label={t('Lower port')} group>
-        <div className="core-limit">
-          <NumberField value={cur.lowerPort} min={1} max={65535} onChange={(v) => edit({ lowerPort: port(v) })} />
-        </div>
-      </Field>
-      <Field label={t('Upper port')} group>
-        <div className="core-limit">
-          <NumberField value={cur.upperPort} min={1} max={65535} onChange={(v) => edit({ upperPort: port(v) })} />
-        </div>
-      </Field>
-    </FieldGrid>
-  );
-}
-
-/** La rédaction externe : NCS ID, adresse, port. */
-function NcsFields({ cur, edit }: { cur: MosSettings; edit: (x: Partial<MosSettings>) => void }) {
-  return (
-    <FieldGrid>
-      <Field label="NCS ID">
-        <input value={cur.ncsId} placeholder={t('Automatic')} onChange={(e) => edit({ ncsId: e.target.value })} />
-      </Field>
-      <Field label={t('Address')}>
-        <input value={cur.ncsHost} placeholder="10.0.0.20" onChange={(e) => edit({ ncsHost: e.target.value })} />
-      </Field>
-      <Field label={t('Port')} group>
-        <div className="core-limit">
-          <NumberField value={cur.ncsPort} min={1} max={65535} onChange={(v) => edit({ ncsPort: port(v) })} />
-        </div>
-      </Field>
-    </FieldGrid>
-  );
-}
-
-interface AppMos {
-  inCore: boolean;
-  settings: MosSettings;
-  status: DevStatus;
-  runningOrders: number;
-  url: string | null;
-}
-
-/** Réglages › <plugin> › MOS : dans le MOS du Core ou non, et son appareil propre pour une autre
- *  rédaction. Ses sections `place: "app/mos"` suivent. */
-export function AppMosPage({ id, doc, setDoc }: { id: string; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
-  const [st, setSt] = useJsonState<AppMos | null>(null);
-  const [draft, setDraft] = useState<MosSettings | null>(null);
-  const [inCore, setInCore] = useState<boolean | null>(null);
-  const [saving, setSaving] = useState(false);
-  const e = useEdits(id, doc, setDoc);
-  useRepeat(`mos.${id}`, 3000, async (alive) => {
-    try {
-      const r = await api<AppMos>('GET', `/api/mos/apps/${id}`);
-      if (alive()) setSt(r);
-    } catch {
-      /* rien : l'onglet reste vide */
-    }
-  });
-  if (!st) return null;
-  const cur = draft ?? st.settings;
-  const edit = (x: Partial<MosSettings>) => setDraft({ ...cur, ...x });
-  const devDirty = !!draft && JSON.stringify(draft) !== JSON.stringify(st.settings);
-  const coreDirty = inCore !== null && inCore !== st.inCore;
-  const dirty = devDirty || coreDirty || e.dirty;
-  const discard = () => (setDraft(null), setInCore(null), e.discard());
-  const save = async () => {
-    setSaving(true);
-    try {
-      if (devDirty || coreDirty) {
-        const r = await api<AppMos>('PUT', `/api/mos/apps/${id}`, { ...(coreDirty ? { inCore } : {}), ...(devDirty ? { settings: draft } : {}) });
-        setSt(r);
-        setDraft(null);
-        setInCore(null);
-        if (r.status.error) toast(friendly(r.status.error), 'error');
-      }
-      if (e.dirty) await e.save();
-      else toast(t('Settings saved'));
-    } catch (err) {
-      toast(friendly(err), 'error');
-    }
-    setSaving(false);
-  };
-  const own = (doc?.sections ?? []).filter((s) => s.place === 'app/mos');
-  const url = st.url ? st.url.replace(/mosID=[^&]*/, `mosID=${encodeURIComponent(cur.mosId)}`) : null;
-  return (
-    <>
-      <Card icon={<Puzzle size={16} />} title="Strata Core">
-        <FieldGrid>
-          <Field label="" className="core-wide">
-            <Switch checked={inCore ?? st.inCore} onChange={setInCore} label={t('In the MOS of Strata Core')} />
-          </Field>
-        </FieldGrid>
-      </Card>
-      <Card icon={<Cast size={16} />} title={t('Own MOS device')} actions={<DevPill s={st.status} />}>
-        <FieldGrid>
-          <Field label="" className="core-wide">
-            <Switch checked={cur.enabled} onChange={(v) => edit({ enabled: v })} label={t('Enabled')} />
-          </Field>
-        </FieldGrid>
-        <DeviceFields cur={cur} edit={edit} />
-        {url && (
-          <FieldGrid>
-            <Field label={t('Plugin')} className="core-wide">
-              <div className="core-copyline">
-                <input readOnly value={url} />
-                <button type="button" className="st-btn small ghost" aria-label={t('Copy')} onClick={() => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')))}>
-                  <Copy size={13} />
-                </button>
-              </div>
-            </Field>
-          </FieldGrid>
-        )}
-      </Card>
-      <Card icon={<Newspaper size={16} />} title={t('External newsroom system')}>
-        <NcsFields cur={cur} edit={edit} />
-      </Card>
-      {own.flatMap((section) =>
-        section.cards.map((c, i) => {
-          const fields = c.fields.filter((f) => !f.space);
-          if (!fields.length) return null;
-          const Icon = sectionIcon(c.icon ?? section.icon);
-          return (
-            <Card key={`${section.id}.${i}`} icon={<Icon size={16} />} title={c.title}>
-              <FieldGrid>
-                {fields.map((f) => (
-                  <OwnFieldRow key={f.key} f={f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} />
-                ))}
-              </FieldGrid>
-            </Card>
-          );
-        }),
-      )}
       <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} />
     </>
   );

@@ -140,6 +140,24 @@ pub fn fetch(port: u16, path: &str) -> Option<Vec<AppObject>> {
     Some(a.objects.into_iter().filter(|o| !o.obj_id.trim().is_empty()).collect())
 }
 
+/// La clé que l'appli donne pour son plugin HTML5 (`GET <key>`, JSON `{"key": "…"}`), lu par une
+/// rédaction d'un autre serveur sans session ; `None` si elle ne répond pas.
+pub fn fetch_key(port: u16, path: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Key {
+        key: String,
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(2))).http_status_as_error(false).build().into();
+    let mut res = agent.get(&format!("http://127.0.0.1:{port}{path}")).call().ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let body = res.body_mut().with_config().limit(64 * 1024).read_to_vec().ok()?;
+    let k = serde_json::from_slice::<Key>(&body).ok()?.key;
+    // Glissée dans une adresse : rien qui la coupe.
+    (!k.is_empty() && k.len() <= 256 && k.chars().all(|c| c.is_ascii_alphanumeric() || "-_.~".contains(c))).then_some(k)
+}
+
 /// Un contenu de `mosPayload` qui se lit comme du XML : tel quel ; sinon, en texte.
 fn payload(p: &str) -> String {
     if roxmltree::Document::parse(&format!("<mosPayload>{p}</mosPayload>")).is_ok() {
@@ -198,6 +216,60 @@ pub fn list_all(objects: &[AppObject]) -> String {
     }
     out.push_str("</mosListAll>");
     out
+}
+
+/// Le schéma où se cherchent les objets (`generalSearch` : nom, groupe, description, objID).
+pub const SEARCH_SCHEMA: &str = "urn:strata:mos:search";
+/// Les objets rendus au plus par une recherche.
+const MAX_LIST: usize = 1000;
+
+/// Une recherche (`mosReqObjList`).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Query {
+    pub username: String,
+    pub query_id: String,
+    /// À partir de 1.
+    pub start: usize,
+    /// 0 : jusqu'au bout (1000 au plus).
+    pub end: usize,
+    pub general: String,
+}
+
+/// `<mosObjList>` : les objets dont le nom, le groupe, la description ou l'objID contiennent tous
+/// les mots cherchés, de `start` à `end`.
+pub fn obj_list(q: &Query, objects: &[AppObject]) -> String {
+    let words: Vec<String> = q.general.split_whitespace().map(str::to_lowercase).collect();
+    let found: Vec<&AppObject> = objects
+        .iter()
+        .filter(|o| {
+            let hay = format!("{} {} {} {}", o.obj_slug, o.obj_group.as_deref().unwrap_or(""), o.description.as_deref().unwrap_or(""), o.obj_id).to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .collect();
+    let start = q.start.max(1);
+    let end = if q.end == 0 { start + MAX_LIST - 1 } else { q.end.min(start + MAX_LIST - 1) };
+    let page: Vec<&AppObject> = found.iter().skip(start - 1).take(end.saturating_sub(start) + 1).copied().collect();
+    let (first, last) = if page.is_empty() { (0, 0) } else { (start, start + page.len() - 1) };
+    let mut out = format!(
+        "<mosObjList username=\"{}\"><queryID>{}</queryID><listReturnStart>{first}</listReturnStart><listReturnEnd>{last}</listReturnEnd><listReturnTotal>{}</listReturnTotal>",
+        esc(&q.username),
+        esc(&q.query_id),
+        found.len()
+    );
+    if page.is_empty() {
+        out.push_str("<listReturnStatus>no object found</listReturnStatus>");
+    }
+    out.push_str("<list>");
+    for o in page {
+        out.push_str(&mos_obj(o));
+    }
+    out.push_str("</list></mosObjList>");
+    out
+}
+
+/// `<mosListSearchableSchema>` : la recherche générale, dans les noms et descriptions.
+pub fn searchable_schema(username: &str) -> String {
+    format!("<mosListSearchableSchema username=\"{}\"><mosSchema>{SEARCH_SCHEMA}</mosSchema></mosListSearchableSchema>", esc(username))
 }
 
 #[cfg(test)]

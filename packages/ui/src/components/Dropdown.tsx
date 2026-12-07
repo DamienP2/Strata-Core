@@ -13,7 +13,7 @@ import { t } from '../i18n';
 export interface DropOption<T extends string = string> {
   value: T;
   label: ReactNode;
-  /** Group title, shown when it changes. */
+  /** Group title, shown when it changes (empty: a separator line). */
   group?: string;
   /** Small mono text on the right. */
   note?: string;
@@ -208,6 +208,7 @@ export function Dropdown<T extends string>({ value, options, onChange, title, pl
               return (
                 <div key={`${o.value}|${i}`}>
                   {head && <div className="st-dd-group">{head}</div>}
+                  {head === '' && i > 0 && <div className="st-dd-sep" />}
                   <div
                     data-i={i}
                     role="option"

@@ -1150,12 +1150,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-pick { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--text-3); font: inherit; font-size: var(--fs-12); cursor: pointer; }
 .core-pick:hover { color: var(--text); }
 .core-pick.on { background: var(--accent); border-color: transparent; color: #fff; }
-.core-conn-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
-.core-conn tr.has-own td { border-bottom: 0; }
-.core-conn-own td { padding: 0 8px 10px 31px; }
-.core-conn-own .st-field { flex-direction: row; align-items: center; gap: 12px; }
-.core-conn-own .st-field-label { flex: 0 0 auto; }
-.core-conn-own :is(.st-dd-btn, input, .st-num-field) { flex: 0 1 320px; width: 320px; max-width: 100%; }
 .core-list-row { display: grid; gap: 8px; align-items: center; }
 .core-list-row input { min-width: 0; }
 .core-list-row.head span { font-size: 11.5px; color: var(--text-3); }
@@ -1163,11 +1157,45 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 /* Une section de réglages qui est une page de l'appli. */
 .core-appframe { display: block; width: 100%; height: calc(100vh - 230px); min-height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 
-/* MOS : le nom d'un connecteur mène à son onglet MOS ; une adresse à copier. */
-.core-linkish { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
-.core-linkish:hover { text-decoration: underline; }
-.core-copyline { display: flex; gap: 6px; align-items: center; width: 100%; }
-.core-copyline input { flex: 1; min-width: 0; font-family: var(--st-mono, monospace); font-size: 12px; }
+/* Réglages › MOS : l'appareil du Core et sa rédaction côte à côte, puis une ligne par plugin. */
+.core-mos { display: flex; flex-direction: column; gap: 16px; max-width: 1100px; }
+.core-mos-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.core-mos-two .st-card-body { padding: 6px 16px; }
+.core-mos-fields { display: flex; flex-direction: column; }
+.core-mos-f { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); }
+.core-mos-f:first-child { border-top: 0; }
+.core-mos-f > span:first-child { font-size: 12.5px; color: var(--text-2); }
+.core-mos-f.off { opacity: 0.4; }
+.core-mos-f > input, .core-mos-f .st-dd-btn { width: 100%; height: var(--h-control); font-size: 13px; }
+.core-mono { font-family: var(--mono); font-size: 12.5px; }
+.core-mos-ports { display: flex; gap: 6px; min-width: 0; }
+.core-mos-ports input { width: 72px; min-width: 0; height: 30px; font-family: var(--mono); font-size: 12.5px; }
+.core-mos-ports input.core-mos-host { flex: 1; width: auto; max-width: 200px; }
+.core-mos-state { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 400; color: var(--text-2); white-space: nowrap; }
+.core-mos-mut { font-family: var(--mono); font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-mosl { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.core-mosl-hdr, .core-mosl-row { display: grid; grid-template-columns: 36px minmax(120px, 1fr) 232px 160px 228px 130px 32px; align-items: center; gap: 14px; padding: 0 14px; }
+.core-mosl-hdr { height: 36px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); }
+.core-mosl-row { min-height: 60px; border-top: 1px solid var(--line); }
+.core-mosl-hdr + .core-mosl-row { border-top: 0; }
+.core-mosl-row > input { width: 100%; height: 30px; }
+.core-mosl-name { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.core-mosl-name strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-mosl-name span { font-size: var(--fs-12); color: var(--text-3); }
+.core-mosl-row.off .core-mosl-name strong { color: var(--text-2); }
+.core-mosl-row .st-segmented button { padding: 4px 10px; font-size: var(--fs-12); }
+.core-mosl-sub { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 0 12px; font-size: 12.5px; color: var(--text-2); }
+.core-mosl-sub .st-dd-btn { width: auto; min-width: 220px; height: 30px; font-size: 12.5px; }
+.core-mosl-sub input { height: 30px; font-family: var(--mono); font-size: 12.5px; }
+.core-mosl-sub .core-mos-host { width: 150px; }
+.core-mosl-sub .core-mos-port { width: 70px; }
+.core-mosl-sub .core-mos-ncs { width: 130px; }
+@media (max-width: 1000px) {
+  .core-mos-two { grid-template-columns: 1fr; }
+  .core-mosl-hdr { display: none; }
+  .core-mosl-row { grid-template-columns: 36px 1fr auto; padding: 10px 14px; row-gap: 8px; }
+  .core-mosl-row > :nth-child(n + 3) { grid-column: 2 / -1; }
+}
 
 /* Réglages › Régies : la liste à gauche, la régie choisie à droite. */
 .core-rooms { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); min-height: 480px; overflow: hidden; }

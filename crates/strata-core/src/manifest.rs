@@ -133,6 +133,10 @@ pub struct MosDecl {
     /// Où la rédaction lui réserve une place (`POST`, JSON : l'objet à remplir, ou à retirer).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub create: Option<String>,
+    /// Où le Core lit la clé de son plugin HTML5 (`GET`, JSON `{"key": "…"}`) : ajoutée à
+    /// l'adresse du plugin donnée à une rédaction d'un autre serveur, qui l'ouvre sans session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// Un espace où l'appli écrit (`[[storage]]`).
@@ -292,6 +296,9 @@ impl AppManifest {
             if m.create.as_deref().is_some_and(|p| !valid_path(p)) {
                 return Err("[mos] create must be a path (/strata/mos/create)".into());
             }
+            if m.key.as_deref().is_some_and(|p| !valid_path(p)) {
+                return Err("[mos] key must be a path (/strata/mos/key)".into());
+            }
             if m.kind.len() > 24 || !m.kind.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
                 return Err("[mos] kind is a short lowercase word (cg, video, stream…)".into());
             }
@@ -433,6 +440,9 @@ core = ">=0.1, <1"
         assert!(AppManifest::parse(&text.replace("/strata/mos/objects", "strata/mos"), "t").is_err());
         assert!(AppManifest::parse(&text.replace("/mos/plugin", "/../x"), "t").is_err());
         assert!(AppManifest::parse(&text.replace("/mos/plugin", "/p?x=1"), "t").is_err());
+        let k = AppManifest::parse(&format!("{text}key = \"/strata/mos/key\"\n"), "t").unwrap().mos.unwrap();
+        assert_eq!(k.key.as_deref(), Some("/strata/mos/key"));
+        assert!(AppManifest::parse(&format!("{text}key = \"k\"\n"), "t").is_err());
     }
 
     #[test]

@@ -546,11 +546,23 @@ POST $STRATA_CORE_URL/api/health/alerts/app
 
 ## Le MOS (rédaction)
 
-Le Core est **l'appareil MOS** (2.8.5, profils 0 à 2) du serveur face à la rédaction (NRCS :
-Saga, iNews, ENPS, Octopus…) : il écoute les ports MOS, garde les conducteurs et répond à la
-rédaction. Les applis n'écoutent aucun port MOS : elles donnent leurs objets, lisent les
-conducteurs et disent l'état de leurs éléments. Réglages : *Réglages › Rédaction*
-(Connecteurs, Régies, Conducteurs, Protocole).
+Le Core est **l'appareil MOS** (2.8.5, profils 0 à 5 : connexion, objets, conducteurs, requête
+— `mosObjCreate`, `mosReqObjAction`, `mosReqObjList`, `mosReqSearchableSchema` —, `roReqAll` /
+`roStorySend`, `roItemCue` / `roCtrl`) du serveur face à la rédaction (NRCS : Strata Newsroom,
+Saga, iNews, ENPS, Octopus…) : il écoute les ports MOS (bas 10540, haut 10541, requête 10542),
+garde les conducteurs et répond à la rédaction. Les applis n'écoutent aucun port MOS : elles
+donnent leurs objets, lisent les conducteurs et disent l'état de leurs éléments. Réglages :
+*Réglages › Production › MOS*, une seule page :
+
+- **L'appareil du Core** (MOS ID, ports) et **sa rédaction** : Strata Newsroom de ce serveur
+  (elle s'annonce, ci-dessous), Strata Newsroom d'un serveur relié (choisie dans la liste, sans
+  rien saisir), ou une rédaction externe (adresse, port, NCS ID ; seules ses connexions sont
+  acceptées).
+- **Chaque appli qui déclare `[mos]`** : **partagée** (dans l'appareil du Core, par défaut),
+  **dédiée** (son propre appareil : son MOS ID, ses ports, sa rédaction, au même choix) ou
+  **désactivée**. L'appareil du Core écoute dès qu'une appli y est. Les réglages d'avant (« dans
+  le MOS du Core », « appareil propre ») sont repris : dans le MOS du Core allumé → partagée ;
+  sinon appareil propre allumé → dédiée ; sinon désactivée (`<données>/mos/modes.json`).
 
 ```toml
 [mos]
@@ -559,9 +571,10 @@ plugin = "/mos/plugin"            # facultatif : sa page de plugin HTML5 pour la
 kind = "cg"                       # facultatif : ce qu'elle fournit (cg, video, audio, record, stream…)
 channels = "/strata/mos/channels" # facultatif : ses canaux (sorties, enregistreurs, programmes)
 create = "/strata/mos/create"     # facultatif : où la rédaction lui réserve une place (un objet à remplir)
+key = "/strata/mos/key"           # facultatif : la clé de son plugin HTML5 (ci-dessous)
 ```
 
-**Ses objets.** À chaque `mosReqAll` / `mosReqObj` de la rédaction, le Core appelle
+**Ses objets.** À chaque `mosReqAll` / `mosReqObj` / `mosReqObjList` de la rédaction, le Core appelle
 `GET http://127.0.0.1:<port><objects>` chez chaque appli active en marche (2 s au plus) et
 rassemble les réponses :
 
@@ -584,10 +597,18 @@ rassemble les réponses :
   les donne dans `<objPaths>` (`objProxyPath`, `techDescription` `MP4` et `JPEG`).
 - `ready: false` : une place réservée, pas encore remplie (`objAir` `NOT READY`).
 
+- `mosReqObjList` (port de requête) : `generalSearch` cherche tous ses mots dans le nom, le groupe,
+  la description et l'`objID` ; réponse `mosObjList` de `listReturnStart` à `listReturnEnd` (1000
+  au plus). `mosReqSearchableSchema` : `urn:strata:mos:search`.
+
 **Le plugin.** La page `plugin` est celle que la rédaction ouvre dans son éditeur (plugin HTML5
 MOS) : elle fabrique les éléments de l'appli (`mosItemReplace`, glisser-déposer…). Le Core en
-montre l'adresse complète (`https://graphics.<serveur>/mos/plugin`) dans ses réglages, à donner
-à la rédaction.
+copie l'adresse complète (`https://graphics.<serveur>/mos/plugin`, avec `?mosID=` pour un
+appareil dédié) depuis ses réglages, à donner à la rédaction. Ouverte par une rédaction d'un
+autre site (externe, ou Strata Newsroom d'un serveur relié), la page n'a pas de session : avec
+`key`, le Core lit `GET http://127.0.0.1:<port><key>` → `{"key": "…"}` (une clé de lecture que
+l'appli garde ; lettres, chiffres, `-_.~`) et l'ajoute à l'adresse (`&key=…`). L'appli doit
+laisser passer cette page et ses lectures sans session (`[relay] public`).
 
 **Les conducteurs.** Depuis la machine (sans session) :
 
@@ -607,13 +628,11 @@ GET $STRATA_CORE_URL/api/mos/running-orders
   répond le tout, ou `{"rev": 42, "unchanged": true}` : on la relance aussitôt (attente longue).
 - Tous les éléments sont donnés, ceux des autres appareils aussi : l'appli garde les siens
   (`mosId` égal à `mosId` de la réponse, ou son préfixe dans `objId`, ou son schéma).
-- Avec `X-Strata-App` : les conducteurs du Core si l'appli est dans son MOS (*MOS › Connecteurs*,
-  oui par défaut), et ceux de **son appareil propre** (*Réglages › <appli> › MOS* : son MOS ID,
-  ses ports, sa rédaction externe), d'id `@<appli>/<roID>`, leurs éléments à son MOS ID donnés
-  au `mosId` de la réponse. `enabled` : l'un ou l'autre est allumé. L'état d'un élément d'un de
-  ces conducteurs (`roId` `@<appli>/…`) part vers la rédaction de cet appareil. Le plugin HTML5
-  ouvert par une autre rédaction reçoit `?mosID=<son MOS ID>` à son adresse (`GET
-  /api/mos/apps/<appli>`, `url`).
+- Avec `X-Strata-App`, selon son mode : partagée, les conducteurs du Core ; dédiée, ceux de **son
+  appareil**, d'id `@<appli>/<roID>`, leurs éléments à son MOS ID donnés au `mosId` de la
+  réponse (celui du Core) ; désactivée, aucun (`enabled` faux). `enabled` : l'appareil qui la
+  sert écoute. L'état d'un élément d'un conducteur `@<appli>/…` part vers la rédaction de son
+  appareil. Le plugin HTML5 d'un appareil dédié reçoit `?mosID=<son MOS ID>` à son adresse.
 - `payload` : le XML intérieur de `mosPayload` ; `xml` : l'élément `<item>` complet tel que la
   rédaction l'a envoyé (l'appli y lit ce qu'elle veut).
 - Les conducteurs sont gardés dans `<données du Core>/mos/` et survivent aux redémarrages ;
@@ -640,8 +659,9 @@ POST $STRATA_CORE_URL/api/mos/stat
   rédaction a reçu — l'appli peut donc redire ses états sans compter (à chaque conducteur lu).
 - L'appli dit `READY` / `NOT READY` pour chaque élément d'un conducteur reçu, `PLAY` / `STOP`
   quand un élément passe à l'antenne ou en sort.
-- L'état va à la rédaction des réglages (« Adresse de la rédaction ») ; sans elle, à la
-  rédaction de ce serveur qui s'est annoncée (ci-dessous).
+- L'état va à la rédaction de l'appareil : l'externe des réglages, la Newsroom de ce serveur qui
+  s'est annoncée (ci-dessous), ou celle d'un serveur relié (son adresse, son port haut et son
+  NCS ID, connus par le battement du cluster).
 
 **Pour une rédaction de ce serveur** (Strata Newsroom), depuis la machine :
 
@@ -652,18 +672,27 @@ POST $STRATA_CORE_URL/api/mos/ncs
 ```
 
 Elle dit où elle écoute (son port haut, sur cette machine) : l'état des éléments lui est envoyé
-tant qu'elle le redit (toutes les 30 s ; oubliée après 2 min). `reporting` : faux si les réglages
-nomment une autre rédaction.
+tant qu'elle le redit (toutes les 30 s ; oubliée après 2 min). `reporting` : faux si l'appareil
+du Core suit une autre rédaction. Le Core la dit aussi aux serveurs reliés (battement du cluster),
+qui peuvent la choisir.
 
 ```
 GET $STRATA_CORE_URL/api/mos/device?at=<X-Forwarded-Host de la requête de la personne>
-→ {"enabled": true, "mosId": "strata.mos", "lowerPort": 10540, "upperPort": 10541,
+→ {"enabled": true, "mosId": "strata.mos", "lowerPort": 10540, "upperPort": 10541, "queryPort": 10542,
    "plugins": [{"id": "graphics", "name": "Strata Graphics", "icon": "layers",
-                "url": "https://graphics.strata01.regie.fr/mos/plugin", "running": true}]}
+                "url": "https://graphics.strata01.regie.fr/mos/plugin", "running": true}],
+   "followers": [{"name": "Strata Core · srv-a", "mosId": "srv-a.mos", "host": "srv-a.regie.fr",
+                  "lowerPort": 10540, "upperPort": 10541, "server": "3f2a…", "serverName": "srv-a",
+                  "plugins": [{"id": "graphics", "name": "Strata Graphics", "icon": "layers", "running": true,
+                               "url": "https://graphics.srv-a.regie.fr/mos/plugin?mosID=srv-a.mos&key=…"}]}]}
 ```
 
-La rédaction parle MOS au Core comme à tout appareil (127.0.0.1, ports donnés) ; `plugins` : les
-plugins HTML5 des applis (`[mos] plugin`), à l'adresse où la personne les ouvre (`at`).
+La rédaction parle MOS au Core comme à tout appareil (127.0.0.1, ports donnés) ; `enabled` : faux
+si l'appareil du Core est coupé ou suit une autre rédaction ; `plugins` : les plugins HTML5 des
+applis partagées (`[mos] plugin`), à l'adresse où la personne les ouvre (`at`). `followers` : les
+autres appareils qui la suivent, à qui elle envoie aussi ses conducteurs et dont elle accepte
+les connexions — les appareils dédiés de ce serveur (`127.0.0.1`), et ceux des serveurs reliés
+(leur adresse ; leurs plugins HTML5 avec leur clé).
 
 `connectors` : toutes les applis qui ont un `[mos]`, objets ou non —
 `{"id": "graphics", "name": "Strata Graphics", "icon": "layers", "kind": "cg", "running": true,
@@ -895,15 +924,14 @@ l'ont choisi (elle lit leurs réglages) et refuse de le supprimer. Un champ avec
 `space` est montré avec cet espace dans Stockage (la conservation), pas dans sa section.
 
 Une section avec `place` n'est pas un onglet de l'appli : le Core la montre ailleurs, avec ce que
-les autres règlent sur le même sujet. `"newsroom/connectors"` : *Production › MOS › Connecteurs*
-(sur la ligne de l'appli si elle a un `[mos]`, sinon dans ses cartes) ; `"newsroom/protocol"` :
-*MOS › Externes* ; `"newsroom/rooms"` : *Production › Régies* (la page réunit les champs `sets` de
+les autres règlent sur le même sujet. `"newsroom/connectors"` et `"newsroom/protocol"` :
+*Production › MOS*, en cartes sous la liste ; `"newsroom/rooms"` : *Production › Régies* (la page réunit les champs `sets` de
 tous les plugins par nom de régie : players, recorders et sorties ; une option peut dire son `kind`,
 `player`, `recorder`, `graphics` ou `output`, sinon celui du canal MOS ou du type de l'appli ; chaque
 plugin reçoit toutes les régies, vides comprises ; un plugin met ses voies MOS dans ses options avec
 pour `value` l'identifiant du canal MOS : le Core en recopie l'appartenance chez Newsroom,
-`<plugin>/<voie>`) ; `"app/mos"` : l'onglet MOS de
-l'appli (avec son appareil propre). Les valeurs
+`<plugin>/<voie>`) ; `"app/mos"` : *Production › MOS*, sous la liste (le nom de l'appli devant le
+titre de la carte). Les valeurs
 restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 
