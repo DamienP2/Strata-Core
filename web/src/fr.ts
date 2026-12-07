@@ -2132,4 +2132,10 @@ export const fr: Record<string, string> = {
   '{n} plugins': '{n} plugins',
   'Log of {app}': 'Journal de {app}',
   'Turn it off first': 'Désactivez-le d’abord',
+  // Lot D
+  'A plugin that no longer runs': 'Un plugin qui ne tourne plus',
+  Crashes: 'Plantages',
+  'Running for': 'En marche depuis',
+  Domains: 'Domaines',
+  'Allowed e-mail': 'E-mail autorisés',
 };

@@ -1,10 +1,12 @@
-// Réglages › Santé › SNMP : l'agent (lecture seule, v2c) que la supervision interroge, les
-// destinations des traps, la MIB, et ce que l'agent répond maintenant.
+// Réglages › Surveillance › SNMP : l'agent (lecture seule, v2c) que la supervision interroge, les
+// machines autorisées, les destinations des traps, la MIB, et ce que l'agent répond maintenant.
 import { useEffect, useState } from 'react';
-import { Download, ListTree, Network } from 'lucide-react';
-import { Badge, Card, Field, FieldGrid, InfoTip, NumberField, PageHead, SaveBar, Switch, t, tn, toast } from '@strata/ui';
+import { BellRing, Download, ListTree, Network, Send, ShieldCheck } from 'lucide-react';
+import { Dot, Field, NumberField, SaveBar, Switch, t, tn, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
+import { PageHero } from '../PageHero';
+import { Bento, Tile } from '../Bento';
 
 interface Settings {
   enabled: boolean;
@@ -43,7 +45,13 @@ export function SnmpPage() {
   useEffect(() => {
     void read(true);
   }, []);
-  if (!st || !draft) return <PageHead title="SNMP" />;
+  const icon = <BellRing size={26} />;
+  const mib = (
+    <a className="st-btn primary" href="/api/health/snmp/mib" download>
+      <Download size={14} /> STRATA-CORE-MIB
+    </a>
+  );
+  if (!st || !draft) return <PageHero icon={icon} title={t('Alerts')} actions={mib} />;
   const dirty = JSON.stringify(draft) !== JSON.stringify(st.settings);
   const edit = (p: Partial<Settings>) => setDraft({ ...draft, ...p });
   const save = async () => {
@@ -60,72 +68,70 @@ export function SnmpPage() {
     }
     setSaving(false);
   };
-  const status = st.error ? <Badge tone="bad">{t('Not listening')}</Badge> : st.listening ? <Badge tone="ok">{t('Listening on UDP {port}', { port: st.listening.split(':').pop() ?? '' })}</Badge> : <Badge>{t('Off')}</Badge>;
+  const status = st.error ? (
+    <span className="mon-state">
+      <Dot tone="bad" />
+      {t('Not listening')}
+    </span>
+  ) : st.listening ? (
+    <span className="mon-state">
+      <Dot tone="ok" />
+      UDP {st.listening.split(':').pop() ?? ''}
+    </span>
+  ) : (
+    <span className="mon-state">
+      <Dot />
+      {t('Off')}
+    </span>
+  );
   return (
     <>
-      <PageHead title="SNMP" sub={t('Read only, SNMP v2c')}>
-        <a className="st-btn" href="/api/health/snmp/mib" download>
-          <Download size={14} /> STRATA-CORE-MIB
-        </a>
-      </PageHead>
-
-      <Card icon={<Network size={16} />} title={t('Agent')} actions={status}>
-        <div className="core-clock-form">
-          {st.error && <p className="core-warn">{friendly(st.error)}</p>}
-          <Switch checked={draft.enabled} onChange={(v) => edit({ enabled: v })} label={t('Answer the supervision')} />
-          {draft.enabled && (
+      <PageHero icon={icon} title={t('Alerts')} actions={mib} />
+      <Bento>
+        <Tile
+          icon={<Network size={15} />}
+          title={t('Agent')}
+          span={2}
+          right={
             <>
-          <FieldGrid>
+              {status}
+              <Switch checked={draft.enabled} onChange={(v) => edit({ enabled: v })} title={t('Answer the supervision')} />
+            </>
+          }
+        >
+          {st.error && <p className="core-warn">{friendly(st.error)}</p>}
+          <div className="mon-two">
             <Field label={t('Community')}>
               <input type="password" value={draft.community} autoComplete="new-password" onChange={(e) => edit({ community: e.target.value })} />
             </Field>
             <Field label={t('UDP port')} group>
               <NumberField value={draft.port} min={1} max={65535} onChange={(v) => edit({ port: Math.round(v) })} />
             </Field>
-          </FieldGrid>
-          <FieldGrid two>
-            <Field
-              label={
-                <>
-                  {t('Allowed machines')} <InfoTip text={t('One per line: 10.0.0.5 or 10.0.0.0/24; empty: all')} />
-                </>
-              }
-            >
-              <textarea rows={3} className="st-mono" value={lines(draft.allowed)} onChange={(e) => edit({ allowed: split(e.target.value) })} />
-            </Field>
-            <Field
-              label={
-                <>
-                  {t('Trap destinations')} <InfoTip text={t('One per line: 10.0.0.9 or 10.0.0.9:162')} />
-                </>
-              }
-            >
-              <textarea rows={3} className="st-mono" value={lines(draft.traps)} onChange={(e) => edit({ traps: split(e.target.value) })} />
-            </Field>
-          </FieldGrid>
-          <FieldGrid two>
             <Field label={t('Contact')}>
               <input value={draft.contact} placeholder="technique@exemple.fr" onChange={(e) => edit({ contact: e.target.value })} />
             </Field>
             <Field label={t('Location')}>
               <input value={draft.location} placeholder={t('Control room A, rack 3')} onChange={(e) => edit({ location: e.target.value })} />
             </Field>
-          </FieldGrid>
-            </>
-          )}
-        </div>
-      </Card>
-
-      {/* Un outil de contrôle, pas un réglage : replié. */}
-      <details className="core-fold">
-        <summary>
-          <ListTree size={15} /> {t('What the agent answers')}{' '}
-          <span className="st-muted">
-            {tn(st.walk.length, '{n} value', '{n} values')} · {st.root}
-          </span>
-        </summary>
-        <div className="core-fold-body">
-          <table className="core-table">
+          </div>
+        </Tile>
+        <Tile icon={<ShieldCheck size={15} />} title={t('Allowed machines')}>
+          <textarea className="st-mono mon-area" aria-label={t('Allowed machines')} placeholder={'10.0.0.5\n10.0.0.0/24'} value={lines(draft.allowed)} onChange={(e) => edit({ allowed: split(e.target.value) })} />
+        </Tile>
+        <Tile icon={<Send size={15} />} title={t('Trap destinations')}>
+          <textarea className="st-mono mon-area" aria-label={t('Trap destinations')} placeholder="10.0.0.9:162" value={lines(draft.traps)} onChange={(e) => edit({ traps: split(e.target.value) })} />
+        </Tile>
+        <Tile
+          icon={<ListTree size={15} />}
+          title={t('What the agent answers')}
+          span={4}
+          right={
+            <span className="mon-w">
+              {tn(st.walk.length, '{n} value', '{n} values')} · <span className="st-mono">{st.root}</span>
+            </span>
+          }
+        >
+          <table className="mon-walk">
             <tbody>
               {st.walk.map((w) => (
                 <tr key={w.oid}>
@@ -136,8 +142,8 @@ export function SnmpPage() {
               ))}
             </tbody>
           </table>
-        </div>
-      </details>
+        </Tile>
+      </Bento>
       <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setDraft(st.settings)} />
     </>
   );

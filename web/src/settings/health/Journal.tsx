@@ -1,11 +1,13 @@
-// Réglages › Santé › Journal : plantages, erreurs et avertissements du dernier jour regroupés,
-// le journal du Core et des applis (30 jours), l'export pour le support.
+// Réglages › Surveillance › Journal : plantages, erreurs et avertissements du dernier jour regroupés,
+// le journal du Core et des plugins (30 jours), l'export pour le support.
 import { plainName } from '../../icons';
 import { useEffect, useRef, useState } from 'react';
-import { Download, ListTree, Search, TriangleAlert } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, Kpi, PageHead, Segmented, formatDateTime, formatDuration, t, timeAgo, toast, type DropOption } from '@strata/ui';
+import { ChevronDown, ChevronRight, CircleAlert, Download, ListTree, ScrollText, Search, Server, TriangleAlert, Zap } from 'lucide-react';
+import { Badge, Dot, Dropdown, Segmented, formatDateTime, formatDuration, t, timeAgo, toast, type DropOption } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
+import { PageHero } from '../PageHero';
+import { Bento, Tile } from '../Bento';
 
 interface Crash {
   at: number;
@@ -51,7 +53,7 @@ interface Line {
   fields?: string;
 }
 
-const CATS: Record<string, string> = { server: 'Server', hardware: 'Hardware', apps: 'Apps', users: 'People', updates: 'Updates', app: 'App' };
+const CATS: Record<string, string> = { server: 'Server', hardware: 'Hardware', apps: 'Plugins', users: 'People', updates: 'Updates', app: 'Plugin' };
 const LEVEL_TONE: Record<string, 'bad' | 'warn' | undefined> = { CRASH: 'bad', ERROR: 'bad', WARN: 'warn' };
 const LEVEL_TEXT: Record<string, string> = { CRASH: 'Crash', ERROR: 'Error', WARN: 'Warning', INFO: 'Info' };
 
@@ -61,21 +63,32 @@ function crashTitle(c: Crash, names: Record<string, string>) {
   return t('The Core crashed: {message}', { message: c.message });
 }
 
+/** Le niveau d'une ligne : sa pastille et son nom. */
+function Level({ level }: { level: string }) {
+  return (
+    <span className="mon-lvl">
+      <Dot tone={LEVEL_TONE[level]} />
+      {t(LEVEL_TEXT[level] ?? level)}
+    </span>
+  );
+}
+
 function IncidentRow({ i, names }: { i: Incident; names: Record<string, string> }) {
   const [open, setOpen] = useState(false);
   const where = i.cat === 'app' ? (names[i.app] ?? i.app) : t(CATS[i.cat] ?? i.cat);
   const title = i.crash ? crashTitle(i.crash, names) : i.title;
   const more = i.crash ? i.crash.backtrace || (i.crash.log ?? []).join('\n') : '';
   return (
-    <div className="core-incident">
-      <button type="button" className="core-incident-head" onClick={() => more && setOpen((o) => !o)}>
-        <Badge tone={LEVEL_TONE[i.level]}>{t(LEVEL_TEXT[i.level])}</Badge>
-        <span className="core-incident-title">{title}</span>
-        <span className="st-muted">{where}</span>
-        <span className="st-muted core-incident-when">{i.count > 1 ? t('{n} times, last {when}', { n: i.count, when: timeAgo(i.last) }) : timeAgo(i.last)}</span>
+    <div className="mon-inc">
+      <button type="button" className="mon-inc-head" aria-expanded={more ? open : undefined} onClick={() => more && setOpen((o) => !o)}>
+        <span className="mon-chev">{more && (open ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}</span>
+        <Level level={i.level} />
+        <span className="mon-t">{title}</span>
+        <span className="mon-where">{where}</span>
+        <span className="mon-w">{i.count > 1 ? t('{n} times, last {when}', { n: i.count, when: timeAgo(i.last) }) : timeAgo(i.last)}</span>
       </button>
-      {i.detail && <div className="st-mono st-muted core-incident-detail">{i.detail}</div>}
-      {open && more && <pre className="core-pre">{more}</pre>}
+      {i.detail && <div className="st-mono mon-inc-more mon-detail">{i.detail}</div>}
+      {open && more && <pre className="core-pre mon-inc-more">{more}</pre>}
     </div>
   );
 }
@@ -155,83 +168,115 @@ export function JournalPage() {
   ];
   const where = (l: Line) => (l.cat === 'app' ? (names[l.target] ?? l.target) : t(CATS[l.cat] ?? l.cat));
 
+  const filters = (
+    <div className="mon-filters">
+      <Segmented<'info' | 'warn' | 'error'>
+        value={level}
+        options={[
+          { value: 'error', label: t('Errors') },
+          { value: 'warn', label: t('Warnings') },
+          { value: 'info', label: t('Everything') },
+        ]}
+        onChange={setLevel}
+      />
+      <Dropdown className="mon-drop" value={cat} options={catOptions} onChange={setCat} />
+      <Segmented<string>
+        value={days}
+        options={[
+          { value: '1', label: t('24 h') },
+          { value: '7', label: t('7 days') },
+          { value: '30', label: t('30 days') },
+        ]}
+        onChange={setDays}
+      />
+      <label className="st-search mon-search">
+        <Search size={14} />
+        <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
+      </label>
+    </div>
+  );
+
   return (
     <>
-      <PageHead title={t('Journal')} sub={sum ? `Core ${sum.version} · ${t('running for {time}', { time: formatDuration(sum.uptimeSecs) })}` : undefined}>
-        <a className="st-btn" href="/api/health/export" download>
-          <Download size={14} /> {t('Export for the support')}
-        </a>
-      </PageHead>
-
-      {sum && (
-        <div className="st-kpis core-kpis">
-          <Kpi label={t('Crashes (30 days)')} value={sum.crashes} detail={sum.lastCrash ? t('last {when}', { when: timeAgo(sum.lastCrash) }) : t('none')} />
-          <Kpi label={t('Errors (24 h)')} value={sum.errors} />
-          <Kpi label={t('Warnings (24 h)')} value={sum.warnings} />
-        </div>
-      )}
-
-      <Card icon={<TriangleAlert size={16} />} title={t('Incidents')}>
-        {!sum || sum.incidents.length === 0 ? (
-          <Empty text={t('Nothing to report')} />
-        ) : (
-          <div className="core-incidents">
-            {sum.incidents.map((i, k) => (
-              <IncidentRow key={k} i={i} names={names} />
-            ))}
+      <PageHero
+        icon={<ScrollText size={26} />}
+        title={t('Journal')}
+        actions={
+          <a className="st-btn primary" href="/api/health/export" download>
+            <Download size={14} /> {t('Export for the support')}
+          </a>
+        }
+      />
+      <Bento>
+        <Tile icon={<Zap size={15} />} title={t('Crashes')}>
+          <div className="mon-kpi">{sum?.crashes ?? '—'}</div>
+          <div className="mon-sub">
+            {t('30 days')}
+            {sum?.lastCrash ? ` · ${t('last {when}', { when: timeAgo(sum.lastCrash) })}` : ''}
           </div>
-        )}
-      </Card>
-
-      <Card icon={<ListTree size={16} />} title={t('Journal')}>
-        <div className="core-filters">
-          <Segmented<'info' | 'warn' | 'error'>
-            value={level}
-            options={[
-              { value: 'error', label: t('Errors') },
-              { value: 'warn', label: t('Warnings') },
-              { value: 'info', label: t('Everything') },
-            ]}
-            onChange={setLevel}
-          />
-          <Dropdown className="core-filter-drop" value={cat} options={catOptions} onChange={setCat} />
-          <Segmented<string>
-            value={days}
-            options={[
-              { value: '1', label: t('24 h') },
-              { value: '7', label: t('7 days') },
-              { value: '30', label: t('30 days') },
-            ]}
-            onChange={setDays}
-          />
-          <label className="core-search">
-            <Search size={14} />
-            <input value={q} placeholder={t('Search')} onChange={(e) => setQ(e.target.value)} />
-          </label>
-        </div>
-        {lines.length === 0 ? (
-          <Empty text={t('No line')} />
-        ) : (
-          <div className="core-journal">
-            {lines.map((l, i) => (
-              <div key={i} className={`core-jline ${l.level.toLowerCase()}`}>
-                <span className="st-mono st-muted">{formatDateTime(l.at)}</span>
-                <span className="core-jlevel">{t(LEVEL_TEXT[l.level] ?? l.level)}</span>
-                <span className="st-muted">{where(l)}</span>
-                <span className="core-jmsg">
-                  {l.msg}
-                  {l.fields && <span className="st-muted st-mono"> {l.fields}</span>}
-                </span>
-              </div>
-            ))}
+        </Tile>
+        <Tile icon={<CircleAlert size={15} />} title={t('Errors')}>
+          <div className="mon-kpi">{sum?.errors ?? '—'}</div>
+          <div className="mon-sub">{t('24 h')}</div>
+        </Tile>
+        <Tile icon={<TriangleAlert size={15} />} title={t('Warnings')}>
+          <div className="mon-kpi">{sum?.warnings ?? '—'}</div>
+          <div className="mon-sub">{t('24 h')}</div>
+        </Tile>
+        <Tile icon={<Server size={15} />} title="Core">
+          <div className="mon-kv">
+            <span>{t('Version')}</span>
+            <span className="st-mono">{sum?.version ?? '—'}</span>
           </div>
-        )}
-        {more && (
-          <button type="button" className="st-btn small" disabled={loading} onClick={() => void loadMore()}>
-            {t('Older lines')}
-          </button>
-        )}
-      </Card>
+          <div className="mon-kv">
+            <span>{t('Running for')}</span>
+            <span>{sum ? formatDuration(sum.uptimeSecs) : '—'}</span>
+          </div>
+        </Tile>
+        <Tile icon={<TriangleAlert size={15} />} title={t('Incidents')} span={4} right={<Badge>{sum?.incidents.length ?? 0}</Badge>}>
+          {!sum || sum.incidents.length === 0 ? (
+            <div className="mon-none">{t('Nothing to report')}</div>
+          ) : (
+            <div className="mon-incs">
+              {sum.incidents.map((i, k) => (
+                <IncidentRow key={k} i={i} names={names} />
+              ))}
+            </div>
+          )}
+        </Tile>
+        <Tile icon={<ListTree size={15} />} title={t('Journal')} span={4} className="mon-jtile" right={filters}>
+          {lines.length === 0 ? (
+            <div className="mon-none">{t('No line')}</div>
+          ) : (
+            <div className="mon-journal">
+              <table className="mon-jt">
+                <tbody>
+                  {lines.map((l, i) => (
+                    <tr key={i}>
+                      <td className="st-mono mon-tm">{formatDateTime(l.at)}</td>
+                      <td className="mon-lv">
+                        <Level level={l.level} />
+                      </td>
+                      <td className="mon-wh">{where(l)}</td>
+                      <td>
+                        {l.msg}
+                        {l.fields && <span className="st-mono mon-fields"> {l.fields}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {more && (
+            <div>
+              <button type="button" className="st-btn small" disabled={loading} onClick={() => void loadMore()}>
+                {t('Older lines')}
+              </button>
+            </div>
+          )}
+        </Tile>
+      </Bento>
     </>
   );
 }

@@ -1,10 +1,13 @@
-// Réglages › Personnes › Annuaire : la connexion par l'annuaire de l'entreprise (OpenID Connect).
+// Réglages › Accès › Annuaire : la connexion par l'annuaire de l'entreprise (OpenID Connect), puis qui
+// elle laisse entrer : administrateurs, domaines, groupes, comptes locaux ; en bento.
 import { useEffect, useState } from 'react';
-import { Copy, KeyRound, Send, ShieldCheck } from 'lucide-react';
-import { Card, Dropdown, Field, FieldGrid, PageHead, SaveBar, Segmented, Switch, t, tn, toast } from '@strata/ui';
+import { AtSign, Copy, KeyRound, LockKeyhole, Send, ShieldCheck, Users as UsersIcon } from 'lucide-react';
+import { Dot, Dropdown, Field, SaveBar, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { TagInput } from './TagInput';
+import { PageHero } from './PageHero';
+import { Bento, Tile } from './Bento';
 
 type LocalAccounts = 'none' | 'adminOnly' | 'all';
 
@@ -49,7 +52,8 @@ export function Directory() {
       })
       .catch((e) => toast(friendly(e), 'error'));
   }, []);
-  if (!saved || !sso) return null;
+  const icon = <KeyRound size={26} />;
+  if (!saved || !sso) return <PageHero icon={icon} title={t('Directory')} />;
 
   const set = <K extends keyof Sso>(k: K, v: Sso[K]) => setSso({ ...sso, [k]: v });
   const dirty = JSON.stringify(sso) !== JSON.stringify(saved.sso);
@@ -86,62 +90,82 @@ export function Directory() {
 
   return (
     <>
-      <PageHead title={t('Directory')} sub={saved.sso.enabled ? `OpenID Connect · ${saved.buttonName}` : t('Off')} />
-      <Card icon={<KeyRound size={16} />} title="OpenID Connect">
-        <Switch checked={sso.enabled} onChange={(v) => set('enabled', v)} label={t('Sign in with the directory')} />
-        <FieldGrid two>
-          <Field label={t('Provider')} group>
-            <Dropdown value={sso.provider} onChange={(v) => set('provider', v)} options={PROVIDERS.map((p) => ({ ...p, label: p.value === 'other' ? t('Other') : p.label }))} />
-          </Field>
-          <Field label={t('Issuer')}>
-            <input value={sso.issuer} placeholder="https://" spellCheck={false} onChange={(e) => set('issuer', e.target.value)} />
-          </Field>
-          <Field label={t('Client id')}>
-            <input value={sso.clientId} spellCheck={false} onChange={(e) => set('clientId', e.target.value)} />
-          </Field>
-          <Field label={t('Client secret')}>
-            <input type="password" value={sso.clientSecret} autoComplete="off" onChange={(e) => set('clientSecret', e.target.value)} />
-          </Field>
-        </FieldGrid>
-        <Field label={t('Redirect address')} group>
-          <div className="core-copy">
-            <input value={saved.redirectUri} readOnly />
-            <button type="button" className="st-btn" onClick={() => void copy()}>
-              <Copy size={14} /> {t('Copy')}
-            </button>
-          </div>
-        </Field>
-        <div className="st-row">
-          <button type="button" className="st-btn" disabled={!sso.issuer.trim() || testing} onClick={() => void test()}>
+      <PageHero
+        icon={icon}
+        title={t('Directory')}
+        actions={
+          <button type="button" className="st-btn primary" disabled={!sso.issuer.trim() || testing} onClick={() => void test()}>
             <Send size={14} /> {t('Test')}
           </button>
-        </div>
-      </Card>
-      <Card icon={<ShieldCheck size={16} />} title={t('Access')}>
-        <FieldGrid two>
-          <Field label={t('Server administrators: directory groups')} group>
+        }
+      />
+      <Bento>
+        <Tile
+          icon={<KeyRound size={15} />}
+          title="OpenID Connect"
+          span={4}
+          right={
+            <>
+              <span className="mon-state">
+                <Dot tone={saved.sso.enabled ? 'ok' : undefined} />
+                {saved.sso.enabled ? t('Enabled') : t('Off')}
+              </span>
+              <Switch checked={sso.enabled} onChange={(v) => set('enabled', v)} title={t('Sign in with the directory')} />
+            </>
+          }
+        >
+          <div className="dir-oidc">
+            <Field label={t('Provider')} group>
+              <Dropdown value={sso.provider} onChange={(v) => set('provider', v)} options={PROVIDERS.map((p) => ({ ...p, label: p.value === 'other' ? t('Other') : p.label }))} />
+            </Field>
+            <Field label={t('Issuer')} className="dir-2">
+              <input className="st-mono" value={sso.issuer} placeholder="https://" spellCheck={false} onChange={(e) => set('issuer', e.target.value)} />
+            </Field>
+            <Field label={t('Client id')}>
+              <input className="st-mono" value={sso.clientId} spellCheck={false} onChange={(e) => set('clientId', e.target.value)} />
+            </Field>
+            <Field label={t('Client secret')}>
+              <input type="password" value={sso.clientSecret} autoComplete="off" onChange={(e) => set('clientSecret', e.target.value)} />
+            </Field>
+            <Field label={t('Redirect address')} group className="dir-3">
+              <div className="core-copy">
+                <input className="st-mono" value={saved.redirectUri} readOnly aria-label={t('Redirect address')} />
+                <button type="button" className="st-btn" onClick={() => void copy()}>
+                  <Copy size={14} /> {t('Copy')}
+                </button>
+              </div>
+            </Field>
+          </div>
+        </Tile>
+        <Tile icon={<ShieldCheck size={15} />} title={t('Administrators')}>
+          <Field label={t('Directory groups')} group>
             <TagInput value={sso.adminGroups} onChange={(v) => set('adminGroups', v)} placeholder="/it-admins" />
           </Field>
-          <Field label={t('Allowed e-mail domains')} group>
+        </Tile>
+        <Tile icon={<AtSign size={15} />} title={t('Domains')}>
+          <Field label={t('Allowed e-mail')} group>
             <TagInput value={sso.domains} onChange={(v) => set('domains', v)} placeholder="exemple.fr" />
           </Field>
+        </Tile>
+        <Tile icon={<UsersIcon size={15} />} title={t('Groups')}>
           <Field label={t('Groups claim')}>
-            <input value={sso.groupsClaim} spellCheck={false} onChange={(e) => set('groupsClaim', e.target.value)} />
+            <input className="st-mono" value={sso.groupsClaim} spellCheck={false} onChange={(e) => set('groupsClaim', e.target.value)} />
           </Field>
-          <Field label={t('Local accounts')} group>
-            <Segmented<LocalAccounts>
-              value={sso.localAccounts}
-              onChange={(v) => set('localAccounts', v)}
-              options={[
-                { value: 'none', label: t('None') },
-                { value: 'adminOnly', label: t('Administrators') },
-                { value: 'all', label: t('All') },
-              ]}
-            />
-          </Field>
-        </FieldGrid>
-        <Switch checked={sso.allowAny} onChange={(v) => set('allowAny', v)} label={t('Accept accounts in no known group')} />
-      </Card>
+          <Switch checked={sso.allowAny} onChange={(v) => set('allowAny', v)} label={t('Accept accounts in no known group')} />
+        </Tile>
+        <Tile icon={<LockKeyhole size={15} />} title={t('Local accounts')}>
+          <Segmented<LocalAccounts>
+            value={sso.localAccounts}
+            onChange={(v) => set('localAccounts', v)}
+            options={[
+              { value: 'none', label: t('None') },
+              { value: 'adminOnly', label: t('Administrators') },
+              { value: 'all', label: t('All') },
+            ]}
+            className="dir-seg"
+          />
+        </Tile>
+      </Bento>
       <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setSso(saved.sso)} />
     </>
   );

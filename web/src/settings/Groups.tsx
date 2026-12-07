@@ -1,11 +1,13 @@
-// Réglages › Personnes › Groupes : les groupes du Core en liste à gauche, la fiche du groupe choisi à
-// droite : ses membres (en ajouter, en retirer), les groupes de l'annuaire qui le remplissent, son nom.
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Pencil, Plus, Search, Trash2, UserMinus, UserPlus, UsersRound } from 'lucide-react';
-import { Badge, Empty, Field, Modal, PageHead, confirmDialog, initial, promptDialog, t, tn, toast } from '@strata/ui';
+// Réglages › Personnes › Groupes : les groupes du Core en liste à gauche ; à droite, en cartes, le
+// groupe choisi (son nom), les groupes de l'annuaire qui le remplissent et ses membres.
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { Check, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, UsersRound, KeyRound } from 'lucide-react';
+import { Badge, Dot, Empty, Field, Modal, confirmDialog, initial, t, tn, toast } from '@strata/ui';
 import { api, type PublicUser } from '../api';
 import { friendly } from '../errors';
 import { TagInput } from './TagInput';
+import { HeroTabs, PageHero } from './PageHero';
+import { Tile } from './Bento';
 
 export interface GroupInfo {
   id: string;
@@ -28,6 +30,23 @@ export function useGroups() {
     void reload();
   }, [reload]);
   return { groups, reload };
+}
+
+/** L'en-tête de Personnes : ses onglets (donnés par le menu) avec le nombre de comptes et de groupes. */
+export function PeopleHero({ users, groups, actions }: { users?: number; groups?: number; actions?: React.ReactNode }) {
+  const group = useContext(HeroTabs);
+  const count = (id: string) => (id === 'utilisateurs' ? users : id === 'groupes' ? groups : undefined);
+  return (
+    <PageHero
+      icon={<UsersIcon size={26} />}
+      title={t('People')}
+      actions={actions}
+      tabs={group?.tabs.map((x) => ({ ...x, count: count(x.id) ?? x.count }))}
+      value={group?.value}
+      onTab={group?.onTab}
+      tabsLabel={group?.label}
+    />
+  );
 }
 
 function NewGroup({ onClose, onCreated }: { onClose: () => void; onCreated: (g: GroupInfo) => void }) {
@@ -64,7 +83,7 @@ function NewGroup({ onClose, onCreated }: { onClose: () => void; onCreated: (g: 
       <Field label={t('Name')}>
         <input value={name} placeholder={t('Direction, Editing, Engineering…')} onChange={(e) => setName(e.target.value)} />
       </Field>
-      <Field label={t('Directory groups')} group hint={t('The directory accounts in these groups join this one when they sign in. Optional.')}>
+      <Field label={t('Directory groups')} group>
         <TagInput value={directory} onChange={setDirectory} placeholder="/Realisateurs" />
       </Field>
     </Modal>
@@ -144,10 +163,15 @@ function AddMembers({ group, users, onClose, onAdded }: { group: GroupInfo; user
   );
 }
 
+/** Les cartes du groupe choisi : son nom (et le supprimer), ses groupes de l'annuaire, ses membres. */
 function GroupDetail({ group, users, reload }: { group: GroupInfo; users: PublicUser[]; reload: () => Promise<void> }) {
   const [adding, setAdding] = useState(false);
+  const [name, setName] = useState(group.name);
   const [directory, setDirectory] = useState<string[]>(group.directory);
-  useEffect(() => setDirectory(group.directory), [group]);
+  useEffect(() => {
+    setName(group.name);
+    setDirectory(group.directory);
+  }, [group]);
   const members = users.filter((u) => u.groups.includes(group.id));
   const dirChanged = directory.join('\n') !== group.directory.join('\n');
   const patch = async (body: { name?: string; directory?: string[] }) => {
@@ -159,9 +183,11 @@ function GroupDetail({ group, users, reload }: { group: GroupInfo; users: Public
       toast(friendly(e), 'error');
     }
   };
-  const rename = async () => {
-    const name = await promptDialog({ title: t('Rename the group'), label: t('Name'), value: group.name, confirm: t('Save') });
-    if (name && name.trim() !== group.name) await patch({ name: name.trim() });
+  // Le nom s'enregistre en quittant la case (ou par Entrée) ; vide, il revient.
+  const rename = () => {
+    const v = name.trim();
+    if (!v) setName(group.name);
+    else if (v !== group.name) void patch({ name: v });
   };
   const removeMember = async (u: PublicUser) => {
     try {
@@ -184,78 +210,81 @@ function GroupDetail({ group, users, reload }: { group: GroupInfo; users: Public
     }
   };
   return (
-    <section className="ppl-detail">
-      <header className="ppl-head">
-        <span className="ppl-av big sq">{initial(group.name)}</span>
-        <div className="ppl-who">
-          <h2>{group.name}</h2>
-          <span className="st-muted">{tn(members.length, '{n} member', '{n} members')}</span>
+    <>
+      <Tile icon={<span className="ppl-av sm sq">{initial(group.name)}</span>} title={t('Group')}>
+        <Field label={t('Name')}>
+          <input value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()} />
+        </Field>
+        <div className="ppl-foot">
+          <button type="button" className="st-btn ghost small" onClick={() => void remove()}>
+            <Trash2 size={14} /> {t('Delete the group')}
+          </button>
         </div>
-        <span className="st-spacer" />
-        <button type="button" className="st-btn ghost" onClick={() => void rename()}>
-          <Pencil size={14} /> {t('Rename')}
-        </button>
-        <button type="button" className="st-icon-btn ghost danger" title={t('Delete the group')} aria-label={t('Delete the group')} onClick={() => void remove()}>
-          <Trash2 size={15} />
-        </button>
-      </header>
-      <div className="ppl-body">
-        <div className="ppl-block">
-          <h3>
-            {t('Members')} <span className="ppl-count">{members.length}</span>
-            <span className="st-spacer" />
-            <button type="button" className="st-btn" onClick={() => setAdding(true)}>
+      </Tile>
+      <Tile
+        icon={<KeyRound size={15} />}
+        title={t('Directory groups')}
+        span={2}
+        right={
+          dirChanged && (
+            <>
+              <button type="button" className="st-btn ghost small" onClick={() => setDirectory(group.directory)}>
+                {t('Cancel')}
+              </button>
+              <button type="button" className="st-btn primary small" onClick={() => void patch({ directory })}>
+                {t('Save')}
+              </button>
+            </>
+          )
+        }
+      >
+        <TagInput value={directory} onChange={setDirectory} placeholder="/Realisateurs" />
+      </Tile>
+      <Tile
+        icon={<UsersIcon size={15} />}
+        title={t('Members')}
+        span={3}
+        right={
+          <>
+            <Badge>{members.length}</Badge>
+            <button type="button" className="st-btn small" onClick={() => setAdding(true)}>
               <UserPlus size={14} /> {t('Add members')}
             </button>
-          </h3>
-          {members.length === 0 ? (
-            <div className="ppl-none">
-              <span className="st-muted">{t('No member yet.')}</span>
-            </div>
-          ) : (
-            <div className="ppl-members">
-              {members.map((u) => (
-                <div key={u.id} className={`ppl-member${u.disabled ? ' off' : ''}`}>
-                  <span className="ppl-av">{initial(u.displayName)}</span>
-                  <span className="ppl-txt">
-                    <b>{u.displayName}</b>
-                    <small className="st-mono">{u.username}</small>
-                  </span>
-                  <span className="ppl-badges">
-                    {u.admin && <Badge tone="accent">{t('Administrator')}</Badge>}
-                    {u.disabled && <Badge tone="bad">{t('Disabled')}</Badge>}
-                  </span>
+          </>
+        }
+      >
+        {members.length === 0 ? (
+          <div className="ppl-empty st-muted">{t('No member yet.')}</div>
+        ) : (
+          <div className="ppl-members">
+            {members.map((u) => (
+              <div key={u.id} className={`ppl-member${u.disabled ? ' off' : ''}`}>
+                <span className="ppl-av">{initial(u.displayName)}</span>
+                <span className="ppl-txt">
+                  <b>{u.displayName}</b>
+                  <small className="st-mono">{u.username}</small>
+                </span>
+                <span className="ppl-badges">
+                  {u.admin && <Badge>{t('Administrator')}</Badge>}
+                  {u.disabled && (
+                    <span className="ppl-state">
+                      <Dot />
+                      {t('Disabled')}
+                    </span>
+                  )}
                   {u.sso ? (
                     <Badge>{t('Directory')}</Badge>
                   ) : (
-                    <button type="button" className="st-icon-btn ghost" title={t('Take out of the group')} aria-label={t('Take {name} out of the group', { name: u.displayName })} onClick={() => void removeMember(u)}>
+                    <button type="button" className="st-icon-btn ghost small" title={t('Take out of the group')} aria-label={t('Take {name} out of the group', { name: u.displayName })} onClick={() => void removeMember(u)}>
                       <UserMinus size={15} />
                     </button>
                   )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="ppl-block">
-          <h3>
-            {t('Directory groups')}
-            <span className="st-spacer" />
-            {dirChanged && (
-              <>
-                <button type="button" className="st-btn ghost" onClick={() => setDirectory(group.directory)}>
-                  {t('Cancel')}
-                </button>
-                <button type="button" className="st-btn primary" onClick={() => void patch({ directory })}>
-                  {t('Save')}
-                </button>
-              </>
-            )}
-          </h3>
-          <p className="st-muted ppl-note">{t('The directory accounts in these groups join this one when they sign in.')}</p>
-          <TagInput value={directory} onChange={setDirectory} placeholder="/Realisateurs" />
-        </div>
-      </div>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Tile>
       {adding && (
         <AddMembers
           group={group}
@@ -267,7 +296,7 @@ function GroupDetail({ group, users, reload }: { group: GroupInfo; users: Public
           }}
         />
       )}
-    </section>
+    </>
   );
 }
 
@@ -295,46 +324,45 @@ export function Groups() {
     return (groups ?? []).filter((g) => !words || g.name.toLowerCase().includes(words));
   }, [groups, q]);
 
-  if (!groups || !users) return null;
+  const newGroup = (
+    <button type="button" className="st-btn primary" onClick={() => setCreating(true)}>
+      <Plus size={14} /> {t('New group')}
+    </button>
+  );
+  if (!groups || !users) return <PeopleHero />;
   const group = groups.find((g) => g.id === sel) ?? shown[0] ?? groups[0];
   return (
     <>
-      <PageHead title={t('Groups')} sub={tn(groups.length, '{n} group', '{n} groups')}>
-        <button type="button" className="st-btn primary" onClick={() => setCreating(true)}>
-          <Plus size={14} /> {t('New group')}
-        </button>
-      </PageHead>
+      <PeopleHero users={users.length} groups={groups.length} actions={newGroup} />
       {groups.length === 0 ? (
         <div className="core-empty">
-          <Empty icon={UsersRound} text={t('No group yet')}>
-            <button type="button" className="st-btn primary" onClick={() => setCreating(true)}>
-              <Plus size={14} /> {t('New group')}
-            </button>
-          </Empty>
+          <Empty icon={UsersRound} text={t('No group yet')} />
         </div>
       ) : (
-        <div className="ppl">
-          <nav className="ppl-list" aria-label={t('Groups')}>
+        <div className="core-bento ppl-bento">
+          <Tile icon={<UsersIcon size={15} />} title={t('Groups')} className="ppl-list-tile">
             <label className="st-search ppl-search">
               <Search size={14} />
               <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
             </label>
-            {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nothing matches.')}</div>}
-            {shown.map((g) => (
-              <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}`} onClick={() => setSel(g.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(g.id)}>
-                <span className="ppl-av sq">{initial(g.name)}</span>
-                <span className="ppl-txt">
-                  <b>{g.name}</b>
-                  <small>{tn(g.members, '{n} member', '{n} members')}</small>
-                </span>
-                {g.directory.length > 0 && (
-                  <span className="ppl-badges">
-                    <Badge>{t('Directory')}</Badge>
+            <nav className="ppl-list" aria-label={t('Groups')}>
+              {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nothing matches.')}</div>}
+              {shown.map((g) => (
+                <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}`} onClick={() => setSel(g.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(g.id)}>
+                  <span className="ppl-av sq">{initial(g.name)}</span>
+                  <span className="ppl-txt">
+                    <b>{g.name}</b>
+                    <small>{tn(g.members, '{n} member', '{n} members')}</small>
                   </span>
-                )}
-              </div>
-            ))}
-          </nav>
+                  {g.directory.length > 0 && (
+                    <span className="ppl-badges">
+                      <Badge>{t('Directory')}</Badge>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </nav>
+          </Tile>
           {group && <GroupDetail key={group.id} group={group} users={users} reload={reload} />}
         </div>
       )}
