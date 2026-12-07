@@ -1,208 +1,306 @@
-// Réglages › Santé › Ressources : processeurs, mémoire, disques, réseau, ce que prend chaque
-// programme, ce qui reste, et les 10 dernières minutes. Relu toutes les 2 s.
-import { Activity, Cpu, HardDrive, Network } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { Badge, Card, Kpi, formatBytes, locale, t } from '@strata/ui';
+// Réglages › Vue d'ensemble : les ressources de la machine (processeurs, mémoire, GPU, stockage
+// local, réseau), rapportées à ce qu'elle a, avec leurs 10 dernières minutes ; puis ce que prend
+// chaque programme, processus par processus. Relu toutes les 2 s.
+import { Fragment, useState, type ReactNode } from 'react';
+import { Activity, ChevronDown, ChevronRight, Cpu, Database, Gpu as GpuIcon, MemoryStick, Network } from 'lucide-react';
+import { Card, formatBytes, locale, t } from '@strata/ui';
 import { usePoll } from '../../poll';
-import { UseBar, type Gpu } from '../hardware/Gpu';
-import { LineChart } from './LineChart';
-import { GuardCard } from './Guard';
+import { plainName } from '../../icons';
+import type { Gpu } from '../hardware/Gpu';
+import { Spark } from './Spark';
 
-interface Use {
-  id: string;
+/** Ce qu'un processus prend des GPU NVIDIA (octets pour la mémoire). */
+interface ProcGpu {
+  gpu: number;
+  encoder: number;
+  decoder: number;
+  memory: number;
+}
+
+interface Proc {
+  name: string;
+  task: boolean;
+  count: number;
   cores: number;
   memory: number;
+  read: number;
+  write: number;
+  gpu?: ProcGpu | null;
+}
+
+interface Use extends Omit<Proc, 'name' | 'task' | 'count'> {
+  id: string;
   processes: number;
+  procs: Proc[];
 }
 
 interface Now {
   cpu: number;
-  perCore: number[];
   load: [number, number, number];
   memUsed: number;
   memTotal: number;
   memAvailable: number;
+  memCache: number;
   swapUsed: number;
   swapTotal: number;
   disks: { mount: string; fs: string; total: number; free: number; data: boolean }[];
-  nets: { name: string; rx: number; tx: number }[];
+  read: number;
+  write: number;
+  net: { rx: number; tx: number; cap: number; cards: number[] };
   uses: Use[];
+  system: Use;
 }
 
 interface Res {
   now: Now | null;
-  history: { t: number; cpu: number; mem: number; rx: number; tx: number; apps: Record<string, number> }[];
+  history: { t: number; cpu: number; mem: number; gpu?: number | null; read: number; write: number; rx: number; tx: number }[];
   names: Record<string, string>;
   gpus?: Gpu[];
-  machine: { host?: string; os: string; kernel?: string; cpu?: string; cores: number; uptimeSecs: number; coreUptimeSecs: number };
+  machine: { cores: number };
 }
 
 /** Série 1 et 2 de la palette catégorielle (sombre). */
 const SERIES = ['#338ced', '#e76624'];
 const ACCENT = 'var(--accent)';
 
+/** Un nombre à `d` décimales au plus (`fixed` : exactement), dans la langue de l'interface (3,8). */
+const num = (v: number, d: number, fixed = false) => v.toLocaleString(locale(), { maximumFractionDigits: d, minimumFractionDigits: fixed ? d : 0 });
+const pct = (v: number) => `${Math.round(v)} %`;
+const cores = (v: number) => t('{n} cores', { n: num(v, 1, true) });
+
+/** Un débit réseau : « 2,4 Gb/s », « 25 Gb/s ». */
 export function bits(v: number): string {
-  if (v >= 1e9) return `${num(v / 1e9, 1)} Gb/s`;
-  if (v >= 1e6) return `${num(v / 1e6, 1)} Mb/s`;
-  if (v >= 1e3) return `${Math.round(v / 1e3)} kb/s`;
-  return `${Math.round(v)} b/s`;
+  const [d, u] = v >= 1e9 ? [1e9, 'Gb/s'] : v >= 1e6 ? [1e6, 'Mb/s'] : v >= 1e3 ? [1e3, 'kb/s'] : [1, 'b/s'];
+  return `${num(v / d, v / d < 10 ? 1 : 0)} ${u}`;
 }
 
-const pct = (v: number) => `${Math.round(v)} %`;
-/** Un nombre à `d` décimales, dans la langue de l'interface (3,8). */
-const num = (v: number, d: number) => v.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d });
+/** Les liens montés : « 2 × 25 Gb/s + 1 Gb/s ». */
+function cards(speeds: number[]): string {
+  const n = new Map<number, number>();
+  for (const s of speeds) n.set(s, (n.get(s) ?? 0) + 1);
+  return [...n].map(([s, k]) => `${k > 1 ? `${k} × ` : ''}${bits(s * 1e6)}`).join(' + ') || '—';
+}
+
+/** Un débit en octets/s, en base 1000 comme les disques : [« 410 », « Mo/s »]. */
+function rate(v: number): [string, string] {
+  const [d, u] = v >= 1e9 ? [1e9, 'GB'] : v >= 1e6 ? [1e6, 'MB'] : [1e3, 'KB'];
+  return [num(v / d, v / d < 10 ? 1 : 0), `${t(u)}/s`];
+}
+
+/** Ce qui est lu et écrit : « ↓ 410 · ↑ 85 Mo/s » (une seule unité si possible). */
+function io(read: number, write: number): string {
+  const parts = (
+    [
+      ['↓', read],
+      ['↑', write],
+    ] as [string, number][]
+  )
+    .filter(([, v]) => v >= 1000)
+    .map(([a, v]) => [a, ...rate(v)]);
+  if (!parts.length) return '—';
+  if (parts.every((p) => p[2] === parts[0][2])) return `${parts.map((p) => `${p[0]} ${p[1]}`).join(' · ')} ${parts[0][2]}`;
+  return parts.map((p) => p.join(' ')).join(' · ');
+}
+
+/** Ce qu'un programme ou un processus prend des GPU : « 12 % · NVENC 3 % · 2,4 Go ». */
+function gpuText(g?: ProcGpu | null): string {
+  if (!g) return '—';
+  const parts = [g.gpu >= 0.5 && pct(g.gpu), g.encoder >= 0.5 && `NVENC ${pct(g.encoder)}`, g.decoder >= 0.5 && `NVDEC ${pct(g.decoder)}`, g.memory > 0 && formatBytes(g.memory)].filter(Boolean);
+  return parts.join(' · ') || '—';
+}
 
 /** Une barre de remplissage (couleur d'état seulement au-delà des seuils, avec le texte à côté). */
-export function Meter({ value, warn = 80, bad = 95 }: { value: number; warn?: number; bad?: number }) {
+export function Meter({ value, warn = 80, bad = 95, mini }: { value: number; warn?: number; bad?: number; mini?: boolean }) {
   const tone = value >= bad ? 'bad' : value >= warn ? 'warn' : '';
   return (
-    <span className={`core-meter ${tone}`}>
+    <span className={`core-meter ${tone} ${mini ? 'mini' : ''}`}>
       <i style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
     </span>
   );
 }
 
-/** Les ressources de la machine, dans la vue d'ensemble : `middle` (ce serveur, ses plugins) se range près des disques. */
+/** Un bloc du haut : la valeur rapportée au maximum, sa barre, trois lignes, sa courbe. */
+function Block({ icon, title, value, of, use, lines, spark }: { icon: ReactNode; title: string; value: string; of?: string; use: number; lines: [string, string][]; spark: ReactNode }) {
+  return (
+    <Card icon={icon} title={title} className="core-ov-block">
+      <div className="core-ov-big">
+        {value} {of && <small title={of}>{of}</small>}
+      </div>
+      <span className="core-ov-meter">
+        <Meter value={use} />
+      </span>
+      {lines.map(([k, v]) => (
+        <div key={k} className="core-ov-kv">
+          <span>{k}</span>
+          <b title={v}>{v}</b>
+        </div>
+      ))}
+      {spark}
+    </Card>
+  );
+}
+
+/** La vue d'ensemble : les ressources, `middle` (mises à jour, plugins, ce serveur), puis l'utilisation. */
 export function ResourcesPage({ middle }: { middle?: ReactNode }) {
   const r = usePoll<Res>('/api/health/resources', 2000);
-  if (!r?.now) return <div className="core-cols">{middle}</div>;
+  const [open, setOpen] = useState<string[]>([]);
+  const row3 = <div className="core-ov-row3">{middle}</div>;
+  if (!r?.now) return row3;
   const { now, machine, history } = r;
-  const times = history.map((p) => p.t);
-  const memPct = now.memTotal ? (now.memUsed / now.memTotal) * 100 : 0;
-  const freeCores = Math.max(0, machine.cores * (1 - now.cpu / 100));
-  const name = (id: string) => (id === 'core' ? 'Strata Core' : (r.names[id] ?? id));
-  const dataDisk = now.disks.find((d) => d.data);
-  const rx = now.nets.reduce((n, x) => n + x.rx, 0);
-  const tx = now.nets.reduce((n, x) => n + x.tx, 0);
+  const of = (v: string) => t('max|of {total}', { total: v });
+  const gpu = (r.gpus ?? [])[0];
+  const data = now.disks.find((d) => d.data) ?? now.disks[0];
+  const root = now.disks.find((d) => d.mount === '/');
+  const total = now.net.rx + now.net.tx;
+  const name = (id: string) => (id === 'core' ? 'Strata Core' : id === 'system' ? t('System') : plainName(r.names[id] ?? id));
+  const rows = [...now.uses].sort((a, b) => b.cores - a.cores || b.memory - a.memory);
+  rows.push(now.system);
+  const toggle = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
+  const spark = (values: number[], max?: number) => <Spark max={max} series={[{ color: ACCENT, values }]} />;
   return (
     <>
-      <div className="st-kpis core-kpis">
-        <Kpi label={t('Processors')} value={pct(now.cpu)} detail={[machine.cpu ? `${machine.cpu} × ${machine.cores}` : null, t('{n} cores free', { n: num(freeCores, 1) })].filter(Boolean).join(' · ')} />
-        <Kpi label={t('Memory')} value={pct(memPct)} detail={t('{free} available of {total}', { free: formatBytes(now.memAvailable), total: formatBytes(now.memTotal) })} />
-        {(r.gpus ?? []).slice(0, 1).map((g) => (
-          <Kpi key={g.pci} label="GPU" value={pct(g.usage?.gpu ?? 0)} detail={g.name} />
-        ))}
-        <Kpi label={t('Data disk')} value={dataDisk ? pct(((dataDisk.total - dataDisk.free) / dataDisk.total) * 100) : '—'} detail={dataDisk ? t('{free} free', { free: formatBytes(dataDisk.free) }) : ''} />
-        <Kpi label={t('Network')} value={<>↓ {bits(rx)}</>} detail={<>↑ {bits(tx)}</>} />
-      </div>
-
-      <div className="core-cols">
-        {middle}
-        <Card icon={<HardDrive size={16} />} title={t('Disks')}>
-          <div className="core-lines">
-            {now.disks.map((d) => {
-              const used = d.total ? ((d.total - d.free) / d.total) * 100 : 0;
-              return (
-                <div key={d.mount} className="core-line">
-                  <span>
-                    <span className="st-mono">{d.mount}</span>
-                    {d.data && <Badge>{t('data')}</Badge>}
-                  </span>
-                  <span className="core-use">
-                    <Meter value={used} />
-                    <span className="st-muted st-mono">{t('{free} free of {total}', { free: formatBytes(d.free), total: formatBytes(d.total) })}</span>
-                  </span>
-                </div>
-              );
-            })}
-            {now.swapTotal > 0 && (
-              <div className="core-line">
-                <span>{t('Swap')}</span>
-                <span className="st-muted st-mono">{t('{used} used of {total}', { used: formatBytes(now.swapUsed), total: formatBytes(now.swapTotal) })}</span>
-              </div>
-            )}
-          </div>
-        </Card>
-      </div>
-
-      <Card icon={<Activity size={16} />} title={t('Last 10 minutes')}>
-        <div className="core-charts">
-          <LineChart label={t('Processors')} times={times} max={100} format={pct} series={[{ name: t('Processors'), color: ACCENT, values: history.map((p) => p.cpu) }]} />
-          <LineChart label={t('Memory')} times={times} max={100} format={pct} series={[{ name: t('Memory'), color: ACCENT, values: history.map((p) => p.mem) }]} />
-          <LineChart
-            label={t('Network')}
-            times={times}
-            format={bits}
-            series={[
-              { name: t('Received'), color: SERIES[0], values: history.map((p) => p.rx) },
-              { name: t('Sent'), color: SERIES[1], values: history.map((p) => p.tx) },
+      <div className="core-ov-row5">
+        <Block
+          icon={<Cpu size={16} />}
+          title={t('Processors')}
+          value={pct(now.cpu)}
+          of={of(t('{n} cores', { n: machine.cores }))}
+          use={now.cpu}
+          lines={[
+            [t('cores|Used'), cores((machine.cores * now.cpu) / 100)],
+            [t('cores|Free'), cores(Math.max(0, machine.cores * (1 - now.cpu / 100)))],
+            [t('Load'), now.load.map((l) => num(l, 1, true)).join(' · ')],
+          ]}
+          spark={spark(
+            history.map((p) => p.cpu),
+            100,
+          )}
+        />
+        <Block
+          icon={<MemoryStick size={16} />}
+          title={t('Memory')}
+          value={formatBytes(now.memUsed)}
+          of={of(formatBytes(now.memTotal))}
+          use={now.memTotal ? (now.memUsed / now.memTotal) * 100 : 0}
+          lines={[
+            [t('Available'), formatBytes(now.memAvailable)],
+            [t('Cache'), formatBytes(now.memCache)],
+            [t('Swap'), now.swapTotal ? `${formatBytes(now.swapUsed)} / ${formatBytes(now.swapTotal)}` : '—'],
+          ]}
+          spark={spark(
+            history.map((p) => p.mem),
+            100,
+          )}
+        />
+        {gpu?.usage && (
+          <Block
+            icon={<GpuIcon size={16} />}
+            title="GPU"
+            value={pct(gpu.usage.gpu)}
+            of={gpu.name.replace(/^NVIDIA\s+/, '')}
+            use={gpu.usage.gpu}
+            lines={[
+              [t('Encoder'), pct(gpu.usage.encoder)],
+              [t('Decoder'), pct(gpu.usage.decoder)],
+              [t('Memory'), gpu.memoryMb ? `${formatBytes(gpu.usage.memoryUsedMb * 1048576)} / ${formatBytes(gpu.memoryMb * 1048576)}` : formatBytes(gpu.usage.memoryUsedMb * 1048576)],
             ]}
+            spark={spark(
+              history.map((p) => p.gpu ?? 0),
+              100,
+            )}
           />
-        </div>
-      </Card>
+        )}
+        <Block
+          icon={<Database size={16} />}
+          title={t('Local storage')}
+          value={data ? formatBytes(data.total - data.free) : '—'}
+          of={data ? of(formatBytes(data.total)) : undefined}
+          use={data?.total ? ((data.total - data.free) / data.total) * 100 : 0}
+          lines={[
+            [t('Data'), data ? t('{free} free', { free: formatBytes(data.free) }) : '—'],
+            [t('System'), root && root !== data ? t('{free} free', { free: formatBytes(root.free) }) : t('Same disk')],
+            [t('I/O'), io(now.read, now.write)],
+          ]}
+          spark={spark(history.map((p) => p.read + p.write))}
+        />
+        <Block
+          icon={<Network size={16} />}
+          title={t('Network')}
+          value={bits(total)}
+          of={now.net.cap ? of(bits(now.net.cap)) : undefined}
+          use={now.net.cap ? (total / now.net.cap) * 100 : 0}
+          lines={[
+            [`↓ ${t('Received')}`, bits(now.net.rx)],
+            [`↑ ${t('Sent')}`, bits(now.net.tx)],
+            [t('Cards'), cards(now.net.cards)],
+          ]}
+          spark={
+            <Spark
+              series={[
+                { color: SERIES[0], values: history.map((p) => p.rx) },
+                { color: SERIES[1], values: history.map((p) => p.tx) },
+              ]}
+            />
+          }
+        />
+      </div>
 
-      <Card icon={<Cpu size={16} />} title={t('What each program takes')} actions={<span className="st-muted">{t('{cores} cores and {mem} still free', { cores: num(freeCores, 1), mem: formatBytes(now.memAvailable) })}</span>}>
-        <table className="core-table">
+      {row3}
+
+      <Card icon={<Activity size={16} />} title={t('Usage')}>
+        <table className="core-table core-ov-use">
           <thead>
             <tr>
               <th>{t('Program')}</th>
-              <th>{t('Processors')}</th>
+              <th className="num">{t('Processors')}</th>
               <th className="num">{t('Memory')}</th>
-              <th className="num">{t('Processes')}</th>
+              <th className="num">GPU</th>
+              <th className="num">{t('Disk')}</th>
             </tr>
           </thead>
           <tbody>
-            {now.uses.map((u) => (
-              <tr key={u.id}>
-                <td>{name(u.id)}</td>
-                <td>
-                  <span className="core-use">
-                    <Meter value={(u.cores / machine.cores) * 100} warn={101} bad={101} />
-                    <span className="st-mono">{t('{n} cores', { n: num(u.cores, 2) })}</span>
-                  </span>
-                </td>
-                <td className="num st-mono">{formatBytes(u.memory)}</td>
-                <td className="num st-mono">{u.processes}</td>
-              </tr>
-            ))}
+            {rows.map((u) => {
+              const on = open.includes(u.id);
+              return (
+                <Fragment key={u.id}>
+                  <tr className="core-ov-prog" onClick={() => toggle(u.id)}>
+                    <td>
+                      <button type="button" className="core-ov-chev" aria-expanded={on} aria-label={name(u.id)}>
+                        {on ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                      </button>
+                      {name(u.id)}
+                    </td>
+                    <td className="num">
+                      <span className="core-use">
+                        <Meter mini value={(u.cores / machine.cores) * 100} warn={101} bad={101} />
+                        <span className="st-mono">{cores(u.cores)}</span>
+                      </span>
+                    </td>
+                    <td className="num">
+                      <span className="core-use">
+                        <Meter mini value={now.memTotal ? (u.memory / now.memTotal) * 100 : 0} warn={101} bad={101} />
+                        <span className="st-mono">{formatBytes(u.memory)}</span>
+                      </span>
+                    </td>
+                    <td className="num st-mono">{gpuText(u.gpu)}</td>
+                    <td className="num st-mono">{io(u.read, u.write)}</td>
+                  </tr>
+                  {on &&
+                    u.procs.map((p) => (
+                      <tr key={`${p.task}${p.name}`} className="core-ov-proc">
+                        <td>{!p.task && p.count > 1 ? `${p.name} × ${p.count}` : p.name}</td>
+                        <td className="num st-mono">{cores(p.cores)}</td>
+                        <td className="num st-mono">{formatBytes(p.memory)}</td>
+                        <td className="num st-mono">{gpuText(p.gpu)}</td>
+                        <td className="num st-mono">{io(p.read, p.write)}</td>
+                      </tr>
+                    ))}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
-        <div className="core-cores" aria-label={t('Each core')}>
-          {now.perCore.map((c, i) => (
-            <span key={i} title={`${t('Core {n}', { n: i })} : ${pct(c)}`}>
-              <i style={{ height: `${Math.max(2, c)}%` }} />
-            </span>
-          ))}
-        </div>
-        <p className="st-muted core-note">{t('Load: {a} · {b} · {c} (1, 5, 15 min)', { a: num(now.load[0], 2), b: num(now.load[1], 2), c: num(now.load[2], 2) })}</p>
       </Card>
-
-      {(r.gpus ?? []).length > 0 && (
-        <div className="core-cols">
-          {r.gpus!.map((g) => (
-            <Card key={g.pci} icon={<Cpu size={16} />} title={g.name}>
-              <div className="core-lines">
-                <UseBar label="GPU" value={g.usage?.gpu ?? 0} />
-                <UseBar label={t('Encoder')} value={g.usage?.encoder ?? 0} />
-                <UseBar label={t('Decoder')} value={g.usage?.decoder ?? 0} />
-                {g.memoryMb ? <UseBar label={t('Memory')} value={((g.usage?.memoryUsedMb ?? 0) / g.memoryMb) * 100} text={`${formatBytes((g.usage?.memoryUsedMb ?? 0) * 1048576)} / ${formatBytes(g.memoryMb * 1048576)}`} /> : null}
-                {g.usage?.temperature != null && (
-                  <div className="core-line">
-                    <span>{t('Temperature')}</span>
-                    <span className="st-muted st-mono">{Math.round(g.usage.temperature)} °C</span>
-                  </div>
-                )}
-              </div>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      <div className="core-cols">
-        <Card icon={<Network size={16} />} title={t('Network cards')}>
-          <div className="core-lines">
-            {now.nets.map((n) => (
-              <div key={n.name} className="core-line">
-                <span className="st-mono">{n.name}</span>
-                <span className="st-muted st-mono">
-                  ↓ {bits(n.rx)} · ↑ {bits(n.tx)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-      <GuardCard />
     </>
   );
 }

@@ -206,6 +206,18 @@ function useCatalog(jobs: Job[]) {
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const jobPct = (j: Job) => (j.step === 'downloading' && j.total ? Math.min(1, j.done / j.total) : null);
 
+/** L'installation en cours (ou ratée) d'une appli. */
+export const appJob = (jobs: Job[], a: AppInfo) => jobs.find((j) => (j.app === a.id || (!!a.source && sameRepo(j.repo, a.source.repo))) && (running(j) || j.step === 'failed'));
+
+/** Lance la mise à jour d'une appli ; elle suit dans les installations (`jobs`). */
+export async function updateApp(a: AppInfo) {
+  try {
+    await api('POST', `/api/apps/${a.id}/update`);
+  } catch (e) {
+    toast(friendly(e), 'error');
+  }
+}
+
 /** La barre fine d'une installation en cours, au pied d'une carte. */
 function CardBar({ job }: { job: Job }) {
   const pct = jobPct(job);
@@ -217,7 +229,7 @@ function CardBar({ job }: { job: Job }) {
 }
 
 /** L'état d'une installation en cours, en un bouton inactif. */
-function JobButton({ job, label }: { job: Job; label: string }) {
+export function JobButton({ job, label }: { job: Job; label: string }) {
   const pct = jobPct(job);
   return (
     <button type="button" className="st-btn small" disabled>
@@ -308,7 +320,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
 
   const checks = info?.checked.apps ?? {};
   const checking = asked || !!info?.checking || catalog.busy;
-  const jobOf = (a: AppInfo) => jobs.find((j) => (j.app === a.id || (!!a.source && sameRepo(j.repo, a.source.repo))) && (running(j) || j.step === 'failed'));
+  const jobOf = (a: AppInfo) => appJob(jobs, a);
   const outdated = apps.filter((a) => checks[a.id]?.newer && !(jobOf(a) && running(jobOf(a)!)));
 
   const check = async () => {
@@ -321,13 +333,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
     }
     setAsked(false);
   };
-  const update = async (a: AppInfo) => {
-    try {
-      await api('POST', `/api/apps/${a.id}/update`);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
+  const update = updateApp;
   const updateAll = async () => {
     for (const a of outdated) await update(a);
     await reload();

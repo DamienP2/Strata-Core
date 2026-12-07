@@ -168,7 +168,7 @@ export function Settings({ path }: { path: string }) {
 
   let page: React.ReactNode = null;
   let redirect: string | null = null;
-  if (path === 'serveur') page = <Overview apps={apps} body={(cards) => <ResourcesPage middle={cards} />} />;
+  if (path === 'serveur') page = <Overview apps={apps} jobs={jobs} reload={reload} body={(cards) => <ResourcesPage middle={cards} />} />;
   else if (path === 'ressources') redirect = '/reglages/serveur';
   else if (path === 'adresses') page = <Addresses />;
   else if (path === 'https') page = <Https />;

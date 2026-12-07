@@ -346,6 +346,55 @@ pub fn detect() -> Vec<Gpu> {
     v
 }
 
+/// Ce qu'un processus prend du GPU (tous les GPU NVIDIA additionnés).
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcUse {
+    /// % du GPU, de l'encodeur et du décodeur.
+    pub gpu: f32,
+    pub encoder: f32,
+    pub decoder: f32,
+    /// Octets de mémoire du GPU.
+    pub memory: u64,
+}
+
+/// `nvidia-smi pmon -c 1 -s um` : une ligne par (GPU, processus), colonnes nommées par la première
+/// ligne (`# gpu pid type sm mem enc dec … fb command`) ; `-` : rien.
+pub fn parse_pmon(text: &str) -> std::collections::HashMap<u32, ProcUse> {
+    let mut out: std::collections::HashMap<u32, ProcUse> = std::collections::HashMap::new();
+    let mut cols: Vec<String> = Vec::new();
+    for l in text.lines() {
+        if let Some(h) = l.trim_start().strip_prefix('#') {
+            if cols.is_empty() {
+                cols = h.split_whitespace().map(str::to_lowercase).collect();
+            }
+            continue;
+        }
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let get = |name: &str| cols.iter().position(|c| c == name).and_then(|i| f.get(i)).and_then(|v| v.parse::<f64>().ok());
+        let Some(pid) = get("pid").map(|p| p as u32) else { continue };
+        let u = out.entry(pid).or_default();
+        u.gpu += get("sm").unwrap_or(0.0) as f32;
+        u.encoder += get("enc").unwrap_or(0.0) as f32;
+        u.decoder += get("dec").unwrap_or(0.0) as f32;
+        u.memory += (get("fb").unwrap_or(0.0) * 1_048_576.0) as u64;
+    }
+    out
+}
+
+/// Ce que chaque processus prend des GPU NVIDIA (vide sans eux). Prend une seconde (nvidia-smi
+/// mesure) : à demander hors des requêtes.
+pub fn processes() -> std::collections::HashMap<u32, ProcUse> {
+    if std::env::var("STRATA_FAKE_GPU").is_ok_and(|v| v.contains("nvidia")) {
+        // Simulé : le Core lui-même.
+        return [(std::process::id(), ProcUse { gpu: 4.0 + wobble(2.0, 5), encoder: 12.0, decoder: 0.0, memory: 410 * 1_048_576 })].into();
+    }
+    if !detect().iter().any(|g| g.vendor == "nvidia" && g.usage.is_some()) {
+        return Default::default();
+    }
+    output("nvidia-smi", &["pmon", "-c", "1", "-s", "um"]).map(|o| parse_pmon(&o)).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +413,15 @@ mod tests {
         assert!(nvidia_codecs("NVIDIA L4").0.contains(&"av1".to_string()));
         assert!(!nvidia_codecs("Quadro RTX 4000").1.contains(&"av1".to_string()));
         assert!(same_bus("00000000:3B:00.0", "0000:3b:00.0"));
+        let pm = parse_pmon(
+            "# gpu         pid   type     sm    mem    enc    dec    jpg    ofa     fb   command\n\
+             # Idx           #    C/G      %      %      %      %      %      %     MB   name\n\
+                 0       4242     C      4      2      -      9      -      -    120   ffmpeg\n\
+                 1       4242     C      1      -     30      -      -      -     10   ffmpeg\n\
+                 0          -     -      -      -      -      -      -      -      -   -\n",
+        );
+        assert_eq!(pm.len(), 1);
+        assert_eq!(pm[&4242], ProcUse { gpu: 5.0, encoder: 30.0, decoder: 9.0, memory: 130 * 1_048_576 });
         let f = fake("nvidia,intel,nouveau");
         assert_eq!(f.len(), 3);
         assert!(f[0].ready && !f[2].ready);
