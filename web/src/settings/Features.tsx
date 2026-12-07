@@ -1,12 +1,15 @@
-// Réglages › Ce serveur › Fonctions : les fonctions du Core qu'on active ou qu'on coupe (ST 2110,
+// Réglages › Système › Fonctions : les fonctions du Core qu'on active ou qu'on coupe (ST 2110,
 // JPEG XS, IPMX et ses options, Dante, NDI, flux réseau). Une fonction coupée disparaît des
 // réglages et ne tourne plus ; une bibliothèque ou une licence qui manque est dite, sans bloquer.
-import { useRef } from 'react';
+import { Fragment, useRef } from 'react';
 import { create } from 'zustand';
-import { FileKey, Trash2, Upload } from 'lucide-react';
-import { Badge, Card, PageHead, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { FileKey, Radio, ToggleRight, Trash2, Upload, Waves } from 'lucide-react';
+import { Switch, confirmDialog, formatBytes, t, tc, toast } from '@strata/ui';
 import { ApiError, api } from '../api';
 import { friendly } from '../errors';
+import { PageHero } from './PageHero';
+import { Tile } from './Bento';
+import { Row, State } from './Rows';
 
 export interface Feature {
   id: string;
@@ -39,27 +42,17 @@ export function featureOn(list: Feature[] | null, id: string) {
   return list?.find((f) => f.id === id)?.on ?? true;
 }
 
-const ABOUT: Record<string, string> = {
-  st2110: 'Uncompressed video, audio and data over IP (SMPTE ST 2110), with NMOS.',
-  jpegxs: 'Compressed video flows (ST 2110-22), to choose per flow.',
-  ipmx: 'Pro AV over IP (VSF TR-10): IPMX signalling for the ST 2110 flows.',
-  'ipmx-privacy': 'Encrypted IPMX flows (TR-10-13).',
-  hdcp: 'Protected content on IPMX (TR-10-5). Needs the keys of a DCP LLC license.',
-  dante: 'Audio from and to Dante devices in AES67 mode.',
-  ndi: 'NDI sources and outputs for the apps.',
-  streams: 'SRT, RTMP, HLS, RTSP, UDP inputs and destinations, and the HTML5 player.',
-};
-
 const GROUPS = [
-  { title: 'Media over IP', ids: ['st2110', 'jpegxs', 'ipmx', 'ipmx-privacy', 'hdcp', 'dante'] },
-  { title: 'Other sources and outputs', ids: ['ndi', 'streams'] },
+  { title: 'Media over IP', icon: Waves, ids: ['st2110', 'jpegxs', 'ipmx', 'ipmx-privacy', 'hdcp', 'dante'] },
+  { title: 'Other sources and outputs', icon: Radio, ids: ['ndi', 'streams'] },
 ];
 
 export function FeaturesPage() {
   const list = useFeatures((s) => s.list);
+  const hero = <PageHero icon={<ToggleRight size={26} />} title={t('Features')} />;
   if (!list) {
     void loadFeatures();
-    return null;
+    return hero;
   }
   const set = async (f: Feature, on: boolean) => {
     try {
@@ -71,38 +64,47 @@ export function FeaturesPage() {
     }
   };
   const nameOf = (id: string) => t(list.find((f) => f.id === id)?.name ?? id);
+  const state = (f: Feature) =>
+    f.on ? (
+      f.available ? (
+        <State tone="ok">{t('Active')}</State>
+      ) : (
+        <State tone="warn">{t('Not available')}</State>
+      )
+    ) : f.chosen ? (
+      <State>{t('Waiting for {name}', { name: f.needs.filter((n) => !featureOn(list, n)).map(nameOf).join(', ') })}</State>
+    ) : (
+      <State>{tc('feature', 'Off')}</State>
+    );
+  const licensed = list.filter((f) => f.license);
+  // La première carte tient deux rangées, les autres à côté.
+  const [first, ...rest] = GROUPS;
+  const card = (g: (typeof GROUPS)[number], className?: string) => (
+    <Tile key={g.title} icon={<g.icon size={15} />} title={t(g.title)} span={2} className={className}>
+      <div className="core-sys-rows core-sys-feat">
+        {list
+          .filter((f) => g.ids.includes(f.id))
+          .map((f) => (
+            <Fragment key={f.id}>
+              <Row label={<Switch checked={f.chosen} onChange={(on) => void set(f, on)} label={t(f.name)} />} className={f.needs.length ? 'sub' : undefined}>
+                {state(f)}
+              </Row>
+              {f.chosen && !f.available && f.why && <p className="core-sys-why">{friendly(f.why)}</p>}
+            </Fragment>
+          ))}
+      </div>
+    </Tile>
+  );
   return (
     <>
-      <PageHead title={t('Features')} />
-      {GROUPS.map((g) => (
-        <Card key={g.title} title={t(g.title)}>
-          <div className="core-features">
-            {list
-              .filter((f) => g.ids.includes(f.id))
-              .map((f) => (
-                <div key={f.id} className={`core-feature${f.needs.length ? ' sub' : ''}`}>
-                  <div className="core-feature-head">
-                    <Switch checked={f.chosen} onChange={(on) => void set(f, on)} label={<strong>{t(f.name)}</strong>} />
-                    {f.on ? (
-                      f.available ? (
-                        <Badge tone="ok">{t('Active')}</Badge>
-                      ) : (
-                        <Badge tone="warn">{t('Not available')}</Badge>
-                      )
-                    ) : f.chosen ? (
-                      <Badge>{t('Waiting for {name}', { name: f.needs.filter((n) => !featureOn(list, n)).map(nameOf).join(', ') })}</Badge>
-                    ) : (
-                      <Badge>{t('Off')}</Badge>
-                    )}
-                  </div>
-                  <p className="st-muted">{t(ABOUT[f.id] ?? '')}</p>
-                  {f.chosen && !f.available && f.why && <p className="core-warn">{friendly(f.why)}</p>}
-                  {f.license && <License f={f} onList={(l) => useFeatures.setState({ list: l })} />}
-                </div>
-              ))}
-          </div>
-        </Card>
-      ))}
+      {hero}
+      <div className="core-bento">
+        {card(first, licensed.length + rest.length > 1 ? 'core-sys-tall' : undefined)}
+        {rest.map((g) => card(g))}
+        {licensed.map((f) => (
+          <License key={f.id} f={f} onList={(l) => useFeatures.setState({ list: l })} />
+        ))}
+      </div>
     </>
   );
 }
@@ -129,27 +131,35 @@ function License({ f, onList }: { f: Feature; onList: (l: Feature[]) => void }) 
     }
   };
   const l = f.license!;
+  const sha = l.sha256 ?? '';
   return (
-    <div className="core-feature-license">
-      <FileKey size={14} />
-      {l.present ? (
-        <span>
-          {t('License')} <span className="st-mono">{l.sha256}</span> · {l.bytes} {t('bytes')}
-        </span>
-      ) : (
-        <span className="st-muted">{t('No license')}</span>
+    <Tile
+      icon={<FileKey size={15} />}
+      title={f.id === 'hdcp' ? t('HDCP license') : `${t('License')} · ${t(f.name)}`}
+      span={2}
+      right={l.present ? <State tone="ok">{t('Present')}</State> : <State>{t('No license')}</State>}
+    >
+      {l.present && (
+        <div className="core-sys-rows">
+          <Row label={t('Key file')}>
+            <span className="st-mono">{formatBytes(l.bytes ?? 0)}</span>
+          </Row>
+          <Row label="SHA-256" title={sha}>
+            <span className="st-mono">{sha.length > 16 ? `${sha.slice(0, 8)}…${sha.slice(-4)}` : sha}</span>
+          </Row>
+        </div>
       )}
-      <span className="core-feature-tools">
+      <div className="core-sys-foot">
         <button type="button" className="st-btn small" onClick={() => picker.current?.click()}>
           <Upload size={13} /> {l.present ? t('Replace') : t('Add the license')}
         </button>
         {l.present && (
-          <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => void remove()}>
-            <Trash2 size={14} />
+          <button type="button" className="st-btn small" onClick={() => void remove()}>
+            <Trash2 size={13} /> {t('Remove')}
           </button>
         )}
-      </span>
+      </div>
       <input ref={picker} type="file" hidden onChange={(e) => e.target.files?.[0] && void send(e.target.files[0])} />
-    </div>
+    </Tile>
   );
 }

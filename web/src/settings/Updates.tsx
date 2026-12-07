@@ -1,15 +1,18 @@
-// Réglages › Ce serveur › Mises à jour : la version du Core, la recherche (à la demande et chaque
-// jour), sa mise à jour (depuis GitHub ou une archive), la clé GitHub générale. Les applis se mettent
-// à jour depuis la Bibliothèque (même recherche, même `/api/updates`).
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, CircleAlert, CircleArrowUp, CircleCheck, Download, FileArchive, KeyRound, Loader2, RefreshCw } from 'lucide-react';
-import { Badge, Card, Field, Modal, PageHead, Switch, confirmDialog, t, timeAgo, toast } from '@strata/ui';
+// Réglages › Système › Mises à jour : la version du Core, la recherche (à la demande et chaque
+// jour), sa mise à jour (depuis GitHub ou une archive), la clé GitHub générale ; les plugins et leur
+// mise à jour (même recherche, même `/api/updates`).
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, CircleArrowUp, CloudDownload, Download, FileArchive, KeyRound, Package, RefreshCw, Upload } from 'lucide-react';
+import { Empty, Field, Modal, Switch, confirmDialog, t, timeAgo, toast } from '@strata/ui';
 import { api, expectRestart, upload } from '../api';
 import { friendly } from '../errors';
-import { plainName } from '../icons';
+import { appIcon, plainName } from '../icons';
 import { useJsonState, useMounted, useRepeat } from '../poll';
 import { JobLine, running, type Job } from './Install';
-import type { AppInfo } from './Library';
+import { JobButton, appJob, updateApp, type AppInfo } from './Library';
+import { PageHero } from './PageHero';
+import { Bento, Tile } from './Bento';
+import { Row, State } from './Rows';
 
 interface CoreCheck {
   latest?: string;
@@ -124,8 +127,8 @@ export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo
   }
 }
 
-/** La page Mises à jour : le Core seul (les applis se mettent à jour depuis la Bibliothèque). */
-export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; reloadApps?: () => Promise<void>; onCount: (n: number) => void }) {
+/** La page Mises à jour : le Core, l'accès GitHub, l'archive hors ligne, et les plugins. */
+export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; reloadApps?: () => Promise<void>; onCount: (n: number) => void }) {
   const { info, setInfo } = useUpdates();
   // Le compteur du menu suit chaque recherche.
   const count = info ? coreUpdateCount(info) : 0;
@@ -134,8 +137,11 @@ export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; re
   const [restarting, setRestarting] = useState(false);
   const [sent, setSent] = useState<number | null>(null);
   const [keying, setKeying] = useState(false);
+  // « Tout mettre à jour » : le Core (qui redémarre) une fois les plugins à jour.
+  const [coreNext, setCoreNext] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const done = info?.job?.step === 'done';
+  const pluginsBusy = jobs.some(running);
   // À l'ouverture : une recherche si la dernière date de plus de 10 minutes (sans attendre).
   useEffect(() => {
     api<UpdatesInfo>('POST', '/api/updates/check?maxAge=600&background=true')
@@ -150,8 +156,14 @@ export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; re
       expectRestart('update');
     }
   }, [done, restarting]);
+  useEffect(() => {
+    if (!coreNext || pluginsBusy || !info) return;
+    setCoreNext(false);
+    void updateCore(info.checked).then((r) => r && setInfo(r));
+  }, [coreNext, pluginsBusy, info, setInfo]);
 
-  if (!info) return null;
+  const hero = (actions?: ReactNode) => <PageHero icon={<CloudDownload size={26} />} title={t('Updates')} actions={actions} />;
+  if (!info) return hero();
   const c = info.checked;
   const checking = asked || !!info.checking;
 
@@ -193,13 +205,14 @@ export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; re
   const coreJob = info.job;
   const coreBusy = (!!coreJob && running(coreJob)) || restarting;
   const newer = !!c.core?.newer;
+  const blocked = newer ? (c.core?.blocked ?? []) : [];
 
   // L'état du Core, en direct.
-  const tone = coreBusy ? 'busy' : checking && !c.core ? 'busy' : newer ? 'newer' : c.core?.error ? 'bad' : c.core ? 'ok' : 'idle';
+  const tone = coreBusy ? undefined : newer ? 'accent' : c.core?.error ? 'bad' : c.core ? 'ok' : undefined;
   const state = coreBusy
     ? t('Updating…')
     : newer
-      ? t('Version {version} is available', { version: c.core?.latest ?? '' })
+      ? t('{v} available', { v: c.core?.latest ?? '' })
       : c.core?.error
         ? t('Cannot check')
         : c.core
@@ -208,96 +221,182 @@ export function Updates({ onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; re
             ? t('Looking for updates…')
             : t('Not checked yet');
 
+  // Les plugins : leur version, la nouvelle, leur mise à jour.
+  const list = apps ?? [];
+  const checks = c.apps ?? {};
+  const busy = (a: AppInfo) => {
+    const j = appJob(jobs, a);
+    return j && running(j) ? j : null;
+  };
+  const outdated = list.filter((a) => checks[a.id]?.newer);
+  const n = outdated.length + (newer ? 1 : 0);
+  const updateAll = async () => {
+    for (const a of outdated) if (!busy(a)) await updateApp(a);
+    await reloadApps?.();
+    if (newer) setCoreNext(true);
+  };
+
   return (
     <>
-      <PageHead title={t('Updates')}>
-        <button type="button" className="st-btn" disabled={checking} onClick={() => void check()}>
-          <RefreshCw size={14} className={checking ? 'spin' : undefined} /> {checking ? t('Checking…') : t('Check now')}
-        </button>
-      </PageHead>
+      {hero(
+        <>
+          <button type="button" className="st-btn" disabled={checking} onClick={() => void check()}>
+            <RefreshCw size={14} className={checking ? 'st-spin' : undefined} /> {checking ? t('Checking…') : t('Check now')}
+          </button>
+          {newer && !coreBusy && (
+            <button type="button" className="st-btn primary" onClick={() => void updateCoreNow()}>
+              <Download size={14} /> {t('Update')}
+            </button>
+          )}
+        </>,
+      )}
       {restarting && <div className="core-job">{t('The Core is restarting; this page reloads by itself.')}</div>}
-
-      <div className={`core-upd-hero ${tone}`}>
-        <span className="core-upd-hero-ico">
-          {tone === 'busy' ? <Loader2 size={22} className="spin" /> : tone === 'newer' ? <CircleArrowUp size={22} /> : tone === 'bad' ? <CircleAlert size={22} /> : <CircleCheck size={22} />}
-        </span>
-        <div className="core-upd-hero-text">
-          <b>
-            Strata Core <span className="core-upd-v">{info.core.version}</span>
+      <Bento>
+        <Tile icon={<CircleArrowUp size={15} />} title="Strata Core" span={2}>
+          <span className="core-sys-vers">
+            <span className="core-sys-ver big">{info.core.version}</span>
             {newer && (
               <>
-                <ArrowRight size={14} className="core-upd-arrow" />
-                <span className="core-upd-v next">{c.core?.latest}</span>
-              </>
-            )}
-          </b>
-          <span title={c.core?.error ? friendly(c.core.error) : undefined}>
-            {state}
-            {c.at && (
-              <>
-                {' · '}
-                {t('Last check')} <Ago at={c.at} />
+                <ArrowRight size={14} />
+                <span className="core-sys-ver big next">{c.core?.latest}</span>
               </>
             )}
           </span>
-        </div>
-        {newer && !coreBusy && (
-          <button type="button" className="st-btn primary" onClick={() => void updateCoreNow()}>
-            <Download size={14} /> {t('Update')}
-          </button>
-        )}
-        <div className="core-upd-daily">
-          <Switch
-            checked={info.daily}
-            onChange={async (daily) => {
-              try {
-                setInfo(await api<UpdatesInfo>('PUT', '/api/updates/settings', { daily }));
-              } catch (e) {
-                toast(friendly(e), 'error');
-              }
-            }}
-            label={t('Check every day')}
-            title={t('Updates are never installed by themselves')}
-          />
-        </div>
-      </div>
-      {newer && c.core!.blocked.length > 0 && (
-        <p className="core-upd-warn">
-          <CircleAlert size={13} /> {c.core!.blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs })).join(' · ')}
-        </p>
-      )}
-      {coreJob && (running(coreJob) || coreJob.step === 'failed') && <JobLine job={coreJob} name="Core" />}
-
-      <div className="core-upd-grid">
-        <Card icon={<KeyRound size={16} />} title={t('GitHub access')}>
-          <div className="core-upd-keys">
-            <div className="core-upd-key">
-              <div>
-                <b>{t('General GitHub key')}</b>
-                <span className="st-mono st-muted">{info.core.repo}</span>
-              </div>
-              {info.core.key ? <Badge tone="ok">{t('Key saved')}</Badge> : <Badge>{t('No key')}</Badge>}
-              <button type="button" className="st-btn small" onClick={() => setKeying(true)}>
-                {info.core.key ? t('Replace') : t('Add')}
-              </button>
-            </div>
+          <div className="core-sys-rows">
+            <Row label={t('State')} title={c.core?.error ? friendly(c.core.error) : undefined}>
+              <State tone={tone}>{state}</State>
+            </Row>
+            <Row label={t('Last check')}>{c.at ? <Ago at={c.at} /> : '—'}</Row>
+            {blocked.length > 0 && (
+              <Row label={t('Blocking')} title={blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs })).join('\n')}>
+                <State tone="warn">{blocked.map((b) => `${plainName(b.name)} ${b.version} · Core ${b.needs}`).join(' · ')}</State>
+              </Row>
+            )}
+            <Row label={t('Check every day')}>
+              <Switch
+                checked={info.daily}
+                onChange={async (daily) => {
+                  try {
+                    setInfo(await api<UpdatesInfo>('PUT', '/api/updates/settings', { daily }));
+                  } catch (e) {
+                    toast(friendly(e), 'error');
+                  }
+                }}
+                title={t('Updates are never installed by themselves')}
+              />
+            </Row>
           </div>
-        </Card>
-        <Card icon={<FileArchive size={16} />} title={t('Offline update')}>
+          {coreJob && (running(coreJob) || coreJob.step === 'failed') && <JobLine job={coreJob} name="Core" />}
+        </Tile>
+        <Tile icon={<KeyRound size={15} />} title={t('GitHub access')} span={1}>
+          <div>
+            <div className="st-field-label">{t('General GitHub key')}</div>
+            <div className="st-mono st-muted core-sys-repo">{info.core.repo}</div>
+          </div>
+          {info.core.key ? <State tone="ok">{t('Key saved')}</State> : <State>{t('No key')}</State>}
+          <div className="core-sys-foot">
+            <button type="button" className="st-btn small" onClick={() => setKeying(true)}>
+              {info.core.key ? t('Replace') : t('Add')}
+            </button>
+          </div>
+        </Tile>
+        <Tile icon={<FileArchive size={15} />} title={t('Offline update')} span={1}>
           <input ref={picker} type="file" accept=".gz,.tgz,application/gzip" hidden onChange={(e) => e.target.files?.[0] && void sendArchive(e.target.files[0])} />
-          <button type="button" className="core-upd-drop" disabled={sent !== null || restarting} onClick={() => picker.current?.click()}>
-            <FileArchive size={18} />
+          <button type="button" className="core-sys-drop" title={info.core.exe} disabled={sent !== null || restarting} onClick={() => picker.current?.click()}>
+            <Upload size={18} />
             <b>{t('Send an archive')}</b>
-            <span className="st-muted">strata-core-x.y.z-linux-x86_64.tar.gz</span>
+            <small>strata-core-x.y.z-linux-x86_64.tar.gz</small>
           </button>
           {sent !== null && !restarting && (
             <div className="core-progress">
               <span style={{ width: `${Math.round(sent * 100)}%` }} />
             </div>
           )}
-          <p className="st-muted core-note st-mono">{info.core.exe}</p>
-        </Card>
-      </div>
+        </Tile>
+        <Tile
+          icon={<Package size={15} />}
+          title={t('Plugins')}
+          span={4}
+          right={
+            n > 1 && (
+              <button type="button" className="st-btn small core-sys-hb" disabled={coreNext || coreBusy} onClick={() => void updateAll()}>
+                {t('Update all ({n})', { n })}
+              </button>
+            )
+          }
+        >
+          {list.length === 0 ? (
+            <Empty text={t('No app installed')} />
+          ) : (
+            <div className="core-sys-scroll">
+              <table className="core-sys-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 260 }}>{t('Plugin')}</th>
+                    <th>{t('Version')}</th>
+                    <th>{t('State')}</th>
+                    <th className="fit" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((a) => {
+                    const x = checks[a.id];
+                    const job = busy(a);
+                    const Icon = appIcon(a.icon);
+                    return (
+                      <tr key={a.id}>
+                        <td>
+                          <span className="core-sys-name">
+                            <Icon size={18} />
+                            {plainName(a.name)}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="core-sys-vers">
+                            <span className="core-sys-ver">{a.version}</span>
+                            {x?.newer && x.latest && (
+                              <>
+                                <ArrowRight size={13} />
+                                <span className="core-sys-ver next">{x.latest}</span>
+                              </>
+                            )}
+                          </span>
+                        </td>
+                        <td>
+                          {job ? (
+                            <State>{t('Updating…')}</State>
+                          ) : x?.newer ? (
+                            <State tone="accent">{t('Available')}</State>
+                          ) : x?.error ? (
+                            <State tone="bad" title={friendly(x.error)}>
+                              {t('Cannot check')}
+                            </State>
+                          ) : x ? (
+                            <State tone="ok">{t('Up to date')}</State>
+                          ) : (
+                            <State>{t('Not checked yet')}</State>
+                          )}
+                        </td>
+                        <td className="r">
+                          {job ? (
+                            <JobButton job={job} label={t('Updating…')} />
+                          ) : (
+                            x?.newer && (
+                              <button type="button" className="st-btn small" onClick={() => void updateApp(a).then(() => reloadApps?.())}>
+                                {t('Install')}
+                              </button>
+                            )
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Tile>
+      </Bento>
       {keying && (
         <KeyDialog
           repo={info.core.repo}

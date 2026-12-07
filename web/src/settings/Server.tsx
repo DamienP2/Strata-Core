@@ -2,9 +2,9 @@
 import type { ReactNode } from 'react';
 import { plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CircleCheck, CloudDownload, Download, FileKey, Globe, Lock, Package, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { ArrowRight, CloudDownload, Download, FileKey, Globe, Lock, Package, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
 import {
-  Badge, Card, Field, FieldGrid, PageHead, SaveBar, Segmented, confirmDialog, formatDate, formatDuration, formatTime, setTimezone, t, tn, toast,
+  Badge, Card, Field, PageHead, SaveBar, Segmented, confirmDialog, formatDate, formatDuration, formatTime, setTimezone, t, tn, toast,
 } from '@strata/ui';
 import { api, expectRestart } from '../api';
 import { friendly } from '../errors';
@@ -13,6 +13,11 @@ import type { AppInfo } from './Library';
 import { JobButton, appJob, serviceTone, updateApp } from './Library';
 import { running, type Job } from './Install';
 import { updateCore, useUpdates, type UpdatesInfo } from './Updates';
+import { Copy, ExternalLink, Link, Monitor, SlidersHorizontal } from 'lucide-react';
+import { appIcon } from '../icons';
+import { PageHero } from './PageHero';
+import { Bento, Tile } from './Bento';
+import { Row, State } from './Rows';
 
 type Mode = 'off' | 'strata' | 'company' | 'proxy';
 
@@ -275,32 +280,22 @@ interface Dns {
 }
 
 function DnsLine({ name, ips, here }: { name: string; ips: string[]; here: boolean }) {
-  if (!ips.length)
-    return (
-      <div className="core-line">
-        <span className="st-mono">{name}</span>
-        <Badge tone="bad">{t('Not resolved')}</Badge>
-      </div>
-    );
   return (
-    <div className="core-line">
-      <span className="st-mono">{name}</span>
-      <span className="core-service">
-        <span className="st-mono st-muted">{ips.join(', ')}</span>
-        {here ? (
-          <Badge tone="ok">
-            <CircleCheck size={11} /> {t('This server')}
-          </Badge>
-        ) : (
-          <Badge tone="warn">{t('Another machine')}</Badge>
-        )}
-      </span>
-    </div>
+    <Row label={<span className="st-mono">{name}</span>}>
+      {ips.length ? (
+        <>
+          <span className="st-mono">{ips.join(', ')}</span>
+          {here ? <State tone="ok">{t('This server')}</State> : <State tone="warn">{t('Another machine')}</State>}
+        </>
+      ) : (
+        <State tone="bad">{t('Not resolved')}</State>
+      )}
+    </Row>
   );
 }
 
 /** Le nom DNS et ses sous-domaines mènent-ils ici ? Sinon, quoi créer dans le DNS. */
-function DnsCheck({ dnsName }: { dnsName: string }) {
+function DnsCheck({ dnsName, span }: { dnsName: string; span?: number }) {
   const [dns, setDns] = useState<Dns | null>(null);
   const [busy, setBusy] = useState(false);
   const check = useCallback(async () => {
@@ -318,9 +313,18 @@ function DnsCheck({ dnsName }: { dnsName: string }) {
   const ip = dns?.local.find((a) => !a.includes(':')) ?? dns?.local[0] ?? '…';
   const ok = dns && dns.baseHere && dns.wildcardHere;
   return (
-    <Card icon={<Globe size={16} />} title={t('Name resolution')}>
+    <Tile
+      icon={<Globe size={15} />}
+      title={t('Name resolution')}
+      span={span}
+      right={
+        <button type="button" className="st-btn small ghost core-sys-hb" title={t('Check again')} disabled={busy} onClick={() => void check()}>
+          <RefreshCw size={14} className={busy ? 'st-spin' : undefined} />
+        </button>
+      }
+    >
       {dns && (
-        <div className="core-lines">
+        <div className="core-sys-rows">
           <DnsLine name={dns.name} ips={dns.base} here={dns.baseHere} />
           <DnsLine name={`*.${dns.name}`} ips={dns.wildcard} here={dns.wildcardHere} />
         </div>
@@ -331,12 +335,7 @@ function DnsCheck({ dnsName }: { dnsName: string }) {
           <span className="st-mono">{dns.name}</span> · <span className="st-mono">*.{dns.name}</span>
         </p>
       )}
-      <div className="st-row">
-        <button type="button" className="st-btn" disabled={busy} onClick={() => void check()}>
-          <RefreshCw size={14} /> {t('Check again')}
-        </button>
-      </div>
-    </Card>
+    </Tile>
   );
 }
 
@@ -345,6 +344,13 @@ export function Addresses() {
   const { info, setInfo } = useServer();
   const [form, setForm] = useState<{ name: string; dnsName: string; timezone: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  // Les icônes des plugins (leurs adresses).
+  const [icons, setIcons] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api<{ apps: AppInfo[] }>('GET', '/api/apps')
+      .then((r) => setIcons(Object.fromEntries(r.apps.map((a) => [a.id, a.icon]))))
+      .catch(() => {});
+  }, []);
   const zones = useMemo(() => {
     try {
       return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone');
@@ -355,7 +361,7 @@ export function Addresses() {
   useEffect(() => {
     if (info && !form) setForm({ name: info.name, dnsName: info.dnsName, timezone: info.timezone });
   }, [info, form]);
-  if (!info || !form) return null;
+  if (!info || !form) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
   const saved = { name: info.name, dnsName: info.dnsName, timezone: info.timezone };
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
   const save = async () => {
@@ -380,84 +386,122 @@ export function Addresses() {
     setSaving(false);
   };
   const set = (k: keyof typeof form, v: string) => setForm({ ...form, [k]: v });
+  const cockpit = info.addresses.find((a) => !a.app && a.label === 'Cockpit')?.url;
+  const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')));
   return (
     <>
-      <PageHead title={t('Name and addresses')} sub={info.dnsName} />
-      <Card icon={<ServerIcon size={16} />} title={t('Server')}>
-        <FieldGrid>
-          <Field label={t('Name')} hint={t('What users see (“Control room A”).')}>
-            <input value={form.name} onChange={(e) => set('name', e.target.value)} />
-          </Field>
-          <Field label={t('DNS name')} hint={t('The cockpit answers there, each app at a sub-domain.')}>
-            <input value={form.dnsName} spellCheck={false} autoCapitalize="none" onChange={(e) => set('dnsName', e.target.value)} />
-          </Field>
-          <Field label={t('Time zone')}>
-            <input value={form.timezone} list="core-zones" spellCheck={false} onChange={(e) => set('timezone', e.target.value)} />
-            <datalist id="core-zones">
-              {zones.map((z) => (
-                <option key={z} value={z} />
-              ))}
-            </datalist>
-          </Field>
-        </FieldGrid>
-      </Card>
-      <DnsCheck dnsName={info.dnsName} />
-      <Card icon={<Globe size={16} />} title={t('Addresses')}>
-        <table className="st-table">
-          <thead>
-            <tr>
-              <th>{t('Page')}</th>
-              <th>{t('Address')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {info.addresses.map((a) => (
-              <tr key={a.url}>
-                <td>
-                  <strong>{a.app ? a.label : t(a.label)}</strong>
-                </td>
-                <td>
-                  <a className="core-link st-mono" href={a.url} target="_blank" rel="noreferrer noopener">
-                    {a.url}
-                  </a>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
+      <PageHero
+        icon={<Globe size={26} />}
+        title={t('Server')}
+        actions={
+          cockpit && (
+            <a className="st-btn primary" href={cockpit} target="_blank" rel="noreferrer noopener">
+              <ExternalLink size={14} /> {t('Open the cockpit')}
+            </a>
+          )
+        }
+      />
+      <Bento>
+        <Tile icon={<ServerIcon size={15} />} title={t('Server')} span={2}>
+          <div className="core-sys-form">
+            <Field label={t('Name')}>
+              <input value={form.name} onChange={(e) => set('name', e.target.value)} />
+            </Field>
+            <Field label={t('DNS name')}>
+              <input className="st-mono" value={form.dnsName} spellCheck={false} autoCapitalize="none" onChange={(e) => set('dnsName', e.target.value)} />
+            </Field>
+            <Field label={t('Time zone')}>
+              <input value={form.timezone} list="core-zones" spellCheck={false} onChange={(e) => set('timezone', e.target.value)} />
+              <datalist id="core-zones">
+                {zones.map((z) => (
+                  <option key={z} value={z} />
+                ))}
+              </datalist>
+            </Field>
+          </div>
+        </Tile>
+        <DnsCheck dnsName={info.dnsName} span={2} />
+        <Tile icon={<Link size={15} />} title={t('Addresses')} span={4}>
+          <div className="core-sys-scroll">
+            <table className="core-sys-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 260 }}>{t('Page')}</th>
+                  <th>{t('Address')}</th>
+                  <th className="fit" />
+                </tr>
+              </thead>
+              <tbody>
+                {info.addresses.map((a) => {
+                  const Icon = a.app ? appIcon(icons[a.app] ?? '') : a.label === 'Cockpit' ? Monitor : SlidersHorizontal;
+                  return (
+                    <tr key={a.url}>
+                      <td>
+                        <span className="core-sys-name">
+                          <Icon size={16} />
+                          {a.app ? plainName(a.label) : t(a.label)}
+                        </span>
+                      </td>
+                      <td>
+                        <a className="core-sys-url" href={a.url} target="_blank" rel="noreferrer noopener">
+                          {a.url}
+                        </a>
+                      </td>
+                      <td className="r">
+                        <span className="core-sys-acts">
+                          <button type="button" className="st-btn small ghost" title={t('Copy')} onClick={() => copy(a.url)}>
+                            <Copy size={14} />
+                          </button>
+                          <a className="st-btn small ghost" href={a.url} target="_blank" rel="noreferrer noopener" title={t('Open')}>
+                            <ExternalLink size={14} />
+                          </a>
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Tile>
+      </Bento>
       <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setForm(saved)} />
     </>
   );
 }
 
 /** Le certificat servi : ses noms, son émetteur, sa fin. */
-function CertCard({ cert, title }: { cert: CertInfo; title: string }) {
+function CertCard({ cert, title, span }: { cert: CertInfo; title: string; span?: number }) {
   const days = Math.floor((cert.notAfter * 1000 - Date.now()) / 86400000);
   return (
-    <Card icon={<ShieldCheck size={16} />} title={title}>
-      <FieldGrid two>
-        <Field label={t('Covered names')}>
-          <input value={cert.names.join(', ')} readOnly />
-        </Field>
-        <Field label={t('Expires on')}>
-          <input value={`${formatDate(cert.notAfter * 1000)} (${tn(days, 'in {n} day', 'in {n} days')})`} readOnly />
-        </Field>
-      </FieldGrid>
-      <Field label={t('Issued by')}>
-        <input value={cert.issuer} readOnly />
-      </Field>
+    <Tile
+      icon={<ShieldCheck size={15} />}
+      title={title}
+      span={span}
+      right={days < 0 ? <State tone="bad">{t('Expired')}</State> : days < 30 ? <State tone="warn">{t('Expires soon')}</State> : <State tone="ok">{t('Valid')}</State>}
+    >
+      <div className="core-sys-rows">
+        <Row label={t('Covered names')} title={cert.names.join(', ')}>
+          <span className="st-mono">{cert.names.join(', ')}</span>
+        </Row>
+        <Row label={t('Expires on')}>
+          {formatDate(cert.notAfter * 1000)} · {tn(days, 'in {n} day', 'in {n} days')}
+        </Row>
+        <Row label={t('Issued by')} title={cert.issuer}>
+          {cert.issuer}
+        </Row>
+      </div>
       {cert.missing.length > 0 && (
         <p className="core-warn">
           <TriangleAlert size={14} /> {t('Does not cover {names}: change the certificate or the DNS name.', { names: cert.missing.join(', ') })}
         </p>
       )}
-    </Card>
+    </Tile>
   );
 }
 
 /** Importer le certificat de l'entreprise : sa chaîne et sa clé privée, en PEM. */
-function ImportCard({ onDone }: { onDone: (h: HttpsInfo) => void }) {
+function ImportCard({ onDone, span }: { onDone: (h: HttpsInfo) => void; span?: number }) {
   const [cert, setCert] = useState<File | null>(null);
   const [key, setKey] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -487,26 +531,29 @@ function ImportCard({ onDone }: { onDone: (h: HttpsInfo) => void }) {
     </Field>
   );
   return (
-    <Card icon={<FileKey size={16} />} title={t('Import the company certificate')}>
-      <p className="st-muted core-note">{t('PEM files: the certificate with its chain (the server’s first), and its private key. They must cover the server’s name and its sub-domains.')}</p>
-      <FieldGrid two>
-        {pick(t('Certificate and chain'), cert, setCert)}
-        {pick(t('Private key'), key, setKey)}
-      </FieldGrid>
-      <div className="st-row">
-        <button type="button" className="st-btn primary" disabled={!cert || !key || busy} onClick={() => void send()}>
+    <Tile
+      icon={<FileKey size={15} />}
+      title={t('Import the company certificate')}
+      span={span}
+      right={
+        <button type="button" className="st-btn small primary core-sys-hb" disabled={!cert || !key || busy} onClick={() => void send()}>
           {t('Import')}
         </button>
+      }
+    >
+      <div className="core-sys-form">
+        {pick(t('Certificate and chain'), cert, setCert)}
+        {pick(t('Private key'), key, setKey)}
       </div>
-    </Card>
+    </Tile>
   );
 }
 
-const MODES: { value: Mode; label: string; text: string }[] = [
-  { value: 'off', label: 'None', text: 'HTTP only. For tests, or a closed network.' },
-  { value: 'strata', label: 'Made by Strata', text: 'A certificate made by this server. Install its authority once on each computer: no more warnings, for the cockpit and every app.' },
-  { value: 'company', label: 'Company', text: 'The company’s certificate, imported below. It must cover the server’s name and its sub-domains.' },
-  { value: 'proxy', label: 'Relay', text: 'A relay in front of the Core does the HTTPS (it forwards to the Core in HTTP). The addresses start with https://.' },
+const MODES: { value: Mode; label: string }[] = [
+  { value: 'off', label: 'None' },
+  { value: 'strata', label: 'Made by Strata' },
+  { value: 'company', label: 'Company' },
+  { value: 'proxy', label: 'Relay' },
 ];
 
 /** Le HTTPS : son origine, son port, le certificat servi, l'autorité à installer, l'import. */
@@ -525,7 +572,7 @@ export function Https() {
       .then(take)
       .catch((e) => toast(friendly(e), 'error'));
   }, []);
-  if (!h) return null;
+  if (!h) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
   const dirty = mode !== h.mode || Number(port) !== h.port;
   const served = mode === 'strata' || mode === 'company';
   const save = async () => {
@@ -558,59 +605,45 @@ export function Https() {
     }
     setSaving(false);
   };
-  const sub =
-    h.mode === 'off'
-      ? t('HTTP only')
-      : h.mode === 'proxy'
-        ? t('By a relay in front of the Core')
-        : h.cert
-          ? t('Certificate valid until {date}', { date: formatDate(h.cert.notAfter * 1000) })
-          : t('No certificate');
   return (
     <>
-      <PageHead title="HTTPS" sub={sub} />
-      <Card icon={<Lock size={16} />} title={t('Origin')}>
-        <Segmented<Mode> value={mode} onChange={setMode} options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))} />
-        <p className="st-muted core-note">{t(MODES.find((m) => m.value === mode)!.text)}</p>
-        {served && (
-          <FieldGrid two>
-            <Field label={t('HTTPS port')} hint={h.http ? t('HTTP stays on port {port} and sends to HTTPS.', { port: h.http }) : undefined}>
-              <input value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
-            </Field>
-            <Field label={t('State')} group>
-              <div className="core-service">
+      <PageHero
+        icon={<Globe size={26} />}
+        title={t('Server')}
+        actions={
+          h.ca && (
+            <a className="st-btn primary" href="/api/https/ca.crt" download>
+              <Download size={14} /> {t('Download the authority')}
+            </a>
+          )
+        }
+      />
+      <Bento>
+        <Tile icon={<Lock size={15} />} title={t('Origin')} span={2}>
+          <Segmented<Mode> className="core-sys-seg" value={mode} onChange={setMode} options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))} />
+          {served && (
+            <div className="core-sys-form">
+              <Field label={t('HTTPS port')}>
+                <input className="st-mono" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
+              </Field>
+              <Field label={t('State')} group>
                 {dirty ? (
-                  <span className="st-muted">{t('Applied when saved')}</span>
+                  <State>{t('Applied when saved')}</State>
                 ) : h.listening.port ? (
-                  <Badge tone="ok">{t('Listening on port {port}', { port: h.listening.port })}</Badge>
+                  <State tone="ok">{t('Listening on port {port}', { port: h.listening.port })}</State>
                 ) : h.listening.error ? (
-                  <Badge tone="bad">{friendly(h.listening.error)}</Badge>
+                  <State tone="bad">{friendly(h.listening.error)}</State>
                 ) : (
-                  <Badge>{t('Not listening')}</Badge>
+                  <State>{t('Not listening')}</State>
                 )}
-              </div>
-            </Field>
-          </FieldGrid>
-        )}
-      </Card>
-      {(mode === 'strata' || h.ca) && (
-        <Card icon={<Download size={16} />} title={t('Authority of this server')}>
-          <div className="core-service">
-            <span className="st-muted">{t('To install once on each computer, among the trusted root certification authorities.')}</span>
-            <div className="st-spacer" />
-            {h.ca ? (
-              <a className="st-btn" href="/api/https/ca.crt" download>
-                <Download size={14} /> {t('Download')}
-              </a>
-            ) : (
-              <span className="st-muted">{t('Made when Strata’s HTTPS is turned on.')}</span>
-            )}
-          </div>
-        </Card>
-      )}
-      {h.cert && <CertCard cert={h.cert} title={h.cert.origin === 'strata' ? t('Certificate made by Strata') : t('Company certificate')} />}
-      {mode === 'company' && h.company && h.cert?.origin !== 'company' && <CertCard cert={h.company} title={t('Company certificate')} />}
-      {mode === 'company' && <ImportCard onDone={take} />}
+              </Field>
+            </div>
+          )}
+        </Tile>
+        {h.cert && <CertCard cert={h.cert} title={h.cert.origin === 'strata' ? t('Certificate made by Strata') : t('Company certificate')} span={2} />}
+        {mode === 'company' && h.company && h.cert?.origin !== 'company' && <CertCard cert={h.company} title={t('Company certificate')} span={2} />}
+        {mode === 'company' && <ImportCard onDone={take} span={2} />}
+      </Bento>
       <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => take(h)} />
     </>
   );
