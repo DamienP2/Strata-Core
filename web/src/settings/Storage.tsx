@@ -2,10 +2,12 @@
 // sauvegardes, et ce que les plugins y déposent) — un partage d'un NAS (SMB), SFTP, FTP/FTPS, WebDAV,
 // ou un dossier du serveur (un NAS monté là). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Pencil, Plug, Plus, Server, Trash2, X } from 'lucide-react';
-import { Empty, Field, FieldGrid, Modal, PageHead, Segmented, confirmDialog, t, tn, toast } from '@strata/ui';
+import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
+import { Empty, Field, FieldGrid, Modal, Segmented, confirmDialog, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
+import { PageHero } from './PageHero';
+import { Bento, Field as Label, Tile } from './Bento';
 
 export type StorageKind = 'smb' | 'sftp' | 'ftp' | 'webdav' | 'dir';
 
@@ -64,13 +66,13 @@ export function useStorage() {
   return [list, reload] as const;
 }
 
-export type Test = { busy: boolean; ok?: boolean; text?: string };
+export type Test = { busy: boolean; ok?: boolean; text?: string; ms?: number };
 
 export async function runTest(x: StorageTarget, setTest: (v: Test) => void) {
   setTest({ busy: true });
   try {
     const r = await api<{ ms: number }>('POST', '/api/storage/test', x);
-    setTest({ busy: false, ok: true, text: t('Written then removed in {ms} ms', { ms: r.ms }) });
+    setTest({ busy: false, ok: true, text: t('Written then removed in {ms} ms', { ms: r.ms }), ms: r.ms });
   } catch (e) {
     setTest({ busy: false, ok: false, text: friendly(e) });
   }
@@ -92,18 +94,22 @@ export function StorageServersPage() {
   const [edit, setEdit] = useState<StorageTarget | null>(null);
   return (
     <>
-      <PageHead title={t('Storage servers')}>
-        <button type="button" className="st-btn" onClick={() => setEdit(blank())}>
-          <Plus size={14} /> {t('Storage server')}
-        </button>
-      </PageHead>
+      <PageHero
+        icon={<ServerCog size={26} />}
+        title={t('Storage servers')}
+        actions={
+          <button type="button" className="st-btn primary" onClick={() => setEdit(blank())}>
+            <Plus size={14} /> {t('Add a server')}
+          </button>
+        }
+      />
       {servers && servers.length === 0 && <Empty icon={Server} text={t('No storage server yet.')} />}
       {!!servers?.length && (
-        <div className="core-sto-servers">
+        <Bento>
           {servers.map((x) => (
-            <ServerCard key={x.id} x={x} onEdit={() => setEdit(x)} reload={reload} />
+            <ServerCard key={x.id} x={x} span={2} onEdit={() => setEdit(x)} reload={reload} />
           ))}
-        </div>
+        </Bento>
       )}
       {edit && (
         <StorageModal
@@ -347,7 +353,8 @@ function FolderField({ x, set, can }: { x: StorageTarget; set: (p: Partial<Stora
   );
 }
 
-function ServerCard({ x, onEdit, reload }: { x: StorageTarget; onEdit: () => void; reload: () => Promise<void> }) {
+/** Un serveur : son adresse, qui s'en sert, son essai. */
+function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () => void; reload: () => Promise<void>; span?: number }) {
   const [test, setTest] = useState<Test>({ busy: false });
   const remove = async () => {
     if (!(await confirmDialog({ title: t('Delete the storage server “{name}”?', { name: x.name }), message: t('The files already there stay.'), confirm: t('Delete'), danger: true }))) return;
@@ -359,34 +366,48 @@ function ServerCard({ x, onEdit, reload }: { x: StorageTarget; onEdit: () => voi
     }
   };
   return (
-    <div className="core-sto-server">
-      <div className="top">
-        <span className="ico">
-          <Server size={16} />
+    <Tile
+      icon={<Server size={15} />}
+      title={x.name}
+      span={span}
+      right={
+        <>
+          <span className="st-badge">{t(KIND_TAG[x.kind])}</span>
+          <button type="button" className="st-icon-btn ghost core-ov-get" data-tip={t('Edit')} aria-label={t('Edit')} onClick={onEdit}>
+            <Pencil size={14} />
+          </button>
+          <button type="button" className="st-icon-btn ghost core-ov-get" data-tip={t('Delete')} aria-label={t('Delete')} onClick={() => void remove()}>
+            <Trash2 size={14} />
+          </button>
+        </>
+      }
+    >
+      <Label label={t('Address')} mono>
+        <span className="core-sto-addr" title={x.address}>
+          {x.address}
         </span>
-        <div className="id">
-          <b>{x.name}</b>
-          <span className="st-mono">
-            {x.address} · {t(KIND_TAG[x.kind])}
-          </span>
+      </Label>
+      <Label label={t('Used by')}>
+        <div className="core-sto-used">
+          {(x.usedBy?.length ?? 0) > 0 ? x.usedBy!.map((u) => <span key={u.id}>{u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}</span>) : <span className="none">—</span>}
         </div>
-        <button type="button" className="st-btn small ghost" data-tip={t('Edit')} onClick={onEdit}>
-          <Pencil size={13} />
-        </button>
-        <button type="button" className="st-btn small ghost" data-tip={t('Delete')} onClick={() => void remove()}>
-          <Trash2 size={13} />
-        </button>
-      </div>
-      <div className="tags">
-        {(x.usedBy?.length ?? 0) > 0 ? x.usedBy!.map((u) => <span key={u.id}>{u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}</span>) : <span className="none">{t('Nobody uses it')}</span>}
-      </div>
-      <div className="foot">
-        <TestLine test={test} />
+      </Label>
+      <div className="core-sto-foot">
+        {test.busy ? (
+          <span className="st-muted">{t('Testing…')}</span>
+        ) : (
+          test.text && (
+            <span className="core-state" title={test.text}>
+              <span className={`st-dot ${test.ok ? 'ok' : 'bad'}`} />
+              <span className="core-sto-res">{test.ok && test.ms !== undefined ? `${test.ms} ms` : test.text}</span>
+            </span>
+          )
+        )}
         <span className="st-spacer" />
         <button type="button" className="st-btn small" disabled={test.busy} onClick={() => void runTest(x, setTest)} data-tip={t('Writes a small file there, then removes it')}>
-          <Plug size={12} /> {t('Test')}
+          <Plug size={13} /> {t('Test')}
         </button>
       </div>
-    </div>
+    </Tile>
   );
 }

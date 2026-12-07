@@ -1,13 +1,14 @@
 // Réglages › Vue d'ensemble : les ressources de la machine (processeurs, mémoire, GPU, stockage
 // local, réseau), rapportées à ce qu'elle a, avec leurs 10 dernières minutes ; puis ce que prend
 // chaque programme, processus par processus. Relu toutes les 2 s.
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactElement, type ReactNode } from 'react';
 import { Activity, ChevronDown, ChevronRight, Cpu, Database, Gpu as GpuIcon, MemoryStick, Network } from 'lucide-react';
-import { Card, formatBytes, locale, t } from '@strata/ui';
+import { formatBytes, locale, t } from '@strata/ui';
 import { usePoll } from '../../poll';
 import { plainName } from '../../icons';
 import type { Gpu } from '../hardware/Gpu';
 import { Spark } from './Spark';
+import { Bento, Tile } from '../Bento';
 
 /** Ce qu'un processus prend des GPU NVIDIA (octets pour la mémoire). */
 interface ProcGpu {
@@ -120,9 +121,9 @@ export function Meter({ value, warn = 80, bad = 95, mini }: { value: number; war
 }
 
 /** Un bloc du haut : la valeur rapportée au maximum, sa barre, trois lignes, sa courbe. */
-function Block({ icon, title, value, of, use, lines, spark }: { icon: ReactNode; title: string; value: string; of?: string; use: number; lines: [string, string][]; spark: ReactNode }) {
+function Block({ icon, title, value, of, use, lines, spark, span }: { icon: ReactNode; title: string; value: string; of?: string; use: number; lines: [string, string][]; spark: ReactNode; span?: number }) {
   return (
-    <Card icon={icon} title={title} className="core-ov-block">
+    <Tile icon={icon} title={title} className="core-ov-block" span={span}>
       <div className="core-ov-big">
         {value} {of && <small title={of}>{of}</small>}
       </div>
@@ -136,16 +137,15 @@ function Block({ icon, title, value, of, use, lines, spark }: { icon: ReactNode;
         </div>
       ))}
       {spark}
-    </Card>
+    </Tile>
   );
 }
 
-/** La vue d'ensemble : les ressources, `middle` (mises à jour, plugins, ce serveur), puis l'utilisation. */
-export function ResourcesPage({ middle }: { middle?: ReactNode }) {
+/** La vue d'ensemble en bento : les ressources, `middle` (mises à jour, plugins, ce serveur), puis l'utilisation. */
+export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
   const r = usePoll<Res>('/api/health/resources', 2000);
   const [open, setOpen] = useState<string[]>([]);
-  const row3 = <div className="core-ov-row3">{middle}</div>;
-  if (!r?.now) return row3;
+  if (!r?.now) return <Bento>{middle}</Bento>;
   const { now, machine, history } = r;
   const of = (v: string) => t('max|of {total}', { total: v });
   const gpu = (r.gpus ?? [])[0];
@@ -158,96 +158,92 @@ export function ResourcesPage({ middle }: { middle?: ReactNode }) {
   const toggle = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
   const spark = (values: number[], max?: number) => <Spark max={max} series={[{ color: ACCENT, values }]} />;
   return (
-    <>
-      <div className="core-ov-row5">
-        <Block
-          icon={<Cpu size={16} />}
-          title={t('Processors')}
-          value={pct(now.cpu)}
-          of={of(t('{n} cores', { n: machine.cores }))}
-          use={now.cpu}
-          lines={[
-            [t('cores|Used'), cores((machine.cores * now.cpu) / 100)],
-            [t('cores|Free'), cores(Math.max(0, machine.cores * (1 - now.cpu / 100)))],
-            [t('Load'), now.load.map((l) => num(l, 1, true)).join(' · ')],
-          ]}
-          spark={spark(
-            history.map((p) => p.cpu),
-            100,
-          )}
-        />
-        <Block
-          icon={<MemoryStick size={16} />}
-          title={t('Memory')}
-          value={formatBytes(now.memUsed)}
-          of={of(formatBytes(now.memTotal))}
-          use={now.memTotal ? (now.memUsed / now.memTotal) * 100 : 0}
-          lines={[
-            [t('Available'), formatBytes(now.memAvailable)],
-            [t('Cache'), formatBytes(now.memCache)],
-            [t('Swap'), now.swapTotal ? `${formatBytes(now.swapUsed)} / ${formatBytes(now.swapTotal)}` : '—'],
-          ]}
-          spark={spark(
-            history.map((p) => p.mem),
-            100,
-          )}
-        />
-        {gpu?.usage && (
-          <Block
-            icon={<GpuIcon size={16} />}
-            title="GPU"
-            value={pct(gpu.usage.gpu)}
-            of={gpu.name.replace(/^NVIDIA\s+/, '')}
-            use={gpu.usage.gpu}
-            lines={[
-              [t('Encoder'), pct(gpu.usage.encoder)],
-              [t('Decoder'), pct(gpu.usage.decoder)],
-              [t('Memory'), gpu.memoryMb ? `${formatBytes(gpu.usage.memoryUsedMb * 1048576)} / ${formatBytes(gpu.memoryMb * 1048576)}` : formatBytes(gpu.usage.memoryUsedMb * 1048576)],
-            ]}
-            spark={spark(
-              history.map((p) => p.gpu ?? 0),
-              100,
-            )}
-          />
+    <Bento>
+      <Block
+        icon={<Cpu size={15} />}
+        title={t('Processors')}
+        value={pct(now.cpu)}
+        of={of(t('{n} cores', { n: machine.cores }))}
+        use={now.cpu}
+        lines={[
+          [t('cores|Used'), cores((machine.cores * now.cpu) / 100)],
+          [t('cores|Free'), cores(Math.max(0, machine.cores * (1 - now.cpu / 100)))],
+          [t('Load'), now.load.map((l) => num(l, 1, true)).join(' · ')],
+        ]}
+        spark={spark(
+          history.map((p) => p.cpu),
+          100,
         )}
+      />
+      <Block
+        icon={<MemoryStick size={15} />}
+        title={t('Memory')}
+        value={formatBytes(now.memUsed)}
+        of={of(formatBytes(now.memTotal))}
+        use={now.memTotal ? (now.memUsed / now.memTotal) * 100 : 0}
+        lines={[
+          [t('Available'), formatBytes(now.memAvailable)],
+          [t('Cache'), formatBytes(now.memCache)],
+          [t('Swap'), now.swapTotal ? `${formatBytes(now.swapUsed)} / ${formatBytes(now.swapTotal)}` : '—'],
+        ]}
+        spark={spark(
+          history.map((p) => p.mem),
+          100,
+        )}
+      />
+      {gpu?.usage && (
         <Block
-          icon={<Database size={16} />}
-          title={t('Local storage')}
-          value={data ? formatBytes(data.total - data.free) : '—'}
-          of={data ? of(formatBytes(data.total)) : undefined}
-          use={data?.total ? ((data.total - data.free) / data.total) * 100 : 0}
+          icon={<GpuIcon size={15} />}
+          title="GPU"
+          value={pct(gpu.usage.gpu)}
+          of={gpu.name.replace(/^NVIDIA\s+/, '')}
+          use={gpu.usage.gpu}
           lines={[
-            [t('Data'), data ? t('{free} free', { free: formatBytes(data.free) }) : '—'],
-            [t('System'), root && root !== data ? t('{free} free', { free: formatBytes(root.free) }) : t('Same disk')],
-            [t('I/O'), io(now.read, now.write)],
+            [t('Encoder'), pct(gpu.usage.encoder)],
+            [t('Decoder'), pct(gpu.usage.decoder)],
+            [t('Memory'), gpu.memoryMb ? `${formatBytes(gpu.usage.memoryUsedMb * 1048576)} / ${formatBytes(gpu.memoryMb * 1048576)}` : formatBytes(gpu.usage.memoryUsedMb * 1048576)],
           ]}
-          spark={spark(history.map((p) => p.read + p.write))}
+          spark={spark(
+            history.map((p) => p.gpu ?? 0),
+            100,
+          )}
         />
-        <Block
-          icon={<Network size={16} />}
-          title={t('Network')}
-          value={bits(total)}
-          of={now.net.cap ? of(bits(now.net.cap)) : undefined}
-          use={now.net.cap ? (total / now.net.cap) * 100 : 0}
-          lines={[
-            [`↓ ${t('Received')}`, bits(now.net.rx)],
-            [`↑ ${t('Sent')}`, bits(now.net.tx)],
-            [t('Cards'), cards(now.net.cards)],
-          ]}
-          spark={
-            <Spark
-              series={[
-                { color: SERIES[0], values: history.map((p) => p.rx) },
-                { color: SERIES[1], values: history.map((p) => p.tx) },
-              ]}
-            />
-          }
-        />
-      </div>
-
-      {row3}
-
-      <Card icon={<Activity size={16} />} title={t('Usage')}>
+      )}
+      <Block
+        icon={<Network size={15} />}
+        title={t('Network')}
+        value={bits(total)}
+        of={now.net.cap ? of(bits(now.net.cap)) : undefined}
+        use={now.net.cap ? (total / now.net.cap) * 100 : 0}
+        lines={[
+          [`↓ ${t('Received')}`, bits(now.net.rx)],
+          [`↑ ${t('Sent')}`, bits(now.net.tx)],
+          [t('Cards'), cards(now.net.cards)],
+        ]}
+        spark={
+          <Spark
+            series={[
+              { color: SERIES[0], values: history.map((p) => p.rx) },
+              { color: SERIES[1], values: history.map((p) => p.tx) },
+            ]}
+          />
+        }
+      />
+      <Block
+        icon={<Database size={15} />}
+        title={t('Local storage')}
+        value={data ? formatBytes(data.total - data.free) : '—'}
+        of={data ? of(formatBytes(data.total)) : undefined}
+        use={data?.total ? ((data.total - data.free) / data.total) * 100 : 0}
+        lines={[
+          [t('Data'), data ? t('{free} free', { free: formatBytes(data.free) }) : '—'],
+          [t('System'), root && root !== data ? t('{free} free', { free: formatBytes(root.free) }) : t('Same disk')],
+          [t('I/O'), io(now.read, now.write)],
+        ]}
+        spark={spark(history.map((p) => p.read + p.write))}
+      />
+      {middle}
+      <Tile icon={<Activity size={15} />} title={t('Usage')} span={4}>
         <table className="core-table core-ov-use">
           <thead>
             <tr>
@@ -300,7 +296,7 @@ export function ResourcesPage({ middle }: { middle?: ReactNode }) {
             })}
           </tbody>
         </table>
-      </Card>
-    </>
+      </Tile>
+    </Bento>
   );
 }

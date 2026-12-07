@@ -2132,4 +2132,7 @@ export const fr: Record<string, string> = {
   '{n} plugins': '{n} plugins',
   'Log of {app}': 'Journal de {app}',
   'Turn it off first': 'Désactivez-le d’abord',
+  // Lot A
+  'Update all': 'Tout mettre à jour',
+  'Running for': 'En marche',
 };
