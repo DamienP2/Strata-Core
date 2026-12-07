@@ -2,8 +2,8 @@
 // et la page de chaque appli.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { ArrowUpRight, Cloud, Download, KeyRound, LayoutGrid, Loader2, PackagePlus, Power, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
-import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, PageHead, Switch, formatDuration, formatTime, openAppTab, t, tn, toast } from '@strata/ui';
+import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGrid, Loader2, Plus, Power, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
+import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, PageHead, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly, pollError } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -276,7 +276,7 @@ function RemoveModal({ app, onClose, reload }: { app: AppInfo; onClose: () => vo
   );
 }
 
-/** La Bibliothèque : une grande carte par plugin installé (tout ce qu'on en sait, ses actions) ;
+/** La Bibliothèque : une ligne par plugin installé (version, état, actions ; le reste sur sa page) ;
  * « Ajouter un plugin » : son dépôt et sa clé, le catalogue ou une archive. */
 export function Library({ apps, jobs, setActive, reload, dismiss }: {
   apps: AppInfo[];
@@ -288,6 +288,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   const { info, setInfo } = useUpdates();
   const catalog = useCatalog(jobs);
   const [q, setQ] = useState('');
+  const [lq, setLq] = useState('');
   const [installing, setInstalling] = useState(false);
   const [keying, setKeying] = useState(false);
   const [removing, setRemoving] = useState<AppInfo | null>(null);
@@ -364,6 +365,21 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   // Les installations qui ne sont sur aucune carte (une appli nouvelle, depuis son dépôt).
   const loose = jobs.filter((j) => (running(j) || j.step === 'failed') && !apps.some((a) => jobOf(a) === j) && !others.some((c) => sameRepo(c.repo, j.repo)));
   const active = apps.filter((a) => a.active).length;
+  // La liste : les mises à jour d'abord, filtrée par la recherche.
+  const lneedle = lq.trim().toLowerCase();
+  const shown = apps
+    .filter((a) => !lneedle || plainName(a.name).toLowerCase().includes(lneedle) || a.id.includes(lneedle))
+    .map((a, i) => ({ a, i, up: checks[a.id]?.newer ? 0 : 1 }))
+    .sort((p, q2) => p.up - q2.up || p.i - q2.i)
+    .map((p) => p.a);
+  const menu = (e: React.MouseEvent, a: AppInfo) =>
+    openContextMenu(e, [
+      { label: t('Settings'), icon: <Settings2 size={14} />, onClick: () => navigate(`/reglages/applis/${a.id}`) },
+      ...(a.active && a.run.managed ? [{ label: t('Restart'), icon: <RotateCw size={14} />, onClick: () => void restart(a) }] : []),
+      ...(a.run.managed ? [{ label: t('Log'), icon: <ScrollText size={14} />, onClick: () => setLogOf(a) }] : []),
+      'sep' as const,
+      { label: t('Uninstall'), icon: <Trash2 size={14} />, danger: true, disabled: a.active, onClick: () => setRemoving(a) },
+    ]);
   const catalogCard = (c: CatalogApp) => {
     const Icon = appIcon(c.icon);
     const job = jobs.find((j) => sameRepo(j.repo, c.repo) && (running(j) || j.step === 'failed'));
@@ -421,8 +437,12 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   return (
     <>
       <PageHead title={t('Library')} sub={`${tn(apps.length, '{n} plugin', '{n} plugins')} · ${tn(active, '{n} active', '{n} actives')}`}>
-        <button type="button" className="st-btn" disabled={checking} onClick={() => void check()}>
-          <RefreshCw size={14} className={checking ? 'spin' : undefined} /> {t('Check for updates')}
+        <label className="st-search">
+          <Search size={14} />
+          <input value={lq} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setLq(e.target.value)} />
+        </label>
+        <button type="button" className="st-icon-btn" disabled={checking} aria-label={t('Check for updates')} data-tip={t('Check for updates')} onClick={() => void check()}>
+          <RefreshCw size={14} className={checking ? 'spin' : undefined} />
         </button>
         {outdated.length > 1 && (
           <button type="button" className="st-btn" onClick={() => void updateAll()}>
@@ -430,7 +450,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
           </button>
         )}
         <button type="button" className="st-btn primary" onClick={() => setInstalling(true)}>
-          <PackagePlus size={14} /> {t('Add a plugin')}
+          <Plus size={14} /> {t('Add')}
         </button>
       </PageHead>
 
@@ -449,72 +469,48 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
       )}
 
       {apps.length > 0 && (
-        <div className="core-lib-grid big">
-          {apps.map((a) => {
+        <div className="core-libl">
+          <div className="core-libl-hdr">
+            <span />
+            <span>{t('Plugin')}</span>
+            <span>{t('Version')}</span>
+            <span>{t('State')}</span>
+            <span />
+            <span>{t('col|Active')}</span>
+            <span />
+          </div>
+          {shown.map((a) => {
             const Icon = appIcon(a.icon);
             const job = jobOf(a);
             const busy = !!job && running(job);
             const x = checks[a.id];
             const tone = serviceTone(a);
             return (
-              <div key={a.id} className={`core-lib-card big ${a.active ? '' : 'off'}`}>
-                <div className="core-lib-top">
-                  <button type="button" className="core-lib-id" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
-                    <span className="core-app-icon big">
-                      <Icon size={22} />
-                    </span>
-                    <span className="core-lib-name">
-                      <span className="core-lib-ver">
-                        <strong>{plainName(a.name)}</strong>
-                        <Badge>{a.version}</Badge>
-                        {x?.newer && x.latest && <Badge tone="accent">{t('{v} available', { v: x.latest })}</Badge>}
-                        {x?.error && !busy && (
-                          <Badge tone="bad" title={friendly(x.error)}>
-                            {t('Cannot check')}
-                          </Badge>
-                        )}
-                        {!a.compatible && <StateBadge a={a} />}
-                      </span>
-                      <span className="core-lib-state">
-                        {tone && <Dot tone={tone} />} {serviceText(a)}
-                      </span>
-                    </span>
-                  </button>
-                  <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} label={t('Active')} />
-                </div>
-                {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
-                <div className="core-lines core-lib-lines">
-                  <div className="core-line">
-                    <span>{t('Address')}</span>
-                    <span className="st-mono st-muted">{a.url}</span>
-                  </div>
-                  <div className="core-line">
-                    <span>{t('Internal port')}</span>
-                    <span className="st-mono st-muted">{a.port}</span>
-                  </div>
-                  <div className="core-line">
-                    <span>{t('Service')}</span>
-                    <span className="st-mono st-muted">{a.run.managed && a.run.pid ? t('Process {pid} · for {time}', { pid: a.run.pid, time: a.run.since ? formatDuration(Date.now() / 1000 - a.run.since) : '' }) : serviceText(a)}</span>
-                  </div>
-                  <div className="core-line">
-                    <span>{t('Accepted Core versions')}</span>
-                    <span className="st-mono st-muted">{a.requires}</span>
-                  </div>
-                  {a.source && (
-                    <div className="core-line">
-                      <span>{t('Repository')}</span>
-                      <a className="st-mono st-muted" href={`https://github.com/${a.source.repo}`} target="_blank" rel="noopener noreferrer">
-                        {a.source.repo}
-                      </a>
-                    </div>
+              <div key={a.id} className={`core-libl-row ${a.active ? '' : 'off'}`} onContextMenu={(e) => menu(e, a)}>
+                <span className={`core-app-icon ${a.active ? '' : 'off'}`}>
+                  <Icon size={18} />
+                </span>
+                <button type="button" className="core-libl-name" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
+                  <strong>{plainName(a.name)}</strong>
+                  {!a.compatible && <StateBadge a={a} />}
+                  {x?.error && !busy && (
+                    <Badge tone="bad" title={friendly(x.error)}>
+                      {t('Cannot check')}
+                    </Badge>
                   )}
-                </div>
-                <div className="core-lib-bot">
-                  {a.active && (
-                    <button type="button" className="st-btn small primary" disabled={!a.run.answers} onClick={() => open(a)}>
-                      <ArrowUpRight size={13} /> {t('Open')}
-                    </button>
+                </button>
+                <span className="core-libl-ver">
+                  <span>{a.version}</span>
+                  {x?.newer && x.latest && (
+                    <span className="core-libl-up">
+                      <ArrowRight size={12} /> {x.latest}
+                    </span>
                   )}
+                </span>
+                <span className="core-libl-state">
+                  <Dot tone={tone ?? undefined} /> {serviceText(a)}
+                </span>
+                <span className="core-libl-acts">
                   {busy ? (
                     <JobButton job={job} label={t('Updating…')} />
                   ) : (
@@ -524,28 +520,20 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                       </button>
                     )
                   )}
-                  <button type="button" className="st-btn small" onClick={() => navigate(`/reglages/applis/${a.id}`)}>
-                    <Settings2 size={13} /> {t('Settings')}
+                  <button type="button" className="st-btn small" disabled={!a.active || !a.run.answers} onClick={() => open(a)}>
+                    <ArrowUpRight size={13} /> {t('Open')}
                   </button>
-                  {a.active && a.run.managed && (
-                    <button type="button" className="st-btn small" onClick={() => void restart(a)}>
-                      <RotateCw size={13} /> {t('Restart')}
-                    </button>
-                  )}
-                  {a.run.managed && (
-                    <button type="button" className="st-btn small" onClick={() => setLogOf(a)}>
-                      <ScrollText size={13} /> {t('Log')}
-                    </button>
-                  )}
-                  <div className="st-spacer" />
-                  <button type="button" className="st-btn small ghost" disabled={a.active} data-tip={a.active ? t('Turn it off first') : undefined} onClick={() => setRemoving(a)}>
-                    {t('Uninstall')}
-                  </button>
-                </div>
+                </span>
+                <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} title={t('Active')} />
+                <button type="button" className="st-icon-btn ghost" aria-label={t('More')} onClick={(e) => menu(e, a)}>
+                  <Ellipsis size={16} />
+                </button>
+                {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
                 {busy && <CardBar job={job} />}
               </div>
             );
           })}
+          {!shown.length && <Empty icon={Search} text={t('No match')} />}
         </div>
       )}
 

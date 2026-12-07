@@ -28,6 +28,7 @@ export const fr: Record<string, string> = {
   '{n} actives': '{n} actives',
   'No app installed': 'Aucune appli installée',
   Active: 'Active',
+  'col|Active': 'Actif',
   Inactive: 'Inactive',
   Open: 'Ouvrir',
   'Needs the Core {range}': 'Demande le Core {range}',

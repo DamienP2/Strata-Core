@@ -1,16 +1,24 @@
 /* Les pages du Core qui n'ont pas leur place dans @strata/ui. Jetons uniquement. */
 .core-empty { height: 220px; display: flex; }
 .core-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
-.core-lib-grid.big { grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); }
-.core-lib-card.big .core-lib-top { gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
-.core-lib-card.big .core-lib-name { gap: 5px; }
-.core-lib-card.big .core-lib-ver strong { font-family: var(--font, inherit); color: var(--text); font-size: 15px; }
-.core-lib-card.big .core-app-icon.big { width: 44px; height: 44px; border-radius: 10px; }
-.core-lib-state { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--text-2); }
-.core-lib-lines { padding: 6px 16px; }
-.core-lib-lines .core-line a { text-decoration: none; }
-.core-lib-lines .core-line a:hover { text-decoration: underline; }
-.core-lib-card.big .core-lib-bot { flex-wrap: wrap; padding: 12px 16px; }
+/* Bibliothèque : une ligne par plugin. */
+.core-libl { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.core-libl-hdr, .core-libl-row { display: grid; grid-template-columns: 36px minmax(140px, 1.4fr) minmax(150px, 1fr) minmax(130px, 1fr) auto 52px 32px; align-items: center; gap: 14px; padding: 0 14px; }
+.core-libl-hdr { height: 36px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); }
+.core-libl-row { position: relative; min-height: 60px; border-top: 1px solid var(--line); transition: background .15s; }
+.core-libl-hdr + .core-libl-row { border-top: 0; }
+.core-libl-row:hover { background: var(--panel-2); }
+.core-libl-row .core-lib-err { grid-column: 2 / -1; padding: 0 0 10px; }
+.core-libl-name { min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.core-libl-name strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-libl-name:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.core-libl-row.off .core-libl-name strong { color: var(--text-2); }
+.core-libl-ver { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: var(--fs-12); color: var(--text-2); }
+.core-libl-up { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-2); }
+.core-libl-state { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.core-libl-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.core-libl > .st-empty { padding: 32px 0; }
+@media (max-width: 900px) { .core-libl-hdr { display: none; } .core-libl-row { grid-template-columns: 36px 1fr auto 32px; padding: 10px 14px; row-gap: 8px; } .core-libl-ver, .core-libl-state { grid-column: 2; } .core-libl-acts { grid-column: 2 / -1; justify-content: flex-start; } }
 .core-lib-find { display: flex; flex-direction: column; gap: 12px; }
 .core-lib-find .st-search { flex: 1; }
 .core-lib-results { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow: auto; }
@@ -34,7 +42,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-lib-bar.busy > span { width: 30%; animation: core-busy 1.2s ease-in-out infinite; }
 .core-lib-sec { margin: 26px 0 10px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .core-lib-card.off .core-lib-name strong { color: var(--text-2); }
-@media (max-width: 640px) { .core-lib-grid, .core-lib-grid.big { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .core-lib-grid { grid-template-columns: 1fr; } }
 .core-app-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-2); flex: none; }
 .core-app-icon.big { width: 56px; height: 56px; border-radius: 14px; }
 .core-lib-card.off .core-app-icon, .core-app-icon.off { background: var(--panel-3); color: var(--text-3); }
