@@ -51,7 +51,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   // « Une source » choisi, la source pas encore.
   const [picking, setPicking] = useState<string[]>([]);
   // Les sources vues : relues pour les deux onglets (leur nombre est sur l'onglet Sources).
-  const seen = useNdiSources((only === 'sources' || only === 'destinations') && (!hw || !!hw[0].ndi.path));
+  const seen = useNdiSources((only === 'sources' || only === 'destinations') && !!hw?.[0]?.ndi.path);
   if (!hw) return null;
   const [snap, draft] = hw;
   const outs = draft.ndiOutputs ?? [];
