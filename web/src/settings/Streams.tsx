@@ -3,11 +3,11 @@
 // un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
-import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { Preview } from './hardware/Inputs';
-import { FlowCard, FlowEdit, FlowGrid, FlowLine, PreviewHead, SourcePreview } from './FlowCard';
+import { FlowCard, FlowEdit, FlowGrid, FlowLine, FlowState, Plugins, PreviewHead, SourcePreview } from './FlowCard';
 import { refreshSources } from './SourceIdentity';
 import { usePoll } from '../poll';
 import { FlowHead } from './FlowHead';
@@ -365,13 +365,13 @@ function slug(name: string, taken: string[]): string {
 function stateBadge(s: State | undefined, running: string) {
   switch (s) {
     case 'running':
-      return <Badge tone="ok">{running}</Badge>;
+      return <FlowState tone="ok">{running}</FlowState>;
     case 'waiting':
-      return <Badge tone="warn">{t('Waiting for the source')}</Badge>;
+      return <FlowState tone="warn">{t('Waiting for the source')}</FlowState>;
     case 'error':
-      return <Badge tone="bad">{t('Error')}</Badge>;
+      return <FlowState tone="bad">{t('Error')}</FlowState>;
     default:
-      return <Badge>{t('Starting…')}</Badge>;
+      return <FlowState>{t('Starting…')}</FlowState>;
   }
 }
 
@@ -436,10 +436,10 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   return (
     <>
       {only ? (
-        <FlowHead kind="ip" tab={only}>
+        <FlowHead kind="ip" tab={only} counts={{ sources: data.inputs.length, destinations: data.outputs.length }}>
           {only === 'sources' ? (
             <div className="core-actions">
-              <button type="button" className="st-btn ghost" onClick={() => setYt(true)}>
+              <button type="button" className="st-btn" onClick={() => setYt(true)}>
                 <Settings2 size={14} /> YouTube
               </button>
               <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
@@ -492,23 +492,24 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                   key={x.id}
                   source={`stream-in/${x.id}`}
                   pic={<Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null} />}
-                  state={!x.enabled ? null : wait ? <Badge>{t('Reception in progress')}</Badge> : stateBadge(st?.state, t('Receiving'))}
+                  state={!x.enabled ? null : wait ? <FlowState>{t('Reception in progress')}</FlowState> : stateBadge(st?.state, t('Receiving'))}
                   name={x.name}
                   meta={meta}
                   error={x.enabled && st?.error ? friendly(st.error) : null}
                   address={<span title={x.url}>{x.url}</span>}
                   actions={
                     <>
-                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditIn(x)}>
+                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditIn(x)}>
                         <Pencil size={14} />
                       </button>
-                      <button type="button" className="st-icon-btn ghost" title={t('Duplicate')} onClick={() => setEditIn({ ...x, id: '', name: t('{name} (copy)', { name: x.name }), enabled: false, relayPort: 0, status: undefined })}>
+                      <button type="button" className="st-icon-btn ghost" title={t('Duplicate')} aria-label={t('Duplicate')} onClick={() => setEditIn({ ...x, id: '', name: t('{name} (copy)', { name: x.name }), enabled: false, relayPort: 0, status: undefined })}>
                         <Copy size={14} />
                       </button>
                       <button
                         type="button"
                         className="st-icon-btn ghost"
                         title={t('Delete')}
+                        aria-label={t('Delete')}
                         onClick={async () => {
                           if (await confirmDialog({ title: t('Delete {name}?', { name: x.name }), confirm: t('Delete'), danger: true })) {
                             const cur = latest.current ?? data;
@@ -521,7 +522,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                     </>
                   }
                 >
-                  {st?.source?.[0] && <FlowLine label={t('Received')}>{st.source.map(codec).join(' · ')}</FlowLine>}
+                  <FlowLine label={t('Received')}>{st?.source?.[0] ? <span title={st.source.join('\n')}>{st.source.map(codec).join(' · ')}</span> : '—'}</FlowLine>
                   {x.relayUrl && (
                     <FlowLine label={t('Original')}>
                       <span className="st-mono">{x.relayUrl}</span>
@@ -542,14 +543,15 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
               const st = o.status;
               const ds = st?.destinations[0];
               const meta = [proto(o.url), st?.format, st?.encoder?.toUpperCase()].filter(Boolean).join(' · ');
-              const what = o.source ? (data.sources.find((x) => x.flow === o.source)?.label ?? o.source) : o.app ? t('App {name}', { name: o.app }) : t('An app');
+              const what = o.source ? (data.sources.find((x) => x.flow === o.source)?.label ?? o.source) : o.app ? <Plugins list={[{ id: o.app }]} /> : <span className="core-fc-none">{t('A plugin')}</span>;
               return (
                 <FlowCard
                   key={o.id}
-                  pic={<Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : o.enabled ? t('No picture') : t('Off')} />}
+                  out
+                  pic={<Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : o.enabled ? t('No picture') : o.app || o.source ? t('Off') : ''} />}
                   state={
                     !o.enabled ? (
-                      o.app || o.source ? null : <Badge>{t('Ready: started by an app')}</Badge>
+                      o.app || o.source ? null : <FlowState>{t('Ready: started by a plugin')}</FlowState>
                     ) : ds && ds.state !== 'running' ? (
                       stateBadge(ds.state, '')
                     ) : (
@@ -586,7 +588,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                   actions={
                     <>
                       {!o.app && (
-                        <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditOut(o)}>
+                        <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditOut(o)}>
                           <Pencil size={14} />
                         </button>
                       )}
@@ -594,6 +596,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                         type="button"
                         className="st-icon-btn ghost"
                         title={t('Delete')}
+                        aria-label={t('Delete')}
                         onClick={async () => {
                           if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), message: o.app ? t('{app} can open it again.', { app: o.app }) : undefined, confirm: t('Delete'), danger: true })) {
                             const cur = latest.current ?? data;

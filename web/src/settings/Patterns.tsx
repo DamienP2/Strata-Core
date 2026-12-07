@@ -2,13 +2,13 @@
 // les autres (une sortie peut en prendre une).
 import { useEffect, useRef, useState } from 'react';
 import { Pencil, Plus, Trash2, TvMinimal } from 'lucide-react';
-import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
 import { FlowHead } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { usePoll } from '../poll';
 import { Preview } from './hardware/Inputs';
-import { FlowCard, FlowGrid, FlowLine } from './FlowCard';
+import { FlowCard, FlowGrid, FlowLine, FlowState } from './FlowCard';
 import { refreshSources } from './SourceIdentity';
 
 
@@ -141,13 +141,13 @@ export function PatternsPage() {
           <FlowGrid>
             {gens.map((g) => {
               const st = g.status;
-              const meta = [st?.format, tn(g.channels, '{n} audio channel', '{n} audio channels')].filter(Boolean).join(' · ');
+              const meta = [st?.format || g.format || null, tn(g.channels, '{n} audio channel', '{n} audio channels')].filter(Boolean).join(' · ');
               return (
                 <FlowCard
                   key={g.id}
                   source={`pattern/${g.id}`}
                   pic={<Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={g.enabled ? t('No picture') : t('Off')} />}
-                  state={!g.enabled ? null : st?.state === 'running' ? <Badge tone="ok">{t('Running')}</Badge> : st?.state === 'error' ? <Badge tone="bad">{t('Error')}</Badge> : <Badge>{t('Starting…')}</Badge>}
+                  state={!g.enabled ? null : st?.state === 'running' ? <FlowState tone="ok">{t('Running')}</FlowState> : st?.state === 'error' ? <FlowState tone="bad">{t('Error')}</FlowState> : <FlowState>{t('Starting…')}</FlowState>}
                   name={g.name}
                   meta={meta}
                   dim={!g.enabled}
@@ -163,13 +163,14 @@ export function PatternsPage() {
                   error={g.enabled && st?.error ? friendly(st.error) : null}
                   actions={
                     <>
-                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => setEditing(g)}>
+                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditing(g)}>
                         <Pencil size={14} />
                       </button>
                       <button
                         type="button"
                         className="st-icon-btn ghost"
                         title={t('Delete')}
+                        aria-label={t('Delete')}
                         onClick={async () => {
                           if (await confirmDialog({ title: t('Delete {name}?', { name: g.name }), confirm: t('Delete'), danger: true })) {
                             const cur = latest.current?.generators ?? [];

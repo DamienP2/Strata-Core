@@ -9,7 +9,7 @@ import { friendly } from '../../errors';
 import { HwSaveBar, useHardware } from './common';
 import { Meter } from '../health/Resources';
 import { TagInput } from '../TagInput';
-import { InputsCard, OutputsCard, Preview, SyncBadge, type InputStatus, type OutputStatus } from './Inputs';
+import { InputsCard, OutputsCard, Preview, SyncBadge, sdiCounts, type InputStatus, type OutputStatus } from './Inputs';
 import { usePoll } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
@@ -469,7 +469,7 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
   return (
     <>
       {only === 'inputs' || only === 'outputs' ? (
-        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'}>
+        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config)}>
           <Rescan />
         </FlowHead>
       ) : (

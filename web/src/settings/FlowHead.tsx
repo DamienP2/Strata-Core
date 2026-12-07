@@ -1,7 +1,9 @@
 // Les flux, rangés par type (2110, SDI, NDI, IP, Mire), chacun avec ses onglets : l'adresse
 // /reglages/flux/<type>/<onglet>, le dernier onglet ouvert retrouvé.
 import type { ReactNode } from 'react';
-import { PageHead, SubTabs, t } from '@strata/ui';
+import { Cable, Globe, Radio, Rainbow, Waves } from 'lucide-react';
+import { t } from '@strata/ui';
+import { PageHero } from './PageHero';
 import { navigate } from '../router';
 import { recall, remember } from '../remember';
 
@@ -36,29 +38,25 @@ export function flowPath(kind: FlowKind, tab?: string): string {
   return `/reglages/flux/${kind}/${tabs.some((x) => x.id === kept) ? kept : tabs[0].id}`;
 }
 
-/** Le titre d'une page de flux, ses onglets dessous, les actions de l'onglet ouvert à droite. */
-export function FlowHead({ kind, tab, sub, children }: { kind: FlowKind; tab?: string; sub?: ReactNode; children?: ReactNode }) {
+/** L'icône de chaque type (la même que dans le menu, Settings.tsx). */
+export const FLOW_ICON: Record<FlowKind, typeof Waves> = { st2110: Waves, sdi: Cable, ndi: Radio, ip: Globe, mire: Rainbow };
+
+/** L'en-tête d'une page de flux : l'icône et le titre du type, les actions de l'onglet ouvert à
+ * droite, ses onglets dessous (avec le nombre de flux de chacun, s'il est connu). */
+export function FlowHead({ kind, tab, counts, children }: { kind: FlowKind; tab?: string; counts?: Record<string, number | undefined>; children?: ReactNode }) {
   const tabs = FLOW_KINDS[kind].tabs;
-  if (!tabs.length || !tab) {
-    return (
-      <PageHead title={flowLabel(kind)} sub={sub}>
-        {children}
-      </PageHead>
-    );
-  }
+  const Icon = FLOW_ICON[kind];
   return (
-    <>
-      <PageHead title={flowLabel(kind)} sub={sub} />
-      <SubTabs<string>
-        items={tabs.map((x) => ({ id: x.id, label: x.label() }))}
-        value={tab}
-        onChange={(v) => {
-          remember(`flux.${kind}`, v);
-          navigate(`/reglages/flux/${kind}/${v}`);
-        }}
-      >
-        {children}
-      </SubTabs>
-    </>
+    <PageHero
+      icon={<Icon size={26} />}
+      title={kind === 'mire' ? t('Test patterns') : flowLabel(kind)}
+      actions={children}
+      tabs={tabs.length && tab ? tabs.map((x) => ({ id: x.id, label: x.label(), count: counts?.[x.id] })) : undefined}
+      value={tab}
+      onTab={(v) => {
+        remember(`flux.${kind}`, v);
+        navigate(`/reglages/flux/${kind}/${v}`);
+      }}
+    />
   );
 }

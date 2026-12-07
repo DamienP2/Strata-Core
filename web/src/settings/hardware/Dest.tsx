@@ -44,7 +44,7 @@ export function ModeChoice({ mode, held, onChange }: { mode: DestMode; held: Hol
         value={locked ? 'app' : mode}
         onChange={onChange}
         options={[
-          { value: 'app', label: t('An app') },
+          { value: 'app', label: t('A plugin') },
           { value: 'source', label: t('A source'), disabled: locked, title: locked ? t('Reserved for {app}', { app: heldNames(held) }) : undefined },
         ]}
       />
@@ -70,7 +70,7 @@ export function ModeCards({ mode, held, onChange }: { mode: DestMode; held: Hold
   return (
     <>
       <div className="core-dst-cards">
-        {card('app', <AppWindow size={18} />, t('For an app'), t('An app that has it in its Access starts and stops it.'))}
+        {card('app', <AppWindow size={18} />, t('For a plugin'), t('A plugin that has it in its Access starts and stops it.'))}
         {card('source', <Tv size={18} />, t('A chosen source'), t('Sends a source of the server, all the time.'))}
       </div>
       {locked && (
@@ -89,7 +89,7 @@ export function DestUse({ mode, held, onMode, source, sources, onSource }: { mod
     <div className="core-flow-use">
       <ModeChoice mode={mode} held={held} onChange={onMode} />
       {locked ? (
-        <span className={source ? 'core-dst-what' : 'core-dst-what st-muted'}>{source ? sentName(source, sources, held) : t('Nothing until {app} starts it', { app: heldNames(held) })}</span>
+        source ? <span className="core-dst-what">{sentName(source, sources, held)}</span> : null
       ) : mode === 'source' ? (
         <Dropdown value={source} placeholder={t('Choose a source')} options={sourceOptions(sources)} onChange={onSource} className="core-dst-src" />
       ) : null}

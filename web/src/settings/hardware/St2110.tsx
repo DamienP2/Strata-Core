@@ -5,7 +5,7 @@
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Copy, Download, FileText, Pencil, Plus, Radio, Trash2, Waves, X } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
+import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
 import { api, ApiError } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
@@ -16,7 +16,8 @@ import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { editHw, loadHw, useHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
-import { FlowCard, FlowGrid, FlowLine } from '../FlowCard';
+import { FlowCard, FlowGrid, FlowLine, FlowState, Plugins } from '../FlowCard';
+import { Tile } from '../Bento';
 import { RxDiag } from './RxDiag';
 import { DestUse, type Holder, type SourceChoice } from './Dest';
 import { SourceSwitch, useSource } from '../SourceIdentity';
@@ -161,7 +162,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   return (
     <>
       {only === 'input' || only === 'output' ? (
-        <FlowHead kind="st2110" tab={only === 'input' ? 'receivers' : 'senders'}>
+        <FlowHead kind="st2110" tab={only === 'input' ? 'receivers' : 'senders'} counts={{ receivers: ins.length, senders: outs.length }}>
           <button type="button" className="st-btn primary" onClick={() => setEditing({ dir: only, group: null })}>
             <Plus size={14} /> {only === 'input' ? t('New receiver') : t('New sender')}
           </button>
@@ -301,22 +302,20 @@ function GroupCard({
   const errors = states.filter((s) => s?.state === 'error');
   // Des paquets arrivent, leur format est en cours de lecture.
   const reading = input && flows.some((f, i) => detects(f) && states[i]?.state === 'opening' && (states[i]?.packets ?? 0) > 0);
-  const badge = waiting || unplugged ? (
-    <Badge tone="warn">{t('Not connected')}</Badge>
-  ) : !on ? (
-    <Badge>{t('Off')}</Badge>
-  ) : errors.length ? (
-    <Badge tone="bad">{t('Error')}</Badge>
+  const state = waiting || unplugged ? (
+    <FlowState tone="warn">{t('Not connected')}</FlowState>
+  ) : !on ? null : errors.length ? (
+    <FlowState tone="bad">{t('Error')}</FlowState>
   ) : reading ? (
-    <Badge tone="warn">{t('Reading the format…')}</Badge>
+    <FlowState tone="warn">{t('Reading the format…')}</FlowState>
   ) : running === 0 ? (
-    <Badge tone="warn">{input ? t('Nothing received') : t('Black and silence')}</Badge>
+    <FlowState tone="warn">{input ? t('Nothing received') : t('Black and silence')}</FlowState>
   ) : lostForGood ? (
-    <Badge tone="bad">{t('Packets lost')}</Badge>
+    <FlowState tone="bad">{t('Packets lost')}</FlowState>
   ) : oneLeg ? (
-    <Badge tone="warn">{t('One network missing · picture intact')}</Badge>
+    <FlowState tone="warn">{t('One network missing · picture intact')}</FlowState>
   ) : (
-    <Badge tone="ok">{input ? (redundant ? t('Received · 2022-7 complete') : t('Received')) : t('Sent')}</Badge>
+    <FlowState tone="ok">{input ? (redundant ? t('Received · 2022-7 complete') : t('Received')) : t('Sent')}</FlowState>
   );
   const has = (e: Flow['essence']) => flows.some((f) => f.essence === e);
   const video = flows.find((f) => f.essence === 'video');
@@ -338,24 +337,26 @@ function GroupCard({
   };
   return (
     <FlowCard
+      out={!input}
       pic={
         video ? (
-          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? t('Not connected') : on ? t('No picture') : t('Off')} />
+          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')} />
         ) : (
           <div className="core-input-pic">
             <span>{t('No video')}</span>
           </div>
         )
       }
-      state={badge}
+      state={state}
       name={head.name}
-      meta={meta}
+      aside={meta}
       dim={!on}
       toggle={<Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} />}
+      table={<EssenceTable flows={flows} states={states} input={input} redundant={redundant} house={house} />}
       actions={
         <>
           {waiting ? (
-            <button type="button" className="st-btn small" onClick={() => onEdit()}>
+            <button type="button" className="st-btn" onClick={() => onEdit()}>
               {t('Connect…')}
             </button>
           ) : input ? (
@@ -363,14 +364,14 @@ function GroupCard({
               <Activity size={14} />
             </button>
           ) : (
-            <button type="button" className="st-icon-btn ghost" title="SDP" onClick={onSdp}>
+            <button type="button" className="st-icon-btn ghost" title="SDP" aria-label="SDP" onClick={onSdp}>
               <FileText size={14} />
             </button>
           )}
-          <button type="button" className="st-icon-btn ghost" title={t('Edit')} onClick={() => onEdit()}>
+          <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => onEdit()}>
             <Pencil size={14} />
           </button>
-          <button type="button" className="st-icon-btn ghost" title={t('Delete')} onClick={onDelete}>
+          <button type="button" className="st-icon-btn ghost" title={t('Delete')} aria-label={t('Delete')} onClick={onDelete}>
             <Trash2 size={14} />
           </button>
         </>
@@ -378,9 +379,15 @@ function GroupCard({
     >
       {input ? (
         waiting ? (
-          <FlowLine label={t('Connection')}>{nmosOn ? t('by NMOS or here') : t('to connect')}</FlowLine>
+          <FlowLine label={t('Connection')} stack>
+            {nmosOn ? t('by NMOS or here') : t('to connect')}
+          </FlowLine>
         ) : (
-          unplugged && <FlowLine label={t('Connection')}>{t('cut by the NMOS controller')}</FlowLine>
+          unplugged && (
+            <FlowLine label={t('Connection')} stack>
+              {t('cut by the NMOS controller')}
+            </FlowLine>
+          )
         )
       ) : (
         <>
@@ -398,14 +405,13 @@ function GroupCard({
               void setFeed(v);
             }}
           />
-          {!feed && !picking && !held.length && <FlowLine label={t('Sends')}>{sender?.sending ? sender.appName || t('an app') : t('Black and silence')}</FlowLine>}
+          {!feed && !picking && !held.length && (
+            <FlowLine label={t('Sends')} stack>
+              {sender?.sending ? <Plugins list={[{ id: '', name: sender.appName || t('a plugin') }]} /> : t('Black and silence')}
+            </FlowLine>
+          )}
         </>
       )}
-      <div className="core-ess-lines">
-        {flows.map((f, i) => (
-          <EssenceRow key={f.id} f={f} all={flows} io={states[i]} input={input} redundant={redundant} house={house} />
-        ))}
-      </div>
     </FlowCard>
   );
 }
@@ -429,12 +435,38 @@ function rising(key: string, v: number, ms = 10000): boolean {
   return now - s.at < ms;
 }
 
+/** Les essences d'un flux : une ligne chacune, son adresse rouge et bleue (ou la seule) et leur état. */
+function EssenceTable({ flows, states, input, redundant, house }: { flows: Flow[]; states: (FlowIo | null)[]; input: boolean; redundant: boolean; house: string }) {
+  return (
+    <table className="core-ess-t">
+      <thead>
+        <tr>
+          <th style={{ width: 104 }}>{t('Essence')}</th>
+          {redundant ? (
+            <>
+              <th>{t('Red')}</th>
+              <th>{t('Blue')}</th>
+            </>
+          ) : (
+            <th>{t('Address')}</th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {flows.map((f, i) => (
+          <EssenceRow key={f.id} f={f} all={flows} io={states[i]} input={input} redundant={redundant} house={house} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function EssenceRow({ f, all, io, input, redundant, house }: { f: Flow; all: Flow[]; io: FlowIo | null; input: boolean; redundant: boolean; house: string }) {
   const off = f.enabled === false || (input && unset(f));
   const legs: { color: 'r' | 'b'; addr?: string | null }[] = redundant ? [{ color: 'r', addr: f.red }, { color: 'b', addr: f.blue }] : [{ color: f.port === 2 ? 'b' : 'r', addr: f.red }];
-  const legState = (i: number): { text: string; tone: string } => {
-    if (off) return { text: input && unset(f) ? t('not connected') : t('off'), tone: 'muted' };
-    if (!io) return { text: t('opening…'), tone: 'muted' };
+  const legState = (i: number): { text: string; tone?: 'ok' | 'warn' | 'bad' } => {
+    if (off) return { text: input && unset(f) ? t('not connected') : t('off') };
+    if (!io) return { text: t('opening…') };
     if (io.state === 'error') return { text: t('error'), tone: 'bad' };
     if (!input) return io.state === 'running' ? { text: t('sent'), tone: 'ok' } : { text: f.essence === 'audio' ? t('silence sent') : f.essence === 'data' ? t('nothing to send') : t('black sent'), tone: 'warn' };
     const l = io.legs[i];
@@ -442,30 +474,32 @@ function EssenceRow({ f, all, io, input, redundant, house }: { f: Flow; all: Flo
     const losing = rising(`${f.id}/lost/${i}`, l.lost ?? 0);
     return { text: losing ? t('received · packets lost') : t('received'), tone: losing ? 'warn' : 'ok' };
   };
+  const what =
+    f.essence === 'video'
+      ? [f.codec === 'jpegxs' ? '2110-22' : '2110-20', io?.format || formatOf(f, house), f.codec === 'jpegxs' ? `${f.bpp || 4} bpp` : ''].filter(Boolean).join(' · ')
+      : f.essence === 'audio'
+        ? formatOf(f, house)
+        : '2110-40';
   return (
-    <div className={off ? 'core-essl off' : 'core-essl'}>
-      <div className="core-essl-head">
+    <tr className={off ? 'off' : undefined}>
+      <td>
         <b>{essenceName(f, all)}</b>
-        <span className="st-muted">
-          {f.essence === 'video' ? (f.codec === 'jpegxs' ? '2110-22' : '2110-20') : f.essence === 'audio' ? '2110-30' : '2110-40'} · {io?.format && f.essence !== 'audio' ? io.format : formatOf(f, house)}
-          {f.essence === 'video' && f.codec === 'jpegxs' ? ` · ${f.bpp || 4} bpp` : ''}
-        </span>
-      </div>
+        <small>{what}</small>
+      </td>
       {legs.map((l, i) => {
         const [ip, port] = split(l.addr);
         const st = legState(i);
         const set = ip && !ip.startsWith('0.0.0.0');
         return (
-          <div key={l.color} className="core-essl-leg">
-            <span className={`core-flux-dot ${l.color}`} aria-label={l.color === 'r' ? t('Red network') : t('Blue network')}>
-              ●
-            </span>
-            <span className="st-mono">{set ? `${ip}:${port}` : '—'}</span>
-            <span className={`core-flux-st ${st.tone}`}>{st.text}</span>
-          </div>
+          <td key={l.color}>
+            <div className={set ? 'core-ess-leg' : 'core-ess-leg no'} title={`${l.color === 'r' ? t('Red network') : t('Blue network')} · ${st.text}`}>
+              <Dot tone={set ? st.tone : undefined} />
+              {set ? `${ip}:${port}` : '—'}
+            </div>
+          </td>
         );
       })}
-    </div>
+    </tr>
   );
 }
 
@@ -950,14 +984,18 @@ function DanteAnnounce({ draft }: { draft: HwConfig }) {
   const sap = useSap();
   const announce = draft.sap?.announce ?? false;
   return (
-    <Card
-      icon={<Radio size={16} />}
-      title={t('AES67 announce (SAP)')}
-      actions={<Switch checked={announce} onChange={(v) => editHw((x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} />}
-    >
+    <Tile icon={<Radio size={15} />} title={t('AES67 announce (SAP)')} right={<Switch checked={announce} onChange={(v) => editHw((x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} />}>
       {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
-      <p className="st-muted">{announce ? (sap && sap.announced.length ? sap.announced.join(', ') : t('No audio flow sent')) : t('Off')}</p>
-    </Card>
+      {announce && sap && sap.announced.length ? (
+        <div className="core-fchips">
+          {sap.announced.map((x) => (
+            <span key={x}>{x}</span>
+          ))}
+        </div>
+      ) : (
+        <span className="st-muted">{announce ? t('No audio flow sent') : t('Off')}</span>
+      )}
+    </Tile>
   );
 }
 
@@ -989,12 +1027,13 @@ function DanteHeard({ draft }: { draft: HwConfig }) {
     toast(t('Receiver added: save to receive it'));
   };
   return (
-    <Card icon={<Radio size={16} />} title={t('AES67 on the network')}>
+    <Tile icon={<Radio size={15} />} title={t('AES67 on the network')} right={sap?.heard.length ? <Badge>{sap.heard.length}</Badge> : undefined}>
       {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
       {!sap ? null : sap.heard.length === 0 ? (
-        <p className="st-muted">{t('Nothing announced')}</p>
+        <span className="st-muted">{t('Nothing announced')}</span>
       ) : (
-        <table className="st-table">
+        <div className="core-ftable-wrap">
+        <table className="core-ftable">
           <thead>
             <tr>
               <th>{t('Source')}</th>
@@ -1009,20 +1048,20 @@ function DanteHeard({ draft }: { draft: HwConfig }) {
           <tbody>
             {sap.heard.map((h) => (
               <tr key={`${h.origin}-${h.group}-${h.port}`}>
-                <td>{h.channels ? <Aes67Switch k={`aes67/${h.group}:${h.port}`} /> : null}</td>
+                <td style={{ width: 44 }}>{h.channels ? <Aes67Switch k={`aes67/${h.group}:${h.port}`} /> : null}</td>
                 <td>
-                  <strong>{h.name || '—'}</strong>
-                  <div className="st-muted st-mono">{h.origin}</div>
+                  {h.name || '—'}
+                  <small className="st-mono">{h.origin}</small>
                 </td>
                 <td className="st-mono">{h.group}</td>
                 <td className="st-mono">{h.port}</td>
                 <td>{h.channels ? t('{n} ch · L{b} · {p} ms', { n: h.channels, b: h.bits ?? 24, p: (h.ptimeUs ?? 1000) / 1000 }) : <span className="st-muted">{t('not audio')}</span>}</td>
-                <td className="st-mono st-muted" title={h.clock ?? undefined}>
+                <td className="st-mono st-muted core-ftable-clock" title={h.clock ?? undefined}>
                   {h.clock?.replace('ptp=IEEE1588-2008:', 'PTP ') ?? '—'}
                 </td>
                 <td className="r">
                   {taken(h) ? (
-                    <Badge tone="ok">{t('Received')}</Badge>
+                    <FlowState tone="ok">{t('Received')}</FlowState>
                   ) : h.channels ? (
                     <button type="button" className="st-btn small" onClick={() => receive(h)}>
                       {t('Receive')}
@@ -1033,7 +1072,8 @@ function DanteHeard({ draft }: { draft: HwConfig }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
-    </Card>
+    </Tile>
   );
 }

@@ -218,34 +218,8 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-files summary { cursor: pointer; font: 500 12px var(--mono); color: var(--text-2); }
 .core-files pre { margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
 /* Les entrées partagées */
-/* Les cartes de flux (pages Flux) : une même carte pour toutes les sources et destinations. */
-.core-flows { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; align-items: start; }
-.core-flows.wide { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); }
-.core-fcard { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.core-fcard.off .core-flow-pic { opacity: .55; }
-.core-flow-pic { position: relative; }
-.core-flow-pic .core-input-pic { border: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
-.core-flow-state { position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100% - 16px); }
-.core-flow-state .st-badge { background: rgba(8, 10, 16, .78); backdrop-filter: blur(6px); }
-.core-flow-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; min-width: 0; }
-.core-flow-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.core-flow-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.core-flow-name strong { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-flow-name span { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-flow-err { margin: 0; font-size: 12px; }
-.core-flow-line { display: flex; align-items: baseline; gap: 10px; font-size: 12px; min-width: 0; }
-.core-flow-line > span:first-child { flex: none; width: 74px; color: var(--text-3); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-.core-flow-line > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-flow-use { display: flex; flex-direction: column; gap: 8px; }
 .core-flow-use .st-dropdown, .core-flow-use .core-dst-src { width: 100%; }
-.core-flow-bar { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin-bottom: 12px; }
-.core-ess-lines { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
-.core-essl { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
-.core-essl.off { opacity: .55; }
-.core-essl-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.core-essl-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.core-essl-leg { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; }
-.core-essl-leg .st-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Le diagnostic d'un receiver : ce qui cloche, puis les compteurs par essence. */
 .st-modal.wide:has(.core-diag) { width: min(1180px, 96vw); max-width: 96vw; }
 .core-diag { display: flex; flex-direction: column; gap: 14px; }
@@ -260,10 +234,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-diag-list li.bad > svg { color: var(--t-red); }
 .core-diag-scroll { overflow-x: auto; }
 .core-diag-table td, .core-diag-table th { white-space: nowrap; font-size: 12px; }
-.core-flow-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-top: 1px solid var(--line); min-height: 40px; }
-.core-flow-addr { flex: 1; min-width: 0; font: 11.5px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-flow-addr a { color: var(--accent-2); text-decoration: none; }
-.core-flow-actions { display: flex; align-items: center; gap: 2px; flex: none; }
 /* La fenêtre d'un flux : le formulaire, et l'aperçu à droite. */
 .st-modal.wide:has(.core-flow-edit) { width: min(1180px, 96vw); max-width: 96vw; }
 .core-flow-edit { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
@@ -290,12 +260,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-input-wait { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #c9cee0; font-size: var(--fs-12); font-weight: 600; text-align: center; padding: 8px; }
 .core-input-tc { position: absolute; left: 8px; bottom: 6px; font: 600 11px var(--mono); color: #fff; background: rgba(0, 0, 0, .6); padding: 1px 6px; border-radius: 4px; }
 .core-input-sim { position: absolute; right: 8px; top: 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #fff; background: rgba(0, 0, 0, .55); padding: 1px 6px; border-radius: 4px; }
-.core-input-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-12); }
-.core-input-wire { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-input-card { font-size: 11px; margin-top: -4px; }
-.core-input-readers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
-.core-input-flow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-input-app { padding: 1px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--text); font-weight: 600; }
 /* Flux réseau (Réglages › Flux réseau) */
 .core-stream-foot { display: flex; flex-direction: column; gap: 4px; font-size: 11px; min-width: 0; }
 .core-stream-foot > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1318,3 +1282,89 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .core-field > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .core-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px 16px; }
+
+/* Lot B : les pages Flux (2110, SDI, NDI, IP, Mires), une carte par flux (FlowCard.tsx). */
+.core-fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 16px; align-items: stretch; }
+.core-fgrid.wide { grid-template-columns: repeat(auto-fill, minmax(min(540px, 100%), 1fr)); }
+.core-fc { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.core-fc > header { height: 44px; padding: 0 12px 0 16px; min-height: 0; }
+.core-fc > header h2 { min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-fc > header .core-src-logo { width: 22px !important; height: 22px !important; border-radius: 6px; }
+.core-fc > header .core-src-logo.empty { font-size: 9.5px; color: var(--accent-2); background: var(--panel-3); }
+.core-fc-send { flex: none; color: var(--accent-2); }
+.core-fc-aside { min-width: 0; font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-fc-pic { position: relative; flex: none; }
+.core-fc-pic > .core-input-pic { border: 0; border-radius: 0; background: #05060a; }
+.core-fc > .core-fc-pic { border-bottom: 1px solid var(--line); }
+.core-fc .core-input-tc { left: auto; right: 8px; bottom: 8px; font-weight: 400; color: #e6e8f2; background: rgba(11, 12, 18, .75); padding: 2px 6px; }
+.core-fc-state { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 16px); }
+.core-fstate { height: 22px; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0 9px 0 8px; border-radius: 11px; background: rgba(11, 12, 18, .82); color: #e6e8f2; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-fstate .st-dot { box-shadow: none; }
+.core-fc.off .core-fc-pic, .core-fc.off .core-fc-body, .core-fc.off .core-fc-w2 { opacity: .5; }
+.core-fc-body { display: flex; flex-direction: column; gap: 2px; padding: 10px 16px 12px; min-width: 0; }
+.core-fc-meta { font-size: 12px; line-height: 1.45; color: var(--text-3); margin-bottom: 4px; }
+.core-fc-err { margin: 2px 0 4px; }
+.core-fline { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 26px; font-size: 12.5px; }
+.core-fline > span:first-child { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.core-fline > span:last-child { min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-fline.stack { grid-template-columns: 1fr; gap: 1px; margin-top: 2px; }
+.core-fc-none { color: var(--text-3); }
+.core-fc-plugins { display: inline-flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }
+.core-fc-plugin { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.core-fc-plugin .core-room-logo, .core-fc-plugin .core-room-logo > :is(.core-logo, svg) { width: 14px; height: 14px; border-radius: 4px; }
+.core-fc-foot { margin-top: auto; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 14px; border-top: 1px solid var(--line); }
+.core-fc-addr { flex: 1; min-width: 0; font: 11px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-fc-addr.plain { font: 12px var(--font, inherit); }
+.core-fc-addr a { color: var(--text-2); text-decoration: none; }
+.core-fc-addr a:hover { color: var(--text); }
+.core-fc-foot .st-icon-btn { width: 28px; height: 28px; color: var(--text-3); }
+.core-fc-foot .st-icon-btn:hover:not(:disabled) { color: var(--text); }
+.core-fc-foot > .st-btn { height: 26px; padding: 0 10px; font-size: 12px; margin-right: 4px; }
+/* Destination : Un plugin | Une source, la source choisie, ou la réservation. */
+.core-fc .core-flow-use { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 4px; }
+.core-fc .core-dst-mode { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.core-fc .core-dst-mode .st-segmented { display: flex; width: 100%; padding: 2px; gap: 2px; border-radius: 7px; background: var(--bg, #0f1118); }
+.core-fc .core-dst-mode .st-segmented button { flex: 1; height: 24px; padding: 0 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.core-fc .core-dst-mode.locked .st-segmented { opacity: 1; }
+.core-fc .core-dst-mode.locked .st-segmented button:not(.on) { color: var(--text-3); }
+.core-fc .core-dst-mode .st-badge { align-self: flex-start; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--panel-3); color: var(--accent-2); font-size: 11.5px; }
+.core-fc .core-flow-use .st-dropdown, .core-fc .core-flow-use .core-dst-src { width: 100%; max-width: none; }
+.core-fc .core-flow-use .st-dd-btn { height: 30px; font-size: 12.5px; }
+.core-dst-card.on { border-color: var(--line-2); background: var(--panel-3); }
+.core-dst-card:hover:not(:disabled) { border-color: var(--line-2); }
+.core-dst-card-icon { color: var(--text-2); }
+/* Carte large (2110) : l'aperçu et l'état à gauche, les essences à droite. */
+.core-fc-w2 { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; padding: 14px 16px; }
+.core-fc-left { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.core-fc-left > .core-fc-pic > .core-input-pic { border: 1px solid var(--line); border-radius: 7px; }
+.core-fc-left .core-fc-state { position: static; display: flex; }
+.core-fc-left .core-fstate { position: static; height: auto; min-height: 22px; padding: 3px 9px 3px 8px; line-height: 1.35; white-space: normal; background: var(--panel-3); align-self: flex-start; }
+.core-fc-left > .core-fc-pic { display: flex; flex-direction: column; gap: 8px; }
+.core-fc-table { min-width: 0; align-self: start; }
+.core-ess-t { width: 100%; font-size: 12px; table-layout: fixed; border-collapse: collapse; }
+.core-ess-t th { text-align: left; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding: 0 0 6px; }
+.core-ess-t td { padding: 6px 0; vertical-align: top; }
+.core-ess-t td small { display: block; color: var(--text-3); font-size: 11px; margin-top: 2px; }
+.core-ess-t td b { font-weight: 500; }
+.core-ess-t tr.off td { color: var(--text-3); }
+.core-ess-leg { display: flex; align-items: center; gap: 6px; font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 2px; }
+.core-ess-leg .st-dot { box-shadow: none; }
+.core-ess-leg.no { color: var(--text-3); }
+@media (max-width: 640px) { .core-fc-w2 { grid-template-columns: 1fr; } }
+/* Sous l'en-tête : ce qui ne va pas (PTP, 2022-7, MXL…). */
+.core-fwarn { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* Les tableaux AES67 (Receivers) et l'annonce SAP (Senders). */
+.core-ftable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.core-ftable th { text-align: left; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding: 0 14px 8px 0; white-space: nowrap; }
+.core-ftable td { height: 46px; padding: 0 14px 0 0; border-top: 1px solid var(--line); vertical-align: middle; }
+.core-ftable td small { display: block; color: var(--text-3); font-size: 11px; }
+.core-ftable td.r, .core-ftable th.r { text-align: right; padding-right: 0; }
+.core-ftable .core-fstate { background: var(--panel-3); }
+.core-ftable-wrap { overflow-x: auto; }
+.core-fchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.core-fchips > span { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); font-size: 12.5px; white-space: nowrap; }
+.core-fbar { display: flex; align-items: center; gap: 8px; }
+.core-fline .st-mono { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+.core-ftable-clock { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-ptabs ~ .core-2110-status { margin: 0; }
+.core-ftable .core-fstate, .core-fc-left .core-fstate { color: var(--text); }

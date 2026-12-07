@@ -2132,4 +2132,17 @@ export const fr: Record<string, string> = {
   '{n} plugins': '{n} plugins',
   'Log of {app}': 'Journal de {app}',
   'Turn it off first': 'Désactivez-le d’abord',
+  // Lot B
+  'Label in the plugins': 'Libellé dans les plugins',
+  'A plugin': 'Un plugin',
+  'a plugin': 'un plugin',
+  'For a plugin': 'Pour un plugin',
+  'A plugin that has it in its Access starts and stops it.': 'Un plugin qui l’a dans ses Accès la lance et l’arrête.',
+  'No plugin': 'Aucun plugin',
+  'No plugin sends to it': 'Aucun plugin n’y envoie',
+  'Ready: started by a plugin': 'Prête : lancée par un plugin',
+  'The programme of a plugin': 'Le programme d’un plugin',
+  Connector: 'Connecteur',
+  Synchronous: 'Synchrone',
+  Receivers: 'Récepteurs',
 };
