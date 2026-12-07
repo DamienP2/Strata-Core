@@ -1512,8 +1512,8 @@ fn dev_status(s: &AppState, dev: &Mos) -> Value {
         "error": st.error, "report": st.report, "taken": taken})
 }
 
-/// Ce que montrent les réglages.
-async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
+/// Ce que montrent les réglages (aussi pour le maître : Production › Régies).
+pub(crate) async fn view(s: &Shared, headers: &HeaderMap) -> ApiResult<Value> {
     let s2 = s.clone();
     let at = crate::auth::host(headers).map(str::to_string);
     let (apps, placed, core) = blocking(move || {

@@ -60,7 +60,11 @@ async fn call(method: &'static str, url: String, cookie: Option<String>, body: O
                 r.call()
             }
             (m, b) => {
-                let mut r = if m == "DELETE" { a.delete(&url).force_send_body() } else { a.post(&url) };
+                let mut r = match m {
+                    "DELETE" => a.delete(&url).force_send_body(),
+                    "PUT" => a.put(&url),
+                    _ => a.post(&url),
+                };
                 if let Some(c) = &cookie {
                     r = r.header("cookie", c);
                 }
@@ -145,6 +149,24 @@ async fn two_servers_one_cockpit() {
     assert!(member.s.groups.exists(&group.id));
     let (_, _, _, v) = call("GET", format!("{}/api/cluster", master.url), Some(mc.clone()), None).await;
     assert_eq!(v["members"][0]["apps"], 1);
+    // Les régies : ce que le membre apporte (l'état MOS de ses plugins, leurs réglages).
+    let (st, _, _, v) = call("GET", format!("{}/api/cluster/rooms", master.url), Some(mc.clone()), None).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["name"], "Régie A");
+    assert_eq!(v["servers"][0]["server"], json!({"id": servers[1]["id"], "name": "Régie B"}));
+    assert!(v["servers"][0]["mos"]["apps"].is_array() && v["servers"][0]["docs"].is_object(), "{v}");
+    assert_eq!(call("GET", format!("{}/api/cluster/rooms", master.url), Some(ann_cookie.clone()), None).await.0, 403);
+    // Sans la signature du maître, le membre refuse.
+    let (st, _, _, _) = call("POST", format!("{}/api/cluster/rooms/read", member.url), Some(bc.clone()), Some(json!({"who": {}}))).await;
+    assert_eq!(st, 401);
+    // Enregistrer chez un plugin du membre : sa réponse revient (ici, un plugin sans réglages propres).
+    let member_id = servers[1]["id"].as_str().unwrap();
+    let (st, _, _, v) =
+        call("PUT", format!("{}/api/cluster/members/{member_id}/apps/livecut/settings", master.url), Some(mc.clone()), Some(json!({"values": {}}))).await;
+    assert_eq!((st, v.as_str()), (502, Some("this app has no settings of its own")));
+    let (st, _, _, _) =
+        call("PUT", format!("{}/api/cluster/members/nobody/apps/livecut/settings", master.url), Some(mc.clone()), Some(json!({"values": {}}))).await;
+    assert_eq!(st, 502);
     let (_, _, _, v) = call("GET", format!("{}/api/auth/state", member.url), None, None).await;
     assert_eq!((v["cluster"]["masterName"].as_str(), v["cluster"]["masterUp"].as_bool()), (Some("Régie A"), Some(true)));
 

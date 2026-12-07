@@ -47,6 +47,8 @@ use crate::{
     state::{AppState, Shared},
 };
 
+mod rooms;
+
 /// Validité d'un code d'invitation.
 const INVITE_TTL: Duration = Duration::from_secs(600);
 /// Un membre sans battement depuis ce temps est injoignable.
@@ -403,13 +405,13 @@ fn call_master(c: &Cluster, m: &MasterRef, path: &str, body: &Value) -> Result<(
 
 /// Un appel signé à un membre, réponse vérifiée par sa clé. Son certificat n'est pas vérifié
 /// (HTTPS fait par Strata, sans autorité connue du maître) : la signature de la réponse suffit.
-fn call_member(c: &Cluster, m: &Member, path: &str, body: &Value) -> Result<(u16, Value), String> {
+fn call_member(c: &Cluster, m: &Member, path: &str, body: &Value, wait: Duration) -> Result<(u16, Value), String> {
     let bytes = body.to_string().into_bytes();
     let date = now_ms();
     let sig = c.sign(&request_msg("POST", path, date, &bytes));
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(ureq::tls::TlsConfig::builder().disable_verification(true).build())
-        .timeout_global(Some(Duration::from_millis(2500)))
+        .timeout_global(Some(wait))
         .http_status_as_error(false)
         .build()
         .into();
@@ -439,7 +441,7 @@ pub async fn members_access(s: &Shared, who: &crate::access::Who) -> HashMap<Str
         let (s, body) = (s.clone(), body.clone());
         async move {
             let id = m.id.clone();
-            let r = match tokio::task::spawn_blocking(move || call_member(&s.cluster, &m, "/api/cluster/access", &body)).await {
+            let r = match tokio::task::spawn_blocking(move || call_member(&s.cluster, &m, "/api/cluster/access", &body, Duration::from_millis(2500))).await {
                 Ok(Ok(r)) => Some(r),
                 Ok(Err(e)) => {
                     tracing::debug!("who has access on {id}: {e}");
@@ -585,6 +587,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/cluster/access", post(access))
         .route("/api/cluster/leave", post(leave))
         .route("/api/cluster/members/{id}", delete(remove))
+        .merge(rooms::routes())
         .route("/api/cluster/join", post(join))
         .route("/api/cluster/detach", post(detach))
         .route("/api/cluster/authorize", get(authorize))
