@@ -666,30 +666,42 @@ pub fn ask_settings(a: &Installed, who: &crate::access::Who) -> Result<(u16, Val
     ask_app(a, who, None)
 }
 
-async fn settings_get(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let a = app_of(&s, &id)?;
-    let who = crate::access::Who::of(&s, &me);
-    let (status, mut v) = blocking(move || ask_app(&a, &who, None)).await?.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+/// Les réglages propres d'une appli, pour une personne (les champs `profile` avec la liste des profils
+/// de leur type). Bloquant : aussi pour le maître qui les demande (Production › Régies).
+pub fn read_settings(s: &Shared, id: &str, who: &crate::access::Who) -> ApiResult<Value> {
+    let a = app_of(s, id)?;
+    let (status, mut v) = ask_app(&a, who, None).map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     if status >= 400 {
         return Err((StatusCode::BAD_GATEWAY, v["error"].as_str().unwrap_or("the app refused").to_string()));
     }
-    // Les champs `profile` : la liste des profils de leur type.
     crate::profiles::expand_fields(&mut v, &crate::profiles::load(&s.data_dir));
-    Ok(Json(v))
+    Ok(v)
 }
 
-async fn settings_put(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let a = app_of(&s, &id)?;
-    let who = crate::access::Who::of(&s, &me);
-    let (status, v) = blocking(move || ask_app(&a, &who, Some(b))).await?.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+/// Enregistre des réglages propres d'une appli (`{"values": {...}}`), pour une personne. Bloquant.
+pub fn write_settings(s: &Shared, id: &str, who: &crate::access::Who, body: Value) -> ApiResult<Value> {
+    let a = app_of(s, id)?;
+    let (status, v) = ask_app(&a, who, Some(body)).map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     if status >= 400 {
         let msg = v["error"].as_str().unwrap_or("the app refused these settings").to_string();
         return Err((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), msg));
     }
-    tracing::info!("{id}: its own settings changed by {}", me.username);
-    Ok(Json(v))
+    tracing::info!("{id}: its own settings changed by {}", who.username);
+    Ok(v)
+}
+
+async fn settings_get(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let who = crate::access::Who::of(&s, &me);
+    let s2 = s.clone();
+    Ok(Json(blocking(move || read_settings(&s2, &id, &who)).await??))
+}
+
+async fn settings_put(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(b): Json<Value>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let who = crate::access::Who::of(&s, &me);
+    let s2 = s.clone();
+    Ok(Json(blocking(move || write_settings(&s2, &id, &who, b)).await??))
 }
 
 #[cfg(test)]

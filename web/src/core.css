@@ -1201,34 +1201,46 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-room { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .core-room:hover { background: var(--panel-3); }
 .core-room.on { background: var(--accent-soft); }
-.core-room-ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-2); font-weight: 700; flex: none; }
 .core-room-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .core-room-txt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-room-n { display: flex; gap: 10px; color: var(--text-3); font-size: 11.5px; }
-.core-room-n span { display: inline-flex; align-items: center; gap: 4px; }
 .core-room-main { flex: 999 1 520px; min-width: 0; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 16px; }
 .core-room-head { display: flex; align-items: center; gap: 8px; }
 .core-room-head input { flex: 0 1 320px; min-width: 0; font-size: 16px; font-weight: 600; }
-.core-room-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; align-items: start; }
-.core-seat { flex-wrap: wrap; row-gap: 6px; padding-top: 9px; padding-bottom: 9px; }
-.core-seat-name { display: inline-flex; align-items: center; gap: 8px; min-width: 200px; flex: 0 1 260px; }
-.core-seat-name .core-room-tag { white-space: nowrap; }
-.core-seat-apps { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
 .core-pill { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 13px; background: none; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
 .core-pill:hover { color: var(--text); }
 .core-pill.on { background: var(--panel-3); color: var(--text); }
-.core-room-col { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
-.core-room-col header { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; background: var(--panel-2); color: var(--text-2); }
-.core-room-col header b { color: var(--text); font-weight: 600; }
 .core-room-count { font-size: 11px; color: var(--text-3); }
-.core-room-empty { padding: 18px 12px; border-top: 1px solid var(--line); color: var(--text-3); text-align: center; }
-.core-room-sec { padding: 8px 12px 6px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--text-3); }
-.core-room-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 10px; border-top: 1px solid var(--line); }
-.core-room-tag { min-width: 32px; height: 22px; padding: 0 5px; display: grid; place-items: center; border-radius: 5px; background: var(--panel-3); color: var(--text-2); font-size: 11px; font-weight: 600; flex: none; }
-.core-room-name { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Production › Régies : une carte par plugin, ses éléments en étiquettes ; les postes en tableau. */
+.core-room-input { width: 220px; height: 30px; }
+.core-room-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+.core-room-card > header { gap: 10px; }
+.core-room-card > header .st-btn { height: 28px; }
+.core-room-logo { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; }
+.core-room-logo > .core-logo { width: 20px; height: 20px; border-radius: 5px; }
+.core-room-servers { color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.core-room-body { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+.core-room-sec { font-size: 11.5px; color: var(--text-3); margin-bottom: 6px; }
+.core-room-empty { padding: 8px 0; color: var(--text-3); text-align: center; }
+.core-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.core-chip { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; white-space: nowrap; }
+.core-chip i { font-style: normal; font-size: 10.5px; color: var(--text-2); background: var(--panel-3); border-radius: 4px; padding: 1px 5px; }
+.core-chip-tag { font-size: 11px; color: var(--text-3); }
+.core-chip > button { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-3); cursor: pointer; }
+.core-chip > button:hover { color: var(--text); background: var(--panel-3); }
+.core-chip.add { padding: 0 9px; border-style: dashed; background: none; color: var(--text-2); cursor: pointer; }
+.core-chip.add:hover { color: var(--text); background: var(--panel-3); }
+.core-seats { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.core-seats th { text-align: left; font-weight: 500; font-size: 11.5px; color: var(--text-3); padding: 0 8px 8px 0; white-space: nowrap; }
+.core-seats td { padding: 7px 8px 7px 0; border-top: 1px solid var(--line); }
+.core-seats :is(th, td).c { text-align: center; width: 110px; }
+.core-seats td.r { text-align: right; width: 36px; padding-right: 0; }
+.core-seat-app { display: inline-flex; align-items: center; gap: 6px; }
+.core-seat-app .core-room-logo, .core-seat-app .core-room-logo > .core-logo { width: 16px; height: 16px; }
+.core-seat-name { display: inline-flex; align-items: center; gap: 10px; }
+.core-chk { width: 16px; height: 16px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--line-2); border-radius: 4px; background: none; color: var(--bg); cursor: pointer; vertical-align: middle; }
+.core-chk.on { background: var(--text); border-color: var(--text); }
 .core-room-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .core-room-dot.on { background: var(--t-green); }
-.core-room-none { flex: 1; display: grid; place-items: center; color: var(--text-3); }
 @media (max-width: 760px) { .core-rooms-list { border-right: 0; border-bottom: 1px solid var(--line); } }
 
 /* ---------- Barre du haut : jauges et cloche ---------- */

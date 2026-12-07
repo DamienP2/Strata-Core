@@ -930,7 +930,8 @@ tous les plugins par nom de régie : players, recorders et sorties ; une option 
 `player`, `recorder`, `graphics` ou `output`, sinon celui du canal MOS ou du type de l'appli ; chaque
 plugin reçoit toutes les régies, vides comprises ; un plugin met ses voies MOS dans ses options avec
 pour `value` l'identifiant du canal MOS : le Core en recopie l'appartenance chez Newsroom,
-`<plugin>/<voie>`) ; `"app/mos"` : *Production › MOS*, sous la liste (le nom de l'appli devant le
+`<plugin>/<voie>` ; sur un maître, les plugins des membres joignables y apportent aussi les leurs,
+chacun reçoit sa part chez lui) ; `"app/mos"` : *Production › MOS*, sous la liste (le nom de l'appli devant le
 titre de la carte). Les valeurs
 restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
