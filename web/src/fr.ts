@@ -2138,4 +2138,6 @@ export const fr: Record<string, string> = {
   'Running for': 'En marche depuis',
   Domains: 'Domaines',
   'Allowed e-mail': 'E-mail autorisés',
+  // Lot A
+  'Update all': 'Tout mettre à jour',
 };

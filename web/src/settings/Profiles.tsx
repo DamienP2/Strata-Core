@@ -1,11 +1,14 @@
 // Production › Profils : les profils de fichiers vidéo, son et image, nommés une fois ici et choisis
 // par les plugins (leurs champs « profil ») ; « Utilisé par » dit lesquels.
 import { useEffect, useState } from 'react';
-import { Copy, Plus, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Field, PageHead, Segmented, SubTabs, confirmDialog, t, toast } from '@strata/ui';
+import type { ReactNode } from 'react';
+import { AudioLines, Copy, FileCog, Film, Image, Plus, Trash2 } from 'lucide-react';
+import { Dropdown, Empty, Field, Segmented, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { navigate } from '../router';
 import { friendly } from '../errors';
+import { PageHero } from './PageHero';
+import { Bento, Tile } from './Bento';
 
 type Kind = 'video' | 'audio' | 'image';
 
@@ -66,6 +69,8 @@ const NEW: Record<Kind, Partial<Profile>> = {
   image: { format: 'JPEG', quality: 80, max: 1280 },
 };
 
+const KIND_ICON: Record<Kind, typeof Film> = { video: Film, audio: AudioLines, image: Image };
+
 const opts = (l: (string | number)[]) => l.map((x) => ({ value: String(x), label: String(x) }));
 
 function Num({ value, unit, onChange }: { value: number; unit: string; onChange: (n: number) => void }) {
@@ -74,6 +79,15 @@ function Num({ value, unit, onChange }: { value: number; unit: string; onChange:
       <input inputMode="numeric" value={value || ''} onChange={(e) => onChange(Number(e.target.value.replace(/\D/g, '')) || 0)} />
       <em>{unit}</em>
     </div>
+  );
+}
+
+/** La liste des profils : une carte du bento, sans en-tête. */
+function ListCard({ span = 1, children }: { span?: number; children: ReactNode }) {
+  return (
+    <section className="st-card core-prof-list" style={{ gridColumn: `span ${span}` }}>
+      {children}
+    </section>
   );
 }
 
@@ -140,35 +154,71 @@ export function ProfilesPage({ tab }: { tab: string }) {
   };
 
   const used = cur?.usedBy ?? [];
+  const Icon = KIND_ICON[kind];
   return (
     <>
-      <PageHead title={t('Profiles')}>
-        <button type="button" className="st-btn" disabled={busy || !all} onClick={() => void create(NEW[kind], t('New profile'))}>
-          <Plus size={14} /> {t('New')}
-        </button>
-      </PageHead>
-      <SubTabs<string> items={PROFILE_TABS.map((x) => ({ id: x.slug, label: t(x.label), count: all ? count(x.kind) : undefined }))} value={tab} onChange={(v) => navigate(`/reglages/profils/${v}`)} />
+      <PageHero
+        icon={<FileCog size={26} />}
+        title={t('Profiles')}
+        actions={
+          <button type="button" className="st-btn primary" disabled={busy || !all} onClick={() => void create(NEW[kind], t('New profile'))}>
+            <Plus size={14} /> {t('New profile')}
+          </button>
+        }
+        tabs={PROFILE_TABS.map((x) => ({ id: x.slug, label: t(x.label), count: all ? count(x.kind) : undefined }))}
+        value={tab}
+        onTab={(v) => navigate(`/reglages/profils/${v}`)}
+      />
       {all && !list.length && <Empty text={t('No profile')} />}
       {all && list.length > 0 && (
-        <div className="core-rooms core-profiles">
-          <div className="core-rooms-list">
+        <Bento>
+          <ListCard>
             {list.map((p) => (
-              <button key={p.id} type="button" className={`core-room${p.id === cur?.id ? ' on' : ''}`} onClick={() => setSel(p.id)}>
-                <span className="core-room-txt">
+              <button key={p.id} type="button" className={`core-prof-item${p.id === cur?.id ? ' on' : ''}`} onClick={() => setSel(p.id)}>
+                <span>
                   <b>{p.name}</b>
-                  <span className="core-prof-sum st-mono">{summary(p).join(' · ')}</span>
+                  <small className="st-mono">{summary(p).join(' · ')}</small>
                 </span>
-                {!!p.usedBy?.length && <span className="core-room-count">{p.usedBy.length}</span>}
+                {!!p.usedBy?.length && <span className="st-badge">{p.usedBy.length}</span>}
               </button>
             ))}
-          </div>
+          </ListCard>
           {draft && o && (
-            <div className="core-room-main">
-              <div className="core-room-head">
-                <input value={draft.name} aria-label={t('Name')} onChange={(e) => set({ name: e.target.value })} />
-                <span className="core-prof-sum st-mono">{summary(draft).join(' · ')}</span>
-              </div>
+            <Tile
+              icon={<Icon size={15} />}
+              title={draft.name || '—'}
+              span={3}
+              right={
+                <>
+                  <button type="button" className="st-btn small ghost" disabled={busy || dirty} onClick={() => void create({ ...draft, usedBy: undefined }, `${draft.name} 2`)}>
+                    <Copy size={14} /> {t('Duplicate')}
+                  </button>
+                  <button type="button" className="st-btn small ghost" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={() => void remove()}>
+                    <Trash2 size={14} /> {t('Delete')}
+                  </button>
+                  <button type="button" className="st-btn small primary" disabled={busy || !dirty || !draft.name.trim()} onClick={() => void save()}>
+                    {t('Save')}
+                  </button>
+                </>
+              }
+            >
               <div className="core-prof-grid">
+                <Field label={t('Name')} className="core-prof-2">
+                  <input value={draft.name} onChange={(e) => set({ name: e.target.value })} />
+                </Field>
+                <Field label={t('Used by')} className="core-prof-2">
+                  <div className="core-prof-used">
+                    {used.length ? (
+                      used.map((u) => (
+                        <span key={u.id} className="core-prof-pill">
+                          {u.name}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="st-muted">—</span>
+                    )}
+                  </div>
+                </Field>
                 {draft.kind === 'video' && (
                   <>
                     <Field label={t('Codec')}>
@@ -240,32 +290,9 @@ export function ProfilesPage({ tab }: { tab: string }) {
                   </>
                 )}
               </div>
-              <div className="core-prof-foot">
-                <div className="core-prof-used">
-                  {t('Used by')}
-                  {used.length ? (
-                    used.map((u) => (
-                      <span key={u.id} className="core-pill on">
-                        {u.name}
-                      </span>
-                    ))
-                  ) : (
-                    <span>—</span>
-                  )}
-                </div>
-                <button type="button" className="st-btn ghost" disabled={busy || dirty} title={t('Duplicate')} onClick={() => void create({ ...draft, usedBy: undefined }, `${draft.name} 2`)}>
-                  <Copy size={14} /> {t('Duplicate')}
-                </button>
-                <button type="button" className="st-btn ghost" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={() => void remove()}>
-                  <Trash2 size={14} /> {t('Delete')}
-                </button>
-                <button type="button" className="st-btn primary" disabled={busy || !dirty || !draft.name.trim()} onClick={() => void save()}>
-                  {t('Save')}
-                </button>
-              </div>
-            </div>
+            </Tile>
           )}
-        </div>
+        </Bento>
       )}
     </>
   );

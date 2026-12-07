@@ -137,17 +137,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-meter.bad i { background: var(--live); }
 .core-use { display: inline-flex; align-items: center; gap: 10px; }
 .core-meter.mini { width: 56px; height: 4px; }
-/* La vue d'ensemble : cinq blocs (ressources), trois cartes, l'utilisation ; même hauteur par rangée. */
-.core-ov-row5 { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; }
-.core-ov-row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
-@media (max-width: 1100px) {
-  .core-ov-row5 { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .core-ov-row3 { grid-template-columns: minmax(0, 1fr); }
-}
-.core-ov-row5 > .st-card, .core-ov-row3 > .st-card { display: flex; flex-direction: column; min-width: 0; }
-.core-ov-row5 > .st-card > .st-card-body, .core-ov-row3 > .st-card > .st-card-body { flex: 1; }
-.core-ov-block > .st-card-body { gap: 9px; padding: 12px 16px; }
-.core-ov-row5 > .st-card > header, .core-ov-row3 > .st-card > header { height: 48px; padding-top: 0; padding-bottom: 0; }
+/* La vue d'ensemble : les blocs des ressources, les mises à jour, les plugins, l'utilisation. */
 .core-ov-big { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-ov-big small { font-size: var(--fs-12); font-weight: 400; letter-spacing: 0; color: var(--text-3); }
 .core-ov-meter .core-meter { width: 100%; display: block; }
@@ -1037,17 +1027,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-sto-quota b { color: var(--text); font-weight: 600; }
 .core-sto-dir { display: flex; align-items: center; gap: 4px; max-width: 380px; }
 .core-sto-dir .st-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-3); }
-.core-sto-servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-.core-sto-server { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
-.core-sto-server .top { display: flex; align-items: center; gap: 8px; }
-.core-sto-server .ico { width: 32px; height: 32px; flex: none; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
-.core-sto-server .id { flex: 1; min-width: 0; }
-.core-sto-server .id b { display: block; font-weight: 600; }
-.core-sto-server .id .st-mono { display: block; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-sto-server .tags { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-2); }
-.core-sto-server .tags span { padding: 2px 8px; border-radius: 5px; background: var(--panel-3); }
-.core-sto-server .tags .none { color: var(--text-3); }
-.core-sto-server .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; min-height: 28px; }
 
 /* Mises à jour */
 .core-upd-hero { display: flex; align-items: center; gap: 14px; padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
@@ -1098,62 +1077,12 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 /* Une section de réglages qui est une page de l'appli. */
 .core-appframe { display: block; width: 100%; height: calc(100vh - 230px); min-height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 
-/* Réglages › MOS : l'appareil du Core et sa rédaction côte à côte, puis une ligne par plugin. */
-.core-mos { display: flex; flex-direction: column; gap: 16px; }
-.core-mos-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.core-mos-two .st-card-body { padding: 6px 16px; }
-.core-mos-fields { display: flex; flex-direction: column; }
-.core-mos-f { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); }
-.core-mos-f:first-child { border-top: 0; }
-.core-mos-f > span:first-child { font-size: 12.5px; color: var(--text-2); }
-.core-mos-f.off { opacity: 0.4; }
-.core-mos-f > input, .core-mos-f .st-dd-btn { width: 100%; height: var(--h-control); font-size: 13px; }
 .core-mono { font-family: var(--mono); font-size: 12.5px; }
-.core-mos-ports { display: flex; gap: 6px; min-width: 0; }
-.core-mos-ports input { width: 72px; min-width: 0; height: 30px; font-family: var(--mono); font-size: 12.5px; }
-.core-mos-ports input.core-mos-host { flex: 1; width: auto; max-width: 360px; }
-.core-mos-state { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 400; color: var(--text-2); white-space: nowrap; }
-.core-mos-mut { font-family: var(--mono); font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-mosl { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-.core-mosl-hdr, .core-mosl-row { display: grid; grid-template-columns: 36px minmax(120px, 1.4fr) 232px minmax(160px, 1fr) 228px minmax(130px, 0.6fr) 32px; align-items: center; gap: 14px; padding: 0 14px; }
-.core-mosl-hdr { height: 36px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); }
-.core-mosl-row { min-height: 60px; border-top: 1px solid var(--line); }
-.core-mosl-hdr + .core-mosl-row { border-top: 0; }
-.core-mosl-row > input { width: 100%; height: 30px; }
-.core-mosl-name { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.core-mosl-name strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-mosl-name span { font-size: var(--fs-12); color: var(--text-3); }
-.core-mosl-row.off .core-mosl-name strong { color: var(--text-2); }
-.core-mosl-row .st-segmented button { padding: 4px 10px; font-size: var(--fs-12); }
-.core-mosl-sub { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0 0 12px; font-size: 12.5px; color: var(--text-2); }
-.core-mosl-sub .st-dd-btn { width: auto; min-width: 220px; height: 30px; font-size: 12.5px; }
-.core-mosl-sub input { height: 30px; font-family: var(--mono); font-size: 12.5px; }
-.core-mosl-sub .core-mos-host { width: 150px; }
-.core-mosl-sub .core-mos-port { width: 70px; }
-.core-mosl-sub .core-mos-ncs { width: 130px; }
-@media (max-width: 1000px) { .core-mos-two { grid-template-columns: 1fr; } }
-/* La table des plugins tient à partir de ~1040 px de large ; en dessous, une ligne par réglage. */
-@media (max-width: 1340px) {
-  .core-mosl-hdr { display: none; }
-  .core-mosl-row { grid-template-columns: 36px 1fr auto; padding: 10px 14px; row-gap: 8px; }
-  .core-mosl-row > :nth-child(n + 3) { grid-column: 2 / -1; }
-}
 
 /* Réglages › Régies : la liste à gauche, la régie choisie à droite. */
-.core-rooms { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); min-height: 480px; overflow: hidden; }
-.core-rooms-list { flex: 1 1 220px; max-width: 100%; border-right: 1px solid var(--line); background: var(--panel-2); }
 .core-room { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .core-room:hover { background: var(--panel-3); }
 .core-room.on { background: var(--accent-soft); }
-.core-room-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
-.core-room-txt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-room-main { flex: 999 1 520px; min-width: 0; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 16px; }
-.core-room-head { display: flex; align-items: center; gap: 8px; }
-.core-room-head input { flex: 0 1 320px; min-width: 0; font-size: 16px; font-weight: 600; }
-.core-pill { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 13px; background: none; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
-.core-pill:hover { color: var(--text); }
-.core-pill.on { background: var(--panel-3); color: var(--text); }
-.core-room-count { font-size: 11px; color: var(--text-3); }
 /* Production › Régies : une carte par plugin, ses éléments en étiquettes ; les postes en tableau. */
 /* En bento : 4 colonnes, les cartes d'une rangée de même hauteur. */
 .core-bento { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -1195,7 +1124,6 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-chk.on { background: var(--text); border-color: var(--text); }
 .core-room-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .core-room-dot.on { background: var(--t-green); }
-@media (max-width: 760px) { .core-rooms-list { border-right: 0; border-bottom: 1px solid var(--line); } }
 
 /* ---------- Barre du haut : jauges et cloche ---------- */
 .core-gauges { display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 10px; margin-right: 6px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; cursor: pointer; min-width: 0; }
@@ -1214,18 +1142,12 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 @media (max-width: 640px) { .core-gauges { display: none; } }
 
 /* Production › Profils */
-.core-prof-sum { color: var(--text-3); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-profiles .core-room-head .core-prof-sum { margin-left: auto; }
-.core-prof-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 16px; align-items: start; }
 .core-prof-grid .st-segmented { align-self: flex-start; }
 .core-unit { position: relative; display: flex; }
 .core-unit input { width: 100%; padding-right: 48px; }
 .core-unit em { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 11.5px; color: var(--text-3); pointer-events: none; }
 .core-prof-rng { display: flex; align-items: center; gap: 10px; min-height: var(--h-control); }
 .core-prof-rng input { flex: 1; }
-.core-prof-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
-.core-prof-used { flex: 1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-3); font-size: 12px; }
-.core-prof-used .core-pill { height: 22px; display: inline-flex; align-items: center; cursor: default; }
 
 /* Les cartes du bento (Bento.tsx) : l'en-tête (icône, titre, éléments à droite), le contenu. */
 .core-tile > header { gap: 10px; }
@@ -1363,3 +1285,67 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
   .mon-mail, .mon-two, .ppl-two, .dir-oidc { grid-template-columns: minmax(0, 1fr); }
   .mon-mail > *, .dir-oidc > * { grid-column: auto !important; }
 }
+
+/* Lot A : Vue d'ensemble, MOS, Profils, Serveurs de stockage */
+.core-hero-n { opacity: .7; font-weight: 500; }
+.core-state { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.core-ov-block .core-tile-body { gap: 8px; }
+.core-ov-block .core-ov-big { margin-bottom: 4px; }
+.core-ov-block .core-ov-meter { margin-bottom: 6px; }
+.core-ov-get { width: 28px; height: 28px; }
+.core-ov-upd .st-btn.small { height: 28px; }
+.core-bento .core-ov-use { margin-top: -4px; }
+/* MOS : l'appareil et la rédaction, les plugins en table, les cartes des plugins. */
+.core-mos-nr { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px 14px; }
+.core-mos-ports { display: flex; gap: 6px; min-width: 0; }
+.core-mos-ports input { width: 72px; min-width: 0; font-family: var(--mono); font-size: 12.5px; }
+.core-mos-state { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 400; color: var(--text-2); white-space: nowrap; }
+.core-mos-mut { font-family: var(--mono); font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-mosl-hdr, .core-mosl-row { display: grid; grid-template-columns: minmax(120px, 1fr) 236px 170px 236px minmax(110px, .6fr) 28px; align-items: center; gap: 8px 16px; }
+.core-mosl-hdr { padding-bottom: 8px; font-size: var(--fs-12); color: var(--text-3); }
+.core-mosl-row { min-height: 48px; padding: 8px 0; border-top: 1px solid var(--line); }
+.core-mosl-row > input { width: 100%; height: 30px; }
+.core-mosl-row .st-segmented { justify-self: start; }
+.core-mosl-row .st-segmented button { padding: 4px 11px; font-size: 12.5px; }
+.core-mosl-name { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-mosl-row.off .core-mosl-name { color: var(--text-3); }
+.core-room-logo.off { filter: grayscale(1); opacity: .55; }
+.core-mosl-sub { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 6px; padding-bottom: 4px; }
+.core-mosl-sub > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.core-mosl-sub .st-dd-btn { width: auto; min-width: 300px; height: 30px; font-size: 12.5px; }
+.core-mosl-sub input { height: 30px; font-family: var(--mono); font-size: 12.5px; }
+.core-mosl-sub .core-mos-host { width: 150px; }
+.core-mosl-sub .core-mos-port { width: 70px; }
+.core-mosl-sub .core-mos-ncs { width: 130px; }
+@media (max-width: 1300px) {
+  .core-mosl-hdr { display: none; }
+  .core-mosl-row { display: flex; flex-wrap: wrap; gap: 10px 14px; padding: 12px 0; }
+  .core-mosl-hdr + .core-mosl-row { border-top: 0; padding-top: 0; }
+  .core-mosl-row > input { width: 170px; }
+  .core-mosl-name { flex: 1 0 100%; }
+  .core-mosl-sub { flex-basis: 100%; }
+}
+/* Profils : la liste à gauche, le profil choisi à droite, ses réglages sur 4 colonnes. */
+.core-prof-list { overflow: hidden; }
+.core-prof-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.core-prof-item:first-child { border-top: 0; }
+.core-prof-item:hover { background: var(--panel-2); }
+.core-prof-item.on { background: var(--panel-3); }
+.core-prof-item > span:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.core-prof-item b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-prof-item small { font-size: 11.5px; line-height: 1.45; color: var(--text-3); }
+.core-prof-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; align-items: start; }
+.core-prof-2 { grid-column: span 2; }
+.core-prof-used { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: var(--h-control); }
+.core-prof-pill { height: 24px; display: inline-flex; align-items: center; padding: 0 9px; border-radius: 6px; background: var(--panel-3); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.core-prof-grid .st-segmented { height: var(--h-control); }
+.core-prof-grid .st-segmented button { padding: 0 11px; font-size: 12.5px; }
+@media (max-width: 1300px) { .core-prof-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Serveurs de stockage : une carte par serveur, deux par rangée. */
+.core-sto-addr { display: block; font-size: 12.5px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-sto-used { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-2); }
+.core-sto-used span { height: 24px; display: inline-flex; align-items: center; padding: 0 9px; border-radius: 6px; background: var(--panel-3); white-space: nowrap; }
+.core-sto-used .none { padding: 0; background: none; color: var(--text-3); }
+.core-sto-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
+.core-sto-foot .core-state { min-width: 0; font-size: 12.5px; }
+.core-sto-res { overflow: hidden; text-overflow: ellipsis; }
