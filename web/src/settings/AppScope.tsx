@@ -10,6 +10,7 @@ import { remember } from '../remember';
 import { AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
 import { AccessTab, RightsPage } from './AppAccess';
+import { PageHero } from './PageHero';
 import { AppFramePage, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
@@ -51,30 +52,24 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const AIcon = appIcon(app.icon);
   const head = (
     <>
-      <div className="core-apphead">
-        <span className={`core-app-icon big ${app.active ? '' : 'off'}`}>
-          <AIcon size={26} />
-        </span>
-        <div>
-          <h1>{plainName(app.name)}</h1>
-          <p className="st-muted st-mono">
-            {app.version} · {app.url}
-          </p>
-        </div>
-        <div className="st-spacer" />
-        {app.active && (
-          <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
-            <ArrowUpRight size={14} /> {t('Open')}
-          </button>
-        )}
-      </div>
-      <div className="core-ptabs" role="tablist" aria-label={t('Pages of {app}', { app: plainName(app.name) })}>
-        {tabs.map((x) => (
-          <button key={x.id || 'overview'} type="button" role="tab" aria-selected={section === x.id} className={section === x.id ? 'on' : ''} onClick={() => to(x.id)}>
-            {x.label}
-          </button>
-        ))}
-      </div>
+      <PageHero
+        app
+        off={!app.active}
+        icon={<AIcon size={26} />}
+        title={plainName(app.name)}
+        sub={`${app.version} · ${app.url}`}
+        actions={
+          app.active && (
+            <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
+              <ArrowUpRight size={14} /> {t('Open')}
+            </button>
+          )
+        }
+        tabs={tabs}
+        value={section}
+        onTab={to}
+        tabsLabel={t('Pages of {app}', { app: plainName(app.name) })}
+      />
       {m?.settings && !declared && <p className="st-muted core-ptabs-note">{t('Its own settings are shown once the app runs.')}</p>}
       {declared && error && <p className="st-muted core-ptabs-note">{t('The app does not answer: its own settings cannot be shown.')}</p>}
     </>

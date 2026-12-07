@@ -2062,6 +2062,8 @@ export const fr: Record<string, string> = {
   'Control rooms': 'Régies',
   'Control room': 'Régie',
   'No control room': 'Aucune régie',
+  'New control room': 'Nouvelle régie',
+  'Delete the control room': 'Supprimer la régie',
   'Each control room needs its own name': 'Chaque régie doit avoir son propre nom',
   Others: 'Autres',
   'Protocol': 'Protocole',

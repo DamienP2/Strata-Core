@@ -10,14 +10,15 @@
 // part s'enregistre chez eux (PUT /api/cluster/members/<id>/apps/<plugin>/settings). Les postes
 // restent ceux de ce serveur.
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Ellipsis, Monitor, Plus, Trash2, X } from 'lucide-react';
-import { Empty, PageHead, SaveBar, SubTabs, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
+import { Check, Clapperboard, Ellipsis, Monitor, Plus, Trash2, X } from 'lucide-react';
+import { Empty, SaveBar, confirmDialog, formatDateTime, locale, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
 import { usePoll } from '../poll';
 import type { SettingField, SettingsDoc } from './AppSettings';
 import type { AppInfo } from './Library';
+import { PageHero } from './PageHero';
 
 interface MosChannel {
   id: string;
@@ -34,6 +35,7 @@ interface MosApp {
 interface MosState {
   apps: MosApp[];
   settingsOf?: string[];
+  runningOrders?: { id: string; slug: string; room: string; updated: number }[];
 }
 
 /** Ce qu'un serveur apporte : ses plugins MOS et leurs réglages. `server` : '' pour celui-ci. */
@@ -230,6 +232,30 @@ const valueFor = (f: SetsField, rooms: Room[], items: Map<string, Item>, twin: M
     ],
   }));
 
+/** Les largeurs des cartes d'une grille de `cols` colonnes, dans l'ordre : la dernière d'une rangée
+ * s'allonge pour la finir. */
+function fill(spans: number[], cols = 4): number[] {
+  const out: number[] = [];
+  let used = 0;
+  for (const s of spans) {
+    if (used + s > cols) {
+      out[out.length - 1] += cols - used;
+      used = 0;
+    }
+    out.push(s);
+    used = (used + s) % cols;
+  }
+  if (used) out[out.length - 1] += cols - used;
+  return out;
+}
+
+/** L'heure d'une mise à jour : « 13:00 » aujourd'hui, la date sinon. */
+function when(ms: number): string {
+  const d = new Date(ms);
+  if (d.toDateString() !== new Date().toDateString()) return formatDateTime(ms);
+  return d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+}
+
 const CAT_TITLE: Record<Cat, string> = { play: 'Players', rec: 'Recorders', gfx: 'Graphics', out: 'Outputs' };
 const CATS: Cat[] = ['play', 'rec', 'gfx', 'out'];
 
@@ -291,7 +317,7 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
     [docs, cluster, st?.apps],
   );
   const g = useMemo(() => (sources && sts ? gather(sources, sts.stations) : null), [sources, sts]);
-  if (!g || !sources) return <PageHead title={t('Control rooms')} />;
+  if (!g || !sources) return <PageHero icon={<Clapperboard size={26} />} title={t('Control rooms')} />;
   const many = sources.length > 1;
   const serverName = (id: string) => sources.find((x) => x.server === id)?.name ?? id;
   const list = rooms ?? g.rooms;
@@ -478,81 +504,152 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
     setSaving(false);
   };
 
+  const hero = (tabs: boolean) => (
+    <PageHero
+      icon={<Clapperboard size={26} />}
+      title={t('Control rooms')}
+      actions={
+        tabs && (
+          <button type="button" className="st-btn primary" onClick={add}>
+            <Plus size={14} /> {t('New control room')}
+          </button>
+        )
+      }
+      tabs={tabs ? list.map((r, i) => ({ id: String(i), label: r.name || '—' })) : undefined}
+      value={String(at)}
+      onTab={(v) => setSel(Number(v))}
+      tabsLabel={t('Control rooms')}
+    />
+  );
+
   if (!g.fields.length && !g.rooms.length)
     return (
       <>
-        <PageHead title={t('Control rooms')} />
+        {hero(false)}
         <Empty text={t('None')} />
       </>
     );
+  // Les cartes du haut : la régie, une par plugin, les conducteurs ; chacune sa largeur, la dernière
+  // d'une rangée allongée pour la finir.
+  const ros = (st?.runningOrders ?? []).filter((r) => cur && r.room === cur.name);
+  const newsroom = !!apps?.some((a) => a.id === 'newsroom');
+  const cards: { key: string; span: number; node: React.ReactNode }[] = [];
+  const conductors = (
+    <div>
+      <div className="st-field-label core-room-sec">{t('Running orders')}</div>
+      {ros.map((r) => (
+        <div key={r.id} className="core-room-ro">
+          <span>{r.slug}</span>
+          <span>{when(r.updated)}</span>
+        </div>
+      ))}
+    </div>
+  );
+  if (cur) {
+    cards.push({
+      key: 'room',
+      span: 1,
+      node: (
+        <>
+          <header>
+            <Clapperboard size={15} />
+            <h2>{t('Control room')}</h2>
+          </header>
+          <div className="core-room-body">
+            <label className="st-field">
+              <span className="st-field-label">{t('Name')}</span>
+              <input value={cur.name} onChange={(e) => setCur({ name: e.target.value })} />
+            </label>
+            <div className="core-room-foot">
+              <button type="button" className="st-btn small ghost" onClick={() => void remove()}>
+                <Trash2 size={13} /> {t('Delete the control room')}
+              </button>
+            </div>
+          </div>
+        </>
+      ),
+    });
+    for (const p of plugins) {
+      const mine = all.filter((i) => i.plugin === p);
+      const rows = cur.items.map((k) => g.items.get(k)).filter((i): i is Item => !!i && i.plugin === p);
+      const cats = CATS.filter((c) => mine.some((i) => i.cat === c) || rows.some((i) => i.cat === c));
+      const meta = metaOf(p);
+      cards.push({
+        key: p,
+        span: cats.length > 1 || mine.length > 6 ? 2 : 1,
+        node: (
+          <>
+            <header>
+              <Logo icon={meta.icon} />
+              <h2>{meta.name}</h2>
+              <div className="st-spacer" />
+              {many && <span className="core-room-servers">{order([...new Set(mine.map((i) => i.server))]).map(serverName).join(' · ')}</span>}
+              <span className="st-badge">{rows.length}</span>
+            </header>
+            <div className="core-room-body">
+              {cats.map((c) => (
+                <div key={c}>
+                  <div className="st-field-label core-room-sec">{t(CAT_TITLE[c])}</div>
+                  <div className="core-chips">
+                    {rows
+                      .filter((i) => i.cat === c)
+                      .map((i) => (
+                        <span key={i.key} className="core-chip">
+                          {tagIn(i) && <span className="core-chip-tag">{tagIn(i)}</span>}
+                          {i.name}
+                          {i.server && <i>{serverName(i.server)}</i>}
+                          <button type="button" title={t('Remove')} onClick={() => toggle(i.key)}>
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    <button type="button" className="core-chip add" title={t('Add')} onClick={(e) => pick(e, p, c)}>
+                      <Plus size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {p === 'newsroom' && conductors}
+            </div>
+          </>
+        ),
+      });
+    }
+    if (newsroom && !plugins.includes('newsroom')) {
+      const meta = metaOf('newsroom');
+      cards.push({
+        key: 'newsroom',
+        span: 1,
+        node: (
+          <>
+            <header>
+              <Logo icon={meta.icon} />
+              <h2>{meta.name}</h2>
+              <div className="st-spacer" />
+              <span className="st-badge">{ros.length}</span>
+            </header>
+            <div className="core-room-body">{conductors}</div>
+          </>
+        ),
+      });
+    }
+  }
+  const spans = fill(cards.map((c) => c.span));
   return (
     <>
-      <PageHead title={t('Control rooms')} />
-      <SubTabs<string>
-        items={[...list.map((r, i) => ({ id: String(i), label: r.name || '—' })), { id: '+', label: '', icon: <Plus size={14} aria-label={t('Control room')} /> }]}
-        value={String(at)}
-        onChange={(v) => (v === '+' ? add() : setSel(Number(v)))}
-      >
-        {cur && (
-          <div className="core-actions">
-            <input className="core-room-input" aria-label={t('Name')} value={cur.name} onChange={(e) => setCur({ name: e.target.value })} />
-            <button type="button" className="st-icon-btn ghost" title={t('Delete')} onClick={() => void remove()}>
-              <Trash2 size={15} />
-            </button>
-          </div>
-        )}
-      </SubTabs>
+      {hero(true)}
       {!cur && <Empty text={t('No control room')} />}
       {cur && (
-        <>
-          <div className="core-room-cards">
-            {plugins.map((p) => {
-              const mine = all.filter((i) => i.plugin === p);
-              const rows = cur.items.map((k) => g.items.get(k)).filter((i): i is Item => !!i && i.plugin === p);
-              const cats = CATS.filter((c) => mine.some((i) => i.cat === c) || rows.some((i) => i.cat === c));
-              const meta = metaOf(p);
-              return (
-                <section key={p} className="st-card core-room-card">
-                  <header>
-                    <Logo icon={meta.icon} />
-                    <h2>{meta.name}</h2>
-                    <div className="st-spacer" />
-                    {many && <span className="core-room-servers">{order([...new Set(mine.map((i) => i.server))]).map(serverName).join(' · ')}</span>}
-                    <span className="st-badge">{rows.length}</span>
-                  </header>
-                  <div className="core-room-body">
-                    {cats.map((c) => (
-                      <div key={c}>
-                        <div className="core-room-sec">{t(CAT_TITLE[c])}</div>
-                        <div className="core-chips">
-                          {rows
-                            .filter((i) => i.cat === c)
-                            .map((i) => (
-                              <span key={i.key} className="core-chip">
-                                {tagIn(i) && <span className="core-chip-tag">{tagIn(i)}</span>}
-                                {i.name}
-                                {i.server && <i>{serverName(i.server)}</i>}
-                                <button type="button" title={t('Remove')} onClick={() => toggle(i.key)}>
-                                  <X size={12} />
-                                </button>
-                              </span>
-                            ))}
-                          <button type="button" className="core-chip add" title={t('Add')} onClick={(e) => pick(e, p, c)}>
-                            <Plus size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-          <section className="st-card core-room-card">
+        <div className="core-bento">
+          {cards.map((c, i) => (
+            <section key={c.key} className="st-card core-room-card" style={{ gridColumn: `span ${spans[i]}` }}>
+              {c.node}
+            </section>
+          ))}
+          <section className="st-card core-room-card wide">
             <header>
               <Monitor size={15} />
               <h2>{t('Stations')}</h2>
-              <span className="st-badge">{cur.stations.length}</span>
               <div className="st-spacer" />
               <button type="button" className="st-btn small ghost" onClick={pickStation}>
                 <Plus size={13} /> {t('Add')}
@@ -619,7 +716,7 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
               )}
             </div>
           </section>
-        </>
+        </div>
       )}
       <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setRooms(null)} />
     </>

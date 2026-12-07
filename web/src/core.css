@@ -45,6 +45,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 @media (max-width: 640px) { .core-lib-grid { grid-template-columns: 1fr; } }
 .core-app-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-2); flex: none; }
 .core-app-icon.big { width: 56px; height: 56px; border-radius: 14px; }
+.core-app-icon.page { background: var(--panel-2); border: 1px solid var(--line); }
 .core-lib-card.off .core-app-icon, .core-app-icon.off { background: var(--panel-3); color: var(--text-3); }
 /* Le logo d'un plugin : il remplit la pastille qui le porte (tuile, lanceur, fiche), sans son fond. */
 .core-logo { display: block; flex: none; border-radius: 22%; }
@@ -1236,15 +1237,25 @@ button.core-hw-role.on { border-style: solid; background: color-mix(in srgb, var
 .core-pill.on { background: var(--panel-3); color: var(--text); }
 .core-room-count { font-size: 11px; color: var(--text-3); }
 /* Production › Régies : une carte par plugin, ses éléments en étiquettes ; les postes en tableau. */
-.core-room-input { width: 220px; height: 30px; }
-.core-room-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+/* En bento : 4 colonnes, les cartes d'une rangée de même hauteur. */
+.core-bento { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.core-bento > .st-card { display: flex; flex-direction: column; min-width: 0; }
+.core-bento > .st-card.wide { grid-column: 1 / -1; }
+.core-bento .core-room-body { flex: 1; }
+@media (max-width: 1100px) { .core-bento > .st-card { grid-column: 1 / -1 !important; } }
 .core-room-card > header { gap: 10px; }
 .core-room-card > header .st-btn { height: 28px; }
 .core-room-logo { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; }
 .core-room-logo > .core-logo { width: 20px; height: 20px; border-radius: 5px; }
 .core-room-servers { color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .core-room-body { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
-.core-room-sec { font-size: 11.5px; color: var(--text-3); margin-bottom: 6px; }
+.core-room-sec { display: block; margin-bottom: 8px; }
+.core-room-foot { margin-top: auto; }
+.core-room-foot .st-btn { padding-left: 0; }
+.core-room-ro { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 34px; border-top: 1px solid var(--line); font-size: 13px; }
+.core-room-ro:nth-child(2) { border-top: 0; }
+.core-room-ro > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-room-ro > span:last-child { flex: none; color: var(--text-3); font-size: 12px; }
 .core-room-empty { padding: 8px 0; color: var(--text-3); text-align: center; }
 .core-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .core-chip { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; white-space: nowrap; }
