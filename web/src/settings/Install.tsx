@@ -117,6 +117,7 @@ export function InstallModal({ from: start = 'github', search, onClose, onStarte
       }
     >
       <Segmented<'github' | 'search' | 'file'>
+        className="core-lib-seg"
         value={from}
         onChange={(v) => !busy && setFrom(v)}
         options={[

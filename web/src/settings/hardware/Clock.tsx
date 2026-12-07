@@ -3,7 +3,8 @@
 // et NTP, les réglages, et les fichiers que le Core écrit pour le système.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
-import { Badge, Card, Dropdown, Field, FieldGrid, InfoTip, Kpi, NumberField, PageHead, Segmented, SubTabs, Switch, formatDateTime, formatTime, t, toast } from '@strata/ui';
+import { Badge, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast } from '@strata/ui';
+import { PageHero } from '../PageHero';
 import { api } from '../../api';
 import { friendly, pollError } from '../../errors';
 import { useMounted, usePoll, useRepeat } from '../../poll';
@@ -11,6 +12,8 @@ import { useRememberedTab } from '../../remember';
 import { navigate } from '../../router';
 import { HwSaveBar, useHardware } from './common';
 import { editHw, type ApplyStep, type PtpSettings, type TcRate } from './store';
+import { Bento, Tile } from '../Bento';
+import { KpiTile, Kv, State } from './bits';
 
 interface Check {
   code: string;
@@ -139,26 +142,28 @@ function checkText(c: Check): string {
 
 const LEVEL_ICON = { ok: CheckCircle2, info: Info, warn: TriangleAlert, bad: XCircle };
 
-function Checks({ checks }: { checks: Check[] }) {
+function CheckList({ checks }: { checks: Check[] }) {
+  return (
+    <div className="core-checks">
+      {checks.map((c, i) => {
+        const Icon = LEVEL_ICON[c.level];
+        return (
+          <div key={i} className={`core-check ${c.level}`}>
+            <Icon size={15} />
+            <span>{checkText(c)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Checks({ checks, span = 4 }: { checks: Check[]; span?: number }) {
   const worst = checks.some((c) => c.level === 'bad') ? 'bad' : checks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
   return (
-    <Card
-      icon={<ListChecks size={16} />}
-      title={t('Check-up')}
-      actions={<Badge tone={worst === 'ok' ? 'ok' : worst}>{worst === 'ok' ? t('All good') : worst === 'warn' ? t('To look at') : t('To fix')}</Badge>}
-    >
-      <div className="core-checks">
-        {checks.map((c, i) => {
-          const Icon = LEVEL_ICON[c.level];
-          return (
-            <div key={i} className={`core-check ${c.level}`}>
-              <Icon size={15} />
-              <span>{checkText(c)}</span>
-            </div>
-          );
-        })}
-      </div>
-    </Card>
+    <Tile icon={<ListChecks size={15} />} title={t('Check-up')} span={span} right={<State tone={worst}>{worst === 'ok' ? t('All good') : worst === 'warn' ? t('To look at') : t('To fix')}</State>}>
+      <CheckList checks={checks} />
+    </Tile>
   );
 }
 
@@ -190,9 +195,9 @@ function SystemFiles({ files }: { files: ClockStatus['files'] }) {
   };
   // Du détail technique (ce que le Core écrit pour chrony et ptp4l) : replié.
   return (
-    <details className="core-fold" open={steps?.some((x) => !x.ok) || undefined}>
+    <details className="st-card core-fold" open={steps?.some((x) => !x.ok) || undefined}>
       <summary>
-        <FileCode2 size={15} /> {t('System files')} <span className="st-muted">chrony · ptp4l</span>
+        <FileCode2 size={15} /> <b>{t('System files')}</b> <span className="st-muted">chrony · ptp4l</span>
       </summary>
       <div className="core-fold-body">
       <div>
@@ -322,12 +327,7 @@ function PtpChart({ samples, halfFrame }: { samples: PtpSample[]; halfFrame?: nu
     <div className="core-chart core-ptp-chart" ref={wrap}>
       <div className="core-chart-head">
         <span>{halfFrame ? t('Grandmaster against the server time') : t('Offset from the grandmaster')}</span>
-        <span className="core-chart-legend">
-          <span>
-            <i className="core-ptp-band" /> {halfFrame ? t('Within half a frame') : t('ST 2110 target (±1 µs)')}
-          </span>
-          {span > 0 && <span className="st-muted">{t('last {n} min', { n: String(span) })}</span>}
-        </span>
+        {span > 0 && <span className="st-muted">{t('last {n} min', { n: String(span) })}</span>}
       </div>
       <svg ref={box} viewBox={`0 0 ${W} ${H}`} onPointerMove={move} onPointerLeave={() => setHover(null)} role="img" aria-label={t('Offset from the grandmaster')}>
         <rect x={PAD.l} x2={W - PAD.r} width={W - PAD.l - PAD.r} y={y(norm)} height={y(-norm) - y(norm)} className="core-ptp-zone" />
@@ -463,7 +463,7 @@ const CLASS_TEXT: Record<number, string> = {
 const SOURCE_TEXT: Record<number, string> = { 0x10: 'atomic clock', 0x20: 'GPS', 0x30: 'radio', 0x40: 'PTP', 0x50: 'NTP', 0x60: 'set by hand', 0x90: 'other', 0xa0: 'internal oscillator' };
 
 /** Les horloges PTP vues sur le réseau, et de quoi régler ptp4l comme elles. */
-function PtpScan({ settings, iface }: { settings: PtpSettings; iface: string }) {
+function PtpScan({ settings, iface, span = 4 }: { settings: PtpSettings; iface: string; span?: number }) {
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<ScanResult | null>(null);
   const look = async () => {
@@ -485,17 +485,16 @@ function PtpScan({ settings, iface }: { settings: PtpSettings; iface: string }) 
       x.ptp.transport = 'udpv4';
     });
   return (
-    <Card
-      icon={<Radar size={16} />}
+    <Tile
+      icon={<Radar size={15} />}
       title={t('PTP clocks on the network')}
-      actions={
-        <button type="button" className="st-btn small" disabled={busy} onClick={() => void look()}>
+      span={span}
+      right={
+        <button type="button" className="st-btn small" disabled={busy} onClick={() => void look()} title={iface || undefined}>
           <Radar size={13} /> {busy ? t('Listening… (5 s)') : t('Look on the network')}
         </button>
       }
     >
-      {!res && !busy && <p className="st-muted core-note">{t('Listens to the PTP messages for 5 s on {iface}, without sending anything: each grandmaster heard, its domain and the intervals it really uses.', { iface: iface || t('every network card') })}</p>}
-      {busy && <p className="st-muted core-note">{t('Listening…')}</p>}
       {res && res.errors.length > 0 && <p className="core-note bad">{res.errors.join(' · ')}</p>}
       {res && res.v1Messages > 0 && (
         <p className="core-note core-banner">
@@ -514,7 +513,7 @@ function PtpScan({ settings, iface }: { settings: PtpSettings; iface: string }) 
         </div>
       )}
       {res && res.found.length > 0 && (
-        <table className="core-table core-ptp-found">
+        <table className="core-ctbl core-ptp-found">
           <thead>
             <tr>
               <th>{t('Domain')}</th>
@@ -540,20 +539,20 @@ function PtpScan({ settings, iface }: { settings: PtpSettings; iface: string }) 
                     {g.version || '2.0'} {gv !== settings.minorVersion && <Badge tone="warn">{t('differs')}</Badge>}
                   </td>
                   <td>
-                    <div className="st-mono">{g.grandmaster}</div>
-                    <div className="st-muted">
+                    <span className="st-mono">{g.grandmaster}</span>{' '}
+                    <span className="st-muted core-ctbl-sub">
                       {g.announcers.map((a) => a.address).join(', ')}
                       {g.stepsRemoved > 0 && ` · ${t('{n} switch(es) away', { n: String(g.stepsRemoved) })}`}
-                    </div>
+                    </span>
                   </td>
                   <td>
-                    <div>
+                    <span>
                       P1 {g.priority1} · P2 {g.priority2} · {t('class')} {g.clockClass}
-                    </div>
-                    <div className="st-muted">
+                    </span>{' '}
+                    <span className="st-muted core-ctbl-sub">
                       {t(CLASS_TEXT[g.clockClass] ?? 'class {c}', { c: String(g.clockClass) })}
                       {SOURCE_TEXT[g.timeSource] && ` · ${t(SOURCE_TEXT[g.timeSource])}`}
-                    </div>
+                    </span>
                   </td>
                   <td className="st-mono">
                     {intervalText(g.logAnnounce)} {g.logAnnounce != null && g.logAnnounce !== settings.logAnnounce && <Badge tone="warn">{t('differs')}</Badge>}
@@ -563,11 +562,11 @@ function PtpScan({ settings, iface }: { settings: PtpSettings; iface: string }) 
                     {g.twoStep != null && <span className="st-muted"> · {g.twoStep ? t('two-step') : t('one-step')}</span>}
                   </td>
                   <td className="st-mono">{g.delay ? g.delay.toUpperCase() : '—'}</td>
-                  <td>
+                  <td className="r">
                     {same ? (
-                      <Badge tone="ok">{t('Our settings')}</Badge>
+                      <span className="st-badge">{t('Our settings')}</span>
                     ) : (
-                      <button type="button" className="st-btn small primary" onClick={() => use(g)}>
+                      <button type="button" className="st-btn small" onClick={() => use(g)}>
                         {t('Use these settings')}
                       </button>
                     )}
@@ -578,7 +577,7 @@ function PtpScan({ settings, iface }: { settings: PtpSettings; iface: string }) 
           </tbody>
         </table>
       )}
-    </Card>
+    </Tile>
   );
 }
 
@@ -594,8 +593,9 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
   );
   return (
     <div className="core-clock-form">
-      <Field label={t('Profile')} hint={t('The settings of the PTP network; "Look on the network" finds those of your grandmaster.')} group>
+      <Field label={t('Profile')} group>
         <Segmented<string>
+          className="core-seg-full"
           value={profile}
           options={[...PROFILES.map((x) => ({ value: x.id, label: x.label })), { value: 'custom', label: t('Custom') }]}
           onChange={(v) => {
@@ -604,19 +604,13 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
           }}
         />
       </Field>
-      <FieldGrid two>
+      <div className="core-clock-grid">
         <Field label={t('Domain')} group>
           <NumberField value={p.domain} min={0} max={127} onChange={(v) => set((x) => void (x.domain = Math.round(v)))} />
         </Field>
-        <Field
-          label={
-            <>
-              {t('PTP version')} <InfoTip text={t('That of the grandmaster. linuxptp 4 sends 2.1 by default: older grandmasters and switches ignore its delay requests, and the server never locks.')} />
-            </>
-          }
-          group
-        >
+        <Field label={t('PTP version')} group>
           <Segmented<string>
+            className="core-seg-full"
             value={String(p.minorVersion ?? 0)}
             options={[
               { value: '0', label: '2.0 (1588-2008)' },
@@ -627,6 +621,7 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
         </Field>
         <Field label={t('Transport')} group>
           <Segmented<'udpv4' | 'l2'>
+            className="core-seg-full"
             value={p.transport}
             options={[
               { value: 'udpv4', label: 'UDP / IPv4' },
@@ -635,15 +630,9 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
             onChange={(v) => set((x) => void (x.transport = v))}
           />
         </Field>
-        <Field
-          label={
-            <>
-              {t('Delay measurement')} <InfoTip text={t('E2E with a grandmaster or boundary switches; P2P only with switches made for it (peer-to-peer transparent clocks).')} />
-            </>
-          }
-          group
-        >
+        <Field label={t('Delay measurement')} group>
           <Segmented<'e2e' | 'p2p'>
+            className="core-seg-full"
             value={p.delay}
             options={[
               { value: 'e2e', label: t('End to end (E2E)') },
@@ -652,15 +641,9 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
             onChange={(v) => set((x) => void (x.delay = v))}
           />
         </Field>
-        <Field
-          label={
-            <>
-              {t('Timestamping')} <InfoTip text={t('By the network card: precise (tens of ns). By the system (a card without a clock, a VM): tens of µs. Either way, PTP keeps the server time as long as it answers.')} />
-            </>
-          }
-          group
-        >
+        <Field label={t('Timestamping')} group>
           <Segmented<PtpSettings['timestamping']>
+            className="core-seg-full"
             value={p.timestamping}
             options={[
               { value: 'auto', label: phc ? t('Auto (card)') : t('Auto (system)') },
@@ -670,22 +653,16 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
             onChange={(v) => set((x) => void (x.timestamping = v))}
           />
         </Field>
-        {interval(
-          <>
-            {t('Announce interval')} <InfoTip text={t("The grandmaster's: ptp4l uses it to know when a master is lost and how long it takes to choose one. Different from the grandmaster's, it may never choose it.")} />
-          </>,
-          p.logAnnounce,
-          (x, v) => (x.logAnnounce = v),
-        )}
-        <Field label={t('Announces missed before the master is lost')} group>
+        {interval(t('Announce interval'), p.logAnnounce, (x, v) => (x.logAnnounce = v))}
+        <Field label={t('Missed announces')} group>
           <NumberField value={p.announceTimeout} min={2} max={10} onChange={(v) => set((x) => void (x.announceTimeout = Math.round(v)))} />
         </Field>
         {interval(t('Sync interval'), p.logSync, (x, v) => (x.logSync = v))}
         {interval(t('Delay request interval'), p.logDelayReq, (x, v) => (x.logDelayReq = v))}
-        <Field label={t('TAI − UTC (seconds)')} group>
+        <Field label="TAI − UTC (s)" group>
           <NumberField value={p.taiOffset} min={0} max={100} onChange={(v) => set((x) => void (x.taiOffset = Math.round(v)))} />
         </Field>
-      </FieldGrid>
+      </div>
     </div>
   );
 }
@@ -732,26 +709,20 @@ export function ClockPage() {
   const measured = !usePtp && !!draft.network.ptp;
   const half = halfFrameNs(c.house.rate);
   const measuring = !!ptp?.grandmaster && (ptp.portState === 'SLAVE' || ptp.portState === 'UNCALIBRATED') && offset != null;
-  const line = (label: React.ReactNode, value: React.ReactNode) => (
-    <div className="core-line">
-      <span>{label}</span>
-      <span className="st-muted st-mono">{value ?? '—'}</span>
-    </div>
-  );
   const from = ntp?.source === 'PTP' ? t('PTP') : ntp?.synced ? t('NTP') : t('Not synchronised');
-  const followBadge = measured && measuring ? (
+  const follow = measured && measuring ? (
     Math.abs(offset ?? 0) <= half ? (
-      <Badge tone="ok">{t('Within half a frame')}</Badge>
+      <State tone="ok">{t('Within half a frame')}</State>
     ) : (
-      <Badge tone="bad">{t('More than half a frame')}</Badge>
+      <State tone="bad">{t('More than half a frame')}</State>
     )
   ) : ptp ? (
     ptp.locked ? (
-      <Badge tone="ok">{t('Locked')}</Badge>
+      <State tone="ok">{t('Locked')}</State>
     ) : ptp.running ? (
-      <Badge tone="warn">{ptp.portState ?? t('Not locked')}</Badge>
+      <State tone="warn">{ptp.portState ?? t('Not locked')}</State>
     ) : (
-      <Badge>{t('Not running')}</Badge>
+      <State>{t('Not running')}</State>
     )
   ) : null;
   const offTone =
@@ -764,15 +735,28 @@ export function ClockPage() {
   const firstTc = st?.house.rates?.[0] as HouseTc | undefined;
   return (
     <>
-      <PageHead title={t('Synchro')} sub={ptp?.locked && ntp?.source === 'PTP' ? t('PTP locked') : ntp?.synced ? t('NTP synchronised') : t('Not synchronised')}>
-        <button type="button" className="st-btn" disabled={busy} onClick={() => void read()}>
-          <RefreshCw size={14} /> {t('Read again')}
-        </button>
-      </PageHead>
+      <PageHero
+        icon={<Clock size={26} />}
+        title={t('Synchro')}
+        actions={
+          <button type="button" className="st-btn" disabled={busy} onClick={() => void read()}>
+            <RefreshCw size={14} /> {t('Read again')}
+          </button>
+        }
+        tabs={[
+          { id: 'ptp', label: 'PTP' },
+          { id: 'ntp', label: t('NTP · server time') },
+          { id: 'ref', label: t('Reference (REF)'), count: refChecks.length || undefined },
+          { id: 'timecode', label: t('Timecode') },
+        ]}
+        value={tab}
+        onTab={(v: string) => setTab(v as Tab)}
+        tabsLabel={t('Synchro')}
+      />
 
-      <div className="st-kpis core-kpis">
-        <Kpi label={t('Server time')} value={from} tone={ntp?.source === 'PTP' || ntp?.synced ? 'ok' : 'bad'} detail={ntp?.source && ntp.source !== 'PTP' ? ntp.source : ntp?.tool ?? undefined} />
-        <Kpi
+      <div className="core-ckpis">
+        <KpiTile label={t('Server time')} value={from} tone={ntp?.source === 'PTP' || ntp?.synced ? 'ok' : 'bad'} detail={ntp?.source && ntp.source !== 'PTP' ? ntp.source : (ntp?.tool ?? undefined)} />
+        <KpiTile
           label="PTP"
           value={
             measured
@@ -792,53 +776,39 @@ export function ClockPage() {
           tone={measured ? (measuring ? 'ok' : 'warn') : !usePtp ? undefined : ptp?.locked ? 'ok' : 'warn'}
           detail={usePtp || measured ? `${t('Domain')} ${draft.ptp.domain}${ptp?.grandmaster ? ` · ${ptp.grandmaster}` : ''}` : undefined}
         />
-        <Kpi
+        <KpiTile
           label={measured ? t('Grandmaster vs server') : t('PTP offset')}
           value={usePtp || measured ? fmtNs(offset, true) : '—'}
           tone={usePtp || measured ? offTone : undefined}
           detail={measured ? t('alert beyond {v}', { v: `±${fmtNs(half)}` }) : ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : undefined}
         />
-        <Kpi label={t('House timecode')} value={firstTc && 'frame' in firstTc ? <LiveTc house={firstTc} className="st-mono" /> : '--:--:--:--'} detail={offsetText} />
+        <KpiTile label={t('House timecode')} mono value={firstTc && 'frame' in firstTc ? <LiveTc house={firstTc} className="" /> : '--:--:--:--'} detail={offsetText} />
       </div>
 
-      {mainChecks.length > 0 && <Checks checks={mainChecks} />}
+      {tab === 'ptp' && !usePtp && (
+        <div className="core-note core-banner">
+          <Info size={15} />
+          <span>{measured ? t('The server time follows NTP: PTP is only measured.') : t('The server time follows NTP only: PTP is not used.')}</span>
+          <button type="button" className="st-btn small" onClick={() => editHw((x) => void (x.clock.source = 'ptp'))}>
+            {t('Use PTP')}
+          </button>
+        </div>
+      )}
+      {tab === 'ptp' && usePtp && !draft.network.ptp && (
+        <div className="core-note core-banner bad">
+          <TriangleAlert size={15} />
+          <span>{t('No network card has the PTP role: give it to the card cabled to the PTP network.')}</span>
+          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/reseau')}>
+            {t('Network')}
+          </button>
+        </div>
+      )}
 
-      <SubTabs<Tab>
-        items={[
-          { id: 'ptp', label: 'PTP' },
-          { id: 'ntp', label: t('NTP · server time') },
-          { id: 'ref', label: t('Reference (REF)'), count: refChecks.length || undefined },
-          { id: 'timecode', label: t('Timecode') },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
+      <Bento>
+        {mainChecks.length > 0 && <Checks span={4} checks={mainChecks} />}
 
-      {tab === 'ptp' && (
-        <>
-          {!usePtp && (
-            <div className="core-note core-banner">
-              <Info size={15} />
-              <span>
-                {measured
-                  ? t('The server time follows NTP: PTP is measured against it, without setting it, to see the grandmaster drift. Beyond half a frame ({v}), an alert is sent.', { v: `±${fmtNs(half)}` })
-                  : t('The server time follows NTP only: PTP is not used.')}
-              </span>
-              <button type="button" className="st-btn small" onClick={() => editHw((x) => void (x.clock.source = 'ptp'))}>
-                {t('Use PTP')}
-              </button>
-            </div>
-          )}
-          {usePtp && !draft.network.ptp && (
-            <div className="core-note core-banner bad">
-              <TriangleAlert size={15} />
-              <span>{t('No network card has the PTP role: give it to the card cabled to the PTP network.')}</span>
-              <button type="button" className="st-btn small" onClick={() => navigate('/reglages/reseau')}>
-                {t('Network')}
-              </button>
-            </div>
-          )}
-          <Card icon={<Activity size={16} />} title={t('Live follow-up')} actions={followBadge}>
+        {tab === 'ptp' && (
+          <Tile icon={<Activity size={15} />} title={t('Live follow-up')} span={4} right={follow}>
             {samples.some((s) => s.offsetNs != null) ? (
               <PtpChart samples={samples} halfFrame={measured ? half : undefined} />
             ) : (
@@ -850,55 +820,47 @@ export function ClockPage() {
                     : t('ptp4l does not answer (is linuxptp installed and running?)')}
               </p>
             )}
-            {measured ? (
-              <div className="core-ptp-legend st-muted">
-                <span><i className="frame" /> {t('{v}: half a frame at the house rate; beyond, the timecodes taken from PTP are no longer the server ones, and an alert is sent', { v: `±${fmtNs(half)}` })}</span>
-              </div>
-            ) : (
-              <div className="core-ptp-legend st-muted">
-                <span><i className="fine" /> {t('±100 ns: excellent (hardware timestamps, quiet network)')}</span>
-                <span><i className="norm" /> {t('±1 µs: the ST 2059 / ST 2110 target for media')}</span>
-                <span><i className="limit" /> {t('±10 µs: beyond, PTP is not considered locked')}</span>
-              </div>
-            )}
-          </Card>
-          <div className="core-cols">
-            <Card icon={<Network size={16} />} title={t('State')}>
-              <div className="core-lines">
-                {line(t('Interface'), draft.network.ptp ? `${draft.network.ptp}${ptpNic?.phc ? ` · /dev/${ptpNic.phc}` : ` · ${t('no hardware clock')}`}` : null)}
-                {line('linuxptp', st ? (st.linuxptp ?? t('not installed')) : null)}
-                {line(t('PTP version'), draft.ptp.minorVersion === 1 ? '2.1 (IEEE 1588-2019)' : '2.0 (IEEE 1588-2008)')}
-                {line(t('Port state'), ptp?.portState)}
-                {line(t('Grandmaster'), ptp?.grandmaster)}
-                {line(t('Offset'), fmtNs(offset, true))}
-                {line(t('Jitter'), ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : null)}
-                {line(t('Path delay'), fmtNs(ptp?.pathDelayNs))}
-                {line(t('Sets the server time'), ntp?.source === 'PTP' ? (ptpNic?.phc ? t('yes (chrony follows the card clock)') : t('yes (chrony follows the measures of ptp4l)')) : t('no'))}
-              </div>
-            </Card>
-            <Card icon={<Settings2 size={16} />} title={t('PTP settings')}>
-              <PtpForm p={draft.ptp} phc={!!ptpNic?.phc} linuxptp={st?.linuxptp} />
-            </Card>
-          </div>
-          <PtpScan settings={draft.ptp} iface={draft.network.ptp} />
-        </>
-      )}
-
-      {tab === 'ntp' && (
-        <div className="core-cols">
-          <Card icon={<Clock size={16} />} title={t('Server time')} actions={ntp?.synced == null ? null : ntp.synced ? <Badge tone="ok">{t('Synchronised')}</Badge> : <Badge tone="warn">{t('Not synchronised')}</Badge>}>
+          </Tile>
+        )}
+        {tab === 'ptp' && (
+          <Tile icon={<Network size={15} />} title={t('State')} span={2}>
             <div className="core-lines">
-              {line(t('Follows'), ntp?.source === 'PTP' ? (ptpNic?.phc ? t('PTP (network card clock)') : t('PTP (timestamped by the system)')) : ntp?.source)}
-              {line(t('Offset'), ntp?.offsetMs != null ? (Math.abs(ntp.offsetMs) < 0.01 ? `${Math.round(ntp.offsetMs * 1e6)} ns` : `${ntp.offsetMs.toFixed(3)} ms`) : null)}
-              {ntp?.source === 'PTP' && ntp.ntpGapMs != null && line(t('Gap with the NTP servers'), `${ntp.ntpGapMs.toFixed(1)} ms`)}
-              {line(t('Read with'), ntp?.tool)}
-              {line(t('Read at'), st ? formatDateTime(st.checkedAt) : null)}
+              <Kv label={t('Interface')}>{draft.network.ptp ? `${draft.network.ptp}${ptpNic?.phc ? ` · /dev/${ptpNic.phc}` : ` · ${t('no hardware clock')}`}` : null}</Kv>
+              <Kv label="linuxptp">{st ? (st.linuxptp ?? t('not installed')) : null}</Kv>
+              <Kv label={t('PTP version')}>{draft.ptp.minorVersion === 1 ? '2.1 (IEEE 1588-2019)' : '2.0 (IEEE 1588-2008)'}</Kv>
+              <Kv label={t('Port state')}>{ptp?.portState}</Kv>
+              <Kv label={t('Grandmaster')}>{ptp?.grandmaster}</Kv>
+              <Kv label={t('Offset')}>{fmtNs(offset, true)}</Kv>
+              <Kv label={t('Jitter')}>{ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : null}</Kv>
+              <Kv label={t('Path delay')}>{fmtNs(ptp?.pathDelayNs)}</Kv>
+              <Kv label={t('Sets the server time')}>{ntp?.source === 'PTP' ? (ptpNic?.phc ? t('yes (chrony follows the card clock)') : t('yes (chrony follows the measures of ptp4l)')) : t('no')}</Kv>
             </div>
-          </Card>
-          <Card icon={<Settings2 size={16} />} title={t('Settings')}>
+          </Tile>
+        )}
+        {tab === 'ptp' && (
+          <Tile icon={<Settings2 size={15} />} title={t('PTP settings')} span={2}>
+            <PtpForm p={draft.ptp} phc={!!ptpNic?.phc} linuxptp={st?.linuxptp} />
+          </Tile>
+        )}
+        {tab === 'ptp' && <PtpScan span={4} settings={draft.ptp} iface={draft.network.ptp} />}
+
+        {tab === 'ntp' && (
+          <Tile icon={<Clock size={15} />} title={t('Server time')} span={2} right={ntp?.synced == null ? null : ntp.synced ? <State tone="ok">{t('Synchronised')}</State> : <State tone="warn">{t('Not synchronised')}</State>}>
+            <div className="core-lines">
+              <Kv label={t('Follows')}>{ntp?.source === 'PTP' ? (ptpNic?.phc ? t('PTP (network card clock)') : t('PTP (timestamped by the system)')) : ntp?.source}</Kv>
+              <Kv label={t('Offset')}>{ntp?.offsetMs != null ? (Math.abs(ntp.offsetMs) < 0.01 ? `${Math.round(ntp.offsetMs * 1e6)} ns` : `${ntp.offsetMs.toFixed(3)} ms`) : null}</Kv>
+              {ntp?.source === 'PTP' && ntp.ntpGapMs != null && <Kv label={t('Gap with the NTP servers')}>{`${ntp.ntpGapMs.toFixed(1)} ms`}</Kv>}
+              <Kv label={t('Read with')}>{ntp?.tool}</Kv>
+              <Kv label={t('Read at')}>{st ? formatDateTime(st.checkedAt) : null}</Kv>
+            </div>
+          </Tile>
+        )}
+        {tab === 'ntp' && (
+          <Tile icon={<Settings2 size={15} />} title={t('Settings')} span={2}>
             <div className="core-clock-form">
               <Field label={t('Source')} group>
                 <Segmented<'ptp' | 'ntp'>
+                  className="core-seg-full"
                   value={c.source}
                   options={[
                     { value: 'ptp', label: t('PTP only') },
@@ -907,46 +869,30 @@ export function ClockPage() {
                   onChange={(v) => editHw((x) => void (x.clock.source = v))}
                 />
               </Field>
-              <Field label={t('NTP servers')} hint={usePtp ? t('One per line; measured only: how far the grandmaster is from the true time') : t('One per line')}>
-                <textarea rows={4} className="st-mono" value={c.ntpServers.join('\n')} placeholder="10.0.0.1" onChange={(e) => editHw((x) => void (x.clock.ntpServers = e.target.value.split("\n")))} />
+              <Field label={t('NTP servers')}>
+                <textarea rows={4} className="st-mono" value={c.ntpServers.join('\n')} placeholder="10.0.0.1" onChange={(e) => editHw((x) => void (x.clock.ntpServers = e.target.value.split('\n')))} />
               </Field>
             </div>
-          </Card>
-        </div>
-      )}
+          </Tile>
+        )}
 
-      {tab === 'ref' && (
-        <Card
-          icon={<Activity size={16} />}
-          title={t('Reference (REF) of the SDI cards')}
-          actions={
-            <button type="button" className="st-btn small" onClick={() => navigate('/reglages/sdi')}>
-              {t('SDI cards')}
-            </button>
-          }
-        >
-          {refChecks.length ? (
-            <div className="core-checks">
-              {refChecks.map((x, i) => {
-                const Icon = LEVEL_ICON[x.level];
-                return (
-                  <div key={i} className={`core-check ${x.level}`}>
-                    <Icon size={15} />
-                    <span>{checkText(x)}</span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="st-muted core-note">{t('No SDI card with a REF input.')}</p>
-          )}
-          <p className="st-muted core-note">{t('The genlock of each card, its REF shape, jitter and losses are on the SDI cards page.')}</p>
-        </Card>
-      )}
+        {tab === 'ref' && (
+          <Tile
+            icon={<Activity size={15} />}
+            title={t('Reference (REF) of the SDI cards')}
+            span={4}
+            right={
+              <button type="button" className="st-btn small" onClick={() => navigate('/reglages/sdi')}>
+                {t('SDI cards')}
+              </button>
+            }
+          >
+            {refChecks.length ? <CheckList checks={refChecks} /> : <p className="st-muted core-note">{t('No SDI card with a REF input.')}</p>}
+          </Tile>
+        )}
 
-      {tab === 'timecode' && (
-        <>
-          <Card icon={<Timer size={16} />} title={t('House timecode')}>
+        {tab === 'timecode' && (
+          <Tile icon={<Timer size={15} />} title={t('House timecode')} span={2}>
             <div className="core-clock">
               <div className="core-clock-rates">
                 {(st?.house.rates ?? [{ rate: '25' }, { rate: '29.97' }]).map((h) => (
@@ -959,29 +905,20 @@ export function ClockPage() {
                 ))}
               </div>
               <div className="core-clock-sub">
-                <span>{st?.house.internal ? t('No external sync (PTP or REF): the server runs at its internal rate.') : t('External sync: each flow counts it at its own rate.')}</span>
                 <span>{offsetText}</span>
               </div>
             </div>
-          </Card>
-          {tcChecks.length > 0 && <Checks checks={tcChecks} />}
-          <Card icon={<Settings2 size={16} />} title={t('Timecode settings')}>
+          </Tile>
+        )}
+        {tab === 'timecode' && (
+          <Tile icon={<Settings2 size={15} />} title={t('Timecode settings')} span={2}>
             <div className="core-clock-form">
-              {internal ? (
-                <Field label={t('Internal rate')} hint={t('Used only without external sync (PTP or REF on an SDI card): black on idle outputs, timecode, default format.')} group>
-                  <Segmented<TcRate> value={c.house.rate ?? '25'} options={RATES} onChange={(v) => editHw((x) => void (x.clock.house.rate = v))} />
+              {internal && (
+                <Field label={t('Internal rate')} group>
+                  <Segmented<TcRate> className="core-seg-full" value={c.house.rate ?? '25'} options={RATES} onChange={(v) => editHw((x) => void (x.clock.house.rate = v))} />
                 </Field>
-              ) : (
-                <p className="st-muted core-note">{t('The server follows an external sync (PTP or REF): no internal rate, each flow keeps its own.')}</p>
               )}
-              <Field
-                label={
-                  <>
-                    {t('Timecode time')} <InfoTip text={t('Like the LTC of the leader')} />
-                  </>
-                }
-                group
-              >
+              <Field label={t('Timecode time')} group>
                 <div className="core-service">
                   <Segmented<'local' | 'utc' | 'fixed'>
                     value={c.house.offset}
@@ -1000,18 +937,19 @@ export function ClockPage() {
                   )}
                 </div>
               </Field>
-              <FieldGrid two>
-                <Field label={t('Drop frame (formats at 59.94 Hz)')} group>
+              <div className="core-clock-grid">
+                <Field label={t('Drop frame')} group>
                   <Switch checked={c.house.dropFrame} onChange={(v) => editHw((x) => void (x.clock.house.dropFrame = v))} label={t('Drop frame (29.97 DF)')} />
                 </Field>
-                <Field label={t('Daily jam (formats at 59.94 Hz)')} hint="HH:MM">
+                <Field label={t('Daily jam')}>
                   <input className="st-mono" value={c.house.dailyJam} placeholder="00:00" onChange={(e) => editHw((x) => void (x.clock.house.dailyJam = e.target.value))} />
                 </Field>
-              </FieldGrid>
+              </div>
             </div>
-          </Card>
-        </>
-      )}
+          </Tile>
+        )}
+        {tab === 'timecode' && tcChecks.length > 0 && <Checks span={4} checks={tcChecks} />}
+      </Bento>
 
       {st && <SystemFiles files={st.files} />}
       <HwSaveBar />

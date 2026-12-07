@@ -11,7 +11,9 @@ import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
 import { HwSaveBar, useHardware } from './common';
 import { Preview } from './Inputs';
-import { MediaPortsCard, NmosCard, PortsLoad, nicOptions } from './Hardware';
+import { St2110Settings } from './Hardware';
+import { PageHero } from '../PageHero';
+import { EthernetPort } from 'lucide-react';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { editHw, loadHw, useHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
@@ -166,8 +168,10 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
             <Plus size={14} /> {only === 'input' ? t('New receiver') : t('New sender')}
           </button>
         </FlowHead>
+      ) : only === 'settings' ? (
+        <PageHero icon={<EthernetPort size={26} />} title={t('Network')} />
       ) : (
-        <PageHead title={only === 'settings' ? t('ST 2110 media network') : 'ST 2110'} />
+        <PageHead title="ST 2110" />
       )}
       <Header clock={clock} redundant={redundant} flows={draft.flows} ioOf={ioOf} />
       {io?.io?.problem && <p className="core-warn">{friendly(io.io.problem)}</p>}
@@ -186,13 +190,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           </button>
         )}
       </SubTabs>}
-      {tab === 'settings' && (
-        <>
-          <MediaPortsCard draft={draft} />
-          <PortsLoad cap={cap} />
-          <NmosCard draft={draft} opts={nicOptions(snap.nics)} status={nmos} />
-        </>
-      )}
+      {tab === 'settings' && <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />}
       {(tab === 'input' || tab === 'output') &&
         ((tab === 'input' ? ins : outs).length === 0 ? (
           <div className="core-empty">

@@ -1,9 +1,9 @@
 // Une carte PCIe en 3D réaliste (render3d.ts, three.js), selon son modèle, et par-dessus, pour
 // chaque prise, un trait de rappel vers son nom tel que le logiciel le voit (SDI n, ens2f0), à la
-// couleur de sa fonction ; un clic sur une prise (ou son nom) la choisit.
+// couleur de sa fonction s'il en a une ; un clic sur une prise (ou son nom) la choisit.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { buildScene, type Built, type JackKind, type Look } from './render3d';
-import { SDI_COLOR, decklinkLook } from './decklink';
+import { decklinkLook } from './decklink';
 
 export type { JackKind, Look };
 
@@ -85,6 +85,8 @@ export function Pcie3D({ look, kind, jacks, sel, onPick, title }: {
   if (built && xs.length) {
     const shift = (built.tips.reduce((n, t) => n + t.x, 0) - xs.reduce((n, x) => n + x, 0)) / xs.length;
     for (let i = 0; i < xs.length; i++) xs[i] = Math.min(Math.max(xs[i] + shift, textWidth(jacks[i]) / 2), built.width - textWidth(jacks[i]) / 2);
+    // Ceux que le bord a serrés : écartés de nouveau vers la droite.
+    for (let i = 1; i < xs.length; i++) xs[i] = Math.max(xs[i], xs[i - 1] + (textWidth(jacks[i - 1]) + textWidth(jacks[i])) / 2);
   }
   return (
     <div ref={box} className="core-hw-card3d" style={built ? { height: built.height } : { aspectRatio: '1.6' }}>
@@ -132,20 +134,19 @@ export function Pcie3D({ look, kind, jacks, sel, onPick, title }: {
 
 // ---------- DeckLink ----------
 
-export function DeckLink3D({ model, jack, order, reference, functions, genlock, sel, onPick }: {
+/** Une DeckLink : ses traits de rappel sont neutres (la fonction de chaque connecteur est dite sur sa carte). */
+export function DeckLink3D({ model, jack, order, reference, sel, onPick }: {
   model: string;
   jack: 'din' | 'bnc';
   /** Les numéros logiciels (SDI n), de haut en bas de l'équerre. */
   order: number[];
   reference: boolean;
-  functions: ('input' | 'output' | 'unused')[];
-  genlock: boolean;
   sel: number | null;
   onPick: (k: number) => void;
 }) {
   const look = decklinkLook(model, order.length);
   const printed = look.printed && look.printed.length === order.length ? look.printed : order;
-  const jacks: Jack[] = order.map((n, i) => ({ k: n - 1, etched: String(printed[i]), label: String(n), color: SDI_COLOR[functions[n - 1] ?? 'unused'] }));
-  if (reference) jacks.push({ k: -1, etched: 'REF', label: 'REF', color: genlock ? SDI_COLOR.ref : '', reference: true });
+  const jacks: Jack[] = order.map((n, i) => ({ k: n - 1, etched: String(printed[i]), label: String(n), color: '' }));
+  if (reference) jacks.push({ k: -1, etched: 'REF', label: 'REF', color: '', reference: true });
   return <Pcie3D look={look} kind={jack} jacks={jacks} sel={sel} onPick={onPick} title={model} />;
 }
