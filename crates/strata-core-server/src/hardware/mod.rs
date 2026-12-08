@@ -1005,6 +1005,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/flows/{id}/feed", axum::routing::put(set_flow_feed))
         .route("/api/hardware/sdi/{card}/reference", get(card_reference))
         .route("/api/hardware/flows", get(flows))
+        .route("/api/hardware/flows/levels", get(flow_levels))
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
         .route("/api/hardware/gpus", get(gpus))
@@ -1544,6 +1545,8 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
         // Ce que lit chaque flux envoyé : le flux de l'appli, ou le flux du serveur réglé.
         let sent = cfg.send_flows();
         let read = |f: &Flow| crate::sources::flow_of(sent.get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
+        // Les applis qui lisent chaque flux reçu (sa source `2110in/<flux>`).
+        let readers = crate::sources::quota::readers();
         let list: Vec<Value> = cfg
             .flows
             .iter()
@@ -1568,6 +1571,9 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
                     }
                 }
                 v["id"] = json!(f.id);
+                if f.direction == Direction::Input {
+                    v["usedBy"] = json!(readers.get(&format!("2110in/{}", f.group_key())).cloned().unwrap_or_default());
+                }
                 // Réservé par les accès d'une appli : elle seule le pilote.
                 if f.direction == Direction::Output {
                     v["heldBy"] = json!(crate::appconf::holders(&s2, &st2110_dest(f.group_key())));
@@ -1577,11 +1583,34 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
             .collect();
         // Ce qu'un flux envoyé peut envoyer au lieu du flux d'une appli : les flux du serveur. La
         // révision : la page relit les réglages quand NMOS (ou un autre) les a changés.
-        let sources = crate::streams::api::sources(&s2, &crate::streams::StreamsConfig::load(&s2.data_dir));
+        let mut sources = crate::streams::api::sources(&s2, &crate::streams::StreamsConfig::load(&s2.data_dir));
+        // Un son seul peut aussi envoyer un son seul reçu (ses sons, dans l'ordre).
+        sources.extend(audio_only_inputs(&cfg).map(|f| json!({ "flow": format!("2110/{}", f.id), "label": f.name, "kind": "audio" })));
         json!({ "flows": list, "sources": sources, "revision": revision(&s2.data_dir), "io": { "active": s2.st2110.active(), "problem": s2.st2110.problem() } })
     })
     .await?;
     Ok(Json(v))
+}
+
+/// Les flux reçus sans image (son seul) : le premier son de chacun.
+fn audio_only_inputs(cfg: &HardwareConfig) -> impl Iterator<Item = &Flow> {
+    let input = |f: &&Flow| f.direction == Direction::Input && !f.unset();
+    cfg.flows
+        .iter()
+        .enumerate()
+        .filter(move |(i, f)| {
+            input(f)
+                && f.essence == Essence::Audio
+                && !cfg.flows.iter().any(|x| input(&x) && x.group_key() == f.group_key() && x.essence == Essence::Video)
+                && !cfg.flows[..*i].iter().any(|x| input(&x) && x.group_key() == f.group_key() && x.essence == Essence::Audio)
+        })
+        .map(|(_, f)| f)
+}
+
+/// Les crêtes du son des flux audio tenus par le Core (dBFS par canal, par flux), relues souvent.
+async fn flow_levels(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    Ok(Json(json!({ "levels": s.st2110.levels() })))
 }
 
 /// L'aperçu d'un flux vidéo : publié par l'appli qui l'envoie, ou reçu pendant qu'on le regarde.
@@ -2531,5 +2560,54 @@ mod tests {
         let mut bad = hw;
         bad.ndi.discovery = "10.0.0.2; rm -rf".into();
         assert!(bad.check(&cards).is_err());
+    }
+
+    /// Un flux sans image (son seul), reçu et envoyé : enregistré, tenu par le Core, envoyé par
+    /// une appli ou un flux du serveur.
+    #[test]
+    fn an_audio_only_flow_end_to_end() {
+        let audio = |id: &str, group: &str, dir: Direction, red: &str, blue: &str| Flow {
+            id: id.into(),
+            name: group.into(),
+            group: group.into(),
+            direction: dir,
+            essence: Essence::Audio,
+            red: red.parse().unwrap(),
+            blue: Some(blue.parse().unwrap()),
+            channels: 16,
+            ..Flow::default()
+        };
+        let mut hw = HardwareConfig {
+            flows: vec![
+                audio("odin", "odin", Direction::Input, "239.69.0.10:5004", "239.70.0.10:5004"),
+                audio("snd", "snd", Direction::Output, "239.20.5.1:5004", "239.21.5.1:5004"),
+                audio("snd-audio2", "snd", Direction::Output, "239.20.5.2:5004", "239.21.5.2:5004"),
+            ],
+            ..HardwareConfig::default()
+        };
+        hw.network.media_io = MediaIo::Kernel;
+        hw.check(&[]).unwrap();
+        assert!(hw.flows.iter().all(|f| f.enabled && f.essence == Essence::Audio && f.format.is_empty()));
+        // Le son demande de la mémoire au système (la base), même sans aucune image.
+        assert_eq!(media::wanted(&hw).hugepages, 1024);
+        // Le flux d'une appli : chaque son lit son flux MXL `2110/<id>`.
+        let m = hw.send_flows();
+        assert_eq!((m["snd"].as_str(), m["snd-audio2"].as_str()), ("2110/snd", "2110/snd-audio2"));
+        // Une source du serveur : son son (le second : du silence).
+        for f in hw.flows.iter_mut().filter(|f| f.group == "snd") {
+            f.feed = "pattern/bars".into();
+        }
+        let m = hw.send_flows();
+        assert_eq!((m["snd"].as_str(), m["snd-audio2"].as_str()), ("pattern/bars/audio", "pattern/bars/no-sound/1"));
+        // Le son seul reçu : ses sons, dans l'ordre.
+        for f in hw.flows.iter_mut().filter(|f| f.group == "snd") {
+            f.feed = "2110/odin".into();
+        }
+        let m = hw.send_flows();
+        assert_eq!((m["snd"].as_str(), m["snd-audio2"].as_str()), ("2110/odin", "2110/odin/no-sound/1"));
+        // Il suit sa source sans rien changer : il n'a pas de format.
+        assert!(follow_sources(&mut hw, |_| Some(strata_mxl::Video { width: 1280, height: 720, rate: (50, 1), interlaced: false })).is_empty());
+        // Offert comme source à un autre son seul envoyé.
+        assert_eq!(audio_only_inputs(&hw).map(|f| f.id.as_str()).collect::<Vec<_>>(), vec!["odin"]);
     }
 }

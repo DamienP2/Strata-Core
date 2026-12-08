@@ -2183,4 +2183,13 @@ export const fr: Record<string, string> = {
   'Missed announces': 'Annonces manquées',
   '{rx} received · {tx} sent': '{rx} reçus · {tx} envoyés',
   'The server time follows NTP: PTP is only measured.': 'L’heure du serveur suit le NTP : le PTP est seulement mesuré.',
+  'Audio only': 'Audio seul',
+  'Video and audio': 'Vidéo et audio',
+  'Faulty': 'En défaut',
+  'Here': 'Ici',
+  'NMOS or here': 'NMOS ou ici',
+  'Locked · domain {n}': 'Verrouillé · domaine {n}',
+  'Not locked · domain {n}': 'Pas verrouillé · domaine {n}',
+  'One network missing': 'Un réseau manque',
+  'Port 1 and 2 · 2022-7': 'Ports 1 et 2 · 2022-7',
 };

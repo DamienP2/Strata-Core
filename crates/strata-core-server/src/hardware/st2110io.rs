@@ -88,6 +88,9 @@ pub struct IoStatus {
     /// La lecture précédente des compteurs (instant, octets, paquets) : les débits.
     #[serde(skip)]
     prev: Option<(std::time::Instant, u64, u64)>,
+    /// Son : la crête de chaque canal (linéaire, 0 à 1) des 100 dernières ms, et quand.
+    #[serde(skip)]
+    peaks: Option<(Instant, Vec<f32>)>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Default)]
@@ -690,6 +693,17 @@ impl Engine {
         (0..r.ports.0.len()).map(|i| r.mtl.port_stats(i)).collect()
     }
 
+    /// Les crêtes du son de chaque flux audio tenu (dBFS par canal), récentes seulement.
+    pub fn levels(&self) -> HashMap<String, Vec<f32>> {
+        let st = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        st.iter()
+            .filter_map(|(id, s)| {
+                let (at, p) = s.peaks.as_ref()?;
+                (at.elapsed() < Duration::from_secs(1)).then(|| (id.clone(), p.iter().map(|&x| dbfs(x)).collect()))
+            })
+            .collect()
+    }
+
     pub fn status_of(&self, id: &str) -> Option<IoStatus> {
         self.status.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
     }
@@ -700,6 +714,41 @@ impl Engine {
 }
 
 /// Le nom d'un son (« 2 can. L24 »).
+/// Une crête linéaire en dBFS (au dixième, −120 pour le silence).
+fn dbfs(x: f32) -> f32 {
+    if x <= 1e-6 {
+        -120.0
+    } else {
+        (20.0 * x.log10() * 10.0).round() / 10.0
+    }
+}
+
+/// Les crêtes par canal d'un son, mesurées par blocs et données toutes les 100 ms.
+struct Peaks {
+    max: Vec<f32>,
+    at: Instant,
+}
+
+impl Peaks {
+    fn new(channels: usize) -> Peaks {
+        Peaks { max: vec![0.0; channels.max(1)], at: Instant::now() }
+    }
+
+    /// Ajoute un bloc entrelacé ; rend les crêtes une fois les 100 ms passées (et repart de zéro).
+    fn add(&mut self, pcm: &[f32]) -> Option<Vec<f32>> {
+        let ch = self.max.len();
+        for (i, x) in pcm.iter().enumerate() {
+            let m = &mut self.max[i % ch];
+            *m = m.max(x.abs());
+        }
+        if self.at.elapsed() < Duration::from_millis(100) {
+            return None;
+        }
+        self.at = Instant::now();
+        Some(std::mem::replace(&mut self.max, vec![0.0; ch]))
+    }
+}
+
 fn audio_name(a: &strata_mtl::Audio) -> String {
     format!("{} ch · L{}", a.channels, a.bits)
 }
@@ -890,9 +939,13 @@ fn receive_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop
     let mut last = Instant::now();
     let mut blocks = 0u64;
     let mut clock = RtpTime::new(48_000);
+    let mut peaks = Peaks::new(a.channels as usize);
     while !stop.load(Ordering::Relaxed) {
         let got = match rx.next_stamped() {
             Some((pcm, rtp)) => {
+                if let Some(p) = peaks.add(&pcm) {
+                    set(&|s| s.peaks = Some((Instant::now(), p.clone())));
+                }
                 // À l'instant de son horodatage (calé sur l'image) ; sinon à la suite.
                 match clock.ticks(rtp, w.now()) {
                     Some(at) => w.write_at(at, &pcm)?,
@@ -941,6 +994,7 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
     // saute.
     let mut next: Option<u64> = None;
     let mut buf = Vec::new();
+    let mut peaks = Peaks::new(ch);
     let sample_ns = |s: u64| (s as u128 * 1_000_000_000).div_ceil(48_000) as u64;
     while !stop.load(Ordering::Relaxed) {
         if checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
@@ -985,6 +1039,9 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
             heard += 1;
         }
         let pcm = pcm.unwrap_or_else(|| vec![0.0; n * ch]);
+        if let Some(p) = peaks.add(&pcm) {
+            set(&|s| s.peaks = Some((Instant::now(), p.clone())));
+        }
         clock.report(ts);
         if tx.send_at(&pcm, ts) {
             blocks += 1;
@@ -1847,6 +1904,20 @@ mod tests {
         // En 1080i50 (50 trames/s), une source passée en 59,94.
         let mut w = RateWatch::new((50, 1));
         assert_eq!((0..200).position(|_| step(&mut w, 1501)), Some(OTHER_RATE as usize));
+    }
+
+    #[test]
+    fn audio_peaks_per_channel() {
+        let mut p = Peaks::new(2);
+        // Gauche à −6 dBFS, droite en silence ; rien avant 100 ms.
+        assert!(p.add(&[0.5, 0.0, -0.25, 0.0]).is_none());
+        p.at -= Duration::from_millis(150);
+        let got = p.add(&[0.1, 0.0]).unwrap();
+        assert_eq!(got, vec![0.5, 0.0]);
+        assert_eq!((dbfs(got[0]), dbfs(got[1]), dbfs(1.0)), (-6.0, -120.0, 0.0));
+        // Repart de zéro.
+        p.at -= Duration::from_millis(150);
+        assert_eq!(p.add(&[0.0, 0.0]).unwrap(), vec![0.0, 0.0]);
     }
 
     #[test]

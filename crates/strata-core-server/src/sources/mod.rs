@@ -185,6 +185,46 @@ pub fn unplugged(f: &crate::hardware::Flow) -> bool {
     !f.enabled && f.direction == Direction::Input && f.set_by == "nmos" && !f.unset()
 }
 
+/// Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul (sans image : `audio`).
+fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
+    let mut v = Vec::new();
+    // Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul. Un récepteur que NMOS
+    // a débranché reste (« Non connecté ») : il revient tel quel quand le contrôleur le rebranche.
+    let mut seen = std::collections::HashSet::new();
+    let listed = |f: &crate::hardware::Flow| f.enabled || unplugged(f);
+    for f in hw.flows.iter().filter(|f| listed(f)) {
+        let (g, dir) = (group_of(f).to_string(), f.direction);
+        if !seen.insert((g.clone(), dir == Direction::Input)) {
+            continue;
+        }
+        let members: Vec<_> = hw.flows.iter().filter(|x| listed(x) && x.direction == dir && group_of(x) == g).collect();
+        let disconnected = members.iter().all(|x| !x.enabled);
+        let video = members.iter().find(|x| x.essence == Essence::Video);
+        let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
+        let main = video.or(members.first());
+        let sender = main.filter(|x| dir == Direction::Input && !x.sender.is_empty()).map(|x| format!("{} ({})", x.sender, x.standard()));
+        v.push(Source {
+            key: format!("2110{}/{g}", if dir == Direction::Input { "in" } else { "out" }),
+            name: label.clone(),
+            label,
+            logo: None,
+            kind: if video.is_some() { "2110" } else { "audio" },
+            way: if dir == Direction::Input { "in" } else { "out" },
+            video: video.map(|x| format!("2110/{}", x.id)),
+            audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
+            data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
+            enabled: true,
+            relay: None,
+            raw: None,
+            proxy: None,
+            settling: false,
+            sender,
+            disconnected,
+        });
+    }
+    v
+}
+
 /// Les sources du serveur.
 pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     let hw = HardwareConfig::load(&s.data_dir);
@@ -222,40 +262,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             }
         }
     }
-    // Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul. Un récepteur que NMOS
-    // a débranché reste (« Non connecté ») : il revient tel quel quand le contrôleur le rebranche.
-    let mut seen = std::collections::HashSet::new();
-    let listed = |f: &crate::hardware::Flow| f.enabled || unplugged(f);
-    for f in hw.flows.iter().filter(|f| listed(f)) {
-        let (g, dir) = (group_of(f).to_string(), f.direction);
-        if !seen.insert((g.clone(), dir == Direction::Input)) {
-            continue;
-        }
-        let members: Vec<_> = hw.flows.iter().filter(|x| listed(x) && x.direction == dir && group_of(x) == g).collect();
-        let disconnected = members.iter().all(|x| !x.enabled);
-        let video = members.iter().find(|x| x.essence == Essence::Video);
-        let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
-        let main = video.or(members.first());
-        let sender = main.filter(|x| dir == Direction::Input && !x.sender.is_empty()).map(|x| format!("{} ({})", x.sender, x.standard()));
-        v.push(Source {
-            key: format!("2110{}/{g}", if dir == Direction::Input { "in" } else { "out" }),
-            name: label.clone(),
-            label,
-            logo: None,
-            kind: if video.is_some() { "2110" } else { "audio" },
-            way: if dir == Direction::Input { "in" } else { "out" },
-            video: video.map(|x| format!("2110/{}", x.id)),
-            audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
-            data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
-            enabled: true,
-            relay: None,
-            raw: None,
-            proxy: None,
-            settling: false,
-            sender,
-            disconnected,
-        });
-    }
+    v.extend(st2110_sources(&hw));
     // Les mires : des sources comme les autres (actives quand elles tournent).
     for g in &crate::patterns::PatternsConfig::load(&s.data_dir).generators {
         v.push(Source { enabled: g.enabled, ..plain(format!("pattern/{}", g.id), g.name.clone(), "pattern", "in", crate::patterns::flow(&g.id)) });
@@ -527,5 +534,27 @@ mod unplugged_tests {
         assert!(!unplugged(&Flow { enabled: false, set_by: "nmos".into(), ..Flow::default() }));
         // Branché : listé comme toujours, pas « débranché ».
         assert!(!unplugged(&Flow { enabled: true, ..cut }));
+    }
+
+    #[test]
+    fn an_audio_only_receiver_is_a_sound_source() {
+        let a = |id: &str| Flow {
+            id: id.into(),
+            name: "ODIN".into(),
+            group: "odin".into(),
+            direction: Direction::Input,
+            essence: Essence::Audio,
+            red: "239.69.0.10:5004".parse().unwrap(),
+            ..Flow::default()
+        };
+        let hw = HardwareConfig { flows: vec![a("odin"), a("odin-audio2")], ..HardwareConfig::default() };
+        let v = st2110_sources(&hw);
+        assert_eq!(v.len(), 1);
+        let s = &v[0];
+        assert_eq!((s.key.as_str(), s.kind, s.way, s.label.as_str()), ("2110in/odin", "audio", "in", "ODIN"));
+        assert_eq!((s.video.as_deref(), s.data.as_deref()), (None, None));
+        assert_eq!(s.audio, vec!["2110/odin".to_string(), "2110/odin-audio2".to_string()]);
+        // Pas de relais d'image pour lui.
+        assert!(!relay::eligible(s));
     }
 }

@@ -1502,3 +1502,73 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 @media (max-width: 1100px) { .core-gpu-use { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .core-sdi-3d .core-hw-num { font: 500 10px var(--mono); }
 .core-ckpis + .core-banner { margin-bottom: 0; }
+
+/* ---------- Flux › 2110 : un bandeau par flux, ses essences en cartes ---------- */
+.core-2110-badges { display: inline-flex; align-items: center; gap: 6px; }
+.core-2110-badges .st-badge { display: inline-flex; align-items: center; gap: 6px; }
+.core-bands { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.core-band { display: grid; grid-template-columns: 150px 150px minmax(0, 1fr) 40px; gap: 14px; align-items: stretch; padding: 12px; border-bottom: 1px solid var(--line); cursor: pointer; outline: none; }
+.core-band:last-child { border-bottom: 0; }
+.core-band:hover, .core-band:focus-visible { background: var(--panel-2); }
+.core-band.off .core-band-pic, .core-band.off .core-lanes { opacity: .55; }
+.core-band-pic { width: 150px; height: 84px; border-radius: 6px; overflow: hidden; background: #05060a; }
+.core-band-pic .core-input-pic { width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; background: #05060a; }
+.core-band-sound { width: 100%; height: 100%; display: flex; justify-content: center; padding: 10px 0; background: var(--panel-2); }
+.core-band-sound .st-vu { height: 100%; }
+.core-band-sound .st-vu.compact { --vu-w: 5px; gap: 2px; }
+.core-band-sound.big { padding: 16px 0; border-radius: 8px; border: 1px solid var(--line); }
+.core-band-sound.big .st-vu { --vu-w: 12px; }
+.core-band-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.core-band-meta b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-band-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); white-space: nowrap; }
+.core-band-use { margin-top: 2px; font-size: 12px; color: var(--text-2); min-width: 0; overflow: hidden; }
+.core-tag { display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel-2); font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-lanes { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; min-width: 0; }
+.core-lane { flex: none; min-width: 176px; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.core-lane.empty { min-width: 120px; justify-content: center; align-items: center; border-style: dashed; color: var(--text-3); font-size: 12px; background: none; }
+.core-lane-t { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.core-lane-t small { margin-left: auto; font-size: 10.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-3); white-space: nowrap; }
+.core-lane-ip { display: flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: var(--text-2); white-space: nowrap; }
+.core-lane-ip em { width: 8px; font: 700 9.5px var(--font); font-style: normal; color: var(--text-3); }
+.core-lane-ip .st-dot { width: 6px; height: 6px; }
+.core-spark { height: 14px; display: flex; align-items: flex-end; gap: 1px; margin-top: 2px; }
+.core-spark i { flex: 1; min-width: 2px; border-radius: 1px; background: var(--line-2); }
+.core-spark i.bad { background: var(--live); }
+.core-band-sw { align-self: center; justify-self: end; cursor: default; }
+@media (max-width: 900px) { .core-band { grid-template-columns: 120px minmax(0, 1fr) 40px; } .core-band-pic { width: 120px; height: 68px; } .core-lanes { grid-column: 1 / -1; grid-row: 2; } }
+
+/* Les filtres : des onglets en bas de page (comme la Régie de LiveCut). */
+.core-settings .st-page-inner:has(> .core-bottom-tabs) { min-height: 100%; padding-bottom: 0; }
+.core-bottom-tabs { position: sticky; bottom: 0; z-index: 5; margin: auto -20px 0; height: 40px; flex: none; display: flex; align-items: stretch; border-top: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
+.core-bottom-tabs > button { border: 0; border-top: 2px solid transparent; background: none; color: var(--text-2); padding: 0 16px; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.core-bottom-tabs > button:hover { background: var(--panel-2); color: var(--text); }
+.core-bottom-tabs > button.on { background: var(--panel-3); color: var(--accent-2); border-top-color: var(--accent); font-weight: 600; }
+.core-bottom-tabs > button small { font-size: 10px; color: var(--text-3); font-weight: 600; }
+
+/* La fenêtre d'un flux. */
+.core-fm-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.core-fm-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.core-fm-head .core-band-state { font-size: 12.5px; font-weight: 400; }
+.core-fm { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr); gap: 20px; }
+.core-fm-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.core-fm-media { display: flex; gap: 8px; align-items: stretch; }
+.core-fm-media > .core-input-pic { flex: 1; min-width: 0; }
+.core-fm-media > .core-band-sound.big { flex: 1; aspect-ratio: 16 / 9; height: auto; }
+.core-fm-vu { flex: none; display: flex; padding: 8px 6px; border: 1px solid var(--line); border-radius: 8px; background: #05060a; }
+.core-fm-vu .st-vu { height: 100%; }
+.core-fm-vu .st-vu.compact { --vu-w: 7px; gap: 2px; }
+.core-fm-fmt { position: absolute; left: 8px; top: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(5, 6, 10, .8); font: 11px var(--mono); color: #e6e8f2; }
+.core-fm-left .st-segmented { align-self: flex-start; }
+.core-fm-right { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.core-fm-right .core-fline { grid-template-columns: 100px minmax(0, 1fr); }
+.core-fm-sends { margin: 4px 0; }
+.core-fm-t { width: 100%; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; border-collapse: separate; border-spacing: 0; font-size: 12px; overflow: hidden; }
+.core-fm-t th { text-align: left; padding: 7px 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.core-fm-t td { padding: 7px 10px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.core-fm-t tr:last-child td { border-bottom: 0; }
+.core-fm-t td b { display: block; font-weight: 600; }
+.core-fm-t td small { display: block; margin-top: 2px; font-size: 11px; color: var(--text-3); font-family: var(--mono); }
+.core-fm-t td:first-child small { font-family: inherit; white-space: nowrap; }
+.core-fm-ip { display: inline-flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: var(--text); white-space: nowrap; }
+.core-fm-ip .st-dot { width: 6px; height: 6px; }
+@media (max-width: 860px) { .core-fm { grid-template-columns: 1fr; } }
