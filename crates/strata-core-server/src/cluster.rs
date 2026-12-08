@@ -135,6 +135,10 @@ pub struct Cluster {
     /// Côté membre : le dernier battement réussi, la dernière erreur.
     master_ok: Mutex<Option<Instant>>,
     master_error: Mutex<Option<String>>,
+    /// Côté membre : l'avance de l'horloge du maître sur la sienne (ms), relevée à chaque réponse
+    /// signée du maître. Les dates échangées sont celles du maître : un écart d'horloge entre les
+    /// deux serveurs (PTP d'un côté, NTP de l'autre) n'empêche rien.
+    skew: std::sync::atomic::AtomicI64,
     /// Les jetons de connexion déjà servis (une fois chacun).
     used: Mutex<HashMap<String, i64>>,
     /// Les signatures de requêtes déjà reçues (pas de rejeu pendant leur minute de validité).
@@ -210,9 +214,21 @@ impl Cluster {
             live: Mutex::default(),
             master_ok: Mutex::default(),
             master_error: Mutex::default(),
+            skew: std::sync::atomic::AtomicI64::new(0),
             used: Mutex::default(),
             seen: Mutex::default(),
         }
+    }
+
+    /// L'heure du maître (ms) : la sienne sur le maître, corrigée de l'écart relevé sur un membre.
+    pub fn clock(&self) -> i64 {
+        now_ms() + self.skew.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Avance l'horloge de ce serveur (essais : un maître pas à l'heure).
+    #[doc(hidden)]
+    pub fn shift_clock(&self, ms: i64) {
+        self.skew.fetch_add(ms, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn public_key(&self) -> String {
@@ -256,7 +272,7 @@ impl Cluster {
     fn check_member(&self, method: &str, path: &str, headers: &HeaderMap, body: &[u8]) -> Result<Member, (StatusCode, String)> {
         let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
         let (id, date, sig) = (get("x-strata-server"), get("x-strata-date").parse::<i64>().unwrap_or(0), get("x-strata-signature"));
-        if (now_ms() - date).abs() > SKEW_MS {
+        if (self.clock() - date).abs() > SKEW_MS {
             return Err((StatusCode::UNAUTHORIZED, "the clocks of the two servers differ by more than a minute".into()));
         }
         let Some(m) = self.members().into_iter().find(|m| m.id == id) else {
@@ -266,7 +282,7 @@ impl Cluster {
             return Err((StatusCode::UNAUTHORIZED, "bad signature".into()));
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let now = now_ms();
+        let now = self.clock();
         seen.retain(|_, at| now - *at <= 2 * SKEW_MS);
         if seen.insert(sig, now).is_some() {
             return Err((StatusCode::UNAUTHORIZED, "this request was already received".into()));
@@ -278,7 +294,7 @@ impl Cluster {
     fn check_master(&self, method: &str, path: &str, headers: &HeaderMap, body: &[u8]) -> Result<MasterRef, (StatusCode, String)> {
         let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
         let (id, date, sig) = (get("x-strata-server"), get("x-strata-date").parse::<i64>().unwrap_or(0), get("x-strata-signature"));
-        if (now_ms() - date).abs() > SKEW_MS {
+        if (self.clock() - date).abs() > SKEW_MS {
             return Err((StatusCode::UNAUTHORIZED, "the clocks of the two servers differ by more than a minute".into()));
         }
         let Some(m) = self.master().filter(|m| m.id == id) else {
@@ -288,7 +304,7 @@ impl Cluster {
             return Err((StatusCode::UNAUTHORIZED, "bad signature".into()));
         }
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let now = now_ms();
+        let now = self.clock();
         seen.retain(|_, at| now - *at <= 2 * SKEW_MS);
         if seen.insert(sig, now).is_some() {
             return Err((StatusCode::UNAUTHORIZED, "this request was already received".into()));
@@ -299,7 +315,7 @@ impl Cluster {
     /// Une réponse signée par ce serveur.
     fn signed(&self, status: StatusCode, v: Value) -> Response {
         let body = v.to_string().into_bytes();
-        let date = now_ms();
+        let date = self.clock();
         let sig = self.sign(&response_msg(date, &body));
         let mut res = (status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
         res.headers_mut().insert("x-strata-date", HeaderValue::from(date));
@@ -312,50 +328,23 @@ impl Cluster {
 
 // ---------- Les appels vers le maître (côté membre) ----------
 
-/// Le client HTTP vers un serveur, gardé (connexions et TLS réutilisés d'un battement à l'autre ;
-/// le certificat n'est lu qu'une fois). Un client par (vérification, certificat).
-fn agent(insecure: bool, ca: Option<&str>) -> ureq::Agent {
-    type Agents = std::collections::HashMap<(bool, Option<String>), ureq::Agent>;
-    static AGENTS: std::sync::Mutex<Option<Agents>> = std::sync::Mutex::new(None);
-    let key = (insecure, ca.map(str::to_string));
-    let mut all = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
-    let all = all.get_or_insert_with(Default::default);
-    // Un certificat remplacé laisse l'ancien client : on n'en garde que quelques-uns.
-    if all.len() > 16 {
-        all.clear();
-    }
-    all.entry(key).or_insert_with(|| new_agent(insecure, ca)).clone()
-}
-
-fn new_agent(insecure: bool, ca: Option<&str>) -> ureq::Agent {
-    let mut tls = ureq::tls::TlsConfig::builder();
-    if insecure {
-        // Le rattachement : le code scelle les deux messages, le certificat n'est pas encore connu.
-        tls = tls.disable_verification(true);
-    } else if let Some(pem) = ca {
-        let certs: Vec<ureq::tls::Certificate<'static>> = ureq::tls::parse_pem(pem.as_bytes())
-            .filter_map(|p| match p {
-                Ok(ureq::tls::PemItem::Certificate(c)) => Some(c),
-                _ => None,
-            })
-            .collect();
-        tls = tls.root_certs(ureq::tls::RootCerts::new_with_certs(&certs));
-    } else {
-        tls = tls.root_certs(ureq::tls::RootCerts::PlatformVerifier);
-    }
-    ureq::Agent::config_builder()
-        .tls_config(tls.build())
-        .timeout_global(Some(Duration::from_secs(5)))
-        .http_status_as_error(false)
-        .user_agent(format!("strata-core/{}", strata_core::VERSION))
-        .build()
-        .into()
-}
-
-/// Une adresse par nom DNS (avec un point, pas une adresse IP) : son certificat peut être vérifié.
-fn by_name(url: &str) -> bool {
-    let h = host_of(url);
-    h.contains('.') && h.parse::<std::net::IpAddr>().is_err()
+/// Le client HTTP vers les autres serveurs, gardé (connexions et TLS réutilisés d'un battement à
+/// l'autre). Leurs certificats ne sont pas vérifiés : le rattachement est scellé par le code, puis
+/// chaque requête et chaque réponse est signée par la clé du serveur.
+fn agent() -> ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            ureq::Agent::config_builder()
+                .tls_config(ureq::tls::TlsConfig::builder().disable_verification(true).build())
+                .timeout_global(Some(Duration::from_secs(5)))
+                .http_status_as_error(false)
+                .proxy(None)
+                .user_agent(format!("strata-core/{}", strata_core::VERSION))
+                .build()
+                .into()
+        })
+        .clone()
 }
 
 /// L'adresse d'un membre pour le joindre : son adresse, avec l'IP d'où il parle quand on la connaît
@@ -376,14 +365,25 @@ fn join_url(base: &str, path: &str) -> String {
     format!("{}{path}", base.trim_end_matches('/'))
 }
 
-/// Un appel signé au maître : (statut, corps), réponse vérifiée.
+/// Un appel signé au maître : (statut, corps), réponse vérifiée. Refusé pour l'heure, il repart
+/// aussitôt une fois, calé sur celle de la réponse.
 fn call_master(c: &Cluster, m: &MasterRef, path: &str, body: &Value) -> Result<(u16, Value), String> {
+    let before = c.skew.load(std::sync::atomic::Ordering::Relaxed);
+    let r = call_master_once(c, m, path, body)?;
+    let moved = (c.skew.load(std::sync::atomic::Ordering::Relaxed) - before).abs() > SKEW_MS / 2;
+    if r.0 == 401 && moved {
+        return call_master_once(c, m, path, body);
+    }
+    Ok(r)
+}
+
+fn call_master_once(c: &Cluster, m: &MasterRef, path: &str, body: &Value) -> Result<(u16, Value), String> {
     let bytes = body.to_string().into_bytes();
-    let date = now_ms();
+    let date = c.clock();
     let sig = c.sign(&request_msg("POST", path, date, &bytes));
-    // Joint par une adresse IP ou un nom court (les noms ne se résolvent pas partout), son certificat
-    // ne la couvre pas : la signature de la réponse suffit, comme vers un membre.
-    let res = agent(!by_name(&m.url), m.ca.as_deref())
+    // Son certificat n'est pas vérifié (joint par une adresse IP, un nom qu'il ne couvre pas, une
+    // autorité inconnue ici) : la signature de la réponse suffit, comme vers un membre.
+    let res = agent()
         .post(&join_url(&m.url, path))
         .header("content-type", "application/json")
         .header("x-strata-server", &c.id)
@@ -398,6 +398,8 @@ fn call_master(c: &Cluster, m: &MasterRef, path: &str, body: &Value) -> Result<(
     if !verify(&m.key, &response_msg(rdate, &rbody), &rsig) {
         return Err(format!("the answer of {} is not signed by it (HTTP {status})", m.name));
     }
+    // Son heure, signée : la nôtre s'y cale pour les prochains échanges.
+    c.skew.store(rdate - now_ms(), std::sync::atomic::Ordering::Relaxed);
     Ok((status, serde_json::from_slice(&rbody).unwrap_or(Value::Null)))
 }
 
@@ -407,7 +409,7 @@ fn call_master(c: &Cluster, m: &MasterRef, path: &str, body: &Value) -> Result<(
 /// (HTTPS fait par Strata, sans autorité connue du maître) : la signature de la réponse suffit.
 fn call_member(c: &Cluster, m: &Member, path: &str, body: &Value, wait: Duration) -> Result<(u16, Value), String> {
     let bytes = body.to_string().into_bytes();
-    let date = now_ms();
+    let date = c.clock();
     let sig = c.sign(&request_msg("POST", path, date, &bytes));
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(ureq::tls::TlsConfig::builder().disable_verification(true).build())
@@ -427,7 +429,7 @@ fn call_member(c: &Cluster, m: &Member, path: &str, body: &Value, wait: Duration
     let rdate: i64 = res.headers().get("x-strata-date").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
     let rsig = res.headers().get("x-strata-signature").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
     let rbody = res.into_body().read_to_vec().map_err(|e| e.to_string())?;
-    if (now_ms() - rdate).abs() > SKEW_MS || !verify(&m.key, &response_msg(rdate, &rbody), &rsig) {
+    if (c.clock() - rdate).abs() > SKEW_MS || !verify(&m.key, &response_msg(rdate, &rbody), &rsig) {
         return Err(format!("the answer of {} is not signed by it (HTTP {status})", m.name));
     }
     Ok((status, serde_json::from_slice(&rbody).unwrap_or(Value::Null)))
@@ -790,7 +792,7 @@ async fn join(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     let req_mac = mac(&code, req.as_bytes());
     let url = join_url(&master_url, "/api/cluster/enrol");
     let (status, rmac, body) = blocking(move || -> Result<(u16, String, Vec<u8>), String> {
-        let res = agent(true, None)
+        let res = agent()
             .post(&url)
             .header("content-type", "application/json")
             .header("x-strata-mac", &req_mac)
@@ -895,7 +897,7 @@ async fn authorize(State(s): State<Shared>, MaybeUser(user): MaybeUser, headers:
     let t = Token {
         iss: s.cluster.id.clone(),
         aud: m.id.clone(),
-        exp: now_ms() + TOKEN_MS,
+        exp: s.cluster.clock() + TOKEN_MS,
         nonce: q.state.chars().take(64).collect(),
         user: TokenUser {
             id: u.id.clone(),
@@ -960,12 +962,13 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
     }
     let Some(t) = B64.decode(payload).ok().and_then(|b| serde_json::from_slice::<Token>(&b).ok()) else { return fail("unreadable token") };
     let state = auth::cookie(&headers, STATE_COOKIE).unwrap_or_default();
-    if t.iss != m.id || t.aud != s.cluster.id || t.exp < now_ms() || state.is_empty() || t.nonce != state {
+    if t.iss != m.id || t.aud != s.cluster.id || t.exp < s.cluster.clock() || state.is_empty() || t.nonce != state {
         return fail("token not for this server, expired or not asked here");
     }
     {
         let mut used = s.cluster.used.lock().unwrap_or_else(|e| e.into_inner());
-        used.retain(|_, exp| *exp > now_ms());
+        let now = s.cluster.clock();
+        used.retain(|_, exp| *exp > now);
         if used.insert(t.nonce.clone(), t.exp).is_some() {
             return fail("token already used");
         }

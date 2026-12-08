@@ -404,7 +404,10 @@ pub async fn accept(listener: tokio::net::TcpListener, router: Router, certs: Op
 pub async fn redirect(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let Some(port) = s.tls.listening().port else { return next.run(req).await };
     let path = req.uri().path();
-    let exempt = path == "/api/health" || path == "/api/https/ca.crt";
+    // Entre serveurs Strata (battement, rattachement) : signé ou scellé par le code, servi aussi en
+    // clair, un membre rattaché avant le HTTPS du maître continue de le joindre.
+    let between_servers = path.starts_with("/api/cluster/") && (req.headers().contains_key("x-strata-signature") || req.headers().contains_key("x-strata-mac"));
+    let exempt = path == "/api/health" || path == "/api/https/ca.crt" || between_servers;
     if req.extensions().get::<OverTls>().is_some() || exempt || !s.config.load().https.served() {
         return next.run(req).await;
     }

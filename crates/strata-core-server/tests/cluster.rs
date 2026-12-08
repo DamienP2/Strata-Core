@@ -90,6 +90,8 @@ fn cookie_of(set: &[String], name: &str) -> Option<String> {
 async fn two_servers_one_cockpit() {
     let master = start("Régie A").await;
     let member = start("Régie B").await;
+    // L'horloge du maître a 5 minutes d'avance : le membre s'y cale, rien n'est refusé.
+    master.s.cluster.shift_clock(5 * 60_000);
     let mc = format!("strata_session={}", master.admin);
     let bc = format!("strata_session={}", member.admin);
 
