@@ -101,6 +101,9 @@ fn discover(api: &str, owner: &str, keys: &[String]) -> Vec<(Entry, String)> {
                     e.icon = i.to_string();
                 }
             }
+            if let Some(l) = app_logo(&a, api, &full, &key) {
+                e.icon = l;
+            }
             (e, key)
         })
         .collect()
@@ -116,6 +119,12 @@ fn app_toml(a: &ureq::Agent, api: &str, repo: &str, key: &str) -> Option<toml::T
     let mut r = gh_get(a, &format!("{api}/repos/{repo}/contents/strata-app.toml"), repo, key, "application/vnd.github.raw+json").ok()?;
     let text = r.body_mut().with_config().limit(1 << 16).read_to_string().ok()?;
     text.parse::<toml::Table>().ok()
+}
+
+/// Le logo d'un dépôt (`logo.svg`, sa branche par défaut), en adresse `data:`.
+fn app_logo(a: &ureq::Agent, api: &str, repo: &str, key: &str) -> Option<String> {
+    let mut r = gh_get(a, &format!("{api}/repos/{repo}/contents/logo.svg"), repo, key, "application/vnd.github.raw+json").ok()?;
+    strata_core::manifest::logo_url(&r.body_mut().with_config().limit(64 << 10).read_to_vec().ok()?)
 }
 
 /// Les applis du catalogue : celles de `catalog.json`, puis celles trouvées (sans doublon).
@@ -279,6 +288,8 @@ mod tests {
                     r#"[{"full_name":"DamienP2/StrataApp-Probe","name":"StrataApp-Probe","description":"La sonde"},{"full_name":"DamienP2/Strata-Core","name":"Strata-Core"},{"full_name":"DamienP2/StrataApp-Old","name":"StrataApp-Old","archived":true}]"#.to_string()
                 } else if path == "/repos/DamienP2/StrataApp-Probe/contents/strata-app.toml" {
                     "id = \"probe\"\nname = \"Strata Probe\"\nicon = \"activity\"\n".to_string()
+                } else if path == "/repos/DamienP2/StrataApp-Secret/contents/logo.svg" {
+                    r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#.to_string()
                 } else {
                     String::new()
                 };
@@ -299,6 +310,8 @@ mod tests {
         let repos: Vec<_> = found.iter().map(|(e, k)| (e.repo.as_str(), k.as_str())).collect();
         assert_eq!(repos, [("DamienP2/StrataApp-Probe", "k"), ("DamienP2/StrataApp-Secret", "k")]);
         assert_eq!(found[1].0.name, "Secret");
+        // Son logo (`logo.svg`) remplace l'icône.
+        assert!(found[1].0.icon.starts_with("data:image/svg+xml;base64,"), "{}", found[1].0.icon);
     }
 }
 

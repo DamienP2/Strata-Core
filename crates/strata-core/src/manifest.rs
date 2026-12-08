@@ -74,7 +74,7 @@ pub struct AppManifest {
     /// Le nom affiché (« LiveCut »).
     pub name: String,
     pub version: Version,
-    /// Le nom d'une icône lucide (« scissors »).
+    /// Le nom d'une icône lucide (« scissors »), ou son logo (`logo.svg` de l'appli, en `data:`).
     #[serde(default)]
     pub icon: String,
     /// Le port interne du service de l'appli.
@@ -243,6 +243,17 @@ impl Relay {
     }
 }
 
+/// Le logo d'une appli (`logo.svg`) en adresse `data:`, qui voyage avec son nom partout où son
+/// icône va ; rien s'il n'est pas un SVG ou s'il est trop gros.
+pub fn logo_url(svg: &[u8]) -> Option<String> {
+    use base64::Engine;
+    let head = String::from_utf8_lossy(&svg[..svg.len().min(512)]).to_ascii_lowercase();
+    if svg.len() > 64 << 10 || !head.contains("<svg") {
+        return None;
+    }
+    Some(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)))
+}
+
 impl AppManifest {
     /// Lit et vérifie une fiche.
     pub fn parse(text: &str, origin: &str) -> Result<Self, ManifestError> {
@@ -256,7 +267,12 @@ impl AppManifest {
         let path = dir.join("strata-app.toml");
         let origin = path.display().to_string();
         let text = std::fs::read_to_string(&path).map_err(|e| ManifestError::Read(origin.clone(), e))?;
-        Self::parse(&text, &origin)
+        let mut m = Self::parse(&text, &origin)?;
+        // Son logo, s'il en apporte un (`logo.svg` à côté de sa fiche) : il remplace l'icône.
+        if let Some(l) = std::fs::read(dir.join("logo.svg")).ok().and_then(|b| logo_url(&b)) {
+            m.icon = l;
+        }
+        Ok(m)
     }
 
     fn check(&self) -> Result<(), String> {
@@ -373,6 +389,20 @@ port = 8101
 [requires]
 core = ">=0.1, <1"
 "#;
+
+    #[test]
+    fn an_app_brings_its_logo() {
+        let d = std::env::temp_dir().join(format!("strata-logo-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("strata-app.toml"), LIVECUT).unwrap();
+        assert_eq!(AppManifest::read(&d).unwrap().icon, "scissors");
+        std::fs::write(d.join("logo.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#).unwrap();
+        assert!(AppManifest::read(&d).unwrap().icon.starts_with("data:image/svg+xml;base64,"));
+        // Pas un SVG : l'icône reste.
+        std::fs::write(d.join("logo.svg"), "PNG").unwrap();
+        assert_eq!(AppManifest::read(&d).unwrap().icon, "scissors");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn reads_a_manifest() {

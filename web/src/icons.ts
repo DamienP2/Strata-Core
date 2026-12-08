@@ -1,5 +1,5 @@
-// Les icônes des applis Strata, d'après le nom donné par leur fiche : le logo du plugin quand il en
-// a un (src/logos), sinon une icône lucide ; une appli inconnue : une fenêtre.
+// Les icônes des applis Strata : le logo que le plugin apporte (son `logo.svg`), sinon d'après le nom
+// donné par sa fiche, un logo du Core (src/logos) ou une icône lucide ; une appli inconnue : une fenêtre.
 import { createElement, type ComponentType } from 'react';
 import { AppWindow, Archive, Clapperboard } from 'lucide-react';
 import call from './logos/call.svg';
@@ -44,4 +44,13 @@ const ICONS: Record<string, Icon> = {
 /** Le nom d'un plugin tel que le Core l'affiche : sans « Strata » (le plugin, lui, le garde). */
 export const plainName = (name: string): string => name.replace(/^Strata\s+/i, '') || name;
 
-export const appIcon = (name: string): Icon => ICONS[name] ?? AppWindow;
+// Le logo qu'un plugin apporte (son `logo.svg`, envoyé en adresse `data:`), gardé pour ne pas le
+// recréer à chaque rendu.
+const brought = new Map<string, Icon>();
+
+export const appIcon = (name: string): Icon => {
+  if (!name.startsWith('data:image/')) return ICONS[name] ?? AppWindow;
+  let i = brought.get(name);
+  if (!i) brought.set(name, (i = logo(name)));
+  return i;
+};
