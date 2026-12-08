@@ -610,9 +610,9 @@ mod tests {
             ],
             ..Default::default()
         };
-        // Les flux envoyés qui ont une image : ni le son seul, ni un flux reçu.
+        // Les flux envoyés, un par groupe (l'image, ou le son seul) ; pas un flux reçu.
         let ids: Vec<String> = st2110_senders(&hw).map(|f| crate::hardware::st2110_dest(f.group_key())).collect();
-        assert_eq!(ids, vec!["2110:pgm"]);
+        assert_eq!(ids, vec!["2110:pgm", "2110:snd"]);
         assert!(crate::appconf::is_hw("2110:pgm"));
         // Toutes ses essences envoient le flux de l'appli ; une key est ignorée.
         apply_hw_destination(&mut hw, "2110:pgm", "graphics/pgm", "graphics/pgm/key").unwrap();
@@ -629,9 +629,13 @@ mod tests {
         assert!(hw.flows.iter().all(|x| x.feed.is_empty()));
         assert_eq!(hw.send_flows()["pgm"], "2110/pgm");
         assert_eq!(hw_view(&hw, "2110:pgm").unwrap()["enabled"], false);
-        // Lui-même, un flux sans image, un flux reçu : refusés.
+        // Un son seul envoie le son du flux de l'appli.
+        apply_hw_destination(&mut hw, "2110:snd", "sound/a", "").unwrap();
+        assert_eq!(hw.send_flows()["snd"], "sound/a/audio");
+        let v = hw_view(&hw, "2110:snd").unwrap();
+        assert_eq!((v["audioOnly"].as_bool(), v["url"].as_str()), (Some(true), Some("ST 2110-30 · 0.0.0.0:0")));
+        // Lui-même, un flux reçu : refusés.
         assert!(apply_hw_destination(&mut hw, "2110:pgm", "2110/pgm-a", "").is_err());
-        assert!(apply_hw_destination(&mut hw, "2110:snd", "graphics/pgm", "").is_err());
         assert!(apply_hw_destination(&mut hw, "2110:cam", "graphics/pgm", "").is_err());
         assert!(hw_view(&hw, "2110:cam").is_none());
     }
@@ -665,7 +669,7 @@ fn dest_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, 
 
 /// Les destinations du Core qu'une appli peut utiliser (Réglages › son appli › Destinations) :
 /// les flux réseau (leur id), les sorties NDI (`ndi:<id>`), les sorties des cartes SDI
-/// (`sdi:<carte>/<n>`) et les flux ST 2110 envoyés (`2110:<flux>`, ceux qui ont une image)
+/// (`sdi:<carte>/<n>`) et les flux ST 2110 envoyés (`2110:<flux>`, avec image ou son seul)
 /// réglés dans le Core.
 pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
     let mut v: Vec<Value> = StreamsConfig::load(&s.data_dir)
@@ -686,7 +690,8 @@ pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
         }
     }
     for f in st2110_senders(&hw) {
-        v.push(json!({ "id": crate::hardware::st2110_dest(f.group_key()), "name": f.name, "kind": "2110", "url": format!("ST 2110 · {}", f.red) }));
+        let audio = f.essence == crate::hardware::Essence::Audio;
+        v.push(json!({ "id": crate::hardware::st2110_dest(f.group_key()), "name": f.name, "kind": "2110", "url": st2110_url(f), "audioOnly": audio }));
     }
     for d in &mut v {
         let id = d["id"].as_str().unwrap_or_default().to_string();
@@ -695,10 +700,37 @@ pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
     v
 }
 
-/// Les flux ST 2110 envoyés qu'une appli peut prendre : la vidéo de chacun (un flux sans image
-/// n'en est pas une destination).
+/// Les flux ST 2110 envoyés qu'une appli peut prendre, un par groupe : sa vidéo, ou son premier
+/// son quand il n'a pas d'image (2110-30 / AES67 seul).
 fn st2110_senders(hw: &crate::hardware::HardwareConfig) -> impl Iterator<Item = &crate::hardware::Flow> {
-    hw.flows.iter().filter(|f| f.direction == crate::hardware::Direction::Output && f.essence == crate::hardware::Essence::Video)
+    use crate::hardware::{Direction, Essence};
+    let sent = |f: &&crate::hardware::Flow| f.direction == Direction::Output;
+    hw.flows
+        .iter()
+        .enumerate()
+        .filter(move |(i, f)| {
+            sent(f)
+                && match f.essence {
+                    Essence::Video => true,
+                    Essence::Audio => {
+                        let g = f.group_key();
+                        let same = |x: &&crate::hardware::Flow| sent(x) && x.group_key() == g;
+                        !hw.flows.iter().any(|x| same(&x) && x.essence == Essence::Video)
+                            && !hw.flows[..*i].iter().any(|x| same(&x) && x.essence == Essence::Audio)
+                    }
+                    Essence::Data => false,
+                }
+        })
+        .map(|(_, f)| f)
+}
+
+/// L'adresse montrée d'une destination ST 2110 : `-30` quand elle n'envoie que du son.
+fn st2110_url(f: &crate::hardware::Flow) -> String {
+    if f.essence == crate::hardware::Essence::Audio {
+        format!("ST 2110-30 · {}", f.red)
+    } else {
+        format!("ST 2110 · {}", f.red)
+    }
 }
 
 /// Une sortie NDI, SDI ou ST 2110 du Core prise par une appli : elle envoie ce flux (vide : rendue).
@@ -758,7 +790,7 @@ fn hw_view(hw: &crate::hardware::HardwareConfig, id: &str) -> Option<Value> {
         let f = st2110_senders(hw).find(|f| f.group_key() == g)?;
         let on = hw.flows.iter().any(|x| x.direction == crate::hardware::Direction::Output && x.group_key() == g && x.enabled);
         return Some(
-            json!({ "id": id, "name": f.name, "kind": "2110", "enabled": on && !f.feed.is_empty(), "source": f.feed, "url": format!("ST 2110 · {}", f.red), "hasKey": false, "alpha": false, "key": "" }),
+            json!({ "id": id, "name": f.name, "kind": "2110", "enabled": on && !f.feed.is_empty(), "source": f.feed, "url": st2110_url(f), "audioOnly": f.essence == crate::hardware::Essence::Audio, "hasKey": false, "alpha": false, "key": "" }),
         );
     }
     if let Some(n) = id.strip_prefix("ndi:") {

@@ -12,6 +12,8 @@ import newsroom from './logos/newsroom.svg';
 import probe from './logos/probe.svg';
 import recplay from './logos/recplay.svg';
 import restream from './logos/restream.svg';
+import sound from './logos/sound.svg';
+import intercom from './logos/intercom.svg';
 
 type Icon = ComponentType<{ size?: number }>;
 
@@ -33,6 +35,8 @@ const ICONS: Record<string, Icon> = {
   activity: logo(probe),
   radio: logo(restream),
   recplay: logo(recplay),
+  'audio-lines': logo(sound),
+  headset: logo(intercom),
   clapperboard: Clapperboard,
   archive: Archive,
 };
