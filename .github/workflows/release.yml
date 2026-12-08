@@ -70,12 +70,31 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: MXL (libmxl.so, embarquée dans l'archive du Core)
+      # Seul ce qui a changé est recompilé : les dépendances Rust, MXL et MTL/DPDK sont gardées
+      # en cache d'une release à l'autre (MXL : sa révision ; MTL : scripts/build-mtl.sh).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+
+      - name: Paquets
         run: |
           # Les miroirs Ubuntu refusent parfois une connexion : apt réessaie plutôt que d'échouer.
           echo 'Acquire::Retries "6"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
           sudo apt-get update -q
           sudo apt-get install -y -q libclang-dev ninja-build
+
+      - name: Cache MXL
+        id: mxl
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/mxl/build/lib/libmxl.so*
+            /tmp/mxl/LICENSE.txt
+          key: mxl-ce5ac2bffa5d-x86-64-v1
+
+      - name: MXL (libmxl.so, embarquée dans l'archive du Core)
+        if: steps.mxl.outputs.cache-hit != 'true'
+        run: |
           git clone -q https://github.com/microsoft/vcpkg.git /tmp/vcpkg
           /tmp/vcpkg/bootstrap-vcpkg.sh -disableMetrics
           git clone -q https://github.com/dmf-mxl/mxl.git /tmp/mxl
@@ -89,7 +108,15 @@ jobs:
           # Aucune instruction AVX dans la bibliothèque livrée.
           if objdump -d --no-show-raw-insn build/lib/libmxl.so | grep -qE '%[yz]mm'; then echo "libmxl uses AVX" >&2; exit 1; fi
 
+      - name: Cache MTL et DPDK
+        id: mtl
+        uses: actions/cache@v4
+        with:
+          path: /tmp/mtl-out
+          key: mtl-${{ hashFiles('scripts/build-mtl.sh') }}
+
       - name: MTL et DPDK (ST 2110, embarqués dans l'archive du Core sous lib/mtl)
+        if: steps.mtl.outputs.cache-hit != 'true'
         run: |
           pkgs="meson ninja-build python3-pyelftools libnuma-dev libjson-c-dev libpcap-dev libssl-dev libxdp-dev libbpf-dev systemtap-sdt-dev pkg-config nasm cmake"
           # Trois essais (un miroir indisponible quelques minutes ne fait pas échouer la release).
@@ -97,6 +124,8 @@ jobs:
           sudo scripts/build-mtl.sh /tmp/mtl-work /tmp/mtl-out
           ls /tmp/mtl-out/lib/mtl
           test -f /tmp/mtl-out/lib/mtl/lib/libst_plugin_st22_svt_jpeg_xs.so
+          # Construit en root : le cache doit pouvoir le relire.
+          sudo chown -R "$(id -u):$(id -g)" /tmp/mtl-out
           # Pas de recherche d'AVX ici, contrairement à libmxl : DPDK (-Dplatform=generic, soit
           # -march=corei7) et MTL (-msse4.2) visent un x86-64 sans AVX, mais livrent exprès des
           # chemins AVX2 / AVX-512 choisis à l'exécution selon le processeur (pilotes ice/iavf,
