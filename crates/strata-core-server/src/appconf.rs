@@ -57,7 +57,9 @@ pub struct AppConf {
     pub restricted: bool,
     /// Les droits donnés, par groupe ; un groupe absent a les droits `default` de la fiche.
     pub rights: BTreeMap<String, Vec<String>>,
-    /// Les sources permises, par groupe (les clés des sources du Core) ; absent ou `*` : toutes.
+    /// Ancien : les sources permises par groupe. Les sources sont réglées pour toute l'appli
+    /// (`source-quotas.json`) ; reprises de là au démarrage (`migrate_sources`), puis vidé.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, Vec<String>>,
     /// Par espace déclaré.
     pub storage: BTreeMap<String, Space>,
@@ -164,11 +166,9 @@ pub fn rights_of(m: &AppManifest, conf: &AppConf, admin: bool, groups: &[String]
     out
 }
 
-/// Les sources permises : `None` toutes (administrateur, groupe sans limite), sinon leurs clés.
-pub fn sources_of(conf: &AppConf, admin: bool, groups: &[String]) -> Option<Vec<String>> {
-    if admin {
-        return None;
-    }
+/// Les sources que voyaient les groupes qui ont accès (l'ancien réglage par groupe) : `None` toutes
+/// (un groupe sans limite), sinon leur union.
+fn sources_of_groups(conf: &AppConf, groups: &[String]) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for g in groups {
         match conf.sources.get(g) {
@@ -184,6 +184,36 @@ pub fn sources_of(conf: &AppConf, admin: bool, groups: &[String]) -> Option<Vec<
         }
     }
     Some(out)
+}
+
+/// Les sources réglées par groupe passent à toute l'appli, sans que personne n'en voie moins :
+/// l'union des groupes qui ont accès (toutes si l'un les avait toutes), quand l'appli n'avait pas
+/// encore de liste à elle. Une fois, au démarrage.
+pub fn migrate_sources(s: &crate::state::AppState) {
+    let all_groups: Vec<String> = s.groups.list().into_iter().map(|g| g.id).collect();
+    for (app, conf) in all(&s.data_dir) {
+        if conf.sources.is_empty() {
+            continue;
+        }
+        let groups: Vec<String> = if !conf.restricted && conf.visible.is_empty() { all_groups.clone() } else { conf.visible.clone() };
+        let mut q = crate::sources::quota::of(&s.data_dir, &app);
+        if q.allowed.is_empty() {
+            if let Some(list) = sources_of_groups(&conf, &groups).filter(|l| !l.is_empty()) {
+                q.allowed = list;
+                if let Err(e) = crate::sources::quota::set(&s.data_dir, &app, q) {
+                    tracing::warn!("{app}: cannot move its sources to the whole app: {e}");
+                    continue;
+                }
+            }
+        }
+        let mut c = conf.clone();
+        c.sources.clear();
+        if let Err(e) = save(&s.data_dir, &app, &c) {
+            tracing::warn!("{app}: {e}");
+        } else {
+            tracing::info!("{app}: its sources are now set for the whole app");
+        }
+    }
 }
 
 /// La personne voit-elle l'appli ? (Les administrateurs toujours.)
@@ -202,10 +232,9 @@ pub fn headers_for(data_dir: &Path, m: &AppManifest, u: &User) -> Vec<(&'static 
         out.push(("x-strata-rights", rights_of(m, &conf, u.admin, &u.groups).join(",")));
     }
     if m.scopes.sources {
-        let v = match sources_of(&conf, u.admin, &u.groups) {
-            None => "*".to_string(),
-            Some(list) => list.iter().map(|k| crate::sso::enc(k)).collect::<Vec<_>>().join(","),
-        };
+        // Les mêmes pour tous : celles permises à l'appli (son onglet Accès).
+        let allowed = crate::sources::quota::of(data_dir, &m.id).allowed;
+        let v = if u.admin || allowed.is_empty() { "*".to_string() } else { allowed.iter().map(|k| crate::sso::enc(k)).collect::<Vec<_>>().join(",") };
         out.push(("x-strata-sources", v));
     }
     out
@@ -431,7 +460,6 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         "restricted": conf.restricted,
         "rights": m.rights.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
         "grants": s.groups.list().iter().map(|g| (g.id.clone(), json!(rights_of(m, &conf, false, std::slice::from_ref(&g.id))))).collect::<serde_json::Map<_, _>>(),
-        "sources": conf.sources,
         // Les sources choisies pour toute l'appli (son onglet Accès) ; vide : toutes.
         "appSources": crate::sources::quota::of(&s.data_dir, &m.id).allowed,
         "guard": crate::appguard::status(s, None),
@@ -563,10 +591,7 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
         list.sort();
         list.dedup();
     }
-    if !m.scopes.sources {
-        b.sources.clear();
-    }
-    b.sources.retain(|g, _| groups.contains(g));
+    b.sources.clear();
     b.storage.retain(|k, _| m.storage.iter().any(|d| d.id == *k));
     let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
     let targets = crate::storage::load(&s.data_dir);
@@ -735,13 +760,14 @@ mod tests {
     #[test]
     fn sources_and_visibility() {
         let mut conf = AppConf::default();
-        assert_eq!(sources_of(&conf, false, &["g1".into()]), None);
+        assert_eq!(sources_of_groups(&conf, &["g1".into()]), None);
         conf.sources.insert("g1".into(), vec!["sdi-1".into()]);
         conf.sources.insert("g2".into(), vec!["*".into()]);
-        assert_eq!(sources_of(&conf, false, &["g1".into()]), Some(vec!["sdi-1".to_string()]));
-        assert_eq!(sources_of(&conf, false, &["g1".into(), "g2".into()]), None);
-        assert_eq!(sources_of(&conf, false, &[]), Some(vec![]));
-        assert_eq!(sources_of(&conf, true, &[]), None);
+        conf.sources.insert("g3".into(), vec!["ndi-1".into(), "sdi-1".into()]);
+        assert_eq!(sources_of_groups(&conf, &["g1".into()]), Some(vec!["sdi-1".to_string()]));
+        assert_eq!(sources_of_groups(&conf, &["g1".into(), "g3".into()]), Some(vec!["sdi-1".to_string(), "ndi-1".to_string()]));
+        assert_eq!(sources_of_groups(&conf, &["g1".into(), "g2".into()]), None);
+        assert_eq!(sources_of_groups(&conf, &[]), Some(vec![]));
         assert!(visible_to(&conf, false, &[]));
         conf.visible = vec!["g1".into()];
         assert!(visible_to(&conf, false, &["g1".into()]));

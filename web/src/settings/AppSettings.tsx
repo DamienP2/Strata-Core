@@ -179,7 +179,7 @@ export function AppFramePage({ url, title }: { url: string; title: string }) {
 /** Ce que le Core règle pour l'appli : relu quand l'appli, les accès ou les sources changent. */
 export function useConf(id: string) {
   const [error, setError] = useState<string | null>(null);
-  const res = useResource<ConfView>(`/api/apps/${id}/conf`, ['apps', 'access', 'sources', 'groups', 'storage'], { quiet: true });
+  const res = useResource<ConfView>(`/api/apps/${id}/conf`, ['apps', 'access', 'sources', 'groups', 'storage', 'streams', 'hardware'], { quiet: true });
   const reload = useCallback(async () => {
     try {
       const v = await res.reload();

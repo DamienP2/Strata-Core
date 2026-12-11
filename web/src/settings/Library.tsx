@@ -2,7 +2,7 @@
 // et la page de chaque appli.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGrid, Loader2, Plus, Power, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGrid, Loader2, Plus, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
 import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
@@ -51,6 +51,29 @@ interface LogLine {
 }
 
 /** L'état du service en un mot, pour la pastille de la liste de gauche. */
+/** L'activation d'un plugin, dans l'en-tête de ses pages : aussitôt appliquée, bloquée pendant l'envoi ;
+ * la pastille dit où en est son service (démarrage, arrêt). */
+export function ActiveSwitch({ app: a, setActive }: { app: AppInfo; setActive: (a: AppInfo, on: boolean) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const tone = serviceTone(a);
+  return (
+    <span className="core-active-sw">
+      <Switch
+        checked={a.active}
+        disabled={busy || !a.compatible}
+        title={a.active ? t('Active') : t('Inactive')}
+        onChange={async (on) => {
+          setBusy(true);
+          await setActive(a, on);
+          setBusy(false);
+        }}
+      />
+      {(busy || (a.active && tone !== 'ok')) && <Dot tone={busy ? 'warn' : (tone ?? undefined)} title={busy ? t('Applying…') : serviceText(a)} />}
+      {!a.compatible && <StateBadge a={a} />}
+    </span>
+  );
+}
+
 export function serviceTone(a: AppInfo): 'ok' | 'warn' | 'bad' | null {
   if (!a.active) return null;
   if (a.run.answers) return 'ok';
@@ -299,7 +322,7 @@ function RemoveModal({ app, onClose, reload }: { app: AppInfo; onClose: () => vo
 export function Library({ apps, jobs, setActive, reload, dismiss }: {
   apps: AppInfo[];
   jobs: Job[];
-  setActive: (a: AppInfo, on: boolean) => void;
+  setActive: (a: AppInfo, on: boolean) => Promise<void>;
   reload: () => Promise<void>;
   dismiss: (j: Job) => Promise<void>;
 }) {
@@ -626,12 +649,11 @@ function AppLog({ id }: { id: string }) {
   );
 }
 
-export function AppPage({ app: a, core, job, setActive, restart, reload }: {
+export function AppPage({ app: a, core, job, restart, reload }: {
   app: AppInfo;
   core: string;
   /** Sa mise à jour en cours, s'il y en a une. */
   job?: Job;
-  setActive: (a: AppInfo, on: boolean) => void;
   restart: (a: AppInfo) => Promise<void>;
   reload: () => Promise<void>;
 }) {
@@ -643,12 +665,6 @@ export function AppPage({ app: a, core, job, setActive, restart, reload }: {
   const since = r.since ? formatDuration(Date.now() / 1000 - r.since) : '';
   return (
     <>
-      <Card icon={<Power size={16} />} title={t('State')}>
-        <div className="st-row">
-          <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} label={t('Active')} />
-          {!a.compatible && <StateBadge a={a} />}
-        </div>
-      </Card>
       <Card icon={<Server size={16} />} title={t('Service')}>
         <div className="core-service">
           <ServiceBadge a={a} />

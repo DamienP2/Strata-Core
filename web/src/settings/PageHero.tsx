@@ -14,12 +14,14 @@ export interface HeroTab {
 /** Les onglets d'une entrée du menu, donnés à la page qu'elle affiche. */
 export const HeroTabs = createContext<{ tabs: HeroTab[]; value: string; onTab: (id: string) => void; label?: string } | null>(null);
 
-export function PageHero({ icon, app, off, title, sub, actions, tabs, value, onTab, tabsLabel }: {
+export function PageHero({ icon, app, off, title, side, sub, actions, tabs, value, onTab, tabsLabel }: {
   /** L'icône de la page (celle du menu), ou le logo d'un plugin (`app`). */
   icon: ReactNode;
   app?: boolean;
   off?: boolean;
   title: ReactNode;
+  /** Juste à droite du titre (l'activation d'un plugin). */
+  side?: ReactNode;
   sub?: ReactNode;
   actions?: ReactNode;
   tabs?: HeroTab[];
@@ -39,7 +41,14 @@ export function PageHero({ icon, app, off, title, sub, actions, tabs, value, onT
       <div className="core-apphead">
         <span className={`core-app-icon big${app ? '' : ' page'}${off ? ' off' : ''}`}>{icon}</span>
         <div>
-          <h1>{title}</h1>
+          {side ? (
+            <div className="core-apphead-title">
+              <h1>{title}</h1>
+              {side}
+            </div>
+          ) : (
+            <h1>{title}</h1>
+          )}
           {sub && <p className="st-muted st-mono">{sub}</p>}
         </div>
         <div className="st-spacer" />

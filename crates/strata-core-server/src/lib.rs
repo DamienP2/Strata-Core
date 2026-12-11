@@ -292,6 +292,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     sources::keep_active(&s);
     alerts::start(&s);
     revs::start(&s);
+    appconf::migrate_sources(&s);
     hardware::start_ptp_sampler(&s);
     snmp::apply(&s).await;
     mos::apply(&s).await;

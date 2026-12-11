@@ -1,76 +1,113 @@
-// Les droits et l'accès d'une appli, groupe par groupe : les groupes du Core à gauche, ce qu'a le
-// groupe choisi à droite (plutôt qu'une grande grille droits × groupes).
-// - Droits : ce que chaque groupe peut faire dans l'appli (les droits qu'elle déclare, par rubrique).
-// - Accès : qui voit l'appli, les sources de chaque groupe ; puis, pour toute l'appli, les serveurs
-//   de stockage et les destinations du Core qu'elle peut utiliser, et ses limites.
+// Les droits et l'accès d'une appli. Tout s'applique aussitôt (montré tout de suite, remis comme
+// avant si refusé) et suit les changements faits ailleurs.
+// - Droits : les groupes du Core à gauche, avec l'accès à l'appli à côté de leur nom ; les droits du
+//   groupe choisi à droite (ceux que l'appli déclare, par rubrique).
+// - Accès : pour toute l'appli, les sources qu'elle voit (les mêmes pour tous ceux qui y ont accès)
+//   et ses limites, les destinations du Core qu'elle pilote, les serveurs de stockage où elle envoie.
 import { plainName } from '../icons';
-import { useEffect, useMemo, useState } from 'react';
-import { Cable, Cast, Cog, Copy, HardDrive, Lock, Radio, Users, Waves } from 'lucide-react';
-import { Badge, Card, Dropdown, Empty, NumberField, SaveBar, Switch, t, toast } from '@strata/ui';
-import { api } from '../api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Cable, Cast, Copy, HardDrive, Lock, Radio, Search, Users, Waves } from 'lucide-react';
+import { Card, Dropdown, Empty, NumberField, Switch, t, tc, toast } from '@strata/ui';
+import { api, revOf } from '../api';
 import { friendly } from '../errors';
+import { useResource } from '../resource';
 import { navigate } from '../router';
-import { flowPath } from './FlowHead';
 import { SourceLogo } from './SourceIdentity';
 import type { AppConf, ConfView, RightDecl } from './AppSettings';
 
-/** Le genre d'une source, en mots. */
-function kindName(kind: string, key: string): string {
-  if (key.startsWith('aes67/')) return 'AES67';
-  return ({ sdi: 'SDI', '2110': 'ST 2110', ndi: 'NDI', stream: t('Network stream'), pattern: t('Test pattern'), audio: t('Sound'), mxl: 'MXL' } as Record<string, string>)[kind] ?? kind;
-}
+type Reload = () => Promise<ConfView | void>;
 
-/** Les réglages de l'appli, gardés jusqu'à l'enregistrement. */
-function useConfEdit(id: string, view: ConfView, reload: () => Promise<ConfView | void>) {
-  const [conf, setConf] = useState<AppConf>(view.conf);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => setConf(view.conf), [view]);
-  const dirty = JSON.stringify(conf) !== JSON.stringify(view.conf);
-  const save = async () => {
-    setSaving(true);
+/** Le type d'une source, pour sa colonne et les onglets du bas. */
+function sourceType(kind: string, key: string): string {
+  if (key.startsWith('aes67/')) return t('Sound');
+  return ({ sdi: 'SDI', '2110': 'ST 2110', ndi: 'NDI', stream: tc('kind', 'Stream'), pattern: t('Test pattern'), audio: t('Sound'), mxl: 'MXL' } as Record<string, string>)[kind] ?? kind;
+}
+const typeRank = (label: string) => {
+  const i = ['SDI', 'ST 2110', 'NDI', tc('kind', 'Stream'), t('Test pattern'), t('Sound'), 'MXL'].indexOf(label);
+  return i < 0 ? 99 : i;
+};
+
+/**
+ * Les réglages de l'appli, changés aussitôt : relus, changés, envoyés. Le changement se voit tout de
+ * suite ; les interrupteurs sont bloqués pendant l'envoi ; refusé, tout revient comme avant.
+ */
+function useConfApply(id: string, view: ConfView, reload: Reload) {
+  const [over, setOver] = useState<AppConf | null>(null);
+  const [busy, setBusy] = useState(false);
+  const conf = over ?? view.conf;
+  const apply = async (fn: (c: AppConf) => AppConf) => {
+    setOver(fn(structuredClone(conf)));
+    setBusy(true);
     try {
-      await api('PUT', `/api/apps/${id}/conf`, conf);
+      const fresh = await reload();
+      const base = fresh ? fresh.conf : view.conf;
+      await api('PUT', `/api/apps/${id}/conf`, fn(structuredClone(base)), { rev: revOf(`/api/apps/${id}/conf`) });
       await reload();
-      toast(t('Settings saved'));
     } catch (e) {
       toast(friendly(e), 'error');
-    } finally {
-      setSaving(false);
+      await reload();
     }
+    setOver(null);
+    setBusy(false);
   };
-  return { conf, setConf, dirty, saving, save, discard: () => setConf(view.conf) };
+  return { conf, busy, apply };
 }
 
-/** Les administrateurs, en tête de la liste des accès : ils voient toujours l'appli (ce n'est pas un
- * groupe qu'on règle), la ligne est grisée. */
-function AdminsRow() {
-  return (
-    <div className="acc-group fixed" aria-disabled="true" title={t('Administrators always have access: they have everything.')}>
-      <span className="acc-group-av">A</span>
-      <span className="acc-group-txt">
-        <b>{t('Administrators')}</b>
-        <small>{t('Always')}</small>
-      </span>
-      <Switch checked disabled title={t('Administrators always have access: they have everything.')} onChange={() => {}} />
-    </div>
-  );
+/** Qui voit l'appli : tous les groupes (liste vide, sans `restricted`), ou ceux de `visible`. */
+function seesOf(conf: AppConf) {
+  return (g: string) => (!conf.restricted && conf.visible.length === 0) || conf.visible.includes(g);
+}
+function withSees(c: AppConf, groups: string[], g: string, on: boolean): AppConf {
+  const cur = !c.restricted && c.visible.length === 0 ? groups : c.visible;
+  const next = on ? [...new Set([...cur, g])] : cur.filter((x) => x !== g);
+  // Tous les groupes : tout le monde (les comptes sans groupe aussi). Sinon l'accès est limité à
+  // ceux cochés, même aucun : les administrateurs seuls.
+  const { restricted: _, ...rest } = c;
+  return next.length === groups.length ? { ...rest, visible: [] } : { ...rest, visible: next, restricted: true };
 }
 
-/** La liste des groupes (à gauche) : leur nom, ce qu'ils ont, le choisi. */
-function GroupList({ groups, sel, onSel, note, side, admins }: { groups: { id: string; name: string }[]; sel: string; onSel: (id: string) => void; note: (id: string) => React.ReactNode; side?: (id: string) => React.ReactNode; admins?: boolean }) {
+/** La liste des groupes (à gauche) : l'accès à côté du nom ; les administrateurs, toujours. */
+function GroupList({ groups, sel, onSel, note, sees, setSees, busy }: {
+  groups: { id: string; name: string }[];
+  sel: string;
+  onSel?: (id: string) => void;
+  note: (id: string) => React.ReactNode;
+  sees: (id: string) => boolean;
+  setSees: (id: string, on: boolean) => void;
+  busy: boolean;
+}) {
   return (
     <nav className="acc-groups" aria-label={t('Groups')}>
-      {admins && <AdminsRow />}
-      {groups.map((g) => (
-        <div key={g.id} role="button" tabIndex={0} className={`acc-group${g.id === sel ? ' on' : ''}`} onClick={() => onSel(g.id)} onKeyDown={(e) => e.key === 'Enter' && onSel(g.id)}>
-          <span className="acc-group-av">{g.name.slice(0, 1).toUpperCase()}</span>
-          <span className="acc-group-txt">
-            <b>{g.name}</b>
-            <small>{note(g.id)}</small>
-          </span>
-          {side && <span onClick={(e) => e.stopPropagation()}>{side(g.id)}</span>}
-        </div>
-      ))}
+      <div className="acc-group fixed" aria-disabled="true">
+        <span className="acc-group-av">A</span>
+        <span className="acc-group-txt">
+          <b>{t('Administrators')}</b>
+          <small>{t('Everything')}</small>
+        </span>
+        <span className="acc-group-always">{t('Always')}</span>
+      </div>
+      {groups.map((g) => {
+        const on = sees(g.id);
+        return (
+          <div
+            key={g.id}
+            role={onSel ? 'button' : undefined}
+            tabIndex={onSel ? 0 : undefined}
+            className={`acc-group${g.id === sel ? ' on' : ''}${on ? '' : ' noacc'}${onSel ? '' : ' plain'}`}
+            onClick={() => onSel?.(g.id)}
+            onKeyDown={(e) => e.key === 'Enter' && onSel?.(g.id)}
+          >
+            <span className="acc-group-av">{g.name.slice(0, 1).toUpperCase()}</span>
+            <span className="acc-group-txt">
+              <b>{g.name}</b>
+              <small>{on ? note(g.id) : t('No access')}</small>
+            </span>
+            <span onClick={(e) => e.stopPropagation()}>
+              <Switch checked={on} disabled={busy} title={t('Access')} onChange={(v) => setSees(g.id, v)} />
+            </span>
+          </div>
+        );
+      })}
     </nav>
   );
 }
@@ -78,7 +115,6 @@ function GroupList({ groups, sel, onSel, note, side, admins }: { groups: { id: s
 function NoGroups() {
   return (
     <Card title={t('No group yet')}>
-      <p className="st-muted core-note">{t('Make groups in People › Groups, then give them rights and access here. Administrators have everything.')}</p>
       <button type="button" className="st-btn small" onClick={() => navigate('/reglages/groupes')}>
         <Users size={13} /> {t('Groups')}
       </button>
@@ -88,13 +124,15 @@ function NoGroups() {
 
 // ---------- Droits ----------
 
-export function RightsPage({ id, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void> }) {
-  const e = useConfEdit(id, view, reload);
+export function RightsPage({ id, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
+  const { conf, busy, apply } = useConfApply(id, view, reload);
   const rights = view.manifest.rights ?? [];
   const defaults = rights.filter((r) => r.default).map((r) => r.id);
   const [sel, setSel] = useState(view.groups[0]?.id ?? '');
-  const given = (g: string) => e.conf.rights[g] ?? defaults;
-  const setGiven = (g: string, list: string[]) => e.setConf((c) => ({ ...c, rights: { ...c.rights, [g]: [...new Set(list)] } }));
+  const sees = seesOf(conf);
+  const setSees = (g: string, on: boolean) => void apply((c) => withSees(c, view.groups.map((x) => x.id), g, on));
+  const given = (g: string) => conf.rights[g] ?? defaults;
+  const setGiven = (g: string, list: string[]) => void apply((c) => ({ ...c, rights: { ...c.rights, [g]: [...new Set(list)] } }));
   const rubrics = useMemo(() => {
     const out: { name: string; list: RightDecl[] }[] = [];
     for (const r of rights) {
@@ -106,303 +144,379 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
     return out;
   }, [rights]);
   if (view.groups.length === 0) return <NoGroups />;
+  const list = (onSel?: (g: string) => void, selId = '') => (
+    <GroupList
+      groups={view.groups}
+      sel={selId}
+      onSel={onSel}
+      busy={busy}
+      sees={sees}
+      setSees={setSees}
+      note={(g) => (rights.length ? `${given(g).filter((r) => rights.some((x) => x.id === r)).length} / ${rights.length}` : '')}
+    />
+  );
+  // Sans droits déclarés : l'accès seul.
+  if (rights.length === 0) return <div className="acc acc-solo">{list()}</div>;
   const group = view.groups.find((g) => g.id === sel) ?? view.groups[0];
   const mine = given(group.id);
   const others = view.groups.filter((g) => g.id !== group.id);
+  const off = !sees(group.id) || busy;
   return (
-    <>
-      <div className="acc">
-        <GroupList groups={view.groups} sel={group.id} onSel={setSel} note={(g) => t('{n} of {all} rights', { n: given(g).filter((r) => rights.some((x) => x.id === r)).length, all: rights.length })} />
-        <section className="acc-detail">
-          <header className="acc-head">
-            <h2>{group.name}</h2>
-            <span className="st-spacer" />
-            <button type="button" className="st-btn small" onClick={() => setGiven(group.id, rights.map((r) => r.id))}>
-              {t('All')}
-            </button>
-            <button type="button" className="st-btn small" onClick={() => setGiven(group.id, [])}>
-              {t('None')}
-            </button>
-            {others.length > 0 && (
-              <Dropdown<string>
-                className="acc-copy"
-                value=""
-                placeholder={t('Copy from…')}
-                options={others.map((g) => ({ value: g.id, label: g.name, icon: <Copy size={13} /> }))}
-                onChange={(from) => setGiven(group.id, given(from))}
-              />
-            )}
-          </header>
-          <div className="acc-rubrics">
-            {rubrics.map((rb) => {
-              const all = rb.list.every((r) => mine.includes(r.id));
-              return (
-                <div key={rb.name || '-'} className="acc-rubric">
-                  <div className="acc-rubric-head">
-                    <b>{rb.name || t('Rights')}</b>
-                    <span className="st-spacer" />
-                    <Switch
-                      checked={all}
-                      label={t('All')}
-                      onChange={(on) => setGiven(group.id, on ? [...mine, ...rb.list.map((r) => r.id)] : mine.filter((x) => !rb.list.some((r) => r.id === x)))}
-                    />
-                  </div>
-                  {rb.list.map((r) => (
-                    <label key={r.id} className="acc-line">
-                      <span>{r.name}</span>
-                      <Switch checked={mine.includes(r.id)} onChange={(on) => setGiven(group.id, on ? [...mine, r.id] : mine.filter((x) => x !== r.id))} />
-                    </label>
-                  ))}
+    <div className="acc">
+      {list(setSel, group.id)}
+      <section className="acc-detail">
+        <header className="acc-head">
+          <h2>{group.name}</h2>
+          <span className="st-spacer" />
+          <button type="button" className="st-btn small" disabled={off} onClick={() => setGiven(group.id, rights.map((r) => r.id))}>
+            {t('All')}
+          </button>
+          <button type="button" className="st-btn small" disabled={off} onClick={() => setGiven(group.id, [])}>
+            {t('None')}
+          </button>
+          {others.length > 0 && (
+            <Dropdown<string>
+              className="acc-copy"
+              value=""
+              disabled={off}
+              placeholder={t('Copy from…')}
+              options={others.map((g) => ({ value: g.id, label: g.name, icon: <Copy size={13} /> }))}
+              onChange={(from) => setGiven(group.id, given(from))}
+            />
+          )}
+        </header>
+        <div className={`acc-rubrics${sees(group.id) ? '' : ' dim'}`}>
+          {rubrics.map((rb) => {
+            const all = rb.list.every((r) => mine.includes(r.id));
+            return (
+              <div key={rb.name || '-'} className="acc-rubric">
+                <div className="acc-rubric-head">
+                  <b>{rb.name || t('Rights')}</b>
+                  <span className="st-spacer" />
+                  <Switch
+                    checked={all}
+                    disabled={off}
+                    title={t('All')}
+                    onChange={(on) => setGiven(group.id, on ? [...mine, ...rb.list.map((r) => r.id)] : mine.filter((x) => !rb.list.some((r) => r.id === x)))}
+                  />
                 </div>
-              );
-            })}
-          </div>
-          <p className="st-muted acc-foot">{t('Administrators have every right.')}</p>
-        </section>
-      </div>
-      <SaveBar dirty={e.dirty} saving={e.saving} onSave={() => void e.save()} onDiscard={e.discard} />
-    </>
+                {rb.list.map((r) => (
+                  <label key={r.id} className="acc-line">
+                    <span>{r.name}</span>
+                    <Switch checked={mine.includes(r.id)} disabled={off} onChange={(on) => setGiven(group.id, on ? [...mine, r.id] : mine.filter((x) => x !== r.id))} />
+                  </label>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
   );
 }
 
 // ---------- Accès ----------
 
 interface Quota {
+  /** Les sources permises ; vide : toutes ; `['-']` : aucune. */
   allowed: string[];
   maxSources: number;
   maxCores: number;
 }
+const NONE = '-';
+const noQuota: Quota = { allowed: [], maxSources: 0, maxCores: 0 };
 
-/** Les sources de toute l'appli (`pick`) et ses plafonds (Core › Sources › quotas) : enregistrés à part. */
-function AppSources({ id, appName, sources, pick }: { id: string; appName: string; sources: ConfView['sources']; pick: boolean }) {
-  const [q, setQ] = useState<Quota | null>(null);
-  const [first, setFirst] = useState<string>('');
-  useEffect(() => {
-    api<{ quotas: Record<string, Quota> }>('GET', '/api/sources/quotas')
-      .then((r) => {
-        const v: Quota = { ...{ allowed: [], maxSources: 0, maxCores: 0 }, ...(r.quotas[id] ?? {}) };
-        // Sans choix des sources ici (elles sont par groupe) : pas de liste pour l'appli.
-        if (!pick) v.allowed = [];
-        setQ(v);
-        setFirst(JSON.stringify(v));
-      })
-      .catch(() => setQ(null));
-  }, [id, pick]);
-  if (!q) return null;
-  const save = async () => {
-    try {
-      await api('PUT', '/api/sources/quotas', { app: id, ...q });
-      setFirst(JSON.stringify(q));
-      toast(t('Saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  const dirty = JSON.stringify(q) !== first;
-  const all = q.allowed.length === 0;
-  const has = (k: string) => all || q.allowed.includes(k);
-  const toggle = (k: string, on: boolean) => {
-    const cur = all ? sources.map((s) => s.key) : q.allowed;
-    const next = on ? [...cur, k] : cur.filter((x) => x !== k);
-    setQ({ ...q, allowed: next.length >= sources.length ? [] : next });
-  };
+/** Les onglets du bas : « Toutes » puis les types présents, avec leur nombre. */
+function BottomTabs({ items, value, onChange }: { items: { id: string; label: string; n: number }[]; value: string; onChange: (v: string) => void }) {
   return (
-    <Card
-      title={pick ? t('Sources') : t('Limits')}
-      actions={
-        pick ? <Switch checked={all} label={t('All the sources')} onChange={(on) => setQ({ ...q, allowed: on ? [] : sources.slice(0, 1).map((s) => s.key) })} /> : undefined
-      }
-    >
-      {pick &&
-        (sources.length === 0 ? (
-          <Empty text={t('No source on this server yet.')} />
-        ) : (
-          <>
-            <div className="acc-sources">
-              {sources.map((s) => {
-                const on = has(s.key);
-                return (
-                  <button key={s.key} type="button" className={`acc-src${on ? ' on' : ''}`} aria-pressed={on} onClick={() => toggle(s.key, !on)}>
-                    <SourceLogo s={{ label: s.label }} size={24} />
-                    <span>
-                      <b>{s.label}</b>
-                      <small>{kindName(s.kind, s.key)}</small>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="st-muted acc-foot">{t('{app} sees only these sources, for everyone who uses it.', { app: appName })}</p>
-          </>
-        ))}
-      <div className="acc-limits">
-        <label>
-          <span>{t('Sources read at once, at most')}</span>
-          <NumberField value={q.maxSources} min={0} max={1000} onChange={(v) => setQ({ ...q, maxSources: Math.round(v) })} />
-        </label>
-        <label>
-          <span>{t('Cores taken by {app}, at most', { app: appName })}</span>
-          <NumberField value={q.maxCores} min={0} max={1024} step={0.5} precision={1} onChange={(v) => setQ({ ...q, maxCores: v })} />
-        </label>
-        <small className="st-muted">{t('0: no limit.')}</small>
-        <span className="st-spacer" />
-        <button type="button" className="st-btn small primary" disabled={!dirty} onClick={() => void save()}>
-          {t('Save')}
+    <nav className="core-bottom-tabs" aria-label={t('Filter')}>
+      {items.map((x) => (
+        <button key={x.id} type="button" className={value === x.id ? 'on' : undefined} aria-pressed={value === x.id} onClick={() => onChange(x.id)}>
+          {x.label}
+          <small>{x.n}</small>
         </button>
-      </div>
-    </Card>
+      ))}
+    </nav>
   );
 }
 
-export function AccessTab({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void> }) {
-  const e = useConfEdit(id, view, reload);
-  const m = view.manifest;
-  const { conf, setConf } = e;
-  const scoped = !!m.scopes?.sources;
-  const appSrc = !scoped && !!m.scopes?.app_sources;
-  const [sel, setSel] = useState(view.groups[0]?.id ?? '');
-  const everyone = !conf.restricted && conf.visible.length === 0;
-  const sees = (g: string) => everyone || conf.visible.includes(g);
-  const setSees = (g: string, on: boolean) =>
-    setConf((c) => {
-      const cur = !c.restricted && c.visible.length === 0 ? view.groups.map((x) => x.id) : c.visible;
-      const next = on ? [...new Set([...cur, g])] : cur.filter((x) => x !== g);
-      // Tous les groupes : tout le monde (les comptes sans groupe aussi). Sinon l'accès est limité à
-      // ceux cochés, même aucun : les administrateurs seuls.
-      const all = next.length === view.groups.length;
-      const { restricted: _, ...rest } = c;
-      return all ? { ...rest, visible: [] } : { ...rest, visible: next, restricted: true };
+function typeTabs<T>(rows: T[], typeOf: (r: T) => string, rank: (l: string) => number) {
+  const n = new Map<string, number>();
+  for (const r of rows) n.set(typeOf(r), (n.get(typeOf(r)) ?? 0) + 1);
+  return [{ id: '', label: tc('fem', 'All'), n: rows.length }, ...[...n.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((k) => ({ id: k, label: k, n: n.get(k) ?? 0 }))];
+}
+
+function SearchBox({ q, setQ }: { q: string; setQ: (v: string) => void }) {
+  return (
+    <label className="st-search acc-find">
+      <Search size={14} />
+      <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
+    </label>
+  );
+}
+
+/** Les sources de l'appli (les mêmes pour tous ceux qui y ont accès) et ses limites. */
+function SourcesPane({ id, appName, sources }: { id: string; appName: string; sources: ConfView['sources'] }) {
+  const res = useResource<{ quotas: Record<string, Quota> }>('/api/sources/quotas', 'sources', { quiet: true });
+  const [over, setOver] = useState<Quota | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState('');
+  const [type, setType] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const base = res.data ? { ...noQuota, ...(res.data.quotas[id] ?? {}) } : null;
+  const cur = over ?? base;
+  if (!cur) return null;
+  const write = async (fn: (x: Quota) => Quota) => {
+    setOver(fn(cur));
+    setBusy(true);
+    try {
+      const fresh = await res.reload();
+      await api('PUT', '/api/sources/quotas', { app: id, ...fn({ ...noQuota, ...(fresh?.quotas[id] ?? {}) }) });
+      await res.reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+      await res.reload().catch(() => {});
+    }
+    setOver(null);
+    setBusy(false);
+  };
+  // Les limites : montrées aussitôt, envoyées quand on s'arrête (molette, glisser).
+  const setLimit = (patch: Partial<Quota>) => {
+    setOver((o) => ({ ...(o ?? cur), ...patch }));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void write((x) => ({ ...x, ...patch })), 600);
+  };
+  const all = cur.allowed.length === 0;
+  const has = (k: string) => all || cur.allowed.includes(k);
+  const toggle = (k: string, on: boolean) =>
+    void write((x) => {
+      const now = x.allowed.length === 0 ? sources.map((s) => s.key) : x.allowed.filter((y) => y !== NONE);
+      const next = on ? [...new Set([...now, k])] : now.filter((y) => y !== k);
+      return { ...x, allowed: sources.every((s) => next.includes(s.key)) ? [] : next.length ? next : [NONE] };
     });
-  const allSources = (g: string) => !conf.sources[g] || conf.sources[g].includes('*');
-  const hasSource = (g: string, key: string) => allSources(g) || conf.sources[g].includes(key);
-  const setSource = (g: string, key: string, on: boolean) =>
-    setConf((c) => {
-      const cur = !c.sources[g] || c.sources[g].includes('*') ? view.sources.map((s) => s.key) : c.sources[g];
-      const next = on ? [...cur, key] : cur.filter((x) => x !== key);
-      return { ...c, sources: { ...c.sources, [g]: next.length >= view.sources.length ? ['*'] : next } };
-    });
-  const group = view.groups.find((g) => g.id === sel) ?? view.groups[0];
-  const appWide = !!m.sends || !!m.outputs || scoped || appSrc;
+  const typed = sources.map((s) => ({ ...s, type: sourceType(s.kind, s.key) }));
+  const tabs = typeTabs(typed, (s) => s.type, typeRank);
+  const kind = tabs.some((x) => x.id === type) ? type : '';
+  const needle = q.trim().toLowerCase();
+  const rows = typed.filter((s) => (!kind || s.type === kind) && (!needle || s.label.toLowerCase().includes(needle)));
   return (
     <>
-      {view.groups.length === 0 ? (
-        !everyone && <NoGroups />
-      ) : scoped && group ? (
-        <div className="acc">
-          <GroupList
-            groups={view.groups}
-            sel={group.id}
-            onSel={setSel}
-            admins
-            note={(g) => (!sees(g) ? t('No access') : allSources(g) ? t('All sources') : t('{n} sources', { n: conf.sources[g].length }))}
-            side={(g) => <Switch checked={sees(g)} title={t('Sees the app')} onChange={(on) => setSees(g, on)} />}
-          />
-          <section className="acc-detail">
-            <header className="acc-head">
-              <h2>{group.name}</h2>
-              <span className="st-spacer" />
-              <Switch checked={allSources(group.id)} label={t('All the sources')} onChange={(on) => setConf((c) => ({ ...c, sources: { ...c.sources, [group.id]: on ? ['*'] : [] } }))} />
-            </header>
-            {!sees(group.id) && <p className="core-warn acc-warn">{t('This group does not see the app: its sources are kept for when it does.')}</p>}
-            {view.sources.length === 0 ? (
-              <Empty text={t('No source on this server yet.')} />
-            ) : (
-              <div className="acc-sources">
-                {view.sources.map((s) => {
-                  const on = hasSource(group.id, s.key);
-                  return (
-                    <button key={s.key} type="button" className={`acc-src${on ? ' on' : ''}`} aria-pressed={on} onClick={() => setSource(group.id, s.key, !on)}>
-                      <SourceLogo s={{ label: s.label }} size={24} />
-                      <span>
-                        <b>{s.label}</b>
-                        <small>{kindName(s.kind, s.key)}</small>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <p className="st-muted acc-foot">{t('A new source goes to the groups that have all the sources.')}</p>
-          </section>
-        </div>
+      <div className="acc-bar">
+        <SearchBox q={q} setQ={setQ} />
+        <span className="st-spacer" />
+        <span className="acc-lim">
+          {t('Simultaneous max')}
+          <NumberField value={cur.maxSources} min={0} max={1000} onChange={(v) => setLimit({ maxSources: Math.round(v) })} />
+        </span>
+        <span className="acc-lim">
+          {t('Cores max')}
+          <NumberField value={cur.maxCores} min={0} max={1024} step={0.5} precision={1} onChange={(v) => setLimit({ maxCores: v })} />
+        </span>
+      </div>
+      {sources.length === 0 ? (
+        <Empty text={t('No source on this server yet.')} />
       ) : (
-        <div className="acc acc-solo">
-          <GroupList
-            groups={view.groups}
-            sel=""
-            admins
-            onSel={(g) => setSees(g, !sees(g))}
-            note={(g) => (sees(g) ? t('Sees the app') : t('No access'))}
-            side={(g) => <Switch checked={sees(g)} title={t('Sees the app')} onChange={(on) => setSees(g, on)} />}
-          />
+        <div className="acc-wrap">
+          <table className="acc-tbl">
+            <thead>
+              <tr>
+                <th>{t('Source')}</th>
+                <th className="l">{t('Type')}</th>
+                <th>{appName}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="all">
+                <td>{tc('fem', 'All')}</td>
+                <td />
+                <td>
+                  <Switch checked={all} disabled={busy} onChange={(on) => void write((x) => ({ ...x, allowed: on ? [] : [NONE] }))} />
+                </td>
+              </tr>
+              {rows.map((s) => (
+                <tr key={s.key}>
+                  <td>
+                    <span className="acc-srcname">
+                      <SourceLogo s={{ label: s.label }} size={28} />
+                      <b>{s.label}</b>
+                    </span>
+                  </td>
+                  <td className="l acc-type">{s.type}</td>
+                  <td>
+                    <Switch checked={has(s.key)} disabled={busy} onChange={(on) => toggle(s.key, on)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
-      {appWide && <h3 className="acc-section">{t('For the whole app')}</h3>}
-      {m.sends && (
-        <Card
-          icon={<HardDrive size={16} />}
-          title={m.sends.name}
-          actions={
-            <button type="button" className="st-btn small ghost" onClick={() => navigate('/reglages/serveurs-stockage')}>
-              <Cog size={13} /> {t('Storage servers')}
-            </button>
-          }
-        >
-          {view.servers.length === 0 ? (
-            <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />
-          ) : (
-            view.servers.map((s) => (
-              <label key={s.id} className="acc-line">
-                <span>
-                  <span className="acc-name">
-                    <b>{s.name}</b> <Badge>{s.kind.toUpperCase()}</Badge>
+      {sources.length > 0 && <BottomTabs items={tabs} value={kind} onChange={setType} />}
+    </>
+  );
+}
+
+const DEST_TYPES: { kind: string; label: () => string; icon: React.ReactNode }[] = [
+  { kind: 'ndi', label: () => 'NDI', icon: <Radio size={15} /> },
+  { kind: 'sdi', label: () => 'SDI', icon: <Cable size={15} /> },
+  { kind: '2110', label: () => 'ST 2110', icon: <Waves size={15} /> },
+  { kind: 'stream', label: () => tc('kind', 'Stream'), icon: <Cast size={15} /> },
+];
+
+/** Les destinations du Core qu'elle pilote ; une sortie matérielle tenue par une autre appli : grisée. */
+function DestsPane({ id, appName, view, conf, busy, apply }: { id: string; appName: string; view: ConfView; conf: AppConf; busy: boolean; apply: (fn: (c: AppConf) => AppConf) => Promise<void> }) {
+  const [q, setQ] = useState('');
+  const [type, setType] = useState('');
+  const list = view.outputs.map((o) => ({ ...o, kind: o.kind ?? 'stream' }));
+  const label = (k: string) => DEST_TYPES.find((x) => x.kind === k)?.label() ?? k;
+  const tabs = [
+    { id: '', label: tc('fem', 'All'), n: list.length },
+    ...DEST_TYPES.filter((x) => list.some((o) => o.kind === x.kind)).map((x) => ({ id: x.kind, label: x.label(), n: list.filter((o) => o.kind === x.kind).length })),
+  ];
+  const kind = tabs.some((x) => x.id === type) ? type : '';
+  const needle = q.trim().toLowerCase();
+  const rows = list.filter((o) => (!kind || o.kind === kind) && (!needle || o.name.toLowerCase().includes(needle) || o.url.toLowerCase().includes(needle)));
+  const mine = conf.outputs ?? [];
+  return (
+    <>
+      <div className="acc-bar">
+        <SearchBox q={q} setQ={setQ} />
+      </div>
+      {list.length === 0 ? (
+        <Empty icon={Cast} text={t('No destination')} />
+      ) : (
+        <div className="acc-wrap">
+          <table className="acc-tbl">
+            <thead>
+              <tr>
+                <th>{t('Destination')}</th>
+                <th className="l">{t('Address')}</th>
+                <th className="l">{t('Reserved')}</th>
+                <th>{appName}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {DEST_TYPES.filter((d) => rows.some((o) => o.kind === d.kind)).map((d) => [
+                <tr key={`g-${d.kind}`} className="grp">
+                  <td colSpan={4}>{label(d.kind)}</td>
+                </tr>,
+                ...rows
+                  .filter((o) => o.kind === d.kind)
+                  .map((o) => {
+                    // Une sortie NDI, SDI ou ST 2110 n'est pilotée que par une appli.
+                    const other = o.kind !== 'stream' ? (o.heldBy ?? []).filter((h) => h.id !== id) : [];
+                    return (
+                      <tr key={o.id}>
+                        <td>
+                          <span className="acc-srcname">
+                            <span className="acc-ico">{d.icon}</span>
+                            <b>{o.name}</b>
+                          </span>
+                        </td>
+                        <td className="l st-mono st-muted acc-addr" title={o.url}>
+                          {o.url}
+                        </td>
+                        <td className="l">
+                          {other.length > 0 && (
+                            <span className="acc-held">
+                              <Lock size={12} /> {other.map((h) => plainName(h.name)).join(', ')}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <Switch
+                            checked={mine.includes(o.id)}
+                            disabled={busy || other.length > 0}
+                            onChange={(on) => void apply((c) => ({ ...c, outputs: on ? [...new Set([...(c.outputs ?? []), o.id])] : (c.outputs ?? []).filter((x) => x !== o.id) }))}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  }),
+              ])}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {list.length > 0 && <BottomTabs items={tabs} value={kind} onChange={setType} />}
+    </>
+  );
+}
+
+/** Les serveurs de stockage où elle peut envoyer. */
+function StorePane({ appName, view, conf, busy, apply }: { appName: string; view: ConfView; conf: AppConf; busy: boolean; apply: (fn: (c: AppConf) => AppConf) => Promise<void> }) {
+  if (view.servers.length === 0) return <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />;
+  return (
+    <div className="acc-wrap">
+      <table className="acc-tbl">
+        <thead>
+          <tr>
+            <th>{t('Server')}</th>
+            <th className="l">{t('Address')}</th>
+            <th>{appName}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {view.servers.map((s) => (
+            <tr key={s.id}>
+              <td>
+                <span className="acc-srcname">
+                  <span className="acc-ico">
+                    <HardDrive size={15} />
                   </span>
-                  <small className="st-mono st-muted">{s.address}</small>
+                  <b>{s.name}</b>
                 </span>
-                <Switch checked={conf.sends.includes(s.id)} onChange={(on) => setConf((c) => ({ ...c, sends: on ? [...c.sends, s.id] : c.sends.filter((x) => x !== s.id) }))} />
-              </label>
-            ))
-          )}
-        </Card>
+              </td>
+              <td className="l st-mono st-muted acc-addr" title={s.address}>
+                {s.address}
+              </td>
+              <td>
+                <Switch
+                  checked={conf.sends.includes(s.id)}
+                  disabled={busy}
+                  onChange={(on) => void apply((c) => ({ ...c, sends: on ? [...new Set([...c.sends, s.id])] : c.sends.filter((x) => x !== s.id) }))}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Les sous-onglets de l'accès : ceux de ce que l'appli déclare. */
+export function accessTabs(m: ConfView['manifest']): { id: 'sources' | 'dest' | 'store'; label: string }[] {
+  return [
+    ...(m.scopes?.sources || m.scopes?.app_sources ? [{ id: 'sources' as const, label: t('Sources') }] : []),
+    ...(m.outputs ? [{ id: 'dest' as const, label: t('Destinations') }] : []),
+    ...(m.sends ? [{ id: 'store' as const, label: t('Storage') }] : []),
+  ];
+}
+
+export function AccessTab({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
+  const { conf, busy, apply } = useConfApply(id, view, reload);
+  const subs = accessTabs(view.manifest);
+  const [sub0, setSub] = useState<string>(subs[0]?.id ?? '');
+  const sub = subs.some((x) => x.id === sub0) ? sub0 : subs[0]?.id;
+  if (!sub) return null;
+  return (
+    <>
+      {subs.length > 1 && (
+        <div className="acc-subs">
+          <div className="st-tabs st-subtabs" role="tablist">
+            {subs.map((x) => (
+              <button key={x.id} type="button" role="tab" aria-selected={x.id === sub} className={x.id === sub ? 'on' : ''} onClick={() => setSub(x.id)}>
+                {x.label}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
-      {m.outputs && (
-        <Card
-          icon={<Cast size={16} />}
-          title={m.outputs.name || t('Destinations')}
-          actions={
-            <button type="button" className="st-btn small ghost" onClick={() => navigate(flowPath('ip', 'destinations'))}>
-              <Cog size={13} /> {t('Destinations')}
-            </button>
-          }
-        >
-          {view.outputs.length === 0 ? (
-            <Empty icon={Cast} text={t('No destination')} />
-          ) : (
-            view.outputs.map((o) => {
-              // Une sortie NDI, SDI ou ST 2110 n'est pilotée que par une appli : prise par une autre, grisée.
-              const kind: string = o.kind ?? 'stream';
-              const other = kind !== 'stream' ? (o.heldBy ?? []).filter((h) => h.id !== id) : [];
-              return (
-                <label key={o.id} className={other.length ? 'acc-line off' : 'acc-line'} title={other.length ? t('Reserved for {app}', { app: other.map((h) => plainName(h.name)).join(', ') }) : undefined}>
-                  <span className="acc-dest">
-                    {kind === 'ndi' ? <Radio size={15} /> : kind === 'sdi' ? <Cable size={15} /> : kind === '2110' ? <Waves size={15} /> : <Cast size={15} />}
-                    <b>{o.name}</b>
-                    <small className="st-mono st-muted">{kind === 'ndi' ? 'NDI' : kind === 'sdi' ? t('SDI output') : kind === '2110' ? 'ST 2110' : o.url}</small>
-                    {other.length > 0 && (
-                      <Badge>
-                        <Lock size={11} /> {t('Reserved for {app}', { app: other.map((h) => plainName(h.name)).join(', ') })}
-                      </Badge>
-                    )}
-                  </span>
-                  <Switch checked={(conf.outputs ?? []).includes(o.id)} disabled={other.length > 0} onChange={(on) => setConf((c) => ({ ...c, outputs: on ? [...(c.outputs ?? []), o.id] : (c.outputs ?? []).filter((x) => x !== o.id) }))} />
-                </label>
-              );
-            })
-          )}
-        </Card>
-      )}
-      {(scoped || appSrc) && <AppSources id={id} appName={appName} sources={view.sources} pick={appSrc} />}
-      <SaveBar dirty={e.dirty} saving={e.saving} onSave={() => void e.save()} onDiscard={e.discard} />
+      {sub === 'sources' && <SourcesPane id={id} appName={appName} sources={view.sources} />}
+      {sub === 'dest' && <DestsPane id={id} appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
+      {sub === 'store' && <StorePane appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
     </>
   );
 }

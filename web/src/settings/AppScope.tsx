@@ -7,9 +7,9 @@ import { SidePage, t } from '@strata/ui';
 import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { remember } from '../remember';
-import { AppPage, open as openApp, type AppInfo } from './Library';
+import { ActiveSwitch, AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
-import { AccessTab, RightsPage } from './AppAccess';
+import { AccessTab, RightsPage, accessTabs } from './AppAccess';
 import { PageHero } from './PageHero';
 import { AppFramePage, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
 
@@ -21,7 +21,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   nav: React.ReactNode;
   core: string;
   job?: Job;
-  setActive: (a: AppInfo, on: boolean) => void;
+  setActive: (a: AppInfo, on: boolean) => Promise<void>;
   restart: (a: AppInfo) => Promise<void>;
   reload: () => Promise<void>;
 }) {
@@ -38,8 +38,8 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   // Les pages de l'appli, en onglets : les communes, puis les siennes.
   const tabs: { id: string; label: string }[] = [
     { id: '', label: t('Overview') },
-    ...((m?.rights?.length ?? 0) > 0 ? [{ id: 'droits', label: t('Rights') }] : []),
-    { id: 'acces', label: t('Access') },
+    { id: 'droits', label: t('Rights') },
+    ...(m && accessTabs(m).length ? [{ id: 'acces', label: t('Access') }] : []),
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
     ...own.map((x) => ({ id: x.id, label: x.name })),
   ];
@@ -57,6 +57,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
         off={!app.active}
         icon={<AIcon size={26} />}
         title={plainName(app.name)}
+        side={<ActiveSwitch app={app} setActive={setActive} />}
         sub={`${app.version} · ${app.url}`}
         actions={
           app.active && (
@@ -75,7 +76,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     </>
   );
   let page: React.ReactNode = null;
-  if (section === '') page = <AppPage app={app} core={core} job={job} setActive={setActive} restart={restart} reload={reload} />;
+  if (section === '') page = <AppPage app={app} core={core} job={job} restart={restart} reload={reload} />;
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'acces') page = <AccessTab id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
