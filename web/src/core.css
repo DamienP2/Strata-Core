@@ -3,7 +3,7 @@
 .core-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
 /* Bibliothèque : une ligne par plugin. */
 .core-libl { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.core-libl-hdr, .core-libl-row { display: grid; grid-template-columns: 36px minmax(140px, 1.4fr) minmax(150px, 1fr) minmax(130px, 1fr) auto 52px 32px; align-items: center; gap: 14px; padding: 0 14px; }
+.core-libl-hdr, .core-libl-row { display: grid; grid-template-columns: 36px minmax(140px, 1.4fr) minmax(150px, 1fr) minmax(130px, 1fr) auto 52px 126px; align-items: center; gap: 14px; padding: 0 14px; }
 .core-libl-hdr { height: 36px; font-size: var(--fs-11); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); border-bottom: 1px solid var(--line); }
 .core-libl-row { position: relative; min-height: 60px; border-top: 1px solid var(--line); transition: background .15s; }
 .core-libl-hdr + .core-libl-row { border-top: 0; }
@@ -17,8 +17,9 @@
 .core-libl-up { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-2); }
 .core-libl-state { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .core-libl-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.core-libl-tools { display: flex; gap: 2px; }
 .core-libl > .st-empty { padding: 32px 0; }
-@media (max-width: 900px) { .core-libl-hdr { display: none; } .core-libl-row { grid-template-columns: 36px 1fr auto 32px; padding: 10px 14px; row-gap: 8px; } .core-libl-ver, .core-libl-state { grid-column: 2; } .core-libl-acts { grid-column: 2 / -1; justify-content: flex-start; } }
+@media (max-width: 900px) { .core-libl-hdr { display: none; } .core-libl-row { grid-template-columns: 36px 1fr auto auto; padding: 10px 14px; row-gap: 8px; } .core-libl-ver, .core-libl-state { grid-column: 2; } .core-libl-acts { grid-column: 2 / -1; justify-content: flex-start; } }
 .core-lib-find { display: flex; flex-direction: column; gap: 12px; }
 .core-lib-find .st-search { flex: 1; }
 .core-lib-avail { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }
@@ -868,7 +869,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-dst-card:disabled { opacity: .45; cursor: not-allowed; }
 .core-dst-card .st-muted { font-size: 12px; }
 .core-dst-card-icon { color: var(--accent); }
-.acc-line.off { opacity: .6; }
+.acc-line.off { opacity: .45; cursor: default; }
 @media (max-width: 720px) { .core-dst { grid-template-columns: 1fr; } .core-dst-cards { grid-template-columns: 1fr; } }
 
 /* Sources NDI activées mais plus vues : grisées, à couper pour les retirer. */
@@ -1425,7 +1426,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 /* Lot C : Bibliothèque, Cartes SDI, Réseau, GPU, Synchro. */
 /* Bibliothèque : le tableau des plugins dans sa carte ; la fenêtre d'ajout. */
 .core-tile .core-libl { background: none; border: 0; border-radius: 0; overflow: visible; }
-.core-tile .core-libl-hdr, .core-tile .core-libl-row { grid-template-columns: 28px minmax(120px, 1.3fr) minmax(130px, 1fr) minmax(110px, 1fr) 210px 52px 32px; padding: 0; }
+.core-tile .core-libl-hdr, .core-tile .core-libl-row { grid-template-columns: 28px minmax(120px, 1.3fr) minmax(130px, 1fr) minmax(110px, 1fr) 210px 52px 126px; padding: 0; }
 .core-tile .core-libl-hdr { height: 28px; align-items: start; border-bottom: 0; }
 .core-tile .core-libl-hdr > :nth-child(6) { text-align: center; }
 .core-tile .core-libl-row { min-height: 44px; border-top: 1px solid var(--line); }
@@ -1638,3 +1639,4 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .acc-ico { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); flex: none; }
 .acc-held { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-3); }
 @media (max-width: 700px) { .acc-bar { flex-wrap: wrap; } }
+.core-libl-tools .danger:hover:not(:disabled) { color: var(--t-red); }

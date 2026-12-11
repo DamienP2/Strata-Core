@@ -2,7 +2,7 @@
 // et la page de chaque appli.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGrid, Loader2, Plus, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Cloud, Download, LayoutGrid, Loader2, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
 import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
@@ -13,7 +13,7 @@ import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { useJsonState, useMounted, useRepeat } from '../poll';
 import { InstallModal, JobLine, RemoveCard, SourceCard, running, type Job } from './Install';
-import { KeyDialog, useUpdates, type UpdatesInfo } from './Updates';
+import { useUpdates, type UpdatesInfo } from './Updates';
 
 export interface AppInfo {
   id: string;
@@ -328,10 +328,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
 }) {
   const { info, setInfo } = useUpdates();
   const catalog = useCatalog(jobs);
-  const [q, setQ] = useState('');
   const [lq, setLq] = useState('');
-  const [installing, setInstalling] = useState(false);
-  const [keying, setKeying] = useState(false);
   const [removing, setRemoving] = useState<AppInfo | null>(null);
   const [logOf, setLogOf] = useState<AppInfo | null>(null);
   const [asked, setAsked] = useState(false);
@@ -384,19 +381,9 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
       toast(friendly(e), 'error');
     }
   };
-  const saveKey = async (key: string) => {
-    try {
-      await api('PUT', '/api/updates/core/key', { key });
-      setKeying(false);
-      toast(key ? t('GitHub key saved') : t('GitHub key removed'));
-      await catalog.load(true);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  const needle = q.trim().toLowerCase();
-  const match = (...s: (string | null | undefined)[]) => !needle || s.some((x) => x?.toLowerCase().includes(needle));
   const others = (catalog.list ?? []).filter((c) => !c.installed && !apps.some((a) => a.id === c.app || (a.source && sameRepo(a.source.repo, c.repo))));
+  // « Disponibles » : seulement ceux qui ont au moins une release.
+  const avail = others.filter((c) => !!c.version);
   // Les installations qui ne sont sur aucune carte (une appli nouvelle, depuis son dépôt).
   const loose = jobs.filter((j) => (running(j) || j.step === 'failed') && !apps.some((a) => jobOf(a) === j) && !others.some((c) => sameRepo(c.repo, j.repo)));
   // La liste : les mises à jour d'abord, filtrée par la recherche.
@@ -450,24 +437,6 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
       </div>
     );
   };
-  // « Ajouter un plugin › Rechercher » : le catalogue, filtré.
-  const search = (
-    <div className="core-lib-find">
-      <div className="st-row">
-        <label className="st-search">
-          <Search size={14} />
-          <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} autoFocus />
-        </label>
-        <button type="button" className="st-icon-btn" onClick={() => setKeying(true)} data-tip={t('GitHub key')}>
-          <KeyRound size={14} />
-        </button>
-      </div>
-      <div className="core-lib-results">
-        {others.filter((c) => match(c.name, c.repo, c.description)).map(catalogCard)}
-        {!others.some((c) => match(c.name, c.repo, c.description)) && <Empty icon={Search} text={catalog.list ? t('No match') : t('Loading…')} />}
-      </div>
-    </div>
-  );
 
   return (
     <>
@@ -484,9 +453,6 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                 <Download size={14} /> {t('Update all ({n})', { n: outdated.length })}
               </button>
             )}
-            <button type="button" className="st-btn primary" onClick={() => setInstalling(true)}>
-              <Plus size={14} /> {t('Add')}
-            </button>
           </>
         }
       />
@@ -530,7 +496,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                 <span>{t('Version')}</span>
                 <span>{t('State')}</span>
                 <span />
-                <span>{t('col|Active')}</span>
+                <span>{tc('col', 'Active')}</span>
                 <span />
               </div>
               {shown.map((a) => {
@@ -579,9 +545,20 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                       </button>
                     </span>
                     <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} title={t('Active')} />
-                    <button type="button" className="st-icon-btn ghost" aria-label={t('More')} onClick={(e) => menu(e, a)}>
-                      <Ellipsis size={16} />
-                    </button>
+                    <span className="core-libl-tools">
+                      <button type="button" className="st-icon-btn ghost" title={t('Settings')} aria-label={t('Settings')} onClick={() => navigate(`/reglages/applis/${a.id}`)}>
+                        <Settings2 size={15} />
+                      </button>
+                      <button type="button" className="st-icon-btn ghost" title={t('Restart')} aria-label={t('Restart')} disabled={!a.active || !a.run.managed} onClick={() => void restart(a)}>
+                        <RotateCw size={15} />
+                      </button>
+                      <button type="button" className="st-icon-btn ghost" title={t('Log')} aria-label={t('Log')} disabled={!a.run.managed} onClick={() => setLogOf(a)}>
+                        <ScrollText size={15} />
+                      </button>
+                      <button type="button" className="st-icon-btn ghost danger" title={t('Uninstall')} aria-label={t('Uninstall')} disabled={a.active} onClick={() => setRemoving(a)}>
+                        <Trash2 size={15} />
+                      </button>
+                    </span>
                     {job?.step === 'failed' && <CardError job={job} onDismiss={() => void dismiss(job)} />}
                     {busy && <CardBar job={job} />}
                   </div>
@@ -591,29 +568,18 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
             </div>
           )}
         </Tile>
-        {others.length > 0 && (
-          <Tile icon={<Download size={15} />} title={tc('lib', 'Available')} span={4} right={<span className="st-badge">{others.length}</span>}>
-            <div className="core-lib-avail">{others.filter((c) => !lneedle || [c.name, c.repo, c.description].some((x) => x?.toLowerCase().includes(lneedle))).map(catalogCard)}</div>
+        {avail.length > 0 && (
+          <Tile icon={<Download size={15} />} title={tc('lib', 'Available')} span={4} right={<span className="st-badge">{avail.length}</span>}>
+            <div className="core-lib-avail">{avail.filter((c) => !lneedle || [c.name, c.repo, c.description].some((x) => x?.toLowerCase().includes(lneedle))).map(catalogCard)}</div>
           </Tile>
         )}
       </Bento>
 
-      {installing && <InstallModal search={search} from={others.length && !apps.length ? 'search' : 'github'} onClose={() => setInstalling(false)} onStarted={() => void reload()} />}
       {removing && <RemoveModal app={removing} onClose={() => setRemoving(null)} reload={reload} />}
       {logOf && (
         <Modal title={t('Log of {app}', { app: plainName(logOf.name) })} icon={<ScrollText size={16} />} wide onClose={() => setLogOf(null)}>
           <AppLog id={logOf.id} />
         </Modal>
-      )}
-      {keying && (
-        <KeyDialog
-          repo=""
-          title={t('GitHub key')}
-          hint={t('A GitHub token that can read the private repositories (Contents: read). It serves every repository without its own key. Kept on the server, never shown again.')}
-          has={catalog.hasKey}
-          onClose={() => setKeying(false)}
-          onSave={saveKey}
-        />
       )}
     </>
   );
