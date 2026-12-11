@@ -910,6 +910,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            app: None,
         };
         assert!(eligible(&src("sdi", "in", true, true)) && eligible(&src("pattern", "in", true, true)) && eligible(&src("ndi", "in", true, true)));
         assert!(!eligible(&src("stream", "in", true, true)), "a network stream has its own relay");

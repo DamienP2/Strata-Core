@@ -342,6 +342,11 @@ GET $STRATA_CORE_URL/api/sources
 
 - `kind` : `sdi`, `2110`, `audio` (son seul), `stream`, `ndi`, `pattern` (une mire du Core), `mxl` ; `way` : `in` (reçue),
   `out` (envoyée), `app` (écrite par une autre appli).
+- `app` (une source `way` = `app`) : le nom de l'appli qui l'écrit ; `label` vaut alors
+  « <appli> · <flux> » (« Air · A », « Sound · Régie 1 »). **Une appli nomme ses flux MXL
+  « <appli> · <flux> »** (le libellé passé à `video_writer` / `audio_writer`), le même pour
+  l'image et les sons d'une sortie : le Core en fait une source. Repli : un libellé
+  « <appli> <flux> » qui commence par le nom d'une appli installée.
 - `video`, `audio`, `data` : les noms des flux MXL ; l'identifiant MXL est `strata_mxl::flow_id(nom)`,
   ou l'UUID après `uuid:` (un flux d'appli).
 - `onDemand` : une source NDI ou AES67 du réseau, que le Core ne reçoit que si on la regarde.
