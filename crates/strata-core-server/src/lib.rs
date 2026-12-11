@@ -282,7 +282,9 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     s.tls.set_router(router.clone(), addr);
     tls::apply(&s).await;
     // Les applis actives : lancées maintenant, puis tenues en accord avec la Bibliothèque. Le
-    // certificat fait par Strata : renouvelé quand il le faut.
+    // certificat fait par Strata : renouvelé quand il le faut. Ce qu'une exécution précédente tuée
+    // net a laissé des applis est arrêté d'abord.
+    supervisor::reap_orphans(&s.data_dir).await;
     apps::reconcile(&s).await;
     appports::reconcile(&s).await;
     open_mxl(&s).await;
