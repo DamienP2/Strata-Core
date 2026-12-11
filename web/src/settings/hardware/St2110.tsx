@@ -3,7 +3,7 @@
 // Matériel › Réseau média ST 2110 : les ports (SMPTE 2022-7) et NMOS.
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Copy, Download, FileText, Plus, Radio, Waves, X } from 'lucide-react';
 import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, confirmDialog, t, tn, toast } from '@strata/ui';
 import { api, ApiError } from '../../api';
@@ -15,7 +15,7 @@ import { St2110Settings } from './Hardware';
 import { PageHero } from '../PageHero';
 import { EthernetPort } from 'lucide-react';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
-import { editHw, loadHw, useHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
+import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { FlowLine, FlowState, Plugins } from '../FlowCard';
@@ -147,15 +147,6 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   useEffect(() => {
     void loadFeatures();
   }, []);
-  // Une route NMOS (ou un autre admin) a écrit les réglages : relus tout de suite, sans recharger.
-  const rev = io?.revision;
-  const read = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!rev) return;
-    if (read.current === undefined) read.current = useHw.getState().snap?.revision;
-    if (read.current !== undefined && rev !== read.current) void loadHw();
-    read.current = rev;
-  }, [rev]);
   // Le débit de chaque essence, d'une lecture à l'autre.
   const live = io?.io?.active ? io : null;
   useMemo(() => record(live), [live]);

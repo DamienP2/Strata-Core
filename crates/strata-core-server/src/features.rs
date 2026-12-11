@@ -194,6 +194,11 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id
     let s2 = s.clone();
     let v = blocking(move || {
         s2.features.set(&s2.data_dir, &id, b.on).map_err(bad)?;
+        // ST 2110 (MTL) se charge au démarrage : remis après en avoir démarré sans, il attend un
+        // redémarrage du Core.
+        if id == ST2110 {
+            s2.revs.need_core_restart(ST2110, b.on && !s2.st2110_at_boot);
+        }
         tracing::info!("feature {id} {} by {}", if b.on { "on" } else { "off" }, me.username);
         Ok::<_, (axum::http::StatusCode, String)>(view(&s2))
     })

@@ -81,6 +81,10 @@ pub struct AppState {
     pub updates: Updates,
     /// Le HTTPS : certificat et écoute.
     pub tls: Tls,
+    /// Les révisions de chaque domaine (le temps réel de l'interface), le redémarrage nécessaire.
+    pub revs: crate::revs::Revs,
+    /// ST 2110 était en marche au démarrage (sinon, le remettre demande de relancer le Core).
+    pub st2110_at_boot: bool,
     /// Un redémarrage est demandé.
     restart: AtomicBool,
     pub restart_signal: tokio::sync::Notify,
@@ -94,7 +98,9 @@ pub struct AppState {
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Shared {
         let config = ServerConfig::load(&data_dir);
+        let features = crate::features::Features::load(&data_dir);
         Arc::new(AppState {
+            st2110_at_boot: features.on(crate::features::ST2110),
             auth: Arc::new(Auth::load(&data_dir)),
             config: ArcSwap::from_pointee(config),
             apps: Apps::new(&data_dir),
@@ -119,7 +125,7 @@ impl AppState {
             streams: Default::default(),
             patterns: Default::default(),
             nmos: Default::default(),
-            features: crate::features::Features::load(&data_dir),
+            features,
             sap: Default::default(),
             port_meter: Default::default(),
             mtl: Default::default(),
@@ -130,6 +136,7 @@ impl AppState {
             snmp: Default::default(),
             mos: std::sync::Arc::new(crate::mos::Mos::new(&data_dir)),
             cluster: crate::cluster::Cluster::load(&data_dir),
+            revs: Default::default(),
             restart: AtomicBool::new(false),
             restart_signal: tokio::sync::Notify::new(),
             started_at: Instant::now(),

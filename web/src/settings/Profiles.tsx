@@ -111,7 +111,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
       if (!p) throw new Error('this profile no longer exists');
       return p;
     },
-    write: (body) => api('PUT', `/api/profiles/${body.id}`, body),
+    write: (body) => api('PUT', `/api/profiles/${body.id}`, body, { rev: res.rev() }),
   });
   const draft = d.view;
   const dirty = d.dirty;

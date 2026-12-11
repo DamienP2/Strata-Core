@@ -68,7 +68,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
   const st = res.data;
   const d = useDraft<Settings>(st?.settings ?? null, {
     read: async () => (await res.reload()).settings,
-    write: (body) => api('PUT', '/api/health/alerts', body),
+    write: (body) => api('PUT', '/api/health/alerts', body, { rev: res.rev() }),
   });
   const draft = d.view;
   const [testing, setTesting] = useState(false);

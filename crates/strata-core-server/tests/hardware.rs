@@ -220,7 +220,8 @@ async fn hardware_settings_and_what_apps_read() {
 
     // Les flux : un flux reçu n'est rejoint que quand on regarde son aperçu.
     let (_, v) = call(&srv.remote, "GET", "/api/hardware/flows", host, c, None).await;
-    assert_eq!(v["flows"][0], json!({"id": "flow-1", "reception": null}));
+    assert_eq!(v["flows"][0]["id"], "flow-1");
+    assert_eq!(v["flows"][0]["reception"], Value::Null);
     let (st, _) = call(&srv.remote, "GET", "/api/hardware/flows/flow-9/preview.jpg", host, c, None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
     // Plus d'entrée dans les réglages : la capture s'arrête, le partage disparaît.

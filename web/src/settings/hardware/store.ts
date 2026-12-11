@@ -256,6 +256,14 @@ export async function loadHw(): Promise<Snapshot | null> {
   }
 }
 
+/** La révision `hardware` déjà lue : une autre fait relire (une seule fois, quelle que soit la page). */
+let followed = '';
+export function followHw(rev: string) {
+  const before = followed;
+  followed = rev;
+  if (before && before !== rev && !/^[0,]*$/.test(before) && useHw.getState().snap) void loadHw();
+}
+
 /** Change les réglages en cours d'édition. */
 export function editHw(fn: (d: HwConfig) => void) {
   const { draft, snap, edits } = useHw.getState();
@@ -294,7 +302,6 @@ export async function saveHw() {
     put(saved, [], { stale: false });
     const failed = saved.clockApplied?.find((s) => !s.ok);
     if (failed) toast(t('The server time could not be set up: {why}', { why: friendly(failed.message ?? '') }), 'error');
-    if (saved.ndiChanged) toast(t('Restart the apps that use NDI: they read these settings when they start.'), 'info');
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) useHw.setState({ stale: true });
     else useHw.setState({ error: friendly(e) });

@@ -3,7 +3,7 @@
 // chaque action de la page elle-même.
 import { useCallback, useEffect, useRef } from 'react';
 import { toast } from '@strata/ui';
-import { api } from './api';
+import { api, revOf, useApp } from './api';
 import { friendly } from './errors';
 import { useJsonState, useMounted } from './poll';
 
@@ -13,6 +13,14 @@ export interface Resource<T> {
   reload: () => Promise<T>;
   /** Pose une valeur reçue autrement (la réponse d'une écriture). */
   set: (v: T | ((prev: T | null) => T | null)) => void;
+  /** La révision de la dernière lecture : à renvoyer en écrivant (409 si le domaine a changé). */
+  rev: () => number | undefined;
+}
+
+/** La clé des révisions de ces domaines (change quand l'un d'eux change). */
+export function useRevs(domain?: string | string[]): string {
+  const list = domain === undefined ? [] : Array.isArray(domain) ? domain : [domain];
+  return useApp((s) => list.map((d) => s.revs[d] ?? 0).join(','));
 }
 
 /**
@@ -49,12 +57,22 @@ export function useResource<T>(path: string | null, domain?: string | string[], 
     setData(null);
     if (path) read();
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
-  void domain;
+  // Le domaine a changé sur le serveur (une autre page, un autre administrateur, NMOS…) : relu.
+  const revs = useRevs(domain);
+  const seen = useRef(revs);
+  useEffect(() => {
+    if (seen.current === revs) return;
+    // Les premières révisions reçues (rien d'avant) : la lecture du chargement suffit.
+    const before = seen.current;
+    seen.current = revs;
+    if (!/^[0,]*$/.test(before) && cur.current) read();
+  }, [revs, read]);
   const ms = opts?.ms;
   useEffect(() => {
     if (!path || !ms) return;
     const id = setInterval(() => !document.hidden && read(), ms);
     return () => clearInterval(id);
   }, [path, ms, read]);
-  return { data, reload, set: setData as Resource<T>['set'] };
+  const rev = useCallback(() => (cur.current ? revOf(cur.current) : undefined), []);
+  return { data, reload, set: setData as Resource<T>['set'], rev };
 }

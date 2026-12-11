@@ -305,6 +305,7 @@ async fn restart(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
     let launch = launch_of(&app, &s.data_dir, &cfg, s.core_port()).ok_or_else(|| bad(format!("{} is started apart from the Core", app.manifest.name)))?;
     tracing::info!("{} restarted by {}", app.manifest.id, me.username);
     s.supervisor.restart(&id, launch).await;
+    s.revs.app_restarted(&id);
     Ok(Json(app_json(&s, &app, &cfg, host(&headers)).await))
 }
 

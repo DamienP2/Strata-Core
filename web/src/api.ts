@@ -47,9 +47,25 @@ export interface Unavailable {
   features: 'mxl' | 'mtl' | 'ffmpeg' | string;
   why: string;
 }
-/** `accessRev` : le numéro des accès du serveur (droits, groupes, comptes) ; il change, le cockpit est relu. */
-export const useApp = create<{ auth: AuthState | null; connected: boolean; down: Down | null; unavailable: Unavailable[]; safeMode: boolean; accessRev: number }>(() => ({
+/** Ce qu'il faut relancer pour prendre un réglage : le Core, ou ces applis. */
+export type Restart = 'core' | string[] | null;
+/**
+ * `accessRev` : le numéro des accès du serveur (droits, groupes, comptes) ; il change, le cockpit est relu.
+ * `revs` : la révision de chaque domaine (users, hardware, alerts…) ; une page relit ce qui a changé.
+ */
+export const useApp = create<{
+  auth: AuthState | null;
+  connected: boolean;
+  down: Down | null;
+  unavailable: Unavailable[];
+  safeMode: boolean;
+  accessRev: number;
+  revs: Record<string, number>;
+  restart: Restart;
+}>(() => ({
   accessRev: 0,
+  revs: {},
+  restart: null,
   auth: null,
   connected: true,
   down: null,
@@ -70,10 +86,19 @@ export function movedTo(url: string) {
   useApp.setState({ down: 'moved' });
 }
 
-export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+/** La révision du domaine que portait la dernière réponse de chaque adresse (`X-Strata-Rev`). */
+const seenRev = new Map<string, number>();
+export const revOf = (path: string) => seenRev.get(path);
+
+/**
+ * `opts.rev` : la révision lue ; le serveur refuse (409) si le domaine a changé depuis.
+ */
+export async function api<T = unknown>(method: string, path: string, body?: unknown, opts?: { rev?: number }): Promise<T> {
   let res: Response;
+  const headers: Record<string, string> = body === undefined ? {} : { 'Content-Type': 'application/json' };
+  if (opts?.rev !== undefined) headers['X-Strata-Rev'] = String(opts.rev);
   try {
-    res = await fetch(path, { method, credentials: 'same-origin', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    res = await fetch(path, { method, credentials: 'same-origin', headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch {
     throw new ApiError(0, 'the server does not answer');
   }
@@ -83,6 +108,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     if (a?.user) useApp.setState({ auth: { ...a, user: null } });
   }
   if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
+  const rev = Number(res.headers.get('X-Strata-Rev'));
+  if (method === 'GET' && rev) seenRev.set(path, rev);
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }

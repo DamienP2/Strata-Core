@@ -62,6 +62,10 @@ pub struct Source {
     /// le gardent choisi), sans image tant qu'on ne le rebranche pas. Montré « Non connecté ».
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disconnected: bool,
+    /// Une source écrite par une appli (`way` = `app`) : le nom de l'appli. Son libellé est alors
+    /// « <appli> · <flux> » (voir [`split_app`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 /// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
@@ -220,6 +224,7 @@ fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
             settling: false,
             sender,
             disconnected,
+            app: None,
         });
     }
     v
@@ -247,6 +252,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         settling: false,
         sender: None,
         disconnected: false,
+        app: None,
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
@@ -302,6 +308,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             settling: false,
             sender: None,
             disconnected: false,
+            app: None,
         });
     }
     let given = meta::shared(&s.data_dir);
@@ -331,6 +338,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             settling: false,
             sender: None,
             disconnected: false,
+            app: None,
         });
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
@@ -404,12 +412,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
         }
         let Ok(text) = std::fs::read_to_string(path.join("flow_def.json")) else { continue };
         let Ok(def) = serde_json::from_str::<Value>(&text) else { continue };
-        let label = def["label"].as_str().unwrap_or("").to_string();
-        let group = def["tags"]["urn:x-nmos:tag:grouphint/v1.0"][0]
-            .as_str()
-            .map(|g| g.split(':').next().unwrap_or(g).to_string())
-            .filter(|g| !g.is_empty())
-            .unwrap_or_else(|| label.clone());
+        let group = app_group(&def);
         let entry = groups.entry(group.clone()).or_insert_with(|| (group.clone(), None, Vec::new()));
         match def["format"].as_str() {
             Some("urn:x-nmos:format:video") if def["media_type"] == "video/v210" => entry.1 = Some(format!("uuid:{id}")),
@@ -417,11 +420,16 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
             _ => {}
         }
     }
+    let names: Vec<String> = s.apps.all().iter().map(|a| a.manifest.name.clone()).collect();
     groups
         .into_values()
         .filter(|(_, v, a)| v.is_some() || !a.is_empty())
         .map(|(label, video, audio)| {
             let first = video.clone().or_else(|| audio.first().cloned()).unwrap_or_default();
+            let (app, label) = match split_app(&label, &names) {
+                Some((app, flow)) => (Some(app.clone()), format!("{app} · {flow}")),
+                None => (None, label),
+            };
             Source {
                 key: format!("mxl/{}", first.trim_start_matches("uuid:")),
                 name: label.clone(),
@@ -439,9 +447,36 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 settling: false,
                 sender: None,
                 disconnected: false,
+                app,
             }
         })
         .collect()
+}
+
+/// Le groupe d'un flux MXL d'appli : une image et ses sons portent le même. Strata écrit
+/// `Strata:<libellé>` (`strata_mxl`) : le libellé fait le groupe ; un autre écrivain,
+/// `<groupe>:<rôle>` (NMOS) : le groupe. Sans étiquette : le libellé.
+fn app_group(def: &Value) -> String {
+    let label = def["label"].as_str().unwrap_or("");
+    let group = match def["tags"]["urn:x-nmos:tag:grouphint/v1.0"][0].as_str() {
+        Some(g) => g.strip_prefix("Strata:").unwrap_or_else(|| g.split(':').next().unwrap_or(g)),
+        None => "",
+    };
+    if group.is_empty() { label } else { group }.trim().to_string()
+}
+
+/// Le libellé d'un flux d'appli, « <appli> · <flux> », en deux : `(appli, flux)`. Repli pour
+/// une appli qui écrit « <appli> <flux> » : un nom d'appli installée (`apps`) en tête.
+pub fn split_app(label: &str, apps: &[String]) -> Option<(String, String)> {
+    if let Some((app, flow)) = label.split_once(" · ") {
+        let (app, flow) = (app.trim(), flow.trim());
+        return (!app.is_empty() && !flow.is_empty()).then(|| (app.to_string(), flow.to_string()));
+    }
+    apps.iter().find_map(|a| {
+        let head = label.get(..a.len()).filter(|h| !a.is_empty() && h.eq_ignore_ascii_case(a))?;
+        let flow = label[head.len()..].strip_prefix(' ')?.trim();
+        (!flow.is_empty()).then(|| (a.clone(), flow.to_string()))
+    })
 }
 
 /// Une source du réseau que le Core reçoit lui-même (NDI, AES67) : la recevoir (encore). Une
@@ -517,6 +552,38 @@ pub(crate) fn ip_view(s: &crate::state::AppState, src: &Source) -> Value {
         })
         .collect();
     json!({ "flows": flows, "ptp": s.clock.read().ptp, "redundant": hw.network.media_mode == crate::hardware::MediaMode::Redundant })
+}
+
+#[cfg(test)]
+mod app_flow_tests {
+    use super::*;
+
+    #[test]
+    fn the_flows_of_each_app_are_their_own_sources() {
+        // Écrits par strata_mxl : le libellé fait le groupe (pas « Strata » pour tous).
+        let def = |label: &str| json!({ "label": label, "tags": { "urn:x-nmos:tag:grouphint/v1.0": [format!("Strata:{label}")] } });
+        assert_eq!(app_group(&def("Air A")), "Air A");
+        assert_eq!(app_group(&def("Sound · Régie 1")), "Sound · Régie 1");
+        assert_ne!(app_group(&def("Air A")), app_group(&def("Air B")));
+        // Un autre écrivain (NMOS : « groupe:rôle ») ; sans étiquette : le libellé.
+        assert_eq!(app_group(&json!({ "label": "x", "tags": { "urn:x-nmos:tag:grouphint/v1.0": ["Cam 1:Video 1"] } })), "Cam 1");
+        assert_eq!(app_group(&json!({ "label": "Tout seul" })), "Tout seul");
+    }
+
+    #[test]
+    fn an_app_flow_is_named_app_then_flow() {
+        let apps = ["Air".to_string(), "LiveCut".to_string()];
+        let s = |l: &str| split_app(l, &apps);
+        let p = |a: &str, f: &str| Some((a.to_string(), f.to_string()));
+        assert_eq!(s("Sound · Régie 1"), p("Sound", "Régie 1"));
+        assert_eq!(s("Graphics · Ch 1 · Clean"), p("Graphics", "Ch 1 · Clean"));
+        // Repli : « <appli> <flux> », l'appli installée en tête.
+        assert_eq!(s("Air A"), p("Air", "A"));
+        assert_eq!(s("livecut prog"), p("LiveCut", "prog"));
+        assert_eq!(s("Airport"), None);
+        assert_eq!(s("Air"), None);
+        assert_eq!(s("Programme"), None);
+    }
 }
 
 #[cfg(test)]

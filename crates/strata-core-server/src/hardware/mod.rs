@@ -2052,6 +2052,12 @@ async fn write(
     crate::nmos::apply(&s).await;
     tracing::info!("hardware settings changed by {}", me.username);
     let (mut v, ndi_changed, applied) = saved;
+    // NDI se lit au lancement : les applis en marche qui lisent les sources le reprendront en
+    // redémarrant (le bandeau le dit jusque-là).
+    if ndi_changed {
+        let running = s.supervisor.running();
+        s.revs.need_app_restart(s.apps.list().into_iter().filter(|a| a.manifest.scopes.sources && running.contains(&a.manifest.id)).map(|a| a.manifest.id));
+    }
     v["ndiChanged"] = json!(ndi_changed);
     v["clockApplied"] = json!(applied);
     Ok(Json(v))

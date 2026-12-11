@@ -36,6 +36,7 @@ pub mod profiles;
 pub mod recette;
 pub mod relay;
 pub mod resources;
+pub mod revs;
 pub mod server;
 pub mod snmp;
 pub mod sources;
@@ -70,6 +71,7 @@ pub fn app(s: Shared, web_dir: Option<PathBuf>) -> Router {
         None => router.fallback(web::embedded),
     };
     router
+        .layer(axum::middleware::from_fn_with_state(s.clone(), revs::track))
         .layer(axum::middleware::from_fn_with_state(s.clone(), guard::csrf))
         .layer(axum::middleware::from_fn(guard::every_answer))
         .layer(axum::middleware::from_fn_with_state(s.clone(), auth::refresh_cookie))
@@ -289,6 +291,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     // Les sources actives du réseau (NDI, AES67) reçues en permanence ; ce que prend chacune.
     sources::keep_active(&s);
     alerts::start(&s);
+    revs::start(&s);
     hardware::start_ptp_sampler(&s);
     snmp::apply(&s).await;
     mos::apply(&s).await;
@@ -394,6 +397,8 @@ async fn stop(s: Shared) {
         _ = term => {},
         _ = s.restart_signal.notified() => {},
     }
+    // Les flux d'événements ouverts par les pages : fermés, sinon l'arrêt les attendrait.
+    s.revs.close();
     // Un arrêt qui ne finit pas (une connexion gardée ouverte par un navigateur, une appli ou un
     // pilote qui ne rend pas la main) : sortie forcée, le service repart. Sous systemd seulement
     // (hors service, rien ne le relancerait).
