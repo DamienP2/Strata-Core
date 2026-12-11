@@ -789,20 +789,21 @@ name = "Créer des clips"
 default = true          # donné à tous les groupes tant qu'on n'a rien réglé
 
 [scopes]
-sources = true          # ses droits peuvent être limités par source du Core, groupe par groupe
-# ou, pour toute l'appli (pas par groupe) :
+sources = true          # elle reçoit les sources permises sur chaque requête (X-Strata-Sources)
+# ou seulement :
 # app_sources = true    # ses sources se choisissent dans son onglet Accès du Core
 ```
 
-Le Core montre, groupe par groupe, les droits (onglet Droits) et l'accès à l'appli et (avec
-`sources`) ses sources (onglet Accès) ; avec `app_sources`, une seule liste de sources pour toute
-l'appli, qui ne voit alors que celles-là dans `/api/sources`. Sur
-chaque requête relayée :
+Le Core montre, groupe par groupe, l'accès à l'appli et ses droits (onglet Droits, même sans droits
+déclarés). Les sources se choisissent **pour toute l'appli** (onglet Accès › Sources, avec ses
+limites) : l'appli ne voit que celles-là dans `/api/sources`, et tous ceux qui y ont accès voient
+les mêmes (il n'y a plus de sources par groupe ; les anciens réglages par groupe ont été repris en
+une liste pour l'appli, sans que personne n'en voie moins). Sur chaque requête relayée :
 
 - `X-Strata-Rights` : les droits de la personne dans cette appli, séparés par des virgules
   (un administrateur du serveur a tous les droits) ;
-- `X-Strata-Sources` : `*` (toutes), ou les clés des sources permises (encodées en %), séparées par
-  des virgules.
+- `X-Strata-Sources` (avec `sources`) : `*` (toutes), ou les clés des sources permises à l'appli
+  (encodées en %), séparées par des virgules ; `-` : aucune. Les mêmes pour tous.
 
 « Qui voit l'appli » (des groupes, ou tout le monde) est réglé dans le Core : le cockpit la cache aux
 autres, et le relais leur refuse l'appli.
@@ -827,11 +828,11 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
 - au lancement : `STRATA_STORAGE_<ID>` = le dossier (sans place choisie :
   `<données>/app-storage/<appli>/<espace>`) ;
 - `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
-  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, sources, appSources, visible, guard, profiles}`
+  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, appSources, visible, guard, profiles}`
   — `profiles` : les profils de fichiers (*Production › Profils*) : `[{id, name, kind: "video"|"audio"|"image", codec, rate, mode, container, size, fps, gop, audio, hz, channels, format, quality, max, summary, ext, ffmpeg}]`,
   `ffmpeg` : les arguments de sortie (codecs et format, sans le fichier ; une vidéo avec le son de son profil `audio`), `ext` : l'extension ;
   relus après `POST /strata/changed` (un profil changé le dit à toutes les applis)
-  — `appSources` : les sources choisies dans l'onglet Accès (`app_sources`), vide : toutes
+  — `appSources` : les sources choisies dans l'onglet Accès, vide : toutes, `["-"]` : aucune
   — `limit` en octets (la limite réglée en Go de 1024³ octets), 0 : pas de limite. **L'appli tient sa limite** (elle sait quoi effacer en
   premier) ; le Core mesure l'occupation (Disques › Dossiers des applis).
 
@@ -970,6 +971,14 @@ GET $STRATA_CORE_URL/api/guard
 
 `ok: false` : elle refuse en disant pourquoi (`what` : `cpu`, `memory`, `out`). Ce qui tourne déjà
 continue ; ce qui est programmé démarre quand même.
+
+### Enregistrer dans l'interface d'une appli
+
+Les applis suivent la même règle que le Core ([DEVELOPPEMENT.md](DEVELOPPEMENT.md#enregistrer-et-temps-réel-dans-linterface)) :
+un état s'applique aussitôt (sans message de réussite, remis comme avant si refusé) ; un
+formulaire passe par la `SaveBar` de `@strata/ui`, une seule par page, qui montre l'envoi, garde
+l'erreur (`error`) et dit un conflit (`conflict`, avec `onReload`) au lieu d'écraser ce qu'un autre
+a changé. La copie locale ne garde que les champs changés ; le reste suit ce que dit l'appli.
 
 ### Ce que l'appli garde pour elle
 

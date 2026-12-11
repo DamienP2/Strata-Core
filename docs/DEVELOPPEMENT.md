@@ -94,6 +94,37 @@ renvoie vers le HTTPS (sauf `localhost`). Pour que le navigateur ne prévienne p
 l'autorité (`/api/https/ca.crt`) dans ses autorités de confiance. Pour revenir au HTTP sans
 l'interface : `cargo run -p strata-core-server -- https off --data-dir ./data`, puis relancer.
 
+## Enregistrer et temps réel dans l'interface
+
+Une règle pour toutes les pages des réglages :
+
+- **Un état** (interrupteur, activation, choix d'une source, membre ajouté ou retiré) s'applique
+  aussitôt : montré tout de suite, commande désactivée pendant l'envoi, remis comme avant avec
+  l'erreur si le serveur refuse, aucun message de réussite. Côté serveur, une route qui ne change
+  que lui (`PUT /api/hardware/switch`, `PUT /api/sources/enabled`…), jamais tout le document.
+- **Un formulaire** (plusieurs champs liés, ou un réglage qui relance un service) passe par la
+  barre d'enregistrement (`SaveBar`), une seule par page, avec `useDraft` (`web/src/draft.ts`) :
+  seuls les champs changés ici sont gardés, le reste suit le serveur ; en enregistrant, la page
+  relit puis envoie serveur + changements avec `X-Strata-Rev`. Un champ changé ailleurs aussi, ou
+  un 409 : la barre dit « Modifié ailleurs » avec Recharger. Jamais de fusion silencieuse, jamais
+  de `useEffect(() => setDraft(server), [server])` (une relecture effacerait la saisie). Pas de
+  bouton Enregistrer dans un en-tête ou une carte, pas d'enregistrement en quittant un champ.
+- **Un objet d'une liste** se crée ou s'édite dans une fenêtre, dont le bouton enregistre et ferme.
+- **Une action** (redémarrer, sauvegarder, tester) : un bouton qui montre qu'il travaille.
+- **Un redémarrage nécessaire** : le serveur le garde (`s.revs.need_core_restart`,
+  `need_app_restart`) et `/api/health` le donne (`restart`) ; le bandeau du haut le dit avec son
+  bouton jusqu'à ce qu'il soit fait. Pas de message qui passe.
+- **Les messages** (`toast`) : seulement une erreur sans commande où la montrer, la fin d'une action
+  longue, un effet invisible (« Copié »). Jamais « Réglages enregistrés ».
+
+Le temps réel : chaque domaine (`users`, `hardware`, `alerts`, `apps`…) a une révision
+(`crates/strata-core-server/src/revs.rs`), augmentée à chaque écriture de l'API (d'après
+l'adresse, `revs::DOMAINS` et `MAP`) ; ce qui écrit hors de l'API appelle `s.revs.bump(domaine)`.
+`/api/events` (SSE) pousse chaque changement, `/api/health` les donne toutes (secours toutes les
+5 s). Une page lit avec `useResource(path, domaine)` (`web/src/resource.ts`) : relue dès que la
+révision change, et après sa propre action. Une nouvelle adresse d'écriture : vérifier qu'elle tombe
+dans le bon domaine (`revs::domain_of`).
+
 ## Vérifier avant d'envoyer
 
 ```bash
@@ -101,5 +132,5 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 (cd packages/ui && npm run build)
-(cd web && npm run build)
+(cd web && npm test && npm run build)
 ```
