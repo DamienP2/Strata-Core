@@ -164,6 +164,16 @@ pub struct Env {
     pub live: Arc<super::live::Hubs>,
     /// L'encodeur matériel possible : `nvenc`, ou `vaapi` avec son nœud de rendu.
     pub gpu: Option<(String, Option<String>)>,
+    /// Les flux son des flux du serveur qui n'ont pas `<flux>/audio` : un flux ST 2110 reçu
+    /// (`2110/<essence>`) a ses sons à part, `2110/<id de chaque essence audio>`, dans l'ordre.
+    pub sounds: HashMap<String, Vec<String>>,
+}
+
+impl Env {
+    /// Les flux son MXL d'une source, dans l'ordre (leurs canaux mis bout à bout).
+    fn sounds_of(&self, src: &str) -> Vec<String> {
+        self.sounds.get(src).cloned().unwrap_or_else(|| vec![audio_of(src)])
+    }
 }
 
 /// Retire ceux qui ne sont plus voulus tels quels (à arrêter ensuite, hors du verrou).
@@ -1816,7 +1826,8 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
 fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
     let set = |f: &dyn Fn(&mut HubInfo)| f(&mut hub.info.lock().unwrap_or_else(|e| e.into_inner()));
     let src = source_of(c);
-    let (vid, aid) = (strata_mxl::flow_id(&src), strata_mxl::flow_id(&audio_of(&src)));
+    let vid = strata_mxl::flow_id(&src);
+    let aids: Vec<strata_mxl::Uuid> = env.sounds_of(&src).iter().map(|a| strata_mxl::flow_id(a)).collect();
     let (mut encoder, mut node) = encoder_of(c, env);
     let mut failures = 0u32;
     loop {
@@ -1843,7 +1854,7 @@ fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
             s.format = Some(format_name(&target));
         });
         let started = Instant::now();
-        let r = feed_encoder(c, env, &feed, &target, &encoder, node.as_deref(), reader, vid, aid, hub, &set);
+        let r = feed_encoder(c, env, &feed, &target, &encoder, node.as_deref(), reader, vid, &aids, hub, &set);
         if hub.stop.load(Ordering::Relaxed) {
             continue;
         }
@@ -1878,7 +1889,7 @@ fn feed_encoder(
     node: Option<&str>,
     mut reader: Option<strata_mxl::VideoReader>,
     vid: strata_mxl::Uuid,
-    aid: strata_mxl::Uuid,
+    aids: &[strata_mxl::Uuid],
     hub: &Arc<Hub>,
     set: OutSetter,
 ) -> Result<(), String> {
@@ -1930,12 +1941,15 @@ fn feed_encoder(
     let mut pool: Vec<Arc<Vec<u8>>> = (0..4).map(|_| Arc::new(Vec::new())).collect();
     let mut last: Arc<Vec<u8>> = black.clone();
     let mut last_live = Instant::now() - Duration::from_secs(10);
-    let mut areader: Option<strata_mxl::AudioReader> = None;
+    // Un lecteur par flux son (None : son écrivain n'est pas là), et ses canaux vus en dernier (2
+    // avant : un son absent garde sa place, les canaux des suivants ne glissent pas).
+    let mut areaders: Vec<Option<strata_mxl::AudioReader>> = aids.iter().map(|_| None).collect();
+    let mut widths: Vec<usize> = vec![2; aids.len()];
+    let mut parts: Vec<Option<Vec<f32>>> = vec![None; aids.len()];
     let (mut acc, mut frames, mut missing) = (0u64, 0u64, 0u64);
     // Le son suit l'image : le prochain échantillon à envoyer, recalé sur l'instant de chaque
     // nouvelle image (là où l'appli a posé son son) ; sans image nouvelle, il continue.
     let mut audio_at: Option<u64> = None;
-    let mut abuf: Vec<f32> = Vec::new();
     let mut next = Instant::now();
     let mut tick = Instant::now();
     let mut checked = Instant::now() - Duration::from_secs(1);
@@ -1969,13 +1983,15 @@ fn feed_encoder(
             } else {
                 reader = None;
             }
-            if env.mxl.is_active(aid) {
-                if areader.as_ref().is_none_or(|r| env.mxl.stale(aid, r.stamp)) {
-                    drop(areader.take());
-                    areader = env.mxl.audio_reader(aid).ok();
+            for (r, aid) in areaders.iter_mut().zip(aids) {
+                if env.mxl.is_active(*aid) {
+                    if r.as_ref().is_none_or(|x| env.mxl.stale(*aid, x.stamp)) {
+                        drop(r.take());
+                        *r = env.mxl.audio_reader(*aid).ok();
+                    }
+                } else {
+                    *r = None;
                 }
-            } else {
-                areader = None;
             }
         }
         // Un tampon libre (que le fil d'écriture a rendu) reçoit la nouvelle image : pas
@@ -2005,27 +2021,35 @@ fn feed_encoder(
         acc += 48_000 * feed.rate.1.max(1) as u64;
         let n = (acc / feed.rate.0.max(1) as u64) as usize;
         acc %= feed.rate.0.max(1) as u64;
-        let pcm = areader.as_mut().and_then(|r| {
-            let ch = r.channels.max(1);
-            let s = match audio_at {
-                // Le son de l'image : écrit juste après elle, on lui laisse quelques ms.
-                Some(at) => {
-                    let mut ok = r.read_at(at, n, &mut abuf);
-                    for _ in 0..4 {
-                        if ok {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(2));
-                        ok = r.read_at(at, n, &mut abuf);
-                    }
-                    audio_at = Some(at + n as u64);
-                    ok.then(|| abuf.clone())
+        // Chaque son lu au même instant : celui de l'image (écrit juste après elle, on lui laisse
+        // quelques ms), sinon à la suite.
+        for (r, (w, part)) in areaders.iter_mut().zip(widths.iter_mut().zip(parts.iter_mut())) {
+            *part = None;
+            if let Some(r) = r {
+                *w = r.channels.max(1);
+                if audio_at.is_none() {
+                    *part = r.next_interleaved(n);
                 }
-                None => r.next_interleaved(n),
-            }?;
-            Some(if ch == 2 { s } else { (0..n).flat_map(|k| [s[k * ch], s[k * ch + (ch > 1) as usize]]).collect() })
-        });
-        if pcm.is_none() && areader.is_some() {
+            }
+        }
+        if let Some(at) = audio_at {
+            for _ in 0..5 {
+                for (r, part) in areaders.iter().zip(parts.iter_mut()) {
+                    let Some(r) = r.as_ref().filter(|_| part.is_none()) else { continue };
+                    let mut buf = Vec::new();
+                    if r.read_at(at, n, &mut buf) {
+                        *part = Some(buf);
+                    }
+                }
+                if areaders.iter().zip(&parts).all(|(r, p)| r.is_none() || p.is_some()) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            audio_at = Some(at + n as u64);
+        }
+        let pcm = stereo_of(&parts, &widths, n);
+        if pcm.is_none() && areaders.iter().any(Option::is_some) {
             missing += 1;
         }
         let pcm = pcm.unwrap_or_else(|| vec![0f32; n * 2]);
@@ -2065,6 +2089,32 @@ fn feed_encoder(
     let _ = awriter.join();
     let _ = fanout.join();
     result
+}
+
+/// Le son stéréo envoyé à l'encodeur, depuis les sons d'une source (`parts`, entrelacés, `n`
+/// échantillons de `widths` canaux chacun) : leurs canaux mis bout à bout, les deux premiers
+/// gardés (un seul canal : sur les deux) ; un son absent garde sa place en silence. None : aucun.
+fn stereo_of(parts: &[Option<Vec<f32>>], widths: &[usize], n: usize) -> Option<Vec<f32>> {
+    if parts.iter().all(Option::is_none) {
+        return None;
+    }
+    // Les deux premiers canaux de l'ensemble : (son, canal dans ce son).
+    let mut pick: Vec<(usize, usize)> = Vec::new();
+    for (i, w) in widths.iter().enumerate() {
+        for ch in 0..(*w).max(1) {
+            if pick.len() < 2 {
+                pick.push((i, ch));
+            }
+        }
+    }
+    if pick.len() == 1 {
+        pick.push(pick[0]);
+    }
+    let at = |k: usize, (i, ch): (usize, usize)| {
+        let w = widths[i].max(1);
+        parts[i].as_ref().and_then(|p| p.get(k * w + ch)).copied().unwrap_or(0.0)
+    };
+    Some((0..n).flat_map(|k| [at(k, pick[0]), at(k, pick[1])]).collect())
 }
 
 /// Le fil qui écrit à ffmpeg est parti (ffmpeg arrêté).
@@ -2228,6 +2278,39 @@ mod tests {
     }
 
     use super::*;
+
+    /// Une sortie qui envoie un flux ST 2110 reçu : son son vient des essences audio de ce flux
+    /// (`2110/<son>`), pas de `2110/<vidéo>/audio` qui n'existe pas ; leurs canaux bout à bout.
+    #[test]
+    fn a_received_2110_flow_sends_the_sound_of_its_audio_essences() {
+        use crate::hardware::{Direction, Essence, Flow, HardwareConfig};
+        let ess = |id: &str, essence: Essence, channels: u16| Flow {
+            id: id.into(),
+            name: "CAM 1".into(),
+            group: "cam".into(),
+            direction: Direction::Input,
+            essence,
+            channels,
+            ..Flow::default()
+        };
+        let hw = HardwareConfig {
+            flows: vec![ess("cam", Essence::Video, 2), ess("cam-audio", Essence::Audio, 1), ess("cam-audio2", Essence::Audio, 1)],
+            ..HardwareConfig::default()
+        };
+        let sounds = hw.received_sounds();
+        assert_eq!(sounds["2110/cam"], ["2110/cam-audio", "2110/cam-audio2"]);
+        let sounds_of = |src: &str| sounds.get(src).cloned().unwrap_or_else(|| vec![audio_of(src)]);
+        assert_eq!(sounds_of("stream-in/tf1"), ["stream-in/tf1/audio"]);
+        // Deux sons mono : le premier à gauche, le second à droite.
+        let two = stereo_of(&[Some(vec![0.1, 0.2]), Some(vec![0.5, 0.6])], &[1, 1], 2).unwrap();
+        assert_eq!(two, [0.1, 0.5, 0.2, 0.6]);
+        // Le premier absent : il garde sa place (silence), le second ne glisse pas à gauche.
+        assert_eq!(stereo_of(&[None, Some(vec![0.5, 0.6])], &[1, 1], 2).unwrap(), [0.0, 0.5, 0.0, 0.6]);
+        // Un son de 4 canaux : ses deux premiers ; un seul canal : sur les deux.
+        assert_eq!(stereo_of(&[Some(vec![1.0, 2.0, 3.0, 4.0])], &[4], 1).unwrap(), [1.0, 2.0]);
+        assert_eq!(stereo_of(&[Some(vec![0.3])], &[1], 1).unwrap(), [0.3, 0.3]);
+        assert!(stereo_of(&[None, None], &[2, 2], 4).is_none());
+    }
 
     #[test]
     fn the_programme_read_is_kept_with_the_format() {

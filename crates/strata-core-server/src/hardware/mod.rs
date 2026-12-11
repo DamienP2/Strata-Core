@@ -399,6 +399,12 @@ impl HardwareConfig {
         }
         vec![crate::streams::audio_of(feed)]
     }
+
+    /// Les sons de chaque flux ST 2110 reçu, par le flux MXL de chacune de ses essences
+    /// (`2110/<essence>` → `2110/<son>`… : ce qu'une sortie lit à la place de `<flux>/audio`).
+    pub(crate) fn received_sounds(&self) -> std::collections::HashMap<String, Vec<String>> {
+        self.flows.iter().filter(|f| f.direction == Direction::Input).map(|f| (format!("2110/{}", f.id), self.feed_sounds(&format!("2110/{}", f.id)))).collect()
+    }
 }
 
 impl Default for Flow {

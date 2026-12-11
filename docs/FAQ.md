@@ -190,12 +190,13 @@ source (l'appli, ou le flux du serveur réglé) n'a pas d'image à temps, la der
 à son créneau ; jamais de rattrapage en rafale. Le SDP annonce ce que MTL envoie (`PM=2110BPM`,
 `RANGE=NARROW`, `TP=2110TPN` par défaut).
 
-Pour un mélangeur exigeant (Panasonic Kairos), préférez le mode **DPDK** : le cadencement y est fait
+Pour un récepteur exigeant (mélangeur 2110…), préférez le mode **DPDK** : le cadencement y est fait
 par la carte (étroit, « N »). En **Noyau** et **AF_XDP**, il est fait par le logiciel, et des
-paquets peuvent partir groupés.
+paquets peuvent partir groupés (la fenêtre du sender le rappelle).
 
-Les compteurs de chaque flux envoyé, dans `/api/hardware/flows` (connecté en administrateur, champ
-`io` de chaque flux) :
+Les compteurs de chaque flux envoyé, dans la fenêtre du sender (Retards, Sautés, Recalages ;
+TRoffset, TRS, VRX, Jetées, Époque, Refusées pour la vidéo) et dans `/api/hardware/flows` (connecté
+en administrateur, champ `io` de chaque flux) :
 
 | Compteur | Monte quand |
 |---|---|
