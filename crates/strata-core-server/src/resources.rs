@@ -128,6 +128,8 @@ pub struct Now {
     pub mem_available: u64,
     /// Le cache de fichiers (récupérable).
     pub mem_cache: u64,
+    /// Les hugepages réservées (ST 2110) : prises, qu'un processus s'en serve ou non.
+    pub mem_huge: u64,
     pub swap_used: u64,
     pub swap_total: u64,
     pub disks: Vec<Disk>,
@@ -192,6 +194,11 @@ pub fn parse_cache(meminfo: &str) -> u64 {
         .filter_map(|(_, v)| v.split_whitespace().next()?.parse::<u64>().ok())
         .sum::<u64>()
         * 1024
+}
+
+/// La mémoire réservée en hugepages (`Hugetlb`, toutes tailles de page).
+pub fn parse_huge(meminfo: &str) -> u64 {
+    meminfo.lines().filter_map(|l| l.strip_prefix("Hugetlb:")).filter_map(|v| v.split_whitespace().next()?.parse::<u64>().ok()).sum::<u64>() * 1024
 }
 
 /// Un disque physique (il a un appareil derrière lui) : pas une boucle, un volume LVM, un RAID logiciel.
@@ -409,6 +416,7 @@ impl Resources {
 
         let gpu = if first { None } else { crate::hardware::gpu::detect().iter().find_map(|g| g.usage.as_ref().map(|u| u.gpu)) };
         let load = System::load_average();
+        let meminfo = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
         let now = Now {
             cpu: (cpu * 10.0).round() / 10.0,
             per_core: sys.cpus().iter().map(|c| c.cpu_usage().round()).collect(),
@@ -416,7 +424,8 @@ impl Resources {
             mem_used,
             mem_total: sys.total_memory(),
             mem_available: sys.available_memory(),
-            mem_cache: parse_cache(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default()),
+            mem_cache: parse_cache(&meminfo),
+            mem_huge: parse_huge(&meminfo),
             swap_used: sys.used_swap(),
             swap_total: sys.total_swap(),
             disks,
@@ -625,5 +634,7 @@ mod tests {
         assert_eq!(parse_diskstats(stats, |n| n == "sda"), (2000 * 512, 4000 * 512));
         let mem = "MemTotal:       16000000 kB\nBuffers:          100 kB\nCached:          2000 kB\nSwapCached:         5 kB\nSReclaimable:     300 kB\n";
         assert_eq!(parse_cache(mem), 2400 * 1024);
+        assert_eq!(parse_huge(mem), 0);
+        assert_eq!(parse_huge("HugePages_Total:    2048\nHugepagesize:       2048 kB\nHugetlb:         4194304 kB\n"), 4 << 30);
     }
 }

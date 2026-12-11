@@ -525,10 +525,9 @@ impl Engine {
             }
             self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
-        let keep_system = !ports_change && running_ports.is_some() && matches!(&planned, Ok(Some(p)) if p.flows.is_empty());
-        // Les hugepages et les ports DPDK ensuite (et rendus quand on n'en veut plus) ; pas pendant
-        // que MTL ouvert attend sans flux (il les tient encore).
-        let system = if keep_system { Ok(()) } else { super::media::prepare(cfg) };
+        // Les hugepages et les ports DPDK ensuite (et rendus quand on n'en veut plus, même MTL
+        // ouvert sans flux : le noyau ne reprend que les pages libres, celles que MTL tient restent).
+        let system = super::media::prepare(cfg);
         let want = match (planned, mtl_loaded, &mxl) {
             (Ok(None), _, _) => None,
             (Err(e), _, _) => {

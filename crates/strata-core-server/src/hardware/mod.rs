@@ -2596,6 +2596,10 @@ mod tests {
         assert!(hw.flows.iter().all(|f| f.enabled && f.essence == Essence::Audio && f.format.is_empty()));
         // Le son demande de la mémoire au système (la base), même sans aucune image.
         assert_eq!(media::wanted(&hw).hugepages, 1024);
+        // Aucun flux en marche : rien de réservé (les hugepages rendues au système).
+        let mut off = hw.clone();
+        off.flows.iter_mut().for_each(|f| f.enabled = false);
+        assert_eq!(media::wanted(&off).hugepages, 0);
         // Le flux d'une appli : chaque son lit son flux MXL `2110/<id>`.
         let m = hw.send_flows();
         assert_eq!((m["snd"].as_str(), m["snd-audio2"].as_str()), ("2110/snd", "2110/snd-audio2"));
