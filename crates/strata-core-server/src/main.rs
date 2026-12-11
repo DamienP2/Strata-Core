@@ -126,6 +126,9 @@ fn main() -> anyhow::Result<()> {
 
 fn run(a: RunArgs) -> anyhow::Result<()> {
     use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+    // Avant tout autre fil.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tune_malloc();
     // La console, et l'anneau qui tient le journal de Santé.
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tower_http=warn".into()))
@@ -166,6 +169,27 @@ fn run(a: RunArgs) -> anyhow::Result<()> {
         restart(&exe)?;
     }
     Ok(())
+}
+
+/// glibc garde pour lui la mémoire rendue : les images (plusieurs Mo chacune, par dizaines dans les
+/// réserves des flux) finissent dans ses tas après le premier `free` (le seuil `mmap` monte tout
+/// seul jusqu'à 32 Mo), un tas par fil (jusqu'à 8 par cœur), et y restent quand les flux
+/// s'arrêtent : des Go au repos. Ici : un gros bloc est toujours pris à part (rendu au système dès
+/// qu'il est libéré), au plus 8 tas, et ce qui est libre dans les tas rendu toutes les 30 s.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_malloc() {
+    // SAFETY: réglages de malloc, faits avant que d'autres fils existent.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 2 << 20);
+        libc::mallopt(libc::M_ARENA_MAX, 8);
+    }
+    let _ = std::thread::Builder::new().name("malloc-trim".into()).spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        // SAFETY: rend au système les pages libres de tous les tas ; sûr à tout moment.
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    });
 }
 
 /// Les processus laissés par le programme d'avant celui-ci (le Core relancé à sa place garde son

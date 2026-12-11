@@ -304,6 +304,10 @@ pub struct Flow {
     /// `2110/<flux>` qu'une appli écrit. Le même sur toutes les essences du flux.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub feed: String,
+    /// Envoyé (ANC) : l'essence existe dans le flux (un flux envoyé en a toujours une) mais n'est
+    /// ni envoyée ni annoncée (NMOS) ; l'allumer ne change pas ses adresses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unused: bool,
 }
 
 impl Flow {
@@ -313,6 +317,20 @@ impl Flow {
             &self.id
         } else {
             &self.group
+        }
+    }
+
+    /// Les ports média de ses pattes (0 : port 1), dans l'ordre de ses adresses (`red`, puis
+    /// `blue`). Envoyé : A + B s'il a deux adresses, sinon son port ; reçu en 2022-7 : rouge et
+    /// bleu ; sinon son port.
+    pub fn ports(&self, mode: MediaMode) -> Vec<usize> {
+        let both = self.blue.is_some() && (mode == MediaMode::Redundant || self.direction == Direction::Output);
+        if both {
+            vec![0, 1]
+        } else if self.port == 2 {
+            vec![1]
+        } else {
+            vec![0]
         }
     }
 
@@ -366,9 +384,9 @@ impl HardwareConfig {
         m
     }
 
-    /// Les flux son MXL d'un flux du serveur : ceux de son groupe pour un flux ST 2110 reçu, sinon
-    /// `<flux>/audio`.
-    fn feed_sounds(&self, feed: &str) -> Vec<String> {
+    /// Les flux son MXL d'un flux du serveur, dans l'ordre : ceux de son groupe pour un flux ST 2110
+    /// reçu (`2110/<vidéo>` : ses sons `2110/<son>`), sinon `<flux>/audio`.
+    pub(crate) fn feed_sounds(&self, feed: &str) -> Vec<String> {
         if let Some(id) = feed.strip_prefix("2110/") {
             if let Some(v) = self.flows.iter().find(|f| f.id == id && f.direction == Direction::Input) {
                 return self
@@ -380,6 +398,12 @@ impl HardwareConfig {
             }
         }
         vec![crate::streams::audio_of(feed)]
+    }
+
+    /// Les sons de chaque flux ST 2110 reçu, par le flux MXL de chacune de ses essences
+    /// (`2110/<essence>` → `2110/<son>`… : ce qu'une sortie lit à la place de `<flux>/audio`).
+    pub(crate) fn received_sounds(&self) -> std::collections::HashMap<String, Vec<String>> {
+        self.flows.iter().filter(|f| f.direction == Direction::Input).map(|f| (format!("2110/{}", f.id), self.feed_sounds(&format!("2110/{}", f.id)))).collect()
     }
 }
 
@@ -411,6 +435,7 @@ impl Default for Flow {
             set_at: 0,
             sender: String::new(),
             feed: String::new(),
+            unused: false,
         }
     }
 }
@@ -765,9 +790,109 @@ impl HardwareConfig {
                 return cfg.clone();
             }
         }
-        let cfg: HardwareConfig = strata_core::files::read_json(&path).unwrap_or_default();
+        let mut cfg: HardwareConfig = strata_core::files::read_json(&path).unwrap_or_default();
+        // Les flux envoyés d'avant (son seul, un son…) : vus complets (vidéo, deux sons, ANC).
+        cfg.ensure_ids();
+        cfg.normalize_senders();
         map.insert(path, (rev, cfg.clone()));
         cfg
+    }
+
+    /// Chaque flux envoyé est une vidéo (2110-20 ou -22), deux sons (2110-30) et une ANC (2110-40),
+    /// allumée ou non (`unused`). Les réglages d'avant (son seul, un son, plusieurs ANC…) sont
+    /// complétés ou réduits, toujours de la même façon (identifiants et adresses suivantes libres)
+    /// : relus deux fois, ils donnent les mêmes flux. Vrai si quelque chose a changé.
+    pub fn normalize_senders(&mut self) -> bool {
+        let out = |f: &Flow| f.direction == Direction::Output;
+        let mut groups: Vec<String> = Vec::new();
+        for f in self.flows.iter().filter(|f| out(f)) {
+            if !groups.iter().any(|g| g == f.group_key()) {
+                groups.push(f.group_key().to_string());
+            }
+        }
+        let mut changed = false;
+        for g in groups {
+            let at = self.flows.iter().position(|f| out(f) && f.group_key() == g).unwrap_or(0);
+            let members: Vec<Flow> = self.flows.iter().filter(|f| out(f) && f.group_key() == g).cloned().collect();
+            let pick = |e: Essence, n: usize| members.iter().filter(|f| f.essence == e).take(n).cloned().collect::<Vec<_>>();
+            let (video, audio, data) = (pick(Essence::Video, 1), pick(Essence::Audio, 2), pick(Essence::Data, 1));
+            if video.len() == 1 && audio.len() == 2 && data.len() == 1 && members.len() == 4 && members.iter().all(|f| f.group == g) {
+                continue;
+            }
+            changed = true;
+            let first = members[0].clone();
+            let mut ids: HashSet<String> = self.flows.iter().map(|f| f.id.clone()).collect();
+            let mut fresh = |stem: String| {
+                let mut id = stem.clone();
+                let mut n = 2;
+                while ids.contains(&id) {
+                    id = format!("{stem}{n}");
+                    n += 1;
+                }
+                ids.insert(id.clone());
+                id
+            };
+            // Les adresses libres suivantes, après la dernière du flux.
+            let mut taken: HashSet<Ipv4Addr> = self.flows.iter().flat_map(|f| [Some(*f.red.ip()), f.blue.map(|b| *b.ip())]).flatten().collect();
+            let mut red = members.iter().map(|f| *f.red.ip()).max().unwrap_or(Ipv4Addr::new(239, 30, 0, 0));
+            let mut blue = members.iter().filter_map(|f| f.blue.map(|b| *b.ip())).max().unwrap_or(Ipv4Addr::new(239, 40, 0, 0));
+            let port = first.red.port();
+            let mut next = |essence: Essence, id: String| {
+                red = next_free(red, &taken);
+                taken.insert(red);
+                let b = first.blue.is_some().then(|| {
+                    blue = next_free(blue, &taken);
+                    taken.insert(blue);
+                    SocketAddrV4::new(blue, port)
+                });
+                Flow {
+                    id,
+                    essence,
+                    red: SocketAddrV4::new(red, port),
+                    blue: b,
+                    label: String::new(),
+                    format: if essence == Essence::Audio { String::new() } else { first.format.clone() },
+                    payload_type: 0,
+                    pacing: String::new(),
+                    codec: String::new(),
+                    bpp: 0.0,
+                    unused: false,
+                    ..first.clone()
+                }
+            };
+            let mut video = video;
+            if video.is_empty() {
+                let mut v = next(Essence::Video, fresh(format!("{g}-video")));
+                v.format = String::new();
+                video.push(v);
+            }
+            let mut audio = audio;
+            while audio.len() < 2 {
+                let stem = if audio.is_empty() { format!("{g}-audio") } else { format!("{g}-audio2") };
+                let mut a = next(Essence::Audio, fresh(stem));
+                if let Some(o) = audio.first() {
+                    (a.channels, a.bits, a.ptime_us) = (o.channels, o.bits, o.ptime_us);
+                }
+                audio.push(a);
+            }
+            let mut data = data;
+            if data.is_empty() {
+                let mut d = next(Essence::Data, fresh(format!("{g}-anc")));
+                d.unused = true;
+                data.push(d);
+            }
+            let mut set: Vec<Flow> = video.into_iter().chain(audio).chain(data).collect();
+            for f in &mut set {
+                f.group = g.clone();
+                if f.essence != Essence::Data {
+                    f.unused = false;
+                }
+            }
+            self.flows.retain(|f| !(out(f) && f.group_key() == g));
+            let at = at.min(self.flows.len());
+            self.flows.splice(at..at, set);
+        }
+        changed
     }
 
     /// Des identifiants à tous les flux (`flow-1`, `flow-2`…), uniques.
@@ -788,6 +913,7 @@ impl HardwareConfig {
     /// Nettoie et vérifie ; `detected` : les cartes vues, pour ce que chaque connecteur peut faire.
     pub fn check(&mut self, detected: &[decklink::DetectedCard]) -> Result<(), String> {
         self.ensure_ids();
+        self.normalize_senders();
         let mut ids = HashSet::new();
         for c in &mut self.cards {
             c.name = c.name.trim().to_string();
@@ -882,12 +1008,17 @@ impl HardwareConfig {
                 f.blue = None;
                 continue;
             }
-            if redundant {
-                f.port = 1;
-                // Un récepteur peut n'écouter que le rouge (branché par NMOS sur un émetteur sans 2022-7).
-                if f.blue.is_none() && f.direction == Direction::Output {
-                    return Err(format!("{}: in SMPTE 2022-7, a flow has an address on each network (red and blue)", f.name));
+            if f.direction == Direction::Output {
+                // Un flux envoyé choisit ses réseaux : A (rouge, port 1), B (bleu, port 2 : son
+                // adresse dans `red`), ou A + B (2022-7, les deux adresses).
+                if f.blue.is_some() {
+                    f.port = 1;
+                } else if !(1..=2).contains(&f.port) {
+                    return Err(format!("{}: the media port is 1 or 2", f.name));
                 }
+            } else if redundant {
+                // Un récepteur peut n'écouter que le rouge (branché par NMOS sur un émetteur sans 2022-7).
+                f.port = 1;
             } else {
                 // Deux ports indépendants : une adresse, par le port choisi.
                 f.blue = None;
@@ -926,6 +1057,23 @@ impl HardwareConfig {
         self.clock.check()?;
         Ok(())
     }
+}
+
+/// L'adresse multicast libre suivante après `ip` (dernier octet + 1, puis l'avant-dernier).
+fn next_free(ip: Ipv4Addr, taken: &HashSet<Ipv4Addr>) -> Ipv4Addr {
+    let mut p = ip.octets();
+    for _ in 0..4096 {
+        p[3] = p[3].wrapping_add(1);
+        if p[3] == 0 || p[3] == 255 {
+            p[3] = 1;
+            p[2] = p[2].wrapping_add(1);
+        }
+        let a = Ipv4Addr::from(p);
+        if !taken.contains(&a) {
+            return a;
+        }
+    }
+    ip
 }
 
 /// Les endroits où Desktop Video installe sa bibliothèque.
@@ -1505,9 +1653,17 @@ fn flow_key(cfg: &HardwareConfig, f: &Flow) -> String {
 
 /// Les flux ST 2110 : pour un flux sortant, ce que l'appli y envoie ; pour un flux entrant
 /// regardé, la réception de l'aperçu.
-/// Un SDP collé dans la page (celui d'un autre appareil) : l'essence, son format, ses pattes.
+/// Un SDP collé dans la page (celui d'un autre appareil), ou son adresse (http) : l'essence, son
+/// format, ses pattes.
 async fn read_sdp(CurrentUser(me): CurrentUser, body: String) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    let url = body.trim();
+    let body = if (url.starts_with("http://") || url.starts_with("https://")) && !url.contains(char::is_whitespace) {
+        let url = url.to_string();
+        blocking(move || fetch_sdp(&url)).await?.map_err(bad)?
+    } else {
+        body
+    };
     let p = crate::nmos::sdp::parse(&body).map_err(bad)?;
     if let Some(e) = crate::nmos::sdp::unsupported(&body) {
         return Err(bad(e));
@@ -1523,6 +1679,19 @@ async fn read_sdp(CurrentUser(me): CurrentUser, body: String) -> ApiResult<Json<
         crate::nmos::sdp::Media::Other(m) => return Err(bad(format!("not an ST 2110 flow: {m}"))),
     };
     Ok(Json(json!({ "media": media, "legs": legs, "payloadType": p.payload_type, "sender": crate::nmos::sdp::session_name(&body) })))
+}
+
+/// Un SDP lu à son adresse (le fichier de transport d'un émetteur NMOS, souvent) : 3 s, 64 Ko au
+/// plus.
+fn fetch_sdp(url: &str) -> Result<String, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(ureq::tls::TlsConfig::builder().disable_verification(true).build())
+        .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .build()
+        .into();
+    let res = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let bytes = res.into_body().with_config().limit(64 * 1024).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| format!("{url}: not an SDP"))
 }
 
 /// Le SDP d'un flux envoyé (à copier ou télécharger pour un appareil sans NMOS).
@@ -1587,7 +1756,7 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
         let mut sources = crate::streams::api::sources(&s2, &crate::streams::StreamsConfig::load(&s2.data_dir));
         // Un son seul peut aussi envoyer un son seul reçu (ses sons, dans l'ordre).
         sources.extend(audio_only_inputs(&cfg).map(|f| json!({ "flow": format!("2110/{}", f.id), "label": f.name, "kind": "audio" })));
-        json!({ "flows": list, "sources": sources, "revision": revision(&s2.data_dir), "io": { "active": s2.st2110.active(), "problem": s2.st2110.problem() } })
+        json!({ "flows": list, "sources": sources, "revision": revision(&s2.data_dir), "io": { "active": s2.st2110.active(), "problem": s2.st2110.problem(), "capacity": s2.st2110.capacity(&cfg) } })
     })
     .await?;
     Ok(Json(v))
@@ -2591,7 +2760,8 @@ mod tests {
         };
         hw.check(&cards).unwrap();
         assert_eq!(hw.cards[0].name, "Plateau");
-        assert_eq!((hw.flows[0].id.as_str(), hw.flows[1].id.as_str()), ("flow-1", "flow-2"));
+        // Chaque flux envoyé complété : vidéo, deux sons, ANC.
+        assert_eq!(hw.flows.iter().map(|f| f.id.as_str()).collect::<Vec<_>>()[..5], ["flow-1", "flow-1-audio", "flow-1-audio2", "flow-1-anc", "flow-2"]);
 
         // Une Mini Monitor ne fait que sortir.
         let mut bad = hw.clone();
@@ -2606,17 +2776,28 @@ mod tests {
         let mut bad = hw.clone();
         bad.network = NetworkRoles { media1: "ens2f0".into(), media2: "ens2f0".into(), ..NetworkRoles::default() };
         assert!(bad.check(&cards).is_err());
-        // 2022-7 : une adresse sur chaque réseau.
-        let mut bad = hw.clone();
-        bad.flows.push(flow("Seul", "239.1.0.9:5004", None));
-        assert!(bad.check(&cards).unwrap_err().contains("2022-7"));
-        // Deux ports indépendants : une seule adresse, par le port choisi.
+        // Un flux envoyé choisit ses réseaux : A + B (2022-7), A seul, ou B seul (port 2, son
+        // adresse dans `red`) ; ses essences ajoutées suivent.
+        let mut one = hw.clone();
+        one.flows.push(flow("Seul", "239.1.0.9:5004", None));
+        one.flows.push(Flow { port: 2, ..flow("Bleu", "239.2.0.9:5004", None) });
+        one.check(&cards).unwrap();
+        let ports = |name: &str| one.flows.iter().filter(|f| f.name == name).map(|f| (f.ports(MediaMode::Redundant), f.blue.is_some())).collect::<Vec<_>>();
+        assert!(ports("Seul").iter().all(|p| *p == (vec![0], false)) && ports("Seul").len() == 4);
+        assert!(ports("Bleu").iter().all(|p| *p == (vec![1], false)));
+        assert!(ports("Régie").iter().all(|p| *p == (vec![0, 1], true)));
+        // Deux ports indépendants : un récepteur a une seule adresse, par le port choisi ; un flux
+        // envoyé garde ses deux réseaux.
         let mut sep = hw.clone();
         sep.network.media_mode = MediaMode::Separate;
-        sep.flows[1].port = 2;
+        let mut rx = flow("Caméra", "239.5.0.1:5004", Some("239.6.0.1:5004"));
+        (rx.direction, rx.port) = (Direction::Input, 2);
+        sep.flows.push(rx);
         sep.check(&cards).unwrap();
-        assert_eq!((sep.flows[0].blue, sep.flows[1].port), (None, 2));
-        sep.flows[0].port = 3;
+        let rx = sep.flows.last().unwrap();
+        assert_eq!((rx.blue, rx.port, rx.ports(MediaMode::Separate)), (None, 2, vec![1]));
+        assert_eq!(sep.flows[0].ports(MediaMode::Separate), vec![0, 1]);
+        sep.flows.last_mut().unwrap().port = 3;
         assert!(sep.check(&cards).unwrap_err().contains("1 or 2"));
         let mut bad = hw.clone();
         bad.ptp.domain = 200;
@@ -2624,6 +2805,64 @@ mod tests {
         let mut bad = hw;
         bad.ndi.discovery = "10.0.0.2; rm -rf".into();
         assert!(bad.check(&cards).is_err());
+    }
+
+    /// Un flux envoyé est toujours une vidéo, deux sons et une ANC (allumée ou non) : les réglages
+    /// d'avant sont complétés ou réduits, toujours de la même façon, adresses suivantes libres.
+    #[test]
+    fn a_sent_flow_is_one_video_two_sounds_and_an_anc() {
+        let ess = |id: &str, essence: Essence, red: &str, blue: &str| Flow {
+            id: id.into(),
+            name: "PGM".into(),
+            group: "pgm".into(),
+            direction: Direction::Output,
+            essence,
+            red: red.parse().unwrap(),
+            blue: Some(blue.parse().unwrap()),
+            channels: 8,
+            ..Flow::default()
+        };
+        // Une image et un son (d'avant), et un vieux flux sans groupe à trois sons.
+        let mut hw = HardwareConfig {
+            flows: vec![
+                ess("pgm", Essence::Video, "239.30.0.1:5004", "239.40.0.1:5004"),
+                ess("pgm-audio", Essence::Audio, "239.30.0.2:5004", "239.40.0.2:5004"),
+                Flow { group: String::new(), ..ess("old", Essence::Video, "239.30.1.1:5004", "239.40.1.1:5004") },
+                Flow { group: String::new(), ..ess("old-a", Essence::Audio, "239.30.1.2:5004", "239.40.1.2:5004") },
+            ],
+            ..HardwareConfig::default()
+        };
+        // Les sons sans groupe d'avant sont chacun un flux : le groupe « old-a » aussi.
+        hw.check(&[]).unwrap();
+        let pgm: Vec<_> = hw.flows.iter().filter(|f| f.group == "pgm").collect();
+        assert_eq!(pgm.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["pgm", "pgm-audio", "pgm-audio2", "pgm-anc"]);
+        // Le second son comme le premier, aux adresses suivantes libres (rouge et bleue) ; l'ANC
+        // présente mais coupée.
+        assert_eq!(
+            (pgm[2].channels, pgm[2].red.to_string(), pgm[2].blue.map(|b| b.to_string())),
+            (8, "239.30.0.3:5004".into(), Some("239.40.0.3:5004".into()))
+        );
+        assert!(pgm[3].unused && pgm[3].essence == Essence::Data && pgm[3].enabled);
+        assert!(hw.flows.iter().filter(|f| f.group == "old").count() == 4);
+        // Relu, rien ne bouge (les mêmes identifiants et adresses) ; NMOS n'annonce pas l'ANC coupée.
+        let again = {
+            let mut h = hw.clone();
+            assert!(!h.normalize_senders());
+            h
+        };
+        assert_eq!(again.flows, hw.flows);
+        let ends = crate::nmos::ends(&hw, uuid::Uuid::nil());
+        assert!(!ends.iter().any(|e| e.flow.unused));
+        assert_eq!(ends.iter().filter(|e| e.flow.group == "pgm").count(), 3);
+        // Trop de sons : les deux premiers gardés.
+        hw.flows.push(Flow { id: "pgm-audio3".into(), ..ess("x", Essence::Audio, "239.30.9.9:5004", "239.40.9.9:5004") });
+        hw.check(&[]).unwrap();
+        assert_eq!(hw.flows.iter().filter(|f| f.group == "pgm" && f.essence == Essence::Audio).count(), 2);
+        // Allumée, l'ANC est envoyée et annoncée.
+        let anc = hw.flows.iter_mut().find(|f| f.id == "pgm-anc").unwrap();
+        anc.unused = false;
+        hw.check(&[]).unwrap();
+        assert!(crate::nmos::ends(&hw, uuid::Uuid::nil()).iter().any(|e| e.flow.id == "pgm-anc"));
     }
 
     /// Un flux sans image (son seul), reçu et envoyé : enregistré, tenu par le Core, envoyé par
@@ -2651,9 +2890,21 @@ mod tests {
         };
         hw.network.media_io = MediaIo::Kernel;
         hw.check(&[]).unwrap();
-        assert!(hw.flows.iter().all(|f| f.enabled && f.essence == Essence::Audio && f.format.is_empty()));
-        // Le son demande de la mémoire au système (la base), même sans aucune image.
-        assert_eq!(media::wanted(&hw).hugepages, 1024);
+        assert!(hw.flows.iter().all(|f| f.enabled && (f.essence != Essence::Audio || f.format.is_empty())));
+        // Reçu : un son seul reste un son seul ; envoyé : toujours une image (du noir sans elle),
+        // deux sons et une ANC (coupée).
+        assert_eq!(hw.flows.iter().filter(|f| f.group == "odin").count(), 1);
+        let snd: Vec<(&str, Essence, bool)> = hw.flows.iter().filter(|f| f.group == "snd").map(|f| (f.id.as_str(), f.essence, f.unused)).collect();
+        assert_eq!(
+            snd,
+            [("snd-video", Essence::Video, false), ("snd", Essence::Audio, false), ("snd-audio2", Essence::Audio, false), ("snd-anc", Essence::Data, true)]
+        );
+        // La base, et l'image du flux envoyé.
+        assert_eq!(media::wanted(&hw).hugepages, 1024 + 256);
+        // Aucun flux en marche : rien de réservé (les hugepages rendues au système).
+        let mut off = hw.clone();
+        off.flows.iter_mut().for_each(|f| f.enabled = false);
+        assert_eq!(media::wanted(&off).hugepages, 0);
         // Le flux d'une appli : chaque son lit son flux MXL `2110/<id>`.
         let m = hw.send_flows();
         assert_eq!((m["snd"].as_str(), m["snd-audio2"].as_str()), ("2110/snd", "2110/snd-audio2"));
@@ -2669,8 +2920,9 @@ mod tests {
         }
         let m = hw.send_flows();
         assert_eq!((m["snd"].as_str(), m["snd-audio2"].as_str()), ("2110/odin", "2110/odin/no-sound/1"));
-        // Il suit sa source sans rien changer : il n'a pas de format.
-        assert!(follow_sources(&mut hw, |_| Some(strata_mxl::Video { width: 1280, height: 720, rate: (50, 1), interlaced: false })).is_empty());
+        // Ses sons suivent leur source sans format.
+        follow_sources(&mut hw, |_| Some(strata_mxl::Video { width: 1280, height: 720, rate: (50, 1), interlaced: false }));
+        assert!(hw.flows.iter().filter(|f| f.essence == Essence::Audio).all(|f| f.format.is_empty()));
         // Offert comme source à un autre son seul envoyé.
         assert_eq!(audio_only_inputs(&hw).map(|f| f.id.as_str()).collect::<Vec<_>>(), vec!["odin"]);
     }

@@ -553,9 +553,11 @@ pub fn reconcile(s: &crate::state::AppState) {
     };
     // Le GPU (cherché une fois) : il décode les entrées et encode les sorties.
     let needs_gpu = cfg.inputs.iter().any(|i| i.enabled) || cfg.outputs.iter().any(|o| o.enabled && matches!(o.encoder.as_str(), "auto" | "vaapi"));
+    let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
     let env = mxl.map(|mxl| engine::Env {
         mxl,
-        idle: crate::hardware::HardwareConfig::load(&s.data_dir).idle_video(),
+        idle: hw.idle_video(),
+        sounds: hw.received_sounds(),
         hls_dir: s.data_dir.join("streams").join("hls"),
         live: s.streams.live.clone(),
         gpu: if needs_gpu { gpu_encoder() } else { None },

@@ -73,6 +73,9 @@ static int has_st40p;
 static int has_st22p;
 // Facultative : les compteurs d'un port (le débit mesuré, surtout en DPDK).
 static __typeof__(&mtl_get_port_stats) p_mtl_get_port_stats;
+// Facultatives : les compteurs et le cadencement (ST 2110-21) d'un émetteur vidéo.
+static __typeof__(&st20p_tx_get_session_stats) p_st20p_tx_get_session_stats;
+static __typeof__(&st20p_tx_get_pacing_params) p_st20p_tx_get_pacing_params;
 
 static void set_err(char *err, int len, const char *msg) {
     if (err && len > 0) {
@@ -127,6 +130,8 @@ int smtl_load(const char *path, char *err, int errlen) {
     SYM(st30p_tx_set_block_timeout);
     SYM(st30_calculate_framebuff_size);
     p_mtl_get_port_stats = (__typeof__(p_mtl_get_port_stats))dlsym(lib, "mtl_get_port_stats");
+    p_st20p_tx_get_session_stats = (__typeof__(p_st20p_tx_get_session_stats))dlsym(lib, "st20p_tx_get_session_stats");
+    p_st20p_tx_get_pacing_params = (__typeof__(p_st20p_tx_get_pacing_params))dlsym(lib, "st20p_tx_get_pacing_params");
 #define OPT(name) p_##name = (__typeof__(p_##name))dlsym(lib, #name)
     OPT(st40p_rx_create);
     OPT(st40p_rx_get_frame);
@@ -163,17 +168,22 @@ fail:
     dlclose(l);
     lib = NULL;
     p_mtl_get_port_stats = NULL;
+    p_st20p_tx_get_session_stats = NULL;
+    p_st20p_tx_get_pacing_params = NULL;
     return -1;
 }
 
 // Un port média : son nom pour MTL (« 0000:3b:00.0 » en DPDK,
-// « native_af_xdp:ens2f0 », « kernel:ens2f0 »), son mode, son adresse.
+// « native_af_xdp:ens2f0 », « kernel:ens2f0 »), son mode, son adresse, et les files
+// de la carte à ouvrir (une par patte de flux ; 0 : 16).
 typedef struct {
     char name[64];
     int pmd; // enum mtl_pmd_type
     uint8_t ip[4];
     uint8_t mask[4];
     uint8_t gateway[4];
+    uint16_t tx_queues;
+    uint16_t rx_queues;
 } smtl_port;
 
 typedef struct {
@@ -230,8 +240,10 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, const char *
         memcpy(p.sip_addr[i], ports[i].ip, 4);
         memcpy(p.netmask[i], ports[i].mask, 4);
         memcpy(p.gateway[i], ports[i].gateway, 4);
-        p.tx_queues_cnt[i] = 16;
-        p.rx_queues_cnt[i] = 16;
+        // Une file par patte de flux (DPDK, AF_XDP) : MTL les ouvre toutes au départ et ne
+        // peut plus en ajouter ensuite ; en DPDK il s'arrête au maximum de la carte.
+        p.tx_queues_cnt[i] = ports[i].tx_queues ? ports[i].tx_queues : 16;
+        p.rx_queues_cnt[i] = ports[i].rx_queues ? ports[i].rx_queues : 16;
     }
     p.num_ports = (uint8_t)n;
     s->num_ports = n;
@@ -495,10 +507,12 @@ void *smtl_tx_open(void *h, const char *name, int n, const int *port_index, cons
     ops.transport_pacing = pacing == 1 ? ST21_PACING_WIDE : pacing == 2 ? ST21_PACING_LINEAR : ST21_PACING_NARROW;
     ops.transport_packing = ST20_PACKING_BPM;
     ops.device = ST_PLUGIN_DEVICE_AUTO;
-    ops.framebuff_cnt = 3;
+    ops.framebuff_cnt = 4;
     ops.flags = ST20P_TX_FLAG_BLOCK_GET;
     if (user_time) {
-        ops.flags |= ST20P_TX_FLAG_USER_TIMESTAMP | ST20P_TX_FLAG_USER_PACING;
+        // Chaque image sur l'époque de son instant (ST 2110-21), son horodatage RTP celui-là ;
+        // une image arrivée trop tard (plus d'une image) est jetée, pas envoyée d'un bloc.
+        ops.flags |= ST20P_TX_FLAG_USER_TIMESTAMP | ST20P_TX_FLAG_USER_PACING | ST20P_TX_FLAG_DROP_WHEN_LATE;
     }
     st20p_tx_handle tx = p_st20p_tx_create(s->mt, &ops);
     if (!tx) {
@@ -541,6 +555,43 @@ int smtl_tx_put(void *tx, void *frame, int second_field, uint64_t tai_ns) {
 
 void smtl_tx_close(void *tx) {
     p_st20p_tx_free((st20p_tx_handle)tx);
+}
+
+// Les compteurs d'un émetteur vidéo (`out` : 10 valeurs) et son cadencement : 0, ou -1 sans
+// eux (une MTL plus ancienne). out : images parties, jetées (en retard), époques sautées,
+// époques en avance, horodatages refusés, époques décalées, TRoffset manqué, trames du haut,
+// du bas, images trop longues. `pacing` : TRoffset (ns), TRS (ns), VRX (paquets).
+int smtl_tx_stats(void *tx, uint64_t *out, double *pacing) {
+    if (!p_st20p_tx_get_session_stats) {
+        return -1;
+    }
+    // La structure de cette MTL peut avoir grandi : de la place en plus.
+    union {
+        struct st20_tx_user_stats s;
+        uint8_t room[4096];
+    } u;
+    memset(&u, 0, sizeof(u));
+    if (p_st20p_tx_get_session_stats((st20p_tx_handle)tx, &u.s) < 0) {
+        return -1;
+    }
+    out[0] = u.s.common.stat_frames_sent;
+    out[1] = u.s.common.stat_frames_dropped;
+    out[2] = u.s.common.stat_epoch_drop;
+    out[3] = u.s.common.stat_epoch_onward;
+    out[4] = u.s.common.stat_error_user_timestamp;
+    out[5] = u.s.common.stat_epoch_mismatch;
+    out[6] = u.s.stat_epoch_troffset_mismatch;
+    out[7] = u.s.stat_interlace_first_field;
+    out[8] = u.s.stat_interlace_second_field;
+    out[9] = u.s.common.stat_exceed_frame_time;
+    pacing[0] = pacing[1] = pacing[2] = 0;
+    if (p_st20p_tx_get_pacing_params) {
+        uint32_t vrx = 0;
+        if (p_st20p_tx_get_pacing_params((st20p_tx_handle)tx, &pacing[0], &pacing[1], &vrx) == 0) {
+            pacing[2] = vrx;
+        }
+    }
+    return 0;
 }
 
 // ---------- Le son : ST 2110-30 ----------
@@ -681,7 +732,7 @@ void *smtl_atx_open(void *h, const char *name, int n, const int *port_index, con
     ops.port.ssrc = ssrc;
     ops.flags = ST30P_TX_FLAG_BLOCK_GET;
     if (user_time) {
-        ops.flags |= ST30P_TX_FLAG_USER_PACING;
+        ops.flags |= ST30P_TX_FLAG_USER_PACING | ST30P_TX_FLAG_DROP_WHEN_LATE;
     }
     st30p_tx_handle tx = p_st30p_tx_create(s->mt, &ops);
     if (!tx) {

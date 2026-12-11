@@ -2,8 +2,15 @@
 import { t, toast } from '@strata/ui';
 import { ApiError } from './api';
 
-/** Les erreurs qui portent un nom ou un nombre : leur forme, et le texte à traduire. */
+/** Les erreurs qui portent un nom ou un nombre : leur forme, et le texte à traduire. Un nom qui
+ *  commence par « ~ » est lui-même une erreur (traduite à son tour). */
 const SHAPED: [RegExp, string, string[]][] = [
+  // ST 2110 : plus de file de la carte
+  [/^(.+) \((media port \d+: the card may have no more (?:receive|send) queues \(\d+ in use\))\)$/, '{why} ({note})', ['~why', '~note']],
+  [/^media port (\d+): the card may have no more receive queues \((\d+) in use\)$/, 'media port {n}: the card may have no more receive queues ({used} in use)', ['n', 'used']],
+  [/^media port (\d+): the card may have no more send queues \((\d+) in use\)$/, 'media port {n}: the card may have no more send queues ({used} in use)', ['n', 'used']],
+  [/^media port (\d+): all (\d+) receive queues opened by MTL are in use \(one per flow leg\): restart Strata Core so that it opens more$/, 'Media port {n}: all {open} receive queues opened by MTL are in use (one per flow leg): restart Strata Core so that it opens more', ['n', 'open']],
+  [/^media port (\d+): all (\d+) send queues opened by MTL are in use \(one per flow leg\): restart Strata Core so that it opens more$/, 'Media port {n}: all {open} send queues opened by MTL are in use (one per flow leg): restart Strata Core so that it opens more', ['n', 'open']],
   [/^(.+) needs the Core (.+) \(this one is (.+)\)$/, '{app} needs the Core {range} (this one is {core})', ['app', 'range', 'core']],
   [/^(.+) uses port (\d+) too: deactivate it first$/, '{app} uses port {port} too: deactivate it first', ['app', 'port']],
   [/^port (\d+) is the Core's own$/, 'Port {port} is the Core’s own', ['port']],
@@ -26,6 +33,20 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^cannot unpack the archive: (.+)$/, 'Cannot unpack the archive: {why}', ['why']],
   [/^the download was cut: (.+)$/, 'The download was cut: {why}', ['why']],
   // ST 2110
+  [/^(.+); AF_XDP needs the MTL Manager service running \(or choose the kernel or DPDK mode\): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}; AF_XDP needs the MTL Manager service running (or choose the kernel or DPDK mode): fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
+  [/^(.+): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}: fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
+  [/^ST 2110 by MTL is not available: (.+)$/, 'ST 2110 by MTL is not available: {why}', ['~why']],
+  [/^libmtl has no (.+) \(another version\?\)$/, 'libmtl has no {what} (another version?)', ['what']],
+  [/^(.+): its PCI address is unknown$/, '{port}: its PCI address is unknown', ['port']],
+  [/^(.+): give its address \(10\.10\.1\.21\/24\), the kernel no longer sees it in DPDK$/, '{port}: give its address (10.10.1.21/24), the kernel no longer sees it in DPDK', ['port']],
+  [/^(\S+) has no IPv4 address$/, '{port} has no IPv4 address', ['port']],
+  [/^unknown format (.*)$/, 'unknown format {format}', ['format']],
+  [/^not an ST 2110 flow: (.+)$/, 'not an ST 2110 flow: {what}', ['what']],
+  [/^the sender sends audio at (.+) Hz: only 48 kHz is received$/, 'the sender sends audio at {rate} Hz: only 48 kHz is received', ['rate']],
+  [/^the sender sends (.+) (\S+) bits: only YCbCr-4:2:2 10 bits is received \(set the sender to 4:2:2 10 bits\)$/, 'the sender sends {sampling} {depth} bits: only YCbCr-4:2:2 10 bits is received (set the sender to 4:2:2 10 bits)', ['sampling', 'depth']],
+  [/^the SDP has no (\w+)$/, 'the SDP has no {what}', ['what']],
+  [/^bad SDP (line|port in|payload type in) m=(.*)$/, 'bad SDP line: m={line}', ['kind', 'line']],
+  [/^(.+): not an SDP$/, '{url}: not an SDP', ['url']],
   [/^the source is (\d+)×(\d+) \((.+)\), which this flow cannot send$/, 'The source is {w}×{h} ({format}), which this flow cannot send', ['w', 'h', 'format']],
   // Ce serveur, HTTPS
   [/^cannot listen on port (\d+): (.+)$/, 'Cannot listen on port {port}: {why}', ['port', 'why']],
@@ -116,7 +137,7 @@ export function friendly(e: unknown): string {
   const raw = ((e as Error)?.message ?? String(e)).trim();
   for (const [re, text, names] of SHAPED) {
     const m = re.exec(raw);
-    if (m) return t(text, Object.fromEntries(names.map((n, i) => [n, m[i + 1]])));
+    if (m) return t(text, Object.fromEntries(names.map((n, i) => (n.startsWith('~') ? [n.slice(1), friendly(m[i + 1])] : [n, m[i + 1]]))));
   }
   // « <nom> : <message connu> » (un plugin et ce qui ne va pas dans ses réglages MOS).
   const named = /^([^:]{1,60}): (.+)$/.exec(raw);

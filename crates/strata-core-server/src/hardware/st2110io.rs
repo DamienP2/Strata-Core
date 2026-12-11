@@ -84,6 +84,14 @@ pub struct IoStatus {
     pub wrong_interlace: u64,
     pub overflow: u64,
     pub out_of_frame: u64,
+    /// Envoyé : images (blocs de son) dont la source était en retard (la précédente répétée, ou du
+    /// silence), créneaux sautés (le Core en retard : rien à cette époque, jamais rattrapé d'un
+    /// coup), recalages sur l'heure (elle a sauté).
+    pub source_late: u64,
+    pub missed_slots: u64,
+    pub resyncs: u64,
+    /// Envoyé (vidéo) : les compteurs de MTL et le cadencement qu'il applique (ST 2110-21).
+    pub mtl_tx: Option<TxIo>,
     pub error: Option<String>,
     /// La lecture précédente des compteurs (instant, octets, paquets) : les débits.
     #[serde(skip)]
@@ -91,6 +99,39 @@ pub struct IoStatus {
     /// Son : la crête de chaque canal (linéaire, 0 à 1) des 100 dernières ms, et quand.
     #[serde(skip)]
     peaks: Option<(Instant, Vec<f32>)>,
+}
+
+/// Les compteurs de MTL d'un émetteur vidéo (voir `strata_mtl::TxStats`).
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TxIo {
+    pub sent: u64,
+    /// Jetées par MTL : arrivées plus d'une image après leur instant.
+    pub dropped: u64,
+    pub epoch_drop: u64,
+    pub epoch_onward: u64,
+    pub bad_timestamp: u64,
+    pub troffset_mismatch: u64,
+    pub troffset_us: f64,
+    pub trs_us: f64,
+    pub vrx: u32,
+}
+
+impl From<strata_mtl::TxStats> for TxIo {
+    fn from(t: strata_mtl::TxStats) -> TxIo {
+        let r = |x: f64| (x * 1000.0).round() / 1000.0;
+        TxIo {
+            sent: t.sent,
+            dropped: t.dropped,
+            epoch_drop: t.epoch_drop,
+            epoch_onward: t.epoch_onward,
+            bad_timestamp: t.bad_timestamp,
+            troffset_mismatch: t.troffset_mismatch,
+            troffset_us: r(t.troffset_us),
+            trs_us: r(t.trs_us),
+            vrx: t.vrx,
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Default)]
@@ -149,10 +190,115 @@ impl IoStatus {
     }
 }
 
+/// Les files de la carte d'un port média pour MTL : une par patte de flux, envoyée (`tx`) ou reçue
+/// (`rx`). En DPDK et AF_XDP, MTL les ouvre toutes au départ et ne peut plus en ajouter (DPDK ne
+/// se rouvre pas sans redémarrer le Core) ; avec les sockets du noyau, ce n'est qu'un plafond.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Queues {
+    pub tx: u16,
+    pub rx: u16,
+}
+
+/// Les files au plus par sens et par port en DPDK : 64 pattes (16 flux complets, vidéo, deux sons
+/// et ANC), plus que ce que le débit d'un port tient en HD ; chaque file reçue prend ~8 Mo de
+/// hugepages (comptées par `media::wanted`).
+pub const DPDK_MAX_QUEUES: u16 = 64;
+/// Les files d'avance sur ce que les flux réglés demandent : de quoi en ajouter sans redémarrer.
+const QUEUE_SPARE: u16 = 16;
+
+/// Les ports média d'un flux (0 : port 1), dans l'ordre de ses pattes.
+fn leg_ports(mode: MediaMode, f: &super::Flow, nports: usize) -> Vec<usize> {
+    f.ports(mode).into_iter().map(|p| p.min(nports.max(1) - 1)).collect()
+}
+
+/// Les pattes demandées sur chaque port (envoyées, reçues) par tous les flux réglés, coupés ou non
+/// (un flux allumé plus tard ne doit pas manquer de file).
+pub fn queue_needs(cfg: &HardwareConfig) -> [Queues; 2] {
+    let mut need = [Queues::default(); 2];
+    for f in cfg.flows.iter().filter(|f| !f.unused && !(f.direction == Direction::Input && f.unset())) {
+        for p in leg_ports(cfg.network.media_mode, f, 2) {
+            let q = &mut need[p.min(1)];
+            if f.direction == Direction::Input {
+                q.rx += 1;
+            } else {
+                q.tx += 1;
+            }
+        }
+    }
+    need
+}
+
+/// Les files d'un port de la carte, d'après son pilote (AF_XDP : ses canaux, `ethtool -l`).
+fn channels_of(iface: &str) -> Option<u16> {
+    let n = std::fs::read_dir(format!("/sys/class/net/{iface}/queues")).ok()?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("rx-")).count();
+    (n > 0).then_some(n.min(u16::MAX as usize) as u16)
+}
+
+/// Les files à ouvrir sur un port : ce que les flux réglés demandent, plus de quoi en ajouter, au
+/// plus ce que la carte peut donner. `channels` : ceux du port (AF_XDP).
+pub fn queues_for(io: MediaIo, need: Queues, channels: Option<u16>) -> Queues {
+    let want = |n: u16| (n + QUEUE_SPARE).max(32);
+    match io {
+        MediaIo::Dpdk => Queues { tx: want(need.tx).min(DPDK_MAX_QUEUES), rx: want(need.rx).min(DPDK_MAX_QUEUES) },
+        // Une paire de files par canal de la carte, dont une gardée par MTL pour l'envoi du système.
+        MediaIo::AfXdp => {
+            let ch = channels.unwrap_or(16).max(2);
+            Queues { tx: want(need.tx).min(ch - 1), rx: want(need.rx).min(ch) }
+        }
+        MediaIo::Kernel => Queues { tx: 128, rx: 128 },
+        MediaIo::Off => Queues::default(),
+    }
+}
+
+/// Les files de chaque port réglé (port 1, port 2).
+pub fn queue_plan(cfg: &HardwareConfig) -> Vec<Queues> {
+    let r = &cfg.network;
+    let need = queue_needs(cfg);
+    [&r.media1, &r.media2].iter().zip(need).filter(|(i, _)| !i.is_empty()).map(|(i, n)| queues_for(r.media_io, n, channels_of(i))).collect()
+}
+
+/// Ce qu'un port média tient en files de la carte : le plafond des flux qui peuvent s'ouvrir.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PortCapacity {
+    /// Les files ouvertes par MTL (ou qu'il ouvrira) ; None : sans plafond (sockets du noyau).
+    pub open: Option<Queues>,
+    /// Les pattes des flux réglés sur ce port.
+    pub needed: Queues,
+    /// Ce que la carte a donné au plus, si une ouverture a été refusée avant (DPDK).
+    pub card: Option<Queues>,
+    /// Receveurs et émetteurs complets (vidéo, deux sons, ANC : 4 files) qui tiennent encore.
+    pub receivers_left: Option<u16>,
+    pub senders_left: Option<u16>,
+    /// MTL ouvert avec moins de files que les flux réglés n'en demandent : redémarrer le Core.
+    pub restart: bool,
+}
+
+/// Les files d'un flux complet (vidéo, deux sons, ANC).
+const FULL_FLOW_LEGS: u16 = 4;
+
+/// La capacité d'un port : `open` (None : sans plafond), `needed`, `card` (ce que la carte a donné).
+fn port_capacity(open: Option<Queues>, needed: Queues, card: Option<Queues>) -> PortCapacity {
+    let limit = open.map(|o| match card {
+        Some(c) => Queues { tx: if c.tx > 0 { o.tx.min(c.tx) } else { o.tx }, rx: if c.rx > 0 { o.rx.min(c.rx) } else { o.rx } },
+        None => o,
+    });
+    PortCapacity {
+        open,
+        needed,
+        card,
+        receivers_left: limit.map(|l| l.rx.saturating_sub(needed.rx) / FULL_FLOW_LEGS),
+        senders_left: limit.map(|l| l.tx.saturating_sub(needed.tx) / FULL_FLOW_LEGS),
+        restart: limit.is_some_and(|l| needed.rx > l.rx || needed.tx > l.tx),
+    }
+}
+
 /// Ce qui fait ouvrir MTL : les ports et les flux. Un changement rouvre tout.
 #[derive(Debug, Clone, PartialEq)]
 struct Plan {
     ports: Vec<(String, Pmd, Ipv4Addr, Ipv4Addr)>,
+    /// Les files de chaque port (prises à l'ouverture seulement : jamais une raison de rouvrir).
+    queues: Vec<Queues>,
     flows: Vec<FlowPlan>,
     tai_offset: u32,
     /// Les flux mal réglés (format inconnu) : leur erreur, sans toucher aux autres.
@@ -209,9 +355,74 @@ enum Kind {
 struct Running {
     /// Les ports et le décalage TAI avec lesquels MTL est ouvert.
     ports: (Vec<(String, Pmd, Ipv4Addr, Ipv4Addr)>, u32),
+    /// Les files ouvertes sur chaque port, et le mode des ports.
+    queues: Vec<Queues>,
+    io: MediaIo,
+    /// Ce que la carte a vraiment donné, quand une ouverture a échoué avant la fin des files (MTL
+    /// s'arrête au maximum de la carte) : les pattes ouvertes à ce moment.
+    card: Vec<Queues>,
     flows: HashMap<String, FlowRun>,
     // Lâché après les fils : ses sessions sont fermées par eux.
     mtl: Arc<Mtl>,
+}
+
+impl Running {
+    /// Les pattes ouvertes sur chaque port (envoyées, reçues), `but` excepté.
+    fn used(&self, but: Option<&str>) -> Vec<Queues> {
+        let mut used = vec![Queues::default(); self.queues.len()];
+        for f in self.flows.values().filter(|f| Some(f.plan.id.as_str()) != but && !f.thread.is_finished()) {
+            for (p, ..) in &f.plan.legs {
+                if let Some(q) = used.get_mut(*p) {
+                    if f.plan.input {
+                        q.rx += 1;
+                    } else {
+                        q.tx += 1;
+                    }
+                }
+            }
+        }
+        used
+    }
+
+    /// Pourquoi `f` ne peut pas s'ouvrir faute de file de la carte (None : il le peut).
+    fn no_queue(&self, f: &FlowPlan) -> Option<String> {
+        if self.io == MediaIo::Kernel {
+            return None;
+        }
+        let used = self.used(Some(&f.id));
+        for (p, ..) in &f.legs {
+            let (Some(open), Some(u)) = (self.queues.get(*p), used.get(*p)) else { continue };
+            let (open, u, what) = if f.input { (open.rx, u.rx, "receive") } else { (open.tx, u.tx, "send") };
+            if u >= open {
+                return Some(format!(
+                    "media port {}: all {open} {what} queues opened by MTL are in use (one per flow leg): restart Strata Core so that it opens more",
+                    p + 1
+                ));
+            }
+        }
+        None
+    }
+
+    /// Une ouverture de `f` a échoué : en DPDK, si des files devaient rester libres, la carte en a
+    /// donné moins (MTL s'arrête à son maximum) ; retenu, et dit avec l'erreur.
+    fn failed(&mut self, f: &FlowPlan, e: &str) -> Option<String> {
+        if self.io != MediaIo::Dpdk || !(e.contains("cannot receive") || e.contains("cannot send")) {
+            return None;
+        }
+        let used = self.used(Some(&f.id));
+        let p = f.legs.first()?.0;
+        let (u, c) = (used.get(p)?, self.card.get_mut(p)?);
+        let n = if f.input { u.rx } else { u.tx };
+        if n == 0 {
+            return None;
+        }
+        if f.input {
+            c.rx = n;
+        } else {
+            c.tx = n;
+        }
+        Some(format!("media port {}: the card may have no more {} queues ({n} in use)", p + 1, if f.input { "receive" } else { "send" }))
+    }
 }
 
 struct FlowRun {
@@ -270,11 +481,12 @@ fn port_of(io: MediaIo, iface: &str, address: &str) -> Result<(String, Pmd, Ipv4
     }
 }
 
-/// L'horodatage des flux envoyés (ST 2110-10) : l'instant de leur contenu dans MXL, là où l'appli
-/// l'a posé (l'image, le son à l'instant de l'image), plus une avance fixe, la même pour tous les
-/// flux. Chaque image ou bloc de son part à cet instant (MTL cadence) ; un récepteur qui suit les
-/// horodatages remet l'image et le son exactement comme l'appli les a écrits : aucun décalage. IPMX :
-/// le rapport RTCP de chaque image part juste avant elle (pendant la précédente).
+/// L'horloge des flux envoyés (ST 2110-10/-21). L'envoi suit l'heure de MTL (TAI, tenue par PTP),
+/// pas l'appli : un créneau par époque de MTL (une image, une trame en entrelacé, un bloc de son),
+/// toujours le suivant ([`Slots`]), horodaté à son époque exacte. Chaque créneau porte le contenu
+/// posé dans MXL une avance fixe plus tôt (la même pour tous les flux : image et son restent
+/// calés) ; une source en retard fait répéter l'image d'avant (ou un bloc muet), jamais décaler ni
+/// rattraper. IPMX : le rapport RTCP de chaque image part juste avant elle (pendant la précédente).
 struct TxClock {
     /// L'heure de MTL (TAI) moins celle de MXL, en secondes entières (la même horloge, l'une en
     /// TAI, l'autre parfois en UTC).
@@ -325,14 +537,11 @@ impl TxClock {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64) + self.tai_offset_ns
     }
 
-    /// L'heure de MXL, en ns.
-    fn mxl_now(&self) -> u64 {
-        (self.now() as i64 - self.offset) as u64
-    }
-
-    /// L'instant d'envoi (heure de MTL, son horodatage RTP) d'un contenu posé dans MXL à `mxl_ns`.
-    fn at(&self, mxl_ns: u64) -> u64 {
-        (mxl_ns as i64 + self.offset) as u64 + self.lead_ns
+    /// L'avance du contenu sur l'envoi, en unités à `num/den` par seconde, arrondie à un multiple
+    /// de `step` (en entrelacé, 2 : une trame du haut reste sur une époque paire). Le contenu du
+    /// créneau `e` est l'unité `e − avance` de MXL.
+    fn lead_units(&self, num: u64, den: u64, step: u64) -> i64 {
+        lead_units(self.offset + self.lead_ns as i64, num, den, step)
     }
 
     /// Attend l'image (le bloc) d'avant celle qui part à `ts` : MTL la reçoit juste à temps,
@@ -354,6 +563,68 @@ fn grain_ns(g: u64, num: u64, den: u64) -> u64 {
     (g as u128 * 1_000_000_000 * den as u128).div_ceil(num.max(1) as u128) as u64
 }
 
+/// `ns` en unités à `num/den` par seconde, au multiple de `step` le plus proche.
+fn lead_units(ns: i64, num: u64, den: u64, step: u64) -> i64 {
+    let step = step.max(1) as f64;
+    let units = ns as f64 * num as f64 / (1e9 * den.max(1) as f64);
+    ((units / step).round() * step) as i64
+}
+
+/// Les créneaux d'envoi d'un flux : les époques de MTL (ST 2110-21, à `num/den` par seconde, une
+/// trame en entrelacé), de `step` en `step` (2 en entrelacé : une image, trame du haut sur une
+/// époque paire). Toujours le suivant, jamais en arrière ; un créneau qu'on ne peut plus tenir
+/// (le Core a pris du retard, l'heure a sauté en avant) est sauté et compté : MTL ne reçoit
+/// jamais une image déjà en retard, qu'il enverrait d'un bloc avec un horodatage du passé.
+pub(crate) struct Slots {
+    num: u64,
+    den: u64,
+    step: u64,
+    next: Option<u64>,
+    /// Créneaux sautés.
+    pub(crate) missed: u64,
+    /// Recalages : l'heure est revenue en arrière.
+    pub(crate) resyncs: u64,
+}
+
+impl Slots {
+    pub(crate) fn new(num: u64, den: u64, step: u64) -> Slots {
+        Slots { num: num.max(1), den: den.max(1), step: step.max(1), next: None, missed: 0, resyncs: 0 }
+    }
+
+    /// L'instant (ns TAI) de l'époque `e` : son horodatage RTP.
+    pub(crate) fn at(&self, e: u64) -> u64 {
+        grain_ns(e, self.num, self.den)
+    }
+
+    /// La première époque (multiple de `step`) qui commence `margin` ns après `now` au plus tôt.
+    fn first(&self, now: u64, margin: u64) -> u64 {
+        let t = (now + margin) as u128;
+        let e = (t * self.num as u128).div_ceil(1_000_000_000 * self.den as u128) as u64;
+        e.div_ceil(self.step) * self.step
+    }
+
+    /// Le créneau à remplir maintenant (`now` : l'heure de MTL, ns) : le suivant du précédent s'il
+    /// commence encore `margin` ns après maintenant, sinon le premier qui le peut.
+    pub(crate) fn take(&mut self, now: u64, margin: u64) -> u64 {
+        let min = self.first(now, margin);
+        let e = match self.next {
+            // Plus d'une seconde d'avance : l'heure est revenue en arrière (PTP recalé).
+            Some(n) if n >= min && self.at(n) > now + margin + 1_000_000_000 => {
+                self.resyncs += 1;
+                min
+            }
+            Some(n) if n >= min => n,
+            Some(n) => {
+                self.missed += (min - n) / self.step;
+                min
+            }
+            None => min,
+        };
+        self.next = Some(e + self.step);
+        e
+    }
+}
+
 /// Le SSRC d'un flux : stable (d'après son identifiant), jamais 0.
 fn ssrc_of(id: &str) -> u32 {
     let d = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
@@ -367,14 +638,14 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     if r.media_io == MediaIo::Off {
         return Ok(None);
     }
-    let video: Vec<_> = cfg.flows.iter().filter(|f| f.enabled && !(f.direction == Direction::Input && f.unset())).collect();
+    let video: Vec<_> = cfg.flows.iter().filter(|f| f.enabled && !f.unused && !(f.direction == Direction::Input && f.unset())).collect();
     if video.is_empty() && r.media1.is_empty() {
         return Ok(None);
     }
     // Les deux ports réglés sont ouverts, que les flux du moment s'en servent ou non : MTL (DPDK)
     // ne se rouvre pas sans redémarrer le Core, couper ou ajouter un flux ne doit pas changer ses
     // ports.
-    let two = r.media_mode == MediaMode::Redundant && video.iter().any(|f| f.blue.is_some()) || video.iter().any(|f| f.port == 2);
+    let two = video.iter().any(|f| f.ports(r.media_mode).contains(&1));
     let mut ports = vec![port_of(r.media_io, &r.media1, &r.media1_address)?];
     if !r.media2.is_empty() {
         match port_of(r.media_io, &r.media2, &r.media2_address) {
@@ -404,11 +675,9 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
                 Kind::Video(v)
             }
         };
-        let legs = match (r.media_mode, f.blue) {
-            (MediaMode::Redundant, Some(b)) => vec![(0, *f.red.ip(), f.red.port(), f.source), (1, *b.ip(), b.port(), f.source_blue)],
-            (MediaMode::Separate, _) if f.port == 2 => vec![(1.min(ports.len() - 1), *f.red.ip(), f.red.port(), f.source)],
-            _ => vec![(0, *f.red.ip(), f.red.port(), f.source)],
-        };
+        // Rouge (ou la seule adresse) puis bleue, chacune par son port.
+        let addrs = [(f.red, f.source), (f.blue.unwrap_or(f.red), f.source_blue)];
+        let legs: Vec<_> = leg_ports(r.media_mode, f, ports.len()).into_iter().zip(addrs).map(|(p, (a, src))| (p, *a.ip(), a.port(), src)).collect();
         // IPMX : les rapports RTCP des flux envoyés, vidéo et son (le JPEG XS sans bloc de média :
         // TR-10-1/2/3 n'en définissent pas pour lui).
         let ipmx_plan = match (ipmx, f.direction, &kind) {
@@ -419,8 +688,8 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
                         super::ipmx::MediaInfo::Video(super::ipmx::VideoInfo {
                             sampling: "YCbCr-4:2:2".into(),
                             depth: 10,
-                            // Comme le SDP (`PM=2110GPM`).
-                            gpm: true,
+                            // Comme le SDP (`PM=2110BPM`) : MTL envoie en mode bloc.
+                            gpm: false,
                             interlaced: v.interlaced,
                             segmented: false,
                             par: (1, 1),
@@ -495,7 +764,9 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
             tai_offset: cfg.ptp.tai_offset,
         });
     }
-    Ok(Some(Plan { ports, flows, tai_offset: cfg.ptp.tai_offset, bad }))
+    let mut queues = queue_plan(cfg);
+    queues.truncate(ports.len());
+    Ok(Some(Plan { ports, queues, flows, tai_offset: cfg.ptp.tai_offset, bad }))
 }
 
 impl Engine {
@@ -525,10 +796,9 @@ impl Engine {
             }
             self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
-        let keep_system = !ports_change && running_ports.is_some() && matches!(&planned, Ok(Some(p)) if p.flows.is_empty());
-        // Les hugepages et les ports DPDK ensuite (et rendus quand on n'en veut plus) ; pas pendant
-        // que MTL ouvert attend sans flux (il les tient encore).
-        let system = if keep_system { Ok(()) } else { super::media::prepare(cfg) };
+        // Les hugepages et les ports DPDK ensuite (et rendus quand on n'en veut plus, même MTL
+        // ouvert sans flux : le noyau ne reprend que les pages libres, celles que MTL tient restent).
+        let system = super::media::prepare(cfg);
         let want = match (planned, mtl_loaded, &mxl) {
             (Ok(None), _, _) => None,
             (Err(e), _, _) => {
@@ -587,7 +857,16 @@ impl Engine {
             let list: Vec<Port> = plan
                 .ports
                 .iter()
-                .map(|(name, pmd, ip, mask)| Port { name: name.clone(), pmd: *pmd, ip: *ip, mask: *mask, gateway: Ipv4Addr::UNSPECIFIED })
+                .zip(plan.queues.iter().copied().chain(std::iter::repeat(Queues::default())))
+                .map(|((name, pmd, ip, mask), q)| Port {
+                    name: name.clone(),
+                    pmd: *pmd,
+                    ip: *ip,
+                    mask: *mask,
+                    gateway: Ipv4Addr::UNSPECIFIED,
+                    tx_queues: q.tx,
+                    rx_queues: q.rx,
+                })
                 .collect();
             // Ses fils naissent ici : ils prennent la priorité du fil qui l'ouvre.
             let before = set_thread_nice(MEDIA_NICE);
@@ -609,8 +888,13 @@ impl Engine {
                 }
             };
             OPENED.store(true, Ordering::Relaxed);
-            tracing::info!("MTL on {}", plan.ports.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "));
-            *run = Some(Running { ports, flows: HashMap::new(), mtl });
+            tracing::info!(
+                "MTL on {} (card queues {})",
+                plan.ports.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "),
+                plan.queues.iter().map(|q| format!("{} tx / {} rx", q.tx, q.rx)).collect::<Vec<_>>().join(", ")
+            );
+            let card = vec![Queues::default(); plan.queues.len()];
+            *run = Some(Running { ports, queues: plan.queues.clone(), io: cfg.network.media_io, card, flows: HashMap::new(), mtl });
         }
         let Some(r) = run.as_mut() else { return };
         *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = system.err();
@@ -620,6 +904,16 @@ impl Engine {
         let dead = |f: &FlowRun| f.thread.is_finished() && f.started.elapsed() >= Duration::from_secs(5);
         let gone: Vec<String> =
             r.flows.iter().filter(|(id, f)| !plan.flows.iter().any(|p| &p.id == *id && *p == f.plan) || dead(f)).map(|(id, _)| id.clone()).collect();
+        // Une ouverture refusée : peut-être la carte à court de files (dit avec l'erreur).
+        for id in &gone {
+            let Some(plan) = r.flows.get(id).filter(|f| dead(f)).map(|f| f.plan.clone()) else { continue };
+            let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = st.get_mut(id) {
+                if let Some(note) = s.error.clone().and_then(|e| r.failed(&plan, &e).map(|n| format!("{e} ({n})"))) {
+                    s.error = Some(note);
+                }
+            }
+        }
         let stopping: Vec<FlowRun> = gone.iter().filter_map(|id| r.flows.remove(id)).collect();
         for f in &stopping {
             f.stop.store(true, Ordering::Relaxed);
@@ -644,6 +938,15 @@ impl Engine {
         // … puis les nouveaux démarrent.
         let new: Vec<&FlowPlan> = plan.flows.iter().filter(|p| !r.flows.contains_key(&p.id)).collect();
         for f in new {
+            // Plus de file libre sur un de ses ports : dit clairement, sans essayer (MTL dirait
+            // seulement qu'il ne peut pas).
+            if let Some(e) = r.no_queue(f) {
+                let mut st = self.status.lock().unwrap_or_else(|e| e.into_inner());
+                let s = st.entry(f.id.clone()).or_default();
+                s.state = IoState::Error;
+                s.error = Some(e);
+                continue;
+            }
             let stop = Arc::new(AtomicBool::new(false));
             let kick = self.kick.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(thread) = spawn_flow(f, &r.mtl, &mxl, &stop, &self.status, kick) {
@@ -700,6 +1003,26 @@ impl Engine {
             .filter_map(|(id, s)| {
                 let (at, p) = s.peaks.as_ref()?;
                 (at.elapsed() < Duration::from_secs(1)).then(|| (id.clone(), p.iter().map(|&x| dbfs(x)).collect()))
+            })
+            .collect()
+    }
+
+    /// Les files de la carte de chaque port média : ouvertes (ou à ouvrir), demandées, et combien de
+    /// receveurs et d'émetteurs complets tiennent encore. Vide : ST 2110 hors du Core.
+    pub fn capacity(&self, cfg: &HardwareConfig) -> Vec<PortCapacity> {
+        if cfg.network.media_io == MediaIo::Off {
+            return Vec::new();
+        }
+        let need = queue_needs(cfg);
+        let unlimited = cfg.network.media_io == MediaIo::Kernel;
+        // MTL ouvert : ses files ; sinon celles qu'il ouvrira.
+        let running = self.running.try_lock().ok().and_then(|r| r.as_ref().map(|r| (r.queues.clone(), r.card.clone())));
+        let (open, card) = running.unwrap_or_else(|| (queue_plan(cfg), Vec::new()));
+        open.iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let card = card.get(i).copied().filter(|c| c.tx > 0 || c.rx > 0);
+                port_capacity((!unlimited).then_some(*o), need[i.min(1)], card)
             })
             .collect()
     }
@@ -974,28 +1297,33 @@ fn receive_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop
 
 /// Son envoyé : flux audio MXL `2110/<flux>` (écrit par l'appli) ou celui du flux du serveur réglé
 /// (`FlowPlan::mxl`) → MTL ; du silence sans lui.
-/// MTL cadence l'envoi (un bloc de 10 ms libre à la fois).
+///
+/// Un bloc de 10 ms par créneau de l'heure de MTL ([`Slots`]), horodaté sur sa grille, toujours le
+/// suivant : le son posé dans MXL l'avance plus tôt. Une source en retard donne un bloc muet (et
+/// l'avance grandit d'un bloc, jusqu'à 200 ms : le son ne se perd pas, il part un bloc plus tard) ;
+/// jamais de saut d'horodatage.
 fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
-    // Chaque bloc part à l'instant de son horodatage (son instant dans MXL + l'avance).
     let tx = mtl.atx(&f.name, &legs(f), f.payload_type, a, Some(f.ipmx.as_ref().map_or(0, |p| p.ssrc)))?;
     // IPMX : un rapport RTCP par bloc de 10 ms (TR-10-1 § 8.10.1).
-    let mut clock = TxClock::open(f, mxl, a.frame_ms as u64 * 1_000_000, 48_000);
+    let period = a.frame_ms as u64 * 1_000_000;
+    let mut clock = TxClock::open(f, mxl, period, 48_000);
     let id = crate::sources::flow_of(&f.mxl);
     set(&|s| s.format = Some(audio_name(a)));
     let n = tx.frame_samples();
     let ch = a.channels as usize;
     let mut reader: Option<strata_mxl::AudioReader> = None;
-    let (mut blocks, mut heard) = (0u64, 0u64);
+    let (mut blocks, mut heard, mut late) = (0u64, 0u64, 0u64);
     // L'état chaque seconde, comme à la réception : les deux compteurs se comparent.
     let mut tick = Instant::now();
     // L'écrivain de l'appli, revu deux fois par seconde (pas à chaque bloc de 10 ms).
     let mut checked: Option<Instant> = None;
-    // Le premier échantillon du prochain bloc (index MXL, 48 kHz) : à la suite, recalé si l'appli
-    // saute.
-    let mut next: Option<u64> = None;
+    // Les créneaux : un bloc de `n` échantillons ; l'avance en échantillons (exacte : secondes
+    // entières et 80 ms), plus ce que la source a pris de retard.
+    let mut slots = Slots::new(48_000, n as u64, 1);
+    let lead = clock.lead_units(48_000, 1, 1);
+    let mut extra = 0i64;
     let mut buf = Vec::new();
     let mut peaks = Peaks::new(ch);
-    let sample_ns = |s: u64| (s as u128 * 1_000_000_000).div_ceil(48_000) as u64;
     while !stop.load(Ordering::Relaxed) {
         if checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             checked = Some(Instant::now());
@@ -1003,30 +1331,27 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
                 if reader.as_ref().is_none_or(|r| mxl.stale(id, r.stamp)) {
                     drop(reader.take());
                     reader = mxl.audio_reader(id).ok();
+                    extra = 0;
                 }
             } else {
                 reader = None;
             }
         }
-        let now_s = clock.mxl_now() as u128 * 48_000 / 1_000_000_000;
-        let now_s = now_s as u64;
-        // Le bloc le plus récent écrit par l'appli, sinon celui de maintenant (du silence).
-        let written = reader.as_ref().and_then(|r| r.written()).filter(|w| now_s.abs_diff(*w) < 48_000);
-        let target = written.map_or(now_s, |w| w + 1).saturating_sub(n as u64);
-        // Sur la grille des blocs (MTL arrondit l'instant d'envoi d'un bloc à elle).
-        let s = match next {
-            Some(s) if s <= target + 9_600 && s + 9_600 >= target => s,
-            _ => target / n as u64 * n as u64,
-        };
-        next = Some(s + n as u64);
-        let ts = clock.at(sample_ns(s));
-        // Le son de ce bloc : attendu jusqu'à peu avant son départ (l'appli l'écrit avec l'image).
-        let pcm = reader.as_ref().and_then(|r| {
+        let e = slots.take(clock.now(), 3_000_000);
+        let ts = slots.at(e);
+        // Le son de ce bloc dans MXL, attendu jusqu'à peu avant son départ.
+        let start = (e * n as u64) as i64 - lead - extra;
+        let pcm = reader.as_ref().filter(|_| start >= 0).and_then(|r| {
+            let start = start as u64;
             loop {
-                if r.read_at(s, n, &mut buf) {
+                if r.read_at(start, n, &mut buf) {
                     break;
                 }
                 if clock.now() + 2_000_000 >= ts || stop.load(Ordering::Relaxed) {
+                    // L'écrivain est là mais pas encore à ce bloc : l'avance grandit d'un bloc.
+                    if r.written().is_some_and(|w| w < start + n as u64 - 1 && w + 9_600 >= start) && extra < 9_600 {
+                        extra += n as i64;
+                    }
                     return None;
                 }
                 std::thread::sleep(Duration::from_micros(500));
@@ -1035,8 +1360,10 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
             let rc = r.channels.max(1);
             Some(if rc == ch { buf.clone() } else { (0..n * ch).map(|k| if k % ch < rc { buf[(k / ch) * rc + k % ch] } else { 0.0 }).collect() })
         });
-        if pcm.is_some() {
-            heard += 1;
+        match &pcm {
+            Some(_) => heard += 1,
+            None if reader.is_some() => late += 1,
+            None => {}
         }
         let pcm = pcm.unwrap_or_else(|| vec![0.0; n * ch]);
         if let Some(p) = peaks.add(&pcm) {
@@ -1049,9 +1376,13 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
             let on = heard > 0;
+            let (missed, resyncs) = (slots.missed, slots.resyncs);
             set(&|s| {
                 s.state = if on { IoState::Running } else { IoState::Idle };
                 s.frames = blocks;
+                s.source_late = late;
+                s.missed_slots = missed;
+                s.resyncs = resyncs;
                 s.error = clock.error.clone();
             });
             heard = 0;
@@ -1502,6 +1833,34 @@ fn receive_as(
 
 /// Envoyé : flux MXL `2110/<flux>` (écrit par l'appli) ou celui du flux du serveur réglé
 /// (`FlowPlan::mxl`) → MTL ; du noir quand rien n'arrive.
+/// Le premier grain de l'image entière la plus récente d'un flux dont le dernier grain écrit est
+/// `head` (en entrelacé, `step` 2 : une image finit sur un grain impair).
+fn complete_top(head: u64, step: u64) -> Option<u64> {
+    match (step, head % 2) {
+        (2, 1) => Some(head - 1),
+        (2, _) => head.checked_sub(2),
+        _ => Some(head),
+    }
+}
+
+/// Les images à essayer, de la plus récente, quand celle du créneau (`want`) n'est pas là : celles
+/// d'avant elle arrivées après la dernière envoyée (`last`), quatre au plus. Jamais une image
+/// après `want` (l'envoi resterait en avance sur son horloge) ni avant `last` (en arrière).
+fn fallbacks(top: Option<u64>, want: u64, last: Option<u64>, step: u64) -> Vec<u64> {
+    let Some(top) = top else { return Vec::new() };
+    let start = if top >= want { want.checked_sub(step) } else { Some(top) };
+    let mut out = Vec::new();
+    let mut c = start;
+    while let Some(i) = c {
+        if out.len() == 4 || last.is_some_and(|l| i <= l) {
+            break;
+        }
+        out.push(i);
+        c = i.checked_sub(step);
+    }
+    out
+}
+
 fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter, kick: Option<&Kick>) -> Result<(), String> {
     // JPEG XS : l'image v210 est convertie et codée par le greffon en l'envoyant.
     let mut tx: Box<dyn strata_mtl::VideoTx> = match f.jpegxs {
@@ -1512,11 +1871,18 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
     // IPMX : un rapport RTCP par image, par trame en entrelacé (TR-10-1 § 8.8.2).
     let field_ns = 1_000_000_000u64 * video.rate.1 as u64 / (video.rate.0 as u64 * if video.interlaced { 2 } else { 1 }).max(1);
     let mut clock = TxClock::open(f, mxl, field_ns, 90_000);
-    // Les grains MXL (des trames en entrelacé) : envoyés à la suite, chacun à son instant.
+    // Les créneaux : les époques de MTL, une par grain MXL (une trame en entrelacé), une image à
+    // la fois ; le contenu d'un créneau est le grain posé l'avance plus tôt.
     let (gnum, gden) = (video.rate.0 as u64 * if video.interlaced { 2 } else { 1 }, video.rate.1.max(1) as u64);
     let step = if video.interlaced { 2 } else { 1 };
-    let mut next_g: Option<u64> = None;
-    let mut cur_g = 0u64;
+    let mut slots = Slots::new(gnum, gden, step);
+    let lead = clock.lead_units(gnum, gden, step);
+    // L'époque de l'image en cours (sa trame du haut), et le premier grain de la dernière image
+    // envoyée : jamais une plus ancienne ensuite.
+    let mut cur_e = 0u64;
+    let mut last: Option<u64> = None;
+    let mut late = 0u64;
+    let mut stats_at = Instant::now();
     let id = crate::sources::flow_of(&f.mxl);
     let v = *video;
     set(&|s| s.format = Some(format_name(&v)));
@@ -1621,38 +1987,43 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
                     }
                 }
             };
-            // L'image à envoyer : la suivante de la précédente ; au départ (ou si l'appli saute) la
-            // dernière entière écrite, sinon celle de maintenant (du noir).
-            let now_g = (clock.mxl_now() as u128 * gnum as u128 / (1_000_000_000u128 * gden as u128)) as u64;
-            let head = src.and_then(|r| r.head()).filter(|h| now_g.abs_diff(*h) <= gnum / gden + 1);
-            let target = match head {
-                Some(h) if v.interlaced => h.saturating_sub(if h % 2 == 1 { 1 } else { 2 }),
-                Some(h) => h,
-                None => now_g.saturating_sub(step) / step * step,
-            };
-            let g = match next_g {
-                Some(g) if g <= target + 2 * step && g + 4 * step >= target => g,
-                _ => target,
-            };
-            next_g = Some(g + step);
-            cur_g = g;
-            let ts = clock.at(grain_ns(g, gnum, gden));
-            // Attendue jusqu'à peu avant son départ (l'appli l'écrit à son instant) ; pas là :
-            // la dernière écrite pendant une seconde, puis du noir.
+            // Le créneau de cette image : le suivant, ou le premier qu'on peut encore tenir (MTL
+            // la reçoit au moins une trame avant son époque).
+            let resyncs = slots.resyncs;
+            let e = slots.take(clock.now(), field_ns);
+            if slots.resyncs != resyncs {
+                // L'heure est revenue en arrière : les grains d'avant ne sont plus « anciens ».
+                last = None;
+            }
+            cur_e = e;
+            let deadline = slots.at(e).saturating_sub(field_ns / 2);
+            // Son contenu : l'image posée dans MXL l'avance plus tôt, attendue jusqu'à peu avant
+            // son départ. Pas là : la plus récente d'avant elle arrivée depuis la dernière envoyée
+            // (une source en retard), sinon la dernière encore (répétée, à la même cadence), une
+            // seconde au plus, puis du noir.
+            let want = (e as i64 - lead).max(0) as u64;
             live = false;
             if let Some(r) = src {
                 loop {
-                    if r.with_grain(g, &mut fill).is_some() {
+                    if last.is_none_or(|l| want > l) && r.with_grain(want, &mut fill).is_some() {
                         live = true;
+                        last = Some(want);
                         break;
                     }
-                    if clock.now() + field_ns / 2 >= ts || stop.load(Ordering::Relaxed) {
+                    if clock.now() >= deadline || stop.load(Ordering::Relaxed) {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 if !live {
-                    live = r.with_latest(Duration::from_secs(1), &mut fill).is_some();
+                    late += 1;
+                    let top = r.head().and_then(|h| complete_top(h, step));
+                    if let Some(c) = fallbacks(top, want, last, step).into_iter().find(|&c| r.with_grain(c, &mut fill).is_some()) {
+                        live = true;
+                        last = Some(c);
+                    } else {
+                        live = last.and_then(|l| r.with_grain(l, &mut fill)).is_some() || r.with_latest(Duration::from_secs(1), &mut fill).is_some();
+                    }
                 }
             }
             if !live {
@@ -1660,14 +2031,20 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
             }
         }
         out.second_field = second;
-        // La trame du bas : le grain qui suit celui du haut.
-        let ts = clock.at(grain_ns(cur_g + second as u64, gnum, gden));
+        // La trame du bas : l'époque qui suit celle du haut.
+        let ts = slots.at(cur_e + second as u64);
         out.timestamp = ts;
         clock.report(ts);
         out.send_field(second);
         frames += 1;
         if v.interlaced {
             second = !second;
+        }
+        if stats_at.elapsed() >= Duration::from_secs(2) {
+            stats_at = Instant::now();
+            if let Some(t) = tx.counters() {
+                set(&|s| s.mtl_tx = Some(t.into()));
+            }
         }
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
@@ -1681,6 +2058,9 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
                     IoState::Idle
                 };
                 s.frames = frames;
+                s.source_late = late;
+                s.missed_slots = slots.missed;
+                s.resyncs = slots.resyncs;
                 // Sur le point de se rouvrir au format de sa source : pas une erreur.
                 s.error = mismatch.clone().filter(|_| !reopening).or_else(|| clock.error.clone());
             });
@@ -1939,5 +2319,129 @@ mod tests {
         assert_eq!(c.ticks(shifted as u32, now), Some(now - 2_700));
         assert_eq!(c.ticks((shifted + 90_000) as u32, now), None);
         assert_eq!(c.ticks((shifted + 1_800) as u32, now + 1_800), Some(now - 900));
+    }
+
+    /// L'époque de MTL la plus proche d'un instant (`st_tai_to_nearest_epoch`).
+    fn nearest_epoch(t: u64, num: u64, den: u64) -> u64 {
+        let d = 1_000_000_000u128 * den as u128;
+        ((t as u128 * num as u128 + d / 2) / d) as u64
+    }
+
+    /// Les créneaux d'envoi : toujours le suivant, sur la grille de MTL, jamais en arrière ; un
+    /// retard saute des créneaux (sans rafale), l'heure revenue en arrière recale.
+    #[test]
+    fn sent_pictures_follow_the_mtl_epochs() {
+        for (num, den, step) in [(50u64, 1u64, 1u64), (60_000, 1001, 1), (50, 1, 2), (60_000, 1001, 2), (30_000, 1001, 1)] {
+            let mut s = Slots::new(num, den, step);
+            let ft = 1_000_000_000 * den / num;
+            let mut now = 1_700_000_037_000_000_000u64;
+            let mut prev: Option<u64> = None;
+            for _ in 0..500 {
+                let e = s.take(now, ft);
+                // Sur la grille : MTL la met à cette époque, l'horodatage RTP en sort exact.
+                assert_eq!(nearest_epoch(s.at(e), num, den), e);
+                assert_eq!(e % step, 0, "a top field on an even epoch");
+                assert!(s.at(e) >= now + ft, "handed to MTL a field before its epoch");
+                if let Some(p) = prev {
+                    assert_eq!(e, p + step, "always the next one");
+                }
+                prev = Some(e);
+                // L'envoi suit l'horloge : une image (deux trames) plus tard.
+                now = s.at(e) - ft;
+            }
+            assert_eq!((s.missed, s.resyncs), (0, 0));
+            // 100 ms de retard : les créneaux passés sont sautés, le suivant est à l'heure.
+            let e0 = prev.unwrap() + step;
+            now += 100_000_000;
+            let e = s.take(now, ft);
+            assert!(e > e0 && s.at(e) >= now + ft && s.at(e) < now + ft + step * ft + ft);
+            assert_eq!(s.missed, (e - e0) / step);
+            // L'heure revenue en arrière de 5 s : recalé, une fois.
+            let e2 = s.take(now - 5_000_000_000, ft);
+            assert!(e2 < e && s.resyncs == 1);
+        }
+    }
+
+    /// L'avance du contenu sur l'envoi : 80 ms et le décalage TAI − UTC, en images entières (en
+    /// entrelacé, un nombre pair de trames : la trame du haut reste en haut).
+    #[test]
+    fn the_lead_is_whole_pictures() {
+        let ns = 37_080_000_000i64;
+        assert_eq!(lead_units(ns, 50, 1, 1), 1854);
+        assert_eq!(lead_units(ns, 50, 1, 2), 1854);
+        assert_eq!(lead_units(ns, 25, 1, 1), 927);
+        // 59,94 : 2222,6 images → 2223 ; en trames entrelacées, pair.
+        assert_eq!(lead_units(ns, 60_000, 1001, 1), 2223);
+        assert_eq!(lead_units(ns, 60_000, 1001, 2) % 2, 0);
+        // Le son : à l'échantillon.
+        assert_eq!(lead_units(ns, 48_000, 1, 1), 1_779_840);
+        assert_eq!(lead_units(80_000_000, 48_000, 1, 1), 3_840);
+    }
+
+    /// Ce qui part quand l'image du créneau n'est pas là : une image plus ancienne arrivée depuis
+    /// la dernière envoyée, jamais une plus récente que le créneau, jamais en arrière.
+    #[test]
+    fn a_late_source_never_makes_the_picture_jump() {
+        // Progressif : la source a 2 images de retard (tête 98, créneau 100, dernière envoyée 97).
+        assert_eq!(fallbacks(complete_top(98, 1), 100, Some(97), 1), vec![98]);
+        // Rien de neuf depuis la dernière : on la répète (pas de candidat).
+        assert!(fallbacks(complete_top(97, 1), 100, Some(97), 1).is_empty());
+        // La tête au-delà du créneau, mais l'image du créneau manque (sautée par l'écrivain) :
+        // celles d'avant elle seulement.
+        assert_eq!(fallbacks(complete_top(103, 1), 100, Some(97), 1), vec![99, 98]);
+        // Au départ : quatre au plus.
+        assert_eq!(fallbacks(complete_top(98, 1), 100, None, 1), vec![98, 97, 96, 95]);
+        // Entrelacé : des images entières (premier grain pair).
+        assert_eq!(complete_top(101, 2), Some(100));
+        assert_eq!(complete_top(100, 2), Some(98));
+        assert_eq!(fallbacks(complete_top(101, 2), 104, Some(96), 2), vec![100, 98]);
+        assert_eq!(fallbacks(complete_top(1, 2), 4, None, 2), vec![0]);
+    }
+
+    /// Les files de la carte : une par patte de flux. Avant, 16 au plus par port : un receveur
+    /// complet (vidéo, deux sons, ANC) en prend 4, le cinquième ne s'ouvrait plus.
+    #[test]
+    fn the_card_queues_follow_the_flows() {
+        let flow = |id: &str, dir: Direction, essence: Essence, n: u8| super::super::Flow {
+            id: id.into(),
+            name: id.into(),
+            group: id.split('-').next().unwrap().into(),
+            direction: dir,
+            essence,
+            red: format!("239.1.{n}.1:5004").parse().unwrap(),
+            blue: Some(format!("239.2.{n}.1:5004").parse().unwrap()),
+            ..Default::default()
+        };
+        let mut cfg = HardwareConfig::default();
+        cfg.network.media_mode = MediaMode::Redundant;
+        let mut n = 0u8;
+        for r in 0..8 {
+            for (e, what) in [(Essence::Video, "v"), (Essence::Audio, "a1"), (Essence::Audio, "a2"), (Essence::Data, "anc")] {
+                n += 1;
+                cfg.flows.push(flow(&format!("rx{r}-{what}"), Direction::Input, e, n));
+            }
+        }
+        let need = queue_needs(&cfg);
+        // 2022-7 : chaque patte sur son port.
+        assert_eq!(need, [Queues { tx: 0, rx: 32 }, Queues { tx: 0, rx: 32 }]);
+        let q = queues_for(MediaIo::Dpdk, need[0], None);
+        assert!(q.rx >= 32 + 16 && q.rx <= DPDK_MAX_QUEUES);
+        // Huit receveurs complets ouverts, et encore de la place.
+        let c = port_capacity(Some(q), need[0], None);
+        assert_eq!(c.receivers_left, Some((q.rx - 32) / 4));
+        assert!(!c.restart);
+        // AF_XDP : les canaux de la carte décident (une paire gardée pour l'envoi du système).
+        let x = queues_for(MediaIo::AfXdp, need[0], Some(24));
+        assert_eq!(x, Queues { tx: 23, rx: 24 });
+        let c = port_capacity(Some(x), need[0], None);
+        assert!(c.restart && c.receivers_left == Some(0), "more legs than the card has queues: said, not silent");
+        // La carte qui en a donné moins que demandé : sa limite compte.
+        let c = port_capacity(Some(q), Queues { tx: 0, rx: 20 }, Some(Queues { tx: 0, rx: 24 }));
+        assert_eq!(c.receivers_left, Some(1));
+        // Socket du noyau : pas de plafond de files.
+        assert_eq!(port_capacity(None, need[0], None).receivers_left, None);
+        // Une ANC coupée ne prend pas de file.
+        cfg.flows.iter_mut().filter(|f| f.essence == Essence::Data).for_each(|f| f.unused = true);
+        assert_eq!(queue_needs(&cfg)[0].rx, 24);
     }
 }

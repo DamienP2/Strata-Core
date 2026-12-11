@@ -37,6 +37,9 @@ pub struct WantedOut {
     pub flow: String,
     /// Une paire fill + key (`<carte>/<n du fill>`) : les deux sorties envoient la même image.
     pub pair: Option<String>,
+    /// Les flux son MXL embarqués, dans l'ordre (leurs canaux à la suite) : `<flux>/audio`, ou
+    /// pour un flux ST 2110 reçu (`2110/<vidéo>`) les sons de ce flux (`2110/<son>`).
+    pub sounds: Vec<String>,
 }
 
 /// Les sorties à tenir d'après les réglages et les cartes présentes.
@@ -66,6 +69,7 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
             } else {
                 (k.out_flow(&c.id, i + 1), None)
             };
+            let sounds = cfg.feed_sounds(&flow);
             out.push(WantedOut {
                 card: c.id.clone(),
                 connector: i as u32 + 1,
@@ -74,6 +78,7 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
                 idle,
                 flow,
                 pair,
+                sounds,
             });
         }
     }
@@ -252,8 +257,10 @@ fn pair_grain(pair: &str, period: Duration, head: Option<u64>, interlaced: bool)
 fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
     let id = crate::sources::flow_of(&w.flow);
     let mut follow = strata_mxl::Follow::new(id);
-    // Son son (float32 48 kHz) : embarqué dans la sortie, image par image, calé sur elle.
-    let aid = crate::sources::flow_of(&crate::streams::audio_of(&w.flow));
+    // Son son (float32 48 kHz) : embarqué dans la sortie, image par image, calé sur elle ; un flux
+    // ST 2110 reçu a ses sons à part (deux flux de deux canaux : les canaux 1-2 puis 3-4).
+    let aid: Vec<strata_mxl::Uuid> = w.sounds.iter().map(|s| crate::sources::flow_of(s)).collect();
+    let aid = &aid[..];
     let mut sound = Sound::default();
     let mut out: Option<(decklink_out::Out, Video)> = None;
     let mut last_new = Instant::now() - Duration::from_secs(10);
@@ -361,10 +368,14 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
 
 /// Le son d'une sortie : continu (un nombre fixe d'échantillons par image de la carte), recalé
 /// sur l'instant de l'image quand il s'en écarte de plus d'une image et demie (une image répétée
-/// ne fait pas répéter le son).
+/// ne fait pas répéter le son). Plusieurs flux son (ceux d'un flux ST 2110 reçu) : lus au même
+/// instant, leurs canaux à la suite sur ceux de la carte.
 #[derive(Default)]
 struct Sound {
-    reader: Option<strata_mxl::AudioReader>,
+    /// Un lecteur par flux son (None : son écrivain n'est pas là), et ses canaux (vus en dernier,
+    /// 2 avant : un son absent garde sa place, les suivants ne glissent pas).
+    readers: Vec<Option<strata_mxl::AudioReader>>,
+    widths: Vec<usize>,
     checked: Option<Instant>,
     /// Le prochain échantillon à lire (48 kHz).
     cursor: Option<u64>,
@@ -378,7 +389,7 @@ struct Sound {
 impl Sound {
     /// Prépare le son de la prochaine image (`at` : son instant, s'il y a une image de l'appli) ;
     /// vrai si c'est celui de l'appli (sinon du silence).
-    fn frame(&mut self, mxl: &Mxl, id: strata_mxl::Uuid, v: &Video, at: Option<u64>, channels: usize) -> bool {
+    fn frame(&mut self, mxl: &Mxl, ids: &[strata_mxl::Uuid], v: &Video, at: Option<u64>, channels: usize) -> bool {
         // Combien d'échantillons pour cette image (48 000 × durée).
         self.acc += strata_mxl::AUDIO_RATE as u64 * v.rate.1.max(1) as u64;
         let n = (self.acc / v.rate.0.max(1) as u64) as usize;
@@ -388,19 +399,24 @@ impl Sound {
         if channels == 0 {
             return false;
         }
-        // L'écrivain de l'appli, revu deux fois par seconde.
+        // Les écrivains, revus deux fois par seconde.
+        self.readers.resize_with(ids.len(), || None);
+        self.widths.resize(ids.len(), 2);
         if self.checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             self.checked = Some(Instant::now());
-            if mxl.is_active(id) {
-                if self.reader.as_ref().is_none_or(|r| mxl.stale(id, r.stamp)) {
-                    drop(self.reader.take());
-                    self.reader = mxl.audio_reader(id).ok();
+            for (r, id) in self.readers.iter_mut().zip(ids) {
+                if mxl.is_active(*id) {
+                    if r.as_ref().is_none_or(|x| mxl.stale(*id, x.stamp)) {
+                        drop(r.take());
+                        *r = mxl.audio_reader(*id).ok();
+                    }
+                } else {
+                    *r = None;
                 }
-            } else {
-                self.reader = None;
             }
         }
-        let Some(r) = self.reader.as_ref() else {
+        // Le premier son présent donne l'instant de lecture ; les autres sont lus au même.
+        let Some(r) = self.readers.iter().flatten().next() else {
             self.cursor = None;
             return false;
         };
@@ -425,18 +441,38 @@ impl Sound {
         }
         let Some(c) = self.cursor else { return false };
         self.cursor = Some(c + n as u64);
-        if !r.read_at(c, n, &mut self.read) {
-            return false;
-        }
-        // Les canaux de l'appli rangés dans ceux de la carte (en trop : ignorés ; en moins : silence).
-        let rc = r.channels.max(1);
-        for k in 0..n {
-            for ch in 0..channels.min(rc) {
-                let x = self.read[k * rc + ch].clamp(-1.0, 1.0);
-                self.pcm[k * channels + ch] = (x as f64 * i32::MAX as f64) as i32;
+        // Les canaux de chaque son à la suite dans ceux de la carte (en trop : ignorés ; en moins :
+        // silence) ; un son pas encore là reste muet sans couper les autres.
+        let mut first = 0;
+        let mut heard = false;
+        for (r, w) in self.readers.iter().zip(self.widths.iter_mut()) {
+            if first >= channels {
+                break;
             }
+            let Some(r) = r else {
+                first += *w;
+                continue;
+            };
+            let rc = r.channels.max(1);
+            *w = rc;
+            if r.read_at(c, n, &mut self.read) {
+                heard = true;
+                fill_channels(&self.read, rc, n, &mut self.pcm, channels, first);
+            }
+            first += rc;
         }
-        true
+        heard
+    }
+}
+
+/// `n` instants de `rc` canaux (float) posés sur les canaux `first..` de `pcm` (`channels` canaux
+/// entrelacés, 32 bits), ceux qui dépassent laissés.
+fn fill_channels(read: &[f32], rc: usize, n: usize, pcm: &mut [i32], channels: usize, first: usize) {
+    for k in 0..n {
+        for ch in 0..rc.min(channels.saturating_sub(first)) {
+            let x = read[k * rc + ch].clamp(-1.0, 1.0);
+            pcm[k * channels + first + ch] = (x as f64 * i32::MAX as f64) as i32;
+        }
     }
 }
 
@@ -531,5 +567,45 @@ mod tests {
         assert_eq!(pair_grain("t/3", p, Some(101), true), Some(98));
         assert_eq!(pair_grain("t/5", p, Some(102), true), Some(100));
         assert_eq!(pair_grain("t/7", p, None, false), None);
+    }
+
+    /// Une sortie SDI dont la source est un flux ST 2110 reçu : ses sons (des flux à part,
+    /// `2110/<son>`), pas `2110/<vidéo>/audio` qui n'existe pas ; leurs canaux à la suite.
+    #[test]
+    fn an_sdi_output_of_a_received_2110_flow_has_its_sounds() {
+        use super::super::{Card, Connector, Direction, Essence, Flow};
+        let cards = decklink::group(&decklink::fake_devices(&["duo2".into()]));
+        let ess = |id: &str, essence: Essence| Flow {
+            id: id.into(),
+            name: "CAM".into(),
+            group: "cam".into(),
+            direction: Direction::Input,
+            essence,
+            ..Flow::default()
+        };
+        let connector = |source: &str| Connector { function: Function::Output, source: source.into(), ..Default::default() };
+        let cfg = HardwareConfig {
+            cards: vec![Card {
+                id: cards[0].id.clone(),
+                connectors: vec![connector("2110/cam"), connector("pattern/bars"), connector("")],
+                ..Default::default()
+            }],
+            flows: vec![ess("cam", Essence::Video), ess("cam-audio", Essence::Audio), ess("cam-audio2", Essence::Audio), ess("cam-anc", Essence::Data)],
+            ..Default::default()
+        };
+        let w = wanted(&cfg, &cards, true);
+        assert_eq!(w[0].sounds, ["2110/cam-audio", "2110/cam-audio2"]);
+        assert_eq!(w[1].sounds, ["pattern/bars/audio"]);
+        assert_eq!(w[2].sounds, [format!("sdi-out/{}/3/audio", cards[0].id)]);
+        // Deux sons stéréo sur 8 canaux : 1-2 puis 3-4, le reste muet.
+        let mut pcm = vec![0i32; 2 * 8];
+        fill_channels(&[0.5, -0.5, 0.5, -0.5], 2, 2, &mut pcm, 8, 0);
+        fill_channels(&[0.25, 1.0, 0.25, 1.0], 2, 2, &mut pcm, 8, 2);
+        let half = (0.5f64 * i32::MAX as f64) as i32;
+        assert_eq!(&pcm[..8], &[half, -half, half / 2, i32::MAX, 0, 0, 0, 0]);
+        // Plus de canaux que la carte : ceux de trop laissés.
+        let mut two = vec![0i32; 2];
+        fill_channels(&[0.5, 0.5], 2, 1, &mut two, 2, 1);
+        assert_eq!(two, [0, half]);
     }
 }

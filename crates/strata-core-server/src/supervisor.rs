@@ -3,8 +3,10 @@
 //! marche), l'arrête quand on la désactive (SIGTERM à son groupe de processus, SIGKILL après 10 s),
 //! et garde ses dernières lignes de journal.
 //!
-//! Ici, les applis sont des processus enfants du Core : elles s'arrêtent avec lui. L'installateur en
-//! fera des services systemd (`strata-app@<id>`), qui survivent à un redémarrage du Core (mise à jour).
+//! Ici, les applis sont des processus enfants du Core : elles s'arrêtent avec lui (SIGTERM si le Core
+//! meurt, `PR_SET_PDEATHSIG`). Ce qu'une appli lance hors de son groupe (un navigateur, Xvfb dans
+//! leur propre groupe) est retrouvé par son environnement (`STRATA_APP_DATA`, hérité) et arrêté
+//! avec elle ; au démarrage du Core, ce qu'a laissé une exécution précédente (tuée net) aussi.
 use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
@@ -188,6 +190,12 @@ impl Supervisor {
         start_now(id, &w, launch).await;
     }
 
+    /// Arrête l'appli et oublie son journal (désinstallée).
+    pub async fn forget(&self, id: &str) {
+        self.stop(id).await;
+        self.apps.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    }
+
     /// Arrête tout (à l'arrêt du Core).
     pub async fn stop_all(&self) {
         let ids: Vec<String> = self.apps.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
@@ -236,9 +244,18 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
         // l'exec : une appli les garderait après l'arrêt du Core, et le port resterait pris).
         // CLOSE_RANGE_CLOEXEC : marqués, pas fermés, la remontée d'erreur d'exec reste intacte.
         #[cfg(target_os = "linux")]
-        // SAFETY: only an async-signal-safe syscall between fork and exec.
+        let core = std::process::id() as libc::pid_t;
+        #[cfg(target_os = "linux")]
+        // SAFETY: only async-signal-safe syscalls between fork and exec.
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
+                // Le Core meurt (tué net, planté) : l'appli reçoit SIGTERM et s'arrête proprement.
+                // Le signal suit le fil qui la lance : un fil de travail de tokio, qui vit autant
+                // que le Core. Le Core déjà parti avant cette ligne : elle ne démarre pas.
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                if libc::getppid() != core {
+                    libc::_exit(1);
+                }
                 const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
                 let _ = libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, CLOSE_RANGE_CLOEXEC);
                 // Sous le Core : ce qui reçoit les sources et tient l'antenne (les fils du Core, ses
@@ -283,6 +300,10 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 };
                 let Some(r) = exit else {
                     terminate(&mut child, pid).await;
+                    // Ce qui a quitté son groupe (un navigateur, Xvfb) part aussi.
+                    if let Some(mark) = marker(&l) {
+                        sweep(&mark, Duration::from_secs(2)).await;
+                    }
                     w.line("core", "stopped");
                     tracing::info!("{id} stopped");
                     w.set(RunState::Stopped, None);
@@ -296,6 +317,10 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                     unsafe {
                         libc::kill(-(pid as i32), libc::SIGKILL);
                     }
+                }
+                // Et ce qui a quitté son groupe.
+                if let Some(mark) = marker(&l) {
+                    sweep(&mark, Duration::ZERO).await;
                 }
                 let how = match r {
                     Ok(st) => describe(st),
@@ -375,6 +400,74 @@ async fn terminate(child: &mut Child, pid: Option<u32>) {
     let _ = child.kill().await;
 }
 
+/// Ce qui marque les processus d'une appli, enfants compris (ils héritent de son environnement) :
+/// sa variable `STRATA_APP_DATA` (son dossier de données, propre à ce Core et à cette appli).
+fn marker(l: &Launch) -> Option<String> {
+    l.env.iter().find(|(k, _)| k == "STRATA_APP_DATA").map(|(k, v)| format!("{k}={v}"))
+}
+
+/// Les processus (de ce compte : les autres ne se lisent pas) dont l'environnement a une entrée qui
+/// commence par `prefix`.
+#[cfg(target_os = "linux")]
+fn marked(prefix: &str) -> Vec<libc::pid_t> {
+    let me = std::process::id() as libc::pid_t;
+    let mut out = Vec::new();
+    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<libc::pid_t>().ok()) else { continue };
+        if pid == me {
+            continue;
+        }
+        let Ok(env) = std::fs::read(format!("/proc/{pid}/environ")) else { continue };
+        if env.split(|b| *b == 0).any(|v| v.starts_with(prefix.as_bytes())) {
+            out.push(pid);
+        }
+    }
+    out
+}
+
+/// Arrête les processus marqués `prefix` : SIGTERM, puis SIGKILL à ceux qui restent après `grace`.
+/// Rend combien il y en avait.
+#[cfg(target_os = "linux")]
+async fn sweep(prefix: &str, grace: Duration) -> usize {
+    let found = marked(prefix);
+    if found.is_empty() {
+        return 0;
+    }
+    let signal = |sig| {
+        for pid in marked(prefix) {
+            // SAFETY: un signal à un processus de ce compte lancé pour une appli.
+            unsafe {
+                libc::kill(pid, sig);
+            }
+        }
+    };
+    if !grace.is_zero() {
+        signal(libc::SIGTERM);
+        let started = Instant::now();
+        while started.elapsed() < grace && !marked(prefix).is_empty() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    signal(libc::SIGKILL);
+    found.len()
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn sweep(_prefix: &str, _grace: Duration) -> usize {
+    0
+}
+
+/// Au démarrage du Core : les processus des applis laissés par une exécution précédente (tuée net,
+/// sans systemd pour finir le travail) — une appli, ses ffmpeg, son navigateur — sont arrêtés
+/// avant que les applis soient relancées (ils tiendraient leurs ports, leurs fichiers, leur mémoire).
+pub async fn reap_orphans(data_dir: &std::path::Path) {
+    let prefix = format!("STRATA_APP_DATA={}/", data_dir.join("app-data").display());
+    let n = sweep(&prefix, Duration::from_secs(3)).await;
+    if n > 0 {
+        tracing::warn!("{n} app process(es) left by the previous run stopped");
+    }
+}
+
 async fn pipe(id: String, w: Arc<Watch>, from: impl AsyncRead + Unpin, src: &'static str) {
     let mut lines = BufReader::new(from).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -432,6 +525,38 @@ mod tests {
         assert!(s.log("crash").iter().any(|l| l.text.starts_with("exited (code 3)")));
         s.stop("crash").await;
         assert_eq!(s.status("crash").state, RunState::Stopped);
+    }
+
+    /// Arrêtée : son groupe (ses enfants) part avec elle, et ce qui l'a quitté (`setsid`) aussi.
+    #[tokio::test]
+    async fn stop_takes_the_children() {
+        let dir = std::env::temp_dir().join(format!("strata-sup-{}", std::process::id()));
+        let mark = dir.join("app-data").join("kids");
+        let mut l = sh("sleep 30 & echo kid $!; setsid sleep 30 & echo away $!; exec sleep 30");
+        l.env.push(("STRATA_APP_DATA".into(), mark.display().to_string()));
+        let s = Supervisor::default();
+        s.start("kids", l).await;
+        let pid_of = |tag: &str| s.log("kids").iter().find_map(|l| l.text.strip_prefix(&format!("{tag} ")).and_then(|p| p.parse::<i32>().ok()));
+        until(|| pid_of("kid").is_some() && pid_of("away").is_some()).await;
+        let (kid, away) = (pid_of("kid").unwrap(), pid_of("away").unwrap());
+        // Le `setsid` a eu le temps de s'exécuter.
+        until(|| marked(&format!("STRATA_APP_DATA={}", mark.display())).len() >= 3).await;
+        s.stop("kids").await;
+        // Ni l'un ni l'autre ne tourne encore (zombies attendus par personne : morts aussi).
+        let alive =
+            |pid: i32| std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|st| !st.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z')));
+        until(|| !alive(kid) && !alive(away)).await;
+        assert!(marked(&format!("STRATA_APP_DATA={}", mark.display())).is_empty());
+        // Les orphelins d'une exécution précédente.
+        let mut orphan = std::process::Command::new("/bin/sh")
+            .args(["-c", "exec sleep 30"])
+            .env("STRATA_APP_DATA", dir.join("app-data").join("old").display().to_string())
+            .spawn()
+            .unwrap();
+        until(|| !marked(&format!("STRATA_APP_DATA={}/", dir.join("app-data").display())).is_empty()).await;
+        reap_orphans(&dir).await;
+        assert!(orphan.wait().is_ok());
+        assert!(marked(&format!("STRATA_APP_DATA={}/", dir.join("app-data").display())).is_empty());
     }
 
     #[tokio::test]

@@ -12,7 +12,15 @@ fn main() -> Result<(), String> {
     let iface = a.next().unwrap_or("lo".into());
     let ip: Ipv4Addr = a.next().unwrap_or("127.0.0.1".into()).parse().map_err(|e| format!("{e}"))?;
     println!("libmtl: {}", load()?.display());
-    let port = Port { name: format!("kernel:{iface}"), pmd: Pmd::Kernel, ip, mask: Ipv4Addr::new(255, 0, 0, 0), gateway: Ipv4Addr::UNSPECIFIED };
+    let port = Port {
+        name: format!("kernel:{iface}"),
+        pmd: Pmd::Kernel,
+        ip,
+        mask: Ipv4Addr::new(255, 0, 0, 0),
+        gateway: Ipv4Addr::UNSPECIFIED,
+        tx_queues: 0,
+        rx_queues: 0,
+    };
     let mtl = Mtl::open(&[port], 37, None)?;
     // Facultatifs : l'adresse du flux (multicast) et 720p50 au lieu de 1080p25.
     let dst: Ipv4Addr = a.next().map(|s| s.parse().map_err(|e| format!("{e}"))).transpose()?.unwrap_or(ip);

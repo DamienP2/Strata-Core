@@ -921,6 +921,7 @@ function rate(mbps: number): string {
 
 /** La charge d'un port média : reçu et envoyé (part du lien), la place restante au format maison. */
 function PortLoadTile({ p, cap, span = 1 }: { p: Capacity['ports'][number]; cap: Capacity; span?: number }) {
+  const q = p.queues;
   const margin = Math.round(cap.headroom * 100);
   const house = cap.formats.find((f) => f.name === cap.house) ?? cap.formats[0];
   const gauge = (dir: 'rx' | 'tx') => {
@@ -953,6 +954,16 @@ function PortLoadTile({ p, cap, span = 1 }: { p: Capacity['ports'][number]; cap:
           <span className="st-mono">{t('{rx} received · {tx} sent', { rx: String(house.rx), tx: String(house.tx) })}</span>
         </div>
       )}
+      {q?.open && (
+        <div className="core-port-foot" title={q.card ? t('The card gives at most {rx} receive and {tx} send queues', { rx: String(q.card.rx), tx: String(q.card.tx) }) : undefined}>
+          <span className="st-muted">{t('Card queues')}</span>
+          <span className="core-port-queues st-mono">
+            <span>{t('{used}/{open} received · {left} more receivers', { used: String(q.needed.rx), open: String(q.open.rx), left: String(q.receiversLeft ?? 0) })}</span>
+            <span>{t('{used}/{open} sent · {left} more senders', { used: String(q.needed.tx), open: String(q.open.tx), left: String(q.sendersLeft ?? 0) })}</span>
+          </span>
+        </div>
+      )}
+      {q?.restart && <State tone="warn">{t('Restart Strata Core to open more card queues')}</State>}
     </Tile>
   );
 }

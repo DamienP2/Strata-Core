@@ -179,9 +179,16 @@ pub(crate) fn ends(cfg: &HardwareConfig, node: Uuid) -> Vec<End> {
     let ips = cfg.media_ips();
     cfg.flows
         .iter()
+        // Une ANC coupée d'un flux envoyé n'existe pas pour les autres appareils.
+        .filter(|f| !f.unused)
         .map(|f| {
             let sender = f.direction == Direction::Output;
             let ifaces = match r.media_mode {
+                // Envoyé : sur ses réseaux (A, B ou les deux), chacun par son port.
+                _ if sender => {
+                    let leg = |p: usize| if p == 1 { (r.media2.clone(), ips[1]) } else { (r.media1.clone(), ips[0]) };
+                    f.ports(r.media_mode).into_iter().map(leg).collect()
+                }
                 MediaMode::Redundant => {
                     // Un récepteur sait toujours écouter les deux réseaux, s'il y a deux ports.
                     let two = if sender { f.blue.is_some() } else { !r.media2.is_empty() };
@@ -791,5 +798,47 @@ mod tests {
         assert_eq!(parse_ts("1:1000000000"), None);
         assert_eq!(ts(Duration::new(5, 7)), "5:7");
         assert_eq!(clock_id("ac1f6b.fffe.0a0b0c").unwrap().join("-"), "ac-1f-6b-ff-fe-0a-0b-0c");
+    }
+
+    #[test]
+    fn a_sender_is_on_the_networks_it_chose() {
+        use crate::hardware::{Direction, Essence, MediaIo, MediaMode, NetworkRoles};
+        let out = |id: &str, red: &str, blue: Option<&str>, port: u8| Flow {
+            id: id.into(),
+            name: id.into(),
+            direction: Direction::Output,
+            essence: Essence::Video,
+            red: red.parse().unwrap(),
+            blue: blue.map(|b| b.parse().unwrap()),
+            port,
+            enabled: true,
+            ..Flow::default()
+        };
+        let cfg = HardwareConfig {
+            network: NetworkRoles {
+                media1: "a0".into(),
+                media2: "b0".into(),
+                media1_address: "10.1.0.5/24".into(),
+                media2_address: "10.2.0.5/24".into(),
+                media_io: MediaIo::Dpdk,
+                media_mode: MediaMode::Redundant,
+                ..NetworkRoles::default()
+            },
+            flows: vec![
+                out("ab", "239.1.0.1:5004", Some("239.2.0.1:5004"), 1),
+                out("a", "239.1.0.2:5004", None, 1),
+                out("b", "239.2.0.3:5004", None, 2),
+                Flow { essence: Essence::Data, unused: true, ..out("anc", "239.1.0.4:5004", None, 1) },
+            ],
+            ..HardwareConfig::default()
+        };
+        let ends = ends(&cfg, Uuid::nil());
+        let legs = |id: &str| ends.iter().find(|e| e.flow.id == id).map(|e| e.ifaces.iter().map(|i| i.0.as_str()).collect::<Vec<_>>());
+        assert_eq!(legs("ab").unwrap(), ["a0", "b0"]);
+        assert_eq!(legs("a").unwrap(), ["a0"]);
+        assert_eq!(legs("b").unwrap(), ["b0"]);
+        assert_eq!(ends.iter().find(|e| e.flow.id == "b").unwrap().ifaces[0].1, Some("10.2.0.5".parse().unwrap()));
+        // Une ANC coupée n'est pas annoncée.
+        assert!(legs("anc").is_none());
     }
 }

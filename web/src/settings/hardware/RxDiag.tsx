@@ -4,6 +4,7 @@
 import { useRef } from 'react';
 import { Activity, CircleAlert, CircleCheck, TriangleAlert } from 'lucide-react';
 import { Modal, t, tn } from '@strata/ui';
+import { friendly } from '../../errors';
 import type { Capacity, Flow } from './store';
 
 interface RxIo {
@@ -111,7 +112,7 @@ export function RxDiag({ name, items, redundant, house, flows, clock, cap, onClo
       findings.push({ tone: 'bad', text: t('{what}: not opened', { what: label }) });
       continue;
     }
-    if (io.error) findings.push({ tone: 'bad', text: `${label} : ${io.error}` });
+    if (io.error) findings.push({ tone: 'bad', text: `${label} : ${friendly(io.error)}` });
     for (let i = 0; i < nLegs; i++) {
       const pps = rate(flow.id, (x) => num(x.legs[i]?.packets));
       if (pps === 0 || (pps == null && num(io.legs[i]?.packets) === 0))

@@ -93,6 +93,8 @@ pub struct PortLoad {
     pub free: Option<Both>,
     /// Le plus chargé des deux sens, en % de la vitesse du lien.
     pub percent: Option<f64>,
+    /// Les files de la carte ouvertes par MTL, et les flux qui tiennent encore.
+    pub queues: Option<super::st2110io::PortCapacity>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -172,6 +174,7 @@ pub fn evaluate(s: &AppState) -> Capacity {
     let redundant = r.media_mode == MediaMode::Redundant;
     let nics = net::nics();
     let mtl = if r.media_io == MediaIo::Dpdk { s.st2110.port_stats() } else { Vec::new() };
+    let queues = s.st2110.capacity(&cfg);
     let mut ports = Vec::new();
     for (i, iface) in [&r.media1, &r.media2].into_iter().enumerate() {
         if iface.is_empty() {
@@ -201,8 +204,8 @@ pub fn evaluate(s: &AppState) -> Capacity {
         let rate = s.port_meter.rate(iface, counters);
         // Les flux réglés et actifs qui passent par ce port.
         let mut planned = Both::default();
-        for f in cfg.flows.iter().filter(|f| f.enabled) {
-            let here = if redundant { i == 0 || f.blue.is_some() } else { (f.port.clamp(1, 2) - 1) as usize == i };
+        for f in cfg.flows.iter().filter(|f| f.enabled && !f.unused) {
+            let here = f.ports(cfg.network.media_mode).contains(&i);
             if !here {
                 continue;
             }
@@ -230,6 +233,7 @@ pub fn evaluate(s: &AppState) -> Capacity {
             used,
             free,
             percent,
+            queues: queues.get(ports.len()).cloned(),
         });
     }
     let formats = room(redundant, &ports);

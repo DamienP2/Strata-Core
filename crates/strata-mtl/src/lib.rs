@@ -28,6 +28,8 @@ mod ffi {
         pub ip: [u8; 4],
         pub mask: [u8; 4],
         pub gateway: [u8; 4],
+        pub tx_queues: u16,
+        pub rx_queues: u16,
     }
 
     #[repr(C)]
@@ -106,6 +108,7 @@ mod ffi {
         pub fn smtl_tx_get(tx: *mut c_void, out: *mut Frame) -> c_int;
         pub fn smtl_tx_put(tx: *mut c_void, frame: *mut c_void, second_field: c_int, tai_ns: u64) -> c_int;
         pub fn smtl_tx_close(tx: *mut c_void);
+        pub fn smtl_tx_stats(tx: *mut c_void, out: *mut u64, pacing: *mut f64) -> c_int;
         pub fn smtl_has_st22p() -> c_int;
         pub fn smtl22_rx_open(
             h: *mut c_void,
@@ -241,6 +244,10 @@ pub struct Port {
     pub ip: Ipv4Addr,
     pub mask: Ipv4Addr,
     pub gateway: Ipv4Addr,
+    /// Les files de la carte à ouvrir pour les flux envoyés et reçus (une par patte de flux, en
+    /// DPDK et AF_XDP) ; 0 : 16. MTL les ouvre au départ, il n'en ajoute plus ensuite.
+    pub tx_queues: u16,
+    pub rx_queues: u16,
 }
 
 /// Une vidéo : taille de l'image entière, cadence en images par seconde, entrelacée ou non.
@@ -419,7 +426,15 @@ impl Mtl {
                     for (d, s) in name.iter_mut().zip(p.name.bytes().take(63)) {
                         *d = s as c_char;
                     }
-                    ffi::Port { name, pmd: p.pmd as c_int, ip: p.ip.octets(), mask: p.mask.octets(), gateway: p.gateway.octets() }
+                    ffi::Port {
+                        name,
+                        pmd: p.pmd as c_int,
+                        ip: p.ip.octets(),
+                        mask: p.mask.octets(),
+                        gateway: p.gateway.octets(),
+                        tx_queues: p.tx_queues,
+                        rx_queues: p.rx_queues,
+                    }
                 })
                 .collect();
             let lc = lcores.map(|l| CString::new(l).unwrap_or_default());
@@ -1347,11 +1362,69 @@ impl Drop for Tx22 {
 /// Un émetteur vidéo, 2110-20 ou 2110-22 : une image v210 à remplir, puis envoyée.
 pub trait VideoTx: Send {
     fn next_frame(&mut self) -> Option<Frame<'_>>;
+    /// Les compteurs de MTL pour cet émetteur (None : pas donnés).
+    fn counters(&self) -> Option<TxStats> {
+        None
+    }
+}
+
+/// Les compteurs d'un émetteur vidéo vus par MTL, et son cadencement (ST 2110-21).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TxStats {
+    /// Images (trames) parties en entier.
+    pub sent: u64,
+    /// Jetées : arrivées à MTL plus d'une image après leur instant.
+    pub dropped: u64,
+    /// Époques passées sans image (l'émetteur en retard), puis en avance.
+    pub epoch_drop: u64,
+    pub epoch_onward: u64,
+    /// Instants donnés refusés (passés ou trop loin).
+    pub bad_timestamp: u64,
+    pub epoch_mismatch: u64,
+    /// Premier paquet parti hors de son TRoffset.
+    pub troffset_mismatch: u64,
+    pub first_fields: u64,
+    pub second_fields: u64,
+    /// Images plus longues que leur durée.
+    pub too_long: u64,
+    /// TRoffset et TRS (µs), VRX (paquets) : le cadencement calculé par MTL.
+    pub troffset_us: f64,
+    pub trs_us: f64,
+    pub vrx: u32,
 }
 
 impl VideoTx for Tx {
     fn next_frame(&mut self) -> Option<Frame<'_>> {
         self.frame()
+    }
+
+    fn counters(&self) -> Option<TxStats> {
+        #[cfg(mtl_shim)]
+        {
+            let mut o = [0u64; 10];
+            let mut p = [0f64; 3];
+            // SAFETY: open session; `o` and `p` hold what the shim writes.
+            if unsafe { ffi::smtl_tx_stats(self.h, o.as_mut_ptr(), p.as_mut_ptr()) } != 0 {
+                return None;
+            }
+            Some(TxStats {
+                sent: o[0],
+                dropped: o[1],
+                epoch_drop: o[2],
+                epoch_onward: o[3],
+                bad_timestamp: o[4],
+                epoch_mismatch: o[5],
+                troffset_mismatch: o[6],
+                first_fields: o[7],
+                second_fields: o[8],
+                too_long: o[9],
+                troffset_us: p[0] / 1000.0,
+                trs_us: p[1] / 1000.0,
+                vrx: p[2] as u32,
+            })
+        }
+        #[cfg(not(mtl_shim))]
+        None
     }
 }
 

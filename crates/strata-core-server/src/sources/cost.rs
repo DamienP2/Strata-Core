@@ -88,6 +88,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            app: None,
         }
     }
 

@@ -130,6 +130,9 @@ pub struct Wanted {
     pub out: NdiOutput,
     /// Le format du noir quand rien n'arrive (le noir d'attente, en attendant le flux de l'appli).
     pub idle: Video,
+    /// Le flux son MXL envoyé avec l'image : `<flux>/audio`, ou le premier son d'un flux ST 2110
+    /// reçu (`2110/<son>`).
+    pub sound: String,
 }
 
 /// Les destinations à tenir d'après les réglages.
@@ -137,7 +140,15 @@ pub fn wanted(cfg: &super::HardwareConfig) -> Vec<Wanted> {
     let idle = cfg.idle_video();
     // Une destination réglée dans le Core sans rien à envoyer attend qu'une appli la lance
     // (Restream : « Go live ») : elle n'envoie pas de noir en attendant.
-    cfg.ndi_outputs.iter().filter(|o| o.enabled && (o.app.is_some() || !o.source.trim().is_empty())).map(|o| Wanted { out: o.clone(), idle }).collect()
+    cfg.ndi_outputs
+        .iter()
+        .filter(|o| o.enabled && (o.app.is_some() || !o.source.trim().is_empty()))
+        .map(|o| {
+            let flow = o.flow();
+            let sound = cfg.feed_sounds(&flow).into_iter().next().unwrap_or_else(|| crate::streams::audio_of(&flow));
+            Wanted { out: o.clone(), idle, sound }
+        })
+        .collect()
 }
 
 struct Running {
@@ -277,7 +288,7 @@ type Setter<'a> = &'a dyn Fn(&dyn Fn(&mut Status));
 /// Envoie jusqu'à l'arrêt, en suivant le format de la source (le noir au format maison).
 fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Setter) {
     let flow = w.out.flow();
-    let (vid, aid) = (strata_mxl::flow_id(&flow), strata_mxl::flow_id(&crate::streams::audio_of(&flow)));
+    let (vid, aid) = (strata_mxl::flow_id(&flow), strata_mxl::flow_id(&w.sound));
     let mut reader: Option<strata_mxl::VideoReader> = None;
     let mut areader: Option<strata_mxl::AudioReader> = None;
     // La key (alpha) : lue au même grain que l'image.

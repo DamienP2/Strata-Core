@@ -753,6 +753,11 @@ struct RemoveQuery {
 
 async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Query(q): Query<RemoveQuery>) -> ApiResult<StatusCode> {
     require(me.admin)?;
+    // Désactivée : son processus (et ses enfants), s'il tourne encore, est arrêté avant que son
+    // dossier parte.
+    if s.apps.get(&id).is_some_and(|a| !a.active) {
+        s.supervisor.forget(&id).await;
+    }
     let s2 = s.clone();
     let id2 = id.clone();
     let app =

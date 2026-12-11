@@ -42,6 +42,7 @@ interface Now {
   memTotal: number;
   memAvailable: number;
   memCache: number;
+  memHuge?: number;
   swapUsed: number;
   swapTotal: number;
   disks: { mount: string; fs: string; total: number; free: number; data: boolean }[];
@@ -184,6 +185,7 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
         lines={[
           [t('Available'), formatBytes(now.memAvailable)],
           [t('Cache'), formatBytes(now.memCache)],
+          ...(now.memHuge ? [[t('Hugepages'), formatBytes(now.memHuge)] as [string, string]] : []),
           [t('Swap'), now.swapTotal ? `${formatBytes(now.swapUsed)} / ${formatBytes(now.swapTotal)}` : '—'],
         ]}
         spark={spark(

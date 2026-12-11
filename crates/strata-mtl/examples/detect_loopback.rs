@@ -12,7 +12,8 @@ use strata_mtl::{load, Leg, Mtl, Pmd, Port, Video};
 fn main() -> Result<(), String> {
     println!("libmtl: {}", load()?.display());
     let ip = Ipv4Addr::LOCALHOST;
-    let port = Port { name: "kernel:lo".into(), pmd: Pmd::Kernel, ip, mask: Ipv4Addr::new(255, 0, 0, 0), gateway: Ipv4Addr::UNSPECIFIED };
+    let port =
+        Port { name: "kernel:lo".into(), pmd: Pmd::Kernel, ip, mask: Ipv4Addr::new(255, 0, 0, 0), gateway: Ipv4Addr::UNSPECIFIED, tx_queues: 0, rx_queues: 0 };
     let mtl = Mtl::open(&[port], 37, None)?;
     let formats = [
         Video { width: 1920, height: 1080, rate: (25, 1), interlaced: false },

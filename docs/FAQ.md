@@ -13,6 +13,8 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 - [PTP : pertes de paquets au démarrage](#ptp--pertes-de-paquets-au-démarrage)
   - [PTP seul : le NTP ne règle plus l'heure](#ptp-seul--le-ntp-ne-règle-plus-lheure)
   - [Le 2110 coupe toutes les 10 à 12 secondes pendant la stabilisation](#le-2110-coupe-toutes-les-10-à-12-secondes-pendant-la-stabilisation)
+- [ST 2110 : l'image envoyée saute sur le récepteur](#st-2110--limage-envoyée-saute-sur-le-récepteur)
+  - [Combien de flux reçus tient une carte ?](#combien-de-flux-reçus-tient-une-carte-)
 - [Machine virtuelle : AVX2 absent](#machine-virtuelle--avx2-absent)
 - [Plugins : dépôt GitHub privé](#plugins--dépôt-github-privé)
 - [Probe : erreurs TR 101 290 sur un flux UDP](#probe--erreurs-tr-101-290-sur-un-flux-udp)
@@ -179,6 +181,55 @@ PTP: chrony restarted`). Pour vérifier en SSH :
 chronyc tracking | grep "System time"   # au-delà d'une seconde : chrony fait glisser l'heure
 journalctl -u strata-core -b | grep "away from PTP"
 ```
+
+## ST 2110 : l'image envoyée saute sur le récepteur
+
+Un flux envoyé par le Core part à cadence fixe, sur la grille du PTP : chaque image a son créneau
+(l'époque de MTL), l'horodatage RTP est celui de ce créneau, et il avance toujours du même pas. Si la
+source (l'appli, ou le flux du serveur réglé) n'a pas d'image à temps, la dernière image est répétée
+à son créneau ; jamais de rattrapage en rafale. Le SDP annonce ce que MTL envoie (`PM=2110BPM`,
+`RANGE=NARROW`, `TP=2110TPN` par défaut).
+
+Pour un récepteur exigeant (mélangeur 2110…), préférez le mode **DPDK** : le cadencement y est fait
+par la carte (étroit, « N »). En **Noyau** et **AF_XDP**, il est fait par le logiciel, et des
+paquets peuvent partir groupés (la fenêtre du sender le rappelle).
+
+Les compteurs de chaque flux envoyé, dans la fenêtre du sender (Retards, Sautés, Recalages ;
+TRoffset, TRS, VRX, Jetées, Époque, Refusées pour la vidéo) et dans `/api/hardware/flows` (connecté
+en administrateur, champ `io` de chaque flux) :
+
+| Compteur | Monte quand |
+|---|---|
+| `sourceLate` | la source n'avait pas d'image à temps : la précédente est répétée (côté source, pas émission) |
+| `missedSlots` | le Core a raté des créneaux (processeur trop chargé) : rien n'est rattrapé |
+| `resyncs` | l'heure a sauté de plus d'une seconde (PTP recalé, chrony) |
+| `mtlTx.dropped`, `mtlTx.epochDrop`, `mtlTx.epochOnward` | MTL a reçu une image trop tard (jetée, ou envoyée en retard) |
+| `mtlTx.badTimestamp`, `mtlTx.troffsetMismatch` | horodatage refusé par MTL, départ décalé du TRoffset |
+
+`mtlTx.troffsetUs`, `mtlTx.trsUs` et `mtlTx.vrx` donnent le cadencement appliqué (ST 2110-21). En
+marche normale, seuls `sent` et, si la source hésite, `sourceLate` montent.
+
+Pour mesurer sur le réseau, capturez le flux (en Noyau ou AF_XDP sur le port média ; en DPDK, le
+port quitte le noyau : capturez sur un port miroir du switch) :
+
+```bash
+sudo tcpdump -i <port média> -j adapter_unsynced --time-stamp-precision=nano -c 200000 -w tx.pcap dst host 239.x.y.z
+tshark -r tx.pcap -d udp.port==5004,rtp -T fields -e frame.time_epoch -e rtp.timestamp -e rtp.marker > tx.txt
+```
+
+L'horodatage RTP doit avancer d'un pas fixe à chaque image (90 kHz / cadence : 3 600 en 25p, 1 800
+par trame en 1080i50), sans retour en arrière ni saut ; entre deux paquets marqués (fin d'image),
+l'écart doit être une période d'image, régulier. Pour la conformité ST 2110-21 (N / NL / W, VRX,
+CMAX), passez la capture dans EBU LIST.
+
+### Combien de flux reçus tient une carte ?
+
+Chaque patte d'un flux prend une file de la carte réseau : un flux reçu complet (vidéo, deux sons,
+ANC) en 2022-7 prend 4 files par port. En DPDK, MTL ouvre ses files au démarrage, selon les flux
+réglés (jusqu'à 64 par port, moins si la carte en a moins) ; en AF_XDP, autant que la carte a de
+canaux (`ethtool -l <port>`). *Réseau › ST 2110* montre, par port, les files prises et ouvertes et
+combien de flux complets tiennent encore. Un flux ajouté au-delà le dit (redémarrer le Core pour
+ouvrir plus de files) ; si c'est la carte qui n'en donne pas plus, la page le dit aussi.
 
 ## Machine virtuelle : AVX2 absent
 
