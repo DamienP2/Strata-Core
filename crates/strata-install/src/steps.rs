@@ -665,9 +665,31 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     }
     ctx.write(paths::SYSCTL, SYSCTL_CONF, 0o644)?;
     let _ = ctx.run("sysctl", &["-q", "-p", &ctx.p(paths::SYSCTL).display().to_string()]);
+    no_irdma(ctx)?;
     ctx.run("systemctl", &["daemon-reload"])?;
-    Ok(format!("service, ptp4l, ST 2110, polkit, tampons réseau{warn}"))
+    Ok(format!("service, ptp4l, ST 2110, polkit, tampons réseau, sans RDMA{warn}"))
 }
+
+/// Le RDMA d'Intel (`irdma`, chargé avec les pilotes ice et i40e) : Strata ne s'en sert pas, et il
+/// réserve à son chargement plusieurs Go de mémoire par port (jamais rendus). Écarté au démarrage
+/// (aussi dans l'initramfs, qui charge les pilotes réseau), et déchargé tout de suite s'il ne sert
+/// à rien d'autre.
+fn no_irdma(ctx: &Ctx) -> Result<(), String> {
+    let changed = std::fs::read_to_string(ctx.p(paths::NO_IRDMA)).ok().as_deref() != Some(NO_IRDMA_CONF);
+    if changed {
+        ctx.write(paths::NO_IRDMA, NO_IRDMA_CONF, 0o644)?;
+        // Long (plusieurs dizaines de secondes) : seulement quand le fichier change.
+        if let Err(e) = ctx.run("update-initramfs", &["-u"]) {
+            ctx.log(&format!("warning: update-initramfs: {e}"));
+        }
+    }
+    // Pas chargé, ou utilisé (RDMA voulu par ailleurs) : rien à faire, sans erreur.
+    let _ = ctx.run("modprobe", &["-r", "irdma"]);
+    Ok(())
+}
+
+const NO_IRDMA_CONF: &str = "# Strata : le RDMA d'Intel n'est pas utilisé, et réserve plusieurs Go de mémoire par port.\n\
+blacklist irdma\n";
 
 /// L'option de chronyd qui lui fait lire le fichier principal de Strata.
 const CHRONY_MAIN_OPT: &str = " -f /etc/chrony/strata-main.conf";
@@ -1073,6 +1095,10 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     paths::SYSCTL,
                 ] {
                     let _ = std::fs::remove_file(ctx.p(f));
+                }
+                // Le RDMA d'Intel de nouveau permis (au prochain démarrage).
+                if std::fs::remove_file(ctx.p(paths::NO_IRDMA)).is_ok() {
+                    let _ = ctx.run("update-initramfs", &["-u"]);
                 }
                 // Les adresses réglées par Strata : les interfaces reviennent à la configuration d'Ubuntu.
                 if let Ok(d) = std::fs::read_dir(ctx.p("/etc/systemd/network")) {

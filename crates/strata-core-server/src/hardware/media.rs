@@ -63,28 +63,32 @@ fn outcome_path() -> PathBuf {
 
 /// Ce qu'il faut d'après les réglages (rien en mode « Off »).
 ///
-/// Tous les flux déclarés comptent, branchés ou non : une route NMOS ne fait que brancher ou
-/// débrancher un flux, et ne doit jamais attendre que le système réserve ou rende de la mémoire
-/// (le service root relancé : plusieurs secondes, pendant que la route attend).
+/// Les hugepages suivent les flux en marche (`enabled`) : réservées avant que MTL les ouvre, et
+/// rendues au système quand aucun ne tourne plus (des Go qui, sinon, ne servent à rien ni à
+/// personne). Un flux branché (une route NMOS) attend alors que le service root les réserve
+/// (quelques secondes). Les ports DPDK, eux, suivent les flux déclarés : un port ne quitte pas
+/// vfio pendant que MTL le tient.
 pub fn wanted(cfg: &HardwareConfig) -> Wanted {
     let r = &cfg.network;
-    let video: Vec<_> = cfg.flows.iter().filter(|f| f.essence == Essence::Video).collect();
-    // Le son et les données : peu de mémoire, la base y suffit.
-    let audio = cfg.flows.iter().any(|f| f.essence != Essence::Video);
-    if r.media_io == MediaIo::Off || (video.is_empty() && !audio) {
+    if r.media_io == MediaIo::Off || cfg.flows.is_empty() {
         return Wanted::default();
     }
-    // 2 Go de base (le son y tient), et par flux vidéo : 512 Mo en HD, 2 Go en UHD.
-    let mut pages = 1024;
-    for f in &video {
+    let on: Vec<_> = cfg.flows.iter().filter(|f| f.enabled).collect();
+    // 2 Go de base (le son et les données y tiennent), et par flux vidéo : 512 Mo en HD, 2 Go en
+    // UHD ; rien sans flux en marche.
+    let mut pages = if on.is_empty() { 0 } else { 1024 };
+    for f in on.iter().filter(|f| f.essence == Essence::Video) {
         let h = parse_format(&f.format).map_or(1080, |v| v.1);
         pages += if h > 1080 { 1024 } else { 256 };
     }
     let mut dpdk = Vec::new();
     if r.media_io == MediaIo::Dpdk {
-        // Chaque file reçue a sa réserve de paquets (~8 Mo) : la base en couvre 16 par port.
-        let queues: u64 = super::st2110io::queue_plan(cfg).iter().map(|q| (q.rx as u64).saturating_sub(16)).sum();
-        pages += 4 * queues;
+        // Chaque file reçue a sa réserve de paquets (~8 Mo) : la base en couvre 16 par port (rien
+        // sans flux en marche).
+        if pages > 0 {
+            let queues: u64 = super::st2110io::queue_plan(cfg).iter().map(|q| (q.rx as u64).saturating_sub(16)).sum();
+            pages += 4 * queues;
+        }
         let known = read_wanted();
         for iface in [&r.media1, &r.media2] {
             if iface.is_empty() || dpdk.iter().any(|p: &DpdkPort| &p.iface == iface) {
@@ -125,9 +129,11 @@ pub fn prepare(cfg: &HardwareConfig) -> Result<(), String> {
     let mut want = wanted(cfg);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((w, r, at)) = last.as_ref() {
-        // MTL ouvert garde ses hugepages jusqu'à l'arrêt du Core : moins de flux (un flux retiré, un
-        // format plus petit) ne les rend pas maintenant, ce qui relancerait le service pour rien.
-        if r.is_ok() && w.dpdk == want.dpdk && w.hugepages >= want.hugepages && super::st2110io::mtl_opened() {
+        // MTL ouvert : moins de flux (un flux retiré, un format plus petit) ne rend pas les
+        // hugepages maintenant, ce qui relancerait le service pour rien ; plus aucun flux en
+        // marche : rendues (celles que MTL tient encore le restent, le noyau ne reprend que les
+        // libres).
+        if r.is_ok() && w.dpdk == want.dpdk && w.hugepages >= want.hugepages && want.hugepages > 0 && super::st2110io::mtl_opened() {
             want.hugepages = w.hugepages;
         }
         // Un échec est redemandé 30 s plus tard (le service a pu finir entre-temps).

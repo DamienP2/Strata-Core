@@ -615,6 +615,7 @@ export const fr: Record<string, string> = {
   'Resources': 'Ressources',
   'Search': 'Rechercher',
   'Swap': 'Swap',
+  'Hugepages': 'Hugepages',
   'max|of {total}': 'de {total}',
   'cores|Used': 'Utilisés',
   'cores|Free': 'Libres',

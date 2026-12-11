@@ -35,6 +35,8 @@ pub const CHRONY: &str = "/etc/chrony/conf.d/strata.conf";
 pub const CHRONY_MAIN: &str = "/etc/chrony/strata-main.conf";
 pub const DEFAULT_CHRONY: &str = "/etc/default/chrony";
 pub const SYSCTL: &str = "/etc/sysctl.d/60-strata.conf";
+/// Le RDMA d'Intel (`irdma`) écarté : Strata ne s'en sert pas.
+pub const NO_IRDMA: &str = "/etc/modprobe.d/strata-no-irdma.conf";
 pub const LOG: &str = "/var/log/strata-install.log";
 /// Le dépôt des releases du Core (et de l'installateur).
 pub const REPO: &str = "DamienP2/Strata-Core";
