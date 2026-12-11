@@ -1003,6 +1003,7 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
         Err(e) => return fail(&e),
     };
     tracing::info!("{} signed in through {}", user.username, m.name);
+    crate::audit::sign(&s, Some(&user), "", "", "Signed in", &m.name);
     let token = s.auth.open_session(&user.id);
     let cfg = s.config.load();
     let domain = cfg.cookie_domain(auth::host(&headers));

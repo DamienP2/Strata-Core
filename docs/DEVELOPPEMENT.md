@@ -125,6 +125,30 @@ l'adresse, `revs::DOMAINS` et `MAP`) ; ce qui écrit hors de l'API appelle `s.re
 révision change, et après sa propre action. Une nouvelle adresse d'écriture : vérifier qu'elle tombe
 dans le bon domaine (`revs::domain_of`).
 
+## Présence et journal des actions
+
+- **Présence** (`presence.rs`, `web/src/presence.tsx`) : chaque onglet dit sa page et s'il sert
+  (`POST /api/presence` à chaque changement et toutes les 15 s ; actif : touché depuis moins de
+  2 min et visible) ; son flux `/api/events?tab=…` le garde présent tant qu'il est ouvert. Sans signe
+  depuis 30 s (et sans flux), il est parti. La révision `presence` fait relire la liste ; la barre
+  du haut montre les autres personnes sur la même page. Une nouvelle page des réglages : lui donner
+  son nom lisible dans `web/src/pages.ts`.
+- **Actions** (`audit.rs`, *Journal › Actions*) : chaque écriture réussie de l'API faite par une
+  personne connectée est notée d'un seul endroit (la couche `audit::track`), avec la page d'où elle
+  part et, pour un réglage tenu dans un document JSON, chaque valeur avant → après. Une nouvelle
+  adresse qui écrit un document : l'ajouter à `audit::FILES` (sinon l'action est notée sans ses
+  valeurs) ; une action qui n'est pas « créer, modifier, supprimer » : son libellé dans
+  `audit::VERBS` (et sa traduction). Les secrets ne sont jamais gardés (`audit::secret_key`,
+  `secret_value` : « *** ») ; un nouveau champ secret dont le nom ne finit pas par `password`,
+  `secret`, `token`, `key`… doit y être ajouté. Les connexions sont notées par `auth`, `sso` et
+  `cluster` ; les écritures des applis et des serveurs entre eux ne le sont pas
+  (`audit::not_an_action`).
+- **Journal › Direct** : chaque ligne nouvelle est poussée par `/api/health/live` (SSE) ;
+  **Journal › Alertes** : en cours, terminées (`alerts-history.jsonl`) et arrêts inattendus, en une
+  liste (`/api/health/alerts/list`). **Purger** (`POST /api/health/purge`, administrateurs) : le
+  journal, les actions, les alertes terminées, d'avant 7 ou 30 jours ou tout ; la purge est
+  elle-même notée dans les actions.
+
 ## Vérifier avant d'envoyer
 
 ```bash

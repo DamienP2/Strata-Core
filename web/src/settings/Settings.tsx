@@ -1,8 +1,8 @@
 // Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS, Profils,
 // Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
-// GPU, Synchro) ; Surveillance (Alertes, Journal) ; Accès (Personnes, Annuaire) ; Système (Serveur,
+// GPU, Synchro) ; Surveillance (Journal : direct, actions, alertes ; Envoi des alertes ; SNMP) ; Accès (Personnes, Annuaire) ; Système (Serveur,
 // Serveurs, Fonctions, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
-import { Archive, BellRing, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+import { Archive, BellRing, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
@@ -41,6 +41,8 @@ const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage }))
 const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
 /** Les onglets de Production › Profils (/reglages/profils/<onglet>). */
 const PROFILE_SLUGS = ['video', 'image', 'son'];
+/** Les onglets de Surveillance › Journal (/reglages/journal/<onglet>). */
+const JOURNAL_TABS = ['direct', 'actions', 'alertes'] as const;
 const ProfilesPage = lazy(() => import('./Profiles').then((m) => ({ default: m.ProfilesPage })));
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
@@ -52,7 +54,7 @@ export function Settings({ path }: { path: string }) {
   const { apps, core, jobs, reload, setActive, restart, dismiss } = useApps();
   // Le nombre de mises à jour qui attendent (dernière recherche), relu à chaque page.
   const [pending, setPending] = useState(0);
-  // Les problèmes en cours (Santé › Alertes).
+  // Les alertes en cours (Journal › Alertes).
   const [problems, setProblems] = useState(0);
   const pluginUpdates = usePluginUpdates(path);
   // Relus à chaque page, et dès que les mises à jour ou les alertes changent sur le serveur.
@@ -82,6 +84,11 @@ export function Settings({ path }: { path: string }) {
   useEffect(() => {
     if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
   }, [flowKind, flowTab]);
+  // /reglages/journal/<onglet>
+  const journalTab = JOURNAL_TABS.find((x) => path === `journal/${x}`) ?? null;
+  useEffect(() => {
+    if (journalTab) remember('journal', journalTab);
+  }, [journalTab]);
   // /reglages/profils/<onglet>
   const profileTab = PROFILE_SLUGS.find((x) => path === `profils/${x}`) ?? null;
   useEffect(() => {
@@ -98,7 +105,6 @@ export function Settings({ path }: { path: string }) {
         ...(featureOn(features, 'ndi') ? [{ path: 'ndi', label: 'NDI' }] : []),
       ],
     },
-    alerts: { title: t('Alerts'), tabs: [{ path: 'alertes', label: t('Alerts'), count: problems || undefined }, { path: 'snmp', label: 'SNMP' }] },
     people: { title: t('People'), tabs: [{ path: 'utilisateurs', label: t('Users') }, { path: 'groupes', label: t('Groups') }] },
     server: { title: t('Server'), tabs: [{ path: 'adresses', label: t('Name and addresses') }, { path: 'https', label: 'HTTPS' }] },
   };
@@ -145,8 +151,9 @@ export function Settings({ path }: { path: string }) {
       </div>
       <div>
         <NavSection title={t('Monitoring')} />
-        {item('alerts', BellRing, t('Alerts'), problems)}
-        <NavItem icon={ScrollText} label={t('Journal')} on={path === 'journal'} onClick={() => navigate('/reglages/journal')} />
+        <NavItem icon={ScrollText} label={t('Journal')} on={path === 'journal' || path.startsWith('journal/')} onClick={() => navigate('/reglages/journal')} count={problems || undefined} />
+        <NavItem icon={BellRing} label={t('Alert sending')} on={path === 'envoi-alertes'} onClick={() => navigate('/reglages/envoi-alertes')} />
+        <NavItem icon={NetworkIcon} label="SNMP" on={path === 'snmp'} onClick={() => navigate('/reglages/snmp')} />
       </div>
       <div>
         <NavSection title={t('Access')} />
@@ -190,8 +197,12 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'reseau') page = <NetworkPage />;
   else if (path === 'horloge') page = <ClockPage />;
   else if (path === 'gpu') page = <GpuPage />;
-  else if (path === 'journal') page = <JournalPage />;
-  else if (path === 'alertes') page = <AlertsPage onCount={setProblems} />;
+  // Le journal : un onglet par adresse (/reglages/journal/<onglet>), celui laissé par défaut.
+  else if (journalTab) page = <JournalPage tab={journalTab} />;
+  else if (path === 'journal' || path.startsWith('journal/')) redirect = `/reglages/journal/${JOURNAL_TABS.find((x) => x === recall('journal', '')) ?? 'direct'}`;
+  else if (path === 'envoi-alertes') page = <AlertsPage onCount={setProblems} />;
+  // L'ancienne page des alertes : leur envoi (la liste est dans Journal › Alertes).
+  else if (path === 'alertes') redirect = '/reglages/envoi-alertes';
   else if (path === 'snmp') page = <SnmpPage />;
   else if (path === 'mos') page = <MosPage />;
   else if (profileTab) page = <ProfilesPage tab={profileTab} />;
@@ -251,6 +262,6 @@ function Redirect({ to }: { to: string }) {
 
 /** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(flux|sources|destinations|redaction|mos|profils)(\/|$)/.test(path)) return true;
-  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'snmp', 'mos', 'serveurs', 'serveurs-stockage', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  if (/^(flux|sources|destinations|redaction|mos|profils|journal)(\/|$)/.test(path)) return true;
+  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'envoi-alertes', 'snmp', 'mos', 'serveurs', 'serveurs-stockage', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

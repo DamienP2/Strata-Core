@@ -83,6 +83,8 @@ pub struct AppState {
     pub tls: Tls,
     /// Les révisions de chaque domaine (le temps réel de l'interface), le redémarrage nécessaire.
     pub revs: crate::revs::Revs,
+    /// Qui est là, sur quelle page.
+    pub presence: crate::presence::Presence,
     /// ST 2110 était en marche au démarrage (sinon, le remettre demande de relancer le Core).
     pub st2110_at_boot: bool,
     /// Un redémarrage est demandé.
@@ -137,6 +139,7 @@ impl AppState {
             mos: std::sync::Arc::new(crate::mos::Mos::new(&data_dir)),
             cluster: crate::cluster::Cluster::load(&data_dir),
             revs: Default::default(),
+            presence: Default::default(),
             restart: AtomicBool::new(false),
             restart_signal: tokio::sync::Notify::new(),
             started_at: Instant::now(),

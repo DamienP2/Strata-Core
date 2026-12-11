@@ -14,6 +14,7 @@ import { fr } from './fr';
 import { appIcon, plainName } from './icons';
 import { navigate, useRoute } from './router';
 import { useRepeat } from './poll';
+import { Presence, TAB, usePresenceBeat } from './presence';
 // Les réglages (administrateurs seulement) : chargés à part, en les ouvrant.
 const Settings = lazy(() => import('./settings/Settings').then((m) => ({ default: m.Settings })));
 
@@ -80,7 +81,8 @@ async function readRestart() {
 function useEvents(signedIn: boolean) {
   useEffect(() => {
     if (!signedIn || typeof EventSource === 'undefined') return;
-    const es = new EventSource('/api/events', { withCredentials: true });
+    // L'onglet tient sa présence tant que ce flux est ouvert.
+    const es = new EventSource(`/api/events?tab=${encodeURIComponent(TAB)}`, { withCredentials: true });
     es.addEventListener('revs', (e) => {
       try {
         const v = JSON.parse((e as MessageEvent).data) as { revs: Record<string, number>; restart?: Restart };
@@ -208,7 +210,7 @@ function Gauges() {
         {g.gpu != null && one('GPU', g.gpu, pct(g.gpu))}
         {one('BP', bw, `↓${gb(g.rx)} ↑${gb(g.tx)}`, `${t('Media throughput')} (Gb/s)`)}
       </button>
-      <button type="button" className="st-help core-bell" title={t('Alerts')} onClick={() => navigate('/reglages/alertes')}>
+      <button type="button" className="st-help core-bell" title={t('Alerts')} onClick={() => navigate('/reglages/journal/alertes')}>
         <Bell size={17} />
         {g.problems > 0 && <span className="core-bell-dot" />}
       </button>
@@ -395,6 +397,7 @@ function App() {
   const data = useCockpit(!!user);
   useHeartbeat();
   useEvents(!!user);
+  usePresenceBeat(!!user, path);
   const [back, setBack] = useState(returnTo);
   // Connecté avec un `?next=` : vers l'appli (cet onglet devient le sien) ou la page demandée.
   useEffect(() => {
@@ -480,6 +483,7 @@ function App() {
             >
               {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
+            <Presence path={path} apps={Object.fromEntries((data?.apps ?? []).map((a) => [a.id, a.name]))} />
             <button type="button" className="st-help" title={t('Help')}>
               <CircleHelp size={17} />
             </button>

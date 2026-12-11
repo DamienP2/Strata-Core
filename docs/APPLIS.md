@@ -538,8 +538,10 @@ seulement pendant qu'on le regarde (une image par seconde), et les quitte ensuit
 
 ## Déclarer une alerte
 
-Une appli signale un problème au Core, qui l'envoie avec les autres (*Santé › Alertes* : webhook,
-e-mail) quand il a duré le délai réglé, puis dit quand il est fini. Depuis la machine, sans session :
+Une appli signale un problème au Core, qui l'envoie avec les autres (*Surveillance › Envoi des
+alertes* : webhook, e-mail, traps SNMP) quand il a duré le délai réglé, puis dit quand il est fini.
+Elle est montrée, en cours puis terminée, dans *Journal › Alertes* (avec les arrêts inattendus de
+l'appli). Depuis la machine, sans session :
 
 ```
 POST $STRATA_CORE_URL/api/health/alerts/app

@@ -594,7 +594,7 @@ async fn gauges(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRes
             "tx": tx,
             "cap": cap,
             "media": !media.is_empty(),
-            "problems": s2.alerts.active().len(),
+            "problems": crate::alerts::current(&s2).len(),
         })
     })
     .await?;

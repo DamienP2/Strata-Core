@@ -12,6 +12,7 @@ pub mod appguard;
 pub mod appports;
 pub mod apps;
 pub mod appsend;
+pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod cached;
@@ -32,6 +33,7 @@ pub mod mos;
 pub mod nmos;
 pub mod patterns;
 pub mod prefs;
+pub mod presence;
 pub mod profiles;
 pub mod recette;
 pub mod relay;
@@ -71,6 +73,7 @@ pub fn app(s: Shared, web_dir: Option<PathBuf>) -> Router {
         None => router.fallback(web::embedded),
     };
     router
+        .layer(axum::middleware::from_fn_with_state(s.clone(), audit::track))
         .layer(axum::middleware::from_fn_with_state(s.clone(), revs::track))
         .layer(axum::middleware::from_fn_with_state(s.clone(), guard::csrf))
         .layer(axum::middleware::from_fn(guard::every_answer))
@@ -294,6 +297,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     sources::keep_active(&s);
     alerts::start(&s);
     revs::start(&s);
+    presence::start(&s);
     appconf::migrate_sources(&s);
     hardware::start_ptp_sampler(&s);
     snmp::apply(&s).await;

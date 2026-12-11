@@ -652,15 +652,21 @@ async fn login(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAdd
     }
     let user = s.auth.verify(&name, &b.password).await.filter(|u| !u.disabled);
     let Some(user) = user else {
+        crate::audit::sign(&s, None, &name, &ip.to_string(), "Failed sign-in", "");
         return Err((StatusCode::UNAUTHORIZED, "wrong user name or password".into()));
     };
     s.auth.logins.succeeded(ip, &name);
     tracing::info!("{} signed in from {ip}", user.username);
+    crate::audit::sign(&s, Some(&user), "", &ip.to_string(), "Signed in", "");
     Ok(signed_in(&s, &user, &headers))
 }
 
-async fn logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
+async fn logout(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
     if let Some(t) = token_from(&headers) {
+        if let Some(u) = s.auth.user_for_token(&t) {
+            let ip = guard::client_ip(peer, &headers).to_string();
+            crate::audit::sign(&s, Some(&u), "", &ip, "Signed out", "");
+        }
         s.auth.close_session(&t);
     }
     let domain = s.config.load().cookie_domain(host(&headers));

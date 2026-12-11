@@ -34,6 +34,8 @@ pub fn router() -> Router<Shared> {
     Router::new()
         .route("/api/health", get(health))
         .merge(crate::revs::routes())
+        .merge(crate::presence::routes())
+        .merge(crate::audit::routes())
         .merge(crate::auth::routes())
         .merge(crate::prefs::routes())
         .merge(crate::apps::routes())

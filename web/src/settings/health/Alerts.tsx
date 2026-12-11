@@ -1,8 +1,9 @@
-// Réglages › Surveillance › Alertes : les problèmes en cours, où les envoyer (webhook, e-mail,
-// traps SNMP), quoi envoyer, et les derniers messages ; en bento, sous l'en-tête de la page.
+// Réglages › Surveillance › Envoi des alertes : où les envoyer (webhook, e-mail, traps SNMP), quoi
+// envoyer, et les derniers messages ; en bento, sous l'en-tête de la page. Les alertes elles-mêmes
+// (en cours et finies) sont dans Journal › Alertes.
 import { useEffect, useState } from 'react';
-import { BellRing, CircleAlert, ListChecks, Mail, Network, Send, Settings2, Webhook } from 'lucide-react';
-import { Badge, Dot, Field, NumberField, SaveBar, Segmented, Switch, t, timeAgo, toast } from '@strata/ui';
+import { BellRing, ListChecks, Mail, Network, Send, Settings2, Webhook } from 'lucide-react';
+import { Dot, Field, NumberField, SaveBar, Segmented, Switch, t, timeAgo, toast } from '@strata/ui';
 import { api } from '../../api';
 import { navigate } from '../../router';
 import { friendly } from '../../errors';
@@ -63,7 +64,7 @@ const KINDS: { key: 'system' | 'apps' | 'hardware' | 'clock' | 'restart'; label:
 ];
 
 export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
-  // Les problèmes en cours changent sans écriture : relus toutes les 5 s.
+  // Les derniers messages changent sans écriture : relus toutes les 5 s.
   const res = useResource<State>('/api/health/alerts', 'alerts', { ms: 5000 });
   const st = res.data;
   const d = useDraft<Settings>(st?.settings ?? null, {
@@ -80,7 +81,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
     if (count !== undefined) onCount?.(count);
   }, [count]); // eslint-disable-line react-hooks/exhaustive-deps
   const icon = <BellRing size={26} />;
-  if (!st || !draft) return <PageHero icon={icon} title={t('Alerts')} />;
+  if (!st || !draft) return <PageHero icon={icon} title={t('Alert sending')} />;
   const edit = d.set;
   const test = async () => {
     setTesting(true);
@@ -102,7 +103,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
     <>
       <PageHero
         icon={icon}
-        title={t('Alerts')}
+        title={t('Alert sending')}
         actions={
           <button type="button" className="st-btn primary" disabled={testing || !(draft.webhookEnabled || draft.emailEnabled || draft.snmpTraps)} onClick={() => void test()}>
             <Send size={14} /> {t('Send a test')}
@@ -110,24 +111,6 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
         }
       />
       <Bento>
-        <Tile icon={<CircleAlert size={15} />} title={t('Now')} span={3} right={<Badge>{st.active.length}</Badge>}>
-          {st.active.length === 0 ? (
-            <div className="mon-none">{t('Nothing to report')}</div>
-          ) : (
-            <div className="mon-lines">
-              {st.active.map((p) => (
-                <div key={p.key} className="mon-ln">
-                  <Dot tone="warn" />
-                  <span className="mon-t">{p.text}</span>
-                  <span className="mon-w">
-                    {t('since {when}', { when: timeAgo(p.since) })}
-                    {p.told ? ` · ${t('sent')}` : ''}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </Tile>
         <Tile icon={<Settings2 size={15} />} title={t('Sending')} right={<Switch checked={draft.enabled} onChange={(v) => edit({ enabled: v })} title={t('Send the alerts')} />}>
           <Field label={t('Delay before an alert (s)')} group>
             <NumberField value={draft.delaySecs} min={5} max={3600} onChange={(v) => edit({ delaySecs: Math.round(v) })} />
@@ -189,7 +172,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
             </button>
           </div>
         </Tile>
-        <RecentCard recent={st.recent} span={3} />
+        <RecentCard recent={st.recent} span={2} />
         <Tile icon={<ListChecks size={15} />} title={t('What is sent')} className={off}>
           <div className="mon-kinds">
             {KINDS.map((k) => (

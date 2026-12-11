@@ -7,6 +7,10 @@
 //! jour du noyau, par exemple), une REF perdue, une entrée SDI sans signal, l'heure qui ne suit plus
 //! le PTP, un redémarrage après un arrêt inattendu, et les alertes que les applis déclarent.
 //! Un problème est dit quand il a duré `delay_secs` (un évènement ponctuel, tout de suite).
+//!
+//! Chaque problème fini est gardé (`<données>/health/alerts-history.jsonl`, 5000 au plus) :
+//! Santé › Journal › Alertes montre ensemble ceux en cours, ceux finis et les arrêts inattendus
+//! du Core et des applis (`health::crashes`).
 use std::{
     collections::{HashMap, VecDeque},
     io::{Read, Write},
@@ -165,6 +169,8 @@ pub struct Problem {
     pub key: String,
     /// `system`, `apps`, `hardware`, `clock`, `restart`, `app`.
     pub event: &'static str,
+    /// `error` ou `warn`.
+    pub level: &'static str,
     pub since: i64,
     pub text: String,
     #[serde(skip)]
@@ -221,6 +227,34 @@ pub struct Alerts {
     /// Depuis quand chaque appli active ne tourne plus.
     down: Mutex<HashMap<String, i64>>,
     restart_told: Mutex<bool>,
+    /// Les problèmes finis.
+    history: PathBuf,
+    history_write: Mutex<()>,
+}
+
+/// Un problème fini.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Ended {
+    pub key: String,
+    pub event: String,
+    pub level: String,
+    pub text: String,
+    pub since: i64,
+    pub end: i64,
+}
+
+/// Problèmes finis gardés au plus.
+const HISTORY_KEEP: usize = 5000;
+
+/// La gravité d'un problème : ce qui ne marche plus est une erreur, le reste un avertissement.
+fn level_of(key: &str, event: &str) -> &'static str {
+    let kind = key.split(':').next().unwrap_or("");
+    match (event, kind) {
+        ("apps" | "restart", _) => "error",
+        ("hardware", "card" | "media-link" | "input" | "stream-in" | "stream-out") => "error",
+        _ => "warn",
+    }
 }
 
 impl Alerts {
@@ -232,7 +266,55 @@ impl Alerts {
             declared: Mutex::default(),
             down: Mutex::default(),
             restart_told: Mutex::new(false),
+            history: data_dir.join("health").join("alerts-history.jsonl"),
+            history_write: Mutex::new(()),
         }
+    }
+
+    /// Les problèmes finis, les plus récents d'abord.
+    pub fn history(&self) -> Vec<Ended> {
+        let text = std::fs::read_to_string(&self.history).unwrap_or_default();
+        let mut v: Vec<Ended> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        v.reverse();
+        v
+    }
+
+    /// Garde des problèmes finis (au plus `HISTORY_KEEP`, les plus anciens partent).
+    fn keep_ended(&self, ended: &[Ended]) {
+        if ended.is_empty() {
+            return;
+        }
+        let _one = self.history_write.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(d) = self.history.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.history) {
+            for e in ended {
+                if let Ok(l) = serde_json::to_string(e) {
+                    let _ = writeln!(f, "{l}");
+                }
+            }
+        }
+        let text = std::fs::read_to_string(&self.history).unwrap_or_default();
+        let n = text.lines().count();
+        if n > HISTORY_KEEP + 500 {
+            let kept: String = text.lines().skip(n - HISTORY_KEEP).map(|l| format!("{l}\n")).collect();
+            let _ = strata_core::files::write_atomic(&self.history, kept.as_bytes(), false);
+        }
+    }
+
+    /// Retire les problèmes finis avant `cutoff` (ms ; `None` : tous).
+    pub fn purge_history(&self, cutoff: Option<i64>) -> std::io::Result<()> {
+        let _one = self.history_write.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(c) = cutoff else {
+            return match std::fs::remove_file(&self.history) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        };
+        let text = std::fs::read_to_string(&self.history).unwrap_or_default();
+        let kept: String = text.lines().filter(|l| serde_json::from_str::<Ended>(l).is_ok_and(|e| e.end >= c)).map(|l| format!("{l}\n")).collect();
+        strata_core::files::write_atomic(&self.history, kept.as_bytes(), false)
     }
 
     pub fn active(&self) -> Vec<Problem> {
@@ -253,7 +335,8 @@ fn look(s: &AppState) -> Vec<Problem> {
     let now = now_ms();
     let mut out: Vec<Problem> = Vec::new();
     let mut push = |key: String, event: &'static str, since: i64, once: bool, text: String, over: String| {
-        out.push(Problem { key, event, since, text, over, once, told: false })
+        let level = level_of(&key, event);
+        out.push(Problem { key, event, level, since, text, over, once, told: false })
     };
 
     if a.system {
@@ -573,12 +656,17 @@ fn round(s: &AppState) -> Vec<(&'static str, String, String)> {
             *s.alerts.restart_told.lock().unwrap_or_else(|e| e.into_inner()) = true;
         }
     }
-    // Fini : dit s'il avait été dit.
+    // Fini : dit s'il avait été dit, et gardé (le redémarrage est déjà dans les arrêts inattendus).
+    let mut ended = Vec::new();
     for b in active.iter().filter(|b| !seen.iter().any(|p| p.key == b.key)) {
         if a.enabled && b.told && !b.over.is_empty() {
             out.push(("ok", b.key.clone(), b.over.clone()));
         }
+        if b.key != "restart" {
+            ended.push(Ended { key: b.key.clone(), event: b.event.into(), level: b.level.into(), text: b.text.clone(), since: b.since, end: now });
+        }
     }
+    s.alerts.keep_ended(&ended);
     // Désactivées : rien n'est gardé pour plus tard.
     if !a.enabled {
         seen.iter_mut().for_each(|p| p.told = false);
@@ -823,7 +911,55 @@ fn email(a: &AlertSettings, server: &str, text: &str) -> Result<(), String> {
 // ---------- Les routes ----------
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/health/alerts", get(read).put(write)).route("/api/health/alerts/test", post(test)).route("/api/health/alerts/app", post(declare))
+    Router::new()
+        .route("/api/health/alerts", get(read).put(write))
+        .route("/api/health/alerts/test", post(test))
+        .route("/api/health/alerts/app", post(declare))
+        .route("/api/health/alerts/list", get(list))
+}
+
+/// Les problèmes en cours (le redémarrage mis à part : il est dans les arrêts inattendus).
+pub fn current(s: &AppState) -> Vec<Problem> {
+    s.alerts.active().into_iter().filter(|p| p.key != "restart").collect()
+}
+
+/// Les alertes, en une liste : en cours, finies, et les arrêts inattendus du Core et des applis.
+pub fn merged(s: &AppState) -> Vec<Value> {
+    let mut out: Vec<Value> = current(s)
+        .into_iter()
+        .map(|p| json!({ "key": p.key, "level": p.level, "event": p.event, "text": p.text, "since": p.since, "end": Value::Null }))
+        .collect();
+    out.sort_by_key(|v| std::cmp::Reverse(v["since"].as_i64().unwrap_or(0)));
+    let mut done: Vec<Value> = s
+        .alerts
+        .history()
+        .into_iter()
+        .map(|e| json!({ "key": e.key, "level": e.level, "event": e.event, "text": e.text, "since": e.since, "end": e.end }))
+        .collect();
+    done.extend(crate::health::crashes().into_iter().map(|c| {
+        json!({
+            "key": format!("crash:{}:{}", c.at, c.app),
+            "level": "error",
+            "event": "crash",
+            "kind": c.kind,
+            "app": c.app,
+            "text": c.message,
+            "detail": c.location,
+            "since": c.at,
+            "end": c.at.max(c.ended),
+        })
+    }));
+    done.sort_by_key(|v| std::cmp::Reverse(v["end"].as_i64().unwrap_or(0)));
+    done.truncate(2000);
+    out.extend(done);
+    out
+}
+
+async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let items = blocking(move || merged(&s2)).await?;
+    Ok(Json(json!({ "items": items, "now": now_ms() })))
 }
 
 /// Les réglages (mot de passe masqué), les problèmes en cours, les derniers messages.
@@ -832,7 +968,7 @@ async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     let names: HashMap<String, String> = s.apps.list().into_iter().map(|a| (a.manifest.id, a.manifest.name)).collect();
     Ok(Json(json!({
         "settings": s.alerts.settings.load().masked(),
-        "active": s.alerts.active(),
+        "active": current(&s),
         "recent": s.alerts.recent.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect::<Vec<_>>(),
         "apps": names,
     })))
@@ -972,6 +1108,19 @@ mod tests {
         let out = round(&s);
         assert_eq!((out[0].0, out[0].1.as_str(), out[0].2.as_str()), ("ok", "card:gone", "Carte DeckLink « Plateau » (DeckLink Quad 2) de nouveau vue"));
         assert!(s.alerts.active().is_empty());
+        // Fini : gardé, avec son début et sa fin, dans la liste des alertes.
+        let h = s.alerts.history();
+        assert_eq!(h.len(), 1);
+        assert_eq!((h[0].key.as_str(), h[0].level.as_str(), h[0].event.as_str()), ("card:gone", "error", "hardware"));
+        assert!(h[0].end >= h[0].since + 10_000);
+        let list = merged(&s);
+        let item = list.iter().find(|v| v["key"] == "card:gone").unwrap();
+        assert_eq!(item["end"], json!(h[0].end));
+        // Purgées : plus que celles d'après la limite.
+        s.alerts.purge_history(Some(h[0].end - 1)).unwrap();
+        assert_eq!(s.alerts.history().len(), 1);
+        s.alerts.purge_history(Some(h[0].end + 1)).unwrap();
+        assert!(s.alerts.history().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

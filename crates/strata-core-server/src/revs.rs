@@ -39,6 +39,7 @@ pub const HEADER: &str = "x-strata-rev";
 /// Les domaines suivis (la liste est donnée en entier par `/api/health`).
 pub const DOMAINS: &[&str] = &[
     "access",
+    "actions",
     "alerts",
     "apps",
     "backups",
@@ -47,8 +48,10 @@ pub const DOMAINS: &[&str] = &[
     "features",
     "groups",
     "hardware",
+    "journal",
     "mos",
     "patterns",
+    "presence",
     "profiles",
     "restart",
     "rooms",
@@ -192,6 +195,11 @@ impl Revs {
         }
     }
 
+    /// Vrai quand le Core s'arrête (pour fermer un flux poussé).
+    pub fn closing(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.closed.subscribe()
+    }
+
     /// Le Core s'arrête : les flux `/api/events` se ferment (sinon l'arrêt les attendrait).
     pub fn close(&self) {
         let _ = self.closed.send(true);
@@ -232,7 +240,7 @@ const MAP: &[(&str, &str)] = &[
 ];
 
 /// Les écritures qui ne changent rien (essais, lectures envoyées en POST, aperçus).
-fn changes_nothing(path: &str) -> bool {
+pub fn changes_nothing(path: &str) -> bool {
     path.ends_with(".jpg") || path.ends_with("/test") || path.ends_with("/browse") || path == "/api/hardware/sdp" || path == "/api/cluster/beat"
 }
 
@@ -282,15 +290,23 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/events", get(events))
 }
 
+#[derive(serde::Deserialize)]
+struct EventsQuery {
+    /// L'onglet (sa présence tient tant que le flux est ouvert, voir `presence`).
+    #[serde(default)]
+    tab: Option<String>,
+}
+
 /// Les changements, poussés (SSE) : d'abord toutes les révisions (`revs`), puis chaque
 /// changement (`{domain, rev}`).
-async fn events(State(s): State<Shared>, CurrentUser(_me): CurrentUser) -> impl IntoResponse {
+async fn events(State(s): State<Shared>, CurrentUser(me): CurrentUser, axum::extract::Query(q): axum::extract::Query<EventsQuery>) -> impl IntoResponse {
     let rx = s.revs.tx.subscribe();
     let first = Event::default().event("revs").data(json!({ "revs": s.revs.all(), "restart": s.revs.restart() }).to_string());
     let closed = s.revs.closed.subscribe();
-    let stream = futures_util::stream::unfold((Some(first), rx, closed, s.clone()), |(first, mut rx, mut closed, s)| async move {
+    let here = q.tab.filter(|t| !t.is_empty()).map(|t| Arc::new(crate::presence::StreamGuard::open(&s, &me.id, &t)));
+    let stream = futures_util::stream::unfold((Some(first), rx, closed, s.clone(), here), |(first, mut rx, mut closed, s, here)| async move {
         if let Some(e) = first {
-            return Some((Ok::<_, Infallible>(e), (None, rx, closed, s)));
+            return Some((Ok::<_, Infallible>(e), (None, rx, closed, s, here)));
         }
         if *closed.borrow() {
             return None;
@@ -304,7 +320,7 @@ async fn events(State(s): State<Shared>, CurrentUser(_me): CurrentUser) -> impl 
             },
             _ = closed.changed() => return None,
         };
-        Some((Ok(e), (None, rx, closed, s)))
+        Some((Ok(e), (None, rx, closed, s, here)))
     });
     let mut res = Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response();
     // Pas de mise en tampon par un relais (nginx).

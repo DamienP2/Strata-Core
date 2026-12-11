@@ -107,7 +107,7 @@ ensemble.
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 8.1 | *Santé › Alertes* : webhook ou e-mail ; débrancher une entrée SDI | Une alerte, puis sa fin au rebranchement |
+| 8.1 | *Envoi des alertes* : webhook ou e-mail ; débrancher une entrée SDI | Une alerte, puis sa fin au rebranchement ; dans *Journal › Alertes*, en cours puis terminée |
 | 8.2 | SNMP activé ; `snmpwalk -v2c -c <communauté> <serveur>` | État du serveur, des applis, alertes |
 
 ## 9. Applis et mises à jour

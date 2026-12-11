@@ -5,10 +5,14 @@
 //! - **les plantages** : `<données>/health/crashes/`, 90 jours : une panique du Core, un arrêt qu'il
 //!   n'a pas fait lui-même (coupure, arrêt forcé), une appli qui s'arrête seule (avec la fin de son
 //!   journal) ;
-//! - **les incidents** du dernier jour, une même ligne comptée une fois ;
+//! - **le direct** : chaque nouvelle ligne poussée aux pages ouvertes (`/api/health/live`, SSE) ;
+//! - **les compteurs** : arrêts des 30 derniers jours, erreurs et avertissements du dernier jour ;
+//! - **la purge** (administrateurs) : le journal, les actions (`audit`), les alertes finies
+//!   (`alerts`, avec les rapports de plantage), d'avant 7 jours, 30 jours, ou tout ; notée dans les
+//!   actions ;
 //! - **l'export** pour le support : tout cela, et les réglages sans leurs secrets.
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     fs,
     io::Write as _,
     path::{Path, PathBuf},
@@ -27,11 +31,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
-    api::{blocking, internal, require, ApiResult},
+    api::{bad, blocking, internal, require, ApiResult},
     auth::CurrentUser,
     logs::now_ms,
     state::Shared,
 };
+use axum::{
+    extract::ConnectInfo,
+    http::HeaderMap,
+    response::sse::{Event, KeepAlive, Sse},
+};
+use std::net::SocketAddr;
+use tokio::sync::broadcast;
 
 /// Jours gardés du journal.
 pub const JOURNAL_DAYS: i64 = 30;
@@ -51,6 +62,13 @@ struct OpenJournal {
     out: std::io::BufWriter<fs::File>,
     flushed: Instant,
 }
+/// Les nouvelles lignes, pour les pages ouvertes (le direct).
+static LIVE: OnceLock<broadcast::Sender<Line>> = OnceLock::new();
+
+fn live_tx() -> &'static broadcast::Sender<Line> {
+    LIVE.get_or_init(|| broadcast::channel(512).0)
+}
+
 /// Le dernier démarrage suivait un arrêt inattendu.
 static CRASHED_BEFORE: OnceLock<bool> = OnceLock::new();
 
@@ -90,6 +108,9 @@ pub struct Crash {
     /// Depuis combien de temps il tournait.
     #[serde(default)]
     pub uptime_secs: i64,
+    /// Le Core arrêté sans le vouloir : quand il est reparti (ms ; 0 : aussitôt).
+    #[serde(default)]
+    pub ended: i64,
     /// La fin du journal de l'appli.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<String>,
@@ -111,7 +132,7 @@ pub fn category(target: &str) -> &'static str {
     }
 }
 
-fn day_of(ms: i64) -> String {
+pub fn day_of(ms: i64) -> String {
     jiff::Timestamp::from_millisecond(ms)
         .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d").to_string())
         .unwrap_or_else(|_| "unknown".into())
@@ -142,6 +163,32 @@ fn write_line(line: &Line, wait: bool) {
             let _ = j.out.flush();
             j.flushed = Instant::now();
         }
+    }
+    drop(guard);
+    // Le direct : seulement si une page regarde.
+    let tx = live_tx();
+    if tx.receiver_count() > 0 {
+        let _ = tx.send(line.clone());
+    }
+}
+
+/// Retire du journal les lignes d'avant `cutoff` (ms ; `None` : tout).
+pub fn purge_journal(cutoff: Option<i64>) -> std::io::Result<()> {
+    let Some(dir) = DIR.get() else { return Ok(()) };
+    let mut guard = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(j) = guard.as_mut() {
+        let _ = j.out.flush();
+    }
+    // Rouvert à la prochaine ligne.
+    *guard = None;
+    crate::audit::purge_days(dir, "journal-", cutoff)
+}
+
+/// Retire les rapports de plantage d'avant `cutoff` (ms ; `None` : tous).
+pub fn purge_crashes(cutoff: Option<i64>) {
+    let Some(d) = crashes_dir() else { return };
+    for c in crashes().into_iter().filter(|c| cutoff.is_none_or(|x| c.at.max(c.ended) < x)) {
+        let _ = fs::remove_file(d.join(crash_file(&c)));
     }
 }
 
@@ -248,6 +295,7 @@ pub fn app_crash(app: &str, version: &str, how: &str, uptime_secs: i64, log: Vec
         backtrace: String::new(),
         uptime_secs,
         log,
+        ended: 0,
     });
 }
 
@@ -358,6 +406,7 @@ pub fn start(data_dir: &Path) {
                 backtrace: String::new(),
                 uptime_secs: (prev.beat - prev.started) / 1000,
                 log: Vec::new(),
+                ended: started,
             });
         }
     }
@@ -393,6 +442,7 @@ pub fn start(data_dir: &Path) {
             backtrace: std::backtrace::Backtrace::force_capture().to_string(),
             uptime_secs: uptime_secs(),
             log: Vec::new(),
+            ended: 0,
         });
         prev(info);
     }));
@@ -474,6 +524,9 @@ struct JournalQuery {
     /// crash, error, warn ou info : ce niveau et plus grave.
     #[serde(default)]
     level: Option<String>,
+    /// Ces niveaux seulement (« CRASH,ERROR »), à la place de `level`.
+    #[serde(default)]
+    levels: Option<String>,
     #[serde(default)]
     days: Option<i64>,
     /// `server`, `hardware`… ou `app:<id>`.
@@ -490,6 +543,7 @@ struct JournalQuery {
 async fn journal(CurrentUser(me): CurrentUser, Query(q): Query<JournalQuery>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let max = rank(&q.level.as_deref().unwrap_or("info").to_ascii_uppercase());
+    let only: Option<Vec<String>> = q.levels.as_deref().filter(|l| !l.is_empty()).map(|l| l.split(',').map(|x| x.trim().to_ascii_uppercase()).collect());
     let days = q.days.unwrap_or(1).clamp(1, JOURNAL_DAYS);
     let limit = q.limit.unwrap_or(300).min(2000);
     let needle = q.q.unwrap_or_default().to_lowercase();
@@ -506,7 +560,11 @@ async fn journal(CurrentUser(me): CurrentUser, Query(q): Query<JournalQuery>) ->
                         None => l.cat == c,
                     },
                 };
-                rank(&l.level) <= max
+                let level_ok = match &only {
+                    Some(o) => o.contains(&l.level),
+                    None => rank(&l.level) <= max,
+                };
+                level_ok
                     && in_cat
                     && (needle.is_empty() || l.msg.to_lowercase().contains(&needle) || l.fields.to_lowercase().contains(&needle) || l.target.contains(&needle))
             },
@@ -518,6 +576,34 @@ async fn journal(CurrentUser(me): CurrentUser, Query(q): Query<JournalQuery>) ->
     Ok(Json(json!({ "lines": &lines[..lines.len().min(limit)], "more": more })))
 }
 
+/// Le direct : chaque nouvelle ligne du journal, poussée (SSE) tant que la page est ouverte.
+async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<impl IntoResponse> {
+    require(me.admin)?;
+    let rx = live_tx().subscribe();
+    let closed = s.revs.closing();
+    let stream = futures_util::stream::unfold((rx, closed), |(mut rx, mut closed)| async move {
+        loop {
+            if *closed.borrow() {
+                return None;
+            }
+            let e = tokio::select! {
+                m = rx.recv() => match m {
+                    Ok(l) => Event::default().data(serde_json::to_string(&l).unwrap_or_default()),
+                    // Trop de lignes d'un coup : la page relit le journal.
+                    Err(broadcast::error::RecvError::Lagged(_)) => Event::default().event("lagged").data("{}"),
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                },
+                _ = closed.changed() => continue,
+            };
+            return Some((Ok::<_, std::convert::Infallible>(e), (rx, closed)));
+        }
+    });
+    let mut res = Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))).into_response();
+    res.headers_mut().insert("x-accel-buffering", axum::http::HeaderValue::from_static("no"));
+    res.headers_mut().insert("cache-control", axum::http::HeaderValue::from_static("no-cache"));
+    Ok(res)
+}
+
 /// Jusqu'à quand les plantages ont été vus.
 fn seen_at() -> i64 {
     DIR.get()
@@ -527,60 +613,14 @@ fn seen_at() -> i64 {
         .unwrap_or(0)
 }
 
-/// Un message sans ses parties changeantes (nombres) : les lignes qui disent la même chose sont
-/// un seul incident.
-fn shape(msg: &str) -> String {
-    let mut out = String::new();
-    let mut digits = false;
-    for c in msg.chars() {
-        if c.is_ascii_digit() {
-            if !digits {
-                out.push('#');
-            }
-            digits = true;
-        } else {
-            digits = false;
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// Niveau, partie, appli, forme du message.
-type GroupKey = (String, String, String, String);
-/// Combien, première et dernière fois, la dernière ligne.
-type Group = (usize, i64, i64, Line);
-
-/// Ce que la page montre d'abord : plantages, erreurs, incidents du dernier jour.
+/// Les compteurs de la page : arrêts des 30 derniers jours, erreurs et avertissements du dernier jour.
 async fn summary(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let v = blocking(|| {
         let now = now_ms();
         let crashes = crashes();
         let month: Vec<&Crash> = crashes.iter().filter(|c| c.at >= now - JOURNAL_DAYS * DAY_MS).collect();
-        let day = read_journal(1, None, |l| rank(&l.level) <= 2 && l.level != "CRASH" && l.at >= now - DAY_MS, 100_000);
-        let errors = day.iter().filter(|l| l.level == "ERROR").count();
-        let warnings = day.iter().filter(|l| l.level == "WARN").count();
-        let mut groups: BTreeMap<GroupKey, Group> = BTreeMap::new();
-        for l in &day {
-            let key = (l.level.clone(), l.cat.clone(), if l.cat == "app" { l.target.clone() } else { String::new() }, shape(&l.msg));
-            let g = groups.entry(key).or_insert((0, l.at, l.at, l.clone()));
-            g.0 += 1;
-            g.1 = g.1.min(l.at);
-            if l.at >= g.2 {
-                g.2 = l.at;
-                g.3 = l.clone();
-            }
-        }
-        let mut incidents: Vec<Value> = month
-            .iter()
-            .map(|c| json!({ "level": "CRASH", "cat": if c.app.is_empty() { "server" } else { "app" }, "app": c.app, "kind": c.kind, "title": c.message, "detail": c.location, "first": c.at, "last": c.at, "count": 1, "crash": c }))
-            .collect();
-        let mut rest: Vec<_> = groups.into_values().collect();
-        rest.sort_by(|a, b| rank(&a.3.level).cmp(&rank(&b.3.level)).then(b.2.cmp(&a.2)));
-        incidents.extend(rest.into_iter().take(40).map(|(n, first, last, l)| {
-            json!({ "level": l.level, "cat": l.cat, "app": if l.cat == "app" { l.target.as_str() } else { "" }, "title": l.msg, "detail": l.fields, "first": first, "last": last, "count": n })
-        }));
+        let day = read_journal(1, None, |l| (l.level == "ERROR" || l.level == "WARN") && l.at >= now - DAY_MS, 1_000_000);
         let seen = seen_at();
         json!({
             "version": strata_core::VERSION,
@@ -589,9 +629,8 @@ async fn summary(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
             "crashes": month.len(),
             "lastCrash": month.first().map(|c| c.at),
             "unseenCrash": month.iter().any(|c| c.at > seen),
-            "errors": errors,
-            "warnings": warnings,
-            "incidents": incidents,
+            "errors": day.iter().filter(|l| l.level == "ERROR").count(),
+            "warnings": day.iter().filter(|l| l.level == "WARN").count(),
         })
     })
     .await?;
@@ -604,6 +643,73 @@ async fn seen(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     if let Some(d) = DIR.get() {
         fs::write(d.join("seen.json"), json!({ "crashesSeenAt": now_ms() }).to_string()).map_err(internal)?;
     }
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- La purge ----------
+
+#[derive(Deserialize)]
+struct PurgeBody {
+    /// `journal`, `actions`, `alerts` (les alertes finies et les arrêts inattendus).
+    what: Vec<String>,
+    /// Ce qui a plus de ce nombre de jours ; absent : tout.
+    #[serde(default)]
+    days: Option<i64>,
+}
+
+/// Purge ce qui est demandé, puis le note dans les actions (après : la purge des actions la garde).
+pub fn purge_what(s: &crate::state::AppState, what: &[String], days: Option<i64>) -> Result<(), String> {
+    let cutoff = days.map(|d| now_ms() - d * DAY_MS);
+    if what.iter().any(|w| w == "journal") {
+        purge_journal(cutoff).map_err(|e| format!("cannot purge the journal: {e}"))?;
+        s.revs.bump("journal");
+    }
+    if what.iter().any(|w| w == "actions") {
+        crate::audit::purge_days(&s.data_dir.join("health"), "actions-", cutoff).map_err(|e| format!("cannot purge the actions: {e}"))?;
+    }
+    if what.iter().any(|w| w == "alerts") {
+        s.alerts.purge_history(cutoff).map_err(|e| format!("cannot purge the alerts: {e}"))?;
+        purge_crashes(cutoff);
+        s.revs.bump("alerts");
+    }
+    Ok(())
+}
+
+async fn purge_route(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    CurrentUser(me): CurrentUser,
+    Json(b): Json<PurgeBody>,
+) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let mut what: Vec<String> = ["journal", "actions", "alerts"].iter().filter(|w| b.what.iter().any(|x| x == *w)).map(|w| w.to_string()).collect();
+    what.dedup();
+    if what.is_empty() {
+        return Err(bad("choose what to purge"));
+    }
+    if b.days.is_some_and(|d| !(1..=3650).contains(&d)) {
+        return Err(bad("the period is 1 to 3650 days"));
+    }
+    let s2 = s.clone();
+    let (w2, days) = (what.clone(), b.days);
+    blocking(move || purge_what(&s2, &w2, days)).await?.map_err(internal)?;
+    tracing::info!("{} purged {} ({})", me.username, what.join(", "), days.map_or("everything".to_string(), |d| format!("older than {d} days")));
+    let ip = crate::guard::client_ip(peer, &headers).to_string();
+    crate::audit::record(
+        &s,
+        crate::audit::Entry {
+            user: me.id.clone(),
+            name: me.name().to_string(),
+            ip,
+            page: crate::audit::page_of(&headers),
+            domain: "health".into(),
+            action: "Purged".into(),
+            object: what.join(","),
+            detail: days.map_or("all".to_string(), |d| d.to_string()),
+            ..Default::default()
+        },
+    );
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -645,10 +751,15 @@ pub fn archive(data_dir: &Path, system: &str) -> Result<Vec<u8>, String> {
     if let Some(dir) = DIR.get() {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if n.starts_with("journal-") {
-                if let Ok(b) = fs::read(e.path()) {
-                    add(&mut t, &format!("journal/{n}"), &b)?;
-                }
+            let folder = if n.starts_with("journal-") {
+                "journal"
+            } else if n.starts_with("actions-") || n == "alerts-history.jsonl" {
+                "actions"
+            } else {
+                continue;
+            };
+            if let Ok(b) = fs::read(e.path()) {
+                add(&mut t, &format!("{folder}/{n}"), &b)?;
             }
         }
     }
@@ -685,6 +796,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/health/summary", get(summary))
         .route("/api/health/journal", get(journal))
         .route("/api/health/seen", post(seen))
+        .route("/api/health/live", get(live))
+        .route("/api/health/purge", post(purge_route))
         .route("/api/health/export", get(export))
 }
 
@@ -719,12 +832,18 @@ mod tests {
         assert!(!dir.join("health/running.json").exists());
         let bytes = archive(&dir, "test").unwrap();
         assert!(bytes.len() > 100);
+        // La purge : ce qui a plus de 30 jours ne touche pas à aujourd'hui ; tout, si.
+        purge_journal(Some(now_ms() - 30 * DAY_MS)).unwrap();
+        assert!(!read_journal(1, None, |l| l.cat == "app", 10).is_empty());
+        purge_journal(None).unwrap();
+        assert!(read_journal(JOURNAL_DAYS, None, |_| true, 10).is_empty());
+        purge_crashes(None);
+        assert!(crashes().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn lines_are_grouped_and_secrets_hidden() {
-        assert_eq!(shape("NDI: 24 frames dropped in 10 s"), "NDI: # frames dropped in # s");
+    fn lines_are_sorted_and_secrets_hidden() {
         assert_eq!(category("strata_core_server::hardware::capture"), "hardware");
         assert_eq!(category("strata_core_server::supervisor"), "apps");
         assert_eq!(category("strata_core_server::tls"), "server");

@@ -538,6 +538,7 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
         Err((_, e)) => return fail("failed", &e),
     };
     tracing::info!("{} signed in with {}", user.username, cfg.button_name());
+    crate::audit::sign(&s, Some(&user), "", "", "Signed in", cfg.button_name());
     // Ses groupes ou son rôle ont pu changer à cette connexion : ses autres pages ouvertes suivent.
     crate::access::changed(&s);
     let token = s.auth.open_session(&user.id);

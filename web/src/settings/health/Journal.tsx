@@ -1,48 +1,22 @@
-// Réglages › Surveillance › Journal : plantages, erreurs et avertissements du dernier jour regroupés,
-// le journal du Core et des plugins (30 jours), l'export pour le support.
-import { plainName } from '../../icons';
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, CircleAlert, Download, ListTree, ScrollText, Search, Server, TriangleAlert, Zap } from 'lucide-react';
-import { Badge, Dot, Dropdown, Segmented, formatDateTime, formatDuration, t, timeAgo, toast, type DropOption } from '@strata/ui';
+// Réglages › Surveillance › Journal, trois onglets :
+// - Direct : le journal du Core et des plugins en temps réel (chaque ligne poussée par le serveur,
+//   /api/health/live), en pause si besoin, filtré, et les lignes plus anciennes (30 jours) ;
+// - Actions : qui a fait quoi, d'où, avec l'avant → après d'un réglage (audit.rs) ;
+// - Alertes : en cours et finies, avec les arrêts inattendus du Core et des plugins (alerts.rs).
+// Purger (administrateurs, confirmé) et Exporter dans l'en-tête.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CircleAlert, Download, Info, Pause, Play, ScrollText, Search, Trash2, TriangleAlert, X } from 'lucide-react';
+import { Badge, Dot, Dropdown, Segmented, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
+import { plainName } from '../../icons';
+import { navigate } from '../../router';
+import { useRevs, useResource } from '../../resource';
+import { Avatar } from '../../presence';
+import { pageLabel } from '../../pages';
 import { PageHero } from '../PageHero';
-import { Bento, Tile } from '../Bento';
 
-interface Crash {
-  at: number;
-  kind: 'panic' | 'stop' | 'app';
-  app: string;
-  version: string;
-  message: string;
-  location: string;
-  backtrace: string;
-  uptimeSecs: number;
-  log?: string[];
-}
-
-interface Incident {
-  level: 'CRASH' | 'ERROR' | 'WARN';
-  cat: string;
-  app: string;
-  title: string;
-  detail: string;
-  first: number;
-  last: number;
-  count: number;
-  crash?: Crash;
-}
-
-interface Summary {
-  version: string;
-  uptimeSecs: number;
-  crashes: number;
-  lastCrash?: number | null;
-  unseenCrash: boolean;
-  errors: number;
-  warnings: number;
-  incidents: Incident[];
-}
+export type JournalTab = 'direct' | 'actions' | 'alertes';
 
 interface Line {
   at: number;
@@ -53,97 +27,276 @@ interface Line {
   fields?: string;
 }
 
-const CATS: Record<string, string> = { server: 'Server', hardware: 'Hardware', apps: 'Plugins', users: 'People', updates: 'Updates', app: 'Plugin' };
-const LEVEL_TONE: Record<string, 'bad' | 'warn' | undefined> = { CRASH: 'bad', ERROR: 'bad', WARN: 'warn' };
-const LEVEL_TEXT: Record<string, string> = { CRASH: 'Crash', ERROR: 'Error', WARN: 'Warning', INFO: 'Info' };
-
-function crashTitle(c: Crash, names: Record<string, string>) {
-  if (c.kind === 'stop') return t('The Core stopped unexpectedly (power cut, forced stop or crash)');
-  if (c.kind === 'app') return t('{app} stopped by itself ({how})', { app: names[c.app] ?? c.app, how: c.message });
-  return t('The Core crashed: {message}', { message: c.message });
+interface Change {
+  what: string[];
+  before?: unknown;
+  after?: unknown;
 }
 
-/** Le niveau d'une ligne : sa pastille et son nom. */
-function Level({ level }: { level: string }) {
+interface Action {
+  at: number;
+  user: string;
+  name: string;
+  ip: string;
+  page: string;
+  domain: string;
+  action: string;
+  object: string;
+  detail?: string;
+  changes: Change[];
+  more?: number;
+}
+
+interface AlertItem {
+  key: string;
+  level: 'error' | 'warn';
+  event: string;
+  kind?: 'panic' | 'stop' | 'app';
+  app?: string;
+  text: string;
+  detail?: string;
+  since: number;
+  end: number | null;
+}
+
+const CATS: Record<string, string> = { server: 'Server', hardware: 'Hardware', apps: 'Plugins', users: 'People', updates: 'Updates', app: 'Plugin' };
+
+/** Les parties du Core, pour une action sans page. */
+const DOMAINS: Record<string, string> = {
+  users: 'People',
+  groups: 'People',
+  directory: 'Directory',
+  rooms: 'Control rooms',
+  servers: 'Servers',
+  apps: 'Plugins',
+  hardware: 'Hardware',
+  sources: 'Sources',
+  features: 'Features',
+  server: 'Server',
+  alerts: 'Alert sending',
+  snmp: 'SNMP',
+  mos: 'MOS',
+  profiles: 'Profiles',
+  storage: 'Storage',
+  backups: 'Backups',
+  streams: 'Flows',
+  patterns: 'Test patterns',
+  updates: 'Updates',
+  disks: 'Storage',
+  health: 'Journal',
+  auth: 'Sign-in',
+};
+
+/** « 14:05:12 » aujourd'hui, « Hier 22:03 », sinon la date. */
+function stamp(at: number): string {
+  const d = new Date(at);
+  const today = new Date();
+  const day = (x: Date) => x.toDateString();
+  if (day(d) === day(today)) return formatTime(at);
+  const y = new Date(today);
+  y.setDate(today.getDate() - 1);
+  if (day(d) === day(y)) return `${t('Yesterday')} ${formatTime(at).slice(0, 5)}`;
+  return `${formatDate(at)} ${formatTime(at).slice(0, 5)}`;
+}
+
+/** Le niveau d'une ligne ou d'une alerte. */
+function LevelBadge({ level }: { level: string }) {
+  const l = level.toUpperCase();
+  if (l === 'CRASH' || l === 'ERROR')
+    return (
+      <Badge tone="bad">
+        <CircleAlert size={11} /> {l === 'CRASH' ? t('Crash') : tc('lvl', 'Error')}
+      </Badge>
+    );
+  if (l === 'WARN')
+    return (
+      <Badge tone="warn">
+        <TriangleAlert size={11} /> {tc('lvl', 'Warning')}
+      </Badge>
+    );
   return (
-    <span className="mon-lvl">
-      <Dot tone={LEVEL_TONE[level]} />
-      {t(LEVEL_TEXT[level] ?? level)}
-    </span>
+    <Badge>
+      <Info size={11} /> {t('Info')}
+    </Badge>
   );
 }
 
-function IncidentRow({ i, names }: { i: Incident; names: Record<string, string> }) {
-  const [open, setOpen] = useState(false);
-  const where = i.cat === 'app' ? (names[i.app] ?? i.app) : t(CATS[i.cat] ?? i.cat);
-  const title = i.crash ? crashTitle(i.crash, names) : i.title;
-  const more = i.crash ? i.crash.backtrace || (i.crash.log ?? []).join('\n') : '';
+/** Les noms des plugins (pour « où »). */
+function useAppNames(): Record<string, string> {
+  const res = useResource<{ apps: { id: string; name: string }[] }>('/api/apps', 'apps', { quiet: true });
+  return useMemo(() => Object.fromEntries((res.data?.apps ?? []).map((a) => [a.id, plainName(a.name)])), [res.data]);
+}
+
+export function JournalPage({ tab }: { tab: JournalTab }) {
+  const names = useAppNames();
+  // Les alertes : la liste de l'onglet, et le nombre de celles en cours (aussi dans l'onglet).
+  const alerts = useResource<{ items: AlertItem[] }>('/api/health/alerts/list', 'alerts', { ms: 10_000 });
+  const ongoing = alerts.data?.items.filter((i) => i.end == null).length ?? 0;
+  const [purging, setPurging] = useState(false);
+  const [who, setWho] = useState('all');
+  const [aq, setAq] = useState('');
+  const exportHref =
+    tab === 'actions' ? `/api/health/actions/export?${new URLSearchParams({ ...(who !== 'all' ? { user: who } : {}), ...(aq.trim() ? { q: aq.trim() } : {}) })}` : '/api/health/export';
   return (
-    <div className="mon-inc">
-      <button type="button" className="mon-inc-head" aria-expanded={more ? open : undefined} onClick={() => more && setOpen((o) => !o)}>
-        <span className="mon-chev">{more && (open ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}</span>
-        <Level level={i.level} />
-        <span className="mon-t">{title}</span>
-        <span className="mon-where">{where}</span>
-        <span className="mon-w">{i.count > 1 ? t('{n} times, last {when}', { n: i.count, when: timeAgo(i.last) }) : timeAgo(i.last)}</span>
-      </button>
-      {i.detail && <div className="st-mono mon-inc-more mon-detail">{i.detail}</div>}
-      {open && more && <pre className="core-pre mon-inc-more">{more}</pre>}
+    <div className="mon-jpage">
+      <PageHero
+        icon={<ScrollText size={26} />}
+        title={t('Journal')}
+        actions={
+          <>
+            <button type="button" className="st-btn" onClick={() => setPurging(true)}>
+              <Trash2 size={14} /> {t('Purge…')}
+            </button>
+            <a className="st-btn primary" href={exportHref} download>
+              <Download size={14} /> {t('Export')}
+            </a>
+          </>
+        }
+        tabs={[
+          { id: 'direct', label: t('Live') },
+          { id: 'actions', label: t('Actions') },
+          { id: 'alertes', label: t('Alerts'), count: ongoing || undefined },
+        ]}
+        value={tab}
+        onTab={(id) => navigate(`/reglages/journal/${id}`)}
+      />
+      <div className="mon-jbody">
+        {tab === 'direct' && <Live names={names} />}
+        {tab === 'actions' && <Actions names={names} who={who} setWho={setWho} q={aq} setQ={setAq} />}
+        {tab === 'alertes' && <Alerts names={names} items={alerts.data?.items ?? null} />}
+      </div>
+      {purging && <PurgeDialog tab={tab} onClose={() => setPurging(false)} />}
     </div>
   );
 }
 
-export function JournalPage() {
-  const [sum, setSum] = useState<Summary | null>(null);
-  const [names, setNames] = useState<Record<string, string>>({});
-  const [lines, setLines] = useState<Line[]>([]);
-  const [more, setMore] = useState(false);
-  const [level, setLevel] = useState<'info' | 'warn' | 'error'>('warn');
-  const [cat, setCat] = useState('all');
-  const [days, setDays] = useState('1');
-  const [q, setQ] = useState('');
+// ---------- Direct ----------
 
-  useEffect(() => {
-    api<Summary>('GET', '/api/health/summary')
-      .then((s) => {
-        setSum(s);
-        if (s.unseenCrash) void api('POST', '/api/health/seen').catch(() => {});
-      })
-      .catch(() => {});
-    api<{ apps: { id: string; name: string }[] }>('GET', '/api/apps')
-      .then((r) => setNames(Object.fromEntries(r.apps.map((a) => [a.id, plainName(a.name)]))))
-      .catch(() => {});
-  }, []);
+type Level = 'all' | 'error' | 'warn' | 'info';
+const LEVELS: Record<Level, string[] | null> = { all: null, error: ['CRASH', 'ERROR'], warn: ['WARN'], info: ['INFO'] };
+
+interface Shown extends Line {
+  id: number;
+  fresh?: boolean;
+}
+
+let nextId = 0;
+
+function Live({ names }: { names: Record<string, string> }) {
+  const [lines, setLines] = useState<Shown[]>([]);
+  const [more, setMore] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [level, setLevel] = useState<Level>('all');
+  const [cat, setCat] = useState('all');
+  const [q, setQ] = useState('');
+  const [loading, setLoading] = useState(false);
+  // Trop de lignes d'un coup pour le direct : tout est relu.
+  const [again, setAgain] = useState(0);
+  const [sum, setSum] = useState<{ crashes: number; errors: number; warnings: number } | null>(null);
+  // Les lignes arrivées pendant la pause : montrées à la reprise.
+  const held = useRef<Shown[]>([]);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  // Le journal purgé (ici ou ailleurs) : relu.
+  const purged = useRevs('journal');
+
+  const keep = (l: Line) => {
+    const lv = LEVELS[level];
+    if (lv && !lv.includes(l.level)) return false;
+    if (cat !== 'all') {
+      if (cat.startsWith('app:') ? !(l.cat === 'app' && l.target === cat.slice(4)) : l.cat !== cat) return false;
+    }
+    const n = q.trim().toLowerCase();
+    return !n || l.msg.toLowerCase().includes(n) || (l.fields ?? '').toLowerCase().includes(n) || l.target.includes(n);
+  };
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
 
   const query = (before?: number) => {
-    const p = new URLSearchParams({ level, days, limit: '200' });
+    const p = new URLSearchParams({ days: '30', limit: '200' });
+    const lv = LEVELS[level];
+    if (lv) p.set('levels', lv.join(','));
     if (cat !== 'all') p.set('cat', cat);
     if (q.trim()) p.set('q', q.trim());
     if (before) p.set('before', String(before));
     return `/api/health/journal?${p}`;
   };
-  // Le numéro de la lecture qui compte : un autre filtre (ou la page quittée) l'augmente, et une
-  // réponse arrivée trop tard (d'un filtre précédent) est ignorée.
+  // Le numéro de la lecture qui compte : une réponse d'un filtre précédent est ignorée.
   const seq = useRef(0);
-  const [loading, setLoading] = useState(false);
   useEffect(() => {
     const mine = ++seq.current;
-    setLoading(false);
+    held.current = [];
     const id = setTimeout(() => {
       api<{ lines: Line[]; more: boolean }>('GET', query())
         .then((r) => {
           if (mine !== seq.current) return;
-          setLines(r.lines);
+          setLines(r.lines.map((l) => ({ ...l, id: ++nextId })));
           setMore(r.more);
         })
-        .catch(() => {});
-    }, 250);
+        .catch((e) => mine === seq.current && toast(friendly(e), 'error'));
+    }, 200);
     return () => {
       clearTimeout(id);
       seq.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [level, cat, days, q]);
+  }, [level, cat, q, purged, again]);
+
+  // Les compteurs : au chargement, toutes les 30 s, et peu après une erreur ou une alerte.
+  const sumSoon = useRef<() => void>(() => {});
+  useEffect(() => {
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () =>
+      void api<{ crashes: number; errors: number; warnings: number; unseenCrash?: boolean }>('GET', '/api/health/summary')
+        .then((s) => {
+          if (gone) return;
+          setSum(s);
+          if (s.unseenCrash) void api('POST', '/api/health/seen').catch(() => {});
+        })
+        .catch(() => {});
+    read();
+    const id = setInterval(read, 30_000);
+    sumSoon.current = () => {
+      clearTimeout(timer);
+      timer = setTimeout(read, 3000);
+    };
+    return () => {
+      gone = true;
+      clearInterval(id);
+      clearTimeout(timer);
+    };
+  }, [purged]);
+
+  // Le direct : chaque nouvelle ligne, en tête.
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    const es = new EventSource('/api/health/live', { withCredentials: true });
+    es.onmessage = (e) => {
+      let l: Line;
+      try {
+        l = JSON.parse(e.data) as Line;
+      } catch {
+        return;
+      }
+      if (l.level === 'ERROR' || l.level === 'WARN' || l.level === 'CRASH') sumSoon.current();
+      if (!keepRef.current(l)) return;
+      const s: Shown = { ...l, id: ++nextId, fresh: true };
+      if (pausedRef.current) held.current.unshift(s);
+      else setLines((ls) => [s, ...ls.map((x) => (x.fresh ? { ...x, fresh: false } : x))].slice(0, 2000));
+    };
+    // Trop de lignes d'un coup : tout relu.
+    es.addEventListener('lagged', () => setAgain((n) => n + 1));
+    return () => es.close();
+  }, []);
+
+  const resume = () => {
+    const h = held.current;
+    held.current = [];
+    setLines((ls) => [...h, ...ls.map((x) => (x.fresh ? { ...x, fresh: false } : x))].slice(0, 2000));
+    setPaused(false);
+  };
+
   const loadMore = async () => {
     const last = lines[lines.length - 1];
     if (!last || loading) return;
@@ -152,131 +305,422 @@ export function JournalPage() {
     try {
       const r = await api<{ lines: Line[]; more: boolean }>('GET', query(last.at));
       if (mine !== seq.current) return;
-      setLines((l) => [...l, ...r.lines]);
+      setLines((l) => [...l, ...r.lines.map((x) => ({ ...x, id: ++nextId }))]);
       setMore(r.more);
     } catch (e) {
       if (mine === seq.current) toast(friendly(e), 'error');
     } finally {
-      if (mine === seq.current) setLoading(false);
+      setLoading(false);
     }
   };
 
   const catOptions: DropOption<string>[] = [
-    { value: 'all', label: t('Everything') },
+    { value: 'all', label: t('All parts') },
     ...['server', 'hardware', 'apps', 'users', 'updates'].map((c) => ({ value: c, label: t(CATS[c]) })),
     ...Object.entries(names).map(([id, name]) => ({ value: `app:${id}`, label: name })),
   ];
   const where = (l: Line) => (l.cat === 'app' ? (names[l.target] ?? l.target) : t(CATS[l.cat] ?? l.cat));
 
-  const filters = (
-    <div className="mon-filters">
-      <Segmented<'info' | 'warn' | 'error'>
-        value={level}
-        options={[
-          { value: 'error', label: t('Errors') },
-          { value: 'warn', label: t('Warnings') },
-          { value: 'info', label: t('Everything') },
-        ]}
-        onChange={setLevel}
-      />
-      <Dropdown className="mon-drop" value={cat} options={catOptions} onChange={setCat} />
-      <Segmented<string>
-        value={days}
-        options={[
-          { value: '1', label: t('24 h') },
-          { value: '7', label: t('7 days') },
-          { value: '30', label: t('30 days') },
-        ]}
-        onChange={setDays}
-      />
-      <label className="st-search mon-search">
-        <Search size={14} />
-        <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
-      </label>
-    </div>
-  );
-
   return (
     <>
-      <PageHero
-        icon={<ScrollText size={26} />}
-        title={t('Journal')}
-        actions={
-          <a className="st-btn primary" href="/api/health/export" download>
-            <Download size={14} /> {t('Export for the support')}
-          </a>
-        }
-      />
-      <Bento>
-        <Tile icon={<Zap size={15} />} title={t('Crashes')}>
-          <div className="mon-kpi">{sum?.crashes ?? '—'}</div>
-          <div className="mon-sub">
-            {t('30 days')}
-            {sum?.lastCrash ? ` · ${t('last {when}', { when: timeAgo(sum.lastCrash) })}` : ''}
+      <div className="mon-jbar">
+        <span className={`mon-live${paused ? ' off' : ''}`}>
+          <i />
+          {paused ? t('Paused') : t('Live')}
+        </span>
+        <button type="button" className="st-btn small" onClick={() => (paused ? resume() : setPaused(true))}>
+          {paused ? <Play size={13} /> : <Pause size={13} />} {paused ? t('Resume') : t('Pause')}
+        </button>
+        <Segmented<Level>
+          value={level}
+          options={[
+            { value: 'all', label: t('Everything') },
+            { value: 'error', label: t('Errors') },
+            { value: 'warn', label: tc('lvl', 'Warnings') },
+            { value: 'info', label: t('Infos') },
+          ]}
+          onChange={setLevel}
+        />
+        <Dropdown className="mon-drop" value={cat} options={catOptions} onChange={setCat} />
+        <label className="st-search mon-search">
+          <Search size={14} />
+          <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        {sum && (
+          <span className="mon-kpis">
+            <span>
+              <b>{sum.crashes}</b>
+              {tn(sum.crashes, 'stop (30 d)', 'stops (30 d)')}
+            </span>
+            <span>
+              <b>{sum.errors}</b>
+              {tn(sum.errors, 'error (24 h)', 'errors (24 h)')}
+            </span>
+            <span>
+              <b>{sum.warnings}</b>
+              {tn(sum.warnings, 'alert (24 h)', 'alerts (24 h)')}
+            </span>
+          </span>
+        )}
+      </div>
+      <div className="mon-jwrap">
+        <table className="mon-jr">
+          <thead>
+            <tr>
+              <th>{t('Time')}</th>
+              <th>{t('Level')}</th>
+              <th>{t('Where')}</th>
+              <th>{t('Message')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((l) => (
+              <tr key={l.id} className={l.fresh ? 'mon-new' : undefined}>
+                <td className="mon-tm">{stamp(l.at)}</td>
+                <td className="mon-lv">
+                  <LevelBadge level={l.level} />
+                </td>
+                <td className="mon-wh">{where(l)}</td>
+                <td>
+                  {l.msg}
+                  {l.fields && <span className="st-mono mon-fields"> {l.fields}</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {lines.length === 0 && <div className="mon-none mon-pad">{t('No line')}</div>}
+        {more && (
+          <div className="mon-pad">
+            <button type="button" className="st-btn small" disabled={loading} onClick={() => void loadMore()}>
+              {t('Older lines')}
+            </button>
           </div>
-        </Tile>
-        <Tile icon={<CircleAlert size={15} />} title={t('Errors')}>
-          <div className="mon-kpi">{sum?.errors ?? '—'}</div>
-          <div className="mon-sub">{t('24 h')}</div>
-        </Tile>
-        <Tile icon={<TriangleAlert size={15} />} title={t('Warnings')}>
-          <div className="mon-kpi">{sum?.warnings ?? '—'}</div>
-          <div className="mon-sub">{t('24 h')}</div>
-        </Tile>
-        <Tile icon={<Server size={15} />} title="Core">
-          <div className="mon-kv">
-            <span>{t('Version')}</span>
-            <span className="st-mono">{sum?.version ?? '—'}</span>
-          </div>
-          <div className="mon-kv">
-            <span>{t('Running for')}</span>
-            <span>{sum ? formatDuration(sum.uptimeSecs) : '—'}</span>
-          </div>
-        </Tile>
-        <Tile icon={<TriangleAlert size={15} />} title={t('Incidents')} span={4} right={<Badge>{sum?.incidents.length ?? 0}</Badge>}>
-          {!sum || sum.incidents.length === 0 ? (
-            <div className="mon-none">{t('Nothing to report')}</div>
-          ) : (
-            <div className="mon-incs">
-              {sum.incidents.map((i, k) => (
-                <IncidentRow key={k} i={i} names={names} />
-              ))}
-            </div>
-          )}
-        </Tile>
-        <Tile icon={<ListTree size={15} />} title={t('Journal')} span={4} className="mon-jtile" right={filters}>
-          {lines.length === 0 ? (
-            <div className="mon-none">{t('No line')}</div>
-          ) : (
-            <div className="mon-journal">
-              <table className="mon-jt">
-                <tbody>
-                  {lines.map((l, i) => (
-                    <tr key={i}>
-                      <td className="st-mono mon-tm">{formatDateTime(l.at)}</td>
-                      <td className="mon-lv">
-                        <Level level={l.level} />
-                      </td>
-                      <td className="mon-wh">{where(l)}</td>
-                      <td>
-                        {l.msg}
-                        {l.fields && <span className="st-mono mon-fields"> {l.fields}</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {more && (
-            <div>
-              <button type="button" className="st-btn small" disabled={loading} onClick={() => void loadMore()}>
-                {t('Older lines')}
-              </button>
-            </div>
-          )}
-        </Tile>
-      </Bento>
+        )}
+      </div>
     </>
+  );
+}
+
+// ---------- Actions ----------
+
+function value(v: unknown): string {
+  if (v === undefined || v === null || v === '') return '—';
+  if (v === true) return t('yes');
+  if (v === false) return t('no');
+  return String(v);
+}
+
+/** La ligne avant → après d'une valeur changée. */
+function ChangeText({ c }: { c: Change }) {
+  if (c.before === 'present' && c.after === undefined) return <b>{t('removed')}</b>;
+  if (c.before === undefined && c.after === 'present') return <b>{t('added')}</b>;
+  return (
+    <>
+      {value(c.before)} → <b>{value(c.after)}</b>
+    </>
+  );
+}
+
+const PURGED: Record<string, string> = { journal: 'Journal', actions: 'Actions', alerts: 'Ended alerts' };
+
+function Actions({ names, who, setWho, q, setQ }: { names: Record<string, string>; who: string; setWho: (v: string) => void; q: string; setQ: (v: string) => void }) {
+  const [typed, setTyped] = useState(q);
+  useEffect(() => {
+    const id = setTimeout(() => setQ(typed), 250);
+    return () => clearTimeout(id);
+  }, [typed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const params = new URLSearchParams({ limit: '200' });
+  if (who !== 'all') params.set('user', who);
+  if (q.trim()) params.set('q', q.trim());
+  // Relue à chaque action (révision `actions`), d'où qu'elle vienne.
+  const res = useResource<{ entries: Action[]; more: boolean; people: { id: string; name: string }[] }>(`/api/health/actions?${params}`, 'actions');
+  const [older, setOlder] = useState<Action[]>([]);
+  const [moreOld, setMoreOld] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    setOlder([]);
+    setMoreOld(null);
+  }, [who, q]);
+  // Les actions arrivées depuis la première lecture : en surbrillance.
+  const seen = useRef<Set<string> | null>(null);
+  const keyOf = (a: Action) => `${a.at}|${a.user}|${a.action}|${a.object}`;
+  const entries = res.data?.entries ?? [];
+  const fresh = new Set<string>();
+  if (res.data) {
+    if (seen.current) for (const a of entries) if (!seen.current.has(keyOf(a))) fresh.add(keyOf(a));
+  }
+  useEffect(() => {
+    if (!res.data) return;
+    const s = seen.current ?? new Set<string>();
+    for (const a of res.data.entries) s.add(keyOf(a));
+    seen.current = s;
+  }, [res.data]);
+  useEffect(() => {
+    seen.current = null;
+  }, [who, q]);
+  const all = [...entries, ...older];
+  const more = moreOld ?? res.data?.more ?? false;
+  const loadMore = async () => {
+    const last = all[all.length - 1];
+    if (!last || loading) return;
+    setLoading(true);
+    try {
+      const p = new URLSearchParams(params);
+      p.set('before', String(last.at));
+      const r = await api<{ entries: Action[]; more: boolean }>('GET', `/api/health/actions?${p}`);
+      setOlder((o) => [...o, ...r.entries]);
+      setMoreOld(r.more);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+  const people = res.data?.people ?? [];
+  const where = (a: Action) => (a.domain === 'auth' ? t('Sign-in') : a.page ? pageLabel(a.page, names) : t(DOMAINS[a.domain] ?? a.domain));
+  /** Les lignes de l'action, et de l'avant → après en face. */
+  const rows = (a: Action): [React.ReactNode, React.ReactNode][] => {
+    if (a.action === 'Purged') {
+      const what = a.object
+        .split(',')
+        .map((x) => t(PURGED[x] ?? x))
+        .join(', ');
+      const period = a.detail === 'all' || !a.detail ? t('everything') : t('older than {n} d', { n: a.detail });
+      return [[`${t('Purged')} : ${what} (${period})`, null]];
+    }
+    if (a.domain === 'auth') return [[`${t(a.action)}${a.object ? ` (${a.object})` : ''}${a.ip ? ` ${t('from {ip}', { ip: a.ip })}` : ''}`, null]];
+    const head = `${t(a.action)}${a.object ? ` ${a.object}` : ''}`;
+    const lines: [React.ReactNode, React.ReactNode][] = a.changes.map((c) => [[...(a.action === 'Changed' && a.object ? [a.object] : []), ...c.what].join(' › ') || a.object, <ChangeText c={c} />]);
+    if (a.more) lines.push([`+${a.more}`, null]);
+    // Une modification : ses valeurs suffisent ; autre chose : ce qui a été fait d'abord.
+    return a.action === 'Changed' && lines.length ? lines : [[head, null], ...lines];
+  };
+  const peopleOptions = [{ value: 'all', label: t('All') }, ...people.map((p) => ({ value: p.id, label: p.name }))];
+  return (
+    <>
+      <div className="mon-jbar">
+        {people.length <= 5 ? (
+          <Segmented<string> value={who} options={peopleOptions} onChange={setWho} />
+        ) : (
+          <Dropdown className="mon-drop" value={who} options={peopleOptions} onChange={setWho} />
+        )}
+        <label className="st-search mon-search">
+          <Search size={14} />
+          <input value={typed} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setTyped(e.target.value)} />
+        </label>
+      </div>
+      <div className="mon-jwrap">
+        <table className="mon-jr">
+          <thead>
+            <tr>
+              <th>{t('Time')}</th>
+              <th>{t('Who')}</th>
+              <th>{t('Where')}</th>
+              <th>{t('Action')}</th>
+              <th>{t('Before → after')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {all.map((a, i) => {
+              const r = rows(a);
+              return (
+                <tr key={`${keyOf(a)}|${i}`} className={fresh.has(keyOf(a)) ? 'mon-new' : undefined}>
+                  <td className="mon-tm">{stamp(a.at)}</td>
+                  <td className="mon-who">
+                    <span className="mon-who-c">
+                      <Avatar id={a.user} name={a.name} size={20} />
+                      {a.name}
+                    </span>
+                  </td>
+                  <td className="mon-wh">{where(a)}</td>
+                  <td>
+                    {r.map(([x], k) => (
+                      <div key={k} className="mon-chl">
+                        {x}
+                      </div>
+                    ))}
+                  </td>
+                  <td className="mon-chg">
+                    {r.map(([, y], k) => (
+                      <div key={k} className="mon-chl">
+                        {y}
+                      </div>
+                    ))}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {res.data && all.length === 0 && <div className="mon-none mon-pad">{t('No action')}</div>}
+        {more && (
+          <div className="mon-pad">
+            <button type="button" className="st-btn small" disabled={loading} onClick={() => void loadMore()}>
+              {t('Older lines')}
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ---------- Alertes ----------
+
+/** Où : la partie concernée, d'après le genre d'alerte. */
+function alertWhere(i: AlertItem, names: Record<string, string>): string {
+  if (i.event === 'crash') return i.app ? (names[i.app] ?? i.app) : 'Core';
+  const [kind, id] = i.key.split(':');
+  if (i.event === 'app' || i.event === 'apps') return names[id] ?? id ?? t('Plugins');
+  if (i.event === 'restart') return 'Core';
+  if (i.event === 'clock') return t('Synchro');
+  if (i.event === 'system') return kind === 'disk' ? t('Storage') : t('Server');
+  if (kind.startsWith('media')) return t('Network');
+  if (kind.startsWith('stream')) return t('Flows');
+  return 'SDI';
+}
+
+function alertText(i: AlertItem, names: Record<string, string>): string {
+  if (i.event !== 'crash') return i.text;
+  if (i.kind === 'stop') return t('The Core stopped unexpectedly (power cut, forced stop or crash)');
+  if (i.kind === 'app') return t('{app} stopped by itself ({how})', { app: names[i.app ?? ''] ?? i.app ?? '', how: i.text });
+  return t('The Core crashed: {message}', { message: i.text });
+}
+
+function Alerts({ names, items }: { names: Record<string, string>; items: AlertItem[] | null }) {
+  const [state, setState] = useState<'all' | 'on' | 'off'>('all');
+  // Les durées en cours avancent.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), 10_000);
+    return () => clearInterval(id);
+  }, []);
+  const list = (items ?? []).filter((i) => state === 'all' || (state === 'on') === (i.end == null));
+  const duration = (i: AlertItem) => {
+    const end = i.end ?? Date.now();
+    return end > i.since + 999 ? formatDuration((end - i.since) / 1000) : '—';
+  };
+  return (
+    <>
+      <div className="mon-jbar">
+        <Segmented<'all' | 'on' | 'off'>
+          value={state}
+          options={[
+            { value: 'all', label: tc('fem', 'All') },
+            { value: 'on', label: t('Ongoing') },
+            { value: 'off', label: t('Ended') },
+          ]}
+          onChange={setState}
+        />
+      </div>
+      <div className="mon-jwrap">
+        <table className="mon-jr">
+          <thead>
+            <tr>
+              <th />
+              <th>{t('Level')}</th>
+              <th>{t('Where')}</th>
+              <th>{t('Alert')}</th>
+              <th>{t('Start')}</th>
+              <th>{t('End')}</th>
+              <th>{t('Duration')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((i) => (
+              <tr key={`${i.key}|${i.since}`}>
+                <td className="mon-lv">
+                  <Dot tone={i.end == null ? (i.level === 'error' ? 'bad' : 'warn') : undefined} />
+                </td>
+                <td className="mon-lv">
+                  <LevelBadge level={i.level === 'error' ? 'ERROR' : 'WARN'} />
+                </td>
+                <td className="mon-wh">{alertWhere(i, names)}</td>
+                <td title={i.detail || undefined}>{alertText(i, names)}</td>
+                <td className="mon-tm">{stamp(i.since)}</td>
+                <td className="mon-tm">{i.end == null ? t('Ongoing') : stamp(i.end)}</td>
+                <td className="mon-dur">{duration(i)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {items && list.length === 0 && <div className="mon-none mon-pad">{t('Nothing to report')}</div>}
+      </div>
+    </>
+  );
+}
+
+// ---------- Purger ----------
+
+function PurgeDialog({ tab, onClose }: { tab: JournalTab; onClose: () => void }) {
+  const [what, setWhat] = useState<string[]>([tab === 'direct' ? 'journal' : tab === 'actions' ? 'actions' : 'alerts']);
+  const [age, setAge] = useState<'7' | '30' | 'all'>('30');
+  const [busy, setBusy] = useState(false);
+  const toggle = (w: string) => setWhat((l) => (l.includes(w) ? l.filter((x) => x !== w) : [...l, w]));
+  const go = async () => {
+    if (!what.length || busy) return;
+    setBusy(true);
+    try {
+      await api('POST', '/api/health/purge', { what, days: age === 'all' ? null : Number(age) });
+      onClose();
+    } catch (e) {
+      toast(friendly(e), 'error');
+      setBusy(false);
+    }
+  };
+  const opt = (w: string, label: string) => (
+    <button type="button" aria-pressed={what.includes(w)} className={what.includes(w) ? 'on' : ''} onClick={() => toggle(w)}>
+      {label}
+    </button>
+  );
+  return (
+    <div className="st-modal-back st-dialog-back" onPointerDown={() => !busy && onClose()}>
+      <form
+        className="st-modal st-dialog danger"
+        role="dialog"
+        aria-labelledby="mon-purge-title"
+        onPointerDown={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void go();
+        }}
+      >
+        <header>
+          <span className="st-dialog-icon">
+            <Trash2 size={15} />
+          </span>
+          <h2 id="mon-purge-title">{t('Purge')}</h2>
+          <button type="button" className="st-icon-btn ghost" title={t('Close')} onClick={onClose}>
+            <X size={16} />
+          </button>
+        </header>
+        <div className="mon-purge">
+          <div className="st-segmented" role="group">
+            {opt('journal', t('Journal'))}
+            {opt('actions', t('Actions'))}
+            {opt('alerts', t('Ended alerts'))}
+          </div>
+          <Segmented<'7' | '30' | 'all'>
+            value={age}
+            options={[
+              { value: '7', label: t('Older than 7 d') },
+              { value: '30', label: t('Older than 30 d') },
+              { value: 'all', label: t('Everything') },
+            ]}
+            onChange={setAge}
+          />
+        </div>
+        <div className="st-dialog-message">{t('Permanent.')}</div>
+        <footer>
+          <button type="button" className="st-btn" onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn danger" disabled={!what.length || busy}>
+            {t('Purge')}
+          </button>
+        </footer>
+      </form>
+    </div>
   );
 }
