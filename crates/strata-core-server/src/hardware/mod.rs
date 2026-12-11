@@ -1646,9 +1646,17 @@ fn flow_key(cfg: &HardwareConfig, f: &Flow) -> String {
 
 /// Les flux ST 2110 : pour un flux sortant, ce que l'appli y envoie ; pour un flux entrant
 /// regardé, la réception de l'aperçu.
-/// Un SDP collé dans la page (celui d'un autre appareil) : l'essence, son format, ses pattes.
+/// Un SDP collé dans la page (celui d'un autre appareil), ou son adresse (http) : l'essence, son
+/// format, ses pattes.
 async fn read_sdp(CurrentUser(me): CurrentUser, body: String) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    let url = body.trim();
+    let body = if (url.starts_with("http://") || url.starts_with("https://")) && !url.contains(char::is_whitespace) {
+        let url = url.to_string();
+        blocking(move || fetch_sdp(&url)).await?.map_err(bad)?
+    } else {
+        body
+    };
     let p = crate::nmos::sdp::parse(&body).map_err(bad)?;
     if let Some(e) = crate::nmos::sdp::unsupported(&body) {
         return Err(bad(e));
@@ -1664,6 +1672,19 @@ async fn read_sdp(CurrentUser(me): CurrentUser, body: String) -> ApiResult<Json<
         crate::nmos::sdp::Media::Other(m) => return Err(bad(format!("not an ST 2110 flow: {m}"))),
     };
     Ok(Json(json!({ "media": media, "legs": legs, "payloadType": p.payload_type, "sender": crate::nmos::sdp::session_name(&body) })))
+}
+
+/// Un SDP lu à son adresse (le fichier de transport d'un émetteur NMOS, souvent) : 3 s, 64 Ko au
+/// plus.
+fn fetch_sdp(url: &str) -> Result<String, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(ureq::tls::TlsConfig::builder().disable_verification(true).build())
+        .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .build()
+        .into();
+    let res = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let bytes = res.into_body().with_config().limit(64 * 1024).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| format!("{url}: not an SDP"))
 }
 
 /// Le SDP d'un flux envoyé (à copier ou télécharger pour un appareil sans NMOS).

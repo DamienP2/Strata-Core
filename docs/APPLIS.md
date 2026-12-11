@@ -166,7 +166,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | --- | --- |
 | `sdi` | les cartes DeckLink : nom, modèle, présente ou non, genlock ; pour chaque connecteur (`number` = SDI n, numéro logiciel), son nom, sa fonction (`input`, `output`, `unused`), l'appareil Desktop Video (`device`) et le fichier partagé (`share`) : à lire pour une entrée captée, à écrire pour une sortie |
 | `network` | les interfaces et leur adresse : `management`, `ndi`, `media1`, `media2`, `ptp` ; `mediaMode` : `redundant` (SMPTE 2022-7 : `media1` rouge, `media2` bleu) ou `separate` (deux ports indépendants) |
-| `flows` | les flux ST 2110 : identifiant (`id`), nom, sens, essence, `red` (et `blue` en 2022-7), `port` (1 ou 2, ports indépendants) ; pour un flux envoyé, le fichier où publier ses images (`share`) |
+| `flows` | les flux ST 2110 : identifiant (`id`), nom, sens, essence, `red` (et `blue` en 2022-7), `port` (1 ou 2, ports indépendants ; pour un flux envoyé sur un seul réseau, 2 : le réseau B) ; un flux envoyé a toujours une vidéo, deux sons et une ANC (`unused` : l'ANC coupée) ; pour un flux envoyé, le fichier où publier ses images (`share`) |
 | `ndi` | le dossier des réglages NDI (`configDir`), le serveur de découverte, le nom de machine |
 | `ndiOutputs` | les destinations NDI qu'une appli alimente (Réglages › NDI › Destinations) : `id`, `name` (la source NDI), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |

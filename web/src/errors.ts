@@ -4,6 +4,9 @@ import { ApiError } from './api';
 
 /** Les erreurs qui portent un nom ou un nombre : leur forme, et le texte à traduire. */
 const SHAPED: [RegExp, string, string[]][] = [
+  // ST 2110 : plus de file de la carte
+  [/^media port (\d+): all (\d+) receive queues opened by MTL are in use \(one per flow leg\): restart Strata Core so that it opens more$/, 'Media port {n}: all {open} receive queues opened by MTL are in use (one per flow leg): restart Strata Core so that it opens more', ['n', 'open']],
+  [/^media port (\d+): all (\d+) send queues opened by MTL are in use \(one per flow leg\): restart Strata Core so that it opens more$/, 'Media port {n}: all {open} send queues opened by MTL are in use (one per flow leg): restart Strata Core so that it opens more', ['n', 'open']],
   [/^(.+) needs the Core (.+) \(this one is (.+)\)$/, '{app} needs the Core {range} (this one is {core})', ['app', 'range', 'core']],
   [/^(.+) uses port (\d+) too: deactivate it first$/, '{app} uses port {port} too: deactivate it first', ['app', 'port']],
   [/^port (\d+) is the Core's own$/, 'Port {port} is the Core’s own', ['port']],

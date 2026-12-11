@@ -116,6 +116,8 @@ export interface Flow {
   sender?: string;
   /** Envoyé : un flux du serveur envoyé à la place de celui d'une appli (vide : l'appli). */
   feed?: string;
+  /** Envoyé : l'ANC du flux coupée (un flux envoyé a toujours ses 4 essences). */
+  unused?: boolean;
 }
 
 export type Role = 'management' | 'ndi' | 'media1' | 'media2' | 'ptp';
@@ -360,6 +362,24 @@ export interface PortLoad {
   used: Both;
   free?: Both | null;
   percent?: number | null;
+  /** Les files de la carte ouvertes par MTL (une par patte de flux). */
+  queues?: PortQueues | null;
+}
+
+export interface Queues {
+  tx: number;
+  rx: number;
+}
+
+/** Les files d'un port média : ouvertes (rien : sans plafond), demandées, ce que la carte donne au
+ *  plus, et les flux complets (4 files) qui tiennent encore. */
+export interface PortQueues {
+  open?: Queues | null;
+  needed: Queues;
+  card?: Queues | null;
+  receiversLeft?: number | null;
+  sendersLeft?: number | null;
+  restart: boolean;
 }
 
 export interface Capacity {
