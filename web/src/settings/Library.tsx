@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGrid, Loader2, Plus, Power, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
-import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tn, toast } from '@strata/ui';
+import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { useRevs } from '../resource';
@@ -473,7 +473,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
       <Bento>
         <Tile
           icon={<LayoutGrid size={15} />}
-          title={t('Plugins')}
+          title={tc('lib', 'Installed')}
           span={4}
           right={
             apps.length > 0 && (
@@ -562,6 +562,11 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
             </div>
           )}
         </Tile>
+        {others.length > 0 && (
+          <Tile icon={<Download size={15} />} title={tc('lib', 'Available')} span={4} right={<span className="st-badge">{others.length}</span>}>
+            <div className="core-lib-avail">{others.filter((c) => !lneedle || [c.name, c.repo, c.description].some((x) => x?.toLowerCase().includes(lneedle))).map(catalogCard)}</div>
+          </Tile>
+        )}
       </Bento>
 
       {installing && <InstallModal search={search} from={others.length && !apps.length ? 'search' : 'github'} onClose={() => setInstalling(false)} onStarted={() => void reload()} />}

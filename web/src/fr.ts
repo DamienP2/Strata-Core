@@ -291,6 +291,8 @@ export const fr: Record<string, string> = {
   Versions: 'Versions',
   Component: 'Composant',
   Installed: 'Installée',
+  'lib|Installed': 'Installés',
+  'lib|Available': 'Disponibles',
   Available: 'Disponible',
   'Up to date': 'À jour',
   '{n} app would not accept it': '{n} plugin ne l’accepterait pas',

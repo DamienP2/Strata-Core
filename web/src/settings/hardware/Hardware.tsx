@@ -85,7 +85,7 @@ function DuplexChoice({ d }: { d: DetectedCard }) {
   };
   return (
     <Segmented<string>
-      className="core-seg-full"
+      className={profiles.length > 3 ? 'core-seg-full core-seg-grid' : 'core-seg-full'}
       value={d.profile}
       options={profiles.map((p) => ({ value: p, label: label(p), disabled: busy }))}
       onChange={async (p) => {

@@ -394,6 +394,36 @@ function proto(url: string): string {
   return s === 'HTTPS' || s === 'HTTP' ? 'HLS / HTTP' : s;
 }
 
+/** La famille d'un flux, pour les onglets par type. */
+function familyOf(url: string): string {
+  const k = kindOf(url);
+  if (!k) return proto(url) || '?';
+  if (k === 'rtmp' || k === 'rtmps') return 'RTMP';
+  if (k === 'udp' || k === 'rtp') return 'UDP / RTP';
+  if (k === 'https' || k === 'hls') return 'HLS';
+  if (k === 'html5') return 'HTML5';
+  if (k === 'youtube') return 'YouTube';
+  return NET_LABEL[k];
+}
+
+/** Onglets par type de flux, en bas de page (« Tous » puis les types présents). */
+function TypeTabs({ urls, value, onChange }: { urls: string[]; value: string; onChange: (v: string) => void }) {
+  const n = new Map<string, number>();
+  for (const u of urls) n.set(familyOf(u), (n.get(familyOf(u)) ?? 0) + 1);
+  if (!urls.length) return null;
+  const items = [{ id: '', label: t('All'), count: urls.length }, ...[...n.keys()].sort().map((k) => ({ id: k, label: k, count: n.get(k) ?? 0 }))];
+  return (
+    <nav className="core-bottom-tabs" aria-label={t('Filter')}>
+      {items.map((x) => (
+        <button key={x.id} type="button" className={value === x.id ? 'on' : undefined} aria-pressed={value === x.id} onClick={() => onChange(x.id)}>
+          {x.label}
+          <small>{x.count}</small>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 /** Flux réseau : `only` montre les sources ou les destinations seules. */
 export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}) {
   // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs.
@@ -408,7 +438,12 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const [saving, setSaving] = useState(false);
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
+  const [fam, setFam] = useState<Record<string, string>>({});
   if (!data) return null;
+  const famIn = data.inputs.some((x) => familyOf(x.url) === fam.in) ? fam.in : '';
+  const famOut = data.outputs.some((x) => familyOf(x.url) === fam.out) ? fam.out : '';
+  const inputs = data.inputs.filter((x) => !famIn || familyOf(x.url) === famIn);
+  const outputs = data.outputs.filter((x) => !famOut || familyOf(x.url) === famOut);
 
   /** Change les flux à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
   const change = async (fn: (cur: StreamsView) => StreamsView) => {
@@ -498,7 +533,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           <Empty icon={Cast} text={t('No network input')} />
         ) : (
           <FlowGrid>
-            {data.inputs.map((x) => {
+            {inputs.map((x) => {
               const st = x.status;
               const wait = x.enabled && settling(st);
               const reserve = st?.state === 'running' && st.reserveMs != null ? t('{n} s ahead', { n: (st.reserveMs / 1000).toFixed(0) }) : null;
@@ -554,7 +589,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           <Empty icon={Cast} text={t('No destination')} />
         ) : (
           <FlowGrid>
-            {data.outputs.map((o) => {
+            {outputs.map((o) => {
               const st = o.status;
               const ds = st?.destinations[0];
               const meta = [proto(o.url), st?.format, st?.encoder?.toUpperCase()].filter(Boolean).join(' · ');
@@ -623,6 +658,11 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           </FlowGrid>
         ))}
 
+      {tab === 'sources' ? (
+        <TypeTabs urls={data.inputs.map((x) => x.url)} value={famIn} onChange={(v) => setFam((f) => ({ ...f, in: v }))} />
+      ) : (
+        <TypeTabs urls={data.outputs.map((x) => x.url)} value={famOut} onChange={(v) => setFam((f) => ({ ...f, out: v }))} />
+      )}
       {editOut && (
         <OutputEditor
           value={editOut}

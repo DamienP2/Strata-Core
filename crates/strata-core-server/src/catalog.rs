@@ -225,16 +225,14 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
     let apps = s.apps.list();
     let out: Vec<Value> = list
         .iter()
-        .filter_map(|e| {
+        .map(|e| {
             let r = remote.iter().find(|(repo, _)| repo == &e.repo).map(|(_, r)| r.clone()).unwrap_or_default();
             // Installée : venue de ce dépôt, ou du même identifiant.
             let id = sources.iter().find(|(_, src)| src.repo.eq_ignore_ascii_case(&e.repo)).map(|(id, _)| id.clone()).or(r.app.clone());
             let installed = id.as_deref().and_then(|id| apps.iter().find(|a| a.manifest.id == id));
-            // Seulement ce qu'on peut installer (une release qui accepte ce Core), ou déjà là.
-            if r.version.is_none() && installed.is_none() {
-                return None;
-            }
-            Some(json!({
+            // Toutes les applis connues : celles sans release qui accepte ce Core le disent (`error`),
+            // sans bouton pour les installer.
+            json!({
                 "repo": e.repo,
                 "name": e.name,
                 "icon": e.icon,
@@ -244,7 +242,7 @@ async fn index(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
                 "error": r.error,
                 "installed": installed.map(|a| a.manifest.version.to_string()),
                 "active": installed.is_some_and(|a| a.active),
-            }))
+            })
         })
         .collect();
     Ok(Json(json!({ "apps": out, "checkedSecsAgo": checked_at.elapsed().as_secs(), "key": !s.installer.core_key().is_empty() })))

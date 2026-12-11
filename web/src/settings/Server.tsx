@@ -191,20 +191,20 @@ function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { a
         </>
       }
     >
-      {info &&
-        row(
+      {/* Le Core en haut, seul (même avant la première lecture), puis les plugins par ordre alphabétique. */}
+      {row(
           'core',
           'ok',
           <span className="core-room-logo core-maj-core">
             <ServerIcon size={13} />
           </span>,
           'Core',
-          info.core.version,
+          info?.core.version ?? '—',
           state(c?.core),
           all.coreJob ? <JobButton job={all.coreJob} label={t('Updating…')} /> : c?.core?.newer && install(() => void updateCore(c).then((r) => r && setInfo(r)), all.coreNext),
           '/reglages/mises-a-jour',
         )}
-      {apps.map((a) => {
+      {[...apps].sort((x, y) => plainName(x.name).localeCompare(plainName(y.name)) || x.id.localeCompare(y.id)).map((a) => {
         const Icon = appIcon(a.icon);
         const job = all.busy(a);
         return row(
