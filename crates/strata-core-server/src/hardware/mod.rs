@@ -59,6 +59,32 @@ use crate::{
     state::Shared,
 };
 
+/// Les fils média du Core en marche (envois et réceptions ST 2110, sorties SDI et NDI, encodeurs,
+/// mires, captures) : le ménage de la mémoire (`malloc_trim`, qui bloque les allocations et vide
+/// les TLB de tous les fils) attend qu'il n'y en ait plus.
+static MEDIA_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Tenu par un fil média tant qu'il tourne.
+pub struct MediaBusy(());
+
+impl MediaBusy {
+    pub fn hold() -> MediaBusy {
+        MEDIA_THREADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MediaBusy(())
+    }
+}
+
+impl Drop for MediaBusy {
+    fn drop(&mut self) {
+        MEDIA_THREADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Un fil média tourne-t-il ?
+pub fn media_busy() -> bool {
+    MEDIA_THREADS.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HardwareConfig {

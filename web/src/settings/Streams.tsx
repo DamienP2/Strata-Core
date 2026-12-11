@@ -88,6 +88,8 @@ interface OutputStatus {
   live: boolean;
   fps: number;
   kbps: number;
+  repeats?: number;
+  drops?: number;
   error?: string | null;
   destinations: DestStatus[];
 }
@@ -652,6 +654,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                   }
                 >
                   <FlowLine label={t('Sends')}>{what}</FlowLine>
+                  {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
                 </FlowCard>
               );
             })}

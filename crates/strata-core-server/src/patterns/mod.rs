@@ -289,6 +289,7 @@ impl Engine {
                     .name(format!("pattern-{}", w.gen.id))
                     .spawn(move || {
                         let _use = crate::sources::usage::this_thread(&format!("pattern/{}", w.gen.id));
+                        let _busy = crate::hardware::MediaBusy::hold();
                         run_gen(&w, &mxl, &stop, &status)
                     })
                     .ok()
@@ -487,17 +488,35 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     let painter = Painter::new(g, &v);
     let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
     let (num, den) = (v.rate.0.max(1) as u64, v.rate.1.max(1) as u64);
-    let start = Instant::now();
+    // Les images sur la grille de MXL : l'image `at` est peinte au début de son grain et posée à
+    // son index (pas « à la suite » de la précédente, qui avance d'un grain quand une image finit
+    // d'être écrite après la frontière).
+    let step = 1 + v.interlaced as u64;
+    let mut at = vw.index_at(mxl.now_ns()) + step;
     let mut acc = 0u64;
     let mut tick = Instant::now();
     for n in 0u64.. {
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        let now = mxl.now_ns();
+        if vw.time_of(at) > now + 1_000_000_000 {
+            // L'heure revenue en arrière : on repart de maintenant.
+            at = vw.index_at(now) + step;
+        }
+        let due = vw.time_of(at);
+        if due > now {
+            std::thread::sleep(Duration::from_nanos((due - now).min(1_000_000_000)));
+        } else if vw.index_at(now) > at + 2 * step {
+            // Plus de deux images de retard (machine chargée, heure qui a sauté) : on repart de
+            // maintenant.
+            at = vw.index_at(now);
+        }
         let tc = strata_core::timecode::house_timecode(now_unix_ns(), &w.house, strata_core::timecode::TcRate::of_rate(v.rate), &w.timezone, w.tai_offset);
         let clock = clock_text(&w.timezone);
         let flash = painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n);
-        vw.write_uyvy(&frame.data, frame.stride())?;
+        vw.write_uyvy_at(&frame.data, frame.stride(), at)?;
+        at += step;
         // Le son de cette image, posé à son instant (calage exact) ; silence pendant l'éclair.
         acc += sound::RATE * den;
         let k = (acc / num) as usize;
@@ -513,8 +532,6 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
                 st.error = None;
             });
         }
-        let due = start + Duration::from_nanos((n + 1) * 1_000_000_000 * den / num);
-        std::thread::sleep(due.saturating_duration_since(Instant::now()));
     }
     Ok(())
 }

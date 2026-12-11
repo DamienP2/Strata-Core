@@ -334,7 +334,17 @@ pub(crate) enum Sink {
 }
 
 impl Sink {
-    pub(crate) fn publish(&mut self, info: &FrameInfo, data: &[u8]) -> Result<(), String> {
+    /// L'heure de MXL (ns) : l'instant d'une image capturée, lu dès son arrivée.
+    pub(crate) fn now_ns(&self) -> Option<u64> {
+        match self {
+            Sink::Mxl { mxl, .. } => Some(mxl.now_ns()),
+            Sink::Share(_) => None,
+        }
+    }
+
+    /// Une image UYVY ; en MXL, posée à l'index de son instant `captured` (l'heure de MXL à son
+    /// arrivée, [`Self::now_ns`]) s'il est donné.
+    pub(crate) fn publish(&mut self, info: &FrameInfo, data: &[u8], captured: Option<u64>) -> Result<(), String> {
         match self {
             Sink::Share(w) => w.publish(info, data).map(|_| ()).map_err(|e| e.to_string()),
             Sink::Mxl { mxl, id, label, writer, published, .. } => {
@@ -344,7 +354,16 @@ impl Sink {
                     *writer = None;
                     *writer = Some(mxl.video_writer(*id, label, &v)?);
                 }
-                writer.as_mut().unwrap().write_uyvy(data, info.stride as usize)?;
+                let w = writer.as_mut().unwrap();
+                match captured {
+                    // Jetée (la source a plus d'une image d'avance sur l'heure) : pas comptée.
+                    Some(t) => {
+                        if !w.write_uyvy_at(data, info.stride as usize, w.index_at(t))? {
+                            return Ok(());
+                        }
+                    }
+                    None => w.write_uyvy(data, info.stride as usize)?,
+                }
                 *published += 1;
                 Ok(())
             }
@@ -353,7 +372,7 @@ impl Sink {
 
     /// Une image v210 (10 bits, `stride` octets par ligne), telle que la carte la donne : copiée
     /// dans MXL, sans conversion. Sans MXL (le partage, en 8 bits), elle est convertie.
-    pub(crate) fn publish_v210(&mut self, info: &FrameInfo, data: &[u8], stride: usize) -> Result<(), String> {
+    pub(crate) fn publish_v210(&mut self, info: &FrameInfo, data: &[u8], stride: usize, captured: Option<u64>) -> Result<(), String> {
         match self {
             Sink::Mxl { mxl, id, label, writer, published, .. } => {
                 let v = strata_mxl::Video { width: info.width, height: info.height, rate: info.rate, interlaced: info.interlaced };
@@ -361,7 +380,15 @@ impl Sink {
                     *writer = None;
                     *writer = Some(mxl.video_writer(*id, label, &v)?);
                 }
-                writer.as_mut().unwrap().write_v210(data, stride)?;
+                let w = writer.as_mut().unwrap();
+                match captured {
+                    Some(t) => {
+                        if !w.write_v210_at(data, stride, w.index_at(t))? {
+                            return Ok(());
+                        }
+                    }
+                    None => w.write_v210(data, stride)?,
+                }
                 *published += 1;
                 Ok(())
             }
@@ -446,6 +473,7 @@ fn start(w: Wanted, mxl: Option<Arc<strata_mxl::Mxl>>) -> Running {
             .name(format!("sdi-{}", w.connector))
             .spawn(move || {
                 let _use = crate::sources::usage::this_thread(&format!("sdi/{}/{}", w.card, w.connector));
+                let _busy = super::MediaBusy::hold();
                 let fail = |e: String| {
                     let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
                     s.state = CaptureState::Error;
@@ -569,6 +597,8 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
         while !stop.load(Ordering::Relaxed) {
             let mut got = false;
             if input.wait(seq, 200) {
+                // L'instant de l'image : à son arrivée, avant la copie.
+                let captured = writer.now_ns();
                 if let Some(t) = input.take(&mut buf, &mut seq) {
                     got = true;
                     let (w, h) = (t.width, t.height);
@@ -594,7 +624,7 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                     };
                     // 10 bits : copiée telle quelle dans MXL ; une carte qui ne donne que du 8 bits :
                     // convertie.
-                    let published = match if t.v210 { writer.publish_v210(&info, &buf, t.stride) } else { writer.publish(&info, &buf) } {
+                    let published = match if t.v210 { writer.publish_v210(&info, &buf, t.stride, captured) } else { writer.publish(&info, &buf, captured) } {
                         Ok(_) => {
                             refused = None;
                             true
@@ -733,7 +763,7 @@ fn simulate(writer: &mut Sink, connector: u32, p: &Pattern, stop: &AtomicBool, s
         let tc = Timecode { hours: t.hours, minutes: t.minutes, seconds: t.seconds, frames: t.frames, drop_frame: t.drop_frame, field_mark: false };
         let info =
             FrameInfo { width: W, height: H, stride: W * 2, format: Format::Uyvy, rate: (num as u32, den as u32), interlaced: false, timecode: Some(tc) };
-        let ok = writer.publish(&info, &frame).is_ok();
+        let ok = writer.publish(&info, &frame, writer.now_ns()).is_ok();
         // Le son de la mire : un bip à 1 kHz, -18 dBFS, sur deux canaux (barres et bip).
         acc += 48_000 * den;
         let k = (acc / num) as usize;

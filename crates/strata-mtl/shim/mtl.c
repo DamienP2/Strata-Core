@@ -247,9 +247,19 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, const char *
     }
     p.num_ports = (uint8_t)n;
     s->num_ports = n;
-    // Ses fils dorment quand ils n'ont rien à faire, au lieu de tourner à vide (un cœur pris en
-    // permanence) ; sous charge (de la vidéo à plein débit), ils ne s'arrêtent pas.
-    p.flags = MTL_FLAG_DEV_AUTO_START_STOP | MTL_FLAG_BIND_NUMA | MTL_FLAG_TASKLET_SLEEP;
+    p.flags = MTL_FLAG_DEV_AUTO_START_STOP | MTL_FLAG_BIND_NUMA;
+    // Sockets du noyau seulement : ses fils dorment quand ils n'ont rien à faire, au lieu de
+    // tourner à vide (un cœur pris en permanence). En DPDK (ou AF_XDP), ils tournent : dormir
+    // retarde les premiers paquets de chaque image et les envoie par rafales.
+    int kernel = 1;
+    for (int i = 0; i < n; i++) {
+        if (ports[i].pmd != MTL_PMD_KERNEL_SOCKET) {
+            kernel = 0;
+        }
+    }
+    if (kernel) {
+        p.flags |= MTL_FLAG_TASKLET_SLEEP;
+    }
     p.log_level = MTL_LOG_LEVEL_ERR;
     p.ptp_get_time_fn = system_tai;
     p.lcores = (char *)lcores;
@@ -507,7 +517,9 @@ void *smtl_tx_open(void *h, const char *name, int n, const int *port_index, cons
     ops.transport_pacing = pacing == 1 ? ST21_PACING_WIDE : pacing == 2 ? ST21_PACING_LINEAR : ST21_PACING_NARROW;
     ops.transport_packing = ST20_PACKING_BPM;
     ops.device = ST_PLUGIN_DEVICE_AUTO;
-    ops.framebuff_cnt = 4;
+    // Les images sont remises deux à trois périodes avant leur époque (gardées par MTL jusque-là) :
+    // de quoi en tenir trois en attente, une en cours d'envoi et une en cours de remplissage.
+    ops.framebuff_cnt = 6;
     ops.flags = ST20P_TX_FLAG_BLOCK_GET;
     if (user_time) {
         // Chaque image sur l'époque de son instant (ST 2110-21), son horodatage RTP celui-là ;
@@ -727,7 +739,9 @@ void *smtl_atx_open(void *h, const char *name, int n, const int *port_index, con
     ops.channel = a.channels;
     ops.sampling = ST30_SAMPLING_48K;
     ops.ptime = (enum st30_ptime)a.ptime;
-    ops.framebuff_cnt = 4;
+    // Remis deux blocs avant leur instant : de quoi en tenir deux en attente, un en cours d'envoi
+    // et un en cours de remplissage, avec du jeu.
+    ops.framebuff_cnt = 6;
     ops.framebuff_size = (uint32_t)size;
     ops.port.ssrc = ssrc;
     ops.flags = ST30P_TX_FLAG_BLOCK_GET;
@@ -1064,7 +1078,8 @@ void *smtl22_tx_open(void *h, const char *name, int n, const int *port_index, co
     ops.quality = ST22_QUALITY_MODE_QUALITY;
     ops.codestream_size = (size_t)codestream_size;
     ops.port.ssrc = ssrc;
-    ops.framebuff_cnt = 3;
+    // Remises deux à trois périodes avant leur époque (voir l'envoi ST 2110-20).
+    ops.framebuff_cnt = 5;
     ops.flags = ST22P_TX_FLAG_BLOCK_GET;
     if (user_time) {
         ops.flags |= ST22P_TX_FLAG_USER_TIMESTAMP | ST22P_TX_FLAG_USER_PACING;

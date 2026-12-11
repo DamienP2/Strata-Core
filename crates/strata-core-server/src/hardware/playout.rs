@@ -111,6 +111,9 @@ pub struct OutStatus {
     pub frames: u64,
     /// Le son de l'appli arrive (sinon : du silence embarqué).
     pub audio: bool,
+    /// Synchro d'image : images répétées, sautées.
+    pub repeats: u64,
+    pub drops: u64,
 }
 
 struct Running {
@@ -224,34 +227,32 @@ fn start(w: WantedOut, mxl: Arc<Mxl>) -> Running {
     let stop = Arc::new(AtomicBool::new(false));
     let thread = {
         let (w, status, stop) = (w.clone(), status.clone(), stop.clone());
-        std::thread::Builder::new().name(format!("sdi-out-{}", w.connector)).spawn(move || run(&w, &mxl, &stop, &status)).ok()
+        std::thread::Builder::new()
+            .name(format!("sdi-out-{}", w.connector))
+            .spawn(move || {
+                let _busy = super::MediaBusy::hold();
+                run(&w, &mxl, &stop, &status)
+            })
+            .ok()
     };
     Running { wanted: w, stop, status, thread }
 }
 
 /// L'image choisie par une paire fill + key à cette image de la carte : la première des deux
-/// sorties réveillées la choisit (un grain derrière la tête : la key, écrite juste après son
-/// image, est là aussi), l'autre prend la même.
-fn pair_grain(pair: &str, period: Duration, head: Option<u64>, interlaced: bool) -> Option<u64> {
-    static PAIRS: Mutex<Option<HashMap<String, (u64, Instant)>>> = Mutex::new(None);
+/// sorties réveillées la choisit (par la synchro d'image de la paire : la key, écrite juste après
+/// son image, est là aussi deux images plus tard), l'autre prend la même.
+/// Rend aussi les compteurs de la synchro de la paire (répétées, sautées).
+fn pair_grain(pair: &str, period: Duration, pick: impl FnOnce(&mut strata_mxl::FrameSync) -> Option<strata_mxl::Pick>) -> (Option<strata_mxl::Pick>, u64, u64) {
+    type Pairs = HashMap<String, (strata_mxl::FrameSync, Option<(strata_mxl::Pick, Instant)>)>;
+    static PAIRS: Mutex<Option<Pairs>> = Mutex::new(None);
     let mut m = PAIRS.lock().unwrap_or_else(|e| e.into_inner());
-    let m = m.get_or_insert_with(HashMap::new);
-    if let Some((g, at)) = m.get(pair) {
-        if at.elapsed() < period / 2 {
-            return Some(*g);
-        }
+    let (sync, last) = m.get_or_insert_with(HashMap::new).entry(pair.to_string()).or_default();
+    if let Some((g, _)) = last.filter(|(_, at)| at.elapsed() < period / 2) {
+        return (Some(g), sync.repeats, sync.drops);
     }
-    let h = head?.checked_sub(1)?;
-    // Entrelacé : le premier grain (pair) de la dernière image entière jusqu'à `h`.
-    let g = if !interlaced {
-        h
-    } else if h % 2 == 1 {
-        h - 1
-    } else {
-        h.checked_sub(2)?
-    };
-    m.insert(pair.to_string(), (g, Instant::now()));
-    Some(g)
+    let g = pick(sync);
+    *last = g.map(|g| (g, Instant::now()));
+    (g, sync.repeats, sync.drops)
 }
 
 fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
@@ -266,6 +267,8 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
     let mut last_new = Instant::now() - Duration::from_secs(10);
     let mut black_frame: Option<(Video, Vec<u8>)> = None;
     let mut woven: Vec<u8> = Vec::new();
+    let mut sync = strata_mxl::FrameSync::new();
+    let mut counts = (0u64, 0u64);
     let set = |f: &dyn Fn(&mut OutStatus)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     while !stop.load(Ordering::Relaxed) {
         // Le flux de l'appli : ouvert quand il apparaît, fermé quand il disparaît, rouvert quand
@@ -312,10 +315,22 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
         // L'image d'abord (son instant dit où prendre le son), puis les deux ensemble à la carte.
         let channels = o.audio_channels();
         let mut heard = None;
-        if let Some(r) = follow.reader(mxl) {
-            // Une paire fill + key : la même image sur les deux sorties.
-            let paired = w.pair.as_deref().and_then(|p| pair_grain(p, period, r.head(), r.video.interlaced));
-            if let Some(g) = paired.filter(|_| r.video == *v) {
+        if let Some(r) = follow.reader(mxl).filter(|r| r.video == *v) {
+            // L'image de ce tick : à latence fixe derrière maintenant (synchro d'image) ; une paire
+            // fill + key : la même image sur les deux sorties.
+            let pick = match w.pair.as_deref() {
+                Some(p) => {
+                    let (g, rep, drop) = pair_grain(p, period, |s| r.frame_sync(s, period * 3));
+                    counts = (rep, drop);
+                    g
+                }
+                None => {
+                    let g = r.frame_sync(&mut sync, period * 3);
+                    counts = (sync.repeats, sync.drops);
+                    g
+                }
+            };
+            if let Some(g) = pick.map(|p| p.first) {
                 if r.video.interlaced {
                     if r.grain_into(g, &mut woven) {
                         heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
@@ -327,16 +342,6 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
                         o.push_av(a, stride, &sound.pcm);
                     });
                 }
-            } else if r.video.interlaced {
-                if r.latest_into(period * 3, &mut woven) {
-                    heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
-                    o.push_av(&woven, stride, &sound.pcm);
-                }
-            } else {
-                r.with_latest(period * 3, |a, _| {
-                    heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
-                    o.push_av(a, stride, &sound.pcm);
-                });
             }
         }
         let got = heard.is_some();
@@ -348,6 +353,7 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
                     s.state = OutState::Playing;
                     s.frames += 1;
                     s.audio = heard;
+                    (s.repeats, s.drops) = counts;
                 });
             }
             false if last_new.elapsed() > Duration::from_secs(1) => {
@@ -559,14 +565,13 @@ mod tests {
 
     #[test]
     fn a_fill_and_its_key_send_the_same_picture() {
+        use strata_mxl::sync::Avail;
         let p = Duration::from_millis(40);
-        // Le premier réveillé choisit un grain derrière la tête ; l'autre prend le même.
-        assert_eq!(pair_grain("t/1", p, Some(100), false), Some(99));
-        assert_eq!(pair_grain("t/1", p, Some(101), false), Some(99));
-        // Entrelacé : le premier grain (pair) d'une image entière.
-        assert_eq!(pair_grain("t/3", p, Some(101), true), Some(98));
-        assert_eq!(pair_grain("t/5", p, Some(102), true), Some(100));
-        assert_eq!(pair_grain("t/7", p, None, false), None);
+        let at = |now: u64| move |s: &mut strata_mxl::FrameSync| s.decide(now, now, 1, 25.0, |i| if i <= now { Avail::Ready } else { Avail::NotYet });
+        // Le premier réveillé choisit (deux images derrière maintenant) ; l'autre prend la même.
+        assert_eq!(pair_grain("t/1", p, at(100)).0.map(|g| g.first), Some(98));
+        assert_eq!(pair_grain("t/1", p, at(101)).0.map(|g| g.first), Some(98));
+        assert_eq!(pair_grain("t/7", p, |_| None).0, None);
     }
 
     /// Une sortie SDI dont la source est un flux ST 2110 reçu : ses sons (des flux à part,

@@ -123,6 +123,9 @@ pub struct OutputStatus {
     pub kbps: f64,
     /// Images de son manquantes (du silence à la place) depuis le départ.
     pub audio_missing: u64,
+    /// Synchro d'image : images répétées, sautées.
+    pub repeats: u64,
+    pub drops: u64,
     pub error: Option<String>,
     pub destinations: Vec<DestStatus>,
     pub since: u64,
@@ -764,6 +767,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     let set = |f: &dyn Fn(&mut InputStatus)| f(status.lock().unwrap_or_else(|e| e.into_inner()).entry(c.id.clone()).or_default());
     let key = format!("stream-in/{}", c.id);
     let _use = crate::sources::usage::this_thread(&key);
+    let _busy = crate::hardware::MediaBusy::hold();
     // Écrite dans le format d'origine de la source (taille, cadence, balayage), dès qu'il est
     // connu : rien n'est mis à l'échelle ni recadencé. En attendant, le noir d'attente.
     // Le format vu la dernière fois : la lecture y démarre directement (sinon elle partirait
@@ -1722,6 +1726,8 @@ struct HubInfo {
     fps: f64,
     kbps: f64,
     audio_missing: u64,
+    repeats: u64,
+    drops: u64,
     error: Option<String>,
 }
 
@@ -1798,6 +1804,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
                 s.kbps = i.kbps;
                 s.live = i.live;
                 s.audio_missing = i.audio_missing;
+                (s.repeats, s.drops) = (i.repeats, i.drops);
                 s.destinations = ds.clone();
                 match &i.error {
                     Some(e) => {
@@ -1824,6 +1831,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
 
 /// L'encodeur d'un flux, tant qu'une sortie le prend.
 fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
+    let _busy = crate::hardware::MediaBusy::hold();
     let set = |f: &dyn Fn(&mut HubInfo)| f(&mut hub.info.lock().unwrap_or_else(|e| e.into_inner()));
     let src = source_of(c);
     let vid = strata_mxl::flow_id(&src);
@@ -1950,6 +1958,7 @@ fn feed_encoder(
     // Le son suit l'image : le prochain échantillon à envoyer, recalé sur l'instant de chaque
     // nouvelle image (là où l'appli a posé son son) ; sans image nouvelle, il continue.
     let mut audio_at: Option<u64> = None;
+    let mut sync = strata_mxl::FrameSync::new();
     let mut next = Instant::now();
     let mut tick = Instant::now();
     let mut checked = Instant::now() - Duration::from_secs(1);
@@ -1996,15 +2005,16 @@ fn feed_encoder(
         }
         // Un tampon libre (que le fil d'écriture a rendu) reçoit la nouvelle image : pas
         // d'allocation de 5 Mo à chaque image.
+        // L'image de ce tick : à latence fixe derrière maintenant (synchro d'image) ; répétée :
+        // l'image d'avant repart, sans copie.
+        let pick = reader.as_ref().and_then(|r| r.frame_sync(&mut sync, period * 3));
         let slot = pool.iter_mut().find(|b| Arc::strong_count(b) == 1 && !Arc::ptr_eq(b, &last));
-        let fresh_frame = match (slot, reader.as_ref()) {
-            (Some(b), Some(r)) => r.latest_into(period * 3, Arc::get_mut(b).expect("only owner")).then(|| b.clone()),
+        let fresh_frame = match (pick, slot, reader.as_ref()) {
+            (Some(p), Some(b), Some(r)) if p.new => r.grain_into(p.first, Arc::get_mut(b).expect("only owner")).then(|| b.clone()),
             // Tous les tampons attendent l'encodeur (il prend du retard) : rien n'est lu ni
             // copié, l'image d'avant repart ; le flux reste vivant tant que l'appli écrit.
-            (None, Some(r)) => {
-                if r.with_latest(period * 3, |_, _| ()).is_some() {
-                    last_live = Instant::now();
-                }
+            (Some(_), _, _) => {
+                last_live = Instant::now();
                 None
             }
             _ => None,
@@ -2012,7 +2022,14 @@ fn feed_encoder(
         if let Some(img) = fresh_frame {
             last = img;
             last_live = Instant::now();
-            audio_at = reader.as_ref().and_then(|r| r.last_frame_audio_index()).or(audio_at);
+            // Le son continu, recalé sur l'instant de l'image quand il s'en écarte de plus d'une
+            // image et demie (une image répétée ne fait pas répéter le son).
+            let slack = 72_000 * feed.rate.1.max(1) as u64 / feed.rate.0.max(1) as u64;
+            if let Some(at) = reader.as_ref().and_then(|r| r.last_frame_audio_index()) {
+                if audio_at.is_none_or(|a| a.abs_diff(at) > slack) {
+                    audio_at = Some(at);
+                }
+            }
         } else if last_live.elapsed() > Duration::from_secs(1) {
             last = black.clone();
         }
@@ -2070,6 +2087,7 @@ fn feed_encoder(
                 s.kbps = log.num("bitrate").unwrap_or(0.0);
                 s.live = live;
                 s.audio_missing = missing;
+                (s.repeats, s.drops) = (sync.repeats, sync.drops);
                 s.error = None;
             });
         }

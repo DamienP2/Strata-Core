@@ -325,16 +325,22 @@ struct FlowPlan {
     ipmx: Option<IpmxPlan>,
     /// Envoyé : l'avance de l'envoi sur l'instant du contenu (la même pour tous les flux).
     lead_ns: u64,
+    /// Son envoyé : la cadence des images envoyées quand elles en ont une seule (grains par
+    /// seconde `num/den`, grains par image) : son avance est arrondie comme la leur.
+    video_rate: Option<(u64, u64, u64)>,
     /// Le décalage TAI − UTC (s) : l'heure de MTL est TAI.
     tai_offset: u32,
 }
 
 /// Les rapports RTCP d'un flux envoyé en IPMX (VSF TR-10-1 § 8.7).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct IpmxPlan {
     ssrc: u32,
-    /// Le bloc d'information IPMX (fixe tant que le flux ne change pas).
+    /// Le bloc d'information IPMX. Hors de l'identité du flux : la clock ref annoncée qui change
+    /// (le verrou PTP) ne relance pas l'émetteur, son nouveau bloc lui est passé ([`Self::update`]).
     block: Vec<u8>,
+    /// Le nouveau bloc pour l'émetteur en marche, pris à son rapport suivant.
+    update: Arc<Mutex<Option<Vec<u8>>>>,
     /// Par patte : l'adresse de l'interface du port média, l'adresse et le port du flux.
     legs: Vec<(Ipv4Addr, std::net::SocketAddrV4)>,
     /// Le décalage TAI − UTC (s) : l'heure interne est TAI.
@@ -342,6 +348,12 @@ struct IpmxPlan {
     /// Octets et paquets RTP d'une image (ou d'un bloc de son), pour les compteurs du rapport.
     packets: u32,
     octets: u32,
+}
+
+impl PartialEq for IpmxPlan {
+    fn eq(&self, o: &IpmxPlan) -> bool {
+        (self.ssrc, &self.legs, self.tai_offset, self.packets, self.octets) == (o.ssrc, &o.legs, o.tai_offset, o.packets, o.octets)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -362,6 +374,8 @@ struct Running {
     /// s'arrête au maximum de la carte) : les pattes ouvertes à ce moment.
     card: Vec<Queues>,
     flows: HashMap<String, FlowRun>,
+    /// Les cœurs de MTL et des fils d'envoi.
+    cpus: Cpus,
     // Lâché après les fils : ses sessions sont fermées par eux.
     mtl: Arc<Mtl>,
 }
@@ -489,12 +503,20 @@ fn port_of(io: MediaIo, iface: &str, address: &str) -> Result<(String, Pmd, Ipv4
 /// rattraper. IPMX : le rapport RTCP de chaque image part juste avant elle (pendant la précédente).
 struct TxClock {
     /// L'heure de MTL (TAI) moins celle de MXL, en secondes entières (la même horloge, l'une en
-    /// TAI, l'autre parfois en UTC).
+    /// TAI, l'autre parfois en UTC). Revue chaque seconde ([`Self::refresh`]) : le décalage TAI
+    /// du noyau peut être posé après le départ.
     offset: i64,
+    checked: Instant,
     lead_ns: u64,
+    /// Un créneau n'est pris que s'il commence au moins `margin_ns` après maintenant.
+    margin_ns: u64,
+    /// L'image (le bloc) est remise à MTL `ahead_ns` avant son époque : MTL la garde jusque-là
+    /// (cadencement par l'appelant), un retard du fil ne la met pas en retard.
+    ahead_ns: u64,
     tai_offset_ns: u64,
-    period_ns: u64,
     rep: Option<super::ipmx::Reporter>,
+    /// Un nouveau bloc IPMX (la clock ref annoncée a changé).
+    update: Option<Arc<Mutex<Option<Vec<u8>>>>>,
     /// Pourquoi les rapports ne partent pas (port média en DPDK : le noyau n'a pas son adresse).
     error: Option<String>,
     rate: u64,
@@ -511,12 +533,16 @@ impl TxClock {
             },
             None => (None, None, 0, 0),
         };
+        let (margin_ns, ahead_ns) = hand_ahead(period_ns);
         let mut c = TxClock {
             offset: 0,
+            checked: Instant::now(),
             lead_ns: f.lead_ns,
+            margin_ns,
+            ahead_ns,
             tai_offset_ns: f.tai_offset as u64 * 1_000_000_000,
-            period_ns: period_ns.max(1),
             rep,
+            update: f.ipmx.as_ref().map(|p| p.update.clone()),
             error,
             rate,
             packets,
@@ -532,6 +558,27 @@ impl TxClock {
         c
     }
 
+    /// Revoit le décalage MTL − MXL (une fois par seconde au plus) ; vrai s'il a changé (le
+    /// contenu de chaque créneau change d'autant : l'appelant recalcule son avance).
+    fn refresh(&mut self, mxl: &Mxl, name: &str) -> bool {
+        if self.checked.elapsed() < Duration::from_secs(1) {
+            return false;
+        }
+        self.checked = Instant::now();
+        let d = self.now() as i64 - mxl.now_ns() as i64;
+        // À une demi-seconde près : le même décalage (les deux heures lues à des instants voisins).
+        if (d - self.offset).abs() < 500_000_000 {
+            return false;
+        }
+        let offset = (d as f64 / 1e9).round() as i64 * 1_000_000_000;
+        if offset == self.offset {
+            return false;
+        }
+        tracing::warn!("{name}: the MXL clock moved by {} s against the MTL clock; following it", (self.offset - offset) / 1_000_000_000);
+        self.offset = offset;
+        true
+    }
+
     /// L'heure de MTL (TAI), en ns.
     fn now(&self) -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64) + self.tai_offset_ns
@@ -544,16 +591,50 @@ impl TxClock {
         lead_units(self.offset + self.lead_ns as i64, num, den, step)
     }
 
-    /// Attend l'image (le bloc) d'avant celle qui part à `ts` : MTL la reçoit juste à temps,
-    /// pas en avance (il l'enverrait plus tôt). IPMX : son rapport RTCP part alors.
+    /// Attend `ahead_ns` avant l'époque `ts` : MTL reçoit l'image en avance et la garde jusqu'à son
+    /// époque (cadencement par l'appelant) ; pas plus tôt (ses tampons sont comptés). IPMX : son
+    /// rapport RTCP part alors.
     fn report(&mut self, ts: u64) {
         let now = self.now();
-        if ts > now + self.period_ns {
-            std::thread::sleep(Duration::from_nanos((ts - self.period_ns - now).min(1_000_000_000)));
+        if ts > now + self.ahead_ns {
+            std::thread::sleep(Duration::from_nanos((ts - self.ahead_ns - now).min(1_000_000_000)));
         }
         if let Some(r) = self.rep.as_mut() {
+            if let Some(b) = self.update.as_ref().and_then(|u| u.lock().unwrap_or_else(|e| e.into_inner()).take()) {
+                r.set_block(b);
+            }
             r.report(ts, super::ipmx::rtp_of(ts, self.rate), self.packets, self.octets);
         }
+    }
+}
+
+/// La marge (un créneau n'est pris que s'il commence au moins tant après maintenant) et l'avance
+/// de remise à MTL, pour des créneaux de `period_ns` : deux périodes et deux et demie, à 40 et 50 ms
+/// au plus (l'avance du contenu, 80 ms, doit laisser à la source le temps d'écrire).
+fn hand_ahead(period_ns: u64) -> (u64, u64) {
+    let margin = (2 * period_ns).min(40_000_000);
+    (margin, (margin + period_ns / 2).min(50_000_000))
+}
+
+/// L'avance du son en échantillons : celle de l'image quand les images envoyées ont une même
+/// cadence (`video` : grains par seconde `num/den`, `step` grains par image), arrondie comme elle
+/// à des images entières (aux cadences 1001, sinon, le son partirait jusqu'à une demi-image à
+/// côté) ; sinon exacte.
+fn audio_lead(ns: i64, video: Option<(u64, u64, u64)>) -> i64 {
+    match video {
+        Some((num, den, step)) => {
+            let units = lead_units(ns, num, den, step);
+            (units as f64 * 48_000.0 * den.max(1) as f64 / num.max(1) as f64).round() as i64
+        }
+        None => lead_units(ns, 48_000, 1, 1),
+    }
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        a.max(1)
+    } else {
+        gcd(b, a % b)
     }
 }
 
@@ -660,6 +741,20 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     // 80 ms (deux images à 25 images/s) : le temps qu'une image et son son soient écrits par
     // l'appli avant de partir. Le même pour tous les flux, pour qu'image et son restent calés.
     let lead_ns = 80_000_000u64;
+    // La cadence des images envoyées, si elles n'en ont qu'une : l'avance du son suit la leur.
+    let mut rates: Vec<(u64, u64, u64)> = video
+        .iter()
+        .filter(|f| f.direction == Direction::Output && f.essence == Essence::Video)
+        .filter_map(|f| cfg.video_of(f))
+        .map(|(_, _, (num, den), interlaced)| {
+            let k = 1 + interlaced as u64;
+            let g = gcd(num as u64 * k, den.max(1) as u64);
+            (num as u64 * k / g, den.max(1) as u64 / g, k)
+        })
+        .collect();
+    rates.sort_unstable();
+    rates.dedup();
+    let video_rate = if rates.len() == 1 { rates.first().copied() } else { None };
     for f in video {
         let kind = if f.essence == Essence::Audio {
             Kind::Audio(strata_mtl::Audio { channels: f.channels.clamp(1, 64), bits: f.bits, ptime_us: f.ptime_us, frame_ms: 10 })
@@ -737,6 +832,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
                 Some(IpmxPlan {
                     ssrc: ssrc_of(&f.id),
                     block: super::ipmx::info_block(refclk, "direct=0", 0, &media),
+                    update: Arc::default(),
                     legs: legs
                         .iter()
                         .map(|(port, ip, udp, _)| (ports_ip.get(*port).copied().unwrap_or(Ipv4Addr::UNSPECIFIED), std::net::SocketAddrV4::new(*ip, *udp)))
@@ -761,6 +857,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
             detect: f.detects(),
             ipmx: ipmx_plan,
             lead_ns,
+            video_rate: (f.essence == Essence::Audio && f.direction == Direction::Output).then_some(video_rate).flatten(),
             tai_offset: cfg.ptp.tai_offset,
         });
     }
@@ -868,9 +965,11 @@ impl Engine {
                     rx_queues: q.rx,
                 })
                 .collect();
-            // Ses fils naissent ici : ils prennent la priorité du fil qui l'ouvre.
+            // Ses fils naissent ici : ils prennent la priorité du fil qui l'ouvre. Ses cœurs : des
+            // cœurs isolés s'il y en a.
+            let cpus = cpus();
             let before = set_thread_nice(MEDIA_NICE);
-            let opened = Mtl::open(&list, plan.tai_offset, None);
+            let opened = Mtl::open(&list, plan.tai_offset, cpus.mtl.as_deref());
             set_thread_nice(before);
             let mtl = match opened {
                 Ok(m) => Arc::new(m),
@@ -889,12 +988,14 @@ impl Engine {
             };
             OPENED.store(true, Ordering::Relaxed);
             tracing::info!(
-                "MTL on {} (card queues {})",
+                "MTL on {} (card queues {}; cores {}, senders on {})",
                 plan.ports.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "),
-                plan.queues.iter().map(|q| format!("{} tx / {} rx", q.tx, q.rx)).collect::<Vec<_>>().join(", ")
+                plan.queues.iter().map(|q| format!("{} tx / {} rx", q.tx, q.rx)).collect::<Vec<_>>().join(", "),
+                cpus.mtl.as_deref().unwrap_or("auto"),
+                if cpus.senders.is_empty() { "any core".to_string() } else { cpus.senders.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",") }
             );
             let card = vec![Queues::default(); plan.queues.len()];
-            *run = Some(Running { ports, queues: plan.queues.clone(), io: cfg.network.media_io, card, flows: HashMap::new(), mtl });
+            *run = Some(Running { ports, queues: plan.queues.clone(), io: cfg.network.media_io, card, flows: HashMap::new(), mtl, cpus });
         }
         let Some(r) = run.as_mut() else { return };
         *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = system.err();
@@ -915,6 +1016,15 @@ impl Engine {
             }
         }
         let stopping: Vec<FlowRun> = gone.iter().filter_map(|id| r.flows.remove(id)).collect();
+        // Les flux gardés dont le bloc IPMX a changé (la clock ref annoncée) : passé sans relance.
+        for p in &plan.flows {
+            if let (Some(new), Some(old)) = (p.ipmx.as_ref(), r.flows.get_mut(&p.id).and_then(|f| f.plan.ipmx.as_mut())) {
+                if new.block != old.block {
+                    old.block = new.block.clone();
+                    *old.update.lock().unwrap_or_else(|e| e.into_inner()) = Some(new.block.clone());
+                }
+            }
+        }
         for f in &stopping {
             f.stop.store(true, Ordering::Relaxed);
             if plan.flows.iter().any(|p| p.id == f.plan.id && *p != f.plan) {
@@ -949,7 +1059,7 @@ impl Engine {
             }
             let stop = Arc::new(AtomicBool::new(false));
             let kick = self.kick.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if let Some(thread) = spawn_flow(f, &r.mtl, &mxl, &stop, &self.status, kick) {
+            if let Some(thread) = spawn_flow(f, &r.mtl, &mxl, &stop, &self.status, kick, &r.cpus.senders) {
                 r.flows.insert(f.id.clone(), FlowRun { plan: f.clone(), stop, thread, started: Instant::now() });
             }
         }
@@ -1301,7 +1411,8 @@ fn receive_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop
 /// Un bloc de 10 ms par créneau de l'heure de MTL ([`Slots`]), horodaté sur sa grille, toujours le
 /// suivant : le son posé dans MXL l'avance plus tôt. Une source en retard donne un bloc muet (et
 /// l'avance grandit d'un bloc, jusqu'à 200 ms : le son ne se perd pas, il part un bloc plus tard) ;
-/// jamais de saut d'horodatage.
+/// l'avance reprend ensuite sa valeur, un bloc à la fois (fondu), quand la source a de nouveau de
+/// l'avance. Jamais de saut d'horodatage.
 fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let tx = mtl.atx(&f.name, &legs(f), f.payload_type, a, Some(f.ipmx.as_ref().map_or(0, |p| p.ssrc)))?;
     // IPMX : un rapport RTCP par bloc de 10 ms (TR-10-1 § 8.10.1).
@@ -1317,12 +1428,17 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
     let mut tick = Instant::now();
     // L'écrivain de l'appli, revu deux fois par seconde (pas à chaque bloc de 10 ms).
     let mut checked: Option<Instant> = None;
-    // Les créneaux : un bloc de `n` échantillons ; l'avance en échantillons (exacte : secondes
-    // entières et 80 ms), plus ce que la source a pris de retard.
+    // Les créneaux : un bloc de `n` échantillons ; l'avance en échantillons (celle de l'image :
+    // secondes entières et 80 ms, en images entières), plus ce que la source a pris de retard.
     let mut slots = Slots::new(48_000, n as u64, 1);
-    let lead = clock.lead_units(48_000, 1, 1);
+    let lead_of = |c: &TxClock| audio_lead(c.offset + c.lead_ns as i64, f.video_rate);
+    let mut lead = lead_of(&clock);
     let mut extra = 0i64;
+    // Ce que la source avait d'avance au plus juste depuis `since` (échantillons) : de quoi rendre
+    // un bloc d'`extra`.
+    let (mut spare, mut since, mut late_since) = (i64::MAX, Instant::now(), false);
     let mut buf = Vec::new();
+    let mut fade = Vec::new();
     let mut peaks = Peaks::new(ch);
     while !stop.load(Ordering::Relaxed) {
         if checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
@@ -1337,28 +1453,60 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
                 reader = None;
             }
         }
-        let e = slots.take(clock.now(), 3_000_000);
+        if clock.refresh(mxl, &f.name) {
+            lead = lead_of(&clock);
+            extra = 0;
+        }
+        let e = slots.take(clock.now(), clock.margin_ns);
         let ts = slots.at(e);
-        // Le son de ce bloc dans MXL, attendu jusqu'à peu avant son départ.
+        // Rendre un bloc d'avance : la source en a eu assez pendant 2 s, sans retard.
+        let shrink = extra > 0 && !late_since && spare >= n as i64 + 480 && since.elapsed() >= Duration::from_secs(2);
+        if since.elapsed() >= Duration::from_secs(2) {
+            (spare, since, late_since) = (i64::MAX, Instant::now(), false);
+        }
+        // Le son de ce bloc dans MXL, attendu jusqu'à peu avant sa remise.
         let start = (e * n as u64) as i64 - lead - extra;
+        let deadline = ts.saturating_sub(clock.margin_ns);
+        // Les canaux de l'appli rangés dans ceux du flux (en trop : ignorés ; en moins : silence).
+        let map = |buf: &[f32], rc: usize| -> Vec<f32> {
+            if rc == ch {
+                buf.to_vec()
+            } else {
+                (0..n * ch).map(|k| if k % ch < rc { buf[(k / ch) * rc + k % ch] } else { 0.0 }).collect()
+            }
+        };
         let pcm = reader.as_ref().filter(|_| start >= 0).and_then(|r| {
             let start = start as u64;
             loop {
                 if r.read_at(start, n, &mut buf) {
                     break;
                 }
-                if clock.now() + 2_000_000 >= ts || stop.load(Ordering::Relaxed) {
+                if clock.now() >= deadline || stop.load(Ordering::Relaxed) {
                     // L'écrivain est là mais pas encore à ce bloc : l'avance grandit d'un bloc.
                     if r.written().is_some_and(|w| w < start + n as u64 - 1 && w + 9_600 >= start) && extra < 9_600 {
                         extra += n as i64;
+                        late_since = true;
                     }
                     return None;
                 }
                 std::thread::sleep(Duration::from_micros(500));
             }
-            // Les canaux de l'appli rangés dans ceux du flux (en trop : ignorés ; en moins : silence).
+            if let Some(w) = r.written() {
+                spare = spare.min(w as i64 - (start + n as u64 - 1) as i64);
+            }
             let rc = r.channels.max(1);
-            Some(if rc == ch { buf.clone() } else { (0..n * ch).map(|k| if k % ch < rc { buf[(k / ch) * rc + k % ch] } else { 0.0 }).collect() })
+            let mut out = map(&buf, rc);
+            // Un bloc d'avance rendu : celui d'après, fondu sur celui-ci (pas de clic).
+            if shrink && r.read_at(start + n as u64, n, &mut fade) {
+                let next = map(&fade, rc);
+                for (k, (o, x)) in out.iter_mut().zip(next).enumerate() {
+                    let w = (k / ch) as f32 / n as f32;
+                    *o = *o * (1.0 - w) + x * w;
+                }
+                extra -= n as i64;
+                (spare, since) = (i64::MAX, Instant::now());
+            }
+            Some(out)
         });
         match &pcm {
             Some(_) => heard += 1,
@@ -1502,6 +1650,82 @@ fn set_thread_nice(nice: i32) -> i32 {
     }
 }
 
+/// La priorité temps réel (SCHED_FIFO) des fils qui envoient image et son : ils dorment jusqu'à
+/// l'instant de remettre chaque image à MTL, et doivent se réveiller à l'heure même quand le
+/// processeur est pris.
+const SENDER_PRIORITY: i32 = 10;
+
+/// Les cœurs donnés à MTL (`STRATA_MTL_LCORES`, sinon une moitié des cœurs isolés du noyau) et
+/// ceux où tournent les fils d'envoi (les autres cœurs isolés). Sans cœur isolé : MTL choisit, les
+/// fils ne sont pas épinglés.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Cpus {
+    mtl: Option<String>,
+    senders: Vec<usize>,
+}
+
+/// « 2-3,6 » → [2, 3, 6].
+fn parse_cpu_list(s: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    for part in s.trim().split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.split_once('-') {
+            Some((a, b)) => {
+                if let (Ok(a), Ok(b)) = (a.trim().parse::<usize>(), b.trim().parse::<usize>()) {
+                    out.extend(a..=b.min(a + 1024));
+                }
+            }
+            None => out.extend(part.parse::<usize>().ok()),
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn cpu_plan(isolated: &[usize], forced: Option<&str>) -> Cpus {
+    let list = |v: &[usize]| v.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+    if let Some(f) = forced.map(parse_cpu_list).filter(|f| !f.is_empty()) {
+        return Cpus { mtl: Some(list(&f)), senders: isolated.iter().copied().filter(|c| !f.contains(c)).collect() };
+    }
+    match isolated.len() {
+        0 => Cpus::default(),
+        1 => Cpus { mtl: Some(list(isolated)), senders: Vec::new() },
+        n => {
+            let (m, rest) = isolated.split_at(n.div_ceil(2));
+            Cpus { mtl: Some(list(m)), senders: rest.to_vec() }
+        }
+    }
+}
+
+fn cpus() -> Cpus {
+    let isolated = std::fs::read_to_string("/sys/devices/system/cpu/isolated").map(|s| parse_cpu_list(&s)).unwrap_or_default();
+    cpu_plan(&isolated, std::env::var("STRATA_MTL_LCORES").ok().as_deref())
+}
+
+/// Le fil appelant en temps réel (SCHED_FIFO), épinglé sur `cpus` s'il y en a ; sans le droit
+/// (CAP_SYS_NICE) : la priorité des fils média, dit une fois.
+fn set_sender_thread(cpus: &[usize]) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    // SAFETY: plain syscalls on the calling thread, with initialised arguments.
+    let ok = unsafe {
+        if !cpus.is_empty() {
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            for c in cpus.iter().filter(|c| **c < libc::CPU_SETSIZE as usize) {
+                libc::CPU_SET(*c, &mut set);
+            }
+            libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+        }
+        let p = libc::sched_param { sched_priority: SENDER_PRIORITY };
+        libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &p) == 0
+    };
+    if !ok {
+        set_thread_nice(MEDIA_NICE);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            tracing::info!("ST 2110 senders: real-time priority not permitted, running at nice {MEDIA_NICE}");
+        }
+    }
+}
+
 /// MTL a été ouvert dans ce processus (il le reste, ou ne se rouvrira qu'au redémarrage du Core).
 pub fn mtl_opened() -> bool {
     OPENED.load(Ordering::Relaxed)
@@ -1524,13 +1748,21 @@ fn spawn_flow(
     stop: &Arc<AtomicBool>,
     status: &Arc<Mutex<HashMap<String, IoStatus>>>,
     kick: Option<Kick>,
+    senders: &[usize],
 ) -> Option<JoinHandle<()>> {
     let (f, mtl, mxl, stop, status) = (f.clone(), mtl.clone(), mxl.clone(), stop.clone(), status.clone());
+    let senders = senders.to_vec();
     let name = format!("2110-{}", f.id);
     std::thread::Builder::new()
         .name(name)
         .spawn(move || {
-            set_thread_nice(MEDIA_NICE);
+            let _busy = super::MediaBusy::hold();
+            match (&f.kind, f.input) {
+                (Kind::Video(_) | Kind::Audio(_), false) => set_sender_thread(&senders),
+                _ => {
+                    set_thread_nice(MEDIA_NICE);
+                }
+            }
             let set = |s: &dyn Fn(&mut IoStatus)| s(status.lock().unwrap_or_else(|e| e.into_inner()).entry(f.id.clone()).or_default());
             let r = match (&f.kind, f.input) {
                 (Kind::Video(v), true) => receive(&f, v, &mtl, &mxl, &stop, &set),
@@ -1876,7 +2108,7 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
     let (gnum, gden) = (video.rate.0 as u64 * if video.interlaced { 2 } else { 1 }, video.rate.1.max(1) as u64);
     let step = if video.interlaced { 2 } else { 1 };
     let mut slots = Slots::new(gnum, gden, step);
-    let lead = clock.lead_units(gnum, gden, step);
+    let mut lead = clock.lead_units(gnum, gden, step);
     // L'époque de l'image en cours (sa trame du haut), et le premier grain de la dernière image
     // envoyée : jamais une plus ancienne ensuite.
     let mut cur_e = 0u64;
@@ -1945,7 +2177,14 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
                 ));
             }
         }
-        let Some(mut out) = tx.next_frame() else { continue };
+        let asked = Instant::now();
+        let Some(mut out) = tx.next_frame() else {
+            // Rendu sans attendre (session en erreur) : pas de boucle à vide (le fil est temps réel).
+            if asked.elapsed() < Duration::from_millis(1) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            continue;
+        };
         let ls = out.linesize;
         if second {
             // La trame du bas, gardée avec celle du haut.
@@ -1987,16 +2226,22 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
                     }
                 }
             };
+            // L'heure de MXL décalée d'autant de secondes (le décalage TAI du noyau posé après le
+            // départ) : le contenu de chaque créneau aussi.
+            if clock.refresh(mxl, &f.name) {
+                lead = clock.lead_units(gnum, gden, step);
+                last = None;
+            }
             // Le créneau de cette image : le suivant, ou le premier qu'on peut encore tenir (MTL
-            // la reçoit au moins une trame avant son époque).
+            // la reçoit au moins deux périodes avant son époque).
             let resyncs = slots.resyncs;
-            let e = slots.take(clock.now(), field_ns);
+            let e = slots.take(clock.now(), clock.margin_ns);
             if slots.resyncs != resyncs {
                 // L'heure est revenue en arrière : les grains d'avant ne sont plus « anciens ».
                 last = None;
             }
             cur_e = e;
-            let deadline = slots.at(e).saturating_sub(field_ns / 2);
+            let deadline = slots.at(e).saturating_sub(clock.margin_ns);
             // Son contenu : l'image posée dans MXL l'avance plus tôt, attendue jusqu'à peu avant
             // son départ. Pas là : la plus récente d'avant elle arrivée depuis la dernière envoyée
             // (une source en retard), sinon la dernière encore (répétée, à la même cadence), une
@@ -2376,6 +2621,41 @@ mod tests {
         // Le son : à l'échantillon.
         assert_eq!(lead_units(ns, 48_000, 1, 1), 1_779_840);
         assert_eq!(lead_units(80_000_000, 48_000, 1, 1), 3_840);
+    }
+
+    /// Le son part avec la même avance que l'image, aux cadences 1001 aussi.
+    #[test]
+    fn audio_and_video_leads_match() {
+        let ns = 37_080_000_000i64;
+        for (num, den, step) in [(50, 1, 1), (50, 1, 2), (60_000, 1001, 1), (60_000, 1001, 2), (24_000, 1001, 1), (30_000, 1001, 1)] {
+            let video_s = lead_units(ns, num, den, step) as f64 * den as f64 / num as f64;
+            let audio_s = audio_lead(ns, Some((num, den, step))) as f64 / 48_000.0;
+            assert!((video_s - audio_s).abs() < 21e-6, "{num}/{den}: {video_s} vs {audio_s}");
+        }
+        // Sans cadence unique : exacte.
+        assert_eq!(audio_lead(ns, None), 1_779_840);
+    }
+
+    #[test]
+    fn frames_are_handed_two_periods_ahead_or_more() {
+        // 50p : marge 40 ms (2 périodes), remise 50 ms (2,5) ; 59,94 : 2 et 2,5 périodes.
+        assert_eq!(hand_ahead(20_000_000), (40_000_000, 50_000_000));
+        assert_eq!(hand_ahead(16_683_350), (33_366_700, 41_708_375));
+        // 25p : plafonnées (le contenu doit rester en avance de la remise).
+        assert_eq!(hand_ahead(40_000_000), (40_000_000, 50_000_000));
+        // Le son, des blocs de 10 ms : 20 et 25 ms.
+        assert_eq!(hand_ahead(10_000_000), (20_000_000, 25_000_000));
+    }
+
+    #[test]
+    fn mtl_and_senders_get_isolated_cores() {
+        assert_eq!(parse_cpu_list(" 2-4,7\n"), vec![2, 3, 4, 7]);
+        assert_eq!(parse_cpu_list(""), Vec::<usize>::new());
+        assert_eq!(cpu_plan(&[], None), Cpus::default());
+        assert_eq!(cpu_plan(&[3], None), Cpus { mtl: Some("3".into()), senders: vec![] });
+        assert_eq!(cpu_plan(&[2, 3, 4, 5], None), Cpus { mtl: Some("2,3".into()), senders: vec![4, 5] });
+        assert_eq!(cpu_plan(&[2, 3, 4], None), Cpus { mtl: Some("2,3".into()), senders: vec![4] });
+        assert_eq!(cpu_plan(&[2, 3, 4], Some("2")), Cpus { mtl: Some("2".into()), senders: vec![3, 4] });
     }
 
     /// Ce qui part quand l'image du créneau n'est pas là : une image plus ancienne arrivée depuis

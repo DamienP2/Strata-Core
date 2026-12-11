@@ -175,7 +175,9 @@ fn run(a: RunArgs) -> anyhow::Result<()> {
 /// réserves des flux) finissent dans ses tas après le premier `free` (le seuil `mmap` monte tout
 /// seul jusqu'à 32 Mo), un tas par fil (jusqu'à 8 par cœur), et y restent quand les flux
 /// s'arrêtent : des Go au repos. Ici : un gros bloc est toujours pris à part (rendu au système dès
-/// qu'il est libéré), au plus 8 tas, et ce qui est libre dans les tas rendu toutes les 30 s.
+/// qu'il est libéré), au plus 8 tas, et ce qui est libre dans les tas rendu toutes les 30 s, quand
+/// aucun flux ne tourne (le ménage bloque les allocations et vide les TLB de tous les fils : un
+/// à-coup sur les images).
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn tune_malloc() {
     // SAFETY: réglages de malloc, faits avant que d'autres fils existent.
@@ -185,6 +187,9 @@ fn tune_malloc() {
     }
     let _ = std::thread::Builder::new().name("malloc-trim".into()).spawn(|| loop {
         std::thread::sleep(std::time::Duration::from_secs(30));
+        if strata_core_server::hardware::media_busy() {
+            continue;
+        }
         // SAFETY: rend au système les pages libres de tous les tas ; sûr à tout moment.
         unsafe {
             libc::malloc_trim(0);

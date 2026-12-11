@@ -30,6 +30,8 @@ interface OutStatus {
   connections?: number | null;
   audio: boolean;
   channels: number;
+  repeats?: number;
+  drops?: number;
   error?: string | null;
 }
 
@@ -152,6 +154,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                     }
                   >
                     {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
+                    {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
                     <DestUse
                       mode={mode}
                       held={held}

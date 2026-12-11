@@ -43,15 +43,19 @@ async fn resources_journal_and_export() {
     assert!(v["machine"]["cores"].as_u64().unwrap() >= 1);
     assert_eq!(get(&app, "/api/health/resources", &plain).await.0, StatusCode::FORBIDDEN);
 
-    // Les incidents : le plantage de l'appli, ses deux erreurs comptées une fois.
+    // Le résumé : le plantage de l'appli, ses deux erreurs.
     let (_, b) = get(&app, "/api/health/summary", &cookie).await;
     let v: Value = serde_json::from_slice(&b).unwrap();
     assert!(v["crashes"].as_u64().unwrap() >= 1);
     assert_eq!(v["unseenCrash"], true);
     assert_eq!(v["errors"], 2);
-    let inc = v["incidents"].as_array().unwrap();
-    assert_eq!((inc[0]["level"].as_str(), inc[0]["app"].as_str()), (Some("CRASH"), Some("livecut")));
-    assert!(inc.iter().any(|i| i["level"] == "ERROR" && i["count"] == 2));
+    // Le plantage dans les alertes (fusionnées avec les incidents) et au journal.
+    let (_, b) = get(&app, "/api/health/alerts/list", &cookie).await;
+    let v: Value = serde_json::from_slice(&b).unwrap();
+    assert!(v["items"].as_array().unwrap().iter().any(|i| i["event"] == "crash" && i["app"] == "livecut"));
+    let (_, b) = get(&app, "/api/health/journal?levels=CRASH&cat=app:livecut", &cookie).await;
+    let v: Value = serde_json::from_slice(&b).unwrap();
+    assert_eq!(v["lines"].as_array().unwrap().len(), 1);
 
     // Le journal d'une appli.
     let (_, b) = get(&app, "/api/health/journal?level=error&cat=app:livecut", &cookie).await;

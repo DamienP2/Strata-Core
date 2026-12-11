@@ -2192,6 +2192,7 @@ export const fr: Record<string, string> = {
   Connector: 'Connecteur',
   Synchronous: 'Synchrone',
   Receivers: 'Récepteurs',
+  'Repeated / dropped': 'Répétées / sautées',
   // Lot C
   'Not seen any more': 'N’est plus vue',
   'Missed announces': 'Annonces manquées',

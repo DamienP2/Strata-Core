@@ -119,8 +119,15 @@ fn read_outcome() -> Option<Outcome> {
     std::fs::read_to_string(outcome_path()).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 
-/// Ce qui a été demandé la dernière fois, et sa réponse.
-type Asked = (Wanted, Result<(), String>, std::time::Instant);
+/// Ce qui a été demandé la dernière fois, sa réponse, quand, et combien d'échecs d'affilée.
+type Asked = (Wanted, Result<(), String>, std::time::Instant, u32);
+
+/// L'attente avant de redemander la même chose après `fails` échecs : 30 s, puis le double à
+/// chaque fois, 30 min au plus (chaque demande réécrit les hugepages : le noyau compacte la
+/// mémoire, un à-coup pour les flux en marche).
+fn retry_after(fails: u32) -> std::time::Duration {
+    std::time::Duration::from_secs((30u64 << fails.saturating_sub(1).min(6)).min(1800))
+}
 static LAST: Mutex<Option<Asked>> = Mutex::new(None);
 
 /// Côté Core : obtient du système ce qu'il faut (si ça a changé) ; Err : pourquoi MTL ne
@@ -128,7 +135,8 @@ static LAST: Mutex<Option<Asked>> = Mutex::new(None);
 pub fn prepare(cfg: &HardwareConfig) -> Result<(), String> {
     let mut want = wanted(cfg);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((w, r, at)) = last.as_ref() {
+    let mut fails = 0;
+    if let Some((w, r, at, f)) = last.as_ref() {
         // MTL ouvert : moins de flux (un flux retiré, un format plus petit) ne rend pas les
         // hugepages maintenant, ce qui relancerait le service pour rien ; plus aucun flux en
         // marche : rendues (celles que MTL tient encore le restent, le noyau ne reprend que les
@@ -136,16 +144,23 @@ pub fn prepare(cfg: &HardwareConfig) -> Result<(), String> {
         if r.is_ok() && w.dpdk == want.dpdk && w.hugepages >= want.hugepages && want.hugepages > 0 && super::st2110io::mtl_opened() {
             want.hugepages = w.hugepages;
         }
-        // Un échec est redemandé 30 s plus tard (le service a pu finir entre-temps).
-        if *w == want && (r.is_ok() || at.elapsed() < std::time::Duration::from_secs(30)) {
+        // Un échec est redemandé plus tard (le service a pu finir entre-temps), de moins en moins
+        // souvent ; aussitôt si la demande change (des flux ajoutés ou retirés).
+        if *w == want && (r.is_ok() || at.elapsed() < retry_after(*f)) {
             return r.clone();
+        }
+        if *w == want {
+            fails = *f;
         }
     }
     let r = ask(&want);
     if let Err(e) = &r {
         tracing::warn!("media setup: {e}");
+        fails += 1;
+    } else {
+        fails = 0;
     }
-    *last = Some((want, r.clone(), std::time::Instant::now()));
+    *last = Some((want, r.clone(), std::time::Instant::now(), fails));
     r
 }
 
@@ -365,6 +380,12 @@ fn release_others(sys: &SysRoot, keep: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_setup_is_asked_again_less_and_less_often() {
+        let s = |f| retry_after(f).as_secs();
+        assert_eq!((s(1), s(2), s(3), s(6), s(7), s(30)), (30, 60, 120, 960, 1800, 1800));
+    }
 
     #[test]
     fn pci_addresses_are_checked() {

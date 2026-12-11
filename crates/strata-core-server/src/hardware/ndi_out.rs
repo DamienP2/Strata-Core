@@ -121,6 +121,9 @@ pub struct Status {
     pub audio: bool,
     /// Canaux de son envoyés.
     pub channels: usize,
+    /// Synchro d'image : images répétées, sautées.
+    pub repeats: u64,
+    pub drops: u64,
     pub error: Option<String>,
 }
 
@@ -219,7 +222,13 @@ fn start(w: Wanted, mxl: Arc<Mxl>) -> Running {
     let stop = Arc::new(AtomicBool::new(false));
     let thread = {
         let (w, status, stop) = (w.clone(), status.clone(), stop.clone());
-        std::thread::Builder::new().name(format!("ndi-out-{}", w.out.id)).spawn(move || run(&w, &mxl, &stop, &status)).ok()
+        std::thread::Builder::new()
+            .name(format!("ndi-out-{}", w.out.id))
+            .spawn(move || {
+                let _busy = super::MediaBusy::hold();
+                run(&w, &mxl, &stop, &status)
+            })
+            .ok()
     };
     Running { wanted: w, stop, status, thread }
 }
@@ -308,6 +317,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
     let mut checked = Instant::now() - Duration::from_secs(1);
     let mut tick = Instant::now() - Duration::from_secs(1);
     let mut next = Instant::now();
+    let mut sync = strata_mxl::FrameSync::new();
     while !stop.load(Ordering::Relaxed) {
         // Les flux, revus deux fois par seconde (chaque vérification ouvre un fichier).
         if checked.elapsed() >= Duration::from_millis(500) {
@@ -351,8 +361,9 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             }
         }
         let period = Duration::from_secs_f64(fmt.rate.1.max(1) as f64 / fmt.rate.0.max(1) as f64);
-        let fresh = reader.as_ref().filter(|r| r.video == fmt).is_some_and(|r| r.latest_into(period * 3, &mut v210));
-        if fresh {
+        // L'image de ce tick : à latence fixe derrière maintenant (synchro d'image).
+        let pick = reader.as_ref().filter(|r| r.video == fmt).and_then(|r| r.frame_sync(&mut sync, period * 3).filter(|p| r.grain_into(p.first, &mut v210)));
+        if let Some(pick) = pick {
             let stride = strata_mxl::v210_stride(fmt.width);
             let line = fmt.width as usize * 2;
             for (src, dst) in v210.chunks_exact(stride).zip(uyvy.chunks_exact_mut(line)) {
@@ -387,7 +398,14 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             }
             is_black = false;
             last_live = Instant::now();
-            audio_at = reader.as_ref().and_then(|r| r.last_frame_audio_index()).or(audio_at);
+            // Le son continu, recalé sur l'instant de l'image quand il s'en écarte de plus d'une
+            // image et demie (une image répétée ne fait pas répéter le son).
+            let slack = 72_000 * fmt.rate.1.max(1) as u64 / fmt.rate.0.max(1) as u64;
+            if let Some(at) = reader.as_ref().and_then(|r| r.last_frame_audio_index()).filter(|_| pick.new) {
+                if audio_at.is_none_or(|a| a.abs_diff(at) > slack) {
+                    audio_at = Some(at);
+                }
+            }
         } else if !is_black && last_live.elapsed() > Duration::from_secs(1) {
             uyvy = black_uyvy(&fmt);
             if kid.is_some() {
@@ -451,6 +469,8 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
                 s.connections = connections;
                 s.audio = channels > 0;
                 s.channels = channels;
+                s.repeats = sync.repeats;
+                s.drops = sync.drops;
                 s.error = None;
             });
         }

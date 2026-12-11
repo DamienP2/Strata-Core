@@ -107,7 +107,7 @@ export interface OutputStatus extends Sent {
   /** Les applis qui l'ont dans leurs Accès : elles seules la pilotent. */
   heldBy?: Holder[];
   /** Avec MXL, le Core tient la sortie : ce qui part sur le câble. */
-  playout?: { state: 'opening' | 'playing' | 'black' | 'error'; format?: string | null; error?: string | null; simulated: boolean; audio?: boolean } | null;
+  playout?: { state: 'opening' | 'playing' | 'black' | 'error'; format?: string | null; error?: string | null; simulated: boolean; audio?: boolean; repeats?: number; drops?: number } | null;
 }
 
 
@@ -314,6 +314,7 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
             error={o.playout?.error ? friendly(o.playout.error) : null}
           >
             <FlowLine label={t('Connector')}>{[`SDI ${o.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
+            {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
             <DestUse
               mode={mode}
               held={held}

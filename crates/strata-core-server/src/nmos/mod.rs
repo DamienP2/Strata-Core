@@ -232,8 +232,48 @@ fn mac_dashed(mac: &str) -> String {
     mac.to_ascii_lowercase().replace(':', "-")
 }
 
-/// L'horloge des flux pour un SDP (`a=ts-refclk`).
+/// L'horloge des flux pour un SDP (`a=ts-refclk`), tenue : un verrou PTP qui va et vient ne la
+/// fait pas changer (chaque changement relance les émetteurs qui l'annoncent).
 pub(crate) fn refclk(s: &AppState, cfg: &HardwareConfig, iface: &str) -> String {
+    static HELD: std::sync::Mutex<Option<HashMap<String, Held>>> = std::sync::Mutex::new(None);
+    let raw = refclk_now(s, cfg, iface);
+    let mut m = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    hold(m.get_or_insert_with(HashMap::new).entry(iface.to_string()).or_default(), raw, std::time::Instant::now())
+}
+
+/// Une valeur annoncée, et celle qui attend de la remplacer (depuis quand).
+#[derive(Default)]
+struct Held {
+    shown: Option<String>,
+    next: Option<(String, std::time::Instant)>,
+}
+
+/// Une nouvelle valeur n'est annoncée qu'après être restée la même 10 s (30 s pour quitter une
+/// horloge PTP : un verrou perdu un moment ne la fait pas quitter).
+fn hold(h: &mut Held, raw: String, now: std::time::Instant) -> String {
+    let Some(shown) = h.shown.clone() else {
+        h.shown = Some(raw.clone());
+        return raw;
+    };
+    if raw == shown {
+        h.next = None;
+        return shown;
+    }
+    let wait = std::time::Duration::from_secs(if shown.starts_with("ptp=") && !raw.starts_with("ptp=") { 30 } else { 10 });
+    match &h.next {
+        Some((v, since)) if *v == raw => {
+            if now.duration_since(*since) >= wait {
+                h.shown = Some(raw.clone());
+                h.next = None;
+                return raw;
+            }
+        }
+        _ => h.next = Some((raw, now)),
+    }
+    shown
+}
+
+fn refclk_now(s: &AppState, cfg: &HardwareConfig, iface: &str) -> String {
     let ptp = s.clock.get().ptp;
     match ptp.grandmaster.as_deref().and_then(clock_id) {
         Some(id) if ptp.locked => format!("ptp=IEEE1588-2008:{}:{}", id.join("-").to_ascii_uppercase(), cfg.ptp.domain),
@@ -790,6 +830,28 @@ fn node_api(s: &AppState, rest: &[&str]) -> Reply {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_announced_clock_does_not_follow_a_flapping_lock() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let ptp = "ptp=IEEE1588-2008:AC-1F-6B-FF-FE-0A-0B-0C:127".to_string();
+        let mac = "localmac=3C-EC-EF-10-00-01".to_string();
+        let mut h = super::Held::default();
+        assert_eq!(super::hold(&mut h, ptp.clone(), at(0)), ptp);
+        // Le verrou perdu 20 s, deux fois : rien ne change.
+        for s in [1, 10, 20] {
+            assert_eq!(super::hold(&mut h, mac.clone(), at(s)), ptp);
+        }
+        assert_eq!(super::hold(&mut h, ptp.clone(), at(21)), ptp);
+        assert_eq!(super::hold(&mut h, mac.clone(), at(22)), ptp);
+        assert_eq!(super::hold(&mut h, mac.clone(), at(40)), ptp);
+        // Perdu pour de bon : annoncé après 30 s ; revenu : après 10 s.
+        assert_eq!(super::hold(&mut h, mac.clone(), at(52)), mac);
+        assert_eq!(super::hold(&mut h, ptp.clone(), at(53)), mac);
+        assert_eq!(super::hold(&mut h, ptp.clone(), at(63)), ptp);
+    }
+
     use super::*;
 
     #[test]
