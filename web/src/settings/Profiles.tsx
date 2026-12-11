@@ -2,15 +2,14 @@
 // par les plugins (leurs champs « profil ») ; « Utilisé par » dit lesquels.
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AudioLines, Copy, FileCog, Film, Image, Plus, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Field, SaveBar, Segmented, confirmDialog, t, toast } from '@strata/ui';
+import { Copy, FileCog, Plus, Trash2 } from 'lucide-react';
+import { Dropdown, Empty, SaveBar, Segmented, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { navigate } from '../router';
 import { friendly } from '../errors';
 import { useDraft } from '../draft';
 import { useResource } from '../resource';
 import { PageHero } from './PageHero';
-import { Bento, Tile } from './Bento';
 
 type Kind = 'video' | 'audio' | 'image';
 
@@ -71,8 +70,6 @@ const NEW: Record<Kind, Partial<Profile>> = {
   image: { format: 'JPEG', quality: 80, max: 1280 },
 };
 
-const KIND_ICON: Record<Kind, typeof Film> = { video: Film, audio: AudioLines, image: Image };
-
 const opts = (l: (string | number)[]) => l.map((x) => ({ value: String(x), label: String(x) }));
 
 function Num({ value, unit, onChange }: { value: number; unit: string; onChange: (n: number) => void }) {
@@ -81,15 +78,6 @@ function Num({ value, unit, onChange }: { value: number; unit: string; onChange:
       <input inputMode="numeric" value={value || ''} onChange={(e) => onChange(Number(e.target.value.replace(/\D/g, '')) || 0)} />
       <em>{unit}</em>
     </div>
-  );
-}
-
-/** La liste des profils : une carte du bento, sans en-tête. */
-function ListCard({ span = 1, children }: { span?: number; children: ReactNode }) {
-  return (
-    <section className="st-card core-prof-list" style={{ gridColumn: `span ${span}` }}>
-      {children}
-    </section>
   );
 }
 
@@ -152,7 +140,21 @@ export function ProfilesPage({ tab }: { tab: string }) {
   };
 
   const used = cur?.usedBy ?? [];
-  const Icon = KIND_ICON[kind];
+  /** Une ligne d'une rubrique : le libellé, le réglage à droite (comme les droits). */
+  const line = (label: string, control: ReactNode) => (
+    <div key={label} className="acc-line acc-ctl">
+      <span>{label}</span>
+      <div>{control}</div>
+    </div>
+  );
+  const rubric = (title: string, lines: ReactNode[]) => (
+    <div key={title} className="acc-rubric">
+      <div className="acc-rubric-head">
+        <b>{title}</b>
+      </div>
+      {lines}
+    </div>
+  );
   return (
     <>
       <PageHero
@@ -169,125 +171,108 @@ export function ProfilesPage({ tab }: { tab: string }) {
       />
       {all && !list.length && <Empty text={t('No profile')} />}
       {all && list.length > 0 && (
-        <Bento>
-          <ListCard>
+        <div className="acc">
+          <nav className="acc-groups" aria-label={t('Profiles')}>
             {list.map((p) => (
-              <button key={p.id} type="button" className={`core-prof-item${p.id === cur?.id ? ' on' : ''}`} onClick={() => void pick(p.id)}>
-                <span>
+              <div
+                key={p.id}
+                role="button"
+                tabIndex={0}
+                className={`acc-group${p.id === cur?.id ? ' on' : ''}`}
+                onClick={() => void pick(p.id)}
+                onKeyDown={(e) => e.key === 'Enter' && void pick(p.id)}
+              >
+                <span className="acc-group-av">{(p.name || '?').slice(0, 1).toUpperCase()}</span>
+                <span className="acc-group-txt">
                   <b>{p.name}</b>
-                  <small className="st-mono">{summary(p).join(' · ')}</small>
+                  <small>{summary(p).join(' · ')}</small>
                 </span>
-                {!!p.usedBy?.length && <span className="st-badge">{p.usedBy.length}</span>}
-              </button>
+                {!!p.usedBy?.length && (
+                  <span className="st-badge" title={t('Used by')}>
+                    {p.usedBy.length}
+                  </span>
+                )}
+              </div>
             ))}
-          </ListCard>
+          </nav>
           {draft && o && (
-            <Tile
-              icon={<Icon size={15} />}
-              title={draft.name || '—'}
-              span={3}
-              right={
-                <>
-                  <button type="button" className="st-btn small ghost" disabled={busy || dirty} onClick={() => void create({ ...draft, usedBy: undefined }, `${draft.name} 2`)}>
-                    <Copy size={14} /> {t('Duplicate')}
-                  </button>
-                  <button type="button" className="st-btn small ghost" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={() => void remove()}>
-                    <Trash2 size={14} /> {t('Delete')}
-                  </button>
-                </>
-              }
-            >
-              <div className="core-prof-grid">
-                <Field label={t('Name')} className="core-prof-2">
-                  <input value={draft.name} onChange={(e) => set({ name: e.target.value })} />
-                </Field>
-                <Field label={t('Used by')} className="core-prof-2">
-                  <div className="core-prof-used">
-                    {used.length ? (
-                      used.map((u) => (
-                        <span key={u.id} className="core-prof-pill">
-                          {u.name}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="st-muted">—</span>
-                    )}
-                  </div>
-                </Field>
-                {draft.kind === 'video' && (
-                  <>
-                    <Field label={t('Codec')}>
-                      <Dropdown value={draft.codec} options={opts(o.videoCodecs)} onChange={(v) => set({ codec: v })} />
-                    </Field>
-                    <Field label={t('Bitrate')}>
-                      <Num value={draft.rate} unit="Mb/s" onChange={(n) => set({ rate: n })} />
-                    </Field>
-                    <Field label={t('Mode')} group>
-                      <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />
-                    </Field>
-                    <Field label={t('Container')}>
-                      <Dropdown value={draft.container} options={opts(o.videoBoxes)} onChange={(v) => set({ container: v })} />
-                    </Field>
-                    <Field label={t('Resolution')}>
-                      <Dropdown value={draft.size} options={opts(o.sizes)} onChange={(v) => set({ size: v })} />
-                    </Field>
-                    <Field label={t('Frame rate')}>
-                      <Dropdown value={draft.fps} options={opts(o.rates)} onChange={(v) => set({ fps: v })} />
-                    </Field>
-                    <Field label="GOP">
-                      <Num value={draft.gop} unit={t('fr.')} onChange={(n) => set({ gop: n })} />
-                    </Field>
-                    <Field label={t('Audio')}>
+            <section className="acc-detail">
+              <header className="acc-head">
+                <h2>{draft.name || '—'}</h2>
+                <span className="st-spacer" />
+                <button type="button" className="st-btn small" disabled={busy || dirty} onClick={() => void create({ ...draft, usedBy: undefined }, `${draft.name} 2`)}>
+                  <Copy size={13} /> {t('Duplicate')}
+                </button>
+                <button type="button" className="st-btn small" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={() => void remove()}>
+                  <Trash2 size={13} /> {t('Delete')}
+                </button>
+              </header>
+              <div className="acc-rubrics">
+                {rubric(t('Profile'), [
+                  line(t('Name'), <input value={draft.name} aria-label={t('Name')} onChange={(e) => set({ name: e.target.value })} />),
+                  line(
+                    t('Used by'),
+                    <span className="core-prof-used">
+                      {used.length ? (
+                        used.map((u) => (
+                          <span key={u.id} className="core-prof-pill">
+                            {u.name}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="st-muted">—</span>
+                      )}
+                    </span>,
+                  ),
+                ])}
+                {draft.kind === 'video' && [
+                  rubric(t('Video'), [
+                    line(t('Codec'), <Dropdown value={draft.codec} options={opts(o.videoCodecs)} onChange={(v) => set({ codec: v })} />),
+                    line(t('Bitrate'), <Num value={draft.rate} unit="Mb/s" onChange={(n) => set({ rate: n })} />),
+                    line(t('Mode'), <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />),
+                    line(t('Container'), <Dropdown value={draft.container} options={opts(o.videoBoxes)} onChange={(v) => set({ container: v })} />),
+                  ]),
+                  rubric(t('Picture'), [
+                    line(t('Resolution'), <Dropdown value={draft.size} options={opts(o.sizes)} onChange={(v) => set({ size: v })} />),
+                    line(t('Frame rate'), <Dropdown value={draft.fps} options={opts(o.rates)} onChange={(v) => set({ fps: v })} />),
+                    line('GOP', <Num value={draft.gop} unit={t('fr.')} onChange={(n) => set({ gop: n })} />),
+                  ]),
+                  rubric(t('Sound'), [
+                    line(
+                      t('Audio'),
                       <Dropdown
                         value={draft.audio}
                         options={[{ value: '', label: '—' }, ...all.filter((p) => p.kind === 'audio').map((p) => ({ value: p.id, label: p.name }))]}
                         onChange={(v) => set({ audio: v })}
-                      />
-                    </Field>
-                  </>
-                )}
-                {draft.kind === 'audio' && (
-                  <>
-                    <Field label={t('Codec')}>
-                      <Dropdown value={draft.codec} options={opts(o.audioCodecs)} onChange={(v) => set({ codec: v })} />
-                    </Field>
-                    <Field label={t('Bitrate')}>
-                      <Num value={draft.rate} unit="kb/s" onChange={(n) => set({ rate: n })} />
-                    </Field>
-                    <Field label={t('Mode')} group>
-                      <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />
-                    </Field>
-                    <Field label={t('Container')}>
-                      <Dropdown value={draft.container} options={opts(o.audioBoxes)} onChange={(v) => set({ container: v })} />
-                    </Field>
-                    <Field label={t('Sample rate')}>
-                      <Dropdown value={String(draft.hz)} options={o.hz.map((h) => ({ value: String(h), label: `${h / 1000} kHz` }))} onChange={(v) => set({ hz: Number(v) })} />
-                    </Field>
-                    <Field label={t('Channels')} group>
-                      <Segmented value={String(draft.channels)} options={opts(o.channels)} onChange={(v) => set({ channels: Number(v) })} />
-                    </Field>
-                  </>
-                )}
-                {draft.kind === 'image' && (
-                  <>
-                    <Field label={t('Format')} group>
-                      <Segmented value={draft.format} options={opts(o.images)} onChange={(v) => set({ format: v })} />
-                    </Field>
-                    <Field label={t('Max size')}>
-                      <Num value={draft.max} unit="px" onChange={(n) => set({ max: n })} />
-                    </Field>
-                    <Field label={t('Quality')}>
-                      <div className="core-prof-rng">
+                      />,
+                    ),
+                  ]),
+                ]}
+                {draft.kind === 'audio' &&
+                  rubric(t('Sound'), [
+                    line(t('Codec'), <Dropdown value={draft.codec} options={opts(o.audioCodecs)} onChange={(v) => set({ codec: v })} />),
+                    line(t('Bitrate'), <Num value={draft.rate} unit="kb/s" onChange={(n) => set({ rate: n })} />),
+                    line(t('Mode'), <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />),
+                    line(t('Container'), <Dropdown value={draft.container} options={opts(o.audioBoxes)} onChange={(v) => set({ container: v })} />),
+                    line(t('Sample rate'), <Dropdown value={String(draft.hz)} options={o.hz.map((h) => ({ value: String(h), label: `${h / 1000} kHz` }))} onChange={(v) => set({ hz: Number(v) })} />),
+                    line(t('Channels'), <Segmented value={String(draft.channels)} options={opts(o.channels)} onChange={(v) => set({ channels: Number(v) })} />),
+                  ])}
+                {draft.kind === 'image' &&
+                  rubric(t('Image'), [
+                    line(t('Format'), <Segmented value={draft.format} options={opts(o.images)} onChange={(v) => set({ format: v })} />),
+                    line(t('Max size'), <Num value={draft.max} unit="px" onChange={(n) => set({ max: n })} />),
+                    line(
+                      t('Quality'),
+                      <span className="core-prof-rng">
                         <input type="range" min={10} max={100} step={5} value={draft.quality} disabled={draft.format === 'PNG'} onChange={(e) => set({ quality: Number(e.target.value) })} />
                         <span className="st-mono">{draft.quality} %</span>
-                      </div>
-                    </Field>
-                  </>
-                )}
+                      </span>,
+                    ),
+                  ])}
               </div>
-            </Tile>
+            </section>
           )}
-        </Bento>
+        </div>
       )}
       <SaveBar {...d.bar} />
     </>

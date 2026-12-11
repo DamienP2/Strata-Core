@@ -1,8 +1,7 @@
-//! Les quotas des applis sur les sources (`source-quotas.json`) : celles qu'une appli peut lire,
-//! combien à la fois, et les cœurs qu'elle peut prendre (au-delà, le garde-fou lui dit non pour
-//! ce qu'on lance à la main). Une appli se nomme avec l'en-tête `X-Strata-App` (son
-//! `STRATA_APP_ID`) ; le Core retient quelles sources elle lit (elle demande leur état au moins
-//! toutes les 20 s).
+//! Les quotas des applis sur les sources (`source-quotas.json`) : celles qu'une appli peut lire.
+//! Une appli se nomme avec l'en-tête `X-Strata-App` (son `STRATA_APP_ID`) ; le Core retient
+//! quelles sources elle lit (elle demande leur état au moins toutes les 20 s). Les anciennes
+//! limites (`maxSources`, `maxCores`) sont ignorées : plus de limite.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -16,10 +15,6 @@ use std::{
 pub struct Quota {
     /// Les sources qu'elle peut lire (leurs clés) ; vide : toutes les sources actives.
     pub allowed: Vec<String>,
-    /// Sources lues à la fois au plus ; 0 : pas de limite.
-    pub max_sources: u32,
-    /// Cœurs au plus (l'appli et ses programmes) ; 0 : pas de limite.
-    pub max_cores: f32,
 }
 
 impl Quota {
@@ -45,7 +40,7 @@ pub fn of(data_dir: &Path, app: &str) -> Quota {
 }
 
 pub fn set(data_dir: &Path, app: &str, q: Quota) -> Result<(), String> {
-    if q.max_sources > 1000 || !(0.0..=1024.0).contains(&q.max_cores) || q.allowed.len() > 1000 {
+    if q.allowed.len() > 1000 {
         return Err("quota out of range".into());
     }
     let mut all = load(data_dir);
@@ -69,23 +64,13 @@ fn reads<R>(f: impl FnOnce(&mut HashMap<(String, String), Instant>) -> R) -> R {
     f(m)
 }
 
-/// L'appli lit cette source. Refusé (avec la raison) au-delà de son quota de sources.
+/// L'appli lit cette source. Refusé (avec la raison) hors de ses sources.
 pub fn note_read(data_dir: &Path, app: &str, key: &str) -> Result<(), String> {
-    let q = of(data_dir, app);
-    if !q.allows(key) {
+    if !of(data_dir, app).allows(key) {
         return Err(format!("the app {app} may not read this source (Core › its page › Sources)"));
     }
-    reads(|m| {
-        let id = (app.to_string(), key.to_string());
-        if q.max_sources > 0 && !m.contains_key(&id) {
-            let n = m.keys().filter(|(a, _)| a == app).count() as u32;
-            if n >= q.max_sources {
-                return Err(format!("the app {app} already reads {n} sources, its most (Core › its page › Sources)"));
-            }
-        }
-        m.insert(id, Instant::now());
-        Ok(())
-    })
+    reads(|m| m.insert((app.to_string(), key.to_string()), Instant::now()));
+    Ok(())
 }
 
 /// Qui lit quoi : par source, les applis qui la lisent.
@@ -111,15 +96,23 @@ mod tests {
         let d = std::env::temp_dir().join(format!("strata-quota-{}", strata_core::new_id()));
         std::fs::create_dir_all(&d).unwrap();
         assert!(note_read(&d, "qa", "sdi/a/1").is_ok(), "no quota: anything");
-        set(&d, "qb", Quota { allowed: vec!["sdi/a/1".into(), "sdi/a/2".into(), "sdi/a/3".into()], max_sources: 2, max_cores: 0.0 }).unwrap();
+        set(&d, "qb", Quota { allowed: vec!["sdi/a/1".into(), "sdi/a/2".into(), "sdi/a/3".into()] }).unwrap();
         assert!(note_read(&d, "qb", "pattern/x").is_err(), "not in its list");
         assert!(note_read(&d, "qb", "sdi/a/1").is_ok());
         assert!(note_read(&d, "qb", "sdi/a/2").is_ok());
-        assert!(note_read(&d, "qb", "sdi/a/1").is_ok(), "one it already reads");
-        assert!(note_read(&d, "qb", "sdi/a/3").is_err(), "a third one");
+        assert!(note_read(&d, "qb", "sdi/a/3").is_ok(), "no limit on how many");
         assert_eq!(readers()["sdi/a/1"], vec!["qa".to_string(), "qb".to_string()]);
         set(&d, "qb", Quota::default()).unwrap();
         assert!(load(&d).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn old_limits_are_ignored() {
+        let d = std::env::temp_dir().join(format!("strata-quota-{}", strata_core::new_id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("source-quotas.json"), r#"{"qc":{"allowed":[],"maxSources":1,"maxCores":2.0}}"#).unwrap();
+        assert!(note_read(&d, "qc", "sdi/a/1").is_ok() && note_read(&d, "qc", "sdi/a/2").is_ok());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

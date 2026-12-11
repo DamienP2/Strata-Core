@@ -11,8 +11,6 @@ export const fr: Record<string, string> = {
   'kind|Stream': 'Flux',
   Destination: 'Destination',
   Reserved: 'Réservée',
-  'Simultaneous max': 'Simultanées max',
-  'Cores max': 'Cœurs max',
   'New profile': 'Nouveau profil',
   'No profile': 'Aucun profil',
   'Bitrate': 'Débit',

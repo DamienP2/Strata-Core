@@ -3,12 +3,13 @@
 // - Droits : les groupes du Core à gauche, avec l'accès à l'appli à côté de leur nom ; les droits du
 //   groupe choisi à droite (ceux que l'appli déclare, par rubrique ; l'accès d'une rubrique est son
 //   interrupteur, ou implicite quand il n'y en a qu'une).
-// - Accès : pour toute l'appli, les sources qu'elle voit (les mêmes pour tous ceux qui y ont accès)
-//   et ses limites, les destinations du Core qu'elle pilote, les serveurs de stockage où elle envoie.
+// - Accès : pour toute l'appli, les sources qu'elle voit (les mêmes pour tous ceux qui y ont accès),
+//   les destinations du Core qu'elle pilote, les serveurs de stockage où elle envoie ; un onglet du
+//   bas de page pour chacun.
 import { plainName } from '../icons';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Cable, Cast, Copy, HardDrive, Lock, Radio, Search, Users, Waves } from 'lucide-react';
-import { Card, Dropdown, Empty, NumberField, Switch, t, tc, toast } from '@strata/ui';
+import { Card, Dropdown, Empty, Switch, t, tc, toast } from '@strata/ui';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
@@ -18,7 +19,7 @@ import type { AppConf, ConfView, RightDecl } from './AppSettings';
 
 type Reload = () => Promise<ConfView | void>;
 
-/** Le type d'une source, pour sa colonne et les onglets du bas. */
+/** Le type d'une source : l'en-tête de son groupe. */
 function sourceType(kind: string, key: string): string {
   if (key.startsWith('aes67/')) return t('Sound');
   return ({ sdi: 'SDI', '2110': 'ST 2110', ndi: 'NDI', stream: tc('kind', 'Stream'), pattern: t('Test pattern'), audio: t('Sound'), mxl: 'MXL' } as Record<string, string>)[kind] ?? kind;
@@ -245,33 +246,25 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
 
 // ---------- Accès ----------
 
+/** Les sources permises ; vide : toutes ; `['-']` : aucune. */
 interface Quota {
-  /** Les sources permises ; vide : toutes ; `['-']` : aucune. */
   allowed: string[];
-  maxSources: number;
-  maxCores: number;
 }
 const NONE = '-';
-const noQuota: Quota = { allowed: [], maxSources: 0, maxCores: 0 };
+const noQuota: Quota = { allowed: [] };
 
-/** Les onglets du bas : « Toutes » puis les types présents, avec leur nombre. */
-function BottomTabs({ items, value, onChange }: { items: { id: string; label: string; n: number }[]; value: string; onChange: (v: string) => void }) {
+/** Les onglets du bas : Sources, Destinations, Stockage. */
+function BottomTabs({ items, value, onChange }: { items: { id: string; label: string; n?: number }[]; value: string; onChange: (v: string) => void }) {
   return (
-    <nav className="core-bottom-tabs" aria-label={t('Filter')}>
+    <nav className="core-bottom-tabs" aria-label={t('Access')}>
       {items.map((x) => (
         <button key={x.id} type="button" className={value === x.id ? 'on' : undefined} aria-pressed={value === x.id} onClick={() => onChange(x.id)}>
           {x.label}
-          <small>{x.n}</small>
+          {x.n !== undefined && <small>{x.n}</small>}
         </button>
       ))}
     </nav>
   );
-}
-
-function typeTabs<T>(rows: T[], typeOf: (r: T) => string, rank: (l: string) => number) {
-  const n = new Map<string, number>();
-  for (const r of rows) n.set(typeOf(r), (n.get(typeOf(r)) ?? 0) + 1);
-  return [{ id: '', label: tc('fem', 'All'), n: rows.length }, ...[...n.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((k) => ({ id: k, label: k, n: n.get(k) ?? 0 }))];
 }
 
 function SearchBox({ q, setQ }: { q: string; setQ: (v: string) => void }) {
@@ -283,16 +276,13 @@ function SearchBox({ q, setQ }: { q: string; setQ: (v: string) => void }) {
   );
 }
 
-/** Les sources de l'appli (les mêmes pour tous ceux qui y ont accès) et ses limites. */
+/** Les sources de l'appli (les mêmes pour tous ceux qui y ont accès), rangées par type. */
 function SourcesPane({ id, appName, sources }: { id: string; appName: string; sources: ConfView['sources'] }) {
   const res = useResource<{ quotas: Record<string, Quota> }>('/api/sources/quotas', 'sources', { quiet: true });
   const [over, setOver] = useState<Quota | null>(null);
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
-  const [type, setType] = useState('');
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const base = res.data ? { ...noQuota, ...(res.data.quotas[id] ?? {}) } : null;
+  const base = res.data ? { allowed: res.data.quotas[id]?.allowed ?? [] } : null;
   const cur = over ?? base;
   if (!cur) return null;
   const write = async (fn: (x: Quota) => Quota) => {
@@ -300,7 +290,7 @@ function SourcesPane({ id, appName, sources }: { id: string; appName: string; so
     setBusy(true);
     try {
       const fresh = await res.reload();
-      await api('PUT', '/api/sources/quotas', { app: id, ...fn({ ...noQuota, ...(fresh?.quotas[id] ?? {}) }) });
+      await api('PUT', '/api/sources/quotas', { app: id, ...fn({ ...noQuota, allowed: fresh?.quotas[id]?.allowed ?? [] }) });
       await res.reload();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -308,12 +298,6 @@ function SourcesPane({ id, appName, sources }: { id: string; appName: string; so
     }
     setOver(null);
     setBusy(false);
-  };
-  // Les limites : montrées aussitôt, envoyées quand on s'arrête (molette, glisser).
-  const setLimit = (patch: Partial<Quota>) => {
-    setOver((o) => ({ ...(o ?? cur), ...patch }));
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void write((x) => ({ ...x, ...patch })), 600);
   };
   const all = cur.allowed.length === 0;
   const has = (k: string) => all || cur.allowed.includes(k);
@@ -324,23 +308,13 @@ function SourcesPane({ id, appName, sources }: { id: string; appName: string; so
       return { ...x, allowed: sources.every((s) => next.includes(s.key)) ? [] : next.length ? next : [NONE] };
     });
   const typed = sources.map((s) => ({ ...s, type: sourceType(s.kind, s.key) }));
-  const tabs = typeTabs(typed, (s) => s.type, typeRank);
-  const kind = tabs.some((x) => x.id === type) ? type : '';
+  const types = [...new Set(typed.map((s) => s.type))].sort((a, b) => typeRank(a) - typeRank(b) || a.localeCompare(b));
   const needle = q.trim().toLowerCase();
-  const rows = typed.filter((s) => (!kind || s.type === kind) && (!needle || s.label.toLowerCase().includes(needle)));
+  const rows = typed.filter((s) => !needle || s.label.toLowerCase().includes(needle) || s.type.toLowerCase().includes(needle));
   return (
     <>
       <div className="acc-bar">
         <SearchBox q={q} setQ={setQ} />
-        <span className="st-spacer" />
-        <span className="acc-lim">
-          {t('Simultaneous max')}
-          <NumberField value={cur.maxSources} min={0} max={1000} onChange={(v) => setLimit({ maxSources: Math.round(v) })} />
-        </span>
-        <span className="acc-lim">
-          {t('Cores max')}
-          <NumberField value={cur.maxCores} min={0} max={1024} step={0.5} precision={1} onChange={(v) => setLimit({ maxCores: v })} />
-        </span>
       </div>
       {sources.length === 0 ? (
         <Empty text={t('No source on this server yet.')} />
@@ -350,37 +324,42 @@ function SourcesPane({ id, appName, sources }: { id: string; appName: string; so
             <thead>
               <tr>
                 <th>{t('Source')}</th>
-                <th className="l">{t('Type')}</th>
                 <th>{appName}</th>
               </tr>
             </thead>
             <tbody>
               <tr className="all">
                 <td>{tc('fem', 'All')}</td>
-                <td />
                 <td>
                   <Switch checked={all} disabled={busy} onChange={(on) => void write((x) => ({ ...x, allowed: on ? [] : [NONE] }))} />
                 </td>
               </tr>
-              {rows.map((s) => (
-                <tr key={s.key}>
-                  <td>
-                    <span className="acc-srcname">
-                      <SourceLogo s={{ label: s.label }} size={28} />
-                      <b>{s.label}</b>
-                    </span>
-                  </td>
-                  <td className="l acc-type">{s.type}</td>
-                  <td>
-                    <Switch checked={has(s.key)} disabled={busy} onChange={(on) => toggle(s.key, on)} />
-                  </td>
-                </tr>
-              ))}
+              {types
+                .filter((ty) => rows.some((s) => s.type === ty))
+                .map((ty) => [
+                  <tr key={`g-${ty}`} className="grp">
+                    <td colSpan={2}>{ty}</td>
+                  </tr>,
+                  ...rows
+                    .filter((s) => s.type === ty)
+                    .map((s) => (
+                      <tr key={s.key}>
+                        <td>
+                          <span className="acc-srcname">
+                            <SourceLogo s={{ label: s.label }} size={28} />
+                            <b>{s.label}</b>
+                          </span>
+                        </td>
+                        <td>
+                          <Switch checked={has(s.key)} disabled={busy} onChange={(on) => toggle(s.key, on)} />
+                        </td>
+                      </tr>
+                    )),
+                ])}
             </tbody>
           </table>
         </div>
       )}
-      {sources.length > 0 && <BottomTabs items={tabs} value={kind} onChange={setType} />}
     </>
   );
 }
@@ -395,16 +374,10 @@ const DEST_TYPES: { kind: string; label: () => string; icon: React.ReactNode }[]
 /** Les destinations du Core qu'elle pilote ; une sortie matérielle tenue par une autre appli : grisée. */
 function DestsPane({ id, appName, view, conf, busy, apply }: { id: string; appName: string; view: ConfView; conf: AppConf; busy: boolean; apply: (fn: (c: AppConf) => AppConf) => Promise<void> }) {
   const [q, setQ] = useState('');
-  const [type, setType] = useState('');
   const list = view.outputs.map((o) => ({ ...o, kind: o.kind ?? 'stream' }));
   const label = (k: string) => DEST_TYPES.find((x) => x.kind === k)?.label() ?? k;
-  const tabs = [
-    { id: '', label: tc('fem', 'All'), n: list.length },
-    ...DEST_TYPES.filter((x) => list.some((o) => o.kind === x.kind)).map((x) => ({ id: x.kind, label: x.label(), n: list.filter((o) => o.kind === x.kind).length })),
-  ];
-  const kind = tabs.some((x) => x.id === type) ? type : '';
   const needle = q.trim().toLowerCase();
-  const rows = list.filter((o) => (!kind || o.kind === kind) && (!needle || o.name.toLowerCase().includes(needle) || o.url.toLowerCase().includes(needle)));
+  const rows = list.filter((o) => !needle || o.name.toLowerCase().includes(needle) || o.url.toLowerCase().includes(needle) || label(o.kind).toLowerCase().includes(needle));
   const mine = conf.outputs ?? [];
   return (
     <>
@@ -467,7 +440,6 @@ function DestsPane({ id, appName, view, conf, busy, apply }: { id: string; appNa
           </table>
         </div>
       )}
-      {list.length > 0 && <BottomTabs items={tabs} value={kind} onChange={setType} />}
     </>
   );
 }
@@ -531,20 +503,10 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
   if (!sub) return null;
   return (
     <>
-      {subs.length > 1 && (
-        <div className="acc-subs">
-          <div className="st-tabs st-subtabs" role="tablist">
-            {subs.map((x) => (
-              <button key={x.id} type="button" role="tab" aria-selected={x.id === sub} className={x.id === sub ? 'on' : ''} onClick={() => setSub(x.id)}>
-                {x.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
       {sub === 'sources' && <SourcesPane id={id} appName={appName} sources={view.sources} />}
       {sub === 'dest' && <DestsPane id={id} appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
       {sub === 'store' && <StorePane appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
+      {subs.length > 1 && <BottomTabs items={subs} value={sub} onChange={setSub} />}
     </>
   );
 }

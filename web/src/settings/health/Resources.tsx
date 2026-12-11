@@ -49,13 +49,15 @@ interface Now {
   read: number;
   write: number;
   net: { rx: number; tx: number; cap: number; cards: number[] };
+  /** Chaque interface ; `card` : une carte physique ; `speed` : son lien monté (Mb/s). */
+  nets?: { name: string; rx: number; tx: number; card?: boolean; speed?: number }[];
   uses: Use[];
   system: Use;
 }
 
 interface Res {
   now: Now | null;
-  history: { t: number; cpu: number; mem: number; gpu?: number | null; read: number; write: number; rx: number; tx: number }[];
+  history: { t: number; cpu: number; mem: number; gpu?: number | null; read: number; write: number; rx: number; tx: number; nets?: Record<string, [number, number]> }[];
   names: Record<string, string>;
   gpus?: Gpu[];
   machine: { cores: number };
@@ -153,6 +155,8 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
   const data = now.disks.find((d) => d.data) ?? now.disks[0];
   const root = now.disks.find((d) => d.mount === '/');
   const total = now.net.rx + now.net.tx;
+  // Plusieurs cartes physiques au lien monté : une tuile chacune.
+  const cardsUp = (now.nets ?? []).filter((n) => n.card && n.speed);
   const name = (id: string) => (id === 'core' ? 'Strata Core' : id === 'system' ? t('System') : plainName(r.names[id] ?? id));
   const rows = [...now.uses].sort((a, b) => b.cores - a.cores || b.memory - a.memory);
   rows.push(now.system);
@@ -211,26 +215,51 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
           )}
         />
       )}
-      <Block
-        icon={<Network size={15} />}
-        title={t('Network')}
-        value={bits(total)}
-        of={now.net.cap ? of(bits(now.net.cap)) : undefined}
-        use={now.net.cap ? (total / now.net.cap) * 100 : 0}
-        lines={[
-          [`↓ ${t('Received')}`, bits(now.net.rx)],
-          [`↑ ${t('Sent')}`, bits(now.net.tx)],
-          [t('Cards'), cards(now.net.cards)],
-        ]}
-        spark={
-          <Spark
-            series={[
-              { color: SERIES[0], values: history.map((p) => p.rx) },
-              { color: SERIES[1], values: history.map((p) => p.tx) },
+      {cardsUp.length > 1 ? (
+        cardsUp.map((c) => (
+          <Block
+            key={c.name}
+            icon={<Network size={15} />}
+            title={c.name}
+            value={bits(c.rx + c.tx)}
+            of={c.speed ? of(bits(c.speed * 1e6)) : undefined}
+            use={c.speed ? ((c.rx + c.tx) / (c.speed * 1e6)) * 100 : 0}
+            lines={[
+              [`↓ ${t('Received')}`, bits(c.rx)],
+              [`↑ ${t('Sent')}`, bits(c.tx)],
             ]}
+            spark={
+              <Spark
+                series={[
+                  { color: SERIES[0], values: history.map((p) => p.nets?.[c.name]?.[0] ?? 0) },
+                  { color: SERIES[1], values: history.map((p) => p.nets?.[c.name]?.[1] ?? 0) },
+                ]}
+              />
+            }
           />
-        }
-      />
+        ))
+      ) : (
+        <Block
+          icon={<Network size={15} />}
+          title={t('Network')}
+          value={bits(total)}
+          of={now.net.cap ? of(bits(now.net.cap)) : undefined}
+          use={now.net.cap ? (total / now.net.cap) * 100 : 0}
+          lines={[
+            [`↓ ${t('Received')}`, bits(now.net.rx)],
+            [`↑ ${t('Sent')}`, bits(now.net.tx)],
+            [t('Cards'), cards(now.net.cards)],
+          ]}
+          spark={
+            <Spark
+              series={[
+                { color: SERIES[0], values: history.map((p) => p.rx) },
+                { color: SERIES[1], values: history.map((p) => p.tx) },
+              ]}
+            />
+          }
+        />
+      )}
       <Block
         icon={<Database size={15} />}
         title={t('Local storage')}
