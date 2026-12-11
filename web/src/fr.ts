@@ -1121,6 +1121,7 @@ export const fr: Record<string, string> = {
   'Installing…': 'Installation…',
   'Install {v}': 'Installer {v}',
   'No release yet': 'Pas encore de release',
+  'Unavailable': 'Indisponible',
   // Erreurs du serveur (suite)
   'choose the media ports in Network': 'Choisissez les ports média dans Réseau',
   'each card is set once': 'Chaque carte n’est réglée qu’une fois',

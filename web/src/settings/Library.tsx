@@ -428,7 +428,13 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
             {plainName(c.name)}
           </strong>
           <div className="st-spacer" />
-          {c.version ? <span className="core-lib-ver">{c.version}</span> : <span className="core-lib-why">{!c.error || / has no Strata release$/.test(c.error) ? t('No release yet') : friendly(new Error(c.error))}</span>}
+          {c.version ? (
+            <span className="core-lib-ver">{c.version}</span>
+          ) : (
+            <span className="core-lib-why" title={c.error ? friendly(new Error(c.error)) : undefined}>
+              {!c.error || / has no Strata release$/.test(c.error) ? t('No release yet') : t('Unavailable')}
+            </span>
+          )}
           {busy ? (
             <JobButton job={job} label={t('Installing…')} />
           ) : (
