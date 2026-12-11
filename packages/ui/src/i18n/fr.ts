@@ -10,6 +10,8 @@ export const core: Record<string, string> = {
   'Some changes are not saved.': 'Des modifications ne sont pas enregistrées.',
   'Save and apply': 'Enregistrer et appliquer',
   'Applying…': 'Application…',
+  'Changed elsewhere.': 'Modifié ailleurs.',
+  Reload: 'Recharger',
   'Nothing to choose': 'Rien à choisir',
   'Wheel or trackpad to adjust · Shift ×10 · Alt ×0.1': 'Molette ou pavé tactile pour régler · Shift ×10 · Alt ×0,1',
   'theme|Dark': 'Sombre',

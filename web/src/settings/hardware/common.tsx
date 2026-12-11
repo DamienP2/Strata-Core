@@ -1,7 +1,7 @@
 // Ce que partagent les pages du matériel : le chargement, la barre d'enregistrement.
 import { useEffect } from 'react';
 import { SaveBar } from '@strata/ui';
-import { discardHw, loadHw, saveHw, useHw, useHwDirty, type HwConfig, type Snapshot } from './store';
+import { discardHw, loadHw, reloadHw, saveHw, useHw, useHwConflict, useHwDirty, type HwConfig, type Snapshot } from './store';
 
 /** Charge le matériel à la première page qui en a besoin ; rend l'instantané et les réglages. */
 export function useHardware(): [Snapshot, HwConfig] | null {
@@ -27,6 +27,8 @@ const leave = { keeps: (to: string) => HW_PAGES.includes(to.split(/[?#]/)[0]), o
 export function HwSaveBar() {
   const dirty = useHwDirty();
   const saving = useHw((s) => s.saving);
-  return <SaveBar dirty={dirty} saving={saving} onSave={() => void saveHw()} onDiscard={discardHw} leave={leave} />;
+  const error = useHw((s) => s.error);
+  const conflict = useHwConflict();
+  return <SaveBar dirty={dirty} saving={saving} error={error} conflict={conflict} onSave={() => void saveHw()} onDiscard={discardHw} onReload={() => void reloadHw()} leave={leave} />;
 }
 

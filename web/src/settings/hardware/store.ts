@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { t, toast } from '@strata/ui';
 import { api, ApiError } from '../../api';
 import { friendly } from '../../errors';
+import { applyEdits, conflictsOf, dropConflicts, pruneEdits, recordEdits, type Edit } from '../../draft';
 
 export type Port = 'in' | 'out' | 'both';
 export type Fn = 'unused' | 'input' | 'output';
@@ -222,87 +223,96 @@ export interface ApplyStep {
   message?: string | null;
 }
 
-export const useHw = create<{ snap: Snapshot | null; draft: HwConfig | null; saving: boolean }>(() => ({ snap: null, draft: null, saving: false }));
+interface HwState {
+  /** Ce que dit le serveur (la dernière lecture). */
+  snap: Snapshot | null;
+  /** Les changements faits ici (champs seulement) ; le reste suit le serveur. */
+  edits: Edit[];
+  /** Le serveur avec les changements d'ici : ce que montrent les pages. */
+  draft: HwConfig | null;
+  saving: boolean;
+  error: string | null;
+  /** Un autre a écrit entre la lecture et l'envoi (409). */
+  stale: boolean;
+}
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const useHw = create<HwState>(() => ({ snap: null, edits: [], draft: null, saving: false, error: null, stale: false }));
 
-/** Relit ce que voit la machine ; les réglages en cours d'édition restent. */
-export async function loadHw() {
+/** Pose la lecture du serveur et les changements ; la copie affichée en suit. */
+function put(snap: Snapshot, edits: Edit[], more?: Partial<HwState>) {
+  const kept = pruneEdits(snap.config, edits);
+  useHw.setState({ snap, edits: kept, draft: kept.length ? applyEdits(snap.config, kept) : structuredClone(snap.config), ...more });
+}
+
+/** Relit le matériel ; les changements faits ici restent par-dessus (ceux en conflit sont signalés par la barre). */
+export async function loadHw(): Promise<Snapshot | null> {
   try {
     const snap = await api<Snapshot>('GET', '/api/hardware');
-    const { snap: before, draft } = useHw.getState();
-    const keep = before && draft && !same(draft, before.config);
-    // Des changements en cours ailleurs que dans les flux : gardés, et les flux écrits par NMOS
-    // (ou un autre admin) pris.
-    if (keep && !same(draft.flows, before.config.flows)) {
-      // Les flux sont aussi changés ici et NMOS (ou un autre) les a changés : l'ancienne révision
-      // est gardée, l'enregistrement signalera le conflit au lieu d'écraser ce qui a été branché.
-      if (!same(snap.config.flows, before.config.flows)) {
-        toast(t('The ST 2110 flows changed meanwhile (NMOS or another administrator): check them, then save again.'), 'error');
-        return;
-      }
-      useHw.setState({ snap });
-      return;
-    }
-    const next = keep ? { ...draft, flows: structuredClone(snap.config.flows) } : structuredClone(snap.config);
-    useHw.setState({ snap, draft: next });
+    put(snap, useHw.getState().edits);
+    return snap;
   } catch (e) {
     toast(friendly(e), 'error');
+    return null;
   }
 }
 
 /** Change les réglages en cours d'édition. */
 export function editHw(fn: (d: HwConfig) => void) {
-  const d = useHw.getState().draft;
-  if (!d) return;
-  const next = structuredClone(d);
+  const { draft, snap, edits } = useHw.getState();
+  if (!draft || !snap) return;
+  const next = structuredClone(draft);
   fn(next);
-  useHw.setState({ draft: next });
+  put(snap, recordEdits(snap.config, edits, draft, next), { error: null });
 }
 
 export function useHwDirty() {
-  return useHw((s) => !!s.snap && !!s.draft && !same(s.draft, s.snap.config));
+  return useHw((s) => s.edits.length > 0);
+}
+
+/** Un champ changé ici l'a aussi été ailleurs (NMOS, un autre administrateur). */
+export function useHwConflict() {
+  return useHw((s) => s.stale || (!!s.snap && conflictsOf(s.snap.config, s.edits).length > 0));
 }
 
 export async function saveHw() {
-  const { draft, snap } = useHw.getState();
-  if (!draft || !snap) return;
-  useHw.setState({ saving: true });
-  const put = (body: HwConfig, rev?: string) =>
-    api<Snapshot & { ndiChanged?: boolean; clockApplied?: ApplyStep[] | null }>('PUT', `/api/hardware${rev ? `?rev=${encodeURIComponent(rev)}` : ''}`, body);
+  if (!useHw.getState().edits.length) return;
+  useHw.setState({ saving: true, error: null });
   try {
-    let saved;
-    try {
-      saved = await put(draft, snap.revision);
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 409) throw e;
-      // Écrits entre-temps (NMOS a branché un récepteur, un autre admin) : relus. Si les flux n'ont
-      // pas été touchés ici, ceux du serveur sont gardés et l'enregistrement repart ; sinon on
-      // laisse choisir.
-      const fresh = await api<Snapshot>('GET', '/api/hardware');
-      if (!same(draft.flows, snap.config.flows)) {
-        useHw.setState({ snap: fresh });
-        toast(t('The ST 2110 flows changed meanwhile (NMOS or another administrator): check them, then save again.'), 'error');
-        return;
-      }
-      const merged = { ...structuredClone(draft), flows: structuredClone(fresh.config.flows) };
-      saved = await put(merged, fresh.revision);
+    // Relu juste avant : ce qui a changé ailleurs est pris, sauf un champ changé ici aussi.
+    const fresh = await api<Snapshot>('GET', '/api/hardware');
+    const { edits } = useHw.getState();
+    put(fresh, edits);
+    if (conflictsOf(fresh.config, edits).length) {
+      useHw.setState({ stale: true });
+      return;
     }
-    useHw.setState({ snap: saved, draft: structuredClone(saved.config) });
-    toast(t('Settings saved'));
+    const saved = await api<Snapshot & { ndiChanged?: boolean; clockApplied?: ApplyStep[] | null }>(
+      'PUT',
+      `/api/hardware${fresh.revision ? `?rev=${encodeURIComponent(fresh.revision)}` : ''}`,
+      applyEdits(fresh.config, edits),
+    );
+    put(saved, [], { stale: false });
     const failed = saved.clockApplied?.find((s) => !s.ok);
     if (failed) toast(t('The server time could not be set up: {why}', { why: friendly(failed.message ?? '') }), 'error');
     if (saved.ndiChanged) toast(t('Restart the apps that use NDI: they read these settings when they start.'), 'info');
   } catch (e) {
-    toast(friendly(e), 'error');
+    if (e instanceof ApiError && e.status === 409) useHw.setState({ stale: true });
+    else useHw.setState({ error: friendly(e) });
   } finally {
     useHw.setState({ saving: false });
   }
 }
 
+/** « Recharger » après un conflit : relu ; les changements d'ici sur des champs que personne d'autre n'a touchés restent. */
+export async function reloadHw() {
+  useHw.setState({ stale: false, error: null });
+  const snap = await loadHw();
+  if (snap) put(snap, dropConflicts(snap.config, useHw.getState().edits));
+}
+
 export function discardHw() {
   const snap = useHw.getState().snap;
-  if (snap) useHw.setState({ draft: structuredClone(snap.config) });
+  if (snap) put(snap, [], { error: null, stale: false });
 }
 
 /** Ce qu'un connecteur fait par défaut : ce que seul il sait faire, sinon rien. */

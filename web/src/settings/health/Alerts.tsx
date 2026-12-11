@@ -1,12 +1,13 @@
 // Réglages › Surveillance › Alertes : les problèmes en cours, où les envoyer (webhook, e-mail,
 // traps SNMP), quoi envoyer, et les derniers messages ; en bento, sous l'en-tête de la page.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BellRing, CircleAlert, ListChecks, Mail, Network, Send, Settings2, Webhook } from 'lucide-react';
 import { Badge, Dot, Field, NumberField, SaveBar, Segmented, Switch, t, timeAgo, toast } from '@strata/ui';
 import { api } from '../../api';
 import { navigate } from '../../router';
 import { friendly } from '../../errors';
-import { useJsonState, useRepeat } from '../../poll';
+import { useDraft } from '../../draft';
+import { useResource } from '../../resource';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
 
@@ -62,52 +63,25 @@ const KINDS: { key: 'system' | 'apps' | 'hardware' | 'clock' | 'restart'; label:
 ];
 
 export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
-  const [st, setSt] = useJsonState<State | null>(null);
-  const [draft, setDraft] = useState<Settings | null>(null);
-  const [saving, setSaving] = useState(false);
+  // Les problèmes en cours changent sans écriture : relus toutes les 5 s.
+  const res = useResource<State>('/api/health/alerts', 'alerts', { ms: 5000 });
+  const st = res.data;
+  const d = useDraft<Settings>(st?.settings ?? null, {
+    read: async () => (await res.reload()).settings,
+    write: (body) => api('PUT', '/api/health/alerts', body),
+  });
+  const draft = d.view;
   const [testing, setTesting] = useState(false);
   // Les destinations des traps : réglées dans l'onglet SNMP, rappelées ici.
-  const [traps, setTraps] = useState<string[] | null>(null);
+  const snmp = useResource<{ settings: { traps: string[] } }>('/api/health/snmp', 'snmp', { quiet: true });
+  const traps = snmp.data ? snmp.data.settings.traps.filter((x) => x.trim()) : null;
+  const count = st?.active.length;
   useEffect(() => {
-    api<{ settings: { traps: string[] } }>('GET', '/api/health/snmp')
-      .then((r) => setTraps(r.settings.traps.filter((x) => x.trim())))
-      .catch(() => setTraps([]));
-  }, []);
-  // La première lecture réussie donne la copie à éditer ; les erreurs de la première seules sont dites.
-  const first = useRef(true);
-  // `alive` : faux une fois la page quittée ; rien ne change alors.
-  const read = async (alive: () => boolean) => {
-    const isFirst = first.current;
-    try {
-      const r = await api<State>('GET', '/api/health/alerts');
-      if (!alive()) return;
-      first.current = false;
-      setSt(r);
-      onCount?.(r.active.length);
-      setDraft((d) => d ?? r.settings);
-    } catch (e) {
-      if (!alive()) return;
-      first.current = false;
-      if (isFirst) toast(friendly(e), 'error');
-    }
-  };
-  useRepeat('alerts', 5000, read);
+    if (count !== undefined) onCount?.(count);
+  }, [count]); // eslint-disable-line react-hooks/exhaustive-deps
   const icon = <BellRing size={26} />;
   if (!st || !draft) return <PageHero icon={icon} title={t('Alerts')} />;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(st.settings);
-  const edit = (p: Partial<Settings>) => setDraft({ ...draft, ...p });
-  const save = async () => {
-    setSaving(true);
-    try {
-      const r = await api<{ settings: Settings }>('PUT', '/api/health/alerts', draft);
-      setSt((cur) => cur && { ...cur, settings: r.settings });
-      setDraft(r.settings);
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setSaving(false);
-  };
+  const edit = d.set;
   const test = async () => {
     setTesting(true);
     try {
@@ -225,7 +199,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
         </Tile>
       </Bento>
 
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setDraft(st.settings)} />
+      <SaveBar {...d.bar} />
     </>
   );
 }
