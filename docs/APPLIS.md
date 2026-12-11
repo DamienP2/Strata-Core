@@ -800,7 +800,16 @@ sources = true          # elle reçoit les sources permises sur chaque requête 
 ```
 
 Le Core montre, groupe par groupe, l'accès à l'appli et ses droits (onglet Droits, même sans droits
-déclarés). Les sources se choisissent **pour toute l'appli** (onglet Accès › Sources, avec ses
+déclarés). Le **droit d'accès** d'une rubrique (`group`) est celui dont l'id finit par `.access` (ou
+nommé « Accès ») :
+
+- une seule rubrique : il n'est pas montré, il est **implicite** : le Core le donne à tout groupe qui
+  a accès à l'appli (et le retire sinon) ; l'appli continue de le vérifier sans rien changer ;
+- plusieurs rubriques : il **commande sa rubrique** (l'interrupteur de son en-tête) ; coupé, les autres
+  droits de la rubrique restent réglés mais ne sont pas donnés. Une rubrique sans droit d'accès a ses
+  droits seuls.
+
+Un groupe qui n'a pas accès à l'appli ne donne aucun droit. Les sources se choisissent **pour toute l'appli** (onglet Accès › Sources, avec ses
 limites) : l'appli ne voit que celles-là dans `/api/sources`, et tous ceux qui y ont accès voient
 les mêmes (il n'y a plus de sources par groupe ; les anciens réglages par groupe ont été repris en
 une liste pour l'appli, sans que personne n'en voie moins). Sur chaque requête relayée :

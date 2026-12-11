@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
-use strata_core::manifest::AppManifest;
+use strata_core::manifest::{AppManifest, RightDecl};
 
 use crate::{
     api::{bad, blocking, require, ApiResult},
@@ -146,19 +146,45 @@ fn save(data_dir: &Path, app: &str, conf: &AppConf) -> Result<(), String> {
 
 // ---------- Droits ----------
 
+/// Le droit d'accès d'une rubrique : `<x>.access` (ou `access`), ou nommé « Accès ».
+pub fn is_access(r: &RightDecl) -> bool {
+    r.id == "access" || r.id.ends_with(".access") || matches!(r.name.trim().to_lowercase().as_str(), "accès" | "access")
+}
+
+/// Les rubriques de l'appli (le `group` de ses droits), dans l'ordre de la fiche.
+fn rubrics(m: &AppManifest) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for r in &m.rights {
+        if !out.contains(&r.group.as_str()) {
+            out.push(&r.group);
+        }
+    }
+    out
+}
+
 /// Les droits d'une personne dans une appli : tous pour un administrateur ; sinon ceux de ses groupes
-/// (les droits `default` pour un groupe jamais réglé).
+/// qui ont accès à l'appli (les droits `default` pour un groupe jamais réglé).
+/// - Une seule rubrique : son droit d'accès n'est pas réglé, il suit l'accès du groupe à l'appli.
+/// - Plusieurs : le droit d'accès d'une rubrique la commande ; sans lui, le groupe n'en a aucun droit
+///   (ils restent réglés, pour quand l'accès revient).
 pub fn rights_of(m: &AppManifest, conf: &AppConf, admin: bool, groups: &[String]) -> Vec<String> {
     if admin {
         return m.rights.iter().map(|r| r.id.clone()).collect();
     }
     let defaults: Vec<String> = m.rights.iter().filter(|r| r.default).map(|r| r.id.clone()).collect();
+    let single = rubrics(m).len() == 1;
     let mut out: Vec<String> = Vec::new();
     for g in groups {
+        if !visible_to(conf, false, std::slice::from_ref(g)) {
+            continue;
+        }
         let given = conf.rights.get(g).unwrap_or(&defaults);
-        for r in given {
-            if m.rights.iter().any(|d| d.id == *r) && !out.contains(r) {
-                out.push(r.clone());
+        let has = |r: &RightDecl| (single && is_access(r)) || given.contains(&r.id);
+        for r in &m.rights {
+            // Plusieurs rubriques : le droit d'accès de la sienne d'abord, s'il y en a un.
+            let open = single || is_access(r) || m.rights.iter().filter(|a| a.group == r.group && is_access(a)).all(has);
+            if open && has(r) && !out.contains(&r.id) {
+                out.push(r.id.clone());
             }
         }
     }
@@ -755,6 +781,61 @@ mod tests {
         assert_eq!(rights_of(&m, &conf, false, &["g1".into()]), vec!["clips.create"]);
         assert!(rights_of(&m, &conf, false, &["g2".into()]).is_empty());
         assert_eq!(rights_of(&m, &conf, false, &["g1".into(), "g3".into()]), vec!["clips.create", "view"]);
+    }
+
+    fn parse(rights: &[(&str, &str, &str, bool)]) -> AppManifest {
+        let mut t = String::from("id = \"tt\"\nname = \"T\"\nversion = \"0.1.0\"\nport = 8101\n[requires]\ncore = \">=0.1\"\n");
+        for (id, group, name, default) in rights {
+            t += &format!("[[rights]]\nid = \"{id}\"\ngroup = \"{group}\"\nname = \"{name}\"\ndefault = {default}\n");
+        }
+        AppManifest::parse(&t, "t").unwrap()
+    }
+
+    #[test]
+    fn single_rubric_access_follows_the_app() {
+        let m = parse(&[("call.access", "Call", "Accès", true), ("call.talk", "Call", "Parler", false)]);
+        let mut conf = AppConf::default();
+        // Jamais réglé, même retiré : l'accès suit celui du groupe à l'appli.
+        conf.rights.insert("g1".into(), vec!["call.talk".into()]);
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into()]), vec!["call.access", "call.talk"]);
+        conf.rights.insert("g2".into(), vec![]);
+        assert_eq!(rights_of(&m, &conf, false, &["g2".into()]), vec!["call.access"]);
+        // Un groupe sans accès à l'appli : aucun droit, l'accès non plus.
+        conf.visible = vec!["g2".into()];
+        conf.restricted = true;
+        assert!(rights_of(&m, &conf, false, &["g1".into()]).is_empty());
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into(), "g2".into()]), vec!["call.access"]);
+        conf.visible.clear();
+        assert!(rights_of(&m, &conf, false, &["g2".into()]).is_empty(), "admins only");
+        // Nommé « Accès » sans finir par `.access`.
+        let m = parse(&[("enter", "X", "Accès", false), ("x.do", "X", "Faire", false)]);
+        assert_eq!(rights_of(&m, &AppConf::default(), false, &["g1".into()]), vec!["enter"]);
+    }
+
+    #[test]
+    fn several_rubrics_access_commands_its_rubric() {
+        let m = parse(&[
+            ("cut.access", "Extraction", "Accès", true),
+            ("cut.view", "Extraction", "Regarder", true),
+            ("cut.make", "Extraction", "Faire", false),
+            ("clips.access", "Clips", "Accès", true),
+            ("clips.view", "Clips", "Voir", true),
+            ("control.slots.own", "Control Room", "Programmer", false),
+        ]);
+        let mut conf = AppConf::default();
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into()]), vec!["clips.access", "clips.view", "cut.access", "cut.view"]);
+        // L'accès d'une rubrique coupé : ses droits ne valent plus (gardés dans le réglage).
+        conf.rights.insert("g1".into(), vec!["cut.view".into(), "cut.make".into(), "clips.access".into(), "control.slots.own".into()]);
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into()]), vec!["clips.access", "control.slots.own"]);
+        // Réglé groupe par groupe : l'accès d'un autre groupe n'ouvre pas les droits de celui-ci.
+        conf.rights.insert("g2".into(), vec!["cut.access".into()]);
+        assert_eq!(rights_of(&m, &conf, false, &["g1".into(), "g2".into()]), vec!["clips.access", "control.slots.own", "cut.access"]);
+        conf.rights.insert("g2".into(), vec!["cut.access".into(), "cut.make".into()]);
+        assert!(rights_of(&m, &conf, false, &["g2".into()]).contains(&"cut.make".to_string()));
+        // L'accès d'une rubrique n'est jamais implicite.
+        conf.rights.insert("g3".into(), vec![]);
+        assert!(rights_of(&m, &conf, false, &["g3".into()]).is_empty());
+        assert_eq!(rights_of(&m, &conf, true, &[]).len(), 6);
     }
 
     #[test]

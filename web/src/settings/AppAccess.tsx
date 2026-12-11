@@ -1,7 +1,8 @@
 // Les droits et l'accès d'une appli. Tout s'applique aussitôt (montré tout de suite, remis comme
 // avant si refusé) et suit les changements faits ailleurs.
 // - Droits : les groupes du Core à gauche, avec l'accès à l'appli à côté de leur nom ; les droits du
-//   groupe choisi à droite (ceux que l'appli déclare, par rubrique).
+//   groupe choisi à droite (ceux que l'appli déclare, par rubrique ; l'accès d'une rubrique est son
+//   interrupteur, ou implicite quand il n'y en a qu'une).
 // - Accès : pour toute l'appli, les sources qu'elle voit (les mêmes pour tous ceux qui y ont accès)
 //   et ses limites, les destinations du Core qu'elle pilote, les serveurs de stockage où elle envoie.
 import { plainName } from '../icons';
@@ -124,6 +125,28 @@ function NoGroups() {
 
 // ---------- Droits ----------
 
+/** Le droit d'accès d'une rubrique : `<x>.access` (ou `access`), ou nommé « Accès » (comme le Core). */
+export function isAccess(r: RightDecl): boolean {
+  return r.id === 'access' || r.id.endsWith('.access') || ['accès', 'access'].includes(r.name.trim().toLowerCase());
+}
+
+/**
+ * Les rubriques de l'appli, à l'écran. Une seule : ni en-tête ni droit d'accès (il suit l'accès du
+ * groupe à l'appli, donné par le Core). Plusieurs : l'interrupteur de l'en-tête est l'accès à la
+ * rubrique (sans droit d'accès : tous ses droits).
+ */
+export function rubricsOf(rights: RightDecl[]) {
+  const out: { name: string; access?: RightDecl; list: RightDecl[] }[] = [];
+  for (const r of rights) {
+    const name = r.group ?? '';
+    let g = out.find((x) => x.name === name);
+    if (!g) out.push((g = { name, list: [] }));
+    if (isAccess(r) && !g.access) g.access = r;
+    else g.list.push(r);
+  }
+  return out;
+}
+
 export function RightsPage({ id, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
   const { conf, busy, apply } = useConfApply(id, view, reload);
   const rights = view.manifest.rights ?? [];
@@ -133,16 +156,10 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
   const setSees = (g: string, on: boolean) => void apply((c) => withSees(c, view.groups.map((x) => x.id), g, on));
   const given = (g: string) => conf.rights[g] ?? defaults;
   const setGiven = (g: string, list: string[]) => void apply((c) => ({ ...c, rights: { ...c.rights, [g]: [...new Set(list)] } }));
-  const rubrics = useMemo(() => {
-    const out: { name: string; list: RightDecl[] }[] = [];
-    for (const r of rights) {
-      const name = r.group ?? '';
-      const g = out.find((x) => x.name === name);
-      if (g) g.list.push(r);
-      else out.push({ name, list: [r] });
-    }
-    return out;
-  }, [rights]);
+  const rubrics = useMemo(() => rubricsOf(rights), [rights]);
+  const single = rubrics.length === 1;
+  // Ceux réglés ici (une seule rubrique : sans son accès).
+  const shown = single ? rubrics[0].list : rights;
   if (view.groups.length === 0) return <NoGroups />;
   const list = (onSel?: (g: string) => void, selId = '') => (
     <GroupList
@@ -152,15 +169,21 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
       busy={busy}
       sees={sees}
       setSees={setSees}
-      note={(g) => (rights.length ? `${given(g).filter((r) => rights.some((x) => x.id === r)).length} / ${rights.length}` : '')}
+      note={(g) => (shown.length ? `${given(g).filter((r) => shown.some((x) => x.id === r)).length} / ${shown.length}` : '')}
     />
   );
-  // Sans droits déclarés : l'accès seul.
-  if (rights.length === 0) return <div className="acc acc-solo">{list()}</div>;
+  // Sans droits réglables : l'accès seul.
+  if (shown.length === 0) return <div className="acc acc-solo">{list()}</div>;
   const group = view.groups.find((g) => g.id === sel) ?? view.groups[0];
   const mine = given(group.id);
   const others = view.groups.filter((g) => g.id !== group.id);
   const off = !sees(group.id) || busy;
+  const line = (r: RightDecl, closed = false) => (
+    <label key={r.id} className={`acc-line${closed ? ' off' : ''}`}>
+      <span>{r.name}</span>
+      <Switch checked={mine.includes(r.id)} disabled={off || closed} onChange={(on) => setGiven(group.id, on ? [...mine, r.id] : mine.filter((x) => x !== r.id))} />
+    </label>
+  );
   return (
     <div className="acc">
       {list(setSel, group.id)}
@@ -186,29 +209,34 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
           )}
         </header>
         <div className={`acc-rubrics${sees(group.id) ? '' : ' dim'}`}>
-          {rubrics.map((rb) => {
-            const all = rb.list.every((r) => mine.includes(r.id));
-            return (
-              <div key={rb.name || '-'} className="acc-rubric">
-                <div className="acc-rubric-head">
-                  <b>{rb.name || t('Rights')}</b>
-                  <span className="st-spacer" />
-                  <Switch
-                    checked={all}
-                    disabled={off}
-                    title={t('All')}
-                    onChange={(on) => setGiven(group.id, on ? [...mine, ...rb.list.map((r) => r.id)] : mine.filter((x) => !rb.list.some((r) => r.id === x)))}
-                  />
+          {single ? (
+            <div className="acc-rubric">{shown.map((r) => line(r))}</div>
+          ) : (
+            rubrics.map((rb) => {
+              const acc = rb.access;
+              const open = !acc || mine.includes(acc.id);
+              const all = rb.list.every((r) => mine.includes(r.id));
+              return (
+                <div key={rb.name || '-'} className="acc-rubric">
+                  <div className="acc-rubric-head">
+                    <b>{rb.name || t('Rights')}</b>
+                    <span className="st-spacer" />
+                    {acc ? (
+                      <Switch checked={open} disabled={off} title={t('Access')} onChange={(on) => setGiven(group.id, on ? [...mine, acc.id] : mine.filter((x) => x !== acc.id))} />
+                    ) : (
+                      <Switch
+                        checked={all}
+                        disabled={off}
+                        title={t('All')}
+                        onChange={(on) => setGiven(group.id, on ? [...mine, ...rb.list.map((r) => r.id)] : mine.filter((x) => !rb.list.some((r) => r.id === x)))}
+                      />
+                    )}
+                  </div>
+                  {rb.list.map((r) => line(r, !open))}
                 </div>
-                {rb.list.map((r) => (
-                  <label key={r.id} className="acc-line">
-                    <span>{r.name}</span>
-                    <Switch checked={mine.includes(r.id)} disabled={off} onChange={(on) => setGiven(group.id, on ? [...mine, r.id] : mine.filter((x) => x !== r.id))} />
-                  </label>
-                ))}
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </section>
     </div>

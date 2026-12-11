@@ -868,7 +868,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-dst-card:disabled { opacity: .45; cursor: not-allowed; }
 .core-dst-card .st-muted { font-size: 12px; }
 .core-dst-card-icon { color: var(--accent); }
-.acc-line.off { opacity: .6; }
+.acc-line.off { opacity: .45; cursor: default; }
 @media (max-width: 720px) { .core-dst { grid-template-columns: 1fr; } .core-dst-cards { grid-template-columns: 1fr; } }
 
 /* Sources NDI activées mais plus vues : grisées, à couper pour les retirer. */
