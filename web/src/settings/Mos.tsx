@@ -3,9 +3,11 @@
 // Ce que les plugins règlent sur ce sujet (`place` : `newsroom/connectors`, `newsroom/protocol`,
 // `app/mos`, docs/APPLIS.md) suit, en cartes.
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Newspaper, Package, Radio, Save } from 'lucide-react';
-import { Dot, Dropdown, Field, FieldGrid, Segmented, t, tc, toast, useLeaveGuard, type DropOption, type Tone } from '@strata/ui';
+import { Copy, Newspaper, Package, Radio } from 'lucide-react';
+import { Dot, Dropdown, Field, FieldGrid, SaveBar, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
 import { api } from '../api';
+import { useDraft } from '../draft';
+import { useRevs } from '../resource';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
 import { useJsonState, useRepeat } from '../poll';
@@ -123,6 +125,7 @@ function sourceOptions(st: State, cur: string): DropOption[] {
 function usePlaced(ids: string) {
   const [docs, setDocs] = useState<Record<string, SettingsDoc>>({});
   const [edits, setEdits] = useState<Record<string, Record<string, unknown>>>({});
+  const appsRev = useRevs('apps');
   useEffect(() => {
     let gone = false;
     void Promise.all(
@@ -136,7 +139,7 @@ function usePlaced(ids: string) {
     return () => {
       gone = true;
     };
-  }, [ids]);
+  }, [ids, appsRev]);
   const placed = (place: string): { app: string; section: SettingSection }[] =>
     Object.entries(docs).flatMap(([app, d]) => d.sections.filter((s) => s.place === place).map((section) => ({ app, section })));
   const valueOf = (app: string, f: SettingField) => (edits[app] && f.key in edits[app] ? edits[app][f.key] : f.value);
@@ -178,7 +181,9 @@ function usePlaced(ids: string) {
 function useMos() {
   const [st, setSt] = useJsonState<State | null>(null);
   const first = useRef(true);
-  useRepeat('mos', 3000, async (alive) => {
+  // Relu aussitôt quand MOS change ailleurs (et toutes les 3 s : l'état des connexions).
+  const rev = useRevs('mos');
+  useRepeat(`mos-${rev}`, 3000, async (alive) => {
     const isFirst = first.current;
     try {
       const r = await api<State>('GET', '/api/mos');
@@ -211,17 +216,30 @@ function SourceRow({ st, s, edit }: { st: State; s: MosSettings; edit: (x: Parti
 export function MosPage() {
   const [st, setSt] = useMos();
   const p = usePlaced((st?.settingsOf ?? []).join(','));
-  const [core, setCore] = useState<MosSettings | null>(null);
   const [apps, setApps] = useState<Record<string, AppDraft>>({});
   const [saving, setSaving] = useState(false);
-  const coreDirty = !!st && !!core && JSON.stringify(core) !== JSON.stringify(st.settings);
+  const [error, setError] = useState<string | null>(null);
   const changed = (st?.apps ?? []).filter((a) => apps[a.id] && JSON.stringify(apps[a.id]) !== JSON.stringify({ mode: a.mode, settings: a.settings }));
-  const dirty = coreDirty || changed.length > 0 || p.dirty;
-  useLeaveGuard(dirty);
+  // Les réglages de l'appareil : seuls les champs changés ici ; le reste suit le serveur.
+  const coreD = useDraft<MosSettings>(st?.settings ?? null, {
+    read: async () => {
+      const r = await api<State>('GET', '/api/mos');
+      setSt(r);
+      return r.settings;
+    },
+    write: async (settings) => {
+      const r = await api<State>('PUT', '/api/mos', { settings, apps: Object.fromEntries(changed.map((a) => [a.id, apps[a.id]])) });
+      setSt(r);
+      setApps({});
+      const e = r.status.error ?? r.apps.find((a) => a.status.error)?.status.error;
+      if (e) throw new Error(e);
+    },
+  });
+  const dirty = coreD.dirty || changed.length > 0 || p.dirty;
 
   if (!st) return <PageHero icon={<Newspaper size={26} />} title="MOS" />;
-  const cur = core ?? st.settings;
-  const edit = (x: Partial<MosSettings>) => setCore({ ...cur, ...x });
+  const cur = coreD.view ?? st.settings;
+  const edit = (x: Partial<MosSettings>) => coreD.set(x);
   const draftOf = (a: MosApp): AppDraft => apps[a.id] ?? { mode: a.mode, settings: a.settings };
   const editApp = (a: MosApp, x: Partial<AppDraft>) => setApps((m) => ({ ...m, [a.id]: { ...draftOf(a), ...x } }));
   const trio = (s: MosSettings) => [s.lowerPort, s.upperPort, s.queryPort];
@@ -235,24 +253,15 @@ export function MosPage() {
     }
     editApp(a, { mode, settings });
   };
-  const discard = () => (setCore(null), setApps({}), p.discard());
+  const discard = () => (coreD.discard(), setApps({}), p.discard(), setError(null));
   const save = async () => {
     setSaving(true);
+    setError(null);
     try {
-      let error: string | null = null;
-      if (coreDirty || changed.length) {
-        const body = { settings: cur, apps: Object.fromEntries(changed.map((a) => [a.id, apps[a.id]])) };
-        const r = await api<State>('PUT', '/api/mos', body);
-        error = r.status.error ?? r.apps.find((a) => a.status.error)?.status.error ?? null;
-        setSt(r);
-        setCore(null);
-        setApps({});
-      }
+      if (coreD.dirty || changed.length) await coreD.save();
       await p.save();
-      if (error) toast(friendly(error), 'error');
-      else toast(t('Settings saved'));
     } catch (e) {
-      toast(friendly(e), 'error');
+      setError(friendly(e));
     }
     setSaving(false);
   };
@@ -268,18 +277,6 @@ export function MosPage() {
       <PageHero
         icon={<Newspaper size={26} />}
         title="MOS"
-        actions={
-          <>
-            {dirty && (
-              <button type="button" className="st-btn" disabled={saving} onClick={discard}>
-                {t('Discard')}
-              </button>
-            )}
-            <button type="button" className="st-btn primary" disabled={!dirty || saving} onClick={() => void save()}>
-              <Save size={14} /> {saving ? t('Applying…') : t('Save')}
-            </button>
-          </>
-        }
       />
       <Bento className="core-mos">
         <Tile icon={<Radio size={15} />} title={t('Strata device')} right={deviceState(st.status)} span={2}>
@@ -373,6 +370,7 @@ export function MosPage() {
         {p.cards([...p.placed('newsroom/connectors'), ...p.placed('newsroom/protocol')])}
         {p.cards(p.placed('app/mos'), nameOf)}
       </Bento>
+      <SaveBar dirty={dirty} saving={saving || coreD.saving} error={error ?? coreD.error} conflict={coreD.conflict} onSave={() => void save()} onDiscard={discard} onReload={coreD.bar.onReload} />
     </>
   );
 }

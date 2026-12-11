@@ -6,6 +6,7 @@ import { ArrowRight, ArrowUpRight, Cloud, Download, Ellipsis, KeyRound, LayoutGr
 import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tn, toast } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
+import { useRevs } from '../resource';
 import { api } from '../api';
 import { friendly, pollError } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -86,9 +87,11 @@ export function useApps() {
       if (mounted()) pollError(e);
     }
   }, [mounted, setApps, setJobs]);
+  // Au chargement, et dès que les applis changent sur le serveur (un autre administrateur).
+  const rev = useRevs('apps');
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, rev]);
   // Pendant une installation : relu chaque seconde.
   const busy = jobs.some(running);
   useRepeat(busy && 'jobs', 1000, () => reload(), { now: false });
@@ -99,13 +102,14 @@ export function useApps() {
     await api('POST', '/api/apps/jobs/dismiss', { repo: j.repo }).catch(() => {});
     await reload();
   };
-  /** Active ou désactive une appli ; la liste suit. */
+  /** Active ou désactive une appli : montré aussitôt, remis comme avant si refusé. */
   const setActive = async (a: AppInfo, on: boolean) => {
+    setApps((list) => list?.map((x) => (x.id === a.id ? { ...x, active: on } : x)) ?? null);
     try {
       const next = await api<AppInfo>('PATCH', `/api/apps/${a.id}`, { active: on });
       setApps((list) => list?.map((x) => (x.id === a.id ? next : x)) ?? null);
-      toast(t(on ? '{name} activated' : '{name} deactivated', { name: plainName(a.name) }));
     } catch (e) {
+      setApps((list) => list?.map((x) => (x.id === a.id ? { ...x, active: a.active } : x)) ?? null);
       toast(friendly(e), 'error');
     }
   };

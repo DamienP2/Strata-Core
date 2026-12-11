@@ -15,7 +15,7 @@ import { St2110Settings } from './Hardware';
 import { PageHero } from '../PageHero';
 import { EthernetPort } from 'lucide-react';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
-import { editHw, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
+import { editHw, loadHw, switchHw, useSwitching, type Capacity, type Flow, type HwConfig, type NmosStatus } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { FlowLine, FlowState, Plugins } from '../FlowCard';
@@ -171,7 +171,12 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
     setOpened(null);
     editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== group)));
   };
-  const toggle = (group: string, on: boolean) => editHw((x) => void x.flows.forEach((f) => groupOf(f) === group && (f.enabled = on)));
+  // Recevoir / envoyer : aussitôt (un flux pas encore enregistré suit la barre).
+  const toggle = (group: string, on: boolean) => {
+    const set = (x: HwConfig) => void x.flows.forEach((f) => groupOf(f) === group && (f.enabled = on));
+    if (hw?.[0].config.flows.some((f) => groupOf(f) === group)) void switchHw('flow', group, on, set);
+    else editHw(set);
+  };
   const statusOf = (g: { flows: Flow[] }, dir: Dir) =>
     groupState(
       g.flows,
@@ -531,6 +536,7 @@ function FlowBand({
   const video = flows.find((f) => f.essence === 'video');
   const vio = video ? ioOf(video.id) : null;
   const { on, waiting, unplugged } = status;
+  const busy = useSwitching(`flow:${groupOf(flows[0])}`);
   return (
     <div
       className={on ? 'core-band' : 'core-band off'}
@@ -586,7 +592,7 @@ function FlowBand({
         })}
       </div>
       <span className="core-band-sw" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-        <Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} disabled={waiting} />
+        <Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} disabled={waiting || busy} />
       </span>
     </div>
   );
@@ -639,15 +645,25 @@ function FlowModal({
   const [pick, setPick] = useState(0);
   const audio = audios[Math.min(pick, audios.length - 1)];
   const { on, waiting, unplugged } = status;
+  const busy = useSwitching(`flow:${groupOf(flows[0])}`);
   const ptp = clock?.ptp;
   // Envoyé : le flux d'une appli, ou un flux du serveur choisi ici (comme une sortie SDI).
-  const feed = flows.find((f) => f.feed)?.feed ?? '';
+  const saved = flows.find((f) => f.feed)?.feed ?? '';
   const held = (input ? undefined : rowOf((video ?? head).id))?.heldBy ?? [];
   const [picking, setPicking] = useState(false);
+  // La source choisie : montrée aussitôt, jusqu'à ce que le serveur la dise (ou la refuse).
+  const [pend, setPend] = useState<string | null>(null);
+  useEffect(() => {
+    if (pend !== null && saved === pend) setPend(null);
+  }, [saved, pend]);
+  const feed = pend ?? saved;
   const setFeed = async (source: string) => {
+    setPend(source);
     try {
       await api('PUT', `/api/hardware/flows/${encodeURIComponent(head.id)}/feed`, { source });
+      await loadHw();
     } catch (e) {
+      setPend(null);
       toast(friendly(e), 'error');
     }
   };
@@ -669,7 +685,7 @@ function FlowModal({
             {status.text}
           </span>
           <span className="core-grow" />
-          <Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} disabled={waiting} />
+          <Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} disabled={waiting || busy} />
         </span>
       }
       onClose={onClose}
@@ -1301,8 +1317,9 @@ function useSap() {
 function DanteAnnounce({ draft }: { draft: HwConfig }) {
   const sap = useSap();
   const announce = draft.sap?.announce ?? false;
+  const busy = useSwitching('sap');
   return (
-    <Tile icon={<Radio size={15} />} title={t('AES67 announce (SAP)')} right={<Switch checked={announce} onChange={(v) => editHw((x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} />}>
+    <Tile icon={<Radio size={15} />} title={t('AES67 announce (SAP)')} right={<Switch checked={announce} disabled={busy} onChange={(v) => void switchHw('sap', '', v, (x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} />}>
       {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
       {announce && sap && sap.announced.length ? (
         <div className="core-fchips">

@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
 import { Empty, Field, FieldGrid, Modal, Segmented, confirmDialog, t, tn, toast } from '@strata/ui';
-import { api } from '../api';
+import { useRevs } from '../resource';
+import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { PageHero } from './PageHero';
 import { Bento, Field as Label, Tile } from './Bento';
@@ -60,9 +61,11 @@ export function useStorage() {
       toast(friendly(e), 'error');
     }
   }, []);
+  // Au chargement, et dès qu'un serveur de stockage change ailleurs.
+  const rev = useRevs('storage');
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, rev]);
   return [list, reload] as const;
 }
 
@@ -139,9 +142,9 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
     if (!ready) return;
     setBusy(true);
     try {
-      if (x.id) await api('PUT', `/api/storage/${x.id}`, x);
+      // Changé ailleurs depuis la lecture de la liste : refusé (409), rien n'est écrasé.
+      if (x.id) await api('PUT', `/api/storage/${x.id}`, x, { rev: revOf('/api/storage') });
       else await api('POST', '/api/storage', x);
-      toast(t('Storage server saved'));
       onSaved();
     } catch (e) {
       toast(friendly(e), 'error');

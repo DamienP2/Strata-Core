@@ -21,7 +21,7 @@ function kindName(kind: string, key: string): string {
 }
 
 /** Les réglages de l'appli, gardés jusqu'à l'enregistrement. */
-function useConfEdit(id: string, view: ConfView, reload: () => Promise<void>) {
+function useConfEdit(id: string, view: ConfView, reload: () => Promise<ConfView | void>) {
   const [conf, setConf] = useState<AppConf>(view.conf);
   const [saving, setSaving] = useState(false);
   useEffect(() => setConf(view.conf), [view]);
@@ -88,7 +88,7 @@ function NoGroups() {
 
 // ---------- Droits ----------
 
-export function RightsPage({ id, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<void> }) {
+export function RightsPage({ id, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void> }) {
   const e = useConfEdit(id, view, reload);
   const rights = view.manifest.rights ?? [];
   const defaults = rights.filter((r) => r.default).map((r) => r.id);
@@ -254,7 +254,7 @@ function AppSources({ id, appName, sources, pick }: { id: string; appName: strin
   );
 }
 
-export function AccessTab({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<void> }) {
+export function AccessTab({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void> }) {
   const e = useConfEdit(id, view, reload);
   const m = view.manifest;
   const { conf, setConf } = e;

@@ -5,7 +5,7 @@ import { Fragment, useRef } from 'react';
 import { create } from 'zustand';
 import { FileKey, Radio, ToggleRight, Trash2, Upload, Waves } from 'lucide-react';
 import { Switch, confirmDialog, formatBytes, t, tc, toast } from '@strata/ui';
-import { ApiError, api } from '../api';
+import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
 import { PageHero } from './PageHero';
 import { Tile } from './Bento';
@@ -26,7 +26,7 @@ export interface Feature {
 }
 
 /** Les fonctions, relues par la page et par la navigation (une coupée n'y est plus). */
-export const useFeatures = create<{ list: Feature[] | null }>(() => ({ list: null }));
+export const useFeatures = create<{ list: Feature[] | null; busy: string[] }>(() => ({ list: null, busy: [] }));
 
 export async function loadFeatures() {
   try {
@@ -36,6 +36,11 @@ export async function loadFeatures() {
     /* pas administrateur, ou serveur absent : tout reste montré */
   }
 }
+
+// Changées ailleurs (un autre administrateur) : relues aussitôt (la page et la navigation).
+useApp.subscribe((st, prev) => {
+  if (prev.revs.features !== undefined && st.revs.features !== prev.revs.features && useFeatures.getState().list) void loadFeatures();
+});
 
 /** Active (vrai tant que la liste n'est pas lue : rien ne disparaît par erreur). */
 export function featureOn(list: Feature[] | null, id: string) {
@@ -49,18 +54,24 @@ const GROUPS = [
 
 export function FeaturesPage() {
   const list = useFeatures((s) => s.list);
+  const busy = useFeatures((s) => s.busy);
   const hero = <PageHero icon={<ToggleRight size={26} />} title={t('Features')} />;
   if (!list) {
     void loadFeatures();
     return hero;
   }
+  // Un interrupteur : montré aussitôt, désactivé pendant l'envoi, remis comme avant si refusé.
   const set = async (f: Feature, on: boolean) => {
+    const before = list;
+    useFeatures.setState({ list: list.map((x) => (x.id === f.id ? { ...x, chosen: on } : x)), busy: [...useFeatures.getState().busy, f.id] });
     try {
       const r = await api<{ features: Feature[] }>('PUT', `/api/features/${encodeURIComponent(f.id)}`, { on });
       useFeatures.setState({ list: r.features });
-      if (f.id === 'st2110' && on && !f.on) toast(t('ST 2110 comes back after a restart of the Core'));
     } catch (e) {
+      useFeatures.setState({ list: before });
       toast(friendly(e), 'error');
+    } finally {
+      useFeatures.setState((st) => ({ busy: st.busy.filter((x) => x !== f.id) }));
     }
   };
   const nameOf = (id: string) => t(list.find((f) => f.id === id)?.name ?? id);
@@ -86,7 +97,7 @@ export function FeaturesPage() {
           .filter((f) => g.ids.includes(f.id))
           .map((f) => (
             <Fragment key={f.id}>
-              <Row label={<Switch checked={f.chosen} onChange={(on) => void set(f, on)} label={t(f.name)} />} className={f.needs.length ? 'sub' : undefined}>
+              <Row label={<Switch checked={f.chosen} disabled={busy.includes(f.id)} onChange={(on) => void set(f, on)} label={t(f.name)} />} className={f.needs.length ? 'sub' : undefined}>
                 {state(f)}
               </Row>
               {f.chosen && !f.available && f.why && <p className="core-sys-why">{friendly(f.why)}</p>}

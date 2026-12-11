@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ImagePlus, SlidersHorizontal } from 'lucide-react';
 import { Dropdown, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, toast } from '@strata/ui';
-import { ApiError, api } from '../api';
+import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
 
 export interface SourceInfo {
@@ -32,12 +32,23 @@ export function switchable(key: string): boolean {
   return /^(sdi|ndi-in|aes67|stream-in|pattern)\//.test(key);
 }
 
-/** Active ou coupe une source. Au-delà du garde-fou, le dit et propose de passer outre. */
+/**
+ * Active ou coupe une source : montré aussitôt, remis comme avant si le serveur refuse. Au-delà du
+ * garde-fou, le dit et propose de passer outre.
+ */
 export async function setEnabled(key: string, enabled: boolean): Promise<boolean> {
+  const mark = (on: boolean) => {
+    const s = known?.get(key);
+    if (!s || !known) return;
+    known = new Map(known).set(key, { ...s, enabled: on });
+    listeners.forEach((f) => f());
+  };
+  mark(enabled);
   try {
     await api('PUT', '/api/sources/enabled', { key, enabled });
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 409)) {
+      mark(!enabled);
       toast(friendly(e), 'error');
       return false;
     }
@@ -47,16 +58,19 @@ export async function setEnabled(key: string, enabled: boolean): Promise<boolean
       confirm: t('Turn on anyway'),
       danger: true,
     });
-    if (!go) return false;
+    if (!go) {
+      mark(!enabled);
+      return false;
+    }
     try {
       await api('PUT', '/api/sources/enabled', { key, enabled, force: true });
     } catch (e2) {
+      mark(!enabled);
       toast(friendly(e2), 'error');
       return false;
     }
   }
   await load(true);
-  toast(enabled ? t('Source on: the apps see it') : t('Source off: the apps no longer see it'));
   return true;
 }
 
@@ -77,6 +91,12 @@ function load(force = false): Promise<void> {
     });
   return loading;
 }
+
+// Changées ailleurs (une autre page, un autre administrateur, une appli) : relues aussitôt.
+const followed = ['sources', 'hardware', 'streams', 'patterns'];
+useApp.subscribe((st, prev) => {
+  if (known && followed.some((d) => prev.revs[d] !== undefined && st.revs[d] !== prev.revs[d])) void load(true);
+});
 
 /** Relit les sources (après la création ou la suppression d'un flux). */
 export function refreshSources(): Promise<void> {
@@ -190,7 +210,6 @@ export function SourceModal({ s, onClose, onSaved }: { s: SourceInfo; onClose: (
       await api('PUT', '/api/sources/meta', { key: s.key, label, logo });
       if (capped && limits) await api('PUT', '/api/sources/limits', { key: s.key, limits });
       await load(true);
-      toast(t('Saved'));
       onSaved?.();
       onClose();
     } catch (e) {

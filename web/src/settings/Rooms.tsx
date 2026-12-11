@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Clapperboard, Ellipsis, Monitor, Plus, Trash2, X } from 'lucide-react';
 import { Empty, SaveBar, confirmDialog, formatDateTime, locale, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
+import { useRevs } from '../resource';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -262,6 +263,9 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
   const [rooms, setRooms] = useState<Room[] | null>(null);
   const [sel, setSel] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Les régies telles qu'elles étaient au premier changement : changées ailleurs depuis, conflit.
+  const [base, setBase] = useState<string | null>(null);
   const [sts, setSts] = useState<{ stations: Station[]; here: string | null } | null>(null);
   const loadStations = () =>
     api<{ stations: Station[]; here: string | null }>('GET', '/api/stations')
@@ -271,10 +275,13 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
     api<ClusterRooms>('GET', '/api/cluster/rooms')
       .then(setCluster)
       .catch(() => setCluster({ name: '', servers: [] }));
+  // Au chargement, et dès que les postes, les serveurs ou les réglages des plugins changent ailleurs.
+  const revs = useRevs(['rooms', 'servers', 'apps']);
   useEffect(() => {
     void loadStations();
     void loadCluster();
-  }, []);
+  }, [revs]);
+  const appsRev = useRevs('apps');
   useEffect(() => {
     if (!ready) return;
     let gone = false;
@@ -289,7 +296,7 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
     return () => {
       gone = true;
     };
-  }, [ids, ready]);
+  }, [ids, ready, appsRev]);
   const sources = useMemo<Source[] | null>(
     () =>
       docs && cluster
@@ -308,7 +315,17 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
   const dirty = !!rooms && JSON.stringify(rooms) !== JSON.stringify(g.rooms);
   const cur = list[Math.min(sel, list.length - 1)] ?? null;
   const at = cur ? list.indexOf(cur) : -1;
-  const edit = (next: Room[]) => setRooms(next);
+  const edit = (next: Room[]) => {
+    if (!rooms) setBase(JSON.stringify(g.rooms));
+    setRooms(next);
+    setError(null);
+  };
+  const conflict = dirty && base !== null && base !== JSON.stringify(g.rooms);
+  const discard = () => {
+    setRooms(null);
+    setBase(null);
+    setError(null);
+  };
   const owner = (k: string) => list.find((r) => r.items.includes(k));
   // Les plugins : leur nom et leur logo, d'où qu'ils viennent.
   const metaOf = (id: string) => {
@@ -452,10 +469,12 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
   const save = async () => {
     const names = list.map((r) => r.name.trim());
     if (names.some((n) => !n) || new Set(names).size !== names.length) {
-      toast(t('Each control room needs its own name'), 'error');
+      setError(t('Each control room needs its own name'));
       return;
     }
+    if (conflict) return;
     setSaving(true);
+    setError(null);
     try {
       // La part de chaque plugin de chaque serveur, enregistrée chez lui.
       const byApp = new Map<string, { server: string; app: string; values: Record<string, unknown> }>();
@@ -481,9 +500,9 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
       await Promise.all([loadStations(), remote ? loadCluster() : null]);
       setDocs(next);
       setRooms(null);
-      toast(t('Settings saved'));
+      setBase(null);
     } catch (err) {
-      toast(friendly(err), 'error');
+      setError(friendly(err));
     }
     setSaving(false);
   };
@@ -702,7 +721,7 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
           </section>
         </div>
       )}
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setRooms(null)} />
+      <SaveBar dirty={dirty} saving={saving} error={error} conflict={conflict} onSave={() => void save()} onDiscard={discard} onReload={discard} />
     </>
   );
 }

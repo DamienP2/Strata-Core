@@ -583,7 +583,14 @@ fn round(s: &AppState) -> Vec<(&'static str, String, String)> {
     if !a.enabled {
         seen.iter_mut().for_each(|p| p.told = false);
     }
+    // Un problème de plus ou de moins : les pages ouvertes (la cloche, le menu) le voient aussitôt.
+    let keys = |l: &[Problem]| l.iter().map(|p| p.key.clone()).collect::<Vec<_>>();
+    let changed = keys(&active) != keys(&seen);
     *active = seen;
+    drop(active);
+    if changed || !out.is_empty() {
+        s.revs.bump("alerts");
+    }
     out
 }
 

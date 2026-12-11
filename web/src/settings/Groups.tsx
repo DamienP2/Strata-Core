@@ -1,10 +1,12 @@
 // Réglages › Personnes › Groupes : les groupes du Core en liste à gauche ; à droite, en cartes, le
 // groupe choisi (son nom), les groupes de l'annuaire qui le remplissent et ses membres.
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, UsersRound, KeyRound } from 'lucide-react';
-import { Badge, Dot, Empty, Field, Modal, confirmDialog, initial, t, tn, toast } from '@strata/ui';
+import { Badge, Dot, Empty, Field, Modal, SaveBar, confirmDialog, initial, t, tn, toast } from '@strata/ui';
 import { api, type PublicUser } from '../api';
 import { friendly } from '../errors';
+import { useDraft } from '../draft';
+import { useResource, type Resource } from '../resource';
 import { TagInput } from './TagInput';
 import { HeroTabs, PageHero } from './PageHero';
 import { Tile } from './Bento';
@@ -18,18 +20,9 @@ export interface GroupInfo {
 
 /** Les groupes du Core (administrateurs). */
 export function useGroups() {
-  const [groups, setGroups] = useState<GroupInfo[] | null>(null);
-  const reload = useCallback(async () => {
-    try {
-      setGroups((await api<{ groups: GroupInfo[] }>('GET', '/api/groups')).groups);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  }, []);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-  return { groups, reload };
+  const res = useResource<{ groups: GroupInfo[] }>('/api/groups', ['groups', 'users']);
+  const reload = useCallback(async () => void (await res.reload().catch((e) => toast(friendly(e), 'error'))), [res.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { groups: res.data?.groups ?? null, reload, res };
 }
 
 /** L'en-tête de Personnes : ses onglets (donnés par le menu) avec le nombre de comptes et de groupes. */
@@ -164,35 +157,25 @@ function AddMembers({ group, users, onClose, onAdded }: { group: GroupInfo; user
 }
 
 /** Les cartes du groupe choisi : son nom (et le supprimer), ses groupes de l'annuaire, ses membres. */
-function GroupDetail({ group, users, reload }: { group: GroupInfo; users: PublicUser[]; reload: () => Promise<void> }) {
+function GroupDetail({ group, users, reload, res, onDirty }: { group: GroupInfo; users: PublicUser[]; reload: () => Promise<void>; res: Resource<{ groups: GroupInfo[] }>; onDirty: (d: boolean) => void }) {
   const [adding, setAdding] = useState(false);
-  const [name, setName] = useState(group.name);
-  const [directory, setDirectory] = useState<string[]>(group.directory);
-  useEffect(() => {
-    setName(group.name);
-    setDirectory(group.directory);
-  }, [group]);
+  // Le nom et les groupes de l'annuaire : un seul formulaire, avec la barre d'enregistrement.
+  type Form = { name: string; directory: string[] };
+  const base = useMemo(() => ({ name: group.name, directory: group.directory }), [group]);
+  const d = useDraft<Form>(base, {
+    read: async () => {
+      const g = (await res.reload()).groups.find((x) => x.id === group.id);
+      if (!g) throw new Error('this group no longer exists');
+      return { name: g.name, directory: g.directory };
+    },
+    write: (b) => api('PATCH', `/api/groups/${group.id}`, { name: b.name.trim(), directory: b.directory }, { rev: res.rev() }),
+  });
+  useEffect(() => onDirty(d.dirty), [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { name, directory } = d.view ?? base;
   const members = users.filter((u) => u.groups.includes(group.id));
-  const dirChanged = directory.join('\n') !== group.directory.join('\n');
-  const patch = async (body: { name?: string; directory?: string[] }) => {
-    try {
-      await api('PATCH', `/api/groups/${group.id}`, body);
-      await reload();
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  // Le nom s'enregistre en quittant la case (ou par Entrée) ; vide, il revient.
-  const rename = () => {
-    const v = name.trim();
-    if (!v) setName(group.name);
-    else if (v !== group.name) void patch({ name: v });
-  };
   const removeMember = async (u: PublicUser) => {
     try {
       await api('PUT', `/api/groups/${group.id}/members`, { remove: [u.id] });
-      toast(t('{group}: {name} is no longer a member', { name: u.displayName, group: group.name }));
       await reload();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -203,7 +186,6 @@ function GroupDetail({ group, users, reload }: { group: GroupInfo; users: Public
     if (!(await confirmDialog({ title: t('Delete {name}?', { name: group.name }), message, confirm: t('Delete the group'), danger: true }))) return;
     try {
       await api('DELETE', `/api/groups/${group.id}`);
-      toast(t('{name} deleted', { name: group.name }));
       await reload();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -213,7 +195,7 @@ function GroupDetail({ group, users, reload }: { group: GroupInfo; users: Public
     <>
       <Tile icon={<span className="ppl-av sm sq">{initial(group.name)}</span>} title={t('Group')}>
         <Field label={t('Name')}>
-          <input value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()} />
+          <input value={name} onChange={(e) => d.set({ name: e.target.value })} />
         </Field>
         <div className="ppl-foot">
           <button type="button" className="st-btn ghost small" onClick={() => void remove()}>
@@ -225,20 +207,8 @@ function GroupDetail({ group, users, reload }: { group: GroupInfo; users: Public
         icon={<KeyRound size={15} />}
         title={t('Directory groups')}
         span={2}
-        right={
-          dirChanged && (
-            <>
-              <button type="button" className="st-btn ghost small" onClick={() => setDirectory(group.directory)}>
-                {t('Cancel')}
-              </button>
-              <button type="button" className="st-btn primary small" onClick={() => void patch({ directory })}>
-                {t('Save')}
-              </button>
-            </>
-          )
-        }
       >
-        <TagInput value={directory} onChange={setDirectory} placeholder="/Realisateurs" />
+        <TagInput value={directory} onChange={(v) => d.set({ directory: v })} placeholder="/Realisateurs" />
       </Tile>
       <Tile
         icon={<UsersIcon size={15} />}
@@ -296,28 +266,27 @@ function GroupDetail({ group, users, reload }: { group: GroupInfo; users: Public
           }}
         />
       )}
+      <SaveBar {...d.bar} />
     </>
   );
 }
 
 export function Groups() {
-  const { groups, reload: reloadGroups } = useGroups();
-  const [users, setUsers] = useState<PublicUser[] | null>(null);
+  const { groups, reload: reloadGroups, res: groupsRes } = useGroups();
+  const usersRes = useResource<{ users: PublicUser[] }>('/api/users', ['users', 'groups']);
+  const users = usersRes.data?.users ?? null;
   const [sel, setSel] = useState('');
+  // Un autre groupe : les changements de celui-ci se perdraient, on demande.
+  const dirty = useRef(false);
+  const pick = async (id: string) => {
+    if (dirty.current && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
+    dirty.current = false;
+    setSel(id);
+  };
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
-  const reloadUsers = useCallback(async () => {
-    try {
-      setUsers((await api<{ users: PublicUser[] }>('GET', '/api/users')).users);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  }, []);
-  useEffect(() => {
-    void reloadUsers();
-  }, [reloadUsers]);
   const reload = async () => {
-    await Promise.all([reloadGroups(), reloadUsers()]);
+    await Promise.all([reloadGroups(), usersRes.reload().catch(() => {})]);
   };
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
@@ -348,7 +317,7 @@ export function Groups() {
             <nav className="ppl-list" aria-label={t('Groups')}>
               {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nothing matches.')}</div>}
               {shown.map((g) => (
-                <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}`} onClick={() => setSel(g.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(g.id)}>
+                <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}`} onClick={() => g.id !== group?.id && void pick(g.id)} onKeyDown={(e) => e.key === 'Enter' && g.id !== group?.id && void pick(g.id)}>
                   <span className="ppl-av sq">{initial(g.name)}</span>
                   <span className="ppl-txt">
                     <b>{g.name}</b>
@@ -363,7 +332,7 @@ export function Groups() {
               ))}
             </nav>
           </Tile>
-          {group && <GroupDetail key={group.id} group={group} users={users} reload={reload} />}
+          {group && <GroupDetail key={group.id} group={group} users={users} reload={reload} res={groupsRes} onDirty={(v) => (dirty.current = v)} />}
         </div>
       )}
       {creating && (
@@ -371,7 +340,6 @@ export function Groups() {
           onClose={() => setCreating(false)}
           onCreated={(g) => {
             setCreating(false);
-            toast(t('{name} created', { name: g.name }));
             setSel(g.id);
             void reload();
           }}

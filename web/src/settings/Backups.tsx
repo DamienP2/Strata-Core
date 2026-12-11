@@ -6,7 +6,9 @@ import { Archive, Download, FileArchive, History, HardDrive, Plus, Trash2, Uploa
 import { Dropdown, Empty, Field, Modal, SaveBar, Switch, confirmDialog, formatBytes, formatDateTime, t, timeAgo, toast } from '@strata/ui';
 import { navigate } from '../router';
 import { KIND_TAG, useStorage } from './Storage';
-import { api, expectRestart, upload } from '../api';
+import { useDraft } from '../draft';
+import { useRevs } from '../resource';
+import { api, expectRestart, revOf, upload } from '../api';
 import { friendly } from '../errors';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
@@ -64,9 +66,11 @@ export function Backups() {
       toast(friendly(e), 'error');
     }
   }, []);
+  // Au chargement, et dès que les sauvegardes changent sur le serveur (une autre page, la sauvegarde du jour).
+  const rev = useRevs(['backups', 'storage']);
   useEffect(() => {
     void reload();
-  }, [reload]);
+  }, [reload, rev]);
 
   const make = async () => {
     setMaking(true);
@@ -245,21 +249,13 @@ function RestoreModal({ backup, onClose, onDone }: { backup: Backup; onClose: ()
 /** La copie des sauvegardes vers un serveur de stockage (Ce serveur › Stockage). */
 function CopyCard({ saved, last, defaultFolder, onSaved, reload, span }: { saved: CopySettings; last: LastCopy | null; defaultFolder: string; onSaved: (c: CopySettings) => void; reload: () => Promise<void>; span?: number }) {
   const [storage] = useStorage();
-  const [c, setC] = useState<CopySettings>(saved);
-  const [busy, setBusy] = useState(false);
+  const d = useDraft<CopySettings>(saved, {
+    read: async () => (await api<{ copy: CopySettings }>('GET', '/api/backups')).copy,
+    write: async (body) => onSaved(await api<CopySettings>('PUT', '/api/backups/copy', body, { rev: revOf('/api/backups') })),
+  });
+  const c = d.view ?? saved;
+  const setC = (v: CopySettings) => d.set(v);
   const [copying, setCopying] = useState(false);
-  useEffect(() => setC(saved), [saved]);
-  const dirty = JSON.stringify(c) !== JSON.stringify(saved);
-  const save = async () => {
-    setBusy(true);
-    try {
-      onSaved(await api<CopySettings>('PUT', '/api/backups/copy', c));
-      toast(t('Saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setBusy(false);
-  };
   const now = async () => {
     setCopying(true);
     try {
@@ -280,7 +276,7 @@ function CopyCard({ saved, last, defaultFolder, onSaved, reload, span }: { saved
       span={span}
       right={
         saved.target ? (
-          <button type="button" className="st-btn small core-sys-hb" disabled={copying || dirty} onClick={() => void now()}>
+          <button type="button" className="st-btn small core-sys-hb" disabled={copying || d.dirty} onClick={() => void now()}>
             <Upload size={13} /> {copying ? t('Copying…') : t('Copy the latest')}
           </button>
         ) : undefined
@@ -333,7 +329,7 @@ function CopyCard({ saved, last, defaultFolder, onSaved, reload, span }: { saved
           </Field>
         </div>
       )}
-      <SaveBar dirty={dirty} saving={busy} onSave={() => void save()} onDiscard={() => setC(saved)} />
+      <SaveBar {...d.bar} />
     </Tile>
   );
 }

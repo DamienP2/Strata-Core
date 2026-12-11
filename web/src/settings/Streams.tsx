@@ -1,7 +1,7 @@
 // Réglages › Matériel › Flux réseau, en deux onglets : les sources (SRT, RTMP, RTSP, HLS, UDP…) que
 // le Core reçoit et met en MXL pour les applis, et les destinations qu'il encode et envoie (YouTube,
 // un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
@@ -9,7 +9,7 @@ import { friendly } from '../errors';
 import { Preview } from './hardware/Inputs';
 import { FlowCard, FlowEdit, FlowGrid, FlowLine, FlowState, Plugins, PreviewHead, SourcePreview } from './FlowCard';
 import { refreshSources } from './SourceIdentity';
-import { usePoll } from '../poll';
+import { useResource } from '../resource';
 import { FlowHead } from './FlowHead';
 import { useRememberedTab } from '../remember';
 
@@ -396,7 +396,10 @@ function proto(url: string): string {
 
 /** Flux réseau : `only` montre les sources ou les destinations seules. */
 export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}) {
-  const data = usePoll<StreamsView>('/api/streams');
+  // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs.
+  const res = useResource<StreamsView>('/api/streams', 'streams', { ms: 1000 });
+  const data = res.data;
+  const [pending, setPending] = useState<Record<string, boolean>>({});
   // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
   // positions peuvent changer pendant qu'un dialogue est ouvert.
   const [editIn, setEditIn] = useState<Input | null>(null);
@@ -405,17 +408,30 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const [saving, setSaving] = useState(false);
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
-  // La dernière lecture : ce qu'on enregistre après un dialogue (pas celle d'avant le dialogue).
-  const latest = useRef(data);
-  latest.current = data;
   if (!data) return null;
 
-  const save = async (next: StreamsView) => {
+  /** Change les flux à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
+  const change = async (fn: (cur: StreamsView) => StreamsView) => {
+    const fresh = await res.reload();
+    await api('PUT', '/api/streams', clean(fn(fresh)));
+    await res.reload().catch(() => {});
+    void refreshSources();
+  };
+  /** À l'antenne / coupée : montré aussitôt, remis comme avant si refusé. */
+  const toggle = async (id: string, on: boolean) => {
+    setPending((p) => ({ ...p, [id]: on }));
+    try {
+      await change((cur) => ({ ...cur, outputs: cur.outputs.map((y) => (y.id === id ? { ...y, enabled: on } : y)) }));
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setPending(({ [id]: _, ...rest }) => rest);
+    }
+  };
+  const save = async (fn: (cur: StreamsView) => StreamsView) => {
     setSaving(true);
     try {
-      await api('PUT', '/api/streams', clean(next));
-      void refreshSources();
-      toast(t('Saved'));
+      await change(fn);
       return true;
     } catch (e) {
       toast(friendly(e), 'error');
@@ -512,8 +528,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                         aria-label={t('Delete')}
                         onClick={async () => {
                           if (await confirmDialog({ title: t('Delete {name}?', { name: x.name }), confirm: t('Delete'), danger: true })) {
-                            const cur = latest.current ?? data;
-                            await save({ ...cur, inputs: cur.inputs.filter((y) => y.id !== x.id) });
+                            await save((cur) => ({ ...cur, inputs: cur.inputs.filter((y) => y.id !== x.id) }));
                           }
                         }}
                       >
@@ -563,14 +578,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                   dim={!o.enabled}
                   toggle={
                     o.app || o.source || o.enabled ? (
-                      <Switch
-                        checked={o.enabled}
-                        title={o.enabled ? t('On air') : t('Cut')}
-                        onChange={async (on) => {
-                          const cur = latest.current ?? data;
-                          await save({ ...cur, outputs: cur.outputs.map((y) => (y.id === o.id ? { ...y, enabled: on } : y)) });
-                        }}
-                      />
+                      <Switch checked={pending[o.id] ?? o.enabled} disabled={o.id in pending} title={o.enabled ? t('On air') : t('Cut')} onChange={(on) => void toggle(o.id, on)} />
                     ) : (
                       false
                     )
@@ -599,8 +607,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                         aria-label={t('Delete')}
                         onClick={async () => {
                           if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), message: o.app ? t('{app} can open it again.', { app: o.app }) : undefined, confirm: t('Delete'), danger: true })) {
-                            const cur = latest.current ?? data;
-                            await save({ ...cur, outputs: cur.outputs.filter((y) => y.id !== o.id) });
+                            await save((cur) => ({ ...cur, outputs: cur.outputs.filter((y) => y.id !== o.id) }));
                           }
                         }}
                       >
@@ -623,13 +630,15 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           busy={saving}
           onClose={() => setEditOut(null)}
           onSave={async (v) => {
-            const cur = latest.current ?? data;
-            const outputs = [...cur.outputs];
-            const item = { ...v, id: v.id || slug(v.name, idsOf(cur)) };
-            const k = editOut.id ? outputs.findIndex((y) => y.id === editOut.id) : -1;
-            if (k < 0) outputs.push(item);
-            else outputs[k] = item;
-            if (await save({ ...cur, outputs })) setEditOut(null);
+            const ok = await save((cur) => {
+              const outputs = [...cur.outputs];
+              const item = { ...v, id: v.id || slug(v.name, idsOf(cur)) };
+              const k = editOut.id ? outputs.findIndex((y) => y.id === editOut.id) : -1;
+              if (k < 0) outputs.push(item);
+              else outputs[k] = item;
+              return { ...cur, outputs };
+            });
+            if (ok) setEditOut(null);
           }}
         />
       )}
@@ -640,13 +649,15 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           busy={saving}
           onClose={() => setEditIn(null)}
           onSave={async (v) => {
-            const cur = latest.current ?? data;
-            const inputs = [...cur.inputs];
-            const item = { ...v, id: v.id || slug(v.name, idsOf(cur)) };
-            const k = editIn.id ? inputs.findIndex((y) => y.id === editIn.id) : -1;
-            if (k < 0) inputs.push(item);
-            else inputs[k] = item;
-            if (await save({ ...cur, inputs })) setEditIn(null);
+            const ok = await save((cur) => {
+              const inputs = [...cur.inputs];
+              const item = { ...v, id: v.id || slug(v.name, idsOf(cur)) };
+              const k = editIn.id ? inputs.findIndex((y) => y.id === editIn.id) : -1;
+              if (k < 0) inputs.push(item);
+              else inputs[k] = item;
+              return { ...cur, inputs };
+            });
+            if (ok) setEditIn(null);
           }}
         />
       )}
@@ -657,8 +668,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           busy={saving}
           onClose={() => setYt(false)}
           onSave={async (y) => {
-            const cur = latest.current ?? data;
-            if (await save({ ...cur, youtube: y })) setYt(false);
+            if (await save((cur) => ({ ...cur, youtube: y }))) setYt(false);
           }}
         />
       )}

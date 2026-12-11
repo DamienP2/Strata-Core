@@ -18,7 +18,7 @@ import { FlowHead } from '../FlowHead';
 import { printedOf } from './decklink';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
-import { cardOf, editCard, editHw, loadHw, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Port, type Snapshot } from './store';
+import { cardOf, editCard, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Port, type Snapshot } from './store';
 
 function Rescan() {
   const [busy, setBusy] = useState(false);
@@ -100,7 +100,6 @@ function DuplexChoice({ d }: { d: DetectedCard }) {
         try {
           await api('POST', '/api/hardware/decklink/profile', { card: d.id, profile: p });
           await loadHw();
-          toast(t('Connector mode changed'));
         } catch (e) {
           toast(friendly(e), 'error');
         }
@@ -768,7 +767,7 @@ function IpModal({ nic, current, onClose }: { nic: Nic; current?: IfaceIp; onClo
       if (r.movedTo) {
         movedTo(`${location.protocol}//${r.movedTo}${location.port ? `:${location.port}` : ''}/reglages/reseau`);
       } else {
-        toast(r.guard ? t('Applied: confirm it within 2 minutes, or the previous settings come back') : t('Network settings applied'));
+        if (r.guard) toast(t('Applied: confirm it within 2 minutes, or the previous settings come back'));
       }
     } catch (e) {
       toast(friendly(e), 'error');
@@ -1062,10 +1061,11 @@ function NmosTile({ draft, opts, status, span = 2 }: { draft: HwConfig; opts: Dr
       x.nmos = { ...(x.nmos ?? { enabled: false, port: 3212, interface: '' }) };
       fn(x.nmos);
     });
+  const busy = useSwitching('nmos');
   const state = !n.enabled ? undefined : status?.error ? <State tone="bad">{t('Error')}</State> : status?.running ? <State tone="ok">{t('Announced')}</State> : undefined;
   return (
     <Tile icon={<Cable size={15} />} title="NMOS (IS-04 · IS-05)" span={span} right={state}>
-      <Switch checked={n.enabled} onChange={(v) => set((x) => void (x.enabled = v))} label={t('Announce the ST 2110 flows to an NMOS controller')} />
+      <Switch checked={n.enabled} disabled={busy} onChange={(v) => void switchHw('nmos', '', v, (x) => void (x.nmos = { ...(x.nmos ?? { port: 3212, interface: '' }), enabled: v }))} label={t('Announce the ST 2110 flows to an NMOS controller')} />
       {n.enabled && (
         <>
           {status?.error ? <p className="core-warn">{friendly(status.error)}</p> : status?.running && status.url ? <span className="st-mono st-muted">{status.url}</span> : null}

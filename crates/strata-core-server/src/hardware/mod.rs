@@ -985,6 +985,7 @@ fn snapshot(s: &Shared) -> Value {
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/hardware", get(read).put(write))
+        .route("/api/hardware/switch", axum::routing::put(switch))
         .route("/api/hardware/clock", get(clock))
         .route("/api/hardware/ptp/history", get(ptp_history))
         .route("/api/hardware/ptp/scan", get(ptp_scan))
@@ -1919,6 +1920,63 @@ async fn write(
     v["ndiChanged"] = json!(ndi_changed);
     v["clockApplied"] = json!(applied);
     Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SwitchBody {
+    /// `flow` (un flux ST 2110 et ses essences : `id` est son groupe), `ndi` (une destination NDI),
+    /// `sap` (l'annonce AES67), `nmos`.
+    kind: String,
+    #[serde(default)]
+    id: String,
+    on: bool,
+}
+
+/// Un interrupteur du matériel, appliqué aussitôt (sans passer par l'enregistrement de la page) :
+/// seul ce réglage change dans `hardware.json`, le reste reste tel quel.
+async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<SwitchBody>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let (kind, id, on) = (b.kind.clone(), b.id.clone(), b.on);
+    blocking(move || {
+        let _w = write_lock();
+        let mut cfg = HardwareConfig::load(&s2.data_dir);
+        match kind.as_str() {
+            "flow" => {
+                let mut found = false;
+                for f in cfg.flows.iter_mut().filter(|f| f.group_key() == id) {
+                    f.enabled = on;
+                    found = true;
+                }
+                if !found {
+                    return Err((StatusCode::NOT_FOUND, "no such flow".to_string()));
+                }
+            }
+            "ndi" => {
+                if !crate::appconf::holders(&s2, &format!("ndi:{id}")).is_empty() {
+                    return Err((StatusCode::CONFLICT, "this destination is held by a plugin".to_string()));
+                }
+                let o = cfg.ndi_outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| (StatusCode::NOT_FOUND, "no such NDI destination".to_string()))?;
+                o.enabled = on;
+            }
+            "sap" => cfg.sap.announce = on,
+            "nmos" => cfg.nmos.enabled = on,
+            _ => return Err(bad("unknown switch")),
+        }
+        strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false).map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
+        Ok(())
+    })
+    .await??;
+    let s2 = s.clone();
+    blocking(move || {
+        reconcile_inputs(&s2);
+        sap::apply(&s2);
+    })
+    .await?;
+    crate::nmos::apply(&s).await;
+    tracing::info!("hardware {} {} {} by {}", b.kind, b.id, if b.on { "on" } else { "off" }, me.username);
+    Ok(Json(json!({ "on": b.on })))
 }
 
 /// L'horloge : l'état de NTP et de PTP (lu avec leurs outils, quelques secondes au plus), le

@@ -5,6 +5,8 @@ export const fr: Record<string, string> = {
   'Restart to apply the changes: {apps}': 'À redémarrer pour appliquer les changements : {apps}',
   'changed elsewhere': 'modifié ailleurs',
   'this profile no longer exists': 'ce profil n’existe plus',
+  'this account no longer exists': 'ce compte n’existe plus',
+  'this group no longer exists': 'ce groupe n’existe plus',
   'New profile': 'Nouveau profil',
   'No profile': 'Aucun profil',
   'Bitrate': 'Débit',

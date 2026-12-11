@@ -2,7 +2,7 @@
 // propres, qu'elle décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
 // Le contrat : docs/APPLIS.md (« Les réglages d'une appli »).
 import { plainName } from '../icons';
-import { useEffect, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -23,7 +23,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { Badge, Card, Dropdown, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, formatBytes, t, toast, type DropOption } from '@strata/ui';
-import { api } from '../api';
+import { api, revOf } from '../api';
+import { useDraft } from '../draft';
+import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { navigate } from '../router';
 
@@ -174,46 +176,26 @@ export function AppFramePage({ url, title }: { url: string; title: string }) {
   return <iframe className="core-appframe" src={url} title={title} />;
 }
 
-/** Ce que le Core règle pour l'appli, relu à la demande. */
+/** Ce que le Core règle pour l'appli : relu quand l'appli, les accès ou les sources changent. */
 export function useConf(id: string) {
-  const [view, setView] = useState<ConfView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = async () => {
+  const res = useResource<ConfView>(`/api/apps/${id}/conf`, ['apps', 'access', 'sources', 'groups', 'storage'], { quiet: true });
+  const reload = useCallback(async () => {
     try {
-      setView(await api<ConfView>('GET', `/api/apps/${id}/conf`));
+      const v = await res.reload();
       setError(null);
+      return v;
     } catch (e) {
       setError(friendly(e));
     }
-  };
-  useEffect(() => {
-    setView(null);
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
-  return { view, error, reload: load };
+  }, [res.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { view: res.data, error, reload };
 }
 
-/** Ses réglages propres (l'appli doit tourner). */
+/** Ses réglages propres (l'appli doit tourner) : relus quand l'appli change. */
 export function useOwnSettings(id: string, declared: boolean) {
-  const [doc, setDoc] = useState<SettingsDoc | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = async () => {
-    if (!declared) return;
-    try {
-      setDoc(await api<SettingsDoc>('GET', `/api/apps/${id}/settings`));
-      setError(null);
-    } catch (e) {
-      setError(friendly(e));
-    }
-  };
-  useEffect(() => {
-    setDoc(null);
-    setError(null);
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, declared]);
-  return { doc, error, setDoc };
+  const res = useResource<SettingsDoc>(declared ? `/api/apps/${id}/settings` : null, 'apps', { quiet: true });
+  return { doc: res.data, error: null as string | null, setDoc: (d: SettingsDoc) => res.set(d) };
 }
 
 type SourceRef = { key: string; label: string; kind: string };
@@ -376,22 +358,32 @@ export function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingFie
 export function useEdits(id: string, doc: SettingsDoc | null, setDoc: (d: SettingsDoc) => void) {
   const [edits, setEdits] = useState<Record<string, unknown>>({});
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const valueOf = (f: SettingField) => (f.key in edits ? edits[f.key] : f.value);
-  const set = (f: SettingField, v: unknown) => setEdits((e) => ({ ...e, [f.key]: v }));
+  const set = (f: SettingField, v: unknown) => {
+    setEdits((e) => ({ ...e, [f.key]: v }));
+    setError(null);
+  };
   const save = async () => {
     setSaving(true);
+    setError(null);
     try {
       setDoc(await api<SettingsDoc>('PUT', `/api/apps/${id}/settings`, { values: edits }));
       setEdits({});
-      toast(t('Settings saved'));
+      return true;
     } catch (e) {
-      toast(friendly(e), 'error');
+      setError(friendly(e));
+      return false;
     } finally {
       setSaving(false);
     }
   };
   useEffect(() => setEdits({}), [id, doc === null]);
-  return { edits, dirty: Object.keys(edits).length > 0, saving, valueOf, set, save, discard: () => setEdits({}) };
+  const discard = () => {
+    setEdits({});
+    setError(null);
+  };
+  return { edits, dirty: Object.keys(edits).length > 0, saving, error, valueOf, set, save, discard };
 }
 
 /** Une section de réglages propres à l'appli. */
@@ -416,7 +408,7 @@ export function OwnSectionPage({ id, appName, section, doc, setDoc, sources }: {
           </Card>
         );
       })}
-      <SaveBar dirty={e.dirty} saving={e.saving} onSave={() => void e.save()} onDiscard={e.discard} />
+      <SaveBar dirty={e.dirty} saving={e.saving} error={e.error} onSave={() => void e.save()} onDiscard={e.discard} />
     </>
   );
 }
@@ -429,31 +421,27 @@ export function OwnSectionPage({ id, appName, section, doc, setDoc, sources }: {
 const GB = 1024 ** 3;
 const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
-export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
-  const [conf, setConf] = useState<AppConf>(view.conf);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => setConf(view.conf), [view]);
+export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
+  // Seuls les champs changés ici sont gardés : une relecture n'efface pas une saisie en cours.
+  const d = useDraft<AppConf>(view.conf, {
+    read: async () => {
+      const v = await reload();
+      return v ? v.conf : view.conf;
+    },
+    write: async (body) => {
+      const r = await api<{ restarted: boolean }>('PUT', `/api/apps/${id}/conf`, body, { rev: revOf(`/api/apps/${id}/conf`) });
+      if (r.restarted) toast(t('{app} restarted with its new folders', { app: appName }));
+    },
+  });
+  const conf = d.view ?? view.conf;
   const e = useEdits(id, doc, setDoc);
-  const confDirty = JSON.stringify(conf) !== JSON.stringify(view.conf);
   const spaceFields = (space: string) => (doc?.sections ?? []).flatMap((s) => s.cards.flatMap((c) => c.fields.filter((f) => f.space === space)));
   const spaceOf = (sid: string): Space => conf.storage[sid] ?? { place: '', limitGb: 0 };
-  const setSpace = (sid: string, patch: Partial<Space>) => setConf((c) => ({ ...c, storage: { ...c.storage, [sid]: { ...spaceOf(sid), ...patch } } }));
+  const setSpace = (sid: string, patch: Partial<Space>) => d.edit((c) => void (c.storage = { ...c.storage, [sid]: { ...spaceOf(sid), ...patch } }));
   const dataMount = view.volumes.find((v) => v.data)?.mount ?? '/';
   const save = async () => {
-    setSaving(true);
-    try {
-      if (confDirty) {
-        const r = await api<{ restarted: boolean }>('PUT', `/api/apps/${id}/conf`, conf);
-        await reload();
-        if (r.restarted) toast(t('{app} restarted with its new folders', { app: appName }));
-      }
-      if (e.dirty) await e.save();
-      else toast(t('Settings saved'));
-    } catch (err) {
-      toast(friendly(err), 'error');
-    } finally {
-      setSaving(false);
-    }
+    if (d.dirty && !(await d.save())) return;
+    if (e.dirty) await e.save();
   };
   return (
     <>
@@ -537,13 +525,16 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
         );
       })}
       <SaveBar
-        dirty={confDirty || e.dirty}
-        saving={saving || e.saving}
+        dirty={d.dirty || e.dirty}
+        saving={d.saving || e.saving}
+        error={d.error ?? e.error}
+        conflict={d.conflict}
         onSave={() => void save()}
         onDiscard={() => {
-          setConf(view.conf);
+          d.discard();
           e.discard();
         }}
+        onReload={d.bar.onReload}
       />
     </>
   );

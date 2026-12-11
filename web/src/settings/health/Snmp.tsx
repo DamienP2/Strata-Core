@@ -1,9 +1,11 @@
 // Réglages › Surveillance › SNMP : l'agent (lecture seule, v2c) que la supervision interroge, les
 // machines autorisées, les destinations des traps, la MIB, et ce que l'agent répond maintenant.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { BellRing, Download, ListTree, Network, Send, ShieldCheck } from 'lucide-react';
-import { Dot, Field, NumberField, SaveBar, Switch, t, tn, toast } from '@strata/ui';
+import { Dot, Field, NumberField, SaveBar, Switch, t, tn } from '@strata/ui';
 import { api } from '../../api';
+import { useDraft } from '../../draft';
+import { useResource } from '../../resource';
 import { friendly } from '../../errors';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
@@ -30,21 +32,17 @@ const lines = (v: string[]) => v.join('\n');
 const split = (v: string) => v.split('\n');
 
 export function SnmpPage() {
-  const [st, setSt] = useState<State | null>(null);
-  const [draft, setDraft] = useState<Settings | null>(null);
-  const [saving, setSaving] = useState(false);
-  const read = async (first = false) => {
-    try {
-      const r = await api<State>('GET', '/api/health/snmp');
-      setSt(r);
-      if (first) setDraft(r.settings);
-    } catch (e) {
-      if (first) toast(friendly(e), 'error');
-    }
-  };
-  useEffect(() => {
-    void read(true);
-  }, []);
+  const res = useResource<State>('/api/health/snmp', 'snmp');
+  const st = res.data;
+  const [warn, setWarn] = useState<string | null>(null);
+  const d = useDraft<Settings>(st?.settings ?? null, {
+    read: async () => (await res.reload()).settings,
+    write: async (body) => {
+      const r = await api<{ settings: Settings; listening?: string | null; error?: string | null }>('PUT', '/api/health/snmp', body, { rev: res.rev() });
+      setWarn(r.error ? friendly(r.error) : null);
+    },
+  });
+  const draft = d.view;
   const icon = <BellRing size={26} />;
   const mib = (
     <a className="st-btn primary" href="/api/health/snmp/mib" download>
@@ -52,22 +50,7 @@ export function SnmpPage() {
     </a>
   );
   if (!st || !draft) return <PageHero icon={icon} title={t('Alerts')} actions={mib} />;
-  const dirty = JSON.stringify(draft) !== JSON.stringify(st.settings);
-  const edit = (p: Partial<Settings>) => setDraft({ ...draft, ...p });
-  const save = async () => {
-    setSaving(true);
-    try {
-      const r = await api<{ settings: Settings; listening?: string | null; error?: string | null }>('PUT', '/api/health/snmp', draft);
-      setSt({ ...st, ...r });
-      setDraft(r.settings);
-      if (r.error) toast(friendly(r.error), 'error');
-      else toast(t('Settings saved'));
-      void read();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setSaving(false);
-  };
+  const edit = (p: Partial<Settings>) => d.set(p);
   const status = st.error ? (
     <span className="mon-state">
       <Dot tone="bad" />
@@ -144,7 +127,7 @@ export function SnmpPage() {
           </table>
         </Tile>
       </Bento>
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setDraft(st.settings)} />
+      <SaveBar {...d.bar} error={d.error ?? warn} />
     </>
   );
 }

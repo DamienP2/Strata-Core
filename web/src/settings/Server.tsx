@@ -8,6 +8,8 @@ import {
 } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { api, expectRestart } from '../api';
+import { useDraft } from '../draft';
+import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { navigate } from '../router';
 import type { AppInfo } from './Library';
@@ -61,21 +63,10 @@ interface HttpsInfo {
 }
 
 function useServer() {
-  const [info, setInfo] = useState<ServerInfo | null>(null);
-  const reload = useCallback(async () => {
-    try {
-      setInfo(await api<ServerInfo>('GET', '/api/server'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  }, []);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-  return { info, setInfo, reload };
+  const res = useResource<ServerInfo>('/api/server', ['server', 'apps']);
+  const reload = useCallback(async () => void (await res.reload().catch((e) => toast(friendly(e), 'error'))), [res.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { info: res.data, setInfo: res.set, reload };
 }
-
-
 
 /** L'état du HTTPS : une pastille et son texte. */
 function httpsLine(h: ServerInfo['https']) {
@@ -365,16 +356,23 @@ function DnsCheck({ dnsName, span }: { dnsName: string; span?: number }) {
 
 /** Le nom du serveur, son nom DNS (les adresses), son fuseau horaire ; les adresses qui en découlent. */
 export function Addresses() {
-  const { info, setInfo } = useServer();
-  const [form, setForm] = useState<{ name: string; dnsName: string; timezone: string } | null>(null);
-  const [saving, setSaving] = useState(false);
+  const res = useResource<ServerInfo>('/api/server', 'server');
+  const info = res.data;
+  type Form = { name: string; dnsName: string; timezone: string };
+  const formOf = (x: ServerInfo): Form => ({ name: x.name, dnsName: x.dnsName, timezone: x.timezone });
+  const base = useMemo(() => (info ? formOf(info) : null), [info]);
+  const d = useDraft<Form>(base, {
+    read: async () => formOf(await res.reload()),
+    write: async (body) => {
+      const next = await api<ServerInfo>('PUT', '/api/server', body, { rev: res.rev() });
+      res.set(next);
+      setTimezone(next.timezone);
+    },
+  });
+  const form = d.view;
   // Les icônes des plugins (leurs adresses).
-  const [icons, setIcons] = useState<Record<string, string>>({});
-  useEffect(() => {
-    api<{ apps: AppInfo[] }>('GET', '/api/apps')
-      .then((r) => setIcons(Object.fromEntries(r.apps.map((a) => [a.id, a.icon]))))
-      .catch(() => {});
-  }, []);
+  const apps = useResource<{ apps: AppInfo[] }>('/api/apps', 'apps', { quiet: true });
+  const icons = useMemo(() => Object.fromEntries((apps.data?.apps ?? []).map((a) => [a.id, a.icon])), [apps.data]);
   const zones = useMemo(() => {
     try {
       return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone');
@@ -382,12 +380,7 @@ export function Addresses() {
       return ['Europe/Paris', 'UTC'];
     }
   }, []);
-  useEffect(() => {
-    if (info && !form) setForm({ name: info.name, dnsName: info.dnsName, timezone: info.timezone });
-  }, [info, form]);
   if (!info || !form) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
-  const saved = { name: info.name, dnsName: info.dnsName, timezone: info.timezone };
-  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
   const save = async () => {
     if (form.dnsName.trim().toLowerCase() !== info.dnsName) {
       const ok = await confirmDialog({
@@ -397,19 +390,9 @@ export function Addresses() {
       });
       if (!ok) return;
     }
-    setSaving(true);
-    try {
-      const next = await api<ServerInfo>('PUT', '/api/server', form);
-      setInfo(next);
-      setForm({ name: next.name, dnsName: next.dnsName, timezone: next.timezone });
-      setTimezone(next.timezone);
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setSaving(false);
+    await d.save();
   };
-  const set = (k: keyof typeof form, v: string) => setForm({ ...form, [k]: v });
+  const set = (k: keyof Form, v: string) => d.set({ [k]: v });
   const cockpit = info.addresses.find((a) => !a.app && a.label === 'Cockpit')?.url;
   const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')));
   return (
@@ -489,7 +472,7 @@ export function Addresses() {
           </div>
         </Tile>
       </Bento>
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setForm(saved)} />
+      <SaveBar {...d.bar} onSave={() => void save()} />
     </>
   );
 }
@@ -582,22 +565,34 @@ const MODES: { value: Mode; label: string }[] = [
 
 /** Le HTTPS : son origine, son port, le certificat servi, l'autorité à installer, l'import. */
 export function Https() {
-  const [h, setH] = useState<HttpsInfo | null>(null);
-  const [mode, setMode] = useState<Mode>('off');
-  const [port, setPort] = useState('443');
-  const [saving, setSaving] = useState(false);
-  const take = (x: HttpsInfo) => {
-    setH(x);
-    setMode(x.mode);
-    setPort(String(x.port));
-  };
-  useEffect(() => {
-    api<HttpsInfo>('GET', '/api/https')
-      .then(take)
-      .catch((e) => toast(friendly(e), 'error'));
-  }, []);
-  if (!h) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
-  const dirty = mode !== h.mode || Number(port) !== h.port;
+  const res = useResource<HttpsInfo>('/api/https', 'server');
+  const h = res.data;
+  type Form = { mode: Mode; port: string };
+  const base = useMemo(() => (h ? { mode: h.mode, port: String(h.port) } : null), [h]);
+  const d = useDraft<Form>(base, {
+    read: async () => {
+      const x = await res.reload();
+      return { mode: x.mode, port: String(x.port) };
+    },
+    write: async (body) => {
+      const next = await api<HttpsInfo>('PUT', '/api/https', { mode: body.mode, port: Number(body.port) }, { rev: res.rev() });
+      res.set(next);
+      // Le HTTP renvoie maintenant vers le HTTPS : la page y va aussi.
+      const p = next.listening.port;
+      if (p && location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname)) {
+        location.href = `https://${location.hostname}${p === 443 ? '' : `:${p}`}${location.pathname}`;
+      } else if (!p && location.protocol === 'https:' && next.mode !== 'proxy' && next.http) {
+        // L'écoute HTTPS s'est arrêtée : retour en HTTP.
+        location.href = `http://${location.hostname}${next.http === 80 ? '' : `:${next.http}`}${location.pathname}`;
+      }
+    },
+  });
+  if (!h || !d.view) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
+  const { mode, port } = d.view;
+  const setMode = (m: Mode) => d.set({ mode: m });
+  const setPort = (p: string) => d.set({ port: p });
+  const take = (x: HttpsInfo) => res.set(x);
+  const dirty = d.dirty;
   const served = mode === 'strata' || mode === 'company';
   const save = async () => {
     if (served && h.mode !== mode && location.protocol === 'http:') {
@@ -611,23 +606,7 @@ export function Https() {
       });
       if (!ok) return;
     }
-    setSaving(true);
-    try {
-      const next = await api<HttpsInfo>('PUT', '/api/https', { mode, port: Number(port) });
-      take(next);
-      toast(t('Settings saved'));
-      // Le HTTP renvoie maintenant vers le HTTPS : la page y va aussi.
-      const p = next.listening.port;
-      if (p && location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname)) {
-        location.href = `https://${location.hostname}${p === 443 ? '' : `:${p}`}${location.pathname}`;
-      } else if (!p && location.protocol === 'https:' && next.mode !== 'proxy' && next.http) {
-        // L'écoute HTTPS s'est arrêtée : retour en HTTP.
-        location.href = `http://${location.hostname}${next.http === 80 ? '' : `:${next.http}`}${location.pathname}`;
-      }
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setSaving(false);
+    await d.save();
   };
   return (
     <>
@@ -668,7 +647,7 @@ export function Https() {
         {mode === 'company' && h.company && h.cert?.origin !== 'company' && <CertCard cert={h.company} title={t('Company certificate')} span={2} />}
         {mode === 'company' && <ImportCard onDone={take} span={2} />}
       </Bento>
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => take(h)} />
+      <SaveBar {...d.bar} onSave={() => void save()} />
     </>
   );
 }

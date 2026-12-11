@@ -44,6 +44,7 @@ const PROFILE_SLUGS = ['video', 'image', 'son'];
 const ProfilesPage = lazy(() => import('./Profiles').then((m) => ({ default: m.ProfilesPage })));
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
+import { useRevs } from '../resource';
 import { recall, remember } from '../remember';
 
 /** `path` : ce qui suit /reglages/ (« serveur », « adresses », « https », « bibliotheque », « applis/livecut », « utilisateurs »…). */
@@ -54,6 +55,8 @@ export function Settings({ path }: { path: string }) {
   // Les problèmes en cours (Santé › Alertes).
   const [problems, setProblems] = useState(0);
   const pluginUpdates = usePluginUpdates(path);
+  // Relus à chaque page, et dès que les mises à jour ou les alertes changent sur le serveur.
+  const counts = useRevs(['updates', 'alerts']);
   useEffect(() => {
     api<UpdatesInfo>('GET', '/api/updates')
       .then((u) => setPending(coreUpdateCount(u)))
@@ -61,7 +64,7 @@ export function Settings({ path }: { path: string }) {
     api<{ active: unknown[] }>('GET', '/api/health/alerts')
       .then((a) => setProblems(a.active.length))
       .catch(() => {});
-  }, [path]);
+  }, [path, counts]);
   // Les fonctions coupées n'ont plus leur page.
   const features = useFeatures((s) => s.list);
   useEffect(() => {

@@ -1,9 +1,11 @@
 // Réglages › Accès › Annuaire : la connexion par l'annuaire de l'entreprise (OpenID Connect), puis qui
 // elle laisse entrer : administrateurs, domaines, groupes, comptes locaux ; en bento.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AtSign, Copy, KeyRound, LockKeyhole, Send, ShieldCheck, Users as UsersIcon } from 'lucide-react';
 import { Dot, Dropdown, Field, SaveBar, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
+import { useDraft } from '../draft';
+import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { TagInput } from './TagInput';
 import { PageHero } from './PageHero';
@@ -39,36 +41,18 @@ const PROVIDERS = [
 ];
 
 export function Directory() {
-  const [saved, setSaved] = useState<SsoAnswer | null>(null);
-  const [sso, setSso] = useState<Sso | null>(null);
-  const [saving, setSaving] = useState(false);
+  const res = useResource<SsoAnswer>('/api/sso', 'directory');
+  const saved = res.data;
+  const d = useDraft<Sso>(saved?.sso ?? null, {
+    read: async () => (await res.reload()).sso,
+    write: (body) => api('PUT', '/api/sso', body, { rev: res.rev() }),
+  });
+  const sso = d.view;
   const [testing, setTesting] = useState(false);
-
-  useEffect(() => {
-    api<SsoAnswer>('GET', '/api/sso')
-      .then((a) => {
-        setSaved(a);
-        setSso(a.sso);
-      })
-      .catch((e) => toast(friendly(e), 'error'));
-  }, []);
   const icon = <KeyRound size={26} />;
   if (!saved || !sso) return <PageHero icon={icon} title={t('Directory')} />;
 
-  const set = <K extends keyof Sso>(k: K, v: Sso[K]) => setSso({ ...sso, [k]: v });
-  const dirty = JSON.stringify(sso) !== JSON.stringify(saved.sso);
-  const save = async () => {
-    setSaving(true);
-    try {
-      const a = await api<SsoAnswer>('PUT', '/api/sso', sso);
-      setSaved(a);
-      setSso(a.sso);
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setSaving(false);
-  };
+  const set = <K extends keyof Sso>(k: K, v: Sso[K]) => d.set({ [k]: v } as Partial<Sso>);
   const test = async () => {
     setTesting(true);
     try {
@@ -166,7 +150,7 @@ export function Directory() {
           />
         </Tile>
       </Bento>
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={() => setSso(saved.sso)} />
+      <SaveBar {...d.bar} />
     </>
   );
 }

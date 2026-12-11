@@ -6,7 +6,7 @@ import { Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDia
 import { FlowHead } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
-import { usePoll } from '../poll';
+import { useResource } from '../resource';
 import { Preview } from './hardware/Inputs';
 import { FlowCard, FlowGrid, FlowLine, FlowState } from './FlowCard';
 import { refreshSources } from './SourceIdentity';
@@ -106,16 +106,34 @@ function slug(name: string, taken: string[]): string {
 
 /** Sources › Mires. */
 export function PatternsPage() {
-  const data = usePoll<View>('/api/patterns', 2000);
-  const latest = useRef<View | null>(null);
-  latest.current = data;
+  // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état).
+  const res = useResource<View>('/api/patterns', 'patterns', { ms: 2000 });
+  const data = res.data;
   const [editing, setEditing] = useState<Generator | null>(null);
   const [saving, setSaving] = useState(false);
-  const save = async (generators: Generator[]) => {
+  // Les interrupteurs en cours d'envoi : montrés tout de suite dans leur nouvel état.
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  /** Change la liste à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
+  const change = async (fn: (list: Generator[]) => Generator[]) => {
+    const fresh = await res.reload();
+    await api('PUT', '/api/patterns', { generators: fn(fresh.generators).map(({ status: _s, source: _f, ...g }: Generator & { status?: unknown; source?: unknown }) => g) });
+    await res.reload().catch(() => {});
+    void refreshSources();
+  };
+  const toggle = async (id: string, on: boolean) => {
+    setPending((p) => ({ ...p, [id]: on }));
+    try {
+      await change((list) => list.map((x) => (x.id === id ? { ...x, enabled: on } : x)));
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setPending(({ [id]: _, ...rest }) => rest);
+    }
+  };
+  const save = async (fn: (list: Generator[]) => Generator[]) => {
     setSaving(true);
     try {
-      await api('PUT', '/api/patterns', { generators: generators.map(({ status: _s, source: _f, ...g }: Generator & { status?: unknown; source?: unknown }) => g) });
-      void refreshSources();
+      await change(fn);
       return true;
     } catch (e) {
       toast(friendly(e), 'error');
@@ -146,19 +164,13 @@ export function PatternsPage() {
                 <FlowCard
                   key={g.id}
                   source={`pattern/${g.id}`}
-                  pic={<Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={g.enabled ? t('No picture') : t('Off')} />}
+                  pic={<Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={(pending[g.id] ?? g.enabled) ? t('No picture') : t('Off')} />}
                   state={!g.enabled ? null : st?.state === 'running' ? <FlowState tone="ok">{t('Running')}</FlowState> : st?.state === 'error' ? <FlowState tone="bad">{t('Error')}</FlowState> : <FlowState>{t('Starting…')}</FlowState>}
                   name={g.name}
                   meta={meta}
                   dim={!g.enabled}
                   toggle={
-                    <Switch
-                      checked={g.enabled}
-                      onChange={(on) => {
-                        const cur = latest.current?.generators ?? [];
-                        void save(cur.map((x) => (x.id === g.id ? { ...x, enabled: on } : x)));
-                      }}
-                    />
+                    <Switch checked={pending[g.id] ?? g.enabled} disabled={g.id in pending} onChange={(on) => void toggle(g.id, on)} />
                   }
                   error={g.enabled && st?.error ? friendly(st.error) : null}
                   actions={
@@ -173,8 +185,7 @@ export function PatternsPage() {
                         aria-label={t('Delete')}
                         onClick={async () => {
                           if (await confirmDialog({ title: t('Delete {name}?', { name: g.name }), confirm: t('Delete'), danger: true })) {
-                            const cur = latest.current?.generators ?? [];
-                            await save(cur.filter((x) => x.id !== g.id));
+                            await save((list) => list.filter((x) => x.id !== g.id));
                           }
                         }}
                       >
@@ -199,13 +210,15 @@ export function PatternsPage() {
           busy={saving}
           onClose={() => setEditing(null)}
           onSave={async (v) => {
-            const cur = latest.current?.generators ?? [];
-            const list = [...cur];
-            const item = { ...v, id: v.id || slug(v.name, cur.map((x) => x.id)) };
-            const k = editing.id ? list.findIndex((x) => x.id === editing.id) : -1;
-            if (k < 0) list.push(item);
-            else list[k] = item;
-            if (await save(list)) setEditing(null);
+            const ok = await save((cur) => {
+              const list = [...cur];
+              const item = { ...v, id: v.id || slug(v.name, cur.map((x) => x.id)) };
+              const k = editing.id ? list.findIndex((x) => x.id === editing.id) : -1;
+              if (k < 0) list.push(item);
+              else list[k] = item;
+              return list;
+            });
+            if (ok) setEditing(null);
           }}
         />
       )}

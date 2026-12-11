@@ -234,9 +234,11 @@ interface HwState {
   error: string | null;
   /** Un autre a écrit entre la lecture et l'envoi (409). */
   stale: boolean;
+  /** Les interrupteurs en cours d'envoi (`flow:<groupe>`, `ndi:<id>`, `sap`, `nmos`). */
+  switching: Record<string, boolean>;
 }
 
-export const useHw = create<HwState>(() => ({ snap: null, edits: [], draft: null, saving: false, error: null, stale: false }));
+export const useHw = create<HwState>(() => ({ snap: null, edits: [], draft: null, saving: false, error: null, stale: false, switching: {} }));
 
 /** Pose la lecture du serveur et les changements ; la copie affichée en suit. */
 function put(snap: Snapshot, edits: Edit[], more?: Partial<HwState>) {
@@ -263,6 +265,34 @@ export function followHw(rev: string) {
   followed = rev;
   if (before && before !== rev && !/^[0,]*$/.test(before) && useHw.getState().snap) void loadHw();
 }
+
+/**
+ * Un interrupteur (un état, pas un formulaire) : montré aussitôt, envoyé seul, sans la barre
+ * d'enregistrement ; refusé, il revient à l'état d'avant et l'erreur est dite. `local` fait le même
+ * changement sur la copie affichée.
+ */
+export async function switchHw(kind: 'flow' | 'ndi' | 'sap' | 'nmos', id: string, on: boolean, local: (c: HwConfig) => void) {
+  const key = id ? `${kind}:${id}` : kind;
+  const { snap, edits, switching } = useHw.getState();
+  if (!snap || switching[key]) return;
+  const optimistic = structuredClone(snap.config);
+  local(optimistic);
+  const mark = (v: boolean) => useHw.setState((st) => ({ switching: { ...st.switching, [key]: v } }));
+  put({ ...snap, config: optimistic }, edits);
+  mark(true);
+  try {
+    await api('PUT', '/api/hardware/switch', { kind, id, on });
+  } catch (e) {
+    const now = useHw.getState();
+    if (now.snap) put({ ...now.snap, config: snap.config }, now.edits);
+    toast(friendly(e), 'error');
+  } finally {
+    mark(false);
+  }
+  await loadHw();
+}
+
+export const useSwitching = (key: string) => useHw((s) => !!s.switching[key]);
 
 /** Change les réglages en cours d'édition. */
 export function editHw(fn: (d: HwConfig) => void) {

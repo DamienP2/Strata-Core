@@ -269,20 +269,33 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
   const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>('/api/hardware/outputs');
   // « Une source » choisi, la source pas encore : rien n'est enregistré avant elle.
   const [picking, setPicking] = useState<string[]>([]);
+  // Les sources choisies : montrées aussitôt, jusqu'à ce que le serveur les dise (ou les refuse).
+  const [pend, setPend] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!r) return;
+    setPend((p) => {
+      const left = Object.fromEntries(Object.entries(p).filter(([k, v]) => r.outputs.find((o) => `${o.card}/${o.connector}` === k)?.source !== v));
+      return Object.keys(left).length === Object.keys(p).length ? p : left;
+    });
+  }, [r]);
   if (!r) return null;
   if (r.outputs.length === 0) return <Empty icon={Cable} text={t('No SDI output')} />;
   const sources = r.sources ?? [];
   const setSource = async (o: OutputStatus, source: string) => {
+    const key = `${o.card}/${o.connector}`;
+    setPend((p) => ({ ...p, [key]: source }));
     try {
       await api('PUT', `/api/hardware/outputs/${enc(o.card)}/${o.connector}/source`, { source });
     } catch (e) {
+      setPend(({ [key]: _, ...rest }) => rest);
       toast(friendly(e), 'error');
     }
   };
   return (
     <FlowGrid>
-      {r.outputs.map((o) => {
-        const key = `${o.card}/${o.connector}`;
+      {r.outputs.map((live) => {
+        const key = `${live.card}/${live.connector}`;
+        const o = key in pend ? { ...live, source: pend[key] } : live;
         const { wire, card } = wireOf(cfg, o.card, o.connector);
         const held = o.heldBy ?? [];
         const mode: DestMode = o.source || picking.includes(key) ? 'source' : 'app';

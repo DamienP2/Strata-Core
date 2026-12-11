@@ -12,7 +12,7 @@ import { FlowCard, FlowEdit, FlowGrid, FlowLine, FlowState, PreviewHead, SourceP
 import { DestUse, ModeCards, heldNames, type DestMode, type Holder } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
-import { editHw, type NdiOutput } from './store';
+import { editHw, switchHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
 import { useSources } from '../SourceIdentity';
 import { EthernetPort } from 'lucide-react';
@@ -124,7 +124,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                     name={o.name}
                     meta={meta || undefined}
                     dim={!o.enabled}
-                    toggle={o.app || (!held.length && o.source) ? <Switch checked={o.enabled} title={o.enabled ? t('On air') : t('Cut')} onChange={(on) => edit((y) => ({ ...y, enabled: on }))} /> : false}
+                    toggle={o.app || (!held.length && o.source) ? <OutSwitch o={o} saved={!!snap.config.ndiOutputs?.some((y) => y.id === o.id)} onDraft={(on) => edit((y) => ({ ...y, enabled: on }))} /> : false}
                     error={o.enabled && st?.error ? friendly(st.error) : null}
                     address={o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group')}
                     plain
@@ -409,5 +409,18 @@ function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
         </div>
       </Tile>
     </Bento>
+  );
+}
+
+/** À l'antenne / coupée : aussitôt (une destination pas encore enregistrée suit la barre). */
+function OutSwitch({ o, saved, onDraft }: { o: NdiOutput; saved: boolean; onDraft: (on: boolean) => void }) {
+  const busy = useSwitching(`ndi:${o.id}`);
+  return (
+    <Switch
+      checked={o.enabled}
+      disabled={busy}
+      title={o.enabled ? t('On air') : t('Cut')}
+      onChange={(on) => (saved ? void switchHw('ndi', o.id, on, (x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o.id && (y.enabled = on))) : onDraft(on))}
+    />
   );
 }

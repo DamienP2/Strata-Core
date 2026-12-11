@@ -1,11 +1,13 @@
 // Réglages › Personnes › Utilisateurs : les comptes en liste à gauche ; à droite, en cartes, le compte
 // choisi (son nom, son mot de passe, l'activer ou le supprimer), son rôle et ses groupes. Un compte se
 // crée avec ses groupes.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, KeyRound, Search, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, Users as UsersIcon, UsersRound } from 'lucide-react';
 import { Badge, Dot, Empty, Field, FieldGrid, Modal, SaveBar, Switch, confirmDialog, initial, promptDialog, t, tn, toast } from '@strata/ui';
 import { api, useApp, type PublicUser } from '../api';
 import { friendly } from '../errors';
+import { useDraft } from '../draft';
+import { useResource, type Resource } from '../resource';
 import { navigate } from '../router';
 import { PeopleHero, useGroups, type GroupInfo } from './Groups';
 import { Tile } from './Bento';
@@ -130,31 +132,25 @@ function NewUser({ groups, onClose, onCreated }: { groups: GroupInfo[]; onClose:
 }
 
 /** Les cartes du compte choisi : ce qui se règle d'un coup (nom, rôle, groupes), et ses actions. */
-function UserDetail({ user, self, groups, reload }: { user: PublicUser; self: boolean; groups: GroupInfo[]; reload: () => Promise<void> }) {
-  const [displayName, setDisplayName] = useState(user.displayName);
-  const [admin, setAdmin] = useState(user.admin);
-  const [mine, setMine] = useState<string[]>(user.groups);
-  const [saving, setSaving] = useState(false);
-  const dirty = displayName !== user.displayName || admin !== user.admin || [...mine].sort().join() !== [...user.groups].sort().join();
-  const discard = () => {
-    setDisplayName(user.displayName);
-    setAdmin(user.admin);
-    setMine(user.groups);
-  };
-  useEffect(discard, [user]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save = async () => {
-    setSaving(true);
-    try {
-      // Les groupes d'un compte de l'annuaire viennent de l'annuaire, à chaque connexion.
-      await api('PATCH', `/api/users/${user.id}`, user.sso ? { displayName, admin } : { displayName, admin, groups: mine });
-      await reload();
-      toast(t('Settings saved'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
+function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; self: boolean; groups: GroupInfo[]; res: Resource<{ users: PublicUser[] }>; onDirty: (d: boolean) => void }) {
+  type Form = { displayName: string; admin: boolean; groups: string[] };
+  const formOf = (u: PublicUser): Form => ({ displayName: u.displayName, admin: u.admin, groups: [...u.groups].sort() });
+  const base = useMemo(() => formOf(user), [user]);
+  const d = useDraft<Form>(base, {
+    read: async () => {
+      const u = (await res.reload()).users.find((x) => x.id === user.id);
+      if (!u) throw new Error('this account no longer exists');
+      return formOf(u);
+    },
+    // Les groupes d'un compte de l'annuaire viennent de l'annuaire, à chaque connexion.
+    write: (b) => api('PATCH', `/api/users/${user.id}`, user.sso ? { displayName: b.displayName, admin: b.admin } : b, { rev: res.rev() }),
+  });
+  useEffect(() => onDirty(d.dirty), [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { displayName, admin, groups: mine } = d.view ?? base;
+  const setDisplayName = (v: string) => d.set({ displayName: v });
+  const setAdmin = (v: boolean) => d.set({ admin: v });
+  const setMine = (v: string[]) => d.set({ groups: [...v].sort() });
+  const reload = async () => void (await res.reload().catch(() => {}));
   const setDisabled = async (disabled: boolean) => {
     try {
       await api('PATCH', `/api/users/${user.id}`, { disabled });
@@ -177,7 +173,6 @@ function UserDetail({ user, self, groups, reload }: { user: PublicUser; self: bo
     if (!(await confirmDialog({ title: t('Delete {name}?', { name: user.displayName }), message: user.username, confirm: t('Delete the account'), danger: true }))) return;
     try {
       await api('DELETE', `/api/users/${user.id}`);
-      toast(t('{name} deleted', { name: user.displayName }));
       await reload();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -232,7 +227,7 @@ function UserDetail({ user, self, groups, reload }: { user: PublicUser; self: bo
       <Tile icon={<UsersIcon size={15} />} title={t('Groups')} span={3} right={<Badge>{mine.length}</Badge>}>
         <GroupPicker groups={groups} value={mine} onChange={setMine} disabled={user.sso} />
       </Tile>
-      <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} />
+      <SaveBar {...d.bar} />
     </>
   );
 }
@@ -240,23 +235,20 @@ function UserDetail({ user, self, groups, reload }: { user: PublicUser; self: bo
 export function Users() {
   const me = useApp((s) => s.auth?.user);
   const { groups, reload: reloadGroups } = useGroups();
-  const [users, setUsers] = useState<PublicUser[] | null>(null);
+  const res = useResource<{ users: PublicUser[] }>('/api/users', ['users', 'groups']);
+  const users = res.data?.users ?? null;
   const [sel, setSel] = useState<string>('');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
-
-  const reload = useCallback(async () => {
-    try {
-      setUsers((await api<{ users: PublicUser[] }>('GET', '/api/users')).users);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  }, []);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+  // Un autre compte : les changements de celui-ci se perdraient, on demande.
+  const dirty = useRef(false);
+  const pick = async (id: string) => {
+    if (dirty.current && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
+    dirty.current = false;
+    setSel(id);
+  };
   const refresh = async () => {
-    await Promise.all([reload(), reloadGroups()]);
+    await Promise.all([res.reload().catch(() => {}), reloadGroups()]);
   };
 
   const shown = useMemo(() => {
@@ -282,7 +274,7 @@ export function Users() {
           <nav className="ppl-list" aria-label={t('Users')}>
             {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nobody matches.')}</div>}
             {shown.map((u) => (
-              <div key={u.id} role="button" tabIndex={0} className={`ppl-row${u.id === user?.id ? ' on' : ''}${u.disabled ? ' off' : ''}`} onClick={() => setSel(u.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(u.id)}>
+              <div key={u.id} role="button" tabIndex={0} className={`ppl-row${u.id === user?.id ? ' on' : ''}${u.disabled ? ' off' : ''}`} onClick={() => u.id !== user?.id && void pick(u.id)} onKeyDown={(e) => e.key === 'Enter' && u.id !== user?.id && void pick(u.id)}>
                 <span className="ppl-av">{initial(u.displayName)}</span>
                 <span className="ppl-txt">
                   <b>{u.displayName}</b>
@@ -296,7 +288,7 @@ export function Users() {
           </nav>
         </Tile>
         {user ? (
-          <UserDetail key={user.id} user={user} self={user.id === me?.id} groups={groups ?? []} reload={refresh} />
+          <UserDetail key={user.id} user={user} self={user.id === me?.id} groups={groups ?? []} res={res} onDirty={(v) => (dirty.current = v)} />
         ) : (
           <Tile title={t('Users')} span={3}>
             <Empty icon={UsersRound} text={t('No user')} />
@@ -309,7 +301,6 @@ export function Users() {
           onClose={() => setCreating(false)}
           onCreated={(u) => {
             setCreating(false);
-            toast(t('{name} created', { name: u.displayName }));
             setSel(u.id);
             void refresh();
           }}

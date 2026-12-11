@@ -150,3 +150,22 @@ async fn events_push_each_change() {
     let rev = srv.revs().await["users"].as_u64().unwrap();
     assert!(seen.contains(&format!("\"rev\":{rev}")), "{seen}");
 }
+
+#[tokio::test]
+async fn a_hardware_switch_changes_only_itself() {
+    let srv = Srv::new();
+    let admin = srv.admin().await;
+    let before = srv.revs().await["hardware"].as_u64().unwrap();
+    let (st, _, v) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "sap", "on": false})), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(srv.revs().await["hardware"].as_u64().unwrap() > before);
+    let (_, _, v) = srv.call("GET", "/api/hardware", Some(&admin), None, None).await;
+    assert_eq!(v["config"]["sap"]["announce"], false);
+    // Un flux ou une destination qui n'existe pas, un interrupteur inconnu : refusés.
+    let (st, _, _) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "flow", "id": "nope", "on": true})), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _, _) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "ndi", "id": "nope", "on": true})), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _, _) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "what", "on": true})), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
