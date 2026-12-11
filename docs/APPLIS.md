@@ -331,8 +331,7 @@ administrateur) :
 écrite en MXL en permanence (les sources NDI et AES67 découvertes sont coupées tant qu'un
 administrateur ne les active pas). Une appli se nomme avec l'en-tête `X-Strata-App: $STRATA_APP_ID`
 sur ses appels au Core : elle ne voit alors que les sources que son quota permet (*Réglages › son
-appli › Sources*), et `/api/sources/status` répond `429` (avec la raison) quand elle lit déjà son
-maximum de sources. `GET /api/guard` compte aussi son quota de cœurs (`over[].what = "appCores"`).
+appli › Accès › Sources*).
 
 ```
 GET $STRATA_CORE_URL/api/sources

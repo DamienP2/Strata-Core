@@ -43,6 +43,9 @@ pub struct Point {
     /// bit/s, les cartes réseau comptées (voir `NetSum`).
     pub rx: f64,
     pub tx: f64,
+    /// bit/s [reçus, envoyés] de chaque carte physique.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub nets: BTreeMap<String, [f64; 2]>,
     /// Cœurs pris par le Core et chaque appli.
     pub apps: BTreeMap<String, f32>,
 }
@@ -65,6 +68,11 @@ pub struct Net {
     /// bit/s.
     pub rx: f64,
     pub tx: f64,
+    /// Une carte physique (ni pont, ni tunnel…).
+    pub card: bool,
+    /// Le débit de son lien monté, Mb/s (None : non monté, ou inconnu).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed: Option<u32>,
 }
 
 /// Le réseau de la machine : les cartes physiques (pas les virtuelles : ponts, tunnels…).
@@ -382,22 +390,28 @@ impl Resources {
         let (read, write) = inner.io.map_or((0.0, 0.0), |(r, w)| ((io.0.saturating_sub(r) as f64 / dt).round(), (io.1.saturating_sub(w) as f64 / dt).round()));
         inner.io = Some(io);
 
+        // Le réseau : les cartes physiques, et le débit de leurs liens montés.
+        let nics = crate::hardware::net::nics();
+        let virt = |name: &str| nics.iter().any(|c| c.name == name && c.kind == Some("virtual"));
         let mut nets: Vec<Net> = inner
             .nets
             .iter()
             .filter(|(n, _)| *n != "lo" && !n.starts_with("veth") && !n.starts_with("docker"))
-            .map(|(n, d)| Net { name: n.clone(), rx: (d.received() as f64 * 8.0 / dt).round(), tx: (d.transmitted() as f64 * 8.0 / dt).round() })
+            .map(|(n, d)| Net {
+                name: n.clone(),
+                rx: (d.received() as f64 * 8.0 / dt).round(),
+                tx: (d.transmitted() as f64 * 8.0 / dt).round(),
+                card: !virt(n),
+                speed: nics.iter().find(|c| &c.name == n && c.up != Some(false)).and_then(|c| c.speed),
+            })
             .collect();
         nets.sort_by(|a, b| a.name.cmp(&b.name));
-        // Le réseau : les cartes physiques, et le débit de leurs liens montés.
-        let nics = crate::hardware::net::nics();
-        let virt = |name: &str| nics.iter().any(|c| c.name == name && c.kind == Some("virtual"));
         let mut cards: Vec<u32> = nics.iter().filter(|c| c.kind != Some("virtual")).filter_map(|c| c.speed).collect();
         cards.sort_unstable_by(|a, b| b.cmp(a));
         // (Une somme vide de f64 vaut -0 : les sommes partent de 0.)
         let net = NetSum {
-            rx: nets.iter().filter(|n| !virt(&n.name)).map(|n| n.rx).fold(0.0, |a, b| a + b),
-            tx: nets.iter().filter(|n| !virt(&n.name)).map(|n| n.tx).fold(0.0, |a, b| a + b),
+            rx: nets.iter().filter(|n| n.card).map(|n| n.rx).fold(0.0, |a, b| a + b),
+            tx: nets.iter().filter(|n| n.card).map(|n| n.tx).fold(0.0, |a, b| a + b),
             cap: cards.iter().map(|s| *s as f64 * 1e6).fold(0.0, |a, b| a + b),
             cards,
         };
@@ -447,6 +461,7 @@ impl Resources {
                 write: now.write,
                 rx: now.net.rx,
                 tx: now.net.tx,
+                nets: now.nets.iter().filter(|n| n.card).map(|n| (n.name.clone(), [n.rx, n.tx])).collect(),
                 apps: now.uses.iter().map(|u| (u.id.clone(), u.cores)).collect(),
             };
             if inner.history.len() == HISTORY {

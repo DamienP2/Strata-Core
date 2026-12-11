@@ -807,7 +807,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .acc-group-av { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-2); font-weight: 700; font-size: 13px; flex: none; }
 .acc-group-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .acc-group-txt b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.acc-group-txt small { font-size: 11.5px; color: var(--text-3); }
+.acc-group-txt small { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .acc-detail { display: flex; flex-direction: column; min-width: 0; padding: 14px 18px 16px; gap: 12px; }
 .acc-head { display: flex; align-items: center; gap: 8px; }
 .acc-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
@@ -936,7 +936,9 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-list-row.head span { font-size: 11.5px; color: var(--text-3); }
 .st-grid > .core-wide { grid-column: 1 / -1; }
 /* Une section de réglages qui est une page de l'appli. */
-.core-appframe { display: block; width: 100%; height: calc(100vh - 230px); min-height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+/* Elle prend le reste de la page, bord à bord jusqu'en bas (ses onglets du bas tombent en bas de page). */
+.core-settings .st-page-inner:has(> .core-appframe) { height: 100%; box-sizing: border-box; padding-bottom: 0; }
+.core-appframe { display: block; flex: 1; min-height: 420px; width: calc(100% + 40px); margin: -16px -20px 0; border: 0; border-radius: 0; background: var(--panel); }
 
 .core-mono { font-family: var(--mono); font-size: 12.5px; }
 
@@ -1003,7 +1005,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 @media (max-width: 640px) { .core-gauges { display: none; } }
 
 /* Production › Profils */
-.core-prof-grid .st-segmented { align-self: flex-start; }
 .core-unit { position: relative; display: flex; }
 .core-unit input { width: 100%; padding-right: 48px; }
 .core-unit em { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 11.5px; color: var(--text-3); pointer-events: none; }
@@ -1223,21 +1224,15 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
   .core-mosl-sub { flex-basis: 100%; }
 }
 /* Profils : la liste à gauche, le profil choisi à droite, ses réglages sur 4 colonnes. */
-.core-prof-list { overflow: hidden; }
-.core-prof-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.core-prof-item:first-child { border-top: 0; }
-.core-prof-item:hover { background: var(--panel-2); }
-.core-prof-item.on { background: var(--panel-3); }
-.core-prof-item > span:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.core-prof-item b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-prof-item small { font-size: 11.5px; line-height: 1.45; color: var(--text-3); }
-.core-prof-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; align-items: start; }
-.core-prof-2 { grid-column: span 2; }
-.core-prof-used { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: var(--h-control); }
+.core-prof-used { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .core-prof-pill { height: 24px; display: inline-flex; align-items: center; padding: 0 9px; border-radius: 6px; background: var(--panel-3); color: var(--text-2); font-size: 12px; white-space: nowrap; }
-.core-prof-grid .st-segmented { height: var(--h-control); }
-.core-prof-grid .st-segmented button { padding: 0 11px; font-size: 12.5px; }
-@media (max-width: 1300px) { .core-prof-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Les réglages d'un profil : des lignes de rubrique comme les droits, le réglage à droite. */
+.acc-line.acc-ctl { cursor: default; padding-top: 6px; padding-bottom: 6px; min-height: 46px; box-sizing: border-box; }
+.acc-ctl > div { flex: 0 1 240px; min-width: 0; display: flex; justify-content: flex-end; }
+.acc-ctl > div > :is(input, .st-dd-btn, .core-unit, .core-prof-rng) { width: 100%; }
+.acc-ctl .st-segmented, .acc-ctl .st-dd-btn { height: var(--h-control); }
+.acc-ctl .st-segmented button { padding: 0 11px; font-size: 12.5px; }
+.acc-group > .st-badge { flex: none; }
 /* Serveurs de stockage : une carte par serveur, deux par rangée. */
 .core-sto-addr { display: block; font-size: 12.5px; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-sto-used { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-2); }
@@ -1617,11 +1612,8 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .acc-group.noacc .acc-group-txt, .acc-group.noacc .acc-group-av { opacity: 0.45; }
 .acc-group-always { font-size: 11.5px; color: var(--text-3); flex: none; }
 .acc-rubrics.dim { opacity: 0.45; pointer-events: none; }
-.acc-subs { margin: 0; display: flex; }
 .acc-bar { display: flex; align-items: center; gap: 10px; margin: 0; }
 .acc-find { width: 260px; max-width: 100%; }
-.acc-lim { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
-.acc-lim .st-num-field, .acc-lim input { width: 64px; }
 .acc-wrap { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: auto; }
 .acc-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .acc-tbl th { position: sticky; top: 0; z-index: 1; background: var(--panel-2); font-size: 11.5px; font-weight: 600; color: var(--text-2); padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
@@ -1635,7 +1627,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .acc-addr { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 .acc-srcname { display: flex; align-items: center; gap: 10px; }
 .acc-srcname b { font-weight: 500; }
-.acc-type { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
 .acc-ico { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); flex: none; }
 .acc-held { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-3); }
 @media (max-width: 700px) { .acc-bar { flex-wrap: wrap; } }
