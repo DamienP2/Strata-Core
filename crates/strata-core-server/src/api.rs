@@ -33,6 +33,7 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
 pub fn router() -> Router<Shared> {
     Router::new()
         .route("/api/health", get(health))
+        .merge(crate::revs::routes())
         .merge(crate::auth::routes())
         .merge(crate::prefs::routes())
         .merge(crate::apps::routes())
@@ -74,7 +75,12 @@ async fn health(State(s): State<Shared>) -> Json<Value> {
         "needsSetup": s.auth.needs_setup(),
         "uptimeSecs": s.started_at.elapsed().as_secs(),
         // Le numéro des accès : quand il change, le cockpit et la personne connectée sont relus.
-        "accessRev": crate::access::rev(),
+        "accessRev": s.revs.get("access"),
+        // La révision de chaque domaine : une page relit ce qui a changé (aussi poussé par
+        // `/api/events`).
+        "revs": s.revs.all(),
+        // Ce qu'il faut relancer pour prendre un réglage : "core", des applis, ou null.
+        "restart": s.revs.restart(),
         // L'heure du serveur (ms) : la barre du haut l'affiche à l'image près.
         "now": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
         // L'interface bloque l'écran pendant une mise à jour ou un redémarrage.

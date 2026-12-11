@@ -1,6 +1,10 @@
 // Les textes français de l'interface du Core (ceux de @strata/ui sont dans le paquet).
 export const fr: Record<string, string> = {
   'Profiles': 'Profils',
+  'Restart the Core to apply the changes.': 'Redémarrez le Core pour appliquer les changements.',
+  'Restart to apply the changes: {apps}': 'À redémarrer pour appliquer les changements : {apps}',
+  'changed elsewhere': 'modifié ailleurs',
+  'this profile no longer exists': 'ce profil n’existe plus',
   'New profile': 'Nouveau profil',
   'No profile': 'Aucun profil',
   'Bitrate': 'Débit',

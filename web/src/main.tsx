@@ -9,7 +9,7 @@ import {
   addTranslations, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang, useTheme,
   type CockpitData, type CockpitInstance, type Lang, type ThemePref,
 } from '@strata/ui';
-import { api, ApiError, expectRestart, movedUrl, useApp, type AuthState, type PublicUser, type Unavailable } from './api';
+import { api, ApiError, expectRestart, movedUrl, useApp, type AuthState, type PublicUser, type Restart, type Unavailable } from './api';
 import { fr } from './fr';
 import { appIcon, plainName } from './icons';
 import { navigate, useRoute } from './router';
@@ -54,6 +54,55 @@ async function savePrefs(prefs: { lang?: Lang; theme?: ThemePref }) {
 let serverOffset = 0;
 const serverNow = () => Date.now() + serverOffset;
 
+/** Pose les révisions reçues. Celles des accès ou du serveur changent : la personne connectée,
+ *  le nom et le fuseau du serveur (en haut) sont relus, sans recharger la page. */
+function setRevs(revs: Record<string, number>) {
+  const before = useApp.getState().revs;
+  const changed = Object.keys(revs).some((k) => revs[k] !== before[k]);
+  if (!changed) return;
+  const next = { ...before, ...revs };
+  useApp.setState({ revs: next, accessRev: next.access ?? 0 });
+  const moved = (d: string) => before[d] !== undefined && before[d] !== next[d];
+  if (moved('access') || moved('server') || moved('users')) void loadAuth().catch(() => {});
+}
+
+/** Ce qu'il faut relancer (le bandeau), relu quand le serveur le dit. */
+async function readRestart() {
+  try {
+    const h = await api<{ restart?: Restart }>('GET', '/api/health');
+    useApp.setState({ restart: h.restart ?? null });
+  } catch {
+    /* le battement réessaiera */
+  }
+}
+
+/** Le temps réel : `/api/events` pousse chaque révision changée (le battement reste en secours). */
+function useEvents(signedIn: boolean) {
+  useEffect(() => {
+    if (!signedIn || typeof EventSource === 'undefined') return;
+    const es = new EventSource('/api/events', { withCredentials: true });
+    es.addEventListener('revs', (e) => {
+      try {
+        const v = JSON.parse((e as MessageEvent).data) as { revs: Record<string, number>; restart?: Restart };
+        setRevs(v.revs);
+        useApp.setState({ restart: v.restart ?? null });
+      } catch {
+        /* message illisible */
+      }
+    });
+    es.onmessage = (e) => {
+      try {
+        const v = JSON.parse(e.data) as { domain: string; rev: number };
+        setRevs({ [v.domain]: v.rev });
+        if (v.domain === 'restart') void readRestart();
+      } catch {
+        /* message illisible */
+      }
+    };
+    return () => es.close();
+  }, [signedIn]);
+}
+
 /** La liaison : /api/health toutes les 5 s (2 s quand l'écran est bloqué). Une mise à jour ou un
  *  redémarrage en cours, ou deux appels sans réponse : l'écran se bloque ; le Core revenu, la page
  *  se recharge. */
@@ -69,14 +118,10 @@ function useHeartbeat() {
         const t0 = Date.now();
         const res = await fetch('/api/health', { credentials: 'same-origin', signal: AbortSignal.timeout(4000) });
         if (!res.ok) throw new Error(res.statusText);
-        const h = (await res.json()) as { updating?: boolean; restarting?: boolean; safeMode?: boolean; unavailable?: Unavailable[]; now?: number; accessRev?: number };
-        // Les accès ont changé (droits, groupes, comptes) : la personne connectée et son cockpit
-        // sont relus, sans recharger la page.
-        const rev = useApp.getState().accessRev;
-        if (h.accessRev && h.accessRev !== rev) {
-          useApp.setState({ accessRev: h.accessRev });
-          if (rev) void loadAuth().catch(() => {});
-        }
+        const h = (await res.json()) as { updating?: boolean; restarting?: boolean; safeMode?: boolean; unavailable?: Unavailable[]; now?: number; revs?: Record<string, number>; restart?: Restart };
+        // Les révisions (en secours du flux /api/events) : une page relit ce qui a changé.
+        if (h.revs) setRevs(h.revs);
+        useApp.setState({ restart: h.restart ?? null });
         // L'écart avec l'horloge du serveur (l'aller-retour compté pour moitié).
         if (h.now) serverOffset = h.now - (t0 + Date.now()) / 2;
         useApp.setState({ unavailable: h.unavailable ?? [], safeMode: !!h.safeMode });
@@ -204,6 +249,41 @@ function Degraded() {
   );
 }
 
+/** Un réglage attend un redémarrage (du Core, ou d'applis) : dit jusqu'à ce qu'il soit fait. */
+function RestartNeeded({ names }: { names: Record<string, string> }) {
+  useLang((s) => s.lang);
+  const restart = useApp((s) => s.restart);
+  const [busy, setBusy] = useState(false);
+  if (!restart) return null;
+  const core = restart === 'core';
+  const go = async () => {
+    setBusy(true);
+    try {
+      if (core) {
+        await api('POST', '/api/server/restart');
+        expectRestart('restart');
+      } else {
+        for (const id of restart) await api('POST', `/api/apps/${encodeURIComponent(id)}/restart`);
+        await readRestart();
+      }
+    } catch (e) {
+      toast(message(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="core-degraded">
+      <div className="core-degraded-line">
+        <strong>{core ? t('Restart the Core to apply the changes.') : t('Restart to apply the changes: {apps}', { apps: restart.map((id) => names[id] ?? id).join(', ') })}</strong>
+        <button type="button" className="st-btn small" disabled={busy} onClick={() => void go()}>
+          {busy ? <LoaderCircle size={14} className="st-spin" /> : <RotateCw size={14} />} {busy ? t('Restarting…') : t('Restart')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** L'écran bloqué : mise à jour, redémarrage, ou serveur injoignable. */
 function DownOverlay() {
   useLang((s) => s.lang);
@@ -260,7 +340,8 @@ function DownOverlay() {
 function useCockpit(signedIn: boolean) {
   const [data, setData] = useState<CockpitData | null>(null);
   const last = useRef('');
-  const rev = useApp((s) => s.accessRev);
+  // Relu quand les accès ou les applis changent (aussitôt), et toutes les 15 s (leur état).
+  const rev = useApp((s) => `${s.revs.access ?? 0}-${s.revs.apps ?? 0}-${s.revs.servers ?? 0}`);
   useRepeat(signedIn && `cockpit-${rev}`, 15000, (alive) =>
     api<CockpitWire>('GET', '/api/cockpit')
       .then((w) => {
@@ -313,6 +394,7 @@ function App() {
   const user = auth?.user ?? null;
   const data = useCockpit(!!user);
   useHeartbeat();
+  useEvents(!!user);
   const [back, setBack] = useState(returnTo);
   // Connecté avec un `?next=` : vers l'appli (cet onglet devient le sien) ou la page demandée.
   useEffect(() => {
@@ -418,6 +500,7 @@ function App() {
         }
       />
       {user.admin && <Degraded />}
+      {user.admin && <RestartNeeded names={Object.fromEntries((data?.apps ?? []).map((a) => [a.id, a.name]))} />}
       <div className="st-content">
         {inSettings ? (
           <Suspense fallback={null}>

@@ -1,6 +1,6 @@
 /* Cartes de réglages, champs, et la barre d'enregistrement. Repris de settings/ui.tsx (LiveCut). */
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Save } from 'lucide-react';
+import { RotateCw, Save } from 'lucide-react';
 import { t } from '../i18n';
 import { confirmDialog } from './dialogs';
 
@@ -85,19 +85,49 @@ export function useLeaveGuard(dirty: boolean, opts?: LeaveOptions) {
   }, [dirty]);
 }
 
-/** Monte du bas de l'écran tant que la copie locale diffère des réglages enregistrés. */
-export function SaveBar({ dirty, saving, onSave, onDiscard, leave }: { dirty: boolean; saving: boolean; onSave: () => void; onDiscard: () => void; leave?: LeaveOptions }) {
+/**
+ * Monte du bas de l'écran tant que la copie locale diffère des réglages enregistrés. Une seule par
+ * page. `error` : l'envoi a échoué (la barre reste et le dit). `conflict` : un autre a changé les
+ * mêmes réglages entre-temps ; `onReload` les relit (les changements faits ici sur d'autres champs
+ * restent).
+ */
+export function SaveBar({
+  dirty,
+  saving,
+  onSave,
+  onDiscard,
+  leave,
+  error,
+  conflict,
+  onReload,
+}: {
+  dirty: boolean;
+  saving: boolean;
+  onSave: () => void;
+  onDiscard: () => void;
+  leave?: LeaveOptions;
+  error?: string | null;
+  conflict?: boolean;
+  onReload?: () => void;
+}) {
   useLeaveGuard(dirty, leave);
+  const show = dirty || !!conflict;
   return (
-    <div className={`st-save-bar ${dirty ? 'show' : ''}`} aria-hidden={!dirty}>
-      <span>{t('Some changes are not saved.')}</span>
+    <div className={`st-save-bar ${show ? 'show' : ''}${error || conflict ? ' error' : ''}`} aria-hidden={!show} role={error || conflict ? 'alert' : undefined}>
+      <span>{conflict ? t('Changed elsewhere.') : error ? error : t('Some changes are not saved.')}</span>
       <div className="st-spacer" />
-      <button type="button" className="st-btn ghost" disabled={saving} onClick={onDiscard} tabIndex={dirty ? 0 : -1}>
+      <button type="button" className="st-btn ghost" disabled={saving} onClick={onDiscard} tabIndex={show ? 0 : -1}>
         {t('Discard')}
       </button>
-      <button type="button" className="st-btn primary" disabled={saving} onClick={onSave} tabIndex={dirty ? 0 : -1}>
-        <Save size={14} /> {saving ? t('Applying…') : t('Save and apply')}
-      </button>
+      {conflict && onReload ? (
+        <button type="button" className="st-btn primary" disabled={saving} onClick={onReload} tabIndex={show ? 0 : -1}>
+          <RotateCw size={14} /> {t('Reload')}
+        </button>
+      ) : (
+        <button type="button" className="st-btn primary" disabled={saving} onClick={onSave} tabIndex={show ? 0 : -1}>
+          <Save size={14} /> {saving ? t('Applying…') : t('Save and apply')}
+        </button>
+      )}
     </div>
   );
 }

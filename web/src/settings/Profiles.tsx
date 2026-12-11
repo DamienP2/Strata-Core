@@ -3,10 +3,12 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AudioLines, Copy, FileCog, Film, Image, Plus, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Field, Segmented, confirmDialog, t, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, SaveBar, Segmented, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { navigate } from '../router';
 import { friendly } from '../errors';
+import { useDraft } from '../draft';
+import { useResource } from '../resource';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 
@@ -94,48 +96,43 @@ function ListCard({ span = 1, children }: { span?: number; children: ReactNode }
 /** `tab` : « video », « image » ou « son ». */
 export function ProfilesPage({ tab }: { tab: string }) {
   const kind = PROFILE_TABS.find((x) => x.slug === tab)?.kind ?? 'video';
-  const [all, setAll] = useState<Profile[] | null>(null);
-  const [o, setO] = useState<Options | null>(null);
+  const res = useResource<{ profiles: Profile[]; options: Options }>('/api/profiles', 'profiles');
+  const all = res.data?.profiles ?? null;
+  const o = res.data?.options ?? null;
   const [sel, setSel] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Profile | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = async (pick?: string) => {
-    try {
-      const r = await api<{ profiles: Profile[]; options: Options }>('GET', '/api/profiles');
-      setAll(r.profiles);
-      setO(r.options);
-      if (pick) setSel(pick);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  useEffect(() => void load(), []);
   useEffect(() => setSel(null), [kind]);
   const list = (all ?? []).filter((p) => p.kind === kind);
   const cur = list.find((p) => p.id === sel) ?? list[0] ?? null;
-  useEffect(() => setDraft(cur ? { ...cur } : null), [cur?.id, all]); // eslint-disable-line react-hooks/exhaustive-deps
-  const dirty = !!draft && !!cur && JSON.stringify({ ...draft, usedBy: 0, summary: 0 }) !== JSON.stringify({ ...cur, usedBy: 0, summary: 0 });
-  const set = (k: Partial<Profile>) => setDraft((d) => (d ? { ...d, ...k } : d));
+  const curId = cur?.id;
+  const d = useDraft<Profile>(cur, {
+    read: async () => {
+      const p = (await res.reload()).profiles.find((x) => x.id === curId);
+      if (!p) throw new Error('this profile no longer exists');
+      return p;
+    },
+    write: (body) => api('PUT', `/api/profiles/${body.id}`, body, { rev: res.rev() }),
+  });
+  const draft = d.view;
+  const dirty = d.dirty;
+  const set = d.set;
   const count = (k: Kind) => (all ?? []).filter((p) => p.kind === k).length;
+  /** Un autre profil : les changements de celui-ci se perdraient, on demande. */
+  const pick = async (id: string) => {
+    if (id === curId) return;
+    if (dirty && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
+    d.discard();
+    setSel(id);
+  };
 
   const create = async (base: Partial<Profile>, name: string) => {
+    if (dirty && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
     setBusy(true);
     try {
       const p = await api<Profile>('POST', '/api/profiles', { ...base, id: '', kind, name });
-      await load(p.id);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  const save = async () => {
-    if (!draft) return;
-    setBusy(true);
-    try {
-      await api('PUT', `/api/profiles/${draft.id}`, draft);
-      await load(draft.id);
-      toast(t('Saved'));
+      d.discard();
+      await res.reload();
+      setSel(p.id);
     } catch (e) {
       toast(friendly(e), 'error');
     } finally {
@@ -146,8 +143,9 @@ export function ProfilesPage({ tab }: { tab: string }) {
     if (!draft || !(await confirmDialog({ title: t('Delete {name}?', { name: draft.name }), confirm: t('Delete'), danger: true }))) return;
     try {
       await api('DELETE', `/api/profiles/${draft.id}`);
+      d.discard();
       setSel(null);
-      await load();
+      await res.reload();
     } catch (e) {
       toast(friendly(e), 'error');
     }
@@ -174,7 +172,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
         <Bento>
           <ListCard>
             {list.map((p) => (
-              <button key={p.id} type="button" className={`core-prof-item${p.id === cur?.id ? ' on' : ''}`} onClick={() => setSel(p.id)}>
+              <button key={p.id} type="button" className={`core-prof-item${p.id === cur?.id ? ' on' : ''}`} onClick={() => void pick(p.id)}>
                 <span>
                   <b>{p.name}</b>
                   <small className="st-mono">{summary(p).join(' · ')}</small>
@@ -195,9 +193,6 @@ export function ProfilesPage({ tab }: { tab: string }) {
                   </button>
                   <button type="button" className="st-btn small ghost" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={() => void remove()}>
                     <Trash2 size={14} /> {t('Delete')}
-                  </button>
-                  <button type="button" className="st-btn small primary" disabled={busy || !dirty || !draft.name.trim()} onClick={() => void save()}>
-                    {t('Save')}
                   </button>
                 </>
               }
@@ -294,6 +289,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
           )}
         </Bento>
       )}
+      <SaveBar {...d.bar} />
     </>
   );
 }
