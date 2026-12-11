@@ -317,10 +317,9 @@ fn our_sdps(s: &crate::state::AppState, cfg: &HardwareConfig) -> Vec<(String, St
         .filter_map(|f| {
             let src = ips[(f.port.max(1) - 1).min(1) as usize].or(ips[0])?;
             let mut legs = vec![(*f.red.ip(), f.red.port(), src)];
+            // Envoyé sur A et B (2022-7) : les deux pattes.
             if let (Some(b), Some(src2)) = (f.blue, ips[1]) {
-                if cfg.network.media_mode == super::MediaMode::Redundant {
-                    legs.push((*b.ip(), b.port(), src2));
-                }
+                legs.push((*b.ip(), b.port(), src2));
             }
             let iface = if f.port == 2 { cfg.network.media2.clone() } else { cfg.network.media1.clone() };
             let session = hash_of(&f.id) as u64;

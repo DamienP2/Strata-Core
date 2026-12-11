@@ -82,6 +82,9 @@ pub fn wanted(cfg: &HardwareConfig) -> Wanted {
     }
     let mut dpdk = Vec::new();
     if r.media_io == MediaIo::Dpdk {
+        // Chaque file reçue a sa réserve de paquets (~8 Mo) : la base en couvre 16 par port.
+        let queues: u64 = super::st2110io::queue_plan(cfg).iter().map(|q| (q.rx as u64).saturating_sub(16)).sum();
+        pages += 4 * queues;
         let known = read_wanted();
         for iface in [&r.media1, &r.media2] {
             if iface.is_empty() || dpdk.iter().any(|p: &DpdkPort| &p.iface == iface) {

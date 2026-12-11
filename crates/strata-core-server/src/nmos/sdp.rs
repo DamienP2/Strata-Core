@@ -100,7 +100,7 @@ pub fn make(s: &SenderSdp) -> String {
                 out.push_str(&format!("m=video {port} RTP/AVP {pt}\r\nc=IN IP4 {group}/64\r\na=source-filter: incl IN IP4 {group} {source}\r\n"));
                 out.push_str(&format!("a=rtpmap:{pt} raw/90000\r\n"));
                 out.push_str(&format!(
-                    "a=fmtp:{pt} sampling=YCbCr-4:2:2; width={w}; height={h}; exactframerate={}; depth=10; TCS=SDR; colorimetry={}; PM=2110GPM; SSN=ST2110-20:2017; TP={tp};{}{ipmx}\r\n",
+                    "a=fmtp:{pt} sampling=YCbCr-4:2:2; width={w}; height={h}; exactframerate={}; depth=10; TCS=SDR; colorimetry={}; RANGE=NARROW; PM=2110BPM; SSN=ST2110-20:2017; TP={tp};{}{ipmx}\r\n",
                     rate_text(*rate),
                     colorimetry(*h),
                     if *interlaced { " interlace;" } else { "" }
@@ -404,6 +404,18 @@ mod tests {
         };
         assert!(sdp(576).contains("colorimetry=BT601;") && sdp(576).contains(" interlace;"));
         assert!(sdp(1080).contains("colorimetry=BT709;"));
+        // Ce que MTL envoie vraiment : mode bloc (BPM), plage étroite (10 bits : 64-940), une
+        // cadence d'images (25 pour du 1080i50, ses 50 trames dites par « interlace »).
+        let v = sdp(1080);
+        assert!(v.contains("; RANGE=NARROW;") && v.contains("; PM=2110BPM;") && !v.contains("GPM"), "{v}");
+        assert!(
+            v.contains("exactframerate=25;")
+                && v.contains("; depth=10;")
+                && v.contains("; TCS=SDR;")
+                && v.contains("; SSN=ST2110-20:2017;")
+                && v.contains("; TP=2110TPN;")
+        );
+        assert_eq!(parse(&v).unwrap().media, Media::Video((1920, 1080, (25, 1), true)));
     }
 
     use super::*;

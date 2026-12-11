@@ -16,7 +16,8 @@ fn main() -> Result<(), String> {
     let plugin = register_plugins(&lib, &std::env::temp_dir()).ok_or("no JPEG XS plugin next to libmtl")?;
     println!("plugin: {}", plugin.display());
     let ip = Ipv4Addr::LOCALHOST;
-    let port = Port { name: "kernel:lo".into(), pmd: Pmd::Kernel, ip, mask: Ipv4Addr::new(255, 0, 0, 0), gateway: Ipv4Addr::UNSPECIFIED };
+    let port =
+        Port { name: "kernel:lo".into(), pmd: Pmd::Kernel, ip, mask: Ipv4Addr::new(255, 0, 0, 0), gateway: Ipv4Addr::UNSPECIFIED, tx_queues: 0, rx_queues: 0 };
     let mtl = Mtl::open(&[port], 37, None)?;
     let v = Video { width: 1920, height: 1080, rate: (25, 1), interlaced: false };
     let leg = [Leg { port: 0, ip, udp: 20020, source: None }];

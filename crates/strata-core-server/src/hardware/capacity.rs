@@ -201,8 +201,8 @@ pub fn evaluate(s: &AppState) -> Capacity {
         let rate = s.port_meter.rate(iface, counters);
         // Les flux réglés et actifs qui passent par ce port.
         let mut planned = Both::default();
-        for f in cfg.flows.iter().filter(|f| f.enabled) {
-            let here = if redundant { i == 0 || f.blue.is_some() } else { (f.port.clamp(1, 2) - 1) as usize == i };
+        for f in cfg.flows.iter().filter(|f| f.enabled && !f.unused) {
+            let here = f.ports(cfg.network.media_mode).contains(&i);
             if !here {
                 continue;
             }

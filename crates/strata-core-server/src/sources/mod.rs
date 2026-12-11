@@ -212,7 +212,7 @@ fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
             way: if dir == Direction::Input { "in" } else { "out" },
             video: video.map(|x| format!("2110/{}", x.id)),
             audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
-            data: members.iter().find(|x| x.essence == Essence::Data).map(|x| format!("2110/{}", x.id)),
+            data: members.iter().find(|x| x.essence == Essence::Data && !x.unused).map(|x| format!("2110/{}", x.id)),
             enabled: true,
             relay: None,
             raw: None,
