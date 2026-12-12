@@ -11,6 +11,7 @@ import { ActiveSwitch, AppPage, open as openApp, type AppInfo } from './Library'
 import type { Job } from './Install';
 import { AccessTab, RightsPage, accessTabs } from './AppAccess';
 import { PageHero } from './PageHero';
+import { PageGuard } from './PageGuard';
 import { AppFramePage, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
@@ -89,7 +90,9 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   return (
     <SidePage nav={nav} className="core-settings">
       {head}
-      <Suspense fallback={null}>{page}</Suspense>
+      <PageGuard key={`${app.id}/${section}`}>
+        <Suspense fallback={null}>{page}</Suspense>
+      </PageGuard>
     </SidePage>
   );
 }
