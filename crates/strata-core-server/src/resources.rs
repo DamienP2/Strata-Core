@@ -534,6 +534,8 @@ pub fn start(s: &Shared) {
                 return;
             }
             let n = crate::hardware::gpu::sample();
+            // Les baux des plugins et la file d'attente : revus à chaque relevé.
+            crate::hardware::gpu_queue::tick();
             std::thread::sleep(if n == 0 { Duration::from_secs(30) } else { crate::hardware::gpu::EVERY });
         })
         .ok();

@@ -1557,6 +1557,24 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-gpu-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 9px 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }
 .core-gpu-foot b { color: var(--text); font-weight: 600; }
 .core-gpu-empty { padding: 28px 16px; text-align: center; color: var(--text-3); font-size: 13px; }
+.core-gpq-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; margin: 0 0 12px; font-size: 12.5px; color: var(--text-2); }
+.core-gpq-bar label { display: flex; align-items: center; gap: 8px; }
+.core-gpq-bar input[type=range] { width: 140px; accent-color: var(--accent); }
+.core-gpq-bar b { color: var(--text); font-variant-numeric: tabular-nums; min-width: 34px; display: inline-block; }
+.core-gpq-bar input[type=number] { width: 56px; text-align: center; }
+.core-gpq { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow-x: auto; }
+.core-gpq-t td.h { width: 22px; color: var(--text-3); padding-right: 0; }
+.core-gpq-t tr[draggable=true] td.h { cursor: grab; }
+.core-gpq-t tr.drag { opacity: .5; }
+.core-gpq-prog { display: flex; align-items: center; gap: 8px; min-width: 190px; }
+.core-gpq-prog .core-gpu-bar { width: 110px; margin: 0; height: 6px; }
+.core-gpq-prog small { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.core-gpq-st { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.core-gpq-st i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+.core-gpq-st.run i { background: var(--pvw); }
+.core-gpq-st.pause i { background: var(--warn); }
+.core-gpq-acts { display: flex; gap: 2px; justify-content: flex-end; }
+.core-gpq-grp td { background: var(--panel-2); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding: 6px 12px; }
 .core-clock-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
 .core-clock-form textarea { max-width: none; }
 .core-banner.bad svg { color: var(--t-red); }

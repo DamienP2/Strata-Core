@@ -171,7 +171,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | `ndiOutputs` | les destinations NDI qu'une appli alimente (Réglages › NDI › Destinations) : `id`, `name` (la source NDI), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
 | `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non, rôle (`role` : `all`, `encode`, `decode`, `off` — n'y mettre que ce travail) et numéro NVIDIA (`index`, pour `-gpu` / `-hwaccel_device`, ordre PCI : `CUDA_DEVICE_ORDER=PCI_BUS_ID`) |
-| `gpuMode` | la répartition choisie : `balance` (le GPU le moins chargé) ou `first` (la première carte) |
+| `gpuMode` | la répartition choisie : `balance` (le GPU le moins chargé) ou `first` (la première carte) ; pour encoder, décoder ou rendre, demander le GPU au Core (voir [Les GPU : baux et file d'attente](#les-gpu--baux-et-file-dattente)) |
 | `clock` | d'où le serveur prend l'heure (`ptp` ou `ntp`), le timecode maison (`house` : cadence interne — qui ne compte que sans synchro externe —, heure locale / UTC / décalage, drop frame et recalage quotidien des formats à 59,94 Hz) et le fuseau du serveur |
 
 NDI : le Core donne `NDI_CONFIG_DIR` à l'appli qu'il lance ; la bibliothèque NDI y lit l'interface,
@@ -192,6 +192,101 @@ DELETE /api/hardware/ndi/app/outputs/<id>?app=livecut
 
 Depuis le serveur lui-même (boucle locale) ou un administrateur ; l'appli doit être active. Sans
 bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne normalement.
+
+## Les GPU : baux et file d'attente
+
+Un plugin ne choisit pas son GPU lui-même : il le **demande au Core**, qui le choisit avec les
+mêmes règles que pour ses propres tâches (le rôle de chaque carte, ce qu'elle sait encoder ou
+décoder, sa charge, la répartition *Équilibrée* ou *Première carte*) et le montre dans *Utilisé par*
+de *Réglages › Matériel › GPU*. Deux sortes de demandes :
+
+- **temps réel** (un direct, un relais, une sortie à l'antenne) : servi **tout de suite** et
+  **jamais mis en pause** ; une carte, ou le processeur si aucune n'a de place ;
+- **file d'attente** (extraction, export, transcodage, proxy) : le Core le démarre quand une carte a
+  de la place — au plus *Simultanés par carte* travaux à la fois sur une carte (2 par défaut), et
+  seulement dans ce que le temps réel laisse au-delà de la *Réserve temps réel* (30 % de l'encodeur
+  et du décodeur par défaut, toujours gardés libres pour qu'un direct qui arrive ait sa place).
+  Quand le temps réel mord sur sa réserve, le Core met en pause le travail le plus récent de la
+  carte (puis un autre s'il le faut), et le reprend quand la place revient. L'ordre, la pause et la
+  reprise à la main, l'annulation se font aussi depuis la page (onglet *File d'attente*).
+
+Depuis la machine seulement, l'appli nommée par `X-Strata-App` (son `STRATA_APP_ID`), installée et
+active.
+
+**Demander** :
+
+```
+POST $STRATA_CORE_URL/api/hardware/gpus/leases
+X-Strata-App: livecut
+{"name": "Export « Météo 20h »", "task": "H.264 → MP4 web", "work": "encode", "codec": "h264",
+ "format": "1080p25", "realtime": false, "priority": 0, "pids": []}
+```
+
+| Champ | |
+| --- | --- |
+| `name` | ce que c'est, montré sur la page (120 caractères au plus) |
+| `task` | ce qu'il fait, en clair (`MPEG-2 → H.264`) ; sinon le travail, le codec et le format |
+| `work` | `encode`, `decode` ou `render` (le rendu : une carte au rôle « tout ») |
+| `codec` | le codec encodé ou décodé (`h264`, `hevc`, `av1`, `vp9`…) : seule une carte qui le sait est choisie |
+| `format` | `1080p50`… (pour la page) |
+| `api` | `nvenc` ou `vaapi` pour imposer l'interface ; absent : n'importe laquelle |
+| `realtime` | `true` (par défaut) : temps réel ; `false` : la file d'attente |
+| `priority` | file d'attente : plus grand passe devant (−100 à 100, 0 par défaut) |
+| `pids` | ses processus (ffmpeg…) : mesurés sur une carte NVIDIA, et pas comptés deux fois sur la page |
+
+**Réponse** (la même à chaque battement) :
+
+```
+{"id": "…", "state": "running", "realtime": false, "position": null, "beat": 2, "expires": 15,
+ "gpu": {"pci": "0000:3b:00.0", "name": "NVIDIA RTX A4000", "api": "nvenc", "index": 0, "node": null}}
+```
+
+- `gpu` : la carte où travailler — `api` `nvenc` : `index` pour `-gpu` / `-hwaccel_device`
+  (`CUDA_DEVICE_ORDER=PCI_BUS_ID`) ; `api` `vaapi` : `node`, le nœud de rendu
+  (`-vaapi_device /dev/dri/renderD128`). `null` alors que `state` vaut `running` : le **processeur**
+  (aucune carte n'a de place, ou aucune ne sait le faire).
+- `state` : ce que le plugin doit faire **maintenant** —
+
+| `state` | |
+| --- | --- |
+| `queued` | attendre, ne rien lancer (`position` : sa place dans la file, 1 = le prochain) |
+| `running` | travailler sur `gpu` ; reprendre s'il était en pause |
+| `paused` | se mettre en pause en gardant où il en est (par exemple `SIGSTOP` sur son ffmpeg, `SIGCONT` à la reprise, ou s'arrêter et repartir de là) |
+| `cancelled` | arrêter et oublier ce travail (annulé depuis la page) ; inutile de rendre le bail |
+
+**Battement** : toutes les `beat` secondes (2), avec l'avancement s'il y en a un — la réponse est
+celle d'en haut, à appliquer :
+
+```
+POST $STRATA_CORE_URL/api/hardware/gpus/leases/<id>
+X-Strata-App: livecut
+{"progress": 64.5, "speed": 3.4, "eta": 42, "pids": [4242]}
+```
+
+`progress` en %, `speed` en × le temps réel, `eta` en secondes restantes, `pids` s'ils ont changé ;
+tous facultatifs (un corps vide suffit). C'est un **état, pas un ordre** : un battement perdu ne
+change rien, le suivant dit la même chose. Le plugin compare `state` et `gpu` à ce qu'il fait et
+s'y conforme — un bail temps réel dont la carte change de `gpu` (son rôle a changé) repart sur la
+nouvelle ; un travail en pause renvoyé à `queued` (sa carte ne prend plus ce travail) repart de zéro
+sur la carte qui lui sera donnée.
+
+Sans battement depuis `expires` secondes (15), le bail est rendu : la réponse suivante est `404` —
+s'arrêter, ou redemander. Après un redémarrage du Core, tous les baux sont perdus de la même façon.
+
+**Rendre** le bail à la fin (fini, arrêté, en échec) :
+
+```
+DELETE $STRATA_CORE_URL/api/hardware/gpus/leases/<id>
+X-Strata-App: livecut
+```
+
+`GET /api/hardware/gpus/leases` (avec `X-Strata-App`) : les baux du plugin, pour les retrouver
+après un redémarrage du plugin.
+
+Exemples : LiveCut prend un bail temps réel par direct encodé, et dépose ses exports dans la file ;
+Restream un bail temps réel par destination qui transcode ; un plugin d'extraction d'archives dépose
+un travail par lot (`priority` pour l'urgent), se met en pause et reprend selon `state`, et donne
+son avancement à chaque battement.
 
 ## Le timecode maison
 

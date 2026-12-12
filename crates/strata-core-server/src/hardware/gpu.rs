@@ -316,16 +316,20 @@ fn wobble(scale: f32, seed: u32) -> f32 {
 }
 
 /// Des GPU simulés (`STRATA_FAKE_GPU=nvidia,intel,amd`) : leur charge suit le travail que le Core
-/// leur donne.
+/// et les plugins leur donnent (un travail de la file : `JOB_LOAD`).
 fn fake(list: &str) -> Vec<Gpu> {
-    let busy = |pci: &str, w: super::gpu_tasks::Work| super::gpu_tasks::count(pci, w) as f32;
+    use super::{gpu_queue, gpu_tasks::Work};
+    // Le temps réel (tâches du Core, baux temps réel), puis ce que prend la file.
+    let busy = |pci: &str, w: Work| (super::gpu_tasks::count(pci, w) + gpu_queue::busy(pci, w).0) as f32;
+    let jobs = |pci: &str, w: Work| gpu_queue::busy(pci, w).1 as f32 * gpu_queue::JOB_LOAD;
     list.split(',')
         .map(str::trim)
         .enumerate()
         .filter_map(|(i, kind)| {
             let pci = format!("0000:{:02x}:00.0", 0x65 + i * 0x10);
             let render = Some(format!("/dev/dri/renderD{}", 128 + i));
-            let (enc_n, dec_n) = (busy(&pci, super::gpu_tasks::Work::Encode), busy(&pci, super::gpu_tasks::Work::Decode));
+            let (enc_n, dec_n) = (busy(&pci, Work::Encode), busy(&pci, Work::Decode));
+            let (enc_q, dec_q, ren_q) = (jobs(&pci, Work::Encode), jobs(&pci, Work::Decode), jobs(&pci, Work::Render));
             let seed = i as u32 * 5;
             Some(match kind {
                 "nvidia" => {
@@ -346,9 +350,9 @@ fn fake(list: &str) -> Vec<Gpu> {
                         ready: true,
                         note: None,
                         usage: Some(Usage {
-                            gpu: 18.0 + 3.0 * (enc_n + dec_n) + wobble(8.0, seed + 1),
-                            encoder: (34.0 + 12.0 * enc_n + wobble(6.0, seed + 2)).min(100.0),
-                            decoder: (12.0 + 8.0 * dec_n + wobble(4.0, seed + 3)).min(100.0),
+                            gpu: (18.0 + 3.0 * (enc_n + dec_n) + ren_q + wobble(8.0, seed + 1)).min(100.0),
+                            encoder: (34.0 + 12.0 * enc_n + enc_q + wobble(6.0, seed + 2)).min(100.0),
+                            decoder: (12.0 + 8.0 * dec_n + dec_q + wobble(4.0, seed + 3)).min(100.0),
                             memory_used_mb: 3120 + 400 * (enc_n + dec_n) as u64,
                             temperature: Some(54.0 + wobble(2.0, seed + 4)),
                             power: Some(62.0 + wobble(10.0, seed + 5)),
@@ -377,9 +381,9 @@ fn fake(list: &str) -> Vec<Gpu> {
                     decode: vec!["h264".into(), "hevc".into(), "vp9".into(), "av1".into(), "jpeg".into()],
                     ready: true,
                     usage: Some(Usage {
-                        gpu: 5.0 + 4.0 * (enc_n + dec_n) + wobble(3.0, seed + 1),
-                        encoder: (15.0 * enc_n + wobble(2.0, seed + 2) * enc_n.min(1.0)).min(100.0),
-                        decoder: (9.0 + 10.0 * dec_n + wobble(3.0, seed + 3)).min(100.0),
+                        gpu: (5.0 + 4.0 * (enc_n + dec_n) + ren_q + wobble(3.0, seed + 1)).min(100.0),
+                        encoder: (15.0 * enc_n + enc_q + wobble(2.0, seed + 2) * enc_n.min(1.0)).min(100.0),
+                        decoder: (9.0 + 10.0 * dec_n + dec_q + wobble(3.0, seed + 3)).min(100.0),
                         memory_used_mb: 290 + 120 * (enc_n + dec_n) as u64,
                         ..Usage::default()
                     }),
