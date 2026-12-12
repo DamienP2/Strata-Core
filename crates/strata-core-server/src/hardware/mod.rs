@@ -1585,6 +1585,24 @@ async fn set_flow_feed(
 }
 
 /// Les sorties SDI réglées sur les cartes présentes, et ce que les applis y envoient.
+/// Les connecteurs SDI qui envoient vraiment quelque chose (une sortie libre ne compte pas).
+pub fn sdi_sending(s: &crate::state::AppState, cfg: &HardwareConfig) -> u32 {
+    let mxl = mxl_of(s);
+    let mut n = 0;
+    for c in &cfg.cards {
+        for (i, k) in c.connectors.iter().enumerate().filter(|(_, k)| k.function == Function::Output) {
+            let v = match &mxl {
+                Some(m) => published_mxl(m, crate::sources::flow_of(&k.out_flow(&c.id, i + 1))),
+                None => published(&strata_share::sdi_out_path(&c.id, i as u32 + 1), s),
+            };
+            if v["sending"] == json!(true) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();

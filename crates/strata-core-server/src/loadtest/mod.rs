@@ -156,12 +156,13 @@ pub fn view(s: &AppState) -> Value {
     let now = s.resources.now();
     let m = res.as_ref().map(|r| r.machine.clone()).unwrap_or_default();
     let running = run::running();
-    let on_air = if running.is_some() { 0 } else { plan::on_air(s) };
+    let (on_air, busy) = if running.is_some() { (0, 0) } else { (plan::on_air(s), plan::running(s)) };
     json!({
         "margin": plan::MARGIN,
         "last": res.as_ref().map(|r| json!({ "at": r.at, "mode": r.mode })),
         "run": running,
         "onAir": on_air,
+        "busy": busy,
         "apply": p.apply,
         "resources": caps.ids(),
         "elements": elements(s, &caps, res.as_ref(), &p),
@@ -184,12 +185,15 @@ async fn get_view(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiR
 #[derive(Deserialize)]
 struct Start {
     mode: String,
+    /// Lancer même si des entrées ou des plugins tournent (confirmé par l'utilisateur).
+    #[serde(default)]
+    force: bool,
 }
 
 async fn post_run(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<Start>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
-    blocking(move || run::start(&s2, &b.mode)).await??;
+    blocking(move || run::start(&s2, &b.mode, b.force)).await??;
     tracing::info!("test started by {}", me.username);
     Ok(Json(blocking(move || view(&s)).await?))
 }

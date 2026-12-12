@@ -266,11 +266,34 @@ pub fn check_unit(s: &AppState, app: &str, unit: &str, running: u32) -> Value {
     })
 }
 
-/// Ce qui est à l'antenne (les tests chargent le serveur : refusés tant qu'il y en a).
+/// Les sorties qui envoient vraiment (les tests chargent le serveur : refusés tant qu'il y en a).
 pub fn on_air(s: &AppState) -> u32 {
-    let core: u32 = core_now(s).values().sum();
+    let hw = HardwareConfig::load(&s.data_dir);
+    let st = StreamsConfig::load(&s.data_dir);
+    let tx = hw.flows.iter().filter(|f| f.enabled && f.essence == Essence::Video && f.direction != Direction::Input).count();
+    let ndi = hw.ndi_outputs.iter().filter(|o| o.enabled).count();
+    let net = st.outputs.iter().filter(|o| o.enabled).count();
+    (tx + ndi + net) as u32 + crate::hardware::sdi_sending(s, &hw)
+}
+
+/// Ce qui tourne sans être à l'antenne : les entrées et les unités des plugins (les tests
+/// les gênent : on demande confirmation).
+pub fn running(s: &AppState) -> u32 {
+    let hw = HardwareConfig::load(&s.data_dir);
+    let st = StreamsConfig::load(&s.data_dir);
+    let rx = hw.flows.iter().filter(|f| f.enabled && f.essence == Essence::Video && f.direction == Direction::Input).count();
+    let net = st.inputs.iter().filter(|i| i.enabled).count();
+    let off = crate::sources::inactive_sdi(&s.data_dir);
+    let sdi = hw
+        .cards
+        .iter()
+        .flat_map(|c| c.connectors.iter().enumerate().map(move |(i, k)| (c, i, k)))
+        .filter(|(c, i, k)| k.function == Function::Input && !off.contains(&format!("sdi/{}/{}", c.id, i + 1)))
+        .count();
+    let given = crate::sources::meta::shared(&s.data_dir);
+    let ndi = given.iter().filter(|(k, g)| k.starts_with("ndi-in/") && g.enabled == Some(true)).count();
     let plugins: u32 = plugins_now(s).values().sum();
-    core + plugins
+    (rx + net + sdi + ndi) as u32 + plugins
 }
 
 // ---------- Conseiller ----------

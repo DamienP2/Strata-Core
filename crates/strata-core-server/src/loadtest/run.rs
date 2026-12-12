@@ -146,8 +146,9 @@ fn fake_gpu() -> bool {
     std::env::var("STRATA_FAKE_GPU").is_ok_and(|v| !v.trim().is_empty())
 }
 
-/// Lance un test (`quick` ou `full`) : refusé s'il y en a déjà un, ou si des flux sont à l'antenne.
-pub fn start(s: &Shared, mode: &str) -> Result<(), (StatusCode, String)> {
+/// Lance un test (`quick` ou `full`) : refusé s'il y en a déjà un, si une sortie est à
+/// l'antenne, ou si des entrées ou des plugins tournent sans `force`.
+pub fn start(s: &Shared, mode: &str, force: bool) -> Result<(), (StatusCode, String)> {
     let full = match mode {
         "quick" => false,
         "full" => true,
@@ -155,7 +156,11 @@ pub fn start(s: &Shared, mode: &str) -> Result<(), (StatusCode, String)> {
     };
     let n = plan::on_air(s);
     if n > 0 {
-        return Err((StatusCode::CONFLICT, format!("{n} flows are on air: the tests load the server")));
+        return Err((StatusCode::CONFLICT, format!("{n} outputs are on air: the tests load the server")));
+    }
+    let busy = plan::running(s);
+    if busy > 0 && !force {
+        return Err((StatusCode::CONFLICT, format!("{busy} flows are running: the tests may disturb them")));
     }
     {
         let mut g = RUN.lock().unwrap_or_else(|e| e.into_inner());
