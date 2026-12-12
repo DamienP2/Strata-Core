@@ -23,6 +23,8 @@ pub mod capture;
 pub mod clock;
 pub mod decklink;
 pub mod gpu;
+pub mod gpu_queue;
+pub mod gpu_tasks;
 pub mod ip;
 pub mod ipmx;
 pub mod media;
@@ -1196,7 +1198,11 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/flows/levels", get(flow_levels))
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
-        .route("/api/hardware/gpus", get(gpus))
+        .route("/api/hardware/gpus", get(gpu_tasks::list))
+        .route("/api/hardware/gpus/settings", get(gpu_tasks::get_settings).put(gpu_tasks::put_settings))
+        .route("/api/hardware/gpus/leases", get(gpu_queue::mine).post(gpu_queue::ask))
+        .route("/api/hardware/gpus/leases/{id}", axum::routing::post(gpu_queue::beat).delete(gpu_queue::give_back))
+        .route("/api/hardware/gpus/queue/{id}", axum::routing::post(gpu_queue::order))
         .route("/api/hardware/sap", get(sap_state))
         .route("/api/hardware/ip", get(ip_state))
         .route("/api/hardware/ip/confirm", axum::routing::post(ip_confirm))
@@ -1938,12 +1944,6 @@ async fn ip_revert(CurrentUser(me): CurrentUser) -> ApiResult<StatusCode> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Les GPU (la page GPU les relit seuls, pas tout le matériel).
-async fn gpus(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    Ok(Json(json!({ "gpus": blocking(gpu::detect).await? })))
-}
-
 /// Les ports média : débit mesuré et prévu, place restante par format.
 async fn ports(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<capacity::Capacity>> {
     require(me.admin)?;
@@ -2402,6 +2402,7 @@ async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAd
             .collect();
         let ip = |name: &str| net::interface_ip(name).map(|ip: Ipv4Addr| ip.to_string());
         let r = &cfg.network;
+        let gpu_set = gpu_tasks::settings();
         json!({
             "sdi": sdi,
             "network": {
@@ -2441,8 +2442,10 @@ async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAd
                 v
             }).collect::<Vec<_>>(),
             "ptp": cfg.ptp,
-            // Les GPU : où encoder, décoder ou rendre.
-            "gpus": gpu::detect().into_iter().map(|g| json!({"pci": g.pci, "vendor": g.vendor, "name": g.name, "driver": g.driver, "renderNode": g.render_node, "api": g.api, "encode": g.encode, "decode": g.decode, "ready": g.ready})).collect::<Vec<_>>(),
+            // Les GPU : où encoder, décoder ou rendre ; leur rôle (`all`, `encode`, `decode`, `off` :
+            // une appli n'y met que ce travail) et leur numéro NVIDIA (`-gpu`, `-hwaccel_device`).
+            "gpus": gpu::detect().into_iter().map(|g| json!({"pci": g.pci, "vendor": g.vendor, "name": g.name, "driver": g.driver, "renderNode": g.render_node, "api": g.api, "encode": g.encode, "decode": g.decode, "ready": g.ready, "role": gpu_set.role(&g.pci), "index": g.index})).collect::<Vec<_>>(),
+            "gpuMode": gpu_set.mode,
             "clock": {"source": cfg.clock.source, "house": cfg.clock.house, "timezone": s2.config.load().timezone},
             // MXL : le domaine où sont les flux (null : pas de MXL, le partage strata-share).
             "mxl": mxl.as_ref().map(|m| json!({"domain": m.domain(), "version": m.version})),

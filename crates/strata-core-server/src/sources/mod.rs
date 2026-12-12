@@ -113,8 +113,7 @@ pub fn format_now(s: &crate::state::AppState, key: &str) -> Option<String> {
 
 /// Ce que coûte (ou coûterait) une source active, sous ses plafonds.
 pub fn cost_of(s: &crate::state::AppState, src: &Source, limits: &meta::Limits) -> cost::Cost {
-    static GPU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let gpu = *GPU.get_or_init(|| crate::streams::gpu_encoder().is_some());
+    let gpu = crate::hardware::gpu_tasks::can(crate::hardware::gpu_tasks::Work::Decode);
     cost::estimate(src, format_now(s, &src.key).as_deref(), limits, gpu)
 }
 

@@ -66,6 +66,8 @@ pub struct Status {
     pub state: &'static str,
     /// `nvenc` ou `x264`.
     pub encoder: Option<&'static str>,
+    /// Le GPU qui encode (son pci).
+    pub gpu: Option<String>,
     /// « 1080i50 ».
     pub format: Option<String>,
     /// Les applis qui le lisent.
@@ -267,10 +269,9 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
             s.state = "starting";
             s.error = None;
         });
-        let gpu = crate::streams::gpu_encoder().is_some_and(|g| g.0 == "nvenc");
         let started = Instant::now();
         let ts_offset = next_ts.max(1.0 + epoch.elapsed().as_secs_f64());
-        let (end, nvenc, interlaced) = encode(app, key, &fanout, ts_offset, &|i| gpu && nvenc_failed.may(i), stop, &set);
+        let (end, nvenc, interlaced) = encode(app, key, &fanout, ts_offset, &|i| nvenc_failed.may(i), stop, &set);
         // Le prochain départ, après tout ce que celui-ci a pu sortir (sa durée, une marge pour une
         // source un peu plus rapide que notre horloge).
         next_ts = ts_offset + started.elapsed().as_secs_f64() * 1.01 + 0.5;
@@ -285,7 +286,8 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
             }
             End::FormatChanged => failures = 0,
             End::Failed(e) => {
-                if nvenc && started.elapsed() < Duration::from_secs(5) {
+                if let Some(pci) = nvenc.filter(|_| started.elapsed() < Duration::from_secs(5)) {
+                    crate::hardware::gpu_tasks::fallback(&pci);
                     if interlaced {
                         tracing::warn!("relay of {key}: NVENC refuses this interlaced source ({e}): x264 for the interlaced sources");
                     } else {
@@ -397,7 +399,8 @@ fn ts_out(offset: f64) -> Vec<String> {
 /// progressif, sans images B (lu à faible retard). Chaque paire de canaux est une piste dans les
 /// deux. Les deux sorties viennent des mêmes images : mêmes instants, une image clé par seconde
 /// aux mêmes images.
-pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u16, ts_offset: f64) -> Vec<String> {
+/// `nvenc` : NVENC, sur ce GPU (son numéro) s'il est donné ; None : x264.
+pub fn encoder_args(v: &Video, channels: usize, nvenc: Option<Option<u32>>, main: u16, proxy: u16, ts_offset: f64) -> Vec<String> {
     let s = |x: &[&str]| x.iter().map(|y| y.to_string()).collect::<Vec<String>>();
     // Des entrées brutes dont la forme est donnée : rien à analyser (sinon ffmpeg lit des Mo de
     // son avant de partir pendant que l'image attend, et tout se bloque).
@@ -449,28 +452,13 @@ pub fn encoder_args(v: &Video, channels: usize, nvenc: bool, main: u16, proxy: u
     // 1. Le flux pleine qualité.
     a.extend(s(&["-map", "[mv]"]));
     let (k, buf) = (format!("{VIDEO_KBPS}k"), format!("{}k", VIDEO_KBPS * 2));
-    if nvenc {
+    if let Some(gpu) = nvenc {
         // Le GPU : les processeurs sont laissés. Qualité constante (≈ CRF 20 de x264) sous le plafond.
-        a.extend(s(&[
-            "-c:v",
-            "h264_nvenc",
-            "-threads",
-            "2",
-            "-preset",
-            "p4",
-            "-profile:v",
-            "high",
-            "-rc",
-            "vbr",
-            "-cq",
-            "21",
-            "-b:v",
-            "0",
-            "-maxrate",
-            &k,
-            "-bufsize",
-            &buf,
-        ]));
+        a.extend(s(&["-c:v", "h264_nvenc"]));
+        if let Some(i) = gpu {
+            a.extend(["-gpu".to_string(), i.to_string()]);
+        }
+        a.extend(s(&["-threads", "2", "-preset", "p4", "-profile:v", "high", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-maxrate", &k, "-bufsize", &buf]));
     } else {
         let threads = crate::streams::engine::encode_threads("x264").to_string();
         a.extend(s(&["-c:v", "libx264", "-threads", &threads, "-preset", "superfast", "-crf", "20", "-maxrate", &k, "-bufsize", &buf]));
@@ -549,8 +537,10 @@ fn writer(mut w: impl Write + Send + 'static, rx: mpsc::Receiver<Arc<Vec<u8>>>, 
     });
 }
 
-/// Encode la source vers le relais tant qu'une appli lit.
-/// Rend comment il s'est terminé, et s'il encodait avec NVENC une source entrelacée ou non.
+/// Encode la source vers le relais tant qu'une appli lit, avec NVENC si `nvenc_for` le permet et
+/// qu'un GPU NVIDIA prend ce travail (son rôle, sa charge).
+/// Rend comment il s'est terminé, le GPU NVENC (son pci) s'il y en avait un, et si la source est
+/// entrelacée.
 fn encode(
     app: &crate::state::Shared,
     key: &str,
@@ -559,19 +549,26 @@ fn encode(
     nvenc_for: &dyn Fn(bool) -> bool,
     stop: &AtomicBool,
     set: Setter,
-) -> (End, bool, bool) {
+) -> (End, Option<String>, bool) {
+    use crate::hardware::gpu_tasks::{lease, Work};
     let mut r = match open(app, key) {
         Ok(r) => r,
-        Err(e) => return (End::Failed(e), false, false),
+        Err(e) => return (End::Failed(e), None, false),
     };
     let v = r.video;
-    let nvenc = nvenc_for(v.interlaced);
-    let with = |end: End| (end, nvenc, v.interlaced);
-    let args = encoder_args(&v, r.channels, nvenc, fanout.main.internal, fanout.proxy.internal, ts_offset);
+    let gpu = if nvenc_for(v.interlaced) { lease(Work::Encode, Some("h264"), Some("nvenc"), "relay", &r.label) } else { None };
+    let nvenc = gpu.is_some();
+    let pci = gpu.as_ref().map(|l| l.pick.pci.clone());
+    let with = |end: End| (end, pci.clone(), v.interlaced);
+    let args = encoder_args(&v, r.channels, gpu.as_ref().map(|l| l.pick.index), fanout.main.internal, fanout.proxy.internal, ts_offset);
     let mut p = match ffmpeg::spawn_niced(&args, true, false, ffmpeg::Fd3::Write, ENCODER_NICE) {
         Ok(p) => p,
         Err(e) => return with(End::Failed(e)),
     };
+    if let Some(l) = &gpu {
+        l.pid(p.child.id());
+        l.detail(Some("h264"), Some(&format_name(&v)), Some(VIDEO_KBPS));
+    }
     let (Some(stdin), Some(fd3)) = (p.child.stdin.take(), p.fd3.take()) else {
         p.stop();
         return with(End::Failed("no encoder input".into()));
@@ -584,6 +581,7 @@ fn encode(
     );
     set(&|s| {
         s.encoder = Some(if nvenc { "nvenc" } else { "x264" });
+        s.gpu = pci.clone();
         s.format = Some(format_name(&v));
     });
     let broken = Arc::new(AtomicBool::new(false));
@@ -592,7 +590,7 @@ fn encode(
     let (atx, arx) = mpsc::sync_channel::<Arc<Vec<u8>>>(250);
     writer(stdin, vrx, broken.clone());
     writer(fd3, arx, broken.clone());
-    let end = pump(app, key, &mut r, fanout, &mut p, &vtx, &atx, &broken, stop, set);
+    let end = pump(app, key, &mut r, fanout, &mut p, &vtx, &atx, &broken, stop, gpu.as_ref(), set);
     drop(vtx);
     drop(atx);
     p.stop();
@@ -612,6 +610,7 @@ fn pump(
     atx: &mpsc::SyncSender<Arc<Vec<u8>>>,
     broken: &AtomicBool,
     stop: &AtomicBool,
+    gpu: Option<&crate::hardware::gpu_tasks::Lease>,
     set: Setter,
 ) -> End {
     let v = r.video;
@@ -664,6 +663,11 @@ fn pump(
         // Deux fois par seconde : les lecteurs, les flux recréés (une autre forme, la source revenue).
         if checked.elapsed() >= Duration::from_millis(500) {
             checked = Instant::now();
+            // Son GPU n'encode plus (son rôle a changé) : l'encodage repart sur un autre.
+            if gpu.is_some_and(|l| l.stale()) {
+                tracing::info!("relay of {key}: its GPU no longer encodes, started again");
+                return End::FormatChanged;
+            }
             let clients = fanout.clients();
             if clients > 0 {
                 last_client = Instant::now();
@@ -851,7 +855,7 @@ mod tests {
 
     #[test]
     fn the_encoder_keeps_the_source_as_it_is() {
-        let a = encoder_args(&video(true), 4, false, 40000, 40002, 1.0).join(" ");
+        let a = encoder_args(&video(true), 4, None, 40000, 40002, 1.0).join(" ");
         assert!(a.starts_with("-probesize 32 -analyzeduration 0 -thread_queue_size 64 -f v210 -video_size 1920x1080 -framerate 25/1 -i pipe:0"), "{a}");
         // L'image deux fois : entrelacée telle quelle, et l'aperçu en 540p (une trame du 1080i), surveillé.
         assert!(
@@ -866,10 +870,12 @@ mod tests {
         assert!(a.contains("-flush_packets 1 udp://127.0.0.1:40000?pkt_size=1316 -map [pv] -c:v libx264 -threads 2 -preset veryfast -tune zerolatency -profile:v main -bf 0 -b:v 1200k"), "{a}");
         // L'aperçu : les mêmes images clés, ses pistes à 128k.
         assert!(a.ends_with("-g 25 -keyint_min 25 -sc_threshold 0 -bsf:v dump_extra=freq=keyframe -map [b0] -map [b1] -c:a aac -b:a 128k -ar 48000 -avoid_negative_ts disabled -output_ts_offset 1.000 -f mpegts -muxdelay 0 -flush_packets 1 udp://127.0.0.1:40002?pkt_size=1316"), "{a}");
-        let n = encoder_args(&video(false), 2, true, 40000, 40002, 1.0).join(" ");
+        let n = encoder_args(&video(false), 2, Some(None), 40000, 40002, 1.0).join(" ");
         assert!(n.contains("[m]format=yuv420p[mv]") && n.contains("-map [mv] -c:v h264_nvenc -threads 2 -preset p4") && !n.contains("ildct"), "{n}");
+        let n = encoder_args(&video(false), 2, Some(Some(1)), 40000, 40002, 1.0).join(" ");
+        assert!(n.contains("-c:v h264_nvenc -gpu 1 -threads 2"), "{n}");
         // Un seul canal : une piste, sans répartition.
-        let m = encoder_args(&video(false), 1, false, 40000, 40002, 1.0).join(" ");
+        let m = encoder_args(&video(false), 1, None, 40000, 40002, 1.0).join(" ");
         assert!(m.contains("[1:a]asplit=2[a0][h];[h]silencedetect=n=-60dB:d=2[b0]") && !m.contains("pan="), "{m}");
     }
 

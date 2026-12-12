@@ -489,21 +489,6 @@ impl StreamsConfig {
     }
 }
 
-/// L'encodeur du GPU, cherché une fois : `nvenc`, ou `vaapi` et son nœud de rendu.
-static GPU: std::sync::OnceLock<Option<(String, Option<String>)>> = std::sync::OnceLock::new();
-
-pub(crate) fn gpu_encoder() -> Option<(String, Option<String>)> {
-    GPU.get_or_init(|| {
-        let gpus = crate::hardware::gpu::detect();
-        let h264 = |g: &&crate::hardware::gpu::Gpu| g.ready && g.encode.iter().any(|c| c == "h264");
-        if let Some(_g) = gpus.iter().filter(h264).find(|g| g.api == Some("nvenc")) {
-            return Some(("nvenc".to_string(), None));
-        }
-        gpus.iter().filter(h264).find(|g| g.api == Some("vaapi")).map(|g| ("vaapi".to_string(), g.render_node.clone()))
-    })
-    .clone()
-}
-
 /// Tient les flux réseau en accord avec leurs réglages (bloquant).
 pub fn reconcile(s: &crate::state::AppState) {
     // yt-dlp (directs YouTube) gardé à jour, une fois lancé pour toute la vie du Core.
@@ -557,8 +542,6 @@ pub fn reconcile(s: &crate::state::AppState) {
         Some(Err(e)) => Err(e.clone()),
         None => Err("not opened yet".to_string()),
     };
-    // Le GPU (cherché une fois) : il décode les entrées et encode les sorties.
-    let needs_gpu = cfg.inputs.iter().any(|i| i.enabled) || cfg.outputs.iter().any(|o| o.enabled && matches!(o.encoder.as_str(), "auto" | "vaapi"));
     let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
     let env = mxl.map(|mxl| engine::Env {
         mxl,
@@ -566,7 +549,6 @@ pub fn reconcile(s: &crate::state::AppState) {
         sounds: hw.received_sounds(),
         hls_dir: s.data_dir.join("streams").join("hls"),
         live: s.streams.live.clone(),
-        gpu: if needs_gpu { gpu_encoder() } else { None },
     });
     s.streams.reconcile(&cfg, env);
 }

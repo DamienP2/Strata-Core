@@ -245,6 +245,8 @@ pub fn spawn_niced(args: &[String], stdin: bool, stdout: bool, fd3: Fd3, nice: i
     let mut cmd = Command::new(program());
     cmd.args(["-hide_banner", "-nostdin", "-nostats", "-loglevel", "level+info", "-progress", "pipe:2", "-stats_period", "1"]);
     cmd.args(args);
+    // Les numéros des GPU NVIDIA (`-gpu`, `-hwaccel_device`) dans l'ordre PCI, celui de nvidia-smi.
+    cmd.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
     cmd.stdin(if stdin { Stdio::piped() } else { Stdio::null() });
     cmd.stdout(if stdout { Stdio::piped() } else { Stdio::null() });
     cmd.stderr(Stdio::piped());

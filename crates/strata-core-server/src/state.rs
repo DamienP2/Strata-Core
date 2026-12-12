@@ -101,6 +101,8 @@ impl AppState {
     pub fn new(data_dir: PathBuf) -> Shared {
         let config = ServerConfig::load(&data_dir);
         let features = crate::features::Features::load(&data_dir);
+        // Le rôle des GPU et la répartition du travail du Core.
+        crate::hardware::gpu_tasks::init(&data_dir);
         Arc::new(AppState {
             st2110_at_boot: features.on(crate::features::ST2110),
             auth: Arc::new(Auth::load(&data_dir)),

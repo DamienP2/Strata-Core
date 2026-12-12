@@ -228,25 +228,29 @@ fn program(p: &Process) -> String {
 
 fn add_gpu(a: &mut Option<ProcUse>, b: Option<&ProcUse>) {
     if let Some(b) = b {
-        let a = a.get_or_insert_with(ProcUse::default);
-        a.gpu += b.gpu;
-        a.encoder += b.encoder;
-        a.decoder += b.decoder;
-        a.memory += b.memory;
+        a.get_or_insert_with(ProcUse::default).add(b);
     }
 }
 
-/// Ce que chaque processus prend des GPU, relevé par `gpu_watch` (vieux de plus de 15 s : rien).
-static GPU_PROCS: Mutex<Option<(Instant, HashMap<u32, ProcUse>)>> = Mutex::new(None);
-
+/// Ce que chaque processus prend des GPU (tous additionnés), relevé par le fil `gpu-procs`.
 fn gpu_procs() -> HashMap<u32, ProcUse> {
-    GPU_PROCS
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-        .filter(|(at, _)| at.elapsed() < Duration::from_secs(15))
-        .map(|(_, m)| m.clone())
-        .unwrap_or_default()
+    crate::hardware::gpu::sum(crate::hardware::gpu::processes().into_values())
+}
+
+/// À qui est un processus suivi : le Core ou une appli, sa tâche (`STRATA_TASK`), son programme.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Owner {
+    /// `core` ou l'id de l'appli.
+    pub app: String,
+    pub task: Option<String>,
+    pub program: String,
+}
+
+/// Les processus du Core et des applis au dernier relevé (la page GPU dit qui y travaille).
+static OWNERS: Mutex<Option<HashMap<u32, Owner>>> = Mutex::new(None);
+
+pub fn owners() -> HashMap<u32, Owner> {
+    OWNERS.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_default()
 }
 
 fn round2(v: f32) -> f32 {
@@ -323,6 +327,16 @@ impl Resources {
             }
         }
         let tasks = &inner.tasks;
+        let owners: HashMap<u32, Owner> = trees
+            .iter()
+            .flat_map(|(id, pids)| {
+                pids.iter().filter_map(|pid| {
+                    let p = sys.process(*pid)?;
+                    Some((pid.as_u32(), Owner { app: id.clone(), task: tasks.get(pid).and_then(|(_, t)| t.clone()), program: program(p) }))
+                })
+            })
+            .collect();
+        *OWNERS.lock().unwrap_or_else(|p| p.into_inner()) = Some(owners);
         // Des processus, regroupés (même tâche, ou même programme sans tâche) et additionnés.
         let summarize = |id: String, pids: &mut dyn Iterator<Item = Pid>| -> Use {
             let mut u = Use { id, ..Use::default() };
@@ -506,9 +520,23 @@ pub fn start(s: &Shared) {
             if weak.strong_count() == 0 {
                 return;
             }
-            let m = crate::hardware::gpu::processes();
-            *GPU_PROCS.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), m));
+            crate::hardware::gpu::watch_processes();
             std::thread::sleep(Duration::from_secs(4));
+        })
+        .ok();
+    // La charge de chaque GPU, toutes les 2 s (ses 60 dernières secondes) ; sans GPU, revu toutes
+    // les 30 s.
+    let weak: Weak<AppState> = Arc::downgrade(s);
+    std::thread::Builder::new()
+        .name("gpu-usage".into())
+        .spawn(move || loop {
+            if weak.strong_count() == 0 {
+                return;
+            }
+            let n = crate::hardware::gpu::sample();
+            // Les baux des plugins et la file d'attente : revus à chaque relevé.
+            crate::hardware::gpu_queue::tick();
+            std::thread::sleep(if n == 0 { Duration::from_secs(30) } else { crate::hardware::gpu::EVERY });
         })
         .ok();
 }
