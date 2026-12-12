@@ -1,6 +1,9 @@
 // Les textes français de l'interface du Core (ceux de @strata/ui sont dans le paquet).
 export const fr: Record<string, string> = {
   'Profiles': 'Profils',
+  'Display error': 'Erreur d’affichage',
+  Account: 'Compte',
+  Local: 'Local',
   'Restart the Core to apply the changes.': 'Redémarrez le Core pour appliquer les changements.',
   'Restart to apply the changes: {apps}': 'À redémarrer pour appliquer les changements : {apps}',
   'changed elsewhere': 'modifié ailleurs',

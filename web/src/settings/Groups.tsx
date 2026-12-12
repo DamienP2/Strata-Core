@@ -170,7 +170,10 @@ function GroupDetail({ group, users, reload, res, onDirty }: { group: GroupInfo;
     },
     write: (b) => api('PATCH', `/api/groups/${group.id}`, { name: b.name.trim(), directory: b.directory }, { rev: res.rev() }),
   });
-  useEffect(() => onDirty(d.dirty), [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Un bloc : une valeur rendue serait prise pour le nettoyage de l'effet (et appelée au changement de compte).
+  useEffect(() => {
+    onDirty(d.dirty);
+  }, [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const { name, directory } = d.view ?? base;
   const members = users.filter((u) => u.groups.includes(group.id));
   const removeMember = async (u: PublicUser) => {
@@ -332,7 +335,18 @@ export function Groups() {
               ))}
             </nav>
           </Tile>
-          {group && <GroupDetail key={group.id} group={group} users={users} reload={reload} res={groupsRes} onDirty={(v) => (dirty.current = v)} />}
+          {group && (
+            <GroupDetail
+              key={group.id}
+              group={group}
+              users={users}
+              reload={reload}
+              res={groupsRes}
+              onDirty={(v) => {
+                dirty.current = v;
+              }}
+            />
+          )}
         </div>
       )}
       {creating && (

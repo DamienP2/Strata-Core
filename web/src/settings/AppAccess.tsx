@@ -3,31 +3,18 @@
 // - Droits : les groupes du Core à gauche, avec l'accès à l'appli à côté de leur nom ; les droits du
 //   groupe choisi à droite (ceux que l'appli déclare, par rubrique ; l'accès d'une rubrique est son
 //   interrupteur, ou implicite quand il n'y en a qu'une).
-// - Accès : pour toute l'appli, les sources qu'elle voit (les mêmes pour tous ceux qui y ont accès),
-//   les destinations du Core qu'elle pilote, les serveurs de stockage où elle envoie ; un onglet du
-//   bas de page pour chacun.
+// - Accès : les destinations du Core qu'elle pilote, les serveurs de stockage où elle envoie ; un
+//   onglet du bas de page pour chacun. Toutes les applis voient toutes les sources.
 import { plainName } from '../icons';
 import { useMemo, useState } from 'react';
 import { Cable, Cast, Copy, HardDrive, Lock, Radio, Search, Users, Waves } from 'lucide-react';
 import { Card, Dropdown, Empty, Switch, t, tc, toast } from '@strata/ui';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
-import { useResource } from '../resource';
 import { navigate } from '../router';
-import { SourceLogo } from './SourceIdentity';
 import type { AppConf, ConfView, RightDecl } from './AppSettings';
 
 type Reload = () => Promise<ConfView | void>;
-
-/** Le type d'une source : l'en-tête de son groupe. */
-function sourceType(kind: string, key: string): string {
-  if (key.startsWith('aes67/')) return t('Sound');
-  return ({ sdi: 'SDI', '2110': 'ST 2110', ndi: 'NDI', stream: tc('kind', 'Stream'), pattern: t('Test pattern'), audio: t('Sound'), mxl: 'MXL' } as Record<string, string>)[kind] ?? kind;
-}
-const typeRank = (label: string) => {
-  const i = ['SDI', 'ST 2110', 'NDI', tc('kind', 'Stream'), t('Test pattern'), t('Sound'), 'MXL'].indexOf(label);
-  return i < 0 ? 99 : i;
-};
 
 /**
  * Les réglages de l'appli, changés aussitôt : relus, changés, envoyés. Le changement se voit tout de
@@ -246,14 +233,7 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
 
 // ---------- Accès ----------
 
-/** Les sources permises ; vide : toutes ; `['-']` : aucune. */
-interface Quota {
-  allowed: string[];
-}
-const NONE = '-';
-const noQuota: Quota = { allowed: [] };
-
-/** Les onglets du bas : Sources, Destinations, Stockage. */
+/** Les onglets du bas : Destinations, Stockage. */
 function BottomTabs({ items, value, onChange }: { items: { id: string; label: string; n?: number }[]; value: string; onChange: (v: string) => void }) {
   return (
     <nav className="core-bottom-tabs" aria-label={t('Access')}>
@@ -273,94 +253,6 @@ function SearchBox({ q, setQ }: { q: string; setQ: (v: string) => void }) {
       <Search size={14} />
       <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
     </label>
-  );
-}
-
-/** Les sources de l'appli (les mêmes pour tous ceux qui y ont accès), rangées par type. */
-function SourcesPane({ id, appName, sources }: { id: string; appName: string; sources: ConfView['sources'] }) {
-  const res = useResource<{ quotas: Record<string, Quota> }>('/api/sources/quotas', 'sources', { quiet: true });
-  const [over, setOver] = useState<Quota | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [q, setQ] = useState('');
-  const base = res.data ? { allowed: res.data.quotas[id]?.allowed ?? [] } : null;
-  const cur = over ?? base;
-  if (!cur) return null;
-  const write = async (fn: (x: Quota) => Quota) => {
-    setOver(fn(cur));
-    setBusy(true);
-    try {
-      const fresh = await res.reload();
-      await api('PUT', '/api/sources/quotas', { app: id, ...fn({ ...noQuota, allowed: fresh?.quotas[id]?.allowed ?? [] }) });
-      await res.reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-      await res.reload().catch(() => {});
-    }
-    setOver(null);
-    setBusy(false);
-  };
-  const all = cur.allowed.length === 0;
-  const has = (k: string) => all || cur.allowed.includes(k);
-  const toggle = (k: string, on: boolean) =>
-    void write((x) => {
-      const now = x.allowed.length === 0 ? sources.map((s) => s.key) : x.allowed.filter((y) => y !== NONE);
-      const next = on ? [...new Set([...now, k])] : now.filter((y) => y !== k);
-      return { ...x, allowed: sources.every((s) => next.includes(s.key)) ? [] : next.length ? next : [NONE] };
-    });
-  const typed = sources.map((s) => ({ ...s, type: sourceType(s.kind, s.key) }));
-  const types = [...new Set(typed.map((s) => s.type))].sort((a, b) => typeRank(a) - typeRank(b) || a.localeCompare(b));
-  const needle = q.trim().toLowerCase();
-  const rows = typed.filter((s) => !needle || s.label.toLowerCase().includes(needle) || s.type.toLowerCase().includes(needle));
-  return (
-    <>
-      <div className="acc-bar">
-        <SearchBox q={q} setQ={setQ} />
-      </div>
-      {sources.length === 0 ? (
-        <Empty text={t('No source on this server yet.')} />
-      ) : (
-        <div className="acc-wrap">
-          <table className="acc-tbl">
-            <thead>
-              <tr>
-                <th>{t('Source')}</th>
-                <th>{appName}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="all">
-                <td>{tc('fem', 'All')}</td>
-                <td>
-                  <Switch checked={all} disabled={busy} onChange={(on) => void write((x) => ({ ...x, allowed: on ? [] : [NONE] }))} />
-                </td>
-              </tr>
-              {types
-                .filter((ty) => rows.some((s) => s.type === ty))
-                .map((ty) => [
-                  <tr key={`g-${ty}`} className="grp">
-                    <td colSpan={2}>{ty}</td>
-                  </tr>,
-                  ...rows
-                    .filter((s) => s.type === ty)
-                    .map((s) => (
-                      <tr key={s.key}>
-                        <td>
-                          <span className="acc-srcname">
-                            <SourceLogo s={{ label: s.label }} size={28} />
-                            <b>{s.label}</b>
-                          </span>
-                        </td>
-                        <td>
-                          <Switch checked={has(s.key)} disabled={busy} onChange={(on) => toggle(s.key, on)} />
-                        </td>
-                      </tr>
-                    )),
-                ])}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </>
   );
 }
 
@@ -487,9 +379,8 @@ function StorePane({ appName, view, conf, busy, apply }: { appName: string; view
 }
 
 /** Les sous-onglets de l'accès : ceux de ce que l'appli déclare. */
-export function accessTabs(m: ConfView['manifest']): { id: 'sources' | 'dest' | 'store'; label: string }[] {
+export function accessTabs(m: ConfView['manifest']): { id: 'dest' | 'store'; label: string }[] {
   return [
-    ...(m.scopes?.sources || m.scopes?.app_sources ? [{ id: 'sources' as const, label: t('Sources') }] : []),
     ...(m.outputs ? [{ id: 'dest' as const, label: t('Destinations') }] : []),
     ...(m.sends ? [{ id: 'store' as const, label: t('Storage') }] : []),
   ];
@@ -503,7 +394,6 @@ export function AccessTab({ id, appName, view, reload }: { id: string; appName: 
   if (!sub) return null;
   return (
     <>
-      {sub === 'sources' && <SourcesPane id={id} appName={appName} sources={view.sources} />}
       {sub === 'dest' && <DestsPane id={id} appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
       {sub === 'store' && <StorePane appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
       {subs.length > 1 && <BottomTabs items={subs} value={sub} onChange={setSub} />}

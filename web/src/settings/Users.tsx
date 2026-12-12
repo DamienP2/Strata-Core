@@ -1,8 +1,9 @@
-// Réglages › Personnes › Utilisateurs : les comptes en liste à gauche ; à droite, en cartes, le compte
-// choisi (son nom, son mot de passe, l'activer ou le supprimer), son rôle et ses groupes. Un compte se
-// crée avec ses groupes.
+// Réglages › Personnes › Utilisateurs : les comptes en liste à gauche ; à droite le compte choisi, en
+// rubriques comme les profils (Compte, Sécurité, Groupes), et ses actions (le désactiver, le supprimer).
+// Un compte se crée avec ses groupes.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, KeyRound, Search, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, Users as UsersIcon, UsersRound } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Check, KeyRound, Search, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, UsersRound } from 'lucide-react';
 import { Badge, Dot, Empty, Field, FieldGrid, Modal, SaveBar, Switch, confirmDialog, initial, promptDialog, t, tn, toast } from '@strata/ui';
 import { api, useApp, type PublicUser } from '../api';
 import { friendly } from '../errors';
@@ -10,7 +11,6 @@ import { useDraft } from '../draft';
 import { useResource, type Resource } from '../resource';
 import { navigate } from '../router';
 import { PeopleHero, useGroups, type GroupInfo } from './Groups';
-import { Tile } from './Bento';
 
 /** Les groupes à cocher : une tuile par groupe, cochée s'il en est. */
 export function GroupPicker({ groups, value, onChange, disabled }: { groups: GroupInfo[]; value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
@@ -131,7 +131,25 @@ function NewUser({ groups, onClose, onCreated }: { groups: GroupInfo[]; onClose:
   );
 }
 
-/** Les cartes du compte choisi : ce qui se règle d'un coup (nom, rôle, groupes), et ses actions. */
+/** Une ligne d'une rubrique : le libellé, le réglage à droite (comme les profils et les droits). */
+const line = (label: ReactNode, control: ReactNode, key?: string) => (
+  <div key={key ?? String(label)} className="acc-line acc-ctl">
+    <span>{label}</span>
+    <div>{control}</div>
+  </div>
+);
+const rubric = (title: string, lines: ReactNode, right?: ReactNode) => (
+  <div className="acc-rubric">
+    <div className="acc-rubric-head">
+      <b>{title}</b>
+      <span className="st-spacer" />
+      {right}
+    </div>
+    {lines}
+  </div>
+);
+
+/** Le compte choisi : ce qui s'enregistre d'un coup (nom, rôle, groupes), et ses actions. */
 function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; self: boolean; groups: GroupInfo[]; res: Resource<{ users: PublicUser[] }>; onDirty: (d: boolean) => void }) {
   type Form = { displayName: string; admin: boolean; groups: string[] };
   const formOf = (u: PublicUser): Form => ({ displayName: u.displayName, admin: u.admin, groups: [...u.groups].sort() });
@@ -145,10 +163,11 @@ function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; se
     // Les groupes d'un compte de l'annuaire viennent de l'annuaire, à chaque connexion.
     write: (b) => api('PATCH', `/api/users/${user.id}`, user.sso ? { displayName: b.displayName, admin: b.admin } : b, { rev: res.rev() }),
   });
-  useEffect(() => onDirty(d.dirty), [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Un bloc : une valeur rendue serait prise pour le nettoyage de l'effet (et appelée au changement de compte).
+  useEffect(() => {
+    onDirty(d.dirty);
+  }, [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   const { displayName, admin, groups: mine } = d.view ?? base;
-  const setDisplayName = (v: string) => d.set({ displayName: v });
-  const setAdmin = (v: boolean) => d.set({ admin: v });
   const setMine = (v: string[]) => d.set({ groups: [...v].sort() });
   const reload = async () => void (await res.reload().catch(() => {}));
   const setDisabled = async (disabled: boolean) => {
@@ -179,56 +198,77 @@ function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; se
     }
   };
   return (
-    <>
-      <Tile
-        icon={<span className="ppl-av sm">{initial(user.displayName)}</span>}
-        title={
-          <>
-            {user.displayName}
-            {self && <small className="ppl-you"> · {t('you')}</small>}
-          </>
-        }
-        span={2}
-        className="ppl-id"
-        right={
-          <>
-            {!user.sso && (
+    <section className="acc-detail">
+      <header className="acc-head">
+        <h2>
+          {user.displayName}
+          {self && <small className="ppl-you"> · {t('you')}</small>}
+        </h2>
+        {user.disabled && (
+          <span className="ppl-state">
+            <Dot />
+            {t('Disabled')}
+          </span>
+        )}
+        <span className="st-spacer" />
+        {user.disabled ? (
+          <button type="button" className="st-btn small" onClick={() => void setDisabled(false)}>
+            <UserCheck size={13} /> {t('Enable')}
+          </button>
+        ) : (
+          <button type="button" className="st-btn small" disabled={self} title={self ? t('You cannot disable your own account') : undefined} onClick={() => void setDisabled(true)}>
+            <UserX size={13} /> {t('Disable')}
+          </button>
+        )}
+        <button type="button" className="st-btn small" disabled={self} onClick={() => void remove()}>
+          <Trash2 size={13} /> {t('Delete')}
+        </button>
+      </header>
+      <div className="acc-rubrics">
+        {rubric(t('Account'), [
+          line(t('Display name'), <input value={displayName} aria-label={t('Display name')} onChange={(e) => d.set({ displayName: e.target.value })} />),
+          line(t('User name'), <span className="st-mono st-muted">{user.username}</span>),
+          line(t('Sign-in'), <span className="core-prof-pill">{user.sso ? t('Directory') : t('Local')}</span>),
+        ])}
+        {rubric(t('Security'), [
+          line(
+            t('Administrator'),
+            <Switch checked={admin} disabled={self} title={self ? t('You cannot take away your own admin rights') : undefined} onChange={(v) => d.set({ admin: v })} />,
+          ),
+          !user.sso &&
+            line(
+              t('Password'),
               <button type="button" className="st-btn small" onClick={() => void changePassword()}>
-                <KeyRound size={14} /> {t('Password')}
-              </button>
-            )}
-            {user.disabled ? (
-              <button type="button" className="st-btn small" onClick={() => void setDisabled(false)}>
-                <UserCheck size={14} /> {t('Enable')}
-              </button>
-            ) : (
-              <button type="button" className="st-btn small" disabled={self} title={self ? t('You cannot disable your own account') : undefined} onClick={() => void setDisabled(true)}>
-                <UserX size={14} /> {t('Disable')}
-              </button>
-            )}
-            <button type="button" className="st-icon-btn ghost small ppl-del" disabled={self} title={t('Delete the account')} aria-label={t('Delete the account')} onClick={() => void remove()}>
-              <Trash2 size={15} />
-            </button>
-          </>
-        }
-      >
-        <div className="ppl-two">
-          <Field label={t('Display name')}>
-            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-          </Field>
-          <Field label={t('User name')}>
-            <input className="st-mono" value={user.username} readOnly />
-          </Field>
-        </div>
-      </Tile>
-      <Tile icon={<ShieldCheck size={15} />} title={t('Role')}>
-        <Switch checked={admin} disabled={self} title={self ? t('You cannot take away your own admin rights') : undefined} onChange={setAdmin} label={t('Server administrator')} />
-      </Tile>
-      <Tile icon={<UsersIcon size={15} />} title={t('Groups')} span={3} right={<Badge>{mine.length}</Badge>}>
-        <GroupPicker groups={groups} value={mine} onChange={setMine} disabled={user.sso} />
-      </Tile>
+                <KeyRound size={13} /> {t('Change')}
+              </button>,
+            ),
+        ])}
+        {rubric(
+          t('Groups'),
+          groups.length ? (
+            groups.map((g) => {
+              const on = mine.includes(g.id);
+              return (
+                <label key={g.id} className="acc-line" title={user.sso ? t('The groups of a directory account come from the directory, at each sign-in.') : undefined}>
+                  <span>{g.name}</span>
+                  <Switch checked={on} disabled={user.sso} onChange={(v) => setMine(v ? [...mine, g.id] : mine.filter((x) => x !== g.id))} />
+                </label>
+              );
+            })
+          ) : (
+            line(
+              <span className="st-muted">{t('No group yet')}</span>,
+              <button type="button" className="st-btn small" onClick={() => navigate('/reglages/groupes')}>
+                <UsersRound size={13} /> {t('Groups')}
+              </button>,
+              'none',
+            )
+          ),
+          <Badge>{mine.length}</Badge>,
+        )}
+      </div>
       <SaveBar {...d.bar} />
-    </>
+    </section>
   );
 }
 
@@ -265,34 +305,46 @@ export function Users() {
   return (
     <>
       <PeopleHero users={users.length} groups={groups?.length} actions={newUser} />
-      <div className="core-bento ppl-bento tall">
-        <Tile icon={<UsersIcon size={15} />} title={t('Users')} className="ppl-list-tile">
-          <label className="st-search ppl-search">
+      <div className="acc">
+        <nav className="acc-groups" aria-label={t('Users')}>
+          <label className="st-search acc-search">
             <Search size={14} />
             <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
           </label>
-          <nav className="ppl-list" aria-label={t('Users')}>
-            {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nobody matches.')}</div>}
-            {shown.map((u) => (
-              <div key={u.id} role="button" tabIndex={0} className={`ppl-row${u.id === user?.id ? ' on' : ''}${u.disabled ? ' off' : ''}`} onClick={() => u.id !== user?.id && void pick(u.id)} onKeyDown={(e) => e.key === 'Enter' && u.id !== user?.id && void pick(u.id)}>
-                <span className="ppl-av">{initial(u.displayName)}</span>
-                <span className="ppl-txt">
-                  <b>{u.displayName}</b>
-                  <small>{u.groupNames.join(' · ') || u.username}</small>
-                </span>
-                <span className="ppl-badges">
-                  <UserBadges u={u} />
-                </span>
-              </div>
-            ))}
-          </nav>
-        </Tile>
+          {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nobody matches.')}</div>}
+          {shown.map((u) => (
+            <div
+              key={u.id}
+              role="button"
+              tabIndex={0}
+              className={`acc-group${u.id === user?.id ? ' on' : ''}${u.disabled ? ' noacc' : ''}`}
+              onClick={() => u.id !== user?.id && void pick(u.id)}
+              onKeyDown={(e) => e.key === 'Enter' && u.id !== user?.id && void pick(u.id)}
+            >
+              <span className="acc-group-av">{initial(u.displayName)}</span>
+              <span className="acc-group-txt">
+                <b>{u.displayName}</b>
+                <small>{u.groupNames.join(' · ') || u.username}</small>
+              </span>
+              <span className="ppl-badges">
+                <UserBadges u={u} />
+              </span>
+            </div>
+          ))}
+        </nav>
         {user ? (
-          <UserDetail key={user.id} user={user} self={user.id === me?.id} groups={groups ?? []} res={res} onDirty={(v) => (dirty.current = v)} />
+          <UserDetail
+            key={user.id}
+            user={user}
+            self={user.id === me?.id}
+            groups={groups ?? []}
+            res={res}
+            onDirty={(v) => {
+              dirty.current = v;
+            }}
+          />
         ) : (
-          <Tile title={t('Users')} span={3}>
-            <Empty icon={UsersRound} text={t('No user')} />
-          </Tile>
+          <Empty icon={UsersRound} text={t('No user')} />
         )}
       </div>
       {creating && (

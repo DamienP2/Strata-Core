@@ -9,6 +9,7 @@ import { HeroTabs } from './PageHero';
 import { navigate } from '../router';
 import { Library, useApps, usePluginUpdates } from './Library';
 import { AppScope } from './AppScope';
+import { PageGuard } from './PageGuard';
 import { appIcon, plainName } from '../icons';
 import { Directory } from './Directory';
 import { Groups } from './Groups';
@@ -231,7 +232,9 @@ export function Settings({ path }: { path: string }) {
     <SidePage nav={nav} className="core-settings">
       {redirect && <Redirect to={redirect} />}
       <HeroTabs.Provider value={tabs}>
-        <Suspense fallback={null}>{page}</Suspense>
+        <PageGuard key={path}>
+          <Suspense fallback={null}>{page}</Suspense>
+        </PageGuard>
       </HeroTabs.Provider>
     </SidePage>
   );
