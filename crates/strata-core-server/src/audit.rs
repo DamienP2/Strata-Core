@@ -394,6 +394,7 @@ const FILES: &[(&str, &[&str])] = &[
     ("/api/cluster/rooms", &["stations.json"]),
     ("/api/cluster", &["cluster.json"]),
     ("/api/apps", &["apps.json", "app-config.json"]),
+    ("/api/control", &["app-control.json"]),
     ("/api/guard", &["guard.json"]),
     ("/api/hardware", &["hardware.json", "nmos.json", "gpus.json"]),
     ("/api/sources", &["source-meta.json", "source-quotas.json"]),
@@ -441,6 +442,8 @@ fn not_an_action(path: &str) -> bool {
         ]
         .iter()
         .any(|p| under(path, p))
+        // Une appli qui dit que son état a changé.
+        || (path.starts_with("/api/control/") && path.ends_with("/changed"))
 }
 
 /// Ce que fait une adresse, quand ce n'est pas seulement créer, changer ou supprimer.
@@ -453,6 +456,7 @@ const VERBS: &[(&str, &str, &str)] = &[
     ("DELETE", "/api/apps/*", "Uninstalled"),
     ("POST", "/api/apps/*/destinations/*/start", "Started"),
     ("POST", "/api/apps/*/destinations/*/stop", "Stopped"),
+    ("POST", "/api/control/*/key", "Made a new API key"),
     ("POST", "/api/updates/core", "Updated the Core"),
     ("POST", "/api/updates/core/upload", "Updated the Core"),
     ("POST", "/api/backups", "Made a backup"),

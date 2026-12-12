@@ -13,7 +13,8 @@ import type { Job } from './Install';
 import { RightsPage } from './AppAccess';
 import { PageHero } from './PageHero';
 import { PageGuard } from './PageGuard';
-import { AppFramePage, OwnSectionPage, StoragePageOfApp, ownSections, useConf, useOwnSettings } from './AppSettings';
+import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
+import { ApiTab, ControlTab, hasApi, hasControl, useControl } from './AppControl';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -30,8 +31,12 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const { view, error: confError, reload: reloadConf } = useConf(app.id);
   const declared = !!view?.manifest.settings && app.active && app.run.answers;
   const { doc, error, setDoc } = useOwnSettings(app.id, declared);
-  const own = ownSections(doc);
   const m = view?.manifest;
+  const fields = fieldSections(doc);
+  const pages = pageSections(doc);
+  const ctl = hasControl(m?.control);
+  const apiOn = hasApi(m?.api);
+  const control = useControl(app.id, ctl || apiOn);
   const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends);
   const to = (s: string) => {
     remember(`app.${app.id}`, s);
@@ -42,14 +47,18 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     { id: '', label: t('Overview') },
     { id: 'droits', label: t('Rights') },
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
-    ...own.map((x) => ({ id: x.id, label: x.name })),
+    ...(fields.length ? [{ id: 'reglages', label: t('Settings') }] : []),
+    ...pages.map((x) => ({ id: x.id, label: x.name })),
+    ...(ctl ? [{ id: 'controle', label: t('Control') }] : []),
+    ...(apiOn ? [{ id: 'api', label: 'API' }] : []),
   ];
   // Un lien gardé vers une section rangée ailleurs depuis (Rédaction) : l'aperçu ; vers l'ancien
   // onglet Accès : Stockage (ses envois y sont), sinon l'aperçu.
   const lost = !!doc && !!view && section !== '' && !tabs.some((x) => x.id === section);
   useEffect(() => {
     if (section === 'acces' && view) to(hasStorage ? 'stockage' : '');
-    else if (lost) to('');
+    // Une section de champs (l'ancien onglet) : ses cartes sont dans Réglages.
+    else if (lost) to(fields.some((x) => x.id === section) ? 'reglages' : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lost, section, !!view]);
   const AIcon = appIcon(app.icon);
@@ -83,10 +92,12 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
+  else if (section === 'reglages') page = doc ? <SettingsTab id={app.id} doc={doc} setDoc={setDoc} sources={view?.sources} /> : null;
+  else if (section === 'controle') page = control.view ? <ControlTab app={app} view={control.view} apply={control.apply} reload={control.reload} /> : null;
+  else if (section === 'api') page = control.view ? <ApiTab app={app} view={control.view} apply={control.apply} reload={control.reload} /> : null;
   else {
-    const s = own.find((x) => x.id === section);
+    const s = pages.find((x) => x.id === section);
     if (s?.page) page = <AppFramePage key={s.id} url={new URL(s.page, app.url).href} title={s.name} />;
-    else if (s && doc) page = <OwnSectionPage key={s.id} id={app.id} appName={plainName(app.name)} section={s} doc={doc} setDoc={setDoc} sources={view?.sources} />;
   }
   return (
     <SidePage nav={nav} className="core-settings">

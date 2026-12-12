@@ -21,6 +21,7 @@ pub mod cli;
 pub mod cluster;
 pub mod cmd;
 pub mod config;
+pub mod control;
 pub mod dests;
 pub mod disks;
 pub mod features;

@@ -28,6 +28,7 @@ import { useDraft } from '../draft';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { navigate } from '../router';
+import type { ApiDecl, ControlDecl } from './AppControl';
 import { SendsCard } from './AppAccess';
 
 // ---------- Ce que le Core sait de l'appli ----------
@@ -49,6 +50,8 @@ interface Manifest {
   id: string;
   name: string;
   settings?: string;
+  control?: ControlDecl | null;
+  api?: ApiDecl | null;
   storage?: StorageDecl[];
   sends?: { name: string } | null;
   outputs?: { name: string } | null;
@@ -169,6 +172,11 @@ export const sectionIcon = (name?: string): ComponentType<{ size?: number }> => 
  *  celles montrées ailleurs (`place`) laissées de côté. */
 export const ownSections = (doc: SettingsDoc | null) =>
   (doc?.sections ?? []).filter((s) => !s.place && (!!s.page || (s.cards ?? []).some((c) => c.fields.some((f) => !f.space))));
+
+/** Les sections faites de champs : des cartes de l'onglet Réglages. */
+export const fieldSections = (doc: SettingsDoc | null) => ownSections(doc).filter((s) => !s.page);
+/** Les sections qui sont des éditeurs (une page de l'appli) : chacune son onglet. */
+export const pageSections = (doc: SettingsDoc | null) => ownSections(doc).filter((s) => !!s.page);
 
 /** Une section qui est une page de l'appli : elle s'y règle elle-même. */
 export function AppFramePage({ url, title }: { url: string; title: string }) {
@@ -312,7 +320,7 @@ function SetsField({ options, value, onChange, placeholder }: { options: NonNull
 }
 
 /** Un réglage tel que l'appli l'a décrit. */
-function OwnField({ f, value, onChange, sources = [] }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; sources?: SourceRef[] }) {
+export function OwnField({ f, value, onChange, sources = [] }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; sources?: SourceRef[] }) {
   switch (f.type) {
     case 'list':
       return <ListField columns={f.columns ?? []} value={Array.isArray(value) ? (value as Row[]) : []} onChange={onChange} />;
@@ -385,28 +393,40 @@ export function useEdits(id: string, doc: SettingsDoc | null, setDoc: (d: Settin
   return { edits, dirty: Object.keys(edits).length > 0, saving, error, valueOf, set, save, discard };
 }
 
-/** Une section de réglages propres à l'appli. */
-export function OwnSectionPage({ id, appName, section, doc, setDoc, sources }: { id: string; appName: string; section: SettingSection; doc: SettingsDoc; setDoc: (d: SettingsDoc) => void; sources?: SourceRef[] }) {
+/** L'onglet Réglages : les cartes de toutes ses sections faites de champs, enregistrées ensemble. */
+export function SettingsTab({ id, doc, setDoc, sources }: { id: string; doc: SettingsDoc; setDoc: (d: SettingsDoc) => void; sources?: SourceRef[] }) {
   const e = useEdits(id, doc, setDoc);
-  const Icon = sectionIcon(section.icon);
+  const cards = fieldSections(doc).flatMap((s) =>
+    s.cards.map((c, i) => ({ key: `${s.id}/${i}`, title: c.title, icon: c.icon ?? s.icon, fields: c.fields.filter((f) => !f.space) })),
+  );
+  const wide = (f: SettingField) => f.type === 'list' || f.type === 'sets' || f.type === 'sources';
   return (
     <>
-      <PageHead title={section.name} sub={section.description ?? t('Settings of {app}.', { app: appName })} />
-      {section.cards.map((c, i) => {
-        const fields = c.fields.filter((f) => !f.space);
-        if (!fields.length) return null;
-        const CIcon = c.icon ? sectionIcon(c.icon) : Icon;
-        return (
-          <Card key={i} icon={<CIcon size={16} />} title={c.title}>
-            {c.description && <p className="st-muted core-note">{c.description}</p>}
-            <FieldGrid two={fields.length > 1 && fields.length % 3 !== 0}>
-              {fields.map((f) => (
-                <OwnFieldRow key={f.key} f={f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} sources={sources} />
-              ))}
-            </FieldGrid>
-          </Card>
-        );
-      })}
+      <div className="ctl-cards">
+        {cards
+          .filter((c) => c.fields.length)
+          .map((c) => {
+            const Icon = sectionIcon(c.icon);
+            return (
+              <section key={c.key} className="ctl-card">
+                <header>
+                  <Icon size={15} />
+                  <span>{c.title}</span>
+                </header>
+                <div className="ctl-rows">
+                  {c.fields.map((f) => (
+                    <div key={f.key} className={`ctl-row${wide(f) ? ' wide' : ''}`} title={f.hint}>
+                      <span>{f.label}</span>
+                      <div className="ctl-field">
+                        <OwnField f={f.type === 'switch' ? { ...f, label: '' } : f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} sources={sources} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+      </div>
       <SaveBar dirty={e.dirty} saving={e.saving} error={e.error} onSave={() => void e.save()} onDiscard={e.discard} />
     </>
   );
