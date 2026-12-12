@@ -42,12 +42,17 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// La même façon de lancer, à ce qui ne change qu'à l'antenne près : le nom du serveur et
-    /// l'adresse de l'appli (renommer le serveur, passer en HTTPS) ne relancent pas les applis en
-    /// cours — elles les liront à leur prochain démarrage.
+    /// La même façon de lancer, à ce qui ne change qu'à l'antenne près : le nom du serveur,
+    /// l'adresse de l'appli (renommer le serveur, passer en HTTPS) et l'accélération GPU (installée
+    /// ou supprimée) ne relancent pas les applis en cours — elles les liront à leur prochain
+    /// démarrage (le bandeau propose de les relancer).
     pub fn same_run(&self, o: &Launch) -> bool {
         let stable = |l: &Launch| -> Vec<(String, String)> {
-            l.env.iter().filter(|(k, _)| !matches!(k.as_str(), "STRATA_SERVER_NAME" | "STRATA_APP_URL")).cloned().collect()
+            l.env
+                .iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "STRATA_SERVER_NAME" | "STRATA_APP_URL" | "STRATA_ONNXRUNTIME" | "LD_LIBRARY_PATH"))
+                .cloned()
+                .collect()
         };
         (&self.program, &self.args, &self.cwd, self.port) == (&o.program, &o.args, &o.cwd, o.port) && stable(self) == stable(o)
     }
@@ -156,6 +161,13 @@ impl Supervisor {
             .get(id)
             .map(|w| w.log.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// Une variable de l'environnement avec lequel l'appli en marche a été lancée.
+    pub fn launched_var(&self, id: &str, key: &str) -> Option<String> {
+        let w = self.apps.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()?;
+        let task = w.task.lock().unwrap_or_else(|e| e.into_inner());
+        task.as_ref().and_then(|(_, _, l)| l.env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()))
     }
 
     /// Les applis que le Core garde en marche.

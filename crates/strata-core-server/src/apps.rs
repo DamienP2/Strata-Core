@@ -194,6 +194,9 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
     if let Some(lib) = lib {
         env.push(("STRATA_MXL_LIB".into(), lib.display().to_string()));
     }
+    // L'accélération GPU installée par le Core (Matériel › GPU) : ONNX Runtime et les bibliothèques
+    // CUDA, pour toutes les applis.
+    env.extend(crate::hardware::gpu_libs::env(data_dir));
     Some(Launch { program, args: run.args.clone(), cwd: a.dir.clone(), env, port: m.port })
 }
 
