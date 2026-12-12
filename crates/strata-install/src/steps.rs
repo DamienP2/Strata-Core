@@ -883,11 +883,18 @@ fn ndi(ctx: &Ctx, lib: &Path) -> Result<String, String> {
     Ok(format!("{target} ; découverte des sources par Avahi"))
 }
 
+/// Exclut des mises à jour automatiques le pilote NVIDIA et le noyau (ils changent ensemble, avec
+/// un redémarrage).
+const NO_AUTO_GPU: &str = "// Strata : pilote NVIDIA et noyau mis à jour à la main, puis redémarrage.\nUnattended-Upgrade::Package-Blacklist {\n    \"nvidia\";\n    \"^linux-\";\n};\n";
+
 /// Le pilote NVIDIA recommandé pour cette carte (celui d'Ubuntu, avec NVENC/NVDEC).
 fn nvidia(ctx: &Ctx, say: &dyn Fn(String)) -> Result<String, String> {
     say("recherche du pilote recommandé…".into());
     ctx.run_live("apt-get", &apt(&["install", "-y", "-q", "ubuntu-drivers-common"]), say)?;
     ctx.run_live("ubuntu-drivers", &["install"], say)?;
+    // Un pilote mis à jour sans redémarrage ne correspond plus au module chargé : le GPU ne
+    // marche plus jusqu'au redémarrage. Pilote et noyau se mettent donc à jour à la main.
+    ctx.write(paths::NO_AUTO_GPU, NO_AUTO_GPU, 0o644)?;
     let loaded = !ctx.dry() && Command::new("nvidia-smi").output().is_ok_and(|o| o.status.success());
     Ok(if loaded { "pilote NVIDIA en place".into() } else { "pilote installé : redémarrez le serveur pour le charger".into() })
 }
@@ -1093,6 +1100,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     paths::LINK,
                     paths::CHRONY,
                     paths::SYSCTL,
+                    paths::NO_AUTO_GPU,
                 ] {
                     let _ = std::fs::remove_file(ctx.p(f));
                 }

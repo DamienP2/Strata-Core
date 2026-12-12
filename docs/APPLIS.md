@@ -86,6 +86,7 @@ ces variables :
 | `STRATA_SERVER_NAME` | `Régie A` | le nom d'usage du serveur |
 | `STRATA_MXL_DOMAIN` | `/dev/shm/mxl` | le domaine MXL du Core |
 | `STRATA_MXL_LIB` | `/opt/strata/lib/libmxl.so.1` | la bibliothèque MXL du Core (si elle est à côté de son programme) |
+| `STRATA_ONNXRUNTIME` | `/var/lib/strata-core/gpu-libs/1.26.0/libonnxruntime.so` | ONNX Runtime GPU, si l'accélération GPU est installée (voir [L'accélération GPU](#laccélération-gpu-onnx-runtime-cuda)) ; son dossier est alors en tête de `LD_LIBRARY_PATH` |
 
 - **Arrêt** : `SIGTERM` à son groupe de processus, `SIGKILL` 10 s plus tard. L'appli doit finir
   proprement sur `SIGTERM` (fermer ses fichiers, ses entrées).
@@ -278,6 +279,43 @@ Exemples : LiveCut prend un bail temps réel par direct encodé, et dépose ses 
 Restream un bail temps réel par destination qui transcode ; un plugin d'extraction d'archives dépose
 un travail par lot (`priority` pour l'urgent), se met en pause et reprend selon `state`, et donne
 son avancement à chaque battement.
+
+## L'accélération GPU (ONNX Runtime, CUDA)
+
+Un plugin n'embarque ni ONNX Runtime ni CUDA : le **Core** les installe une fois pour tout le serveur,
+depuis *Réglages › Matériel › GPU* (bouton « Installer », visible avec une carte NVIDIA, Linux x86_64).
+Ce sont les wheels officielles de PyPI, vérifiées (empreinte SHA-256 de PyPI), dont seules les
+bibliothèques utiles sont gardées, à plat, dans `<données du Core>/gpu-libs/<version>/` :
+
+| Bibliothèque | Version |
+| --- | --- |
+| ONNX Runtime GPU (`libonnxruntime.so`, fournisseurs CUDA et partagé) | 1.26.0 (la dernière pour CUDA 12) |
+| CUDA runtime, cuBLAS/cuBLASLt, cuFFT, cuRAND, nvJitLink, NVRTC | CUDA 12.9 |
+| cuDNN | 9.29 |
+
+Environ 2 Go à télécharger, 3,1 Go sur le disque. CUDA 12 demande un pilote NVIDIA 525 ou plus récent.
+
+Le contrat, pour chaque plugin lancé par le Core quand c'est installé :
+
+- `STRATA_ONNXRUNTIME` : le chemin de `libonnxruntime.so` ; le charger tel quel (avec le crate `ort` :
+  `ort::init_from(chemin)`, fonctionnalité `load-dynamic`), avant `ORT_DYLIB_PATH` ou la bibliothèque
+  du système ;
+- `LD_LIBRARY_PATH` : ce dossier en tête (puis celui du Core, s'il en a un), pour que le fournisseur
+  CUDA d'ONNX Runtime trouve cudart, cuBLAS, cuDNN, cuFFT et cuRAND. Un plugin qui embarque ses
+  propres bibliothèques CUDA 12 les charge par son `RPATH`, ou passe derrière celles-ci (même version
+  majeure : compatibles) ;
+- sans installation, aucune des deux n'est donnée (`LD_LIBRARY_PATH` reste celui du Core) : le plugin
+  calcule sur le processeur, et dit pourquoi en renvoyant vers *Core › Matériel › GPU*.
+
+Ces variables sont lues au **lancement** : après une installation ou une suppression, les plugins
+déjà en marche ne sont **pas** relancés d'office (l'un d'eux peut être à l'antenne). Le bandeau
+« redémarrage nécessaire » les nomme et propose de les relancer ; un plugin arrêté ou relancé autrement
+le prend aussi. Supprimer laisse les plugins en marche avec ce qu'ils ont déjà chargé.
+
+API (administrateurs) : `GET /api/hardware/gpus` (champ `accel` : `installed`, `job` avec `done` /
+`total` / `error`), `POST /api/hardware/gpus/accel` `{"action": "install" | "cancel" | "remove"}`.
+Le téléchargement passe par le proxy HTTPS du système (`HTTPS_PROXY`, `ALL_PROXY`, sinon
+`/etc/environment`).
 
 ## Le timecode maison
 

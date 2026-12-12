@@ -23,6 +23,7 @@ pub mod capture;
 pub mod clock;
 pub mod decklink;
 pub mod gpu;
+pub mod gpu_libs;
 pub mod gpu_queue;
 pub mod gpu_tasks;
 pub mod ip;
@@ -1343,6 +1344,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
         .route("/api/hardware/gpus", get(gpu_tasks::list))
+        .route("/api/hardware/gpus/accel", axum::routing::post(gpu_libs::act))
         .route("/api/hardware/gpus/settings", get(gpu_tasks::get_settings).put(gpu_tasks::put_settings))
         .route("/api/hardware/gpus/leases", get(gpu_queue::mine).post(gpu_queue::ask))
         .route("/api/hardware/gpus/leases/{id}", axum::routing::post(gpu_queue::beat).delete(gpu_queue::give_back))
@@ -1734,6 +1736,24 @@ async fn set_flow_feed(
 }
 
 /// Les sorties SDI réglées sur les cartes présentes, et ce que les applis y envoient.
+/// Les connecteurs SDI qui envoient vraiment quelque chose (une sortie libre ne compte pas).
+pub fn sdi_sending(s: &crate::state::AppState, cfg: &HardwareConfig) -> u32 {
+    let mxl = mxl_of(s);
+    let mut n = 0;
+    for c in &cfg.cards {
+        for (i, k) in c.connectors.iter().enumerate().filter(|(_, k)| k.function == Function::Output) {
+            let v = match &mxl {
+                Some(m) => published_mxl(m, crate::sources::flow_of(&k.out_flow(&c.id, i + 1))),
+                None => published(&strata_share::sdi_out_path(&c.id, i as u32 + 1), s),
+            };
+            if v["sending"] == json!(true) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();

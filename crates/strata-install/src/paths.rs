@@ -37,6 +37,8 @@ pub const DEFAULT_CHRONY: &str = "/etc/default/chrony";
 pub const SYSCTL: &str = "/etc/sysctl.d/60-strata.conf";
 /// Le RDMA d'Intel (`irdma`) écarté : Strata ne s'en sert pas.
 pub const NO_IRDMA: &str = "/etc/modprobe.d/strata-no-irdma.conf";
+/// Le pilote NVIDIA et le noyau exclus des mises à jour automatiques.
+pub const NO_AUTO_GPU: &str = "/etc/apt/apt.conf.d/51strata-no-auto-gpu";
 pub const LOG: &str = "/var/log/strata-install.log";
 /// Le dépôt des releases du Core (et de l'installateur).
 pub const REPO: &str = "DamienP2/Strata-Core";

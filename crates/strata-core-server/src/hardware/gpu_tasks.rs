@@ -558,7 +558,7 @@ pub fn view(s: &crate::state::AppState) -> Value {
         })
         .collect();
     let queue = super::gpu_queue::page(&leases, &names);
-    json!({ "gpus": list, "mode": settings.mode, "reserve": settings.reserve, "perCard": settings.per_card, "queue": queue })
+    json!({ "gpus": list, "mode": settings.mode, "reserve": settings.reserve, "perCard": settings.per_card, "queue": queue, "accel": super::gpu_libs::view(&s.data_dir) })
 }
 
 // ---------- L'API ----------
