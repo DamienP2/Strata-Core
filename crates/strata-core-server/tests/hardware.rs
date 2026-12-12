@@ -195,7 +195,7 @@ async fn hardware_settings_and_what_apps_read() {
     assert!(app.join().unwrap() > 0);
 
     // Le mode des connecteurs : en full duplex, SDI 5 à 8 deviennent les sorties des paires ; une
-    // entrée réglée là redevient « inutilisé ».
+    // entrée réglée là redevient une sortie.
     let (_, h) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
     let quad = h["decklink"]["cards"].as_array().unwrap().iter().find(|d| d["id"] == *quad_id).unwrap().clone();
     assert_eq!((quad["profile"].as_str(), quad["fullDuplex"].as_bool()), (Some("2dhd"), Some(false)));
@@ -211,7 +211,7 @@ async fn hardware_settings_and_what_apps_read() {
     let quad = v["decklink"]["cards"].as_array().unwrap().iter().find(|d| d["id"] == *quad_id).unwrap().clone();
     assert_eq!(quad["ports"], json!(["both", "both", "both", "both", "out", "out", "out", "out"]));
     assert_eq!(quad["paired"][5], true);
-    assert_eq!(v["config"]["cards"][0]["connectors"][5]["function"], "unused");
+    assert_eq!(v["config"]["cards"][0]["connectors"][5]["function"], "output");
     let (st, _) = call(&srv.remote, "POST", "/api/hardware/decklink/profile", host, c, Some(json!({"card": quad_id, "profile": "9xyz"}))).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     let (st, v) = call(&srv.remote, "POST", "/api/hardware/decklink/profile", host, c, Some(json!({"card": quad_id, "profile": "2dhd"}))).await;
@@ -224,17 +224,9 @@ async fn hardware_settings_and_what_apps_read() {
     assert_eq!(v["flows"][0]["reception"], Value::Null);
     let (st, _) = call(&srv.remote, "GET", "/api/hardware/flows/flow-9/preview.jpg", host, c, None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
-    // Plus d'entrée dans les réglages : la capture s'arrête, le partage disparaît.
-    let (st, _) = call(
-        &srv.remote,
-        "PUT",
-        "/api/hardware",
-        host,
-        c,
-        Some(json!({"cards": [], "network": {"ndi": "lo"}, "ndi": {"discovery": "10.0.0.2", "machine": "REGIE-1"}})),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK);
+    // L'entrée coupée (Sources) : la capture s'arrête, le partage disparaît.
+    let (st, v) = call(&srv.remote, "PUT", "/api/sources/enabled", host, c, Some(json!({"key": format!("sdi/{quad_id}/1"), "enabled": false}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
     assert!(!share.exists());
 
     // L'horloge : PTP seul par ens2f0, NTP seulement mesuré ; enregistrer écrit les fichiers du
