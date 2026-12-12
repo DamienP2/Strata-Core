@@ -151,28 +151,10 @@ pub fn active(s: &crate::state::AppState) -> Vec<Source> {
     sources(s).into_iter().filter(|x| x.enabled).collect()
 }
 
-/// Les entrées SDI rendues inactives (leur capture ne tourne pas).
+/// Les entrées SDI rendues inactives (leur capture ne tourne pas). Une entrée apparue d'elle-même
+/// (un signal arrivé) est active d'office.
 pub fn inactive_sdi(data_dir: &std::path::Path) -> std::collections::HashSet<String> {
-    let given = meta::shared(data_dir);
-    let mut off: std::collections::HashSet<String> =
-        given.iter().filter(|(k, m)| k.starts_with("sdi/") && m.enabled == Some(false)).map(|(k, _)| k.clone()).collect();
-    // Devenue entrée d'elle-même (un signal arrivé) : coupée tant qu'on ne l'a pas activée.
-    off.extend(auto_sdi(&HardwareConfig::load(data_dir)).into_iter().filter(|k| given.get(k).and_then(|m| m.enabled).is_none()));
-    off
-}
-
-/// Les entrées SDI devenues entrées d'elles-mêmes (un signal arrivé sur un connecteur libre) :
-/// pas actives d'office (chacune serait captée et encodée sans qu'on l'ait voulu).
-pub fn auto_sdi(hw: &HardwareConfig) -> Vec<String> {
-    let mut out = Vec::new();
-    for c in &hw.cards {
-        for (i, k) in c.connectors.iter().enumerate() {
-            if k.function == Function::Input && k.auto_since.is_some() {
-                out.push(format!("sdi/{}/{}", c.id, i + 1));
-            }
-        }
-    }
-    out
+    meta::shared(data_dir).iter().filter(|(k, m)| k.starts_with("sdi/") && m.enabled == Some(false)).map(|(k, _)| k.clone()).collect()
 }
 
 fn group_of(f: &crate::hardware::Flow) -> &str {
@@ -255,11 +237,12 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     };
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate() {
-            let name = if k.name.is_empty() { format!("{} · SDI {}", c.name, i + 1) } else { format!("{} · SDI {} · {}", c.name, i + 1, k.name) };
+            let name = if k.name.is_empty() { format!("{} · SDI {}", c.label(), i + 1) } else { format!("{} · SDI {} · {}", c.label(), i + 1, k.name) };
             match k.function {
                 Function::Input => v.push(plain(format!("sdi/{}/{}", c.id, i + 1), name, "sdi", "in", format!("sdi/{}/{}", c.id, i + 1))),
-                // Une sortie qui envoie une source du serveur n'en est pas une autre.
-                Function::Output if k.source.trim().is_empty() => {
+                // Le flux qu'écrit le plugin à qui la sortie est réservée (une sortie qui envoie une
+                // source du serveur n'en est pas une autre).
+                Function::Output if k.source.trim().is_empty() && !k.plugin.is_empty() => {
                     v.push(plain(format!("sdi-out/{}/{}", c.id, i + 1), name, "sdi", "out", format!("sdi-out/{}/{}", c.id, i + 1)))
                 }
                 Function::Output => {}
@@ -344,10 +327,9 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
     v.extend(app_flows(s, &v));
     // Ce qu'on a donné dans le Core : libellé, logo, état.
-    let auto = auto_sdi(&hw);
     for src in &mut v {
         if state_in_meta(&src.key) {
-            src.enabled = given.get(&src.key).and_then(|m| m.enabled).unwrap_or(!discovered(&src.key) && !auto.contains(&src.key));
+            src.enabled = given.get(&src.key).and_then(|m| m.enabled).unwrap_or(!discovered(&src.key));
         }
         if let Some(m) = given.get(&src.key) {
             if !m.label.is_empty() {

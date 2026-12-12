@@ -1,18 +1,21 @@
 // Flux › IP, en deux onglets : les sources (SRT, RTMP, RTSP, HLS, UDP…) que le Core reçoit et met en
 // MXL pour les plugins, et les destinations qu'il encode et envoie (YouTube, un CDN SRT, du HLS ou un
-// lecteur HTML5 servis par le Core…). Un bandeau par flux ; un clic ouvre sa fenêtre. « Nouveau
-// flux » le déclare seulement : ce qui alimente une destination (un plugin, à qui elle est alors
-// réservée, ou une source) se choisit dans sa fenêtre.
+// lecteur HTML5 servis par le Core…). En bas, un onglet par type de flux. Un bandeau par flux ; un
+// clic ouvre sa fenêtre. « Nouveau flux <type> » déclare un flux du type ouvert (`NewStream`) : ce
+// qui alimente une destination (un plugin, à qui elle est alors réservée, ou une source) se choisit
+// dans sa fenêtre.
 import { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Cast, ExternalLink, MonitorPlay, Plus, RefreshCw, Settings2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Cast, ExternalLink, Globe, MonitorPlay, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { CopyValue, NewFlowModal, Num, Row, Sep } from './NewFlow';
+import { useHardware } from './hardware/common';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { Preview } from './hardware/Inputs';
 import { FlowEdit, FlowLine, Plugins, PreviewHead } from './FlowCard';
 import { refreshSources, SourceModal, useSource } from './SourceIdentity';
 import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, SourceSw, useSourceName } from './FlowBand';
-import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './hardware/Dest';
+import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
 import { FlowHead } from './FlowHead';
 import { useRememberedTab } from '../remember';
@@ -368,6 +371,32 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
+/** Les onglets du bas : un par type de flux (RTMPS avec RTMP, HTTP avec HTTPS). */
+type Tab = 'srt' | 'rtmp' | 'rtsp' | 'https' | 'youtube' | 'udp' | 'rtp' | 'rist' | 'hls' | 'html5';
+const SRC_TABS: [Tab, string][] = [
+  ['srt', 'SRT'],
+  ['rtmp', 'RTMP'],
+  ['rtsp', 'RTSP'],
+  ['https', 'HTTP(S)'],
+  ['youtube', 'YouTube'],
+  ['udp', 'UDP'],
+  ['rtp', 'RTP'],
+  ['rist', 'RIST'],
+];
+const DST_TABS: [Tab, string][] = [
+  ['srt', 'SRT'],
+  ['rtmp', 'RTMP'],
+  ['udp', 'UDP'],
+  ['rtp', 'RTP'],
+  ['rist', 'RIST'],
+  ['hls', 'HLS'],
+  ['html5', 'HTML5'],
+];
+const tabOf = (url: string): Tab | null => {
+  const k = kindOf(url);
+  return k === 'rtmps' ? 'rtmp' : k;
+};
+
 type Tone = 'ok' | 'warn' | 'bad';
 
 function stateOf(s: State | undefined, running: string): { tone?: Tone; text: string } {
@@ -416,17 +445,20 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const [saving, setSaving] = useState(false);
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
-  const [filter, setFilter] = useFlowFilter(`streams.${tab}`, tab === 'destinations');
+  const out = tab === 'destinations';
+  // Le type ouvert en bas, gardé pour chaque sens.
+  const [inType, setInType] = useRememberedTab<Tab>('streams.sources.type', 'srt', SRC_TABS.map((x) => x[0]));
+  const [outType, setOutType] = useRememberedTab<Tab>('streams.destinations.type', 'srt', DST_TABS.map((x) => x[0]));
+  const type = out ? outType : inType;
+  const [adding, setAdding] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   const [ident, setIdent] = useState<string | null>(null);
   useDestsPoll();
-  const dests = useDests();
   if (!data) return null;
   const onOf = (o: Output) => pending[o.id] ?? o.enabled;
-  const passIn = (f: FlowFilter, x: Input) => passes(f, x.enabled);
-  const passOut = (f: FlowFilter, o: Output) => passes(f, onOf(o), dests.find((d) => d.id === o.id));
-  const inputs = data.inputs.filter((x) => passIn(filter, x));
-  const outputs = data.outputs.filter((o) => passOut(filter, o));
+  const inputs = data.inputs.filter((x) => tabOf(x.url) === inType);
+  const outputs = data.outputs.filter((o) => tabOf(o.url) === outType);
+  const typeLabel = (out ? DST_TABS : SRC_TABS).find((x) => x[0] === type)?.[1] ?? '';
   const openIn = tab === 'sources' ? data.inputs.find((x) => x.id === opened) : undefined;
   const openOut = tab === 'destinations' ? data.outputs.find((x) => x.id === opened) : undefined;
 
@@ -468,6 +500,15 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       <Plus size={14} /> {t('New flow')}
     </button>
   );
+  const addTyped = (
+    <button type="button" className="st-btn primary" onClick={() => setAdding(true)}>
+      <Plus size={14} /> {t('New {type} flow', { type: typeLabel })}
+    </button>
+  );
+  const putIn = (v: Input) =>
+    save((cur) => ({ ...cur, inputs: [...cur.inputs, { ...v, id: v.id || slug(v.name, idsOf(cur)) }] }));
+  const putOut = (v: Output) =>
+    save((cur) => ({ ...cur, outputs: [...cur.outputs, { ...v, id: v.id || slug(v.name, idsOf(cur)) }] }));
   const remove = async (kind: 'inputs' | 'outputs', id: string, name: string) => {
     if (!(await confirmDialog({ title: t('Delete {name}?', { name }), confirm: t('Delete'), danger: true }))) return;
     setOpened(null);
@@ -478,18 +519,14 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     <>
       {only ? (
         <FlowHead kind="ip" tab={only} counts={{ sources: data.inputs.length, destinations: data.outputs.length }}>
-          {only === 'sources' ? (
-            <div className="core-actions">
+          <div className="core-actions">
+            {only === 'sources' && inType === 'youtube' && (
               <button type="button" className="st-btn" onClick={() => setYt(true)}>
-                <Settings2 size={14} /> YouTube
+                <Settings2 size={14} /> {t('YouTube settings')}
               </button>
-              <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
-                <Plus size={14} /> {t('New flow')}
-              </button>
-            </div>
-          ) : (
-            addOut
-          )}
+            )}
+            {addTyped}
+          </div>
         </FlowHead>
       ) : (
         <PageHead title={t('Network streams')} />
@@ -519,8 +556,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       </SubTabs>}
 
       {tab === 'sources' &&
-        (data.inputs.length === 0 ? (
-          <Empty icon={Cast} text={t('No network input')} />
+        (inputs.length === 0 ? (
+          <Empty icon={Cast} text={t('No {type} flow', { type: typeLabel })} />
         ) : (
           <Bands>
             {inputs.map((x) => (
@@ -530,8 +567,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         ))}
 
       {tab === 'destinations' &&
-        (data.outputs.length === 0 ? (
-          <Empty icon={Cast} text={t('No destination')} />
+        (outputs.length === 0 ? (
+          <Empty icon={Cast} text={t('No {type} flow', { type: typeLabel })} />
         ) : (
           <Bands>
             {outputs.map((o) => (
@@ -540,8 +577,30 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           </Bands>
         ))}
 
-      {tab === 'sources' && data.inputs.length > 0 && <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => data.inputs.filter((x) => passIn(f, x)).length} />}
-      {tab === 'destinations' && data.outputs.length > 0 && <BottomFilters out value={filter} onChange={setFilter} count={(f) => data.outputs.filter((o) => passOut(f, o)).length} />}
+      <nav className="core-bottom-tabs" aria-label={t('Type')}>
+        {(out ? DST_TABS : SRC_TABS).map(([k, label]) => (
+          <button key={k} type="button" className={type === k ? 'on' : undefined} aria-pressed={type === k} onClick={() => (out ? setOutType(k) : setInType(k))}>
+            {label}
+            <small>{(out ? data.outputs : data.inputs).filter((x) => tabOf(x.url) === k).length}</small>
+          </button>
+        ))}
+      </nav>
+      {adding && (
+        <NewStream
+          out={out}
+          type={type}
+          label={typeLabel}
+          data={data}
+          busy={saving}
+          onClose={() => setAdding(false)}
+          onInput={async (v) => {
+            if (await putIn(v)) setAdding(false);
+          }}
+          onOutput={async (v) => {
+            if (await putOut(v)) setAdding(false);
+          }}
+        />
+      )}
       {openIn && !editIn && (
         <InModal
           x={openIn}
@@ -1113,5 +1172,249 @@ function ProbePreview({ url, opts }: { url: string; opts: ProtoOpts }) {
       </div>
       {error && <p className="core-warn">{error}</p>}
     </>
+  );
+}
+
+// ---------- Nouveau flux, par type ----------
+
+/** Une clé de flux RTMP : « k7f2-9qx1 ». */
+function newKey(): string {
+  const a = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const pick = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => a[b % a.length]).join('');
+  return `${pick(4)}-${pick(4)}`;
+}
+
+/** « 10.0.0.12:9000 » ou « srt://10.0.0.12:9000 » : l'adresse avec son protocole. */
+const withScheme = (scheme: string, v: string) => {
+  const x = v.trim();
+  if (!x) return '';
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(x) ? x : `${scheme}://${x}`;
+};
+
+/** Un port libre à partir de `from`, que n'écoute aucune autre source de ces flux. */
+function freePort(from: number, urls: string[]): number {
+  const used = new Set(urls.map((u) => Number(/:(\d+)(\/|$)/.exec(u.split('://')[1] ?? '')?.[1] ?? 0)));
+  let p = from;
+  while (used.has(p)) p++;
+  return p;
+}
+
+const AUDIO_KBPS = [96, 128, 192, 256, 320];
+
+/** La fenêtre « Nouveau flux » d'un type : seulement ce que ce type demande. */
+function NewStream({ out, type, label, data, busy, onClose, onInput, onOutput }: {
+  out: boolean;
+  type: Tab;
+  label: string;
+  data: StreamsView;
+  busy: boolean;
+  onClose: () => void;
+  onInput: (v: Input) => void;
+  onOutput: (v: Output) => void;
+}) {
+  const hw = useHardware();
+  const urls = [...data.inputs.map((x) => x.url), ...data.outputs.map((x) => x.url)];
+  const [name, setName] = useState('');
+  const [listen, setListen] = useState(!out);
+  const [addr, setAddr] = useState('');
+  const [port, setPort] = useState(() => freePort(out ? 9100 : 9000, urls));
+  const [latency, setLatency] = useState(120);
+  const [secret, setSecret] = useState('');
+  const [transport, setTransport] = useState<'tcp' | 'udp'>('tcp');
+  const [iface, setIface] = useState('');
+  const [ttl, setTtl] = useState(16);
+  const [profile, setProfile] = useState<'simple' | 'main'>('main');
+  const [segment, setSegment] = useState(2);
+  const [format, setFormat] = useState('');
+  const [mbps, setMbps] = useState(6);
+  const [audio, setAudio] = useState(192);
+  // RTMP reçu : le Core écoute ; l'adresse et la clé à donner à qui pousse le flux.
+  const [key] = useState(newKey);
+  const rtmpPort = freePort(1935, data.inputs.filter((x) => x.url.startsWith('rtmp')).map((x) => x.url));
+  const host = location.hostname;
+  const id = slug(name, [...data.inputs.map((x) => x.id), ...data.outputs.map((x) => x.id)]);
+  const nics = (hw?.[0].nics ?? []).filter((n) => n.ipv4.length > 0);
+  const ifaces = [{ value: '', label: t('Automatic') }, ...nics.map((n) => ({ value: n.ipv4[0].split('/')[0], label: `${n.name} · ${n.ipv4[0].split('/')[0]}` }))];
+  const ms = (v: number, set: (v: number) => void) => <Num value={v} onChange={set} unit="ms" max={10000} />;
+  const pass = <input type="password" className="st-mono" autoComplete="new-password" value={secret} placeholder="—" onChange={(e) => setSecret(e.target.value)} />;
+  const modeSeg = (
+    <Segmented<'l' | 'c'>
+      value={listen ? 'l' : 'c'}
+      onChange={(v) => setListen(v === 'l')}
+      options={
+        out
+          ? [
+              { value: 'c', label: t('Caller') },
+              { value: 'l', label: t('Listener') },
+            ]
+          : [
+              { value: 'l', label: t('Listener') },
+              { value: 'c', label: t('Caller') },
+            ]
+      }
+    />
+  );
+  const addrIn = (ph: string) => <input className="st-mono" value={addr} placeholder={ph} onChange={(e) => setAddr(e.target.value)} />;
+  const ifaceRow = (
+    <Row label={t('Interface')}>
+      <Dropdown value={iface} options={ifaces} onChange={setIface} />
+    </Row>
+  );
+  const srtSecretOk = !secret || (secret.length >= 10 && secret.length <= 79);
+  // Ce que demande chaque type, et le flux qui en sort.
+  let fields: React.ReactNode = null;
+  let url = '';
+  let opts: ProtoOpts = {};
+  let ok = true;
+  const t0 = type;
+  if (t0 === 'srt') {
+    fields = (
+      <>
+        <Row label={t('Mode')}>{modeSeg}</Row>
+        {listen ? (
+          <Row label={t('Port')}>
+            <Num value={port} onChange={setPort} max={65535} />
+          </Row>
+        ) : (
+          <Row label={t('Address')}>{addrIn(out ? 'srt://cdn.example.net:9000' : 'srt://10.0.0.80:9000')}</Row>
+        )}
+        <Row label={t('Latency')}>{ms(latency, setLatency)}</Row>
+        <Row label={t('Passphrase')}>{pass}</Row>
+      </>
+    );
+    url = listen ? `srt://:${port}` : withScheme('srt', addr);
+    opts = { srtMode: listen ? 'listener' : 'caller', srtLatencyMs: latency, srtPassphrase: secret };
+    ok = (listen ? port > 0 : !!addr.trim()) && srtSecretOk;
+  } else if (t0 === 'rtmp' && !out) {
+    const server = `rtmp://${host}${rtmpPort === 1935 ? '' : `:${rtmpPort}`}/live`;
+    fields = (
+      <>
+        <Row label={t('Address')}>
+          <CopyValue value={server} />
+        </Row>
+        <Row label={t('Key')}>
+          <CopyValue value={key} />
+        </Row>
+      </>
+    );
+    url = `rtmp://0.0.0.0:${rtmpPort}/live/${key}`;
+    opts = { rtmpListen: true };
+  } else if (t0 === 'rtmp') {
+    fields = (
+      <>
+        <Row label={t('Server')}>{addrIn('rtmps://…')}</Row>
+        <Row label={t('Key')}>{pass}</Row>
+      </>
+    );
+    url = withScheme('rtmp', addr);
+    ok = /^rtmps?:\/\/.+/.test(url);
+  } else if (t0 === 'rtsp') {
+    fields = (
+      <>
+        <Row label="URL">{addrIn('rtsp://')}</Row>
+        <Row label={t('Transport')}>
+          <Segmented<'tcp' | 'udp'> value={transport} onChange={setTransport} options={[{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]} />
+        </Row>
+      </>
+    );
+    url = withScheme('rtsp', addr);
+    opts = { rtspTransport: transport };
+    ok = !!addr.trim();
+  } else if (t0 === 'https') {
+    fields = <Row label="URL">{addrIn('https://…/index.m3u8')}</Row>;
+    url = withScheme('https', addr);
+    ok = /^https?:\/\/.+/.test(url) && !isYoutube(url);
+  } else if (t0 === 'youtube') {
+    fields = <Row label="URL">{addrIn('https://www.youtube.com/watch?v=…')}</Row>;
+    url = withScheme('https', addr);
+    ok = isYoutube(url);
+  } else if (t0 === 'udp' || t0 === 'rtp') {
+    fields = (
+      <>
+        <Row label={t('Address')}>{addrIn(t0 === 'udp' ? '239.1.0.1:1234' : '239.1.0.1:5004')}</Row>
+        {ifaceRow}
+        {out && (
+          <Row label="TTL">
+            <Num value={ttl} onChange={setTtl} max={255} />
+          </Row>
+        )}
+      </>
+    );
+    const a = addr.trim().replace(/^[a-z]+:\/\/@?/i, '');
+    url = a ? `${t0}://${out ? '' : '@'}${a}` : '';
+    opts = { localAddress: iface, ...(out ? { ttl } : {}) };
+    ok = /^[^:\s]+:\d+$/.test(a);
+  } else if (t0 === 'rist') {
+    fields = (
+      <>
+        <Row label={t('Address')}>{addrIn(out ? 'rist://10.0.0.80:8000' : 'rist://@:8000')}</Row>
+        <Row label={t('Profile')}>
+          <Segmented<'simple' | 'main'> value={profile} onChange={setProfile} options={[{ value: 'simple', label: 'Simple' }, { value: 'main', label: 'Main' }]} />
+        </Row>
+        {profile === 'main' && <Row label={t('Secret')}>{pass}</Row>}
+      </>
+    );
+    url = withScheme('rist', addr);
+    opts = { ristProfile: profile, ristSecret: profile === 'main' ? secret : '' };
+    ok = !!addr.trim();
+  } else if (t0 === 'hls') {
+    fields = (
+      <>
+        <Row label={t('Link')}>
+          <CopyValue value={`${location.origin}/hls/${id}/index.m3u8`} />
+        </Row>
+        <Row label={t('Segments')}>
+          <Num value={segment} onChange={setSegment} unit="s" max={30} />
+        </Row>
+      </>
+    );
+    url = 'hls';
+    opts = { hlsSegmentS: segment };
+  } else if (t0 === 'html5') {
+    fields = (
+      <Row label={t('Link')}>
+        <CopyValue value={`${location.origin}/output/${id}`} />
+      </Row>
+    );
+    url = 'html5';
+  }
+  const create = () => {
+    const n = name.trim();
+    if (out) {
+      onOutput({ id: '', name: n, enabled: false, source: '', format, videoKbps: Math.round(mbps * 1000), audioKbps: audio, encoder: 'auto', url, key: t0 === 'rtmp' ? secret : '', opts });
+    } else {
+      onInput({ id: '', name: n, url, enabled: true, format: '', relay: true, relayPort: 0, opts });
+    }
+  };
+  return (
+    <NewFlowModal
+      title={t('New {type} flow', { type: label })}
+      sub={out ? t('Destination') : t('Source')}
+      icon={<Globe size={16} />}
+      valid={!!name.trim() && ok && !!url && (!out || mbps > 0)}
+      busy={busy}
+      onClose={onClose}
+      onCreate={create}
+    >
+      <Row label={t('Name')}>
+        <input value={name} placeholder={t('Name of the flow')} onChange={(e) => setName(e.target.value)} />
+      </Row>
+      {fields}
+      {out && (
+        <>
+          <Sep />
+          <Row label={t('Video')}>
+            <span className="fx-line">
+              <span className="fx-tag">H.264</span>
+              <Dropdown value={format} options={[{ value: '', label: t('As the source') }, ...OUT_FORMATS.map((x) => ({ value: x, label: x }))]} onChange={setFormat} />
+              <Num value={mbps} onChange={setMbps} unit="Mb/s" max={100} />
+            </span>
+          </Row>
+          <Row label={t('Audio')}>
+            <Dropdown value={String(audio)} options={AUDIO_KBPS.map((k) => ({ value: String(k), label: `AAC · ${k} kb/s` }))} onChange={(v) => setAudio(Number(v))} />
+          </Row>
+        </>
+      )}
+    </NewFlowModal>
   );
 }

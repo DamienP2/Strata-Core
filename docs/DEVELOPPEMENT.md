@@ -61,7 +61,9 @@ Des cartes simulées, pour travailler sur *Réglages › Matériel* :
 STRATA_FAKE_DECKLINK=quad2,8kpro,duo2,minimonitor STRATA_FAKE_NICS=connectx,e810,i350 cargo run -p strata-core-server -- --data-dir ./data
 ```
 
-Chaque connecteur simulé réglé en entrée donne une mire animée (720p25, avec timecode), partagée
+Une carte simulée vue pour la première fois a la première moitié de ses connecteurs en entrée
+(sur une vraie carte, le rôle suit le signal : un connecteur qui reçoit une image devient une entrée,
+les autres sont des sorties). Chaque connecteur simulé en entrée donne une mire animée (720p25, avec timecode), partagée
 dans `/dev/shm` comme une vraie entrée (`STRATA_SHARE_DIR` pour un autre dossier). Pour la lire
 comme une appli :
 

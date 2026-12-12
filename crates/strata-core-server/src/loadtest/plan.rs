@@ -115,7 +115,7 @@ pub fn core_counts(data_dir: &Path, hw: &HardwareConfig, st: &StreamsConfig) -> 
         for (i, k) in c.connectors.iter().enumerate() {
             match k.function {
                 Function::Input if !off.contains(&format!("sdi/{}/{}", c.id, i + 1)) => add(&mut m, "core/sdi", 1.0),
-                Function::Output => add(&mut m, "core/sdi", 1.0),
+                Function::Output if !k.off && (!k.plugin.is_empty() || !k.source.trim().is_empty()) => add(&mut m, "core/sdi", 1.0),
                 _ => {}
             }
         }

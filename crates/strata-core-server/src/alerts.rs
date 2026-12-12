@@ -486,9 +486,13 @@ fn look(s: &AppState) -> Vec<Problem> {
         }
         for i in s.captures.list() {
             let card = cfg.cards.iter().find(|c| c.id == i.card);
-            let wire = card.and_then(|c| c.connectors.get(i.connector as usize - 1)).map(|k| k.name.clone()).filter(|n| !n.is_empty());
+            let k = card.and_then(|c| c.connectors.get(i.connector as usize - 1));
+            let wire = k.map(|k| k.name.clone()).filter(|n| !n.is_empty());
             let label = wire.map_or_else(|| format!("SDI {}", i.connector), |w| format!("SDI {} · {w}", i.connector));
-            if i.signal == Some(false) || i.state == hardware::capture::CaptureState::Error {
+            // Un connecteur libre écoute sans être une entrée : sans signal, il n'a rien perdu. Une
+            // entrée que personne ne lit redevient une sortie quand son signal s'en va.
+            let input = i.simulated || k.is_some_and(|k| k.function == hardware::Function::Input);
+            if input && ((i.signal == Some(false) && !i.readers.is_empty()) || i.state == hardware::capture::CaptureState::Error) {
                 push(
                     format!("input:{}:{}", i.card, i.connector),
                     "hardware",
@@ -519,13 +523,13 @@ fn look(s: &AppState) -> Vec<Problem> {
         use crate::streams::engine::State as St;
         for i in cfg.inputs.iter().filter(|i| i.enabled) {
             if let Some(st) = s.streams.input_status(&i.id).filter(|x| matches!(x.state, St::Error | St::Waiting)) {
-                let why = st.error.clone().unwrap_or_default();
+                let why = paren(st.error.as_deref());
                 push(
                     format!("stream-in:{}", i.id),
                     "hardware",
                     st.since as i64,
                     false,
-                    say(format!("Flux {} : rien n'arrive ({why})", i.name), format!("Stream {}: nothing arrives ({why})", i.name)),
+                    say(format!("Flux {} : rien n'arrive{why}", i.name), format!("Stream {}: nothing arrives{why}", i.name)),
                     say(format!("Flux {} : reçu de nouveau", i.name), format!("Stream {}: received again", i.name)),
                 );
             }
@@ -535,13 +539,13 @@ fn look(s: &AppState) -> Vec<Problem> {
             // En train de réessayer après un échec : toujours en panne (sinon l'alerte bat).
             for d in st.destinations.iter().filter(|d| d.state == St::Error || (d.state == St::Starting && d.error.is_some())) {
                 let label = if o.name.is_empty() { crate::streams::redacted(&o.url) } else { o.name.clone() };
-                let why = d.error.clone().unwrap_or_default();
+                let why = paren(d.error.as_deref());
                 push(
                     format!("stream-out:{}:{}", o.id, d.id),
                     "hardware",
                     d.since as i64,
                     false,
-                    say(format!("Sortie {} → {label} : n'envoie plus ({why})", o.name), format!("Output {} → {label}: not sending ({why})", o.name)),
+                    say(format!("Sortie {} → {label} : n'envoie plus{why}", o.name), format!("Output {} → {label}: not sending{why}", o.name)),
                     say(format!("Sortie {} → {label} : envoie de nouveau", o.name), format!("Output {} → {label}: sending again", o.name)),
                 );
             }
@@ -1072,9 +1076,21 @@ async fn declare(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Le détail d'une alerte entre parenthèses, après un espace ; rien quand il n'y en a pas.
+fn paren(why: Option<&str>) -> String {
+    why.map(str::trim).filter(|w| !w.is_empty()).map(|w| format!(" ({w})")).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_empty_brackets() {
+        assert_eq!(paren(None), "");
+        assert_eq!(paren(Some("  ")), "");
+        assert_eq!(paren(Some("timeout")), " (timeout)");
+    }
 
     #[test]
     fn a_grandmaster_off_by_half_a_frame_for_10_s_is_a_drift() {

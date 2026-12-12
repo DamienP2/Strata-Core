@@ -26,6 +26,7 @@ import { RxDiag } from './RxDiag';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes as filterPasses, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
 import { Band, BandModal, Lane, LaneAddr } from '../FlowBand';
 import { SourceSwitch, useSource } from '../SourceIdentity';
+import { NewFlowModal, Row, Sep } from '../NewFlow';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
 function Aes67Switch({ k }: { k: string }) {
@@ -158,6 +159,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const dests = useDests();
   const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
+  const [adding, setAdding] = useState<Dir | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
   const [diagOf, setDiagOf] = useState<Flow[] | null>(null);
   const io = usePoll<FlowsState>('/api/hardware/flows');
@@ -211,7 +213,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const visible = list.filter((g) => passes(g, filter));
   const openGroup = opened ? (tab === 'input' ? ins : outs).find((g) => g.id === opened) : undefined;
   const newButton = (dir: Dir) => (
-    <button type="button" className="st-btn primary" onClick={() => setEditing({ dir, group: null })}>
+    <button type="button" className="st-btn primary" onClick={() => setAdding(dir)}>
       <Plus size={14} /> {t('New flow')}
     </button>
   );
@@ -316,6 +318,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           onClose={() => setEditing(null)}
         />
       )}
+      {adding && <New2110 dir={adding} draft={draft} onClose={() => setAdding(null)} />}
       {sdpOf && <SdpModal flows={sdpOf} onClose={() => setSdpOf(null)} />}
       {diagOf && <RxDiag name={diagOf[0].name} items={diagOf.map((f) => ({ flow: f, label: essenceName(f, diagOf) }))} redundant={redundant} house={house} flows={io} clock={clock} cap={cap} onClose={() => setDiagOf(null)} />}
       <HwSaveBar />
@@ -1580,5 +1583,323 @@ function DanteHeard({ draft }: { draft: HwConfig }) {
         </div>
       )}
     </Tile>
+  );
+}
+
+// ---------- Nouveau flux (sender, receiver) ----------
+
+type Net = 'ab' | 'a' | 'b';
+/** Une ligne du tableau des adresses : l'essence, son genre, son rang parmi ce genre. */
+interface AddrRow {
+  key: string;
+  essence: Flow['essence'];
+  f: number;
+}
+const ESS_E: Record<Flow['essence'], number> = { video: 2, audio: 3, data: 4 };
+const ESS_PORT: Record<Flow['essence'], number> = { video: 20000, audio: 30000, data: 40000 };
+const rowsOf = (anc: boolean): AddrRow[] => [
+  { key: 'v', essence: 'video', f: 1 },
+  { key: 'a1', essence: 'audio', f: 1 },
+  { key: 'a2', essence: 'audio', f: 2 },
+  ...(anc ? [{ key: 'd', essence: 'data' as const, f: 1 }] : []),
+];
+const rowName = (r: AddrRow) => (r.essence === 'video' ? t('Video') : r.essence === 'data' ? 'ANC' : t('Audio {n}', { n: r.f }));
+/** L'adresse d'une essence d'après le plan : 239.{E}{R}.{n}.{F}, ports 20000 / 30000 / 40000
+ * (E : 2 vidéo, 3 son, 4 données ; R : 1 réseau A, 2 réseau B). */
+const planned = (r: AddrRow, net: 1 | 2, n: number) => `239.${ESS_E[r.essence]}${net}.${n}.${r.f}:${ESS_PORT[r.essence]}`;
+/** Le premier numéro de flux dont aucune adresse n'est déjà prise. */
+function firstFree(flows: Flow[]): number {
+  const taken = new Set<string>();
+  for (const f of flows) for (const a of [f.red, f.blue]) if (a) taken.add(split(a)[0]);
+  const all = rowsOf(true);
+  for (let n = 1; n < 255; n++) if (all.every((r) => ([1, 2] as const).every((net) => !taken.has(planned(r, net, n).split(':')[0])))) return n;
+  return 1;
+}
+const okAddr = (a: string) => /^\d+\.\d+\.\d+\.\d+:\d{1,5}$/.test(a.trim()) && Number(a.trim().split(':')[1]) > 0 && Number(a.trim().split(':')[1]) < 65536;
+
+/** Le tableau des adresses : une ligne par essence, une colonne par réseau. */
+function AddrTable({ rows, net, value, onChange, placeholder }: { rows: AddrRow[]; net: Net; value: Record<string, string>; onChange: (k: string, v: string) => void; placeholder?: (r: AddrRow, n: 1 | 2) => string }) {
+  const cols = ([1, 2] as const).filter((n) => (n === 1 ? net !== 'b' : net !== 'a'));
+  return (
+    <table className="fx-addr">
+      <thead>
+        <tr>
+          <th />
+          {cols.map((n) => (
+            <th key={n}>
+              <em className={n === 1 ? 'core-net-r' : 'core-net-b'}>{n === 1 ? 'A' : 'B'}</em>
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.key}>
+            <td>{rowName(r)}</td>
+            {cols.map((n) => (
+              <td key={n}>
+                <input className="st-mono" value={value[`${r.key}${n}`] ?? ''} placeholder={placeholder?.(r, n)} aria-invalid={!!value[`${r.key}${n}`] && !okAddr(value[`${r.key}${n}`])} onChange={(e) => onChange(`${r.key}${n}`, e.target.value.trim())} />
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Une essence lue dans un SDP. */
+interface ReadEss {
+  essence: Flow['essence'];
+  red: string;
+  blue: string;
+  source: string;
+  sourceBlue: string;
+  format?: string | null;
+  codec?: '' | 'jpegxs';
+  bpp?: number;
+  channels: number;
+  bits: number;
+  ptimeUs: number;
+  payloadType: number;
+  sender: string;
+}
+
+/** Lit un SDP (son texte, ou son adresse http) avec le Core. */
+async function readSdpText(text: string): Promise<ReadEss> {
+  const res = await fetch('/api/hardware/sdp', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/sdp' }, body: text });
+  if (!res.ok) throw new ApiError(res.status, await res.text());
+  const r = (await res.json()) as { media: { essence: Flow['essence']; format?: string | null; codec?: 'jpegxs'; bpp?: number; channels?: number; bits?: number; ptimeUs?: number }; legs: { group: string; port: number; source?: string | null }[]; payloadType: number; sender?: string | null };
+  const leg = (i: number) => (r.legs[i] ? `${r.legs[i].group}:${r.legs[i].port}` : '');
+  return {
+    essence: r.media.essence,
+    red: leg(0),
+    blue: leg(1),
+    source: r.legs[0]?.source ?? '',
+    sourceBlue: r.legs[1]?.source ?? '',
+    format: r.media.format,
+    codec: r.media.codec ?? '',
+    bpp: r.media.bpp,
+    channels: r.media.channels ?? 2,
+    bits: r.media.bits ?? 24,
+    ptimeUs: r.media.ptimeUs ?? 1000,
+    payloadType: r.payloadType,
+    sender: r.sender ?? '',
+  };
+}
+
+/** Un nouveau sender (une vidéo, deux sons, une ANC qu'on allume ou non) ou receiver (décrit par
+ * des SDP, ou à la main). */
+function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; onClose: () => void }) {
+  const input = dir === 'input';
+  const media2 = !!draft.network.media2;
+  const [name, setName] = useState('');
+  const [format, setFormat] = useState(input ? '' : '1080p50');
+  const [channels, setChannels] = useState(input ? 2 : 8);
+  const [anc, setAnc] = useState(!input);
+  const [net, setNet] = useState<Net>(media2 ? 'ab' : 'a');
+  const [n] = useState(() => firstFree(draft.flows));
+  // Les adresses, par essence et réseau (`v1`, `a22`…) : celles du plan pour un sender.
+  const [addr, setAddr] = useState<Record<string, string>>(() => {
+    if (input) return {};
+    const m: Record<string, string> = {};
+    for (const r of rowsOf(true)) for (const k of [1, 2] as const) m[`${r.key}${k}`] = planned(r, k, n);
+    return m;
+  });
+  const [mode, setMode] = useState<'sdp' | 'manual'>('sdp');
+  const [read, setRead] = useState<ReadEss[]>([]);
+  const [sdpText, setSdpText] = useState('');
+  const [sdpUrl, setSdpUrl] = useState('');
+  const [reading, setReading] = useState(false);
+  const saving = useHw((x) => x.saving);
+  const rows = rowsOf(anc);
+  const cols = ([1, 2] as const).filter((k) => (k === 1 ? net !== 'b' : net !== 'a'));
+  const readSdp = async (text: string) => {
+    if (!text.trim() || reading) return;
+    setReading(true);
+    try {
+      const e = await readSdpText(text);
+      // La vidéo et l'ANC remplacent celles lues avant ; un son s'ajoute (sauf le même).
+      setRead((l) => [...l.filter((x) => (e.essence === 'audio' ? x.red !== e.red : x.essence !== e.essence)), e].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]));
+      if (!name.trim() && e.sender) setName(e.sender);
+      setSdpText('');
+      setSdpUrl('');
+    } catch (err) {
+      toast(friendly(err), 'error');
+    } finally {
+      setReading(false);
+    }
+  };
+  // Un SDP collé : lu dès qu'il est complet.
+  useEffect(() => {
+    if (!/^m=/m.test(sdpText)) return;
+    const id = setTimeout(() => void readSdp(sdpText), 500);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sdpText]);
+  const fromSdp = input && mode === 'sdp';
+  const used = rows.flatMap((r) => cols.map((k) => addr[`${r.key}${k}`] ?? ''));
+  const anyAddr = used.some(Boolean);
+  const valid =
+    !!name.trim() &&
+    (fromSdp
+      ? read.length > 0
+      : input
+        ? !anyAddr || rows.every((r) => cols.every((k) => okAddr(addr[`${r.key}${k}`] ?? '')) || cols.every((k) => !addr[`${r.key}${k}`]))
+        : used.every(okAddr) && rows.every((r) => cols.every((k) => !!addr[`${r.key}${k}`])));
+  const create = async () => {
+    const taken = new Set(draft.flows.map(groupOf).concat(draft.flows.map((f) => f.id)));
+    let gid = slug(name);
+    for (let k = 2; taken.has(gid); k++) gid = `${slug(name)}-${k}`;
+    const ids = new Set(taken);
+    const idFor = (stem: string) => {
+      let id = stem;
+      for (let k = 2; ids.has(id); k++) id = `${stem}${k}`;
+      ids.add(id);
+      return id;
+    };
+    const stemOf = (e: Flow['essence'], first: boolean) => (e === 'video' || first ? gid : `${gid}-${e === 'audio' ? 'audio' : 'anc'}`);
+    const base = { group: gid, name: name.trim(), direction: dir, payloadType: 0, bits: 24, ptimeUs: 1000, label: '', pacing: '' as const, codec: '' as const, bpp: 0, nmosAddresses: false };
+    let flows: Flow[];
+    if (fromSdp) {
+      const two = read.some((e) => e.blue);
+      const video = read.find((e) => e.essence === 'video');
+      flows = read.map((e, i) => ({
+        ...base,
+        id: idFor(stemOf(e.essence, i === 0)),
+        essence: e.essence,
+        red: e.red || '0.0.0.0:0',
+        blue: two ? e.blue || null : null,
+        port: 1,
+        format: e.essence === 'audio' ? '' : (video?.format ?? e.format ?? ''),
+        channels: e.channels,
+        bits: e.bits,
+        ptimeUs: e.ptimeUs,
+        payloadType: e.payloadType,
+        enabled: true,
+        source: e.source || null,
+        sourceBlue: e.sourceBlue || null,
+        codec: e.essence === 'video' ? (e.codec ?? '') : '',
+        bpp: e.essence === 'video' && e.codec === 'jpegxs' ? (e.bpp ?? 0) : 0,
+        sender: e.sender,
+      }));
+    } else {
+      // Reçu sans aucune adresse : il attend qu'un contrôleur NMOS le branche.
+      const kept = input ? (anyAddr ? rows.filter((r) => cols.some((k) => addr[`${r.key}${k}`])) : rows.filter((r) => r.key === 'v' || r.key === 'a1')) : rowsOf(true);
+      const legA = (r: AddrRow) => addr[`${r.key}${net === 'b' ? 2 : 1}`] || '0.0.0.0:0';
+      flows = kept.map((r, i) => ({
+        ...base,
+        id: idFor(stemOf(r.essence, i === 0)),
+        essence: r.essence,
+        red: legA(r),
+        blue: net === 'ab' ? addr[`${r.key}2`] || null : null,
+        port: net === 'b' ? 2 : 1,
+        format: r.essence === 'audio' ? '' : format,
+        channels: r.essence === 'audio' ? channels : 2,
+        // Un sender a toujours son ANC : coupée, elle garde ses adresses.
+        unused: !input && r.essence === 'data' && !anc,
+        enabled: input,
+        source: null,
+        sourceBlue: null,
+      }));
+    }
+    editHw((x) => void (x.flows = [...x.flows, ...flows]));
+    await saveHw();
+    const st = useHw.getState();
+    if (!st.error && !st.stale) return onClose();
+    // Refusé : retiré des réglages de la page, la fenêtre reste.
+    editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== gid)));
+    toast(st.error ?? t('Changed elsewhere.'), 'error');
+  };
+  const formatOptions = [...(input ? [{ value: '', label: t('Automatic') }] : []), ...FORMATS.map((x) => ({ value: x, label: x }))];
+  return (
+    <NewFlowModal title={t('New 2110 flow')} sub={input ? 'Receiver' : 'Sender'} icon={<Waves size={16} />} valid={valid} busy={saving || reading} onClose={onClose} onCreate={() => void create()}>
+      <Row label={t('Name')}>
+        <input value={name} placeholder={t('Name of the flow')} onChange={(e) => setName(e.target.value)} />
+      </Row>
+      {input && (
+        <Row label={t('Description')}>
+          <Segmented<'sdp' | 'manual'> value={mode} onChange={setMode} options={[{ value: 'sdp', label: 'SDP' }, { value: 'manual', label: t('Manual') }]} />
+        </Row>
+      )}
+      {fromSdp ? (
+        <>
+          <span />
+          <span className="fx-line">
+            <label className="st-btn">
+              <FileText size={14} /> {t('.sdp file')}
+              <input
+                type="file"
+                accept=".sdp,application/sdp,text/plain"
+                hidden
+                onChange={(x) => {
+                  const file = x.target.files?.[0];
+                  x.target.value = '';
+                  if (file) void file.text().then(readSdp);
+                }}
+              />
+            </label>
+            <input
+              className="st-mono fx-grow"
+              value={sdpUrl}
+              placeholder="http://…/flux.sdp"
+              onChange={(e) => setSdpUrl(e.target.value)}
+              onBlur={() => /^https?:\/\/\S+$/.test(sdpUrl.trim()) && void readSdp(sdpUrl.trim())}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void readSdp(sdpUrl.trim());
+                }
+              }}
+            />
+          </span>
+          <span />
+          <textarea className="st-mono fx-sdp" value={sdpText} spellCheck={false} placeholder={'v=0\no=- … IN IP4 …\nm=video 20000 RTP/AVP 96'} onChange={(e) => setSdpText(e.target.value)} aria-label="SDP" />
+          {read.length > 0 && (
+            <>
+              <Sep />
+              <table className="fx-addr fx-full">
+                <tbody>
+                  {read.map((e, i) => (
+                    <tr key={i}>
+                      <td>{e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio')}</td>
+                      <td className="st-mono">{e.red}</td>
+                      <td className="st-mono">{e.blue || '—'}</td>
+                      <td className="st-muted">{e.essence === 'audio' ? t('{n} ch', { n: e.channels }) : (e.format ?? '')}</td>
+                      <td>
+                        <button type="button" className="st-icon-btn ghost" title={t('Remove')} aria-label={t('Remove')} onClick={() => setRead(read.filter((_, k) => k !== i))}>
+                          <X size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <Row label={t('Format')}>
+            <Dropdown value={format} options={formatOptions} onChange={setFormat} />
+          </Row>
+          <Row label={t('Audio')}>
+            <Dropdown value={String(channels)} options={[2, 4, 8, 16].map((c) => ({ value: String(c), label: t('2 × {n} channels', { n: c }) }))} onChange={(v) => setChannels(Number(v))} />
+          </Row>
+          <Row label="ANC">
+            <Switch checked={anc} onChange={setAnc} />
+          </Row>
+          {media2 && (
+            <Row label={t('Networks')}>
+              <Segmented<Net> value={net} onChange={setNet} options={[{ value: 'ab', label: 'A + B' }, { value: 'a', label: 'A' }, { value: 'b', label: 'B' }]} />
+            </Row>
+          )}
+          <Sep />
+          <div className="fx-full">
+            <AddrTable rows={rows} net={net} value={addr} onChange={(k, v) => setAddr({ ...addr, [k]: v })} placeholder={(r, k) => `239.${ESS_E[r.essence]}${k}.x.x:${ESS_PORT[r.essence]}`} />
+          </div>
+        </>
+      )}
+    </NewFlowModal>
   );
 }

@@ -48,16 +48,23 @@ pub struct Pattern {
 }
 
 /// Les entrées à capter d'après les réglages et les cartes présentes.
-/// `listen` : les connecteurs libres écoutent aussi (un signal qui arrive en fait une entrée) ;
-/// pas sur des cartes simulées (leur mire est toujours là), ni la sortie d'une paire.
-pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulated: bool, timezone: &str, listen: bool) -> Vec<Wanted> {
+/// `listen` (avec MXL : `writing` dit qui écrit un flux) : les connecteurs libres écoutent aussi
+/// (un signal qui arrive en fait une entrée) — une sortie qui n'envoie rien, pas coupée ; pas sur
+/// des cartes simulées (leur mire est toujours là), ni la sortie d'une paire.
+pub fn wanted(
+    cfg: &HardwareConfig,
+    detected: &[decklink::DetectedCard],
+    simulated: bool,
+    timezone: &str,
+    listen: Option<&dyn Fn(&str) -> bool>,
+) -> Vec<Wanted> {
     let pattern = simulated.then(|| Pattern { house: cfg.clock.house.clone(), timezone: timezone.to_string(), tai_offset: cfg.ptp.tai_offset });
     let mut out = Vec::new();
     for c in &cfg.cards {
         let Some(d) = detected.iter().find(|d| d.id == c.id) else { continue };
         for (i, k) in c.connectors.iter().enumerate() {
             let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
-            let free = listen && !simulated && k.function == Function::Unused && !d.paired.get(i).copied().unwrap_or(false);
+            let free = listen.is_some_and(|w| !simulated && !d.paired.get(i).copied().unwrap_or(false) && super::listening(c, i, w));
             if (k.function != Function::Input && !free) || port == decklink::Port::Out {
                 continue;
             }
