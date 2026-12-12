@@ -61,6 +61,7 @@ pub const DOMAINS: &[&str] = &[
     "sources",
     "storage",
     "streams",
+    "tests",
     "updates",
     "users",
 ];
