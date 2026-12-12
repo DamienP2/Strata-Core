@@ -3,7 +3,7 @@
 // Matériel › NDI : la bibliothèque et le réseau NDI.
 import { useState } from 'react';
 import { Network as NetIcon, Plus, Radio, RefreshCw, Search, Send } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, PageHead, SubTabs, confirmDialog, t, tn } from '@strata/ui';
+import { Dropdown, Empty, Field, Modal, PageHead, Segmented, SubTabs, confirmDialog, t, tn, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { FlowHead } from '../FlowHead';
@@ -14,9 +14,10 @@ import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, S
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
-import { editHw, switchHw, useSwitching, type NdiOutput } from './store';
+import { editHw, saveHw, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
-import { SourceModal, useSources, type SourceInfo } from '../SourceIdentity';
+import { SourceModal, refreshSources, setEnabled, useSources, type SourceInfo } from '../SourceIdentity';
+import { NewFlowModal, Row } from '../NewFlow';
 import { EthernetPort } from 'lucide-react';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
@@ -52,6 +53,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const tab = only ?? tab0;
   const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
   const [editing, setEditing] = useState<NdiOutput | null>(null);
+  const [adding, setAdding] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   const [filter, setFilter] = useFlowFilter('ndi.out', true);
   useDestsPoll();
@@ -63,7 +65,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const outs = draft.ndiOutputs ?? [];
   const newOutput: NdiOutput = { id: '', name: '', enabled: false, source: '', groups: '' };
   const addOut = (
-    <button type="button" className="st-btn primary" onClick={() => setEditing(newOutput)}>
+    <button type="button" className="st-btn primary" onClick={() => (only ? setAdding(true) : setEditing(newOutput))}>
       <Plus size={14} /> {t('New flow')}
     </button>
   );
@@ -88,9 +90,14 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {only === 'destinations' ? (
             addOut
           ) : (
-            <button type="button" className="st-btn" disabled={seen.looking || !snap.ndi.path} onClick={() => void seen.look()}>
-              <RefreshCw size={14} className={seen.looking ? 'st-spin' : undefined} /> {t('Look again')}
-            </button>
+            <div className="core-actions">
+              <button type="button" className="st-btn" disabled={seen.looking || !snap.ndi.path} onClick={() => void seen.look()}>
+                <RefreshCw size={14} className={seen.looking ? 'st-spin' : undefined} /> {t('Look again')}
+              </button>
+              <button type="button" className="st-btn primary" disabled={!snap.ndi.path} onClick={() => setAdding(true)}>
+                <Plus size={14} /> {t('New flow')}
+              </button>
+            </div>
           )}
         </FlowHead>
       ) : only === 'settings' ? (
@@ -212,6 +219,8 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           }}
         />
       )}
+      {adding && tab === 'sources' && <NewNdiSource seen={seen.sources ?? []} onClose={() => setAdding(false)} />}
+      {adding && tab === 'destinations' && <NewNdiOutput taken={outs.map((o) => o.id)} onClose={() => setAdding(false)} />}
       <HwSaveBar />
     </>
   );
@@ -454,5 +463,72 @@ function OutSwitch({ o, saved, onDraft }: { o: NdiOutput; saved: boolean; onDraf
       disabled={busy}
       onChange={(on) => (saved ? void switchHw('ndi', o.id, on, (x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o.id && (y.enabled = on))) : onDraft(on))}
     />
+  );
+}
+
+// ---------- Nouveau flux ----------
+
+/** Une source NDI vue sur le réseau, reçue par le Core (activée), avec son nom et sa bande passante. */
+function NewNdiSource({ seen, onClose }: { seen: string[]; onClose: () => void }) {
+  const all = useSources();
+  const free = seen.filter((full) => !all?.find((s) => s.key === `ndi-in/${full}`)?.enabled);
+  const [full, setFull] = useState(free[0] ?? '');
+  const [name, setName] = useState('');
+  const [low, setLow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    const key = `ndi-in/${full}`;
+    setBusy(true);
+    try {
+      if (name.trim()) await api('PUT', '/api/sources/meta', { key, label: name.trim(), logo: '' });
+      if (!(await setEnabled(key, true))) return;
+      if (low) await api('PUT', '/api/sources/limits', { key, limits: { decode: '', threads: 0, maxHeight: 0, maxFps: 0, bandwidth: 'low' } });
+      await refreshSources();
+      onClose();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <NewFlowModal title={t('New NDI flow')} sub={t('Source')} icon={<Radio size={16} />} valid={!!full} busy={busy} onClose={onClose} onCreate={() => void create()}>
+      <Row label={t('Source')}>
+        <Dropdown value={full} placeholder={free.length ? t('Choose…') : t('No source seen')} options={free.map((x) => ({ value: x, label: x }))} onChange={setFull} />
+      </Row>
+      <Row label={t('Name')}>
+        <input value={name} placeholder={full ? split(full).name : ''} onChange={(e) => setName(e.target.value)} />
+      </Row>
+      <Row label={t('Bandwidth')}>
+        <Segmented<'full' | 'low'> value={low ? 'low' : 'full'} onChange={(v) => setLow(v === 'low')} options={[{ value: 'full', label: t('Full') }, { value: 'low', label: t('Low') }]} />
+      </Row>
+    </NewFlowModal>
+  );
+}
+
+/** Une destination NDI : son nom NDI et ses groupes ; ce qui l'alimente se choisit dans sa fenêtre. */
+function NewNdiOutput({ taken, onClose }: { taken: string[]; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [groups, setGroups] = useState('');
+  const saving = useHw((x) => x.saving);
+  const n = name.trim();
+  const create = async () => {
+    const id = slug(n, taken);
+    editHw((x) => void (x.ndiOutputs = [...(x.ndiOutputs ?? []), { id, name: n, enabled: false, source: '', groups: groups.trim() }]));
+    await saveHw();
+    const st = useHw.getState();
+    if (!st.error && !st.stale) return onClose();
+    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== id)));
+    toast(st.error ?? t('Changed elsewhere.'), 'error');
+  };
+  return (
+    <NewFlowModal title={t('New NDI flow')} sub={t('Destination')} icon={<Radio size={16} />} valid={!!n && !/[()]/.test(n)} busy={saving} onClose={onClose} onCreate={() => void create()}>
+      <Row label={t('NDI name')}>
+        <input value={name} placeholder={t('Programme, Clean feed…')} onChange={(e) => setName(e.target.value)} />
+      </Row>
+      <Row label={t('NDI groups')}>
+        <input value={groups} placeholder="public" onChange={(e) => setGroups(e.target.value)} />
+      </Row>
+    </NewFlowModal>
   );
 }

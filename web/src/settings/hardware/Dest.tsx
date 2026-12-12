@@ -92,26 +92,22 @@ export function PluginIcon({ icon, size = 14 }: { icon?: string; size?: number }
 /** Le mode d'une destination, pour les filtres. */
 export const modeOf = (d?: DestInfo) => (d?.plugin ? 'plugin' : d?.source ? 'source' : '');
 
-/** Ce qui l'alimente, dans son bandeau : cadenas et plugin (il s'en sert), logo du plugin
- * (réservée), ou la source. */
+/** Ce qui l'alimente, dans son bandeau, en étiquette entière : cadenas et plugin (il s'en sert),
+ * logo du plugin (réservée), ou la source. */
 export function DestUse({ id, sources }: { id: string; sources: SourceChoice[] }) {
   const d = useDest(id);
   const p = usePlugins().find((x) => x.id === d?.plugin);
   if (!d) return null;
-  if (d.plugin)
-    return (
-      <span className="fx-use">
-        {d.used ? <Lock size={12} /> : <PluginIcon icon={p?.icon} />}
-        {plainName(p?.name ?? d.plugin)}
+  const tag = (icon: ReactNode, name: string) => (
+    <span className="core-fc-plugins">
+      <span className="core-fc-plugin">
+        {icon}
+        {name}
       </span>
-    );
-  if (d.source)
-    return (
-      <span className="fx-use">
-        <Tv size={12} />
-        {sourceName(d.source, sources)}
-      </span>
-    );
+    </span>
+  );
+  if (d.plugin) return tag(d.used ? <Lock size={12} /> : <PluginIcon icon={p?.icon} />, plainName(p?.name ?? d.plugin));
+  if (d.source) return tag(<Tv size={12} />, sourceName(d.source, sources));
   return <span className="fx-use free">—</span>;
 }
 

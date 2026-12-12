@@ -42,8 +42,10 @@ pub struct WantedOut {
     pub sounds: Vec<String>,
 }
 
-/// Les sorties à tenir d'après les réglages et les cartes présentes.
-pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulated: bool) -> Vec<WantedOut> {
+/// Les sorties à tenir d'après les réglages et les cartes présentes : celles qui envoient
+/// (`writing` : un flux qu'une appli écrit). Une sortie coupée, ou que rien n'alimente, n'est pas
+/// tenue : le connecteur écoute (un signal qui arrive en fait une entrée).
+pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulated: bool, writing: &dyn Fn(&str) -> bool) -> Vec<WantedOut> {
     // Le noir tenu tant qu'aucune appli n'envoie (cadence interne sans synchro externe, 1080i50
     // sinon) ; ensuite, le format du flux de l'appli.
     let i = cfg.idle_video();
@@ -60,7 +62,7 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
             .filter(|&i| i > 0 && usable(i) && usable(i - 1) && !c.connectors[i - 1].key.is_empty() && !c.connectors[i - 1].off)
             .collect();
         for (i, k) in c.connectors.iter().enumerate() {
-            if !usable(i) {
+            if !usable(i) || !super::sending(c, i, writing) {
                 continue;
             }
             let device = d.devices[i];
@@ -600,7 +602,9 @@ mod tests {
             flows: vec![ess("cam", Essence::Video), ess("cam-audio", Essence::Audio), ess("cam-audio2", Essence::Audio), ess("cam-anc", Essence::Data)],
             ..Default::default()
         };
-        let w = wanted(&cfg, &cards, true);
+        // Le troisième n'envoie que ce qu'une appli y écrit.
+        assert_eq!(wanted(&cfg, &cards, true, &|_| false).len(), 2, "a free output is not held: it listens");
+        let w = wanted(&cfg, &cards, true, &|f: &str| f.starts_with("sdi-out/"));
         assert_eq!(w[0].sounds, ["2110/cam-audio", "2110/cam-audio2"]);
         assert_eq!(w[1].sounds, ["pattern/bars/audio"]);
         assert_eq!(w[2].sounds, [format!("sdi-out/{}/3/audio", cards[0].id)]);

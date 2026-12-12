@@ -100,7 +100,7 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
     for c in &hw.cards {
         for (i, k) in c.connectors.iter().enumerate().filter(|(_, k)| k.function == Function::Output) {
             let n = i + 1;
-            let name = if k.name.is_empty() { format!("{} · SDI {n}", c.name) } else { format!("{} · SDI {n} · {}", c.name, k.name) };
+            let name = if k.name.is_empty() { format!("{} · SDI {n}", c.label()) } else { format!("{} · SDI {n} · {}", c.label(), k.name) };
             v.push(Dest {
                 id: format!("sdi:{}/{n}", c.id),
                 kind: "sdi",

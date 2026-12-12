@@ -1,24 +1,27 @@
 // Réglages › Matériel : Cartes SDI, NDI, ST 2110, Réseau, Horloge. Les réglages sont partagés par
 // les cinq pages (store.ts) et enregistrés d'un coup.
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { Activity, Cable, EthernetPort, Gauge, ListChecks, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
-import { Badge, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { ArrowDownToLine, ArrowUpFromLine, Cable, Clock, EthernetPort, Gauge, ListChecks, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
+import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
 import { navigate } from '../../router';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
 import { HwSaveBar, useHardware } from './common';
-import { BigMeter, State, type Tone } from './bits';
+import { BigMeter, State } from './bits';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
 import { TagInput } from '../TagInput';
-import { InputsCard, OutputsCard, Preview, SyncBadge, sdiCounts, type InputStatus, type OutputStatus } from './Inputs';
+import { InputsCard, OutputsCard, Preview, sdiCounts, type InputStatus, type OutputStatus } from './Inputs';
+import { DestUse, useDestsPoll, type SourceChoice } from './Dest';
+import { Band, Bands, Lane, LaneAddr } from '../FlowBand';
+import { Plugins } from '../FlowCard';
 import { usePoll } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { printedOf } from './decklink';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
-import { cardOf, editCard, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Port, type Snapshot } from './store';
+import { cardOf, editCard, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Snapshot, type Card } from './store';
 
 function Rescan() {
   const [busy, setBusy] = useState(false);
@@ -39,17 +42,6 @@ function Rescan() {
 }
 
 // ---------- Cartes SDI ----------
-
-const FN_LABEL: Record<Fn, string> = { input: 'Input', output: 'Output', unused: 'Unused' };
-
-/** La fonction d'un connecteur : ce qu'il sait faire seulement. */
-function fnOptions(port: Port) {
-  return (['input', 'output', 'unused'] as Fn[]).map((f) => ({
-    value: f,
-    label: t(FN_LABEL[f]),
-    disabled: (f === 'input' && port === 'out') || (f === 'output' && port === 'in'),
-  }));
-}
 
 /** Les modes des connecteurs (profils Desktop Video) : ce qu'ils veulent dire ici. */
 function profileLabel(p: string, perPair: boolean): string {
@@ -109,90 +101,71 @@ function DuplexChoice({ d }: { d: DetectedCard }) {
   );
 }
 
-/** La carte d'un connecteur : son image, ce qui y passe, son rôle. */
-function PortTile({ d, i, k, printed, ins, outs, sel, onSel }: { d: DetectedCard; i: number; k: { function: Fn; autoSince?: number | null; source?: string }; printed: number | null; ins?: InputStatus[]; outs?: OutputStatus[]; sel: boolean; onSel: () => void }) {
+/** Le débit du lien SDI qu'un format demande. */
+function linkOf(fmt?: string | null): string {
+  const m = /^(\d{3,4})([pi])(\d+(?:\.\d+)?)/i.exec(fmt ?? '');
+  if (!m) return fmt ? 'SD' : '—';
+  const h = Number(m[1]);
+  const fps = Number(m[3]);
+  const prog = m[2].toLowerCase() === 'p';
+  if (h >= 2160) return prog && fps > 30 ? '12G' : '6G';
+  if (h >= 1080) return prog && fps > 30 ? '3G' : 'HD';
+  return h >= 720 ? 'HD' : 'SD';
+}
+
+/** Un connecteur en bandeau : son image, son état, qui s'en sert, son rôle (donné par son signal)
+ *  et son format. */
+function PortBand({ d, i, k, printed, ins, outs, sources, onSel }: { d: DetectedCard; i: number; k: { function: Fn; off?: boolean }; printed: number | null; ins?: InputStatus[]; outs?: OutputStatus[]; sources: SourceChoice[]; onSel: () => void }) {
   const enc = encodeURIComponent;
   const n = i + 1;
-  const fn = k.function;
-  let pic: React.ReactNode = <span className="core-sdi-pic" aria-hidden />;
-  let pill: { tone?: Tone; text: string; title?: string } | null = null;
-  let note = '';
-  // Ce que la carte voit arriver sur le connecteur, même quand rien ne le capte (entrée coupée dans
-  // Sources, connecteur libre) : dit à part, la capture ne pouvant pas le dire.
-  let seen: React.ReactNode = null;
-  const sig = d.signals?.[i];
-  const sigFmt = d.signalFormats?.[i];
-  const captured = ins?.find((x) => x.card === d.id && x.connector === n);
-  const uncaptured = fn === 'unused' || (fn === 'input' && (!captured || captured.state === 'off'));
-  if (uncaptured && sig != null) {
-    seen = sig ? <State tone="ok">{[t('Signal'), sigFmt].filter(Boolean).join(' · ')}</State> : <State>{t('No signal')}</State>;
-  }
-  if (fn === 'input') {
-    const st = ins?.find((x) => x.card === d.id && x.connector === n);
-    const live = !!st && st.state === 'capturing' && st.signal !== false && st.frames > 0;
-    pic = (
-      <span className="core-sdi-pic">
-        <Preview src={`/api/hardware/inputs/${enc(d.id)}/${n}/preview.jpg`} on={live} empty={st?.signal === false ? t('No signal') : ''} />
-      </span>
-    );
-    // Ce qui se passe vraiment sur le connecteur : coupé dans Sources, en erreur, un signal reçu mais
-    // pas partagé (la raison est dite), pas de signal, ou seulement en attente.
-    const fmt = [st?.format, st?.fps ? `${Math.round(st.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ');
-    pill = !st
-      ? null
-      : st.state === 'off'
-        ? { text: t('Off in Sources'), title: t('This input is switched off in Sources: nothing is received on it.') }
-        : st.state === 'error'
-          ? { tone: 'bad', text: t('Error') }
-          : live
-            ? { tone: 'ok', text: [t('Input'), fmt].filter(Boolean).join(' · ') }
-            : st.signal === false
-              ? { tone: 'warn', text: t('No signal') }
-              : st.error
-                ? { tone: 'bad', text: [t('Signal received, not shared'), st.format].filter(Boolean).join(' · ') }
-                : st.state === 'opening'
-                  ? { text: t('Opening the input') }
-                  : { text: t('Waiting for a signal') };
-    const readers = [...new Set((st?.readers ?? []).map((r) => r.name || r.app))];
-    note = st?.error ? friendly(st.error) : readers.length ? t('Read by {apps}', { apps: readers.join(', ') }) : '';
-  } else if (fn === 'output') {
-    const o = outs?.find((x) => x.card === d.id && x.connector === n);
-    pic = (
-      <span className="core-sdi-pic">
-        <Preview src={`/api/hardware/outputs/${enc(d.id)}/${n}/preview.jpg`} on={!!o?.sending} empty="" />
-      </span>
-    );
-    pill = o ? (o.sending ? { tone: 'accent', text: [t('Output'), o.format].filter(Boolean).join(' · ') } : { text: t('Nothing sent') }) : null;
-    note = d.paired?.[i] ? t('Output of its pair') : o?.sending && (o.appName || o.app) ? t('Sent by {app}', { app: o.appName || o.app || '' }) : '';
-  }
+  const input = k.function === 'input';
+  const st = input ? ins?.find((x) => x.card === d.id && x.connector === n) : undefined;
+  const o = input ? undefined : outs?.find((x) => x.card === d.id && x.connector === n);
+  const cut = !input && !!k.off;
+  const live = !!st && st.state === 'capturing' && st.signal !== false && st.frames > 0;
+  const fmt = input ? (st?.format ?? d.signalFormats?.[i] ?? null) : (o?.format ?? null);
+  let tone: 'ok' | 'warn' | 'bad' | undefined;
+  let state: string;
+  if (input) {
+    if (st?.state === 'error') [tone, state] = ['bad', t('Error')];
+    else if (st?.state === 'off') state = t('Off');
+    else if (st?.signal === false) [tone, state] = ['warn', t('No signal')];
+    else if (live || d.signals?.[i]) [tone, state] = ['ok', t('Signal')];
+    else state = t('Waiting for a signal');
+  } else if (cut) state = t('Cut');
+  else if (o?.playout?.state === 'error') [tone, state] = ['bad', t('Error')];
+  else if (o?.sending) [tone, state] = ['ok', t('Sending')];
+  else state = d.paired?.[i] ? t('Output of its pair') : t('Nothing sent');
+  const pic = input ? (
+    <Preview src={`/api/hardware/inputs/${enc(d.id)}/${n}/preview.jpg`} on={live} empty="" />
+  ) : (
+    <Preview src={`/api/hardware/outputs/${enc(d.id)}/${n}/preview.jpg`} on={!!o?.sending} empty="" />
+  );
+  const readers = (st?.readers ?? []).map((r) => ({ id: r.app, name: r.name || r.app || t('a program') }));
   return (
-    <Tile
-      icon={<Cable size={15} />}
-      title={`SDI ${n}`}
-      right={printed !== null && printed !== n && <span className="st-muted core-sdi-printed">{t('n° {n}', { n: printed })}</span>}
-      className={`core-sdi-port${sel ? ' sel' : ''}`}
-    >
-      <div className="core-sdi-port-body" onClick={onSel}>
-        {pic}
-        <span className="core-sdi-pills">
-          {pill && (
-            <State tone={pill.tone} title={pill.title}>
-              {pill.text}
-            </State>
-          )}
-          {seen}
-          {fn === 'input' && k.autoSince && <Badge tone="accent">AUTO</Badge>}
-          {fn === 'input' && <SyncBadge s={ins?.find((x) => x.card === d.id && x.connector === n)?.timing} />}
-        </span>
-        <small className="core-sdi-note">{note}</small>
-        <Segmented<Fn>
-          className="core-seg-full"
-          value={fn}
-          options={fnOptions(d.ports[i] ?? 'both').map((o) => (o.value === 'unused' ? { ...o, label: '—' } : o))}
-          onChange={(f) => editCard(d, (x) => void (x.connectors[i].function = f))}
-        />
-      </div>
-    </Tile>
+    <Band
+      pic={pic}
+      name={`SDI ${n}`}
+      from={printed !== null && printed !== n ? t('n° {n}', { n: printed }) : undefined}
+      tone={tone}
+      state={state}
+      use={input ? <Plugins list={readers} none="—" /> : <DestUse id={`sdi:${d.id}/${n}`} sources={sources} />}
+      on={!cut && st?.state !== 'off'}
+      lanes={
+        <Lane
+          title={
+            <>
+              {input ? <ArrowDownToLine size={12} /> : <ArrowUpFromLine size={12} />}
+              {input ? t('Input') : t('Output')}
+            </>
+          }
+          what={fmt ?? '—'}
+        >
+          <LaneAddr tone={tone === 'ok' ? 'ok' : undefined}>{fmt ? `${linkOf(fmt)}-SDI` : '—'}</LaneAddr>
+        </Lane>
+      }
+      onOpen={onSel}
+    />
   );
 }
 
@@ -214,188 +187,73 @@ function since(ms?: number | null): string {
   return mins < 60 ? `${hm} (${mins} min)` : `${hm} (${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')})`;
 }
 
-/** Le signal de référence autour de son top de synchro (0H), en mV, à l'instant `us` (µs) :
- *  tri-level HD (−300 / +300 mV, 0,59 µs chaque) ou black burst SD (top −300 mV de 4,7 µs, puis
- *  la salve de sous-porteuse ±150 mV). */
-function refLevel(kind: RefState['kind'], us: number): number {
-  if (kind === 'triLevel') {
-    if (us >= -0.593 && us < 0) return -300;
-    if (us >= 0 && us < 0.593) return 300;
-    return 0;
-  }
-  if (us >= -2.35 && us < 2.35) return -300;
-  if (us >= 5.6 && us < 7.85) return 150 * Math.sin((us - 5.6) * 2 * Math.PI * 4.43);
-  return 0;
-}
-
-/** Un oscilloscope de la référence : le graticule, les niveaux attendus et leurs tolérances, le
- *  top de synchro centré (0H), une trace stable qui rémane comme un tube (un changement d'état se
- *  fond). La carte ne transmet pas le signal analogique : la trace suit le format et le calage
- *  qu'elle détecte, sans bruit inventé. */
-function RefScope({ r }: { r: RefState }) {
-  const box = useRef<HTMLCanvasElement>(null);
-  const live = useRef(r);
-  live.current = r;
-  useEffect(() => {
-    const cv = box.current;
-    if (!cv) return;
-    const ctx = cv.getContext('2d');
-    if (!ctx) return;
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let raf = 0;
-    let last = 0;
-    // La trace ne bouge pas : dessinée le temps que la rémanence se fonde après un changement
-    // (état, format, taille), puis plus rien jusqu'au suivant.
-    let shown = '';
-    let frames = 0;
-    const draw = (now: number) => {
-      raf = requestAnimationFrame(draw);
-      if (still && now - last < 500) return;
-      last = now;
-      const dpr = devicePixelRatio || 1;
-      const w = cv.clientWidth;
-      const h = cv.clientHeight;
-      const sig = `${live.current.locked}|${live.current.kind}|${w}x${h}|${dpr}`;
-      if (sig !== shown) {
-        shown = sig;
-        frames = 0;
-      }
-      if (frames++ > 45) return;
-      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
-        cv.width = Math.round(w * dpr);
-        cv.height = Math.round(h * dpr);
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const st = live.current;
-      const present = st.locked === true;
-      const tri = st.kind !== 'blackBurst';
-      const span = tri ? 4 : 16; // µs de part et d'autre de 0H
-      const x = (us: number) => ((us + span) / (2 * span)) * w;
-      const y = (mv: number) => h / 2 - (mv / 400) * (h / 2 - 10);
-      // Rémanence : l'image d'avant s'efface doucement.
-      ctx.fillStyle = 'rgba(4, 6, 9, 0.28)';
-      ctx.fillRect(0, 0, w, h);
-      // Graticule : 10 divisions, sous-graduations sur les axes.
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(120, 140, 170, 0.16)';
-      ctx.beginPath();
-      for (let i = 1; i < 10; i++) {
-        ctx.moveTo(Math.round((i * w) / 10) + 0.5, 0);
-        ctx.lineTo(Math.round((i * w) / 10) + 0.5, h);
-      }
-      for (let mv = -300; mv <= 300; mv += 100) {
-        ctx.moveTo(0, Math.round(y(mv)) + 0.5);
-        ctx.lineTo(w, Math.round(y(mv)) + 0.5);
-      }
-      ctx.stroke();
-      // Les niveaux attendus, en pointillés.
-      const levels = tri ? [-300, 0, 300] : [-300, 0];
-      ctx.strokeStyle = 'rgba(150, 160, 190, 0.3)';
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      for (const mv of levels) {
-        ctx.moveTo(0, Math.round(y(mv)) + 0.5);
-        ctx.lineTo(w, Math.round(y(mv)) + 0.5);
-      }
-      ctx.stroke();
-      // 0H : le point de calage, au centre.
-      ctx.strokeStyle = 'rgba(150, 160, 190, 0.55)';
-      ctx.setLineDash([2, 3]);
-      ctx.beginPath();
-      ctx.moveTo(Math.round(x(0)) + 0.5, 0);
-      ctx.lineTo(Math.round(x(0)) + 0.5, h);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.font = '10px "JetBrains Mono", monospace';
-      ctx.fillStyle = 'rgba(160, 170, 190, 0.75)';
-      for (const mv of [300, 0, -300]) ctx.fillText(`${mv > 0 ? '+' : ''}${mv} mV`, 6, y(mv) - 4);
-      ctx.fillText('0H', x(0) + 5, 12);
-      ctx.fillText(`${span} µs`, w - 44, h - 6);
-      // La trace : la forme du signal détecté, stable.
-      const accent = getComputedStyle(cv).getPropertyValue('--accent-2').trim() || '#bfcaff';
-      ctx.strokeStyle = present ? accent : 'rgba(150, 160, 180, 0.6)';
-      ctx.lineWidth = 1.6;
-      ctx.shadowColor = 'transparent';
-      ctx.shadowBlur = 0;
-      ctx.beginPath();
-      for (let px = 0; px <= w; px += 1) {
-        const us = (px / w) * 2 * span - span;
-        const mv = present ? refLevel(st.kind, us) : 0;
-        if (px === 0) ctx.moveTo(px, y(mv));
-        else ctx.lineTo(px, y(mv));
-      }
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      if (!present) {
-        ctx.font = '600 13px Inter, system-ui, sans-serif';
-        ctx.fillStyle = '#f5a524';
-        ctx.textAlign = 'center';
-        ctx.fillText(t('No signal on REF IN'), w / 2, h / 2 - 14);
-        ctx.textAlign = 'start';
-      }
-    };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-  return <canvas ref={box} className="core-sdi-scope" role="img" aria-label={r.locked ? t('Shape of the reference') : t('No signal on REF IN')} />;
-}
-
-/** La référence de la carte : l'oscilloscope, ce que font les sorties, depuis quand elle est
- *  calée, ses pertes de calage. */
-function RefPanel({ d, span }: { d: DetectedCard; span?: number }) {
-  const r = usePoll<RefState>(`/api/hardware/sdi/${encodeURIComponent(d.id)}/reference`, 1000);
+/** La référence de la carte, en texte : son signal, son état, depuis quand, ses pertes ; la synchro
+ *  des sorties et leur décalage ; le mode des connecteurs, quand la carte en a plusieurs. */
+function RefText({ d, c, reference }: { d: DetectedCard; c: Card; reference: boolean }) {
+  const r = usePoll<RefState>(reference ? `/api/hardware/sdi/${encodeURIComponent(d.id)}/reference` : null, 1000);
   const present = r?.locked === true;
   const kind = r?.kind === 'triLevel' ? 'Tri-level' : r?.kind === 'blackBurst' ? 'Black burst' : '';
   return (
-    <Tile
-      icon={<Activity size={15} />}
-      title="REF IN"
-      span={span}
-      right={
-        r && (
+    <div className="sd-ref">
+      <div className="sd-ref-h">
+        <Clock size={15} />
+        <b>{t('Reference')}</b>
+      </div>
+      <div className="sd-kv">
+        {reference && (
           <>
-            <span className="st-mono st-muted core-sdi-refkind">{present ? [kind, r.format].filter(Boolean).join(' · ') : t('absent')}</span>
-            <State tone={present ? 'ok' : 'warn'}>{present ? t('REF locked') : t('REF absent')}</State>
+            <span>{t('REF signal')}</span>
+            <span>
+              <Dot tone={r ? (present ? 'ok' : 'warn') : undefined} />
+              {r ? (present ? [kind, r.format].filter(Boolean).join(' · ') || t('Present') : t('absent')) : '—'}
+            </span>
+            <span>{t('State')}</span>
+            <span>{r ? (present ? t('Locked') : t('Absent')) : '—'}</span>
+            <span>{t('Since')}</span>
+            <span className="st-mono">{since(r?.since)}</span>
+            <span>{t('Losses of lock')}</span>
+            <span className="st-mono">{r ? t('{n} in 24 h', { n: r.losses }) : '—'}</span>
           </>
-        )
-      }
-    >
-      {r && <RefBody r={r} present={present} />}
-    </Tile>
+        )}
+        <span>{t('Outputs')}</span>
+        <span>
+          <Segmented<'internal' | 'genlock'>
+            value={c.genlock ? 'genlock' : 'internal'}
+            options={[
+              { value: 'genlock', label: t('Locked to REF'), disabled: !reference },
+              { value: 'internal', label: t('Internal clock') },
+            ]}
+            onChange={(v) => editCard(d, (x) => void (x.genlock = v === 'genlock'))}
+          />
+        </span>
+        {c.genlock && (
+          <>
+            <span>{t('Offset')}</span>
+            <span className="core-sdi-offset">
+              <NumberField value={c.genlockOffset} min={-1485000} max={1485000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
+              <small className="st-muted">{t('pixels')}</small>
+            </span>
+          </>
+        )}
+        {d.profiles.length > 1 && d.profile && (
+          <>
+            <span>{t('Connectors')}</span>
+            <span>
+              <DuplexChoice d={d} />
+            </span>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
-function RefBody({ r, present }: { r: RefState; present: boolean }) {
-  return (
-    <>
-      <RefScope r={r} />
-      <dl className="core-sdi-dl">
-        <div>
-          <dt>{t('Outputs')}</dt>
-          <dd className="st-mono">{r.genlock ? (present ? t('Locked to REF') : t('Waiting for the REF')) : t('Internal clock')}</dd>
-        </div>
-        <div>
-          <dt>{present ? t('Locked since') : t('Absent since')}</dt>
-          <dd className="st-mono">{since(r.since)}</dd>
-        </div>
-        <div>
-          <dt>{t('Losses of lock')}</dt>
-          <dd className="st-mono">{t('{n} in 24 h', { n: r.losses })}</dd>
-        </div>
-      </dl>
-    </>
-  );
-}
-
-/** Le bus de la carte, tel qu'on l'écrit. */
-const BUS: Record<string, string> = { pcie: 'PCIe', thunderbolt: 'Thunderbolt', usb: 'USB' };
-
-/** Une carte : sa 3D, son nom et la disposition de ses connecteurs ; ses connecteurs ; la synchro
- *  de ses sorties et sa référence. */
+/** Une carte : sa 3D et sa référence, puis un bandeau par connecteur. */
 function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: HwConfig }) {
   const [sel, setSel] = useState<number | null>(null);
   const ins = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs', 2000);
-  const outs = usePoll<{ outputs: OutputStatus[] }>('/api/hardware/outputs', 2000);
+  const outs = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>('/api/hardware/outputs', 2000);
+  useDestsPoll();
   const c = cardOf(draft, d);
   const m = snap.models.find((x) => x.name.toLowerCase() === d.modelName.toLowerCase());
   const order = m && m.order.length === d.connectors ? m.order : Array.from({ length: d.connectors }, (_, i) => i + 1);
@@ -403,52 +261,23 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
   const reference = m?.reference ?? d.hasReference;
   return (
     <>
-      <Bento>
-        <Tile icon={<MonitorPlay size={15} />} title={c.name || d.modelName} span={reference ? 2 : 4} right={d.interface && <span className="st-badge">{BUS[d.interface] ?? d.interface}</span>}>
-          <div className="core-sdi-top">
+      <section className="st-card">
+        <div className="st-card-body">
+          <div className="sd-top">
             <div className="core-sdi-3d">
               <Suspense fallback={<div className="core-hw-card3d" style={{ aspectRatio: '1.6' }} />}>
                 <DeckLink3D model={d.modelName} jack={jack} order={order} reference={reference} sel={sel} onPick={setSel} />
               </Suspense>
             </div>
-            <div className="core-sdi-set">
-              <Field label={t('Name')}>
-                <input value={c.name} placeholder={d.modelName} onChange={(e) => editCard(d, (x) => void (x.name = e.target.value))} />
-              </Field>
-              {d.profiles.length > 1 && d.profile && (
-                <Field label={t('Connectors')} group>
-                  <DuplexChoice d={d} />
-                </Field>
-              )}
-              <Field label={t('Outputs')} group>
-                <Segmented<'internal' | 'genlock'>
-                  className="core-seg-full"
-                  value={c.genlock ? 'genlock' : 'internal'}
-                  options={[
-                    { value: 'internal', label: t('Internal clock') },
-                    { value: 'genlock', label: t('Locked to REF'), disabled: !reference },
-                  ]}
-                  onChange={(v) => editCard(d, (x) => void (x.genlock = v === 'genlock'))}
-                />
-              </Field>
-              {c.genlock && (
-                <Field label={t('Offset')} group>
-                  <span className="core-sdi-offset">
-                    <NumberField value={c.genlockOffset} min={-1485000} max={1485000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
-                    <small className="st-muted">{t('pixels')}</small>
-                  </span>
-                </Field>
-              )}
-            </div>
+            <RefText d={d} c={c} reference={reference} />
           </div>
-        </Tile>
-        {reference && <RefPanel d={d} span={2} />}
-      </Bento>
-      <div className="core-bento core-sdi-ports" aria-label={t('Connectors')}>
+        </div>
+      </section>
+      <Bands>
         {c.connectors.map((k, i) => (
-          <PortTile key={i} d={d} i={i} k={k} printed={printedOf(d.modelName, order, i + 1)} ins={ins?.inputs} outs={outs?.outputs} sel={sel === i} onSel={() => setSel(i)} />
+          <PortBand key={i} d={d} i={i} k={k} printed={printedOf(d.modelName, order, i + 1)} ins={ins?.inputs} outs={outs?.outputs} sources={outs?.sources ?? []} onSel={() => setSel(i)} />
         ))}
-      </div>
+      </Bands>
     </>
   );
 }
@@ -463,7 +292,6 @@ function SdiTabs({ cards, snap, draft }: { cards: DetectedCard[]; snap: Snapshot
       <PageHero
         icon={<MonitorPlay size={26} />}
         title={t('SDI cards')}
-        actions={<Rescan />}
         tabs={cards.map((c) => {
           const k = cardOf(draft, c);
           // Une carte calée sur une REF qu'elle ne voit pas : sa pastille le dit.
@@ -499,9 +327,7 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
   return (
     <>
       {only === 'inputs' || only === 'outputs' ? (
-        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config)}>
-          <Rescan />
-        </FlowHead>
+        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config)} />
       ) : (
         dl.cards.length === 0 && <PageHero icon={<MonitorPlay size={26} />} title={t('SDI cards')} actions={<Rescan />} />
       )}

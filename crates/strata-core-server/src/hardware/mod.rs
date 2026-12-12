@@ -49,7 +49,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     path::{Path, PathBuf},
 };
@@ -145,20 +145,160 @@ pub struct Connector {
     /// image par image avec elle (fill + key pour un keyer externe).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
-    /// Passé en entrée tout seul (un signal est arrivé sur un connecteur libre) : quand (ms).
+    /// Devenu entrée (un signal est arrivé) : depuis quand (ms). Le rôle d'un connecteur est tenu
+    /// par le Core (`auto_roles`), pas réglé à la main.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_since: Option<i64>,
-    /// Remis en libre à la main alors qu'il recevait un signal : il reste libre tant que ce signal
-    /// dure (sans cela il repasserait en entrée aussitôt, et ne pourrait jamais être libéré).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub held_free: bool,
     /// Une sortie : le plugin à qui elle est réservée (lui seul la lance et l'arrête) ; vide : elle
     /// envoie `source`, choisie dans le Core.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub plugin: String,
-    /// Une sortie coupée (son interrupteur) : du noir et du silence, quoi qu'on y envoie.
+    /// Une sortie coupée (son interrupteur) : rien n'est envoyé, quoi qu'on y destine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+}
+
+/// La sortie `i` de la carte envoie : alimentée (un plugin à qui elle est réservée, une source),
+/// ou une appli écrit son flux (`writing`), ou elle porte la key de celle d'avant ; et pas coupée.
+/// Un connecteur qui envoie ne peut pas voir de signal : il reste une sortie.
+pub fn sending(c: &Card, i: usize, writing: &dyn Fn(&str) -> bool) -> bool {
+    let Some(k) = c.connectors.get(i).filter(|k| k.function == Function::Output && !k.off) else { return false };
+    let keyed = i > 0 && c.connectors.get(i - 1).is_some_and(|p| p.function == Function::Output && !p.off && !p.key.is_empty());
+    keyed || !k.plugin.is_empty() || !k.source.trim().is_empty() || writing(&format!("sdi-out/{}/{}", c.id, i + 1))
+}
+
+/// Le connecteur `i` est libre et écoute : une sortie qui n'envoie rien (pas coupée), ou un
+/// connecteur sans rôle.
+pub fn listening(c: &Card, i: usize, writing: &dyn Fn(&str) -> bool) -> bool {
+    c.connectors.get(i).is_some_and(|k| match k.function {
+        Function::Unused => true,
+        Function::Output => !k.off && !sending(c, i, writing),
+        Function::Input => false,
+    })
+}
+
+/// Sans signal depuis ce temps (et sans plugin qui la lit), une entrée redevient une sortie : une
+/// coupure brève ne la fait pas basculer.
+const QUIET_MS: i64 = 10_000;
+
+/// Ce qu'on sait d'un connecteur pour son rôle : un signal (None : on ne sait pas), des images
+/// reçues, un plugin qui le lit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    pub signal: Option<bool>,
+    pub pictures: bool,
+    pub read: bool,
+}
+
+/// Le rôle de chaque connecteur, tenu par le Core :
+/// - un connecteur qui reçoit un signal (des images) devient une entrée ;
+/// - une entrée sans signal depuis `QUIET_MS`, que plus aucun plugin ne lit, redevient une sortie
+///   (disponible pour une destination) ; on ne sait pas (pas de capture, le pilote ne dit rien) :
+///   elle reste ;
+/// - une sortie qui envoie reste une sortie (elle ne peut pas voir de signal) ;
+/// - ce que la carte ne sait pas faire (la sortie d'une paire, un connecteur sans entrée ou sans
+///   sortie) est respecté ;
+/// - une carte vue pour la première fois est ajoutée (sur une carte simulée, la première moitié
+///   de ses connecteurs en entrées : leur mire).
+///
+/// `quiet` : depuis quand chaque entrée est sans signal (ms). Rend les entrées apparues (leur clé
+/// `sdi/<carte>/<n>`) et si quelque chose a changé.
+pub fn auto_roles(
+    cfg: &mut HardwareConfig,
+    detected: &[decklink::DetectedCard],
+    simulated: bool,
+    heard: &dyn Fn(&str, u32) -> Heard,
+    writing: &dyn Fn(&str) -> bool,
+    quiet: &mut HashMap<String, i64>,
+    now: i64,
+) -> (Vec<String>, bool) {
+    let mut changed = false;
+    let mut appeared = Vec::new();
+    for d in detected {
+        if !cfg.cards.iter().any(|c| c.id == d.id) {
+            let connectors = (0..d.connectors as usize)
+                .map(|i| {
+                    let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
+                    let can_in = port != decklink::Port::Out && !d.paired.get(i).copied().unwrap_or(false);
+                    let function = if simulated && can_in && i < d.connectors as usize / 2 {
+                        Function::Input
+                    } else if port == decklink::Port::In {
+                        Function::Unused
+                    } else {
+                        Function::Output
+                    };
+                    Connector { function, ..Default::default() }
+                })
+                .collect();
+            cfg.cards.push(Card { id: d.id.clone(), model_name: d.model_name.clone(), connectors, ..Default::default() });
+            changed = true;
+        }
+    }
+    for ci in 0..cfg.cards.len() {
+        let Some(d) = detected.iter().find(|d| d.id == cfg.cards[ci].id) else { continue };
+        for i in 0..cfg.cards[ci].connectors.len() {
+            let c = &cfg.cards[ci];
+            let n = i as u32 + 1;
+            let key = format!("sdi/{}/{n}", c.id);
+            let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
+            let can_in = port != decklink::Port::Out && !d.paired.get(i).copied().unwrap_or(false);
+            let can_out = port != decklink::Port::In;
+            let free_fn = if can_out { Function::Output } else { Function::Unused };
+            let h = heard(&c.id, n);
+            let busy = sending(c, i, writing);
+            let listens = listening(c, i, writing);
+            let (name, k) = (c.name.clone(), &mut cfg.cards[ci].connectors[i]);
+            match k.function {
+                Function::Input if !can_in => {
+                    k.function = free_fn;
+                    k.auto_since = None;
+                    quiet.remove(&key);
+                    changed = true;
+                }
+                Function::Input if h.signal == Some(false) && !h.read => {
+                    let since = *quiet.entry(key.clone()).or_insert(now);
+                    if now - since >= QUIET_MS {
+                        k.function = free_fn;
+                        k.auto_since = None;
+                        quiet.remove(&key);
+                        changed = true;
+                        tracing::info!("{name} · SDI {n}: no signal any more, now an output");
+                    }
+                }
+                Function::Input => {
+                    quiet.remove(&key);
+                }
+                _ => {
+                    quiet.remove(&key);
+                    if !busy && listens && can_in && h.signal == Some(true) && h.pictures {
+                        k.function = Function::Input;
+                        k.auto_since = Some(now);
+                        k.plugin.clear();
+                        k.source.clear();
+                        k.key.clear();
+                        appeared.push(key);
+                        changed = true;
+                        tracing::info!("{name} · SDI {n}: a signal arrived, now an input");
+                    } else if k.function != free_fn && !busy {
+                        k.function = free_fn;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    (appeared, changed)
+}
+
+impl Card {
+    /// Son nom d'usage, sinon son modèle.
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() {
+            &self.model_name
+        } else {
+            &self.name
+        }
+    }
 }
 
 impl Connector {
@@ -1127,16 +1267,20 @@ const DESKTOP_VIDEO: &[&str] = &[
     "/usr/lib/aarch64-linux-gnu/libDeckLinkAPI.so",
 ];
 
-/// Ce que voit la machine, et les réglages.
-/// Un connecteur réglé en entrée que la carte ne sait plus capter (passée en full duplex : la
-/// sortie d'une paire) redevient « inutilisé ». Vrai si quelque chose a changé.
+/// Un connecteur en entrée que la carte ne sait plus capter (passée en full duplex : la sortie
+/// d'une paire) redevient une sortie ; une sortie qui ne sait plus envoyer, sans rôle. Vrai si
+/// quelque chose a changé.
 fn fit_to_cards(cfg: &mut HardwareConfig, cards: &[decklink::DetectedCard]) -> bool {
     let mut changed = false;
     for c in &mut cfg.cards {
         let Some(d) = cards.iter().find(|d| d.id == c.id) else { continue };
         for (i, k) in c.connectors.iter_mut().enumerate() {
             let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
-            if (k.function == Function::Input && port == decklink::Port::Out) || (k.function == Function::Output && port == decklink::Port::In) {
+            if k.function == Function::Input && port == decklink::Port::Out {
+                k.function = Function::Output;
+                k.auto_since = None;
+                changed = true;
+            } else if k.function == Function::Output && port == decklink::Port::In {
                 k.function = Function::Unused;
                 changed = true;
             }
@@ -1255,16 +1399,23 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     let (detected, _, simulated) = decklink::detect();
     let tz = s.config.load().timezone.clone();
     // Les connecteurs libres écoutent (avec MXL : le Core tient les entrées et les sorties).
-    let listen = mxl_of(s).is_some();
-    // Une entrée rendue inactive (Sources) n'est pas captée.
+    let mxl = mxl_of(s);
+    let writing = |name: &str| mxl.as_ref().is_some_and(|m| m.is_active(crate::sources::flow_of(name)));
+    // Le rôle de chaque connecteur, d'après ce qu'il reçoit et ce qu'il envoie.
+    cfg = keep_roles_now(s, &detected, simulated, &writing).unwrap_or(cfg);
+    // Une entrée rendue inactive (Sources) n'est pas captée ; un connecteur libre écoute toujours.
     let off = crate::sources::inactive_sdi(&s.data_dir);
+    let is_input = |card: &str, n: u32| {
+        cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1)).is_some_and(|k| k.function == Function::Input)
+    };
+    let listen: Option<&dyn Fn(&str) -> bool> = if mxl.is_some() { Some(&writing) } else { None };
     s.captures.reconcile(
-        capture::wanted(&cfg, &detected, simulated, &tz, listen).into_iter().filter(|w| !off.contains(&format!("sdi/{}/{}", w.card, w.connector))).collect(),
+        capture::wanted(&cfg, &detected, simulated, &tz, listen)
+            .into_iter()
+            .filter(|w| !(is_input(&w.card, w.connector) && off.contains(&format!("sdi/{}/{}", w.card, w.connector))))
+            .collect(),
     );
-    if listen {
-        promote_listened(s, &cfg);
-    }
-    s.playouts.reconcile(playout::wanted(&cfg, &detected, simulated));
+    s.playouts.reconcile(playout::wanted(&cfg, &detected, simulated, &writing));
     let mtl = match s.mtl.get() {
         Some(Ok(_)) => Ok(()),
         Some(Err(e)) => Err(e.clone()),
@@ -1321,51 +1472,49 @@ pub fn reconcile_soon(s: &crate::state::Shared) {
     }
 }
 
-/// Un connecteur libre qui reçoit un signal passe en entrée (sauf s'il a été mis en libre à la
-/// main pendant ce signal : il attend que le signal s'en aille).
-fn promote_listened(s: &crate::state::AppState, cfg: &HardwareConfig) {
-    let conn = |card: &str, n: u32| cfg.cards.iter().find(|c| c.id == card).and_then(|c| c.connectors.get(n as usize - 1));
-    let free = |card: &str, n: u32| conn(card, n).is_some_and(|k| k.function == Function::Unused);
+/// Depuis quand chaque entrée est sans signal (ms), d'un tour du gardien à l'autre.
+static QUIET: std::sync::Mutex<Option<HashMap<String, i64>>> = std::sync::Mutex::new(None);
+
+/// Met le rôle des connecteurs à jour (`auto_roles`) d'après les captures et l'état des cartes ;
+/// enregistré s'il change. Une entrée apparue est active : un « coupée » d'avant est oublié.
+/// Rend les réglages relus (None : rien n'a changé).
+fn keep_roles_now(s: &crate::state::AppState, detected: &[decklink::DetectedCard], simulated: bool, writing: &dyn Fn(&str) -> bool) -> Option<HardwareConfig> {
     let listened = s.captures.list();
-    let promote: Vec<_> = listened
-        .iter()
-        .filter(|c| {
-            !c.simulated && conn(&c.card, c.connector).is_some_and(|k| k.function == Function::Unused && !k.held_free) && c.signal == Some(true) && c.frames > 0
-        })
-        .map(|c| (c.card.clone(), c.connector, c.format.clone()))
-        .collect();
-    // Le signal d'un connecteur libéré à la main est parti : il écoute de nouveau.
-    let release: Vec<_> = listened
-        .iter()
-        .filter(|c| !c.simulated && free(&c.card, c.connector) && conn(&c.card, c.connector).is_some_and(|k| k.held_free) && c.signal == Some(false))
-        .map(|c| (c.card.clone(), c.connector))
-        .collect();
-    if promote.is_empty() && release.is_empty() {
-        return;
-    }
+    let heard = |card: &str, n: u32| match listened.iter().find(|x| x.card == card && x.connector == n && !x.simulated && x.state != capture::CaptureState::Off)
+    {
+        Some(x) => Heard { signal: x.signal, pictures: x.signal == Some(true) && x.frames > 0, read: !x.readers.is_empty() },
+        // Pas captée : ce que dit l'état de la carte.
+        None => {
+            let signal = detected.iter().find(|d| d.id == card).and_then(|d| d.signals.get(n as usize - 1).copied().flatten());
+            Heard { signal, pictures: signal == Some(true), read: false }
+        }
+    };
     let _w = write_lock();
     let mut cfg = HardwareConfig::load(&s.data_dir);
-    let now = crate::logs::now_ms();
-    for c in cfg.cards.iter_mut() {
-        for (i, k) in c.connectors.iter_mut().enumerate().filter(|(_, k)| k.function == Function::Unused) {
-            let n = i as u32 + 1;
-            if release.iter().any(|(card, m)| *card == c.id && *m == n) {
-                k.held_free = false;
-                continue;
-            }
-            if k.held_free {
-                continue;
-            }
-            if let Some((_, _, fmt)) = promote.iter().find(|(card, m, _)| *card == c.id && *m == n) {
-                k.function = Function::Input;
-                k.auto_since = Some(now);
-                tracing::info!("{} · SDI {n}: a signal arrived ({}), now an input", c.name, fmt.as_deref().unwrap_or("?"));
-            }
-        }
+    let mut quiet = QUIET.lock().unwrap_or_else(|e| e.into_inner());
+    let (appeared, changed) = auto_roles(&mut cfg, detected, simulated, &heard, writing, quiet.get_or_insert_with(HashMap::new), crate::logs::now_ms());
+    drop(quiet);
+    if !changed {
+        return None;
     }
     if let Err(e) = strata_core::files::write_json(&HardwareConfig::path(&s.data_dir), &cfg, false) {
         tracing::warn!("hardware.json: {e}");
+        return None;
     }
+    for key in &appeared {
+        if let Err(e) = crate::sources::meta::update(&s.data_dir, key, |m| {
+            if m.enabled == Some(false) {
+                m.enabled = None;
+            }
+        }) {
+            tracing::warn!("{key}: {e}");
+        }
+    }
+    s.revs.bump("hardware");
+    if !appeared.is_empty() {
+        s.revs.bump("sources");
+    }
+    Some(cfg)
 }
 
 /// Les entrées captées : signal, format, images par seconde, applis qui les lisent.
@@ -1970,31 +2119,22 @@ struct WriteQuery {
     rev: Option<String>,
 }
 
-/// Qui a connecté chaque flux reçu en dernier : le compte qui en change les adresses ici ; sinon
-/// ce qui était noté (NMOS, ou un réglage d'avant). Ce que la page envoie n'est pas cru.
-/// Un connecteur qui n'est plus une entrée oublie qu'il l'était devenu tout seul. Remis en libre à
-/// la main alors qu'il recevait un signal (`receiving`), il reste libre tant que ce signal dure :
-/// sans cela il repasserait en entrée aussitôt.
-fn note_free_by_hand(cfg: &mut HardwareConfig, before: &HardwareConfig, receiving: &dyn Fn(&str, u32) -> bool) {
+/// Le rôle des connecteurs est tenu par le Core (`auto_roles`) : ce que la page envoie est
+/// ignoré, il reste tel qu'enregistré.
+fn keep_roles(cfg: &mut HardwareConfig, before: &HardwareConfig) {
     for c in cfg.cards.iter_mut() {
-        let was = before.cards.iter().find(|b| b.id == c.id);
+        let Some(was) = before.cards.iter().find(|b| b.id == c.id) else { continue };
         for (i, k) in c.connectors.iter_mut().enumerate() {
-            if k.function != Function::Input {
-                k.auto_since = None;
+            if let Some(o) = was.connectors.get(i) {
+                k.function = o.function;
+                k.auto_since = o.auto_since;
             }
-            let old = was.and_then(|b| b.connectors.get(i));
-            k.held_free = k.function == Function::Unused
-                && match old {
-                    // Déjà libre : ce qui était noté reste (la page ne le renvoie pas).
-                    Some(o) if o.function == Function::Unused => o.held_free,
-                    // Une entrée libérée : tenue libre si le signal est là.
-                    Some(o) if o.function == Function::Input => receiving(&c.id, i as u32 + 1),
-                    _ => false,
-                };
         }
     }
 }
 
+/// Qui a connecté chaque flux reçu en dernier : le compte qui en change les adresses ici ; sinon
+/// ce qui était noté (NMOS, ou un réglage d'avant). Ce que la page envoie n'est pas cru.
 fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
     for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Input) {
         let old = before.flows.iter().find(|o| o.id == f.id && o.direction == Direction::Input);
@@ -2089,8 +2229,7 @@ async fn write(
             }
             let before = HardwareConfig::load(&s2.data_dir);
             note_who_set(&mut cfg, &before, &who);
-            let listened = s2.captures.list();
-            note_free_by_hand(&mut cfg, &before, &|card, n| listened.iter().any(|x| x.card == card && x.connector == n && x.signal == Some(true)));
+            keep_roles(&mut cfg, &before);
             keep_feeds(&mut cfg, &before);
             // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve d'un élément.
             crate::loadtest::plan::check_core(&s2, Some(&cfg), None, &[])?;
@@ -2156,7 +2295,7 @@ async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
                 let o = cfg.ndi_outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| (StatusCode::NOT_FOUND, "no such NDI destination".to_string()))?;
                 o.enabled = on;
             }
-            // Une sortie SDI (`<carte>/<n>`) : coupée, du noir et du silence.
+            // Une sortie SDI (`<carte>/<n>`) : coupée, rien n'est envoyé.
             "sdi" => {
                 let (card, n) = id.rsplit_once('/').ok_or_else(|| bad("no such SDI output"))?;
                 let n: usize = n.parse().map_err(|_| bad("no such SDI output"))?;
@@ -2570,29 +2709,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_connector_no_longer_an_input_is_no_longer_auto() {
-        let card = |f: Function, auto: Option<i64>| HardwareConfig {
-            cards: vec![Card { id: "c".into(), connectors: vec![Connector { function: f, auto_since: auto, ..Default::default() }], ..Default::default() }],
+    fn the_role_of_a_connector_follows_its_signal() {
+        let cards = decklink::group(&decklink::fake_devices(&["duo2".into()]));
+        let id = cards[0].id.clone();
+        let mut cfg = HardwareConfig::default();
+        let mut quiet = HashMap::new();
+        let none = |_: &str| false;
+        // Une carte vue pour la première fois : ajoutée, ses connecteurs en sorties.
+        let silent = |_: &str, _: u32| Heard::default();
+        let (_, changed) = auto_roles(&mut cfg, &cards, false, &silent, &none, &mut quiet, 0);
+        assert!(changed);
+        let fns = |c: &HardwareConfig| c.cards[0].connectors.iter().map(|k| k.function).collect::<Vec<_>>();
+        assert!(fns(&cfg).iter().all(|f| *f == Function::Output), "{:?}", fns(&cfg));
+        // Un signal sur SDI 1 : une entrée.
+        let on1 = |_: &str, n: u32| if n == 1 { Heard { signal: Some(true), pictures: true, read: false } } else { Heard::default() };
+        let (appeared, _) = auto_roles(&mut cfg, &cards, false, &on1, &none, &mut quiet, 1000);
+        assert_eq!(appeared, [format!("sdi/{id}/1")]);
+        assert_eq!(cfg.cards[0].connectors[0].function, Function::Input);
+        // Une sortie qui envoie ne devient pas une entrée.
+        cfg.cards[0].connectors[1].source = "pattern/bars".into();
+        let all = |_: &str, _: u32| Heard { signal: Some(true), pictures: true, read: false };
+        auto_roles(&mut cfg, &cards, false, &all, &none, &mut quiet, 2000);
+        assert_eq!(cfg.cards[0].connectors[1].function, Function::Output);
+        // Le signal s'en va : rien avant 10 s ; tant qu'un plugin la lit, elle reste.
+        let lost_read = |_: &str, n: u32| Heard { signal: Some(false), pictures: false, read: n == 1 };
+        auto_roles(&mut cfg, &cards, false, &lost_read, &none, &mut quiet, 3000);
+        auto_roles(&mut cfg, &cards, false, &lost_read, &none, &mut quiet, 30_000);
+        assert_eq!(cfg.cards[0].connectors[0].function, Function::Input, "read by a plugin: kept");
+        let lost = |_: &str, _: u32| Heard { signal: Some(false), pictures: false, read: false };
+        auto_roles(&mut cfg, &cards, false, &lost, &none, &mut quiet, 31_000);
+        auto_roles(&mut cfg, &cards, false, &lost, &none, &mut quiet, 35_000);
+        assert_eq!(cfg.cards[0].connectors[0].function, Function::Input, "a short loss: kept");
+        // Revenu entre-temps : le compte repart.
+        auto_roles(&mut cfg, &cards, false, &all, &none, &mut quiet, 36_000);
+        auto_roles(&mut cfg, &cards, false, &lost, &none, &mut quiet, 37_000);
+        auto_roles(&mut cfg, &cards, false, &lost, &none, &mut quiet, 45_000);
+        assert_eq!(cfg.cards[0].connectors[0].function, Function::Input);
+        auto_roles(&mut cfg, &cards, false, &lost, &none, &mut quiet, 47_000);
+        assert_eq!(cfg.cards[0].connectors[0].function, Function::Output, "10 s without signal: an output again");
+        assert_eq!(cfg.cards[0].connectors[0].auto_since, None);
+        // Une configuration d'avant : un connecteur sans rôle devient une sortie, une entrée reste.
+        let mut old = HardwareConfig {
+            cards: vec![Card {
+                id: id.clone(),
+                connectors: vec![
+                    Connector { function: Function::Unused, ..Default::default() },
+                    Connector { function: Function::Input, ..Default::default() },
+                    Connector { function: Function::Output, plugin: "air".into(), ..Default::default() },
+                    Connector { function: Function::Output, ..Default::default() },
+                ],
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        let mut now = card(Function::Unused, Some(5));
-        note_free_by_hand(&mut now, &card(Function::Input, Some(5)), &|_, _| true);
-        let k = &now.cards[0].connectors[0];
-        assert_eq!(k.auto_since, None, "no longer an input: no longer auto");
-        assert!(k.held_free, "freed by hand under a signal: it stays free while the signal lasts");
-        // Sans signal, rien à tenir ; et ce qui était tenu le reste d'un enregistrement à l'autre.
-        let mut quiet = card(Function::Unused, None);
-        note_free_by_hand(&mut quiet, &card(Function::Input, None), &|_, _| false);
-        assert!(!quiet.cards[0].connectors[0].held_free);
-        let mut held = card(Function::Unused, None);
-        held.cards[0].connectors[0].held_free = true;
-        let mut again = card(Function::Unused, None);
-        note_free_by_hand(&mut again, &held, &|_, _| false);
-        assert!(again.cards[0].connectors[0].held_free, "kept until the signal goes");
-        // Passé en sortie : plus rien de tenu.
-        let mut out = card(Function::Output, None);
-        note_free_by_hand(&mut out, &held, &|_, _| true);
-        assert!(!out.cards[0].connectors[0].held_free);
+        let unknown = |_: &str, _: u32| Heard::default();
+        auto_roles(&mut old, &cards, false, &unknown, &none, &mut HashMap::new(), 0);
+        assert_eq!(fns(&old), [Function::Output, Function::Input, Function::Output, Function::Output]);
+        assert!(sending(&old.cards[0], 2, &none) && !sending(&old.cards[0], 3, &none));
+        assert!(listening(&old.cards[0], 3, &none) && !listening(&old.cards[0], 2, &none));
+        // Une appli écrit son flux : elle envoie.
+        assert!(sending(&old.cards[0], 3, &|f: &str| f == format!("sdi-out/{id}/4")));
     }
 
     fn flow(name: &str, red: &str, blue: Option<&str>) -> Flow {

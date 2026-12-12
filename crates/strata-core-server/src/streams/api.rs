@@ -121,7 +121,7 @@ pub(crate) fn sources(s: &Shared, cfg: &StreamsConfig) -> Vec<Value> {
     for c in &hw.cards {
         for (n, k) in c.connectors.iter().enumerate() {
             if k.function == crate::hardware::Function::Input {
-                let label = if k.name.is_empty() { format!("{} · SDI {}", c.name, n + 1) } else { format!("{} · SDI {} · {}", c.name, n + 1, k.name) };
+                let label = if k.name.is_empty() { format!("{} · SDI {}", c.label(), n + 1) } else { format!("{} · SDI {} · {}", c.label(), n + 1, k.name) };
                 v.push(json!({"flow": format!("sdi/{}/{}", c.id, n + 1), "label": label, "kind": "sdi"}));
             }
         }
