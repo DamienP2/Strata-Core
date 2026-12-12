@@ -568,11 +568,28 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
             </div>
           )}
         </Tile>
-        {avail.length > 0 && (
-          <Tile icon={<Download size={15} />} title={tc('lib', 'Available')} span={4} right={<span className="st-badge">{avail.length}</span>}>
+        <Tile
+          icon={<Download size={15} />}
+          title={tc('lib', 'Available')}
+          span={4}
+          right={
+            catalog.busy ? (
+              <span className="core-lib-looking">
+                <Loader2 size={13} className="spin" /> {t('Searching…')}
+              </span>
+            ) : catalog.list ? (
+              <span className="st-badge">{avail.length}</span>
+            ) : undefined
+          }
+        >
+          {avail.length > 0 ? (
             <div className="core-lib-avail">{avail.filter((c) => !lneedle || [c.name, c.repo, c.description].some((x) => x?.toLowerCase().includes(lneedle))).map(catalogCard)}</div>
-          </Tile>
-        )}
+          ) : catalog.list && !catalog.busy ? (
+            <Empty icon={Download} text={t('Nothing to install')} />
+          ) : (
+            <Empty icon={Loader2} text={t('Searching…')} />
+          )}
+        </Tile>
       </Bento>
 
       {removing && <RemoveModal app={removing} onClose={() => setRemoving(null)} reload={reload} />}

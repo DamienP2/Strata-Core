@@ -21,6 +21,7 @@ pub mod cli;
 pub mod cluster;
 pub mod cmd;
 pub mod config;
+pub mod dests;
 pub mod disks;
 pub mod features;
 pub mod groups;
@@ -289,6 +290,8 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     // certificat fait par Strata : renouvelé quand il le faut. Ce qu'une exécution précédente tuée
     // net a laissé des applis est arrêté d'abord.
     supervisor::reap_orphans(&s.data_dir).await;
+    // Les réservations des destinations, reportées une fois sur les destinations elles-mêmes.
+    dests::migrate(&s);
     apps::reconcile(&s).await;
     appports::reconcile(&s).await;
     open_mxl(&s).await;

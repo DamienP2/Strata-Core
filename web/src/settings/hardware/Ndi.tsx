@@ -1,20 +1,22 @@
-// Flux › NDI : les sources vues (avec leur aperçu) et les destinations (ce que le Core envoie en
-// NDI). Matériel › NDI : la bibliothèque et le réseau NDI.
+// Flux › NDI : les sources vues et les destinations (ce que le Core envoie en NDI), en bandeaux ;
+// une destination est alimentée par un plugin (à qui elle est réservée) ou une source du serveur.
+// Matériel › NDI : la bibliothèque et le réseau NDI.
 import { useState } from 'react';
-import { Network as NetIcon, Pencil, Plus, Radio, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, PageHead, SubTabs, Switch, confirmDialog, t, tn } from '@strata/ui';
+import { Network as NetIcon, Plus, Radio, RefreshCw, Search, Send } from 'lucide-react';
+import { Dropdown, Empty, Field, Modal, PageHead, SubTabs, confirmDialog, t, tn } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { FlowHead } from '../FlowHead';
 import { HwSaveBar, useHardware } from './common';
 import { Preview } from './Inputs';
-import { FlowCard, FlowEdit, FlowGrid, FlowLine, FlowState, PreviewHead, SourcePreview } from '../FlowCard';
-import { DestUse, ModeCards, heldNames, type DestMode, type Holder } from './Dest';
+import { FlowLine, Plugins } from '../FlowCard';
+import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, SourceSw } from '../FlowBand';
+import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
 import { editHw, switchHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
-import { useSources } from '../SourceIdentity';
+import { SourceModal, useSources, type SourceInfo } from '../SourceIdentity';
 import { EthernetPort } from 'lucide-react';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
@@ -36,7 +38,7 @@ interface OutStatus {
 }
 
 interface OutputsView {
-  outputs: (NdiOutput & { flow: string; status?: OutStatus | null; mxlFlow?: string; heldBy?: Holder[] })[];
+  outputs: (NdiOutput & { flow: string; status?: OutStatus | null; mxlFlow?: string })[];
   sources: { flow: string; label: string; kind: string; output?: string }[];
   on: boolean;
   mxl: boolean;
@@ -50,8 +52,10 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const tab = only ?? tab0;
   const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
   const [editing, setEditing] = useState<NdiOutput | null>(null);
-  // « Une source » choisi, la source pas encore.
-  const [picking, setPicking] = useState<string[]>([]);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [filter, setFilter] = useFlowFilter('ndi.out', true);
+  useDestsPoll();
+  const dests = useDests();
   // Les sources vues : relues pour les deux onglets (leur nombre est sur l'onglet Sources).
   const seen = useNdiSources((only === 'sources' || only === 'destinations') && !!hw?.[0]?.ndi.path);
   if (!hw) return null;
@@ -60,9 +64,23 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const newOutput: NdiOutput = { id: '', name: '', enabled: false, source: '', groups: '' };
   const addOut = (
     <button type="button" className="st-btn primary" onClick={() => setEditing(newOutput)}>
-      <Plus size={14} /> {t('New destination')}
+      <Plus size={14} /> {t('New flow')}
     </button>
   );
+  const pass = (f: FlowFilter, o: NdiOutput) => passes(f, o.enabled, dests.find((d) => d.id === `ndi:${o.id}`));
+  const statusOf = (o: NdiOutput) => {
+    const live = view?.outputs.find((x) => x.id === o.id);
+    // Le statut n'est juste que pour ce qui est enregistré (pas un brouillon renommé).
+    return live && live.name === o.name ? live.status : null;
+  };
+  const saved = (o: NdiOutput) => !!snap.config.ndiOutputs?.some((y) => y.id === o.id);
+  const sw = (o: NdiOutput) => <OutSwitch o={o} saved={saved(o)} onDraft={(on) => editHw((x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o.id && (y.enabled = on)))} />;
+  const pic = (o: NdiOutput, st: OutStatus | null | undefined) => <Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : t('Off')} />;
+  const lane = (o: NdiOutput, st: OutStatus | null | undefined) => {
+    const meta = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
+    return { meta, groups: o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group') };
+  };
+  const openOut = outs.find((o) => o.id === opened);
   return (
     <>
       {only === 'sources' || only === 'destinations' ? (
@@ -108,90 +126,78 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {outs.length === 0 ? (
             <Empty icon={Send} text={t('No NDI destination')} />
           ) : (
-            <FlowGrid>
-              {outs.map((o) => {
-                const live = view?.outputs.find((x) => x.id === o.id);
-                // Le statut n'est juste que pour ce qui est enregistré (pas un brouillon renommé).
-                const st = live && live.name === o.name ? live.status : null;
-                const held: Holder[] = o.app ? [{ id: o.app, name: o.app }] : (live?.heldBy ?? []);
-                const mode: DestMode = o.source || picking.includes(o.id) ? 'source' : 'app';
-                const meta = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
-                const edit = (f: (y: NdiOutput) => NdiOutput) => editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? f(y) : y))));
-                return (
-                  <FlowCard
-                    key={o.id || o.name}
-                    out
-                    pic={<Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : mode === 'app' && !o.app ? '' : t('Off')} />}
-                    state={!o.enabled ? (mode === 'app' && !o.app ? <FlowState>{t('Ready: started by a plugin')}</FlowState> : null) : stateBadge(st)}
-                    name={o.name}
-                    meta={meta || undefined}
-                    dim={!o.enabled}
-                    toggle={o.app || (!held.length && o.source) ? <OutSwitch o={o} saved={!!snap.config.ndiOutputs?.some((y) => y.id === o.id)} onDraft={(on) => edit((y) => ({ ...y, enabled: on }))} /> : false}
-                    error={o.enabled && st?.error ? friendly(st.error) : null}
-                    address={o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group')}
-                    plain
-                    actions={
-                      <>
-                        {!o.app && (
-                          <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditing(o)}>
-                            <Pencil size={14} />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="st-icon-btn ghost"
-                          disabled={!o.app && held.length > 0}
-                          title={!o.app && held.length > 0 ? t('Reserved for {app}', { app: heldNames(held) }) : t('Delete')}
-                          onClick={async () => {
-                            if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), confirm: t('Delete'), danger: true })) {
-                              editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== o.id)));
-                            }
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </>
-                    }
-                  >
-                    {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
-                    {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
-                    <DestUse
-                      mode={mode}
-                      held={held}
-                      onMode={(m) => {
-                        if (m === 'source') setPicking((p) => [...p, o.id]);
-                        else {
-                          setPicking((p) => p.filter((x) => x !== o.id));
-                          edit((y) => ({ ...y, source: '', enabled: false }));
+            <>
+              <Bands>
+                {outs
+                  .filter((o) => pass(filter, o))
+                  .map((o) => {
+                    const st = statusOf(o);
+                    const b = badge(o, st);
+                    const l = lane(o, st);
+                    return (
+                      <Band
+                        key={o.id || o.name}
+                        pic={pic(o, st)}
+                        name={o.name}
+                        tone={b.tone}
+                        state={b.text}
+                        use={<DestUse id={`ndi:${o.id}`} sources={view?.sources ?? []} />}
+                        on={o.enabled}
+                        lanes={
+                          <Lane title="NDI" what={l.meta || undefined}>
+                            <LaneAddr tone={b.tone}>{l.groups}</LaneAddr>
+                          </Lane>
                         }
-                      }}
-                      source={o.source}
-                      sources={(view?.sources ?? []).filter((x) => x.output !== o.id)}
-                      onSource={(v) => {
-                        setPicking((p) => p.filter((x) => x !== o.id));
-                        edit((y) => ({ ...y, source: v }));
-                      }}
-                    />
-                    {mode === 'app' && !held.length ? (
-                      <FlowLine label={t('Sends')}>
-                        <span className="core-fc-none" title={live?.mxlFlow ? `MXL : ${live.mxlFlow}` : undefined}>
-                          {t('A plugin')}
-                        </span>
-                      </FlowLine>
-                    ) : null}
-                  </FlowCard>
-                );
-              })}
-            </FlowGrid>
+                        sw={sw(o)}
+                        onOpen={() => setOpened(o.id)}
+                      />
+                    );
+                  })}
+              </Bands>
+              <BottomFilters out value={filter} onChange={setFilter} count={(f) => outs.filter((o) => pass(f, o)).length} />
+            </>
           )}
+          {openOut &&
+            !editing &&
+            (() => {
+              const o = openOut;
+              const st = statusOf(o);
+              const b = badge(o, st);
+              const l = lane(o, st);
+              return (
+                <BandModal
+                  name={o.name}
+                  tone={b.tone}
+                  state={b.text}
+                  sw={sw(o)}
+                  media={pic(o, st)}
+                  onClose={() => setOpened(null)}
+                  onDelete={async () => {
+                    if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), confirm: t('Delete'), danger: true })) {
+                      setOpened(null);
+                      editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== o.id)));
+                    }
+                  }}
+                  actions={
+                    <button type="button" className="st-btn primary" onClick={() => setEditing(o)}>
+                      {t('Edit')}
+                    </button>
+                  }
+                >
+                  <FeedBlock id={`ndi:${o.id}`} sources={(view?.sources ?? []).filter((x) => x.output !== o.id)} />
+                  {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
+                  {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
+                  <EssenceTable heads={[t('NDI groups')]} rows={[{ key: 'n', name: 'NDI', what: l.meta || undefined, cells: [{ tone: b.tone, text: l.groups }] }]} />
+                  {o.enabled && st?.error && <p className="core-warn core-fm-err">{friendly(st.error)}</p>}
+                </BandModal>
+              );
+            })()}
         </>
       )}
 
       {editing && (
         <OutputEditor
           value={editing}
-          sources={view?.sources ?? []}
-          held={editing.id ? (view?.outputs.find((x) => x.id === editing.id)?.heldBy ?? []) : []}
           taken={outs.filter((o) => o.id !== editing.id).map((o) => o.id)}
           onClose={() => setEditing(null)}
           onSave={(v) => {
@@ -211,16 +217,20 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   );
 }
 
-function stateBadge(st: OutStatus | null | undefined) {
+type Tone = 'ok' | 'warn' | 'bad';
+
+/** L'état d'une destination : sa pastille et ce qu'elle dit. */
+function badge(o: NdiOutput, st: OutStatus | null | undefined): { tone?: Tone; text: string } {
+  if (!o.enabled) return { text: t('Cut') };
   switch (st?.state) {
     case 'live':
-      return <FlowState tone="ok">{t('On air')}</FlowState>;
+      return { tone: 'ok', text: t('On air') };
     case 'black':
-      return <FlowState tone="warn">{t('Black on air')}</FlowState>;
+      return { tone: 'warn', text: t('Black on air') };
     case 'error':
-      return <FlowState tone="bad">{t('Error')}</FlowState>;
+      return { tone: 'bad', text: t('Error') };
     default:
-      return <FlowState>{st ? t('Starting…') : t('Not saved')}</FlowState>;
+      return { text: st ? t('Starting…') : t('Not saved') };
   }
 }
 
@@ -248,56 +258,107 @@ function useNdiSources(on: boolean) {
   return { sources, error, looking, look };
 }
 
+/** « MACHINE (nom) » : le nom, et la machine. */
+function split(full: string): { name: string; machine: string } {
+  const m = /^(.*?) \((.*)\)$/.exec(full);
+  return m ? { name: m[2], machine: m[1] } : { name: full, machine: '' };
+}
+
 function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
   const { sources, error } = seen;
-  // Les sources NDI activées un jour mais plus vues : grisées, à couper pour les retirer.
+  const [filter, setFilter] = useFlowFilter('ndi.in', false);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [ident, setIdent] = useState<SourceInfo | null>(null);
   const all = useSources();
+  // Les sources NDI activées un jour mais plus vues : grisées, à couper pour les retirer.
   const gone = sources === null ? [] : (all ?? []).filter((s) => s.key.startsWith('ndi-in/') && s.enabled && !sources.includes(s.key.slice('ndi-in/'.length)));
+  const rows = [...gone.map((s) => ({ full: s.key.slice('ndi-in/'.length), gone: true })), ...(sources ?? []).map((full) => ({ full, gone: false }))];
+  const info = (full: string) => all?.find((s) => s.key === `ndi-in/${full}`);
+  const on = (full: string) => !!info(full)?.enabled;
+  const view = (r: { full: string; gone: boolean }) => {
+    const s = info(r.full);
+    const { name, machine } = split(r.full);
+    const label = s && s.label && s.label !== s.name ? s.label : name;
+    const st: { tone?: Tone; text: string } = r.gone ? { tone: 'warn', text: t('Gone') } : s?.enabled ? { tone: 'ok', text: t('Received') } : { text: t('Off') };
+    const pic = r.gone ? (
+      <div className="core-input-pic">
+        <span>{t('Source gone')}</span>
+      </div>
+    ) : (
+      <Preview src={`/api/hardware/ndi/${enc(r.full)}/preview.jpg`} on empty={t('No picture')} />
+    );
+    return { s, label, machine, st, pic, users: (s?.usedBy ?? []).map((id) => ({ id })) };
+  };
+  const open = rows.find((r) => r.full === opened);
   return (
     <>
       {error && <p className="core-warn">{error}</p>}
-      {sources !== null && sources.length === 0 && gone.length === 0 ? (
+      {sources !== null && rows.length === 0 ? (
         <Empty icon={Search} text={t('No source seen')} />
       ) : (
-        <FlowGrid>
-          {gone.map((s) => {
-            const name = s.key.slice('ndi-in/'.length);
-            const m = /^(.*?) \((.*)\)$/.exec(name);
-            return (
-              <FlowCard
-                key={s.key}
-                source={s.key}
-                dim
-                pic={
-                  <div className="core-input-pic">
-                    <span>{t('Source gone')}</span>
-                  </div>
-                }
-                state={<FlowState tone="warn">{t('Gone')}</FlowState>}
-                name={m ? m[2] : name}
-              >
-                {m && (
-                  <FlowLine label={t('Machine')}>
-                    <span className="st-mono">{m[1]}</span>
-                  </FlowLine>
-                )}
-              </FlowCard>
-            );
-          })}
-          {(sources ?? []).map((name) => {
-            const m = /^(.*?) \((.*)\)$/.exec(name);
-            return (
-              <FlowCard key={name} source={`ndi-in/${name}`} pic={<Preview src={`/api/hardware/ndi/${enc(name)}/preview.jpg`} on empty={t('No picture')} />} name={m ? m[2] : name}>
-                {m && (
-                  <FlowLine label={t('Machine')}>
-                    <span className="st-mono">{m[1]}</span>
-                  </FlowLine>
-                )}
-              </FlowCard>
-            );
-          })}
-        </FlowGrid>
+        <Bands>
+          {rows
+            .filter((r) => passes(filter, on(r.full)))
+            .map((r) => {
+              const v = view(r);
+              return (
+                <Band
+                  key={r.full}
+                  pic={v.pic}
+                  name={v.label}
+                  from={v.machine || undefined}
+                  tone={v.st.tone}
+                  state={v.st.text}
+                  use={<Plugins list={v.users} none="—" />}
+                  on={on(r.full) && !r.gone}
+                  lanes={
+                    <Lane title="NDI">
+                      <LaneAddr tone={v.st.tone}>{r.full}</LaneAddr>
+                    </Lane>
+                  }
+                  sw={<SourceSw k={`ndi-in/${r.full}`} />}
+                  onOpen={() => setOpened(r.full)}
+                />
+              );
+            })}
+        </Bands>
       )}
+      {rows.length > 0 && <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => rows.filter((r) => passes(f, on(r.full))).length} />}
+      {open &&
+        (() => {
+          const v = view(open);
+          return (
+            <BandModal
+              name={v.label}
+              tone={v.st.tone}
+              state={v.st.text}
+              sw={<SourceSw k={`ndi-in/${open.full}`} />}
+              media={v.pic}
+              onClose={() => setOpened(null)}
+              actions={
+                v.s && (
+                  <IdentityButton
+                    onClick={() => {
+                      setOpened(null);
+                      setIdent(v.s ?? null);
+                    }}
+                  />
+                )
+              }
+            >
+              <FlowLine label={t('Used by')}>
+                <Plugins list={v.users} none="—" />
+              </FlowLine>
+              {v.machine && (
+                <FlowLine label={t('Machine')}>
+                  <span className="st-mono">{v.machine}</span>
+                </FlowLine>
+              )}
+              <EssenceTable heads={[t('NDI name')]} rows={[{ key: 'n', name: 'NDI', cells: [{ tone: v.st.tone, text: open.full }] }]} />
+            </BandModal>
+          );
+        })()}
+      {ident && <SourceModal s={ident} onClose={() => setIdent(null)} />}
     </>
   );
 }
@@ -317,26 +378,20 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
-function OutputEditor({ value, sources, held, taken, onClose, onSave }: { value: NdiOutput; sources: OutputsView['sources']; held: Holder[]; taken: string[]; onClose: () => void; onSave: (v: NdiOutput) => void }) {
+/** Déclare une destination NDI (son nom, ses groupes) ; ce qui l'alimente se choisit dans sa fenêtre. */
+function OutputEditor({ value, taken, onClose, onSave }: { value: NdiOutput; taken: string[]; onClose: () => void; onSave: (v: NdiOutput) => void }) {
   const [v, setV] = useState<NdiOutput>(value);
-  const [mode, setMode] = useState<DestMode>(value.source ? 'source' : 'app');
   const set = <K extends keyof NdiOutput>(k: K, x: NdiOutput[K]) => setV({ ...v, [k]: x });
   const name = v.name.trim();
-  const locked = held.length > 0;
-  const valid = name && !/[()]/.test(name) && (locked || mode === 'app' || v.source);
+  const valid = name && !/[()]/.test(name);
   const save = () => {
     if (!valid) return;
-    const id = v.id || slug(name, taken);
-    // Réservée : l'appli la pilote (le serveur garde ce qu'elle envoie). Pour une appli : rien ne
-    // part avant qu'elle la lance. Une source : envoyée dès l'enregistrement.
-    const use = locked ? {} : mode === 'app' ? { source: '', enabled: false } : { enabled: value.id ? v.enabled : false };
-    onSave({ ...v, ...use, name, id });
+    onSave({ ...v, name, id: v.id || slug(name, taken) });
   };
   return (
     <Modal
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New NDI destination')}
+      title={value.name ? t('Edit {name}', { name: value.name }) : t('New flow')}
       icon={<Send size={16} />}
-      wide
       onClose={onClose}
       onSubmit={save}
       footer={
@@ -350,40 +405,12 @@ function OutputEditor({ value, sources, held, taken, onClose, onSave }: { value:
         </>
       }
     >
-      <FlowEdit
-        preview={
-          !locked && mode === 'source' ? (
-            <SourcePreview source={v.source} />
-          ) : value.id ? (
-            <>
-              <PreviewHead>{locked ? heldNames(held) : t('A plugin')}</PreviewHead>
-              <Preview src={`/api/hardware/ndi/outputs/${encodeURIComponent(value.id)}/preview.jpg`} on={value.enabled} empty={t('Nothing sent')} />
-            </>
-          ) : (
-            <SourcePreview source="" none={t('The programme of a plugin')} />
-          )
-        }
-      >
-        <Field label={t('NDI name')} hint={t('Receivers see “MACHINE (name)”. No brackets.')}>
-          <input value={v.name} autoFocus placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
-        </Field>
-        <Field label={t('Used by')} group>
-          <ModeCards mode={mode} held={held} onChange={setMode} />
-        </Field>
-        {!locked && mode === 'source' && (
-          <Field label={t('Source')} group>
-            <Dropdown
-              value={v.source}
-              placeholder={t('Choose a source')}
-              options={sources.filter((s) => !s.output || s.output !== value.id).map((s) => ({ value: s.flow, label: s.kind === 'app' || s.kind === 'ndi' ? t('Same stream as {name}', { name: s.label }) : s.kind === 'pattern' ? `${t('Test pattern')} · ${s.label}` : s.label }))}
-              onChange={(x) => set('source', x)}
-            />
-          </Field>
-        )}
-        <Field label={t('NDI groups')} hint={t('Separated by commas. Empty: the public group.')}>
-          <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
-        </Field>
-      </FlowEdit>
+      <Field label={t('NDI name')} hint={t('Receivers see “MACHINE (name)”. No brackets.')}>
+        <input value={v.name} autoFocus placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
+      </Field>
+      <Field label={t('NDI groups')} hint={t('Separated by commas. Empty: the public group.')}>
+        <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
+      </Field>
     </Modal>
   );
 }
@@ -415,14 +442,16 @@ function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
   );
 }
 
-/** À l'antenne / coupée : aussitôt (une destination pas encore enregistrée suit la barre). */
+/** À l'antenne / coupée : aussitôt (une destination pas encore enregistrée suit la barre) ; même
+ * quand son plugin s'en sert (coupure d'urgence, confirmée). */
 function OutSwitch({ o, saved, onDraft }: { o: NdiOutput; saved: boolean; onDraft: (on: boolean) => void }) {
   const busy = useSwitching(`ndi:${o.id}`);
   return (
-    <Switch
-      checked={o.enabled}
+    <DestSwitch
+      id={`ndi:${o.id}`}
+      name={o.name}
+      on={o.enabled}
       disabled={busy}
-      title={o.enabled ? t('On air') : t('Cut')}
       onChange={(on) => (saved ? void switchHw('ndi', o.id, on, (x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o.id && (y.enabled = on))) : onDraft(on))}
     />
   );

@@ -216,8 +216,8 @@ pub struct OutputCfg {
     pub id: String,
     pub name: String,
     pub enabled: bool,
-    /// Ce qui part : vide, le flux `stream-out/<id>` qu'une appli écrit ; sinon un flux du
-    /// serveur (`stream-in/<id>`, `sdi/<carte>/<n>`, `2110/<flux>`).
+    /// Ce qui part : un flux du serveur (`stream-in/<id>`, `sdi/<carte>/<n>`, `2110/<flux>`), choisi
+    /// dans le Core ou donné par le plugin réservé quand il la lance ; vide : rien (elle attend).
     pub source: String,
     /// La vidéo envoyée (« 1080p50 », « 720p50 ») ; vide : celle de la source (entrelacé
     /// désentrelacé).
@@ -242,7 +242,12 @@ pub struct OutputCfg {
     /// L'ancien format (plusieurs destinations par sortie) : lu, puis découpé en sorties.
     #[serde(skip_serializing)]
     pub destinations: Vec<Destination>,
-    /// L'appli qui l'a déclarée (API des applis) ; None : réglée à la main.
+    /// Le plugin à qui elle est réservée (lui seul la lance et l'arrête) ; vide : elle envoie
+    /// `source`, choisie dans le Core.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plugin: String,
+    /// Ancien : le plugin qui l'avait déclarée lui-même. Lu une fois au démarrage (devient `plugin`).
+    #[serde(skip_serializing)]
     pub app: Option<String>,
 }
 
@@ -263,6 +268,7 @@ impl Default for OutputCfg {
             path: String::new(),
             background: String::new(),
             destinations: Vec::new(),
+            plugin: String::new(),
             app: None,
         }
     }

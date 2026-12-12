@@ -1,15 +1,17 @@
-// Les images des réglages du matériel : entrées et sorties SDI, flux ST 2110 vidéo. Une petite
+// Les entrées et sorties SDI en bandeaux (Flux › SDI), et les images des réglages du matériel
+// (entrées et sorties SDI, flux ST 2110 vidéo). Une petite
 // image par seconde, demandée seulement quand la vignette est à l'écran et l'onglet visible : le
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Cable, Loader2 } from 'lucide-react';
-import { Badge, Empty, t, toast } from '@strata/ui';
-import { api } from '../../api';
+import { Badge, Empty, t } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
-import { FlowCard, FlowGrid, FlowLine, FlowState, Plugins } from '../FlowCard';
+import { FlowLine, Plugins } from '../FlowCard';
+import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, SourceSw, useSourceName } from '../FlowBand';
+import { SourceModal, useSources } from '../SourceIdentity';
 import { friendly } from '../../errors';
-import type { HwConfig } from './store';
-import { DestUse, type DestMode, type Holder, type SourceChoice } from './Dest';
+import { switchHw, type HwConfig } from './store';
+import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
 
 export interface InputStatus {
   card: string;
@@ -104,8 +106,6 @@ export interface OutputStatus extends Sent {
   connector: number;
   /** Une source du serveur envoyée au lieu du flux d'une appli (`pattern/<id>`…). */
   source?: string;
-  /** Les applis qui l'ont dans leurs Accès : elles seules la pilotent. */
-  heldBy?: Holder[];
   /** Avec MXL, le Core tient la sortie : ce qui part sur le câble. */
   playout?: { state: 'opening' | 'playing' | 'black' | 'error'; format?: string | null; error?: string | null; simulated: boolean; audio?: boolean; repeats?: number; drops?: number } | null;
 }
@@ -195,45 +195,72 @@ const enc = encodeURIComponent;
 
 function wireOf(cfg: HwConfig, card: string, n: number) {
   const c = cfg.cards.find((x) => x.id === card);
-  return { wire: c?.connectors[n - 1]?.name, card: c?.name || c?.modelName || '' };
+  return { wire: c?.connectors[n - 1]?.name, card: c?.name || c?.modelName || '', off: !!c?.connectors[n - 1]?.off };
 }
 
-function InputTile({ i, cfg }: { i: InputStatus; cfg: HwConfig }) {
-  const { wire, card } = wireOf(cfg, i.card, i.connector);
+type Tone = 'ok' | 'warn' | 'bad';
+
+/** L'état d'une entrée : sa pastille et ce qu'elle dit. */
+function inState(i: InputStatus): { tone?: Tone; text: string; title?: string } {
+  if (i.state === 'off') return { text: t('Off') };
+  if (i.state === 'error') return { tone: 'bad', text: t('Error') };
+  if (i.signal === false) return { tone: 'warn', text: t('No signal') };
+  if (i.error && !i.frames) return { tone: 'bad', text: [t('Signal received, not shared'), i.format].filter(Boolean).join(' · '), title: i.error };
+  if (i.state === 'opening' || i.signal == null) return { text: t('Waiting for a signal') };
+  return { tone: 'ok', text: [i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ') };
+}
+
+function inPic(i: InputStatus) {
   const live = i.state === 'capturing' && i.signal !== false && i.frames > 0;
-  const status =
-    i.state === 'off' ? null : i.state === 'error' ? (
-      <FlowState tone="bad">{t('Error')}</FlowState>
-    ) : i.signal === false ? (
-      <FlowState tone="warn">{t('No signal')}</FlowState>
-    ) : i.error && !i.frames ? (
-      <FlowState tone="bad" title={i.error}>
-        {[t('Signal received, not shared'), i.format].filter(Boolean).join(' · ')}
-      </FlowState>
-    ) : i.state === 'opening' || i.signal == null ? (
-      <FlowState>{t('Waiting for a signal')}</FlowState>
-    ) : (
-      <FlowState tone="ok">{[i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ')}</FlowState>
-    );
   return (
-    <FlowCard
-      source={`sdi/${i.card}/${i.connector}`}
-      pic={
-        <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Off') : t('No picture')}>
-          <Tc tc={i.timecode} />
-          {i.simulated && <span className="core-input-sim">{t('test pattern')}</span>}
-        </Preview>
+    <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Off') : t('No picture')}>
+      <Tc tc={i.timecode} />
+      {i.simulated && <span className="core-input-sim">{t('test pattern')}</span>}
+    </Preview>
+  );
+}
+
+const readersOf = (i: InputStatus) => i.readers.map((r) => ({ id: r.app, name: r.name || r.app || t('a program') }));
+
+function InputBand({ i, cfg, onOpen }: { i: InputStatus; cfg: HwConfig; onOpen: () => void }) {
+  const { wire, card } = wireOf(cfg, i.card, i.connector);
+  const key = `sdi/${i.card}/${i.connector}`;
+  const name = useSourceName(key, wire || `SDI ${i.connector}`);
+  const st = inState(i);
+  return (
+    <Band
+      pic={inPic(i)}
+      name={name}
+      from={i.format ?? undefined}
+      tone={st.tone}
+      state={st.text}
+      use={<Plugins list={readersOf(i)} none="—" />}
+      on={i.state !== 'off'}
+      lanes={
+        <Lane title={card} what={t('Input {n}', { n: i.connector })}>
+          <LaneAddr tone={st.tone}>{`SDI ${i.connector}`}</LaneAddr>
+        </Lane>
       }
-      state={status}
-      name={wire || `SDI ${i.connector}`}
-      error={i.error ? friendly(i.error) : null}
-    >
-      <FlowLine label={t('Connector')}>{[`SDI ${i.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
-      <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
-      <FlowLine label={t('Read by')}>
-        <Plugins list={i.readers.map((r) => ({ id: r.app, name: r.name || r.app || t('a program') }))} />
+      sw={<SourceSw k={key} />}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function InputModal({ i, cfg, onClose, onIdentity }: { i: InputStatus; cfg: HwConfig; onClose: () => void; onIdentity: () => void }) {
+  const { wire, card } = wireOf(cfg, i.card, i.connector);
+  const key = `sdi/${i.card}/${i.connector}`;
+  const name = useSourceName(key, wire || `SDI ${i.connector}`);
+  const st = inState(i);
+  return (
+    <BandModal name={name} tone={st.tone} state={st.text} sw={<SourceSw k={key} />} media={inPic(i)} onClose={onClose} actions={<IdentityButton onClick={onIdentity} />}>
+      <FlowLine label={t('Used by')}>
+        <Plugins list={readersOf(i)} none="—" />
       </FlowLine>
-    </FlowCard>
+      <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
+      <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: i.format ?? undefined, cells: [{ tone: st.tone, text: [`SDI ${i.connector}`, card].filter(Boolean).join(' · ') }] }]} />
+      {i.error && <p className="core-warn core-fm-err">{friendly(i.error)}</p>}
+    </BandModal>
   );
 }
 
@@ -243,104 +270,133 @@ export function sdiCounts(cfg: HwConfig): { in: number; out: number } {
   return { in: all.filter((x) => x.function === 'input').length, out: all.filter((x) => x.function === 'output').length };
 }
 
-/** Les entrées partagées (rien quand aucun connecteur n'est réglé en entrée). */
+/** Les entrées SDI, en bandeaux (rien quand aucun connecteur n'est réglé en entrée). */
 export function InputsCard({ cfg }: { cfg: HwConfig }) {
   const r = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs');
+  const [filter, setFilter] = useFlowFilter('sdi.in', false);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [ident, setIdent] = useState<string | null>(null);
+  const sources = useSources();
   if (!r) return null;
   if (r.inputs.length === 0) return <Empty icon={Cable} text={t('No SDI input')} />;
+  const idOf = (i: InputStatus) => `${i.card}/${i.connector}`;
+  const on = (i: InputStatus) => i.state !== 'off';
+  const open = r.inputs.find((i) => idOf(i) === opened);
+  const identity = ident ? sources?.find((x) => x.key === `sdi/${ident}`) : undefined;
   return (
-    <FlowGrid>
-      {r.inputs.map((i) => (
-        <InputTile key={`${i.card}-${i.connector}`} i={i} cfg={cfg} />
-      ))}
-    </FlowGrid>
+    <>
+      <Bands>
+        {r.inputs
+          .filter((i) => passes(filter, on(i)))
+          .map((i) => (
+            <InputBand key={idOf(i)} i={i} cfg={cfg} onOpen={() => setOpened(idOf(i))} />
+          ))}
+      </Bands>
+      <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => r.inputs.filter((i) => passes(f, on(i))).length} />
+      {open && (
+        <InputModal
+          i={open}
+          cfg={cfg}
+          onClose={() => setOpened(null)}
+          onIdentity={() => {
+            setOpened(null);
+            setIdent(idOf(open));
+          }}
+        />
+      )}
+      {identity && <SourceModal s={identity} onClose={() => setIdent(null)} />}
+    </>
   );
 }
 
-/** Ce qui part sur une sortie : son état sur l'aperçu. */
-function sentState(o: OutputStatus) {
+/** Ce qui part sur une sortie : son état. */
+function outState(o: OutputStatus, on: boolean): { tone?: Tone; text: string } {
+  if (!on) return { text: t('Cut') };
   const p = o.playout;
+  if (p?.state === 'error') return { tone: 'bad', text: t('Error') };
   const text = [o.sending ? o.format || t('Sending') : t('Nothing sent'), p?.state === 'playing' ? (p.audio ? t('with sound') : t('no sound')) : '', p?.state === 'black' ? t('black on the output') : ''].filter(Boolean).join(' · ');
-  return <FlowState tone={o.sending ? 'ok' : undefined}>{text}</FlowState>;
+  return { tone: o.sending ? 'ok' : undefined, text };
 }
 
-/** Les sorties SDI : pour une appli (celle qui l'a dans ses Accès la lance) ou une source choisie ici. */
+function outPic(o: OutputStatus) {
+  return (
+    <Preview src={`/api/hardware/outputs/${enc(o.card)}/${o.connector}/preview.jpg`} on={o.sending} empty={o.sending ? t('No picture') : ''}>
+      <Tc tc={o.timecode} />
+    </Preview>
+  );
+}
+
+/** Coupe ou rallume une sortie (coupée : du noir). */
+function switchOut(o: OutputStatus, on: boolean) {
+  void switchHw('sdi', `${o.card}/${o.connector}`, on, (x) => {
+    const k = x.cards.find((c) => c.id === o.card)?.connectors[o.connector - 1];
+    if (k) k.off = !on;
+  });
+}
+
+/** Les sorties SDI, en bandeaux : chacune alimentée par un plugin (à qui elle est réservée) ou une
+ * source du serveur. */
 export function OutputsCard({ cfg }: { cfg: HwConfig }) {
   const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>('/api/hardware/outputs');
-  // « Une source » choisi, la source pas encore : rien n'est enregistré avant elle.
-  const [picking, setPicking] = useState<string[]>([]);
-  // Les sources choisies : montrées aussitôt, jusqu'à ce que le serveur les dise (ou les refuse).
-  const [pend, setPend] = useState<Record<string, string>>({});
-  useEffect(() => {
-    if (!r) return;
-    setPend((p) => {
-      const left = Object.fromEntries(Object.entries(p).filter(([k, v]) => r.outputs.find((o) => `${o.card}/${o.connector}` === k)?.source !== v));
-      return Object.keys(left).length === Object.keys(p).length ? p : left;
-    });
-  }, [r]);
+  const [filter, setFilter] = useFlowFilter('sdi.out', true);
+  const [opened, setOpened] = useState<string | null>(null);
+  useDestsPoll();
+  const dests = useDests();
   if (!r) return null;
   if (r.outputs.length === 0) return <Empty icon={Cable} text={t('No SDI output')} />;
   const sources = r.sources ?? [];
-  const setSource = async (o: OutputStatus, source: string) => {
-    const key = `${o.card}/${o.connector}`;
-    setPend((p) => ({ ...p, [key]: source }));
-    try {
-      await api('PUT', `/api/hardware/outputs/${enc(o.card)}/${o.connector}/source`, { source });
-    } catch (e) {
-      setPend(({ [key]: _, ...rest }) => rest);
-      toast(friendly(e), 'error');
-    }
+  const idOf = (o: OutputStatus) => `sdi:${o.card}/${o.connector}`;
+  const on = (o: OutputStatus) => !wireOf(cfg, o.card, o.connector).off;
+  const pass = (f: FlowFilter, o: OutputStatus) => passes(f, on(o), dests.find((d) => d.id === idOf(o)));
+  const o = r.outputs.find((x) => idOf(x) === opened);
+  const view = (o: OutputStatus) => {
+    const { wire, card } = wireOf(cfg, o.card, o.connector);
+    const name = wire || `SDI ${o.connector}`;
+    const st = outState(o, on(o));
+    const sw = <DestSwitch id={idOf(o)} name={name} on={on(o)} onChange={(v) => switchOut(o, v)} />;
+    return { name, card, st, sw };
   };
   return (
-    <FlowGrid>
-      {r.outputs.map((live) => {
-        const key = `${live.card}/${live.connector}`;
-        const o = key in pend ? { ...live, source: pend[key] } : live;
-        const { wire, card } = wireOf(cfg, o.card, o.connector);
-        const held = o.heldBy ?? [];
-        const mode: DestMode = o.source || picking.includes(key) ? 'source' : 'app';
-        return (
-          <FlowCard
-            key={key}
-            out
-            pic={
-              <Preview src={`/api/hardware/outputs/${enc(o.card)}/${o.connector}/preview.jpg`} on={o.sending} empty={o.sending ? t('No picture') : ''}>
-                <Tc tc={o.timecode} />
-              </Preview>
-            }
-            state={sentState(o)}
-            name={wire || `SDI ${o.connector}`}
-            toggle={false}
-            error={o.playout?.error ? friendly(o.playout.error) : null}
-          >
-            <FlowLine label={t('Connector')}>{[`SDI ${o.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
-            {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
-            <DestUse
-              mode={mode}
-              held={held}
-              onMode={(m) => {
-                if (m === 'source') setPicking((p) => [...p, key]);
-                else {
-                  setPicking((p) => p.filter((x) => x !== key));
-                  if (o.source) void setSource(o, '');
+    <>
+      <Bands>
+        {r.outputs
+          .filter((o) => pass(filter, o))
+          .map((o) => {
+            const { name, card, st, sw } = view(o);
+            return (
+              <Band
+                key={idOf(o)}
+                pic={outPic(o)}
+                name={name}
+                tone={st.tone}
+                state={st.text}
+                use={<DestUse id={idOf(o)} sources={sources} />}
+                on={on(o)}
+                lanes={
+                  <Lane title={card} what={t('Output {n}', { n: o.connector })}>
+                    <LaneAddr tone={st.tone}>{`SDI ${o.connector}`}</LaneAddr>
+                  </Lane>
                 }
-              }}
-              source={o.source ?? ''}
-              sources={sources}
-              onSource={(v) => {
-                setPicking((p) => p.filter((x) => x !== key));
-                void setSource(o, v);
-              }}
-            />
-            {!held.length && mode === 'app' ? (
-              <FlowLine label={t('Sends')}>
-                <Plugins list={o.sending && (o.app || o.appName) ? [{ id: o.app ?? '', name: o.appName }] : []} none={o.sending ? t('a program') : t('No plugin sends to it')} />
-              </FlowLine>
-            ) : null}
-          </FlowCard>
-        );
-      })}
-    </FlowGrid>
+                sw={sw}
+                onOpen={() => setOpened(idOf(o))}
+              />
+            );
+          })}
+      </Bands>
+      <BottomFilters out value={filter} onChange={setFilter} count={(f) => r.outputs.filter((o) => pass(f, o)).length} />
+      {o &&
+        (() => {
+          const { name, card, st, sw } = view(o);
+          return (
+            <BandModal name={name} tone={st.tone} state={st.text} sw={sw} media={outPic(o)} onClose={() => setOpened(null)}>
+              <FeedBlock id={idOf(o)} sources={sources} />
+              {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
+              <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: o.format ?? undefined, cells: [{ tone: st.tone, text: [`SDI ${o.connector}`, card].filter(Boolean).join(' · ') }] }]} />
+              {o.playout?.error && <p className="core-warn core-fm-err">{friendly(o.playout.error)}</p>}
+            </BandModal>
+          );
+        })()}
+    </>
   );
 }
 

@@ -15,6 +15,8 @@ export interface SourceInfo {
   way: string;
   enabled: boolean;
   onDemand?: boolean;
+  /** Les plugins qui la lisent. */
+  usedBy?: string[];
 }
 
 export interface Limits {

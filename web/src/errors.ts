@@ -15,6 +15,9 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^(.+) uses port (\d+) too: deactivate it first$/, '{app} uses port {port} too: deactivate it first', ['app', 'port']],
   [/^port (\d+) is the Core's own$/, 'Port {port} is the Core’s own', ['port']],
   [/^(.+) is started apart from the Core$/, '{app} is started apart from the Core', ['app']],
+  // Ce qui alimente une destination
+  [/^this destination is used by (.+)$/, 'Used by {app}', ['app']],
+  [/^(.+) cannot feed this destination$/, '{app} cannot feed this destination', ['app']],
   // Installer une appli
   [/^no release of (.+) accepts the Core (.+) \(the latest, (.+), needs (.+)\)$/, 'No release of {repo} accepts the Core {core} (the latest, {version}, needs {range})', ['repo', 'core', 'version', 'range']],
   [/^(.+) has no Strata release$/, '{repo} has no Strata release', ['repo']],

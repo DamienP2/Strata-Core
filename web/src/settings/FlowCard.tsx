@@ -1,12 +1,10 @@
-// La carte d'un flux, la même sur toutes les pages Flux (2110, SDI, NDI, IP, Mire), sources comme
-// destinations : en tête le logo (ou l'envoi), le nom et l'interrupteur ; l'aperçu et son état ; ce
-// qui le décrit ; en pied son adresse et ses actions. Large (2110) : l'aperçu à gauche, le tableau
-// de ses essences à droite.
+// La carte d'un flux (les mires) : en tête le logo, le nom et l'interrupteur ; l'aperçu et son
+// état ; ce qui le décrit ; en pied son adresse et ses actions. Les pages Flux (2110, SDI, NDI, IP)
+// sont en bandeaux (FlowBand.tsx) ; elles reprennent d'ici `FlowLine`, `Plugins` et `FlowEdit`.
 import { useEffect, useState, type ReactNode } from 'react';
 import { Send, SlidersHorizontal } from 'lucide-react';
 import { Dot, t } from '@strata/ui';
 import { SourceLogo, SourceModal, SourceSwitch, switchable, useSource } from './SourceIdentity';
-import { Preview } from './hardware/Inputs';
 import { api } from '../api';
 import { appIcon, plainName } from '../icons';
 
@@ -208,16 +206,5 @@ export function PreviewHead({ children, actions }: { children: ReactNode; action
       <span className="core-grow" />
       {actions}
     </div>
-  );
-}
-
-/** L'aperçu d'une source du serveur (la fenêtre d'une destination : ce qui partira). */
-export function SourcePreview({ source, none }: { source: string; none?: string }) {
-  const s = useSource(source);
-  return (
-    <>
-      <PreviewHead>{source ? (s?.label ?? source) : (none ?? t('Choose a source'))}</PreviewHead>
-      <Preview src={`/api/sources/preview.jpg?source=${encodeURIComponent(source)}`} on={!!source && s?.enabled !== false} empty={!source ? '—' : s && !s.enabled ? t('Source off') : t('No picture')} />
-    </>
   );
 }

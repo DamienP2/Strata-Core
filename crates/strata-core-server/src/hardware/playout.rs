@@ -56,7 +56,9 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
             c.connectors.get(i).is_some_and(|k| k.function == Function::Output) && port != decklink::Port::In && d.devices.get(i).is_some()
         };
         // Les connecteurs qui envoient la key de celui d'avant.
-        let keyed: Vec<usize> = (0..c.connectors.len()).filter(|&i| i > 0 && usable(i) && usable(i - 1) && !c.connectors[i - 1].key.is_empty()).collect();
+        let keyed: Vec<usize> = (0..c.connectors.len())
+            .filter(|&i| i > 0 && usable(i) && usable(i - 1) && !c.connectors[i - 1].key.is_empty() && !c.connectors[i - 1].off)
+            .collect();
         for (i, k) in c.connectors.iter().enumerate() {
             if !usable(i) {
                 continue;
