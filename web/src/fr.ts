@@ -300,6 +300,8 @@ export const fr: Record<string, string> = {
   Installed: 'Installée',
   'lib|Installed': 'Installés',
   'lib|Available': 'Disponibles',
+  'Searching…': 'Recherche…',
+  'Nothing to install': 'Rien à installer',
   Available: 'Disponible',
   'Up to date': 'À jour',
   '{n} app would not accept it': '{n} plugin ne l’accepterait pas',
