@@ -35,6 +35,12 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^(.+) was not installed from GitHub$/, '{app} was not installed from GitHub', ['app']],
   [/^cannot unpack the archive: (.+)$/, 'Cannot unpack the archive: {why}', ['why']],
   [/^the download was cut: (.+)$/, 'The download was cut: {why}', ['why']],
+  // L'accélération GPU (PyPI)
+  [/^not enough disk space: (.+) needed, (.+) free$/, 'Not enough disk space: {need} needed, {free} free', ['need', 'free']],
+  [/^cannot reach (\S+): (.+)$/, 'Cannot reach {host}: {why}', ['host', 'why']],
+  [/^(\S+) answered HTTP (\d+)$/, '{host} answered HTTP {code}', ['host', 'code']],
+  [/^(\S+) does not match its PyPI fingerprint$/, '{file} does not match its PyPI fingerprint', ['file']],
+  [/^(\S+) is damaged \((.+)\)$/, '{file} is damaged ({part})', ['file', 'part']],
   // Tests et répartition
   [/^the reserve of (.+) is full \((\d+) reserved\)$/, 'the reserve of {name} is full ({n} reserved)', ['~name', 'n']],
   [/^(\d+) flows are on air: the tests load the server$/, '{n} flows are on air: the tests load the server', ['n']],

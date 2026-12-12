@@ -5,6 +5,8 @@
 //!
 //! Lu sur le bus PCI (`/sys`), avec `lspci` pour le nom, `nvidia-smi` et `vainfo` pour le reste ;
 //! gardé 3 s, relevé toutes les 2 s (les 60 dernières secondes de chacun, `history`).
+//! Un nvidia-smi qui échoue (pilote et bibliothèques de versions différentes…) : son erreur, en
+//! clair, dans la note de la carte, et il n'est redemandé qu'avec une attente croissante.
 //! `STRATA_FAKE_GPU=nvidia,intel` : des GPU simulés (charge, processus, historique).
 //! Qui y travaille et où le Core met son travail : `gpu_tasks`.
 use serde::Serialize;
@@ -167,14 +169,77 @@ const SMI_FIELDS: [&str; 12] = [
     "encoder.stats.sessionCount",
 ];
 
-fn nvidia_smi() -> Vec<HashMap<&'static str, String>> {
-    for n in [SMI_FIELDS.len(), SMI_FIELDS.len() - 2] {
-        let q = format!("--query-gpu={}", SMI_FIELDS[..n].join(","));
-        if let Some(o) = output("nvidia-smi", &[&q, "--format=csv,noheader,nounits"]) {
-            return parse_smi(&o, &SMI_FIELDS[..n]);
+type SmiRows = Vec<HashMap<&'static str, String>>;
+
+/// Ce que nvidia-smi a répondu de travers la dernière fois, quand, et l'attente avant de le
+/// relancer : tant qu'il échoue, il n'est pas relancé à chaque relevé (10 s, 20 s, 40 s, puis
+/// chaque minute), et l'erreur reste montrée sur la page.
+static SMI_FAIL: Mutex<Option<(String, Instant, Duration)>> = Mutex::new(None);
+
+fn nvidia_smi() -> Result<SmiRows, String> {
+    if let Some((why, at, wait)) = SMI_FAIL.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        if at.elapsed() < *wait {
+            return Err(why.clone());
         }
     }
-    Vec::new()
+    let r = query_smi();
+    let mut f = SMI_FAIL.lock().unwrap_or_else(|p| p.into_inner());
+    match &r {
+        Ok(_) => {
+            if f.take().is_some() {
+                tracing::info!("nvidia-smi answers again");
+            }
+        }
+        Err(why) => {
+            let wait = f.as_ref().map_or(Duration::from_secs(10), |(_, _, w)| (*w * 2).min(Duration::from_secs(60)));
+            // Une fois dans le journal (pas à chaque nouvel essai).
+            if f.as_ref().is_none_or(|(w, _, _)| w != why) {
+                tracing::warn!("nvidia-smi: {why}");
+            }
+            *f = Some((why.clone(), Instant::now(), wait));
+        }
+    }
+    r
+}
+
+fn query_smi() -> Result<SmiRows, String> {
+    let mut why = String::from("nvidia-smi failed");
+    for n in [SMI_FIELDS.len(), SMI_FIELDS.len() - 2] {
+        let q = format!("--query-gpu={}", SMI_FIELDS[..n].join(","));
+        match crate::cmd::run("nvidia-smi", &[&q, "--format=csv,noheader,nounits"], Duration::from_secs(5)) {
+            Ok(d) if d.ok => return Ok(parse_smi(&d.stdout, &SMI_FIELDS[..n])),
+            Ok(d) => {
+                let said = format!("{}\n{}", d.stdout, d.stderr);
+                why = smi_error(&said);
+                // Seul un champ inconnu (un pilote ancien) vaut d'être redemandé sans lui.
+                if !said.to_lowercase().contains("field") {
+                    break;
+                }
+            }
+            Err(crate::cmd::Fail::Timeout) => return Err("nvidia-smi does not answer: the NVIDIA driver may be stuck, restart the server".into()),
+            Err(crate::cmd::Fail::Spawn(_)) => return Err("nvidia-smi is missing: install the NVIDIA driver".into()),
+        }
+    }
+    Err(why)
+}
+
+/// Ce que dit un nvidia-smi qui échoue, en clair.
+pub fn smi_error(said: &str) -> String {
+    let low = said.to_lowercase();
+    if low.contains("driver/library version mismatch") {
+        "NVIDIA driver and libraries of different versions: restart the server".into()
+    } else if low.contains("couldn't communicate with the nvidia driver") {
+        "nvidia-smi cannot reach the NVIDIA driver: check that it is loaded, or restart the server".into()
+    } else if low.contains("no devices were found") {
+        "nvidia-smi finds no GPU".into()
+    } else if low.contains("insufficient permissions") {
+        "nvidia-smi: insufficient permissions".into()
+    } else {
+        match said.lines().map(str::trim).find(|l| !l.is_empty()) {
+            Some(l) => format!("nvidia-smi: {}", l.chars().take(200).collect::<String>()),
+            None => "nvidia-smi failed".into(),
+        }
+    }
 }
 
 pub fn parse_smi(text: &str, fields: &[&'static str]) -> Vec<HashMap<&'static str, String>> {
@@ -223,7 +288,7 @@ fn amd_usage(d: &Path) -> Option<Usage> {
 fn scan() -> Vec<Gpu> {
     let mut out = Vec::new();
     // nvidia-smi seulement s'il y a une carte NVIDIA à son pilote.
-    let mut smi: Option<Vec<HashMap<&'static str, String>>> = None;
+    let mut smi: Option<Result<SmiRows, String>> = None;
     for e in std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten() {
         let d = e.path();
         if !read(&d.join("class")).starts_with("0x03") {
@@ -251,8 +316,14 @@ fn scan() -> Vec<Gpu> {
         };
         match vendor {
             "nvidia" if driver.as_deref() == Some("nvidia") => {
-                let smi = smi.get_or_insert_with(nvidia_smi);
-                if let Some(row) = smi.iter().find(|r| r.get("pci.bus_id").is_some_and(|b| same_bus(b, &g.pci))) {
+                let rows = match smi.get_or_insert_with(nvidia_smi) {
+                    Ok(rows) => rows.as_slice(),
+                    Err(why) => {
+                        g.note = Some(why.clone());
+                        &[]
+                    }
+                };
+                if let Some(row) = rows.iter().find(|r| r.get("pci.bus_id").is_some_and(|b| same_bus(b, &g.pci))) {
                     g.index = num(row.get("index")).map(|v| v as u32);
                     g.name = row.get("name").cloned().unwrap_or(g.name);
                     g.driver_version = row.get("driver_version").cloned();
@@ -647,5 +718,12 @@ mod tests {
         assert_eq!(nvenc_limit("NVIDIA GeForce RTX 4070", Some("555.42")), 8);
         assert_eq!(nvenc_limit("NVIDIA GeForce GTX 1080", Some("470.1")), 3);
         assert_eq!(nvenc_limit("NVIDIA RTX A4000", Some("550.1")), 0);
+        assert_eq!(
+            smi_error("Failed to initialize NVML: Driver/library version mismatch\nNVML library version: 595.112\n"),
+            "NVIDIA driver and libraries of different versions: restart the server"
+        );
+        assert!(smi_error("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure…").contains("cannot reach"));
+        assert_eq!(smi_error("\n  Unknown Error\n"), "nvidia-smi: Unknown Error");
+        assert_eq!(smi_error(""), "nvidia-smi failed");
     }
 }

@@ -3,9 +3,10 @@
 // du Core entre les GPU. Rôle et répartition s'appliquent aussitôt (un état, pas un formulaire).
 // Les plugins demandent leur GPU au Core (un bail temps réel, ou un travail de la file d'attente) :
 // l'onglet « File d'attente » montre ces travaux, leur ordre, leur avancement, et les règle.
+// Avec une carte NVIDIA : l'accélération GPU des plugins (ONNX Runtime et CUDA), installée par le Core.
 import { useRef, useState } from 'react';
-import { ArrowUp, Cast, Cpu, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, X } from 'lucide-react';
-import { Empty, Segmented, formatBytes, locale, t, toast } from '@strata/ui';
+import { ArrowUp, Cast, Cpu, Download, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, Trash2, X, Zap } from 'lucide-react';
+import { Empty, Segmented, confirmDialog, formatBytes, locale, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
@@ -102,12 +103,28 @@ interface Job {
   eta?: number | null;
 }
 
+interface Versions {
+  onnxruntime: string;
+  cuda: string;
+  cudnn: string;
+}
+
+/** L'accélération GPU des plugins : ONNX Runtime et les bibliothèques CUDA, dans le Core. */
+interface Accel {
+  available: boolean;
+  installed?: (Versions & { bytes: number }) | null;
+  job: { running: boolean; done: number; total: number; error?: string | null };
+  download: number;
+  versions: Versions;
+}
+
 interface GpusData {
   gpus: GpuView[];
   mode: Mode;
   reserve: number;
   perCard: number;
   queue: Job[];
+  accel?: Accel;
 }
 
 const VENDOR: Record<Gpu['vendor'], string> = { nvidia: 'NVIDIA', intel: 'Intel', amd: 'AMD', other: '—' };
@@ -310,6 +327,70 @@ function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy
           {t('CPU fallback')} <b>{g.fallbacks}</b>
         </span>
       </div>
+    </section>
+  );
+}
+
+function AccelCard({ a, reload }: { a: Accel; reload: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const act = async (action: 'install' | 'cancel' | 'remove') => {
+    if (action === 'remove' && !(await confirmDialog({ title: t('Delete GPU acceleration?'), confirm: t('Delete'), danger: true }))) return;
+    setBusy(true);
+    try {
+      await api('POST', '/api/hardware/gpus/accel', { action });
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const { installed: i, job: j, versions: v } = a;
+  const shown = i ?? v;
+  const sub = [`ONNX Runtime ${shown.onnxruntime}`, `CUDA ${shown.cuda}`, `cuDNN ${shown.cudnn}`, i ? formatBytes(i.bytes) : null].filter(Boolean).join(' · ');
+  const done = j.total ? Math.min(100, (j.done / j.total) * 100) : 0;
+  const install = (label: string) => (
+    <button type="button" className="st-btn primary" disabled={busy} onClick={() => void act('install')}>
+      <Download size={14} /> {label} <small>{formatBytes(a.download)}</small>
+    </button>
+  );
+  return (
+    <section className="core-gpu core-gpu-acc">
+      <div className="core-gpu-head">
+        <span className="ic">
+          <Zap size={18} />
+        </span>
+        <div>
+          <h3>{t('GPU acceleration')}</h3>
+          <small>{sub}</small>
+        </div>
+        <span className="st-spacer" />
+        {j.running ? (
+          <button type="button" className="st-btn" disabled={busy} onClick={() => void act('cancel')}>
+            <X size={14} /> {t('Cancel')}
+          </button>
+        ) : i ? (
+          <>
+            {i.onnxruntime !== v.onnxruntime && install(t('Update'))}
+            <button type="button" className="st-btn" disabled={busy} onClick={() => void act('remove')}>
+              <Trash2 size={14} /> {t('Delete')}
+            </button>
+          </>
+        ) : (
+          install(t('Install'))
+        )}
+      </div>
+      {j.running && (
+        <div className="core-gpu-acc-run">
+          <div className="core-progress">
+            <span style={{ width: `${done}%` }} />
+          </div>
+          <small>
+            {formatBytes(j.done)} / {formatBytes(j.total)} · {Math.floor(done)} %
+          </small>
+        </div>
+      )}
+      {!j.running && j.error && <p className="core-warn core-gpu-note">{friendly(j.error)}</p>}
     </section>
   );
 }
@@ -533,14 +614,19 @@ function Queue({ data, reload }: { data: GpusData; reload: () => Promise<unknown
 }
 
 export function GpuPage() {
-  // Relue toutes les 3 s (la charge), et dès qu'un réglage du matériel change ailleurs.
-  const res = useResource<GpusData>('/api/hardware/gpus', 'hardware', { ms: 3000 });
+  // Relue toutes les 3 s (la charge ; chaque seconde pendant une installation), et dès qu'un
+  // réglage du matériel change ailleurs.
+  const [fast, setFast] = useState(false);
+  const res = useResource<GpusData>('/api/hardware/gpus', 'hardware', { ms: fast ? 1000 : 3000 });
   // Un rôle ou la répartition en cours d'envoi : montré aussitôt, remis si le serveur refuse.
   const [sent, setSent] = useState<{ mode?: Mode; roles: Record<string, Role> }>({ roles: {} });
   const data = res.data;
   const gpus = data?.gpus ?? null;
   const [tab, setTab] = useRememberedTab<'cards' | 'queue'>('gpu', 'cards', ['cards', 'queue']);
   const jobs = data?.queue ?? [];
+  const accel = data?.accel;
+  const installing = !!accel?.job.running;
+  if (installing !== fast) setFast(installing);
   const mode = sent.mode ?? data?.mode ?? 'balance';
   const put = async (body: { mode?: Mode; roles?: Record<string, Role> }) => {
     setSent((s) => ({ mode: body.mode ?? s.mode, roles: { ...s.roles, ...body.roles } }));
@@ -588,6 +674,7 @@ export function GpuPage() {
           <Empty icon={GpuIcon} text={t('No GPU: the apps encode and render with the processors.')} />
         </div>
       )}
+      {tab === 'cards' && accel?.available && (accel.installed || installing || gpus?.some((g) => g.vendor === 'nvidia')) && <AccelCard a={accel} reload={res.reload} />}
       {tab === 'cards' &&
         gpus?.map((g) => (
           <GpuCard

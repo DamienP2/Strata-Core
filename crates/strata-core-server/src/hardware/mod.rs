@@ -23,6 +23,7 @@ pub mod capture;
 pub mod clock;
 pub mod decklink;
 pub mod gpu;
+pub mod gpu_libs;
 pub mod gpu_queue;
 pub mod gpu_tasks;
 pub mod ip;
@@ -1199,6 +1200,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
         .route("/api/hardware/gpus", get(gpu_tasks::list))
+        .route("/api/hardware/gpus/accel", axum::routing::post(gpu_libs::act))
         .route("/api/hardware/gpus/settings", get(gpu_tasks::get_settings).put(gpu_tasks::put_settings))
         .route("/api/hardware/gpus/leases", get(gpu_queue::mine).post(gpu_queue::ask))
         .route("/api/hardware/gpus/leases/{id}", axum::routing::post(gpu_queue::beat).delete(gpu_queue::give_back))
