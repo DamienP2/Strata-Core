@@ -53,7 +53,7 @@ const SETTINGS: &[&str] = &[
     "backup-copy.json",
 ];
 /// Les applis installées, leurs sources et leurs données (au choix : elles peuvent peser lourd).
-const APPS: &[&str] = &["apps.json", "sources.json", "apps", "app-data"];
+const APPS: &[&str] = &["apps.json", "app-control.json", "app-keys.json", "sources.json", "apps", "app-data"];
 /// L'identité du serveur (sa clé, son rattachement au cockpit) : restaurée seulement si on le
 /// demande (sur un autre serveur, ce serait deux serveurs avec la même identité).
 const IDENTITY: &[&str] = &["server-key.pk8", "cluster.json"];
