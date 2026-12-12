@@ -1,18 +1,22 @@
-// Système › Stockage : les volumes de données du serveur et ce qui prend leur place (le Core,
-// chaque appli), le disque physique dessous et la place qu'il garde sans s'en servir (un clic la
-// donne au volume : LVM, ou la dernière partition et son système de fichiers) ; les espaces donnés
-// aux applis. Les serveurs de stockage ont leur page (Production › Serveurs de stockage).
+// Système › Stockage : les volumes de données du serveur et ce qui prend leur place (les espaces des
+// plugins, occupés et réservés par leur limite, le reste du système), le disque physique dessous et
+// la place qu'il garde sans s'en servir (un clic la donne au volume : LVM, ou la dernière partition et
+// son système de fichiers) ; les espaces des plugins, leur place et leur limite, réglés ici comme
+// dans la page de chaque plugin. Les serveurs de stockage ont leur page (Production › Serveurs de
+// stockage).
 import { useState, type ReactNode } from 'react';
-import { ChevronRight, Copy, Database, FolderLock, HardDrive, Maximize2 } from 'lucide-react';
-import { Empty, confirmDialog, formatBytes, t, tc, tn, toast } from '@strata/ui';
+import { ChevronRight, Database, FolderLock, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
+import { Dropdown, Empty, SaveBar, confirmDialog, formatBytes, t, tc, tn, toast } from '@strata/ui';
 import { api } from '../api';
+import { putEntry, useDraft } from '../draft';
 import { friendly } from '../errors';
-import { usePoll } from '../poll';
+import { useResource } from '../resource';
 import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { Row, State } from './Rows';
+import { GB, LimitControl, NO_SPACE, SpaceUse, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
 
 interface Physical {
   disk: string;
@@ -24,13 +28,7 @@ interface Physical {
   growable: number;
 }
 
-interface DiskUser {
-  id: string;
-  name: string;
-  bytes: number;
-}
-
-/** Un dossier donné à une appli (Réglages › une appli › Stockage). */
+/** Un dossier donné à un plugin (Réglages › un plugin › Stockage). */
 interface AppSpace {
   app: string;
   appName: string;
@@ -41,6 +39,10 @@ interface AppSpace {
   mount: string;
   bytes: number | null;
   limit: number;
+  place: string;
+  local: boolean;
+  total: number;
+  free: number;
 }
 
 interface Disk {
@@ -50,14 +52,24 @@ interface Disk {
   total: number;
   free: number;
   data: boolean;
-  users: DiskUser[];
   physical?: Physical | null;
 }
 
-/** Les couleurs des parts (le Core, puis chaque appli). */
+/** Les réglages des espaces : plugin → espace → place et limite (ceux réglés seulement). */
+type Storage = Record<string, Record<string, Space>>;
+
+interface DisksView {
+  disks: Disk[];
+  spaces: AppSpace[];
+  storage: Storage;
+  volumes: Volume[];
+  servers: StorageServer[];
+  canExtend: boolean;
+}
+
+/** Les couleurs des espaces (dans l'ordre du tableau). */
 const TONES = ['var(--accent)', 'var(--t-green)', 'var(--t-orange)', 'var(--t-pink)', 'var(--t-violet)', 'var(--t-blue)', 'var(--t-yellow)'];
 
-const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 const pctText = (v: number, of: number) => `${pct(v, of).toLocaleString(undefined, { maximumFractionDigits: pct(v, of) < 1 && v > 0 ? 1 : 0 })} %`;
 /** Plein à 90 % : à surveiller ; à 97 % : critique. */
 const fullness = (used: number, total: number) => (total <= 0 ? undefined : used / total >= 0.97 ? 'bad' : used / total >= 0.9 ? 'warn' : 'ok');
@@ -77,13 +89,25 @@ function Kpi({ label, value, unit, detail, tone, span }: { label: string; value:
 }
 
 export function StoragePage() {
-  const data = usePoll<{ disks: Disk[]; spaces: AppSpace[]; canExtend: boolean }>('/api/disks', 5000);
+  const res = useResource<DisksView>('/api/disks', ['disks', 'apps', 'storage'], { ms: 5000, quiet: true });
+  const data = res.data;
   const [busy, setBusy] = useState<string | null>(null);
-  const extend = async (d: Disk) => {
-    const p = d.physical;
+  // Les places et limites changées ici, enregistrées ensemble ; le reste suit le serveur.
+  const d = useDraft<Storage>(data?.storage ?? null, {
+    read: async () => (await res.reload()).storage,
+    write: async (body) => {
+      const r = await api<{ restarted: string[] }>('PUT', '/api/disks/spaces', { storage: body }, { rev: res.rev() });
+      for (const id of r.restarted) {
+        const name = data?.spaces.find((x) => x.app === id)?.appName ?? id;
+        toast(t('{app} restarted with its new folders', { app: plainName(name) }));
+      }
+    },
+  });
+  const extend = async (disk: Disk) => {
+    const p = disk.physical;
     if (!p) return;
     const ok = await confirmDialog({
-      title: t('Give {size} to {mount}?', { size: formatBytes(p.growable), mount: d.mount }),
+      title: t('Give {size} to {mount}?', { size: formatBytes(p.growable), mount: disk.mount }),
       message: t('The free space of the disk {disk} goes to this volume ({how}). The volume only grows: nothing is deleted, and the apps keep running.', {
         disk: p.disk,
         how: p.lv ? 'LVM' : t('its partition and its file system'),
@@ -91,10 +115,10 @@ export function StoragePage() {
       confirm: t('Extend'),
     });
     if (!ok) return;
-    setBusy(d.mount);
+    setBusy(disk.mount);
     try {
-      const r = await api<{ total: number }>('POST', '/api/disks/extend', { mount: d.mount });
-      toast(t('{mount}: {size} now', { mount: d.mount, size: formatBytes(r.total) }));
+      const r = await api<{ total: number }>('POST', '/api/disks/extend', { mount: disk.mount });
+      toast(t('{mount}: {size} now', { mount: disk.mount, size: formatBytes(r.total) }));
     } catch (e) {
       toast(friendly(e), 'error');
     } finally {
@@ -103,17 +127,29 @@ export function StoragePage() {
   };
   const head = <PageHero icon={<HardDrive size={26} />} title={t('Storage')} />;
   if (!data) return head;
+  const storage = d.view ?? data.storage;
+  const spaceOf = (x: AppSpace): Space => storage[x.app]?.[x.space] ?? NO_SPACE;
+  const setSpace = (x: AppSpace, patch: Partial<Space>) =>
+    d.edit((c) => {
+      const server = data.storage[x.app] ?? {};
+      c[x.app] = putEntry(c[x.app] ?? {}, x.space, { ...(c[x.app]?.[x.space] ?? NO_SPACE), ...patch }, server, NO_SPACE);
+    });
   // Les tuiles : les volumes de données de Strata (tous s'il n'y en a pas de marqué).
-  const vols = data.disks.some((d) => d.data) ? data.disks.filter((d) => d.data) : data.disks;
-  const total = vols.reduce((n, d) => n + d.total, 0);
-  const free = vols.reduce((n, d) => n + d.free, 0);
+  const vols = data.disks.some((x) => x.data) ? data.disks.filter((x) => x.data) : data.disks;
+  const total = vols.reduce((n, x) => n + x.total, 0);
+  const free = vols.reduce((n, x) => n + x.free, 0);
   const used = total - free;
   const spaces = data.spaces ?? [];
-  const spaceBytes = spaces.reduce((n, x) => n + (x.bytes ?? 0), 0);
-  const given = spaces.reduce((n, x) => n + x.limit, 0);
+  const limitOf = (x: AppSpace) => spaceOf(x).limitGb * GB;
+  const given = spaces.reduce((n, x) => n + limitOf(x), 0);
+  const unlimited = spaces.filter((x) => limitOf(x) === 0).length;
+  // Ce que les limites gardent encore (au-delà de ce qui est écrit), volume par volume.
+  const reserved = (x: AppSpace) => (limitOf(x) > 0 ? Math.max(0, limitOf(x) - (x.bytes ?? 0)) : 0);
+  const over = data.disks.some((disk) => spaces.filter((x) => x.mount === disk.mount).reduce((n, x) => n + reserved(x), 0) > disk.free);
+  const tone = (x: AppSpace) => TONES[spaces.indexOf(x) % TONES.length];
   // La place des disques que les volumes n'utilisent pas encore.
-  const spare = data.disks.filter((d) => d.physical && d.physical.growable >= 1 << 30);
-  const spareBytes = spare.reduce((n, d) => n + d.physical!.growable, 0);
+  const spare = data.disks.filter((x) => x.physical && x.physical.growable >= 1 << 30);
+  const spareBytes = spare.reduce((n, x) => n + x.physical!.growable, 0);
   const where = vols.length === 1 ? vols[0].mount : '';
   const fill = fullness(used, total);
   return (
@@ -123,52 +159,59 @@ export function StoragePage() {
         <Kpi label={t('Used')} value={formatBytes(used)} unit={pctText(used, total)} tone={fill === 'ok' ? undefined : fill} detail={where ? t('of {total} · {mount}', { total: formatBytes(total), mount: where }) : t('of {total}', { total: formatBytes(total) })} />
         <Kpi label={t('Free')} value={formatBytes(free)} unit={pctText(free, total)} detail={where || '—'} />
         <Kpi
-          label={t('Plugins')}
-          value={formatBytes(spaceBytes)}
-          detail={spaces.length ? `${tn(spaces.length, '{n} space', '{n} spaces')}${given ? ` · ${t('{size} given', { size: formatBytes(given) })}` : ''}` : t('no space given')}
+          label={t('Given to the plugins')}
+          value={formatBytes(given)}
+          detail={spaces.length ? `${tn(spaces.length, '{n} space', '{n} spaces')}${unlimited ? ` · ${t('{n} without limit', { n: unlimited })}` : ''}` : t('no space given')}
         />
-        <Kpi label={tc('storage', 'Not used')} value={formatBytes(spareBytes)} detail={spare.length ? spare.map((d) => t('disk {disk}', { disk: d.physical!.disk })).join(' · ') : '—'} />
-        {data.disks.map((d) => {
-          const dUsed = d.total - d.free;
-          const known = d.users.reduce((n, u) => n + u.bytes, 0);
-          const others = Math.max(0, dUsed - known);
-          const p = d.physical;
-          const tone = fullness(dUsed, d.total);
+        <Kpi label={tc('storage', 'Not used')} value={formatBytes(spareBytes)} detail={spare.length ? spare.map((x) => t('disk {disk}', { disk: x.physical!.disk })).join(' · ') : '—'} />
+        {data.disks.map((disk) => {
+          const dUsed = disk.total - disk.free;
+          const here = spaces.filter((x) => x.mount === disk.mount);
+          const others = Math.max(0, dUsed - here.reduce((n, x) => n + (x.bytes ?? 0), 0));
+          const p = disk.physical;
+          const full = fullness(dUsed, disk.total);
           return (
             <Tile
-              key={d.mount}
+              key={disk.mount}
               className="core-sys-vol"
               icon={<Database size={15} />}
-              title={<span className="st-mono">{d.mount}</span>}
+              title={<span className="st-mono">{disk.mount}</span>}
               span={2}
               right={
                 <>
-                  {d.data && <span className="st-badge">{t('Strata data')}</span>}
-                  {tone !== 'ok' && <State tone={tone}>{t('{pct} full', { pct: pctText(dUsed, d.total) })}</State>}
-                  <span className="st-mono st-muted core-sys-dev">{[d.device.replace('/dev/', ''), d.fs].join(' · ')}</span>
+                  {disk.data && <span className="st-badge">{t('Strata data')}</span>}
+                  {full !== 'ok' && <State tone={full}>{t('{pct} full', { pct: pctText(dUsed, disk.total) })}</State>}
+                  <span className="st-muted core-sys-dev">{[formatBytes(disk.total), disk.fs].join(' · ')}</span>
                 </>
               }
             >
-              <div>
-                <div className="core-sto-bar" role="img" aria-label={t('{used} used of {total}', { used: formatBytes(dUsed), total: formatBytes(d.total) })}>
-                  {d.users.map((u, i) => (
-                    <i key={u.id} style={{ width: `${pct(u.bytes, d.total)}%`, background: TONES[i % TONES.length] }} title={`${u.name} · ${formatBytes(u.bytes)}`} />
-                  ))}
-                  <i className="others" style={{ width: `${pct(others, d.total)}%` }} title={`${t('Other files')} · ${formatBytes(others)}`} />
-                </div>
-                <div className="core-sto-scale">
-                  <span>0</span>
-                  <span>{formatBytes(d.total)}</span>
-                </div>
-              </div>
-              <div className="core-sto-legend">
-                {d.users.map((u, i) => (
-                  <Legend key={u.id} color={TONES[i % TONES.length]} name={u.name} bytes={u.bytes} total={d.total} />
+              <div className="core-sto-bar" role="img" aria-label={t('{used} used of {total}', { used: formatBytes(dUsed), total: formatBytes(disk.total) })}>
+                <i className="others" style={{ width: `${pct(others, disk.total)}%` }} title={`${t('System')} · ${formatBytes(others)}`} />
+                {here.map((x) => (
+                  <SpaceSegs key={`${x.app}/${x.space}`} x={x} total={disk.total} limit={limitOf(x)} color={tone(x)} />
                 ))}
-                <Legend color="others" name={t('Other files')} bytes={others} total={d.total} />
-                <Legend color="free" name={t('Free')} bytes={d.free} total={d.total} />
               </div>
-              {p && (
+              <div className="core-sto-leg">
+                <span>
+                  <i className="others" />
+                  {t('System')} <b>{formatBytes(others)}</b>
+                </span>
+                {here.map((x) => (
+                  <span key={`${x.app}/${x.space}`}>
+                    <i style={{ background: tone(x) }} />
+                    {plainName(x.appName)} · {x.name}{' '}
+                    <b>
+                      {formatBytes(x.bytes ?? 0)}
+                      {limitOf(x) > 0 && ` / ${formatBytes(limitOf(x))}`}
+                    </b>
+                  </span>
+                ))}
+                <span>
+                  <i className="free" />
+                  {t('Free')} <b>{formatBytes(disk.free)}</b>
+                </span>
+              </div>
+              {p && p.growable >= 1 << 30 && (
                 <Row
                   label={
                     <>
@@ -178,85 +221,89 @@ export function StoragePage() {
                   }
                   title={p.lv ?? undefined}
                 >
-                  {p.growable >= 1 << 30 ? (
-                    <>
-                      <State tone="warn">{t('{size} not used', { size: formatBytes(p.growable) })}</State>
-                      {data.canExtend ? (
-                        <button type="button" className="st-btn small" disabled={busy !== null} onClick={() => void extend(d)}>
-                          <Maximize2 size={13} /> {busy === d.mount ? t('Extending…') : t('Give it to this volume')}
-                        </button>
-                      ) : (
-                        <span title={t('Run the installer again to extend the volumes from here.')}>—</span>
-                      )}
-                    </>
+                  <State tone="warn">{t('{size} not used', { size: formatBytes(p.growable) })}</State>
+                  {data.canExtend ? (
+                    <button type="button" className="st-btn small" disabled={busy !== null} onClick={() => void extend(disk)}>
+                      <Maximize2 size={13} /> {busy === disk.mount ? t('Extending…') : t('Give it to this volume')}
+                    </button>
                   ) : (
-                    t('The whole disk is used')
+                    <span title={t('Run the installer again to extend the volumes from here.')}>—</span>
                   )}
                 </Row>
               )}
             </Tile>
           );
         })}
-        <Tile icon={<FolderLock size={15} />} title={t('Plugin spaces')} span={4} right={<span className="st-badge">{spaces.length}</span>}>
+        <Tile
+          icon={<FolderLock size={15} />}
+          title={t('Plugin spaces')}
+          span={4}
+          flush
+          right={
+            <>
+              {over && (
+                <span className="core-sto-over">
+                  <TriangleAlert size={14} />
+                  {t('More than the free space')}
+                </span>
+              )}
+              <span className="st-badge">{spaces.length}</span>
+            </>
+          }
+        >
           {spaces.length === 0 ? (
             <Empty icon={FolderLock} text={t('No app has a space on this server yet.')} />
           ) : (
             <div className="core-sys-scroll">
-              <table className="core-sys-table">
+              <table className="core-sys-table core-sto-spaces">
                 <thead>
                   <tr>
-                    <th style={{ width: 260 }}>{t('Space')}</th>
-                    <th style={{ width: 280 }}>{t('Occupation')}</th>
-                    <th>{t('Folder')}</th>
-                    <th />
+                    <th style={{ width: 230 }}>{t('Space')}</th>
+                    <th style={{ width: 200 }}>{t('Place')}</th>
+                    <th style={{ width: 200 }}>{t('Occupation')}</th>
+                    <th>{t('Space limit')}</th>
+                    <th className="fit" />
                   </tr>
                 </thead>
                 <tbody>
                   {spaces.map((x) => {
                     const Icon = appIcon(x.icon);
-                    const bytes = x.bytes ?? 0;
-                    const go = () => navigate(`/reglages/applis/${x.app}/stockage`);
+                    const sp = spaceOf(x);
+                    const app = plainName(x.appName);
+                    const moved = sp.place !== x.place;
                     return (
-                      <tr key={`${x.app}/${x.space}`} className="click" onClick={go}>
+                      <tr key={`${x.app}/${x.space}`}>
                         <td>
-                          <span className="core-sys-name">
-                            <Icon size={18} />
-                            <span>
-                              {x.name} <small>{plainName(x.appName)}</small>
-                            </span>
-                          </span>
-                        </td>
-                        <td>
-                          <span className="core-sys-quota">
-                            <span className="core-space-bar">
-                              <i className={x.limit > 0 ? (fullness(bytes, x.limit) ?? '') : ''} style={{ width: `${x.limit > 0 ? pct(bytes, x.limit) : 0}%` }} />
+                          <span className="core-sto-name">
+                            <span className="ico">
+                              <Icon size={15} />
                             </span>
                             <span>
-                              <b>{x.bytes === null ? '…' : formatBytes(bytes)}</b>
-                              {x.limit > 0 && ` / ${formatBytes(x.limit)}`}
+                              <b>{x.name}</b>
+                              <small>{app}</small>
                             </span>
                           </span>
                         </td>
                         <td>
-                          <span className="core-sto-dir">
-                            <span className="st-mono st-muted" title={x.dir}>
-                              {x.dir}
-                            </span>
-                            <button
-                              type="button"
-                              className="st-btn small ghost"
-                              data-tip={t('Copy')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void navigator.clipboard?.writeText(x.dir).then(() => toast(t('Copied')));
-                              }}
-                            >
-                              <Copy size={13} />
-                            </button>
-                          </span>
+                          <Dropdown value={sp.place} options={placeOptions(data.volumes, data.servers, x.local, app)} onChange={(v) => setSpace(x, { place: v })} />
+                          {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app })}</small>}
                         </td>
-                        <td className="r st-muted">
-                          <ChevronRight size={14} />
+                        <td>
+                          <SpaceUse bytes={x.bytes} limit={limitOf(x)} total={x.total} />
+                        </td>
+                        <td>
+                          <LimitControl
+                            limitGb={sp.limitGb}
+                            room={room(sp.place, { ...x, bytes: x.bytes ?? 0 }, data.volumes, data.servers)}
+                            bytes={x.bytes ?? 0}
+                            free={moved ? room(sp.place, { ...x, bytes: x.bytes ?? 0 }, data.volumes, data.servers) : x.free}
+                            onChange={(gb) => setSpace(x, { limitGb: gb })}
+                          />
+                        </td>
+                        <td className="r">
+                          <button type="button" className="st-icon-btn ghost" aria-label={app} data-tip={app} onClick={() => navigate(`/reglages/applis/${x.app}/stockage`)}>
+                            <ChevronRight size={14} />
+                          </button>
                         </td>
                       </tr>
                     );
@@ -267,17 +314,20 @@ export function StoragePage() {
           )}
         </Tile>
       </Bento>
+      <SaveBar {...d.bar} />
     </>
   );
 }
 
-function Legend({ color, name, bytes, total }: { color: string; name: string; bytes: number; total: number }) {
+/** Un espace dans la barre de son volume : ce qu'il occupe, puis ce que sa limite garde encore. */
+function SpaceSegs({ x, total, limit, color }: { x: AppSpace; total: number; limit: number; color: string }) {
+  const bytes = x.bytes ?? 0;
+  const res = limit > 0 ? Math.max(0, limit - bytes) : 0;
+  const name = `${plainName(x.appName)} · ${x.name}`;
   return (
     <>
-      <i className={color === 'others' || color === 'free' ? color : undefined} style={color === 'others' || color === 'free' ? undefined : { background: color }} />
-      <span>{name}</span>
-      <b>{formatBytes(bytes)}</b>
-      <span className="p">{pctText(bytes, total)}</span>
+      <i style={{ width: `${pct(bytes, total)}%`, background: color }} title={`${name} · ${formatBytes(bytes)}`} />
+      {res > 0 && <i className="res" style={{ width: `${pct(res, total)}%`, background: color }} title={`${name} · ${t('{size} reserved', { size: formatBytes(res) })}`} />}
     </>
   );
 }

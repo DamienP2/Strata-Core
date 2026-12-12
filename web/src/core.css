@@ -906,17 +906,47 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sto-bar { display: flex; height: 18px; border-radius: 6px; background: var(--panel-3); overflow: hidden; gap: 2px; }
 .core-sto-bar i { display: block; height: 100%; min-width: 0; }
 .core-sto-bar i.others { background: var(--text-3); opacity: 0.55; }
-.core-sto-scale { display: flex; justify-content: space-between; margin-top: 6px; font: 11px var(--mono); color: var(--text-3); }
-.core-sto-legend { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 52px; align-items: center; gap: 7px 10px; font-size: 13px; }
-.core-sto-legend > i { width: 10px; height: 10px; border-radius: 3px; display: block; }
-.core-sto-legend > i.others { background: var(--text-3); opacity: 0.55; }
-.core-sto-legend > i.free { background: var(--panel-3); border: 1px solid var(--line-2); }
-.core-sto-legend > span:not(.p):not(.sep) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-sto-legend > b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.core-sto-legend > .p { text-align: right; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.core-sto-dir { display: flex; align-items: center; gap: 4px; max-width: 380px; }
-.core-sto-dir .st-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-3); }
-
+.core-sto-bar i.res { opacity: 0.35; }
+.core-sto-leg { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--text-2); }
+.core-sto-leg > span { display: inline-flex; align-items: center; gap: 7px; }
+.core-sto-leg i { width: 10px; height: 10px; border-radius: 3px; display: block; flex: none; }
+.core-sto-leg i.others { background: var(--text-3); opacity: 0.55; }
+.core-sto-leg i.free { background: var(--panel-3); border: 1px solid var(--line-2); }
+.core-sto-leg b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.core-sto-over { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--warn); }
+.core-sto-spaces :is(th, td):first-child { padding-left: 16px; }
+.core-sto-spaces :is(th, td):last-child { padding-right: 12px; }
+.core-sto-spaces th { padding-top: 10px; }
+.core-sto-spaces .st-dd-btn { min-width: 170px; }
+.core-sto-name { display: flex; align-items: center; gap: 10px; }
+.core-sto-name .ico { width: 30px; height: 30px; border-radius: 7px; background: var(--panel-3); display: grid; place-items: center; color: var(--text-2); flex: none; }
+.core-sto-name b { display: block; font-weight: 600; white-space: nowrap; }
+.core-sto-name small { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.core-sto-moved { display: block; margin-top: 4px; font-size: 11.5px; color: var(--warn); }
+/* La limite d'un espace (SpaceControls.tsx) : interrupteur, curseur et nombre liés. */
+.core-lim { display: flex; align-items: center; gap: 12px; min-height: var(--h-control); min-width: 0; }
+.core-lim input[type='range'] { flex: 1; min-width: 120px; }
+.core-lim .st-num-field { width: 84px; flex: none; }
+.core-lim-none { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.core-sto-use { display: flex; flex-direction: column; gap: 5px; min-width: 150px; }
+.core-sto-use .core-space-bar { display: block; height: 8px; border-radius: 4px; }
+.core-sto-use > span:last-child { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.core-space-bar > i.warn { background: var(--warn); }
+/* Réglages › un plugin › Stockage : une carte par espace. */
+.core-spaces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .core-spaces { grid-template-columns: minmax(0, 1fr); } }
+.core-spaces .core-tile-body { gap: 14px; padding-top: 16px; }
+.core-spaces .core-space-bar { height: 8px; border-radius: 4px; }
+.core-space-big { display: flex; align-items: baseline; gap: 8px; }
+.core-space-big b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.core-space-big span { font-size: 12.5px; color: var(--text-3); }
+.core-space-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.core-space-kinds span { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; background: var(--panel-3); font-size: 12px; color: var(--text-2); }
+.core-space-kinds b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.core-space-rows { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px 14px; align-items: center; font-size: 13px; }
+.core-space-rows > span { font-size: 12px; color: var(--text-3); }
+.core-space-rows .core-limit .st-num-field { width: 84px; }
+@media (max-width: 640px) { .core-space-rows { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 
 /* Réglages › MOS : un réglage par ligne (libellé à gauche). */
 .st-modal .core-line { flex-direction: row; align-items: center; gap: 16px; }
@@ -1303,10 +1333,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sys-kpi b.warn { color: var(--warn); }
 .core-sys-kpi b.bad { color: var(--t-red); }
 .core-sys-kpi > span:last-child { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-sys-vol .core-sto-bar { height: 10px; border-radius: 5px; }
-.core-sys-vol .core-sto-scale { margin: 6px 0 2px; }
-.core-sys-vol .core-sto-legend { grid-template-columns: 10px minmax(0, 1fr) auto 44px; font-size: 12.5px; }
-.core-sys-vol .core-sto-legend > i { width: 9px; height: 9px; }
 .core-sys-vol .core-sys-row { margin-top: auto; border-top: 1px solid var(--line); }
 .core-sys-vol .core-sys-row > span:first-child { display: inline-flex; align-items: center; gap: 10px; }
 .core-sys-vol .core-sys-row > span:first-child > svg { color: var(--text-2); }
@@ -1317,6 +1343,21 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sys-seg button { padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; }
 .core-sys-feat .core-sys-row .st-switch { gap: 12px; color: var(--text); font-weight: 500; }
 .core-sys-quota .core-space-bar > i.warn { background: var(--warn); }
+/* Réglages › un plugin › Stockage : une carte par espace. */
+.core-spaces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .core-spaces { grid-template-columns: minmax(0, 1fr); } }
+.core-spaces .core-tile-body { gap: 14px; padding-top: 16px; }
+.core-spaces .core-space-bar { height: 8px; border-radius: 4px; }
+.core-space-big { display: flex; align-items: baseline; gap: 8px; }
+.core-space-big b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.core-space-big span { font-size: 12.5px; color: var(--text-3); }
+.core-space-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.core-space-kinds span { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; background: var(--panel-3); font-size: 12px; color: var(--text-2); }
+.core-space-kinds b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.core-space-rows { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px 14px; align-items: center; font-size: 13px; }
+.core-space-rows > span { font-size: 12px; color: var(--text-3); }
+.core-space-rows .core-limit .st-num-field { width: 84px; }
+@media (max-width: 640px) { .core-space-rows { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 .core-sys-quota .core-space-bar > i.bad { background: var(--t-red); }
 .core-sys-dev { font-size: 12px; white-space: nowrap; }
 .core-sys-strong { font-weight: 500; white-space: nowrap; }

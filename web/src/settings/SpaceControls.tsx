@@ -1,0 +1,108 @@
+// La place et la limite d'un espace de stockage d'un plugin : les mêmes contrôles dans Système ›
+// Stockage (tous les espaces) et dans Réglages › un plugin › Stockage (les siens).
+import { Disc, HardDrive } from 'lucide-react';
+import { NumberField, Switch, formatBytes, t, type DropOption } from '@strata/ui';
+
+/** Un Go des limites : 1024³ octets (comme les tailles montrées). */
+export const GB = 1024 ** 3;
+
+export interface Space {
+  place: string;
+  limitGb: number;
+}
+/** Un espace sans réglage : le dossier donné par le Core, sans limite. */
+export const NO_SPACE: Space = { place: '', limitGb: 0 };
+
+export interface Volume {
+  mount: string;
+  device: string;
+  fs: string;
+  total: number;
+  free: number;
+  data: boolean;
+}
+export interface StorageServer {
+  id: string;
+  name: string;
+  kind: string;
+  address: string;
+  total?: number;
+  free?: number;
+}
+
+export const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
+
+/** Les places d'un espace : les disques du serveur, puis les serveurs de stockage « dossier du
+ *  serveur » (pas pour un espace `local`, qui écrit sans pause). */
+export function placeOptions(volumes: Volume[], servers: StorageServer[], local: boolean | undefined, appName: string): DropOption[] {
+  const dataMount = volumes.find((v) => v.data)?.mount ?? '/';
+  return [
+    ...volumes.map((v) => ({
+      value: v.mount === dataMount ? '' : v.mount,
+      label: v.mount === '/' ? t('System disk') : v.mount,
+      group: t('Disks of this server'),
+      note: t('{free} free', { free: formatBytes(v.free) }),
+      icon: <Disc size={14} />,
+      sub: v.data ? t('With the data of the Core') : `${v.device} · ${v.fs}`,
+    })),
+    ...servers
+      .filter((s) => s.kind === 'dir')
+      .map((s) => ({
+        value: `server:${s.id}`,
+        label: s.name,
+        group: t('Storage servers'),
+        icon: <HardDrive size={14} />,
+        sub: local ? t('A disk of this server only: {app} writes without a pause', { app: appName }) : s.address,
+        disabled: !!local,
+      })),
+  ];
+}
+
+/** La place libre là où ira l'espace (`place`), et ce qu'il y occupe déjà s'il y reste. */
+export function room(place: string, now: { place: string; free: number; bytes: number }, volumes: Volume[], servers: StorageServer[]): number {
+  if (place === now.place) return now.free + now.bytes;
+  if (place.startsWith('server:')) return servers.find((s) => `server:${s.id}` === place)?.free ?? 0;
+  const dataMount = volumes.find((v) => v.data)?.mount ?? '/';
+  return volumes.find((v) => v.mount === (place || dataMount))?.free ?? 0;
+}
+
+/**
+ * La limite : coupée, « Sans limite · N libres » ; mise, un curseur et un nombre en Go liés, de 1 Go à
+ * `room` (la place libre plus ce que l'espace occupe déjà).
+ */
+export function LimitControl({ limitGb, room, bytes, free, onChange }: { limitGb: number; room: number; bytes: number; free: number; onChange: (gb: number) => void }) {
+  const max = Math.max(1, Math.floor(room / GB), limitGb);
+  const on = limitGb > 0;
+  const clamp = (v: number) => Math.max(1, Math.min(max, Math.round(v)));
+  return (
+    <div className="core-lim">
+      <Switch checked={on} title={t('Limit')} onChange={(v) => onChange(v ? clamp(Math.max((bytes * 2) / GB, 50)) : 0)} />
+      {on ? (
+        <>
+          <input type="range" min={1} max={max} step={1} value={limitGb} aria-label={t('Space limit')} onChange={(e) => onChange(clamp(Number(e.target.value)))} />
+          <NumberField value={limitGb} min={1} max={max} step={1} onChange={(v) => onChange(clamp(v))} />
+          <span className="st-muted">{t('GB')}</span>
+        </>
+      ) : (
+        <span className="core-lim-none">{t('No limit · {free} free', { free: formatBytes(free) })}</span>
+      )}
+    </div>
+  );
+}
+
+/** L'occupation : une barre (pleine à la limite) et « X / Y ». */
+export function SpaceUse({ bytes, limit, total }: { bytes: number | null; limit: number; total: number }) {
+  const b = bytes ?? 0;
+  const p = limit > 0 ? pct(b, limit) : pct(b, total);
+  return (
+    <span className="core-sto-use">
+      <span className="core-space-bar">
+        <i className={limit > 0 && b / limit >= 0.9 ? 'warn' : undefined} style={{ width: `${Math.max(p, b > 0 ? 0.6 : 0)}%` }} />
+      </span>
+      <span>
+        {bytes === null ? '…' : formatBytes(b)}
+        {limit > 0 && ` / ${formatBytes(limit)}`}
+      </span>
+    </span>
+  );
+}

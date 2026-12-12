@@ -286,7 +286,13 @@ fn view(s: &Shared) -> Value {
             }))
         })
         .collect();
-    json!({ "disks": disks, "spaces": spaces, "canExtend": Path::new("/etc/systemd/system/strata-disks.service").exists() })
+    // Les places qu'on peut donner aux espaces (les mêmes que dans la page de chaque appli) et leurs
+    // réglages : changés ici, enregistrés par `PUT /api/disks/spaces`.
+    let (volumes, servers) = crate::appconf::places(s);
+    json!({
+        "disks": disks, "spaces": spaces, "storage": crate::appconf::all_storage(s), "volumes": volumes, "servers": servers,
+        "canExtend": Path::new("/etc/systemd/system/strata-disks.service").exists(),
+    })
 }
 
 pub fn routes() -> Router<Shared> {

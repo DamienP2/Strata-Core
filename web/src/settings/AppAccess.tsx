@@ -12,6 +12,7 @@ import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
 import type { AppConf, ConfView, RightDecl } from './AppSettings';
+import { Tile } from './Bento';
 
 type Reload = () => Promise<ConfView | void>;
 
@@ -236,7 +237,7 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
 export function SendsCard({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
   const { conf, busy, apply } = useConfApply(id, view, reload);
   return (
-    <Card icon={<HardDrive size={16} />} title={t('Storage servers')}>
+    <Tile icon={<HardDrive size={15} />} title={view.manifest.sends?.name ?? t('Storage servers')} flush>
       {view.servers.length === 0 ? (
         <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />
       ) : (
@@ -276,6 +277,6 @@ export function SendsCard({ id, appName, view, reload }: { id: string; appName: 
           </table>
         </div>
       )}
-    </Card>
+    </Tile>
   );
 }

@@ -2,18 +2,14 @@
 // et ses réglages propres, qu'il décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
 // Le contrat : docs/APPLIS.md (« Les réglages d'une appli »).
 import { plainName } from '../icons';
-import { useCallback, useEffect, useState, type ComponentType } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ComponentType } from 'react';
 import {
   Activity,
-  ArrowRight,
   Cast,
   Clock,
-  Disc,
   Film,
   FolderLock,
   Gauge,
-  HardDrive,
-  Info,
   KeyRound,
   MonitorPlay,
   Radio,
@@ -22,14 +18,15 @@ import {
   SlidersHorizontal,
   Upload,
 } from 'lucide-react';
-import { Badge, Card, Dropdown, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, formatBytes, t, toast, type DropOption } from '@strata/ui';
+import { Dropdown, Field, NumberField, SaveBar, Switch, formatBytes, t, toast } from '@strata/ui';
 import { api, revOf } from '../api';
 import { putEntry, setValue, useDraft } from '../draft';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
-import { navigate } from '../router';
 import type { ApiDecl, ControlDecl } from './AppControl';
 import { SendsCard } from './AppAccess';
+import { Tile } from './Bento';
+import { GB, LimitControl, NO_SPACE, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
 
 // ---------- Ce que le Core sait de l'appli ----------
 
@@ -59,10 +56,6 @@ interface Manifest {
   scopes?: { sources?: boolean; app_sources?: boolean };
   mos?: unknown;
 }
-interface Space {
-  place: string;
-  limitGb: number;
-}
 export interface AppConf {
   visible: string[];
   /** L'accès est limité à `visible`, même vide (aucun groupe : les administrateurs seuls). */
@@ -72,14 +65,6 @@ export interface AppConf {
   storage: Record<string, Space>;
   sends: string[];
 }
-interface Volume {
-  mount: string;
-  device: string;
-  fs: string;
-  total: number;
-  free: number;
-  data: boolean;
-}
 interface SpaceView {
   decl: StorageDecl;
   conf: Space;
@@ -88,13 +73,15 @@ interface SpaceView {
   bytes: number | null;
   total: number;
   free: number;
+  /** Le détail par type de fichier, donné par le plugin (`usage` de l'espace) ; null : aucun. */
+  parts?: { name: string; bytes: number }[] | null;
 }
 export interface ConfView {
   manifest: Manifest;
   conf: AppConf;
   spaces: SpaceView[];
   volumes: Volume[];
-  servers: { id: string; name: string; kind: string; address: string }[];
+  servers: StorageServer[];
   groups: { id: string; name: string }[];
   sources: { key: string; label: string; kind: string }[];
 }
@@ -440,12 +427,6 @@ export function SettingsTab({ id, doc, setDoc, sources }: { id: string; doc: Set
 
 // ---------- Stockage ----------
 
-/** Un Go des limites : 1024³ octets (comme les tailles montrées). */
-const GB = 1024 ** 3;
-/** Un espace sans réglage : le dossier donné par le Core, sans limite. */
-const NO_SPACE: Space = { place: '', limitGb: 0 };
-const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
-
 export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
   // Seuls les champs changés ici sont gardés : une relecture n'efface pas une saisie en cours.
   const d = useDraft<AppConf>(view.conf, {
@@ -464,93 +445,65 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
   const spaceOf = (sid: string): Space => conf.storage[sid] ?? NO_SPACE;
   // Revenu à ce qu'a le serveur (absent : place du Core, sans limite), plus un changement.
   const setSpace = (sid: string, patch: Partial<Space>) => d.edit((c) => void (c.storage = putEntry(c.storage, sid, { ...(c.storage[sid] ?? NO_SPACE), ...patch }, view.conf.storage, NO_SPACE)));
-  const dataMount = view.volumes.find((v) => v.data)?.mount ?? '/';
   const save = async () => {
     if (d.dirty && !(await d.save())) return;
     if (e.dirty) await e.save();
   };
   return (
     <>
-      <PageHead title={t('Storage')} sub={t('Where {app} may write, and how much.', { app: appName })} />
-      <div className="core-hint-row">
-        <Info size={15} />
-        <span>{t('The disks of the server, their volumes and their extension are managed in Strata Core.')}</span>
-        <span className="st-spacer" />
-        <button type="button" className="st-btn small ghost" onClick={() => navigate('/reglages/disques')}>
-          {t('Strata Core › Disks')} <ArrowRight size={13} />
-        </button>
+      <div className="core-spaces">
+        {view.spaces.map((sv) => {
+          const decl = sv.decl;
+          const sp = spaceOf(decl.id);
+          const was = view.conf.storage[decl.id]?.place ?? '';
+          const moved = sp.place !== was;
+          const limit = sp.limitGb * GB;
+          const bytes = sv.bytes ?? 0;
+          const fields = spaceFields(decl.id);
+          const here = room(sp.place, { place: was, free: sv.free, bytes }, view.volumes, view.servers);
+          return (
+            <Tile
+              key={decl.id}
+              icon={<FolderLock size={15} />}
+              title={<span title={decl.description || undefined}>{decl.name}</span>}
+              right={decl.local ? <span className="st-badge" title={t('{app} writes without a pause: a disk of this server', { app: appName })}>{t('Local disk')}</span> : undefined}
+            >
+              <div className="core-space-big">
+                <b>{sv.bytes === null ? '…' : formatBytes(bytes)}</b>
+                <span>{limit > 0 ? t('of {total}', { total: formatBytes(limit) }) : t('without limit')}</span>
+              </div>
+              <div className="core-space-bar">
+                <i className={limit > 0 && bytes / limit >= 0.9 ? 'warn' : undefined} style={{ width: `${Math.max(pct(bytes, limit > 0 ? limit : sv.total), bytes > 0 ? 0.6 : 0)}%` }} />
+              </div>
+              {(sv.parts ?? []).length > 0 && (
+                <div className="core-space-kinds">
+                  {sv.parts!.map((k) => (
+                    <span key={k.name}>
+                      {k.name} <b>{formatBytes(k.bytes)}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="core-space-rows">
+                <span>{t('Place')}</span>
+                <div>
+                  <Dropdown value={sp.place} options={placeOptions(view.volumes, view.servers, decl.local, appName)} onChange={(v) => setSpace(decl.id, { place: v })} />
+                  {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app: appName })}</small>}
+                </div>
+                <span>{t('Space limit')}</span>
+                <LimitControl limitGb={sp.limitGb} room={here} bytes={bytes} free={moved ? here : sv.free} onChange={(gb) => setSpace(decl.id, { limitGb: gb })} />
+                {fields.map((f) => (
+                  <Fragment key={f.key}>
+                    <span title={f.hint}>{f.label}</span>
+                    <OwnField f={f.type === 'switch' ? { ...f, label: '' } : f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} />
+                  </Fragment>
+                ))}
+              </div>
+            </Tile>
+          );
+        })}
       </div>
       {view.manifest.sends && <SendsCard id={id} appName={appName} view={view} reload={reload} />}
-      {view.spaces.map((sv) => {
-        const d = sv.decl;
-        const sp = spaceOf(d.id);
-        const place = sp.place || '';
-        const options: DropOption[] = [
-          ...view.volumes.map((v) => ({
-            value: v.mount === dataMount ? '' : v.mount,
-            label: v.mount === '/' ? t('System disk') : v.mount,
-            group: t('Disks of this server'),
-            note: t('{free} free', { free: formatBytes(v.free) }),
-            icon: <Disc size={14} />,
-            sub: v.data ? t('With the data of the Core') : `${v.device} · ${v.fs}`,
-          })),
-          ...view.servers
-            .filter((s) => s.kind === 'dir')
-            .map((s) => ({
-              value: `server:${s.id}`,
-              label: s.name,
-              group: t('Storage servers'),
-              icon: <HardDrive size={14} />,
-              sub: d.local ? t('A disk of this server only: {app} writes without a pause', { app: appName }) : s.address,
-              disabled: !!d.local,
-            })),
-        ];
-        const limit = sp.limitGb * GB;
-        const bytes = sv.bytes ?? 0;
-        const fields = spaceFields(d.id);
-        const moved = place !== (view.conf.storage[d.id]?.place ?? '');
-        return (
-          <Card
-            key={d.id}
-            icon={<FolderLock size={16} />}
-            title={
-              <>
-                {d.name}
-                {d.local && <Badge title={t('{app} writes without a pause: a disk of this server', { app: appName })}>{t('Local disk')}</Badge>}
-              </>
-            }
-            actions={<span className="st-muted">{sv.bytes === null ? t('Measuring…') : limit > 0 ? t('{used} of {total}', { used: formatBytes(bytes), total: formatBytes(limit) }) : formatBytes(bytes)}</span>}
-          >
-            {d.description && <p className="st-muted core-note">{d.description}</p>}
-            <div className="core-space-bar" title={limit > 0 ? t('{p} % of its limit', { p: Math.round(pct(bytes, limit)) }) : undefined}>
-              <i style={{ width: `${pct(bytes, limit > 0 ? limit : sv.total)}%` }} />
-            </div>
-            <FieldGrid two>
-              <Field label={t('Place')} hint={moved ? t('Saved: {app} restarts and writes in the new folder; the files already written stay in the old one.', { app: appName }) : <>{t('Folder given by the Core:')} <span className="st-mono">{sv.dir}</span></>}>
-                <Dropdown value={place} options={options} onChange={(v) => setSpace(d.id, { place: v })} />
-              </Field>
-              <Field group label={t('Space limit')} hint={sp.limitGb > 0 ? t('Past it, {app} frees its space (the oldest files first).', { app: appName }) : t('All the space of the volume ({free} free).', { free: formatBytes(sv.free) })}>
-                <div className="core-limit">
-                  <Switch checked={sp.limitGb > 0} label={t('Limit')} onChange={(on) => setSpace(d.id, { limitGb: on ? Math.max(1, Math.round(Math.max(bytes, sv.total / 2) / GB)) : 0 })} />
-                  {sp.limitGb > 0 && (
-                    <>
-                      <NumberField value={sp.limitGb} min={1} max={Math.max(1, Math.floor(sv.total / GB))} step={10} onChange={(v) => setSpace(d.id, { limitGb: Math.max(1, Math.round(v)) })} />
-                      <span className="st-muted">{t('GB')}</span>
-                    </>
-                  )}
-                </div>
-              </Field>
-            </FieldGrid>
-            {fields.length > 0 && (
-              <FieldGrid two>
-                {fields.map((f) => (
-                  <OwnFieldRow key={f.key} f={f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} by={appName} />
-                ))}
-              </FieldGrid>
-            )}
-          </Card>
-        );
-      })}
       <SaveBar
         dirty={d.dirty || e.dirty}
         saving={d.saving || e.saving}

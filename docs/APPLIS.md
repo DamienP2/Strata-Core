@@ -934,6 +934,7 @@ id = "loops"            # donne STRATA_STORAGE_LOOPS
 name = "Enregistrements"
 description = "Les boucles des sources."
 local = true            # écriture continue : un disque de ce serveur, jamais un dossier monté
+usage = "/strata/storage/loops" # facultatif : le détail de l'occupation par type de fichier
 
 [sends]                 # elle envoie des fichiers vers les serveurs de stockage du Core
 name = "Envois de clips"
@@ -956,6 +957,21 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
 
 Un dossier qui change de place : le Core relance l'appli, qui reçoit le nouveau ; les fichiers déjà
 écrits restent dans l'ancien.
+
+La place et la limite se règlent dans Réglages › l'appli › Stockage, ou pour toutes les applis dans
+Système › Stockage (`PUT /api/disks/spaces`, `{"storage": {<appli>: {<espace>: {place, limitGb}}}}`).
+
+**Détail de l'occupation** (facultatif) : avec `usage`, le Core demande à l'appli (depuis la machine,
+avec l'identité de l'administrateur, comme pour `settings`) ce que prend chaque type de fichier, et le
+montre sous la barre de l'espace ; sans `usage`, ou sans réponse, rien n'est montré :
+
+```
+GET <port><usage>
+→ {"parts": [{"name": "Images", "bytes": 429496729}, {"name": "Vidéos", "bytes": 2791728742}]}
+```
+
+`name` est le libellé montré (dans la langue de la personne, `X-Strata-Lang`), `bytes` en octets ;
+12 parts au plus. L'appli répond vite (une mesure gardée quelques secondes) : la page attend 3 s au plus.
 
 Envoyer un fichier vers un serveur de stockage permis (Réglages › l'appli › Stockage) :
 

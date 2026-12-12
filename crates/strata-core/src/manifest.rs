@@ -22,6 +22,7 @@
 //! id = "clips"
 //! name = "Clips"
 //! local = true        # écriture continue : un disque de ce serveur seulement
+//! usage = "/strata/storage/clips"  # facultatif : le détail de l'occupation par type de fichier
 //!
 //! [sends]             # facultatif : elle envoie des fichiers vers les serveurs de stockage du Core
 //! name = "Envois de clips"
@@ -315,6 +316,10 @@ pub struct StorageDecl {
     /// La clé d'un de ses réglages propres (la durée de conservation) montré avec cet espace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<String>,
+    /// Facultatif : son chemin (chez elle) qui détaille l'occupation de l'espace par type de
+    /// fichier, `{"parts": [{"name": "Images", "bytes": 123}]}` ; absent : pas de détail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<String>,
 }
 
 /// `[sends]` : elle envoie des fichiers vers les serveurs de stockage du Core.
@@ -728,12 +733,13 @@ core = ">=0.1, <1"
 
     #[test]
     fn declarations() {
-        let text = format!("settings = \"/strata/settings\"\n{LIVECUT}\n[[storage]]\nid = \"loops\"\nname = \"Enregistrements\"\nlocal = true\nkeep = \"programmedKeepDays\"\n\n[[storage]]\nid = \"clips\"\nname = \"Clips\"\n\n[sends]\nname = \"Envois\"\n\n[[rights]]\nid = \"clips.create\"\ngroup = \"Clips\"\nname = \"Créer des clips\"\ndefault = true\n\n[scopes]\nsources = true\n");
+        let text = format!("settings = \"/strata/settings\"\n{LIVECUT}\n[[storage]]\nid = \"loops\"\nname = \"Enregistrements\"\nlocal = true\nkeep = \"programmedKeepDays\"\n\n[[storage]]\nid = \"clips\"\nname = \"Clips\"\nusage = \"/strata/storage/clips\"\n\n[sends]\nname = \"Envois\"\n\n[[rights]]\nid = \"clips.create\"\ngroup = \"Clips\"\nname = \"Créer des clips\"\ndefault = true\n\n[scopes]\nsources = true\n");
         let m = AppManifest::parse(&text, "t").unwrap();
         assert_eq!(m.settings.as_deref(), Some("/strata/settings"));
         assert_eq!(m.storage.len(), 2);
         assert!(m.storage[0].local && !m.storage[1].local);
         assert_eq!(m.storage[0].keep.as_deref(), Some("programmedKeepDays"));
+        assert_eq!((m.storage[0].usage.as_deref(), m.storage[1].usage.as_deref()), (None, Some("/strata/storage/clips")));
         assert_eq!(m.sends.as_ref().unwrap().name, "Envois");
         assert!(m.rights[0].default);
         assert!(m.scopes.sources);

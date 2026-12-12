@@ -391,20 +391,87 @@ pub fn size_of(dir: &Path) -> Option<u64> {
     known.map(|(_, n)| n)
 }
 
-/// Les espaces de toutes les applis, pour Disques : (appli, nom de l'appli, espace, nom, dossier,
-/// volume, octets, limite en octets).
+/// Les espaces de toutes les applis, pour Système › Stockage : (appli, nom de l'appli, espace, nom,
+/// dossier, volume, octets, limite en octets, place, disque local seulement, place du volume).
 pub fn all_spaces(s: &Shared) -> Vec<Value> {
     let mut out = Vec::new();
     for a in s.apps.list() {
         for (d, sp, dir) in spaces(&s.data_dir, &a.manifest) {
+            let mount = crate::disks::mount_of(&dir);
+            let (total, free) = crate::disks::space(&dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
             out.push(json!({
                 "app": a.manifest.id, "appName": a.manifest.name, "icon": a.manifest.icon,
-                "space": d.id, "name": d.name, "dir": dir, "mount": crate::disks::mount_of(&dir),
+                "space": d.id, "name": d.name, "dir": dir, "mount": mount,
                 "bytes": size_of(&dir), "limit": (sp.limit_gb * GB) as u64,
+                "place": sp.place, "local": d.local, "total": total, "free": free,
             }));
         }
     }
     out
+}
+
+/// Les réglages de stockage de chaque appli qui a des espaces (ceux réglés seulement).
+pub fn all_storage(s: &Shared) -> BTreeMap<String, BTreeMap<String, Space>> {
+    let confs = shared(&s.data_dir);
+    s.apps
+        .list()
+        .into_iter()
+        .filter(|a| !a.manifest.storage.is_empty())
+        .map(|a| {
+            let mut st = confs.get(&a.manifest.id).map(|c| c.storage.clone()).unwrap_or_default();
+            st.retain(|k, _| a.manifest.storage.iter().any(|d| d.id == *k));
+            (a.manifest.id.clone(), st)
+        })
+        .collect()
+}
+
+/// Les places qu'on peut donner à un espace : les volumes de ce serveur, et les serveurs de stockage
+/// (ceux de type « dossier du serveur » avec leur place libre).
+pub fn places(s: &Shared) -> (Vec<Value>, Vec<Value>) {
+    let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
+    let data = data_mount(&s.data_dir);
+    let volumes = mounts
+        .iter()
+        .map(|(mnt, dev, fs)| {
+            let (total, free) = crate::disks::space(Path::new(mnt)).unwrap_or((0, 0));
+            json!({ "mount": mnt, "device": dev, "fs": fs, "total": total, "free": free, "data": *mnt == data })
+        })
+        .collect();
+    let servers = crate::storage::load(&s.data_dir)
+        .iter()
+        .map(|t| {
+            let (total, free) = if t.kind == "dir" { crate::disks::space(Path::new(&t.path)).unwrap_or((0, 0)) } else { (0, 0) };
+            json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address(), "total": total, "free": free })
+        })
+        .collect();
+    (volumes, servers)
+}
+
+/// Le détail de l'occupation d'un espace, donné par l'appli (`usage` de l'espace dans sa fiche) :
+/// `[{name, bytes}]` ; None : pas de détail (pas déclaré, appli arrêtée, réponse illisible).
+fn usage_parts(s: &Shared, a: &Installed, d: &strata_core::manifest::StorageDecl, who: &crate::access::Who) -> Option<Value> {
+    let path = d.usage.as_deref().filter(|p| p.starts_with('/'))?;
+    if a.manifest.run.is_some() && !s.supervisor.running().contains(&a.manifest.id) {
+        return None;
+    }
+    let url = format!("http://127.0.0.1:{}{}", a.manifest.port, path);
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(3))).http_status_as_error(false).build().into();
+    let mut req = agent.get(&url);
+    for (k, v) in who.headers() {
+        req = req.header(k, v);
+    }
+    let mut res = req.call().ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&res.body_mut().read_to_vec().ok()?).ok()?;
+    let parts: Vec<Value> = v["parts"]
+        .as_array()?
+        .iter()
+        .filter_map(|p| Some(json!({ "name": p["name"].as_str()?.chars().take(40).collect::<String>(), "bytes": p["bytes"].as_u64()? })))
+        .take(12)
+        .collect();
+    Some(json!(parts))
 }
 
 // ---------- Ce que voit l'appli ----------
@@ -458,6 +525,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/apps/{id}/runtime", routing::get(runtime_api))
         .route("/api/apps/{id}/conf", routing::get(conf_api).put(put_conf))
+        .route("/api/disks/spaces", routing::put(put_spaces))
         .route("/api/apps/{id}/settings", routing::get(settings_get).put(settings_put))
 }
 
@@ -486,25 +554,18 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     require(me.admin)?;
     let a = app_of(&s, &id)?;
     let s2 = s.clone();
+    let who = crate::access::Who::of(&s, &me);
     let out = blocking(move || {
         let m = &a.manifest;
         let conf = get(&s2.data_dir, &m.id);
-        let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
-        let data = data_mount(&s2.data_dir);
-        let volumes: Vec<Value> = mounts
-            .iter()
-            .map(|(mnt, dev, fs)| {
-                let (total, free) = crate::disks::space(Path::new(mnt)).unwrap_or((0, 0));
-                json!({ "mount": mnt, "device": dev, "fs": fs, "total": total, "free": free, "data": *mnt == data })
-            })
-            .collect();
-        let targets = crate::storage::load(&s2.data_dir);
+        let (volumes, servers) = places(&s2);
         let spaces: Vec<Value> = spaces(&s2.data_dir, m)
             .into_iter()
             .map(|(d, sp, dir)| {
                 let mount = crate::disks::mount_of(&dir);
                 let (total, free) = crate::disks::space(&dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
-                json!({ "decl": d, "conf": sp, "dir": dir, "mount": mount, "bytes": size_of(&dir), "total": total, "free": free })
+                let parts = usage_parts(&s2, &a, &d, &who);
+                json!({ "decl": d, "conf": sp, "dir": dir, "mount": mount, "bytes": size_of(&dir), "total": total, "free": free, "parts": parts })
             })
             .collect();
         json!({
@@ -512,7 +573,7 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             "conf": conf,
             "spaces": spaces,
             "volumes": volumes,
-            "servers": targets.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address() })).collect::<Vec<_>>(),
+            "servers": servers,
             "groups": s2.groups.list().iter().map(|g| json!({ "id": g.id, "name": g.name })).collect::<Vec<_>>(),
             // Les sources reçues du serveur (droits par source, réglages de type `sources`).
             "sources": crate::sources::sources(&s2).iter().filter(|x| x.way == "in" && x.enabled).map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>(),
@@ -528,33 +589,86 @@ async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     let s2 = s.clone();
     let who = me.username.clone();
     let restart = blocking(move || -> Result<bool, String> {
-        let m = &a.manifest;
-        let old = get(&s2.data_dir, &m.id);
-        clean(&s2, m, &mut b)?;
-        // Les nouveaux dossiers existent avant que l'appli les reçoive.
-        let mut moved = false;
-        for d in &m.storage {
-            let sp = b.storage.get(&d.id).cloned().unwrap_or_default();
-            let was = old.storage.get(&d.id).cloned().unwrap_or_default();
-            let dir = folder(&s2.data_dir, &m.id, &d.id, &sp.place);
-            if folder(&s2.data_dir, &m.id, &d.id, &was.place) != dir {
-                ensure_folder(&dir)?;
-                moved = true;
+        clean(&s2, &a.manifest, &mut b)?;
+        store(&s2, &a.manifest, &b, &who)
+    })
+    .await?
+    .map_err(bad)?;
+    let restarted = relaunch(&s, if restart { vec![id] } else { Vec::new() }).await;
+    crate::access::changed(&s);
+    Ok(Json(json!({ "ok": true, "restarted": !restarted.is_empty() })))
+}
+
+/// Enregistre des réglages déjà vérifiés (`clean`) ; vrai si un dossier change de place (ses
+/// nouveaux dossiers existent avant que l'appli les reçoive).
+fn store(s: &Shared, m: &AppManifest, b: &AppConf, who: &str) -> Result<bool, String> {
+    let old = get(&s.data_dir, &m.id);
+    let mut moved = false;
+    for d in &m.storage {
+        let sp = b.storage.get(&d.id).cloned().unwrap_or_default();
+        let was = old.storage.get(&d.id).cloned().unwrap_or_default();
+        let dir = folder(&s.data_dir, &m.id, &d.id, &sp.place);
+        if folder(&s.data_dir, &m.id, &d.id, &was.place) != dir {
+            ensure_folder(&dir)?;
+            moved = true;
+        }
+    }
+    save(&s.data_dir, &m.id, b)?;
+    tracing::info!("{}: settings changed by {who}", m.id);
+    Ok(moved)
+}
+
+/// Un dossier qui change : l'appli est relancée pour le recevoir. Rend celles relancées.
+async fn relaunch(s: &Shared, ids: Vec<String>) -> Vec<String> {
+    let running = s.supervisor.running();
+    let ids: Vec<String> = ids.into_iter().filter(|id| running.contains(id)).collect();
+    for id in &ids {
+        s.supervisor.stop(id).await;
+    }
+    if !ids.is_empty() {
+        crate::apps::reconcile(s).await;
+    }
+    ids
+}
+
+/// Système › Stockage : la place et la limite des espaces de plusieurs applis d'un coup
+/// (`{"storage": {<appli>: {<espace>: {place, limitGb}}}}`). Les applis absentes ne changent pas ;
+/// tout est vérifié avant d'écrire quoi que ce soit.
+#[derive(Deserialize)]
+struct SpacesPut {
+    storage: BTreeMap<String, BTreeMap<String, Space>>,
+}
+
+async fn put_spaces(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<SpacesPut>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let who = me.username.clone();
+    let moved = blocking(move || -> Result<Vec<String>, String> {
+        let mut next = Vec::new();
+        for (id, storage) in b.storage {
+            let a = s2.apps.get(&id).ok_or_else(|| format!("{id}: no such app"))?;
+            let old = get(&s2.data_dir, &id);
+            let mut conf = AppConf { storage, ..old.clone() };
+            clean(&s2, &a.manifest, &mut conf)?;
+            if conf != old {
+                next.push((a, conf));
             }
         }
-        save(&s2.data_dir, &m.id, &b)?;
-        tracing::info!("{}: settings changed by {who}", m.id);
+        let mut moved = Vec::new();
+        for (a, conf) in next {
+            if store(&s2, &a.manifest, &conf, &who)? {
+                moved.push(a.manifest.id.clone());
+            }
+        }
         Ok(moved)
     })
     .await?
     .map_err(bad)?;
-    // Un dossier qui change : l'appli est relancée pour le recevoir.
-    if restart && s.supervisor.running().contains(&id) {
-        s.supervisor.stop(&id).await;
-        crate::apps::reconcile(&s).await;
-    }
+    let restarted = relaunch(&s, moved).await;
     crate::access::changed(&s);
-    Ok(Json(json!({ "ok": true, "restarted": restart })))
+    // Les pages des applis (Réglages › une appli › Stockage) relisent leurs espaces.
+    s.revs.bump("apps");
+    Ok(Json(json!({ "ok": true, "restarted": restarted })))
 }
 
 /// Garde ce que la fiche déclare ; vérifie les places et les limites.
