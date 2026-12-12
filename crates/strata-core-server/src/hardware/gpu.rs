@@ -4,9 +4,12 @@
 //! choisir où encoder, décoder ou rendre.
 //!
 //! Lu sur le bus PCI (`/sys`), avec `lspci` pour le nom, `nvidia-smi` et `vainfo` pour le reste ;
-//! gardé 3 s. `STRATA_FAKE_GPU=nvidia,intel` : des GPU simulés.
+//! gardé 3 s, relevé toutes les 2 s (les 60 dernières secondes de chacun, `history`).
+//! `STRATA_FAKE_GPU=nvidia,intel` : des GPU simulés (charge, processus, historique).
+//! Qui y travaille et où le Core met son travail : `gpu_tasks`.
 use serde::Serialize;
 use std::{
+    collections::{HashMap, VecDeque},
     path::Path,
     sync::Mutex,
     time::{Duration, Instant},
@@ -22,6 +25,10 @@ pub struct Usage {
     pub decoder: f32,
     pub memory_used_mb: u64,
     pub temperature: Option<f32>,
+    /// La puissance prise (W).
+    pub power: Option<f32>,
+    /// Les sessions NVENC ouvertes.
+    pub sessions: Option<u32>,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -29,6 +36,8 @@ pub struct Usage {
 pub struct Gpu {
     /// L'adresse PCI (`0000:3b:00.0`).
     pub pci: String,
+    /// Son numéro pour NVENC/NVDEC (`-gpu`, `-hwaccel_device` : l'ordre PCI de nvidia-smi).
+    pub index: Option<u32>,
     /// `nvidia`, `intel`, `amd`, `other`.
     pub vendor: &'static str,
     pub name: String,
@@ -43,6 +52,8 @@ pub struct Gpu {
     /// Les codecs encodés et décodés par le matériel (`h264`, `hevc`, `av1`…).
     pub encode: Vec<String>,
     pub decode: Vec<String>,
+    /// Les sessions NVENC permises (0 : sans limite ; None : inconnu ou pas NVIDIA).
+    pub nvenc_limit: Option<u32>,
     /// Prêt pour les applis : le bon pilote, et l'encodage en état.
     pub ready: bool,
     /// Ce qui manque, en clair.
@@ -139,18 +150,49 @@ pub fn nvidia_codecs(name: &str) -> (Vec<String>, Vec<String>) {
     (enc, dec)
 }
 
-/// `nvidia-smi --query-gpu=pci.bus_id,name,driver_version,memory.total,memory.used,utilization.gpu,
-/// utilization.encoder,utilization.decoder,temperature.gpu --format=csv,noheader,nounits`, par bus.
-fn nvidia_smi() -> Vec<Vec<String>> {
-    output(
-        "nvidia-smi",
-        &[
-            "--query-gpu=pci.bus_id,name,driver_version,memory.total,memory.used,utilization.gpu,utilization.encoder,utilization.decoder,temperature.gpu",
-            "--format=csv,noheader,nounits",
-        ],
-    )
-    .map(|o| o.lines().map(|l| l.split(',').map(|f| f.trim().to_string()).collect()).collect())
-    .unwrap_or_default()
+/// Ce que nvidia-smi dit de chaque GPU (`index`, `pci.bus_id`, `name`…), par nom de champ. Un
+/// pilote ancien ne connaît pas les sessions d'encodage : redemandé sans elles.
+const SMI_FIELDS: [&str; 12] = [
+    "index",
+    "pci.bus_id",
+    "name",
+    "driver_version",
+    "memory.total",
+    "memory.used",
+    "utilization.gpu",
+    "utilization.encoder",
+    "utilization.decoder",
+    "temperature.gpu",
+    "power.draw",
+    "encoder.stats.sessionCount",
+];
+
+fn nvidia_smi() -> Vec<HashMap<&'static str, String>> {
+    for n in [SMI_FIELDS.len(), SMI_FIELDS.len() - 2] {
+        let q = format!("--query-gpu={}", SMI_FIELDS[..n].join(","));
+        if let Some(o) = output("nvidia-smi", &[&q, "--format=csv,noheader,nounits"]) {
+            return parse_smi(&o, &SMI_FIELDS[..n]);
+        }
+    }
+    Vec::new()
+}
+
+pub fn parse_smi(text: &str, fields: &[&'static str]) -> Vec<HashMap<&'static str, String>> {
+    text.lines().filter(|l| !l.trim().is_empty()).map(|l| fields.iter().copied().zip(l.split(',').map(|f| f.trim().to_string())).collect()).collect()
+}
+
+/// Les sessions NVENC d'une carte grand public, d'après son pilote (3, 5 depuis 530, 8 depuis
+/// 551) ; les cartes professionnelles n'en ont pas (0).
+pub fn nvenc_limit(name: &str, driver: Option<&str>) -> u32 {
+    let n = name.to_uppercase();
+    if !(n.contains("GEFORCE") || n.contains("TITAN")) {
+        return 0;
+    }
+    match driver.and_then(|d| d.split('.').next()?.parse::<u32>().ok()).unwrap_or(0) {
+        v if v >= 551 => 8,
+        v if v >= 530 => 5,
+        _ => 3,
+    }
 }
 
 /// `00000000:3B:00.0` et `0000:3b:00.0` : le même bus.
@@ -163,9 +205,25 @@ fn num(s: Option<&String>) -> Option<f64> {
     s.and_then(|v| v.parse::<f64>().ok())
 }
 
+/// La charge d'une carte AMD, d'après le noyau (`amdgpu`).
+fn amd_usage(d: &Path) -> Option<Usage> {
+    let n = |p: &Path| read(p).parse::<f64>().ok();
+    let busy = n(&d.join("gpu_busy_percent"))?;
+    let hwmon = std::fs::read_dir(d.join("hwmon")).ok().and_then(|r| r.flatten().next()).map(|e| e.path());
+    let h = |f: &str| hwmon.as_ref().and_then(|p| n(&p.join(f)));
+    Some(Usage {
+        gpu: busy as f32,
+        memory_used_mb: n(&d.join("mem_info_vram_used")).map_or(0, |b| (b / 1_048_576.0) as u64),
+        temperature: h("temp1_input").map(|m| (m / 1000.0) as f32),
+        power: h("power1_average").or_else(|| h("power1_input")).map(|u| (u / 1e6) as f32),
+        ..Usage::default()
+    })
+}
+
 fn scan() -> Vec<Gpu> {
     let mut out = Vec::new();
-    let smi = nvidia_smi();
+    // nvidia-smi seulement s'il y a une carte NVIDIA à son pilote.
+    let mut smi: Option<Vec<HashMap<&'static str, String>>> = None;
     for e in std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten() {
         let d = e.path();
         if !read(&d.join("class")).starts_with("0x03") {
@@ -193,22 +251,27 @@ fn scan() -> Vec<Gpu> {
         };
         match vendor {
             "nvidia" if driver.as_deref() == Some("nvidia") => {
-                if let Some(row) = smi.iter().find(|r| r.first().is_some_and(|b| same_bus(b, &g.pci))) {
-                    g.name = row.get(1).cloned().unwrap_or(g.name);
-                    g.driver_version = row.get(2).cloned();
-                    g.memory_mb = num(row.get(3)).map(|v| v as u64);
+                let smi = smi.get_or_insert_with(nvidia_smi);
+                if let Some(row) = smi.iter().find(|r| r.get("pci.bus_id").is_some_and(|b| same_bus(b, &g.pci))) {
+                    g.index = num(row.get("index")).map(|v| v as u32);
+                    g.name = row.get("name").cloned().unwrap_or(g.name);
+                    g.driver_version = row.get("driver_version").cloned();
+                    g.memory_mb = num(row.get("memory.total")).map(|v| v as u64);
                     g.usage = Some(Usage {
-                        memory_used_mb: num(row.get(4)).unwrap_or(0.0) as u64,
-                        gpu: num(row.get(5)).unwrap_or(0.0) as f32,
-                        encoder: num(row.get(6)).unwrap_or(0.0) as f32,
-                        decoder: num(row.get(7)).unwrap_or(0.0) as f32,
-                        temperature: num(row.get(8)).map(|v| v as f32),
+                        memory_used_mb: num(row.get("memory.used")).unwrap_or(0.0) as u64,
+                        gpu: num(row.get("utilization.gpu")).unwrap_or(0.0) as f32,
+                        encoder: num(row.get("utilization.encoder")).unwrap_or(0.0) as f32,
+                        decoder: num(row.get("utilization.decoder")).unwrap_or(0.0) as f32,
+                        temperature: num(row.get("temperature.gpu")).map(|v| v as f32),
+                        power: num(row.get("power.draw")).map(|v| v as f32),
+                        sessions: num(row.get("encoder.stats.sessionCount")).map(|v| v as u32),
                     });
                 }
                 let (enc, dec) = nvidia_codecs(&g.name);
                 g.api = Some("nvenc");
                 g.encode = enc;
                 g.decode = dec;
+                g.nvenc_limit = Some(nvenc_limit(&g.name, g.driver_version.as_deref()));
                 g.ready = true;
             }
             "nvidia" => {
@@ -232,6 +295,10 @@ fn scan() -> Vec<Gpu> {
                         g.decode = dec;
                     }
                 }
+                if vendor == "amd" {
+                    g.usage = amd_usage(&d);
+                    g.memory_mb = read(&d.join("mem_info_vram_total")).parse::<u64>().ok().map(|b| b / 1_048_576);
+                }
             }
             _ => {}
         }
@@ -241,24 +308,31 @@ fn scan() -> Vec<Gpu> {
     out
 }
 
+/// Une variation lente (simulée) : entre 0 et `scale`, selon l'heure.
 fn wobble(scale: f32, seed: u32) -> f32 {
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis()) + seed * 137;
-    (n % 1000) as f32 / 1000.0 * scale
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let x = (t / 6.0 + seed as f64 * 1.7).sin() * 0.6 + (t / 2.3 + seed as f64).sin() * 0.4;
+    ((x + 1.0) / 2.0) as f32 * scale
 }
 
-/// Des GPU simulés (`STRATA_FAKE_GPU=nvidia,intel,amd`).
+/// Des GPU simulés (`STRATA_FAKE_GPU=nvidia,intel,amd`) : leur charge suit le travail que le Core
+/// leur donne.
 fn fake(list: &str) -> Vec<Gpu> {
+    let busy = |pci: &str, w: super::gpu_tasks::Work| super::gpu_tasks::count(pci, w) as f32;
     list.split(',')
         .map(str::trim)
         .enumerate()
         .filter_map(|(i, kind)| {
             let pci = format!("0000:{:02x}:00.0", 0x65 + i * 0x10);
             let render = Some(format!("/dev/dri/renderD{}", 128 + i));
+            let (enc_n, dec_n) = (busy(&pci, super::gpu_tasks::Work::Encode), busy(&pci, super::gpu_tasks::Work::Decode));
+            let seed = i as u32 * 5;
             Some(match kind {
                 "nvidia" => {
                     let (enc, dec) = nvidia_codecs("NVIDIA RTX 4000 Ada Generation");
                     Gpu {
                         pci,
+                        index: Some(i as u32),
                         vendor: "nvidia",
                         name: "NVIDIA RTX 4000 Ada Generation".into(),
                         driver: Some("nvidia".into()),
@@ -268,14 +342,17 @@ fn fake(list: &str) -> Vec<Gpu> {
                         api: Some("nvenc"),
                         encode: enc,
                         decode: dec,
+                        nvenc_limit: Some(0),
                         ready: true,
                         note: None,
                         usage: Some(Usage {
-                            gpu: 18.0 + wobble(8.0, 1),
-                            encoder: 34.0 + wobble(6.0, 2),
-                            decoder: 12.0 + wobble(4.0, 3),
-                            memory_used_mb: 3120,
-                            temperature: Some(54.0 + wobble(2.0, 4)),
+                            gpu: 18.0 + 3.0 * (enc_n + dec_n) + wobble(8.0, seed + 1),
+                            encoder: (34.0 + 12.0 * enc_n + wobble(6.0, seed + 2)).min(100.0),
+                            decoder: (12.0 + 8.0 * dec_n + wobble(4.0, seed + 3)).min(100.0),
+                            memory_used_mb: 3120 + 400 * (enc_n + dec_n) as u64,
+                            temperature: Some(54.0 + wobble(2.0, seed + 4)),
+                            power: Some(62.0 + wobble(10.0, seed + 5)),
+                            sessions: Some(3 + enc_n as u32),
                         }),
                     }
                 }
@@ -299,6 +376,13 @@ fn fake(list: &str) -> Vec<Gpu> {
                     encode: vec!["h264".into(), "hevc".into(), "jpeg".into()],
                     decode: vec!["h264".into(), "hevc".into(), "vp9".into(), "av1".into(), "jpeg".into()],
                     ready: true,
+                    usage: Some(Usage {
+                        gpu: 5.0 + 4.0 * (enc_n + dec_n) + wobble(3.0, seed + 1),
+                        encoder: (15.0 * enc_n + wobble(2.0, seed + 2) * enc_n.min(1.0)).min(100.0),
+                        decoder: (9.0 + 10.0 * dec_n + wobble(3.0, seed + 3)).min(100.0),
+                        memory_used_mb: 290 + 120 * (enc_n + dec_n) as u64,
+                        ..Usage::default()
+                    }),
                     ..Gpu::default()
                 },
                 "amd" => Gpu {
@@ -314,6 +398,10 @@ fn fake(list: &str) -> Vec<Gpu> {
             })
         })
         .collect()
+}
+
+fn fake_list() -> Option<String> {
+    std::env::var("STRATA_FAKE_GPU").ok().filter(|v| !v.trim().is_empty())
 }
 
 static CACHE: Mutex<Option<(Instant, Vec<Gpu>)>> = Mutex::new(None);
@@ -332,7 +420,7 @@ fn memo(key: String, f: impl FnOnce() -> Option<String>) -> Option<String> {
 
 /// Les GPU (relus au plus toutes les 3 s).
 pub fn detect() -> Vec<Gpu> {
-    if let Some(f) = std::env::var("STRATA_FAKE_GPU").ok().filter(|v| !v.trim().is_empty()) {
+    if let Some(f) = fake_list() {
         return fake(&f);
     }
     let mut c = CACHE.lock().unwrap_or_else(|p| p.into_inner());
@@ -346,7 +434,65 @@ pub fn detect() -> Vec<Gpu> {
     v
 }
 
-/// Ce qu'un processus prend du GPU (tous les GPU NVIDIA additionnés).
+/// Un relevé de la charge d'un GPU (l'historique de la page).
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Point {
+    /// ms depuis 1970.
+    pub t: u64,
+    pub gpu: f32,
+    pub encoder: f32,
+    pub decoder: f32,
+    pub memory_used_mb: u64,
+    pub temperature: Option<f32>,
+    pub power: Option<f32>,
+}
+
+/// Les relevés gardés : 60 s, toutes les 2 s.
+pub const HISTORY: usize = 30;
+pub const EVERY: Duration = Duration::from_secs(2);
+
+static HISTORIES: Mutex<Option<HashMap<String, VecDeque<Point>>>> = Mutex::new(None);
+
+/// Relit les GPU (sans le cache) et garde un point de chacun. Rend le nombre de GPU.
+pub fn sample() -> usize {
+    let list = match fake_list() {
+        Some(f) => fake(&f),
+        None => {
+            let v = scan();
+            *CACHE.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), v.clone()));
+            v
+        }
+    };
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let mut h = HISTORIES.lock().unwrap_or_else(|p| p.into_inner());
+    let h = h.get_or_insert_with(Default::default);
+    h.retain(|pci, _| list.iter().any(|g| &g.pci == pci));
+    for g in &list {
+        let Some(u) = &g.usage else { continue };
+        let q = h.entry(g.pci.clone()).or_default();
+        if q.len() == HISTORY {
+            q.pop_front();
+        }
+        q.push_back(Point {
+            t,
+            gpu: u.gpu,
+            encoder: u.encoder,
+            decoder: u.decoder,
+            memory_used_mb: u.memory_used_mb,
+            temperature: u.temperature,
+            power: u.power,
+        });
+    }
+    list.len()
+}
+
+/// Les 60 dernières secondes d'un GPU.
+pub fn history(pci: &str) -> Vec<Point> {
+    HISTORIES.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|h| h.get(pci)).map(|q| q.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// Ce qu'un processus prend d'un GPU.
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcUse {
@@ -358,10 +504,22 @@ pub struct ProcUse {
     pub memory: u64,
 }
 
+impl ProcUse {
+    pub fn add(&mut self, b: &ProcUse) {
+        self.gpu += b.gpu;
+        self.encoder += b.encoder;
+        self.decoder += b.decoder;
+        self.memory += b.memory;
+    }
+}
+
+/// Par GPU (son pci), ce que prend chaque processus.
+pub type ProcsByGpu = HashMap<String, HashMap<u32, ProcUse>>;
+
 /// `nvidia-smi pmon -c 1 -s um` : une ligne par (GPU, processus), colonnes nommées par la première
-/// ligne (`# gpu pid type sm mem enc dec … fb command`) ; `-` : rien.
-pub fn parse_pmon(text: &str) -> std::collections::HashMap<u32, ProcUse> {
-    let mut out: std::collections::HashMap<u32, ProcUse> = std::collections::HashMap::new();
+/// ligne (`# gpu pid type sm mem enc dec … fb command`) ; `-` : rien. Par numéro de GPU.
+pub fn parse_pmon_by_gpu(text: &str) -> HashMap<u32, HashMap<u32, ProcUse>> {
+    let mut out: HashMap<u32, HashMap<u32, ProcUse>> = HashMap::new();
     let mut cols: Vec<String> = Vec::new();
     for l in text.lines() {
         if let Some(h) = l.trim_start().strip_prefix('#') {
@@ -373,26 +531,78 @@ pub fn parse_pmon(text: &str) -> std::collections::HashMap<u32, ProcUse> {
         let f: Vec<&str> = l.split_whitespace().collect();
         let get = |name: &str| cols.iter().position(|c| c == name).and_then(|i| f.get(i)).and_then(|v| v.parse::<f64>().ok());
         let Some(pid) = get("pid").map(|p| p as u32) else { continue };
-        let u = out.entry(pid).or_default();
-        u.gpu += get("sm").unwrap_or(0.0) as f32;
-        u.encoder += get("enc").unwrap_or(0.0) as f32;
-        u.decoder += get("dec").unwrap_or(0.0) as f32;
-        u.memory += (get("fb").unwrap_or(0.0) * 1_048_576.0) as u64;
+        let gpu = get("gpu").map_or(0, |g| g as u32);
+        out.entry(gpu).or_default().entry(pid).or_default().add(&ProcUse {
+            gpu: get("sm").unwrap_or(0.0) as f32,
+            encoder: get("enc").unwrap_or(0.0) as f32,
+            decoder: get("dec").unwrap_or(0.0) as f32,
+            memory: (get("fb").unwrap_or(0.0) * 1_048_576.0) as u64,
+        });
     }
     out
 }
 
-/// Ce que chaque processus prend des GPU NVIDIA (vide sans eux). Prend une seconde (nvidia-smi
-/// mesure) : à demander hors des requêtes.
-pub fn processes() -> std::collections::HashMap<u32, ProcUse> {
-    if std::env::var("STRATA_FAKE_GPU").is_ok_and(|v| v.contains("nvidia")) {
-        // Simulé : le Core lui-même.
-        return [(std::process::id(), ProcUse { gpu: 4.0 + wobble(2.0, 5), encoder: 12.0, decoder: 0.0, memory: 410 * 1_048_576 })].into();
+/// Tous les GPU additionnés.
+pub fn parse_pmon(text: &str) -> HashMap<u32, ProcUse> {
+    sum(parse_pmon_by_gpu(text).into_values())
+}
+
+pub fn sum(maps: impl IntoIterator<Item = HashMap<u32, ProcUse>>) -> HashMap<u32, ProcUse> {
+    let mut out: HashMap<u32, ProcUse> = HashMap::new();
+    for m in maps {
+        for (pid, u) in m {
+            out.entry(pid).or_default().add(&u);
+        }
     }
-    if !detect().iter().any(|g| g.vendor == "nvidia" && g.usage.is_some()) {
+    out
+}
+
+/// Ce que chaque processus prend de chaque GPU NVIDIA (vide sans eux). Prend une seconde
+/// (nvidia-smi mesure) : à demander hors des requêtes.
+fn measure_processes() -> ProcsByGpu {
+    let gpus = detect();
+    if fake_list().is_some() {
+        // Simulé : les ffmpeg du Core, sur le GPU où le Core les a mis.
+        let mut out = ProcsByGpu::new();
+        for (i, t) in super::gpu_tasks::tasks().into_iter().enumerate() {
+            let Some(g) = gpus.iter().find(|g| g.pci == t.pci && g.vendor == "nvidia") else { continue };
+            let enc = t.work == super::gpu_tasks::Work::Encode;
+            for pid in t.pids {
+                let u = ProcUse {
+                    gpu: 2.0 + wobble(3.0, i as u32),
+                    encoder: if enc { 10.0 + wobble(10.0, i as u32 + 1) } else { 0.0 },
+                    decoder: if enc { 0.0 } else { 6.0 + wobble(6.0, i as u32 + 2) },
+                    memory: (200 + 60 * i as u64) * 1_048_576,
+                };
+                out.entry(g.pci.clone()).or_default().insert(pid, u);
+            }
+        }
+        return out;
+    }
+    if !gpus.iter().any(|g| g.vendor == "nvidia" && g.usage.is_some()) {
         return Default::default();
     }
-    output("nvidia-smi", &["pmon", "-c", "1", "-s", "um"]).map(|o| parse_pmon(&o)).unwrap_or_default()
+    let by_index = output("nvidia-smi", &["pmon", "-c", "1", "-s", "um"]).map(|o| parse_pmon_by_gpu(&o)).unwrap_or_default();
+    by_index.into_iter().filter_map(|(i, m)| Some((gpus.iter().find(|g| g.vendor == "nvidia" && g.index == Some(i))?.pci.clone(), m))).collect()
+}
+
+static PROCS: Mutex<Option<(Instant, ProcsByGpu)>> = Mutex::new(None);
+
+/// Relève ce que prennent les processus (le fil `gpu-procs`, toutes les 4 s).
+pub fn watch_processes() {
+    let m = measure_processes();
+    *PROCS.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), m));
+}
+
+/// Le dernier relevé des processus (vieux de plus de 15 s : rien).
+pub fn processes() -> ProcsByGpu {
+    PROCS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() < Duration::from_secs(15))
+        .map(|(_, m)| m.clone())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -422,8 +632,16 @@ mod tests {
         );
         assert_eq!(pm.len(), 1);
         assert_eq!(pm[&4242], ProcUse { gpu: 5.0, encoder: 30.0, decoder: 9.0, memory: 130 * 1_048_576 });
+        let by = parse_pmon_by_gpu("# gpu pid type sm mem enc dec fb command\n    0 10 C 4 - 20 - 100 ffmpeg\n    1 11 C 1 - - 7 50 ffmpeg\n");
+        assert_eq!((by[&0][&10].encoder, by[&1][&11].decoder), (20.0, 7.0));
         let f = fake("nvidia,intel,nouveau");
         assert_eq!(f.len(), 3);
         assert!(f[0].ready && !f[2].ready);
+        assert!(f[1].usage.is_some() && f[0].index == Some(0));
+        let rows = parse_smi("0, 00000000:3B:00.0, NVIDIA GeForce RTX 4070, 555.42, 12282, 410, 7, 21, 0, 48, 31.5, 2\n", &SMI_FIELDS);
+        assert_eq!((rows[0]["index"].as_str(), rows[0]["encoder.stats.sessionCount"].as_str()), ("0", "2"));
+        assert_eq!(nvenc_limit("NVIDIA GeForce RTX 4070", Some("555.42")), 8);
+        assert_eq!(nvenc_limit("NVIDIA GeForce GTX 1080", Some("470.1")), 3);
+        assert_eq!(nvenc_limit("NVIDIA RTX A4000", Some("550.1")), 0);
     }
 }

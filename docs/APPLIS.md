@@ -170,7 +170,8 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | `ndi` | le dossier des réglages NDI (`configDir`), le serveur de découverte, le nom de machine |
 | `ndiOutputs` | les destinations NDI qu'une appli alimente (Réglages › NDI › Destinations) : `id`, `name` (la source NDI), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
-| `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non |
+| `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non, rôle (`role` : `all`, `encode`, `decode`, `off` — n'y mettre que ce travail) et numéro NVIDIA (`index`, pour `-gpu` / `-hwaccel_device`, ordre PCI : `CUDA_DEVICE_ORDER=PCI_BUS_ID`) |
+| `gpuMode` | la répartition choisie : `balance` (le GPU le moins chargé) ou `first` (la première carte) |
 | `clock` | d'où le serveur prend l'heure (`ptp` ou `ntp`), le timecode maison (`house` : cadence interne — qui ne compte que sans synchro externe —, heure locale / UTC / décalage, drop frame et recalage quotidien des formats à 59,94 Hz) et le fuseau du serveur |
 
 NDI : le Core donne `NDI_CONFIG_DIR` à l'appli qu'il lance ; la bibliothèque NDI y lit l'interface,

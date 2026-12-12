@@ -51,6 +51,8 @@ pub struct InputStatus {
     pub audio: bool,
     /// Qui décode : `nvdec`, `vaapi` (le GPU) ou `cpu`.
     pub decoder: Option<String>,
+    /// Le GPU qui décode (son pci).
+    pub gpu: Option<String>,
     pub restarts: u32,
     pub error: Option<String>,
     /// Depuis quand (ms) dans cet état.
@@ -114,6 +116,8 @@ pub struct OutputStatus {
     pub state: State,
     /// `nvenc`, `vaapi`, `x264`.
     pub encoder: Option<String>,
+    /// Le GPU qui encode (son pci).
+    pub gpu: Option<String>,
     /// Ce qui est envoyé (« 1080p50 »).
     pub format: Option<String>,
     /// La source arrive (sinon : du noir et du silence).
@@ -156,7 +160,8 @@ fn video_of(name: &str) -> Option<Video> {
 
 // ---------- Le moteur ----------
 
-/// Ce qui ne dépend pas d'un flux : MXL, le noir d'attente, où ranger le HLS, l'encodeur du GPU.
+/// Ce qui ne dépend pas d'un flux : MXL, le noir d'attente, où ranger le HLS. Le GPU est choisi
+/// par chaque tâche à son départ (`gpu_tasks::lease`).
 #[derive(Clone)]
 pub struct Env {
     pub mxl: Arc<Mxl>,
@@ -165,8 +170,6 @@ pub struct Env {
     pub hls_dir: PathBuf,
     /// Les flux HTML5 servis par le Core.
     pub live: Arc<super::live::Hubs>,
-    /// L'encodeur matériel possible : `nvenc`, ou `vaapi` avec son nœud de rendu.
-    pub gpu: Option<(String, Option<String>)>,
     /// Les flux son des flux du serveur qui n'ont pas `<flux>/audio` : un flux ST 2110 reçu
     /// (`2110/<essence>`) a ses sons à part, `2110/<id de chaque essence audio>`, dans l'ordre.
     pub sounds: HashMap<String, Vec<String>>,
@@ -420,16 +423,20 @@ pub fn source_video(desc: &str) -> Option<Video> {
     })
 }
 
-/// Le décodage par le GPU : `cuda` (NVIDIA) ou `vaapi` et son nœud de rendu.
+/// Le décodage par le GPU : `cuda` (NVIDIA) et son numéro, ou `vaapi` et son nœud de rendu.
 pub type HwDecode = (String, Option<String>);
 
-/// Le décodage par le GPU d'après l'encodeur qu'il offre (le même GPU décode).
-fn hw_decode(env: &Env) -> Option<HwDecode> {
-    match &env.gpu {
-        Some((e, _)) if e == "nvenc" => Some(("cuda".into(), None)),
-        Some((e, node)) if e == "vaapi" => Some(("vaapi".into(), node.clone())),
-        _ => None,
+/// Le décodage par le GPU donné à la tâche.
+fn hw_decode(pick: &crate::hardware::gpu_tasks::Pick) -> HwDecode {
+    match pick.api {
+        "nvenc" => ("cuda".into(), pick.index.map(|i| i.to_string())),
+        _ => ("vaapi".into(), pick.node.clone()),
     }
+}
+
+/// Le codec vidéo d'une source, d'après ce que ffmpeg en dit (« Video: h264 (High), … »).
+fn video_codec(lines: &[String]) -> Option<String> {
+    lines.iter().find_map(|l| l.split_once("Video: ").and_then(|(_, r)| r.split([' ', ',']).next()).filter(|c| !c.is_empty()).map(str::to_string))
 }
 
 /// Les options de protocole (avant l'adresse), entrée ou sortie.
@@ -542,7 +549,12 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
         Some((kind, node)) if kind == "vaapi" => {
             a.extend(["-hwaccel".into(), "vaapi".into(), "-hwaccel_device".into(), node.clone().unwrap_or_else(|| "/dev/dri/renderD128".into())]);
         }
-        Some((kind, _)) => a.extend(["-hwaccel".into(), kind.clone()]),
+        Some((kind, device)) => {
+            a.extend(["-hwaccel".into(), kind.clone()]);
+            if let Some(d) = device {
+                a.extend(["-hwaccel_device".into(), d.clone()]);
+            }
+        }
         None => {}
     }
     // Comme LiveCut : les paquets abîmés sont gardés (pas de +discardcorrupt) — une image à
@@ -838,8 +850,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     // zéro quand tout va bien).
     let mut heal_every = Duration::from_secs(30);
     let mut healed: Option<Instant> = None;
-    // Le décodage : au mieux, ou imposé (Sources › plafonds).
-    let mut hw = if c.limits.decode == "cpu" { None } else { hw_decode(env) };
+    // Le décodage : par un GPU choisi à chaque départ (son rôle, sa charge), ou imposé (Sources ›
+    // plafonds). Un GPU qui ne décode pas ce flux : le processeur pour cette entrée.
+    let mut gpu_ok = c.limits.decode != "cpu";
     // L'EPG (flux TS) : demandé à ffmpeg dès qu'il a vu des tables EIT dans la source.
     // Vu la dernière fois : demandé d'emblée (pas de relance pour lui après le départ).
     let mut want_epg = known_epg(&formats, &c.id);
@@ -859,6 +872,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             }
             s.settling = true;
         });
+        let lease = if gpu_ok { crate::hardware::gpu_tasks::lease(crate::hardware::gpu_tasks::Work::Decode, None, None, "input", &c.name) } else { None };
+        let hw = lease.as_ref().map(|l| hw_decode(&l.pick));
+        let gpu = lease.as_ref().map(|l| l.pick.pci.clone());
         let decoder = match hw.as_ref().map(|h| h.0.as_str()) {
             Some("cuda") => "nvdec",
             Some(k) => k,
@@ -867,6 +883,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         .to_string();
         set(&|s| {
             s.decoder = Some(decoder.clone());
+            s.gpu = gpu.clone();
             s.format = Some(format_name(&v));
         });
         // Un flux HLS à plusieurs variantes : celle choisie, sinon celle au plus haut débit
@@ -1004,6 +1021,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             }
         };
         let _ffmpeg_use = crate::sources::usage::process(&key, p.child.id());
+        if let Some(l) = &lease {
+            l.pid(p.child.id());
+        }
         // Vers l'entrée de ffmpeg : le téléchargement par sa réserve ; yt-dlp (image et son
         // joints par lui) recopié tel quel.
         let mut reserve: Option<Arc<super::reserve::Reserve>> = None;
@@ -1356,6 +1376,15 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                         break;
                     }
                 }
+                // Son GPU ne décode plus (son rôle a changé) : la lecture repart sur un autre.
+                if lease.as_ref().is_some_and(|l| l.stale()) {
+                    tracing::info!("network input {}: its GPU no longer decodes, read again", c.name);
+                    restart = true;
+                    break;
+                }
+                if let Some(l) = &lease {
+                    l.detail(video_codec(&log.streams).as_deref(), Some(&format_name(&v)), None);
+                }
                 if log.epg && !want_epg {
                     tracing::info!("network input {}: EPG (EIT) found, read too", c.name);
                     want_epg = true;
@@ -1470,7 +1499,10 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // Le GPU ne décode pas ce flux (pilote, codec) : décodé par le processeur.
         if hw.is_some() && (errors.contains("Hardware device setup failed") || errors.contains("Device creation failed") || errors.contains("hwaccel")) {
             tracing::info!("network input {}: GPU decoding unavailable, decoding on the CPU", c.name);
-            hw = None;
+            gpu_ok = false;
+            if let Some(l) = &lease {
+                l.fallback();
+            }
             continue;
         }
         // Le programme TS retenu n'est plus dans la source (elle a changé) : rien ne correspond, et
@@ -1508,15 +1540,27 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
 
 // ---------- Les sorties ----------
 
-/// L'encodeur d'une sortie : celui demandé, ou en `auto` le GPU s'il y en a un.
-fn encoder_of(c: &OutputCfg, env: &Env) -> (String, Option<String>) {
-    match (c.encoder.as_str(), &env.gpu) {
-        ("x264", _) => ("x264".into(), None),
-        ("auto", Some((e, node))) => (e.clone(), node.clone()),
-        ("nvenc", _) => ("nvenc".into(), None),
-        ("vaapi", Some((e, node))) if e == "vaapi" => ("vaapi".into(), node.clone()),
-        ("vaapi", _) => ("vaapi".into(), Some("/dev/dri/renderD128".into())),
-        _ => ("x264".into(), None),
+/// L'encodeur d'une sortie et son GPU : celui demandé (`nvenc`, `vaapi` : un GPU de cette
+/// interface), ou en `auto` le GPU choisi (son rôle, sa charge), sinon x264. Le GPU est visé par
+/// `device` : le numéro NVIDIA, ou le nœud de rendu VA-API.
+fn encoder_of(c: &OutputCfg, cpu: bool) -> (String, Option<String>, Option<crate::hardware::gpu_tasks::Lease>) {
+    use crate::hardware::gpu_tasks::{lease, Work};
+    let api = match c.encoder.as_str() {
+        _ if cpu => return ("x264".into(), None, None),
+        "auto" => None,
+        "nvenc" => Some("nvenc"),
+        "vaapi" => Some("vaapi"),
+        _ => return ("x264".into(), None, None),
+    };
+    match lease(Work::Encode, Some("h264"), api, "output", &c.name) {
+        Some(l) => {
+            let device = if l.pick.api == "nvenc" { l.pick.index.map(|i| i.to_string()) } else { l.pick.node.clone() };
+            (l.pick.api.to_string(), device, Some(l))
+        }
+        // Imposé sans GPU pour lui : essayé tel quel (l'erreur dira pourquoi).
+        None if api == Some("nvenc") => ("nvenc".into(), None, None),
+        None if api == Some("vaapi") => ("vaapi".into(), Some("/dev/dri/renderD128".into()), None),
+        None => ("x264".into(), None, None),
     }
 }
 
@@ -1532,6 +1576,7 @@ pub fn encode_threads(encoder: &str) -> usize {
     (cores / 2).clamp(2, 6)
 }
 
+/// `node` : le GPU visé (VA-API : son nœud de rendu ; NVENC : son numéro).
 pub fn encoder_args(c: &OutputCfg, feed: &Video, target: &Video, encoder: &str, node: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     if encoder == "vaapi" {
@@ -1586,7 +1631,11 @@ pub fn encoder_args(c: &OutputCfg, feed: &Video, target: &Video, encoder: &str, 
         "nvenc" => {
             vf.push("format=yuv420p".into());
             a.extend(["-vf".into(), vf.join(",")]);
-            a.extend(["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll", "-rc", "cbr", "-profile:v", "high"].map(String::from));
+            a.extend(["-c:v", "h264_nvenc"].map(String::from));
+            if let Some(n) = node {
+                a.extend(["-gpu".into(), n.to_string()]);
+            }
+            a.extend(["-preset", "p4", "-tune", "ll", "-rc", "cbr", "-profile:v", "high"].map(String::from));
         }
         "vaapi" => {
             vf.push("format=nv12".into());
@@ -1720,6 +1769,7 @@ type TsSender = mpsc::SyncSender<Arc<Vec<u8>>>;
 #[derive(Clone, Default)]
 struct HubInfo {
     encoder: Option<String>,
+    gpu: Option<String>,
     format: Option<String>,
     live: bool,
     frames: u64,
@@ -1798,6 +1848,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
             let ds = dstatus.lock().unwrap_or_else(|e| e.into_inner()).clone();
             set(&|s| {
                 s.encoder = i.encoder.clone();
+                s.gpu = i.gpu.clone();
                 s.format = i.format.clone();
                 s.frames = i.frames;
                 s.fps = i.fps;
@@ -1836,7 +1887,8 @@ fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
     let src = source_of(c);
     let vid = strata_mxl::flow_id(&src);
     let aids: Vec<strata_mxl::Uuid> = env.sounds_of(&src).iter().map(|a| strata_mxl::flow_id(a)).collect();
-    let (mut encoder, mut node) = encoder_of(c, env);
+    // Le GPU a refusé (en `auto`) : x264 pour la vie de cet encodeur.
+    let mut cpu = false;
     let mut failures = 0u32;
     loop {
         // Plus aucune sortie : retiré sous le verrou des encodeurs (une sortie qui arrive au même
@@ -1857,12 +1909,16 @@ fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
             None => video_of(&c.format).unwrap_or(env.idle),
         };
         let target = target_of(c, &feed);
+        // Le GPU, choisi à chaque départ de l'encodeur.
+        let (encoder, node, lease) = encoder_of(c, cpu);
+        let gpu = lease.as_ref().map(|l| l.pick.pci.clone());
         set(&|s| {
             s.encoder = Some(encoder.clone());
+            s.gpu = gpu.clone();
             s.format = Some(format_name(&target));
         });
         let started = Instant::now();
-        let r = feed_encoder(c, env, &feed, &target, &encoder, node.as_deref(), reader, vid, &aids, hub, &set);
+        let r = feed_encoder(c, env, &feed, &target, (&encoder, node.as_deref(), lease.as_ref()), reader, vid, &aids, hub, &set);
         if hub.stop.load(Ordering::Relaxed) {
             continue;
         }
@@ -1873,7 +1929,10 @@ fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
                 // Le GPU n'encode pas (pilote, session refusée) : x264 en `auto`.
                 if c.encoder == "auto" && encoder != "x264" && started.elapsed() < Duration::from_secs(5) {
                     tracing::warn!("network output {}: {encoder} failed ({e}), using x264", c.name);
-                    (encoder, node) = ("x264".into(), None);
+                    if let Some(l) = &lease {
+                        l.fallback();
+                    }
+                    cpu = true;
                     continue;
                 }
                 failures += 1;
@@ -1893,8 +1952,7 @@ fn feed_encoder(
     env: &Env,
     feed: &Video,
     target: &Video,
-    encoder: &str,
-    node: Option<&str>,
+    (encoder, node, lease): (&str, Option<&str>, Option<&crate::hardware::gpu_tasks::Lease>),
     mut reader: Option<strata_mxl::VideoReader>,
     vid: strata_mxl::Uuid,
     aids: &[strata_mxl::Uuid],
@@ -1903,6 +1961,10 @@ fn feed_encoder(
 ) -> Result<(), String> {
     let stop = &hub.stop;
     let mut p = ffmpeg::spawn(&encoder_args(c, feed, target, encoder, node), true, true, ffmpeg::Fd3::Write)?;
+    if let Some(l) = lease {
+        l.pid(p.child.id());
+        l.detail(Some("h264"), Some(&format_name(target)), Some(c.video_kbps));
+    }
     let stdin = p.child.stdin.take().ok_or("no encoder input")?;
     let audio_out = p.fd3.take().ok_or("no encoder audio input")?;
     let stdout = p.child.stdout.take().ok_or("no encoder output")?;
@@ -1975,6 +2037,11 @@ fn feed_encoder(
             // Plus aucune sortie ne prend ce flux.
             if hub.subs.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
                 stop.store(true, Ordering::Relaxed);
+                break;
+            }
+            // Son GPU n'encode plus (son rôle a changé) : l'encodeur repart sur un autre.
+            if lease.is_some_and(|l| l.stale()) {
+                tracing::info!("network output {}: its GPU no longer encodes, started again", c.name);
                 break;
             }
             if env.mxl.is_active(vid) {
@@ -2404,6 +2471,9 @@ mod tests {
         assert!(multi.ends_with("-map 0:v? -map 0:a? -c copy -f mpegts udp://127.0.0.1:40000?pkt_size=1316"), "{multi}");
         let cuda = ("cuda".to_string(), None);
         assert!(input_args(&c, &v, false, Some(&cuda), None, None).join(" ").starts_with("-mode caller -hwaccel cuda -threads "));
+        let cuda1 = ("cuda".to_string(), Some("1".to_string()));
+        assert!(input_args(&c, &v, false, Some(&cuda1), None, None).join(" ").starts_with("-mode caller -hwaccel cuda -hwaccel_device 1 -threads "));
+        assert_eq!(video_codec(&["Stream #0:0: Video: hevc (Main), yuv420p".into()]).as_deref(), Some("hevc"));
         // Les réglages de chaque protocole, en options (jamais dans l'adresse).
         let o = crate::streams::ProtoOpts { srt_latency_ms: 200, srt_passphrase: "0123456789ab".into(), srt_key_len: 32, ..Default::default() };
         let c = InputCfg { url: "srt://:9000".into(), opts: o, ..Default::default() };
@@ -2457,6 +2527,8 @@ mod tests {
         let a = encoder_args(&c720, &feed, &target_of(&c720, &feed), "vaapi", Some("/dev/dri/renderD129")).join(" ");
         assert!(a.starts_with("-vaapi_device /dev/dri/renderD129"));
         assert!(a.contains("scale=1280:720,format=nv12,hwupload -c:v h264_vaapi"));
+        let a = encoder_args(&c720, &feed, &target_of(&c720, &feed), "nvenc", Some("1")).join(" ");
+        assert!(a.contains("-c:v h264_nvenc -gpu 1 -preset p4"), "{a}");
         let yt = Destination { url: "rtmp://a.rtmp.youtube.com/live2/".into(), key: "abcd-efgh".into(), ..Default::default() };
         assert_eq!(destination_url(&yt), "rtmp://a.rtmp.youtube.com/live2/abcd-efgh");
         let srt = Destination { url: "srt://cdn.example:9000".into(), key: "live/prog".into(), ..Default::default() };

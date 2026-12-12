@@ -1520,13 +1520,63 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 @media (max-width: 1100px) { .core-roles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 /* GPU et Synchro. */
-.core-gpu-use { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; padding-bottom: 4px; }
-.core-gpu-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+.core-gpu-hero { display: flex; align-items: center; gap: 10px; }
+.core-gpu-hero .lbl { font-size: 12.5px; color: var(--text-3); }
+.core-gpu { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.core-gpu-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.core-gpu-head .ic { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); flex: none; }
+.core-gpu-head h3 { margin: 0; font-size: 15px; }
+.core-gpu-head small { color: var(--text-3); font-size: 12px; }
+.core-gpu-role { width: auto; flex: none; }
+.core-gpu-note { margin: 10px 16px; }
+.core-gpu-meters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.core-gpu-m { padding: 12px 16px; border-right: 1px solid var(--line); min-width: 0; }
+.core-gpu-m:last-child { border-right: 0; }
+.core-gpu-m .k { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.core-gpu-m .v { font-size: 20px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.core-gpu-m .v small { font-size: 12px; color: var(--text-3); font-weight: 500; margin-left: 4px; }
+.core-gpu-m svg { display: block; width: 100%; height: 34px; margin-top: 6px; }
+.core-gpu-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+.core-gpu-use { border-right: 1px solid var(--line); overflow-x: auto; }
+.core-gpu-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.core-gpu-t th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.core-gpu-t td { padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.core-gpu-t tr:last-child td { border-bottom: 0; }
+.core-gpu-t th.n, .core-gpu-t td.n { text-align: right; font-variant-numeric: tabular-nums; }
+.core-gpu-who { display: flex; align-items: center; gap: 9px; }
+.core-gpu-who .ic { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); flex: none; overflow: hidden; }
+.core-gpu-who small { display: block; color: var(--text-3); font-size: 11.5px; }
+.core-gpu-task { display: inline-flex; gap: 6px; align-items: center; color: var(--text-2); }
+.core-gpu-tag { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--panel-3); color: var(--text-2); }
+.core-gpu-bar { display: inline-block; width: 44px; height: 5px; border-radius: 3px; background: var(--panel-3); vertical-align: middle; margin-left: 6px; overflow: hidden; }
+.core-gpu-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.core-gpu-side { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; }
+.core-gpu-kv { display: flex; justify-content: space-between; gap: 10px; }
+.core-gpu-kv > span:first-child { color: var(--text-3); }
+.core-gpu-kv > span:last-child { text-align: right; }
+.core-gpu-chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.core-gpu-sep { border-top: 1px solid var(--line); margin: 2px 0; }
+.core-gpu-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 9px 16px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }
+.core-gpu-foot b { color: var(--text); font-weight: 600; }
+.core-gpu-empty { padding: 28px 16px; text-align: center; color: var(--text-3); font-size: 13px; }
 .core-clock-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
 .core-clock-form textarea { max-width: none; }
 .core-banner.bad svg { color: var(--t-red); }
 .core-ptp-chart svg { background: none; }
-@media (max-width: 1100px) { .core-gpu-use { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1100px) {
+  .core-gpu-meters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .core-gpu-m:nth-child(3) { border-right: 0; }
+  .core-gpu-m:nth-child(-n + 3) { border-bottom: 1px solid var(--line); }
+  .core-gpu-body { grid-template-columns: minmax(0, 1fr); }
+  .core-gpu-use { border-right: 0; border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 640px) {
+  .core-gpu-head { flex-wrap: wrap; }
+  .core-gpu-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .core-gpu-m:nth-child(n) { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .core-gpu-m:nth-child(2n) { border-right: 0; }
+  .core-gpu-hero { flex-wrap: wrap; justify-content: flex-end; }
+}
 .core-sdi-3d .core-hw-num { font: 500 10px var(--mono); }
 .core-ckpis + .core-banner { margin-bottom: 0; }
 

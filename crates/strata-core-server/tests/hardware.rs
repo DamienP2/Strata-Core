@@ -304,6 +304,25 @@ async fn hardware_settings_and_what_apps_read() {
     let (_, v) = call(&srv.local, "GET", "/api/hardware/shared", "127.0.0.1:8080", None, None).await;
     assert!(v["gpus"][0]["encode"].as_array().unwrap().iter().any(|c| c == "av1"));
     assert_eq!(v["gpus"][0]["renderNode"], "/dev/dri/renderD128");
+    assert_eq!((v["gpus"][0]["role"].as_str(), v["gpus"][0]["index"].as_u64()), (Some("all"), Some(0)));
+
+    // La page GPU : le rôle de chacun, la répartition ; un rôle changé aussitôt, gardé.
+    let (st, v) = call(&srv.remote, "GET", "/api/hardware/gpus", host, c, None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!((v["mode"].as_str(), v["gpus"][0]["role"].as_str()), (Some("balance"), Some("all")));
+    assert!(v["gpus"][0]["consumers"].as_array().unwrap().iter().any(|c| c["app"] == "livecut"), "{v}");
+    let pci = v["gpus"][0]["pci"].as_str().unwrap().to_string();
+    let (st, v) = call(&srv.remote, "PUT", "/api/hardware/gpus/settings", host, c, Some(json!({"roles": {&pci: "decode"}}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!((v["mode"].as_str(), v["roles"][&pci].as_str()), (Some("balance"), Some("decode")));
+    let (st, v) = call(&srv.remote, "PUT", "/api/hardware/gpus/settings", host, c, Some(json!({"mode": "first"}))).await;
+    assert_eq!((st, v["roles"][&pci].as_str()), (StatusCode::OK, Some("decode")));
+    let (st, _) = call(&srv.remote, "PUT", "/api/hardware/gpus/settings", host, c, Some(json!({"mode": "random"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (_, v) = call(&srv.local, "GET", "/api/hardware/shared", "127.0.0.1:8080", None, None).await;
+    assert_eq!((v["gpus"][0]["role"].as_str(), v["gpuMode"].as_str()), (Some("decode"), Some("first")));
+    let (_, v) = call(&srv.remote, "PUT", "/api/hardware/gpus/settings", host, c, Some(json!({"mode": "balance", "roles": {&pci: "all"}}))).await;
+    assert_eq!(v["roles"], json!({}));
 
     // Les applis lisent le timecode maison.
     let (_, v) = call(&srv.local, "GET", "/api/hardware/shared", "127.0.0.1:8080", None, None).await;
