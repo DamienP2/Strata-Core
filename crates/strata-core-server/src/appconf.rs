@@ -57,8 +57,7 @@ pub struct AppConf {
     pub restricted: bool,
     /// Les droits donnés, par groupe ; un groupe absent a les droits `default` de la fiche.
     pub rights: BTreeMap<String, Vec<String>>,
-    /// Ancien : les sources permises par groupe. Les sources sont réglées pour toute l'appli
-    /// (`source-quotas.json`) ; reprises de là au démarrage (`migrate_sources`), puis vidé.
+    /// Ancien : les sources permises par groupe. Ignoré, vidé au démarrage (`migrate_sources`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, Vec<String>>,
     /// Par espace déclaré.
@@ -192,52 +191,17 @@ pub fn rights_of(m: &AppManifest, conf: &AppConf, admin: bool, groups: &[String]
     out
 }
 
-/// Les sources que voyaient les groupes qui ont accès (l'ancien réglage par groupe) : `None` toutes
-/// (un groupe sans limite), sinon leur union.
-fn sources_of_groups(conf: &AppConf, groups: &[String]) -> Option<Vec<String>> {
-    let mut out: Vec<String> = Vec::new();
-    for g in groups {
-        match conf.sources.get(g) {
-            None => return None,
-            Some(list) if list.iter().any(|k| k == "*") => return None,
-            Some(list) => {
-                for k in list {
-                    if !out.contains(k) {
-                        out.push(k.clone());
-                    }
-                }
-            }
-        }
-    }
-    Some(out)
-}
-
-/// Les sources réglées par groupe passent à toute l'appli, sans que personne n'en voie moins :
-/// l'union des groupes qui ont accès (toutes si l'un les avait toutes), quand l'appli n'avait pas
-/// encore de liste à elle. Une fois, au démarrage.
+/// L'ancien réglage des sources par groupe est retiré (toutes les applis voient toutes les
+/// sources). Une fois, au démarrage.
 pub fn migrate_sources(s: &crate::state::AppState) {
-    let all_groups: Vec<String> = s.groups.list().into_iter().map(|g| g.id).collect();
     for (app, conf) in all(&s.data_dir) {
         if conf.sources.is_empty() {
             continue;
-        }
-        let groups: Vec<String> = if !conf.restricted && conf.visible.is_empty() { all_groups.clone() } else { conf.visible.clone() };
-        let mut q = crate::sources::quota::of(&s.data_dir, &app);
-        if q.allowed.is_empty() {
-            if let Some(list) = sources_of_groups(&conf, &groups).filter(|l| !l.is_empty()) {
-                q.allowed = list;
-                if let Err(e) = crate::sources::quota::set(&s.data_dir, &app, q) {
-                    tracing::warn!("{app}: cannot move its sources to the whole app: {e}");
-                    continue;
-                }
-            }
         }
         let mut c = conf.clone();
         c.sources.clear();
         if let Err(e) = save(&s.data_dir, &app, &c) {
             tracing::warn!("{app}: {e}");
-        } else {
-            tracing::info!("{app}: its sources are now set for the whole app");
         }
     }
 }
@@ -258,10 +222,8 @@ pub fn headers_for(data_dir: &Path, m: &AppManifest, u: &User) -> Vec<(&'static 
         out.push(("x-strata-rights", rights_of(m, &conf, u.admin, &u.groups).join(",")));
     }
     if m.scopes.sources {
-        // Les mêmes pour tous : celles permises à l'appli (son onglet Accès).
-        let allowed = crate::sources::quota::of(data_dir, &m.id).allowed;
-        let v = if u.admin || allowed.is_empty() { "*".to_string() } else { allowed.iter().map(|k| crate::sso::enc(k)).collect::<Vec<_>>().join(",") };
-        out.push(("x-strata-sources", v));
+        // Toutes les sources, pour toutes les applis.
+        out.push(("x-strata-sources", "*".to_string()));
     }
     out
 }
@@ -486,8 +448,8 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         "restricted": conf.restricted,
         "rights": m.rights.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
         "grants": s.groups.list().iter().map(|g| (g.id.clone(), json!(rights_of(m, &conf, false, std::slice::from_ref(&g.id))))).collect::<serde_json::Map<_, _>>(),
-        // Les sources choisies pour toute l'appli (son onglet Accès) ; vide : toutes.
-        "appSources": crate::sources::quota::of(&s.data_dir, &m.id).allowed,
+        // Vide : toutes les sources (plus de liste par appli).
+        "appSources": Vec::<String>::new(),
         "guard": crate::appguard::status(s),
         // Les profils de fichiers (Production › Profils), avec leur extension et leurs arguments ffmpeg.
         "profiles": crate::profiles::for_apps(&s.data_dir),
@@ -839,16 +801,8 @@ mod tests {
     }
 
     #[test]
-    fn sources_and_visibility() {
+    fn visibility() {
         let mut conf = AppConf::default();
-        assert_eq!(sources_of_groups(&conf, &["g1".into()]), None);
-        conf.sources.insert("g1".into(), vec!["sdi-1".into()]);
-        conf.sources.insert("g2".into(), vec!["*".into()]);
-        conf.sources.insert("g3".into(), vec!["ndi-1".into(), "sdi-1".into()]);
-        assert_eq!(sources_of_groups(&conf, &["g1".into()]), Some(vec!["sdi-1".to_string()]));
-        assert_eq!(sources_of_groups(&conf, &["g1".into(), "g3".into()]), Some(vec!["sdi-1".to_string(), "ndi-1".to_string()]));
-        assert_eq!(sources_of_groups(&conf, &["g1".into(), "g2".into()]), None);
-        assert_eq!(sources_of_groups(&conf, &[]), Some(vec![]));
         assert!(visible_to(&conf, false, &[]));
         conf.visible = vec!["g1".into()];
         assert!(visible_to(&conf, false, &["g1".into()]));

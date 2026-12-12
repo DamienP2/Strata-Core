@@ -330,8 +330,7 @@ administrateur) :
 **Sources actives.** Seules les sources *actives* dans le Core sont listées : une source active est
 écrite en MXL en permanence (les sources NDI et AES67 découvertes sont coupées tant qu'un
 administrateur ne les active pas). Une appli se nomme avec l'en-tête `X-Strata-App: $STRATA_APP_ID`
-sur ses appels au Core : elle ne voit alors que les sources que son quota permet (*Réglages › son
-appli › Accès › Sources*).
+sur ses appels au Core. Toutes les applis voient toutes les sources actives.
 
 ```
 GET $STRATA_CORE_URL/api/sources
@@ -795,9 +794,7 @@ name = "Créer des clips"
 default = true          # donné à tous les groupes tant qu'on n'a rien réglé
 
 [scopes]
-sources = true          # elle reçoit les sources permises sur chaque requête (X-Strata-Sources)
-# ou seulement :
-# app_sources = true    # ses sources se choisissent dans son onglet Accès du Core
+sources = true          # elle reçoit X-Strata-Sources (toujours `*`) sur chaque requête
 ```
 
 Le Core montre, groupe par groupe, l'accès à l'appli et ses droits (onglet Droits, même sans droits
@@ -810,15 +807,13 @@ nommé « Accès ») :
   droits de la rubrique restent réglés mais ne sont pas donnés. Une rubrique sans droit d'accès a ses
   droits seuls.
 
-Un groupe qui n'a pas accès à l'appli ne donne aucun droit. Les sources se choisissent **pour toute l'appli** (onglet Accès › Sources, avec ses
-limites) : l'appli ne voit que celles-là dans `/api/sources`, et tous ceux qui y ont accès voient
-les mêmes (il n'y a plus de sources par groupe ; les anciens réglages par groupe ont été repris en
-une liste pour l'appli, sans que personne n'en voie moins). Sur chaque requête relayée :
+Un groupe qui n'a pas accès à l'appli ne donne aucun droit. Il n'y a plus de choix des sources (ni
+par groupe, ni par appli) : chaque source est déjà reçue une fois par le Core et partagée, toutes
+les applis les voient toutes. Sur chaque requête relayée :
 
 - `X-Strata-Rights` : les droits de la personne dans cette appli, séparés par des virgules
   (un administrateur du serveur a tous les droits) ;
-- `X-Strata-Sources` (avec `sources`) : `*` (toutes), ou les clés des sources permises à l'appli
-  (encodées en %), séparées par des virgules ; `-` : aucune. Les mêmes pour tous.
+- `X-Strata-Sources` (avec `sources`) : toujours `*` (toutes). Gardé pour les applis qui le lisent.
 
 « Qui voit l'appli » (des groupes, ou tout le monde) est réglé dans le Core : le cockpit la cache aux
 autres, et le relais leur refuse l'appli.
@@ -847,7 +842,7 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
   — `profiles` : les profils de fichiers (*Production › Profils*) : `[{id, name, kind: "video"|"audio"|"image", codec, rate, mode, container, size, fps, gop, audio, hz, channels, format, quality, max, summary, ext, ffmpeg}]`,
   `ffmpeg` : les arguments de sortie (codecs et format, sans le fichier ; une vidéo avec le son de son profil `audio`), `ext` : l'extension ;
   relus après `POST /strata/changed` (un profil changé le dit à toutes les applis)
-  — `appSources` : les sources choisies dans l'onglet Accès, vide : toutes, `["-"]` : aucune
+  — `appSources` : toujours vide (toutes les sources)
   — `limit` en octets (la limite réglée en Go de 1024³ octets), 0 : pas de limite. **L'appli tient sa limite** (elle sait quoi effacer en
   premier) ; le Core mesure l'occupation (Disques › Dossiers des applis).
 

@@ -4,10 +4,9 @@
 //! PTP, flux réseau, timecode).
 //!
 //! Depuis la machine (les applis) ou un administrateur. Les applis ne voient que les sources
-//! actives (écrites en MXL en permanence), et seulement celles que leur quota permet ; elles se
-//! nomment avec l'en-tête `X-Strata-App`. Un administrateur voit tout (`?all=1`), active ou coupe
-//! une source (le garde-fou estime d'abord ce qu'elle coûtera), règle ses plafonds, suit ce que
-//! prend chacune et fixe les quotas des applis.
+//! actives (écrites en MXL en permanence), toutes ; elles se nomment avec l'en-tête
+//! `X-Strata-App`. Un administrateur voit tout (`?all=1`), active ou coupe une source (le
+//! garde-fou estime d'abord ce qu'elle coûtera), règle ses plafonds et suit ce que prend chacune.
 use axum::{
     extract::{ConnectInfo, Query, State},
     http::{header, HeaderMap, StatusCode},
@@ -35,7 +34,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/sources/enabled", put(set_enabled))
         .route("/api/sources/limits", put(set_limits))
         .route("/api/sources/usage", get(usage))
-        .route("/api/sources/quotas", get(get_quotas).put(set_quota))
+        .route("/api/sources/quotas", get(get_quotas))
 }
 
 fn allowed(peer: SocketAddr, headers: &HeaderMap, admin: bool) -> ApiResult<()> {
@@ -58,17 +57,12 @@ struct ListQ {
 }
 
 /// Les sources que voit celui qui demande : toutes pour un administrateur qui le demande
-/// (`?all=1`), sinon les actives, et pour une appli qui se nomme, celles que son quota permet.
-fn visible(s: &crate::state::AppState, headers: &HeaderMap, admin: bool, all: bool) -> Vec<sources::Source> {
+/// (`?all=1`), sinon les actives (les mêmes pour toutes les applis).
+fn visible(s: &crate::state::AppState, admin: bool, all: bool) -> Vec<sources::Source> {
     if admin && all {
         return sources::sources(s);
     }
-    let mut v = sources::active(s);
-    if let Some(app) = sources::app_of(headers) {
-        let q = sources::quota::of(&s.data_dir, &app);
-        v.retain(|x| q.allows(&x.key));
-    }
-    v
+    sources::active(s)
 }
 
 async fn list(
@@ -83,7 +77,7 @@ async fn list(
     let s2 = s.clone();
     let all = q.all.is_some_and(|a| a == "1" || a == "true");
     let v = blocking(move || {
-        let list: Vec<Value> = visible(&s2, &headers, admin, all)
+        let list: Vec<Value> = visible(&s2, admin, all)
             .into_iter()
             .map(|src| {
                 let mut v = json!(src);
@@ -104,18 +98,18 @@ struct Pick {
 }
 
 /// La source demandée, si celui qui demande la voit ; une appli qui se nomme est comptée comme
-/// la lisant (son quota de sources).
+/// la lisant.
 fn pick(s: &crate::state::AppState, headers: &HeaderMap, admin: bool, key: &str) -> Result<sources::Source, (StatusCode, String)> {
-    // Comme `visible` (un administrateur voit tout, les autres les sources actives, une appli
-    // celles de son quota), sur la liste gardée une seconde.
+    // Comme `visible` (un administrateur voit tout, les autres les sources actives), sur la liste
+    // gardée une seconde.
     let app = sources::app_of(headers);
     let src = sources::recent(s)
         .iter()
-        .find(|x| x.key == key && (admin || (x.enabled && app.as_ref().is_none_or(|a| sources::quota::of(&s.data_dir, a).allows(key)))))
+        .find(|x| x.key == key && (admin || x.enabled))
         .cloned()
         .ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
     if let Some(app) = app {
-        sources::quota::note_read(&s.data_dir, &app, key).map_err(|e| (StatusCode::TOO_MANY_REQUESTS, e))?;
+        sources::quota::note_read(&app, key);
     }
     Ok(src)
 }
@@ -374,10 +368,9 @@ async fn usage(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
     Ok(Json(v))
 }
 
-/// Les quotas des applis (un administrateur), avec ce que chacune prend et lit en ce moment.
+/// Ce que chaque appli prend et lit en ce moment (un administrateur).
 async fn get_quotas(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let quotas = sources::quota::load(&s.data_dir);
     let readers = sources::quota::readers();
     let mut reading: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for (key, apps) in readers {
@@ -387,22 +380,5 @@ async fn get_quotas(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Ap
     }
     let cores: std::collections::BTreeMap<String, f32> =
         s.resources.now().map(|n| n.uses.into_iter().map(|u| (u.id, (u.cores * 100.0).round() / 100.0)).collect()).unwrap_or_default();
-    Ok(Json(json!({ "quotas": quotas, "reading": reading, "cores": cores })))
-}
-
-#[derive(Deserialize)]
-struct GiveQuota {
-    app: String,
-    #[serde(flatten)]
-    quota: sources::quota::Quota,
-}
-
-async fn set_quota(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g): Json<GiveQuota>) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    if g.app.is_empty() || g.app.len() > 64 || !g.app.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
-        return Err(bad("no app"));
-    }
-    sources::quota::set(&s.data_dir, &g.app, g.quota).map_err(bad)?;
-    tracing::info!("sources quota of {} changed by {}", g.app, me.username);
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(json!({ "reading": reading, "cores": cores })))
 }
