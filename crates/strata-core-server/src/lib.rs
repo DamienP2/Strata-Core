@@ -28,6 +28,7 @@ pub mod guard;
 pub mod hardware;
 pub mod health;
 pub mod install;
+pub mod loadtest;
 pub mod logs;
 pub mod mos;
 pub mod nmos;

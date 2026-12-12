@@ -71,6 +71,10 @@ STRATA_APP_ID=livecut cargo run -p strata-share --example read -- /dev/shm/strat
 
 Les GPU : `STRATA_FAKE_GPU=nvidia,intel,nouveau,amd`.
 
+Les tests (Réglages › Tests) : `STRATA_FAKE_TESTS=1` donne des chiffres simulés à ce qui ne peut pas
+tourner sans le matériel (réception et envoi ST 2110, SDI, NDI ; l'encodeur et le décodeur GPU avec
+`STRATA_FAKE_GPU`). Sans lui, ces lignes restent « non mesuré ».
+
 L'horloge : `STRATA_FAKE_CLOCK=ptp` (ou `ntp`, `none`) simule l'état de PTP et de chrony ;
 `STRATA_SYSTEM_ROOT=./data/root` fait écrire les fichiers de chrony et ptp4l dans ce dossier au lieu
 de `/etc`, sans rien relancer.

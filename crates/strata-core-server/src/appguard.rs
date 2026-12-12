@@ -1,8 +1,11 @@
 //! Le garde-fou des ressources, le même pour toutes les applis (Santé › Ressources) : au-delà de ces
 //! limites, une appli refuse ce qu'on lance à la main (un enregistrement, un live) en disant
 //! pourquoi ; ce qui tourne déjà continue. L'appli demande `GET /api/guard` avant de lancer.
+//! Avant d'ouvrir une unité de plus (un canal, un invité : ses unités de test, Réglages › Tests),
+//! elle demande `GET /api/guard?unit=<unité>&running=<ouvertes>` : quand la répartition est
+//! appliquée, la réserve de l'unité est vérifiée aussi (`unit`, et `ok` faux avec la raison).
 use axum::{
-    extract::{ConnectInfo, State},
+    extract::{ConnectInfo, Query, State},
     http::{HeaderMap, StatusCode},
     routing::get,
     Json, Router,
@@ -81,17 +84,41 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/guard", get(get_status).put(put_guard))
 }
 
+/// Une unité qu'un plugin veut ouvrir : laquelle, combien il en a déjà ; le plugin est nommé par
+/// `X-Strata-App` (ou `app`).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Ask {
+    unit: Option<String>,
+    running: u32,
+    app: Option<String>,
+}
+
 /// Pour les applis (depuis la machine) et toute personne connectée.
 async fn get_status(
     State(s): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     MaybeUser(user): MaybeUser,
+    Query(q): Query<Ask>,
 ) -> ApiResult<Json<Value>> {
     if !(guard::this_machine(peer, &headers) || user.is_some()) {
         return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
     }
-    Ok(Json(status(&s)))
+    let mut v = status(&s);
+    if let Some(unit) = q.unit.filter(|u| !u.is_empty()) {
+        let app = crate::sources::app_of(&headers).or(q.app).ok_or_else(|| bad("name the app (X-Strata-App)"))?;
+        let u = crate::loadtest::plan::check_unit(&s, &app, &unit, q.running);
+        if u["ok"] == false {
+            v["ok"] = json!(false);
+            if let Some(over) = v["over"].as_array_mut() {
+                over.push(json!({ "what": "reserve", "unit": unit, "value": q.running + 1, "max": u["reserved"] }));
+            }
+            v["reason"] = u["reason"].clone();
+        }
+        v["unit"] = u;
+    }
+    Ok(Json(v))
 }
 
 async fn put_guard(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut g): Json<Guard>) -> ApiResult<Json<Value>> {

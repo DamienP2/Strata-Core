@@ -225,6 +225,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
         keep_keys(&mut cfg, &old);
         cfg.youtube.keep(&old.youtube, MASK);
         cfg.check().map_err(bad)?;
+        crate::loadtest::plan::check_core(&s2, None, Some(&cfg), &[])?;
         cfg.save(&s2.data_dir).map_err(bad)?;
         tracing::info!("network streams set by {}", me.username);
         super::reconcile(&s2);
@@ -441,6 +442,7 @@ async fn app_put(
         cfg.split_old_outputs();
         keep_keys(&mut cfg, &old);
         cfg.check().map_err(bad)?;
+        crate::loadtest::plan::check_core(&s2, None, Some(&cfg), &[])?;
         cfg.save(&s2.data_dir).map_err(bad)?;
         super::reconcile(&s2);
         let o = cfg.outputs.iter().find(|x| x.id == oid).cloned().unwrap_or_default();
@@ -911,6 +913,7 @@ async fn dest_start(
         }
         o.enabled = true;
         cfg.check().map_err(bad)?;
+        crate::loadtest::plan::check_core(&s2, None, Some(&cfg), &[])?;
         cfg.save(&s2.data_dir).map_err(bad)?;
         super::reconcile(&s2);
         tracing::info!("{app}: {source} sent to the destination {id}");

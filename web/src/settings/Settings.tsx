@@ -1,8 +1,8 @@
 // Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS, Profils,
 // Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
 // GPU, Synchro) ; Surveillance (Journal : direct, actions, alertes ; Envoi des alertes ; SNMP) ; Accès (Personnes, Annuaire) ; Système (Serveur,
-// Serveurs, Fonctions, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
-import { Archive, BellRing, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+// Serveurs, Fonctions, Tests, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
+import { Archive, BellRing, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
@@ -34,6 +34,7 @@ const NetworkPage = lazy(() => hw().then((m) => ({ default: m.NetworkPage })));
 const ClockPage = lazy(() => hw().then((m) => ({ default: m.ClockPage })));
 const StreamsPage = lazy(() => import('./Streams').then((m) => ({ default: m.StreamsPage })));
 const GpuPage = lazy(() => import('./hardware/Gpu').then((m) => ({ default: m.GpuPage })));
+const TestsPage = lazy(() => import('./Tests').then((m) => ({ default: m.TestsPage })));
 // La santé (et ses courbes) aussi.
 const ResourcesPage = lazy(() => import('./health/Resources').then((m) => ({ default: m.ResourcesPage })));
 const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: m.AlertsPage })));
@@ -166,6 +167,7 @@ export function Settings({ path }: { path: string }) {
         {item('server', Globe, t('Server'))}
         <NavItem icon={ServersIcon} label={t('Servers')} on={path === 'serveurs'} onClick={() => navigate('/reglages/serveurs')} />
         <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
+        <NavItem icon={Gauge} label={t('Tests')} on={path === 'tests'} onClick={() => navigate('/reglages/tests')} />
         <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending + pluginUpdates || undefined} />
         <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
         <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage' || path === 'disques'} onClick={() => navigate('/reglages/stockage')} />
@@ -184,6 +186,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'https') page = <Https />;
   else if (path === 'serveurs') page = <Servers />;
   else if (path === 'fonctions') page = <FeaturesPage />;
+  else if (path === 'tests') page = <TestsPage />;
   // Les flux, par type : un onglet par sens (la mire : un seul générateur).
   else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
   else if (flowKind === 'sdi' && (flowTab === 'in' || flowTab === 'out')) page = <SdiPage only={flowTab === 'in' ? 'inputs' : 'outputs'} />;
@@ -266,5 +269,5 @@ function Redirect({ to }: { to: string }) {
 /** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
   if (/^(flux|sources|destinations|redaction|mos|profils|journal)(\/|$)/.test(path)) return true;
-  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'envoi-alertes', 'snmp', 'mos', 'serveurs', 'serveurs-stockage', 'fonctions', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'envoi-alertes', 'snmp', 'mos', 'serveurs', 'serveurs-stockage', 'fonctions', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

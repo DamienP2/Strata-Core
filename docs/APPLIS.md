@@ -983,6 +983,55 @@ GET $STRATA_CORE_URL/api/guard
 `ok: false` : elle refuse en disant pourquoi (`what` : `cpu`, `memory`, `out`). Ce qui tourne déjà
 continue ; ce qui est programmé démarre quand même.
 
+### Ses unités de test : `[tests]`
+
+Réglages › Système › Tests mesure ce que coûte **une unité** de chaque élément du serveur (un flux
+du Core, un canal d'un plugin) sur chaque ressource : processeurs, mémoire, encodeur et décodeur
+GPU, réseau, disque. Un plugin y a une ligne par unité qu'il déclare dans sa fiche ; sans `[tests]`,
+il n'en a pas.
+
+```toml
+[tests]
+path = "/strata/test"     # sa route de test
+
+[[tests.units]]
+id = "channel"            # minuscules, chiffres, tirets
+name = "canal ProRes 1080p50"
+icon = "radio"            # facultatif : une icône lucide (sinon celle du plugin)
+```
+
+La route de test, appelée par le Core sur le port interne du plugin :
+
+| Appel | Ce que fait le plugin |
+| --- | --- |
+| `POST <path>` `{"unit": "channel", "count": 2, "seconds": 16}` | fait tourner `count` unités comme en vrai (même travail, pas d'antenne), pendant `seconds`, puis répond `{"ok": true}` (ou `{"ok": false, "error": "…"}`) |
+| `DELETE <path>` | arrête aussitôt le test en cours (on a arrêté le test) |
+| `GET <path>` | `{"running": {"channel": 3}}` : les unités ouvertes en ce moment (la colonne « Utilisé ») |
+
+Pendant le `POST`, le Core mesure ce que prend le processus du plugin et ses enfants (le même relevé
+que Santé › Ressources), moins ce qu'il prenait avant, divisé par `count`. Le plugin doit donc être
+lancé par le Core (`[run]`) ; lancé à part, sa ligne reste « non mesuré ». Les tests ne se lancent
+pas tant que quelque chose est à l'antenne (un flux du Core, une unité ouverte d'un plugin).
+
+### Demander avant d'ouvrir une unité
+
+Quand la répartition est appliquée (Réglages › Tests, « Appliquer la répartition »), chaque élément a
+une réserve. Avant d'ouvrir une unité de plus, le plugin demande au garde-fou, en disant combien il en
+a déjà :
+
+```
+GET $STRATA_CORE_URL/api/guard?unit=channel&running=5      (en-tête X-Strata-App: <son id>)
+→ {"ok": false, "reason": "the reserve of Air · canal ProRes 1080p50 is full (5 reserved)",
+   "unit": {"ok": false, "applied": true, "reserved": 5, "running": 5, "reason": "…"}, "over": [{"what": "reserve", …}], …}
+```
+
+`ok: false` : il n'ouvre pas l'unité et montre la raison. Ce qui tourne déjà n'est jamais coupé.
+Sans `unit`, la réponse est celle du garde-fou des ressources ci-dessus. Le nombre `running` dit au
+Core ce qui tourne quand le plugin ne répond pas au `GET` de sa route de test.
+
+Les flux du Core suivent la même règle : créer ou activer un flux (ST 2110, SDI, NDI, flux réseau,
+destination IP) au-delà de sa réserve est refusé (409, même raison).
+
 ### Enregistrer dans l'interface d'une appli
 
 Les applis suivent la même règle que le Core ([DEVELOPPEMENT.md](DEVELOPPEMENT.md#enregistrer-et-temps-réel-dans-linterface)) :

@@ -47,7 +47,8 @@ export async function setEnabled(key: string, enabled: boolean): Promise<boolean
   try {
     await api('PUT', '/api/sources/enabled', { key, enabled });
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 409)) {
+    // Au-delà du garde-fou : on peut forcer ; au-delà de la réserve (Réglages › Tests) : non.
+    if (!(e instanceof ApiError && e.status === 409 && e.message.startsWith('not enough room'))) {
       mark(!enabled);
       toast(friendly(e), 'error');
       return false;

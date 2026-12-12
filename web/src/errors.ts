@@ -32,6 +32,9 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^(.+) was not installed from GitHub$/, '{app} was not installed from GitHub', ['app']],
   [/^cannot unpack the archive: (.+)$/, 'Cannot unpack the archive: {why}', ['why']],
   [/^the download was cut: (.+)$/, 'The download was cut: {why}', ['why']],
+  // Tests et répartition
+  [/^the reserve of (.+) is full \((\d+) reserved\)$/, 'the reserve of {name} is full ({n} reserved)', ['~name', 'n']],
+  [/^(\d+) flows are on air: the tests load the server$/, '{n} flows are on air: the tests load the server', ['n']],
   // ST 2110
   [/^(.+); AF_XDP needs the MTL Manager service running \(or choose the kernel or DPDK mode\): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}; AF_XDP needs the MTL Manager service running (or choose the kernel or DPDK mode): fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
   [/^(.+): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}: fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],

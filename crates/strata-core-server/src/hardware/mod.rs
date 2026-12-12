@@ -2087,6 +2087,8 @@ async fn write(
             let listened = s2.captures.list();
             note_free_by_hand(&mut cfg, &before, &|card, n| listened.iter().any(|x| x.card == card && x.connector == n && x.signal == Some(true)));
             keep_held(&s2, &mut cfg, &before);
+            // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve d'un élément.
+            crate::loadtest::plan::check_core(&s2, Some(&cfg), None, &[])?;
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
                 .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
             before
@@ -2154,6 +2156,9 @@ async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
             "sap" => cfg.sap.announce = on,
             "nmos" => cfg.nmos.enabled = on,
             _ => return Err(bad("unknown switch")),
+        }
+        if on {
+            crate::loadtest::plan::check_core(&s2, Some(&cfg), None, &[])?;
         }
         strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false).map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
         Ok(())
@@ -2374,6 +2379,7 @@ async fn ndi_app_put(
             }
             let (cards, _, _) = decklink::detect();
             cfg.check(&cards).map_err(bad)?;
+            crate::loadtest::plan::check_core(&s2, Some(&cfg), None, &[])?;
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
                 .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
         }

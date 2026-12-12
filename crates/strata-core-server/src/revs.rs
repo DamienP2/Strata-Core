@@ -237,6 +237,7 @@ const MAP: &[(&str, &str)] = &[
     ("/api/patterns", "patterns"),
     ("/api/updates", "updates"),
     ("/api/disks", "disks"),
+    ("/api/tests", "tests"),
 ];
 
 /// Les écritures qui ne changent rien (essais, lectures envoyées en POST, aperçus).

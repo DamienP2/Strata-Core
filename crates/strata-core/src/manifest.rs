@@ -111,6 +111,34 @@ pub struct AppManifest {
     /// Ses objets MOS, que le Core propose à la rédaction (NRCS) ; absent : aucun.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mos: Option<MosDecl>,
+    /// Ses unités de test (Réglages › Tests) : ce qu'elle fait tourner pour que le Core mesure ce
+    /// qu'en coûte une, et la réserve qu'on lui donne ; absent : pas de ligne pour elle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<TestsDecl>,
+}
+
+/// `[tests]` : les unités qu'elle sait faire tourner à la demande du Core.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct TestsDecl {
+    /// Sa route de test (`/strata/test`) : `POST {"unit", "count", "seconds"}` fait tourner
+    /// `count` unités pendant `seconds` puis répond ; `DELETE` arrête un test en cours ; `GET`
+    /// donne les unités ouvertes en ce moment (`{"running": {"<unité>": 3}}`).
+    pub path: String,
+    pub units: Vec<TestUnit>,
+}
+
+/// Une unité de test (`[[tests.units]]`) : un canal, un invité…
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct TestUnit {
+    /// Minuscules, chiffres, tirets (`channel`).
+    pub id: String,
+    /// Ce qu'est une unité (« canal ProRes 1080p50 »).
+    pub name: String,
+    /// Une icône lucide (`radio`) ; vide : celle de l'appli.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 /// `[mos]` : l'appli est un connecteur de la rédaction (le service MOS du Core) — des objets à
@@ -322,6 +350,20 @@ impl AppManifest {
                 return Err("[mos] plugin must be a path (/mos/plugin)".into());
             }
         }
+        if let Some(t) = &self.tests {
+            if !valid_path(&t.path) {
+                return Err("[tests] path must be a path (/strata/test)".into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            for u in &t.units {
+                if !valid_key(&u.id, "-") || !seen.insert(u.id.as_str()) {
+                    return Err(format!("[[tests.units]] ids are unique, lower-case letters, digits and dashes: {:?}", u.id));
+                }
+                if u.name.trim().is_empty() {
+                    return Err(format!("[[tests.units]] {} needs a name", u.id));
+                }
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         for st in &self.storage {
             if !valid_key(&st.id, "-") || !seen.insert(st.id.as_str()) {
@@ -389,6 +431,16 @@ port = 8101
 [requires]
 core = ">=0.1, <1"
 "#;
+
+    #[test]
+    fn test_units_are_declared() {
+        let m = AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"/strata/test\"\n[[tests.units]]\nid = \"channel\"\nname = \"canal 1080p50\"\n"), "t")
+            .unwrap();
+        let t = m.tests.unwrap();
+        assert_eq!((t.path.as_str(), t.units[0].id.as_str(), t.units[0].name.as_str()), ("/strata/test", "channel", "canal 1080p50"));
+        assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"x\"\n"), "t").is_err());
+        assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"/t\"\n[[tests.units]]\nid = \"A\"\nname = \"a\"\n"), "t").is_err());
+    }
 
     #[test]
     fn an_app_brings_its_logo() {
