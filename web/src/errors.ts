@@ -112,6 +112,9 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^cannot replace (.+): (.+)$/, 'Cannot replace {path}: {why}', ['path', 'why']],
   [/^cannot keep the current Core: (.+)$/, 'Cannot keep the current Core: {why}', ['why']],
   [/^release (.+) has no Core archive$/, 'Release {tag} has no Core archive', ['tag']],
+  [/^(\d+) outputs are on air: the server restarts$/, '{n} outputs are on air: the server restarts', ['n']],
+  [/^the NVIDIA driver has no module for the kernel (.+): the server is not restarted$/, 'The NVIDIA driver has no module for the kernel {k}: the server is not restarted', ['k']],
+  [/^strata-sysupdate: (.+)$/, 'strata-sysupdate: {why}', ['why']],
   // Serveurs
   [/^cannot reach the master: (.+)$/, 'cannot reach the master: {why}', ['why']],
   [/^the master answered HTTP (\d+)$/, 'the master answered HTTP {code}', ['code']],

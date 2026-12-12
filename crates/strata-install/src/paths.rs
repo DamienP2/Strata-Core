@@ -25,6 +25,11 @@ pub const NET_UNIT: &str = "/etc/systemd/system/strata-net.service";
 /// Agrandir un volume de données (en root, relancé par le Core : Ce serveur › Disques).
 pub const DISKS_UNIT: &str = "/etc/systemd/system/strata-disks.service";
 pub const FOLDERS_UNIT: &str = "/etc/systemd/system/strata-folders.service";
+/// Le pilote NVIDIA et le noyau mis à jour ensemble, puis le redémarrage (en root, démarré par le
+/// Core : Réglages › Mises à jour › Système). Son bilan et son journal, gardés au redémarrage.
+pub const SYSUPDATE_UNIT: &str = "/etc/systemd/system/strata-sysupdate.service";
+pub const SYSUPDATE_OUTCOME: &str = "/var/log/strata-sysupdate.json";
+pub const SYSUPDATE_LOG: &str = "/var/log/strata-sysupdate.log";
 /// Le compte du service relance chrony et ptp4l (Matériel › Horloge).
 pub const POLKIT: &str = "/etc/polkit-1/rules.d/50-strata-core.rules";
 /// Les réglages que le Core écrit pour le système.

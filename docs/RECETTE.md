@@ -117,6 +117,7 @@ ensemble.
 | 9.1 | *Bibliothèque* : installer une appli depuis GitHub | Installée, activée, ouverte depuis le cockpit |
 | 9.2 | L'appli lit une entrée SDI et écrit une sortie (MXL) | Image et son de bout en bout |
 | 9.3 | *Mises à jour* : mettre à jour le Core | Redémarrage, nouvelle version ; entrées et sorties reviennent |
+| 9.3 bis | *Mises à jour › Système* (serveur mis à jour par l'installateur) : pilote NVIDIA et noyau en attente ; « Mettre à jour et redémarrer » | Avertissement si une sortie est à l'antenne ; le serveur redémarre ; ensuite « À jour », *Matériel › GPU* sans « mismatch », dernière opération réussie et son journal ; les paquets retenus le restent (`apt-mark showhold`) |
 | 9.4 | Couper le courant pendant 30 s, rallumer | Tout revient sans intervention |
 
 ## Ce qu'il me faut en retour

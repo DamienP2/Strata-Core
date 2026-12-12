@@ -53,6 +53,7 @@ pub mod storage;
 pub mod storehealth;
 pub mod streams;
 pub mod supervisor;
+pub mod sysupdate;
 pub mod tls;
 pub mod updates;
 pub mod users;
@@ -312,6 +313,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     cluster::start(&s);
     backup::start(&s);
     storehealth::start(&s);
+    sysupdate::start(&s);
     let keeper = {
         let s = s.clone();
         tokio::spawn(async move {

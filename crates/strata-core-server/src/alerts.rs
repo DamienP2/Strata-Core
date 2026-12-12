@@ -2,7 +2,8 @@
 //! par un webhook (Slack, Teams, Discord, Mattermost, ou tout service qui lit du JSON) et par
 //! e-mail, puis dit de nouveau quand c'est fini.
 //!
-//! Toutes les 5 s, le Core regarde : disques presque pleins, mémoire et processeurs saturés, une
+//! Toutes les 5 s, le Core regarde : disques presque pleins, mémoire et processeurs saturés, un
+//! redémarrage nécessaire (pilote NVIDIA, noyau), une
 //! appli active qui ne tourne plus, une carte DeckLink réglée qui n'est plus vue (après une mise à
 //! jour du noyau, par exemple), une REF perdue, une entrée SDI sans signal, l'heure qui ne suit plus
 //! le PTP, un redémarrage après un arrêt inattendu, et les alertes que les applis déclarent.
@@ -376,6 +377,10 @@ fn look(s: &AppState) -> Vec<Problem> {
                 );
             }
         }
+        // Le pilote NVIDIA ou le noyau attendent un redémarrage (Réglages › Mises à jour).
+        if let Some((text, _)) = crate::sysupdate::reboot_alert(fr) {
+            push("reboot".into(), "system", now, false, text, say("Plus de redémarrage en attente".into(), "No restart pending anymore".into()));
+        }
     }
 
     if a.apps {
@@ -646,9 +651,18 @@ fn round(s: &AppState) -> Vec<(&'static str, String, String)> {
             p.since = p.since.min(before.since);
             p.told = before.told;
         }
+        // Le redémarrage nécessaire : dit une fois pour ce démarrage du serveur et ces raisons,
+        // même si le Core est relancé entre-temps.
+        let reboot = if p.key == "reboot" { crate::sysupdate::reboot_alert(a.fr()).map(|(_, sig)| sig) } else { None };
+        if reboot.as_deref().is_some_and(|sig| crate::sysupdate::told(&s.data_dir, sig)) {
+            p.told = true;
+        }
         if a.enabled && !p.told && (p.once || now - p.since >= delay) {
             p.told = true;
             out.push(("problem", p.key.clone(), p.text.clone()));
+            if let Some(sig) = &reboot {
+                crate::sysupdate::mark_told(&s.data_dir, sig);
+            }
         }
         // Le redémarrage n'est qu'un événement : vu un tour (dit si les alertes sont actives),
         // puis fini — il ne reste pas compté dans les problèmes jusqu'au prochain redémarrage.

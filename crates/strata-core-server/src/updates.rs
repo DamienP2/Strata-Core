@@ -514,6 +514,8 @@ fn state(s: &Shared) -> Value {
         },
         "daily": cfg.updates.daily,
         "count": checked.count(),
+        // Le pilote NVIDIA et le noyau (Réglages › Mises à jour › Système) : 1 si quelque chose attend.
+        "system": crate::sysupdate::badge(),
         "checked": checked,
         "checking": s.updates.checking.try_lock().is_err(),
         "job": s.updates.job(),

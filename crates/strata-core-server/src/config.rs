@@ -39,11 +39,13 @@ pub struct UpdatesConfig {
     pub daily: bool,
     /// Le dépôt GitHub des releases du Core.
     pub core_repo: String,
+    /// Le pilote NVIDIA et le noyau mis à jour seuls, à un créneau (puis le redémarrage).
+    pub system: crate::sysupdate::Schedule,
 }
 
 impl Default for UpdatesConfig {
     fn default() -> Self {
-        UpdatesConfig { daily: true, core_repo: CORE_REPO.into() }
+        UpdatesConfig { daily: true, core_repo: CORE_REPO.into(), system: Default::default() }
     }
 }
 

@@ -1,9 +1,10 @@
 // Réglages › Système › Mises à jour : la version du Core, la recherche (à la demande et chaque
-// jour), sa mise à jour (depuis GitHub ou une archive), la clé GitHub générale ; les plugins et leur
-// mise à jour (même recherche, même `/api/updates`).
+// jour), sa mise à jour (depuis GitHub ou une archive), la clé GitHub générale ; le pilote NVIDIA
+// et le noyau (`/api/updates/system`) ; les plugins et leur mise à jour (même recherche, même
+// `/api/updates`).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, CircleArrowUp, CloudDownload, Download, FileArchive, KeyRound, Package, RefreshCw, Upload } from 'lucide-react';
-import { Empty, Field, Modal, Switch, confirmDialog, t, timeAgo, toast } from '@strata/ui';
+import { ArrowRight, CircleArrowUp, CloudDownload, Cpu, Download, FileArchive, KeyRound, Package, RefreshCw, RotateCw, ScrollText, Upload } from 'lucide-react';
+import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast } from '@strata/ui';
 import { api, expectRestart, upload } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -35,6 +36,8 @@ export interface UpdatesInfo {
   /** Une recherche est en cours. */
   checking?: boolean;
   job: Job | null;
+  /** Le pilote NVIDIA et le noyau : 1 si quelque chose attend. */
+  system?: number;
 }
 
 /** L'état des mises à jour ; relu chaque seconde pendant une mise à jour du Core. */
@@ -104,7 +107,7 @@ function Ago({ at }: { at: number }) {
 }
 
 /** Le nombre de mises à jour du Core qui attendent (0 ou 1) : celles des applis sont dans la Bibliothèque. */
-export const coreUpdateCount = (u: Pick<UpdatesInfo, 'checked'>) => (u.checked.core?.newer ? 1 : 0);
+export const coreUpdateCount = (u: Pick<UpdatesInfo, 'checked' | 'system'>) => (u.checked.core?.newer ? 1 : 0) + (u.system ?? 0);
 
 /** Met le Core à jour (après confirmation) ; il redémarre à la fin, la page suit. */
 export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo | null> {
@@ -169,6 +172,8 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
 
   const check = async () => {
     setAsked(true);
+    // Le pilote NVIDIA et le noyau : relus (la carte Système suit d'elle-même).
+    void api('POST', '/api/updates/system/check').catch(() => {});
     try {
       setInfo(await api<UpdatesInfo>('POST', '/api/updates/check'));
     } catch (e) {
@@ -313,6 +318,7 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
             </div>
           )}
         </Tile>
+        <SystemTile />
         <Tile
           icon={<Package size={15} />}
           title={t('Plugins')}
@@ -408,5 +414,220 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
         />
       )}
     </>
+  );
+}
+
+// ---------- Le pilote NVIDIA et le noyau ----------
+
+interface SysPkg {
+  name: string;
+  kind: 'nvidia' | 'kernel';
+  from: string;
+  to: string;
+  held: boolean;
+}
+
+type Reason = 'mismatch' | 'nvidia' | 'kernel' | 'system';
+
+interface SysInfo {
+  /** Le service root est posé (par l'installateur). */
+  available: boolean;
+  status: {
+    gpu: boolean;
+    module?: string | null;
+    library?: string | null;
+    kernel: string;
+    packages: SysPkg[];
+    reboot: Reason[];
+    error?: string | null;
+  };
+  mismatch: boolean;
+  running: boolean;
+  progress?: string | null;
+  last?: { action?: 'refresh' | 'upgrade' | 'reboot' | null; start: number; end?: number | null; ok: boolean; error?: string | null; packages: string[]; rebooting: boolean } | null;
+  schedule: { auto: boolean; hour: number; days: number[] };
+  onAir: number;
+}
+
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, '0')}:00` }));
+/** La version d'un paquet sans sa révision Ubuntu (« 580.105.08-0ubuntu0.24.04.1 » → « 580.105.08 »). */
+const upstream = (v: string) => v.split('-')[0];
+
+/** Le pilote NVIDIA (s'il y a une carte) et le noyau : ce qui attend, la mise à jour avec le
+ *  redémarrage, le créneau automatique, la dernière opération. */
+function SystemTile() {
+  const [info, setInfo] = useJsonState<SysInfo | null>(null);
+  const [asked, setAsked] = useState(false);
+  const [log, setLog] = useState<string | null>(null);
+  useRepeat('system', info?.running ? 2000 : 10000, (alive) =>
+    api<SysInfo>('GET', '/api/updates/system')
+      .then((r) => alive() && setInfo(r))
+      .catch(() => {}),
+  );
+  // Le serveur redémarre : la page suit.
+  const rebooting = asked && !!info && !info.running && !!info.last?.rebooting;
+  useEffect(() => {
+    if (rebooting) expectRestart('restart');
+  }, [rebooting]);
+  if (!info) return null;
+  const st = info.status;
+  const of = (k: SysPkg['kind']) => st.packages.filter((p) => p.kind === k);
+  const list = (ps: SysPkg[]) => ps.map((p) => `${p.name} ${p.from} → ${p.to}${p.held ? ` (${t('held')})` : ''}`).join('\n');
+
+  const apply = async (action: 'upgrade' | 'reboot') => {
+    const ok = await confirmDialog({
+      title: action === 'upgrade' ? t('Update the NVIDIA driver and the kernel, then restart the server?') : t('Restart the server?'),
+      message: info.onAir > 0 ? t('{n} outputs on air: they stop.', { n: info.onAir }) : undefined,
+      confirm: action === 'upgrade' ? t('Update and restart') : tc('sys', 'Restart'),
+      danger: info.onAir > 0,
+    });
+    if (!ok) return;
+    try {
+      setInfo(await api<SysInfo>('POST', '/api/updates/system/apply', { action, force: info.onAir > 0 }));
+      setAsked(true);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const save = async (schedule: SysInfo['schedule']) => {
+    try {
+      setInfo(await api<SysInfo>('PUT', '/api/updates/system/schedule', schedule));
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const openLog = async () => {
+    try {
+      setLog((await api<{ text: string }>('GET', '/api/updates/system/log')).text);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+
+  const reboot = (r: Reason[]) => st.reboot.some((x) => r.includes(x));
+  const state = (ps: SysPkg[], needs: boolean) =>
+    st.error ? (
+      <State tone="bad" title={friendly(st.error)}>
+        {t('Cannot check')}
+      </State>
+    ) : needs ? (
+      <State tone="warn">{t('Restart needed')}</State>
+    ) : ps.length > 0 ? (
+      <State tone="accent" title={list(ps)}>
+        {t('Update available')}
+      </State>
+    ) : (
+      <State tone="ok">{t('Up to date')}</State>
+    );
+  const next = (ps: SysPkg[], main: (p: SysPkg) => boolean) => {
+    const p = ps.find(main) ?? ps[0];
+    return p ? upstream(p.to) : null;
+  };
+  const rows: { name: string; now: string; next: string | null; state: ReactNode }[] = [];
+  if (st.gpu) {
+    const ps = of('nvidia');
+    rows.push({
+      name: t('NVIDIA driver'),
+      now: st.module ?? st.library ?? '—',
+      next: next(ps, (p) => p.name.startsWith('nvidia-driver-')),
+      state: state(ps, info.mismatch || reboot(['mismatch', 'nvidia'])),
+    });
+  }
+  const ks = of('kernel');
+  rows.push({ name: t('Kernel'), now: st.kernel || '—', next: next(ks, (p) => p.name === 'linux-image-generic' || p.name === 'linux-generic'), state: state(ks, reboot(['kernel', 'system'])) });
+
+  const last = info.last?.action && info.last.action !== 'refresh' ? info.last : null;
+  const s = info.schedule;
+  const action = info.running ? (
+    <State title={info.progress ?? undefined}>
+      <RefreshCw size={12} className="st-spin" /> {t('Updating…')}
+    </State>
+  ) : !info.available ? (
+    st.packages.length > 0 || st.reboot.length > 0 ? (
+      <State tone="warn" title={t('Run the installer again (update) to apply them from here.')}>
+        {t('Installer to run again')}
+      </State>
+    ) : null
+  ) : st.packages.length > 0 ? (
+    <button type="button" className="st-btn small primary core-sys-hb" onClick={() => void apply('upgrade')}>
+      <Download size={13} /> {t('Update and restart')}
+    </button>
+  ) : st.reboot.length > 0 ? (
+    <button type="button" className="st-btn small core-sys-hb" onClick={() => void apply('reboot')}>
+      <RotateCw size={13} /> {tc('sys', 'Restart')}
+    </button>
+  ) : null;
+
+  return (
+    <Tile icon={<Cpu size={15} />} title={t('System')} span={4} right={action}>
+      <div className="core-sys-scroll">
+        <table className="core-sys-table">
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.name}>
+                <td style={{ width: 260 }}>{r.name}</td>
+                <td>
+                  <span className="core-sys-vers">
+                    <span className="core-sys-ver">{r.now}</span>
+                    {r.next && (
+                      <>
+                        <ArrowRight size={13} />
+                        <span className="core-sys-ver next">{r.next}</span>
+                      </>
+                    )}
+                  </span>
+                </td>
+                <td>{r.state}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="core-sys-rows">
+        <Row label={t('Automatic slot')}>
+          <span className="core-sys-vers">
+            {s.auto && (
+              <>
+                <div className="st-segmented" role="group">
+                  {DAYS.map((d, i) => {
+                    const on = s.days.includes(i + 1);
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        aria-pressed={on}
+                        className={on ? 'on' : ''}
+                        onClick={() => void save({ ...s, days: on ? s.days.filter((x) => x !== i + 1) : [...s.days, i + 1] })}
+                      >
+                        {tc('day', d)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <Dropdown value={String(s.hour)} options={HOURS} onChange={(h) => void save({ ...s, hour: Number(h) })} />
+              </>
+            )}
+            <Switch checked={s.auto} disabled={!info.available} onChange={(auto) => void save({ ...s, auto })} />
+          </span>
+        </Row>
+        {last && (
+          <Row label={t('Last operation')} title={last.error ? friendly(last.error) : last.packages.join('\n') || undefined}>
+            <span className="core-sys-vers">
+              {formatDateTime(last.start * 1000)}
+              {last.end ? <State tone={last.ok ? 'ok' : 'bad'}>{last.ok ? t('Succeeded') : t('Failed')}</State> : null}
+              <button type="button" className="st-btn small" title={t('Log')} onClick={() => void openLog()}>
+                <ScrollText size={13} />
+              </button>
+            </span>
+          </Row>
+        )}
+      </div>
+      {log !== null && (
+        <Modal title={t('Log')} icon={<ScrollText size={16} />} onClose={() => setLog(null)}>
+          <pre className="core-log" style={{ margin: 0 }}>{log}</pre>
+        </Modal>
+      )}
+    </Tile>
   );
 }

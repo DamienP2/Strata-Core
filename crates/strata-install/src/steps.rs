@@ -382,7 +382,8 @@ fn core_unit() -> String {
 const POLKIT_RULE: &str = "// Strata Core : le compte du service relance chrony et ptp4l (Matériel › Horloge), et\n\
 // strata-media (hugepages et ports DPDK du ST 2110), strata-net (adresses IP, Matériel › Réseau),\n\
 // strata-disks (agrandir un volume de données, Ce serveur › Disques), strata-folders (les dossiers\n\
-// des applis sur un volume de données).\n\
+// des applis sur un volume de données) ; et démarre strata-sysupdate (pilote NVIDIA et noyau mis à\n\
+// jour ensemble, puis redémarrage : Réglages › Mises à jour), sans pouvoir l'arrêter en route.\n\
 polkit.addRule(function (action, subject) {\n\
   if (action.id == \"org.freedesktop.systemd1.manage-units\" && subject.user == \"strata\") {\n\
     var unit = action.lookup(\"unit\");\n\
@@ -392,6 +393,7 @@ polkit.addRule(function (action, subject) {\n\
         unit == \"strata-media.service\" ||\n\
         unit == \"strata-net.service\" || unit == \"strata-net-revert.timer\" || unit == \"strata-net-revert.service\" ||\n\
         unit == \"strata-disks.service\" || unit == \"strata-folders.service\")) return polkit.Result.YES;\n\
+    if (verb == \"start\" && unit == \"strata-sysupdate.service\") return polkit.Result.YES;\n\
   }\n\
 });\n";
 
@@ -639,6 +641,11 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     if !folders.trim().is_empty() {
         ctx.write(paths::FOLDERS_UNIT, &folders, 0o644)?;
     }
+    // Le pilote NVIDIA et le noyau mis à jour depuis le Core (un Core plus ancien n'a pas ce service).
+    let sysupdate = ctx.core_plain(&["sysupdate-unit"]).unwrap_or_default();
+    if !sysupdate.trim().is_empty() {
+        ctx.write(paths::SYSUPDATE_UNIT, &sysupdate, 0o644)?;
+    }
     // Le Core réécrit ce fichier ; il doit le pouvoir.
     if !ctx.p(paths::CHRONY).exists() {
         ctx.write(paths::CHRONY, "# Strata Core : réglé dans Réglages › Matériel › Horloge.\n", 0o644)?;
@@ -667,7 +674,7 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     let _ = ctx.run("sysctl", &["-q", "-p", &ctx.p(paths::SYSCTL).display().to_string()]);
     no_irdma(ctx)?;
     ctx.run("systemctl", &["daemon-reload"])?;
-    Ok(format!("service, ptp4l, ST 2110, polkit, tampons réseau, sans RDMA{warn}"))
+    Ok(format!("service, ptp4l, ST 2110, mises à jour du système, polkit, tampons réseau, sans RDMA{warn}"))
 }
 
 /// Le RDMA d'Intel (`irdma`, chargé avec les pilotes ice et i40e) : Strata ne s'en sert pas, et il
@@ -1096,6 +1103,9 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     paths::NET_UNIT,
                     paths::DISKS_UNIT,
                     paths::FOLDERS_UNIT,
+                    paths::SYSUPDATE_UNIT,
+                    paths::SYSUPDATE_OUTCOME,
+                    paths::SYSUPDATE_LOG,
                     paths::POLKIT,
                     paths::LINK,
                     paths::CHRONY,
@@ -1252,6 +1262,37 @@ mod tests {
         std::fs::write(base.join("z.tar"), b"PK\x03\x04 not a tar").unwrap();
         assert!(unpack_any(&base.join("z.tar"), &base.join("z.out")).unwrap_err().contains(".zip"));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dry_run_sets_up_and_removes_the_system_update_service() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("strata-sysupd-dry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // Un faux Core : il ne connaît que `sysupdate-unit`.
+        let bin = root.join(paths::BIN.trim_start_matches('/'));
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\n[ \"$1\" = sysupdate-unit ] && printf '[Service]\\nExecStart=/usr/lib/strata/strata-media-setup sysupdate-setup\\n'\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = Ctx { root: root.clone(), log: Mutex::new(None) };
+        assert!(ctx.dry());
+        system_files(&ctx).unwrap();
+        let unit = std::fs::read_to_string(ctx.p(paths::SYSUPDATE_UNIT)).unwrap();
+        assert!(unit.contains("sysupdate-setup"));
+        let rule = std::fs::read_to_string(ctx.p(paths::POLKIT)).unwrap();
+        assert!(rule.contains("verb == \"start\" && unit == \"strata-sysupdate.service\""));
+        // Les autres services, absents de ce faux Core, ne sont pas posés.
+        assert!(!ctx.p(paths::DISKS_UNIT).exists());
+        let plan = Plan { action: Action::Uninstall { purge: false }, ..Plan::default() };
+        for s in steps(&plan) {
+            (s.run)(&ctx, &|_| {}).unwrap();
+        }
+        assert!(!ctx.p(paths::SYSUPDATE_UNIT).exists() && !ctx.p(paths::POLKIT).exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
