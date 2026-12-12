@@ -45,6 +45,30 @@
 //! kind = "cg"              # ce qu'il fournit : cg, video, audio, record, stream…
 //! channels = "/strata/mos/channels"   # ses canaux, qu'une régie se réserve
 //! create = "/strata/mos/create"       # où la rédaction lui réserve une place (un objet à remplir)
+//!
+//! [control]           # facultatif : ce qu'elle écoute elle-même (onglet Contrôle du Core)
+//! osc = 9000          # son port OSC (UDP) par défaut
+//! tcp = 9001          # son port du protocole texte (TCP) par défaut
+//! devices = ["midi"]  # les périphériques qu'elle sait ouvrir : usb, midi, gpi
+//!
+//! [api]               # facultatif : son API (onglet API du Core)
+//! http = "/api/v1"    # le début de ses chemins HTTP (relayés par le Core : un chemin public)
+//! events = "/api/v1/events"   # son WebSocket de retours
+//! state = "/strata/api/state" # où le Core lit son état vivant
+//!
+//! [[api.commands]]    # ses commandes, telles qu'on les envoie par chaque protocole
+//! id = "take"
+//! group = "Antenne"
+//! name = "Prendre"
+//! http = "POST /{channel}/take/{item}"
+//! osc = "/livecut/{channel}/take/{item}"
+//! tcp = "{channel} take {item}"
+//! params = [{ id = "channel", name = "Canal", choices = "channel", example = "main" }]
+//!
+//! [[api.vars]]        # ses retours d'état (variables)
+//! id = "{channel}_onair"
+//! name = "À l'antenne"
+//! osc = "/livecut/state/{channel}/onair"
 //! ```
 //!
 //! `settings = "/strata/settings"` (avant les tables) : où elle décrit ses réglages propres, que le
@@ -116,6 +140,12 @@ pub struct AppManifest {
     /// Ses objets MOS, que le Core propose à la rédaction (NRCS) ; absent : aucun.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mos: Option<MosDecl>,
+    /// Ce qu'elle écoute elle-même (OSC, TCP) et les périphériques qu'elle ouvre : onglet Contrôle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<ControlDecl>,
+    /// Son API : ses commandes et ses retours d'état, montrés dans l'onglet API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api: Option<ApiDecl>,
     /// Ses unités de test (Réglages › Tests) : ce qu'elle fait tourner pour que le Core mesure ce
     /// qu'en coûte une, et la réserve qu'on lui donne ; absent : pas de ligne pour elle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +174,105 @@ pub struct TestUnit {
     /// Une icône lucide (`radio`) ; vide : celle de l'appli.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub icon: String,
+}
+
+/// Les sortes de périphériques qu'une appli peut ouvrir (`[control] devices`).
+pub const DEVICE_KINDS: [&str; 3] = ["usb", "midi", "gpi"];
+
+/// `[control]` : les ports qu'elle écoute elle-même (réglés dans le Core, qui les lui donne) et
+/// les périphériques qu'elle sait ouvrir.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct ControlDecl {
+    /// Son port OSC (UDP) par défaut ; absent : pas d'OSC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub osc: Option<u16>,
+    /// Son port du protocole texte (TCP) par défaut ; absent : pas de TCP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp: Option<u16>,
+    /// Les périphériques qu'elle ouvre : `usb` (HID), `midi`, `gpi`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<String>,
+}
+
+/// `[api]` : son API, que le Core montre (onglet API) sans rien en faire lui-même.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct ApiDecl {
+    /// Le début de ses chemins HTTP (`/api/v1`) : relayés par le Core, donc dans `[relay] public`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http: Option<String>,
+    /// Son WebSocket de retours d'état (`/api/v1/events`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<String>,
+    /// Où le Core lit son état vivant (`GET`, voir docs/APPLIS.md).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<CommandDecl>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vars: Vec<VarDecl>,
+}
+
+/// Une commande de l'appli (`[[api.commands]]`) : la même par chaque protocole.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct CommandDecl {
+    pub id: String,
+    /// Le groupe où elle est rangée à l'écran (« Antenne »).
+    pub group: String,
+    pub name: String,
+    pub description: String,
+    /// Le verbe et le chemin, après `[api] http` : `POST /{channel}/take/{item}` (`WS` : un WebSocket).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http: Option<String>,
+    /// L'adresse OSC (`/livecut/{channel}/take/{item}`), suivie de ses arguments s'il y en a.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub osc: Option<String>,
+    /// La ligne du protocole texte (`{channel} take {item}`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp: Option<String>,
+    /// Le corps envoyé en HTTP, s'il y en a un (`{"name": "{value}"}`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<ParamDecl>,
+    /// Un exemple de réponse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response: Option<String>,
+}
+
+/// Un paramètre d'une commande : `{id}` dans ses adresses.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct ParamDecl {
+    pub id: String,
+    pub name: String,
+    /// `text`, `number` ou `bool`.
+    #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    pub description: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+    /// Une liste de son état vivant (`choices.<nom>`) où choisir la valeur (une touche assignée).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choices: Option<String>,
+    /// La valeur des exemples.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub example: Option<String>,
+}
+
+/// Un retour d'état (`[[api.vars]]`) : une variable, une par canal quand son id en a un.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct VarDecl {
+    /// `{channel}_onair` : son état vivant en donne les instances (`main_onair`).
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// L'adresse OSC envoyée à chaque changement (`/livecut/state/{channel}/onair`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub osc: Option<String>,
 }
 
 /// `[mos]` : l'appli est un connecteur de la rédaction (le service MOS du Core) — des objets à
@@ -242,6 +371,70 @@ pub struct Scopes {
     /// onglet Accès), elle ne voit que celles-là dans `/api/sources`.
     #[serde(default)]
     pub app_sources: bool,
+}
+
+/// Les `{noms}` d'une adresse.
+pub fn placeholders(s: &str) -> Vec<&str> {
+    s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|(n, _)| n)).collect()
+}
+
+/// Les verbes d'une commande HTTP (`WS` : un WebSocket).
+pub const HTTP_VERBS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "WS"];
+
+impl ApiDecl {
+    fn check(&self) -> Result<(), String> {
+        for (k, p) in [("http", &self.http), ("events", &self.events), ("state", &self.state)] {
+            if p.as_deref().is_some_and(|p| !valid_path(p)) {
+                return Err(format!("[api] {k} must be a path (/api/v1)"));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for c in &self.commands {
+            if !valid_key(&c.id, ".-_") || !seen.insert(c.id.as_str()) {
+                return Err(format!("[[api.commands]] ids are unique, lower-case letters, digits, . - _: {:?}", c.id));
+            }
+            if c.name.trim().is_empty() {
+                return Err(format!("[[api.commands]] {} needs a name", c.id));
+            }
+            if c.http.is_none() && c.osc.is_none() && c.tcp.is_none() {
+                return Err(format!("[[api.commands]] {}: http, osc or tcp", c.id));
+            }
+            if let Some(h) = &c.http {
+                let ok = h.split_once(' ').is_some_and(|(v, p)| HTTP_VERBS.contains(&v) && p.starts_with('/') && !p.contains(' ') && !p.contains(".."));
+                if !ok {
+                    return Err(format!("[[api.commands]] {}: http is a verb and a path (POST /{{channel}}/take)", c.id));
+                }
+            }
+            if c.osc.as_deref().is_some_and(|o| !o.starts_with('/')) {
+                return Err(format!("[[api.commands]] {}: an OSC address starts with /", c.id));
+            }
+            let mut names = std::collections::HashSet::new();
+            for p in &c.params {
+                if !valid_key(&p.id, "_") || !names.insert(p.id.as_str()) {
+                    return Err(format!("[[api.commands]] {}: parameter ids are unique, lower-case letters, digits, _: {:?}", c.id, p.id));
+                }
+                if !matches!(p.kind.as_str(), "" | "text" | "number" | "bool") {
+                    return Err(format!("[[api.commands]] {}: a parameter is text, number or bool", c.id));
+                }
+            }
+            for a in [&c.http, &c.osc, &c.tcp, &c.body].into_iter().flatten() {
+                if let Some(n) = placeholders(a).into_iter().find(|n| !names.contains(n)) {
+                    return Err(format!("[[api.commands]] {}: {{{n}}} is not one of its parameters", c.id));
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for v in &self.vars {
+            let bare: String = v.id.chars().filter(|c| !matches!(c, '{' | '}')).collect();
+            if !valid_key(&bare, "_") || !seen.insert(v.id.as_str()) {
+                return Err(format!("[[api.vars]] ids are unique, lower-case letters, digits, _ and {{names}}: {:?}", v.id));
+            }
+            if v.name.trim().is_empty() {
+                return Err(format!("[[api.vars]] {} needs a name", v.id));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Un chemin de l'appli (`/strata/settings`) : commence par `/`, sans requête, espace ni `..`.
@@ -372,6 +565,17 @@ impl AppManifest {
             if m.plugin.as_deref().is_some_and(|p| !valid_path(p)) {
                 return Err("[mos] plugin must be a path (/mos/plugin)".into());
             }
+        }
+        if let Some(c) = &self.control {
+            if [c.osc, c.tcp].into_iter().flatten().any(|p| p < 1024) {
+                return Err("[control] ports are 1024 or more".into());
+            }
+            if let Some(d) = c.devices.iter().find(|d| !DEVICE_KINDS.contains(&d.as_str())) {
+                return Err(format!("[control] devices are usb, midi or gpi: {d:?}"));
+            }
+        }
+        if let Some(a) = &self.api {
+            a.check()?;
         }
         if let Some(t) = &self.tests {
             if !valid_path(&t.path) {
@@ -558,6 +762,29 @@ core = ">=0.1, <1"
         let k = AppManifest::parse(&format!("{text}key = \"/strata/mos/key\"\n"), "t").unwrap().mos.unwrap();
         assert_eq!(k.key.as_deref(), Some("/strata/mos/key"));
         assert!(AppManifest::parse(&format!("{text}key = \"k\"\n"), "t").is_err());
+    }
+
+    #[test]
+    fn control_and_api() {
+        let text = format!(
+            "{LIVECUT}\n[control]\nosc = 9000\ntcp = 9001\ndevices = [\"midi\"]\n\n[api]\nhttp = \"/api/v1\"\nstate = \"/strata/api/state\"\n\n\
+             [[api.commands]]\nid = \"take\"\ngroup = \"Antenne\"\nname = \"Prendre\"\nhttp = \"POST /{{channel}}/take/{{item}}\"\nosc = \"/x/{{channel}}/take/{{item}}\"\n\
+             params = [{{ id = \"channel\", name = \"Canal\", choices = \"channel\" }}, {{ id = \"item\", name = \"Élément\", type = \"text\" }}]\n\n\
+             [[api.vars]]\nid = \"{{channel}}_onair\"\nname = \"À l'antenne\"\nosc = \"/x/state/{{channel}}/onair\"\n"
+        );
+        let m = AppManifest::parse(&text, "t").unwrap();
+        let c = m.control.as_ref().unwrap();
+        assert_eq!((c.osc, c.tcp, c.devices.as_slice()), (Some(9000), Some(9001), &["midi".to_string()][..]));
+        let a = m.api.as_ref().unwrap();
+        assert_eq!(a.commands[0].params[0].choices.as_deref(), Some("channel"));
+        assert_eq!(a.vars[0].id, "{channel}_onair");
+        assert_eq!(placeholders("POST /{channel}/take/{item}"), ["channel", "item"]);
+        assert!(AppManifest::parse(&text.replace("{item}\"\nosc", "{nope}\"\nosc"), "t").is_err(), "unknown parameter");
+        assert!(AppManifest::parse(&text.replace("POST /", "SEND /"), "t").is_err(), "bad verb");
+        assert!(AppManifest::parse(&text.replace("\"midi\"", "\"serial\""), "t").is_err(), "bad device kind");
+        assert!(AppManifest::parse(&text.replace("osc = 9000", "osc = 900"), "t").is_err(), "low port");
+        assert!(AppManifest::parse(&text.replace("type = \"text\"", "type = \"blob\""), "t").is_err(), "bad type");
+        assert!(AppManifest::parse(LIVECUT, "t").unwrap().api.is_none());
     }
 
     #[test]

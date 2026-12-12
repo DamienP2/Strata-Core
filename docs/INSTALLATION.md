@@ -22,7 +22,7 @@ empreinte et le lance. Un écran plein terminal, au clavier :
      copié : `Install_NDI_SDK_v6_Linux.tar.gz`, pour un serveur sans internet), puis sa licence
      s'affiche : **A** pour l'accepter, **R** pour la refuser. La bibliothèque n'est installée
      qu'une fois la licence acceptée.
-   - **GPU** : le pilote NVIDIA recommandé par Ubuntu (`ubuntu-drivers`, avec NVENC/NVDEC) ;
+   - **GPU** : le pilote NVIDIA recommandé par Ubuntu (`ubuntu-drivers`, avec NVENC/NVDEC), exclu avec le noyau des mises à jour automatiques (`/etc/apt/apt.conf.d/51strata-no-auto-gpu`) : un pilote mis à jour sans redémarrage ne marche plus ; mettez-les à jour à la main, puis redémarrez ;
      VA-API pour Intel et AMD (`intel-media-va-driver-non-free` ou `mesa-va-drivers`, `vainfo`).
    - **Secure Boot** actif : les modules Blackmagic et NVIDIA doivent être signés ; au redémarrage,
      enrôlez la clé MOK (écran bleu « Perform MOK management »).

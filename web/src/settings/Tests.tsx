@@ -3,7 +3,7 @@
 // élément, appliquée ou non), les capacités du serveur et les tests passés.
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Cast, Cpu, EthernetPort, Gauge, Globe, HardDrive, MemoryStick, MonitorPlay, Play, Radio, Square } from 'lucide-react';
-import { Dot, Segmented, Switch, formatDateTime, t, tc, toast } from '@strata/ui';
+import { Dot, Segmented, Switch, confirmDialog, formatDateTime, t, tc, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -42,6 +42,7 @@ interface View {
   last: { at: number; mode: string } | null;
   run: { mode: string; step: string; index: number; steps: number; progress: number } | null;
   onAir: number;
+  busy: number;
   apply: boolean;
   resources: string[];
   elements: Elem[];
@@ -115,24 +116,33 @@ export function TestsPage() {
   const reserved = (e: Elem) => (e.id in typed ? typed[e.id] : e.reserved);
   const qty = (e: Elem) => reserved(e) ?? e.used;
   const total = (res: string, used?: boolean) => v.elements.reduce((s, e) => s + (e.cost[res] ?? 0) * (used ? e.used : qty(e)), 0);
-  const start = () => {
-    api<View>('POST', '/api/tests/run', { mode })
+  const start = async () => {
+    const force = v.busy > 0;
+    if (force) {
+      const go = await confirmDialog({
+        title: t('Run the tests?'),
+        message: t('{n} flows are running: the tests may disturb them.', { n: v.busy }),
+        confirm: t('Run'),
+        danger: true,
+      });
+      if (!go) return;
+    }
+    api<View>('POST', '/api/tests/run', { mode, force })
       .then((x) => r.set(x))
       .catch((e) => toast(friendly(e), 'error'));
   };
   const stop = () => {
     api('POST', '/api/tests/stop').catch((e) => toast(friendly(e), 'error'));
   };
-  const blocked = v.onAir > 0 ? t('{n} flows on air', { n: v.onAir }) : undefined;
+  const blocked = v.onAir > 0 ? t('{n} outputs on air', { n: v.onAir }) : undefined;
   const actions = (
     <div className="ts-hr">
       {v.last && <span className="lbl">{formatDateTime(v.last.at)}</span>}
       <Segmented<'quick' | 'full'> value={mode} onChange={setMode} options={[{ value: 'quick', label: t('Quick') }, { value: 'full', label: t('Full') }]} />
-      <span title={blocked}>
-        <button type="button" className="st-btn primary" disabled={!!v.run || !!blocked} onClick={start}>
-          <Play size={14} /> {t('Run')}
-        </button>
-      </span>
+      {blocked && !v.run && <span className="lbl">{blocked}</span>}
+      <button type="button" className="st-btn primary" disabled={!!v.run || !!blocked} onClick={() => void start()}>
+        <Play size={14} /> {t('Run')}
+      </button>
     </div>
   );
   const groups: [string, Elem[]][] = [
