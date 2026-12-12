@@ -15,8 +15,11 @@
 //! lui-même les paquets (pilote, modules du noyau et noyau, ensemble, même retenus, puis retenus de
 //! nouveau), vérifie que le pilote a son module pour le noyau qui démarrera, et redémarre. Son bilan
 //! et son journal restent dans `/var/log` (gardés au redémarrage).
+//!
+//! Le même service repose les fichiers du système d'une nouvelle version du Core (`system-files`,
+//! voir `sysfiles.rs`).
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post, put},
     Json, Router,
@@ -48,7 +51,7 @@ const LOG: &str = "/var/log/strata-sysupdate.log";
 
 /// Le service `strata-sysupdate` (posé par l'installateur), lancé à la demande.
 pub const UNIT: &str = "[Unit]\n\
-Description=Strata: updates the NVIDIA driver and the kernel together, then restarts the server\n\
+Description=Strata: updates the NVIDIA driver and the kernel together, then restarts the server; or sets up the system files of the Core\n\
 After=network-online.target\n\
 \n\
 [Service]\n\
@@ -303,15 +306,21 @@ pub enum Action {
     /// Mettre à jour le pilote NVIDIA et le noyau, puis redémarrer.
     Upgrade,
     Reboot,
+    /// Reposer les fichiers du système de la version du Core (`sysfiles.rs`).
+    #[serde(rename = "system-files")]
+    SystemFiles,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
     pub action: Action,
     /// Demandé par le créneau automatique.
     #[serde(default)]
     pub auto: bool,
+    /// `system-files` : la version du Core (`x.y.z`, vérifiée en root).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -375,6 +384,8 @@ struct Inner {
     was_running: bool,
     /// Le dernier essai du créneau automatique.
     auto_tried: Option<Instant>,
+    /// Le démarrage de ce Core (secondes Unix).
+    started: u64,
 }
 
 static INNER: Mutex<Option<Inner>> = Mutex::new(None);
@@ -396,7 +407,9 @@ pub fn running() -> bool {
     if asked.is_some_and(|t| t < Duration::from_secs(20)) {
         return true;
     }
-    (asked.is_some_and(|t| t < Duration::from_secs(3 * 3600)) || read_outcome().is_some_and(|o| o.running))
+    (asked.is_some_and(|t| t < Duration::from_secs(3 * 3600))
+        || read_outcome().is_some_and(|o| o.running)
+        || crate::sysfiles::read_outcome().is_some_and(|o| o.running))
         && crate::cmd::run("systemctl", &["is-active", UNIT_NAME], Duration::from_secs(5)).is_ok_and(|d| matches!(d.stdout.trim(), "active" | "activating"))
 }
 
@@ -456,13 +469,18 @@ pub fn badge() -> usize {
 
 /// Demande une opération au service root.
 pub fn ask(action: Action, auto: bool) -> Result<(), String> {
+    send(Request { action, auto, version: None })
+}
+
+/// Dépose la demande et démarre le service root.
+pub fn send(req: Request) -> Result<(), String> {
     if !available() {
         return Err("run the installer again (it sets up the service that updates the system)".into());
     }
     if running() {
         return Err("a system update is already running".into());
     }
-    let req = serde_json::to_string(&Request { action, auto }).unwrap_or_default();
+    let req = serde_json::to_string(&req).unwrap_or_default();
     let _ = std::fs::remove_file(REQUEST);
     std::fs::write(REQUEST, req).map_err(|e| format!("cannot write {REQUEST}: {e}"))?;
     with(|i| i.asked = Some(Instant::now()));
@@ -479,7 +497,16 @@ fn tick(s: &AppState) {
     let run = running();
     let ended = with(|i| std::mem::replace(&mut i.was_running, run) && !run);
     let st = rescan(ended);
+    crate::sysfiles::tell_restart(s, with(|i| i.started));
     if run || !available() {
+        return;
+    }
+    // Un Core plus récent que ses fichiers du système : il les demande (une fois par version).
+    if crate::sysfiles::due(&s.updates.exe()).is_some() {
+        match crate::sysfiles::ask() {
+            Ok(()) => tracing::info!("system files of the Core {} asked to strata-sysupdate", strata_core::VERSION),
+            Err(e) => tracing::warn!("system files not asked: {e}"),
+        }
         return;
     }
     // Les listes d'apt ont plus d'un jour et demi (le minuteur apt-daily d'Ubuntu ne tourne pas) :
@@ -529,6 +556,7 @@ fn auto(s: &AppState, st: &Status) {
 
 /// Regarde chaque minute tant que le Core tourne (la première fois 20 s après le démarrage).
 pub fn start(s: &Shared) {
+    with(|i| i.started = unix_now());
     let weak = std::sync::Arc::downgrade(s);
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(20)).await;
@@ -552,11 +580,11 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// La dernière ligne du journal (l'avancement).
-fn last_line(text: &str) -> Option<String> {
+pub(crate) fn last_line(text: &str) -> Option<String> {
     text.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(|l| l.chars().take(200).collect())
 }
 
-fn tail(path: &str, max: u64) -> String {
+pub(crate) fn tail(path: &str, max: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -575,7 +603,7 @@ fn view(s: &AppState) -> Value {
         "status": st,
         "mismatch": st.mismatch(),
         "running": run,
-        "progress": if run { last_line(&tail(LOG, 4096)) } else { None },
+        "progress": if run { last_line(&tail(if crate::sysfiles::read_outcome().is_some_and(|o| o.running) { crate::sysfiles::LOG } else { LOG }, 4096)) } else { None },
         "last": last,
         "schedule": s.config.load().updates.system,
         "onAir": crate::loadtest::plan::on_air(s),
@@ -618,6 +646,14 @@ async fn apply(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): J
         return Err(bad("upgrade or reboot"));
     }
     let who = me.username.clone();
+    if b.action == Action::SystemFiles {
+        return blocking(move || {
+            crate::sysfiles::ask().map_err(bad)?;
+            tracing::info!("system files asked by {who}");
+            Ok(Json(view(&s)))
+        })
+        .await?;
+    }
     blocking(move || {
         let on_air = crate::loadtest::plan::on_air(&s);
         if on_air > 0 && !b.force {
@@ -648,25 +684,38 @@ async fn schedule(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mu
     .await?
 }
 
-async fn log(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct LogAsk {
+    /// `files` : celui des fichiers du système.
+    of: Option<String>,
+}
+
+async fn log(CurrentUser(me): CurrentUser, Query(q): Query<LogAsk>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    Ok(Json(json!({ "text": blocking(|| tail(LOG, 64 * 1024)).await? })))
+    let path = if q.of.as_deref() == Some("files") { crate::sysfiles::LOG } else { LOG };
+    Ok(Json(json!({ "text": blocking(move || tail(path, 64 * 1024)).await? })))
 }
 
 // ---------- Côté root : `strata-core sysupdate-setup` ----------
 
-/// La demande du Core : lue sans suivre de lien (le dossier est au compte du service), puis retirée.
+/// La demande du Core : lue sans suivre de lien (le dossier est au compte du service), un fichier
+/// ordinaire seulement (pas un tube qui bloquerait), puis retirée.
 fn take_request() -> Result<Request, String> {
+    let r = read_request(Path::new(REQUEST));
+    let _ = std::fs::remove_file(REQUEST);
+    r
+}
+
+fn read_request(path: &Path) -> Result<Request, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let mut text = String::new();
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(REQUEST)
-        .and_then(|f| f.take(4096).read_to_string(&mut text))
-        .map_err(|e| format!("no request ({e})"))?;
-    let _ = std::fs::remove_file(REQUEST);
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).map_err(|e| format!("no request ({e})"))?;
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("the request is not a file".into());
+    }
+    f.take(4096).read_to_string(&mut text).map_err(|e| format!("no request ({e})"))?;
     serde_json::from_str(&text).map_err(|_| "the request is not understood".to_string())
 }
 
@@ -810,13 +859,17 @@ pub fn setup() -> Result<(), String> {
             .map_err(|e| format!("apt-get: {e}"))?;
         return if out.status.success() { Ok(()) } else { Err(format!("apt-get update: {}", String::from_utf8_lossy(&out.stderr).trim())) };
     }
+    // Les fichiers du système d'une version du Core : leur bilan et leur journal à part.
+    if req.action == Action::SystemFiles {
+        return crate::sysfiles::apply(req.version.as_deref());
+    }
     let mut o = Outcome { action: Some(req.action), auto: req.auto, start: unix_now(), running: true, ..Outcome::default() };
     write_outcome(&o);
     let mut log = std::fs::File::create(LOG).map_err(|e| format!("cannot write {LOG}: {e}"))?;
     let _ = writeln!(log, "strata-sysupdate: {:?}{}", req.action, if req.auto { " (slot)" } else { "" });
     let r = match req.action {
         Action::Upgrade => upgrade(&mut log),
-        Action::Refresh | Action::Reboot => Ok(Vec::new()),
+        Action::Refresh | Action::Reboot | Action::SystemFiles => Ok(Vec::new()),
     };
     o.running = false;
     o.end = Some(unix_now());
@@ -881,6 +934,27 @@ curl/noble-updates 8.5.0-2ubuntu10.6 amd64 [upgradable from: 8.5.0-2ubuntu10.5]\
         assert_eq!(module_version(closed).as_deref(), Some("550.120"));
         assert!(module_version("").is_none());
         assert!(version_key("580.105.08") > version_key("580.95.05"));
+    }
+
+    #[test]
+    fn requests_are_never_read_through_a_link() {
+        let r = fake_root("request");
+        put(&r, "/elsewhere.json", r#"{"action":"reboot"}"#);
+        let req = r.join("sysupdate.json");
+        std::os::unix::fs::symlink(r.join("elsewhere.json"), &req).unwrap();
+        assert!(read_request(&req).unwrap_err().starts_with("no request"));
+        std::fs::remove_file(&req).unwrap();
+        // Un dossier, ou un tube nommé (qui bloquerait root) : refusés.
+        std::fs::create_dir(&req).unwrap();
+        assert!(read_request(&req).is_err());
+        std::fs::remove_dir(&req).unwrap();
+        let c = std::ffi::CString::new(req.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert_eq!(read_request(&req).unwrap_err(), "the request is not a file");
+        std::fs::remove_file(&req).unwrap();
+        put(&r, "/sysupdate.json", r#"{"action":"system-files","version":"1.2.3"}"#);
+        assert_eq!(read_request(&req).unwrap().version.as_deref(), Some("1.2.3"));
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     fn fake_root(name: &str) -> PathBuf {
@@ -972,8 +1046,13 @@ curl/noble-updates 8.5.0-2ubuntu10.6 amd64 [upgradable from: 8.5.0-2ubuntu10.5]\
     #[test]
     fn requests_and_slots() {
         let r: Request = serde_json::from_str(r#"{"action":"upgrade"}"#).unwrap();
-        assert_eq!(r, Request { action: Action::Upgrade, auto: false });
+        assert_eq!(r, Request { action: Action::Upgrade, auto: false, version: None });
         assert!(serde_json::from_str::<Request>(r#"{"action":"rm -rf /"}"#).is_err());
+        let r: Request = serde_json::from_str(r#"{"action":"system-files","auto":true,"version":"1.2.3"}"#).unwrap();
+        assert_eq!((r.action, r.version.as_deref()), (Action::SystemFiles, Some("1.2.3")));
+        // Rien d'autre qu'une action et une version : pas de chemin, pas d'argument.
+        assert!(serde_json::from_str::<Request>(r#"{"action":"system-files","url":"https://evil/x"}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"action":"system-files","args":["--package","/tmp/x"]}"#).is_err());
         let s = Schedule { auto: true, hour: 4, days: vec![2, 6] };
         assert!(s.now_in(2, 4) && !s.now_in(3, 4) && !s.now_in(2, 5));
         assert!(!Schedule { auto: false, ..s.clone() }.now_in(2, 4));

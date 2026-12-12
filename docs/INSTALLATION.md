@@ -76,16 +76,49 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | (rien de plus) | créer le dossier d'une appli sur un volume de données qui n'est pas au compte du service (Réglages › une appli › Stockage ; service `strata-folders`, en root, autorisé par polkit) |
 | `/opt/strata/lib` | MXL (`libmxl.so`), et sous `mtl/` Intel Media Transport Library avec DPDK (ST 2110) |
 | `strata-media.service` | en root, au démarrage et quand le Core le demande : réserve les hugepages et passe les ports média en DPDK (`/etc/strata/media.json`), seulement si le Core tient le ST 2110 |
-| `strata-sysupdate.service` | en root, quand le Core le demande (Réglages › Mises à jour › Système) : rafraîchit les listes d'apt, ou met à jour ensemble le pilote NVIDIA, ses modules et le noyau (même retenus par `apt-mark hold`, retenus de nouveau ensuite), vérifie que le pilote a son module pour le noyau qui démarrera, puis redémarre le serveur ; ou le redémarre seulement. Le Core ne dépose que l'une de ces demandes (`/etc/strata/sysupdate.json`) ; bilan et journal dans `/var/log/strata-sysupdate.json` et `.log` |
+| `strata-sysupdate.service` | en root, quand le Core le demande (Réglages › Mises à jour › Système) : rafraîchit les listes d'apt, ou met à jour ensemble le pilote NVIDIA, ses modules et le noyau (même retenus par `apt-mark hold`, retenus de nouveau ensuite), vérifie que le pilote a son module pour le noyau qui démarrera, puis redémarre le serveur ; ou le redémarre seulement ; ou repose les fichiers du système d'une nouvelle version du Core (voir plus bas). Le Core ne dépose que l'une de ces demandes (`/etc/strata/sysupdate.json`) ; bilan et journal dans `/var/log/strata-sysupdate.json` et `.log` (`/var/log/strata-sysfiles.json` et `.log` pour les fichiers du système) |
+| `/usr/lib/strata/strata-media-setup`, `/usr/lib/strata/system-files.version` | la copie à root du Core que lancent ces services, et la version des fichiers du système posés |
 | `/etc/polkit-1/rules.d/50-strata-core.rules` | le compte `strata` peut relancer chrony, ptp4l, phc2sys, strata-media, strata-net, strata-disks et strata-folders, et démarrer strata-sysupdate, rien d'autre |
 | `/etc/sysctl.d/60-strata.conf` | des tampons réseau larges (flux UDP) |
 
 Le service du Core a aussi les droits du ST 2110 par MTL : sockets brutes et AF_XDP
 (`CAP_NET_RAW`, `CAP_NET_ADMIN`, `CAP_BPF`), mémoire verrouillée (`CAP_IPC_LOCK`,
-`LimitMEMLOCK=infinity`), priorités (`CAP_SYS_NICE`). Un serveur mis à jour depuis le cockpit les
-reçoit en relançant l'installateur (*Mettre à jour* ou *Réparer*). De même pour
-`strata-sysupdate.service` et sa règle polkit : sans eux, Réglages › Mises à jour › Système montre
-ce qui attend, sans pouvoir l'appliquer.
+`LimitMEMLOCK=infinity`), priorités (`CAP_SYS_NICE`).
+
+## Mises à jour du Core et fichiers du système
+
+Le Core se met à jour depuis le cockpit (Réglages › Mises à jour, ou la Bibliothèque) sans droits :
+il ne remplace que `/opt/strata/bin`. Ce qu'une nouvelle version apporte en root (services systemd,
+règle polkit, `strata-media-setup`, fichiers de /etc) suit tout seul : une minute après son
+redémarrage, le nouveau Core demande `system-files` à `strata-sysupdate.service`, qui en root :
+
+1. prend la version demandée, `x.y.z` stricte (sinon celle de `strata-core --version`, lancé sous
+   le compte `strata`), et refuse une version plus ancienne que celle des fichiers déjà posés
+   (`/usr/lib/strata/system-files.version`) : pas de retour en arrière ;
+2. télécharge, depuis l'adresse fixe des releases de `DamienP2/Strata-Core` (jamais une adresse
+   donnée par le Core), `SHA256SUMS` et l'installateur `strata-install-<version>-linux-x86_64` dans
+   un dossier neuf à root seul (`/usr/lib/strata/.sysfiles-…`, 0700, effacé ensuite), et vérifie son
+   empreinte (et la signature de `SHA256SUMS`, dès qu'une clé de signature est livrée) ;
+3. lance `strata-install --system-files --yes`, rien d'autre : l'installateur prend le Core de sa
+   propre release (empreinte de `release.json`) dans un dossier à root seul, en tire les services et
+   la copie à root, rejoue l'étape *Fichiers du système*, et écrit la version posée. Le Core en place
+   n'est ni remplacé ni relancé ; si `strata-core.service` a changé, le bandeau demande de redémarrer
+   le Core.
+
+Réglages › Mises à jour montre l'état (*Fichiers du système* : à jour, en cours, échec avec le
+journal et un nouvel essai). Le Core ne choisit que la version ; la demande (`/etc/strata/sysupdate.json`)
+est lue sans suivre de lien et n'accepte ni chemin ni argument.
+
+Un serveur installé avant ce service relance une dernière fois l'installateur ; la page le dit
+(*Installateur à relancer*) avec la commande :
+
+```bash
+curl -fsSL https://github.com/DamienP2/Strata-Core/releases/latest/download/install.sh | sudo bash -s -- --update
+```
+
+Ensuite, plus aucune opération manuelle sur le serveur pour les mises à jour du Core. Un Core mis à
+jour depuis une archive, sur un serveur sans internet, ne peut pas télécharger son installateur :
+l'état passe en échec, et l'installateur se relance avec la même archive (`--update --package …`).
 
 ## ST 2110 avec une Intel E810
 
@@ -224,7 +257,9 @@ curl -fsSL https://github.com/DamienP2/Strata-Core/releases/latest/download/inst
 - `--package <archive>` : le Core depuis son archive (serveur sans internet) ;
 - `--ndi --accept-ndi-license` : la bibliothèque NDI ;
 - `--gpu-drivers` : le pilote NVIDIA, ou VA-API, selon les GPU présents ;
-- `--update`, `--repair`, `--uninstall [--purge]`.
+- `--update`, `--repair`, `--uninstall [--purge]` ;
+- `--system-files` : seulement les fichiers du système de la version de cet installateur (ce que lance
+  `strata-sysupdate` après une mise à jour du Core).
 
 ## Repartir de zéro
 

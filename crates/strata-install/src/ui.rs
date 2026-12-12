@@ -766,6 +766,7 @@ fn draw(f: &mut Frame, app: &App) {
         Action::Install => "Installation",
         Action::Update => "Mise à jour",
         Action::Repair => "Réparation",
+        Action::SystemFiles => "Fichiers du système",
         Action::Uninstall { .. } => "Désinstallation",
     };
     let dry = if app.args.root.is_some() { "  ·  essai à blanc" } else { "" };
@@ -1135,6 +1136,10 @@ fn draw_summary(f: &mut Frame, body: Rect, app: &App) {
             lines.push(row("Réparer", "fichiers du système, droits, puis relance".into()));
             ("La réparation", "Réparer")
         }
+        Action::SystemFiles => {
+            lines.push(row("Reposer", "les fichiers du système de cette version".into()));
+            ("Les fichiers du système", "Reposer")
+        }
         Action::Uninstall { purge } => {
             lines.push(row("Retirer", "le service, le programme, les fichiers du système".into()));
             if *purge {
@@ -1172,6 +1177,7 @@ fn draw_progress(f: &mut Frame, body: Rect, app: &App) {
         (None, Action::Uninstall { .. }) => "Désinstallation en cours",
         (None, Action::Update) => "Mise à jour en cours",
         (None, Action::Repair) => "Réparation en cours",
+        (None, Action::SystemFiles) => "Fichiers du système en cours",
         (None, Action::Install) => "Installation en cours",
     };
     let r = heading(f, body, title, "");

@@ -354,6 +354,11 @@ pub fn guard_start(exe: &Path) -> bool {
     false
 }
 
+/// La mise à jour du Core est confirmée (ou il n'y en avait pas).
+pub fn confirmed(exe: &Path) -> bool {
+    !pending_path(exe).exists()
+}
+
 /// Le Core tient (une minute de marche) : la mise à jour est confirmée.
 pub fn confirm_start(exe: &Path) {
     let _ = std::fs::remove_file(pending_path(exe));
@@ -516,6 +521,8 @@ fn state(s: &Shared) -> Value {
         "count": checked.count(),
         // Le pilote NVIDIA et le noyau (Réglages › Mises à jour › Système) : 1 si quelque chose attend.
         "system": crate::sysupdate::badge(),
+        // Les fichiers du système de cette version (posés en root après une mise à jour).
+        "systemFiles": crate::sysfiles::view(),
         "checked": checked,
         "checking": s.updates.checking.try_lock().is_err(),
         "job": s.updates.job(),
@@ -524,7 +531,8 @@ fn state(s: &Shared) -> Value {
 
 async fn read(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    Ok(Json(state(&s)))
+    // L'état des fichiers du système peut demander à systemd si son service tourne.
+    Ok(Json(blocking(move || state(&s)).await?))
 }
 
 #[derive(Deserialize, Default)]

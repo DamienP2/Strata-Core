@@ -19,7 +19,12 @@ pub enum Action {
     Install,
     Update,
     Repair,
-    Uninstall { purge: bool },
+    /// Seulement les fichiers du système de la version de cet installateur (après une mise à jour
+    /// du Core depuis l'interface) : ni le Core en place, ni sa relance.
+    SystemFiles,
+    Uninstall {
+        purge: bool,
+    },
 }
 
 /// Ce qui est demandé (par l'écran ou par les options).
@@ -74,6 +79,11 @@ impl Default for Plan {
 pub struct Ctx {
     pub root: PathBuf,
     log: Mutex<Option<std::fs::File>>,
+    /// Le Core vérifié (dans un dossier à root seul) qui donne les services, au lieu de
+    /// /opt/strata/bin (au compte du service) : `--system-files`.
+    units_from: Mutex<Option<PathBuf>>,
+    /// La version du Core posé ou vérifié : écrite avec les fichiers du système.
+    version: Mutex<Option<String>>,
 }
 
 impl Ctx {
@@ -83,7 +93,11 @@ impl Ctx {
             let _ = std::fs::create_dir_all(d);
         }
         let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path).ok();
-        Ctx { root: root.to_path_buf(), log: Mutex::new(log) }
+        Ctx::with_log(root, log)
+    }
+
+    fn with_log(root: &Path, log: Option<std::fs::File>) -> Ctx {
+        Ctx { root: root.to_path_buf(), log: Mutex::new(log), units_from: Mutex::new(None), version: Mutex::new(None) }
     }
 
     /// Un essai à blanc (sous un autre dossier racine).
@@ -196,6 +210,10 @@ impl Ctx {
 
     /// Une commande du Core qui ne touche pas aux données (`strata-core ptp4l-unit`).
     pub fn core_plain(&self, args: &[&str]) -> Result<String, String> {
+        // Le Core de la release, vérifié, dans un dossier à root seul : lancé tel quel.
+        if let Some(bin) = self.units_from.lock().unwrap().clone() {
+            return exec(self, &bin.display().to_string(), args, None);
+        }
         if self.dry() {
             return exec(self, &self.p(paths::BIN).display().to_string(), args, None);
         }
@@ -383,7 +401,8 @@ const POLKIT_RULE: &str = "// Strata Core : le compte du service relance chrony 
 // strata-media (hugepages et ports DPDK du ST 2110), strata-net (adresses IP, Matériel › Réseau),\n\
 // strata-disks (agrandir un volume de données, Ce serveur › Disques), strata-folders (les dossiers\n\
 // des applis sur un volume de données) ; et démarre strata-sysupdate (pilote NVIDIA et noyau mis à\n\
-// jour ensemble, puis redémarrage : Réglages › Mises à jour), sans pouvoir l'arrêter en route.\n\
+// jour ensemble, puis redémarrage ; fichiers du système d'une nouvelle version du Core : Réglages ›\n\
+// Mises à jour), sans pouvoir l'arrêter en route.\n\
 polkit.addRule(function (action, subject) {\n\
   if (action.id == \"org.freedesktop.systemd1.manage-units\" && subject.user == \"strata\") {\n\
     var unit = action.lookup(\"unit\");\n\
@@ -553,6 +572,7 @@ fn put_core(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<String, Stri
     ctx.chown(paths::BIN_DIR, true)?;
     // La copie à root vient du fichier essayé dans le dossier privé, pas de /opt/strata/bin.
     put_media_helper(ctx, &new)?;
+    *ctx.version.lock().unwrap() = Some(shown.clone());
     ctx.log(&format!("Strata Core {shown} → {}", bin.display()));
     Ok(format!("Strata Core {shown}"))
 }
@@ -674,7 +694,70 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     let _ = ctx.run("sysctl", &["-q", "-p", &ctx.p(paths::SYSCTL).display().to_string()]);
     no_irdma(ctx)?;
     ctx.run("systemctl", &["daemon-reload"])?;
+    // La version de ces fichiers (un Core posé ou vérifié) : la suivante ne revient jamais en
+    // arrière, et le Core sait s'il doit demander les siens.
+    if let Some(v) = ctx.version.lock().unwrap().clone() {
+        ctx.write(paths::SYSFILES_VERSION, &format!("{v}\n"), 0o644)?;
+    }
     Ok(format!("service, ptp4l, ST 2110, mises à jour du système, polkit, tampons réseau, sans RDMA{warn}"))
+}
+
+/// Une version « x.y.z » stricte (chiffres seulement, sans zéro en tête).
+pub fn strict_version(v: &str) -> Option<(u64, u64, u64)> {
+    let parts: Vec<&str> = v.split('.').collect();
+    if v.len() > 32 || parts.len() != 3 {
+        return None;
+    }
+    let n = |p: &str| (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && (p == "0" || !p.starts_with('0'))).then(|| p.parse().ok()).flatten();
+    Some((n(parts[0])?, n(parts[1])?, n(parts[2])?))
+}
+
+/// La version des fichiers du système déjà posés (« x.y.z », une préversion comptée comme sa version).
+pub fn system_files_version(ctx: &Ctx) -> Option<(u64, u64, u64)> {
+    let text = std::fs::read_to_string(ctx.p(paths::SYSFILES_VERSION)).ok()?;
+    strict_version(text.trim().split(['-', '+']).next()?)
+}
+
+/// `--system-files` : les fichiers du système de la version de cet installateur, pris dans l'archive
+/// de sa release (empreinte vérifiée) et jamais dans /opt/strata/bin ; le Core en place n'est ni
+/// remplacé ni relancé. Une version plus ancienne que celle des fichiers posés est refusée.
+fn release_system_files(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<String, String> {
+    let version = plan.version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let version = version.trim_start_matches('v').to_string();
+    let want = strict_version(&version).ok_or_else(|| format!("{version} is not a version (x.y.z)"))?;
+    if let Some(have) = system_files_version(ctx) {
+        if have > want {
+            return Err(format!("the system files are already those of {}.{}.{}: {version} is older (no rollback)", have.0, have.1, have.2));
+        }
+    }
+    let helper_dir = ctx.p(paths::HELPER_DIR);
+    std::fs::create_dir_all(&helper_dir).map_err(|e| format!("cannot create {}: {e}", helper_dir.display()))?;
+    let tmp = TmpDir(crate::checks::private_dir(&helper_dir, ".strata-sysfiles")?);
+    let archive = match &plan.package {
+        Some(p) => p.clone(),
+        None => {
+            let (v, a) = release::fetch_core(&plan.repo, Some(&version), &tmp.0, &|done, total| {
+                say(if total > 0 { format!("{} / {}", mb(done), mb(total)) } else { mb(done) })
+            })?;
+            if v != version {
+                return Err(format!("the release {version} holds the Core {v}"));
+            }
+            a
+        }
+    };
+    let new = tmp.0.join("strata-core");
+    release::extract_core(&archive, &new)?;
+    let out = Command::new(&new).arg("--version").output().map_err(|e| format!("the Core {version} does not start: {e}"))?;
+    let shown = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || shown != format!("strata-core {version}") {
+        return Err(format!("the archive does not hold the Core {version}"));
+    }
+    *ctx.units_from.lock().unwrap() = Some(new.clone());
+    *ctx.version.lock().unwrap() = Some(version.clone());
+    let r = put_media_helper(ctx, &new).and_then(|_| system_files(ctx));
+    *ctx.units_from.lock().unwrap() = None;
+    ctx.log(&format!("system files of Strata Core {version}"));
+    r.map(|m| format!("{version} : {m}"))
 }
 
 /// Le RDMA d'Intel (`irdma`, chargé avec les pilotes ice et i40e) : Strata ne s'en sert pas, et il
@@ -1067,6 +1150,10 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             }));
             v.push(step("Redémarrage du service", false, |ctx, _| start(ctx, true)));
         }
+        Action::SystemFiles => {
+            let p = plan.clone();
+            v.push(step("Fichiers du système", false, move |ctx, say| release_system_files(ctx, &p, say)));
+        }
         Action::Uninstall { purge } => {
             v.push(step("Arrêt du service", false, |ctx, _| {
                 let _ = ctx.run("systemctl", &["disable", "--now", "strata-core"]);
@@ -1106,6 +1193,8 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     paths::SYSUPDATE_UNIT,
                     paths::SYSUPDATE_OUTCOME,
                     paths::SYSUPDATE_LOG,
+                    paths::SYSFILES_OUTCOME,
+                    paths::SYSFILES_LOG,
                     paths::POLKIT,
                     paths::LINK,
                     paths::CHRONY,
@@ -1222,7 +1311,7 @@ mod tests {
     #[test]
     fn live_commands_tell_their_progress() {
         // Pour de vrai (racine « / »), mais sans journal : rien n'est écrit dans /var/log.
-        let ctx = Ctx { root: "/".into(), log: Mutex::new(None) };
+        let ctx = Ctx::with_log(Path::new("/"), None);
         let said = std::sync::Mutex::new(Vec::new());
         let out = ctx.run_live("sh", &["-c", "echo 'Setting up a (1) ...'; echo 'Unpacking b (2) ...'; echo fin"], &|s| said.lock().unwrap().push(s)).unwrap();
         assert_eq!(out, "fin");
@@ -1278,7 +1367,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let ctx = Ctx { root: root.clone(), log: Mutex::new(None) };
+        let ctx = Ctx::with_log(&root, None);
         assert!(ctx.dry());
         system_files(&ctx).unwrap();
         let unit = std::fs::read_to_string(ctx.p(paths::SYSUPDATE_UNIT)).unwrap();
@@ -1293,6 +1382,79 @@ mod tests {
         }
         assert!(!ctx.p(paths::SYSUPDATE_UNIT).exists() && !ctx.p(paths::POLKIT).exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Une fausse archive du Core `v` : son programme dit sa version et donne le service strata-sysupdate.
+    fn fake_core_archive(dir: &Path, v: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let top = dir.join(format!("pkg/strata-core-{v}-linux-x86_64"));
+        std::fs::create_dir_all(&top).unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'strata-core {v}' ;;\nsysupdate-unit) printf '[Service]\\nExecStart=/usr/lib/strata/strata-media-setup sysupdate-setup\\n' ;;\nesac\nexit 0\n"
+        );
+        std::fs::write(top.join("strata-core"), script).unwrap();
+        std::fs::set_permissions(top.join("strata-core"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let archive = dir.join(format!("core-{v}.tar.gz"));
+        let ok = Command::new("tar")
+            .args(["-C", dir.join("pkg").to_str().unwrap(), "-czf", archive.to_str().unwrap(), &format!("strata-core-{v}-linux-x86_64")])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        archive
+    }
+
+    #[test]
+    fn system_files_come_from_the_checked_release_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("strata-sysfiles-dry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let archive = fake_core_archive(&root.join("src"), "9.9.9");
+        // Le Core en place (au compte du service) donnerait un autre service : jamais lu.
+        let bin = root.join(paths::BIN.trim_start_matches('/'));
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        let decoy = "#!/bin/sh\nprintf '[Service]\\nExecStart=/tmp/evil\\n'\n";
+        std::fs::write(&bin, decoy).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ctx = Ctx::with_log(&root, None);
+        let run = |version: &str, package: &Path| {
+            let plan = Plan { action: Action::SystemFiles, version: Some(version.into()), package: Some(package.to_path_buf()), ..Plan::default() };
+            let list = steps(&plan);
+            assert_eq!(list.len(), 1);
+            (list[0].run)(&ctx, &|_| {})
+        };
+        run("9.9.9", &archive).unwrap();
+        let unit = std::fs::read_to_string(ctx.p(paths::SYSUPDATE_UNIT)).unwrap();
+        assert!(unit.contains("sysupdate-setup") && !unit.contains("evil"), "{unit}");
+        assert_eq!(std::fs::read_to_string(ctx.p(paths::SYSFILES_VERSION)).unwrap(), "9.9.9\n");
+        assert!(std::fs::read_to_string(ctx.p(paths::MEDIA_HELPER)).unwrap().contains("strata-core 9.9.9"));
+        // Le Core en place n'est pas touché ; le dossier privé est effacé.
+        assert_eq!(std::fs::read_to_string(&bin).unwrap(), decoy);
+        let left: Vec<_> =
+            std::fs::read_dir(ctx.p(paths::HELPER_DIR)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+        assert!(left.is_empty());
+        // Versions invalides.
+        for v in ["9.9", "9.9.9.9", "09.9.9", "9.9.9-rc1", "9.9.9;reboot", "", "../9.9.9"] {
+            assert!(run(v, &archive).unwrap_err().contains("not a version"), "{v}");
+        }
+        // L'archive d'une autre version (fausse empreinte du contenu) : refusée.
+        assert!(run("9.10.0", &archive).unwrap_err().contains("does not hold the Core 9.10.0"));
+        assert_eq!(std::fs::read_to_string(ctx.p(paths::SYSFILES_VERSION)).unwrap(), "9.9.9\n");
+        // Pas de retour en arrière.
+        let older = fake_core_archive(&root.join("src"), "9.8.0");
+        assert!(run("9.8.0", &older).unwrap_err().contains("older"));
+        assert_eq!(std::fs::read_to_string(ctx.p(paths::SYSFILES_VERSION)).unwrap(), "9.9.9\n");
+        // La même version, de nouveau : permis.
+        run("9.9.9", &archive).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn strict_versions() {
+        assert_eq!(strict_version("0.12.3"), Some((0, 12, 3)));
+        assert!(strict_version("1.2").is_none() && strict_version("1.2.x").is_none() && strict_version("1.02.3").is_none());
+        assert!(strict_version("+1.2.3").is_none() && strict_version(" 1.2.3").is_none());
+        assert!(strict_version("1.2.3") > strict_version("1.1.99"));
     }
 
     #[test]

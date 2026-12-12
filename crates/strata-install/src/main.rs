@@ -26,6 +26,11 @@ pub struct Args {
     /// Remet en place les fichiers du système et les droits, puis relance.
     #[arg(long, conflicts_with = "uninstall")]
     repair: bool,
+    /// Repose seulement les fichiers du système (services, polkit, strata-media-setup, /etc) de la
+    /// version de cet installateur, pris dans l'archive vérifiée de sa release ; le Core en place
+    /// n'est ni touché ni relancé. Lancé par strata-sysupdate après une mise à jour du Core.
+    #[arg(long, conflicts_with_all = ["update", "repair", "uninstall"])]
+    system_files: bool,
     /// Désinstalle (les données sont gardées, sauf --purge).
     #[arg(long)]
     uninstall: bool,
@@ -85,6 +90,8 @@ fn plan_of(a: &Args) -> Plan {
         Action::Update
     } else if a.repair {
         Action::Repair
+    } else if a.system_files {
+        Action::SystemFiles
     } else {
         Action::Install
     };
@@ -149,10 +156,10 @@ fn plan_of(a: &Args) -> Plan {
 fn headless(a: &Args) {
     let root = a.root.clone().unwrap_or_else(|| PathBuf::from("/"));
     let dry = root != std::path::Path::new("/");
-    if !dry && a.update && checks::installed_core(&root).is_none() {
+    if !dry && (a.update || a.system_files) && checks::installed_core(&root).is_none() {
         fail("Strata Core is not installed here");
     }
-    if !dry && !a.uninstall {
+    if !dry && !a.uninstall && !a.system_files {
         let mut blocked = false;
         for c in checks::system(a.package.is_some()) {
             let mark = match c.level {
@@ -194,7 +201,7 @@ fn headless(a: &Args) {
 
 fn main() {
     let a = Args::parse();
-    if a.yes || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+    if a.yes || a.system_files || !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         headless(&a);
     } else if let Err(e) = ui::run(a) {
         fail(&e.to_string());

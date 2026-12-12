@@ -53,6 +53,7 @@ pub mod storage;
 pub mod storehealth;
 pub mod streams;
 pub mod supervisor;
+pub mod sysfiles;
 pub mod sysupdate;
 pub mod tls;
 pub mod updates;

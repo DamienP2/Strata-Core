@@ -2533,6 +2533,7 @@ export const fr: Record<string, string> = {
   'Succeeded': 'Réussie',
   'held': 'retenu',
   'Installer to run again': 'Installateur à relancer',
+  'job|Failed': 'Échec',
   'Run the installer again (update) to apply them from here.': 'Relancez l’installateur (Mettre à jour) pour les appliquer d’ici.',
   'day|Mon': 'Lun',
   'day|Tue': 'Mar',

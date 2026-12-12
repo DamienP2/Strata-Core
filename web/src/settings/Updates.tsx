@@ -3,7 +3,7 @@
 // et le noyau (`/api/updates/system`) ; les plugins et leur mise à jour (même recherche, même
 // `/api/updates`).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, CircleArrowUp, CloudDownload, Cpu, Download, FileArchive, KeyRound, Package, RefreshCw, RotateCw, ScrollText, Upload } from 'lucide-react';
+import { ArrowRight, CircleArrowUp, CloudDownload, Copy, Cpu, Download, FileArchive, KeyRound, Package, RefreshCw, RotateCw, ScrollText, Upload } from 'lucide-react';
 import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast } from '@strata/ui';
 import { api, expectRestart, upload } from '../api';
 import { friendly } from '../errors';
@@ -38,6 +38,86 @@ export interface UpdatesInfo {
   job: Job | null;
   /** Le pilote NVIDIA et le noyau : 1 si quelque chose attend. */
   system?: number;
+  /** Les fichiers du système de cette version, posés en root après une mise à jour (rien hors d'un serveur installé). */
+  systemFiles?: SystemFiles | null;
+}
+
+interface SystemFiles {
+  state: 'ok' | 'running' | 'failed' | 'installer';
+  error?: string | null;
+  progress?: string | null;
+  restartCore: boolean;
+  /** Le serveur n'a pas encore ce service : la commande à lancer une fois. */
+  command?: string | null;
+}
+
+/** Les fichiers du système (services, polkit, /etc) de la version du Core : leur état, le journal,
+ *  un nouvel essai ; ou la commande à lancer une fois sur un serveur d'avant ce service. */
+function SystemFilesRow({ files, reload }: { files: SystemFiles; reload: () => Promise<void> }) {
+  const [log, setLog] = useState<string | null>(null);
+  const openLog = async () => {
+    try {
+      setLog((await api<{ text: string }>('GET', '/api/updates/system/log?of=files')).text);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const retry = async () => {
+    try {
+      await api('POST', '/api/updates/system/apply', { action: 'system-files' });
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => toast(t('Copied')));
+  const logBtn = (
+    <button type="button" className="st-btn small" title={t('Log')} onClick={() => void openLog()}>
+      <ScrollText size={13} />
+    </button>
+  );
+  return (
+    <>
+      <Row label={t('System files')}>
+        <span className="core-sys-vers">
+          {files.state === 'running' ? (
+            <State title={files.progress ?? undefined}>
+              <RefreshCw size={12} className="st-spin" /> {t('Updating…')}
+            </State>
+          ) : files.state === 'failed' ? (
+            <>
+              <State tone="bad" title={files.error ? friendly(files.error) : undefined}>
+                {tc('job', 'Failed')}
+              </State>
+              {logBtn}
+              <button type="button" className="st-btn small" title={t('Apply again')} onClick={() => void retry()}>
+                <RotateCw size={13} />
+              </button>
+            </>
+          ) : files.state === 'installer' ? (
+            <>
+              <State tone="warn">{t('Installer to run again')}</State>
+              {files.command && (
+                <button type="button" className="st-btn small" title={t('Copy')} onClick={() => copy(files.command ?? '')}>
+                  <Copy size={13} />
+                </button>
+              )}
+            </>
+          ) : files.restartCore ? (
+            <State tone="warn">{t('Restart needed')}</State>
+          ) : (
+            <State tone="ok">{t('Up to date')}</State>
+          )}
+        </span>
+      </Row>
+      {files.state === 'installer' && files.command && <pre className="core-pre">{files.command}</pre>}
+      {log !== null && (
+        <Modal title={t('Log')} icon={<ScrollText size={16} />} onClose={() => setLog(null)}>
+          <pre className="core-log" style={{ margin: 0 }}>{log}</pre>
+        </Modal>
+      )}
+    </>
+  );
 }
 
 /** L'état des mises à jour ; relu chaque seconde pendant une mise à jour du Core. */
@@ -132,7 +212,7 @@ export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo
 
 /** La page Mises à jour : le Core, l'accès GitHub, l'archive hors ligne, et les plugins. */
 export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; reloadApps?: () => Promise<void>; onCount: (n: number) => void }) {
-  const { info, setInfo } = useUpdates();
+  const { info, setInfo, reload } = useUpdates();
   // Le compteur du menu suit chaque recherche.
   const count = info ? coreUpdateCount(info) : 0;
   useEffect(() => onCount(count), [count, onCount]);
@@ -272,6 +352,7 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
               <State tone={tone}>{state}</State>
             </Row>
             <Row label={t('Last check')}>{c.at ? <Ago at={c.at} /> : '—'}</Row>
+            {info.systemFiles && <SystemFilesRow files={info.systemFiles} reload={reload} />}
             {blocked.length > 0 && (
               <Row label={t('Blocking')} title={blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs })).join('\n')}>
                 <State tone="warn">{blocked.map((b) => `${plainName(b.name)} ${b.version} · Core ${b.needs}`).join(' · ')}</State>

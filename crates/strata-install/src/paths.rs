@@ -30,6 +30,13 @@ pub const FOLDERS_UNIT: &str = "/etc/systemd/system/strata-folders.service";
 pub const SYSUPDATE_UNIT: &str = "/etc/systemd/system/strata-sysupdate.service";
 pub const SYSUPDATE_OUTCOME: &str = "/var/log/strata-sysupdate.json";
 pub const SYSUPDATE_LOG: &str = "/var/log/strata-sysupdate.log";
+/// Le bilan et le journal des fichiers du système reposés par ce service après une mise à jour du
+/// Core depuis l'interface (`strata-install --system-files`).
+pub const SYSFILES_OUTCOME: &str = "/var/log/strata-sysfiles.json";
+pub const SYSFILES_LOG: &str = "/var/log/strata-sysfiles.log";
+/// La version des fichiers du système posés (écrite par root) : jamais de retour en arrière, et le
+/// Core sait s'il doit demander les siens.
+pub const SYSFILES_VERSION: &str = "/usr/lib/strata/system-files.version";
 /// Le compte du service relance chrony et ptp4l (Matériel › Horloge).
 pub const POLKIT: &str = "/etc/polkit-1/rules.d/50-strata-core.rules";
 /// Les réglages que le Core écrit pour le système.
