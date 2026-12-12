@@ -150,12 +150,22 @@ pub struct Connector {
     /// dure (sans cela il repasserait en entrée aussitôt, et ne pourrait jamais être libéré).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held_free: bool,
+    /// Une sortie : le plugin à qui elle est réservée (lui seul la lance et l'arrête) ; vide : elle
+    /// envoie `source`, choisie dans le Core.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub plugin: String,
+    /// Une sortie coupée (son interrupteur) : du noir et du silence, quoi qu'on y envoie.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 impl Connector {
-    /// Le flux MXL envoyé par la sortie `n` (1…) de la carte `card`.
+    /// Le flux MXL envoyé par la sortie `n` (1…) de la carte `card` (coupée : un flux que personne
+    /// n'écrit, du noir).
     pub fn out_flow(&self, card: &str, n: usize) -> String {
-        if self.source.trim().is_empty() {
+        if self.off {
+            format!("sdi-off/{card}/{n}")
+        } else if self.source.trim().is_empty() {
             format!("sdi-out/{card}/{n}")
         } else {
             self.source.trim().to_string()
@@ -330,6 +340,10 @@ pub struct Flow {
     /// `2110/<flux>` qu'une appli écrit. Le même sur toutes les essences du flux.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub feed: String,
+    /// Envoyé : le plugin à qui le flux est réservé (lui seul le lance et l'arrête) ; vide : il
+    /// envoie `feed`, choisi dans le Core. Le même sur toutes les essences du flux.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub plugin: String,
     /// Envoyé (ANC) : l'essence existe dans le flux (un flux envoyé en a toujours une) mais n'est
     /// ni envoyée ni annoncée (NMOS) ; l'allumer ne change pas ses adresses.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -461,6 +475,7 @@ impl Default for Flow {
             set_at: 0,
             sender: String::new(),
             feed: String::new(),
+            plugin: String::new(),
             unused: false,
         }
     }
@@ -1167,8 +1182,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/ndi/sources", get(ndi_sources))
         .route("/api/hardware/ndi/{source}/preview.jpg", get(ndi_preview))
         .route("/api/hardware/ndi/outputs", get(ndi_outputs))
-        .route("/api/hardware/ndi/app/outputs", get(ndi_app_list))
-        .route("/api/hardware/ndi/app/outputs/{id}", axum::routing::post(ndi_app_put).delete(ndi_app_delete))
         .route("/api/hardware/ndi/outputs/{id}/preview.jpg", get(ndi_output_preview))
         .route("/api/hardware/shared", get(shared))
         .route("/api/hardware/inputs", get(inputs))
@@ -1509,11 +1522,12 @@ async fn card_reference(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
 
 #[derive(serde::Deserialize)]
 struct OutputSource {
-    /// Vide : le flux qu'une appli écrit ; sinon un flux du serveur (`pattern/<id>`…).
+    /// Un flux du serveur (`pattern/<id>`…).
     source: String,
 }
 
-/// Ce que part sur une sortie SDI : le flux d'une appli, ou une source du serveur.
+/// Ce que part sur une sortie SDI : une source du serveur (comme `/api/destinations/feed`, gardé
+/// pour ce qui l'appelle encore).
 async fn set_output_source(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
@@ -1525,34 +1539,18 @@ async fn set_output_source(
     if source.len() > 200 || !source.chars().all(|c| c.is_ascii_alphanumeric() || "-_/:.".contains(c)) {
         return Err(bad("bad source"));
     }
+    if source.is_empty() {
+        return Err(bad("a source"));
+    }
     let s2 = s.clone();
-    blocking(move || {
-        let _w = write_lock();
-        let mut cfg = HardwareConfig::load(&s2.data_dir);
-        let k = cfg
-            .cards
-            .iter_mut()
-            .find(|c| c.id == card)
-            .and_then(|c| c.connectors.get_mut((n as usize).saturating_sub(1)))
-            .filter(|k| k.function == Function::Output)
-            .ok_or_else(|| bad("no such output"))?;
-        if let Some(h) = crate::appconf::holders(&s2, &format!("sdi:{card}/{n}")).first() {
-            return Err((StatusCode::CONFLICT, format!("this output is reserved for {}", h["name"].as_str().unwrap_or_default())));
-        }
-        let what = if source.is_empty() { "the flow of the apps".to_string() } else { source.clone() };
-        k.source = source;
-        strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false).map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
-        drop(_w);
-        tracing::info!("SDI output {card}/{n} sends {what} (set by {})", me.username);
-        reconcile_inputs(&s2);
-        Ok::<_, (StatusCode, String)>(())
-    })
-    .await??;
+    let id = format!("sdi:{card}/{n}");
+    blocking(move || crate::dests::set_feed(&s2, &id, crate::dests::Feed::Source(source.clone()))).await??;
+    tracing::info!("SDI output {card}/{n} sends {} (set by {})", o.source.trim(), me.username);
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Ce qu'envoie un flux ST 2110 (toutes ses essences) : le flux d'une appli, ou un flux du serveur
-/// (comme une sortie SDI).
+/// Ce qu'envoie un flux ST 2110 (toutes ses essences) : un flux du serveur (comme
+/// `/api/destinations/feed`, gardé pour ce qui l'appelle encore).
 async fn set_flow_feed(
     State(s): State<Shared>,
     CurrentUser(me): CurrentUser,
@@ -1561,39 +1559,22 @@ async fn set_flow_feed(
 ) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let source = o.source.trim().to_string();
-    if source.len() > 200 || !source.chars().all(|c| c.is_ascii_alphanumeric() || "-_/:.".contains(c)) {
-        return Err(bad("bad source"));
+    if source.is_empty() {
+        return Err(bad("a source"));
     }
     let s2 = s.clone();
+    let what = source.clone();
     blocking(move || {
-        let _w = write_lock();
-        let mut cfg = HardwareConfig::load(&s2.data_dir);
-        let group = cfg
+        let group = HardwareConfig::load(&s2.data_dir)
             .flows
             .iter()
             .find(|f| f.id == id && f.direction == Direction::Output)
             .map(|f| f.group_key().to_string())
             .ok_or_else(|| bad("no such sent flow"))?;
-        if let Some(h) = crate::appconf::holders(&s2, &st2110_dest(&group)).first() {
-            return Err((StatusCode::CONFLICT, format!("this flow is reserved for {}", h["name"].as_str().unwrap_or_default())));
-        }
-        // Lui-même : il s'enverrait ce qu'il envoie.
-        if cfg.flows.iter().any(|f| f.group_key() == group && f.direction == Direction::Output && source == format!("2110/{}", f.id)) {
-            return Err(bad("a flow cannot send itself"));
-        }
-        let mut name = String::new();
-        for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Output && f.group_key() == group) {
-            f.feed = source.clone();
-            name = f.name.clone();
-        }
-        strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false).map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
-        drop(_w);
-        let what = if source.is_empty() { "the flow of the apps".to_string() } else { source.clone() };
-        tracing::info!("ST 2110 {name} sends {what} (set by {})", me.username);
-        reconcile_inputs(&s2);
-        Ok::<_, (StatusCode, String)>(())
+        crate::dests::set_feed(&s2, &st2110_dest(&group), crate::dests::Feed::Source(source))
     })
     .await??;
+    tracing::info!("ST 2110 flow sends {what} (set by {})", me.username);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -2040,31 +2021,51 @@ fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
     }
 }
 
-/// Une sortie réservée par les accès d'une appli garde ce que l'appli y envoie : seule l'appli
-/// la lance et l'arrête.
-fn keep_held(s: &crate::state::AppState, cfg: &mut HardwareConfig, before: &HardwareConfig) {
-    for o in cfg.ndi_outputs.iter_mut().filter(|o| o.app.is_none()) {
-        if crate::appconf::holders(s, &format!("ndi:{}", o.id)).is_empty() {
-            continue;
+/// Ce qui alimente une destination (son plugin, sa source) ne change que par
+/// `/api/destinations/feed` ou son plugin, et une sortie SDI ne se coupe que par son interrupteur :
+/// gardés tels qu'enregistrés. Une sortie réservée garde aussi son état (le plugin la lance et
+/// l'arrête). Une nouvelle destination n'envoie rien.
+fn keep_feeds(cfg: &mut HardwareConfig, before: &HardwareConfig) {
+    for o in &mut cfg.ndi_outputs {
+        o.app = None;
+        match before.ndi_outputs.iter().find(|b| b.id == o.id) {
+            Some(was) => {
+                o.plugin = was.plugin.clone();
+                o.source = was.source.clone();
+                o.key = was.key.clone();
+                if !was.plugin.is_empty() {
+                    o.enabled = was.enabled;
+                }
+            }
+            None => {
+                o.plugin.clear();
+                o.source.clear();
+                o.key.clear();
+            }
         }
-        let was = before.ndi_outputs.iter().find(|b| b.id == o.id);
-        o.source = was.map(|b| b.source.clone()).unwrap_or_default();
-        o.enabled = was.is_some_and(|b| b.enabled);
     }
     for c in &mut cfg.cards {
-        for (i, k) in c.connectors.iter_mut().enumerate().filter(|(_, k)| k.function == Function::Output) {
-            if crate::appconf::holders(s, &format!("sdi:{}/{}", c.id, i + 1)).is_empty() {
-                continue;
+        let old = before.cards.iter().find(|b| b.id == c.id);
+        for (i, k) in c.connectors.iter_mut().enumerate() {
+            match old.and_then(|b| b.connectors.get(i)).filter(|b| b.function == Function::Output && k.function == Function::Output) {
+                Some(was) => {
+                    k.plugin = was.plugin.clone();
+                    k.source = was.source.clone();
+                    k.key = was.key.clone();
+                    k.off = was.off;
+                }
+                None => {
+                    k.plugin.clear();
+                    k.source.clear();
+                    k.key.clear();
+                    k.off = false;
+                }
             }
-            let was = before.cards.iter().find(|b| b.id == c.id).and_then(|b| b.connectors.get(i));
-            k.source = was.map(|b| b.source.clone()).unwrap_or_default();
         }
     }
     for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Output) {
-        if crate::appconf::holders(s, &st2110_dest(f.group_key())).is_empty() {
-            continue;
-        }
-        let was = before.flows.iter().find(|b| b.direction == Direction::Output && b.group_key() == f.group_key() && !b.feed.is_empty());
+        let was = before.flows.iter().find(|b| b.direction == Direction::Output && b.group_key() == f.group_key());
+        f.plugin = was.map(|b| b.plugin.clone()).unwrap_or_default();
         f.feed = was.map(|b| b.feed.clone()).unwrap_or_default();
     }
 }
@@ -2090,7 +2091,7 @@ async fn write(
             note_who_set(&mut cfg, &before, &who);
             let listened = s2.captures.list();
             note_free_by_hand(&mut cfg, &before, &|card, n| listened.iter().any(|x| x.card == card && x.connector == n && x.signal == Some(true)));
-            keep_held(&s2, &mut cfg, &before);
+            keep_feeds(&mut cfg, &before);
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
                 .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
             before
@@ -2121,7 +2122,7 @@ async fn write(
 #[serde(rename_all = "camelCase")]
 struct SwitchBody {
     /// `flow` (un flux ST 2110 et ses essences : `id` est son groupe), `ndi` (une destination NDI),
-    /// `sap` (l'annonce AES67), `nmos`.
+    /// `sdi` (une sortie SDI : `<carte>/<n>`), `sap` (l'annonce AES67), `nmos`.
     kind: String,
     #[serde(default)]
     id: String,
@@ -2148,12 +2149,23 @@ async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
                     return Err((StatusCode::NOT_FOUND, "no such flow".to_string()));
                 }
             }
+            // Même réservée à un plugin (et qu'il s'en sert) : une coupure doit toujours passer.
             "ndi" => {
-                if !crate::appconf::holders(&s2, &format!("ndi:{id}")).is_empty() {
-                    return Err((StatusCode::CONFLICT, "this destination is held by a plugin".to_string()));
-                }
                 let o = cfg.ndi_outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| (StatusCode::NOT_FOUND, "no such NDI destination".to_string()))?;
                 o.enabled = on;
+            }
+            // Une sortie SDI (`<carte>/<n>`) : coupée, du noir et du silence.
+            "sdi" => {
+                let (card, n) = id.rsplit_once('/').ok_or_else(|| bad("no such SDI output"))?;
+                let n: usize = n.parse().map_err(|_| bad("no such SDI output"))?;
+                let k = cfg
+                    .cards
+                    .iter_mut()
+                    .find(|c| c.id == card)
+                    .and_then(|c| c.connectors.get_mut(n.saturating_sub(1)))
+                    .filter(|k| k.function == Function::Output)
+                    .ok_or_else(|| (StatusCode::NOT_FOUND, "no such SDI output".to_string()))?;
+                k.off = !on;
             }
             "sap" => cfg.sap.announce = on,
             "nmos" => cfg.nmos.enabled = on,
@@ -2282,144 +2294,6 @@ async fn ndi_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlP
 }
 
 /// Les destinations NDI : réglages, état, et les flux du serveur qu'elles peuvent envoyer.
-// ---------- Les destinations NDI des applis ----------
-//
-// Une appli ouvre elle-même ses sources NDI : elle écrit ses images et son son dans les flux MXL
-// que le Core lui donne, le Core les envoie en NDI. Les Réglages les montrent (état, récepteurs)
-// et peuvent les couper, sans les créer.
-
-#[derive(Deserialize)]
-struct NdiAppQuery {
-    app: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NdiAppOutput {
-    app: String,
-    /// Le nom de la source NDI ; vide : celui de l'appli et l'identifiant.
-    #[serde(default)]
-    name: String,
-    #[serde(default = "yes")]
-    enabled: bool,
-    #[serde(default)]
-    groups: String,
-}
-
-fn ndi_app_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, app: &str) -> ApiResult<()> {
-    if !(guard::this_machine(peer, headers) || admin) {
-        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
-    }
-    if !s.apps.get(app).is_some_and(|a| a.active) {
-        return Err(bad(format!("no active app: {app}")));
-    }
-    Ok(())
-}
-
-fn ndi_app_view(s: &Shared, o: &ndi_out::NdiOutput) -> Value {
-    json!({
-        "id": o.id,
-        "name": o.name,
-        "enabled": o.enabled,
-        "groups": o.groups,
-        "mxlFlow": out_flow(&o.flow()).to_string(),
-        "audioFlow": out_flow(&crate::streams::audio_of(&o.flow())).to_string(),
-        "status": s.ndi_outputs.status_of(&o.id),
-    })
-}
-
-async fn ndi_app_list(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(user): MaybeUser,
-    axum::extract::Query(q): axum::extract::Query<NdiAppQuery>,
-) -> ApiResult<Json<Value>> {
-    ndi_app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &q.app)?;
-    let cfg = HardwareConfig::load(&s.data_dir);
-    let list: Vec<Value> = cfg.ndi_outputs.iter().filter(|o| o.app.as_deref() == Some(q.app.as_str())).map(|o| ndi_app_view(&s, o)).collect();
-    Ok(Json(json!({ "outputs": list })))
-}
-
-/// Ouvre (ou change) une source NDI de l'appli : `<appli>-<id>`, ses flux MXL à écrire en retour.
-async fn ndi_app_put(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(user): MaybeUser,
-    UrlPath(id): UrlPath<String>,
-    Json(b): Json<NdiAppOutput>,
-) -> ApiResult<Json<Value>> {
-    ndi_app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &b.app)?;
-    let s2 = s.clone();
-    let v = blocking(move || {
-        let oid = format!("{}-{id}", b.app).to_ascii_lowercase();
-        {
-            let _w = write_lock();
-            let mut cfg = HardwareConfig::load(&s2.data_dir);
-            if let Some(o) = cfg.ndi_outputs.iter().find(|o| o.id == oid) {
-                if o.app.as_deref() != Some(b.app.as_str()) {
-                    return Err(bad(format!("the NDI destination {oid} belongs to someone else")));
-                }
-            }
-            let name = if b.name.trim().is_empty() { format!("{} {id}", b.app) } else { b.name.trim().to_string() };
-            let o = ndi_out::NdiOutput {
-                id: oid.clone(),
-                name,
-                enabled: b.enabled,
-                source: String::new(),
-                groups: b.groups.trim().to_string(),
-                key: String::new(),
-                app: Some(b.app.clone()),
-            };
-            match cfg.ndi_outputs.iter_mut().find(|x| x.id == oid) {
-                Some(x) => *x = o,
-                None => cfg.ndi_outputs.push(o),
-            }
-            let (cards, _, _) = decklink::detect();
-            cfg.check(&cards).map_err(bad)?;
-            strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
-                .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
-        }
-        reconcile_inputs(&s2);
-        let cfg = HardwareConfig::load(&s2.data_dir);
-        let o = cfg.ndi_outputs.iter().find(|o| o.id == oid).ok_or_else(|| bad("not saved"))?;
-        Ok::<_, (StatusCode, String)>(ndi_app_view(&s2, o))
-    })
-    .await??;
-    Ok(Json(v))
-}
-
-async fn ndi_app_delete(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(user): MaybeUser,
-    UrlPath(id): UrlPath<String>,
-    axum::extract::Query(q): axum::extract::Query<NdiAppQuery>,
-) -> ApiResult<Json<Value>> {
-    ndi_app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &q.app)?;
-    let s2 = s.clone();
-    blocking(move || {
-        let oid = format!("{}-{id}", q.app).to_ascii_lowercase();
-        {
-            let _w = write_lock();
-            let mut cfg = HardwareConfig::load(&s2.data_dir);
-            let before = cfg.ndi_outputs.len();
-            cfg.ndi_outputs.retain(|o| !(o.id == oid && o.app.as_deref() == Some(q.app.as_str())));
-            if cfg.ndi_outputs.len() == before {
-                return Err((StatusCode::NOT_FOUND, format!("no NDI destination {oid}")));
-            }
-            strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
-                .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
-        }
-        reconcile_inputs(&s2);
-        Ok::<_, (StatusCode, String)>(())
-    })
-    .await??;
-    Ok(Json(json!({ "ok": true })))
-}
-
 async fn ndi_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
@@ -2433,18 +2307,18 @@ async fn ndi_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> A
                 let mut v = json!(o);
                 v["flow"] = json!(o.flow());
                 v["status"] = json!(s2.ndi_outputs.status_of(&o.id));
-                v["heldBy"] = json!(if o.app.is_none() { crate::appconf::holders(&s2, &format!("ndi:{}", o.id)) } else { vec![] });
-                if o.source.is_empty() {
-                    v["mxlFlow"] = json!(out_flow(&o.flow()).to_string());
-                    v["audioFlow"] = json!(out_flow(&crate::streams::audio_of(&o.flow())).to_string());
+                v["heldBy"] = json!(crate::appconf::holders(&s2, &format!("ndi:{}", o.id)));
+                if !o.plugin.is_empty() {
+                    v["mxlFlow"] = json!(out_flow(&ndi_out::out_flow(&o.id)).to_string());
+                    v["audioFlow"] = json!(out_flow(&crate::streams::audio_of(&ndi_out::out_flow(&o.id))).to_string());
                 }
                 v
             })
             .collect();
-        // Les flux du serveur, et ceux qu'une appli écrit pour une autre destination NDI.
+        // Les flux du serveur, et ceux qu'un plugin écrit pour une autre destination NDI.
         let mut sources = crate::streams::api::sources(&s2, &crate::streams::StreamsConfig::load(&s2.data_dir));
-        for o in cfg.ndi_outputs.iter().filter(|o| o.source.is_empty()) {
-            sources.push(json!({"flow": o.flow(), "label": o.name, "kind": "ndi", "output": o.id}));
+        for o in cfg.ndi_outputs.iter().filter(|o| !o.plugin.is_empty()) {
+            sources.push(json!({"flow": ndi_out::out_flow(&o.id), "label": o.name, "kind": "ndi", "output": o.id}));
         }
         json!({
             "outputs": outputs,
@@ -2539,15 +2413,17 @@ async fn shared(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAd
                 "ptp": {"interface": r.ptp, "ip": ip(&r.ptp)},
             },
             "ndi": {"configDir": ndi::config_dir(&s2.data_dir), "discovery": cfg.ndi.discovery, "machine": cfg.ndi.machine},
-            // Les destinations NDI qu'une appli alimente : le flux MXL à écrire (image et son).
+            // Les destinations NDI réservées à un plugin : le flux MXL qu'il peut écrire (image et son).
             "ndiOutputs": if s2.features.on(crate::features::NDI) && mxl.is_some() {
-                cfg.ndi_outputs.iter().filter(|o| o.enabled && o.source.is_empty()).map(|o| {
+                cfg.ndi_outputs.iter().filter(|o| !o.plugin.is_empty()).map(|o| {
                     let st = s2.ndi_outputs.status_of(&o.id);
+                    let own = ndi_out::out_flow(&o.id);
                     json!({
                         "id": o.id,
                         "name": o.name,
-                        "mxlFlow": out_flow(&o.flow()).to_string(),
-                        "audioFlow": out_flow(&crate::streams::audio_of(&o.flow())).to_string(),
+                        "app": o.plugin,
+                        "mxlFlow": out_flow(&own).to_string(),
+                        "audioFlow": out_flow(&crate::streams::audio_of(&own)).to_string(),
                         "connections": st.as_ref().and_then(|x| x.connections),
                     })
                 }).collect::<Vec<_>>()

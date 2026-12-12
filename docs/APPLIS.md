@@ -168,7 +168,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | `network` | les interfaces et leur adresse : `management`, `ndi`, `media1`, `media2`, `ptp` ; `mediaMode` : `redundant` (SMPTE 2022-7 : `media1` rouge, `media2` bleu) ou `separate` (deux ports indépendants) |
 | `flows` | les flux ST 2110 : identifiant (`id`), nom, sens, essence, `red` (et `blue` en 2022-7), `port` (1 ou 2, ports indépendants ; pour un flux envoyé sur un seul réseau, 2 : le réseau B) ; un flux envoyé a toujours une vidéo, deux sons et une ANC (`unused` : l'ANC coupée) ; pour un flux envoyé, le fichier où publier ses images (`share`) |
 | `ndi` | le dossier des réglages NDI (`configDir`), le serveur de découverte, le nom de machine |
-| `ndiOutputs` | les destinations NDI qu'une appli alimente (Réglages › NDI › Destinations) : `id`, `name` (la source NDI), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
+| `ndiOutputs` | les destinations NDI réservées à un plugin (Flux › NDI › Destinations) : `id`, `name` (la source NDI), `app` (le plugin), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
 | `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non |
 | `clock` | d'où le serveur prend l'heure (`ptp` ou `ntp`), le timecode maison (`house` : cadence interne — qui ne compte que sans synchro externe —, heure locale / UTC / décalage, drop frame et recalage quotidien des formats à 59,94 Hz) et le fuseau du serveur |
@@ -176,21 +176,12 @@ GET $STRATA_CORE_URL/api/hardware/shared
 NDI : le Core donne `NDI_CONFIG_DIR` à l'appli qu'il lance ; la bibliothèque NDI y lit l'interface,
 le serveur de découverte et le nom de machine, les mêmes pour toutes les applis.
 
-Destinations NDI : plutôt que d'ouvrir un émetteur NDI elle-même, une appli ouvre une destination
-NDI du Core et écrit ses images et son son dans les flux MXL qu'il lui donne ; le Core les envoie en
-NDI (UYVY 8 bits, cadencé par NDI, son float plan par plan, calé sur l'image comme pour les flux
-réseau), avec du noir quand rien n'arrive. C'est l'appli qui les crée (les Réglages les montrent,
-avec l'appli qui envoie, et peuvent les couper) :
-
-```
-POST   /api/hardware/ndi/app/outputs/<id>   {"app": "livecut", "name": "Programme", "groups": ""}
-       → {"id": "livecut-<id>", "mxlFlow": "…", "audioFlow": "…", "status": {…}}
-GET    /api/hardware/ndi/app/outputs?app=livecut
-DELETE /api/hardware/ndi/app/outputs/<id>?app=livecut
-```
-
-Depuis le serveur lui-même (boucle locale) ou un administrateur ; l'appli doit être active. Sans
-bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne normalement.
+Destinations NDI : plutôt que d'ouvrir un émetteur NDI elle-même, une appli écrit ses images et
+son son dans les flux MXL d'une destination NDI qui lui est réservée (`ndiOutputs`), et la lance
+(voir « Destinations réseau : `[outputs]` ») ; le Core l'envoie en NDI (UYVY 8 bits, cadencé par
+NDI, son float plan par plan, calé sur l'image comme pour les flux réseau), avec du noir quand rien
+n'arrive. Les destinations se créent dans le Core (Flux › NDI) : une appli n'en crée ni n'en retire.
+Sans bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne normalement.
 
 ## Le timecode maison
 
@@ -426,32 +417,13 @@ ffmpeg) : une appli ne parle jamais SRT ou RTMP, elle lit et écrit des flux MXL
   d'une image est à l'instant de son grain. `relay` (si réglé) : le flux d'origine, tel quel, en
   MPEG-TS sur `tcp://127.0.0.1:<port>` (chaque appli qui s'y connecte en reçoit une copie), pour
   enregistrer ou relayer sans décoder.
-- **Les destinations** : chacune indépendante (un flux, un encodage, une adresse). Une appli
-  déclare la sienne, puis écrit son image et son son en MXL ; le Core l'encode (NVENC ou VA-API si
-  le serveur a un GPU, sinon x264) et l'envoie. Sans image depuis une seconde : du noir et du
-  silence, le flux continue. Le même flux à plusieurs endroits : une destination par endroit, les
-  suivantes avec `"source": "stream-out/<appli>-<id de la première>"` (le flux n'est écrit qu'une
-  fois).
-
-```
-POST $STRATA_CORE_URL/api/streams/app/outputs/programme
-{"app": "livecut", "name": "Programme YouTube", "format": "1080p50", "videoKbps": 8000,
- "url": "rtmp://a.rtmp.youtube.com/live2", "key": "xxxx-xxxx"}
-→ {"id": "livecut-programme", "mxlFlow": "…", "audioFlow": "…", "url": "rtmp://a.rtmp.youtube.com/live2", "status": {…}}
-
-POST $STRATA_CORE_URL/api/streams/app/outputs/programme-web
-{"app": "livecut", "name": "Programme web", "source": "stream-out/livecut-programme", "url": "html5"}
-→ {"id": "livecut-programme-web", "servedUrl": "/live/livecut-programme-web/", …}
-```
-
-- Depuis la machine, sans session (comme les alertes). L'identifiant devient `<appli>-<id>`.
-- Une clé non redonnée (vide) garde la précédente ; les clés ne sont jamais renvoyées.
-- `GET …/api/streams/app/outputs?app=livecut` : l'état de ses destinations (envoie, erreur,
-  débit) ; `DELETE …/api/streams/app/outputs/programme?app=livecut` en retire une.
-- `"enabled": false` arrête l'envoi sans oublier la destination. `opts` : les réglages du
-  protocole (comme dans les réglages : `srtLatencyMs`, `srtPassphrase`, `ttl`…).
-- L'ancien format (`"destinations": [...]`, plusieurs adresses par sortie) est encore accepté : le
-  Core en fait une destination par adresse.
+- **Les destinations** : chacune indépendante (un flux, un encodage, une adresse), créée dans le
+  Core (Flux › IP › Destinations) : une appli n'en crée ni n'en retire. Une destination réservée à
+  une appli est dans `streams.outputs` (avec `app` et ses flux `mxlFlow`, `audioFlow`) : l'appli y
+  écrit son image et son son, et la lance (voir « Destinations réseau : `[outputs]` ») ; le Core
+  l'encode (NVENC ou VA-API si le serveur a un GPU, sinon x264) et l'envoie. Sans image depuis une
+  seconde : du noir et du silence, le flux continue. Le même flux à plusieurs endroits : une
+  destination par endroit, toutes lancées avec le même `source` (le flux n'est écrit qu'une fois).
 - Adresses : `rtmp://` et `rtmps://` (la clé s'ajoute à l'adresse), `srt://` (la clé part en
   `streamid`), `udp://`, `rtp://`, `rist://` (MPEG-TS), `hls` : servi par le Core sur
   `/hls/<sortie>/index.m3u8`, et `html5` : une page web sans rien autour, comme les sorties HTML5
@@ -459,7 +431,6 @@ POST $STRATA_CORE_URL/api/streams/app/outputs/programme-web
   (`path`, l'identifiant par défaut ; `background` : son fond, transparent par défaut ;
   `?scale=1`, `?bg=`, `?debug` dans l'adresse). Moins d'une seconde du direct, à la cadence de la
   sortie, image et son calés.
-- Les administrateurs voient et changent ces sorties dans les réglages, comme les autres.
 
 ## Lire une entrée SDI sans MXL
 
@@ -781,8 +752,10 @@ l'appli, le lien « Réglages » (administrateurs seulement) renvoie à `<Core>/
 sources, destinations, disques, serveurs de stockage, garde-fou des ressources), l'appli ne le refait
 pas : elle le **déclare** dans sa fiche, le Core le règle et le lui transmet.
 
-Le menu d'une appli dans le Core : **Vue d'ensemble**, **Droits**, **Accès**, **Stockage** (si elle
-déclare des espaces ou des envois), puis **ses sections à elle** (qu'elle décrit).
+Le menu d'une appli dans le Core : **Aperçu**, **Droits**, **Stockage** (si elle déclare des espaces
+ou des envois : ses dossiers, et les serveurs de stockage où elle peut envoyer), puis **ses sections
+à elle** (qu'elle décrit). Les destinations qu'elle alimente se réservent dans la fenêtre de chaque
+flux (Flux).
 
 ### Accès et droits : `[[rights]]`, `[scopes]`
 
@@ -875,22 +848,44 @@ est dans `runtime` (`sends[].health`), au moment de la lecture.
 ### Destinations réseau : `[outputs]`
 
 ```toml
-[outputs]               # elle envoie des sources vers les destinations réseau du Core
+[outputs]               # elle envoie des sources vers les destinations du Core
 name = "Destinations"
+kinds = ["stream", "ndi"] # facultatif : celles qu'elle sait alimenter (stream, ndi, sdi, 2110) ; rien : toutes
+audio = false             # facultatif : true, elle n'envoie que du son (aucune sortie vidéo)
 ```
 
-Les destinations se règlent dans le Core : les flux réseau (adresse, clé, encodage ; Destinations ›
-Flux réseau), les sorties NDI (Destinations › NDI), les sorties des cartes SDI (un connecteur en
-sortie) et les flux ST 2110 envoyés (Flux › 2110 › Senders, ceux qui ont une vidéo ; IPMX compris).
-L'onglet Accès de l'appli dit lesquelles elle peut utiliser. Leur `kind` : `stream`, `ndi` (id
-`ndi:<id>`), `sdi` (id `sdi:<carte>/<n>`) ou `2110` (id `2110:<flux>`, le `group` de ses essences,
-sinon l'id de sa vidéo). Une sortie NDI, SDI ou ST 2110 n'a ni adresse ni clé pour l'appli : le Core
-y envoie le flux donné tel quel (en ST 2110, toutes les essences du flux : l'image, ses sons
-`<source>/audio`, comme une source choisie pour lui dans le Core), et l'arrêt la rend (une sortie
-NDI ou SDI n'envoie plus rien ; un flux ST 2110 envoie de nouveau son flux `2110/<id>`, du noir et du
-silence quand personne ne l'écrit). Une sortie NDI, SDI ou ST 2110 dans les Accès d'une appli lui est
-réservée : une seule appli à la fois, et le Core ne laisse plus y choisir une source (`heldBy` :
-`[{id, name}]` dans les vues des sorties, des flux envoyés et des destinations). Depuis la machine :
+Les destinations se créent dans le Core, jamais par une appli : les flux réseau (adresse, clé,
+encodage ; Flux › IP › Destinations), les sorties NDI (Flux › NDI › Destinations), les sorties des
+cartes SDI (un connecteur en sortie) et les flux ST 2110 envoyés (Flux › 2110 › Senders, ceux qui
+ont une vidéo ; IPMX compris). Leur `kind` : `stream`, `ndi` (id `ndi:<id>`), `sdi` (id
+`sdi:<carte>/<n>`) ou `2110` (id `2110:<flux>`, le `group` de ses essences, sinon l'id de sa vidéo).
+
+**Ce qui alimente une destination** se choisit dans sa fenêtre (« Alimentée par ») : un **plugin**
+ou une **source**. Une source du serveur y est envoyée en continu. Un plugin se la voit
+**réservée** : une seule appli à la fois, elle seule la lance et l'arrête. La liste ne propose que
+les applis qui savent l'alimenter (`[outputs]`, `kinds`, et pas une appli son seul pour une sortie
+vidéo). La réservation est portée par la destination (`plugin` dans ses réglages) :
+
+```
+GET /api/destinations          (administrateur)
+→ {"destinations": [{id, kind, name, plugin, source, enabled, audioOnly, used, fit: [<applis>]}],
+   "plugins": [{id, name, icon, feeds}]}
+PUT /api/destinations/feed     {"id": "<dest>", "plugin": "<appli>"} ou {"id": "<dest>", "source": "<flux>"}
+```
+
+Quand l'appli réservée **s'en sert** (elle l'a lancée, ou écrit son flux MXL), la destination est
+verrouillée (`used`) : le choix est refusé (409) tant qu'elle s'en sert. Son interrupteur reste là
+(coupure d'urgence, confirmée). Les réservations de l'ancien onglet Accès des applis (`outputs` de
+leur configuration) et les destinations qu'elles avaient créées par l'API sont reprises au
+démarrage, sur les destinations elles-mêmes.
+
+Une sortie NDI, SDI ou ST 2110 n'a ni adresse ni clé pour l'appli : le Core y envoie le flux donné
+tel quel (en ST 2110, toutes les essences du flux : l'image, ses sons `<source>/audio`, comme une
+source choisie pour lui dans le Core), et l'arrêt la rend (une sortie NDI ou SDI n'envoie plus rien
+; un flux ST 2110 envoie de nouveau son flux `2110/<id>`, du noir et du silence quand personne ne
+l'écrit). Les vues des sorties, des flux envoyés et des destinations disent à qui elle est réservée
+(`heldBy` : `[{id, name}]`). Une appli voit et pilote les destinations qui lui sont réservées,
+depuis la machine :
 
 ```
 GET  $STRATA_CORE_URL/api/apps/<id>/destinations

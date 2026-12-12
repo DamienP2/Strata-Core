@@ -77,11 +77,16 @@ async fn list(
     let s2 = s.clone();
     let all = q.all.is_some_and(|a| a == "1" || a == "true");
     let v = blocking(move || {
+        // Les plugins qui la lisent : pour les pages Flux (un administrateur).
+        let readers = if admin { sources::quota::readers() } else { Default::default() };
         let list: Vec<Value> = visible(&s2, admin, all)
             .into_iter()
             .map(|src| {
                 let mut v = json!(src);
                 v["onDemand"] = json!(on_demand(&src.key));
+                if let Some(r) = readers.get(&src.key) {
+                    v["usedBy"] = json!(r);
+                }
                 v
             })
             .collect();

@@ -1,14 +1,13 @@
-// Les droits et l'accès d'une appli. Tout s'applique aussitôt (montré tout de suite, remis comme
-// avant si refusé) et suit les changements faits ailleurs.
+// Les droits d'un plugin, et les serveurs de stockage où il envoie. Tout s'applique aussitôt (montré
+// tout de suite, remis comme avant si refusé) et suit les changements faits ailleurs.
 // - Droits : les groupes du Core à gauche, avec l'accès à l'appli à côté de leur nom ; les droits du
 //   groupe choisi à droite (ceux que l'appli déclare, par rubrique ; l'accès d'une rubrique est son
 //   interrupteur, ou implicite quand il n'y en a qu'une).
-// - Accès : les destinations du Core qu'elle pilote, les serveurs de stockage où elle envoie ; un
-//   onglet du bas de page pour chacun. Toutes les applis voient toutes les sources.
-import { plainName } from '../icons';
+// - Envois (dans son onglet Stockage) : les serveurs de stockage où il envoie. Toutes les applis
+//   voient toutes les sources ; les destinations se réservent dans la fenêtre de chaque flux.
 import { useMemo, useState } from 'react';
-import { Cable, Cast, Copy, HardDrive, Lock, Radio, Search, Users, Waves } from 'lucide-react';
-import { Card, Dropdown, Empty, Switch, t, tc, toast } from '@strata/ui';
+import { Copy, HardDrive, Users } from 'lucide-react';
+import { Card, Dropdown, Empty, Switch, t, toast } from '@strata/ui';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
@@ -231,172 +230,52 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
   );
 }
 
-// ---------- Accès ----------
+// ---------- Envois (onglet Stockage) ----------
 
-/** Les onglets du bas : Destinations, Stockage. */
-function BottomTabs({ items, value, onChange }: { items: { id: string; label: string; n?: number }[]; value: string; onChange: (v: string) => void }) {
+/** Les serveurs de stockage où elle peut envoyer (l'onglet Stockage, quand elle en déclare). */
+export function SendsCard({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
+  const { conf, busy, apply } = useConfApply(id, view, reload);
   return (
-    <nav className="core-bottom-tabs" aria-label={t('Access')}>
-      {items.map((x) => (
-        <button key={x.id} type="button" className={value === x.id ? 'on' : undefined} aria-pressed={value === x.id} onClick={() => onChange(x.id)}>
-          {x.label}
-          {x.n !== undefined && <small>{x.n}</small>}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
-function SearchBox({ q, setQ }: { q: string; setQ: (v: string) => void }) {
-  return (
-    <label className="st-search acc-find">
-      <Search size={14} />
-      <input value={q} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setQ(e.target.value)} />
-    </label>
-  );
-}
-
-const DEST_TYPES: { kind: string; label: () => string; icon: React.ReactNode }[] = [
-  { kind: 'ndi', label: () => 'NDI', icon: <Radio size={15} /> },
-  { kind: 'sdi', label: () => 'SDI', icon: <Cable size={15} /> },
-  { kind: '2110', label: () => 'ST 2110', icon: <Waves size={15} /> },
-  { kind: 'stream', label: () => tc('kind', 'Stream'), icon: <Cast size={15} /> },
-];
-
-/** Les destinations du Core qu'elle pilote ; une sortie matérielle tenue par une autre appli : grisée. */
-function DestsPane({ id, appName, view, conf, busy, apply }: { id: string; appName: string; view: ConfView; conf: AppConf; busy: boolean; apply: (fn: (c: AppConf) => AppConf) => Promise<void> }) {
-  const [q, setQ] = useState('');
-  const list = view.outputs.map((o) => ({ ...o, kind: o.kind ?? 'stream' }));
-  const label = (k: string) => DEST_TYPES.find((x) => x.kind === k)?.label() ?? k;
-  const needle = q.trim().toLowerCase();
-  const rows = list.filter((o) => !needle || o.name.toLowerCase().includes(needle) || o.url.toLowerCase().includes(needle) || label(o.kind).toLowerCase().includes(needle));
-  const mine = conf.outputs ?? [];
-  return (
-    <>
-      <div className="acc-bar">
-        <SearchBox q={q} setQ={setQ} />
-      </div>
-      {list.length === 0 ? (
-        <Empty icon={Cast} text={t('No destination')} />
+    <Card icon={<HardDrive size={16} />} title={t('Storage servers')}>
+      {view.servers.length === 0 ? (
+        <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />
       ) : (
         <div className="acc-wrap">
           <table className="acc-tbl">
             <thead>
               <tr>
-                <th>{t('Destination')}</th>
+                <th>{t('Server')}</th>
                 <th className="l">{t('Address')}</th>
-                <th className="l">{t('Reserved')}</th>
                 <th>{appName}</th>
               </tr>
             </thead>
             <tbody>
-              {DEST_TYPES.filter((d) => rows.some((o) => o.kind === d.kind)).map((d) => [
-                <tr key={`g-${d.kind}`} className="grp">
-                  <td colSpan={4}>{label(d.kind)}</td>
-                </tr>,
-                ...rows
-                  .filter((o) => o.kind === d.kind)
-                  .map((o) => {
-                    // Une sortie NDI, SDI ou ST 2110 n'est pilotée que par une appli.
-                    const other = o.kind !== 'stream' ? (o.heldBy ?? []).filter((h) => h.id !== id) : [];
-                    return (
-                      <tr key={o.id}>
-                        <td>
-                          <span className="acc-srcname">
-                            <span className="acc-ico">{d.icon}</span>
-                            <b>{o.name}</b>
-                          </span>
-                        </td>
-                        <td className="l st-mono st-muted acc-addr" title={o.url}>
-                          {o.url}
-                        </td>
-                        <td className="l">
-                          {other.length > 0 && (
-                            <span className="acc-held">
-                              <Lock size={12} /> {other.map((h) => plainName(h.name)).join(', ')}
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          <Switch
-                            checked={mine.includes(o.id)}
-                            disabled={busy || other.length > 0}
-                            onChange={(on) => void apply((c) => ({ ...c, outputs: on ? [...new Set([...(c.outputs ?? []), o.id])] : (c.outputs ?? []).filter((x) => x !== o.id) }))}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  }),
-              ])}
+              {view.servers.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    <span className="acc-srcname">
+                      <span className="acc-ico">
+                        <HardDrive size={15} />
+                      </span>
+                      <b>{s.name}</b>
+                    </span>
+                  </td>
+                  <td className="l st-mono st-muted acc-addr" title={s.address}>
+                    {s.address}
+                  </td>
+                  <td>
+                    <Switch
+                      checked={conf.sends.includes(s.id)}
+                      disabled={busy}
+                      onChange={(on) => void apply((c) => ({ ...c, sends: on ? [...new Set([...c.sends, s.id])] : c.sends.filter((x) => x !== s.id) }))}
+                    />
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       )}
-    </>
-  );
-}
-
-/** Les serveurs de stockage où elle peut envoyer. */
-function StorePane({ appName, view, conf, busy, apply }: { appName: string; view: ConfView; conf: AppConf; busy: boolean; apply: (fn: (c: AppConf) => AppConf) => Promise<void> }) {
-  if (view.servers.length === 0) return <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />;
-  return (
-    <div className="acc-wrap">
-      <table className="acc-tbl">
-        <thead>
-          <tr>
-            <th>{t('Server')}</th>
-            <th className="l">{t('Address')}</th>
-            <th>{appName}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {view.servers.map((s) => (
-            <tr key={s.id}>
-              <td>
-                <span className="acc-srcname">
-                  <span className="acc-ico">
-                    <HardDrive size={15} />
-                  </span>
-                  <b>{s.name}</b>
-                </span>
-              </td>
-              <td className="l st-mono st-muted acc-addr" title={s.address}>
-                {s.address}
-              </td>
-              <td>
-                <Switch
-                  checked={conf.sends.includes(s.id)}
-                  disabled={busy}
-                  onChange={(on) => void apply((c) => ({ ...c, sends: on ? [...new Set([...c.sends, s.id])] : c.sends.filter((x) => x !== s.id) }))}
-                />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/** Les sous-onglets de l'accès : ceux de ce que l'appli déclare. */
-export function accessTabs(m: ConfView['manifest']): { id: 'dest' | 'store'; label: string }[] {
-  return [
-    ...(m.outputs ? [{ id: 'dest' as const, label: t('Destinations') }] : []),
-    ...(m.sends ? [{ id: 'store' as const, label: t('Storage') }] : []),
-  ];
-}
-
-export function AccessTab({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
-  const { conf, busy, apply } = useConfApply(id, view, reload);
-  const subs = accessTabs(view.manifest);
-  const [sub0, setSub] = useState<string>(subs[0]?.id ?? '');
-  const sub = subs.some((x) => x.id === sub0) ? sub0 : subs[0]?.id;
-  if (!sub) return null;
-  return (
-    <>
-      {sub === 'dest' && <DestsPane id={id} appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
-      {sub === 'store' && <StorePane appName={appName} view={view} conf={conf} busy={busy} apply={apply} />}
-      {subs.length > 1 && <BottomTabs items={subs} value={sub} onChange={setSub} />}
-    </>
+    </Card>
   );
 }

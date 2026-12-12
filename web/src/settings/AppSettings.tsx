@@ -1,5 +1,5 @@
-// Réglages › une appli : ce que le Core règle pour elle (Accès et droits, Stockage) et ses réglages
-// propres, qu'elle décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
+// Réglages › un plugin : ce que le Core règle pour lui (Droits ; Stockage : ses espaces et ses envois)
+// et ses réglages propres, qu'il décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
 // Le contrat : docs/APPLIS.md (« Les réglages d'une appli »).
 import { plainName } from '../icons';
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
@@ -28,6 +28,7 @@ import { useDraft } from '../draft';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { navigate } from '../router';
+import { SendsCard } from './AppAccess';
 
 // ---------- Ce que le Core sait de l'appli ----------
 
@@ -67,7 +68,6 @@ export interface AppConf {
   sources: Record<string, string[]>;
   storage: Record<string, Space>;
   sends: string[];
-  outputs: string[];
 }
 interface Volume {
   mount: string;
@@ -92,7 +92,6 @@ export interface ConfView {
   spaces: SpaceView[];
   volumes: Volume[];
   servers: { id: string; name: string; kind: string; address: string }[];
-  outputs: { id: string; name: string; url: string; kind?: 'stream' | 'ndi' | 'sdi' | '2110'; heldBy?: { id: string; name: string }[] }[];
   groups: { id: string; name: string }[];
   sources: { key: string; label: string; kind: string }[];
 }
@@ -413,8 +412,6 @@ export function OwnSectionPage({ id, appName, section, doc, setDoc, sources }: {
   );
 }
 
-// ---------- Accès et droits ----------
-
 // ---------- Stockage ----------
 
 /** Un Go des limites : 1024³ octets (comme les tailles montrées). */
@@ -454,6 +451,7 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
           {t('Strata Core › Disks')} <ArrowRight size={13} />
         </button>
       </div>
+      {view.manifest.sends && <SendsCard id={id} appName={appName} view={view} reload={reload} />}
       {view.spaces.map((sv) => {
         const d = sv.decl;
         const sp = spaceOf(d.id);
@@ -539,6 +537,3 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
     </>
   );
 }
-
-// ---------- Destinations ----------
-

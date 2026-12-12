@@ -1,8 +1,9 @@
 //! L'API des flux réseau :
 //!
 //! - Réglages (administrateurs) : `GET/PUT /api/streams`, aperçus des entrées et des sorties.
-//! - Applis (depuis la machine) : déclarer, changer, retirer leurs sorties
-//!   (`/api/streams/app/outputs/:id`) ; l'appli écrit ensuite son flux MXL.
+//! - Plugins (depuis la machine) : les destinations qui leur sont réservées
+//!   (`/api/apps/<id>/destinations`), qu'ils lancent avec une source et arrêtent. Ils ne créent
+//!   plus de destinations : elles se déclarent dans le Core (Flux › IP).
 //! - HLS : `GET /hls/<sortie>/index.m3u8`, servi tel que la sortie l'écrit (sans session : un
 //!   lecteur vidéo le lit).
 //! - HTML5 : `GET /output/<adresse>` (la page, pour une source navigateur, comme les sorties HTML5
@@ -19,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 
-use super::{audio_of, input_flow, output_flow, Destination, OutputCfg, StreamsConfig};
+use super::{audio_of, input_flow, output_flow, OutputCfg, StreamsConfig};
 use crate::{
     api::{bad, blocking, require, ApiResult},
     auth::{CurrentUser, MaybeUser},
@@ -38,8 +39,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/streams/outputs/{id}/preview.jpg", get(output_preview))
         .route("/api/streams/hls-variants", get(hls_variants))
         .route("/api/streams/probe.jpg", post(probe))
-        .route("/api/streams/app/outputs", get(app_list))
-        .route("/api/streams/app/outputs/{id}", post(app_put).delete(app_delete))
         .route("/api/apps/{app}/destinations", get(dest_list))
         .route("/api/apps/{app}/destinations/{id}/start", post(dest_start))
         .route("/api/apps/{app}/destinations/{id}/stop", post(dest_stop))
@@ -130,8 +129,8 @@ pub(crate) fn sources(s: &Shared, cfg: &StreamsConfig) -> Vec<Value> {
     for f in hw.flows.iter().filter(|f| f.essence == crate::hardware::Essence::Video && f.direction == crate::hardware::Direction::Input) {
         v.push(json!({"flow": format!("2110/{}", f.id), "label": f.name, "kind": "2110"}));
     }
-    // Le flux qu'une appli écrit pour une destination : envoyé aussi ailleurs.
-    for o in cfg.outputs.iter().filter(|o| o.source.trim().is_empty()) {
+    // Le flux qu'un plugin écrit pour une destination qui lui est réservée : envoyé aussi ailleurs.
+    for o in cfg.outputs.iter().filter(|o| !o.plugin.is_empty()) {
         v.push(json!({"flow": output_flow(&o.id), "label": o.name, "kind": "app", "output": o.id}));
     }
     v
@@ -158,16 +157,17 @@ pub fn shared(s: &crate::state::AppState) -> Value {
             })
         })
         .collect();
+    // Celles réservées à un plugin : le flux qu'il peut écrire pour elles.
     let outputs: Vec<Value> = cfg
         .outputs
         .iter()
-        .filter(|o| o.enabled && o.source.trim().is_empty())
+        .filter(|o| !o.plugin.is_empty())
         .map(|o| {
             let st = s.streams.output_status(&o.id);
             json!({
                 "id": o.id,
                 "name": o.name,
-                "app": o.app,
+                "app": o.plugin,
                 "mxlFlow": mxl_id(&output_flow(&o.id)),
                 "audioFlow": mxl_id(&audio_of(&output_flow(&o.id))),
                 "format": st.as_ref().and_then(|x| x.format.clone()),
@@ -203,13 +203,20 @@ fn keep_keys(new: &mut StreamsConfig, old: &StreamsConfig) {
     }
 }
 
-/// Les sorties déclarées par les applis vivent avec elles : celles déclarées depuis l'ouverture de
-/// la page sont gardées, celles retirées entre-temps ne reviennent pas.
-fn keep_app_outputs(new: &mut StreamsConfig, old: &StreamsConfig) {
-    new.outputs.retain(|o| o.app.is_none() || old.outputs.iter().any(|x| x.id == o.id));
-    for o in old.outputs.iter().filter(|o| o.app.is_some()) {
-        if !new.outputs.iter().any(|x| x.id == o.id) {
-            new.outputs.push(o.clone());
+/// Ce qui alimente une destination ne change que par `/api/destinations/feed` (ou son plugin) :
+/// gardé tel qu'enregistré ; une nouvelle destination n'envoie rien.
+fn keep_feeds(new: &mut StreamsConfig, old: &StreamsConfig) {
+    for o in &mut new.outputs {
+        o.app = None;
+        match old.outputs.iter().find(|x| x.id == o.id) {
+            Some(was) => {
+                o.plugin = was.plugin.clone();
+                o.source = was.source.clone();
+            }
+            None => {
+                o.plugin.clear();
+                o.source.clear();
+            }
         }
     }
 }
@@ -221,7 +228,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
         let _w = super::write_lock();
         let old = StreamsConfig::load(&s2.data_dir);
         cfg.split_old_outputs();
-        keep_app_outputs(&mut cfg, &old);
+        keep_feeds(&mut cfg, &old);
         keep_keys(&mut cfg, &old);
         cfg.youtube.keep(&old.youtube, MASK);
         cfg.check().map_err(bad)?;
@@ -261,78 +268,7 @@ async fn output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
     mxl_preview(s, format!("stream-out/{id}"), src).await
 }
 
-// ---------- Les applis ----------
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AppOutput {
-    app: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default = "yes")]
-    enabled: bool,
-    #[serde(default)]
-    format: String,
-    /// Le flux MXL envoyé : vide, le sien (`stream-out/<appli>-<id>`) ; sinon un autre (celui
-    /// d'une autre de ses destinations : le même flux envoyé à plusieurs endroits).
-    #[serde(default)]
-    source: String,
-    #[serde(default)]
-    video_kbps: Option<u32>,
-    #[serde(default)]
-    audio_kbps: Option<u32>,
-    #[serde(default)]
-    encoder: Option<String>,
-    /// Où elle part : `rtmp://…`, `srt://…`, `udp://…`, `rtp://…`, `rist://…`, `hls`, `html5`.
-    #[serde(default)]
-    url: String,
-    /// La clé de diffusion ; absente : la précédente.
-    #[serde(default)]
-    key: String,
-    #[serde(default)]
-    opts: super::ProtoOpts,
-    /// L'ancien format (plusieurs destinations) : découpé en plusieurs sorties.
-    #[serde(default)]
-    destinations: Vec<Destination>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-#[derive(Deserialize)]
-struct AppQuery {
-    app: String,
-}
-
-/// Une appli de ce serveur, active (depuis la machine, ou un administrateur).
-fn app_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, app: &str) -> ApiResult<()> {
-    if !(guard::this_machine(peer, headers) || admin) {
-        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
-    }
-    if !s.apps.get(app).is_some_and(|a| a.active) {
-        return Err(bad(format!("no active app: {app}")));
-    }
-    Ok(())
-}
-
-/// L'identifiant d'une sortie d'appli : `<appli>-<id>`.
-fn app_output_id(app: &str, id: &str) -> String {
-    format!("{app}-{id}").to_ascii_lowercase()
-}
-
-fn app_view(s: &Shared, o: &OutputCfg) -> Value {
-    json!({
-        "id": o.id,
-        "name": o.name,
-        "enabled": o.enabled,
-        "mxlFlow": mxl_id(&output_flow(&o.id)),
-        "audioFlow": mxl_id(&audio_of(&output_flow(&o.id))),
-        "url": super::redacted(&o.url),
-        "servedUrl": served_url(o),
-        "status": s.streams.output_status(&o.id),
-    })
-}
+// ---------- Lire une source avant de la créer ----------
 
 #[derive(Deserialize)]
 struct UrlQuery {
@@ -365,114 +301,6 @@ async fn hls_variants(CurrentUser(me): CurrentUser, Query(q): Query<UrlQuery>) -
     }
     let list = blocking(move || super::hls::variants(&q.url)).await?.map_err(bad)?;
     Ok(Json(json!({ "variants": list })))
-}
-
-async fn app_list(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(user): MaybeUser,
-    Query(q): Query<AppQuery>,
-) -> ApiResult<Json<Value>> {
-    app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &q.app)?;
-    let cfg = StreamsConfig::load(&s.data_dir);
-    let list: Vec<Value> = cfg.outputs.iter().filter(|o| o.app.as_deref() == Some(q.app.as_str())).map(|o| app_view(&s, o)).collect();
-    Ok(Json(json!({ "outputs": list })))
-}
-
-/// Déclare (ou change) une sortie de l'appli. Une clé absente garde la précédente.
-async fn app_put(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(user): MaybeUser,
-    UrlPath(id): UrlPath<String>,
-    Json(b): Json<AppOutput>,
-) -> ApiResult<Json<Value>> {
-    app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &b.app)?;
-    let s2 = s.clone();
-    blocking(move || {
-        let _w = super::write_lock();
-        let mut cfg = StreamsConfig::load(&s2.data_dir);
-        let old = cfg.clone();
-        let oid = app_output_id(&b.app, &id);
-        if let Some(o) = cfg.outputs.iter().find(|o| o.id == oid) {
-            if o.app.as_deref() != Some(b.app.as_str()) {
-                return Err(bad(format!("the output {oid} belongs to someone else")));
-            }
-        }
-        let mut o = OutputCfg {
-            id: oid.clone(),
-            name: if b.name.trim().is_empty() { id.clone() } else { b.name.clone() },
-            enabled: b.enabled,
-            format: b.format.clone(),
-            source: b.source.trim().to_string(),
-            url: b.url.clone(),
-            key: if b.key.is_empty() { MASK.into() } else { b.key.clone() },
-            opts: b.opts.clone(),
-            destinations: b.destinations.clone(),
-            app: Some(b.app.clone()),
-            ..OutputCfg::default()
-        };
-        if let Some(k) = b.video_kbps {
-            o.video_kbps = k;
-        }
-        if let Some(k) = b.audio_kbps {
-            o.audio_kbps = k;
-        }
-        if let Some(e) = &b.encoder {
-            o.encoder = e.clone();
-        }
-        // Une clé non redonnée : la précédente.
-        for d in &mut o.destinations {
-            if d.key.is_empty() {
-                d.key = MASK.into();
-            }
-        }
-        // L'ancien format redonné : ses sorties découpées la fois d'avant sont remplacées.
-        if o.destinations.len() > 1 {
-            let tail = format!("{oid}-");
-            cfg.outputs.retain(|x| !(x.app.as_deref() == Some(b.app.as_str()) && x.id.starts_with(&tail)));
-        }
-        match cfg.outputs.iter_mut().find(|x| x.id == oid) {
-            Some(x) => *x = o,
-            None => cfg.outputs.push(o),
-        }
-        cfg.split_old_outputs();
-        keep_keys(&mut cfg, &old);
-        cfg.check().map_err(bad)?;
-        cfg.save(&s2.data_dir).map_err(bad)?;
-        super::reconcile(&s2);
-        let o = cfg.outputs.iter().find(|x| x.id == oid).cloned().unwrap_or_default();
-        Ok(Json(app_view(&s2, &o)))
-    })
-    .await?
-}
-
-async fn app_delete(
-    State(s): State<Shared>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    MaybeUser(user): MaybeUser,
-    UrlPath(id): UrlPath<String>,
-    Query(q): Query<AppQuery>,
-) -> ApiResult<Json<Value>> {
-    app_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &q.app)?;
-    let s2 = s.clone();
-    blocking(move || {
-        let _w = super::write_lock();
-        let mut cfg = StreamsConfig::load(&s2.data_dir);
-        let oid = app_output_id(&q.app, &id);
-        let before = cfg.outputs.len();
-        cfg.outputs.retain(|o| !(o.id == oid && o.app.as_deref() == Some(q.app.as_str())));
-        if cfg.outputs.len() == before {
-            return Err((StatusCode::NOT_FOUND, format!("no output {oid}")));
-        }
-        cfg.save(&s2.data_dir).map_err(bad)?;
-        super::reconcile(&s2);
-        Ok(Json(json!({ "ok": true })))
-    })
-    .await?
 }
 
 // ---------- HLS ----------
@@ -641,87 +469,38 @@ mod tests {
     }
 }
 
-// ---------- Les destinations du Core qu'une appli utilise (`[outputs]` de sa fiche) ----------
+// ---------- Les destinations réservées à un plugin (`[outputs]` de sa fiche) ----------
 //
-// Réglées dans le Core (Destinations › Flux réseau : adresse, clé, encodage) ; l'appli en reçoit
-// celles que ses réglages permettent (Réglages › l'appli › Destinations), y envoie une source du
-// serveur (`start {source, key?}`) et l'arrête (`stop`).
+// Déclarées dans le Core (Flux › IP, NDI, SDI, 2110) ; chacune porte le plugin qui la réserve
+// (choisi dans sa fenêtre, « Alimentée par » : `crate::dests`). Le plugin reçoit les siennes, y
+// envoie une source du serveur (`start {source, key?}`) et l'arrête (`stop`).
 
 /// Les destinations dont la clé a été donnée pour un live (oubliée à son arrêt).
 static LIVE_KEYS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// Un plugin de ce serveur, actif, qui déclare `[outputs]` (depuis la machine, ou un
+/// administrateur) ; `id` : une destination qui lui est réservée.
 fn dest_allowed(s: &Shared, peer: SocketAddr, headers: &HeaderMap, admin: bool, app: &str, id: Option<&str>) -> ApiResult<()> {
-    app_allowed(s, peer, headers, admin, app)?;
+    if !(guard::this_machine(peer, headers) || admin) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    if !s.apps.get(app).is_some_and(|a| a.active) {
+        return Err(bad(format!("no active app: {app}")));
+    }
     if s.apps.get(app).is_none_or(|a| a.manifest.outputs.is_none()) {
         return Err(bad("this app does not declare [outputs]"));
     }
     if let Some(id) = id {
-        if !crate::appconf::get(&s.data_dir, app).outputs.iter().any(|x| x == id) {
-            // Une destination libre (à aucune appli) : l'appli qui l'utilise la prend.
-            if !app_destinations(s).iter().any(|d| d["id"] == id) || !crate::appconf::is_free(s, id) {
-                return Err((StatusCode::FORBIDDEN, "this destination is not allowed for this app (its settings in Strata Core)".into()));
-            }
-            crate::appconf::claim(&s.data_dir, app, id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if crate::dests::plugin_of(s, id).as_deref() != Some(app) {
+            return Err((StatusCode::FORBIDDEN, "this destination is not reserved for this app (in Strata Core, the window of the destination)".into()));
         }
     }
     Ok(())
 }
 
-/// Les destinations du Core qu'une appli peut utiliser (Réglages › son appli › Destinations) :
-/// les flux réseau (leur id), les sorties NDI (`ndi:<id>`), les sorties des cartes SDI
-/// (`sdi:<carte>/<n>`) et les flux ST 2110 envoyés (`2110:<flux>`, avec image ou son seul)
-/// réglés dans le Core.
-pub fn app_destinations(s: &crate::state::AppState) -> Vec<Value> {
-    let mut v: Vec<Value> = StreamsConfig::load(&s.data_dir)
-        .outputs
-        .iter()
-        .filter(|o| o.app.is_none())
-        .map(|o| json!({ "id": o.id, "name": o.name, "kind": "stream", "url": super::redacted(&o.url) }))
-        .collect();
-    let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
-    for o in hw.ndi_outputs.iter().filter(|o| o.app.is_none()) {
-        v.push(json!({ "id": format!("ndi:{}", o.id), "name": o.name, "kind": "ndi", "url": format!("NDI · {}", o.name) }));
-    }
-    for c in &hw.cards {
-        for (i, k) in c.connectors.iter().enumerate().filter(|(_, k)| k.function == crate::hardware::Function::Output) {
-            let n = i + 1;
-            let name = if k.name.is_empty() { format!("{} · SDI {n}", c.name) } else { format!("{} · SDI {n} · {}", c.name, k.name) };
-            v.push(json!({ "id": format!("sdi:{}/{n}", c.id), "name": name, "kind": "sdi", "url": format!("SDI {n}") }));
-        }
-    }
-    for f in st2110_senders(&hw) {
-        let audio = f.essence == crate::hardware::Essence::Audio;
-        v.push(json!({ "id": crate::hardware::st2110_dest(f.group_key()), "name": f.name, "kind": "2110", "url": st2110_url(f), "audioOnly": audio }));
-    }
-    for d in &mut v {
-        let id = d["id"].as_str().unwrap_or_default().to_string();
-        d["heldBy"] = json!(crate::appconf::holders(s, &id));
-    }
-    v
-}
-
-/// Les flux ST 2110 envoyés qu'une appli peut prendre, un par groupe : sa vidéo, ou son premier
-/// son quand il n'a pas d'image (2110-30 / AES67 seul).
+/// Les flux ST 2110 envoyés qu'un plugin peut prendre, un par groupe (voir `dests`).
 fn st2110_senders(hw: &crate::hardware::HardwareConfig) -> impl Iterator<Item = &crate::hardware::Flow> {
-    use crate::hardware::{Direction, Essence};
-    let sent = |f: &&crate::hardware::Flow| f.direction == Direction::Output;
-    hw.flows
-        .iter()
-        .enumerate()
-        .filter(move |(i, f)| {
-            sent(f)
-                && match f.essence {
-                    Essence::Video => true,
-                    Essence::Audio => {
-                        let g = f.group_key();
-                        let same = |x: &&crate::hardware::Flow| sent(x) && x.group_key() == g;
-                        !hw.flows.iter().any(|x| same(&x) && x.essence == Essence::Video)
-                            && !hw.flows[..*i].iter().any(|x| same(&x) && x.essence == Essence::Audio)
-                    }
-                    Essence::Data => false,
-                }
-        })
-        .map(|(_, f)| f)
+    crate::dests::st2110_senders(hw)
 }
 
 /// L'adresse montrée d'une destination ST 2110 : `-30` quand elle n'envoie que du son.
@@ -746,7 +525,7 @@ pub(crate) fn set_hw_destination(s: &crate::state::AppState, id: &str, flow: &st
 fn apply_hw_destination(hw: &mut crate::hardware::HardwareConfig, id: &str, flow: &str, alpha: &str) -> Result<(), String> {
     let alpha = if flow.is_empty() { "" } else { alpha };
     if let Some(n) = id.strip_prefix("ndi:") {
-        let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n && o.app.is_none()).ok_or("no such NDI destination")?;
+        let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n).ok_or("no such NDI destination")?;
         o.source = flow.to_string();
         o.key = alpha.to_string();
         // Lancée par l'appli, arrêtée avec elle.
@@ -794,7 +573,7 @@ fn hw_view(hw: &crate::hardware::HardwareConfig, id: &str) -> Option<Value> {
         );
     }
     if let Some(n) = id.strip_prefix("ndi:") {
-        let o = hw.ndi_outputs.iter().find(|o| o.id == n && o.app.is_none())?;
+        let o = hw.ndi_outputs.iter().find(|o| o.id == n)?;
         return Some(
             json!({ "id": id, "name": o.name, "kind": "ndi", "enabled": o.enabled && !o.source.is_empty(), "source": o.source, "url": format!("NDI · {}", o.name), "hasKey": false, "alpha": true, "key": o.key }),
         );
@@ -840,22 +619,14 @@ async fn dest_list(
     UrlPath(app): UrlPath<String>,
 ) -> ApiResult<Json<Value>> {
     dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, None)?;
-    let mut allowed = crate::appconf::get(&s.data_dir, &app).outputs;
-    // Celles de ses accès, puis les libres (à aucune appli) : elle les prend en s'en servant.
-    let free: Vec<String> = app_destinations(&s)
-        .into_iter()
-        .filter(|d| d["heldBy"].as_array().is_some_and(|h| h.is_empty()))
-        .filter_map(|d| d["id"].as_str().map(str::to_string))
-        .filter(|id| !allowed.contains(id))
-        .collect();
-    allowed.extend(free.iter().cloned());
+    // Celles qui lui sont réservées (`free` : toujours faux, gardé pour les plugins qui le lisent).
+    let mine: Vec<String> = crate::dests::reserved_for(&s, &app).into_iter().map(|d| d.id).collect();
     let cfg = StreamsConfig::load(&s.data_dir);
-    let mut list: Vec<Value> = cfg.outputs.iter().filter(|o| o.app.is_none() && allowed.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
+    let mut list: Vec<Value> = cfg.outputs.iter().filter(|o| mine.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
     // Les sorties NDI, SDI et ST 2110.
-    list.extend(allowed.iter().filter_map(|id| hw_destination_view(&s, id)));
+    list.extend(mine.iter().filter_map(|id| hw_destination_view(&s, id)));
     for d in &mut list {
-        let free = d["id"].as_str().is_some_and(|id| free.iter().any(|f| f == id));
-        d["free"] = json!(free);
+        d["free"] = json!(false);
     }
     Ok(Json(json!({ "destinations": list })))
 }
@@ -900,7 +671,7 @@ async fn dest_start(
         }
         let _w = super::write_lock();
         let mut cfg = StreamsConfig::load(&s2.data_dir);
-        let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;
+        let o = cfg.outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| bad("no such destination"))?;
         o.source = source.clone();
         if !b.key.trim().is_empty() {
             o.key = b.key.trim().to_string();
@@ -938,7 +709,7 @@ async fn dest_stop(
         }
         let _w = super::write_lock();
         let mut cfg = StreamsConfig::load(&s2.data_dir);
-        let o = cfg.outputs.iter_mut().find(|o| o.id == id && o.app.is_none()).ok_or_else(|| bad("no such destination"))?;
+        let o = cfg.outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| bad("no such destination"))?;
         o.enabled = false;
         // Rendue : elle attend que l'appli la relance.
         o.source.clear();

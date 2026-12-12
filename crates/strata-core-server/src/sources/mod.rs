@@ -276,11 +276,12 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     for i in &streams.inputs {
         v.push(Source { enabled: i.enabled, ..plain(format!("stream-in/{}", i.id), i.name.clone(), "stream", "in", crate::streams::input_flow(&i.id)) });
     }
-    for o in streams.outputs.iter().filter(|o| o.source.trim().is_empty()) {
+    // Le flux qu'un plugin écrit pour une destination qui lui est réservée.
+    for o in streams.outputs.iter().filter(|o| !o.plugin.is_empty()) {
         v.push(plain(format!("stream-out/{}", o.id), o.name.clone(), "stream", "out", crate::streams::output_flow(&o.id)));
     }
-    for o in hw.ndi_outputs.iter().filter(|o| o.source.is_empty()) {
-        v.push(plain(format!("ndi-out/{}", o.id), o.name.clone(), "ndi", "out", o.flow()));
+    for o in hw.ndi_outputs.iter().filter(|o| !o.plugin.is_empty()) {
+        v.push(plain(format!("ndi-out/{}", o.id), o.name.clone(), "ndi", "out", crate::hardware::ndi_out::out_flow(&o.id)));
     }
     // Les sources NDI du réseau, reçues par le Core quand une appli les regarde.
     for name in ondemand::ndi_names() {

@@ -1,6 +1,7 @@
 //! Ce que le Core règle pour chaque appli (Réglages › une appli) : qui la voit, ses droits par
-//! groupe, les sources permises par groupe, la place et la limite de ses espaces de stockage, les
-//! serveurs de stockage vers lesquels elle peut envoyer. Gardé dans `<données>/app-config.json`.
+//! groupe, la place et la limite de ses espaces de stockage, les serveurs de stockage vers lesquels
+//! elle peut envoyer (onglet Stockage). Gardé dans `<données>/app-config.json`. Les destinations
+//! qu'elle alimente ne sont plus ici : chacune porte le plugin qui la réserve (`dests`).
 //!
 //! L'appli déclare ce qui existe (`[[storage]]`, `[sends]`, `[[rights]]`, `[scopes]` dans sa fiche) ;
 //! le Core en garde les réglages et les lui transmet : ses dossiers au lancement
@@ -64,7 +65,9 @@ pub struct AppConf {
     pub storage: BTreeMap<String, Space>,
     /// Les serveurs de stockage permis pour les envois.
     pub sends: Vec<String>,
-    /// Les destinations réseau du Core qu'elle peut utiliser (`[outputs]`).
+    /// Ancien : les destinations du Core qui lui étaient réservées (onglet Accès). La réservation est
+    /// maintenant portée par chaque destination ; reportée au démarrage (`dests::migrate`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
 }
 
@@ -101,35 +104,25 @@ pub fn get(data_dir: &Path, app: &str) -> AppConf {
     shared(data_dir).get(app).cloned().unwrap_or_default()
 }
 
-/// Une sortie matérielle (NDI, SDI, ST 2110) : une seule appli la pilote.
+/// Une sortie matérielle (NDI, SDI, ST 2110).
 pub fn is_hw(id: &str) -> bool {
     id.starts_with("ndi:") || id.starts_with("sdi:") || id.starts_with("2110:")
 }
 
-/// Les applis installées dont les accès comprennent cette destination du Core (`ndi:<id>`,
-/// `sdi:<carte>/<n>`, `2110:<flux>` ou l'id d'une destination réseau) : `[{id, name}]`.
+/// Le plugin à qui cette destination du Core est réservée (`ndi:<id>`, `sdi:<carte>/<n>`,
+/// `2110:<flux>` ou l'id d'un flux réseau), comme les vues l'ont toujours donné : `[{id, name}]`.
 pub fn holders(s: &crate::state::AppState, id: &str) -> Vec<Value> {
-    let confs = shared(&s.data_dir);
-    s.apps
-        .all()
-        .iter()
-        .filter(|a| a.manifest.outputs.is_some() && confs.get(&a.manifest.id).is_some_and(|c| c.outputs.iter().any(|o| o == id)))
-        .map(|a| json!({ "id": a.manifest.id, "name": a.manifest.name }))
-        .collect()
+    crate::dests::plugin_of(s, id).map(|p| json!({ "id": p, "name": s.apps.get(&p).map_or(p.clone(), |a| a.manifest.name) })).into_iter().collect()
 }
 
-/// Une destination du Core qu'aucune appli n'a dans ses accès.
-pub fn is_free(s: &crate::state::AppState, id: &str) -> bool {
-    holders(s, id).is_empty()
-}
-
-/// Une appli prend une destination libre : elle entre dans ses accès.
-pub fn claim(data_dir: &Path, app: &str, id: &str) -> Result<(), String> {
+/// Ancien : les destinations réservées dans les réglages du plugin, reportées sur les destinations
+/// (`dests::migrate`) puis retirées d'ici.
+pub fn clear_outputs(data_dir: &Path, app: &str) -> Result<(), String> {
     let mut c = get(data_dir, app);
-    if c.outputs.iter().any(|o| o == id) {
+    if c.outputs.is_empty() {
         return Ok(());
     }
-    c.outputs.push(id.to_string());
+    c.outputs.clear();
     save(data_dir, app, &c)
 }
 
@@ -517,7 +510,6 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             "spaces": spaces,
             "volumes": volumes,
             "servers": targets.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address() })).collect::<Vec<_>>(),
-            "outputs": if m.outputs.is_some() { crate::streams::api::app_destinations(&s2) } else { Vec::new() },
             "groups": s2.groups.list().iter().map(|g| json!({ "id": g.id, "name": g.name })).collect::<Vec<_>>(),
             // Les sources reçues du serveur (droits par source, réglages de type `sources`).
             "sources": crate::sources::sources(&s2).iter().filter(|x| x.way == "in" && x.enabled).map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>(),
@@ -548,13 +540,6 @@ async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             }
         }
         save(&s2.data_dir, &m.id, &b)?;
-        // Une sortie NDI, SDI ou ST 2110 réservée à l'appli : elle n'envoie plus ce qu'on y avait choisi,
-        // seule l'appli la lance.
-        for id in b.outputs.iter().filter(|o| is_hw(o) && !old.outputs.contains(o)) {
-            if let Err(e) = crate::streams::api::set_hw_destination(&s2, id, "", "") {
-                tracing::warn!("{}: cannot hand {id} over: {e}", m.id);
-            }
-        }
         tracing::info!("{}: settings changed by {who}", m.id);
         Ok(moved)
     })
@@ -612,19 +597,8 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     if m.sends.is_none() {
         b.sends.clear();
     }
-    if m.outputs.is_none() {
-        b.outputs.clear();
-    }
-    let known: Vec<String> = crate::streams::api::app_destinations(s).iter().filter_map(|o| o["id"].as_str().map(str::to_string)).collect();
-    b.outputs.retain(|id| known.contains(id));
-    b.outputs.sort();
-    b.outputs.dedup();
-    // Une sortie NDI, SDI ou ST 2110 n'est pilotée que par une appli.
-    for id in b.outputs.iter().filter(|o| is_hw(o)) {
-        if let Some(other) = holders(s, id).into_iter().find(|h| h["id"] != m.id.as_str()) {
-            return Err(format!("{id} is already reserved for {}", other["name"].as_str().unwrap_or_default()));
-        }
-    }
+    // Les destinations se réservent dans chacune (`dests`), plus ici.
+    b.outputs.clear();
     b.sends.retain(|id| targets.iter().any(|t| t.id == *id));
     b.sends.sort();
     b.sends.dedup();

@@ -53,7 +53,8 @@ export interface Card {
   id: string;
   name: string;
   modelName: string;
-  connectors: { name: string; function: Fn; source?: string; autoSince?: number | null }[];
+  /** `plugin` : le plugin à qui la sortie est réservée ; `off` : sortie coupée (noir). */
+  connectors: { name: string; function: Fn; source?: string; plugin?: string; off?: boolean; autoSince?: number | null }[];
   genlock: boolean;
   genlockOffset: number;
 }
@@ -114,8 +115,10 @@ export interface Flow {
   setAt?: number;
   /** Reçu : le nom de l'émetteur branché (la ligne `s=` de son SDP). */
   sender?: string;
-  /** Envoyé : un flux du serveur envoyé à la place de celui d'une appli (vide : l'appli). */
+  /** Envoyé : la source envoyée (avec `plugin` : ce qu'il y envoie). */
   feed?: string;
+  /** Envoyé : le plugin à qui le flux est réservé (le même pour toutes ses essences). */
+  plugin?: string;
   /** Envoyé : l'ANC du flux coupée (un flux envoyé a toujours ses 4 essences). */
   unused?: boolean;
 }
@@ -127,12 +130,12 @@ export interface NdiOutput {
   id: string;
   name: string;
   enabled: boolean;
-  /** Vide : le flux `ndi-out/<id>` qu'une appli écrit. */
+  /** La source envoyée ; avec `plugin`, ce qu'il y envoie (il la lance et l'arrête). */
   source: string;
   /** Groupes NDI, séparés par des virgules ; vide : le groupe public. */
   groups: string;
-  /** L'appli qui l'a ouverte (API des applis). */
-  app?: string;
+  /** Le plugin à qui elle est réservée. */
+  plugin?: string;
 }
 
 export interface HwConfig {
@@ -273,7 +276,7 @@ export function followHw(rev: string) {
  * d'enregistrement ; refusé, il revient à l'état d'avant et l'erreur est dite. `local` fait le même
  * changement sur la copie affichée.
  */
-export async function switchHw(kind: 'flow' | 'ndi' | 'sap' | 'nmos', id: string, on: boolean, local: (c: HwConfig) => void) {
+export async function switchHw(kind: 'flow' | 'ndi' | 'sdi' | 'sap' | 'nmos', id: string, on: boolean, local: (c: HwConfig) => void) {
   const key = id ? `${kind}:${id}` : kind;
   const { snap, edits, switching } = useHw.getState();
   if (!snap || switching[key]) return;

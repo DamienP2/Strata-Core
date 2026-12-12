@@ -1603,6 +1603,28 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-fm-ip { display: inline-flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: var(--text); white-space: nowrap; }
 .core-fm-ip .st-dot { width: 6px; height: 6px; }
 @media (max-width: 860px) { .core-fm { grid-template-columns: 1fr; } }
+/* Ce qui alimente une destination (Dest.tsx) : dans son bandeau, et « Alimentée par » dans sa fenêtre. */
+.core-lane-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.core-lane-ip, .core-fm-ip { max-width: 100%; }
+.core-lane { max-width: 320px; }
+.fx-use { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-use.free { color: var(--text-3); }
+.fx-use svg { flex: none; }
+.fx-plug-ico, .fx-plug-ico > :is(.core-logo, svg) { flex: none; width: 14px; height: 14px; border-radius: 4px; }
+.fx-feed { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.fx-feed .k { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.fx-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fx-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.fx-card .ico { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; background: var(--panel-3); flex: none; }
+.fx-card.on { border-color: var(--text-3); background: var(--panel-3); color: var(--text); }
+.fx-card:disabled { cursor: default; opacity: .45; }
+.fx-card.on:disabled { opacity: 1; }
+.fx-feed .st-dropdown { width: 100%; }
+.fx-feed .st-dd-btn { height: 32px; font-size: 13px; }
+.fx-feed .st-dd-btn:disabled { opacity: 1; }
+.fx-lock { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 12.5px; color: var(--text); }
+.fx-lock svg { color: var(--text-3); }
+.fx-lock .st-dot { margin-left: auto; }
 
 /* ---------- Droits et accès d'une appli : l'accès à côté du nom du groupe, des tableaux ---------- */
 .acc-group .st-switch { flex: none; }
