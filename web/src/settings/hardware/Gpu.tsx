@@ -1,13 +1,15 @@
 // Réglages › Matériel › GPU : chaque GPU (NVIDIA, Intel, AMD), sa charge sur 60 s, qui y travaille
 // (les tâches du Core, les plugins), ce qu'il encode et décode ; son rôle et la répartition du travail
 // du Core entre les GPU. Rôle et répartition s'appliquent aussitôt (un état, pas un formulaire).
-// Les plugins lisent les mêmes informations (`/api/hardware/shared`) pour choisir leur GPU.
-import { useState } from 'react';
-import { Cast, Cpu, Gpu as GpuIcon, RefreshCw } from 'lucide-react';
-import { Empty, Segmented, formatBytes, t, toast } from '@strata/ui';
+// Les plugins demandent leur GPU au Core (un bail temps réel, ou un travail de la file d'attente) :
+// l'onglet « File d'attente » montre ces travaux, leur ordre, leur avancement, et les règle.
+import { useRef, useState } from 'react';
+import { ArrowUp, Cast, Cpu, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, X } from 'lucide-react';
+import { Empty, Segmented, formatBytes, locale, t, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
+import { useRememberedTab } from '../../remember';
 import { useResource } from '../../resource';
 import { PageHero } from '../PageHero';
 
@@ -37,7 +39,7 @@ interface ProcUse {
   memory: number;
 }
 
-type Work = 'encode' | 'decode';
+type Work = 'encode' | 'decode' | 'render';
 type Role = 'all' | 'encode' | 'decode' | 'off';
 type Mode = 'balance' | 'first';
 
@@ -79,9 +81,33 @@ interface GpuView extends Gpu {
   fallbacks: number;
 }
 
+/** Un travail de la file d'attente (un plugin l'y a déposé). */
+interface Job {
+  id: string;
+  app: string;
+  appName: string;
+  appIcon?: string | null;
+  name: string;
+  task?: string | null;
+  work: Work;
+  codec?: string | null;
+  format?: string | null;
+  state: 'queued' | 'running' | 'paused';
+  /** Mis en pause depuis la page. */
+  held: boolean;
+  gpu?: string | null;
+  card?: string | null;
+  progress?: number | null;
+  speed?: number | null;
+  eta?: number | null;
+}
+
 interface GpusData {
   gpus: GpuView[];
   mode: Mode;
+  reserve: number;
+  perCard: number;
+  queue: Job[];
 }
 
 const VENDOR: Record<Gpu['vendor'], string> = { nvidia: 'NVIDIA', intel: 'Intel', amd: 'AMD', other: '—' };
@@ -89,6 +115,7 @@ const API: Record<string, string> = { nvenc: 'NVENC / NVDEC', vaapi: 'VA-API' };
 const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1', vp9: 'VP9', jpeg: 'JPEG', mpeg2video: 'MPEG-2' };
 const codec = (c: string) => CODEC[c] ?? c.toUpperCase();
 const KIND: Record<string, string> = { output: 'IP stream', input: 'Source', relay: 'Relay' };
+const WORK: Record<Work, string> = { encode: 'Encoding', decode: 'Decoding', render: 'Rendering' };
 const pct = (v?: number | null) => (v == null ? '—' : `${Math.round(v)} %`);
 
 /** La courbe des 60 dernières secondes (0 → `max`). */
@@ -136,7 +163,7 @@ function Who({ c }: { c: Consumer }) {
   );
 }
 
-function GpuCard({ g, role, busy, onRole }: { g: GpuView; role: Role; busy: boolean; onRole: (r: Role) => void }) {
+function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy: boolean; jobs: number; onRole: (r: Role) => void }) {
   const u = g.usage;
   const h = g.history;
   const off = role === 'off';
@@ -211,7 +238,7 @@ function GpuCard({ g, role, busy, onRole }: { g: GpuView; role: Role; busy: bool
                       <span className="core-gpu-task">
                         {c.work.map((w) => (
                           <span key={w} className="core-gpu-tag">
-                            {t(w === 'encode' ? 'Encoding' : 'Decoding')}
+                            {t(WORK[w])}
                           </span>
                         ))}
                         {[c.codec ? codec(c.codec) : null, c.format, c.kbps ? `${(c.kbps / 1000).toLocaleString()} Mb/s` : null].filter(Boolean).join(' · ')}
@@ -275,12 +302,233 @@ function GpuCard({ g, role, busy, onRole }: { g: GpuView; role: Role; busy: bool
             {g.nvencLimit != null && ` / ${g.nvencLimit === 0 ? t('unlimited') : g.nvencLimit}`}
           </span>
         )}
+        <span>
+          {t('queue|Queue')} <b>{jobs}</b> {t('queue|running')}
+        </span>
         <span className="st-spacer" />
         <span>
           {t('CPU fallback')} <b>{g.fallbacks}</b>
         </span>
       </div>
     </section>
+  );
+}
+
+/** `1:05`, `1:02:03`. */
+function clock(s: number) {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(Math.floor(s % 60)).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+const STATE: Record<Job['state'], [string, string]> = { running: ['run', 'job|Running'], paused: ['pause', 'Paused'], queued: ['', 'Waiting'] };
+
+/** La file d'attente : ses réglages (appliqués aussitôt), les travaux en cours puis en attente. */
+function Queue({ data, reload }: { data: GpusData; reload: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  // Les réglages en cours d'envoi (la réserve suit le curseur, envoyée quand il s'arrête).
+  const [draft, setDraft] = useState<{ reserve?: number; perCard?: number }>({});
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [drag, setDrag] = useState<string | null>(null);
+  const jobs = data.queue;
+  const act = jobs.filter((j) => j.state !== 'queued');
+  const wait = jobs.filter((j) => j.state === 'queued');
+  const reserve = draft.reserve ?? data.reserve;
+  const perCard = draft.perCard ?? data.perCard;
+  const put = async (body: { reserve?: number; perCard?: number }) => {
+    try {
+      await api('PUT', '/api/hardware/gpus/settings', body);
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setDraft((d) => ({ reserve: body.reserve !== undefined ? undefined : d.reserve, perCard: body.perCard !== undefined ? undefined : d.perCard }));
+    }
+  };
+  const order = async (id: string, action: string, to?: number) => {
+    setBusy((b) => ({ ...b, [id]: true }));
+    try {
+      await api('POST', `/api/hardware/gpus/queue/${encodeURIComponent(id)}`, { action, to });
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setBusy((b) => {
+        const n = { ...b };
+        delete n[id];
+        return n;
+      });
+    }
+  };
+  const num = (v: number) => v.toLocaleString(locale(), { maximumFractionDigits: 1 });
+  const row = (j: Job, i?: number) => {
+    const Icon = appIcon(j.appIcon ?? '');
+    const [cls, label] = STATE[j.state];
+    const what = j.task || [t(WORK[j.work]), j.codec ? codec(j.codec) : null, j.format].filter(Boolean).join(' · ');
+    const card = j.card ?? (j.state === 'queued' ? t('Auto') : t('Processor'));
+    const waiting = j.state === 'queued';
+    return (
+      <tr
+        key={j.id}
+        draggable={waiting}
+        className={drag === j.id ? 'drag' : undefined}
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = 'move';
+          setDrag(j.id);
+        }}
+        onDragEnd={() => setDrag(null)}
+        onDragOver={(e) => waiting && drag && e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (drag && drag !== j.id && i !== undefined) void order(drag, 'move', i - 1);
+          setDrag(null);
+        }}
+      >
+        <td className="h">{waiting && <GripVertical size={14} />}</td>
+        <td>
+          <div className="core-gpu-who">
+            <span className="ic">
+              <Icon size={14} />
+            </span>
+            <div>
+              {j.name}
+              <small>{plainName(j.appName)}</small>
+            </div>
+          </div>
+        </td>
+        <td>
+          <span className="core-gpu-task">{what}</span>
+        </td>
+        <td>{card}</td>
+        <td>
+          {waiting ? (
+            <span className="st-muted">#{i}</span>
+          ) : (
+            <div className="core-gpq-prog">
+              <span className="core-gpu-bar">
+                <i style={{ width: `${Math.max(0, Math.min(100, j.progress ?? 0))}%` }} />
+              </span>
+              <small>
+                {[
+                  j.progress != null ? `${Math.round(j.progress)} %` : '—',
+                  j.state === 'running' && j.speed != null ? `×${num(j.speed)}` : '—',
+                  j.state === 'running' && j.eta != null ? clock(j.eta) : '—',
+                ].join(' · ')}
+              </small>
+            </div>
+          )}
+        </td>
+        <td>
+          <span className={`core-gpq-st ${cls}`}>
+            <i />
+            {t(label)}
+          </span>
+        </td>
+        <td>
+          <div className="core-gpq-acts">
+            {waiting ? (
+              <button type="button" className="st-icon-btn ghost" title={t('Move up')} aria-label={t('Move up')} disabled={busy[j.id] || i === 1} onClick={() => void order(j.id, 'up')}>
+                <ArrowUp size={14} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="st-icon-btn ghost"
+                title={t(j.held ? 'Resume' : 'Pause')}
+                aria-label={t(j.held ? 'Resume' : 'Pause')}
+                disabled={busy[j.id]}
+                onClick={() => void order(j.id, j.held ? 'resume' : 'pause')}
+              >
+                {j.held ? <Play size={14} /> : <Pause size={14} />}
+              </button>
+            )}
+            <button type="button" className="st-icon-btn ghost" title={t('Cancel')} aria-label={t('Cancel')} disabled={busy[j.id]} onClick={() => void order(j.id, 'cancel')}>
+              <X size={14} />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+  return (
+    <>
+      <div className="core-gpq-bar">
+        <label>
+          {t('Real-time reserve')}
+          <input
+            type="range"
+            min={0}
+            max={80}
+            step={5}
+            value={reserve}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setDraft((d) => ({ ...d, reserve: v }));
+              clearTimeout(timer.current);
+              timer.current = setTimeout(() => void put({ reserve: v }), 400);
+            }}
+          />
+          <b>{reserve} %</b>
+        </label>
+        <label>
+          {t('At once per card')}
+          <input
+            className="st-input"
+            type="number"
+            min={1}
+            max={8}
+            value={perCard}
+            onChange={(e) => {
+              const v = Math.round(Number(e.target.value));
+              if (!(v >= 1 && v <= 8)) return;
+              setDraft((d) => ({ ...d, perCard: v }));
+              void put({ perCard: v });
+            }}
+          />
+        </label>
+      </div>
+      <div className="core-gpq">
+        <table className="core-gpu-t core-gpq-t">
+          <thead>
+            <tr>
+              <th />
+              <th>{t('Job')}</th>
+              <th>{t('Task')}</th>
+              <th>{t('Card')}</th>
+              <th>{t('Progress')}</th>
+              <th>{t('State')}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {act.length > 0 && (
+              <tr className="core-gpq-grp">
+                <td colSpan={7}>
+                  {t('job|Running')} · {act.length}
+                </td>
+              </tr>
+            )}
+            {act.map((j) => row(j))}
+            {wait.length > 0 && (
+              <tr className="core-gpq-grp">
+                <td colSpan={7}>
+                  {t('Waiting')} · {wait.length}
+                </td>
+              </tr>
+            )}
+            {wait.map((j, i) => row(j, i + 1))}
+            {jobs.length === 0 && (
+              <tr>
+                <td colSpan={7} className="core-gpu-empty">
+                  {t('Empty')}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -291,6 +539,8 @@ export function GpuPage() {
   const [sent, setSent] = useState<{ mode?: Mode; roles: Record<string, Role> }>({ roles: {} });
   const data = res.data;
   const gpus = data?.gpus ?? null;
+  const [tab, setTab] = useRememberedTab<'cards' | 'queue'>('gpu', 'cards', ['cards', 'queue']);
+  const jobs = data?.queue ?? [];
   const mode = sent.mode ?? data?.mode ?? 'balance';
   const put = async (body: { mode?: Mode; roles?: Record<string, Role> }) => {
     setSent((s) => ({ mode: body.mode ?? s.mode, roles: { ...s.roles, ...body.roles } }));
@@ -338,9 +588,33 @@ export function GpuPage() {
           <Empty icon={GpuIcon} text={t('No GPU: the apps encode and render with the processors.')} />
         </div>
       )}
-      {gpus?.map((g) => (
-        <GpuCard key={g.pci} g={g} role={sent.roles[g.pci] ?? g.role} busy={g.pci in sent.roles} onRole={(r) => void put({ roles: { [g.pci]: r } })} />
-      ))}
+      {tab === 'cards' &&
+        gpus?.map((g) => (
+          <GpuCard
+            key={g.pci}
+            g={g}
+            role={sent.roles[g.pci] ?? g.role}
+            busy={g.pci in sent.roles}
+            jobs={jobs.filter((j) => j.state === 'running' && j.gpu === g.pci).length}
+            onRole={(r) => void put({ roles: { [g.pci]: r } })}
+          />
+        ))}
+      {tab === 'queue' && data && <Queue data={data} reload={res.reload} />}
+      {gpus && gpus.length > 0 && (
+        <nav className="core-bottom-tabs" aria-label="GPU">
+          {(
+            [
+              ['cards', t('Cards'), gpus.length],
+              ['queue', t('Queue'), jobs.length],
+            ] as const
+          ).map(([id, label, n]) => (
+            <button key={id} type="button" className={tab === id ? 'on' : undefined} aria-pressed={tab === id} onClick={() => setTab(id)}>
+              {label}
+              <small>{n}</small>
+            </button>
+          ))}
+        </nav>
+      )}
     </>
   );
 }

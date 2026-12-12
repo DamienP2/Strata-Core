@@ -6,7 +6,11 @@
 //! Chaque tâche du Core (une sortie réseau qui encode, une entrée qui décode, un relais) prend un
 //! GPU au départ de son ffmpeg et le rend à l'arrêt : équilibrée, celui qui travaille le moins (son
 //! encodeur ou son décodeur mesuré, et les tâches que le Core y a déjà mises) ; première carte, la
-//! première NVIDIA, sinon la première VA-API. Un GPU qui refuse : le processeur, compté.
+//! première NVIDIA, sinon la première VA-API. Un GPU qui refuse : le processeur, compté. Une
+//! carte pleine (son moteur à 95 %, ses sessions NVENC prises) n'est pas choisie.
+//!
+//! Les plugins demandent leur GPU de la même façon (`gpu_queue` : baux temps réel et file
+//! d'attente des travaux qui ne le sont pas).
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -34,6 +38,27 @@ use crate::{
 pub enum Work {
     Encode,
     Decode,
+    /// Le rendu (3D, calcul) : le GPU lui-même, sur une carte au rôle « tout ».
+    Render,
+}
+
+impl Work {
+    /// Ce qu'il prend d'une carte : son encodeur, son décodeur, ou le GPU (rendu).
+    pub fn of(self, u: &gpu::Usage) -> f32 {
+        match self {
+            Work::Encode => u.encoder,
+            Work::Decode => u.decoder,
+            Work::Render => u.gpu,
+        }
+    }
+
+    pub fn of_proc(self, u: &ProcUse) -> f32 {
+        match self {
+            Work::Encode => u.encoder,
+            Work::Decode => u.decoder,
+            Work::Render => u.gpu,
+        }
+    }
 }
 
 pub const ROLES: [&str; 4] = ["all", "encode", "decode", "off"];
@@ -46,11 +71,16 @@ pub struct Settings {
     pub mode: String,
     /// Le rôle de chaque GPU (par son pci) : `encode`, `decode`, `off` ; absent : `all`.
     pub roles: BTreeMap<String, String>,
+    /// La réserve temps réel (%, 0 à 80) de l'encodeur et du décodeur : les travaux de la file
+    /// d'attente n'ont que le reste.
+    pub reserve: u8,
+    /// Les travaux de la file en cours en même temps sur une carte (1 à 8).
+    pub per_card: u8,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mode: "balance".into(), roles: BTreeMap::new() }
+        Settings { mode: "balance".into(), roles: BTreeMap::new(), reserve: 30, per_card: 2 }
     }
 }
 
@@ -64,7 +94,8 @@ impl Settings {
             "off" => false,
             "encode" => work == Work::Encode,
             "decode" => work == Work::Decode,
-            _ => true,
+            "all" => true,
+            _ => false,
         }
     }
 
@@ -74,6 +105,12 @@ impl Settings {
         }
         if let Some((_, r)) = self.roles.iter().find(|(_, r)| !ROLES.contains(&r.as_str())) {
             return Err(format!("{r} is not a role (all, encode, decode, off)"));
+        }
+        if self.reserve > 80 {
+            return Err("reserve: 0 to 80 %".into());
+        }
+        if !(1..=8).contains(&self.per_card) {
+            return Err("perCard: 1 to 8".into());
         }
         self.roles.retain(|_, r| r != "all");
         Ok(())
@@ -146,6 +183,8 @@ pub fn fallbacks(pci: &str) -> u64 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pick {
     pub pci: String,
+    /// Son nom (`NVIDIA RTX A4000`).
+    pub name: String,
     /// `nvenc` (NVENC/NVDEC) ou `vaapi`.
     pub api: &'static str,
     /// NVIDIA : son numéro (`-gpu`, `-hwaccel_device`).
@@ -205,36 +244,55 @@ impl Drop for Lease {
     }
 }
 
-/// Ce que pèse un GPU pour ce travail : son encodeur ou son décodeur mesuré (%), et les tâches du
-/// Core déjà dessus (une tâche qui démarre n'est pas encore mesurée).
-fn load(g: &Gpu, work: Work, tasks: &[Task]) -> f32 {
-    let live = g.usage.as_ref().map_or(0.0, |u| if work == Work::Encode { u.encoder } else { u.decoder });
-    let mine = tasks.iter().filter(|t| t.pci == g.pci).map(|t| if t.work == work { 10.0 } else { 3.0 }).sum::<f32>();
+/// Ce que pèse un GPU pour ce travail : son encodeur, son décodeur ou le GPU mesuré (%), et le
+/// travail déjà mis dessus (`placed` : pci et travail ; ce qui démarre n'est pas encore mesuré).
+fn load(g: &Gpu, work: Work, placed: &[(String, Work)]) -> f32 {
+    let live = g.usage.as_ref().map_or(0.0, |u| work.of(u));
+    let mine = placed.iter().filter(|(pci, _)| *pci == g.pci).map(|(_, w)| if *w == work { 10.0 } else { 3.0 }).sum::<f32>();
     live + mine
 }
 
-/// Le GPU pour ce travail : prêt, son rôle le permet, il sait ce codec (`None` : n'importe lequel)
-/// par cette interface (`None` : n'importe laquelle) ; selon la répartition.
-pub fn choose(gpus: &[Gpu], s: &Settings, work: Work, codec: Option<&str>, api: Option<&str>, tasks: &[Task]) -> Option<Pick> {
-    let ok = |g: &&Gpu| {
-        let list = if work == Work::Encode { &g.encode } else { &g.decode };
-        g.ready
-            && g.api.is_some()
-            && api.is_none_or(|a| g.api == Some(a))
-            && s.allows(&g.pci, work)
-            && !list.is_empty()
-            && codec.is_none_or(|c| list.iter().any(|x| x == c))
+/// Une carte pleine pour ce travail : son moteur à 95 %, ou ses sessions NVENC toutes prises.
+fn full(g: &Gpu, work: Work) -> bool {
+    let Some(u) = &g.usage else { return false };
+    work.of(u) >= 95.0 || (work == Work::Encode && matches!((g.nvenc_limit, u.sessions), (Some(l), Some(n)) if l > 0 && n >= l))
+}
+
+/// Ce GPU sait faire ce travail, et son rôle le permet (qu'il ait de la place ou non).
+pub fn capable(g: &Gpu, s: &Settings, work: Work, codec: Option<&str>, api: Option<&str>) -> bool {
+    let list = match work {
+        Work::Encode => &g.encode,
+        Work::Decode => &g.decode,
+        Work::Render => return g.ready && g.api.is_some() && api.is_none_or(|a| g.api == Some(a)) && s.allows(&g.pci, work),
     };
+    g.ready
+        && g.api.is_some()
+        && api.is_none_or(|a| g.api == Some(a))
+        && s.allows(&g.pci, work)
+        && !list.is_empty()
+        && codec.is_none_or(|c| list.iter().any(|x| x == c))
+}
+
+/// Les tâches du Core, comme travail placé.
+pub fn placed(tasks: &[Task]) -> Vec<(String, Work)> {
+    tasks.iter().map(|t| (t.pci.clone(), t.work)).collect()
+}
+
+/// Le GPU pour ce travail : prêt, son rôle le permet, il sait ce codec (`None` : n'importe lequel)
+/// par cette interface (`None` : n'importe laquelle), il n'est pas plein ; selon la répartition.
+pub fn choose(gpus: &[Gpu], s: &Settings, work: Work, codec: Option<&str>, api: Option<&str>, placed: &[(String, Work)]) -> Option<Pick> {
+    let ok = |g: &&Gpu| capable(g, s, work, codec, api) && !full(g, work);
     // NVIDIA d'abord à charge égale (comme avant : la première NVIDIA, sinon la première VA-API).
     let rank = |g: &Gpu| (g.api != Some("nvenc"), g.pci.clone());
     let g = if s.mode == "first" {
         gpus.iter().filter(ok).min_by_key(|g| rank(g))
     } else {
-        gpus.iter().filter(ok).min_by(|a, b| load(a, work, tasks).total_cmp(&load(b, work, tasks)).then_with(|| rank(a).cmp(&rank(b))))
+        gpus.iter().filter(ok).min_by(|a, b| load(a, work, placed).total_cmp(&load(b, work, placed)).then_with(|| rank(a).cmp(&rank(b))))
     }?;
     let api = g.api?;
     Some(Pick {
         pci: g.pci.clone(),
+        name: g.name.clone(),
         api,
         index: if api == "nvenc" { g.index } else { None },
         node: if api == "vaapi" { Some(g.render_node.clone().unwrap_or_else(|| "/dev/dri/renderD128".into())) } else { None },
@@ -243,12 +301,16 @@ pub fn choose(gpus: &[Gpu], s: &Settings, work: Work, codec: Option<&str>, api: 
 
 /// Un GPU pour une tâche du Core (`kind`, `name` : ce qu'elle est, pour la page), inscrite dessus
 /// tant que le `Lease` est tenu. None : aucun GPU ne le fait (le processeur).
+/// Temps réel : les travaux de la file d'attente sur une carte lui laissent la place (mis en pause).
 pub fn lease(work: Work, codec: Option<&str>, api: Option<&str>, kind: &'static str, name: &str) -> Option<Lease> {
     // Lus avant le verrou des tâches (les GPU simulés les comptent).
     let gpus = gpu::detect();
+    let procs = gpu::processes();
     let s = settings();
     let mut tasks = TASKS.lock().unwrap_or_else(|p| p.into_inner());
-    let pick = choose(&gpus, &s, work, codec, api, &tasks)?;
+    let (gpus, mut placed) = super::gpu_queue::realtime_view(gpus, &procs);
+    placed.extend(self::placed(&tasks));
+    let pick = choose(&gpus, &s, work, codec, api, &placed)?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     tasks.push(Task {
         id,
@@ -262,6 +324,8 @@ pub fn lease(work: Work, codec: Option<&str>, api: Option<&str>, kind: &'static 
         pids: Vec::new(),
         stale: false,
     });
+    drop(tasks);
+    super::gpu_queue::tick();
     Some(Lease { id, pick })
 }
 
@@ -313,10 +377,17 @@ fn opened(pids: impl Iterator<Item = u32>, node: &str) -> Vec<u32> {
     .collect()
 }
 
-/// Qui travaille sur ce GPU : les tâches du Core (leur ffmpeg mesuré), puis les autres processus
-/// mesurés (`procs`, NVIDIA) ou qui ont son nœud ouvert (`opened`, VA-API), regroupés par appli et
-/// tâche.
-pub fn consumers(g: &Gpu, tasks: &[Task], procs: Option<&HashMap<u32, ProcUse>>, opened: &[u32], owners: &HashMap<u32, Owner>) -> Vec<Consumer> {
+/// Qui travaille sur ce GPU : les tâches du Core (leur ffmpeg mesuré), les baux des plugins (leurs
+/// processus mesurés, s'ils les ont donnés), puis les autres processus mesurés (`procs`, NVIDIA) ou
+/// qui ont son nœud ouvert (`opened`, VA-API), regroupés par appli et tâche.
+pub fn consumers(
+    g: &Gpu,
+    tasks: &[Task],
+    leases: &[super::gpu_queue::Lease],
+    procs: Option<&HashMap<u32, ProcUse>>,
+    opened: &[u32],
+    owners: &HashMap<u32, Owner>,
+) -> Vec<Consumer> {
     let mut out: Vec<Consumer> = Vec::new();
     let mut mine: Vec<u32> = Vec::new();
     let order = |k: &str| ["output", "input", "relay"].iter().position(|x| *x == k).unwrap_or(3);
@@ -335,6 +406,22 @@ pub fn consumers(g: &Gpu, tasks: &[Task], procs: Option<&HashMap<u32, ProcUse>>,
             usage: procs.map(|m| {
                 let mut u = ProcUse::default();
                 t.pids.iter().filter_map(|p| m.get(p)).for_each(|x| u.add(x));
+                u
+            }),
+            ..Consumer::default()
+        });
+    }
+    for l in leases.iter().filter(|l| l.on(&g.pci)) {
+        mine.extend(&l.pids);
+        out.push(Consumer {
+            app: l.app.clone(),
+            name: l.name.clone(),
+            work: vec![l.work],
+            codec: l.codec.clone(),
+            format: l.format.clone(),
+            usage: procs.filter(|_| !l.pids.is_empty()).map(|m| {
+                let mut u = ProcUse::default();
+                l.pids.iter().filter_map(|p| m.get(p)).for_each(|x| u.add(x));
                 u
             }),
             ..Consumer::default()
@@ -434,6 +521,7 @@ pub fn view(s: &crate::state::AppState) -> Value {
     let gpus = gpu::detect();
     let settings = settings();
     let tasks = tasks();
+    let leases = super::gpu_queue::list();
     let procs = gpu::processes();
     let owners = crate::resources::owners();
     let names: HashMap<String, (String, String)> =
@@ -450,7 +538,7 @@ pub fn view(s: &crate::state::AppState) -> Value {
                 (Some(node), false) => opened(owners.keys().copied().filter(|p| *p != me), node),
                 _ => Vec::new(),
             };
-            let mut who = consumers(g, &tasks, if measured { Some(procs.get(&g.pci).unwrap_or(&none)) } else { None }, &open, &owners);
+            let mut who = consumers(g, &tasks, &leases, if measured { Some(procs.get(&g.pci).unwrap_or(&none)) } else { None }, &open, &owners);
             if fake && settings.role(&g.pci) != "off" {
                 who.extend(fake_consumers(g, !gpus[..i].iter().any(|x| x.vendor == g.vendor)));
             }
@@ -469,7 +557,8 @@ pub fn view(s: &crate::state::AppState) -> Value {
             v
         })
         .collect();
-    json!({ "gpus": list, "mode": settings.mode })
+    let queue = super::gpu_queue::page(&leases, &names);
+    json!({ "gpus": list, "mode": settings.mode, "reserve": settings.reserve, "perCard": settings.per_card, "queue": queue })
 }
 
 // ---------- L'API ----------
@@ -489,6 +578,8 @@ pub async fn get_settings(CurrentUser(me): CurrentUser) -> ApiResult<Json<Settin
 #[serde(rename_all = "camelCase")]
 pub struct Patch {
     mode: Option<String>,
+    reserve: Option<u8>,
+    per_card: Option<u8>,
     /// Les rôles changés (les autres restent).
     #[serde(default)]
     roles: BTreeMap<String, String>,
@@ -505,16 +596,23 @@ pub async fn put_settings(State(s): State<Shared>, CurrentUser(me): CurrentUser,
         if let Some(m) = b.mode {
             next.mode = m;
         }
+        if let Some(r) = b.reserve {
+            next.reserve = r;
+        }
+        if let Some(n) = b.per_card {
+            next.per_card = n;
+        }
         next.roles.extend(b.roles);
         next.check().map_err(bad)?;
         strata_core::files::write_json(&path(&data_dir), &next, false).map_err(|e| bad(format!("cannot save the GPU settings: {e}")))?;
         *g = Some(next.clone());
         drop(g);
         revise(&next);
+        super::gpu_queue::tick();
         Ok::<_, (axum::http::StatusCode, String)>(next)
     })
     .await??;
-    tracing::info!("GPU: {} by {} ({:?})", saved.mode, me.username, saved.roles);
+    tracing::info!("GPU: {} by {} ({:?}, reserve {} %, {} per card)", saved.mode, me.username, saved.roles, saved.reserve, saved.per_card);
     Ok(Json(saved))
 }
 
@@ -556,7 +654,7 @@ mod tests {
     fn the_least_loaded_or_the_first_card() {
         let gpus = vec![g("0000:00:02.0", "vaapi", 0.0, 0.0), g("0000:3b:00.0", "nvenc", 40.0, 5.0), g("0000:5e:00.0", "nvenc", 10.0, 50.0)];
         let mut s = Settings::default();
-        let pick = |s: &Settings, w: Work, t: &[Task]| choose(&gpus, s, w, Some("h264"), None, t).map(|p| p.pci);
+        let pick = |s: &Settings, w: Work, t: &[Task]| choose(&gpus, s, w, Some("h264"), None, &placed(t)).map(|p| p.pci);
         // Équilibrée : l'Intel ne fait rien.
         assert_eq!(pick(&s, Work::Encode, &[]).as_deref(), Some("0000:00:02.0"));
         // Avec deux tâches du Core dessus (20) : la NVIDIA la moins chargée (10).
@@ -613,7 +711,7 @@ mod tests {
         let tasks = [task("0000:3b:00.0", Work::Encode, 10)];
         let procs: HashMap<u32, ProcUse> = [(10, ProcUse { encoder: 20.0, ..Default::default() }), (11, ProcUse { decoder: 5.0, ..Default::default() })].into();
         let owners: HashMap<u32, Owner> = [(11, Owner { app: "livecut".into(), task: Some("Montage 1".into()), program: "ffmpeg".into() })].into();
-        let c = consumers(&gpu, &tasks, Some(&procs), &[], &owners);
+        let c = consumers(&gpu, &tasks, &[], Some(&procs), &[], &owners);
         assert_eq!(c.len(), 2);
         assert_eq!((c[0].app.as_str(), c[0].usage.unwrap().encoder), ("core", 20.0));
         assert_eq!((c[1].app.as_str(), c[1].name.as_str(), c[1].work.as_slice()), ("livecut", "Montage 1", &[Work::Decode][..]));
