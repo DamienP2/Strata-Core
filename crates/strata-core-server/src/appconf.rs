@@ -453,6 +453,9 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         "guard": crate::appguard::status(s),
         // Les profils de fichiers (Production › Profils), avec leur extension et leurs arguments ffmpeg.
         "profiles": crate::profiles::for_apps(&s.data_dir),
+        // Son contrôle et son API (`[control]`, `[api]` de sa fiche) : la clé, chaque protocole, les
+        // périphériques qui lui sont donnés. Absent : elle n'en déclare pas.
+        "control": crate::control::runtime(s, m),
     })
 }
 

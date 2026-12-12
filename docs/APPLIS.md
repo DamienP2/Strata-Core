@@ -877,8 +877,10 @@ l'appli, le lien « Réglages » (administrateurs seulement) renvoie à `<Core>/
 sources, destinations, disques, serveurs de stockage, garde-fou des ressources), l'appli ne le refait
 pas : elle le **déclare** dans sa fiche, le Core le règle et le lui transmet.
 
-Le menu d'une appli dans le Core : **Vue d'ensemble**, **Droits**, **Accès**, **Stockage** (si elle
-déclare des espaces ou des envois), puis **ses sections à elle** (qu'elle décrit).
+Les onglets d'une appli dans le Core : **Aperçu**, **Droits**, **Accès** et **Stockage** (si elle
+déclare des destinations, des espaces ou des envois), **Réglages** (les cartes de ses sections faites
+de champs, une seule barre d'enregistrement), un onglet par section qui est un éditeur (`page`),
+puis **Contrôle** et **API** (si elle les déclare, voir plus bas).
 
 ### Accès et droits : `[[rights]]`, `[scopes]`
 
@@ -1064,6 +1066,123 @@ réglages elle-même ; le Core ne les enregistre pas.
 
 Quand le Core change ce qu'il règle pour l'appli (droits, places, limites, envois), il appelle
 `POST <port>/strata/changed` : l'appli relit `/api/apps/<id>/runtime`.
+
+### Le contrôle et l'API : `[control]`, `[api]`
+
+Une appli qu'on pilote de l'extérieur (surfaces de contrôle, automates, scripts) déclare ce qu'elle
+sait faire ; le Core en fait les onglets **Contrôle** (interfaces : USB, MIDI, GPI, réseau) et **API**
+(connexion, commandes, retours d'état), les mêmes pour toutes. Le Core **garde les réglages** et les
+lui donne ; **l'appli écoute elle-même** ses ports, vérifie la clé et ouvre ses périphériques.
+
+```toml
+[control]
+osc = 9000                    # elle écoute OSC (UDP) : son port par défaut
+tcp = 9001                    # elle écoute un protocole texte (TCP) : son port par défaut
+devices = ["midi"]            # les périphériques qu'elle sait ouvrir : usb (HID), midi, gpi
+
+[api]
+http = "/api/v1"              # le début de ses chemins HTTP (relayés par le Core : dans [relay] public)
+events = "/api/v1/events"     # son WebSocket de retours d'état
+state = "/strata/api/state"   # son état vivant, lu par le Core (voir plus bas)
+
+[[api.commands]]
+id = "take"                   # minuscules, chiffres, . - _
+group = "Antenne"             # le groupe où elle est rangée à l'écran
+name = "Prendre"
+description = "Passe à l'antenne un élément du conducteur."
+http = "POST /{channel}/take/{item}"   # verbe (GET, POST, PUT, PATCH, DELETE, WS) et chemin, après [api] http
+osc = "/livecut/{channel}/take/{item}" # l'adresse, puis ses arguments s'il y en a
+tcp = "{channel} take {item}"          # la ligne du protocole texte
+body = '{"value": "{value}"}'          # le corps HTTP, s'il y en a un
+response = '{"ok": true}'              # un exemple de réponse
+params = [
+  { id = "channel", name = "Canal", choices = "channel", example = "main" },
+  { id = "item", name = "Élément", type = "text", description = "id, nom ou position", example = "1" },
+]
+
+[[api.vars]]
+id = "{channel}_onair"        # une instance par canal (son état vivant les donne)
+name = "À l'antenne"
+osc = "/livecut/state/{channel}/onair" # envoyée à chaque changement (retours OSC)
+```
+
+- Chaque `{nom}` d'une adresse est un de ses `params` (`type` : `text`, `number`, `bool` ;
+  `optional` ; `choices` : une liste de son état vivant où choisir la valeur d'une touche ;
+  `example` : la valeur des exemples). Une commande a au moins `http`, `osc` ou `tcp`.
+- Le Core ne déclare rien à sa place : il ne montre que ce que l'appli fait vraiment.
+- Contrôle n'apparaît qu'avec `osc`, `tcp` ou `devices` ; API qu'avec `[api]`.
+
+**Ce que le Core garde et lui donne** (`<données>/app-control.json`, la clé dans
+`<données>/app-keys.json`), dans `GET /api/apps/<id>/runtime`, relu après `POST /strata/changed` :
+
+```json
+"control": {
+  "enabled": true,
+  "key": "sk_3f…",
+  "protocols": {
+    "http": {"enabled": true, "port": 0, "allow": [], "feedback": "", "key": true},
+    "ws":   {"enabled": true, "port": 0, "allow": [], "feedback": "", "key": true},
+    "osc":  {"enabled": true, "port": 8000, "allow": ["10.0.0.0/24"], "feedback": "10.0.0.31:12321", "key": true},
+    "tcp":  {"enabled": false, "port": 9001, "allow": [], "feedback": "", "key": true}
+  },
+  "devices": [{"id": "midi:mini:0", "kind": "midi", "name": "Mini", "path": "/dev/snd/midiC1D0",
+               "keys": {"0": {"command": "take", "params": {"channel": "main", "item": "1"}}}}]
+}
+```
+
+- `enabled` : l'API entière. Éteinte : l'appli n'écoute plus OSC ni TCP et refuse ses requêtes
+  HTTP et WebSocket (`403`), sauf celles d'une personne connectée au Core (ses propres pages).
+- Par protocole : `enabled` (éteint : pas d'écoute, ou `403`), `port` (OSC, TCP ; HTTP et WebSocket
+  passent par le Core, sur ses ports), `allow` (adresses ou réseaux `10.0.0.0/24` ; vide : toutes ;
+  en HTTP, l'adresse est la dernière de `X-Forwarded-For`, posé par le Core), `feedback` (OSC : où
+  envoyer les retours, `hôte:port`), `key` (HTTP, WebSocket : la clé exigée).
+- **La clé** : `sk_` et 40 caractères, une par appli, faite par le Core (*Nouvelle clé* la remplace,
+  l'ancienne ne vaut plus aussitôt). L'appli la vérifie : `Authorization: Bearer <clé>` (ou
+  `?key=<clé>` pour un WebSocket). Le relais du Core la laisse passer telle quelle. Sans `key`,
+  les adresses permises entrent sans clé.
+- **Retours OSC** : à chaque changement d'une variable, un message à son adresse `osc`, avec sa
+  valeur en argument (une chaîne), vers `feedback`.
+- `devices` : les périphériques donnés à l'appli et allumés, avec leur fichier (`path`, absent s'il
+  n'est pas branché) et ce que fait chaque touche (numérotées à partir de 0 : une note MIDI, une
+  entrée GPIO, une touche USB) : la commande et ses paramètres.
+- `control` absent (un Core plus ancien, ou rien de déclaré) : l'appli garde ses propres réglages.
+
+**Son état vivant** : `GET <[api] state>` (le Core, depuis la machine, sans identité), lu à chaque
+affichage des onglets :
+
+```json
+{"clients": {"http": 2, "ws": 1, "osc": 1, "tcp": 0},
+ "errors": {"tcp": "port 9001: address in use"},
+ "devices": [{"id": "midi:mini:0", "state": "ok", "keys": 128, "error": null}],
+ "vars": [{"id": "main_onair", "decl": "{channel}_onair", "scope": "Principal", "value": "Bandeau",
+           "osc": "/livecut/state/main/onair"}],
+ "choices": {"channel": [{"value": "main", "label": "Principal"}]}}
+```
+
+`clients` : connectés maintenant (HTTP, OSC : entendus dans la dernière minute) ; `errors` : un
+protocole qui n'écoute pas ; `devices[].state` : `ok` (ouvert), `waiting`, `error` ; `keys` : ses
+touches (la grille de l'onglet Contrôle) ; `vars` : chaque variable (`$(<appli>:<id>)` à l'écran),
+`scope` le canal ou ce qu'elle concerne. Quand cet état change, l'appli le dit (au plus une fois par
+seconde) : `POST $STRATA_CORE_URL/api/control/<id>/changed` (depuis la machine, sans corps) ; les
+pages ouvertes le relisent (domaine `control`).
+
+**Les périphériques.** Le Core les liste (*Détecter*) d'après `/sys` : USB HID (`/sys/class/hidraw`,
+bus USB ; id `usb:<vid>:<pid>:<série>`), MIDI (`/sys/class/sound/midiC*D*` ; id
+`midi:<carte>:<n>`, 128 touches : les notes), GPIO (`/sys/bus/gpio/devices/gpiochip*` ; id
+`gpi:<puce>`, une touche par ligne). Un périphérique n'est donné qu'à **une** appli à la fois (refusé
+sinon) ; c'est **elle qui l'ouvre** (elle seule sait quoi en faire et à quel rythme), le Core ne le lit
+pas. Débranché : « Absent ». *Non testé avec du matériel* : la liste est vérifiée sur un `/sys`
+simulé (`STRATA_SYS_ROOT=<dossier>` : le Core y lit `sys/` et `proc/` au lieu de ceux de la machine),
+et aucune appli n'ouvre encore de périphérique (Graphics n'en déclare pas).
+
+**Bitfocus Buttons** (carte de l'onglet API) : les valeurs à recopier, en OSC (hôte, port d'envoi,
+port des retours) ou en HTTP (URL de base, en-tête de la clé, WebSocket des retours) ; *Profil*
+télécharge un JSON (`"format": "strata-control-profile"`, version 1 : connexion, commandes,
+variables), pas encore un fichier d'import de Bitfocus Buttons.
+
+**API du Core** (administrateurs) : `GET`/`PUT /api/control/<id>` (déclarations, réglages,
+périphériques vus, clé masquée, état vivant ; `PUT` prend `{enabled, protocols, devices}`),
+`GET /api/control/<id>/key` (la clé, pour la copier), `POST /api/control/<id>/key` (une nouvelle).
 
 ### Le garde-fou des ressources
 
