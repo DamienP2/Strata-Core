@@ -266,7 +266,7 @@ export function SourceModal({ s, onClose, onSaved }: { s: SourceInfo; onClose: (
           <h3 className="core-src-h">{t('Limits')}</h3>
           <FieldGrid>
             {stream && (
-              <Field label={t('Decoding')}>
+              <Field group label={t('Decoding')}>
                 <Segmented<Limits['decode']>
                   value={limits.decode}
                   options={[
@@ -304,7 +304,7 @@ export function SourceModal({ s, onClose, onSaved }: { s: SourceInfo; onClose: (
               />
             </Field>
             {ndi && (
-              <Field label={t('NDI bandwidth')}>
+              <Field group label={t('NDI bandwidth')}>
                 <Segmented<Limits['bandwidth']>
                   value={limits.bandwidth}
                   options={[

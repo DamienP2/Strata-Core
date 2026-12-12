@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { Badge, Card, Dropdown, Field, FieldGrid, NumberField, PageHead, SaveBar, Switch, formatBytes, t, toast, type DropOption } from '@strata/ui';
 import { api, revOf } from '../api';
-import { useDraft } from '../draft';
+import { putEntry, setValue, useDraft } from '../draft';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { navigate } from '../router';
@@ -346,6 +346,12 @@ export function OwnField({ f, value, onChange, sources = [] }: { f: SettingField
   }
 }
 
+/**
+ * Les champs qu'un <label> peut porter : un seul contrôle. Les autres (interrupteur, nombre, listes)
+ * dans un <div>, sinon un clic sur le libellé ou l'aide change la valeur (l'interrupteur s'inverse).
+ */
+const LABELLED: SettingField['type'][] = ['select', 'text', 'secret'];
+
 /** Un champ et son libellé (un interrupteur porte son libellé lui-même). */
 export function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string; sources?: SourceRef[] }) {
   const label = (
@@ -355,7 +361,7 @@ export function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingFie
     </>
   );
   return (
-    <Field label={label} hint={f.hint} group={f.type === 'list' || f.type === 'sets'} className={f.type === 'list' || f.type === 'sets' ? 'core-wide' : undefined}>
+    <Field label={label} hint={f.hint} group={!LABELLED.includes(f.type)} className={f.type === 'list' || f.type === 'sets' ? 'core-wide' : undefined}>
       <OwnField f={f} value={value} onChange={onChange} sources={sources} />
     </Field>
   );
@@ -368,7 +374,7 @@ export function useEdits(id: string, doc: SettingsDoc | null, setDoc: (d: Settin
   const [error, setError] = useState<string | null>(null);
   const valueOf = (f: SettingField) => (f.key in edits ? edits[f.key] : f.value);
   const set = (f: SettingField, v: unknown) => {
-    setEdits((e) => ({ ...e, [f.key]: v }));
+    setEdits((e) => setValue(e, f.key, v, f.value));
     setError(null);
   };
   const save = async () => {
@@ -436,6 +442,8 @@ export function SettingsTab({ id, doc, setDoc, sources }: { id: string; doc: Set
 
 /** Un Go des limites : 1024³ octets (comme les tailles montrées). */
 const GB = 1024 ** 3;
+/** Un espace sans réglage : le dossier donné par le Core, sans limite. */
+const NO_SPACE: Space = { place: '', limitGb: 0 };
 const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
 export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
@@ -453,8 +461,9 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
   const conf = d.view ?? view.conf;
   const e = useEdits(id, doc, setDoc);
   const spaceFields = (space: string) => (doc?.sections ?? []).flatMap((s) => s.cards.flatMap((c) => c.fields.filter((f) => f.space === space)));
-  const spaceOf = (sid: string): Space => conf.storage[sid] ?? { place: '', limitGb: 0 };
-  const setSpace = (sid: string, patch: Partial<Space>) => d.edit((c) => void (c.storage = { ...c.storage, [sid]: { ...spaceOf(sid), ...patch } }));
+  const spaceOf = (sid: string): Space => conf.storage[sid] ?? NO_SPACE;
+  // Revenu à ce qu'a le serveur (absent : place du Core, sans limite), plus un changement.
+  const setSpace = (sid: string, patch: Partial<Space>) => d.edit((c) => void (c.storage = putEntry(c.storage, sid, { ...(c.storage[sid] ?? NO_SPACE), ...patch }, view.conf.storage, NO_SPACE)));
   const dataMount = view.volumes.find((v) => v.data)?.mount ?? '/';
   const save = async () => {
     if (d.dirty && !(await d.save())) return;
@@ -520,7 +529,7 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
               <Field label={t('Place')} hint={moved ? t('Saved: {app} restarts and writes in the new folder; the files already written stay in the old one.', { app: appName }) : <>{t('Folder given by the Core:')} <span className="st-mono">{sv.dir}</span></>}>
                 <Dropdown value={place} options={options} onChange={(v) => setSpace(d.id, { place: v })} />
               </Field>
-              <Field label={t('Space limit')} hint={sp.limitGb > 0 ? t('Past it, {app} frees its space (the oldest files first).', { app: appName }) : t('All the space of the volume ({free} free).', { free: formatBytes(sv.free) })}>
+              <Field group label={t('Space limit')} hint={sp.limitGb > 0 ? t('Past it, {app} frees its space (the oldest files first).', { app: appName }) : t('All the space of the volume ({free} free).', { free: formatBytes(sv.free) })}>
                 <div className="core-limit">
                   <Switch checked={sp.limitGb > 0} label={t('Limit')} onChange={(on) => setSpace(d.id, { limitGb: on ? Math.max(1, Math.round(Math.max(bytes, sv.total / 2) / GB)) : 0 })} />
                   {sp.limitGb > 0 && (

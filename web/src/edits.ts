@@ -113,3 +113,28 @@ export const dropConflicts = (server: unknown, edits: Edit[]) => {
   const bad = conflictsOf(server, edits);
   return pruneEdits(server, edits.filter((e) => !bad.includes(e)));
 };
+
+/**
+ * Les valeurs changées d'un document de réglages (clé → valeur). Revenue à celle du serveur, une
+ * clé n'est plus un changement (sinon la barre resterait sur une page pareille au serveur).
+ */
+export function setValue(edits: Record<string, unknown>, key: string, value: unknown, server: unknown): Record<string, unknown> {
+  const out = { ...edits };
+  if (same(value, server)) delete out[key];
+  else out[key] = value;
+  return out;
+}
+
+/**
+ * Pose l'entrée `key` d'une table où une entrée absente vaut `blank` (les espaces de stockage d'une
+ * appli). Revenue à ce qu'en a le serveur, c'est la sienne, absente s'il n'en a pas : une entrée
+ * par défaut qu'il n'a pas resterait un changement.
+ */
+export function putEntry<T>(table: Record<string, T>, key: string, value: T, server: Record<string, T>, blank: T): Record<string, T> {
+  const out = { ...table };
+  const was = server[key];
+  if (!same(value, was ?? blank)) out[key] = value;
+  else if (was === undefined) delete out[key];
+  else out[key] = clone(was);
+  return out;
+}

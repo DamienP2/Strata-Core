@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy, Newspaper, Package, Radio } from 'lucide-react';
 import { Dot, Dropdown, Field, FieldGrid, SaveBar, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
 import { api } from '../api';
-import { useDraft } from '../draft';
+import { setValue, useDraft } from '../draft';
 import { useRevs } from '../resource';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -143,7 +143,7 @@ function usePlaced(ids: string) {
   const placed = (place: string): { app: string; section: SettingSection }[] =>
     Object.entries(docs).flatMap(([app, d]) => d.sections.filter((s) => s.place === place).map((section) => ({ app, section })));
   const valueOf = (app: string, f: SettingField) => (edits[app] && f.key in edits[app] ? edits[app][f.key] : f.value);
-  const setField = (app: string, f: SettingField, v: unknown) => setEdits((e) => ({ ...e, [app]: { ...e[app], [f.key]: v } }));
+  const setField = (app: string, f: SettingField, v: unknown) => setEdits((e) => ({ ...e, [app]: setValue(e[app] ?? {}, f.key, v, f.value) }));
   const dirty = Object.values(edits).some((e) => Object.keys(e).length > 0);
   const save = async () => {
     for (const [app, values] of Object.entries(edits)) {
