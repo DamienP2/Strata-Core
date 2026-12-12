@@ -38,8 +38,12 @@ pub struct NdiOutput {
     /// La key de l'image (le flux `…/key` d'une appli, alpha en luma) : envoyée en alpha (UYVA).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub key: String,
-    /// L'appli qui a ouvert cette destination (par l'API des applis) ; aucune : réglée ici.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Le plugin à qui elle est réservée (lui seul la lance et l'arrête) ; vide : elle envoie
+    /// `source`, choisie dans le Core.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub plugin: String,
+    /// Ancien : le plugin qui l'avait ouverte lui-même. Lu une fois au démarrage (devient `plugin`).
+    #[serde(skip_serializing)]
     pub app: Option<String>,
 }
 
@@ -141,11 +145,11 @@ pub struct Wanted {
 /// Les destinations à tenir d'après les réglages.
 pub fn wanted(cfg: &super::HardwareConfig) -> Vec<Wanted> {
     let idle = cfg.idle_video();
-    // Une destination réglée dans le Core sans rien à envoyer attend qu'une appli la lance
-    // (Restream : « Go live ») : elle n'envoie pas de noir en attendant.
+    // Une destination sans rien à envoyer attend que son plugin la lance (Restream : « Go live ») :
+    // elle n'envoie pas de noir en attendant.
     cfg.ndi_outputs
         .iter()
-        .filter(|o| o.enabled && (o.app.is_some() || !o.source.trim().is_empty()))
+        .filter(|o| o.enabled && !o.source.trim().is_empty())
         .map(|o| {
             let flow = o.flow();
             let sound = cfg.feed_sounds(&flow).into_iter().next().unwrap_or_else(|| crate::streams::audio_of(&flow));

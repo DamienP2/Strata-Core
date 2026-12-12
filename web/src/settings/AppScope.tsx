@@ -1,6 +1,7 @@
 // Les réglages en deux niveaux : un sélecteur en tête du menu passe du Core (Réglages du serveur) à
-// une appli installée. Le menu d'une appli : ce qui est commun à toutes (Vue d'ensemble, Accès et
-// droits, Stockage), puis ses sections à elle (qu'elle décrit et que le Core affiche).
+// un plugin installé. Ses onglets : ceux de tous (Aperçu, Droits, Stockage s'il a des espaces ou des
+// envois), puis ses sections à lui (qu'il décrit et que le Core affiche). Les destinations qu'il
+// alimente se réservent dans la fenêtre de chaque flux (Flux).
 import { Suspense, useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
@@ -9,7 +10,7 @@ import { navigate } from '../router';
 import { remember } from '../remember';
 import { ActiveSwitch, AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
-import { AccessTab, RightsPage, accessTabs } from './AppAccess';
+import { RightsPage } from './AppAccess';
 import { PageHero } from './PageHero';
 import { PageGuard } from './PageGuard';
 import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
@@ -36,7 +37,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const ctl = hasControl(m?.control);
   const apiOn = hasApi(m?.api);
   const control = useControl(app.id, ctl || apiOn);
-  const hasStorage = !!m && (m.storage?.length ?? 0) > 0;
+  const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends);
   const to = (s: string) => {
     remember(`app.${app.id}`, s);
     navigate(`/reglages/applis/${app.id}${s ? `/${s}` : ''}`);
@@ -45,20 +46,21 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const tabs: { id: string; label: string }[] = [
     { id: '', label: t('Overview') },
     { id: 'droits', label: t('Rights') },
-    ...(m && accessTabs(m).length ? [{ id: 'acces', label: t('Access') }] : []),
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
     ...(fields.length ? [{ id: 'reglages', label: t('Settings') }] : []),
     ...pages.map((x) => ({ id: x.id, label: x.name })),
     ...(ctl ? [{ id: 'controle', label: t('Control') }] : []),
     ...(apiOn ? [{ id: 'api', label: 'API' }] : []),
   ];
-  // Un lien gardé vers une section rangée ailleurs depuis (Rédaction) : l'aperçu.
+  // Un lien gardé vers une section rangée ailleurs depuis (Rédaction) : l'aperçu ; vers l'ancien
+  // onglet Accès : Stockage (ses envois y sont), sinon l'aperçu.
   const lost = !!doc && !!view && section !== '' && !tabs.some((x) => x.id === section);
   useEffect(() => {
+    if (section === 'acces' && view) to(hasStorage ? 'stockage' : '');
     // Une section de champs (l'ancien onglet) : ses cartes sont dans Réglages.
-    if (lost) to(fields.some((x) => x.id === section) ? 'reglages' : '');
+    else if (lost) to(fields.some((x) => x.id === section) ? 'reglages' : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lost]);
+  }, [lost, section, !!view]);
   const AIcon = appIcon(app.icon);
   const head = (
     <>
@@ -89,7 +91,6 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   if (section === '') page = <AppPage app={app} core={core} job={job} restart={restart} reload={reload} />;
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
-  else if (section === 'acces') page = <AccessTab id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
   else if (section === 'reglages') page = doc ? <SettingsTab id={app.id} doc={doc} setDoc={setDoc} sources={view?.sources} /> : null;
   else if (section === 'controle') page = control.view ? <ControlTab app={app} view={control.view} apply={control.apply} reload={control.reload} /> : null;

@@ -77,11 +77,16 @@ async fn list(
     let s2 = s.clone();
     let all = q.all.is_some_and(|a| a == "1" || a == "true");
     let v = blocking(move || {
+        // Les plugins qui la lisent : pour les pages Flux (un administrateur).
+        let readers = if admin { sources::quota::readers() } else { Default::default() };
         let list: Vec<Value> = visible(&s2, admin, all)
             .into_iter()
             .map(|src| {
                 let mut v = json!(src);
                 v["onDemand"] = json!(on_demand(&src.key));
+                if let Some(r) = readers.get(&src.key) {
+                    v["usedBy"] = json!(r);
+                }
                 v
             })
             .collect();
@@ -247,6 +252,11 @@ async fn set_enabled(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json
     let user = me.username.clone();
     let v = blocking(move || {
         let src = sources::sources(&s2).into_iter().find(|x| x.key == e.key).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
+        // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve de l'élément.
+        if let (true, false, Some(el)) = (e.enabled, src.enabled, crate::loadtest::plan::element_of_source(&src.key)) {
+            let n = crate::loadtest::plan::units_of(&sources::format_now(&s2, &src.key).unwrap_or_default()).ceil() as u32;
+            crate::loadtest::plan::check_core(&s2, None, None, &[(el, n.max(1))])?;
+        }
         let detail = if e.enabled && !src.enabled && !e.force { check_room(&s2, &src)? } else { json!({}) };
         let key = src.key.as_str();
         if sources::state_in_meta(key) {

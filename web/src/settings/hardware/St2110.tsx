@@ -3,10 +3,12 @@
 // Matériel › Réseau média ST 2110 : les ports (SMPTE 2022-7) et NMOS.
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
+// Les flux en bandeaux (FlowBand.tsx) ; un flux envoyé est une destination : « Alimentée par » un
+// plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Download, FileText, Plus, Radio, Waves, X } from 'lucide-react';
 import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, confirmDialog, t, tn, toast } from '@strata/ui';
-import { api, ApiError } from '../../api';
+import { ApiError } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
 import { HwSaveBar, useHardware } from './common';
@@ -15,13 +17,14 @@ import { St2110Settings } from './Hardware';
 import { PageHero } from '../PageHero';
 import { EthernetPort } from 'lucide-react';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
-import { editHw, loadHw, saveHw, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
+import { editHw, saveHw, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { FlowLine, FlowState, Plugins } from '../FlowCard';
 import { Tile } from '../Bento';
 import { RxDiag } from './RxDiag';
-import { DestUse, sentName, type Holder, type SourceChoice } from './Dest';
+import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes as filterPasses, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
+import { Band, BandModal, Lane, LaneAddr } from '../FlowBand';
 import { SourceSwitch, useSource } from '../SourceIdentity';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
@@ -67,7 +70,7 @@ interface MtlTx {
 }
 
 interface FlowsState {
-  flows: { id: string; io?: FlowIo | null; sending?: boolean; appName?: string | null; heldBy?: Holder[]; usedBy?: string[] }[];
+  flows: { id: string; io?: FlowIo | null; sending?: boolean; appName?: string | null; usedBy?: string[] }[];
   io?: { active: boolean; problem?: string | null; capacity?: PortQueues[] };
   /** La révision des réglages : change quand NMOS (ou un autre) les écrit. */
   revision?: string;
@@ -140,7 +143,6 @@ function formatOf(f: Flow, house: string): string {
 
 // ---------- La page ----------
 
-type Filter = 'all' | 'video' | 'audio' | 'fault';
 type Tone = 'ok' | 'warn' | 'bad';
 
 /** Les crêtes du son des flux audio tenus par le Core (dBFS par canal, par flux). */
@@ -151,9 +153,9 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
   const tab: Dir | 'settings' = only ?? tab0;
-  const [filter0, setFilter] = useRememberedTab<Filter>('st2110.filter', 'all', ['all', 'video', 'audio', 'fault'] as const);
-  // Un flux envoyé a toujours sa vidéo : pas de « Son seul ».
-  const filter: Filter = tab === 'output' && filter0 === 'audio' ? 'all' : filter0;
+  const [filter, setFilter] = useFlowFilter('st2110', tab === 'output');
+  useDestsPoll();
+  const dests = useDests();
   const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
@@ -205,23 +207,8 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       redundant,
     );
   const list = tab === 'input' ? ins : outs;
-  const passes = (g: { flows: Flow[] }, f: Filter) => {
-    const video = g.flows.some((x) => x.essence === 'video');
-    if (f === 'video') return video;
-    if (f === 'audio') return !video;
-    if (f === 'fault') {
-      const st = statusOf(g, tab as Dir);
-      return st.on && (st.tone === 'bad' || st.tone === 'warn');
-    }
-    return true;
-  };
+  const passes = (g: { id: string; flows: Flow[] }, f: FlowFilter) => filterPasses(f, g.flows.some((x) => x.enabled), tab === 'output' ? dests.find((d) => d.id === `2110:${g.id}`) : undefined);
   const visible = list.filter((g) => passes(g, filter));
-  const filters: { id: Filter; label: string }[] = [
-    { id: 'all', label: t('All') },
-    { id: 'video', label: t('Video') },
-    ...(tab === 'output' ? [] : [{ id: 'audio' as const, label: t('Audio only') }]),
-    { id: 'fault', label: t('Faulty') },
-  ];
   const openGroup = opened ? (tab === 'input' ? ins : outs).find((g) => g.id === opened) : undefined;
   const newButton = (dir: Dir) => (
     <button type="button" className="st-btn primary" onClick={() => setEditing({ dir, group: null })}>
@@ -293,14 +280,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       {dante && tab === 'input' && <DanteHeard draft={draft} />}
       {dante && tab === 'output' && <DanteAnnounce draft={draft} />}
       {(tab === 'input' || tab === 'output') && list.length > 0 && (
-        <nav className="core-bottom-tabs" aria-label={t('Filter')}>
-          {filters.map((x) => (
-            <button key={x.id} type="button" className={filter === x.id ? 'on' : undefined} aria-pressed={filter === x.id} onClick={() => setFilter(x.id)}>
-              {x.label}
-              <small>{list.filter((g) => passes(g, x.id)).length}</small>
-            </button>
-          ))}
-        </nav>
+        <BottomFilters out={tab === 'output'} value={filter} onChange={setFilter} count={(f) => list.filter((g) => passes(g, f)).length} />
       )}
       {openGroup && (tab === 'input' || tab === 'output') && !editing && !sdpOf && !diagOf && (
         <FlowModal
@@ -530,18 +510,6 @@ function Spark({ id }: { id: string }) {
 
 type IoRow = FlowsState['flows'][number];
 
-/** Le nom de ce qu'un flux envoyé envoie : une source du serveur, le flux d'une appli, ou rien. */
-function Sends({ flows, rowOf, sources }: { flows: Flow[]; rowOf: (id: string) => IoRow | undefined; sources: SourceChoice[] }) {
-  const video = flows.find((f) => f.essence === 'video') ?? flows[0];
-  const row = rowOf(video.id);
-  const feed = flows.find((f) => f.feed)?.feed ?? '';
-  const held = row?.heldBy ?? [];
-  if (feed) return <span className="core-tag">{sentName(feed, sources, held)}</span>;
-  if (row?.sending) return <Plugins list={[{ id: held[0]?.id ?? '', name: row.appName || held[0]?.name || t('a plugin') }]} />;
-  if (held.length) return <Plugins list={held.map((h) => ({ id: h.id, name: h.name }))} />;
-  return null;
-}
-
 /** Les applis qui lisent un flux reçu. */
 function UsedBy({ flows, rowOf, none }: { flows: Flow[]; rowOf: (id: string) => IoRow | undefined; none?: string }) {
   const ids = [...new Set(flows.flatMap((f) => rowOf(f.id)?.usedBy ?? []))];
@@ -596,66 +564,49 @@ function FlowBand({
   const busy = useSwitching(`flow:${groupOf(flows[0])}`);
   // Reçu : l'émetteur branché (son SDP) et le format lu dans les paquets.
   const from = input ? [flows.find((f) => f.sender)?.sender, vio?.state === 'running' ? vio.format : null].filter(Boolean).join(' · ') : '';
+  const dest = `2110:${groupOf(head)}`;
+  const title = on ? (input ? t('Received') : t('Sent')) : t('Off');
   return (
-    <div
-      className={on ? 'core-band' : 'core-band off'}
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-    >
-      <div className="core-band-pic">
-        {video ? (
+    <Band
+      pic={
+        video ? (
           <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')} />
         ) : (
           <SoundThumb flow={flows.find((f) => f.essence === 'audio')} levels={levels} on={on} />
-        )}
-      </div>
-      <div className="core-band-meta">
-        <b>{head.name}</b>
-        {from && <span className="core-band-from">{from}</span>}
-        <span className="core-band-state">
-          <Dot tone={status.tone} />
-          {status.text}
-        </span>
-        <span className="core-band-use">{input ? <UsedBy flows={flows} rowOf={rowOf} /> : <Sends flows={flows} rowOf={rowOf} sources={sources} />}</span>
-      </div>
-      <div className="core-lanes">
-        {!video && <div className="core-lane empty">{t('No video')}</div>}
-        {flows.map((f) => {
-          const io = ioOf(f.id);
-          return (
-            <div key={f.id} className="core-lane">
-              <div className="core-lane-t">
-                {shortName(f, flows)}
-                <small>{whatOf(f, io, house)}</small>
-              </div>
-              {legsOf(f, two).map((l, i) => {
-                const [ip, port] = split(l.addr);
-                const set = ip && !ip.startsWith('0.0.0.0');
-                if (l.off) return null;
-                return (
-                  <div key={l.color} className="core-lane-ip" title={l.color === 'r' ? t('Red network') : t('Blue network')}>
-                    <NetLetter color={l.color} ip={ip} />
-                    <Dot tone={set ? legTone(f, io, input, i) : undefined} />
-                    {set ? `${ip}:${port}` : '—'}
-                  </div>
-                );
-              })}
-              <Spark id={f.id} />
-            </div>
-          );
-        })}
-      </div>
-      <span className="core-band-sw" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-        <Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} disabled={waiting || busy} />
-      </span>
-    </div>
+        )
+      }
+      name={head.name}
+      from={from}
+      tone={status.tone}
+      state={status.text}
+      use={input ? <UsedBy flows={flows} rowOf={rowOf} /> : <DestUse id={dest} sources={sources} />}
+      on={on}
+      lanes={
+        <>
+          {!video && <div className="core-lane empty">{t('No video')}</div>}
+          {flows.map((f) => {
+            const io = ioOf(f.id);
+            return (
+              <Lane key={f.id} title={shortName(f, flows)} what={whatOf(f, io, house)}>
+                {legsOf(f, two).map((l, i) => {
+                  const [ip, port] = split(l.addr);
+                  const set = ip && !ip.startsWith('0.0.0.0');
+                  if (l.off) return null;
+                  return (
+                    <LaneAddr key={l.color} title={l.color === 'r' ? t('Red network') : t('Blue network')} letter={<NetLetter color={l.color} ip={ip} />} tone={set ? legTone(f, io, input, i) : undefined}>
+                      {set ? `${ip}:${port}` : '—'}
+                    </LaneAddr>
+                  );
+                })}
+                <Spark id={f.id} />
+              </Lane>
+            );
+          })}
+        </>
+      }
+      sw={input ? <Switch checked={on} title={title} onChange={onToggle} disabled={waiting || busy} /> : <DestSwitch id={dest} name={head.name} on={on} title={title} onChange={onToggle} disabled={waiting || busy} />}
+      onOpen={onOpen}
+    />
   );
 }
 
@@ -713,26 +664,8 @@ function FlowModal({
   const { on, waiting, unplugged } = status;
   const busy = useSwitching(`flow:${groupOf(flows[0])}`);
   const ptp = clock?.ptp;
-  // Envoyé : le flux d'une appli, ou un flux du serveur choisi ici (comme une sortie SDI).
-  const saved = flows.find((f) => f.feed)?.feed ?? '';
-  const held = (input ? undefined : rowOf((video ?? head).id))?.heldBy ?? [];
-  const [picking, setPicking] = useState(false);
-  // La source choisie : montrée aussitôt, jusqu'à ce que le serveur la dise (ou la refuse).
-  const [pend, setPend] = useState<string | null>(null);
-  useEffect(() => {
-    if (pend !== null && saved === pend) setPend(null);
-  }, [saved, pend]);
-  const feed = pend ?? saved;
-  const setFeed = async (source: string) => {
-    setPend(source);
-    try {
-      await api('PUT', `/api/hardware/flows/${encodeURIComponent(head.id)}/feed`, { source });
-      await loadHw();
-    } catch (e) {
-      setPend(null);
-      toast(friendly(e), 'error');
-    }
-  };
+  const dest = `2110:${groupOf(head)}`;
+  const title = on ? (input ? t('Received') : t('Sent')) : t('Off');
   // Un son seul envoie aussi un son seul reçu ; une image, jamais.
   const choices = sources.filter((x) => (video ? x.kind !== 'audio' : true) && !flows.some((f) => x.flow === `2110/${f.id}`));
   const audioLevels = (f: Flow) => {
@@ -743,26 +676,15 @@ function FlowModal({
   const errors = [...new Set(flows.map((f) => ioOf(f.id)?.error).filter((e): e is string => !!e).map((e) => friendly(e)))];
   const connection = waiting ? (nmosOn ? t('by NMOS or here') : t('to connect')) : unplugged ? t('cut by the NMOS controller') : head.setBy === 'nmos' ? 'NMOS' : nmosOn ? t('NMOS or here') : t('Here');
   return (
-    <Modal
-      wide
-      title={
-        <span className="core-fm-head">
-          <span className="core-fm-name">{head.name}</span>
-          <span className="core-band-state">
-            <Dot tone={status.tone} />
-            {status.text}
-          </span>
-          <span className="core-grow" />
-          <Switch checked={on} title={on ? (input ? t('Received') : t('Sent')) : t('Off')} onChange={onToggle} disabled={waiting || busy} />
-        </span>
-      }
+    <BandModal
+      name={head.name}
+      tone={status.tone}
+      state={status.text}
+      sw={input ? <Switch checked={on} title={title} onChange={onToggle} disabled={waiting || busy} /> : <DestSwitch id={dest} name={head.name} on={on} title={title} onChange={onToggle} disabled={waiting || busy} />}
       onClose={onClose}
-      footer={
+      onDelete={onDelete}
+      actions={
         <>
-          <button type="button" className="st-btn" onClick={onDelete}>
-            {t('Delete')}
-          </button>
-          <span className="core-grow" />
           {!input && (
             <button type="button" className="st-btn" onClick={onSdp}>
               SDP
@@ -778,32 +700,33 @@ function FlowModal({
           </button>
         </>
       }
-    >
-      <div className="core-fm">
-        <div className="core-fm-left">
-          <div className="core-fm-media">
-            {video ? (
-              <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')}>
-                <span className="core-fm-fmt">{vio?.format || formatOf(video, house)}</span>
-              </Preview>
-            ) : (
-              <SoundThumb flow={audio} levels={levels} on={on} big />
-            )}
-            {video && audio && (
-              <div className="core-fm-vu">
-                <Vu levels={audioLevels(audio)} size="compact" />
-              </div>
-            )}
-          </div>
-          {audios.length > 1 && (
-            <Segmented<string>
-              value={String(Math.min(pick, audios.length - 1))}
-              onChange={(v) => setPick(Number(v))}
-              options={audios.map((f, i) => ({ value: String(i), label: shortName(f, flows), title: f.label || undefined }))}
-            />
+      media={
+        <>
+          {video ? (
+            <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')}>
+              <span className="core-fm-fmt">{vio?.format || formatOf(video, house)}</span>
+            </Preview>
+          ) : (
+            <SoundThumb flow={audio} levels={levels} on={on} big />
           )}
-        </div>
-        <div className="core-fm-right">
+          {video && audio && (
+            <div className="core-fm-vu">
+              <Vu levels={audioLevels(audio)} size="compact" />
+            </div>
+          )}
+        </>
+      }
+      below={
+        audios.length > 1 && (
+          <Segmented<string>
+            value={String(Math.min(pick, audios.length - 1))}
+            onChange={(v) => setPick(Number(v))}
+            options={audios.map((f, i) => ({ value: String(i), label: shortName(f, flows), title: f.label || undefined }))}
+          />
+        )
+      }
+    >
+          {!input && <FeedBlock id={dest} sources={choices} />}
           {input ? <FlowLine label={t('Connection')}>{connection}</FlowLine> : null}
           <FlowLine label={t('Media port')}>{input ? (redundant ? t('Port 1 and 2 · 2022-7') : t('Port {n}', { n: head.port ?? 1 })) : head.blue ? t('Networks A and B · 2022-7') : t('Network {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
           {!input && softPacing && (
@@ -812,27 +735,10 @@ function FlowModal({
             </FlowLine>
           )}
           <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
-          {input ? (
+          {input && (
             <FlowLine label={t('Used by')}>
               <UsedBy flows={flows} rowOf={rowOf} none="—" />
             </FlowLine>
-          ) : (
-            <div className="core-fm-sends">
-              <DestUse
-                mode={feed || picking ? 'source' : 'app'}
-                held={held}
-                onMode={(m) => {
-                  setPicking(m === 'source');
-                  if (m === 'app' && feed) void setFeed('');
-                }}
-                source={feed}
-                sources={choices}
-                onSource={(v) => {
-                  setPicking(false);
-                  void setFeed(v);
-                }}
-              />
-            </div>
           )}
           <table className="core-fm-t">
             <thead>
@@ -882,9 +788,7 @@ function FlowModal({
               {e}
             </p>
           ))}
-        </div>
-      </div>
-    </Modal>
+    </BandModal>
   );
 }
 

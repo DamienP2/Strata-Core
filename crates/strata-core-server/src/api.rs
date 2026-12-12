@@ -48,6 +48,7 @@ pub fn router() -> Router<Shared> {
         .merge(crate::updates::routes())
         .merge(crate::hardware::routes())
         .merge(crate::streams::api::routes())
+        .merge(crate::dests::routes())
         .merge(crate::health::routes())
         .merge(crate::sources_api::routes())
         .merge(crate::patterns::routes())
@@ -67,6 +68,7 @@ pub fn router() -> Router<Shared> {
         .merge(crate::disks::routes())
         .merge(crate::catalog::routes())
         .merge(crate::features::routes())
+        .merge(crate::loadtest::routes())
 }
 
 /// Supervision, sans connexion : le serveur répond-il, en quelle version, attend-il son premier compte ?

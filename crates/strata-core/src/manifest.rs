@@ -26,6 +26,11 @@
 //! [sends]             # facultatif : elle envoie des fichiers vers les serveurs de stockage du Core
 //! name = "Envois de clips"
 //!
+//! [outputs]           # facultatif : elle alimente les destinations du Core qui lui sont réservées
+//! name = "Sorties"
+//! kinds = ["sdi", "ndi", "2110", "ip"]   # celles qu'elle sait alimenter (vide : toutes)
+//! audio = false       # true : du son seulement (un flux ST 2110 son seul)
+//!
 //! [[rights]]          # facultatif : ses droits, donnés aux groupes du Core dans ses réglages
 //! id = "clips.create"
 //! group = "Clips"
@@ -124,7 +129,7 @@ pub struct AppManifest {
     /// Elle envoie des fichiers vers les serveurs de stockage du Core (lesquels : ses réglages).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sends: Option<SendsDecl>,
-    /// Elle envoie des sources vers les destinations réseau du Core (lesquelles : ses réglages).
+    /// Elle alimente des destinations du Core (celles réservées pour elle, dans chaque destination).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<OutputsDecl>,
     /// Ses droits, que le Core donne aux groupes et lui transmet (`X-Strata-Rights`).
@@ -141,6 +146,34 @@ pub struct AppManifest {
     /// Son API : ses commandes et ses retours d'état, montrés dans l'onglet API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<ApiDecl>,
+    /// Ses unités de test (Réglages › Tests) : ce qu'elle fait tourner pour que le Core mesure ce
+    /// qu'en coûte une, et la réserve qu'on lui donne ; absent : pas de ligne pour elle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<TestsDecl>,
+}
+
+/// `[tests]` : les unités qu'elle sait faire tourner à la demande du Core.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct TestsDecl {
+    /// Sa route de test (`/strata/test`) : `POST {"unit", "count", "seconds"}` fait tourner
+    /// `count` unités pendant `seconds` puis répond ; `DELETE` arrête un test en cours ; `GET`
+    /// donne les unités ouvertes en ce moment (`{"running": {"<unité>": 3}}`).
+    pub path: String,
+    pub units: Vec<TestUnit>,
+}
+
+/// Une unité de test (`[[tests.units]]`) : un canal, un invité…
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct TestUnit {
+    /// Minuscules, chiffres, tirets (`channel`).
+    pub id: String,
+    /// Ce qu'est une unité (« canal ProRes 1080p50 »).
+    pub name: String,
+    /// Une icône lucide (`radio`) ; vide : celle de l'appli.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 /// Les sortes de périphériques qu'une appli peut ouvrir (`[control] devices`).
@@ -290,10 +323,28 @@ pub struct SendsDecl {
     pub name: String,
 }
 
-/// `[outputs]` : elle envoie des sources vers les destinations réseau du Core.
+/// `[outputs]` : elle alimente des destinations du Core (celles qui lui sont réservées).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct OutputsDecl {
     pub name: String,
+    /// Les types de destinations qu'elle sait alimenter : `ip` (flux réseau), `ndi`, `sdi`, `2110` ;
+    /// vide : tous.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
+    /// Elle n'envoie que du son : seulement les destinations sans image (un flux ST 2110 son seul).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio: bool,
+}
+
+impl OutputsDecl {
+    /// Peut-elle alimenter une destination de ce type (`ip`/`stream`, `ndi`, `sdi`, `2110`) ;
+    /// `audio_only` : une destination sans image.
+    pub fn feeds(&self, kind: &str, audio_only: bool) -> bool {
+        let kind = if kind == "stream" { "ip" } else { kind };
+        let typed = self.kinds.is_empty()
+            || self.kinds.iter().any(|k| k.trim().eq_ignore_ascii_case(kind) || (kind == "ip" && k.trim().eq_ignore_ascii_case("stream")));
+        typed && (!self.audio || audio_only)
+    }
 }
 
 /// Un droit de l'appli (`[[rights]]`).
@@ -526,6 +577,20 @@ impl AppManifest {
         if let Some(a) = &self.api {
             a.check()?;
         }
+        if let Some(t) = &self.tests {
+            if !valid_path(&t.path) {
+                return Err("[tests] path must be a path (/strata/test)".into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            for u in &t.units {
+                if !valid_key(&u.id, "-") || !seen.insert(u.id.as_str()) {
+                    return Err(format!("[[tests.units]] ids are unique, lower-case letters, digits and dashes: {:?}", u.id));
+                }
+                if u.name.trim().is_empty() {
+                    return Err(format!("[[tests.units]] {} needs a name", u.id));
+                }
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         for st in &self.storage {
             if !valid_key(&st.id, "-") || !seen.insert(st.id.as_str()) {
@@ -593,6 +658,26 @@ port = 8101
 [requires]
 core = ">=0.1, <1"
 "#;
+
+    #[test]
+    fn test_units_are_declared() {
+        let m = AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"/strata/test\"\n[[tests.units]]\nid = \"channel\"\nname = \"canal 1080p50\"\n"), "t")
+            .unwrap();
+        let t = m.tests.unwrap();
+        assert_eq!((t.path.as_str(), t.units[0].id.as_str(), t.units[0].name.as_str()), ("/strata/test", "channel", "canal 1080p50"));
+        assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"x\"\n"), "t").is_err());
+        assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"/t\"\n[[tests.units]]\nid = \"A\"\nname = \"a\"\n"), "t").is_err());
+    }
+
+    #[test]
+    fn outputs_kinds() {
+        let all = OutputsDecl { name: "S".into(), kinds: vec![], audio: false };
+        assert!(all.feeds("sdi", false) && all.feeds("stream", false) && all.feeds("2110", true));
+        let sound = OutputsDecl { name: "S".into(), kinds: vec![], audio: true };
+        assert!(!sound.feeds("sdi", false) && !sound.feeds("2110", false) && sound.feeds("2110", true));
+        let net = OutputsDecl { name: "S".into(), kinds: vec!["IP".into(), "ndi".into()], audio: false };
+        assert!(net.feeds("stream", false) && net.feeds("ndi", false) && !net.feeds("sdi", false));
+    }
 
     #[test]
     fn an_app_brings_its_logo() {

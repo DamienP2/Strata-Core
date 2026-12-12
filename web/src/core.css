@@ -1672,6 +1672,28 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-fm-ip { display: inline-flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: var(--text); white-space: nowrap; }
 .core-fm-ip .st-dot { width: 6px; height: 6px; }
 @media (max-width: 860px) { .core-fm { grid-template-columns: 1fr; } }
+/* Ce qui alimente une destination (Dest.tsx) : dans son bandeau, et « Alimentée par » dans sa fenêtre. */
+.core-lane-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.core-lane-ip, .core-fm-ip { max-width: 100%; }
+.core-lane { max-width: 320px; }
+.fx-use { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-use.free { color: var(--text-3); }
+.fx-use svg { flex: none; }
+.fx-plug-ico, .fx-plug-ico > :is(.core-logo, svg) { flex: none; width: 14px; height: 14px; border-radius: 4px; }
+.fx-feed { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.fx-feed .k { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.fx-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fx-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.fx-card .ico { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; background: var(--panel-3); flex: none; }
+.fx-card.on { border-color: var(--text-3); background: var(--panel-3); color: var(--text); }
+.fx-card:disabled { cursor: default; opacity: .45; }
+.fx-card.on:disabled { opacity: 1; }
+.fx-feed .st-dropdown { width: 100%; }
+.fx-feed .st-dd-btn { height: 32px; font-size: 13px; }
+.fx-feed .st-dd-btn:disabled { opacity: 1; }
+.fx-lock { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 12.5px; color: var(--text); }
+.fx-lock svg { color: var(--text-3); }
+.fx-lock .st-dot { margin-left: auto; }
 
 /* ---------- Droits et accès d'une appli : l'accès à côté du nom du groupe, des tableaux ---------- */
 .acc-group .st-switch { flex: none; }
@@ -1754,3 +1776,48 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
   .ctl-assign { grid-template-columns: minmax(0, 1fr); }
   .ctl-row .ctl-field { width: 160px; }
 }
+
+/* Réglages › Tests : jauges par ressource, coût d'une unité de chaque élément, répartition. */
+.ts-hr { display: flex; align-items: center; gap: 10px; }
+.ts-hr .lbl { font-size: 12.5px; color: var(--text-3); }
+.ts-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-bottom: 16px; overflow: hidden; }
+.ts-tile { padding: 12px 14px; border-right: 1px solid var(--line); min-width: 0; }
+.ts-tile:last-child { border-right: 0; }
+.ts-tile .k { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.ts-tile .v { font-size: 19px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ts-tile .v small { font-size: 12px; color: var(--text-3); font-weight: 500; margin-left: 3px; }
+.ts-tile .s { font-size: 11.5px; color: var(--text-3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ts-wrap { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: auto; margin-bottom: 16px; }
+.ts-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ts-t th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-3); padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ts-t td { padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ts-t tr:last-child td { border-bottom: 0; }
+.ts-t .n { text-align: right; font-variant-numeric: tabular-nums; width: 110px; }
+.ts-grp td { background: var(--panel-2); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding: 6px 12px; }
+.ts-plug { display: flex; align-items: center; gap: 8px; }
+.ts-plug .ic { width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); overflow: hidden; }
+.ts-plug .ic .core-logo { width: 16px; height: 16px; }
+.ts-plug small { color: var(--text-3); font-size: 11.5px; font-weight: 400; }
+.ts-lim { width: 64px; text-align: right; padding: 3px 6px; }
+.ts-bar { display: inline-block; width: 70px; height: 5px; border-radius: 3px; background: var(--panel-3); vertical-align: middle; overflow: hidden; }
+.ts-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.ts-run { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin-bottom: 16px; font-size: 12.5px; color: var(--text-2); }
+.ts-run .ts-bar { width: 220px; height: 6px; }
+.ts-run b { color: var(--text); font-weight: 600; }
+.ts-run .sp, .ts-bar2 .sp { flex: 1; }
+.ts-st { display: inline-flex; align-items: center; gap: 6px; }
+.ts-delta { font-variant-numeric: tabular-nums; }
+.ts-g { position: relative; height: 6px; border-radius: 3px; background: var(--panel-3); margin: 8px 0 6px; }
+.ts-g i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+.ts-g i.p { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ts-g i.u { background: var(--accent); z-index: 1; }
+.ts-g b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-3); z-index: 2; }
+.ts-mute { color: var(--text-3); }
+.ts-tot td { background: var(--panel-2); font-weight: 600; }
+.ts-bar2 { display: flex; align-items: center; gap: 16px; margin: -4px 0 12px; font-size: 12.5px; color: var(--text-2); }
+.ts-bar2 .st-switch { color: var(--text); }
+.ts-leg { display: inline-flex; align-items: center; gap: 6px; }
+.ts-leg i { width: 12px; height: 6px; border-radius: 3px; }
+.ts-leg i.u { background: var(--accent); }
+.ts-leg i.p { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ts-leg b { width: 2px; height: 12px; background: var(--text-3); }

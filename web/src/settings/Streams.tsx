@@ -1,14 +1,18 @@
-// Réglages › Matériel › Flux réseau, en deux onglets : les sources (SRT, RTMP, RTSP, HLS, UDP…) que
-// le Core reçoit et met en MXL pour les applis, et les destinations qu'il encode et envoie (YouTube,
-// un CDN SRT, du HLS ou un lecteur HTML5 servis par le Core…). Chaque flux a son aperçu et son état.
+// Flux › IP, en deux onglets : les sources (SRT, RTMP, RTSP, HLS, UDP…) que le Core reçoit et met en
+// MXL pour les plugins, et les destinations qu'il encode et envoie (YouTube, un CDN SRT, du HLS ou un
+// lecteur HTML5 servis par le Core…). Un bandeau par flux ; un clic ouvre sa fenêtre. « Nouveau
+// flux » le déclare seulement : ce qui alimente une destination (un plugin, à qui elle est alors
+// réservée, ou une source) se choisit dans sa fenêtre.
 import { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Cast, Copy, ExternalLink, MonitorPlay, Pencil, Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Cast, ExternalLink, MonitorPlay, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { Preview } from './hardware/Inputs';
-import { FlowCard, FlowEdit, FlowGrid, FlowLine, FlowState, Plugins, PreviewHead, SourcePreview } from './FlowCard';
-import { refreshSources } from './SourceIdentity';
+import { FlowEdit, FlowLine, Plugins, PreviewHead } from './FlowCard';
+import { refreshSources, SourceModal, useSource } from './SourceIdentity';
+import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, SourceSw, useSourceName } from './FlowBand';
+import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './hardware/Dest';
 import { useResource } from '../resource';
 import { FlowHead } from './FlowHead';
 import { useRememberedTab } from '../remember';
@@ -110,7 +114,6 @@ interface Output {
   /** HTML5 : l'adresse de la page (`/output/<path>`) et son fond (vide : transparent). */
   path?: string;
   background?: string;
-  app?: string | null;
   mxlFlow?: string;
   /** L'adresse d'un flux servi par le Core (HLS, HTML5). */
   servedUrl?: string | null;
@@ -338,7 +341,8 @@ const enc = encodeURIComponent;
 function clean(v: StreamsView) {
   return {
     inputs: v.inputs.map(({ id, name, url, enabled, format, relay, relayPort, opts }) => ({ id, name, url, enabled, format, relay, relayPort, opts })),
-    outputs: v.outputs.map(({ id, name, enabled, source, format, videoKbps, audioKbps, encoder, url, key, opts, path, background, app }) => ({ id, name, enabled, source, format, videoKbps, audioKbps, encoder, url, key, opts, path, background, app })),
+    // Ce qui l'alimente n'est pas là : le serveur le garde (`/api/destinations/feed`).
+    outputs: v.outputs.map(({ id, name, enabled, format, videoKbps, audioKbps, encoder, url, key, opts, path, background }) => ({ id, name, enabled, format, videoKbps, audioKbps, encoder, url, key, opts, path, background })),
     youtube: v.youtube ?? NO_YOUTUBE,
   };
 }
@@ -364,16 +368,18 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
-function stateBadge(s: State | undefined, running: string) {
+type Tone = 'ok' | 'warn' | 'bad';
+
+function stateOf(s: State | undefined, running: string): { tone?: Tone; text: string } {
   switch (s) {
     case 'running':
-      return <FlowState tone="ok">{running}</FlowState>;
+      return { tone: 'ok', text: running };
     case 'waiting':
-      return <FlowState tone="warn">{t('Waiting for the source')}</FlowState>;
+      return { tone: 'warn', text: t('Waiting for the source') };
     case 'error':
-      return <FlowState tone="bad">{t('Error')}</FlowState>;
+      return { tone: 'bad', text: t('Error') };
     default:
-      return <FlowState>{t('Starting…')}</FlowState>;
+      return { text: t('Starting…') };
   }
 }
 
@@ -396,36 +402,6 @@ function proto(url: string): string {
   return s === 'HTTPS' || s === 'HTTP' ? 'HLS / HTTP' : s;
 }
 
-/** La famille d'un flux, pour les onglets par type. */
-function familyOf(url: string): string {
-  const k = kindOf(url);
-  if (!k) return proto(url) || '?';
-  if (k === 'rtmp' || k === 'rtmps') return 'RTMP';
-  if (k === 'udp' || k === 'rtp') return 'UDP / RTP';
-  if (k === 'https' || k === 'hls') return 'HLS';
-  if (k === 'html5') return 'HTML5';
-  if (k === 'youtube') return 'YouTube';
-  return NET_LABEL[k];
-}
-
-/** Onglets par type de flux, en bas de page (« Tous » puis les types présents). */
-function TypeTabs({ urls, value, onChange }: { urls: string[]; value: string; onChange: (v: string) => void }) {
-  const n = new Map<string, number>();
-  for (const u of urls) n.set(familyOf(u), (n.get(familyOf(u)) ?? 0) + 1);
-  if (!urls.length) return null;
-  const items = [{ id: '', label: t('All'), count: urls.length }, ...[...n.keys()].sort().map((k) => ({ id: k, label: k, count: n.get(k) ?? 0 }))];
-  return (
-    <nav className="core-bottom-tabs" aria-label={t('Filter')}>
-      {items.map((x) => (
-        <button key={x.id} type="button" className={value === x.id ? 'on' : undefined} aria-pressed={value === x.id} onClick={() => onChange(x.id)}>
-          {x.label}
-          <small>{x.count}</small>
-        </button>
-      ))}
-    </nav>
-  );
-}
-
 /** Flux réseau : `only` montre les sources ou les destinations seules. */
 export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}) {
   // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs.
@@ -440,12 +416,19 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const [saving, setSaving] = useState(false);
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
-  const [fam, setFam] = useState<Record<string, string>>({});
+  const [filter, setFilter] = useFlowFilter(`streams.${tab}`, tab === 'destinations');
+  const [opened, setOpened] = useState<string | null>(null);
+  const [ident, setIdent] = useState<string | null>(null);
+  useDestsPoll();
+  const dests = useDests();
   if (!data) return null;
-  const famIn = data.inputs.some((x) => familyOf(x.url) === fam.in) ? fam.in : '';
-  const famOut = data.outputs.some((x) => familyOf(x.url) === fam.out) ? fam.out : '';
-  const inputs = data.inputs.filter((x) => !famIn || familyOf(x.url) === famIn);
-  const outputs = data.outputs.filter((x) => !famOut || familyOf(x.url) === famOut);
+  const onOf = (o: Output) => pending[o.id] ?? o.enabled;
+  const passIn = (f: FlowFilter, x: Input) => passes(f, x.enabled);
+  const passOut = (f: FlowFilter, o: Output) => passes(f, onOf(o), dests.find((d) => d.id === o.id));
+  const inputs = data.inputs.filter((x) => passIn(filter, x));
+  const outputs = data.outputs.filter((o) => passOut(filter, o));
+  const openIn = tab === 'sources' ? data.inputs.find((x) => x.id === opened) : undefined;
+  const openOut = tab === 'destinations' ? data.outputs.find((x) => x.id === opened) : undefined;
 
   /** Change les flux à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
   const change = async (fn: (cur: StreamsView) => StreamsView) => {
@@ -482,9 +465,14 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const newOutput: Output = { id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' };
   const addOut = (
     <button type="button" className="st-btn primary" onClick={() => setEditOut(newOutput)}>
-      <Plus size={14} /> {t('New destination')}
+      <Plus size={14} /> {t('New flow')}
     </button>
   );
+  const remove = async (kind: 'inputs' | 'outputs', id: string, name: string) => {
+    if (!(await confirmDialog({ title: t('Delete {name}?', { name }), confirm: t('Delete'), danger: true }))) return;
+    setOpened(null);
+    await save((cur) => ({ ...cur, [kind]: (cur[kind] as { id: string }[]).filter((y) => y.id !== id) }));
+  };
 
   return (
     <>
@@ -496,7 +484,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
                 <Settings2 size={14} /> YouTube
               </button>
               <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
-                <Plus size={14} /> {t('New source')}
+                <Plus size={14} /> {t('New flow')}
               </button>
             </div>
           ) : (
@@ -522,7 +510,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
             <Settings2 size={14} /> YouTube
           </button>
             <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
-              <Plus size={14} /> {t('New source')}
+              <Plus size={14} /> {t('New flow')}
             </button>
           </>
         ) : (
@@ -534,142 +522,59 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         (data.inputs.length === 0 ? (
           <Empty icon={Cast} text={t('No network input')} />
         ) : (
-          <FlowGrid>
-            {inputs.map((x) => {
-              const st = x.status;
-              const wait = x.enabled && settling(st);
-              const reserve = st?.state === 'running' && st.reserveMs != null ? t('{n} s ahead', { n: (st.reserveMs / 1000).toFixed(0) }) : null;
-              const meta = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, st?.state === 'running' ? (st.audio ? t('with sound') : t('no sound')) : null, reserve].filter(Boolean).join(' · ');
-              return (
-                <FlowCard
-                  key={x.id}
-                  source={`stream-in/${x.id}`}
-                  pic={<Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null} />}
-                  state={!x.enabled ? null : wait ? <FlowState>{t('Reception in progress')}</FlowState> : stateBadge(st?.state, t('Receiving'))}
-                  name={x.name}
-                  meta={meta}
-                  error={x.enabled && st?.error ? friendly(st.error) : null}
-                  address={<span title={x.url}>{x.url}</span>}
-                  actions={
-                    <>
-                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditIn(x)}>
-                        <Pencil size={14} />
-                      </button>
-                      <button type="button" className="st-icon-btn ghost" title={t('Duplicate')} aria-label={t('Duplicate')} onClick={() => setEditIn({ ...x, id: '', name: t('{name} (copy)', { name: x.name }), enabled: false, relayPort: 0, status: undefined })}>
-                        <Copy size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="st-icon-btn ghost"
-                        title={t('Delete')}
-                        aria-label={t('Delete')}
-                        onClick={async () => {
-                          if (await confirmDialog({ title: t('Delete {name}?', { name: x.name }), confirm: t('Delete'), danger: true })) {
-                            await save((cur) => ({ ...cur, inputs: cur.inputs.filter((y) => y.id !== x.id) }));
-                          }
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </>
-                  }
-                >
-                  <FlowLine label={t('Received')}>{st?.source?.[0] ? <span title={st.source.join('\n')}>{st.source.map(codec).join(' · ')}</span> : '—'}</FlowLine>
-                  {x.relayUrl && (
-                    <FlowLine label={t('Original')}>
-                      <span className="st-mono">{x.relayUrl}</span>
-                    </FlowLine>
-                  )}
-                </FlowCard>
-              );
-            })}
-          </FlowGrid>
+          <Bands>
+            {inputs.map((x) => (
+              <InBand key={x.id} x={x} onOpen={() => setOpened(x.id)} />
+            ))}
+          </Bands>
         ))}
 
       {tab === 'destinations' &&
         (data.outputs.length === 0 ? (
           <Empty icon={Cast} text={t('No destination')} />
         ) : (
-          <FlowGrid>
-            {outputs.map((o) => {
-              const st = o.status;
-              const ds = st?.destinations[0];
-              const meta = [proto(o.url), st?.format, st?.encoder?.toUpperCase()].filter(Boolean).join(' · ');
-              const what = o.source ? (data.sources.find((x) => x.flow === o.source)?.label ?? o.source) : o.app ? <Plugins list={[{ id: o.app }]} /> : <span className="core-fc-none">{t('A plugin')}</span>;
-              return (
-                <FlowCard
-                  key={o.id}
-                  out
-                  pic={<Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : o.enabled ? t('No picture') : o.app || o.source ? t('Off') : ''} />}
-                  state={
-                    !o.enabled ? (
-                      o.app || o.source ? null : <FlowState>{t('Ready: started by a plugin')}</FlowState>
-                    ) : ds && ds.state !== 'running' ? (
-                      stateBadge(ds.state, '')
-                    ) : (
-                      stateBadge(st?.state, st?.live ? (ds && ds.kbps > 0 ? `${t('On air')} · ${Math.round(ds.kbps)} kb/s` : t('On air')) : t('Black on air'))
-                    )
-                  }
-                  name={o.name}
-                  meta={meta}
-                  dim={!o.enabled}
-                  toggle={
-                    o.app || o.source || o.enabled ? (
-                      <Switch checked={pending[o.id] ?? o.enabled} disabled={o.id in pending} title={o.enabled ? t('On air') : t('Cut')} onChange={(on) => void toggle(o.id, on)} />
-                    ) : (
-                      false
-                    )
-                  }
-                  error={o.enabled ? (ds?.error ? friendly(ds.error) : st?.error ? friendly(st.error) : null) : null}
-                  address={
-                    o.servedUrl ? (
-                      <a href={o.servedUrl} target="_blank" rel="noreferrer">
-                        {full(o.servedUrl)} <ExternalLink size={11} />
-                      </a>
-                    ) : (
-                      <span title={o.url}>{o.url}</span>
-                    )
-                  }
-                  actions={
-                    <>
-                      {!o.app && (
-                        <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditOut(o)}>
-                          <Pencil size={14} />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="st-icon-btn ghost"
-                        title={t('Delete')}
-                        aria-label={t('Delete')}
-                        onClick={async () => {
-                          if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), message: o.app ? t('{app} can open it again.', { app: o.app }) : undefined, confirm: t('Delete'), danger: true })) {
-                            await save((cur) => ({ ...cur, outputs: cur.outputs.filter((y) => y.id !== o.id) }));
-                          }
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </>
-                  }
-                >
-                  <FlowLine label={t('Sends')}>{what}</FlowLine>
-                  {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
-                </FlowCard>
-              );
-            })}
-          </FlowGrid>
+          <Bands>
+            {outputs.map((o) => (
+              <OutBand key={o.id} o={o} on={onOf(o)} busy={o.id in pending} sources={data.sources} onToggle={(on) => void toggle(o.id, on)} onOpen={() => setOpened(o.id)} />
+            ))}
+          </Bands>
         ))}
 
-      {tab === 'sources' ? (
-        <TypeTabs urls={data.inputs.map((x) => x.url)} value={famIn} onChange={(v) => setFam((f) => ({ ...f, in: v }))} />
-      ) : (
-        <TypeTabs urls={data.outputs.map((x) => x.url)} value={famOut} onChange={(v) => setFam((f) => ({ ...f, out: v }))} />
+      {tab === 'sources' && data.inputs.length > 0 && <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => data.inputs.filter((x) => passIn(f, x)).length} />}
+      {tab === 'destinations' && data.outputs.length > 0 && <BottomFilters out value={filter} onChange={setFilter} count={(f) => data.outputs.filter((o) => passOut(f, o)).length} />}
+      {openIn && !editIn && (
+        <InModal
+          x={openIn}
+          onClose={() => setOpened(null)}
+          onEdit={() => setEditIn(openIn)}
+          onDelete={() => void remove('inputs', openIn.id, openIn.name)}
+          onDuplicate={() => {
+            setOpened(null);
+            setEditIn({ ...openIn, id: '', name: t('{name} (copy)', { name: openIn.name }), enabled: false, relayPort: 0, status: undefined });
+          }}
+          onIdentity={() => {
+            setOpened(null);
+            setIdent(`stream-in/${openIn.id}`);
+          }}
+        />
       )}
+      {openOut && !editOut && (
+        <OutModal
+          o={openOut}
+          on={onOf(openOut)}
+          busy={openOut.id in pending}
+          sources={data.sources.filter((x) => x.output !== openOut.id)}
+          onToggle={(on) => void toggle(openOut.id, on)}
+          onSaved={() => void res.reload().catch(() => {})}
+          onClose={() => setOpened(null)}
+          onEdit={() => setEditOut(openOut)}
+          onDelete={() => void remove('outputs', openOut.id, openOut.name)}
+        />
+      )}
+      {ident && <Identity k={ident} onClose={() => setIdent(null)} />}
       {editOut && (
         <OutputEditor
           value={editOut}
-          sources={data.sources}
           busy={saving}
           onClose={() => setEditOut(null)}
           onSave={async (v) => {
@@ -717,6 +622,173 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       )}
     </>
   );
+}
+
+// ---------- Les bandeaux et leurs fenêtres ----------
+
+function inView(x: Input) {
+  const st = x.status;
+  const wait = x.enabled && settling(st);
+  const reserve = st?.state === 'running' && st.reserveMs != null ? t('{n} s ahead', { n: (st.reserveMs / 1000).toFixed(0) }) : null;
+  const state = !x.enabled ? { text: t('Off') } : wait ? { text: t('Reception in progress') } : stateOf(st?.state, t('Receiving'));
+  const from = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, reserve].filter(Boolean).join(' · ');
+  const pic = <Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null} />;
+  // Ses essences : ce qui est reçu (vidéo, son), sinon la vidéo attendue.
+  const parts = (st?.state === 'running' && st.source?.length ? st.source : ['Video: ']).map((d, i) => ({ key: String(i), name: /^Audio/.test(d) ? t('Audio') : t('Video'), what: codec(d) || undefined }));
+  return { st, state, from, pic, parts };
+}
+
+function InBand({ x, onOpen }: { x: Input; onOpen: () => void }) {
+  const v = inView(x);
+  const s = useSource(`stream-in/${x.id}`);
+  return (
+    <Band
+      pic={v.pic}
+      name={useSourceName(`stream-in/${x.id}`, x.name)}
+      from={v.from}
+      tone={v.state.tone}
+      state={v.state.text}
+      use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
+      on={x.enabled}
+      lanes={v.parts.map((p, i) => (
+        <Lane key={p.key} title={p.name} what={p.what}>
+          {i === 0 && <LaneAddr tone={v.state.tone}>{x.url}</LaneAddr>}
+        </Lane>
+      ))}
+      sw={<SourceSw k={`stream-in/${x.id}`} />}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function InModal({ x, onClose, onEdit, onDelete, onDuplicate, onIdentity }: { x: Input; onClose: () => void; onEdit: () => void; onDelete: () => void; onDuplicate: () => void; onIdentity: () => void }) {
+  const v = inView(x);
+  const s = useSource(`stream-in/${x.id}`);
+  return (
+    <BandModal
+      name={useSourceName(`stream-in/${x.id}`, x.name)}
+      tone={v.state.tone}
+      state={v.state.text}
+      sw={<SourceSw k={`stream-in/${x.id}`} />}
+      media={v.pic}
+      onClose={onClose}
+      onDelete={onDelete}
+      actions={
+        <>
+          <IdentityButton onClick={onIdentity} />
+          <button type="button" className="st-btn" onClick={onDuplicate}>
+            {t('Duplicate')}
+          </button>
+          <button type="button" className="st-btn primary" onClick={onEdit}>
+            {t('Edit')}
+          </button>
+        </>
+      }
+    >
+      <FlowLine label={t('Used by')}>
+        <Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />
+      </FlowLine>
+      {v.from && <FlowLine label={t('Received')}>{v.from}</FlowLine>}
+      {x.relayUrl && (
+        <FlowLine label={t('Original')}>
+          <span className="st-mono">{x.relayUrl}</span>
+        </FlowLine>
+      )}
+      <EssenceTable heads={[t('Address')]} rows={v.parts.map((p, i) => ({ ...p, cells: [{ tone: v.state.tone, text: i === 0 ? x.url : '—' }] }))} />
+      {x.enabled && v.st?.error && <p className="core-warn core-fm-err">{friendly(v.st.error)}</p>}
+    </BandModal>
+  );
+}
+
+function outView(o: Output, on: boolean) {
+  const st = o.status;
+  const ds = st?.destinations[0];
+  const state = !on ? { text: t('Cut') } : ds && ds.state !== 'running' ? stateOf(ds.state, '') : stateOf(st?.state, st?.live ? (ds && ds.kbps > 0 ? `${t('On air')} · ${Math.round(ds.kbps)} kb/s` : t('On air')) : t('Black on air'));
+  const pic = <Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : on ? t('No picture') : t('Off')} />;
+  const addr = o.servedUrl ? full(o.servedUrl) : o.url;
+  const video = [st?.encoder?.toUpperCase(), o.format || st?.format, `${Math.round(o.videoKbps / 100) / 10} Mb/s`].filter(Boolean).join(' · ');
+  const audio = `${o.audioKbps} kb/s`;
+  const error = on ? (ds?.error ? friendly(ds.error) : st?.error ? friendly(st.error) : null) : null;
+  return { st, state, pic, addr, video, audio, error };
+}
+
+function OutBand({ o, on, busy, sources, onToggle, onOpen }: { o: Output; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onOpen: () => void }) {
+  const v = outView(o, on);
+  return (
+    <Band
+      pic={v.pic}
+      name={o.name}
+      from={proto(o.url)}
+      tone={v.state.tone}
+      state={v.state.text}
+      use={<DestUse id={o.id} sources={sources} />}
+      on={on}
+      lanes={
+        <>
+          <Lane title={t('Video')} what={v.video}>
+            <LaneAddr tone={v.state.tone}>{v.addr}</LaneAddr>
+          </Lane>
+          <Lane title={t('Audio')} what={v.audio} />
+        </>
+      }
+      sw={<DestSwitch id={o.id} name={o.name} on={on} disabled={busy} onChange={onToggle} />}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function OutModal({ o, on, busy, sources, onToggle, onSaved, onClose, onEdit, onDelete }: { o: Output; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onSaved: () => void; onClose: () => void; onEdit: () => void; onDelete: () => void }) {
+  const v = outView(o, on);
+  const st = v.st;
+  return (
+    <BandModal
+      name={o.name}
+      tone={v.state.tone}
+      state={v.state.text}
+      sw={<DestSwitch id={o.id} name={o.name} on={on} disabled={busy} onChange={onToggle} />}
+      media={v.pic}
+      onClose={onClose}
+      onDelete={onDelete}
+      actions={
+        <button type="button" className="st-btn primary" onClick={onEdit}>
+          {t('Edit')}
+        </button>
+      }
+    >
+      <FeedBlock id={o.id} sources={sources} onSaved={onSaved} />
+      {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
+      <EssenceTable
+        heads={[t('Address')]}
+        rows={[
+          {
+            key: 'v',
+            name: t('Video'),
+            what: v.video,
+            cells: [
+              {
+                tone: v.state.tone,
+                text: o.servedUrl ? (
+                  <a href={o.servedUrl} target="_blank" rel="noreferrer">
+                    {v.addr} <ExternalLink size={11} />
+                  </a>
+                ) : (
+                  v.addr
+                ),
+              },
+            ],
+          },
+          { key: 'a', name: t('Audio'), what: v.audio, cells: [{ tone: v.state.tone, text: '—' }] },
+        ]}
+      />
+      {v.error && <p className="core-warn core-fm-err">{v.error}</p>}
+    </BandModal>
+  );
+}
+
+/** Le libellé, le logo et les plafonds d'une source. */
+function Identity({ k, onClose }: { k: string; onClose: () => void }) {
+  const s = useSource(k);
+  return s ? <SourceModal s={s} onClose={onClose} /> : null;
 }
 
 /** Les clients dont yt-dlp peut se faire passer, avec ce qu'ils permettent. */
@@ -852,7 +924,7 @@ function InputEditor({ value, others, busy, onClose, onSave }: { value: Input; o
   return (
     <Modal
       wide
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New input')}
+      title={value.name ? t('Edit {name}', { name: value.name }) : t('New flow')}
       icon={<ArrowDownToLine size={16} />}
       onClose={onClose}
       onSubmit={() => onSave(v)}
@@ -889,14 +961,16 @@ function InputEditor({ value, others, busy, onClose, onSave }: { value: Input; o
   );
 }
 
-function OutputEditor({ value, sources, busy, onClose, onSave }: { value: Output; sources: StreamsView['sources']; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
+/** Déclare une destination (nom, protocole, adresse, format) ; ce qui l'alimente se choisit dans sa
+ * fenêtre. */
+function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
   const [v, setV] = useState<Output>(value);
   const set = <K extends keyof Output>(k: K, x: Output[K]) => setV({ ...v, [k]: x });
   const kind = kindOf(v.url);
   const valid = v.name.trim() && kind && (SERVED.includes(kind) || v.url.split('://')[1]?.trim());
   return (
     <Modal
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New destination')}
+      title={value.name ? t('Edit {name}', { name: value.name }) : t('New flow')}
       icon={<ArrowUpFromLine size={16} />}
       wide
       onClose={onClose}
@@ -912,22 +986,9 @@ function OutputEditor({ value, sources, busy, onClose, onSave }: { value: Output
         </>
       }
     >
-      <FlowEdit preview={v.source ? <SourcePreview source={v.source} /> : value.id ? <><PreviewHead>{v.app ? t('App {name}', { name: v.app }) : t('An app')}</PreviewHead><Preview src={`/api/streams/outputs/${enc(value.id)}/preview.jpg`} on={!!value.status?.live} empty={t('Nothing sent')} /></> : <SourcePreview source="" none={t('An app (writes the stream in MXL)')} />}>
-      <FieldGrid two>
-        <Field label={t('Name')}>
-          <input value={v.name} placeholder={t('YouTube, CDN…')} onChange={(e) => set('name', e.target.value)} />
-        </Field>
-        <Field label={t('What is sent')} group>
-          <Dropdown
-            value={v.source}
-            options={[
-              { value: '', label: v.app ? t('App {name}', { name: v.app }) : t('An app (writes the stream in MXL)') },
-              ...sources.filter((s) => !s.output || s.output !== value.id).map((s) => ({ value: s.flow, label: s.kind === 'app' ? t('Same stream as {name}', { name: s.label }) : s.label })),
-            ]}
-            onChange={(x) => set('source', x)}
-          />
-        </Field>
-      </FieldGrid>
+      <Field label={t('Name')}>
+        <input value={v.name} placeholder={t('YouTube, CDN…')} onChange={(e) => set('name', e.target.value)} />
+      </Field>
       <ProtoFields
         url={v.url}
         opts={v.opts ?? {}}
@@ -982,7 +1043,6 @@ function OutputEditor({ value, sources, busy, onClose, onSave }: { value: Output
         <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
         <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
       </FieldGrid>
-      </FlowEdit>
     </Modal>
   );
 }
