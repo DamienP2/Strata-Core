@@ -2,8 +2,12 @@
 //! `ndi-out/<id>`, ou une entrée : SDI, ST 2110, flux réseau), image et son ensemble.
 //!
 //! - Une destination par fil d'exécution, tenue en accord avec les réglages.
-//! - L'image : la plus récente du flux, en UYVY 8 bits ; NDI cadence l'envoi à la cadence du flux.
-//!   Sans image depuis une seconde, du noir au format maison (la source NDI reste visible).
+//! - L'image : celle de la synchro d'image (à latence fixe derrière maintenant ; la précédente
+//!   répétée quand la suivante manque), en UYVY 8 bits. Envoyée à pas régulier par son fil, sur
+//!   une échéance absolue par image (un retard de quelques images est rattrapé, au-delà les
+//!   créneaux passés sont sautés et comptés), avec son timecode nominal ; le fil passe avant les
+//!   encodages et les applis (`MEDIA_NICE`). Sans image depuis une seconde, du noir au format
+//!   maison (la source NDI reste visible).
 //! - Le son suit l'image : les échantillons posés avec elle (comme les flux réseau), tous les
 //!   canaux du flux, en float plan par plan ; sans son, rien (NDI n'en exige pas).
 //! - Sans bibliothèque NDI, ou une qui ne sait pas envoyer : la destination le dit et réessaie,
@@ -128,6 +132,8 @@ pub struct Status {
     /// Synchro d'image : images répétées, sautées.
     pub repeats: u64,
     pub drops: u64,
+    /// Créneaux d'envoi sautés : le fil en retard de plus de quelques images.
+    pub late: u64,
     pub error: Option<String>,
 }
 
@@ -230,6 +236,9 @@ fn start(w: Wanted, mxl: Arc<Mxl>) -> Running {
             .name(format!("ndi-out-{}", w.out.id))
             .spawn(move || {
                 let _busy = super::MediaBusy::hold();
+                // Avant les encodages et les applis quand le processeur manque ; les fils que NDI
+                // crée pour cette source (ouverte ici) en héritent.
+                super::st2110io::set_thread_nice(super::st2110io::MEDIA_NICE);
                 run(&w, &mxl, &stop, &status)
             })
             .ok()
@@ -298,6 +307,69 @@ fn planar(interleaved: &[f32], ch: usize, out: &mut Vec<f32>) {
 /// Change l'état d'une destination.
 type Setter<'a> = &'a dyn Fn(&dyn Fn(&mut Status));
 
+/// Dort jusqu'à `t` (déjà passé : rend la main tout de suite).
+fn sleep_until(t: Instant) {
+    let now = Instant::now();
+    if t > now {
+        std::thread::sleep(t - now);
+    }
+}
+
+/// Un retard rattrapé (images envoyées d'affilée) jusqu'à ce nombre d'images ; au-delà, les
+/// créneaux passés sont sautés.
+const CATCH_UP: u64 = 3;
+
+/// L'horloge d'une destination : l'échéance absolue de chaque image depuis le départ (pas de dérive,
+/// même en 59,94), et son timecode nominal (unités de 100 ns, depuis l'heure du départ).
+struct Pacer {
+    rate: (u64, u64),
+    start: Instant,
+    /// L'heure du départ, en 100 ns depuis 1970.
+    tc0: i64,
+    /// L'image à envoyer, comptée depuis le départ.
+    n: u64,
+}
+
+impl Pacer {
+    fn new(rate: (u32, u32), now: Instant) -> Pacer {
+        let tc0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_nanos() / 100) as i64);
+        Pacer { rate: (rate.0.max(1) as u64, rate.1.max(1) as u64), start: now, tc0, n: 0 }
+    }
+
+    /// `n` images, en ns.
+    fn ns(&self, n: u64) -> u128 {
+        n as u128 * 1_000_000_000 * self.rate.1 as u128 / self.rate.0 as u128
+    }
+
+    fn period(&self) -> Duration {
+        Duration::from_nanos(self.ns(1) as u64)
+    }
+
+    /// L'échéance de l'image à envoyer.
+    fn due(&self) -> Instant {
+        self.start + Duration::from_nanos(self.ns(self.n) as u64)
+    }
+
+    /// Le timecode de l'image à envoyer.
+    fn timecode(&self) -> i64 {
+        self.tc0 + (self.ns(self.n) / 100) as i64
+    }
+
+    /// L'image est partie (à `now`) : la suivante. En retard de plus de `CATCH_UP` images, les
+    /// créneaux passés sont sautés (l'échéance et le timecode restent sur la grille) ; rend
+    /// combien.
+    fn sent(&mut self, now: Instant) -> u64 {
+        self.n += 1;
+        let behind = now.saturating_duration_since(self.due()).as_nanos();
+        let missed = (behind / self.ns(1).max(1)) as u64;
+        if missed <= CATCH_UP {
+            return 0;
+        }
+        self.n += missed;
+        missed
+    }
+}
+
 /// Envoie jusqu'à l'arrêt, en suivant le format de la source (le noir au format maison).
 fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Setter) {
     let flow = w.out.flow();
@@ -320,7 +392,8 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
     let mut frames = 0u64;
     let mut checked = Instant::now() - Duration::from_secs(1);
     let mut tick = Instant::now() - Duration::from_secs(1);
-    let mut next = Instant::now();
+    let mut pace = Pacer::new(fmt.rate, Instant::now());
+    let mut late = 0u64;
     let mut sync = strata_mxl::FrameSync::new();
     while !stop.load(Ordering::Relaxed) {
         // Les flux, revus deux fois par seconde (chaque vérification ouvre un fichier).
@@ -362,9 +435,12 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
                 }
                 is_black = true;
                 acc = 0;
+                pace = Pacer::new(fmt.rate, Instant::now());
             }
         }
-        let period = Duration::from_secs_f64(fmt.rate.1.max(1) as f64 / fmt.rate.0.max(1) as f64);
+        let period = pace.period();
+        // L'image se prépare une demi-image avant son échéance, part à l'échéance.
+        sleep_until(pace.due().checked_sub(period / 2).unwrap_or_else(Instant::now));
         // L'image de ce tick : à latence fixe derrière maintenant (synchro d'image).
         let pick = reader.as_ref().filter(|r| r.video == fmt).and_then(|r| r.frame_sync(&mut sync, period * 3).filter(|p| r.grain_into(p.first, &mut v210)));
         if let Some(pick) = pick {
@@ -424,6 +500,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
         let n = (acc / fmt.rate.0.max(1) as u64) as usize;
         acc %= fmt.rate.0.max(1) as u64;
         let mut channels = 0;
+        let mut samples = 0;
         if let Some(r) = areader.as_mut() {
             let ch = r.channels.max(1);
             let got = match audio_at {
@@ -447,21 +524,18 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
                 abuf.resize(n * ch, 0.0);
             }
             planar(&abuf, ch, &mut pbuf);
-            sender.audio(&mut pbuf, ch, n);
             channels = ch;
+            samples = n;
         }
-        // Cadencé par NDI : rend la main à l'heure de l'image suivante.
-        sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced, kid.is_some());
-        // Et par nous, sur une échéance absolue (même période : pas d'image perdue), au cas où la
-        // bibliothèque ne cadencerait pas ; un retard de plus d'une seconde est oublié.
-        next += period;
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
-        } else if now - next > Duration::from_secs(1) {
-            next = now;
+        // À l'échéance : le son puis l'image, au même timecode (l'instant nominal de l'image).
+        sleep_until(pace.due());
+        let tc = pace.timecode();
+        if channels > 0 {
+            sender.audio(&mut pbuf, channels, samples, tc);
         }
+        sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced, kid.is_some(), tc);
         frames += 1;
+        late += pace.sent(Instant::now());
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
             let connections = sender.connections();
@@ -475,6 +549,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
                 s.channels = channels;
                 s.repeats = sync.repeats;
                 s.drops = sync.drops;
+                s.late = late;
                 s.error = None;
             });
         }
@@ -528,6 +603,32 @@ mod tests {
         assert_eq!(a, [0, 255, 128]);
         let v = Video { width: 4, height: 2, rate: (25, 1), interlaced: false };
         assert_eq!(frame_len(&v, true), 4 * 2 * 2 + 4 * 2);
+    }
+
+    #[test]
+    fn the_pacer_keeps_its_grid() {
+        let t0 = Instant::now();
+        let mut p = Pacer::new((50, 1), t0);
+        assert_eq!(p.period(), Duration::from_millis(20));
+        let tc0 = p.timecode();
+        // À l'heure : une image par créneau, 20 ms de timecode chacune.
+        for k in 1..=10u64 {
+            assert_eq!(p.sent(t0 + Duration::from_millis(20 * k - 19)), 0);
+        }
+        assert_eq!(p.due(), t0 + Duration::from_millis(200));
+        assert_eq!(p.timecode() - tc0, 200 * 10_000);
+        // Un peu en retard (50 ms) : rattrapé, rien de sauté.
+        assert_eq!(p.sent(t0 + Duration::from_millis(250)), 0);
+        assert_eq!(p.due(), t0 + Duration::from_millis(220));
+        // Très en retard (une demi-seconde) : les créneaux passés sautés, toujours sur la grille.
+        let skipped = p.sent(t0 + Duration::from_millis(745));
+        assert_eq!(skipped, 25);
+        assert_eq!(p.due(), t0 + Duration::from_millis(740));
+        assert_eq!(p.timecode() - tc0, 740 * 10_000);
+        // 59,94 : pas de dérive (180 000 images : 3003 s tout juste).
+        let mut q = Pacer::new((60000, 1001), t0);
+        q.n = 180_000;
+        assert_eq!(q.due() - t0, Duration::from_secs(3003));
     }
 
     #[test]

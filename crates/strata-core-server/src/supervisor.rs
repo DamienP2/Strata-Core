@@ -39,6 +39,9 @@ pub struct Launch {
     pub env: Vec<(String, String)>,
     /// Son port : elle est « en marche » quand il répond.
     pub port: u16,
+    /// Elle tient une antenne (une appli à sorties, `[outputs]`) : pas reléguée sous le Core
+    /// (nice 0 au lieu de +5), et ses fils de cadence peuvent passer en temps réel, bornés.
+    pub realtime: bool,
 }
 
 impl Launch {
@@ -54,7 +57,7 @@ impl Launch {
                 .cloned()
                 .collect()
         };
-        (&self.program, &self.args, &self.cwd, self.port) == (&o.program, &o.args, &o.cwd, o.port) && stable(self) == stable(o)
+        (&self.program, &self.args, &self.cwd, self.port, self.realtime) == (&o.program, &o.args, &o.cwd, o.port, o.realtime) && stable(self) == stable(o)
     }
 }
 
@@ -258,6 +261,8 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
         #[cfg(target_os = "linux")]
         let core = std::process::id() as libc::pid_t;
         #[cfg(target_os = "linux")]
+        let (nice, rttime) = if l.realtime { (0, Some(RT_TIME)) } else { (APP_NICE, None) };
+        #[cfg(target_os = "linux")]
         // SAFETY: only async-signal-safe syscalls between fork and exec.
         unsafe {
             cmd.pre_exec(move || {
@@ -271,9 +276,17 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
                 let _ = libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, CLOSE_RANGE_CLOEXEC);
                 // Sous le Core : ce qui reçoit les sources et tient l'antenne (les fils du Core, ses
-                // ffmpeg) passe avant le travail des applis quand le processeur manque. Leurs
-                // propres enfants en héritent.
-                let _ = libc::setpriority(libc::PRIO_PROCESS, 0, APP_NICE);
+                // ffmpeg) passe avant le travail des applis quand le processeur manque. Une appli à
+                // sorties tient l'antenne aussi : au même rang que le Core. Leurs propres enfants
+                // en héritent.
+                let _ = libc::setpriority(libc::PRIO_PROCESS, 0, nice);
+                // Ses fils de cadence peuvent passer en SCHED_FIFO (CAP_SYS_NICE, hérité du
+                // service) : un fil qui calcule plus de `RT_TIME` sans jamais attendre arrête
+                // l'appli (relancée) plutôt que de prendre un cœur pour toujours.
+                if let Some(us) = rttime {
+                    let lim = libc::rlimit { rlim_cur: us, rlim_max: us };
+                    let _ = libc::setrlimit(libc::RLIMIT_RTTIME, &lim);
+                }
                 Ok(())
             });
         }
@@ -500,6 +513,7 @@ mod tests {
             cwd: std::env::temp_dir(),
             env: vec![("HELLO".into(), "bonjour".into())],
             port: 1,
+            realtime: false,
         }
     }
 
@@ -525,6 +539,24 @@ mod tests {
         assert_eq!(s.status("demo").state, RunState::Stopped);
         assert!(s.running().is_empty());
         assert_eq!(s.log("demo").last().unwrap().text, "stopped");
+    }
+
+    /// Une appli à sorties tourne au rang du Core (nice 0), un temps réel borné ; les autres un
+    /// cran dessous (nice 5).
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn outputs_run_beside_the_core() {
+        let probe = "echo nice=$(cut -d' ' -f19 /proc/$$/stat); grep -i 'realtime timeout' /proc/$$/limits; exec sleep 30";
+        let s = Supervisor::default();
+        s.start("plain", sh(probe)).await;
+        s.start("live", Launch { realtime: true, ..sh(probe) }).await;
+        let said = |id: &str, what: &str| s.log(id).iter().any(|l| l.text.contains(what));
+        until(|| said("plain", "nice=") && said("live", "nice=") && said("live", "timeout")).await;
+        assert!(said("plain", "nice=5"), "{:?}", s.log("plain"));
+        assert!(said("live", "nice=0"), "{:?}", s.log("live"));
+        assert!(s.log("live").iter().any(|l| l.text.contains("timeout") && l.text.contains("1000000")), "{:?}", s.log("live"));
+        s.stop("plain").await;
+        s.stop("live").await;
     }
 
     #[tokio::test]
@@ -581,8 +613,16 @@ mod tests {
     }
 }
 
-/// La priorité des applis (et de leurs enfants) : un cran sous le Core.
+/// La priorité des applis (et de leurs enfants) : un cran sous le Core. Pas celles à sorties
+/// (`Launch::realtime`) : nice 0, comme le Core.
 const APP_NICE: libc::c_int = 5;
+/// Le temps de processeur (µs) qu'un fil temps réel d'une appli à sorties peut prendre sans
+/// attendre (`RLIMIT_RTTIME`).
+#[cfg(target_os = "linux")]
+const RT_TIME: libc::rlim_t = 1_000_000;
+/// La priorité SCHED_FIFO la plus haute pour les fils de cadence d'une appli à sorties
+/// (`STRATA_RT_PRIORITY`) : sous les fils d'envoi ST 2110 du Core.
+pub const APP_RT_PRIORITY: i32 = 5;
 
 // Les capacités Linux (linux/capability.h, linux/prctl.h).
 pub(crate) const PR_CAP_AMBIENT: libc::c_int = 47;

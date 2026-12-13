@@ -105,6 +105,27 @@ ces variables :
 Aujourd'hui, ce sont des processus enfants du Core. L'installateur en fera des services systemd
 (`strata-app@<id>`), qui survivront à un redémarrage du Core.
 
+## La priorité des applis
+
+Quand le processeur manque, ce qui reçoit les sources et tient l'antenne passe d'abord. Le Core
+lance donc ses applis un cran sous lui (`nice` 5), leurs enfants (ffmpeg, navigateur) compris.
+
+Une appli qui déclare **`[outputs]`** tient l'antenne elle aussi : elle tourne au rang du Core
+(`nice` 0), ses enfants aussi. Rien d'autre à déclarer.
+
+Ses fils de cadence (celui qui écrit chaque image dans MXL à l'heure, celui qui l'envoie) peuvent
+monter plus haut eux-mêmes ; le Core lui donne :
+
+| Variable | Exemple | |
+| --- | --- | --- |
+| `STRATA_RT_PRIORITY` | `5` | la priorité `SCHED_FIFO` la plus haute permise (sous les envois ST 2110 du Core) |
+
+- Seulement des fils qui **attendent** entre deux images (une échéance, un grain) et font peu
+  entre-temps ; jamais un fil de rendu ou d'encodage (ils restent au rang de l'appli).
+- Un fil `SCHED_FIFO` qui calcule plus d'une seconde sans attendre arrête l'appli
+  (`RLIMIT_RTTIME`) : le Core la relance.
+- Refusé (`EPERM` : un service sans `CAP_SYS_NICE`) : rester tel quel.
+
 ## Sans DNS : par adresse IP
 
 Le sous-domaine (`livecut.<serveur>`) demande une entrée DNS. Sans elle, chaque appli active est
@@ -537,7 +558,8 @@ GET $STRATA_CORE_URL/api/sources/status?source=2110in/retour
 ```
 
 `ip` (flux ST 2110 : paquets, pertes par réseau, débit, paquets par seconde, délai RTP → arrivée),
-`receiver` (source reçue à la demande), `stream` (flux réseau reçu : débit, EPG, variante HLS) et
+`receiver` (source reçue à la demande ; pour une source d'appli, son écriture vue par le Core :
+`fps`, `frames` écrites, `repeated` = créneaux passés sans image), `stream` (flux réseau reçu : débit, EPG, variante HLS) et
 `timecode` (entrée SDI) ne sont là que pour les sources concernées.
 
 ## Les flux réseau (SRT, RTMP, HLS…)

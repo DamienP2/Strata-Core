@@ -170,8 +170,6 @@ const FOURCC_UYVY: u32 = fourcc(b"UYVY");
 /// UYVY puis un plan alpha (8 bits, `xres` octets par ligne).
 const FOURCC_UYVA: u32 = fourcc(b"UYVA");
 const FOURCC_FLTP: u32 = fourcc(b"FLTP");
-/// NDI fabrique le timecode.
-const TIMECODE_SYNTHESIZE: i64 = i64::MAX;
 
 /// La réception (aperçus) : facultative, une bibliothèque sans elle garde la recherche.
 struct RecvFns {
@@ -560,8 +558,9 @@ impl Drop for FullReceiver {
     }
 }
 
-/// Une source NDI envoyée par le Core (une destination NDI). NDI cadence l'image (`clock_video`) :
-/// chaque envoi attend son tour, à la cadence annoncée.
+/// Une source NDI envoyée par le Core (une destination NDI). Cadencée par son fil (une échéance
+/// absolue par image, `ndi_out`), pas par NDI : une seule horloge, qui rattrape un retard au lieu
+/// de le perdre ; chaque image porte son timecode nominal.
 pub struct Sender {
     inst: Instance,
     _name: std::ffi::CString,
@@ -587,7 +586,7 @@ impl Sender {
         let create = SendCreate {
             p_ndi_name: n.as_ptr(),
             p_groups: if groups.trim().is_empty() { std::ptr::null() } else { g.as_ptr() },
-            clock_video: true,
+            clock_video: false,
             clock_audio: false,
         };
         // SAFETY : la structure et les chaînes vivent le temps de l'appel ; NDI les copie.
@@ -600,9 +599,10 @@ impl Sender {
 
     /// Une image UYVY 8 bits (`stride` octets par ligne) ; en entrelacé, les deux trames
     /// entrelacées dans l'image ; `rate` : images par seconde.
-    /// `alpha` : l'image est suivie de son plan alpha (UYVA, `width` octets par ligne).
+    /// `alpha` : l'image est suivie de son plan alpha (UYVA, `width` octets par ligne) ;
+    /// `timecode` : son instant (unités de 100 ns).
     #[allow(clippy::too_many_arguments)]
-    pub fn video(&self, uyvy: &[u8], width: u32, height: u32, stride: usize, rate: (u32, u32), interlaced: bool, alpha: bool) {
+    pub fn video(&self, uyvy: &[u8], width: u32, height: u32, stride: usize, rate: (u32, u32), interlaced: bool, alpha: bool, timecode: i64) {
         let Some(f) = lib().ok().and_then(|r| r.send.as_ref()) else { return };
         let need = stride * height as usize + if alpha { width as usize * height as usize } else { 0 };
         if uyvy.len() < need {
@@ -617,7 +617,7 @@ impl Sender {
             aspect: width as f32 / height.max(1) as f32,
             // 0 : entrelacé (deux trames dans l'image), 1 : progressif.
             frame_format: if interlaced { 0 } else { 1 },
-            timecode: TIMECODE_SYNTHESIZE,
+            timecode,
             p_data: uyvy.as_ptr() as *mut u8,
             line_stride: stride as i32,
             p_metadata: std::ptr::null(),
@@ -627,8 +627,9 @@ impl Sender {
         unsafe { (f.video)(self.inst, &frame) };
     }
 
-    /// Du son 48 kHz, un plan par canal (`channels` plans de `samples` float).
-    pub fn audio(&self, planar: &mut [f32], channels: usize, samples: usize) {
+    /// Du son 48 kHz, un plan par canal (`channels` plans de `samples` float) ; `timecode` : celui
+    /// de l'image qu'il accompagne.
+    pub fn audio(&self, planar: &mut [f32], channels: usize, samples: usize, timecode: i64) {
         let Some(send) = lib().ok().and_then(|r| r.send.as_ref()).and_then(|f| f.audio) else { return };
         if channels == 0 || samples == 0 || planar.len() < channels * samples {
             return;
@@ -637,7 +638,7 @@ impl Sender {
             sample_rate: 48_000,
             no_channels: channels as i32,
             no_samples: samples as i32,
-            timecode: TIMECODE_SYNTHESIZE,
+            timecode,
             fourcc: FOURCC_FLTP,
             p_data: planar.as_mut_ptr() as *mut u8,
             channel_stride_in_bytes: (samples * 4) as i32,

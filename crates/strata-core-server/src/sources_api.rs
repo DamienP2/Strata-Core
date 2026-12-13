@@ -139,6 +139,12 @@ async fn status(
         if let Some(r) = s2.ondemand.status(&src.key) {
             v["receiver"] = json!(r);
         }
+        // Une source d'appli : son écriture, vue par le Core (images/s, écrites, manquantes).
+        if src.way == "app" {
+            if let (Some(video), Some(mxl)) = (src.video.as_deref(), crate::hardware::mxl_of(&s2)) {
+                v["receiver"] = json!(sources::written::status(mxl, &src.key, video, src.audio.first().map(String::as_str)));
+            }
+        }
         // Le relais encodé par le Core : qui le lit, avec quel encodeur.
         if let Some(r) = s2.relays.status(&src.key) {
             v["relayStatus"] = json!(r);

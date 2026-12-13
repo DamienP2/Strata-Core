@@ -574,6 +574,7 @@ pub fn system_text(s: &AppState) -> String {
 /// Les ressources maintenant, les 10 dernières minutes, et la machine.
 async fn resources(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    crate::hardware::gpu::viewed();
     let s2 = s.clone();
     let v = crate::api::blocking(move || {
         if s2.resources.now().is_none() {
@@ -610,6 +611,7 @@ async fn resources(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Api
 /// cartes physiques) et le nombre de problèmes en cours.
 async fn gauges(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    crate::hardware::gpu::viewed();
     let s2 = s.clone();
     let v = crate::api::blocking(move || {
         let now = s2.resources.now();

@@ -2229,6 +2229,7 @@ export const fr: Record<string, string> = {
   Synchronous: 'Synchrone',
   Receivers: 'Récepteurs',
   'Repeated / dropped': 'Répétées / sautées',
+  'Sent / repeated / dropped': 'Émises / répétées / sautées',
   // Lot C
   'Not seen any more': 'N’est plus vue',
   'Missed announces': 'Annonces manquées',

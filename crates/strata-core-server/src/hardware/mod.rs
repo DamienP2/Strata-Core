@@ -32,6 +32,7 @@ pub mod media;
 pub mod ndi;
 pub mod ndi_out;
 pub mod net;
+pub mod nvml;
 pub mod playout;
 pub mod preview;
 pub mod ptpscan;
