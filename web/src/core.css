@@ -978,47 +978,59 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-room { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .core-room:hover { background: var(--panel-3); }
 .core-room.on { background: var(--accent-soft); }
-/* Production › Régies : une carte par plugin, ses éléments en étiquettes ; les postes en tableau. */
 /* En bento : 4 colonnes, les cartes d'une rangée de même hauteur. */
 .core-bento { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .core-bento > .st-card { display: flex; flex-direction: column; min-width: 0; }
 .core-bento > .st-card.wide { grid-column: 1 / -1; }
-.core-bento .core-room-body { flex: 1; }
 @media (max-width: 1100px) { .core-bento > .st-card { grid-column: 1 / -1 !important; } }
-.core-room-card > header { gap: 10px; }
-.core-room-card > header .st-btn { height: 28px; }
 .core-room-logo { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; }
 .core-room-logo > .core-logo { width: 20px; height: 20px; border-radius: 5px; }
-.core-room-servers { color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.core-room-body { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
-.core-room-sec { display: block; margin-bottom: 8px; }
-.core-room-foot { margin-top: auto; }
-.core-room-foot .st-btn { padding-left: 0; }
-.core-room-ro { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 34px; border-top: 1px solid var(--line); font-size: 13px; }
-.core-room-ro:nth-child(2) { border-top: 0; }
-.core-room-ro > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-room-ro > span:last-child { flex: none; color: var(--text-3); font-size: 12px; }
-.core-room-empty { padding: 8px 0; color: var(--text-3); text-align: center; }
 .core-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .core-chip { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; white-space: nowrap; }
-.core-chip i { font-style: normal; font-size: 10.5px; color: var(--text-2); background: var(--panel-3); border-radius: 4px; padding: 1px 5px; }
-.core-chip-tag { font-size: 11px; color: var(--text-3); }
 .core-chip > button { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-3); cursor: pointer; }
 .core-chip > button:hover { color: var(--text); background: var(--panel-3); }
 .core-chip.add { padding: 0 9px; border-style: dashed; background: none; color: var(--text-2); cursor: pointer; }
 .core-chip.add:hover { color: var(--text); background: var(--panel-3); }
-.core-seats { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.core-seats th { text-align: left; font-weight: 500; font-size: 11.5px; color: var(--text-3); padding: 0 8px 8px 0; white-space: nowrap; }
-.core-seats td { padding: 7px 8px 7px 0; border-top: 1px solid var(--line); }
-.core-seats :is(th, td).c { text-align: center; width: 110px; }
-.core-seats td.r { text-align: right; width: 36px; padding-right: 0; }
-.core-seat-app { display: inline-flex; align-items: center; gap: 6px; }
-.core-seat-app .core-room-logo, .core-seat-app .core-room-logo > .core-logo { width: 16px; height: 16px; }
-.core-seat-name { display: inline-flex; align-items: center; gap: 10px; }
 .core-chk { width: 16px; height: 16px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--line-2); border-radius: 4px; background: none; color: var(--bg); cursor: pointer; vertical-align: middle; }
 .core-chk.on { background: var(--text); border-color: var(--text); }
 .core-room-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .core-room-dot.on { background: var(--t-green); }
+
+/* Production › Régies : une régie par onglet ; ses ressources (groupées) et ses postes en tableaux,
+   un interrupteur par ligne ; les onglets du bas changent de tableau. */
+.core-rg-act { display: flex; align-items: center; gap: 6px; }
+.core-rg-rename { width: 220px; font-weight: 600; }
+.core-ptabs .core-rg-add { padding: 10px 12px 9px; color: var(--text-3); }
+.core-rg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.core-rg-table th { text-align: left; font-weight: 500; font-size: 11.5px; color: var(--text-3); padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.core-rg-table td { padding: 8px 14px; border-bottom: 1px solid var(--line); height: 22px; }
+.core-rg-table tr:last-child td { border-bottom: 0; }
+.core-rg-table :is(th, td).c { text-align: center; width: 112px; }
+.core-rg-table :is(th, td).sw { text-align: right; width: 60px; }
+.core-rg-table :is(th, td).r { text-align: right; width: 44px; }
+.core-rg-table tr.grp td { background: var(--panel-2); font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-3); padding: 7px 14px; height: auto; }
+.core-rg-table tr.grp td small { margin-left: 6px; font-weight: 600; letter-spacing: 0; }
+.core-rg-table tr.taken td:first-child { color: var(--text-3); }
+.core-rg-table tbody tr:not(.grp):hover td { background: color-mix(in srgb, var(--panel-2) 60%, transparent); }
+.core-rg-table .st-switch { display: inline-flex; vertical-align: middle; }
+.core-rg-scroll { overflow-x: auto; }
+.core-rg-name { display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; }
+.core-rg-tag { font-size: 10.5px; font-weight: 600; color: var(--text-3); background: var(--panel-3); border-radius: 4px; padding: 1px 5px; }
+.core-rg-plug { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); white-space: nowrap; }
+.core-rg-plug .core-room-logo, .core-rg-plug .core-room-logo > .core-logo { width: 16px; height: 16px; border-radius: 4px; }
+.core-rg-other { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.core-rg-none { color: var(--text-3); text-align: center; }
+.core-rg-foot { padding: 8px 10px; border-top: 1px solid var(--line); }
+.st-modal:has(.core-rg-form) { width: min(640px, 100%); }
+.core-rg-form { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px 14px; align-items: start; font-size: 13px; }
+.core-rg-form > span { font-size: 12px; color: var(--text-3); padding-top: 7px; }
+.core-rg-sep { grid-column: 1 / -1; height: 1px; background: var(--line); margin: 2px 0; }
+.core-rg-picks { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; align-items: center; }
+.core-rg-pick { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.core-rg-pick:hover { color: var(--text); }
+.core-rg-pick.on { background: var(--line-2); border-color: var(--line-2); color: var(--text); }
+.core-rg-pick svg { margin-left: -2px; }
+@media (max-width: 640px) { .core-rg-form { grid-template-columns: minmax(0, 1fr); gap: 6px; } .core-rg-form > span { padding-top: 6px; } .core-rg-rename { width: 140px; } }
 
 /* ---------- Barre du haut : jauges et cloche ---------- */
 .core-gauges { display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 10px; margin-right: 6px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; cursor: pointer; min-width: 0; }
