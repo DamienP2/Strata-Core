@@ -2563,7 +2563,7 @@ export const fr: Record<string, string> = {
   'strata-sysupdate: {why}': 'strata-sysupdate : {why}',
   'run the installer again (it sets up the service that updates the system)': 'Relancez l’installateur (il pose le service qui met à jour le système)',
   'a system update is already running': 'Une mise à jour du système est déjà en cours',
-  // Sorties des plugins (Réglages › un plugin › Sorties, Flux › Sorties)
+  // Sorties des plugins (Réglages › un plugin › Flux, Flux › Sorties)
   Routed: 'Routée',
   Use: 'Utilisation',
   'No channel': 'Aucun canal',
@@ -2573,7 +2573,14 @@ export const fr: Record<string, string> = {
   '{output} is used by {app}': '{output} est utilisée par {app}',
   '{output} sends {source}': '{output} envoie {source}',
   'this channel takes one output': 'Ce canal ne prend qu’une sortie',
-  'this destination is reserved for {who} (Settings › {app} › Outputs)': 'Cette sortie est prise par {who} (Réglages › {app} › Sorties)',
-  'a plugin takes its outputs in its settings (Settings › the plugin › Outputs)': 'Un plugin prend ses sorties dans ses réglages (Réglages › le plugin › Sorties)',
+  'this destination is reserved for {who} (Settings › {app} › Flows)': 'Cette sortie est prise par {who} (Réglages › {app} › Flux)',
+  'a plugin takes its outputs in its settings (Settings › the plugin › Flows)': 'Un plugin prend ses sorties dans ses réglages (Réglages › le plugin › Flux)',
   TSL: 'TSL',
+  // Entrées des plugins (Réglages › un plugin › Flux)
+  Inputs: 'Entrées',
+  'No input': 'Aucune entrée',
+  'Taken now': 'En cours',
+  'Change the source of {name}?': 'Changer la source de {name} ?',
+  '{name} cannot take {source}': '{name} ne prend pas {source}',
+  'no such input: {id}': 'Entrée inconnue : {id}',
 };

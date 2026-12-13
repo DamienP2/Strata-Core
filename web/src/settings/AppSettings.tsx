@@ -52,6 +52,7 @@ interface Manifest {
   storage?: StorageDecl[];
   sends?: { name: string } | null;
   outputs?: { name: string } | null;
+  inputs?: { path: string } | null;
   rights?: RightDecl[];
   scopes?: { sources?: boolean; app_sources?: boolean };
   mos?: unknown;

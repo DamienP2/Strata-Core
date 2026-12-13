@@ -169,7 +169,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | `network` | les interfaces et leur adresse : `management`, `ndi`, `media1`, `media2`, `ptp` ; `mediaMode` : `redundant` (SMPTE 2022-7 : `media1` rouge, `media2` bleu) ou `separate` (deux ports indépendants) |
 | `flows` | les flux ST 2110 : identifiant (`id`), nom, sens, essence, `red` (et `blue` en 2022-7), `port` (1 ou 2, ports indépendants ; pour un flux envoyé sur un seul réseau, 2 : le réseau B) ; un flux envoyé a toujours une vidéo, deux sons et une ANC (`unused` : l'ANC coupée) ; pour un flux envoyé, le fichier où publier ses images (`share`) |
 | `ndi` | le dossier des réglages NDI (`configDir`), le serveur de découverte, le nom de machine |
-| `ndiOutputs` | les destinations NDI prises par un plugin (Réglages › le plugin › Sorties) : `id`, `name` (la source NDI), `app` (le plugin), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
+| `ndiOutputs` | les destinations NDI prises par un plugin (Réglages › le plugin › Flux) : `id`, `name` (la source NDI), `app` (le plugin), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
 | `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non, rôle (`role` : `all`, `encode`, `decode`, `off` — n'y mettre que ce travail) et numéro NVIDIA (`index`, pour `-gpu` / `-hwaccel_device`, ordre PCI : `CUDA_DEVICE_ORDER=PCI_BUS_ID`) |
 | `gpuMode` | la répartition choisie : `balance` (le GPU le moins chargé) ou `first` (la première carte) ; pour encoder, décoder ou rendre, demander le GPU au Core (voir [Les GPU : baux et file d'attente](#les-gpu--baux-et-file-dattente)) |
@@ -890,7 +890,9 @@ Le menu d'une appli dans le Core : **Aperçu**, **Droits**, **Stockage** (si ell
 ou des envois : ses dossiers, et les serveurs de stockage où elle peut envoyer), **Réglages** (les
 cartes de ses sections faites de champs, une seule barre d'enregistrement), un onglet par section qui
 est un éditeur (`page`), puis **Contrôle** (si elle déclare `[control]` ou `[api]`, voir plus bas).
-Avec `[outputs]`, l'onglet **Sorties** : chacun de ses canaux y prend ses sorties (voir plus bas).
+Avec `[inputs]` ou `[outputs]`, l'onglet **Flux** (`/reglages/applis/<id>/flux` ; l'ancienne adresse
+`…/outputs` y mène) : en haut ses **Entrées** (la source de chacune), dessous ses **Sorties** (celles
+de chacun de ses canaux) ; chaque partie seulement si elle la déclare (voir plus bas).
 
 ### Accès et droits : `[[rights]]`, `[scopes]`
 
@@ -1002,6 +1004,50 @@ GET $STRATA_CORE_URL/api/apps/<id>/storage-health
 protocole ne les donne pas (FTP, WebDAV sans quota RFC 4331) ; `at` en ms depuis 1970. Le même état
 est dans `runtime` (`sends[].health`), au moment de la lecture.
 
+### Ses entrées : `[inputs]`
+
+```toml
+[inputs]                # elle prend des sources du Core sur ses entrées (un recorder, une caméra…)
+path = "/strata/inputs" # GET : ses entrées ; PUT <path>/<id> : la source d'une entrée
+```
+
+Une entrée est ce que l'appli reçoit d'une source du Core, choisie par une personne : un recorder,
+l'image d'une caméra suivie, l'image sous un habillage. Pas une donnée de ses modèles, ni une
+source qu'elle se contente de surveiller. **L'appli garde la source de chaque entrée** (une seule
+donnée : celle de ses pages) ; le Core la lit chez elle et la lui fait changer, avec l'identité de
+l'administrateur (`X-Strata-*`, comme `settings`) :
+
+```
+GET <port><path>
+→ {"inputs": [{"id": "E", "name": "Recorder E", "source": "sdi/c0/1",
+               "kinds": ["video"], "relay": true, "busy": false, "locked": false}]}
+PUT <port><path>/<id>   {"source": "sdi/c0/2", "force": false}     ("" : aucune)
+→ 2xx ; sinon {"error": "…"} ou un texte (montré tel quel)
+```
+
+`id` : 64 caractères au plus, stable ; `name` : le nom montré (dans la langue de `X-Strata-Lang`) ;
+`source` : la clé de la source dans `/api/sources` (vide : aucune) ; `kinds` (facultatif) : ce
+qu'elle prend, `video` (une source avec image), `audio` (avec du son), vide : tout ; `relay`
+(facultatif) : seulement une source que le Core encode (son relais, pour l'enregistrer sans
+réencoder) ; `busy` (facultatif) : elle s'en sert (elle enregistre, elle est à l'antenne) : la
+changer est demandé d'abord, puis envoyé avec `force: true` (sans `force`, l'appli peut répondre
+409) ; `locked` (facultatif) : elle ne peut pas changer maintenant (grisée).
+
+Dans **Réglages › l'appli › Flux**, une ligne par entrée et sa source parmi toutes celles du Core
+(actives, reçues, sauf celles que l'appli écrit elle-même ; par type, avec une recherche) ;
+enregistré aussitôt, relu toutes les 2 s : un changement fait dans l'appli s'y voit, et l'appli
+voit celui fait dans le Core comme le sien (elle l'applique par le même chemin que ses pages).
+
+```
+GET /api/apps/<id>/inputs            (administrateur)
+→ {"answers": true, "inputs": [{id, name, source, kinds, relay, busy, locked}],
+   "sources": [{key, label, kind, video, audio, relay}]}
+PUT /api/apps/<id>/inputs/<entrée>   {"source": "<clé>", "force": false}
+```
+
+Le Core vérifie que la source existe et va à l'entrée (`kinds`, `relay`), puis relaie à l'appli
+sa réponse (409, 400…).
+
 ### Ses sorties : `[outputs]`
 
 ```toml
@@ -1033,7 +1079,7 @@ par le Core quand cette sortie est déjà réservée à l'appli sans canal (les 
 les canaux : rien ne change à l'antenne). Sans `channels`, l'appli a une seule ligne : ses sorties,
 sans canal.
 
-**Qui prend une sortie** se choisit dans **Réglages › l'appli › Sorties** (`/reglages/applis/<id>/outputs` ; chaque canal choisit
+**Qui prend une sortie** se choisit dans **Réglages › l'appli › Flux** (`/reglages/applis/<id>/flux` ; chaque canal choisit
 parmi toutes les sorties du serveur qu'il sait alimenter) ou dans **Flux › Sorties** (une sortie
 libre, donnée à un canal d'une appli) : la même donnée, vue des deux côtés. La prendre la
 **réserve** à l'appli (une seule à la fois, elle seule la lance et l'arrête) ; la retirer la

@@ -33,6 +33,9 @@
 //! audio = false       # true : du son seulement (un flux ST 2110 son seul)
 //! channels = "/strata/outputs"   # ses canaux, à qui le Core donne leurs sorties
 //!
+//! [inputs]            # facultatif : ses entrées, à qui le Core donne leur source
+//! path = "/strata/inputs"   # GET : ses entrées ; PUT <path>/<id> : la source d'une entrée
+//!
 //! [[rights]]          # facultatif : ses droits, donnés aux groupes du Core dans ses réglages
 //! id = "clips.create"
 //! group = "Clips"
@@ -135,6 +138,9 @@ pub struct AppManifest {
     /// Elle alimente des destinations du Core (celles réservées pour elle, dans chaque destination).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<OutputsDecl>,
+    /// Ses entrées (un recorder, une caméra…) : chacune prend une source du Core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<InputsDecl>,
     /// Ses droits, que le Core donne aux groupes et lui transmet (`X-Strata-Rights`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rights: Vec<RightDecl>,
@@ -359,6 +365,15 @@ impl OutputsDecl {
             || self.kinds.iter().any(|k| k.trim().eq_ignore_ascii_case(kind) || (kind == "ip" && k.trim().eq_ignore_ascii_case("stream")));
         typed && (!self.audio || audio_only)
     }
+}
+
+/// `[inputs]` : ses entrées, chacune avec sa source du Core. L'appli garde la source de chacune (la
+/// même que dans ses pages) ; le Core la lit et la change chez elle.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct InputsDecl {
+    /// `GET` : `{"inputs": [{"id", "name", "source", "kinds", "relay", "busy", "locked"}]}` ;
+    /// `PUT <path>/<id>` `{"source", "force"}` : sa source.
+    pub path: String,
 }
 
 /// Un droit de l'appli (`[[rights]]`).
@@ -590,6 +605,9 @@ impl AppManifest {
                 return Err("[outputs] channels must be a path (/strata/outputs)".into());
             }
         }
+        if self.inputs.as_ref().is_some_and(|i| !valid_path(&i.path)) {
+            return Err("[inputs] path must be a path (/strata/inputs)".into());
+        }
         if let Some(c) = &self.control {
             if [c.osc, c.tcp, c.tsl].into_iter().flatten().any(|p| p < 1024) {
                 return Err("[control] ports are 1024 or more".into());
@@ -707,6 +725,14 @@ core = ">=0.1, <1"
         let o = AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nchannels = \"/strata/outputs\"\n"), "t").unwrap().outputs.unwrap();
         assert_eq!(o.channels.as_deref(), Some("/strata/outputs"));
         assert!(AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nchannels = \"outputs\"\n"), "t").is_err());
+    }
+
+    #[test]
+    fn inputs_path() {
+        let i = AppManifest::parse(&format!("{LIVECUT}[inputs]\npath = \"/strata/inputs\"\n"), "t").unwrap().inputs.unwrap();
+        assert_eq!(i.path, "/strata/inputs");
+        assert!(AppManifest::parse(&format!("{LIVECUT}[inputs]\npath = \"inputs\"\n"), "t").is_err());
+        assert!(AppManifest::parse(LIVECUT, "t").unwrap().inputs.is_none());
     }
 
     #[test]

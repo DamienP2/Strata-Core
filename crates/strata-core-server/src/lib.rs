@@ -29,6 +29,7 @@ pub mod groups;
 pub mod guard;
 pub mod hardware;
 pub mod health;
+pub mod inputs;
 pub mod install;
 pub mod loadtest;
 pub mod logs;

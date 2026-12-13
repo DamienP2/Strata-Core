@@ -1,6 +1,7 @@
 // Les réglages en deux niveaux : un sélecteur en tête du menu passe du Core (Réglages du serveur) à
 // un plugin installé. Ses onglets : ceux de tous (Aperçu, Droits, Stockage s'il a des espaces ou des
-// envois), Sorties (s'il sort : chacun de ses canaux y prend ses sorties), puis ses sections à lui
+// envois), Flux (s'il a des entrées ou des sorties : la source de chaque entrée, les sorties de
+// chaque canal), puis ses sections à lui
 // (qu'il décrit et que le Core affiche).
 import { Suspense, useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
@@ -15,7 +16,7 @@ import { PageHero } from './PageHero';
 import { PageGuard } from './PageGuard';
 import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
 import { ControlPage, hasApi, hasControl, useControl } from './AppControl';
-import { OutputsTab } from './AppOutputs';
+import { FlowsTab } from './AppFlows';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -39,6 +40,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const apiOn = hasApi(m?.api);
   const control = useControl(app.id, ctl || apiOn);
   const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends);
+  const hasFlows = !!m && (!!m.inputs || !!m.outputs);
   const to = (s: string) => {
     remember(`app.${app.id}`, s);
     navigate(`/reglages/applis/${app.id}${s ? `/${s}` : ''}`);
@@ -48,7 +50,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     { id: '', label: t('Overview') },
     { id: 'droits', label: t('Rights') },
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
-    ...(m?.outputs ? [{ id: 'outputs', label: t('Outputs') }] : []),
+    ...(hasFlows ? [{ id: 'flux', label: t('Flows') }] : []),
     ...(fields.length ? [{ id: 'reglages', label: t('Settings') }] : []),
     ...pages.map((x) => ({ id: x.id, label: x.name })),
     // Un seul onglet pour les ports (`[control]`) et l'API (`[api]`).
@@ -59,6 +61,8 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const lost = !!doc && !!view && section !== '' && !tabs.some((x) => x.id === section);
   useEffect(() => {
     if (section === 'acces' && view) to(hasStorage ? 'stockage' : '');
+    // L'ancien onglet Sorties : Flux.
+    else if (section === 'outputs' && m) to(hasFlows ? 'flux' : '');
     // L'ancien onglet API : dans Contrôle.
     else if (section === 'api' && m) to(ctl || apiOn ? 'controle' : '');
     // Une section de champs (l'ancien onglet) : ses cartes sont dans Réglages.
@@ -96,7 +100,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
-  else if (section === 'outputs') page = <OutputsTab app={app} />;
+  else if (section === 'flux') page = <FlowsTab app={app} inputs={!!m?.inputs} outputs={!!m?.outputs} />;
   else if (section === 'reglages') page = doc ? <SettingsTab id={app.id} doc={doc} setDoc={setDoc} sources={view?.sources} /> : null;
   else if (section === 'controle') page = control.view ? <ControlPage app={app} view={control.view} apply={control.apply} reload={control.reload} control={ctl} api={apiOn} /> : null;
   else {

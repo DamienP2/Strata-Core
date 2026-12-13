@@ -1,7 +1,7 @@
 // Ce qui alimente une destination du Core (flux 2110 envoyé, sortie SDI, destination NDI ou IP) :
 // un plugin, à qui elle est alors réservée (lui seul la lance et l'arrête), ou une source du
 // serveur, envoyée en continu. Un plugin la prend dans ses réglages (Réglages › le plugin ›
-// Sorties) ou dans Flux › Sorties : la fenêtre du flux le montre (son logo, son canal), en lecture
+// Flux) ou dans Flux › Sorties : la fenêtre du flux le montre (son logo, son canal), en lecture
 // seule ; elle n'y choisit que la source (`/api/destinations`).
 // Verrou : quand le plugin s'en sert, un cadenas ; l'interrupteur reste là (coupure d'urgence),
 // avec une confirmation.
@@ -166,7 +166,7 @@ export function FeedBlock({ id, sources, onSaved }: { id: string; sources: Sourc
     return (
       <div className="fx-feed">
         <span className="k">{t('Fed by')}</span>
-        <a className="fx-lock fx-holder" href={`/reglages/applis/${encodeURIComponent(d.plugin)}/outputs`} onClick={(e) => (e.preventDefault(), navigate(`/reglages/applis/${encodeURIComponent(d.plugin)}/outputs`))}>
+        <a className="fx-lock fx-holder" href={`/reglages/applis/${encodeURIComponent(d.plugin)}/flux`} onClick={(e) => (e.preventDefault(), navigate(`/reglages/applis/${encodeURIComponent(d.plugin)}/flux`))}>
           {d.used ? <Lock size={14} /> : <PluginIcon icon={p.icon} />} {holderName(d, plugins)}
           {d.used && <Dot tone="ok" />}
         </a>

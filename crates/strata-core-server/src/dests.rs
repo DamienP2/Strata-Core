@@ -3,7 +3,7 @@
 //! ou son premier son quand il n'a pas d'image).
 //!
 //! Une destination est alimentée par un plugin ou par une source du serveur. Le plugin se choisit
-//! dans ses réglages (Réglages › le plugin › Sorties) : chacun de ses canaux (un player, un canal
+//! dans ses réglages (Réglages › le plugin › Flux) : chacun de ses canaux (un player, un canal
 //! d'habillage…) prend ses sorties parmi toutes celles du serveur ; la prendre la lui réserve, la
 //! retirer la libère. Le plugin est porté par la destination elle-même (`plugin` dans ses
 //! réglages), son canal par `<données>/dest-channels.json` ; lui seul la lance et l'arrête
@@ -181,7 +181,7 @@ pub fn refuse_if_taken(s: &AppState, id: &str) -> Result<(), (StatusCode, String
     match taken_by(s, id) {
         Some(who) => {
             let name = who.split(" · ").next().unwrap_or(&who).to_string();
-            Err((StatusCode::CONFLICT, format!("this destination is reserved for {who} (Settings › {name} › Outputs)")))
+            Err((StatusCode::CONFLICT, format!("this destination is reserved for {who} (Settings › {name} › Flows)")))
         }
         None => Ok(()),
     }
@@ -725,7 +725,7 @@ fn user_of(s: &AppState, d: &Dest, sources: &[crate::sources::Source]) -> Value 
     Value::Null
 }
 
-/// Réglages › le plugin › Sorties : ses canaux, et toutes les sorties du serveur avec qui s'en sert.
+/// Réglages › le plugin › Flux : ses canaux, et toutes les sorties du serveur avec qui s'en sert.
 async fn plugin_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app): UrlPath<String>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
@@ -900,7 +900,7 @@ struct FeedBody {
 async fn put_feed(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<FeedBody>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     if !b.plugin.trim().is_empty() {
-        return Err(bad("a plugin takes its outputs in its settings (Settings › the plugin › Outputs)"));
+        return Err(bad("a plugin takes its outputs in its settings (Settings › the plugin › Flows)"));
     }
     let source = b.source.trim().to_string();
     let feed = if source.is_empty() { Feed::None } else { Feed::Source(source) };

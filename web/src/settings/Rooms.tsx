@@ -1,7 +1,7 @@
 // Production › Régies : une régie par onglet ; en bas, ses ressources (les players, recorders,
 // habillages et flux des plugins, un interrupteur chacune) ou ses postes de travail (un
 // interrupteur par plugin). Les sorties n'y sont pas : chacune suit le canal du plugin qui l'a prise
-// (Réglages › le plugin › Sorties, `/api/destinations`), gardée dans la régie avec lui. Le Core ne garde que les postes : chaque plugin décrit ses choix par
+// (Réglages › le plugin › Flux, `/api/destinations`), gardée dans la régie avec lui. Le Core ne garde que les postes : chaque plugin décrit ses choix par
 // régie dans un champ `sets` d'une section `place: "newsroom/rooms"` (docs/APPLIS.md) ; la page les
 // réunit par nom de régie et renvoie à chacun sa part (PUT /api/apps/<id>/settings), toutes les
 // régies dans chacun.

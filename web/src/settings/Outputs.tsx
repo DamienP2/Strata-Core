@@ -4,7 +4,7 @@
 //   × la libère (confirmé quand elle envoie) ;
 // - routée : la source qu'elle envoie, à changer dans le menu ; × la coupe (confirmé) ;
 // - libre : le menu y route une source, ou la donne à un canal d'un plugin (la même affectation
-//   que Réglages › le plugin › Sorties : `/api/apps/<id>/outputs`).
+//   que Réglages › le plugin › Flux : `/api/apps/<id>/outputs`).
 // Chaque choix s'applique aussitôt ; les autres pages le voient par les révisions (`outputs`).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -26,7 +26,7 @@ const GROUP: Record<string, () => string> = { sdi: () => 'SDI', '2110': () => '2
 const GROUP_ORDER = ['sdi', '2110', 'stream', 'pattern'];
 
 /** Un choix du menu : une source, ou un canal d'un plugin. */
-interface Pick {
+export interface Pick {
   key: string;
   label: string;
   group: string;
@@ -37,7 +37,7 @@ interface Pick {
 }
 
 /** Le bouton et sa liste (avec une recherche). */
-function SourceMenu({ label, free, picks }: { label: string; free: boolean; picks: Pick[] }) {
+export function SourceMenu({ label, free, picks, disabled }: { label: string; free: boolean; picks: Pick[]; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
@@ -76,7 +76,7 @@ function SourceMenu({ label, free, picks }: { label: string; free: boolean; pick
   let last = '';
   return (
     <>
-      <button ref={btn} type="button" className={`st-dd-btn${free ? ' free' : ''}${open ? ' open' : ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
+      <button ref={btn} type="button" disabled={disabled} className={`st-dd-btn${free ? ' free' : ''}${open ? ' open' : ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
         <span className="st-dd-label">{label}</span>
         <ChevronDown size={12} />
       </button>
@@ -198,7 +198,7 @@ export function OutputsPage() {
   const use = (d: DestInfo) => {
     const p = plugins.find((x) => x.id === d.plugin);
     if (d.plugin && p) {
-      const to = `/reglages/applis/${encodeURIComponent(d.plugin)}/outputs`;
+      const to = `/reglages/applis/${encodeURIComponent(d.plugin)}/flux`;
       return (
         <div className="core-so-route">
           <a className="core-so-plug" href={to} title={plainName(p.name)} onClick={(e) => (e.preventDefault(), navigate(to))}>
