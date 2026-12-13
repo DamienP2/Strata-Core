@@ -1,6 +1,7 @@
 // Production › Régies : une régie par onglet ; en bas, ses ressources (les players, recorders,
-// habillages et sorties des plugins, un interrupteur chacune) ou ses postes de travail (un
-// interrupteur par plugin). Le Core ne garde que les postes : chaque plugin décrit ses choix par
+// habillages et flux des plugins, un interrupteur chacune) ou ses postes de travail (un
+// interrupteur par plugin). Les sorties n'y sont pas : chacune suit le canal du plugin qui l'a prise
+// (Réglages › le plugin › Sorties, `/api/destinations`), gardée dans la régie avec lui. Le Core ne garde que les postes : chaque plugin décrit ses choix par
 // régie dans un champ `sets` d'une section `place: "newsroom/rooms"` (docs/APPLIS.md) ; la page les
 // réunit par nom de régie et renvoie à chacun sa part (PUT /api/apps/<id>/settings), toutes les
 // régies dans chacun.
@@ -55,7 +56,7 @@ interface ClusterRooms {
   servers: { server: { id: string; name: string }; mos: MosState; docs: Record<string, SettingsDoc>; apps?: { id: string; name: string; icon: string }[] }[];
 }
 
-type Cat = 'play' | 'rec' | 'gfx' | 'out';
+type Cat = 'play' | 'rec' | 'gfx' | 'str' | 'out';
 
 /** Un choix d'un plugin : `app` (sur `server`) règle le champ `field`, qui coche `value`. */
 interface Item {
@@ -115,15 +116,24 @@ function catOf(kind: string): Cat {
   if (kind === 'player' || kind === 'video' || kind === 'playout') return 'play';
   if (kind === 'recorder' || kind === 'record') return 'rec';
   if (kind === 'graphics' || kind === 'cg') return 'gfx';
-  return 'out';
+  if (kind === 'output' || !kind) return 'out';
+  return 'str';
 }
 
 /** Les postes d'une régie, avec leurs plugins. */
 const seatsIn = (stations: Station[], name: string): Seat[] =>
   stations.flatMap((st) => st.rooms.filter((r) => r.name === name).map((r) => ({ id: st.id, apps: r.apps })));
 
-/** Les choix des plugins de tous les serveurs, leurs champs `sets` et les régies qu'ils nomment. */
-function gather(sources: Source[], stations: Station[]) {
+/** Une sortie de ce serveur prise par un canal d'un plugin. */
+interface Held {
+  id: string;
+  plugin: string;
+  channel: string;
+}
+
+/** Les choix des plugins de tous les serveurs, leurs champs `sets` et les régies qu'ils nomment ;
+ * `held` : les sorties de ce serveur et le canal qui les tient (elles suivent son player). */
+function gather(sources: Source[], stations: Station[], held: Held[] = []) {
   const items = new Map<string, Item>();
   const fields: SetsField[] = [];
   const names: string[] = [];
@@ -203,6 +213,13 @@ function gather(sources: Source[], stations: Station[]) {
   }
   // La copie chez Newsroom d'une voie gardée par son plugin : la même ligne.
   for (const k of alias.keys()) items.delete(k);
+  // Un canal amène les sorties qu'il a prises (celles que son plugin propose dans son champ).
+  for (const i of items.values()) {
+    if (i.server || i.cat === 'out') continue;
+    const mine = held.filter((h) => h.plugin === i.app && h.channel === i.value).map((h) => keyOf('', i.app, i.field, h.id));
+    const linked = [...new Set([...(i.with ?? []), ...mine.filter((k) => items.has(k))])];
+    if (linked.length) i.with = linked;
+  }
   const rooms: Room[] = names.map((name) => ({
     name,
     items: [
@@ -236,8 +253,9 @@ const valueFor = (f: SetsField, rooms: Room[], items: Map<string, Item>, twin: M
     ],
   }));
 
-const CAT_TITLE: Record<Cat, string> = { play: 'Players', rec: 'Recorders', gfx: 'Graphics', out: 'Outputs' };
-const CATS: Cat[] = ['play', 'rec', 'gfx', 'out'];
+const CAT_TITLE: Record<Cat, string> = { play: 'Players', rec: 'Recorders', gfx: 'Graphics', str: 'Streams', out: 'Outputs' };
+/** Les groupes montrés : les sorties suivent leur canal. */
+const CATS: Cat[] = ['play', 'rec', 'gfx', 'str'];
 
 /** Le logo d'un plugin. */
 function Logo({ icon, size = 18 }: { icon?: string; size?: number }) {
@@ -251,6 +269,7 @@ function Logo({ icon, size = 18 }: { icon?: string; size?: number }) {
 
 /** Ce que la page lit du serveur. */
 interface Snap {
+  held: Held[];
   mos: MosApp[];
   docs: Record<string, SettingsDoc>;
   cluster: ClusterRooms;
@@ -258,17 +277,19 @@ interface Snap {
   here: string | null;
 }
 
-const EMPTY: Snap = { mos: [], docs: {}, cluster: { name: '', servers: [] }, stations: [], here: null };
+const EMPTY: Snap = { held: [], mos: [], docs: {}, cluster: { name: '', servers: [] }, stations: [], here: null };
 
 /** L'état du serveur : ses plugins MOS, leurs réglages, ceux des membres, les postes. */
 async function readAll(): Promise<Snap> {
-  const [mos, sts, cluster] = await Promise.all([
+  const [mos, sts, cluster, dests] = await Promise.all([
     api<MosState>('GET', '/api/mos'),
     api<{ stations: Station[]; here: string | null }>('GET', '/api/stations'),
     api<ClusterRooms>('GET', '/api/cluster/rooms').catch(() => ({ name: '', servers: [] })),
+    api<{ destinations: Held[] }>('GET', '/api/destinations').catch(() => ({ destinations: [] })),
   ]);
   const docs = await Promise.all((mos.settingsOf ?? []).map(async (id) => [id, await api<SettingsDoc>('GET', `/api/apps/${id}/settings`).catch(() => null)] as const));
   return {
+    held: dests.destinations.filter((d) => d.plugin && d.channel).map(({ id, plugin, channel }) => ({ id, plugin, channel })),
     mos: mos.apps,
     docs: Object.fromEntries(docs.filter((x): x is readonly [string, SettingsDoc] => !!x[1])),
     cluster,
@@ -358,7 +379,7 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
     if (!pending.current) void load();
   }, [revs, load]);
 
-  const g = useMemo(() => (snap ? gather(sourcesOf(snap), snap.stations) : null), [snap]);
+  const g = useMemo(() => (snap ? gather(sourcesOf(snap), snap.stations, snap.held) : null), [snap]);
   if (!g || !snap) return <PageHero icon={<Clapperboard size={26} />} title={t('Control rooms')} />;
 
   const sources = sourcesOf(snap);
@@ -390,7 +411,7 @@ export function RoomsPage({ apps }: { apps: AppInfo[] | null }) {
     queue.current = queue.current
       .then(async () => {
         const s = await readAll();
-        const fresh = gather(sourcesOf(s), s.stations);
+        const fresh = gather(sourcesOf(s), s.stations, s.held);
         await write(fresh, s.stations, op(fresh.rooms, fresh));
       })
       .catch((err) => toast(friendly(err), 'error'))

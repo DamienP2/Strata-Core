@@ -1,7 +1,7 @@
 // Les réglages en deux niveaux : un sélecteur en tête du menu passe du Core (Réglages du serveur) à
 // un plugin installé. Ses onglets : ceux de tous (Aperçu, Droits, Stockage s'il a des espaces ou des
-// envois), puis ses sections à lui (qu'il décrit et que le Core affiche). Les destinations qu'il
-// alimente se réservent dans la fenêtre de chaque flux (Flux).
+// envois), Sorties (s'il sort : chacun de ses canaux y prend ses sorties), puis ses sections à lui
+// (qu'il décrit et que le Core affiche).
 import { Suspense, useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
@@ -15,6 +15,7 @@ import { PageHero } from './PageHero';
 import { PageGuard } from './PageGuard';
 import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
 import { ApiTab, ControlTab, hasApi, hasControl, useControl } from './AppControl';
+import { OutputsTab } from './AppOutputs';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -47,6 +48,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     { id: '', label: t('Overview') },
     { id: 'droits', label: t('Rights') },
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
+    ...(m?.outputs ? [{ id: 'outputs', label: t('Outputs') }] : []),
     ...(fields.length ? [{ id: 'reglages', label: t('Settings') }] : []),
     ...pages.map((x) => ({ id: x.id, label: x.name })),
     ...(ctl ? [{ id: 'controle', label: t('Control') }] : []),
@@ -92,6 +94,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
+  else if (section === 'outputs') page = <OutputsTab app={app} />;
   else if (section === 'reglages') page = doc ? <SettingsTab id={app.id} doc={doc} setDoc={setDoc} sources={view?.sources} /> : null;
   else if (section === 'controle') page = control.view ? <ControlTab app={app} view={control.view} apply={control.apply} reload={control.reload} /> : null;
   else if (section === 'api') page = control.view ? <ApiTab app={app} view={control.view} apply={control.apply} reload={control.reload} /> : null;

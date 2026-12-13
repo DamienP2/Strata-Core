@@ -2,20 +2,38 @@
 //! destinations NDI, les sorties des cartes SDI et les flux ST 2110 envoyés (un par flux : sa vidéo,
 //! ou son premier son quand il n'a pas d'image).
 //!
-//! Une destination est alimentée par un plugin ou par une source du serveur, choisi dans sa fenêtre
-//! (« Alimentée par »). Le plugin est porté par la destination elle-même (`plugin` dans ses
-//! réglages) : elle lui est réservée, et lui seul la lance et l'arrête
-//! (`/api/apps/<id>/destinations`). Sinon elle envoie la source choisie, en continu.
+//! Une destination est alimentée par un plugin ou par une source du serveur. Le plugin se choisit
+//! dans ses réglages (Réglages › le plugin › Sorties) : chacun de ses canaux (un player, un canal
+//! d'habillage…) prend ses sorties parmi toutes celles du serveur ; la prendre la lui réserve, la
+//! retirer la libère. Le plugin est porté par la destination elle-même (`plugin` dans ses
+//! réglages), son canal par `<données>/dest-channels.json` ; lui seul la lance et l'arrête
+//! (`/api/apps/<id>/destinations`). Sinon elle envoie la source choisie dans sa fenêtre (Flux), en
+//! continu.
 //!
 //! Verrou : quand le plugin réservé s'en sert (il tourne et l'a lancée, ou écrit son flux), on ne
-//! change plus ce qui l'alimente ; on peut toujours la couper (son interrupteur).
+//! change plus ce qui l'alimente sans le confirmer ; on peut toujours la couper (son interrupteur).
 //!
 //! Identifiants : `<id>` (flux réseau), `ndi:<id>`, `sdi:<carte>/<n>`, `2110:<flux>`.
+//!
+//! Les canaux d'un plugin : `[outputs] channels` de sa fiche, lus chez lui. Ce qu'un canal y dit
+//! envoyer déjà (`outputs`) est repris quand la sortie lui est réservée sans canal (les réservations
+//! d'avant les canaux) : rien ne change à l'antenne.
 //!
 //! Avant, la réservation était dans les réglages des plugins (`outputs` de `app-config.json`, leur
 //! onglet Accès) et un plugin pouvait créer ses propres destinations : `migrate` reporte les deux
 //! sur les destinations, une fois, au démarrage.
-use axum::{extract::State, http::StatusCode, routing, Json, Router};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use axum::{
+    extract::{Path as UrlPath, State},
+    http::StatusCode,
+    routing, Json, Router,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -37,6 +55,8 @@ pub struct Dest {
     pub name: String,
     /// Le plugin à qui elle est réservée ; vide : elle envoie `source`.
     pub plugin: String,
+    /// Le canal du plugin qui l'a prise ; vide : aucun (une réservation d'avant les canaux).
+    pub channel: String,
     /// Ce qui part : la source choisie, ou celle que le plugin a donnée en la lançant.
     pub source: String,
     pub enabled: bool,
@@ -79,6 +99,7 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
             kind: "stream",
             name: o.name.clone(),
             plugin: o.plugin.clone(),
+            channel: String::new(),
             source: o.source.trim().to_string(),
             enabled: o.enabled,
             audio_only: false,
@@ -91,6 +112,7 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
             kind: "ndi",
             name: o.name.clone(),
             plugin: o.plugin.clone(),
+            channel: String::new(),
             source: o.source.trim().to_string(),
             enabled: o.enabled,
             audio_only: false,
@@ -106,6 +128,7 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
                 kind: "sdi",
                 name,
                 plugin: k.plugin.clone(),
+                channel: String::new(),
                 source: k.source.trim().to_string(),
                 enabled: !k.off,
                 audio_only: false,
@@ -121,6 +144,7 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
             kind: "2110",
             name: f.name.clone(),
             plugin: f.plugin.clone(),
+            channel: String::new(),
             source: f.feed.trim().to_string(),
             enabled: on,
             audio_only: f.essence == Essence::Audio,
@@ -131,7 +155,7 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
 }
 
 pub fn all(s: &AppState) -> Vec<Dest> {
-    list_of(&StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir))
+    with_channels(list_of(&StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir)), &given(&s.data_dir))
 }
 
 pub fn find(s: &AppState, id: &str) -> Option<Dest> {
@@ -171,6 +195,8 @@ pub enum Feed {
     Plugin(String),
     /// Cette source du serveur, en continu.
     Source(String),
+    /// Rien : libre.
+    None,
 }
 
 /// Une source du serveur acceptable (`pattern/<id>`, `sdi/<carte>/<n>`…).
@@ -184,6 +210,7 @@ pub fn set_feed(s: &AppState, id: &str, feed: Feed) -> Result<(), (StatusCode, S
     let same = match &feed {
         Feed::Plugin(p) => d.plugin == *p,
         Feed::Source(x) => d.plugin.is_empty() && d.source == *x,
+        Feed::None => d.plugin.is_empty() && d.source.is_empty(),
     };
     if same {
         return Ok(());
@@ -207,18 +234,26 @@ pub fn set_feed(s: &AppState, id: &str, feed: Feed) -> Result<(), (StatusCode, S
                 return Err(bad("a destination cannot send itself"));
             }
         }
+        Feed::None => {}
     }
+    write_feed(s, &d, feed)
+}
+
+/// Écrit ce qui alimente une destination, sans rien vérifier ; son canal est oublié.
+fn write_feed(s: &AppState, d: &Dest, feed: Feed) -> Result<(), (StatusCode, String)> {
     let (plugin, source) = match feed {
         Feed::Plugin(p) => (p, String::new()),
         Feed::Source(x) => (String::new(), x),
+        Feed::None => (String::new(), String::new()),
     };
+    let id = d.id.as_str();
     if d.kind == "stream" {
         let _w = crate::streams::write_lock();
         let mut cfg = StreamsConfig::load(&s.data_dir);
         let o = cfg.outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| bad("no such destination"))?;
         o.source = source.clone();
-        // Réservée : rien ne part avant que le plugin la lance.
-        if !plugin.is_empty() {
+        // Réservée, ou libre : rien ne part (le plugin la lancera).
+        if source.is_empty() {
             o.enabled = false;
         }
         o.plugin = plugin.clone();
@@ -235,6 +270,7 @@ pub fn set_feed(s: &AppState, id: &str, feed: Feed) -> Result<(), (StatusCode, S
         }
         crate::hardware::reconcile_inputs(s);
     }
+    forget_channel(s, id);
     Ok(())
 }
 
@@ -251,8 +287,8 @@ fn apply(hw: &mut HardwareConfig, id: &str, plugin: &str, source: &str) -> Resul
         o.plugin = plugin.to_string();
         o.source = source.to_string();
         o.key.clear();
-        // Réservée : rien ne part avant que le plugin la lance.
-        if !plugin.is_empty() {
+        // Réservée, ou libre : rien ne part (le plugin la lancera).
+        if source.is_empty() {
             o.enabled = false;
         }
     } else if let Some(rest) = id.strip_prefix("sdi:") {
@@ -388,14 +424,363 @@ fn carry_over(streams: &mut StreamsConfig, hw: &mut HardwareConfig, wanted: &[(S
     (sc, hc)
 }
 
+// ---------- Les canaux des plugins ----------
+
+/// Le canal d'un plugin à qui une destination est donnée.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+struct Given {
+    plugin: String,
+    channel: String,
+}
+
+/// Destination → le canal qui l'a prise (valable tant qu'elle est réservée au même plugin).
+type GivenMap = BTreeMap<String, Given>;
+
+/// Une écriture des canaux à la fois.
+static GIVEN_LOCK: Mutex<()> = Mutex::new(());
+
+fn given_path(dir: &Path) -> PathBuf {
+    dir.join("dest-channels.json")
+}
+
+fn given(dir: &Path) -> GivenMap {
+    strata_core::files::read_json(&given_path(dir)).unwrap_or_default()
+}
+
+fn save_given(dir: &Path, g: &GivenMap) -> Result<(), (StatusCode, String)> {
+    strata_core::files::write_json(&given_path(dir), g, false).map_err(|e| bad(format!("cannot save the channels of the destinations: {e}")))
+}
+
+/// Le canal de chaque destination réservée, quand il a été donné au plugin qui la tient.
+fn with_channels(mut v: Vec<Dest>, g: &GivenMap) -> Vec<Dest> {
+    for d in &mut v {
+        if let Some(x) = g.get(&d.id).filter(|x| !d.plugin.is_empty() && x.plugin == d.plugin) {
+            d.channel = x.channel.clone();
+        }
+    }
+    v
+}
+
+/// Une destination change de main : son canal est oublié.
+fn forget_channel(s: &AppState, id: &str) {
+    let _g = GIVEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = given(&s.data_dir);
+    if g.remove(id).is_some() {
+        let _ = save_given(&s.data_dir, &g);
+    }
+}
+
+/// Un canal d'un plugin, tel qu'il le décrit (`[outputs] channels`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Channel {
+    pub id: String,
+    pub name: String,
+    /// Il prend plusieurs sorties (sinon une seule).
+    pub many: bool,
+    /// Ce qu'il envoie déjà : repris quand la sortie lui est réservée sans canal.
+    #[serde(skip_serializing)]
+    pub outputs: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Channels {
+    channels: Vec<Channel>,
+}
+
+/// Un identifiant de canal : court, sans caractère de contrôle.
+fn valid_channel(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 64 && !id.chars().any(char::is_control)
+}
+
+/// Les canaux lus chez le plugin ; `None` : il ne répond pas.
+fn fetch_channels(port: u16, path: &str) -> Option<Vec<Channel>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(1500))).http_status_as_error(false).build().into();
+    let mut res = agent.get(&format!("http://127.0.0.1:{port}{path}")).call().ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let body = res.body_mut().with_config().limit(1024 * 1024).read_to_vec().ok()?;
+    let mut c = serde_json::from_slice::<Channels>(&body).ok()?.channels;
+    c.retain(|c| valid_channel(&c.id));
+    let mut seen = std::collections::HashSet::new();
+    c.retain(|c| seen.insert(c.id.clone()));
+    c.truncate(200);
+    Some(c)
+}
+
+/// Ce qu'un plugin dit de ses canaux.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PluginChannels {
+    /// Il n'en déclare pas : ses sorties, sans canal.
+    None,
+    /// Il en déclare, mais ne répond pas (arrêté).
+    Silent,
+    Listed(Vec<Channel>),
+}
+
+static CHANNELS: Mutex<Option<HashMap<String, (Instant, PluginChannels)>>> = Mutex::new(None);
+
+/// Les canaux d'un plugin, lus il y a moins de `age` (sinon relus chez lui, et ce qu'il envoie déjà
+/// repris).
+pub fn channels_of(s: &AppState, app: &str, age: Duration) -> PluginChannels {
+    let Some(a) = s.apps.get(app) else { return PluginChannels::None };
+    let Some(path) = a.manifest.outputs.as_ref().and_then(|o| o.channels.clone()) else { return PluginChannels::None };
+    if let Some((at, v)) = CHANNELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(app)) {
+        if at.elapsed() < age {
+            return v.clone();
+        }
+    }
+    let up = a.active && (a.manifest.run.is_none() || s.supervisor.running().iter().any(|x| x == app));
+    let v = match up.then(|| fetch_channels(a.manifest.port, &path)).flatten() {
+        Some(l) => {
+            adopt(s, app, &l);
+            PluginChannels::Listed(l)
+        }
+        None => PluginChannels::Silent,
+    };
+    CHANNELS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(app.to_string(), (Instant::now(), v.clone()));
+    v
+}
+
+/// Relit les canaux du plugin s'ils datent, sans attendre (il lit ses destinations : ce qu'il envoie
+/// déjà est repris peu après son démarrage).
+pub fn refresh_soon(s: &crate::state::Shared, app: &str) {
+    static BUSY: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+    let fresh =
+        CHANNELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(app)).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(30));
+    if fresh || !BUSY.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(app.to_string()) {
+        return;
+    }
+    let (s, app) = (s.clone(), app.to_string());
+    std::thread::spawn(move || {
+        channels_of(&s, &app, Duration::from_secs(30));
+        BUSY.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).remove(&app);
+    });
+}
+
+/// Le nom d'un canal d'un plugin (son id s'il ne le dit pas).
+fn channel_name(s: &AppState, app: &str, channel: &str) -> String {
+    match channels_of(s, app, Duration::from_secs(10)) {
+        PluginChannels::Listed(l) => l.into_iter().find(|c| c.id == channel).map_or(channel.to_string(), |c| c.name),
+        _ => channel.to_string(),
+    }
+}
+
+/// Reprend ce que les canaux envoient déjà, sur les destinations réservées au plugin sans canal.
+fn adopt(s: &AppState, app: &str, channels: &[Channel]) {
+    let _g = GIVEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = given(&s.data_dir);
+    if adopt_in(&all(s), &mut g, app, channels) {
+        if let Err(e) = save_given(&s.data_dir, &g) {
+            tracing::warn!("{app}: {}", e.1);
+            return;
+        }
+        tracing::info!("{app}: the channels of its outputs carried over");
+    }
+}
+
+/// La reprise elle-même : une destination réservée à `app`, sans canal, que dit un de ses canaux.
+fn adopt_in(dests: &[Dest], g: &mut GivenMap, app: &str, channels: &[Channel]) -> bool {
+    let mut changed = false;
+    for c in channels {
+        for id in &c.outputs {
+            let Some(d) = dests.iter().find(|d| d.id == *id) else { continue };
+            let taken = g.get(id).is_some_and(|x| x.plugin == app);
+            if d.plugin == app && d.channel.is_empty() && !taken {
+                g.insert(id.clone(), Given { plugin: app.to_string(), channel: c.id.clone() });
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Ce que demande un canal : ses sorties, toutes ; `force` : en retirer une à l'antenne.
+#[derive(Deserialize)]
+struct ChannelBody {
+    #[serde(default)]
+    channel: String,
+    #[serde(default)]
+    outputs: Vec<String>,
+    #[serde(default)]
+    force: bool,
+}
+
+/// Donne au canal `channel` du plugin exactement ces sorties : celles ajoutées lui sont réservées
+/// (libres, ou déjà au plugin sans canal), celles retirées sont libérées (à l'antenne : `force`).
+fn set_channel(s: &AppState, app: &str, b: ChannelBody) -> Result<(), (StatusCode, String)> {
+    let a = s.apps.get(app).ok_or_else(|| bad(format!("no such plugin: {app}")))?;
+    if a.manifest.outputs.is_none() {
+        return Err(bad("this plugin does not declare [outputs]"));
+    }
+    let channel = b.channel.trim().to_string();
+    let mut outputs: Vec<String> = Vec::new();
+    for o in b.outputs.iter().map(|o| o.trim().to_string()) {
+        if !o.is_empty() && !outputs.contains(&o) {
+            outputs.push(o);
+        }
+    }
+    let dests = all(s);
+    let current: Vec<&Dest> = dests.iter().filter(|d| d.plugin == app && d.channel == channel).collect();
+    let adding: Vec<&String> = outputs.iter().filter(|o| !current.iter().any(|d| d.id == **o)).collect();
+    // Le canal : un de ceux du plugin, ou un qui a encore des sorties (on peut les retirer).
+    let many = match channels_of(s, app, Duration::from_secs(2)) {
+        PluginChannels::None => {
+            if !channel.is_empty() {
+                return Err(bad("this plugin has no channels"));
+            }
+            true
+        }
+        PluginChannels::Listed(l) => match l.iter().find(|c| c.id == channel) {
+            Some(c) => c.many,
+            None if adding.is_empty() => true,
+            None => return Err(bad(format!("no such channel: {channel}"))),
+        },
+        PluginChannels::Silent if adding.is_empty() => true,
+        PluginChannels::Silent => return Err((StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name))),
+    };
+    if !many && outputs.len() > 1 {
+        return Err(bad("this channel takes one output"));
+    }
+    let mxl = crate::hardware::mxl_of(s);
+    let removing: Vec<&Dest> = current.iter().copied().filter(|d| !outputs.contains(&d.id)).collect();
+    if !b.force && removing.iter().any(|d| used(s, d, mxl.as_deref())) {
+        return Err((StatusCode::CONFLICT, "on air".into()));
+    }
+    for id in &adding {
+        let d = dests.iter().find(|d| d.id == **id).ok_or((StatusCode::NOT_FOUND, format!("no such destination: {id}")))?;
+        if !fits(&a.manifest, d) {
+            return Err(bad(format!("{} cannot feed {}", a.manifest.name, d.name)));
+        }
+        if !d.plugin.is_empty() && (d.plugin != app || !d.channel.is_empty()) {
+            let name = s.apps.get(&d.plugin).map_or(d.plugin.clone(), |x| x.manifest.name);
+            return Err((StatusCode::CONFLICT, format!("output {} is used by {name}", d.name)));
+        }
+        if d.plugin.is_empty() && !d.source.is_empty() {
+            return Err((StatusCode::CONFLICT, format!("output {} sends {}", d.name, d.source)));
+        }
+    }
+    for d in &removing {
+        write_feed(s, d, Feed::None)?;
+        tracing::info!("{app}: {} given back", d.id);
+    }
+    for id in &adding {
+        let d = dests.iter().find(|d| d.id == **id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
+        if d.plugin.is_empty() {
+            write_feed(s, d, Feed::Plugin(app.to_string()))?;
+        }
+        tracing::info!("{app}: {} taken by its channel {channel:?}", d.id);
+    }
+    let _g = GIVEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = given(&s.data_dir);
+    for id in &adding {
+        if channel.is_empty() {
+            g.remove(*id);
+        } else {
+            g.insert((*id).clone(), Given { plugin: app.to_string(), channel: channel.clone() });
+        }
+    }
+    save_given(&s.data_dir, &g)
+}
+
+/// Ce qui se sert d'une destination, pour la montrer : le plugin et son canal, ou la source.
+fn user_of(s: &AppState, d: &Dest, sources: &[crate::sources::Source]) -> Value {
+    if !d.plugin.is_empty() {
+        let a = s.apps.get(&d.plugin);
+        let channel = if d.channel.is_empty() { String::new() } else { channel_name(s, &d.plugin, &d.channel) };
+        return json!({
+            "plugin": d.plugin,
+            "name": a.as_ref().map_or(d.plugin.clone(), |a| a.manifest.name.clone()),
+            "icon": a.as_ref().map(|a| a.manifest.icon.clone()),
+            "channelName": channel,
+        });
+    }
+    if !d.source.is_empty() {
+        let name = sources.iter().find(|x| x.key == d.source).map_or(d.source.clone(), |x| x.label.clone());
+        return json!({ "source": d.source, "name": name });
+    }
+    Value::Null
+}
+
+/// Réglages › le plugin › Sorties : ses canaux, et toutes les sorties du serveur avec qui s'en sert.
+async fn plugin_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app): UrlPath<String>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    blocking(move || {
+        let a = s2.apps.get(&app).ok_or((StatusCode::NOT_FOUND, "no such plugin".to_string()))?;
+        if a.manifest.outputs.is_none() {
+            return Err(bad("this plugin does not declare [outputs]"));
+        }
+        let listed = channels_of(&s2, &app, Duration::from_secs(1));
+        let dests = all(&s2);
+        let mxl = crate::hardware::mxl_of(&s2);
+        let sources = crate::sources::recent(&s2);
+        let mut channels: Vec<Value> = match &listed {
+            PluginChannels::Listed(l) => l.iter().map(|c| json!({ "id": c.id, "name": c.name, "many": c.many })).collect(),
+            _ => Vec::new(),
+        };
+        // Un canal qui a encore des sorties (disparu, ou le plugin arrêté) ; sans canal : les
+        // sorties réservées au plugin avant les canaux (et toutes, s'il n'en déclare pas).
+        let mut extra: Vec<String> = dests.iter().filter(|d| d.plugin == app).map(|d| d.channel.clone()).collect();
+        if listed == PluginChannels::None {
+            extra.push(String::new());
+        }
+        for c in extra {
+            if !channels.iter().any(|x| x["id"] == c.as_str()) {
+                channels.push(json!({ "id": c, "name": c, "many": true, "gone": listed != PluginChannels::None }));
+            }
+        }
+        let outputs: Vec<Value> = dests
+            .iter()
+            .map(|d| {
+                json!({
+                    "id": d.id, "kind": d.kind, "name": d.name, "audioOnly": d.audio_only, "enabled": d.enabled,
+                    "plugin": d.plugin, "channel": d.channel, "fits": fits(&a.manifest, d),
+                    "used": used(&s2, d, mxl.as_deref()), "user": user_of(&s2, d, &sources),
+                })
+            })
+            .collect();
+        Ok(Json(json!({
+            "declared": listed != PluginChannels::None,
+            "answers": !matches!(listed, PluginChannels::Silent),
+            "channels": channels,
+            "outputs": outputs,
+        })))
+    })
+    .await?
+}
+
+async fn put_plugin_outputs(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(app): UrlPath<String>,
+    Json(b): Json<ChannelBody>,
+) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let (a2, what) = (app.clone(), format!("{:?} → {:?}", b.channel, b.outputs));
+    blocking(move || set_channel(&s2, &a2, b)).await??;
+    tracing::info!("{app}: outputs of {what} (set by {})", me.username);
+    crate::appconf::notify(&s, &app);
+    s.revs.bump("outputs");
+    Ok(Json(json!({ "ok": true })))
+}
+
 // ---------- API ----------
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/destinations", routing::get(list)).route("/api/destinations/feed", routing::put(put_feed))
+    Router::new()
+        .route("/api/destinations", routing::get(list))
+        .route("/api/destinations/feed", routing::put(put_feed))
+        .route("/api/apps/{id}/outputs", routing::get(plugin_outputs).put(put_plugin_outputs))
 }
 
-/// Toutes les destinations, ce qui les alimente, si leur plugin s'en sert ; les plugins qui
-/// peuvent en alimenter (`fit` : ceux de chaque destination).
+/// Toutes les destinations, ce qui les alimente (le plugin et le nom de son canal, ou la source),
+/// si leur plugin s'en sert ; les plugins qui peuvent en alimenter (`fit` : ceux de chaque
+/// destination).
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
@@ -403,24 +788,81 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
         let mxl = crate::hardware::mxl_of(&s2);
         let apps = s2.apps.all();
         let plugins: Vec<_> = apps.iter().filter(|a| a.manifest.outputs.is_some()).collect();
-        let list: Vec<Value> = all(&s2)
-            .into_iter()
+        let streams = StreamsConfig::load(&s2.data_dir);
+        let hw = HardwareConfig::load(&s2.data_dir);
+        let dests = with_channels(list_of(&streams, &hw), &given(&s2.data_dir));
+        let list: Vec<Value> = dests
+            .iter()
             .map(|d| {
-                let used = used(&s2, &d, mxl.as_deref());
-                let fit: Vec<&str> = plugins.iter().filter(|a| fits(&a.manifest, &d)).map(|a| a.manifest.id.as_str()).collect();
+                let used = used(&s2, d, mxl.as_deref());
+                let fit: Vec<&str> = plugins.iter().filter(|a| fits(&a.manifest, d)).map(|a| a.manifest.id.as_str()).collect();
                 let mut v = json!(d);
                 v["used"] = json!(used);
                 v["fit"] = json!(fit);
+                v["channelName"] = json!(if d.channel.is_empty() { String::new() } else { channel_name(&s2, &d.plugin, &d.channel) });
+                let (preview, detail, tag, sending) = shown(&s2, d, &streams, &hw, mxl.as_deref());
+                v["preview"] = json!(preview);
+                v["detail"] = json!(detail);
+                v["tag"] = json!(tag);
+                v["sending"] = json!(sending);
                 v
             })
             .collect();
+        // Les canaux des plugins qui sortent, avec leurs sorties (Flux › Sorties les attribue).
+        let mut channels: Vec<Value> = Vec::new();
+        for a in &plugins {
+            let id = a.manifest.id.as_str();
+            let outs = |c: &str| dests.iter().filter(|d| d.plugin == id && d.channel == c).map(|d| d.id.clone()).collect::<Vec<_>>();
+            match channels_of(&s2, id, Duration::from_secs(10)) {
+                PluginChannels::Listed(l) => {
+                    channels.extend(l.iter().map(|c| json!({ "plugin": id, "id": c.id, "name": c.name, "many": c.many, "outputs": outs(&c.id) })));
+                }
+                PluginChannels::None => channels.push(json!({ "plugin": id, "id": "", "name": "", "many": true, "outputs": outs("") })),
+                PluginChannels::Silent => {}
+            }
+        }
         let plugins: Vec<Value> = apps
             .iter()
             .map(|a| json!({ "id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon, "feeds": a.manifest.outputs.is_some() }))
             .collect();
-        Json(json!({ "destinations": list, "plugins": plugins }))
+        Json(json!({ "destinations": list, "plugins": plugins, "channels": channels, "sources": crate::streams::api::sources(&s2, &streams) }))
     })
     .await
+}
+
+/// Ce que montre Flux › Sorties d'une destination : son aperçu, son format, son protocole (flux
+/// réseau), et si elle envoie.
+fn shown(s: &AppState, d: &Dest, streams: &StreamsConfig, hw: &HardwareConfig, mxl: Option<&strata_mxl::Mxl>) -> (String, String, String, bool) {
+    let enc = |x: &str| x.replace('%', "%25").replace('/', "%2F").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
+    let writing = mxl.is_some_and(|m| m.is_active(crate::sources::flow_of(&d.own)));
+    let fed = d.enabled && (!d.source.is_empty() || writing);
+    let format = if d.source.is_empty() { None } else { crate::sources::format_now(s, &d.source) };
+    match d.kind {
+        "stream" => {
+            let st = s.streams.output_status(&d.id);
+            let o = streams.outputs.iter().find(|o| o.id == d.id);
+            let url = o.map(|o| o.url.trim().to_ascii_lowercase()).unwrap_or_default();
+            let tag = url.split_once("://").map_or(url.as_str(), |(p, _)| p).to_ascii_uppercase();
+            let format = st.as_ref().and_then(|x| x.format.clone()).or(format).or_else(|| o.map(|o| o.format.clone()).filter(|f| !f.is_empty()));
+            let sending = d.enabled && st.is_some_and(|x| x.state == crate::streams::engine::State::Running);
+            (format!("/api/streams/outputs/{}/preview.jpg", enc(&d.id)), format.unwrap_or_default(), tag, sending)
+        }
+        "ndi" => {
+            let id = d.id.trim_start_matches("ndi:");
+            (format!("/api/hardware/ndi/outputs/{}/preview.jpg", enc(id)), format.unwrap_or_default(), String::new(), fed)
+        }
+        "sdi" => {
+            let (card, n) = d.id.trim_start_matches("sdi:").rsplit_once('/').unwrap_or_default();
+            (format!("/api/hardware/outputs/{}/{n}/preview.jpg", enc(card)), format.unwrap_or_default(), String::new(), fed)
+        }
+        _ => {
+            let flow = d.own.trim_start_matches("2110/");
+            let f = hw.flows.iter().find(|f| f.id == flow);
+            let preview = if d.audio_only { String::new() } else { format!("/api/hardware/flows/{}/preview.jpg", enc(flow)) };
+            let detail = format.or_else(|| f.map(|f| f.red.to_string())).unwrap_or_default();
+            (preview, detail, String::new(), fed)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -432,19 +874,27 @@ struct FeedBody {
     source: String,
 }
 
-/// Réserve la destination à un plugin, ou lui fait envoyer une source.
+/// Fait envoyer une source à la destination (vide : rien). Un plugin la prend dans ses réglages
+/// (`/api/apps/<id>/outputs`) ; tant qu'elle lui est réservée, sa source ne change pas ici (sauf
+/// pour un plugin qui n'est plus installé).
 async fn put_feed(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<FeedBody>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let (plugin, source) = (b.plugin.trim().to_string(), b.source.trim().to_string());
-    let feed = match (plugin.is_empty(), source.is_empty()) {
-        (false, true) => Feed::Plugin(plugin),
-        (true, false) => Feed::Source(source),
-        _ => return Err(bad("a plugin or a source")),
-    };
+    if !b.plugin.trim().is_empty() {
+        return Err(bad("a plugin takes its outputs in its settings (Settings › the plugin › Outputs)"));
+    }
+    let source = b.source.trim().to_string();
+    let feed = if source.is_empty() { Feed::None } else { Feed::Source(source) };
     let s2 = s.clone();
     let what = format!("{feed:?}");
     let id = b.id.clone();
-    blocking(move || set_feed(&s2, &id, feed)).await??;
+    blocking(move || {
+        if let Some(p) = plugin_of(&s2, &id).filter(|p| s2.apps.get(p).is_some()) {
+            let name = s2.apps.get(&p).map_or(p.clone(), |a| a.manifest.name);
+            return Err((StatusCode::CONFLICT, format!("this destination is reserved for {name} (Settings › {name} › Outputs)")));
+        }
+        set_feed(&s2, &id, feed)
+    })
+    .await??;
     tracing::info!("destination {}: {what} (set by {})", b.id, me.username);
     crate::access::changed(&s);
     Ok(Json(json!({ "ok": true })))
@@ -508,6 +958,40 @@ mod tests {
         assert!(streams.outputs.iter().all(|o| o.app.is_none()) && hw.ndi_outputs.iter().all(|o| o.app.is_none()));
         // Une seconde fois : rien ne change.
         assert_eq!(carry_over(&mut streams, &mut hw, &[]), (false, false));
+    }
+
+    #[test]
+    fn channels_follow_the_reservation_and_carry_over() {
+        let hw = HardwareConfig {
+            cards: vec![Card {
+                id: "c0".into(),
+                connectors: vec![
+                    Connector { function: Function::Output, plugin: "air".into(), ..Default::default() },
+                    Connector { function: Function::Output, plugin: "air".into(), ..Default::default() },
+                    Connector { function: Function::Output, plugin: "graphics".into(), ..Default::default() },
+                    Connector { function: Function::Output, ..Default::default() },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let streams = StreamsConfig::default();
+        let mut g = GivenMap::new();
+        // Gardé pour un autre plugin : ne compte pas.
+        g.insert("sdi:c0/3".into(), Given { plugin: "air".into(), channel: "a".into() });
+        let d = with_channels(list_of(&streams, &hw), &g);
+        assert!(d.iter().all(|x| x.channel.is_empty()));
+        // Air dit que son player A envoie déjà SDI 1, B SDI 2 et SDI 4 (libre), et Graphics SDI 3.
+        let ch =
+            |id: &str, outs: &[&str]| Channel { id: id.into(), name: id.to_uppercase(), many: false, outputs: outs.iter().map(|x| x.to_string()).collect() };
+        assert!(adopt_in(&d, &mut g, "air", &[ch("a", &["sdi:c0/1"]), ch("b", &["sdi:c0/2", "sdi:c0/4", "sdi:c0/3"])]));
+        let d = with_channels(list_of(&streams, &hw), &g);
+        let of = |id: &str| d.iter().find(|x| x.id == id).unwrap().channel.clone();
+        assert_eq!((of("sdi:c0/1").as_str(), of("sdi:c0/2").as_str()), ("a", "b"));
+        assert_eq!((of("sdi:c0/3").as_str(), of("sdi:c0/4").as_str()), ("", ""), "not Air's: nothing taken");
+        // Une fois repris, plus rien : un canal qui la dit aussi ne la prend pas.
+        assert!(!adopt_in(&d, &mut g, "air", &[ch("c", &["sdi:c0/1"])]));
+        assert_eq!(g["sdi:c0/1"].channel, "a");
     }
 
     #[test]

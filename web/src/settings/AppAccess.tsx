@@ -4,7 +4,7 @@
 //   groupe choisi à droite (ceux que l'appli déclare, par rubrique ; l'accès d'une rubrique est son
 //   interrupteur, ou implicite quand il n'y en a qu'une).
 // - Envois (dans son onglet Stockage) : les serveurs de stockage où il envoie. Toutes les applis
-//   voient toutes les sources ; les destinations se réservent dans la fenêtre de chaque flux.
+//   voient toutes les sources ; un plugin prend ses sorties dans son onglet Sorties.
 import { useMemo, useState } from 'react';
 import { Copy, HardDrive, Users } from 'lucide-react';
 import { Card, Dropdown, Empty, Switch, t, toast } from '@strata/ui';

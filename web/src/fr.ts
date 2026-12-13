@@ -2546,4 +2546,17 @@ export const fr: Record<string, string> = {
   'strata-sysupdate: {why}': 'strata-sysupdate : {why}',
   'run the installer again (it sets up the service that updates the system)': 'Relancez l’installateur (il pose le service qui met à jour le système)',
   'a system update is already running': 'Une mise à jour du système est déjà en cours',
+  // Sorties des plugins (Réglages › un plugin › Sorties, Flux › Sorties)
+  Routed: 'Routée',
+  Use: 'Utilisation',
+  'No channel': 'Aucun canal',
+  '{app} does not answer': '{app} ne répond pas',
+  Streams: 'Flux',
+  'on air': 'À l’antenne',
+  '{output} is used by {app}': '{output} est utilisée par {app}',
+  '{output} sends {source}': '{output} envoie {source}',
+  'this channel takes one output': 'Ce canal ne prend qu’une sortie',
+  'this destination is reserved for {app} (Settings › {app} › Outputs)': 'Cette sortie est prise par {app} (Réglages › {app} › Sorties)',
+  'a plugin takes its outputs in its settings (Settings › the plugin › Outputs)': 'Un plugin prend ses sorties dans ses réglages (Réglages › le plugin › Sorties)',
+  TSL: 'TSL',
 };

@@ -2,7 +2,7 @@
 // Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
 // GPU, Synchro) ; Surveillance (Journal : direct, actions, alertes ; Envoi des alertes ; SNMP) ; Accès (Personnes, Annuaire) ; Système (Serveur,
 // Serveurs, Fonctions, Tests, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
-import { Archive, BellRing, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+import { Archive, BellRing, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, MonitorUp, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
@@ -41,6 +41,7 @@ const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: 
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
 const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
+const OutputsPage = lazy(() => import('./Outputs').then((m) => ({ default: m.OutputsPage })));
 /** Les onglets de Production › Profils (/reglages/profils/<onglet>). */
 const PROFILE_SLUGS = ['video', 'image', 'son'];
 /** Les onglets de Surveillance › Journal (/reglages/journal/<onglet>). */
@@ -136,6 +137,7 @@ export function Settings({ path }: { path: string }) {
         {kinds.map((k) => (
           <NavItem key={k} icon={FLOW_ICON[k]} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} />
         ))}
+        <NavItem icon={MonitorUp} label={t('Outputs')} on={path === 'flux/sorties'} onClick={() => navigate('/reglages/flux/sorties')} />
       </div>
       <div>
         <NavSection title={t('Plugins')} />
@@ -187,6 +189,8 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'serveurs') page = <Servers />;
   else if (path === 'fonctions') page = <FeaturesPage />;
   else if (path === 'tests') page = <TestsPage />;
+  // Toutes les sorties, et qui s'en sert.
+  else if (path === 'flux/sorties') page = <OutputsPage />;
   // Les flux, par type : un onglet par sens (la mire : un seul générateur).
   else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
   else if (flowKind === 'sdi' && (flowTab === 'in' || flowTab === 'out')) page = <SdiPage only={flowTab === 'in' ? 'inputs' : 'outputs'} />;

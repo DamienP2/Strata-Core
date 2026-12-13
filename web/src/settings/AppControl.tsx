@@ -4,7 +4,7 @@
 // donne ; l'état vivant (clients, périphériques ouverts, valeurs) vient du plugin.
 // Le contrat : docs/APPLIS.md (« Le contrôle et l'API »).
 import { useState, type ReactNode } from 'react';
-import { Activity, Cable, Code, Copy, Download, Globe, KeyRound, Keyboard, Piano, RefreshCw, RotateCw, Settings as Cog, SlidersHorizontal, Usb, Wifi } from 'lucide-react';
+import { Activity, Cable, Code, Copy, Download, Globe, KeyRound, Keyboard, Lightbulb, Piano, RefreshCw, RotateCw, Settings as Cog, SlidersHorizontal, Usb, Wifi } from 'lucide-react';
 import { Dropdown, Modal, Segmented, Switch, confirmDialog, t, tc, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -50,6 +50,7 @@ export interface ApiDecl {
 export interface ControlDecl {
   osc?: number;
   tcp?: number;
+  tsl?: number;
   devices?: string[];
 }
 interface Proto {
@@ -122,7 +123,7 @@ export function useControl(id: string, on: boolean) {
 }
 
 /** Les onglets que le plugin a : Contrôle (des ports ou des périphériques), API. */
-export const hasControl = (c?: ControlDecl | null) => !!c && (c.osc !== undefined || c.tcp !== undefined || (c.devices?.length ?? 0) > 0);
+export const hasControl = (c?: ControlDecl | null) => !!c && (c.osc !== undefined || c.tcp !== undefined || c.tsl !== undefined || (c.devices?.length ?? 0) > 0);
 export const hasApi = (a?: ApiDecl | null) => !!a && (!!a.http || !!a.events || (a.commands?.length ?? 0) > 0 || (a.vars?.length ?? 0) > 0);
 
 // ---------- Petits morceaux ----------
@@ -185,8 +186,13 @@ function State({ dot, text }: { dot: '' | 'ok' | 'bad'; text: string }) {
   );
 }
 
-const PROTO_ICON: Record<string, ReactNode> = { http: <Globe size={15} />, ws: <Activity size={15} />, osc: <Wifi size={15} />, tcp: <Cable size={15} /> };
-const protoName = (p: string) => ({ http: 'HTTP', ws: 'WebSocket', osc: 'OSC', tcp: tc('ctl', 'TCP text') })[p] ?? p.toUpperCase();
+const PROTO_ICON: Record<string, ReactNode> = { http: <Globe size={15} />, ws: <Activity size={15} />, osc: <Wifi size={15} />, tcp: <Cable size={15} />, tsl: <Lightbulb size={15} /> };
+const protoName = (p: string) => ({ http: 'HTTP', ws: 'WebSocket', osc: 'OSC', tcp: tc('ctl', 'TCP text'), tsl: 'TSL' })[p] ?? p.toUpperCase();
+/** Les ports qu'il écoute lui-même : réglés ici. */
+const LISTENS = ['osc', 'tcp', 'tsl'] as const;
+const listens = (p: string) => (LISTENS as readonly string[]).includes(p);
+/** Le port d'un protocole qu'il écoute : `UDP 9000`. */
+const portLabel = (p: string, port: number) => `${p === 'tcp' ? 'TCP' : 'UDP'} ${port}`;
 const KINDS: { kind: string; label: () => string; icon: ReactNode }[] = [
   { kind: 'usb', label: () => 'USB', icon: <Keyboard size={15} /> },
   { kind: 'midi', label: () => 'MIDI', icon: <Piano size={15} /> },
@@ -214,7 +220,7 @@ function protoState(view: ControlView, p: string): { dot: '' | 'ok' | 'bad'; tex
   if (err) return { dot: 'bad', text: err };
   const n = view.live?.clients?.[p];
   if (n === undefined) return { dot: '', text: t('Waiting') };
-  if (n === 0 && (p === 'osc' || p === 'tcp')) return { dot: '', text: t('Waiting') };
+  if (n === 0 && listens(p)) return { dot: '', text: t('Waiting') };
   return { dot: n > 0 ? 'ok' : '', text: n === 1 ? t('1 connected') : t('{n} connected', { n }) };
 }
 
@@ -226,7 +232,7 @@ function ProtoModal({ app, view, p, apply, onClose }: { app: AppInfo; view: Cont
   const [allow, setAllow] = useState(pr.allow.join(', '));
   const [feedback, setFeedback] = useState(pr.feedback);
   const [key, setKey] = useState(pr.key);
-  const listens = p === 'osc' || p === 'tcp';
+  const own = listens(p);
   const save = async () => {
     const ok = await apply((c) => {
       const cur = c.protocols[p] ?? pr;
@@ -234,7 +240,7 @@ function ProtoModal({ app, view, p, apply, onClose }: { app: AppInfo; view: Cont
         ...c.protocols,
         [p]: {
           ...cur,
-          port: listens ? Number(port) || 0 : 0,
+          port: own ? Number(port) || 0 : 0,
           allow: allow
             .split(/[\s,;]+/)
             .map((x) => x.trim())
@@ -267,7 +273,7 @@ function ProtoModal({ app, view, p, apply, onClose }: { app: AppInfo; view: Cont
       <div className="ctl-form">
         <label>
           {t('Port')}
-          <input className="st-input" inputMode="numeric" value={listens ? port : webPort(app.url)} disabled={!listens} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
+          <input className="st-input" inputMode="numeric" value={own ? port : webPort(app.url)} disabled={!own} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
         </label>
         {p === 'osc' && (
           <label>
@@ -279,7 +285,7 @@ function ProtoModal({ app, view, p, apply, onClose }: { app: AppInfo; view: Cont
           {t('Allowed addresses')}
           <input className="st-input" value={allow} placeholder={tc('fem', 'All')} onChange={(e) => setAllow(e.target.value)} />
         </label>
-        {!listens && (
+        {!own && (
           <label className="ctl-inline">
             <Switch checked={key} onChange={setKey} /> {t('Key required')}
           </label>
@@ -335,12 +341,10 @@ export function ControlTab({ app, view, apply, reload }: { app: AppInfo; view: C
   const [scanning, setScanning] = useState(false);
   const rows: CtlRow[] = [
     ...deviceRows(view),
-    ...(['osc', 'tcp'] as const)
-      .filter((p) => view.protocols[p])
-      .map((p) => {
-        const s = protoState(view, p);
-        return { key: p, kind: 'net', name: p === 'osc' ? 'OSC' : 'TCP', conn: `${p === 'osc' ? 'UDP' : 'TCP'} ${view.protocols[p].port}`, dot: s.dot, state: s.text, on: view.enabled && view.protocols[p].enabled, proto: p };
-      }),
+    ...LISTENS.filter((p) => view.protocols[p]).map((p) => {
+      const s = protoState(view, p);
+      return { key: p, kind: 'net', name: p === 'tcp' ? 'TCP' : protoName(p), conn: portLabel(p, view.protocols[p].port), dot: s.dot, state: s.text, on: view.enabled && view.protocols[p].enabled, proto: p };
+    }),
   ];
   const kinds = KINDS.filter((k) => (k.kind === 'net' ? rows.some((r) => r.kind === 'net') : (view.control?.devices ?? []).includes(k.kind)));
   const shown = rows.filter((r) => kind === 'all' || r.kind === kind);

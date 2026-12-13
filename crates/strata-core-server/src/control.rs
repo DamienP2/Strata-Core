@@ -1,6 +1,6 @@
 //! Le contrôle et l'API d'une appli (Réglages › une appli › Contrôle, API).
 //!
-//! L'appli déclare ce qu'elle sait faire dans sa fiche : ses ports (`[control] osc`, `tcp`), les
+//! L'appli déclare ce qu'elle sait faire dans sa fiche : ses ports (`[control] osc`, `tcp`, `tsl`), les
 //! périphériques qu'elle ouvre (`[control] devices`), ses commandes et ses retours d'état
 //! (`[[api.commands]]`, `[[api.vars]]`). Le Core garde les réglages (`<données>/app-control.json`) :
 //! l'API allumée ou non, chaque protocole (allumé, port, adresses permises, retour OSC, clé exigée),
@@ -39,14 +39,24 @@ use crate::{
 };
 
 /// Les protocoles, dans l'ordre de l'écran.
-pub const PROTOCOLS: [&str; 4] = ["http", "ws", "osc", "tcp"];
+pub const PROTOCOLS: [&str; 5] = ["http", "ws", "osc", "tcp", "tsl"];
+
+/// Les protocoles qu'elle écoute elle-même, sur un port réglé ici.
+pub fn listens(p: &str) -> bool {
+    matches!(p, "osc" | "tcp" | "tsl")
+}
+
+/// Les protocoles en UDP : deux ne prennent pas le même port.
+fn udp(p: &str) -> bool {
+    matches!(p, "osc" | "tsl")
+}
 
 /// Un protocole de l'appli.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Proto {
     pub enabled: bool,
-    /// OSC, TCP : le port qu'elle écoute (0 : celui de sa fiche). HTTP, WebSocket : ceux du Core.
+    /// OSC, TCP, TSL : le port qu'elle écoute (0 : celui de sa fiche). HTTP, WebSocket : ceux du Core.
     pub port: u16,
     /// Adresses ou réseaux (`10.0.0.0/24`) permis ; vide : toutes.
     pub allow: Vec<String>,
@@ -117,6 +127,7 @@ pub fn protocols(m: &AppManifest, conf: &ControlConf) -> BTreeMap<String, Proto>
             "ws" if api.events.is_some() => 0,
             "osc" if ctl.osc.is_some() => ctl.osc.unwrap_or_default(),
             "tcp" if ctl.tcp.is_some() => ctl.tcp.unwrap_or_default(),
+            "tsl" if ctl.tsl.is_some() => ctl.tsl.unwrap_or_default(),
             _ => continue,
         };
         let mut pr = conf.protocols.get(p).cloned().unwrap_or_else(|| Proto { enabled: matches!(p, "http" | "ws"), ..Proto::default() });
@@ -216,7 +227,7 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut ControlConf, detected: &[Device]) 
         .collect();
     for (k, p) in b.protocols.iter_mut() {
         let def = &declared[k];
-        if !matches!(k.as_str(), "osc" | "tcp") {
+        if !listens(k) {
             p.port = 0;
         } else if p.port == 0 {
             p.port = def.port;
@@ -236,10 +247,10 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut ControlConf, detected: &[Device]) 
             return Err(format!("not an address or a network: {a}"));
         }
         // Un port pris par une autre appli (le même protocole), ou par le service d'une appli (TCP).
-        if matches!(k.as_str(), "osc" | "tcp") {
+        if listens(k) {
             for (_, om, oc) in &others {
                 let theirs = protocols(om, oc);
-                if theirs.get(k).is_some_and(|o| o.port == p.port) {
+                if theirs.iter().any(|(ok, o)| (ok == k || (udp(ok) && udp(k))) && o.port == p.port) {
                     return Err(format!("{} {} is already used by {}", k.to_uppercase(), p.port, om.name));
                 }
                 if k == "tcp" && (om.port == p.port || u32::from(om.port) + 10_000 == u32::from(p.port)) {
@@ -249,6 +260,11 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut ControlConf, detected: &[Device]) 
             if k == "tcp" && (m.port == p.port || u32::from(m.port) + 10_000 == u32::from(p.port)) {
                 return Err(format!("TCP {} is the port of {} itself", p.port, m.name));
             }
+        }
+    }
+    if let (Some(o), Some(t)) = (b.protocols.get("osc"), b.protocols.get("tsl")) {
+        if o.port == t.port {
+            return Err(format!("UDP {}: OSC and TSL", o.port));
         }
     }
     // Les périphériques : d'une sorte qu'elle ouvre, un seul réglage chacun, à une seule appli.
@@ -544,6 +560,11 @@ mod tests {
         let m = manifest("[control]\nosc = 9000\ntcp = 9001\n[api]\nhttp = \"/api/v1\"\n");
         let p = protocols(&m, &ControlConf::default());
         assert_eq!(p.keys().collect::<Vec<_>>(), ["http", "osc", "tcp"]);
+        // Un port de tally TSL : montré comme les autres ports, éteint au début.
+        let t = protocols(&manifest("[control]\ntsl = 9002\n"), &ControlConf::default());
+        assert_eq!(t.keys().collect::<Vec<_>>(), ["tsl"]);
+        assert_eq!((t["tsl"].port, t["tsl"].enabled), (9002, false));
+        assert!(listens("tsl") && listens("osc") && !listens("http"));
         assert!(p["http"].enabled && p["http"].key);
         assert!(!p["osc"].enabled);
         assert_eq!((p["osc"].port, p["tcp"].port), (9000, 9001));
