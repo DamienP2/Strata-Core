@@ -17,7 +17,7 @@ interface KindDef {
 }
 
 export const FLOW_KINDS: Record<FlowKind, KindDef> = {
-  st2110: { label: '2110', feature: 'st2110', tabs: [{ id: 'senders', label: () => 'Senders' }, { id: 'receivers', label: () => 'Receivers' }] },
+  st2110: { label: '2110', feature: 'st2110', tabs: [{ id: 'senders', label: () => 'Senders' }, { id: 'receivers', label: () => 'Receivers' }, { id: 'convention', label: () => t('Convention') }] },
   sdi: { label: 'SDI', tabs: [{ id: 'in', label: () => 'In' }, { id: 'out', label: () => 'Out' }] },
   ndi: { label: 'NDI', feature: 'ndi', tabs: [{ id: 'sources', label: () => t('Sources') }, { id: 'destinations', label: () => t('Destinations') }] },
   ip: { label: 'IP', feature: 'streams', tabs: [{ id: 'sources', label: () => t('Sources') }, { id: 'destinations', label: () => t('Destinations') }] },

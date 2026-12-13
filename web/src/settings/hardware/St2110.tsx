@@ -6,7 +6,7 @@
 // Les flux en bandeaux (FlowBand.tsx) ; un flux envoyé est une destination : « Alimentée par » un
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, FileText, Plus, Radio, Waves, X } from 'lucide-react';
+import { Copy, Download, FileText, Pencil, Plus, Radio, Waves, X } from 'lucide-react';
 import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, confirmDialog, t, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
@@ -27,6 +27,7 @@ import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes as filterPasses, 
 import { Band, BandModal, Lane, LaneAddr } from '../FlowBand';
 import { SourceSwitch, useSource } from '../SourceIdentity';
 import { NewFlowModal, Row, Sep } from '../NewFlow';
+import { DEFAULT_CONVENTION, address, firstNum, legsFor, manualLegs, partOf, portOf, type Convention, type Slot } from './multicast';
 
 /** Un flux AES67 annoncé, comme source du Core (reçue par lui en permanence une fois active). */
 function Aes67Switch({ k }: { k: string }) {
@@ -264,6 +265,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
                     key={g.id}
                     dir={tab}
                     flows={g.flows}
+                    conv={draft.convention}
                     redundant={redundant}
                     house={house}
                     status={statusOf(g, tab)}
@@ -288,6 +290,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
         <FlowModal
           dir={tab}
           flows={openGroup.flows}
+          conv={draft.convention}
           redundant={redundant}
           house={house}
           status={statusOf(openGroup, tab)}
@@ -452,6 +455,20 @@ function NetLetter({ color, ip }: { color: 'r' | 'b'; ip: string }) {
   return <em className={ip.startsWith('239.') ? `core-net-${color}` : undefined}>{color === 'r' ? 'A' : 'B'}</em>;
 }
 
+/** Une adresse saisie à la main, hors de la convention : un crayon discret (`want` : celle de la
+ *  convention). */
+function Hand({ want }: { want?: string }) {
+  if (!want) return null;
+  return (
+    <span className="core-hand" title={t('Entered by hand · convention {addr}', { addr: want })} aria-label={t('Entered by hand')}>
+      <Pencil size={10} />
+    </span>
+  );
+}
+
+/** L'écart d'une patte (son adresse `addr`) : celle de la convention, si elle diffère. */
+const wantOf = (f: Flow, addr: string | null | undefined, man: { red?: string; blue?: string }) => (!addr ? undefined : addr === f.red ? man.red : addr === f.blue ? man.blue : undefined);
+
 /** « A1 », « A2 »… ; « Vidéo », « ANC ». */
 function shortName(f: Flow, all: Flow[]): string {
   if (f.essence === 'video') return t('Video');
@@ -535,6 +552,7 @@ function SoundThumb({ flow, levels, on, big }: { flow?: Flow; levels: Levels; on
 function FlowBand({
   dir,
   flows,
+  conv,
   redundant,
   house,
   status,
@@ -547,6 +565,7 @@ function FlowBand({
 }: {
   dir: Dir;
   flows: Flow[];
+  conv?: Convention;
   redundant: boolean;
   house: string;
   status: GroupStatus;
@@ -589,6 +608,7 @@ function FlowBand({
           {!video && <div className="core-lane empty">{t('No video')}</div>}
           {flows.map((f) => {
             const io = ioOf(f.id);
+            const man = manualLegs(conv, flows, f);
             return (
               <Lane key={f.id} title={shortName(f, flows)} what={whatOf(f, io, house)}>
                 {legsOf(f, two).map((l, i) => {
@@ -598,6 +618,7 @@ function FlowBand({
                   return (
                     <LaneAddr key={l.color} title={l.color === 'r' ? t('Red network') : t('Blue network')} letter={<NetLetter color={l.color} ip={ip} />} tone={set ? legTone(f, io, input, i) : undefined}>
                       {set ? `${ip}:${port}` : '—'}
+                      <Hand want={wantOf(f, l.addr, man)} />
                     </LaneAddr>
                   );
                 })}
@@ -618,6 +639,7 @@ function FlowBand({
 function FlowModal({
   dir,
   flows,
+  conv,
   redundant,
   house,
   status,
@@ -637,6 +659,7 @@ function FlowModal({
 }: {
   dir: Dir;
   flows: Flow[];
+  conv?: Convention;
   redundant: boolean;
   house: string;
   status: GroupStatus;
@@ -775,6 +798,7 @@ function FlowModal({
                           <span className="core-fm-ip">
                             <Dot tone={set ? legTone(f, io, input, i) : undefined} />
                             {set ? `${ip}:${port}` : '—'}
+                            <Hand want={wantOf(f, l.addr, manualLegs(conv, flows, f))} />
                           </span>
                           {input && set && leg && <small>{tn(leg.lost ?? 0, '{n} packet lost', '{n} packets lost')}</small>}
                         </td>
@@ -1001,32 +1025,6 @@ function nextFree(ip: string, taken: Set<string>): string {
   return ip;
 }
 
-/** Les adresses multicast libres suivantes pour les pattes encore vides (bleues seulement si
- *  `two`), après celles du dernier flux de ce sens. */
-function fillFree(list: Ess[], all: Flow[], others: Flow[], dir: Dir, two: boolean): Ess[] {
-  const taken = new Set<string>();
-  for (const f of all) for (const a of [f.red, f.blue]) if (a) taken.add(split(a)[0]);
-  for (const e of list) for (const l of [e.red, e.blue]) if (l.ip) taken.add(l.ip);
-  const last = [...others].reverse().find((f) => f.direction === dir && !unset(f));
-  let red = last ? split(last.red)[0] : dir === 'input' ? '239.10.0.0' : '239.30.0.0';
-  let blue = last?.blue ? split(last.blue)[0] : dir === 'input' ? '239.20.0.0' : '239.40.0.0';
-  return list.map((e) => {
-    let r = e.red;
-    let b = e.blue;
-    if (!r.ip) {
-      red = nextFree(red, taken);
-      taken.add(red);
-      r = { ip: red, port: r.port || '5004' };
-    }
-    if (two && !b.ip) {
-      blue = nextFree(blue, taken);
-      taken.add(blue);
-      b = { ip: blue, port: b.port || '5004' };
-    }
-    return { ...e, red: r, blue: b };
-  });
-}
-
 function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }: { dir: Dir; draft: HwConfig; nics: Nic[]; group: string | null; add?: Flow['essence']; redundant: boolean; house: string; onClose: () => void }) {
   const existing = group ? draft.flows.filter((f) => groupOf(f) === group).sort((a, b) => ORDER[a.essence] - ORDER[b.essence]) : [];
   const head = existing[0];
@@ -1063,17 +1061,44 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
   // Le flux de cette fenêtre une fois dans les réglages (créé : au premier essai d'enregistrement).
   const made = useRef<string | null>(group);
   const others = draft.flows.filter((f) => !made.current || groupOf(f) !== made.current);
+  // Envoyé : les adresses de la convention (le n° du flux, l'ID du Core).
+  const conv = draft.convention ?? DEFAULT_CONVENTION;
+  const num = head?.num || firstNum(draft.flows);
+  /** Envoyé : les pattes vides, ou qui suivaient la convention, la suivent quand les réseaux ou le
+   *  codec changent ; une adresse saisie à la main reste. */
+  const follow = (l: Ess[], from: { net: 'a' | 'b' | 'ab'; codec: string }, to: { net: 'a' | 'b' | 'ab'; codec: string }): Ess[] => {
+    if (input) return l;
+    const seen: Record<string, number> = {};
+    return l.map((e) => {
+      const k = (seen[e.essence] = (seen[e.essence] ?? 0) + 1);
+      const slot: Slot | null = e.essence === 'video' ? (k === 1 ? 'video' : null) : e.essence === 'data' ? (k === 1 ? 'anc' : null) : k === 1 ? 'audio1' : k === 2 ? 'audio2' : null;
+      if (!slot) return e;
+      const was = legsFor(conv, slot, partOf(e.essence, from.codec), from.net, num);
+      const will = legsFor(conv, slot, partOf(e.essence, to.codec), to.net, num);
+      const leg = (cur: Leg, a: string | null, b: string | null): Leg => {
+        const now = cur.ip ? `${cur.ip}:${cur.port || '5004'}` : '';
+        if (!b || (now && now !== a)) return cur;
+        const [ip, port] = split(b);
+        return { ip, port };
+      };
+      return { ...e, red: leg(e.red, was.red, will.red), blue: leg(e.blue, was.blue, will.blue) };
+    });
+  };
   const [list, setList] = useState<Ess[]>(() => {
-    // Envoyé : toujours une vidéo, deux sons et une ANC (coupée au départ), aux adresses libres
-    // suivantes.
+    // Envoyé : toujours une vidéo, deux sons et une ANC (coupée au départ), aux adresses de la
+    // convention.
     const l = head ? existing.map(essOf) : input ? [blankEss('video'), blankEss('audio')] : [blankEss('video'), blankEss('audio'), blankEss('audio'), { ...blankEss('data'), on: false }];
     if (add) l.push(blankEss(add));
-    return !head && !input ? fillFree(l, draft.flows, others, dir, net === 'ab') : l;
+    return !head && !input ? follow(l, { net, codec }, { net, codec }) : l;
   });
-  // Envoyé : un réseau ajouté reçoit ses adresses libres suivantes.
+  // Envoyé : un réseau ajouté (ou changé) prend ses adresses dans la convention.
   const changeNet = (n: 'a' | 'b' | 'ab') => {
     setNet(n);
-    if (n === 'ab') setList(fillFree(list, draft.flows, others, dir, true));
+    setList(follow(list, { net, codec }, { net: n, codec }));
+  };
+  const changeCodec = (c: '' | 'jpegxs') => {
+    setCodec(c);
+    setList(follow(list, { net, codec }, { net, codec: c }));
   };
   const [sdp, setSdp] = useState<string | null>(null);
   // Contenu : image et son, ou son seul (ni vidéo ni ANC).
@@ -1184,6 +1209,7 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
       bpp: e.essence === 'video' && codec === 'jpegxs' ? bpp : 0,
       nmosAddresses: !input && nmosAddresses,
       ...(input && e.sender !== undefined ? { sender: e.sender } : {}),
+      ...(input ? {} : { num }),
     }));
     editHw((x) => {
       const at = x.flows.findIndex((f) => groupOf(f) === gid);
@@ -1308,7 +1334,7 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
           <Field label={t('Video')} group>
             <Segmented<'' | 'jpegxs'>
               value={codec}
-              onChange={setCodec}
+              onChange={changeCodec}
               options={[
                 { value: '', label: t('Uncompressed (2110-20)') },
                 { value: 'jpegxs', label: 'JPEG XS (2110-22)' },
@@ -1606,8 +1632,7 @@ interface AddrRow {
   essence: Flow['essence'];
   f: number;
 }
-const ESS_E: Record<Flow['essence'], number> = { video: 2, audio: 3, data: 4 };
-const ESS_PORT: Record<Flow['essence'], number> = { video: 20000, audio: 30000, data: 40000 };
+const SLOT: Record<string, Slot> = { v: 'video', a1: 'audio1', a2: 'audio2', d: 'anc' };
 const rowsOf = (anc: boolean): AddrRow[] => [
   { key: 'v', essence: 'video', f: 1 },
   { key: 'a1', essence: 'audio', f: 1 },
@@ -1615,17 +1640,10 @@ const rowsOf = (anc: boolean): AddrRow[] => [
   ...(anc ? [{ key: 'd', essence: 'data' as const, f: 1 }] : []),
 ];
 const rowName = (r: AddrRow) => (r.essence === 'video' ? t('Video') : r.essence === 'data' ? 'ANC' : t('Audio {n}', { n: r.f }));
-/** L'adresse d'une essence d'après le plan : 239.{E}{R}.{n}.{F}, ports 20000 / 30000 / 40000
- * (E : 2 vidéo, 3 son, 4 données ; R : 1 réseau A, 2 réseau B). */
-const planned = (r: AddrRow, net: 1 | 2, n: number) => `239.${ESS_E[r.essence]}${net}.${n}.${r.f}:${ESS_PORT[r.essence]}`;
-/** Le premier numéro de flux dont aucune adresse n'est déjà prise. */
-function firstFree(flows: Flow[]): number {
-  const taken = new Set<string>();
-  for (const f of flows) for (const a of [f.red, f.blue]) if (a) taken.add(split(a)[0]);
-  const all = rowsOf(true);
-  for (let n = 1; n < 255; n++) if (all.every((r) => ([1, 2] as const).every((net) => !taken.has(planned(r, net, n).split(':')[0])))) return n;
-  return 1;
-}
+/** L'adresse d'une essence du flux `n` du Core d'après la convention (`k` : 1 réseau A, 2 B). */
+const planned = (c: Convention, r: AddrRow, k: 1 | 2, n: number) => address(c, SLOT[r.key], partOf(r.essence), k === 1 ? 'a' : 'b', c.core, n) ?? '';
+/** Ce qu'on attend d'un récepteur : « 239.21.x.x:20000 ». */
+const hint = (c: Convention, r: AddrRow, k: 1 | 2) => `${c.prefix}.${(r.essence === 'video' ? c.e.video : r.essence === 'data' ? c.e.data : c.e.audio) * 10 + (k === 1 ? c.r.a : c.r.b)}.x.x:${portOf(c, partOf(r.essence))}`;
 const okAddr = (a: string) => /^\d+\.\d+\.\d+\.\d+:\d{1,5}$/.test(a.trim()) && Number(a.trim().split(':')[1]) > 0 && Number(a.trim().split(':')[1]) < 65536;
 
 /** Le tableau des adresses : une ligne par essence, une colonne par réseau. */
@@ -1709,12 +1727,13 @@ function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; onClose: 
   const [channels, setChannels] = useState(input ? 2 : 8);
   const [anc, setAnc] = useState(!input);
   const [net, setNet] = useState<Net>(media2 ? 'ab' : 'a');
-  const [n] = useState(() => firstFree(draft.flows));
-  // Les adresses, par essence et réseau (`v1`, `a22`…) : celles du plan pour un sender.
+  const conv = draft.convention ?? DEFAULT_CONVENTION;
+  const [n] = useState(() => firstNum(draft.flows));
+  // Les adresses, par essence et réseau (`v1`, `a22`…) : celles de la convention pour un sender.
   const [addr, setAddr] = useState<Record<string, string>>(() => {
     if (input) return {};
     const m: Record<string, string> = {};
-    for (const r of rowsOf(true)) for (const k of [1, 2] as const) m[`${r.key}${k}`] = planned(r, k, n);
+    for (const r of rowsOf(true)) for (const k of [1, 2] as const) m[`${r.key}${k}`] = planned(conv, r, k, n);
     return m;
   });
   const [mode, setMode] = useState<'sdp' | 'manual'>('sdp');
@@ -1809,6 +1828,7 @@ function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; onClose: 
         channels: r.essence === 'audio' ? channels : 2,
         // Un sender a toujours son ANC : coupée, elle garde ses adresses.
         unused: !input && r.essence === 'data' && !anc,
+        ...(input ? {} : { num: n }),
         enabled: input,
         source: null,
         sourceBlue: null,
@@ -1907,7 +1927,7 @@ function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; onClose: 
           )}
           <Sep />
           <div className="fx-full">
-            <AddrTable rows={rows} net={net} value={addr} onChange={(k, v) => setAddr({ ...addr, [k]: v })} placeholder={(r, k) => `239.${ESS_E[r.essence]}${k}.x.x:${ESS_PORT[r.essence]}`} />
+            <AddrTable rows={rows} net={net} value={addr} onChange={(k, v) => setAddr({ ...addr, [k]: v })} placeholder={(r, k) => hint(conv, r, k)} />
           </div>
         </>
       )}

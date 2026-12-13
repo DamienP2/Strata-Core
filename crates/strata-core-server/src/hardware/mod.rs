@@ -21,6 +21,7 @@
 pub mod capacity;
 pub mod capture;
 pub mod clock;
+pub mod convention;
 pub mod decklink;
 pub mod gpu;
 pub mod gpu_libs;
@@ -106,6 +107,14 @@ pub struct HardwareConfig {
     pub sap: SapSettings,
     /// Les destinations NDI : des flux du serveur envoyés en NDI.
     pub ndi_outputs: Vec<ndi_out::NdiOutput>,
+    /// La convention d'adressage multicast (`convention.rs`) ; absente du fichier : lue avec un
+    /// préfixe 0, et ses flux envoyés la suivent (`adopt_convention`).
+    #[serde(default = "convention_unset")]
+    pub convention: convention::Convention,
+}
+
+fn convention_unset() -> convention::Convention {
+    convention::Convention { prefix: 0, ..Default::default() }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -493,6 +502,10 @@ pub struct Flow {
     /// ni envoyée ni annoncée (NMOS) ; l'allumer ne change pas ses adresses.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unused: bool,
+    /// Envoyé : son n° dans la convention multicast (F), le même sur ses essences ; 0 : donné par
+    /// le Core (le premier libre).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub num: u32,
 }
 
 impl Flow {
@@ -622,11 +635,16 @@ impl Default for Flow {
             feed: String::new(),
             plugin: String::new(),
             unused: false,
+            num: 0,
         }
     }
 }
 
 fn is_zero(v: &i64) -> bool {
+    *v == 0
+}
+
+fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
@@ -980,13 +998,15 @@ impl HardwareConfig {
         // Les flux envoyés d'avant (son seul, un son…) : vus complets (vidéo, deux sons, ANC).
         cfg.ensure_ids();
         cfg.normalize_senders();
+        cfg.adopt_convention();
+        convention::fill_numbers(&mut cfg);
         map.insert(path, (rev, cfg.clone()));
         cfg
     }
 
     /// Chaque flux envoyé est une vidéo (2110-20 ou -22), deux sons (2110-30) et une ANC (2110-40),
     /// allumée ou non (`unused`). Les réglages d'avant (son seul, un son, plusieurs ANC…) sont
-    /// complétés ou réduits, toujours de la même façon (identifiants et adresses suivantes libres)
+    /// complétés ou réduits, toujours de la même façon (identifiants, adresses de la convention multicast)
     /// : relus deux fois, ils donnent les mêmes flux. Vrai si quelque chose a changé.
     pub fn normalize_senders(&mut self) -> bool {
         let out = |f: &Flow| f.direction == Direction::Output;
@@ -997,6 +1017,10 @@ impl HardwareConfig {
             }
         }
         let mut changed = false;
+        // Les essences ajoutées prennent les adresses de la convention (sans elle, des réglages
+        // d'avant : les adresses libres suivantes, que `adopt_convention` remplace ensuite).
+        let conv = (self.convention.prefix != 0).then(|| self.convention.clone());
+        let nums = convention::numbers(self);
         for g in groups {
             let at = self.flows.iter().position(|f| out(f) && f.group_key() == g).unwrap_or(0);
             let members: Vec<Flow> = self.flows.iter().filter(|f| out(f) && f.group_key() == g).cloned().collect();
@@ -1023,18 +1047,26 @@ impl HardwareConfig {
             let mut red = members.iter().map(|f| *f.red.ip()).max().unwrap_or(Ipv4Addr::new(239, 30, 0, 0));
             let mut blue = members.iter().filter_map(|f| f.blue.map(|b| *b.ip())).max().unwrap_or(Ipv4Addr::new(239, 40, 0, 0));
             let port = first.red.port();
-            let mut next = |essence: Essence, id: String| {
-                red = next_free(red, &taken);
-                taken.insert(red);
-                let b = first.blue.is_some().then(|| {
-                    blue = next_free(blue, &taken);
-                    taken.insert(blue);
-                    SocketAddrV4::new(blue, port)
-                });
+            let n = nums.get(&g).copied().unwrap_or(0);
+            let mut next = |essence: Essence, slot: convention::Slot, id: String| {
+                let planned = conv.as_ref().and_then(|c| convention::legs(c, slot, convention::part_of(&Flow { essence, ..Flow::default() }), &first, n));
+                let (r, b) = match planned {
+                    Some(p) => p,
+                    None => {
+                        red = next_free(red, &taken);
+                        taken.insert(red);
+                        let b = first.blue.is_some().then(|| {
+                            blue = next_free(blue, &taken);
+                            taken.insert(blue);
+                            SocketAddrV4::new(blue, port)
+                        });
+                        (SocketAddrV4::new(red, port), b)
+                    }
+                };
                 Flow {
                     id,
                     essence,
-                    red: SocketAddrV4::new(red, port),
+                    red: r,
                     blue: b,
                     label: String::new(),
                     format: if essence == Essence::Audio { String::new() } else { first.format.clone() },
@@ -1048,14 +1080,15 @@ impl HardwareConfig {
             };
             let mut video = video;
             if video.is_empty() {
-                let mut v = next(Essence::Video, fresh(format!("{g}-video")));
+                let mut v = next(Essence::Video, convention::Slot::Video, fresh(format!("{g}-video")));
                 v.format = String::new();
                 video.push(v);
             }
             let mut audio = audio;
             while audio.len() < 2 {
                 let stem = if audio.is_empty() { format!("{g}-audio") } else { format!("{g}-audio2") };
-                let mut a = next(Essence::Audio, fresh(stem));
+                let slot = if audio.is_empty() { convention::Slot::Audio1 } else { convention::Slot::Audio2 };
+                let mut a = next(Essence::Audio, slot, fresh(stem));
                 if let Some(o) = audio.first() {
                     (a.channels, a.bits, a.ptime_us) = (o.channels, o.bits, o.ptime_us);
                 }
@@ -1063,7 +1096,7 @@ impl HardwareConfig {
             }
             let mut data = data;
             if data.is_empty() {
-                let mut d = next(Essence::Data, fresh(format!("{g}-anc")));
+                let mut d = next(Essence::Data, convention::Slot::Anc, fresh(format!("{g}-anc")));
                 d.unused = true;
                 data.push(d);
             }
@@ -1079,6 +1112,17 @@ impl HardwareConfig {
             self.flows.splice(at..at, set);
         }
         changed
+    }
+
+    /// Des réglages d'avant la convention multicast (lus sans elle) : elle prend ses valeurs par
+    /// défaut et les flux envoyés la suivent (rien n'était en production : pas de reprise).
+    pub fn adopt_convention(&mut self) {
+        if self.convention.prefix != 0 {
+            return;
+        }
+        let c = convention::Convention::default();
+        self.convention = c.clone();
+        convention::reassign(self, &c, false);
     }
 
     /// Des identifiants à tous les flux (`flow-1`, `flow-2`…), uniques.
@@ -1333,6 +1377,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/ndi/outputs", get(ndi_outputs))
         .route("/api/hardware/ndi/outputs/{id}/preview.jpg", get(ndi_output_preview))
         .route("/api/hardware/shared", get(shared))
+        .route("/api/hardware/convention", get(convention_get).put(convention_put))
         .route("/api/hardware/inputs", get(inputs))
         .route("/api/hardware/inputs/{card}/{n}/preview.jpg", get(preview))
         .route("/api/hardware/decklink/profile", axum::routing::post(decklink_profile))
@@ -2261,6 +2306,9 @@ async fn write(
             note_who_set(&mut cfg, &before, &who);
             keep_roles(&mut cfg, &before);
             keep_feeds(&mut cfg, &before);
+            // La convention multicast ne change que par sa route (`convention_put`).
+            cfg.convention = before.convention.clone();
+            convention::fill_numbers(&mut cfg);
             // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve d'un élément.
             crate::loadtest::plan::check_core(&s2, Some(&cfg), None, &[])?;
             strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
@@ -2520,6 +2568,86 @@ async fn ndi_output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUse
     .await?
     .map_err(|e| (StatusCode::NOT_FOUND, e))?;
     Ok(jpeg_response(jpeg))
+}
+
+/// La convention multicast et les flux envoyés du Core (leurs adresses, celles saisies à la main) :
+/// pour la page et pour les plugins de la machine (Network), sans session (docs/APPLIS.md).
+async fn convention_get(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+) -> ApiResult<Json<Value>> {
+    if !(guard::this_machine(peer, &headers) || user.is_some_and(|u| u.admin)) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server and its administrators".into()));
+    }
+    let s2 = s.clone();
+    let v = blocking(move || {
+        let cfg = HardwareConfig::load(&s2.data_dir);
+        json!({
+            "convention": cfg.convention,
+            "pattern": cfg.convention.pattern(),
+            "secondBytes": cfg.convention.second_bytes(),
+            "senders": convention::senders(&cfg),
+            "revision": revision(&s2.data_dir),
+        })
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConventionBody {
+    convention: convention::Convention,
+    /// Garder les adresses saisies à la main (oui par défaut).
+    #[serde(default = "yes")]
+    keep_manual: bool,
+    /// Compter seulement ce qui changerait, sans rien écrire.
+    #[serde(default)]
+    dry: bool,
+}
+
+/// Change la convention : les adresses des flux envoyés qui la suivaient prennent celles de la
+/// nouvelle (celles saisies à la main restent si `keepManual`), enregistré et appliqué aussitôt.
+/// `dry` : ce qui changerait, par flux (`moved`, et `manual` : les adresses à la main).
+async fn convention_put(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    axum::extract::Query(q): axum::extract::Query<WriteQuery>,
+    Json(b): Json<ConventionBody>,
+) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let issues = b.convention.issues();
+    if !issues.is_empty() {
+        return Err(bad(issues.join(", ")));
+    }
+    let s2 = s.clone();
+    let (dry, keep) = (b.dry, b.keep_manual);
+    let moved = blocking(move || {
+        let _w = write_lock();
+        if q.rev.as_deref().is_some_and(|r| r != revision(&s2.data_dir)) {
+            return Err((StatusCode::CONFLICT, "the hardware settings changed meanwhile (NMOS or another administrator)".to_string()));
+        }
+        let mut cfg = HardwareConfig::load(&s2.data_dir);
+        let moved = convention::reassign(&mut cfg, &b.convention, b.keep_manual);
+        if !dry {
+            let (cards, _, _) = decklink::detect();
+            cfg.check(&cards).map_err(bad)?;
+            strata_core::files::write_json(&HardwareConfig::path(&s2.data_dir), &cfg, false)
+                .map_err(|e| bad(format!("cannot save the hardware settings: {e}")))?;
+        }
+        Ok::<_, (StatusCode, String)>(moved)
+    })
+    .await??;
+    if !dry {
+        let s3 = s.clone();
+        blocking(move || reconcile_inputs(&s3)).await?;
+        crate::nmos::apply(&s).await;
+        tracing::info!("multicast convention changed by {}", me.username);
+    }
+    let total: usize = moved.iter().map(|m| m.moved + if keep { 0 } else { m.manual }).sum();
+    Ok(Json(json!({ "moved": total, "emitters": moved })))
 }
 
 /// Ce que les applis lisent du matériel : réservé à la machine elle-même (les applis, lancées
@@ -2923,7 +3051,7 @@ mod tests {
     }
 
     /// Un flux envoyé est toujours une vidéo, deux sons et une ANC (allumée ou non) : les réglages
-    /// d'avant sont complétés ou réduits, toujours de la même façon, adresses suivantes libres.
+    /// d'avant sont complétés ou réduits, toujours de la même façon, adresses de la convention.
     #[test]
     fn a_sent_flow_is_one_video_two_sounds_and_an_anc() {
         let ess = |id: &str, essence: Essence, red: &str, blue: &str| Flow {
@@ -2951,12 +3079,13 @@ mod tests {
         hw.check(&[]).unwrap();
         let pgm: Vec<_> = hw.flows.iter().filter(|f| f.group == "pgm").collect();
         assert_eq!(pgm.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["pgm", "pgm-audio", "pgm-audio2", "pgm-anc"]);
-        // Le second son comme le premier, aux adresses suivantes libres (rouge et bleue) ; l'ANC
-        // présente mais coupée.
+        // Le second son comme le premier, aux adresses de la convention (flux 1, son 2 : F 2, sur
+        // A et B) ; l'ANC présente mais coupée.
         assert_eq!(
             (pgm[2].channels, pgm[2].red.to_string(), pgm[2].blue.map(|b| b.to_string())),
-            (8, "239.30.0.3:5004".into(), Some("239.40.0.3:5004".into()))
+            (8, "239.31.1.2:30000".into(), Some("239.32.1.2:30000".into()))
         );
+        assert_eq!(pgm[3].red.to_string(), "239.41.1.1:40000");
         assert!(pgm[3].unused && pgm[3].essence == Essence::Data && pgm[3].enabled);
         assert!(hw.flows.iter().filter(|f| f.group == "old").count() == 4);
         // Relu, rien ne bouge (les mêmes identifiants et adresses) ; NMOS n'annonce pas l'ANC coupée.

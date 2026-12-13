@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { t, toast } from '@strata/ui';
 import { api, ApiError } from '../../api';
 import { friendly } from '../../errors';
+import type { Convention } from './multicast';
 import { applyEdits, conflictsOf, dropConflicts, pruneEdits, recordEdits, type Edit } from '../../draft';
 
 export type Port = 'in' | 'out' | 'both';
@@ -121,6 +122,8 @@ export interface Flow {
   plugin?: string;
   /** Envoyé : l'ANC du flux coupée (un flux envoyé a toujours ses 4 essences). */
   unused?: boolean;
+  /** Envoyé : son n° dans la convention multicast (F), le même sur ses essences. */
+  num?: number;
 }
 
 export type Role = 'management' | 'ndi' | 'media1' | 'media2' | 'ptp';
@@ -157,6 +160,8 @@ export interface HwConfig {
   nmos?: NmosSettings;
   /** SAP : nos flux de son envoyés annoncés (Dante, AES67). */
   sap?: { announce: boolean };
+  /** La convention multicast (changée seulement par `/api/hardware/convention`). */
+  convention?: Convention;
 }
 
 export interface NmosSettings {

@@ -206,6 +206,66 @@ NDI, son float plan par plan, calé sur l'image comme pour les flux réseau), av
 n'arrive. Les destinations se créent dans le Core (Flux › NDI) : une appli n'en crée ni n'en retire.
 Sans bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne normalement.
 
+## La convention d'adressage multicast
+
+Le Core tient la convention d'adressage multicast des flux ST 2110 (*Réglages › Flux › 2110 ›
+Convention*) : il en tire les adresses de ses propres flux envoyés, même sans Network, et un plugin
+(Network) la lit au lieu d'avoir la sienne. Seul un administrateur la change, dans le Core.
+
+Une adresse : `{préfixe}.{E}{R}.{ID}.{F}`, et un port par norme.
+
+- **E** (dizaine du 2e octet) : l'essence, 2 vidéo (2110-20, -22), 3 son (2110-30, -31), 4 données
+  (2110-40, -41, -43).
+- **R** (unité du 2e octet) : le réseau, 1 pour A (rouge), 2 pour B (bleu, SMPTE 2022-7).
+- **ID** (3e octet) : l'équipement qui envoie, de 1 à 254, le même sur A et B. Celui du Core est
+  `core` ; ceux des autres équipements sont rangés par Network dans la plage `ids`.
+- **F** (4e octet) : le n° du flux. Un flux est une vidéo, deux sons et une ANC : vidéo et ANC `n`,
+  son 1 `2n − 1`, son 2 `2n`. Au-delà de 254, l'ID suivant (réservé au même équipement) : le flux
+  300 de l'ID 30 a sa vidéo en `239.21.31.46`, ses sons en `239.31.32.91` et `239.31.32.92`.
+- **Port** : celui de la norme de l'essence (par défaut, la norme × 1000 : 20000, 22000, 30000…),
+  toujours pair.
+
+Depuis la machine, sans session (ou un administrateur) :
+
+```
+GET $STRATA_CORE_URL/api/hardware/convention
+→ {
+  "convention": {
+    "prefix": 239,
+    "e": {"video": 2, "audio": 3, "data": 4},
+    "r": {"a": 1, "b": 2},
+    "ports": {"20": 20000, "22": 22000, "30": 30000, "31": 31000, "40": 40000, "41": 41000, "43": 43000},
+    "ids": [1, 254],
+    "core": 1
+  },
+  "pattern": "239.{E}{R}.{ID}.{F}",
+  "secondBytes": [21, 22, 31, 32, 41, 42],
+  "senders": [
+    {"group": "pgm", "name": "PGM", "n": 1, "enabled": true, "essences": [
+      {"id": "pgm", "slot": "video", "part": 20, "a": "239.21.1.1:20000", "b": "239.22.1.1:20000", "used": true, "manual": false},
+      {"id": "pgm-audio", "slot": "audio1", "part": 30, "a": "239.31.1.1:30000", "b": "239.32.1.1:30000", "used": true, "manual": false},
+      {"id": "pgm-audio2", "slot": "audio2", "part": 30, "a": "239.31.1.2:30000", "b": "239.32.1.2:30000", "used": true, "manual": false},
+      {"id": "pgm-anc", "slot": "anc", "part": 40, "a": "239.41.1.1:40000", "b": "239.42.1.1:40000", "used": false, "manual": false}
+    ]}
+  ],
+  "revision": "1765612800.123-4096"
+}
+```
+
+- **Accès** : un appel venu de la machine elle-même (`127.0.0.1`, sans en-tête de relais), comme
+  `/api/hardware/shared` ; sinon, la session d'un administrateur. Autrement : 403.
+- `convention.ports` : par norme (2110-20 → `"20"`) ; une norme absente vaut la norme × 1000.
+- `secondBytes` : les 2e octets permis par la convention (E × 10 + R).
+- `senders` : les flux envoyés du Core, son émetteur d'ID `core`. `n` : leur n° de flux (F) ; pour
+  chaque essence, sa place (`slot` : `video`, `audio1`, `audio2`, `anc`), sa norme (`part`), ses
+  adresses sur A et B (`null` : pas envoyée sur ce réseau), `used` (une ANC coupée garde ses
+  adresses) et `manual` (une adresse saisie à la main, hors de la convention).
+- **Changements** : la révision `hardware` (`/api/events`, `/api/health`) avance quand la
+  convention ou les flux changent ; relire alors. `revision` est celle de `hardware.json`.
+- Le changement (`PUT /api/hardware/convention`, administrateur, depuis la page) réattribue aussitôt
+  les adresses des flux envoyés qui la suivaient ; les adresses saisies à la main restent si on le
+  choisit. Un plugin ne l'écrit pas.
+
 ## Les GPU : baux et file d'attente
 
 Un plugin ne choisit pas son GPU lui-même : il le **demande au Core**, qui le choisit avec les
