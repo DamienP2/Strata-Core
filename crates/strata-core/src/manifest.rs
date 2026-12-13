@@ -21,8 +21,10 @@
 //! [[storage]]         # facultatif : un espace où elle écrit ; le Core lui donne son dossier
 //! id = "clips"
 //! name = "Clips"
-//! local = true        # écriture continue : un disque de ce serveur seulement
+//! local = true        # écriture continue : un disque de ce serveur, ou un NAS assez rapide
+//! rate = 120          # facultatif (local) : le débit d'écriture demandé à un NAS, en Mo/s
 //! usage = "/strata/storage/clips"  # facultatif : le détail de l'occupation par type de fichier
+//! full = "/strata/storage/full"    # facultatif : où le Core lui dit d'arrêter d'y écrire (disque plein)
 //!
 //! [sends]             # facultatif : elle envoie des fichiers vers les serveurs de stockage du Core
 //! name = "Envois de clips"
@@ -321,9 +323,14 @@ pub struct StorageDecl {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Écriture continue (des boucles…) : un disque de ce serveur seulement, jamais un dossier monté.
+    /// Écriture continue (des boucles…) : un disque de ce serveur, ou un serveur de stockage monté
+    /// dont le débit d'écriture mesuré atteint `rate`.
     #[serde(default)]
     pub local: bool,
+    /// Le débit d'écriture continue qu'il lui faut (Mo/s, base 1000), pour un espace `local` sur un
+    /// serveur de stockage ; absent : `DEFAULT_RATE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f64>,
     /// La clé d'un de ses réglages propres (la durée de conservation) montré avec cet espace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<String>,
@@ -331,6 +338,21 @@ pub struct StorageDecl {
     /// fichier, `{"parts": [{"name": "Images", "bytes": 123}]}` ; absent : pas de détail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<String>,
+    /// Facultatif : son chemin (chez elle) où le Core lui dit que l'espace est plein, ou qu'il ne
+    /// l'est plus (`POST {"space", "full", "dir", "free", "total"}`) : plein, elle arrête proprement
+    /// d'y écrire (ses enregistrements fermés et lisibles) et n'en commence pas d'autre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<String>,
+}
+
+impl StorageDecl {
+    /// Le débit d'écriture demandé à un serveur de stockage quand la fiche ne le dit pas (Mo/s).
+    pub const DEFAULT_RATE: f64 = 100.0;
+
+    /// Le débit d'écriture qu'il faut à cet espace s'il est `local` (Mo/s).
+    pub fn needed_rate(&self) -> f64 {
+        self.rate.filter(|r| r.is_finite() && *r > 0.0).unwrap_or(Self::DEFAULT_RATE)
+    }
 }
 
 /// `[sends]` : elle envoie des fichiers vers les serveurs de stockage du Core.
@@ -644,6 +666,12 @@ impl AppManifest {
             if st.name.trim().is_empty() {
                 return Err(format!("[[storage]] {} needs a name", st.id));
             }
+            if st.full.as_deref().is_some_and(|p| !p.starts_with('/')) {
+                return Err(format!("[[storage]] {}: full is a path that starts with /", st.id));
+            }
+            if st.rate.is_some_and(|r| !r.is_finite() || r <= 0.0 || r > 100_000.0) {
+                return Err(format!("[[storage]] {}: rate is in MB/s, more than 0", st.id));
+            }
         }
         let mut seen = std::collections::HashSet::new();
         for r in &self.rights {
@@ -784,12 +812,14 @@ core = ">=0.1, <1"
 
     #[test]
     fn declarations() {
-        let text = format!("settings = \"/strata/settings\"\n{LIVECUT}\n[[storage]]\nid = \"loops\"\nname = \"Enregistrements\"\nlocal = true\nkeep = \"programmedKeepDays\"\n\n[[storage]]\nid = \"clips\"\nname = \"Clips\"\nusage = \"/strata/storage/clips\"\n\n[sends]\nname = \"Envois\"\n\n[[rights]]\nid = \"clips.create\"\ngroup = \"Clips\"\nname = \"Créer des clips\"\ndefault = true\n\n[scopes]\nsources = true\n");
+        let text = format!("settings = \"/strata/settings\"\n{LIVECUT}\n[[storage]]\nid = \"loops\"\nname = \"Enregistrements\"\nlocal = true\nrate = 150\nfull = \"/strata/storage/full\"\nkeep = \"programmedKeepDays\"\n\n[[storage]]\nid = \"clips\"\nname = \"Clips\"\nusage = \"/strata/storage/clips\"\n\n[sends]\nname = \"Envois\"\n\n[[rights]]\nid = \"clips.create\"\ngroup = \"Clips\"\nname = \"Créer des clips\"\ndefault = true\n\n[scopes]\nsources = true\n");
         let m = AppManifest::parse(&text, "t").unwrap();
         assert_eq!(m.settings.as_deref(), Some("/strata/settings"));
         assert_eq!(m.storage.len(), 2);
         assert!(m.storage[0].local && !m.storage[1].local);
         assert_eq!(m.storage[0].keep.as_deref(), Some("programmedKeepDays"));
+        assert_eq!((m.storage[0].needed_rate(), m.storage[1].needed_rate()), (150.0, StorageDecl::DEFAULT_RATE));
+        assert_eq!((m.storage[0].full.as_deref(), m.storage[1].full.as_deref()), (Some("/strata/storage/full"), None));
         assert_eq!((m.storage[0].usage.as_deref(), m.storage[1].usage.as_deref()), (None, Some("/strata/storage/clips")));
         assert_eq!(m.sends.as_ref().unwrap().name, "Envois");
         assert!(m.rights[0].default);

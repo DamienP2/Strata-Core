@@ -80,6 +80,9 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^cannot read there: (.+)$/, 'Cannot read there: {why}', ['why']],
   [/^(\/.*) is not mounted$/, '{mount} is not mounted', ['mount']],
   [/^(.+) › (.+) is stored there$/, '{app} › {space} is stored there', ['app', 'space']],
+  [/^(\d+) MB\/s written, (\d+) MB\/s needed$/, '{got} MB/s written, {need} MB/s needed', ['got', 'need']],
+  [/^(\S+) is not installed on the server: run the installer again \(Repair\)$/, '{pkg} is not installed on the server: run the installer again (Repair)', ['pkg']],
+  [/^strata-mounts: (.+)$/, 'strata-mounts: {why}', ['~why']],
   // Matériel
   [/^SDI (\d+) of (.+) cannot be an input$/, 'SDI {n} of {model} cannot be an input', ['n', 'model']],
   [/^SDI (\d+) of (.+) cannot be an output$/, 'SDI {n} of {model} cannot be an output', ['n', 'model']],

@@ -1,11 +1,12 @@
 // Réglages › Production › Serveurs de stockage : les serveurs où le Core range des fichiers (ses
-// sauvegardes, et ce que les plugins y déposent) — un partage d'un NAS (SMB), SFTP, FTP/FTPS, WebDAV,
-// ou un dossier du serveur (un NAS monté là). Un onglet par type ; « Nouveau » ajoute un serveur du
+// sauvegardes, et ce que les plugins y déposent) — un partage d'un NAS (SMB, monté par le Core si on
+// le demande), un export NFS (monté par le Core), SFTP, FTP/FTPS, WebDAV, ou un dossier du serveur
+// (un NAS monté là). Un onglet par type ; « Nouveau » ajoute un serveur du
 // type ouvert. Chaque serveur a son essai de connexion et son essai de vitesse (écriture, lecture ;
 // le dernier gardé). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, Gauge, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
-import { Empty, Field, FieldGrid, Modal, Segmented, confirmDialog, formatDateTime, t, tn, toast } from '@strata/ui';
+import { Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, formatDateTime, t, tc, tn, toast } from '@strata/ui';
 import { useRememberedTab } from '../remember';
 import { useRevs } from '../resource';
 import { api, revOf } from '../api';
@@ -13,7 +14,7 @@ import { friendly } from '../errors';
 import { PageHero } from './PageHero';
 import { Bento, Field as Label, Tile } from './Bento';
 
-export type StorageKind = 'smb' | 'sftp' | 'ftp' | 'webdav' | 'dir';
+export type StorageKind = 'smb' | 'nfs' | 'sftp' | 'ftp' | 'webdav' | 'dir';
 
 export interface StorageTarget {
   id: string;
@@ -26,6 +27,13 @@ export interface StorageTarget {
   user: string;
   password: string;
   tls: string;
+  /** SMB : monté sur ce serveur par le Core (NFS : toujours). */
+  mount?: boolean;
+  /** NFS : 4 ou 3. */
+  version?: string;
+  /** Monté maintenant, ou pourquoi pas (SMB monté, NFS). */
+  mounted?: boolean;
+  mountError?: string | null;
   address?: string;
   /** Qui s'en sert : les sauvegardes du Core, les envois et les espaces des applis. */
   usedBy?: { id: string; name: string; what?: string | null }[];
@@ -45,11 +53,11 @@ export interface Speed {
 const MASKED = '••••••••';
 
 /** Les types, dans l'ordre des onglets. */
-const KINDS: StorageKind[] = ['smb', 'sftp', 'ftp', 'webdav', 'dir'];
-export const KIND_TAG: Record<StorageKind, string> = { smb: 'SMB', sftp: 'SFTP', ftp: 'FTP', webdav: 'WebDAV', dir: 'Folder' };
+const KINDS: StorageKind[] = ['smb', 'nfs', 'sftp', 'ftp', 'webdav', 'dir'];
+export const KIND_TAG: Record<StorageKind, string> = { smb: 'SMB', nfs: 'NFS', sftp: 'SFTP', ftp: 'FTP', webdav: 'WebDAV', dir: 'Folder' };
 
 export function blank(kind: StorageKind = 'smb'): StorageTarget {
-  return { id: '', name: '', kind, host: '', port: 0, share: '', path: '', user: '', password: '', tls: kind === 'webdav' ? 'tls' : 'explicit' };
+  return { id: '', name: '', kind, host: '', port: 0, share: '', path: '', user: '', password: '', tls: kind === 'webdav' ? 'tls' : 'explicit', mount: kind === 'nfs', version: '4' };
 }
 
 /** « Nouveau SMB », « Nouveau dossier ». */
@@ -57,6 +65,7 @@ const newLabel = (k: StorageKind) => (k === 'dir' ? t('New folder') : t('New {ty
 
 function defaultPort(x: StorageTarget) {
   if (x.kind === 'smb') return 445;
+  if (x.kind === 'nfs') return 2049;
   if (x.kind === 'sftp') return 22;
   if (x.kind === 'ftp') return x.tls === 'implicit' ? 990 : 21;
   if (x.kind === 'webdav') return x.tls === 'none' ? 80 : 443;
@@ -155,7 +164,8 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
     setTest({ busy: false });
   };
   const remote = x.kind !== 'dir';
-  const ready = !!x.name.trim() && (remote ? !!x.host.trim() && (x.kind !== 'smb' || !!x.share.trim()) : x.path.trim().startsWith('/'));
+  const nfs = x.kind === 'nfs';
+  const ready = !!x.name.trim() && (remote ? !!x.host.trim() && (x.kind !== 'smb' || !!x.share.trim()) && (!nfs || x.path.trim().startsWith('/')) : x.path.trim().startsWith('/'));
   const save = async () => {
     if (!ready) return;
     setBusy(true);
@@ -229,7 +239,18 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
           <Segmented value={x.tls} options={[{ value: 'tls', label: 'HTTPS' }, { value: 'none', label: 'HTTP' }]} onChange={(tls) => set({ tls, port: x.port === defaultPort(x) ? 0 : x.port })} />
         </Field>
       )}
-      {remote && (
+      {nfs && (
+        <FieldGrid two>
+          <Field label={tc('nfs', 'Export')}>
+            <input className="st-mono" value={x.path} placeholder="/volume1/media" spellCheck={false} onChange={(e) => set({ path: e.target.value })} />
+          </Field>
+          <Field label={t('Version')} group>
+            <Segmented value={x.version ?? '4'} options={[{ value: '4', label: 'NFS 4' }, { value: '3', label: 'NFS 3' }]} onChange={(version) => set({ version })} />
+          </Field>
+        </FieldGrid>
+      )}
+      {x.kind === 'smb' && <Switch checked={!!x.mount} onChange={(mount) => set({ mount })} label={t('Mount on this server')} />}
+      {remote && !nfs && (
         <FieldGrid two>
           <Field label={t('User')}>
             <input value={x.user} autoComplete="off" spellCheck={false} onChange={(e) => set({ user: e.target.value })} />
@@ -239,7 +260,7 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
           </Field>
         </FieldGrid>
       )}
-      <FolderField x={x} set={set} can={remote ? !!x.host.trim() && (x.kind !== 'smb' || !!x.share.trim()) : x.path.trim().startsWith('/')} />
+      {!nfs && <FolderField x={x} set={set} can={remote ? !!x.host.trim() && (x.kind !== 'smb' || !!x.share.trim()) : x.path.trim().startsWith('/')} />}
     </Modal>
   );
 }
@@ -410,6 +431,14 @@ function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () 
           {x.address}
         </span>
       </Label>
+      {(x.kind === 'nfs' || (x.kind === 'smb' && x.mount)) && (
+        <Label label={t('Mount')}>
+          <span className="core-state" title={x.mountError ? friendly(x.mountError) : undefined}>
+            <span className={`st-dot ${x.mounted ? 'ok' : 'bad'}`} />
+            <span className="core-sto-res">{x.mounted ? t('Mounted') : friendly(x.mountError ?? 'not mounted')}</span>
+          </span>
+        </Label>
+      )}
       <Label label={t('Used by')}>
         <div className="core-sto-used">
           {(x.usedBy?.length ?? 0) > 0 ? x.usedBy!.map((u) => <span key={u.id}>{u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}</span>) : <span className="none">—</span>}

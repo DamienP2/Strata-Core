@@ -1,6 +1,10 @@
 //! Les serveurs de stockage (Ce serveur › Stockage) : où le Core range des fichiers — un partage
-//! d'un NAS (SMB 2/3, par `smbclient`), SFTP, FTP ou FTPS, WebDAV (par `curl`), ou un dossier du
-//! serveur (un NAS monté là). Repris de Strata LiveCut (ses serveurs de fichiers).
+//! d'un NAS (SMB 2/3, par `smbclient`), un export NFS, SFTP, FTP ou FTPS, WebDAV (par `curl`), ou un
+//! dossier du serveur (un NAS monté là). Repris de Strata LiveCut (ses serveurs de fichiers).
+//!
+//! Un export NFS, et un partage SMB qu'on demande de monter, sont montés par le Core lui-même
+//! (`mounts`, sous `/mnt/strata/<id>`) : ils deviennent alors une place pour les espaces des applis,
+//! comme un dossier du serveur.
 //!
 //! Les mots de passe sont masqués pour tous, et jamais sur une ligne de commande : dans un fichier
 //! au seul compte du service, le temps d'un envoi ; un mot de passe gardé ne part que vers le
@@ -26,7 +30,7 @@ use crate::{
     state::Shared,
 };
 
-pub const KINDS: [&str; 5] = ["smb", "sftp", "ftp", "webdav", "dir"];
+pub const KINDS: [&str; 6] = ["smb", "nfs", "sftp", "ftp", "webdav", "dir"];
 const MASKED: &str = "••••••••";
 
 /// Un serveur de stockage.
@@ -48,6 +52,10 @@ pub struct Target {
     pub password: String,
     /// FTP : explicit (FTPS), implicit (FTPS) ou none ; WebDAV : tls (https) ou none.
     pub tls: String,
+    /// SMB : monté sur ce serveur (une place pour les espaces des applis) ; NFS : toujours.
+    pub mount: bool,
+    /// NFS : la version, `4` ou `3`.
+    pub version: String,
 }
 
 impl Default for Target {
@@ -63,6 +71,8 @@ impl Default for Target {
             user: String::new(),
             password: String::new(),
             tls: "explicit".into(),
+            mount: false,
+            version: "4".into(),
         }
     }
 }
@@ -80,6 +90,15 @@ impl Target {
         };
         if !tls_ok {
             self.tls = if self.kind == "ftp" { "explicit".into() } else { "tls".into() };
+        }
+        // Monté : un partage SMB (si on le demande), un export NFS (toujours).
+        self.mount = self.kind == "nfs" || (self.kind == "smb" && self.mount);
+        if self.kind != "nfs" || !matches!(self.version.as_str(), "3" | "4") {
+            self.version = "4".into();
+        }
+        if self.kind == "nfs" {
+            let p = format!("/{}", self.path.trim_matches('/'));
+            self.path = if p == "/" { p } else { p.replace("//", "/") };
         }
     }
 
@@ -105,6 +124,9 @@ impl Target {
             if self.kind == "smb" && self.share.is_empty() {
                 return Err("give the share".into());
             }
+            if self.kind == "nfs" && !self.path.starts_with('/') {
+                return Err("the export is a full path (/volume1/media)".into());
+            }
         }
         if [&self.name, &self.user, &self.path, &self.share, &self.password].iter().any(|v| v.chars().any(char::is_control)) {
             return Err("no control characters".into());
@@ -115,6 +137,7 @@ impl Target {
     fn default_port(&self) -> u16 {
         match (self.kind.as_str(), self.tls.as_str()) {
             ("smb", _) => 445,
+            ("nfs", _) => 2049,
             ("sftp", _) => 22,
             ("ftp", "implicit") => 990,
             ("ftp", _) => 21,
@@ -140,6 +163,7 @@ impl Target {
         match self.kind.as_str() {
             "dir" => self.path.clone(),
             "smb" => format!("smb://{}{port}/{}{path}", self.host, self.share),
+            "nfs" => format!("nfs://{}{port}{path}", self.host),
             "ftp" => format!("{}://{}{port}{path}", if self.tls == "none" { "ftp" } else { "ftps" }, self.host),
             "webdav" => format!("{}://{}{port}{path}", if self.tls == "none" { "http" } else { "https" }, self.host),
             k => format!("{k}://{}{port}{path}", self.host),
@@ -153,6 +177,26 @@ impl Target {
         }
         v["address"] = json!(self.address());
         v
+    }
+
+    /// Monté par le Core sur ce serveur (un partage SMB qu'on a demandé de monter, un export NFS).
+    pub fn mounts(&self) -> bool {
+        self.mount && matches!(self.kind.as_str(), "smb" | "nfs")
+    }
+
+    /// Le dossier de ce serveur où il s'écrit comme sur un disque : un dossier du serveur, ou le
+    /// dossier de son montage (SMB : le dossier dans le partage). None : pas une place locale.
+    pub fn local_dir(&self) -> Option<PathBuf> {
+        match self.kind.as_str() {
+            "dir" => Some(PathBuf::from(&self.path)),
+            "nfs" if self.mounts() => Some(crate::mounts::point(&self.id)),
+            "smb" if self.mounts() => {
+                let sub = self.path.trim_matches(['/', '\\']);
+                let at = crate::mounts::point(&self.id);
+                Some(if sub.is_empty() { at } else { at.join(sub.replace('\\', "/")) })
+            }
+            _ => None,
+        }
     }
 
     fn same_place(&self, o: &Target) -> bool {
@@ -191,17 +235,31 @@ pub fn unmounted(path: &str, fstab: &str, mounts: &str) -> Option<String> {
     (!here).then_some(planned)
 }
 
-/// Un dossier du serveur prêt à recevoir : son volume prévu est monté, et le dossier existe.
-pub fn mounted(t: &Target) -> Result<(), String> {
-    if t.kind != "dir" {
-        return Err("not mounted on this server".into());
-    }
-    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+/// Pourquoi ce serveur n'est pas monté maintenant (sans toucher au serveur lui-même : `/etc/fstab`,
+/// `/proc/self/mounts` et le dernier bilan des montages) ; None : monté, ou un dossier du serveur
+/// dont rien n'est prévu dans `/etc/fstab`.
+pub fn mount_fault(t: &Target) -> Option<String> {
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    if let Some(m) = unmounted(&t.path, &fstab, &mounts) {
-        return Err(format!("{m} is not mounted"));
+    if t.kind == "dir" {
+        let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+        return unmounted(&t.path, &fstab, &mounts).map(|m| format!("{m} is not mounted"));
     }
-    if !Path::new(&t.path).is_dir() {
+    if !t.mounts() {
+        return Some("not mounted on this server".into());
+    }
+    if crate::mounts::is_mounted(&t.id, &mounts) {
+        return None;
+    }
+    Some(crate::mounts::error_of(&t.id).unwrap_or_else(|| "not mounted".into()))
+}
+
+/// Un dossier du serveur, ou un montage, prêt à recevoir : monté, et le dossier existe.
+pub fn mounted(t: &Target) -> Result<(), String> {
+    let dir = t.local_dir().ok_or("not mounted on this server")?;
+    if let Some(m) = mount_fault(t) {
+        return Err(m);
+    }
+    if !dir.is_dir() {
         return Err("this folder does not exist on the server".into());
     }
     Ok(())
@@ -282,6 +340,11 @@ pub struct Transfer<'a> {
 impl Transfer<'_> {
     pub fn new<'a>(target: &'a Target, data_dir: &Path) -> Transfer<'a> {
         Transfer { target, temp: data_dir.join("storage-tmp") }
+    }
+
+    /// Le dossier de ce serveur d'un dossier du serveur ou d'un export NFS (monté).
+    fn root(&self) -> PathBuf {
+        self.target.local_dir().unwrap_or_else(|| PathBuf::from("/nonexistent/strata"))
     }
 
     fn url(&self, dir: &str, name: &str) -> String {
@@ -414,8 +477,8 @@ impl Transfer<'_> {
     pub async fn entries(&self, dir: &str) -> Result<Option<Vec<(String, bool)>>, String> {
         let t = self.target;
         let mut out: Vec<(String, bool)> = match t.kind.as_str() {
-            "dir" => {
-                let mut rd = match tokio::fs::read_dir(Path::new(&t.path).join(dir)).await {
+            "dir" | "nfs" => {
+                let mut rd = match tokio::fs::read_dir(self.root().join(dir)).await {
                     Ok(rd) => rd,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                     Err(e) => return Err(format!("cannot read this folder: {e}")),
@@ -496,8 +559,8 @@ impl Transfer<'_> {
     pub async fn put(&self, file: &Path, dir: &str, name: &str) -> Result<(), String> {
         let t = self.target;
         match t.kind.as_str() {
-            "dir" => {
-                let to = Path::new(&t.path).join(dir);
+            "dir" | "nfs" => {
+                let to = self.root().join(dir);
                 tokio::fs::create_dir_all(&to).await.map_err(|e| format!("cannot make the folder there: {e}"))?;
                 let part = to.join(format!(".{name}.part"));
                 tokio::fs::copy(file, &part).await.map_err(|e| {
@@ -548,7 +611,7 @@ impl Transfer<'_> {
     pub async fn remove(&self, dir: &str, name: &str) -> Result<(), String> {
         let t = self.target;
         match t.kind.as_str() {
-            "dir" => tokio::fs::remove_file(Path::new(&t.path).join(dir).join(name)).await.map_err(|e| e.to_string()),
+            "dir" | "nfs" => tokio::fs::remove_file(self.root().join(dir).join(name)).await.map_err(|e| e.to_string()),
             "smb" => {
                 let (ok, said) = self.smb(dir, &format!("del \"{name}\"")).await?;
                 if ok {
@@ -596,8 +659,8 @@ impl Transfer<'_> {
     pub async fn get(&self, dir: &str, name: &str, to: &Path) -> Result<(), String> {
         let t = self.target;
         match t.kind.as_str() {
-            "dir" => {
-                let from = Path::new(&t.path).join(dir).join(name);
+            "dir" | "nfs" => {
+                let from = self.root().join(dir).join(name);
                 tokio::fs::copy(&from, to).await.map(|_| ()).map_err(|e| format!("cannot read there: {e}"))
             }
             "smb" => {
@@ -635,7 +698,7 @@ impl Transfer<'_> {
     /// Le dossier de base là-bas (celui du serveur), tel que les envois l'utilisent.
     pub fn base(&self) -> String {
         let t = self.target;
-        if t.kind == "dir" {
+        if matches!(t.kind.as_str(), "dir" | "nfs") {
             String::new()
         } else {
             t.path.trim_matches(['/', '\\']).to_string()
@@ -649,11 +712,16 @@ impl Transfer<'_> {
         let t = self.target;
         let base = self.base();
         match t.kind.as_str() {
-            "dir" => {
-                let path = PathBuf::from(&t.path);
+            "dir" | "nfs" => {
+                // Un export NFS qui ne répond plus figerait la lecture de sa place : il répond
+                // d'abord sur son port.
+                if t.kind == "nfs" {
+                    self.answers().await?;
+                }
+                let path = self.root();
                 let t2 = t.clone();
                 tokio::task::spawn_blocking(move || mounted(&t2)).await.map_err(|e| e.to_string())??;
-                let sp = tokio::task::spawn_blocking(move || crate::disks::space(&path)).await.map_err(|e| e.to_string())?;
+                let sp = statvfs_once(&path).await?;
                 Ok(sp.map(|(total, free)| (free, total)))
             }
             "smb" => {
@@ -707,10 +775,60 @@ impl Transfer<'_> {
         if t.kind == "dir" && !Path::new(&t.path).is_dir() {
             return Err("this folder does not exist on the server".into());
         }
+        // NFS : pas encore monté (pas enregistré), il répond sur son port ; monté, il reçoit un
+        // fichier comme un dossier du serveur.
+        if t.kind == "nfs" {
+            self.answers().await?;
+            let mounts = tokio::fs::read_to_string("/proc/self/mounts").await.unwrap_or_default();
+            if t.id.is_empty() || !crate::mounts::is_mounted(&t.id, &mounts) {
+                return Ok(started.elapsed().as_millis() as u64);
+            }
+        }
         let base = self.base();
         self.put(&local, &base, &name).await?;
         self.remove(&base, &name).await?;
         Ok(started.elapsed().as_millis() as u64)
+    }
+}
+
+impl Transfer<'_> {
+    /// Le serveur répond sur son port (une connexion TCP, 10 s au plus).
+    async fn answers(&self) -> Result<(), String> {
+        let t = self.target;
+        let host = t.host.trim_start_matches('[').trim_end_matches(']').to_string();
+        let at = (host.as_str(), t.port());
+        match tokio::time::timeout(Duration::from_secs(10), tokio::net::TcpStream::connect(at)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => Err("no answer from the server (address, port or firewall)".into()),
+            Ok(Err(e)) => Err(explain(&t.kind, None, &e.to_string())),
+            Err(_) => Err("no answer from the server (address, port or firewall)".into()),
+        }
+    }
+}
+
+/// Les dossiers dont la place est en train d'être lue : un partage réseau figé tient son fil (le
+/// noyau ne le rend pas) ; on ne le relit pas tant que la lecture d'avant n'est pas revenue.
+static STATVFS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// La place d'un dossier (statvfs), sans s'accumuler sur un partage figé : Err s'il ne répond pas
+/// en 20 s, ou si sa lecture d'avant n'est pas revenue.
+async fn statvfs_once(path: &Path) -> Result<Option<(u64, u64)>, String> {
+    {
+        let mut busy = STATVFS.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.iter().any(|p| p == path) {
+            return Err("no answer".into());
+        }
+        busy.push(path.to_path_buf());
+    }
+    let p = path.to_path_buf();
+    let job = tokio::task::spawn_blocking(move || {
+        let r = crate::disks::space(&p);
+        STATVFS.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != p);
+        r
+    });
+    match tokio::time::timeout(Duration::from_secs(20), job).await {
+        Ok(r) => r.map_err(|e| e.to_string()),
+        Err(_) => Err("no answer".into()),
     }
 }
 
@@ -775,6 +893,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     let confs = crate::appconf::all(&s.data_dir);
     let apps = s.apps.list();
     let speeds = crate::storagespeed::all(&s.data_dir);
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     let list = load(&s.data_dir)
         .iter()
         .map(|t| {
@@ -794,6 +913,12 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
             v["usedBy"] = Value::Array(used);
             v["speed"] = json!(speeds.get(&t.id));
             v["speedBusy"] = json!(crate::storagespeed::running(&t.id));
+            // Monté par le Core : monté maintenant, ou pourquoi pas.
+            if t.mounts() {
+                let up = crate::mounts::is_mounted(&t.id, &mounts);
+                v["mounted"] = json!(up);
+                v["mountError"] = json!(if up { None } else { Some(crate::mounts::error_of(&t.id).unwrap_or_else(|| "not mounted yet".into())) });
+            }
             v
         })
         .collect();
@@ -813,7 +938,7 @@ fn spaces_on<'a>(
         .collect()
 }
 
-/// Un serveur où des espaces d'applis sont rangés : ni effacé, ni changé en autre chose qu'un dossier.
+/// Un serveur où des espaces d'applis sont rangés : ni effacé, ni changé en ce qui n'est pas une place.
 fn in_use(s: &Shared, id: &str) -> Option<String> {
     let apps = s.apps.list();
     let confs = crate::appconf::all(&s.data_dir);
@@ -853,6 +978,9 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut 
     all.push(t.clone());
     save(&s.data_dir, &all).map_err(bad)?;
     tracing::info!("{} adds the storage server {} ({})", me.username, t.name, t.address());
+    if t.mounts() {
+        crate::mounts::sync_later(&s);
+    }
     remeasure(&s);
     Ok(Json(t.public()))
 }
@@ -865,14 +993,18 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     t.normalize();
     keep_password(&mut t, Some(&all[i])).map_err(bad)?;
     t.validate().map_err(bad)?;
-    if t.kind != "dir" {
+    t.id = id.clone();
+    if t.local_dir().is_none() {
         if let Some(why) = in_use(&s, &id) {
             return Err(bad(why));
         }
     }
-    t.id = id;
+    let remount = t.mounts() || all[i].mounts();
     all[i] = t.clone();
     save(&s.data_dir, &all).map_err(bad)?;
+    if remount {
+        crate::mounts::sync_later(&s);
+    }
     remeasure(&s);
     Ok(Json(t.public()))
 }
@@ -891,6 +1023,8 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     }
     save(&s.data_dir, &all).map_err(bad)?;
     crate::storagespeed::forget(&s.data_dir, &id);
+    // Monté : démonté, son unité et ses identifiants retirés.
+    crate::mounts::sync_later(&s);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -932,6 +1066,9 @@ async fn browse(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
     t.path = path.clone();
     t.validate().map_err(bad)?;
     // Le dossier lui-même, depuis la racine du serveur (ou dans le dossier, pour « dir »).
+    if t.kind == "nfs" {
+        return Err(bad("an NFS export is read once mounted"));
+    }
     let dir = if t.kind == "dir" { String::new() } else { path.trim_matches('/').to_string() };
     let tr = Transfer::new(&t, &s.data_dir);
     let r = tokio::time::timeout(Duration::from_secs(30), tr.entries(&dir)).await.map_err(|_| bad("no answer from the server (address, port or firewall)"))?;

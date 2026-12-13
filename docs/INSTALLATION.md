@@ -74,11 +74,12 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `yt-dlp` (dans le dossier de données, tenu à jour chaque jour) et `nodejs` | les directs YouTube reçus par le Core |
 | `cloud-guest-utils` (growpart) et `lvm2` | agrandir un volume de données depuis Ce serveur › Disques (service `strata-disks`, en root, autorisé par polkit) |
 | (rien de plus) | créer le dossier d'une appli sur un volume de données qui n'est pas au compte du service (Réglages › une appli › Stockage ; service `strata-folders`, en root, autorisé par polkit) |
+| `cifs-utils`, `nfs-common` | monter les serveurs de stockage SMB et NFS (service `strata-mounts`, en root, autorisé par polkit ; voir *Serveurs de stockage*) |
 | `/opt/strata/lib` | MXL (`libmxl.so`), et sous `mtl/` Intel Media Transport Library avec DPDK (ST 2110) |
 | `strata-media.service` | en root, au démarrage et quand le Core le demande : réserve les hugepages et passe les ports média en DPDK (`/etc/strata/media.json`), seulement si le Core tient le ST 2110 |
 | `strata-sysupdate.service` | en root, quand le Core le demande (Réglages › Mises à jour › Système) : rafraîchit les listes d'apt, ou met à jour ensemble le pilote NVIDIA, ses modules et le noyau (même retenus par `apt-mark hold`, retenus de nouveau ensuite), vérifie que le pilote a son module pour le noyau qui démarrera, puis redémarre le serveur ; ou le redémarre seulement ; ou repose les fichiers du système d'une nouvelle version du Core (voir plus bas). Le Core ne dépose que l'une de ces demandes (`/etc/strata/sysupdate.json`) ; bilan et journal dans `/var/log/strata-sysupdate.json` et `.log` (`/var/log/strata-sysfiles.json` et `.log` pour les fichiers du système) |
 | `/usr/lib/strata/strata-media-setup`, `/usr/lib/strata/system-files.version` | la copie à root du Core que lancent ces services, et la version des fichiers du système posés |
-| `/etc/polkit-1/rules.d/50-strata-core.rules` | le compte `strata` peut relancer chrony, ptp4l, phc2sys, strata-media, strata-net, strata-disks et strata-folders, et démarrer strata-sysupdate, rien d'autre |
+| `/etc/polkit-1/rules.d/50-strata-core.rules` | le compte `strata` peut relancer chrony, ptp4l, phc2sys, strata-media, strata-net, strata-disks, strata-folders et strata-mounts, et démarrer strata-sysupdate, rien d'autre |
 | `/etc/sysctl.d/60-strata.conf` | des tampons réseau larges (flux UDP) |
 
 Le service du Core a aussi les droits du ST 2110 par MTL : sockets brutes et AF_XDP
@@ -220,7 +221,8 @@ sauvegardes) :
 
 | Type | Outil | Notes |
 |---|---|---|
-| Partage NAS (SMB 2/3) | `smbclient` | partage + dossier ; Windows, Synology, QNAP… |
+| Partage NAS (SMB 2/3) | `smbclient` ; monté : `mount.cifs` (SMB 3) | partage + dossier ; Windows, Synology, QNAP… ; *Monter sur ce serveur* en fait une place pour les espaces des plugins |
+| Export NFS (v4 ou v3) | `mount.nfs` | toujours monté par le Core ; une place pour les espaces des plugins |
 | SFTP | `curl` | la clé du serveur est apprise au premier test (« Tester » la réapprend) |
 | FTP / FTPS | `curl` | FTPS explicite (par défaut), implicite, ou sans chiffrement |
 | WebDAV | `curl` | HTTPS ou HTTP ; Nextcloud : `remote.php/dav/files/<compte>` |
@@ -231,9 +233,50 @@ sauvegardes) :
 - Les mots de passe ne sont jamais montrés ni passés en ligne de commande (fichier lisible du
   seul compte `strata`, le temps d'un envoi) ; un mot de passe gardé ne repart que vers le même
   serveur et le même compte.
-- `smbclient`, `curl` et `openssh-client` sont installés par l'installateur (*Réparer* les
-  ajoute sur un serveur déjà installé). S'il en manque un, seul ce type de serveur ne marche pas,
-  et le test le dit.
+- `smbclient`, `cifs-utils`, `nfs-common`, `curl` et `openssh-client` sont installés par
+  l'installateur (*Réparer* les ajoute sur un serveur déjà installé ; après une mise à jour du Core
+  depuis l'interface, les fichiers du système ajoutent `cifs-utils` et `nfs-common` s'ils manquent).
+  S'il en manque un, seul ce type de serveur ne marche pas, et le test le dit.
+
+### Montés par le Core (SMB, NFS)
+
+Un export NFS, et un partage SMB avec *Monter sur ce serveur*, sont montés par le Core sous
+`/mnt/strata/<id>`, par le service root `strata-mounts` (le Core n'écrit que la liste voulue,
+`/etc/strata/mounts.json`, effacée une fois lue) :
+
+- une unité systemd par serveur, `/etc/systemd/system/mnt-strata-<id>.mount`, activée
+  (`remote-fs.target`) : remontée à chaque démarrage, avec `_netdev,nofail` (un NAS absent ne bloque
+  jamais le démarrage) ;
+- SMB : SMB 3 (`vers=3`), fichiers au compte `strata` (`uid`, `gid`, 0660/0770), utilisateur et mot
+  de passe dans `/etc/strata-mounts/<id>.cred` (root, 0600 ; `DOMAINE\utilisateur` donne le
+  domaine) ;
+- NFS : `hard` (une écriture attend le NAS au lieu d'échouer), TCP ; les droits sont ceux de l'export
+  (le compte `strata`, uid du serveur, doit pouvoir y écrire : `all_squash`/`anonuid`, ou un dossier
+  à cet uid) ;
+- un montage qui manque (NAS éteint, réseau coupé) est réessayé chaque minute ; la carte du serveur
+  dit *Monté* ou pourquoi pas ; un espace qui y est rangé est en défaut (et lève une alerte) tant
+  qu'il manque — jamais il ne retombe sur le disque local ;
+- supprimer le serveur (aucun espace ne doit plus y être) le démonte et retire son unité et ses
+  identifiants ; les fichiers restent sur le NAS.
+
+Le Core et les plugins (ses processus enfants) voient ces montages : rien à régler pour eux.
+
+Un plugin qui écrit sans pause (des enregistrements) ne va sur un serveur de stockage que si
+**Vitesse** (sur sa carte) a mesuré, par le montage, un débit d'écriture suffisant (ce que le plugin
+demande, 100 Mo/s sinon).
+
+## Remplissage des disques
+
+*Réglages › Envoi des alertes › Seuils de remplissage* : pour chaque disque du serveur, chaque
+serveur de stockage dont la place est connue, et chaque espace de plugin qui a une limite (en % de sa
+limite), une alerte au seuil d'attention (80 %) et une au seuil critique (90 %). Chacune retombe
+3 points plus bas. Les jauges de *Stockage* passent à l'orange, puis au rouge.
+
+*Arrêt des enregistrements* (activé par défaut) : un disque ou un serveur de stockage rempli à 97 %,
+ou qui n'a plus que 3 Go libres (le premier atteint), et le Core demande aux plugins qui y
+enregistrent d'arrêter proprement (ceux qui le prévoient : `full` de leurs espaces, voir
+[APPLIS.md](APPLIS.md)) ; l'alerte « enregistrements arrêtés : disque plein » part aussitôt. Rien
+n'est effacé, aucun processus n'est tué.
 
 ## Recette
 

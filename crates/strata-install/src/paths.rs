@@ -25,6 +25,10 @@ pub const NET_UNIT: &str = "/etc/systemd/system/strata-net.service";
 /// Agrandir un volume de données (en root, relancé par le Core : Ce serveur › Disques).
 pub const DISKS_UNIT: &str = "/etc/systemd/system/strata-disks.service";
 pub const FOLDERS_UNIT: &str = "/etc/systemd/system/strata-folders.service";
+/// Monter les serveurs de stockage SMB et NFS (en root, relancé par le Core : Production ›
+/// Serveurs de stockage), et leurs identifiants (root seul).
+pub const MOUNTS_UNIT: &str = "/etc/systemd/system/strata-mounts.service";
+pub const MOUNTS_CREDS: &str = "/etc/strata-mounts";
 /// Le pilote NVIDIA et le noyau mis à jour ensemble, puis le redémarrage (en root, démarré par le
 /// Core : Réglages › Mises à jour › Système). Son bilan et son journal, gardés au redémarrage.
 pub const SYSUPDATE_UNIT: &str = "/etc/systemd/system/strata-sysupdate.service";

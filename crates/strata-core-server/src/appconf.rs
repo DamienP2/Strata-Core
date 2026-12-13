@@ -39,7 +39,8 @@ const GB: f64 = 1_073_741_824.0;
 #[serde(rename_all = "camelCase", default)]
 pub struct Space {
     /// "" : le disque des données du Core ; "/srv/media" : un volume de ce serveur ;
-    /// "server:<id>" : le dossier d'un serveur de stockage de type « dossier du serveur ».
+    /// "server:<id>" : le dossier d'un serveur de stockage sur ce serveur (un dossier du serveur, ou
+    /// un partage SMB ou un export NFS monté par le Core).
     pub place: String,
     /// Go ; 0 : pas de limite.
     pub limit_gb: f64,
@@ -228,13 +229,14 @@ fn data_mount(data_dir: &Path) -> String {
     crate::disks::mount_of(data_dir)
 }
 
-/// Le dossier d'un espace, selon sa place. Un serveur de stockage absent ou qui n'est pas un
-/// dossier de ce serveur ne retombe pas sur le disque local : un chemin où rien ne s'écrit (l'espace
-/// est en défaut, `place_fault`).
+/// Le dossier d'un espace, selon sa place. Un serveur de stockage absent ou qui n'a pas de dossier
+/// sur ce serveur ne retombe pas sur le disque local : un chemin où rien ne s'écrit (l'espace est en
+/// défaut, `place_fault`). Un montage absent laisse son point de montage vide, à root : rien ne s'y
+/// crée non plus.
 pub fn folder(data_dir: &Path, app: &str, space: &str, place: &str) -> PathBuf {
     if let Some(id) = place.strip_prefix("server:") {
-        return match crate::storage::find(data_dir, id).filter(|t| t.kind == "dir") {
-            Some(t) => Path::new(&t.path).join("strata").join(app).join(space),
+        return match crate::storage::find(data_dir, id).and_then(|t| t.local_dir()) {
+            Some(dir) => dir.join("strata").join(app).join(space),
             None => Path::new("/nonexistent/strata").join(app).join(space),
         };
     } else if !place.is_empty() && place != data_mount(data_dir) {
@@ -243,20 +245,15 @@ pub fn folder(data_dir: &Path, app: &str, space: &str, place: &str) -> PathBuf {
     data_dir.join("app-storage").join(app).join(space)
 }
 
-/// Ce qui empêche un espace d'être à sa place : son serveur de stockage effacé, pas un dossier de ce
-/// serveur, son volume pas monté, ou injoignable à la dernière mesure. Ne touche pas au serveur
-/// lui-même (un partage réseau figé ne bloque rien) : `/etc/fstab`, `/proc/self/mounts` et la
-/// dernière mesure de `storehealth`.
+/// Ce qui empêche un espace d'être à sa place : son serveur de stockage effacé, sans dossier sur ce
+/// serveur, pas monté (le volume prévu dans `/etc/fstab`, le montage du Core), ou injoignable à la
+/// dernière mesure. Ne touche pas au serveur lui-même (un partage réseau figé ne bloque rien) :
+/// `/etc/fstab`, `/proc/self/mounts`, le bilan des montages et la dernière mesure de `storehealth`.
 pub fn place_fault(data_dir: &Path, place: &str) -> Option<String> {
     let id = place.strip_prefix("server:")?;
     let Some(t) = crate::storage::find(data_dir, id) else { return Some("the storage server was deleted".into()) };
-    if t.kind != "dir" {
-        return Some(format!("{}: not mounted on this server", t.name));
-    }
-    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    if let Some(m) = crate::storage::unmounted(&t.path, &fstab, &mounts) {
-        return Some(format!("{}: {m} is not mounted", t.name));
+    if let Some(m) = crate::storage::mount_fault(&t) {
+        return Some(format!("{}: {m}", t.name));
     }
     let h = crate::storehealth::of(id);
     if h.reachable == Some(false) {
@@ -374,7 +371,12 @@ pub fn folders_setup() -> Result<(), String> {
     let mut result = Ok(());
     for p in &r.paths {
         let path = Path::new(p);
-        let on_data = mounts.iter().any(|(m, _, _)| path.starts_with(m));
+        // Un volume de données, ou un serveur de stockage monté par le Core (`/mnt/strata/<id>`).
+        let managed =
+            path.strip_prefix(crate::mounts::ROOT).ok().and_then(|r| r.components().next()).is_some_and(|id| {
+                crate::mounts::is_mounted(&id.as_os_str().to_string_lossy(), &std::fs::read_to_string("/proc/self/mounts").unwrap_or_default())
+            });
+        let on_data = managed || mounts.iter().any(|(m, _, _)| path.starts_with(m));
         if !folder_ok(path) || !on_data {
             result = Err(format!("{p}: not a folder for an app"));
             break;
@@ -451,6 +453,12 @@ fn measured(data_dir: &Path, place: &str, dir: &Path) -> Measured {
     if let Some(fault) = place_fault(data_dir, place) {
         return Measured { mount: String::new(), total: 0, free: 0, bytes: None, fault: Some(fault) };
     }
+    // Sur un serveur de stockage : sa dernière mesure (un partage réseau figé ne bloque pas la page).
+    if let Some(id) = place.strip_prefix("server:") {
+        let h = crate::storehealth::of(id);
+        let mount = crate::storage::find(data_dir, id).and_then(|t| t.local_dir()).map(|d| d.display().to_string()).unwrap_or_default();
+        return Measured { mount, total: h.total.unwrap_or(0), free: h.free.unwrap_or(0), bytes: size_of(dir), fault: None };
+    }
     let mount = crate::disks::mount_of(dir);
     let (total, free) = crate::disks::space(dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
     Measured { mount, total, free, bytes: size_of(dir), fault: None }
@@ -483,13 +491,18 @@ pub fn places(s: &Shared) -> (Vec<Value>, Vec<Value>) {
             json!({ "mount": mnt, "device": dev, "fs": fs, "total": total, "free": free, "data": *mnt == data })
         })
         .collect();
-    // La place des serveurs : leur dernière mesure (un partage figé ne bloque pas la page).
+    // La place des serveurs : leur dernière mesure (un partage figé ne bloque pas la page). Tous (les
+    // envois) ; seuls ceux qui ont un dossier sur ce serveur sont une place (`place` : un dossier du
+    // serveur, un montage du Core) ; leur débit d'écriture mesuré dit s'ils tiennent un espace qui
+    // écrit sans pause.
+    let speeds = crate::storagespeed::all(&s.data_dir);
     let servers = crate::storage::load(&s.data_dir)
         .iter()
         .map(|t| {
             let h = crate::storehealth::of(&t.id);
             let fault = place_fault(&s.data_dir, &format!("server:{}", t.id));
-            json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address(), "total": h.total.unwrap_or(0), "free": h.free.unwrap_or(0), "fault": fault })
+            let write = speeds.get(&t.id).filter(|_| crate::storagespeed::enough(t, speeds.get(&t.id), 0.0).is_ok()).map(|x| x.write);
+            json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address(), "total": h.total.unwrap_or(0), "free": h.free.unwrap_or(0), "fault": fault, "write": write, "place": t.local_dir().is_some() })
         })
         .collect();
     (volumes, servers)
@@ -538,7 +551,9 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
                     tracing::warn!("{}: {}: {e}", m.id, dir.display());
                 }
             }
-            (d.id.clone(), json!({ "dir": dir, "limit": (sp.limit_gb * GB) as u64, "local": d.local, "place": sp.place, "fault": fault }))
+            // Plein (`alerts`, seuil d'arrêt) : elle n'y écrit plus (`full` de sa fiche).
+            let full = s.alerts.is_full(&m.id, &d.id);
+            (d.id.clone(), json!({ "dir": dir, "limit": (sp.limit_gb * GB) as u64, "local": d.local, "place": sp.place, "fault": fault, "full": full }))
         })
         .collect();
     let targets = crate::storage::load(&s.data_dir);
@@ -624,6 +639,7 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
             "spaces": spaces,
             "volumes": volumes,
             "servers": servers,
+            "thresholds": crate::alerts::thresholds(&s2),
             "groups": s2.groups.list().iter().map(|g| json!({ "id": g.id, "name": g.name })).collect::<Vec<_>>(),
             // Les sources reçues du serveur (droits par source, réglages de type `sources`).
             "sources": crate::sources::sources(&s2).iter().filter(|x| x.way == "in" && x.enabled).map(|x| json!({ "key": x.key, "label": x.label, "kind": x.kind })).collect::<Vec<_>>(),
@@ -735,6 +751,7 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     b.storage.retain(|k, _| m.storage.iter().any(|d| d.id == *k));
     let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
     let targets = crate::storage::load(&s.data_dir);
+    let speeds = crate::storagespeed::all(&s.data_dir);
     let old = get(&s.data_dir, &m.id);
     for d in &m.storage {
         let Some(sp) = b.storage.get_mut(&d.id) else { continue };
@@ -744,25 +761,24 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
         }
         sp.limit_gb = sp.limit_gb.round().min(1e6);
         if let Some(id) = sp.place.strip_prefix("server:") {
-            if d.local {
-                return Err(format!("{}: a disk of this server only (it writes without a pause)", d.name));
-            }
-            if !targets.iter().any(|t| t.id == id && t.kind == "dir") {
-                return Err(format!("{}: only a storage server mounted on this server", d.name));
-            }
             // Une nouvelle place : prête maintenant (une place déjà donnée reste, même en défaut).
-            if sp.place != was {
-                if let Some(f) = place_fault(&s.data_dir, &sp.place) {
-                    return Err(format!("{}: {f}", d.name));
-                }
-            }
+            let new = sp.place != was;
+            let fault = if new { place_fault(&s.data_dir, &sp.place) } else { None };
+            server_place(d, targets.iter().find(|t| t.id == id), speeds.get(id), fault, new)?;
         } else if !sp.place.is_empty() && !mounts.iter().any(|(mnt, _, _)| *mnt == sp.place) {
             return Err(format!("{}: not a data volume of this server", d.name));
         }
         if sp.limit_gb > 0.0 {
             let dir = folder(&s.data_dir, &m.id, &d.id, &sp.place);
-            let at = if sp.place.starts_with("server:") || sp.place.is_empty() { dir.clone() } else { PathBuf::from(&sp.place) };
-            let total = if place_fault(&s.data_dir, &sp.place).is_some() { None } else { crate::disks::space(&at).map(|(t, _)| t) };
+            let at = if sp.place.is_empty() { dir.clone() } else { PathBuf::from(&sp.place) };
+            // Un serveur de stockage : sa dernière mesure (un partage figé ne bloque pas).
+            let total = if place_fault(&s.data_dir, &sp.place).is_some() {
+                None
+            } else if let Some(id) = sp.place.strip_prefix("server:") {
+                crate::storehealth::of(id).total
+            } else {
+                crate::disks::space(&at).map(|(t, _)| t)
+            };
             if let Some(total) = total {
                 if sp.limit_gb * GB > total as f64 {
                     return Err(format!("{}: the limit is more than the volume holds", d.name));
@@ -778,6 +794,32 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     b.sends.retain(|id| targets.iter().any(|t| t.id == *id));
     b.sends.sort();
     b.sends.dedup();
+    Ok(())
+}
+
+/// Un espace sur un serveur de stockage (`server:<id>`) : un serveur qui a un dossier sur ce serveur
+/// (un dossier du serveur, un partage SMB ou un export NFS monté par le Core), prêt s'il est choisi
+/// maintenant (`fault`) ; pour un espace qui écrit sans pause (`local`), un débit d'écriture mesuré
+/// (par ce dossier) d'au moins ce que l'appli demande. SFTP, FTP, WebDAV : pour les envois seulement.
+fn server_place(
+    d: &strata_core::manifest::StorageDecl,
+    t: Option<&crate::storage::Target>,
+    speed: Option<&crate::storagespeed::Speed>,
+    fault: Option<String>,
+    new: bool,
+) -> Result<(), String> {
+    let Some(t) = t.filter(|t| t.local_dir().is_some()) else {
+        return Err(format!("{}: only a storage server mounted on this server", d.name));
+    };
+    if !new {
+        return Ok(());
+    }
+    if let Some(f) = fault {
+        return Err(format!("{}: {f}", d.name));
+    }
+    if d.local {
+        crate::storagespeed::enough(t, speed, d.needed_rate()).map_err(|e| format!("{}: {e}", d.name))?;
+    }
     Ok(())
 }
 
@@ -964,6 +1006,42 @@ mod tests {
         assert!(!visible_to(&conf, false, &["g1".into()]));
         assert!(!visible_to(&conf, false, &[]));
         assert!(visible_to(&conf, true, &[]));
+    }
+
+    #[test]
+    fn a_space_goes_on_a_storage_server_mounted_here_and_fast_enough() {
+        use crate::storage::Target;
+        use crate::storagespeed::Speed;
+        let m = AppManifest::parse(
+            "id = \"livecut\"\nname = \"LiveCut\"\nversion = \"0.1.0\"\nport = 8101\n[requires]\ncore = \">=0.1\"\n\
+             [[storage]]\nid = \"loops\"\nname = \"Enregistrements\"\nlocal = true\nrate = 150\n[[storage]]\nid = \"clips\"\nname = \"Clips\"\n",
+            "t",
+        )
+        .unwrap();
+        let (loops, clips) = (&m.storage[0], &m.storage[1]);
+        let nfs =
+            Target { id: "ab12".into(), name: "NAS".into(), kind: "nfs".into(), host: "nas".into(), path: "/v".into(), mount: true, ..Default::default() };
+        let smb = Target { id: "cd34".into(), name: "Partage".into(), kind: "smb".into(), host: "nas".into(), share: "m".into(), ..Default::default() };
+        let sftp = Target { id: "ef56".into(), name: "SFTP".into(), kind: "sftp".into(), host: "h".into(), ..Default::default() };
+        let fast = Speed { write: 400.0, read: 400.0, bytes: 1, at: 1, direct: true, path: "/mnt/strata/ab12".into() };
+        let slow = Speed { write: 110.0, ..fast.clone() };
+        // SFTP, FTP, WebDAV, un partage SMB pas monté : jamais une place.
+        for t in [&sftp, &smb] {
+            assert!(server_place(clips, Some(t), None, None, true).unwrap_err().contains("only a storage server mounted on this server"));
+        }
+        assert!(server_place(clips, None, None, None, false).is_err(), "deleted");
+        // Monté : une place, prête si elle est choisie maintenant.
+        assert!(server_place(clips, Some(&nfs), None, None, true).is_ok());
+        assert!(server_place(clips, Some(&nfs), None, Some("NAS: not mounted".into()), true).unwrap_err().contains("not mounted"));
+        assert!(server_place(clips, Some(&nfs), None, Some("NAS: not mounted".into()), false).is_ok(), "kept, even at fault");
+        // Écrit sans pause : un débit mesuré d'au moins ce que la fiche demande (150 Mo/s).
+        assert!(server_place(loops, Some(&nfs), None, None, true).unwrap_err().contains("write speed not measured"));
+        assert!(server_place(loops, Some(&nfs), Some(&slow), None, true).unwrap_err().contains("110 MB/s written, 150 MB/s needed"));
+        assert!(server_place(loops, Some(&nfs), Some(&fast), None, true).is_ok());
+        let mounted = Target { mount: true, ..smb.clone() };
+        let at_smb = Speed { path: "/mnt/strata/cd34".into(), ..fast.clone() };
+        assert!(server_place(loops, Some(&mounted), Some(&at_smb), None, true).is_ok());
+        assert_eq!(folder(Path::new("/d"), "livecut", "loops", "server:x"), PathBuf::from("/nonexistent/strata/livecut/loops"));
     }
 
     #[test]

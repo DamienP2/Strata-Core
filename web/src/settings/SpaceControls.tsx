@@ -31,14 +31,35 @@ export interface StorageServer {
   free?: number;
   /** Pourquoi un espace ne peut pas y être maintenant (pas monté, injoignable). */
   fault?: string | null;
+  /** Une place pour les espaces : il a un dossier sur ce serveur (dossier, SMB monté, NFS). */
+  place?: boolean;
+  /** Son débit d'écriture mesuré par son dossier sur ce serveur (Mo/s) ; absent : pas mesuré. */
+  write?: number | null;
+}
+
+/** Les seuils de remplissage (Envoi des alertes), en %. */
+export interface Thresholds {
+  warn: number;
+  critical: number;
+  stop?: number | null;
+}
+export const THRESHOLDS: Thresholds = { warn: 80, critical: 90, stop: 97 };
+
+/** La couleur d'une jauge : orange au seuil d'attention, rouge au seuil critique. */
+export function fillTone(used: number, total: number, th: Thresholds | undefined): 'warn' | 'bad' | undefined {
+  if (total <= 0) return undefined;
+  const p = (used / total) * 100;
+  const x = th ?? THRESHOLDS;
+  return p >= x.critical ? 'bad' : p >= x.warn ? 'warn' : undefined;
 }
 
 export const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
-/** Les places d'un espace : les disques du serveur, puis les serveurs de stockage (un sous-dossier
- *  par plugin et espace) ; seuls ceux montés sur ce serveur se choisissent, et pas pour un espace
- *  `local` (qui écrit sans pause). */
-export function placeOptions(volumes: Volume[], servers: StorageServer[], local: boolean | undefined, appName: string): DropOption[] {
+/** Les places d'un espace : les disques du serveur, puis les serveurs de stockage qui ont un dossier
+ *  sur ce serveur (un dossier, un partage SMB ou un export NFS monté par le Core : un sous-dossier par
+ *  plugin et espace) ; ceux en défaut sont grisés. Pour un espace `local` (qui écrit sans pause), le
+ *  débit d'écriture mesuré : le Core refuse un serveur pas mesuré ou trop lent. */
+export function placeOptions(volumes: Volume[], servers: StorageServer[], local: boolean | undefined): DropOption[] {
   const dataMount = volumes.find((v) => v.data)?.mount ?? '/';
   return [
     ...volumes.map((v) => ({
@@ -49,14 +70,14 @@ export function placeOptions(volumes: Volume[], servers: StorageServer[], local:
       icon: <Disc size={14} />,
       sub: v.data ? t('With the data of the Core') : `${v.device} · ${v.fs}`,
     })),
-    ...servers.map((s) => ({
+    ...servers.filter((s) => s.place).map((s) => ({
       value: `server:${s.id}`,
       label: s.name,
       group: t('Storage servers'),
-      note: s.kind === 'dir' && !s.fault && s.free ? t('{free} free', { free: formatBytes(s.free) }) : undefined,
+      note: !s.fault && s.free ? t('{free} free', { free: formatBytes(s.free) }) : undefined,
       icon: <HardDrive size={14} />,
-      sub: local ? t('A disk of this server only: {app} writes without a pause', { app: appName }) : s.kind !== 'dir' || s.fault ? `${s.address} · ${t('Not mounted')}` : s.address,
-      disabled: !!local || s.kind !== 'dir' || !!s.fault,
+      sub: s.fault ? `${s.address} · ${t('Not mounted')}` : local ? `${s.address} · ${s.write ? t('Write {speed}', { speed: `${Math.round(s.write)} ${t('MB')}/s` }) : t('Speed not measured')}` : s.address,
+      disabled: !!s.fault,
     })),
   ];
 }
@@ -110,13 +131,13 @@ export function LimitControl({ limitGb, room, bytes, free, onChange }: { limitGb
 }
 
 /** L'occupation : une barre (pleine à la limite) et « X / Y ». */
-export function SpaceUse({ bytes, limit, total }: { bytes: number | null; limit: number; total: number }) {
+export function SpaceUse({ bytes, limit, total, tone }: { bytes: number | null; limit: number; total: number; tone?: 'warn' | 'bad' }) {
   const b = bytes ?? 0;
   const p = limit > 0 ? pct(b, limit) : pct(b, total);
   return (
     <span className="core-sto-use">
       <span className="core-space-bar">
-        <i className={limit > 0 && b / limit >= 0.9 ? 'warn' : undefined} style={{ width: `${Math.max(p, b > 0 ? 0.6 : 0)}%` }} />
+        <i className={tone} style={{ width: `${Math.max(p, b > 0 ? 0.6 : 0)}%` }} />
       </span>
       <span>
         {bytes === null ? '…' : formatBytes(b)}

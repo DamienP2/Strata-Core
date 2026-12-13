@@ -16,7 +16,7 @@ import { navigate } from '../router';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { Row, State } from './Rows';
-import { GB, LimitControl, NO_SPACE, SpaceFault, SpaceUse, confirmMove, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
+import { GB, LimitControl, NO_SPACE, SpaceFault, SpaceUse, confirmMove, fillTone, pct, placeOptions, room, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
 
 interface Physical {
   disk: string;
@@ -67,14 +67,14 @@ interface DisksView {
   volumes: Volume[];
   servers: StorageServer[];
   canExtend: boolean;
+  /** Les seuils de remplissage (Envoi des alertes). */
+  thresholds?: Thresholds;
 }
 
 /** Les couleurs des espaces (dans l'ordre du tableau). */
 const TONES = ['var(--accent)', 'var(--t-green)', 'var(--t-orange)', 'var(--t-pink)', 'var(--t-violet)', 'var(--t-blue)', 'var(--t-yellow)'];
 
 const pctText = (v: number, of: number) => `${pct(v, of).toLocaleString(undefined, { maximumFractionDigits: pct(v, of) < 1 && v > 0 ? 1 : 0 })} %`;
-/** Plein à 90 % : à surveiller ; à 97 % : critique. */
-const fullness = (used: number, total: number) => (total <= 0 ? undefined : used / total >= 0.97 ? 'bad' : used / total >= 0.9 ? 'warn' : 'ok');
 
 /** Un chiffre clé : son libellé, la valeur et son unité, une ligne dessous. */
 function Kpi({ label, value, unit, detail, tone, span }: { label: string; value: string; unit?: string; detail: ReactNode; tone?: string; span?: number }) {
@@ -153,6 +153,8 @@ export function StoragePage() {
   const spare = data.disks.filter((x) => x.physical && x.physical.growable >= 1 << 30);
   const spareBytes = spare.reduce((n, x) => n + x.physical!.growable, 0);
   const where = vols.length === 1 ? vols[0].mount : '';
+  // Au-delà des seuils d'Envoi des alertes : orange, puis rouge.
+  const fullness = (u: number, of: number) => (of <= 0 ? undefined : (fillTone(u, of, data.thresholds) ?? 'ok'));
   const fill = fullness(used, total);
   return (
     <>
@@ -187,7 +189,7 @@ export function StoragePage() {
                 </>
               }
             >
-              <div className="core-sto-bar" role="img" aria-label={t('{used} used of {total}', { used: formatBytes(dUsed), total: formatBytes(disk.total) })}>
+              <div className={`core-sto-bar ${full ?? ''}`} role="img" aria-label={t('{used} used of {total}', { used: formatBytes(dUsed), total: formatBytes(disk.total) })}>
                 <i className="others" style={{ width: `${pct(others, disk.total)}%` }} title={`${t('System')} · ${formatBytes(others)}`} />
                 {here.map((x) => (
                   <SpaceSegs key={`${x.app}/${x.space}`} x={x} total={disk.total} limit={limitOf(x)} color={tone(x)} />
@@ -287,12 +289,17 @@ export function StoragePage() {
                           </span>
                         </td>
                         <td>
-                          <Dropdown value={sp.place} options={placeOptions(data.volumes, data.servers, x.local, app)} onChange={(v) => setSpace(x, { place: v })} />
+                          <Dropdown value={sp.place} options={placeOptions(data.volumes, data.servers, x.local)} onChange={(v) => setSpace(x, { place: v })} />
                           {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app })}</small>}
                           {!moved && <SpaceFault fault={x.fault} />}
                         </td>
                         <td>
-                          <SpaceUse bytes={x.bytes} limit={limitOf(x)} total={x.total} />
+                          <SpaceUse
+                            bytes={x.bytes}
+                            limit={limitOf(x)}
+                            total={x.total}
+                            tone={x.fault ? undefined : limitOf(x) > 0 ? fillTone(x.bytes ?? 0, limitOf(x), data.thresholds) : fillTone(x.total - x.free, x.total, data.thresholds)}
+                          />
                         </td>
                         <td>
                           <LimitControl

@@ -1023,21 +1023,27 @@ autres, et le relais leur refuse l'appli.
 id = "loops"            # donne STRATA_STORAGE_LOOPS
 name = "Enregistrements"
 description = "Les boucles des sources."
-local = true            # écriture continue : un disque de ce serveur, jamais un dossier monté
+local = true            # écriture continue : un disque de ce serveur, ou un NAS assez rapide
+rate = 120              # facultatif (local) : le débit d'écriture demandé à un NAS, en Mo/s (100 sinon)
 usage = "/strata/storage/loops" # facultatif : le détail de l'occupation par type de fichier
+full = "/strata/storage/full"   # facultatif : où le Core dit « plein, arrête d'écrire ici »
 
 [sends]                 # elle envoie des fichiers vers les serveurs de stockage du Core
 name = "Envois de clips"
 ```
 
-Pour chaque espace, le Core choisit la place (un volume de ce serveur, ou un serveur de stockage de
-type « dossier du serveur » si l'espace n'est pas `local`), **crée le dossier** (au compte du
-service, par `strata-folders` quand le volume n'est pas à lui) et donne une **limite** :
+Pour chaque espace, le Core choisit la place (un volume de ce serveur, ou un serveur de stockage qui a
+un dossier sur ce serveur : un « dossier du serveur », un partage SMB ou un export NFS monté par le
+Core), **crée le dossier** (au compte du service, par `strata-folders` quand le volume n'est pas à
+lui) et donne une **limite**. Un espace `local` (écriture continue) ne va sur un serveur de stockage
+que si son débit d'écriture, mesuré par son dossier sur ce serveur (*Serveurs de stockage ›
+Vitesse*), atteint `rate` (100 Mo/s sans `rate`) ; pas mesuré ou trop lent, le choix est refusé.
+SFTP, FTP et WebDAV ne servent qu'aux envois.
 
 - au lancement : `STRATA_STORAGE_<ID>` = le dossier (sans place choisie :
   `<données>/app-storage/<appli>/<espace>`) ;
 - `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
-  `{storage: {<id>: {dir, limit, local, place, fault}}, sends: [{id, name, kind, address}], rights, grants, appSources, visible, guard, profiles}`
+  `{storage: {<id>: {dir, limit, local, place, fault, full}}, sends: [{id, name, kind, address}], rights, grants, appSources, visible, guard, profiles}`
   — `profiles` : les profils de fichiers (*Production › Profils*) : `[{id, name, kind: "video"|"audio"|"image", codec, rate, mode, container, size, fps, gop, audio, hz, channels, format, quality, max, summary, ext, ffmpeg}]`,
   `ffmpeg` : les arguments de sortie (codecs et format, sans le fichier ; une vidéo avec le son de son profil `audio`), `ext` : l'extension ;
   relus après `POST /strata/changed` (un profil changé le dit à toutes les applis)
@@ -1049,10 +1055,35 @@ Un dossier qui change de place : le Core relance l'appli, qui reçoit le nouveau
 écrits restent dans l'ancien.
 
 Un espace sur un serveur de stockage (`place` : `server:<id>`, un sous-dossier
-`strata/<appli>/<espace>` du dossier du serveur) dont le volume n'est pas monté (prévu dans
-`/etc/fstab` sans y être), injoignable ou effacé est **en défaut** : `fault` le dit (sinon `null`), le
-Core ne crée pas son dossier (il le serait sur le disque local) et lève une alerte ; le chemin donné
-reste celui du serveur, jamais un dossier local de secours.
+`strata/<appli>/<espace>` du dossier du serveur, ou de `/mnt/strata/<id>` pour un partage monté par
+le Core) dont le volume n'est pas monté (prévu dans `/etc/fstab` sans y être, ou le montage du Core
+absent : NAS éteint, identifiants refusés), injoignable ou effacé est **en défaut** : `fault` le dit
+(sinon `null`), le Core ne crée pas son dossier (il le serait sur le disque local) et lève une
+alerte ; le chemin donné reste celui du serveur, jamais un dossier local de secours.
+
+**Disque plein** (facultatif, `full`) : quand le disque ou le serveur de stockage d'un espace atteint
+le seuil d'arrêt (*Envoi des alertes* : 97 % par défaut, ou moins de 3 Go libres), le Core le dit à
+l'appli, puis le redit chaque minute tant que c'est plein ; quand il redescend (3 points plus bas),
+il dit que ce ne l'est plus :
+
+```
+POST <port><full>  {"space": "loops", "full": true, "dir": "/srv/media/strata/livecut/loops", "free": 2147483648, "total": 1099511627776}
+POST <port><full>  {"space": "loops", "full": false, ...}
+→ 2xx
+```
+
+- `full: true` : l'appli **arrête proprement d'écrire dans cet espace** — ses enregistrements en cours
+  sont arrêtés comme par un opérateur (fichiers fermés et lisibles), et elle n'en commence pas
+  d'autre là tant que c'est plein (une demande d'enregistrement est refusée, en le disant) ; elle
+  n'efface rien pour faire de la place. Le même appel, répété, ne change rien.
+- `full: false` : elle peut de nouveau y écrire ; elle ne relance rien d'elle-même.
+- L'état est aussi dans `runtime` (`storage.<id>.full`) : une appli relancée pendant que c'est plein
+  le lit au démarrage.
+
+Le Core n'arrête jamais un processus et n'efface aucun fichier ; il lève l'alerte
+« enregistrements arrêtés : disque plein » (*Envoi des alertes*). Sans `full`, rien n'est arrêté :
+l'alerte critique seule prévient. La limite d'un espace n'arrête rien (l'appli la tient en effaçant
+le plus ancien) : elle a ses alertes d'attention et critique, en % de la limite.
 
 La place et la limite se règlent dans Réglages › l'appli › Stockage, ou pour toutes les applis dans
 Système › Stockage (`PUT /api/disks/spaces`, `{"storage": {<appli>: {<espace>: {place, limitGb}}}}`).

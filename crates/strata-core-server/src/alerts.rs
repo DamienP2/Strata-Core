@@ -2,7 +2,9 @@
 //! par un webhook (Slack, Teams, Discord, Mattermost, ou tout service qui lit du JSON) et par
 //! e-mail, puis dit de nouveau quand c'est fini.
 //!
-//! Toutes les 5 s, le Core regarde : disques presque pleins, mémoire et processeurs saturés, un
+//! Toutes les 5 s, le Core regarde : disques, serveurs de stockage et espaces des applis qui se
+//! remplissent (`fullness` : attention, critique, et l'arrêt des enregistrements qui y écrivent,
+//! demandé aux applis par le `full` de leurs espaces), mémoire et processeurs saturés, un
 //! redémarrage nécessaire (pilote NVIDIA, noyau), une
 //! appli active qui ne tourne plus, une carte DeckLink réglée qui n'est plus vue (après une mise à
 //! jour du noyau, par exemple), une REF perdue, une entrée SDI sans signal, l'heure qui ne suit plus
@@ -72,6 +74,15 @@ pub struct AlertSettings {
     pub hardware: bool,
     pub clock: bool,
     pub restart: bool,
+    /// Le remplissage des disques, des serveurs de stockage et des espaces (de leur limite), en % :
+    /// un seuil d'attention, un seuil critique.
+    pub disk_warn: u8,
+    pub disk_critical: u8,
+    /// Arrêter les enregistrements des applis sur un disque (ou un serveur de stockage) rempli à
+    /// `disk_stop` %, ou qui n'a plus que `disk_stop_gb` Go libres (le premier atteint).
+    pub stop_recordings: bool,
+    pub disk_stop: u8,
+    pub disk_stop_gb: u32,
 }
 
 impl Default for AlertSettings {
@@ -96,6 +107,11 @@ impl Default for AlertSettings {
             hardware: true,
             clock: true,
             restart: true,
+            disk_warn: 80,
+            disk_critical: 90,
+            stop_recordings: true,
+            disk_stop: 97,
+            disk_stop_gb: 3,
         }
     }
 }
@@ -144,6 +160,15 @@ impl AlertSettings {
         }
         if !(5..=3600).contains(&self.delay_secs) {
             return Err("the delay before an alert is 5 to 3600 s".into());
+        }
+        if !(1..=99).contains(&self.disk_warn) || self.disk_critical <= self.disk_warn || self.disk_critical > 99 {
+            return Err("the thresholds go up: warning, then critical (1 to 99 %)".into());
+        }
+        if self.stop_recordings && (self.disk_stop <= self.disk_critical || self.disk_stop > 99) {
+            return Err("the recordings stop above the critical threshold (up to 99 %)".into());
+        }
+        if self.disk_stop_gb > 100_000 {
+            return Err("the space kept free is 100000 GB at most".into());
         }
         Ok(())
     }
@@ -228,6 +253,11 @@ pub struct Alerts {
     /// Depuis quand chaque appli active ne tourne plus.
     down: Mutex<HashMap<String, i64>>,
     restart_told: Mutex<bool>,
+    /// Le niveau de remplissage de chaque disque, serveur de stockage et espace limité
+    /// (`disk:<mount>`, `store:<id>`, `limit:<appli>:<espace>`).
+    levels: Mutex<HashMap<String, crate::fullness::Level>>,
+    /// Les espaces pleins (seuil d'arrêt), et quand l'appli a été prévenue pour la dernière fois.
+    full: Mutex<HashMap<(String, String), i64>>,
     /// Les problèmes finis.
     history: PathBuf,
     history_write: Mutex<()>,
@@ -253,7 +283,7 @@ fn level_of(key: &str, event: &str) -> &'static str {
     let kind = key.split(':').next().unwrap_or("");
     match (event, kind) {
         ("apps" | "restart", _) => "error",
-        ("hardware", "card" | "media-link" | "input" | "stream-in" | "stream-out") | ("system", "space") => "error",
+        ("hardware", "card" | "media-link" | "input" | "stream-in" | "stream-out") | ("system", "space" | "full-critical" | "rec-stop") => "error",
         _ => "warn",
     }
 }
@@ -267,6 +297,8 @@ impl Alerts {
             declared: Mutex::default(),
             down: Mutex::default(),
             restart_told: Mutex::new(false),
+            levels: Mutex::default(),
+            full: Mutex::default(),
             history: data_dir.join("health").join("alerts-history.jsonl"),
             history_write: Mutex::new(()),
         }
@@ -321,6 +353,11 @@ impl Alerts {
     pub fn active(&self) -> Vec<Problem> {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    /// L'espace est plein (seuil d'arrêt) : l'appli n'y écrit plus.
+    pub fn is_full(&self, app: &str, space: &str) -> bool {
+        self.full.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&(app.to_string(), space.to_string()))
+    }
 }
 
 // ---------- Ce qui va mal ----------
@@ -339,22 +376,11 @@ fn look(s: &AppState) -> Vec<Problem> {
         let level = level_of(&key, event);
         out.push(Problem { key, event, level, since, text, over, once, told: false })
     };
+    // Le remplissage, regardé même sans alertes : l'arrêt des enregistrements n'en dépend pas.
+    let (filling, stopped) = fill(s, &a);
 
     if a.system {
         if let Some(r) = s.resources.now() {
-            for d in &r.disks {
-                let full = if d.total > 0 { (d.total - d.free.min(d.total)) as f64 / d.total as f64 * 100.0 } else { 0.0 };
-                if full >= 95.0 {
-                    push(
-                        format!("disk:{}", d.mount),
-                        "system",
-                        now,
-                        false,
-                        say(format!("Disque {} presque plein : {full:.0} %", d.mount), format!("Disk {} almost full: {full:.0} %", d.mount)),
-                        say(format!("Le disque {} a de nouveau de la place", d.mount), format!("Disk {} has room again", d.mount)),
-                    );
-                }
-            }
             let mem = if r.mem_total > 0 { r.mem_used as f64 / r.mem_total as f64 * 100.0 } else { 0.0 };
             if mem >= 95.0 {
                 push(
@@ -392,6 +418,51 @@ fn look(s: &AppState) -> Vec<Problem> {
                     say(format!("Stockage {name} de nouveau disponible"), format!("Storage {name} available again")),
                 );
             }
+        }
+        // Les disques, serveurs de stockage et espaces limités qui se remplissent.
+        for (g, l) in &filling {
+            let name = &g.name;
+            let p = g.used as f64 / g.total.max(1) as f64 * 100.0;
+            let limit = g.scope.starts_with("limit:");
+            for (lvl, key, th, fr_th, en_th) in [
+                (Level::Warn, "full-warn", a.disk_warn, "seuil d'attention", "warning threshold"),
+                (Level::Critical, "full-critical", a.disk_critical, "seuil critique", "critical threshold"),
+            ] {
+                if *l < lvl {
+                    continue;
+                }
+                let (text, over) = if limit {
+                    let gb = g.total as f64 / (1u64 << 30) as f64;
+                    (
+                        say(
+                            format!("{name} : {p:.0} % de sa limite de {gb:.0} Go ({fr_th} : {th} %)"),
+                            format!("{name}: {p:.0} % of its {gb:.0} GB limit ({en_th}: {th} %)"),
+                        ),
+                        say(format!("{name} de nouveau sous {th} % de sa limite"), format!("{name} back under {th} % of its limit")),
+                    )
+                } else {
+                    (
+                        say(format!("{name} rempli à {p:.0} % ({fr_th} : {th} %)"), format!("{name} {p:.0} % full ({en_th}: {th} %)")),
+                        say(format!("{name} de nouveau sous {th} %"), format!("{name} back under {th} %")),
+                    )
+                };
+                push(format!("{key}:{}", g.scope), "system", now, false, text, over);
+            }
+        }
+        // Les enregistrements arrêtés : dit tout de suite.
+        for (app, space, label, g) in &stopped {
+            let p = g.used as f64 / g.total.max(1) as f64 * 100.0;
+            push(
+                format!("rec-stop:{app}:{space}"),
+                "system",
+                now,
+                true,
+                say(
+                    format!("{label} : enregistrements arrêtés, disque plein ({} à {p:.0} %)", g.name),
+                    format!("{label}: recordings stopped, disk full ({} {p:.0} % full)", g.name),
+                ),
+                say(format!("{label} : de nouveau de la place pour enregistrer"), format!("{label}: room to record again")),
+            );
         }
         // Le pilote NVIDIA ou le noyau attendent un redémarrage (Réglages › Mises à jour).
         if let Some((text, _)) = crate::sysupdate::reboot_alert(fr) {
@@ -649,6 +720,140 @@ fn look(s: &AppState) -> Vec<Problem> {
         );
     }
     out
+}
+
+// ---------- Le remplissage ----------
+
+use crate::fullness::{Level, Thresholds};
+
+/// Ce qui se remplit : sa clé (`disk:<mount>`, `store:<id>`, `limit:<appli>:<espace>`), son nom dans
+/// les messages, l'occupé et le total (la limite d'un espace).
+#[derive(Clone, Debug)]
+struct Gauge {
+    scope: String,
+    name: String,
+    used: u64,
+    total: u64,
+}
+
+/// Un espace dont les enregistrements sont arrêtés : (appli, espace, « Appli › Espace », où).
+type Stopped = (String, String, String, Gauge);
+
+/// Les niveaux de remplissage de ce tour, et les espaces pleins (leur appli prévenue).
+fn fill(s: &AppState, a: &AlertSettings) -> (Vec<(Gauge, Level)>, Vec<Stopped>) {
+    let fr = a.fr();
+    let th = Thresholds::of(a);
+    let mut gauges: Vec<(Gauge, bool)> = Vec::new();
+    if let Some(r) = s.resources.now() {
+        for d in &r.disks {
+            let name = if fr { format!("Disque {}", d.mount) } else { format!("Disk {}", d.mount) };
+            gauges.push((Gauge { scope: format!("disk:{}", d.mount), name, used: d.total.saturating_sub(d.free), total: d.total }, true));
+        }
+    }
+    let targets = crate::storage::load(&s.data_dir);
+    for t in &targets {
+        let h = crate::storehealth::of(&t.id);
+        if let (Some(total), Some(free), Some(true)) = (h.total, h.free, h.reachable) {
+            let name = if fr { format!("Serveur de stockage {}", t.name) } else { format!("Storage server {}", t.name) };
+            gauges.push((Gauge { scope: format!("store:{}", t.id), name, used: total.saturating_sub(free), total }, true));
+        }
+    }
+    // Les espaces : leur limite, et où ils sont (pour l'arrêt).
+    let mut spaces = Vec::new();
+    for app in s.apps.list() {
+        for (d, sp, dir) in crate::appconf::spaces(&s.data_dir, &app.manifest) {
+            let label = format!("{} › {}", app.manifest.name, d.name);
+            let faulty = crate::appconf::place_fault(&s.data_dir, &sp.place).is_some();
+            if sp.limit_gb > 0.0 && !faulty {
+                if let Some(bytes) = crate::appconf::size_of(&dir) {
+                    let total = (sp.limit_gb * (1u64 << 30) as f64) as u64;
+                    gauges.push((Gauge { scope: format!("limit:{}:{}", app.manifest.id, d.id), name: label.clone(), used: bytes, total }, false));
+                }
+            }
+            if d.full.is_none() || faulty {
+                continue;
+            }
+            let scope = match sp.place.strip_prefix("server:") {
+                Some(id) => format!("store:{id}"),
+                None => format!("disk:{}", crate::disks::mount_of(&dir)),
+            };
+            spaces.push((app.clone(), d, dir, scope, label));
+        }
+    }
+    let mut levels = s.alerts.levels.lock().unwrap_or_else(|e| e.into_inner());
+    let filling: Vec<(Gauge, Level)> = gauges
+        .into_iter()
+        .map(|(g, stop)| {
+            let prev = levels.get(&g.scope).copied().unwrap_or_default();
+            let l = crate::fullness::level(prev, g.used, g.total, &if stop { th } else { th.without_stop() });
+            (g, l)
+        })
+        .collect();
+    *levels = filling.iter().map(|(g, l)| (g.scope.clone(), *l)).collect();
+    drop(levels);
+    // Les espaces d'un disque (ou d'un serveur) au seuil d'arrêt : l'appli arrête d'y écrire.
+    let now = now_ms();
+    let mut full = s.alerts.full.lock().unwrap_or_else(|e| e.into_inner());
+    let mut stopped = Vec::new();
+    let mut still = HashMap::new();
+    for (app, d, dir, scope, label) in spaces {
+        let Some((g, _)) = filling.iter().find(|(g, l)| g.scope == scope && *l == Level::Stop) else { continue };
+        let key = (app.manifest.id.clone(), d.id.clone());
+        let last = full.get(&key).copied();
+        // Prévenue tout de suite, puis chaque minute (une appli relancée entre-temps).
+        let told = if last.is_none_or(|t| now - t >= 60_000) {
+            tell_full(s, &app, &d, &dir, true, g);
+            now
+        } else {
+            last.unwrap_or(now)
+        };
+        if last.is_none() {
+            tracing::warn!("{label}: {} full, the recordings stop", g.scope);
+        }
+        still.insert(key, told);
+        stopped.push((app.manifest.id.clone(), d.id.clone(), label, g.clone()));
+    }
+    // Plus plein : l'appli peut de nouveau y écrire (elle ne reprend rien d'elle-même).
+    for (app, space) in full.keys().filter(|k| !still.contains_key(*k)) {
+        if let Some(a) = s.apps.get(app) {
+            if let Some(d) = a.manifest.storage.iter().find(|d| d.id == *space) {
+                let dir = crate::appconf::folder(
+                    &s.data_dir,
+                    app,
+                    space,
+                    &crate::appconf::get(&s.data_dir, app).storage.get(space).cloned().unwrap_or_default().place,
+                );
+                tell_full(s, &a, d, &dir, false, &Gauge { scope: String::new(), name: String::new(), used: 0, total: 0 });
+            }
+        }
+    }
+    *full = still;
+    (filling, stopped)
+}
+
+/// Les seuils de remplissage, pour les pages (les jauges en orange, puis en rouge).
+pub fn thresholds(s: &AppState) -> Value {
+    let a = s.alerts.settings.load();
+    json!({ "warn": a.disk_warn, "critical": a.disk_critical, "stop": if a.stop_recordings { Some(a.disk_stop) } else { None } })
+}
+
+/// Dit à l'appli que son espace est plein, ou ne l'est plus (`POST <port><full>`, sans attendre).
+fn tell_full(s: &AppState, app: &crate::apps::Installed, d: &strata_core::manifest::StorageDecl, dir: &Path, full: bool, g: &Gauge) {
+    let Some(path) = d.full.clone() else { return };
+    if app.manifest.run.is_some() && !s.supervisor.running().contains(&app.manifest.id) {
+        return;
+    }
+    let url = format!("http://127.0.0.1:{}{path}", app.manifest.port);
+    let body = json!({ "space": d.id, "full": full, "dir": dir, "free": g.total.saturating_sub(g.used), "total": g.total });
+    let id = app.manifest.id.clone();
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).http_status_as_error(false).build().into();
+        match agent.post(&url).header("content-type", "application/json").send(body.to_string().as_bytes()) {
+            Ok(r) if r.status().is_success() => {}
+            Ok(r) => tracing::warn!("{id}: {url} answered HTTP {}", r.status().as_u16()),
+            Err(e) => tracing::warn!("{id}: {url}: {e}"),
+        }
+    });
 }
 
 /// L'écart du grandmaster quand il dépasse `limit` (ns) sur les 10 dernières secondes de
@@ -1168,6 +1373,133 @@ mod tests {
         s.alerts.purge_history(Some(h[0].end + 1)).unwrap();
         assert!(s.alerts.history().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un plugin à l'écoute de `POST /strata/storage/full` : ce qu'il reçoit.
+    fn listener() -> (u16, std::sync::mpsc::Receiver<Value>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = Vec::new();
+                let mut b = [0u8; 4096];
+                // L'en-tête, puis le corps (Content-Length).
+                let body = loop {
+                    let n = c.read(&mut b).unwrap_or(0);
+                    if n == 0 {
+                        break None;
+                    }
+                    buf.extend_from_slice(&b[..n]);
+                    let text = String::from_utf8_lossy(&buf).into_owned();
+                    let Some(i) = text.find("\r\n\r\n") else { continue };
+                    let len = text
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .unwrap_or(0);
+                    if buf.len() >= i + 4 + len {
+                        break Some((text[..i].lines().next().unwrap_or("").to_string(), buf[i + 4..i + 4 + len].to_vec()));
+                    }
+                };
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+                if let Some((line, body)) = body {
+                    let mut v: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    v["request"] = json!(line);
+                    let _ = tx.send(v);
+                }
+            }
+        });
+        (port, rx)
+    }
+
+    #[test]
+    fn a_filling_server_warns_then_stops_the_recordings_then_lets_them_go() {
+        let dir = std::env::temp_dir().join(format!("strata-full-{}", strata_core::new_id()));
+        let nas = dir.join("nas");
+        std::fs::create_dir_all(&nas).unwrap();
+        let (port, got) = listener();
+        let app = dir.join("apps").join("rec");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            app.join("strata-app.toml"),
+            format!(
+                "id = \"rec\"\nname = \"Rec\"\nversion = \"1.0.0\"\nport = {port}\n[requires]\ncore = \">=0.1\"\n\
+                 [[storage]]\nid = \"loops\"\nname = \"Boucles\"\nfull = \"/strata/storage/full\"\n"
+            ),
+        )
+        .unwrap();
+        let id = format!("t{}", strata_core::new_id());
+        std::fs::write(dir.join("storage.json"), json!([{ "id": id, "name": "NAS", "kind": "dir", "path": nas }]).to_string()).unwrap();
+        std::fs::write(
+            dir.join("app-config.json"),
+            json!({ "rec": { "storage": { "loops": { "place": format!("server:{id}"), "limitGb": 0 } } } }).to_string(),
+        )
+        .unwrap();
+        let s = AppState::new(dir.clone());
+        s.alerts.settings.store(Arc::new(AlertSettings {
+            enabled: true,
+            delay_secs: 5,
+            apps: false,
+            hardware: false,
+            clock: false,
+            restart: false,
+            ..AlertSettings::default()
+        }));
+        let total: u64 = 1 << 40;
+        let at = |pct: f64| {
+            crate::storehealth::put(crate::storehealth::Health {
+                id: id.clone(),
+                reachable: Some(true),
+                free: Some(total - (total as f64 * pct / 100.0) as u64),
+                total: Some(total),
+                at: 1,
+                error: None,
+            });
+            let out = round(&s);
+            let keys: Vec<String> = s.alerts.active().into_iter().map(|p| p.key).filter(|k| k.contains(id.as_str()) || k.starts_with("rec-stop:")).collect();
+            (out, keys)
+        };
+        let store = format!("store:{id}");
+        assert!(at(75.0).1.is_empty());
+        assert_eq!(at(85.0).1, [format!("full-warn:{store}")]);
+        let (_, keys) = at(92.0);
+        assert_eq!(keys, [format!("full-warn:{store}"), format!("full-critical:{store}")]);
+        assert_eq!(level_of(&keys[1], "system"), "error");
+        // Le seuil d'arrêt : l'appli est prévenue, l'alerte part aussitôt.
+        let (out, keys) = at(97.5);
+        assert!(keys.contains(&"rec-stop:rec:loops".to_string()));
+        assert!(out
+            .iter()
+            .any(|(l, k, t)| *l == "problem" && k == "rec-stop:rec:loops" && t.contains("Rec › Boucles : enregistrements arrêtés, disque plein")));
+        let v = got.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(v["request"], "POST /strata/storage/full HTTP/1.1");
+        assert_eq!((v["space"].as_str(), v["full"].as_bool()), (Some("loops"), Some(true)));
+        assert!(s.alerts.is_full("rec", "loops"));
+        // Une marge sous le seuil : toujours plein.
+        assert!(at(95.0).1.contains(&"rec-stop:rec:loops".to_string()));
+        // De la place : l'appli peut de nouveau y écrire, et c'est dit.
+        let (out, keys) = at(60.0);
+        assert!(keys.is_empty());
+        assert!(out.iter().any(|(l, k, _)| *l == "ok" && k == "rec-stop:rec:loops"));
+        let v = got.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(v["full"], json!(false));
+        assert!(!s.alerts.is_full("rec", "loops"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn thresholds_go_up() {
+        let mut a = AlertSettings::default();
+        assert_eq!((a.disk_warn, a.disk_critical, a.disk_stop, a.disk_stop_gb, a.stop_recordings), (80, 90, 97, 3, true));
+        a.disk_critical = 80;
+        assert!(a.check().is_err());
+        a.disk_critical = 95;
+        a.disk_stop = 95;
+        assert!(a.check().is_err(), "the stop above the critical threshold");
+        a.stop_recordings = false;
+        assert!(a.check().is_ok(), "no stop: not checked");
+        a.disk_warn = 0;
+        assert!(a.check().is_err());
     }
 
     #[test]

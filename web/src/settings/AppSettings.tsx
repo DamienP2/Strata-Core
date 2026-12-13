@@ -26,7 +26,7 @@ import { friendly } from '../errors';
 import type { ApiDecl, ControlDecl } from './AppControl';
 import { SendsCard } from './AppAccess';
 import { Tile } from './Bento';
-import { GB, LimitControl, NO_SPACE, SpaceFault, confirmMove, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
+import { GB, LimitControl, NO_SPACE, SpaceFault, confirmMove, fillTone, pct, placeOptions, room, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
 
 // ---------- Ce que le Core sait de l'appli ----------
 
@@ -85,6 +85,8 @@ export interface ConfView {
   spaces: SpaceView[];
   volumes: Volume[];
   servers: StorageServer[];
+  /** Les seuils de remplissage (Envoi des alertes). */
+  thresholds?: Thresholds;
   groups: { id: string; name: string }[];
   sources: { key: string; label: string; kind: string }[];
 }
@@ -471,14 +473,14 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
               key={decl.id}
               icon={<FolderLock size={15} />}
               title={<span title={decl.description || undefined}>{decl.name}</span>}
-              right={decl.local ? <span className="st-badge" title={t('{app} writes without a pause: a disk of this server', { app: appName })}>{t('Local disk')}</span> : undefined}
+              right={decl.local ? <span className="st-badge">{t('Writes without a pause')}</span> : undefined}
             >
               <div className="core-space-big">
                 <b>{sv.fault ? '—' : sv.bytes === null ? '…' : formatBytes(bytes)}</b>
                 <span>{limit > 0 ? t('of {total}', { total: formatBytes(limit) }) : t('without limit')}</span>
               </div>
               <div className="core-space-bar">
-                <i className={limit > 0 && bytes / limit >= 0.9 ? 'warn' : undefined} style={{ width: `${Math.max(pct(bytes, limit > 0 ? limit : sv.total), bytes > 0 ? 0.6 : 0)}%` }} />
+                <i className={sv.fault ? undefined : limit > 0 ? fillTone(bytes, limit, view.thresholds) : fillTone(sv.total - sv.free, sv.total, view.thresholds)} style={{ width: `${Math.max(pct(bytes, limit > 0 ? limit : sv.total), bytes > 0 ? 0.6 : 0)}%` }} />
               </div>
               {(sv.parts ?? []).length > 0 && (
                 <div className="core-space-kinds">
@@ -492,7 +494,7 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
               <div className="core-space-rows">
                 <span>{t('Place')}</span>
                 <div>
-                  <Dropdown value={sp.place} options={placeOptions(view.volumes, view.servers, decl.local, appName)} onChange={(v) => setSpace(decl.id, { place: v })} />
+                  <Dropdown value={sp.place} options={placeOptions(view.volumes, view.servers, decl.local)} onChange={(v) => setSpace(decl.id, { place: v })} />
                   {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app: appName })}</small>}
                   {!moved && <SpaceFault fault={sv.fault} />}
                 </div>

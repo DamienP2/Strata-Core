@@ -1,5 +1,6 @@
 //! La vitesse d'un serveur de stockage (Production › Serveurs de stockage) : un fichier temporaire
-//! écrit puis relu là-bas, puis effacé. Un dossier du serveur est mesuré en accès direct (O_DIRECT,
+//! écrit puis relu là-bas, puis effacé. Un dossier du serveur, ou un serveur monté par le Core (SMB,
+//! NFS), est mesuré par son dossier sur ce serveur, en accès direct (O_DIRECT,
 //! sinon une écriture synchronisée et le cache vidé avant de relire), chaque sens borné dans le
 //! temps : la vitesse est celle de ce qui a passé. Les autres protocoles envoient puis rapatrient
 //! le fichier par leur outil, chaque sens borné aussi.
@@ -57,6 +58,24 @@ pub struct Speed {
     pub at: u64,
     /// Sans passer par le cache (accès direct).
     pub direct: bool,
+    /// Le dossier de ce serveur où il a été mesuré (un dossier du serveur, un montage) ; vide :
+    /// par le protocole (un envoi puis un rapatriement).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub path: String,
+}
+
+/// Un espace qui écrit sans pause (`local`) va sur ce serveur si son débit d'écriture, mesuré par
+/// son dossier sur ce serveur, atteint `need` (Mo/s).
+pub fn enough(t: &Target, speed: Option<&Speed>, need: f64) -> Result<(), String> {
+    let dir = t.local_dir().ok_or_else(|| format!("{}: not mounted on this server", t.name))?;
+    let measured = speed.filter(|s| Path::new(&s.path) == dir || (s.path.is_empty() && t.kind == "dir"));
+    let Some(sp) = measured else {
+        return Err(format!("{}: write speed not measured (Speed, in Storage servers)", t.name));
+    };
+    if sp.write < need {
+        return Err(format!("{}: {} MB/s written, {} MB/s needed", t.name, sp.write.round(), need.round()));
+    }
+    Ok(())
 }
 
 fn path_of(data_dir: &Path) -> PathBuf {
@@ -242,7 +261,7 @@ pub fn local(dir: &Path, want: u64, limit: Duration) -> Result<Speed, String> {
         read += n as u64;
     }
     let read_rate = rate(read, started.elapsed());
-    Ok(Speed { write, read: read_rate, bytes: written, at: now_ms() as u64, direct })
+    Ok(Speed { write, read: read_rate, bytes: written, at: now_ms() as u64, direct, path: dir.display().to_string() })
 }
 
 /// Un serveur distant : le fichier fait ici, envoyé, rapatrié (jeté en arrivant), puis effacé là-bas.
@@ -287,7 +306,7 @@ async fn remote(t: &Target, data_dir: &Path) -> Result<Speed, String> {
     match got {
         Err(_) => Err("the server is too slow: not read in two minutes".into()),
         Ok(Err(e)) => Err(e),
-        Ok(Ok(())) => Ok(Speed { write, read, bytes: size, at: now_ms() as u64, direct: false }),
+        Ok(Ok(())) => Ok(Speed { write, read, bytes: size, at: now_ms() as u64, direct: false, path: String::new() }),
     }
 }
 
@@ -295,8 +314,9 @@ async fn remote(t: &Target, data_dir: &Path) -> Result<Speed, String> {
 pub async fn run(s: &Shared, id: &str) -> Result<Speed, String> {
     let t = storage::find(&s.data_dir, id).ok_or("no such storage server")?;
     let _busy = Busy::take(id).ok_or("a test is already under way on this server")?;
-    let speed = if t.kind == "dir" {
-        let dir = PathBuf::from(&t.path);
+    // Un dossier de ce serveur (un dossier du serveur, un partage monté) : par ce dossier, comme
+    // l'écrira un espace d'appli.
+    let speed = if let Some(dir) = t.local_dir().filter(|_| t.kind == "dir" || storage::mount_fault(&t).is_none()) {
         storage::mounted(&t)?;
         tokio::task::spawn_blocking(move || local(&dir, SIZE, LOCAL_LIMIT)).await.map_err(|e| e.to_string())??
     } else {
@@ -332,6 +352,24 @@ mod tests {
         assert_eq!(size_for(SIZE, Some(1 << 30)), Some(256 << 20));
         assert_eq!(size_for(SIZE, Some(100 << 20)), None);
         assert_eq!(rate(100_000_000, Duration::from_secs(2)), 50.0);
+    }
+
+    #[test]
+    fn a_local_space_needs_a_measured_write_speed() {
+        let nas =
+            Target { id: "ab12".into(), name: "NAS".into(), kind: "nfs".into(), host: "nas".into(), path: "/v".into(), mount: true, ..Default::default() };
+        let at = |path: &str, write: f64| Speed { write, read: write, bytes: 1, at: 1, direct: true, path: path.into() };
+        assert!(enough(&nas, None, 100.0).unwrap_err().contains("not measured"));
+        // Mesuré par le protocole, ou ailleurs : pas ce qu'écrira l'espace.
+        assert!(enough(&nas, Some(&at("", 900.0)), 100.0).is_err());
+        assert!(enough(&nas, Some(&at("/mnt/strata/ab12", 80.0)), 100.0).unwrap_err().contains("80 MB/s written, 100 MB/s needed"));
+        assert!(enough(&nas, Some(&at("/mnt/strata/ab12", 450.0)), 100.0).is_ok());
+        // Un dossier du serveur mesuré avant que le chemin soit gardé.
+        let dir = Target { name: "D".into(), kind: "dir".into(), path: "/mnt/nas".into(), ..Default::default() };
+        assert!(enough(&dir, Some(&at("", 300.0)), 100.0).is_ok());
+        // SFTP : jamais.
+        let sftp = Target { name: "S".into(), kind: "sftp".into(), host: "h".into(), ..Default::default() };
+        assert!(enough(&sftp, Some(&at("", 900.0)), 1.0).is_err());
     }
 
     #[test]

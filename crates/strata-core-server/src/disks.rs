@@ -29,7 +29,9 @@ use crate::{
 /// Les systèmes de fichiers qui tiennent des données (pas /proc, tmpfs, squashfs, overlay…).
 const DATA_FS: &[&str] = &["ext4", "ext3", "ext2", "xfs", "btrfs", "zfs", "f2fs", "jfs", "nfs", "nfs4", "cifs", "smb3", "fuseblk", "exfat", "ntfs3", "vfat"];
 /// Des points de montage qui ne sont jamais une place pour des données.
-const SKIP: &[&str] = &["/boot", "/snap", "/proc", "/sys", "/dev", "/run", "/var/lib/docker", "/var/snap", "/tmp"];
+/// Les serveurs de stockage montés par le Core (`/mnt/strata`) sont des serveurs, pas des volumes :
+/// leur place est lue par `storehealth`, sans figer une page sur un partage qui ne répond plus.
+const SKIP: &[&str] = &["/boot", "/snap", "/proc", "/sys", "/dev", "/run", "/var/lib/docker", "/var/snap", "/tmp", "/mnt/strata"];
 /// Le moins qui vaille d'étendre un volume.
 const MIN_GROW: u64 = 1 << 30;
 
@@ -292,6 +294,7 @@ fn view(s: &Shared) -> Value {
     json!({
         "disks": disks, "spaces": spaces, "storage": crate::appconf::all_storage(s), "volumes": volumes, "servers": servers,
         "canExtend": Path::new("/etc/systemd/system/strata-disks.service").exists(),
+        "thresholds": crate::alerts::thresholds(s),
     })
 }
 

@@ -52,6 +52,12 @@ pub fn of(id: &str) -> Health {
     g.as_ref().and_then(|m| m.get(id).cloned()).unwrap_or_else(|| Health { id: id.to_string(), ..Health::default() })
 }
 
+/// Une mesure posée à la main (essais).
+#[cfg(test)]
+pub(crate) fn put(h: Health) {
+    HEALTH.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(h.id.clone(), h);
+}
+
 fn keep(all: Vec<Health>) {
     let mut g = HEALTH.lock().unwrap_or_else(|e| e.into_inner());
     *g = Some(all.into_iter().map(|h| (h.id.clone(), h)).collect());
@@ -87,6 +93,8 @@ pub fn start(s: &Shared) {
     let s = s.clone();
     tokio::spawn(async move {
         loop {
+            // Un montage voulu qui manque (NAS éteint, réseau coupé) : redemandé.
+            crate::mounts::keep_up(&s);
             measure(&s).await;
             tokio::time::sleep(EVERY).await;
         }

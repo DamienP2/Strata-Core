@@ -56,6 +56,10 @@ enum Cmd {
     FoldersUnit,
     /// Crée le dossier d'une appli sur un volume de données (lancé en root par strata-folders.service).
     FoldersSetup,
+    /// Le service strata-mounts (posé par l'installateur).
+    MountsUnit,
+    /// Monte les serveurs de stockage SMB et NFS (lancé en root par strata-mounts.service).
+    MountsSetup,
     /// Le service strata-sysupdate (posé par l'installateur).
     SysupdateUnit,
     /// Met à jour le pilote NVIDIA et le noyau, ou redémarre (lancé en root par strata-sysupdate.service).
@@ -120,6 +124,11 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Cmd::FoldersSetup) => strata_core_server::appconf::folders_setup().map_err(|e| anyhow::anyhow!(e)),
+        Some(Cmd::MountsUnit) => {
+            print!("{}", strata_core_server::mounts::UNIT);
+            Ok(())
+        }
+        Some(Cmd::MountsSetup) => strata_core_server::mounts::setup().map_err(|e| anyhow::anyhow!(e)),
         Some(Cmd::SysupdateUnit) => {
             print!("{}", strata_core_server::sysupdate::UNIT);
             Ok(())

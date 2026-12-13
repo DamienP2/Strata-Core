@@ -362,7 +362,8 @@ fn core_unit() -> String {
     format!(
         "[Unit]\n\
          Description=Strata Core\n\
-         After=network-online.target\n\
+         # Les serveurs de stockage montés (remote-fs) d'abord : les espaces des plugins y sont.\n\
+         After=network-online.target remote-fs.target\n\
          Wants=network-online.target\n\
          \n\
          [Service]\n\
@@ -400,7 +401,8 @@ fn core_unit() -> String {
 const POLKIT_RULE: &str = "// Strata Core : le compte du service relance chrony et ptp4l (Matériel › Horloge), et\n\
 // strata-media (hugepages et ports DPDK du ST 2110), strata-net (adresses IP, Matériel › Réseau),\n\
 // strata-disks (agrandir un volume de données, Ce serveur › Disques), strata-folders (les dossiers\n\
-// des applis sur un volume de données) ; et démarre strata-sysupdate (pilote NVIDIA et noyau mis à\n\
+// des applis sur un volume de données), strata-mounts (monter les serveurs de stockage SMB et NFS) ;\n\
+// et démarre strata-sysupdate (pilote NVIDIA et noyau mis à\n\
 // jour ensemble, puis redémarrage ; fichiers du système d'une nouvelle version du Core : Réglages ›\n\
 // Mises à jour), sans pouvoir l'arrêter en route.\n\
 polkit.addRule(function (action, subject) {\n\
@@ -411,7 +413,7 @@ polkit.addRule(function (action, subject) {\n\
     if (ok && (unit == \"chrony.service\" || unit == \"strata-ptp4l.service\" || unit == \"strata-phc2sys.service\" ||\n\
         unit == \"strata-media.service\" ||\n\
         unit == \"strata-net.service\" || unit == \"strata-net-revert.timer\" || unit == \"strata-net-revert.service\" ||\n\
-        unit == \"strata-disks.service\" || unit == \"strata-folders.service\")) return polkit.Result.YES;\n\
+        unit == \"strata-disks.service\" || unit == \"strata-folders.service\" || unit == \"strata-mounts.service\")) return polkit.Result.YES;\n\
     if (verb == \"start\" && unit == \"strata-sysupdate.service\") return polkit.Result.YES;\n\
   }\n\
 });\n";
@@ -429,10 +431,25 @@ const MTL_PKGS: [&str; 5] = ["libnuma1", "libjson-c5", "libxdp1", "libbpf1", "li
 /// Les paquets du système dont le Core a besoin : l'heure (chrony, ptp4l), ethtool, polkit,
 /// ffmpeg (les flux réseau) et ce qu'il faut à MTL (ST 2110).
 fn system_pkgs(ndi: bool) -> Vec<String> {
-    // smbclient, curl et ssh-keyscan : les serveurs de stockage (SMB, FTP, WebDAV, SFTP).
+    // smbclient, curl et ssh-keyscan : les serveurs de stockage (SMB, FTP, WebDAV, SFTP) ;
+    // cifs-utils et nfs-common : ceux que le Core monte (SMB, NFS).
     // nodejs : le moteur JavaScript que yt-dlp demande pour YouTube.
     // cloud-guest-utils (growpart) et lvm2 : agrandir un volume de données (Ce serveur › Disques).
-    let mut pkgs = vec!["chrony", "linuxptp", "ethtool", "polkitd", "ffmpeg", "smbclient", "curl", "openssh-client", "nodejs", "cloud-guest-utils", "lvm2"];
+    let mut pkgs = vec![
+        "chrony",
+        "linuxptp",
+        "ethtool",
+        "polkitd",
+        "ffmpeg",
+        "smbclient",
+        "cifs-utils",
+        "nfs-common",
+        "curl",
+        "openssh-client",
+        "nodejs",
+        "cloud-guest-utils",
+        "lvm2",
+    ];
     pkgs.extend(MTL_PKGS);
     if ndi {
         pkgs.push("avahi-daemon");
@@ -482,6 +499,22 @@ fn system_packages(ctx: &Ctx, pkgs: &[String], say: &dyn Fn(String)) -> Result<S
         }
     }
     Ok(pkgs.join(", "))
+}
+
+/// Les outils de montage des serveurs de stockage (SMB : `mount.cifs`, NFS : `mount.nfs`), s'ils
+/// manquent : un serveur installé avant que le Core les monte lui-même.
+fn mount_packages(ctx: &Ctx, say: &dyn Fn(String)) -> Result<String, String> {
+    let has = |bin: &str| ["/sbin", "/usr/sbin"].iter().any(|d| ctx.p(&format!("{d}/{bin}")).exists());
+    let missing: Vec<&str> = [("mount.cifs", "cifs-utils"), ("mount.nfs", "nfs-common")].into_iter().filter(|(b, _)| !has(b)).map(|(_, p)| p).collect();
+    if missing.is_empty() || ctx.dry() {
+        return Ok("déjà là".into());
+    }
+    say("mise à jour de la liste des paquets…".into());
+    ctx.run("apt-get", &apt(&["update", "-q"]))?;
+    let mut args = apt(&["install", "-y", "-q"]);
+    args.extend(missing.iter().copied());
+    ctx.run_live("apt-get", &args, say)?;
+    Ok(missing.join(", "))
 }
 
 /// yt-dlp (les directs YouTube du Core) : le programme autonome dans le dossier de données, que le
@@ -660,6 +693,11 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     let folders = ctx.core_plain(&["folders-unit"]).unwrap_or_default();
     if !folders.trim().is_empty() {
         ctx.write(paths::FOLDERS_UNIT, &folders, 0o644)?;
+    }
+    // Monter les serveurs de stockage SMB et NFS (un Core plus ancien n'a pas ce service).
+    let mounts = ctx.core_plain(&["mounts-unit"]).unwrap_or_default();
+    if !mounts.trim().is_empty() {
+        ctx.write(paths::MOUNTS_UNIT, &mounts, 0o644)?;
     }
     // Le pilote NVIDIA et le noyau mis à jour depuis le Core (un Core plus ancien n'a pas ce service).
     let sysupdate = ctx.core_plain(&["sysupdate-unit"]).unwrap_or_default();
@@ -1153,6 +1191,8 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
         Action::SystemFiles => {
             let p = plan.clone();
             v.push(step("Fichiers du système", false, move |ctx, say| release_system_files(ctx, &p, say)));
+            // Un Core plus récent monte lui-même les serveurs de stockage SMB et NFS.
+            v.push(step("Montage des serveurs de stockage", true, |ctx, say| mount_packages(ctx, say)));
         }
         Action::Uninstall { purge } => {
             v.push(step("Arrêt du service", false, |ctx, _| {
@@ -1190,6 +1230,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     paths::NET_UNIT,
                     paths::DISKS_UNIT,
                     paths::FOLDERS_UNIT,
+                    paths::MOUNTS_UNIT,
                     paths::SYSUPDATE_UNIT,
                     paths::SYSUPDATE_OUTCOME,
                     paths::SYSUPDATE_LOG,
@@ -1203,6 +1244,18 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 ] {
                     let _ = std::fs::remove_file(ctx.p(f));
                 }
+                // Les serveurs de stockage montés par le Core : démontés, leurs unités et leurs
+                // identifiants retirés (les fichiers restent sur les serveurs).
+                if let Ok(d) = std::fs::read_dir(ctx.p("/etc/systemd/system")) {
+                    for e in d.flatten() {
+                        let name = e.file_name().to_string_lossy().into_owned();
+                        if name.starts_with("mnt-strata-") && name.ends_with(".mount") {
+                            let _ = ctx.run("systemctl", &["disable", "--now", &name]);
+                            let _ = std::fs::remove_file(e.path());
+                        }
+                    }
+                }
+                let _ = std::fs::remove_dir_all(ctx.p(paths::MOUNTS_CREDS));
                 // Le RDMA d'Intel de nouveau permis (au prochain démarrage).
                 if std::fs::remove_file(ctx.p(paths::NO_IRDMA)).is_ok() {
                     let _ = ctx.run("update-initramfs", &["-u"]);
@@ -1420,7 +1473,8 @@ mod tests {
         let run = |version: &str, package: &Path| {
             let plan = Plan { action: Action::SystemFiles, version: Some(version.into()), package: Some(package.to_path_buf()), ..Plan::default() };
             let list = steps(&plan);
-            assert_eq!(list.len(), 1);
+            assert_eq!(list.len(), 2);
+            assert_eq!(list[1].label, "Montage des serveurs de stockage");
             (list[0].run)(&ctx, &|_| {})
         };
         run("9.9.9", &archive).unwrap();

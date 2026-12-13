@@ -892,6 +892,8 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sto-bar { display: flex; height: 18px; border-radius: 6px; background: var(--panel-3); overflow: hidden; gap: 2px; }
 .core-sto-bar i { display: block; height: 100%; min-width: 0; }
 .core-sto-bar i.others { background: var(--text-3); opacity: 0.55; }
+.core-sto-bar.warn i.others { background: var(--warn); opacity: 0.8; }
+.core-sto-bar.bad i.others { background: var(--t-red); opacity: 0.8; }
 .core-sto-bar i.res { opacity: 0.35; }
 .core-sto-leg { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--text-2); }
 .core-sto-leg > span { display: inline-flex; align-items: center; gap: 7px; }
@@ -918,6 +920,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sto-use .core-space-bar { display: block; height: 8px; border-radius: 4px; }
 .core-sto-use > span:last-child { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .core-space-bar > i.warn { background: var(--warn); }
+.core-space-bar > i.bad { background: var(--t-red); }
 /* Réglages › un plugin › Stockage : une carte par espace, sur toute la largeur. */
 .core-spaces { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .core-spaces .core-tile-body { gap: 14px; padding-top: 16px; }
