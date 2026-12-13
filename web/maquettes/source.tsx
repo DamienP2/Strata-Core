@@ -3,7 +3,7 @@
 // Construite par docs/maquettes/build-source-app.mjs en un seul fichier : docs/maquettes/source.html.
 import { StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeftRight, Cable, Copy, FileText, FileUp, Globe, Plus, Radio, Rainbow, RefreshCw, Waves } from 'lucide-react';
+import { ArrowLeftRight, Cable, Copy, FileText, FileUp, Globe, ImagePlus, Plus, Radio, Rainbow, RefreshCw, Waves } from 'lucide-react';
 import '@strata/ui/styles.css';
 import '../src/core.css';
 import { DialogHost, Dropdown, Field, FieldGrid, Modal, NavItem, NavSection, Segmented, SidePage, Switch, Toasts, TopBar, Vu, addTranslations, confirmDialog, installEscape, installTooltips, setLang, setTheme } from '@strata/ui';
@@ -243,14 +243,11 @@ function SourceWindow({ src, onClose, onSave, onDelete }: { src: Src; onClose: (
   const format = mire ? (p.format as string) : d.state.split(' · ')[0];
   return (
     <Modal
-      wide={d.kind !== 'sdi'}
+      wide
       title={
         <span className="core-fm-head">
-          <label className="mq-logo" title="Logo">
-            <SourceLogo s={{ label: shown(d), logo: d.logo }} size={34} />
-            <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => pick(e.target.files?.[0])} />
-          </label>
-          <input className="mq-label" value={d.label} placeholder={d.name} aria-label="Libellé" onChange={(e) => setD({ ...d, label: e.target.value })} />
+          <SourceLogo s={{ label: shown(d), logo: d.logo }} size={30} />
+          <span className="core-fm-name">{shown(d)}</span>
           <span className="core-so-tag">{tag(d)}</span>
           <BandState tone={d.on ? d.tone : undefined}>{d.on ? d.state : 'Coupée'}</BandState>
           <span className="core-grow" />
@@ -270,11 +267,6 @@ function SourceWindow({ src, onClose, onSave, onDelete }: { src: Src; onClose: (
               Supprimer
             </button>
           )}
-          {d.logo && (
-            <button type="button" className="st-btn ghost" onClick={() => setD({ ...d, logo: '' })}>
-              Retirer le logo
-            </button>
-          )}
           <span className="core-grow" />
           <button type="button" className="st-btn" onClick={onClose}>
             Annuler
@@ -285,7 +277,7 @@ function SourceWindow({ src, onClose, onSave, onDelete }: { src: Src; onClose: (
         </>
       }
     >
-      <div className={d.kind === 'sdi' ? 'core-fm mq-solo' : 'core-fm'}>
+      <div className="core-fm">
         <div className="core-fm-left">
           <div className="core-fm-media">
             <div className="core-input-pic">
@@ -302,7 +294,29 @@ function SourceWindow({ src, onClose, onSave, onDelete }: { src: Src; onClose: (
             </FlowLine>
           ))}
         </div>
-        {d.kind !== 'sdi' && <div className="core-fm-right mq-params">{params(d, set)}</div>}
+        <div className="core-fm-right mq-params">
+          <FieldGrid two>
+            <Field label="Libellé">
+              <input value={d.label} placeholder={d.name} onChange={(e) => setD({ ...d, label: e.target.value })} />
+            </Field>
+            <Field group label="Logo">
+              <div className="st-row core-src-logo-pick">
+                <SourceLogo s={{ label: shown(d), logo: d.logo }} size={32} />
+                <label className="st-btn small">
+                  <ImagePlus size={14} /> {d.logo ? 'Changer…' : 'Choisir…'}
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => pick(e.target.files?.[0])} />
+                </label>
+                {d.logo && (
+                  <button type="button" className="st-btn small ghost" onClick={() => setD({ ...d, logo: '' })}>
+                    Retirer
+                  </button>
+                )}
+              </div>
+            </Field>
+          </FieldGrid>
+          {d.kind !== 'sdi' && <div className="mq-sep" />}
+          {params(d, set)}
+        </div>
       </div>
     </Modal>
   );
@@ -489,7 +503,7 @@ function params(d: Src, set: (k: string, v: string | boolean) => void): ReactNod
     case 'mire':
       return (
         <>
-          <h3 className="core-src-h mq-first">Image</h3>
+          <h3 className="core-src-h">Image</h3>
           <FieldGrid two>
             <Field group label="Motif">
               <Dropdown value={v('pattern')} options={opts(PATTERNS)} onChange={(x) => set('pattern', x)} />

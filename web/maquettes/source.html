@@ -6,16 +6,11 @@
     <title>Fenêtre source</title>
     <style>
       /* Ce que la maquette ajoute au CSS du Core. */
-      .mq-logo { position: relative; display: grid; cursor: pointer; border-radius: 7px; flex: none; }
-      .mq-logo::after { content: ''; position: absolute; inset: 0; border-radius: 7px; background: rgba(0, 0, 0, .45) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20h9'/%3E%3Cpath d='M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z'/%3E%3C/svg%3E") center no-repeat; opacity: 0; transition: opacity .12s; }
-      .mq-logo:hover::after { opacity: 1; }
-      .mq-label { flex: 1 1 0; min-width: 60px; font-size: 16px; font-weight: 600; background: none; border: 1px solid transparent; padding: 3px 6px; margin-left: -4px; }
-      .mq-label:hover { border-color: var(--line); }
-      .mq-label:focus { border-color: var(--line-2); background: var(--panel-3); }
       .core-fm-head .core-so-tag { flex: none; }
       .mq-params { gap: 4px; }
       .mq-params > .st-grid + .core-src-h, .mq-params > .st-grid + .core-fm-t { margin-top: 14px; }
-      .mq-params .core-src-h.mq-first { margin-top: 0; }
+      .mq-sep { height: 1px; background: var(--line); margin: 16px 0 12px; }
+      .mq-sep + .core-src-h { margin-top: 0; }
       .mq-params .st-field input { width: 100%; box-sizing: border-box; }
       .mq-full { grid-column: 1 / -1; }
       .mq-copy { display: flex; gap: 6px; }
@@ -23,10 +18,7 @@
       .mq-sws { display: flex; gap: 18px; flex-wrap: wrap; min-height: var(--h-control); align-items: center; }
       .mq-ess input { width: 100%; box-sizing: border-box; font-size: 12px; padding: 4px 6px; }
       .mq-ess td { vertical-align: middle; }
-      .core-fm.mq-solo { grid-template-columns: minmax(0, 1fr); }
       .st-modal > header h2 { min-width: 0; }
-      .st-modal:not(.wide):has(.mq-solo) { width: min(640px, 100%); }
-      .mq-label::placeholder { color: var(--text-2); }
       .mq-bandname { display: inline-flex; align-items: center; gap: 8px; }
       .core-band-pic .core-input-pic { width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; }
       input[type='color'] { height: var(--h-control); padding: 2px; width: 100%; }
