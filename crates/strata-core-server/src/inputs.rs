@@ -115,12 +115,14 @@ fn fetch(a: &Installed, path: &str, who: &Who) -> Option<Vec<Input>> {
     Some(l)
 }
 
+type Last = Option<(std::time::Instant, std::path::PathBuf, Vec<(String, Input)>)>;
+/// La dernière lecture de `taken`, oubliée quand une entrée change (`set`).
+static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
+
 /// Les entrées de tous les plugins qui en déclarent (`[inputs]`), tournent et répondent :
 /// (plugin, entrée). Pour Flux › Gestion des flux (qui s'en sert) : lues chez eux tous en même
-/// temps, au plus une fois toutes les 5 s.
+/// temps, au plus une fois toutes les 5 s (aussitôt après un changement fait ici).
 pub fn taken(s: &AppState, who: &Who) -> Vec<(String, Input)> {
-    type Last = Option<(std::time::Instant, std::path::PathBuf, Vec<(String, Input)>)>;
-    static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
     if let Some((at, dir, v)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if at.elapsed() < Duration::from_secs(5) && *dir == s.data_dir {
             return v.clone();
@@ -202,6 +204,7 @@ fn set(s: &AppState, app: &str, input: &str, who: &Who, b: Put) -> Result<(), (S
             refusal(&res.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default()),
         ));
     }
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(())
 }
 

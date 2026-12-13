@@ -508,7 +508,7 @@ function NewNdiSource({ seen, onClose }: { seen: string[]; onClose: () => void }
 }
 
 /** Une destination NDI : son nom NDI et ses groupes ; ce qui l'alimente se choisit dans sa fenêtre. */
-function NewNdiOutput({ taken, onClose }: { taken: string[]; onClose: () => void }) {
+export function NewNdiOutput({ taken, onClose }: { taken: string[]; onClose: () => void }) {
   const [name, setName] = useState('');
   const [groups, setGroups] = useState('');
   const saving = useHw((x) => x.saving);

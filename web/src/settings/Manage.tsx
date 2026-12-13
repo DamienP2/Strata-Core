@@ -3,14 +3,17 @@
 // - Sorties : la page Sorties d'avant, d'un type (Outputs.tsx) : ce qui sort, si elle envoie, le
 //   plugin et son canal (lecture seule), ou la source routée ; une sortie libre prend une source ou
 //   un canal d'un plugin ; × la libère.
+//   « Nouveau flux » en crée une du type ouvert (2110, NDI, IP) ; la corbeille la supprime.
 // - Entrées : leur état (signal, format) et qui s'en sert (`/api/sources/inputs`) : les entrées des
-//   plugins qui l'ont prise (lecture seule : elles se choisissent dans l'onglet Flux du plugin), les
-//   plugins qui la lisent, les sorties qui l'envoient ; « + » l'envoie vers une sortie libre.
+//   plugins qui l'ont prise (elles se choisissent dans l'onglet Flux du plugin ; × la retire, confirmé
+//   quand le plugin s'en sert, rien quand elle est verrouillée), les plugins qui la lisent (le quota :
+//   rien à retirer), les sorties qui l'envoient (× la coupe) ; « + » l'envoie vers une sortie libre.
 // Les adresses : manage.ts.
 import { useEffect } from 'react';
-import { ArrowLeftRight, MonitorUp, Plus } from 'lucide-react';
-import { Empty, t, tc, toast } from '@strata/ui';
-import { api } from '../api';
+import type { ReactNode } from 'react';
+import { ArrowLeftRight, MonitorUp, Plus, X } from 'lucide-react';
+import { Empty, confirmDialog, t, tc, toast } from '@strata/ui';
+import { api, ApiError } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
 import { remember } from '../remember';
@@ -19,7 +22,7 @@ import { navigate } from '../router';
 import { PageHero } from './PageHero';
 import { KIND_LABEL, PluginIcon, loadDests, useDests, useDestsPoll, type DestInfo } from './hardware/Dest';
 import { Preview } from './hardware/Inputs';
-import { OutputsList, SourceMenu, type Pick } from './Outputs';
+import { AddOutput, OutputsList, SourceMenu, type Pick } from './Outputs';
 import { KINDS, destKindOf, kindOfDest, managePath, type ManageKind, type Side } from './manage';
 
 /** Une entrée du serveur, comme `/api/sources/inputs` la donne. */
@@ -37,7 +40,16 @@ interface InputInfo {
   preview: string;
   /** Ce qu'une sortie envoie pour l'envoyer ; absent : pas vers une sortie. */
   feed: string | null;
-  usage: { inputs: { plugin: string; id: string; name: string }[]; readers: string[]; outputs: string[] };
+  usage: { inputs: PluginInput[]; readers: string[]; outputs: string[] };
+}
+
+/** Une entrée d'un plugin qui a pris l'entrée : `busy`, il s'en sert ; `locked`, elle ne change pas. */
+interface PluginInput {
+  plugin: string;
+  id: string;
+  name: string;
+  busy: boolean;
+  locked: boolean;
 }
 
 interface InputsView {
@@ -71,6 +83,7 @@ export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKi
         ]}
         value={side}
         onTab={(v) => navigate(managePath(v as Side, kinds(v as Side).includes(kind) ? kind : kinds(v as Side)[0]))}
+        actions={side === 'out' ? <AddOutput kind={destKindOf(kind) as DestInfo['kind']} /> : undefined}
       />
       {side === 'out' ? (
         <OutputsList kind={destKindOf(kind) as DestInfo['kind']} />
@@ -127,12 +140,49 @@ function InputsTable({ rows, view, dests, onChanged }: { rows: InputInfo[]; view
     [...free]
       .sort((a, b) => KINDS.out.indexOf(kindOfDest(a.kind)) - KINDS.out.indexOf(kindOfDest(b.kind)) || a.name.localeCompare(b.name))
       .map((d) => ({ key: d.id, label: d.name, group: KIND_LABEL[d.kind] ?? d.kind, run: () => void send(d, i.feed!) }));
+  /** Retire la source d'une entrée d'un plugin ; il s'en sert (`busy`, ou il répond 409) : confirmé. */
+  const unTake = async (x: PluginInput) => {
+    const name = `${pluginName(x.plugin)} · ${x.name}`;
+    const ask = () => confirmDialog({ title: t('Remove {name}?', { name }), message: t('Taken now'), confirm: t('Remove'), danger: true });
+    const put = (force: boolean) => api('PUT', `/api/apps/${encodeURIComponent(x.plugin)}/inputs/${encodeURIComponent(x.id)}`, { source: '', force });
+    try {
+      if (x.busy) {
+        if (await ask()) await put(true);
+      } else {
+        await put(false).catch(async (e) => {
+          if (!(e instanceof ApiError && e.status === 409)) throw e;
+          if (await ask()) await put(true);
+        });
+      }
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+    onChanged();
+  };
+  /** Coupe une sortie qui l'envoie (comme « Couper » dans Sorties). */
+  const cut = async (d: DestInfo) => {
+    if (!(await confirmDialog({ title: t('Cut {name}?', { name: d.name }), confirm: t('Cut it'), danger: true }))) return;
+    await send(d, '');
+  };
   const toPlugin = (id: string) => `/reglages/applis/${encodeURIComponent(id)}/flux`;
-  const link = (id: string, text: string) => (
-    <a key={text} className="core-gf-chip" href={toPlugin(id)} onClick={(e) => (e.preventDefault(), navigate(toPlugin(id)))}>
+  /** Une pastille : un lien, et sa croix (`onRemove`). */
+  const chip = (key: string, href: string, body: ReactNode, onRemove?: () => void, removeLabel?: string) => (
+    <span key={key} className={`core-gf-chip${onRemove ? ' x' : ''}`}>
+      <a href={href} onClick={(e) => (e.preventDefault(), navigate(href))}>
+        {body}
+      </a>
+      {onRemove && (
+        <button type="button" className="core-gf-x" title={removeLabel} aria-label={removeLabel} onClick={onRemove}>
+          <X size={12} />
+        </button>
+      )}
+    </span>
+  );
+  const plug = (id: string, text: string) => (
+    <>
       <PluginIcon icon={plugin(id)?.icon} size={12} />
       {text}
-    </a>
+    </>
   );
   if (!rows.length)
     return (
@@ -175,15 +225,21 @@ function InputsTable({ rows, view, dests, onChanged }: { rows: InputInfo[]; view
                   </td>
                   <td className="use">
                     <div className="core-gf-use">
-                      {u.inputs.map((x) => link(x.plugin, `${pluginName(x.plugin)} · ${x.name}`))}
-                      {u.readers.map((p) => link(p, pluginName(p)))}
-                      {outs.map((d) => (
-                        <a key={d.id} className="core-gf-chip" href={managePath('out', kindOfDest(d.kind))} onClick={(e) => (e.preventDefault(), navigate(managePath('out', kindOfDest(d.kind))))}>
-                          <MonitorUp size={12} />
-                          {d.name}
-                          <small>{KIND_LABEL[d.kind]}</small>
-                        </a>
-                      ))}
+                      {u.inputs.map((x) => chip(`i:${x.plugin}:${x.id}`, toPlugin(x.plugin), plug(x.plugin, `${pluginName(x.plugin)} · ${x.name}`), x.locked ? undefined : () => void unTake(x), t('Remove')))}
+                      {u.readers.map((p) => chip(`r:${p}`, toPlugin(p), plug(p, pluginName(p))))}
+                      {outs.map((d) =>
+                        chip(
+                          `o:${d.id}`,
+                          managePath('out', kindOfDest(d.kind)),
+                          <>
+                            <MonitorUp size={12} />
+                            {d.name}
+                            <small>{KIND_LABEL[d.kind]}</small>
+                          </>,
+                          () => void cut(d),
+                          t('Cut'),
+                        ),
+                      )}
                       {!u.inputs.length && !u.readers.length && !outs.length && <span className="core-gf-none">—</span>}
                       {canSend && <SourceMenu label={<Plus size={13} />} title={t('Send to an output')} free picks={picks(i)} placeholder={t('Output')} className="core-gf-add" />}
                     </div>

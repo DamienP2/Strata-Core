@@ -1575,7 +1575,7 @@ async function readSdpText(text: string): Promise<ReadEss> {
 
 /** Un nouveau sender (une vidéo, deux sons, une ANC qu'on allume ou non) ou receiver (décrit par
  * des SDP, ou à la main). */
-function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; onClose: () => void }) {
+export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; onClose: () => void }) {
   const input = dir === 'input';
   const media2 = !!draft.network.media2;
   const [name, setName] = useState('');

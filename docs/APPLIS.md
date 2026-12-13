@@ -1125,6 +1125,9 @@ Dans **Réglages › l'appli › Flux**, une ligne par entrée et sa source parm
 (actives, reçues, sauf celles que l'appli écrit elle-même ; par type, avec une recherche) ;
 enregistré aussitôt, relu toutes les 2 s : un changement fait dans l'appli s'y voit, et l'appli
 voit celui fait dans le Core comme le sien (elle l'applique par le même chemin que ses pages).
+Dans **Flux › Gestion des flux › Entrées**, chaque entrée est une pastille sur la source qu'elle a
+prise : × la retire (`"source": ""`), demandé d'abord quand elle est `busy` (ou que l'appli répond
+409), puis envoyé avec `force: true` ; pas de × quand elle est `locked`.
 
 ```
 GET /api/apps/<id>/inputs            (administrateur)

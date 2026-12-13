@@ -6,9 +6,11 @@
 // - libre : le menu y route une source, ou la donne à un canal d'un plugin (la même affectation
 //   que Réglages › le plugin › Flux : `/api/apps/<id>/outputs`).
 // Chaque choix s'applique aussitôt ; les autres pages le voient par les révisions (`outputs`).
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+// « Nouveau flux » (`AddOutput`, en haut de la page) ouvre la fenêtre de création du type (celle de
+// sa page) ; la corbeille supprime une sortie créée (2110, NDI, IP ; pas une sortie SDI).
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Check, ChevronDown, Search, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
 import { Empty, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -17,6 +19,62 @@ import { useRevs } from '../resource';
 import { navigate } from '../router';
 import { PluginIcon, holderName, loadDests, useDestSources, useDests, useDestsLoaded, useDestsPoll, usePluginChannels, usePlugins, type DestInfo, type PluginChannel, type SourceChoice } from './hardware/Dest';
 import { Preview } from './hardware/Inputs';
+import { useHardware } from './hardware/common';
+import { editHw, loadHw, saveHw, useHw, type HwConfig } from './hardware/store';
+
+// Les fenêtres de création, celles des pages de chaque type (chargées avec elles).
+const New2110 = lazy(() => import('./hardware/St2110').then((m) => ({ default: m.New2110 })));
+const NewNdiOutput = lazy(() => import('./hardware/Ndi').then((m) => ({ default: m.NewNdiOutput })));
+const NewStreamOutput = lazy(() => import('./Streams').then((m) => ({ default: m.NewStreamOutput })));
+
+/** Les sorties qu'on crée (et supprime) ici ; une sortie SDI est un connecteur. */
+const MADE: DestInfo['kind'][] = ['2110', 'ndi', 'stream'];
+
+/** Enregistre aussitôt un changement du matériel ; refusé, il est défait et l'erreur est levée. */
+async function saveHwNow(field: 'flows' | 'ndiOutputs', fn: (x: HwConfig) => void) {
+  if (!useHw.getState().draft) await loadHw();
+  const before = structuredClone(useHw.getState().draft?.[field]);
+  editHw(fn);
+  await saveHw();
+  const st = useHw.getState();
+  if (!st.error && !st.stale) return;
+  editHw((x) => void ((x as unknown as Record<string, unknown>)[field] = before));
+  throw new Error(st.error ?? t('Changed elsewhere.'));
+}
+
+/** Supprime une sortie créée, par la même route que sa page. */
+function removeDest(d: DestInfo): Promise<unknown> {
+  if (d.kind === 'stream') return import('./Streams').then((m) => m.removeStreamOutput(d.id));
+  if (d.kind === 'ndi') {
+    const id = d.id.replace(/^ndi:/, '');
+    return saveHwNow('ndiOutputs', (x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== id)));
+  }
+  const group = d.id.replace(/^2110:/, '');
+  return saveHwNow('flows', (x) => void (x.flows = x.flows.filter((f) => (f.group || f.id) !== group)));
+}
+
+/** « Nouveau flux » d'un type de sortie : la fenêtre de création de sa page. */
+export function AddOutput({ kind }: { kind: DestInfo['kind'] }) {
+  const hw = useHardware();
+  const [open, setOpen] = useState(false);
+  if (!MADE.includes(kind) || (kind !== 'stream' && !hw)) return null;
+  const close = () => {
+    setOpen(false);
+    void loadDests();
+  };
+  return (
+    <>
+      <button type="button" className="st-btn primary" onClick={() => setOpen(true)}>
+        <Plus size={14} /> {t('New flow')}
+      </button>
+      <Suspense fallback={null}>
+        {open && hw && kind === '2110' && <New2110 dir="output" draft={hw[1]} onClose={close} />}
+        {open && hw && kind === 'ndi' && <NewNdiOutput taken={(hw[1].ndiOutputs ?? []).map((o) => o.id)} onClose={close} />}
+        {open && kind === 'stream' && <NewStreamOutput onClose={close} />}
+      </Suspense>
+    </>
+  );
+}
 
 /** Le groupe d'une source dans le menu. */
 const GROUP: Record<string, () => string> = { sdi: () => 'SDI', '2110': () => '2110', stream: () => 'IP', pattern: () => t('Test patterns') };
@@ -161,6 +219,12 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] }) {
   const give = (plugin: string, channel: string, ids: string[], force = false) => after(api('PUT', `/api/apps/${encodeURIComponent(plugin)}/outputs`, { channel, outputs: ids, force }));
   const outsOf = (plugin: string, channel: string) => channels.find((c) => c.plugin === plugin && c.id === channel)?.outputs ?? dests.filter((x) => x.plugin === plugin && x.channel === channel).map((x) => x.id);
 
+  /** Supprimée : confirmé, avec qui la tient et si elle envoie. */
+  const remove = async (d: DestInfo) => {
+    const what = [d.plugin ? holderName(d, plugins) : '', d.sending ? t('On air') : ''].filter(Boolean).join(' · ');
+    if (!(await confirmDialog({ title: t('Delete {name}?', { name: d.name }), message: what || undefined, confirm: t('Delete'), danger: true }))) return;
+    await after(removeDest(d));
+  };
   const cut = async (d: DestInfo) => {
     if (!(await confirmDialog({ title: t('Cut {name}?', { name: d.name }), confirm: t('Cut it'), danger: true }))) return;
     await route(d, '');
@@ -243,6 +307,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] }) {
                     <th>{t('Output')}</th>
                     <th className="st">{t('State')}</th>
                     <th className="use">{t('Use')}</th>
+                    <th className="act" />
                   </tr>
                 </thead>
                 <tbody>
@@ -265,6 +330,13 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] }) {
                         </span>
                       </td>
                       <td className="use">{use(d)}</td>
+                      <td className="act">
+                        {MADE.includes(d.kind) && (
+                          <button type="button" className="st-icon-btn ghost small" title={t('Delete')} aria-label={t('Delete')} onClick={() => void remove(d)}>
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

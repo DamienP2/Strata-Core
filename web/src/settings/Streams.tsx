@@ -431,6 +431,37 @@ function proto(url: string): string {
   return s === 'HTTPS' || s === 'HTTP' ? 'HLS / HTTP' : s;
 }
 
+/** Change les flux à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
+async function changeStreams(fn: (cur: StreamsView) => StreamsView) {
+  const cur = await api<StreamsView>('GET', '/api/streams');
+  await api('PUT', '/api/streams', clean(fn(cur)));
+  void refreshSources();
+}
+
+/** Supprime une destination IP (Flux › Gestion des flux › Sorties). */
+export const removeStreamOutput = (id: string) => changeStreams((cur) => ({ ...cur, outputs: cur.outputs.filter((y) => y.id !== id) }));
+
+/** Une nouvelle destination IP, son type choisi dans la fenêtre (Flux › Gestion des flux › Sorties). */
+export function NewStreamOutput({ onClose }: { onClose: () => void }) {
+  const res = useResource<StreamsView>('/api/streams', 'streams');
+  const [type, setType] = useRememberedTab<Tab>('streams.destinations.type', 'srt', DST_TABS.map((x) => x[0]));
+  const [busy, setBusy] = useState(false);
+  if (!res.data) return null;
+  const add = async (v: Output) => {
+    setBusy(true);
+    try {
+      await changeStreams((cur) => ({ ...cur, outputs: [...cur.outputs, { ...v, id: slug(v.name, [...cur.inputs.map((x) => x.id), ...cur.outputs.map((x) => x.id)]) }] }));
+      onClose();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const label = DST_TABS.find((x) => x[0] === type)?.[1] ?? '';
+  return <NewStream out type={type} onType={setType} label={label} data={res.data} busy={busy} onClose={onClose} onInput={() => undefined} onOutput={(v) => void add(v)} />;
+}
+
 /** Flux réseau : `only` montre les sources ou les destinations seules. */
 export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}) {
   // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs.
@@ -1201,8 +1232,9 @@ function freePort(from: number, urls: string[]): number {
 
 const AUDIO_KBPS = [96, 128, 192, 256, 320];
 
-/** La fenêtre « Nouveau flux » d'un type : seulement ce que ce type demande. */
-function NewStream({ out, type, label, data, busy, onClose, onInput, onOutput }: {
+/** La fenêtre « Nouveau flux » d'un type : seulement ce que ce type demande (`onType` : le type
+ *  se choisit aussi dans la fenêtre). */
+function NewStream({ out, type, label, data, busy, onClose, onInput, onOutput, onType }: {
   out: boolean;
   type: Tab;
   label: string;
@@ -1211,6 +1243,7 @@ function NewStream({ out, type, label, data, busy, onClose, onInput, onOutput }:
   onClose: () => void;
   onInput: (v: Input) => void;
   onOutput: (v: Output) => void;
+  onType?: (t: Tab) => void;
 }) {
   const hw = useHardware();
   const urls = [...data.inputs.map((x) => x.url), ...data.outputs.map((x) => x.url)];
@@ -1396,6 +1429,11 @@ function NewStream({ out, type, label, data, busy, onClose, onInput, onOutput }:
       onClose={onClose}
       onCreate={create}
     >
+      {onType && (
+        <Row label={t('Type')}>
+          <Dropdown value={type} options={(out ? DST_TABS : SRC_TABS).map(([value, label]) => ({ value, label }))} onChange={(v) => onType(v as Tab)} />
+        </Row>
+      )}
       <Row label={t('Name')}>
         <input value={name} placeholder={t('Name of the flow')} onChange={(e) => setName(e.target.value)} />
       </Row>

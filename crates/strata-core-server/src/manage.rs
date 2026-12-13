@@ -11,7 +11,9 @@
 //! `kind` : `2110` (avec le son seul et l'AES67), `sdi`, `ndi`, `ip`, `mire`. `state` : `ok`,
 //! `off`, `nosignal`, `waiting`, `error`, `unplugged` (débranché par NMOS) ou `on` (active, sans
 //! plus de détail). `feed` : ce qu'une sortie envoie pour l'envoyer (`/api/destinations/feed`) ;
-//! absent : elle ne va pas vers une sortie.
+//! absent : elle ne va pas vers une sortie. `usage.inputs` : `{plugin, id, name, busy, locked}`
+//! (`busy` : le plugin s'en sert, la retirer se confirme puis s'envoie avec `force` ; `locked` :
+//! elle ne peut pas changer maintenant), retirée par `PUT /api/apps/<plugin>/inputs/<id>`.
 use std::collections::HashMap;
 
 use axum::{extract::State, routing, Json, Router};
@@ -84,6 +86,10 @@ pub struct PluginInput {
     pub plugin: String,
     pub id: String,
     pub name: String,
+    /// Le plugin s'en sert : la retirer se confirme.
+    pub busy: bool,
+    /// Elle ne peut pas changer maintenant.
+    pub locked: bool,
 }
 
 /// Qui se sert d'une entrée.
@@ -103,7 +109,13 @@ pub fn usage(src: &Source, dests: &[Dest], readers: &HashMap<String, Vec<String>
     let inputs: Vec<PluginInput> = taken
         .iter()
         .filter(|(_, i)| i.source == src.key)
-        .map(|(p, i)| PluginInput { plugin: p.clone(), id: i.id.clone(), name: if i.name.trim().is_empty() { i.id.clone() } else { i.name.clone() } })
+        .map(|(p, i)| PluginInput {
+            plugin: p.clone(),
+            id: i.id.clone(),
+            name: if i.name.trim().is_empty() { i.id.clone() } else { i.name.clone() },
+            busy: i.busy,
+            locked: i.locked,
+        })
         .collect();
     let readers = readers.get(&src.key).into_iter().flatten().filter(|a| !inputs.iter().any(|x| &x.plugin == *a)).cloned().collect();
     // Ce qu'une sortie envoie d'elle : son image, ou un de ses sons (un flux ST 2110 son seul).
@@ -315,17 +327,21 @@ mod tests {
         let readers = HashMap::from([("2110in/cam".to_string(), vec!["air".to_string(), "livecut".to_string()])]);
         let taken = vec![
             ("air".to_string(), Input { id: "in1".into(), name: "Entrée 1".into(), source: "2110in/cam".into(), ..Default::default() }),
-            ("air".to_string(), Input { id: "in2".into(), source: "2110in/cam".into(), ..Default::default() }),
+            ("air".to_string(), Input { id: "in2".into(), source: "2110in/cam".into(), busy: true, ..Default::default() }),
+            ("rec".to_string(), Input { id: "r".into(), source: "2110in/cam".into(), locked: true, ..Default::default() }),
             ("rec".to_string(), Input { id: "a".into(), source: "sdi/c0/1".into(), ..Default::default() }),
         ];
         let u = usage(&cam, &dests, &readers, &taken);
         assert_eq!(
             u.inputs,
             vec![
-                PluginInput { plugin: "air".into(), id: "in1".into(), name: "Entrée 1".into() },
-                PluginInput { plugin: "air".into(), id: "in2".into(), name: "in2".into() },
+                PluginInput { plugin: "air".into(), id: "in1".into(), name: "Entrée 1".into(), busy: false, locked: false },
+                PluginInput { plugin: "air".into(), id: "in2".into(), name: "in2".into(), busy: true, locked: false },
+                PluginInput { plugin: "rec".into(), id: "r".into(), name: "r".into(), busy: false, locked: true },
             ]
         );
+        let v = serde_json::to_value(&u.inputs[1]).unwrap();
+        assert_eq!((&v["busy"], &v["locked"]), (&json!(true), &json!(false)), "what removing it asks");
         assert_eq!(u.readers, vec!["livecut".to_string()], "Air is already shown by its inputs");
         assert_eq!(u.outputs, vec!["sdi:c0/2".to_string(), "2110:sound".to_string()], "not the output a plugin holds");
         let nobody = usage(&src("pattern/bars", "pattern", "in", Some("v"), &[]), &dests, &readers, &taken);
