@@ -14,7 +14,7 @@ import { RightsPage } from './AppAccess';
 import { PageHero } from './PageHero';
 import { PageGuard } from './PageGuard';
 import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
-import { ApiTab, ControlTab, hasApi, hasControl, useControl } from './AppControl';
+import { ControlPage, hasApi, hasControl, useControl } from './AppControl';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -49,14 +49,16 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
     ...(fields.length ? [{ id: 'reglages', label: t('Settings') }] : []),
     ...pages.map((x) => ({ id: x.id, label: x.name })),
-    ...(ctl ? [{ id: 'controle', label: t('Control') }] : []),
-    ...(apiOn ? [{ id: 'api', label: 'API' }] : []),
+    // Un seul onglet pour les ports (`[control]`) et l'API (`[api]`).
+    ...(ctl || apiOn ? [{ id: 'controle', label: t('Control') }] : []),
   ];
   // Un lien gardé vers une section rangée ailleurs depuis (Rédaction) : l'aperçu ; vers l'ancien
   // onglet Accès : Stockage (ses envois y sont), sinon l'aperçu.
   const lost = !!doc && !!view && section !== '' && !tabs.some((x) => x.id === section);
   useEffect(() => {
     if (section === 'acces' && view) to(hasStorage ? 'stockage' : '');
+    // L'ancien onglet API : dans Contrôle.
+    else if (section === 'api' && m) to(ctl || apiOn ? 'controle' : '');
     // Une section de champs (l'ancien onglet) : ses cartes sont dans Réglages.
     else if (lost) to(fields.some((x) => x.id === section) ? 'reglages' : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,8 +95,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'stockage') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} doc={doc} setDoc={setDoc} />;
   else if (section === 'reglages') page = doc ? <SettingsTab id={app.id} doc={doc} setDoc={setDoc} sources={view?.sources} /> : null;
-  else if (section === 'controle') page = control.view ? <ControlTab app={app} view={control.view} apply={control.apply} reload={control.reload} /> : null;
-  else if (section === 'api') page = control.view ? <ApiTab app={app} view={control.view} apply={control.apply} reload={control.reload} /> : null;
+  else if (section === 'controle') page = control.view ? <ControlPage app={app} view={control.view} apply={control.apply} reload={control.reload} control={ctl} api={apiOn} /> : null;
   else {
     const s = pages.find((x) => x.id === section);
     if (s?.page) page = <AppFramePage key={s.id} url={new URL(s.page, app.url).href} title={s.name} />;

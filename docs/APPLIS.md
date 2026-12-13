@@ -889,7 +889,7 @@ pas : elle le **déclare** dans sa fiche, le Core le règle et le lui transmet.
 Le menu d'une appli dans le Core : **Aperçu**, **Droits**, **Stockage** (si elle déclare des espaces
 ou des envois : ses dossiers, et les serveurs de stockage où elle peut envoyer), **Réglages** (les
 cartes de ses sections faites de champs, une seule barre d'enregistrement), un onglet par section qui
-est un éditeur (`page`), puis **Contrôle** et **API** (si elle les déclare, voir plus bas). Les
+est un éditeur (`page`), puis **Contrôle** (si elle déclare `[control]` ou `[api]`, voir plus bas). Les
 destinations qu'elle alimente se réservent dans la fenêtre de chaque flux (Flux).
 
 ### Accès et droits : `[[rights]]`, `[scopes]`
@@ -947,7 +947,7 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
 - au lancement : `STRATA_STORAGE_<ID>` = le dossier (sans place choisie :
   `<données>/app-storage/<appli>/<espace>`) ;
 - `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
-  `{storage: {<id>: {dir, limit, local, place}}, sends: [{id, name, kind, address}], rights, grants, appSources, visible, guard, profiles}`
+  `{storage: {<id>: {dir, limit, local, place, fault}}, sends: [{id, name, kind, address}], rights, grants, appSources, visible, guard, profiles}`
   — `profiles` : les profils de fichiers (*Production › Profils*) : `[{id, name, kind: "video"|"audio"|"image", codec, rate, mode, container, size, fps, gop, audio, hz, channels, format, quality, max, summary, ext, ffmpeg}]`,
   `ffmpeg` : les arguments de sortie (codecs et format, sans le fichier ; une vidéo avec le son de son profil `audio`), `ext` : l'extension ;
   relus après `POST /strata/changed` (un profil changé le dit à toutes les applis)
@@ -957,6 +957,12 @@ service, par `strata-folders` quand le volume n'est pas à lui) et donne une **l
 
 Un dossier qui change de place : le Core relance l'appli, qui reçoit le nouveau ; les fichiers déjà
 écrits restent dans l'ancien.
+
+Un espace sur un serveur de stockage (`place` : `server:<id>`, un sous-dossier
+`strata/<appli>/<espace>` du dossier du serveur) dont le volume n'est pas monté (prévu dans
+`/etc/fstab` sans y être), injoignable ou effacé est **en défaut** : `fault` le dit (sinon `null`), le
+Core ne crée pas son dossier (il le serait sur le disque local) et lève une alerte ; le chemin donné
+reste celui du serveur, jamais un dossier local de secours.
 
 La place et la limite se règlent dans Réglages › l'appli › Stockage, ou pour toutes les applis dans
 Système › Stockage (`PUT /api/disks/spaces`, `{"storage": {<appli>: {<espace>: {place, limitGb}}}}`).
@@ -1118,8 +1124,9 @@ Quand le Core change ce qu'il règle pour l'appli (droits, places, limites, envo
 ### Le contrôle et l'API : `[control]`, `[api]`
 
 Une appli qu'on pilote de l'extérieur (surfaces de contrôle, automates, scripts) déclare ce qu'elle
-sait faire ; le Core en fait les onglets **Contrôle** (interfaces : USB, MIDI, GPI, réseau) et **API**
-(connexion, commandes, retours d'état), les mêmes pour toutes. Le Core **garde les réglages** et les
+sait faire ; le Core en fait l'onglet **Contrôle**, le même pour toutes : en haut les ports et
+interfaces de `[control]` (USB, MIDI, GPI, OSC, TCP), dessous l'API de `[api]` (connexion, commandes,
+retours d'état). Le Core **garde les réglages** et les
 lui donne ; **l'appli écoute elle-même** ses ports, vérifie la clé et ouvre ses périphériques.
 
 ```toml
@@ -1196,7 +1203,7 @@ osc = "/livecut/state/{channel}/onair" # envoyée à chaque changement (retours 
 - `control` absent (un Core plus ancien, ou rien de déclaré) : l'appli garde ses propres réglages.
 
 **Son état vivant** : `GET <[api] state>` (le Core, depuis la machine, sans identité), lu à chaque
-affichage des onglets :
+affichage de l'onglet :
 
 ```json
 {"clients": {"http": 2, "ws": 1, "osc": 1, "tcp": 0},
@@ -1209,7 +1216,7 @@ affichage des onglets :
 
 `clients` : connectés maintenant (HTTP, OSC : entendus dans la dernière minute) ; `errors` : un
 protocole qui n'écoute pas ; `devices[].state` : `ok` (ouvert), `waiting`, `error` ; `keys` : ses
-touches (la grille de l'onglet Contrôle) ; `vars` : chaque variable (`$(<appli>:<id>)` à l'écran),
+touches (la grille des ports, onglet Contrôle) ; `vars` : chaque variable (`$(<appli>:<id>)` à l'écran),
 `scope` le canal ou ce qu'elle concerne. Quand cet état change, l'appli le dit (au plus une fois par
 seconde) : `POST $STRATA_CORE_URL/api/control/<id>/changed` (depuis la machine, sans corps) ; les
 pages ouvertes le relisent (domaine `control`).
@@ -1223,7 +1230,7 @@ pas. Débranché : « Absent ». *Non testé avec du matériel* : la liste est v
 simulé (`STRATA_SYS_ROOT=<dossier>` : le Core y lit `sys/` et `proc/` au lieu de ceux de la machine),
 et aucune appli n'ouvre encore de périphérique (Graphics n'en déclare pas).
 
-**Bitfocus Buttons** (carte de l'onglet API) : les valeurs à recopier, en OSC (hôte, port d'envoi,
+**Bitfocus Buttons** (carte de l'API, onglet Contrôle) : les valeurs à recopier, en OSC (hôte, port d'envoi,
 port des retours) ou en HTTP (URL de base, en-tête de la clé, WebSocket des retours) ; *Profil*
 télécharge un JSON (`"format": "strata-control-profile"`, version 1 : connexion, commandes,
 variables), pas encore un fichier d'import de Bitfocus Buttons.

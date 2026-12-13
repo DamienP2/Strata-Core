@@ -188,8 +188,9 @@ flux). SAP sert à se trouver : page *Matériel › Dante*.
 
 - **Recevoir** : créer dans Dante Controller un flux multicast AES67 ; il apparaît dans la page ;
   « Recevoir » crée le flux d'entrée tout réglé (dans *ST 2110 › Entrées*) ; enregistrer. Les applis le lisent en MXL.
-- **Émettre** : un flux de son envoyé (L24 · 1 ms, 8 canaux au plus) et **Annoncer nos flux de son
-  (SAP)** : il apparaît dans Dante Controller comme émetteur ; le router vers l'appareil Dante.
+- **Émettre** : un flux de son envoyé (L24 · 1 ms, 8 canaux au plus) ; il est annoncé en SAP de
+  lui-même dès qu'un appareil Dante/AES67 est entendu sur le réseau (jusqu'à 5 min sans plus rien
+  entendre) et apparaît dans Dante Controller comme émetteur ; le router vers l'appareil Dante.
 - **Horloge** : le même grand maître PTP des deux côtés (Dante en AES67 : PTP par défaut, domaine
   0 ; le 2110 souvent domaine 127). La page montre l'horloge annoncée par chaque appareil.
 - Le Dante natif (hors AES67) demande une licence Audinate : il n'est pas pris en charge.

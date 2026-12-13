@@ -1,7 +1,8 @@
 // La place et la limite d'un espace de stockage d'un plugin : les mêmes contrôles dans Système ›
 // Stockage (tous les espaces) et dans Réglages › un plugin › Stockage (les siens).
-import { Disc, HardDrive } from 'lucide-react';
-import { NumberField, Switch, formatBytes, t, type DropOption } from '@strata/ui';
+import { Disc, HardDrive, TriangleAlert } from 'lucide-react';
+import { NumberField, Switch, confirmDialog, formatBytes, t, type DropOption } from '@strata/ui';
+import { friendly } from '../errors';
 
 /** Un Go des limites : 1024³ octets (comme les tailles montrées). */
 export const GB = 1024 ** 3;
@@ -28,12 +29,15 @@ export interface StorageServer {
   address: string;
   total?: number;
   free?: number;
+  /** Pourquoi un espace ne peut pas y être maintenant (pas monté, injoignable). */
+  fault?: string | null;
 }
 
 export const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
-/** Les places d'un espace : les disques du serveur, puis les serveurs de stockage « dossier du
- *  serveur » (pas pour un espace `local`, qui écrit sans pause). */
+/** Les places d'un espace : les disques du serveur, puis les serveurs de stockage (un sous-dossier
+ *  par plugin et espace) ; seuls ceux montés sur ce serveur se choisissent, et pas pour un espace
+ *  `local` (qui écrit sans pause). */
 export function placeOptions(volumes: Volume[], servers: StorageServer[], local: boolean | undefined, appName: string): DropOption[] {
   const dataMount = volumes.find((v) => v.data)?.mount ?? '/';
   return [
@@ -45,17 +49,32 @@ export function placeOptions(volumes: Volume[], servers: StorageServer[], local:
       icon: <Disc size={14} />,
       sub: v.data ? t('With the data of the Core') : `${v.device} · ${v.fs}`,
     })),
-    ...servers
-      .filter((s) => s.kind === 'dir')
-      .map((s) => ({
-        value: `server:${s.id}`,
-        label: s.name,
-        group: t('Storage servers'),
-        icon: <HardDrive size={14} />,
-        sub: local ? t('A disk of this server only: {app} writes without a pause', { app: appName }) : s.address,
-        disabled: !!local,
-      })),
+    ...servers.map((s) => ({
+      value: `server:${s.id}`,
+      label: s.name,
+      group: t('Storage servers'),
+      note: s.kind === 'dir' && !s.fault && s.free ? t('{free} free', { free: formatBytes(s.free) }) : undefined,
+      icon: <HardDrive size={14} />,
+      sub: local ? t('A disk of this server only: {app} writes without a pause', { app: appName }) : s.kind !== 'dir' || s.fault ? `${s.address} · ${t('Not mounted')}` : s.address,
+      disabled: !!local || s.kind !== 'dir' || !!s.fault,
+    })),
   ];
+}
+
+/** Avant d'enregistrer un espace qui change de place : ses fichiers restent à l'ancienne. */
+export function confirmMove(): Promise<boolean> {
+  return confirmDialog({ title: t('Change the place?'), message: t('Files already there stay where they are.'), confirm: t('Save') });
+}
+
+/** L'espace en défaut (son serveur de stockage pas monté, injoignable) : dit à sa place. */
+export function SpaceFault({ fault }: { fault?: string | null }) {
+  if (!fault) return null;
+  return (
+    <span className="core-space-fault">
+      <TriangleAlert size={13} />
+      {friendly(fault)}
+    </span>
+  );
 }
 
 /** La place libre là où ira l'espace (`place`), et ce qu'il y occupe déjà s'il y reste. */

@@ -280,7 +280,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           </>
         ))}
       {dante && tab === 'input' && <DanteHeard draft={draft} />}
-      {dante && tab === 'output' && <DanteAnnounce draft={draft} />}
+      {dante && tab === 'output' && <DanteAnnounce />}
       {(tab === 'input' || tab === 'output') && list.length > 0 && (
         <BottomFilters out={tab === 'output'} value={filter} onChange={setFilter} count={(f) => list.filter((g) => passes(g, f)).length} />
       )}
@@ -1483,25 +1483,36 @@ interface SapHeard {
 }
 
 function useSap() {
-  return usePoll<{ heard: SapHeard[]; announced: string[]; listening: string[]; error?: string | null }>('/api/hardware/sap', 2000);
+  return usePoll<{ heard: SapHeard[]; announced: string[]; auto?: boolean; listening: string[]; error?: string | null }>('/api/hardware/sap', 2000);
 }
 
-/** Senders : nos flux audio annoncés en SAP (vus de Dante Controller). */
-function DanteAnnounce({ draft }: { draft: HwConfig }) {
+/** Senders : nos flux audio annoncés en SAP (vus de Dante Controller), d'eux-mêmes dès qu'un
+ * appareil AES67 est entendu sur le réseau. */
+function DanteAnnounce() {
   const sap = useSap();
-  const announce = draft.sap?.announce ?? false;
-  const busy = useSwitching('sap');
+  const on = !!sap?.auto;
   return (
-    <Tile icon={<Radio size={15} />} title={t('AES67 announce (SAP)')} right={<Switch checked={announce} disabled={busy} onChange={(v) => void switchHw('sap', '', v, (x) => void (x.sap = { ...(x.sap ?? {}), announce: v }))} />}>
+    <Tile
+      icon={<Radio size={15} />}
+      title={t('AES67 announce (SAP)')}
+      right={
+        sap ? (
+          <span className="core-band-state">
+            <Dot tone={on ? 'ok' : undefined} />
+            {on ? t('Announced') : t('Not announced')}
+          </span>
+        ) : undefined
+      }
+    >
       {sap?.error && <p className="core-warn">{friendly(sap.error)}</p>}
-      {announce && sap && sap.announced.length ? (
+      {on && sap.announced.length ? (
         <div className="core-fchips">
           {sap.announced.map((x) => (
             <span key={x}>{x}</span>
           ))}
         </div>
       ) : (
-        <span className="st-muted">{announce ? t('No audio flow sent') : t('Off')}</span>
+        <span className="st-muted">{on ? t('No audio flow sent') : '—'}</span>
       )}
     </Tile>
   );

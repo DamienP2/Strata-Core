@@ -71,6 +71,9 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^cannot make the folder there: (.+)$/, 'cannot make the folder there: {why}', ['why']],
   [/^cannot write there: (.+)$/, 'Cannot write there: {why}', ['why']],
   [/^cannot read this folder: (.+)$/, 'Cannot read this folder: {why}', ['why']],
+  [/^cannot read there: (.+)$/, 'Cannot read there: {why}', ['why']],
+  [/^(\/.*) is not mounted$/, '{mount} is not mounted', ['mount']],
+  [/^(.+) › (.+) is stored there$/, '{app} › {space} is stored there', ['app', 'space']],
   // Matériel
   [/^SDI (\d+) of (.+) cannot be an input$/, 'SDI {n} of {model} cannot be an input', ['n', 'model']],
   [/^SDI (\d+) of (.+) cannot be an output$/, 'SDI {n} of {model} cannot be an output', ['n', 'model']],

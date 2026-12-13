@@ -45,7 +45,7 @@ Type=oneshot\n\
 ExecStart=/usr/lib/strata/strata-media-setup disks-setup\n";
 
 /// "/mnt/Mon\\040Disque" dans /proc/mounts → "/mnt/Mon Disque".
-fn unescape(s: &str) -> String {
+pub fn unescape(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

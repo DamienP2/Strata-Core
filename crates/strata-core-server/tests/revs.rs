@@ -156,11 +156,14 @@ async fn a_hardware_switch_changes_only_itself() {
     let srv = Srv::new();
     let admin = srv.admin().await;
     let before = srv.revs().await["hardware"].as_u64().unwrap();
-    let (st, _, v) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "sap", "on": false})), None).await;
+    let (st, _, v) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "nmos", "on": false})), None).await;
     assert_eq!(st, StatusCode::OK, "{v}");
     assert!(srv.revs().await["hardware"].as_u64().unwrap() > before);
     let (_, _, v) = srv.call("GET", "/api/hardware", Some(&admin), None, None).await;
-    assert_eq!(v["config"]["sap"]["announce"], false);
+    assert_eq!(v["config"]["nmos"]["enabled"], false);
+    // L'annonce SAP n'a plus d'interrupteur : elle suit les appareils AES67 entendus.
+    let (st, _, _) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "sap", "on": true})), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
     // Un flux ou une destination qui n'existe pas, un interrupteur inconnu : refusés.
     let (st, _, _) = srv.call("PUT", "/api/hardware/switch", Some(&admin), Some(json!({"kind": "flow", "id": "nope", "on": true})), None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);

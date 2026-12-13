@@ -16,7 +16,7 @@ import { navigate } from '../router';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { Row, State } from './Rows';
-import { GB, LimitControl, NO_SPACE, SpaceUse, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
+import { GB, LimitControl, NO_SPACE, SpaceFault, SpaceUse, confirmMove, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
 
 interface Physical {
   disk: string;
@@ -43,6 +43,8 @@ interface AppSpace {
   local: boolean;
   total: number;
   free: number;
+  /** En défaut : son serveur de stockage pas monté, injoignable. */
+  fault?: string | null;
 }
 
 interface Disk {
@@ -287,6 +289,7 @@ export function StoragePage() {
                         <td>
                           <Dropdown value={sp.place} options={placeOptions(data.volumes, data.servers, x.local, app)} onChange={(v) => setSpace(x, { place: v })} />
                           {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app })}</small>}
+                          {!moved && <SpaceFault fault={x.fault} />}
                         </td>
                         <td>
                           <SpaceUse bytes={x.bytes} limit={limitOf(x)} total={x.total} />
@@ -314,7 +317,15 @@ export function StoragePage() {
           )}
         </Tile>
       </Bento>
-      <SaveBar {...d.bar} />
+      <SaveBar
+        {...d.bar}
+        onSave={() =>
+          void (async () => {
+            if (data.spaces.some((x) => spaceOf(x).place !== x.place) && !(await confirmMove())) return;
+            d.bar.onSave();
+          })()
+        }
+      />
     </>
   );
 }

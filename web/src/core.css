@@ -148,12 +148,18 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-spark { display: block; width: 100%; height: 34px; margin-top: auto; }
 .core-ov-use .num { white-space: nowrap; }
 /* Des colonnes fixes : une valeur qui change de longueur ne fait rien bouger. */
+/* Chacune assez large pour sa valeur la plus longue (« 63,8 cœurs », « 1 023 Mo », « 100 % · 23,9 Go »,
+   « 100 % · 100 % », « ↓ 1,2 Go/s · ↑ 987 Mo/s ») ; le nom du programme prend le reste et passe à la
+   ligne plutôt que d'être coupé. */
 .core-ov-use { table-layout: fixed; font-variant-numeric: tabular-nums; }
-.core-ov-use th:nth-child(2), .core-ov-use th:nth-child(3) { width: 21%; }
-.core-ov-use th:nth-child(4) { width: 12%; }
-.core-ov-use th:nth-child(5) { width: 19%; }
-.core-ov-use td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.core-ov-use .core-use .st-mono { display: inline-block; min-width: 8ch; text-align: right; }
+.core-ov-use th:nth-child(2) { width: 170px; }
+.core-ov-use th:nth-child(3) { width: 160px; }
+.core-ov-use th:nth-child(4) { width: 130px; }
+.core-ov-use th:nth-child(5) { width: 120px; }
+.core-ov-use th:nth-child(6) { width: 200px; }
+.core-ov-use td { white-space: nowrap; }
+.core-ov-use td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.core-ov-use .core-use .st-mono { display: inline-block; min-width: 10ch; text-align: right; }
 .core-ov-prog { cursor: pointer; }
 .core-ov-prog:hover td { background: var(--panel-2); }
 .core-ov-chev { display: inline-flex; align-items: center; justify-content: center; width: 18px; margin-right: 4px; padding: 0; border: 0; background: none; color: var(--text-3); cursor: pointer; vertical-align: -2px; }
@@ -275,11 +281,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 
 
 /* Ce serveur › Stockage */
-.core-storage-kinds { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
-.core-storage-kinds button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text-1); cursor: pointer; text-align: left; }
-.core-storage-kinds button small { color: var(--text-3); font-size: var(--fs-12, 12px); }
-.core-storage-kinds button.on { border-color: var(--accent); background: var(--accent-soft); }
-@media (max-width: 640px) { .core-storage-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .core-storage-folder { display: flex; gap: 6px; }
 .core-storage-folder input { flex: 1; min-width: 0; }
 .core-storage-test { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12, 12px); color: var(--text-3); }
@@ -932,9 +933,8 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sto-use .core-space-bar { display: block; height: 8px; border-radius: 4px; }
 .core-sto-use > span:last-child { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .core-space-bar > i.warn { background: var(--warn); }
-/* Réglages › un plugin › Stockage : une carte par espace. */
-.core-spaces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
-@media (max-width: 1100px) { .core-spaces { grid-template-columns: minmax(0, 1fr); } }
+/* Réglages › un plugin › Stockage : une carte par espace, sur toute la largeur. */
+.core-spaces { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .core-spaces .core-tile-body { gap: 14px; padding-top: 16px; }
 .core-spaces .core-space-bar { height: 8px; border-radius: 4px; }
 .core-space-big { display: flex; align-items: baseline; gap: 8px; }
@@ -1343,9 +1343,8 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sys-seg button { padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 500; }
 .core-sys-feat .core-sys-row .st-switch { gap: 12px; color: var(--text); font-weight: 500; }
 .core-sys-quota .core-space-bar > i.warn { background: var(--warn); }
-/* Réglages › un plugin › Stockage : une carte par espace. */
-.core-spaces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
-@media (max-width: 1100px) { .core-spaces { grid-template-columns: minmax(0, 1fr); } }
+/* Réglages › un plugin › Stockage : une carte par espace, sur toute la largeur. */
+.core-spaces { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .core-spaces .core-tile-body { gap: 14px; padding-top: 16px; }
 .core-spaces .core-space-bar { height: 8px; border-radius: 4px; }
 .core-space-big { display: flex; align-items: baseline; gap: 8px; }
@@ -1783,6 +1782,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .ctl-row .ctl-code { flex: none; }
 .ctl-bar { display: flex; align-items: center; gap: 10px; margin: 0 0 -8px; }
 .ctl-fill { flex: 1 1 auto; }
+.ctl-h { margin: 6px 0 -4px; font-size: var(--fs-12); font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
 .ctl-tbl td.ctl-act { width: 1%; text-align: right; }
 .ctl-tbl tr.off td:not(:last-child) { opacity: 0.45; }
 .ctl-code { font-family: var(--mono); font-size: 12px; color: var(--text-2); }
@@ -1907,7 +1907,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 @media (max-width: 700px) { .fx-ed { grid-template-columns: minmax(0, 1fr); gap: 4px 0; } .fx-ed > span:empty { display: none; } }
 
 /* Matériel › Cartes SDI : la carte en 3D et sa référence, puis un bandeau par connecteur. */
-.sd-top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 28px; align-items: center; }
+.sd-top { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(260px, 1.8fr); gap: 28px; align-items: center; }
 .sd-top .core-hw-card3d { border: 0; width: 100%; background: none; }
 .sd-ref { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .sd-ref-h { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
@@ -1916,4 +1916,12 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .sd-kv > span:nth-child(odd) { color: var(--text-3); }
 .sd-kv > span:nth-child(even) { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .core-lane-t > svg { flex: none; color: var(--text-3); }
-@media (max-width: 1000px) { .sd-top { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1000px) { .sd-top { grid-template-columns: minmax(0, 1fr); } .sd-top .core-sdi-3d { width: 50%; } }
+/* Un espace de plugin en défaut (son serveur de stockage pas monté, injoignable). */
+.core-space-fault { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11.5px; color: var(--t-red); }
+.core-space-fault svg { flex: none; }
+/* Serveurs de stockage : le dernier essai de vitesse. */
+.core-sto-speed { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 12.5px; color: var(--text-2); }
+.core-sto-speed b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.core-sto-speed small { color: var(--text-3); font-size: 11.5px; }
+.core-spaces .core-space-rows { grid-template-columns: 130px minmax(0, 560px); }

@@ -1,15 +1,17 @@
 // Réglages › Flux › Mire : les mires (image, son, timecode) faites par le Core, des sources comme
-// les autres (une sortie peut en prendre une).
+// les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
+// ouvre sa fenêtre (Modifier, Supprimer).
 import { useEffect, useRef, useState } from 'react';
-import { Pencil, Plus, Trash2, TvMinimal } from 'lucide-react';
+import { Plus, Trash2, TvMinimal } from 'lucide-react';
 import { Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
 import { FlowHead } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
 import { Preview } from './hardware/Inputs';
-import { FlowCard, FlowGrid, FlowLine, FlowState } from './FlowCard';
-import { refreshSources } from './SourceIdentity';
+import { FlowLine, Plugins } from './FlowCard';
+import { Band, BandModal, Bands, EssenceTable, Lane, useSourceName } from './FlowBand';
+import { refreshSources, useSource } from './SourceIdentity';
 
 
 export interface Generator {
@@ -143,6 +145,9 @@ export function PatternsPage() {
     }
   };
   const gens = data?.generators ?? [];
+  // La mire ouverte, par son id : la liste est relue toutes les 2 s.
+  const [opened, setOpened] = useState<string | null>(null);
+  const open = gens.find((x) => x.id === opened);
   const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, tonePerChannel: false };
 
   return (
@@ -153,57 +158,31 @@ export function PatternsPage() {
         </button>
       </FlowHead>
       {data && !data.mxl && <p className="core-warn">{t('Test patterns are unavailable on this server.')}</p>}
-      {(gens.length === 0 ? (
-          <Empty icon={TvMinimal} text={t('No test pattern')} />
-        ) : (
-          <FlowGrid>
-            {gens.map((g) => {
-              const st = g.status;
-              const meta = [st?.format || g.format || null, tn(g.channels, '{n} audio channel', '{n} audio channels')].filter(Boolean).join(' · ');
-              return (
-                <FlowCard
-                  key={g.id}
-                  source={`pattern/${g.id}`}
-                  pic={<Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={(pending[g.id] ?? g.enabled) ? t('No picture') : t('Off')} />}
-                  state={!g.enabled ? null : st?.state === 'running' ? <FlowState tone="ok">{t('Running')}</FlowState> : st?.state === 'error' ? <FlowState tone="bad">{t('Error')}</FlowState> : <FlowState>{t('Starting…')}</FlowState>}
-                  name={g.name}
-                  meta={meta}
-                  dim={!g.enabled}
-                  toggle={
-                    <Switch checked={pending[g.id] ?? g.enabled} disabled={g.id in pending} onChange={(on) => void toggle(g.id, on)} />
-                  }
-                  error={g.enabled && st?.error ? friendly(st.error) : null}
-                  actions={
-                    <>
-                      <button type="button" className="st-icon-btn ghost" title={t('Edit')} aria-label={t('Edit')} onClick={() => setEditing(g)}>
-                        <Pencil size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="st-icon-btn ghost"
-                        title={t('Delete')}
-                        aria-label={t('Delete')}
-                        onClick={async () => {
-                          if (await confirmDialog({ title: t('Delete {name}?', { name: g.name }), confirm: t('Delete'), danger: true })) {
-                            await save((list) => list.filter((x) => x.id !== g.id));
-                          }
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </>
-                  }
-                >
-                  <FlowLine label={t('Picture')}>
-                    {patternName(g.pattern)}
-                    {g.ident ? ` · « ${g.ident} »` : ''}
-                  </FlowLine>
-                  <FlowLine label={t('Sound')}>{g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} · ${g.level} dBFS`}</FlowLine>
-                </FlowCard>
-              );
-            })}
-          </FlowGrid>
-        ))}
+      {gens.length === 0 ? (
+        <Empty icon={TvMinimal} text={t('No test pattern')} />
+      ) : (
+        <Bands>
+          {gens.map((g) => (
+            <PatternBand key={g.id} g={g} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} />
+          ))}
+        </Bands>
+      )}
+      {open && !editing && (
+        <PatternModal
+          g={open}
+          on={pending[open.id] ?? open.enabled}
+          busy={open.id in pending}
+          onToggle={(on) => void toggle(open.id, on)}
+          onClose={() => setOpened(null)}
+          onEdit={() => setEditing(open)}
+          onDelete={async () => {
+            if (await confirmDialog({ title: t('Delete {name}?', { name: open.name }), confirm: t('Delete'), danger: true })) {
+              setOpened(null);
+              await save((list) => list.filter((x) => x.id !== open.id));
+            }
+          }}
+        />
+      )}
       {editing && data && (
         <Editor
           value={editing}
@@ -218,11 +197,89 @@ export function PatternsPage() {
               else list[k] = item;
               return list;
             });
-            if (ok) setEditing(null);
+            if (ok) {
+              setEditing(null);
+              setOpened(null);
+            }
           }}
         />
       )}
     </>
+  );
+}
+
+type Gen = Generator & { status?: GenStatus | null };
+
+/** Ce qu'une mire montre : son état, son aperçu, ce qu'elle fait (image, son). */
+function genView(g: Gen, on: boolean) {
+  const st = g.status;
+  const state: { tone?: 'ok' | 'warn' | 'bad'; text: string } = !on
+    ? { text: t('Off') }
+    : st?.state === 'running'
+      ? { tone: 'ok', text: t('Running') }
+      : st?.state === 'error'
+        ? { tone: 'bad', text: t('Error') }
+        : { text: t('Starting…') };
+  const pic = <Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={on ? t('No picture') : t('Off')} />;
+  const video = [patternName(g.pattern), g.ident ? `« ${g.ident} »` : null].filter(Boolean).join(' · ');
+  const audio = [tn(g.channels, '{n} audio channel', '{n} audio channels'), g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} · ${g.level} dBFS`].join(' · ');
+  return { st, state, pic, video, audio, error: on && st?.error ? friendly(st.error) : null };
+}
+
+function PatternBand({ g, on, busy, onToggle, onOpen }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void }) {
+  const v = genView(g, on);
+  const s = useSource(`pattern/${g.id}`);
+  return (
+    <Band
+      pic={v.pic}
+      name={useSourceName(`pattern/${g.id}`, g.name)}
+      from={v.st?.format || g.format || undefined}
+      tone={v.state.tone}
+      state={v.state.text}
+      use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
+      on={on}
+      lanes={
+        <>
+          <Lane title={t('Video')} what={v.video} />
+          <Lane title={t('Audio')} what={v.audio} />
+        </>
+      }
+      sw={<Switch checked={on} disabled={busy} onChange={onToggle} />}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function PatternModal({ g, on, busy, onToggle, onClose, onEdit, onDelete }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onEdit: () => void; onDelete: () => void }) {
+  const v = genView(g, on);
+  const s = useSource(`pattern/${g.id}`);
+  return (
+    <BandModal
+      name={useSourceName(`pattern/${g.id}`, g.name)}
+      tone={v.state.tone}
+      state={v.state.text}
+      sw={<Switch checked={on} disabled={busy} onChange={onToggle} />}
+      media={v.pic}
+      onClose={onClose}
+      onDelete={onDelete}
+      actions={
+        <button type="button" className="st-btn primary" onClick={onEdit}>
+          {t('Edit')}
+        </button>
+      }
+    >
+      <FlowLine label={t('Used by')}>
+        <Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />
+      </FlowLine>
+      <EssenceTable
+        heads={[t('Settings')]}
+        rows={[
+          { key: 'v', name: t('Video'), what: v.st?.format || g.format || undefined, cells: [{ tone: v.state.tone, text: [patternName(g.pattern), g.ident ? `« ${g.ident} »` : null].filter(Boolean).join(' · ') }] },
+          { key: 'a', name: t('Audio'), what: tn(g.channels, '{n} audio channel', '{n} audio channels'), cells: [{ tone: v.state.tone, text: g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} · ${g.level} dBFS` }] },
+        ]}
+      />
+      {v.error && <p className="core-warn core-fm-err">{v.error}</p>}
+    </BandModal>
   );
 }
 

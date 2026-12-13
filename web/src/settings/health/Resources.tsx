@@ -106,11 +106,17 @@ function io(read: number, write: number): string {
   return parts.map((p) => p.join(' ')).join(' · ');
 }
 
-/** Ce qu'un programme ou un processus prend des GPU : « 12 % · NVENC 3 % · 2,4 Go ». */
+/** Ce qu'un programme ou un processus prend des GPU : « 12 % · 2,4 Go ». */
 function gpuText(g?: ProcGpu | null): string {
   if (!g) return '—';
-  const parts = [g.gpu >= 0.5 && pct(g.gpu), g.encoder >= 0.5 && `NVENC ${pct(g.encoder)}`, g.decoder >= 0.5 && `NVDEC ${pct(g.decoder)}`, g.memory > 0 && formatBytes(g.memory)].filter(Boolean);
+  const parts = [g.gpu >= 0.5 && pct(g.gpu), g.memory > 0 && formatBytes(g.memory)].filter(Boolean);
   return parts.join(' · ') || '—';
+}
+
+/** Ce qu'il prend des encodeurs et décodeurs vidéo du GPU : « 30 % · 12 % » (« — » : rien). */
+function codecText(g?: ProcGpu | null): string {
+  if (!g || (g.encoder < 0.5 && g.decoder < 0.5)) return '—';
+  return `${g.encoder >= 0.5 ? pct(g.encoder) : '—'} · ${g.decoder >= 0.5 ? pct(g.decoder) : '—'}`;
 }
 
 /** Une barre de remplissage (couleur d'état seulement au-delà des seuils, avec le texte à côté). */
@@ -282,6 +288,7 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
               <th className="num">{t('Processors')}</th>
               <th className="num">{t('Memory')}</th>
               <th className="num">GPU</th>
+              <th className="num">{t('Enc. · Dec.')}</th>
               <th className="num">{t('Disk')}</th>
             </tr>
           </thead>
@@ -310,6 +317,7 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
                       </span>
                     </td>
                     <td className="num st-mono">{gpuText(u.gpu)}</td>
+                    <td className="num st-mono">{codecText(u.gpu)}</td>
                     <td className="num st-mono">{io(u.read, u.write)}</td>
                   </tr>
                   {on &&
@@ -319,6 +327,7 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
                         <td className="num st-mono">{cores(p.cores)}</td>
                         <td className="num st-mono">{formatBytes(p.memory)}</td>
                         <td className="num st-mono">{gpuText(p.gpu)}</td>
+                        <td className="num st-mono">{codecText(p.gpu)}</td>
                         <td className="num st-mono">{io(p.read, p.write)}</td>
                       </tr>
                     ))}

@@ -110,7 +110,8 @@ pub struct HardwareConfig {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SapSettings {
-    /// Annoncer nos flux de son envoyés (SAP), pour Dante Controller et les appareils AES67.
+    /// Ancien : l'interrupteur de l'annonce SAP. Ignoré : nos flux sont annoncés dès qu'un appareil AES67
+    /// est entendu (`sap`).
     pub announce: bool,
 }
 
@@ -2006,6 +2007,8 @@ async fn sap_state(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Api
     Ok(Json(json!({
         "heard": s.sap.heard(),
         "announced": s.sap.announced.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        // Nos flux annoncés d'eux-mêmes : un appareil AES67 est entendu.
+        "auto": s.sap.others_heard(),
         "listening": s.sap.listening(),
         "error": s.sap.error(),
     })))
@@ -2328,7 +2331,6 @@ async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
                     .ok_or_else(|| (StatusCode::NOT_FOUND, "no such SDI output".to_string()))?;
                 k.off = !on;
             }
-            "sap" => cfg.sap.announce = on,
             "nmos" => cfg.nmos.enabled = on,
             _ => return Err(bad("unknown switch")),
         }

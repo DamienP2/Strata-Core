@@ -276,7 +276,7 @@ export function followHw(rev: string) {
  * d'enregistrement ; refusé, il revient à l'état d'avant et l'erreur est dite. `local` fait le même
  * changement sur la copie affichée.
  */
-export async function switchHw(kind: 'flow' | 'ndi' | 'sdi' | 'sap' | 'nmos', id: string, on: boolean, local: (c: HwConfig) => void) {
+export async function switchHw(kind: 'flow' | 'ndi' | 'sdi' | 'nmos', id: string, on: boolean, local: (c: HwConfig) => void) {
   const key = id ? `${kind}:${id}` : kind;
   const { snap, edits, switching } = useHw.getState();
   if (!snap || switching[key]) return;

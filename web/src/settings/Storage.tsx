@@ -1,9 +1,12 @@
 // Réglages › Production › Serveurs de stockage : les serveurs où le Core range des fichiers (ses
 // sauvegardes, et ce que les plugins y déposent) — un partage d'un NAS (SMB), SFTP, FTP/FTPS, WebDAV,
-// ou un dossier du serveur (un NAS monté là). Repris des serveurs de fichiers de Strata LiveCut.
+// ou un dossier du serveur (un NAS monté là). Un onglet par type ; « Nouveau » ajoute un serveur du
+// type ouvert. Chaque serveur a son essai de connexion et son essai de vitesse (écriture, lecture ;
+// le dernier gardé). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
-import { Empty, Field, FieldGrid, Modal, Segmented, confirmDialog, t, tn, toast } from '@strata/ui';
+import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, Gauge, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
+import { Empty, Field, FieldGrid, Modal, Segmented, confirmDialog, formatDateTime, t, tn, toast } from '@strata/ui';
+import { useRememberedTab } from '../remember';
 import { useRevs } from '../resource';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
@@ -24,24 +27,33 @@ export interface StorageTarget {
   password: string;
   tls: string;
   address?: string;
-  /** Qui s'en sert : les sauvegardes du Core, les envois des applis. */
+  /** Qui s'en sert : les sauvegardes du Core, les envois et les espaces des applis. */
   usedBy?: { id: string; name: string; what?: string | null }[];
+  /** Le dernier essai de vitesse (Mo/s), et s'il en tourne un. */
+  speed?: Speed | null;
+  speedBusy?: boolean;
+}
+
+export interface Speed {
+  write: number;
+  read: number;
+  bytes: number;
+  at: number;
+  direct: boolean;
 }
 
 const MASKED = '••••••••';
 
-const KINDS: { kind: StorageKind; label: string; sub: string }[] = [
-  { kind: 'smb', label: 'NAS share', sub: 'SMB / Windows' },
-  { kind: 'sftp', label: 'SFTP', sub: 'SSH' },
-  { kind: 'ftp', label: 'FTP', sub: 'FTP / FTPS' },
-  { kind: 'webdav', label: 'WebDAV', sub: 'Nextcloud…' },
-  { kind: 'dir', label: 'Folder', sub: 'of the server' },
-];
+/** Les types, dans l'ordre des onglets. */
+const KINDS: StorageKind[] = ['smb', 'sftp', 'ftp', 'webdav', 'dir'];
 export const KIND_TAG: Record<StorageKind, string> = { smb: 'SMB', sftp: 'SFTP', ftp: 'FTP', webdav: 'WebDAV', dir: 'Folder' };
 
-export function blank(): StorageTarget {
-  return { id: '', name: '', kind: 'smb', host: '', port: 0, share: '', path: '', user: '', password: '', tls: 'explicit' };
+export function blank(kind: StorageKind = 'smb'): StorageTarget {
+  return { id: '', name: '', kind, host: '', port: 0, share: '', path: '', user: '', password: '', tls: kind === 'webdav' ? 'tls' : 'explicit' };
 }
+
+/** « Nouveau SMB », « Nouveau dossier ». */
+const newLabel = (k: StorageKind) => (k === 'dir' ? t('New folder') : t('New {type}', { type: KIND_TAG[k] }));
 
 function defaultPort(x: StorageTarget) {
   if (x.kind === 'smb') return 445;
@@ -91,25 +103,31 @@ export function TestLine({ test }: { test: Test }) {
   );
 }
 
-/** La page : les serveurs de stockage, leur ajout et leur modification. */
+/** La page : un onglet par type, ses serveurs, leur ajout et leur modification. */
 export function StorageServersPage() {
   const [servers, reload] = useStorage();
   const [edit, setEdit] = useState<StorageTarget | null>(null);
+  const [kind, setKind] = useRememberedTab<StorageKind>('storage.kind', 'smb', KINDS);
+  const shown = (servers ?? []).filter((x) => x.kind === kind);
   return (
     <>
       <PageHero
         icon={<ServerCog size={26} />}
         title={t('Storage servers')}
         actions={
-          <button type="button" className="st-btn primary" onClick={() => setEdit(blank())}>
-            <Plus size={14} /> {t('Add a server')}
+          <button type="button" className="st-btn primary" onClick={() => setEdit(blank(kind))}>
+            <Plus size={14} /> {newLabel(kind)}
           </button>
         }
+        tabs={KINDS.map((k) => ({ id: k, label: t(KIND_TAG[k]), count: servers ? servers.filter((x) => x.kind === k).length : undefined }))}
+        value={kind}
+        onTab={(v) => setKind(v as StorageKind)}
+        tabsLabel={t('Type')}
       />
-      {servers && servers.length === 0 && <Empty icon={Server} text={t('No storage server yet.')} />}
-      {!!servers?.length && (
+      {servers && shown.length === 0 && <Empty icon={Server} text={t('No storage server yet.')} />}
+      {shown.length > 0 && (
         <Bento>
-          {servers.map((x) => (
+          {shown.map((x) => (
             <ServerCard key={x.id} x={x} span={2} onEdit={() => setEdit(x)} reload={reload} />
           ))}
         </Bento>
@@ -153,8 +171,8 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
   };
   return (
     <Modal
-      wide
-      title={x.id ? t('Edit {name}', { name: target.name }) : t('New storage server')}
+      wide={remote}
+      title={x.id ? t('Edit {name}', { name: target.name }) : newLabel(x.kind)}
       icon={<HardDrive size={16} />}
       onClose={onClose}
       onSubmit={() => void save()}
@@ -175,17 +193,7 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
         </>
       }
     >
-      <Field label={t('Type')} group>
-        <div className="core-storage-kinds">
-          {KINDS.map((k) => (
-            <button key={k.kind} type="button" className={x.kind === k.kind ? 'on' : ''} onClick={() => set({ kind: k.kind, port: 0, tls: k.kind === 'webdav' ? 'tls' : 'explicit' })}>
-              <b>{t(k.label)}</b>
-              <small>{t(k.sub)}</small>
-            </button>
-          ))}
-        </div>
-      </Field>
-      <FieldGrid two>
+      <FieldGrid two={remote}>
         <Field label={t('Name')}>
           <input value={x.name} placeholder={t('Backup NAS')} onChange={(e) => set({ name: e.target.value })} />
         </Field>
@@ -195,7 +203,7 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
           </Field>
         )}
         {x.kind === 'smb' && (
-          <Field label={t('Share (SMB)')}>
+          <Field label={t('Share')}>
             <input className="st-mono" value={x.share} placeholder={t('Backups')} spellCheck={false} onChange={(e) => set({ share: e.target.value })} />
           </Field>
         )}
@@ -359,6 +367,19 @@ function FolderField({ x, set, can }: { x: StorageTarget; set: (p: Partial<Stora
 /** Un serveur : son adresse, qui s'en sert, son essai. */
 function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () => void; reload: () => Promise<void>; span?: number }) {
   const [test, setTest] = useState<Test>({ busy: false });
+  const [measuring, setMeasuring] = useState(false);
+  const busy = measuring || !!x.speedBusy;
+  const speedTest = async () => {
+    setMeasuring(true);
+    try {
+      await api('POST', `/api/storage/${x.id}/speed`);
+      await reload();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setMeasuring(false);
+    }
+  };
   const remove = async () => {
     if (!(await confirmDialog({ title: t('Delete the storage server “{name}”?', { name: x.name }), message: t('The files already there stay.'), confirm: t('Delete'), danger: true }))) return;
     try {
@@ -375,7 +396,6 @@ function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () 
       span={span}
       right={
         <>
-          <span className="st-badge">{t(KIND_TAG[x.kind])}</span>
           <button type="button" className="st-icon-btn ghost core-ov-get" data-tip={t('Edit')} aria-label={t('Edit')} onClick={onEdit}>
             <Pencil size={14} />
           </button>
@@ -395,6 +415,23 @@ function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () 
           {(x.usedBy?.length ?? 0) > 0 ? x.usedBy!.map((u) => <span key={u.id}>{u.id === 'backups' ? t('Backups of the Core') : u.what ? `${u.name} › ${u.what}` : u.name}</span>) : <span className="none">—</span>}
         </div>
       </Label>
+      <Label label={t('Speed')}>
+        {busy ? (
+          <span className="st-muted">{t('Measuring…')}</span>
+        ) : x.speed ? (
+          <span className="core-sto-speed">
+            <span>
+              {t('Write')} <b>{mbps(x.speed.write)}</b>
+            </span>
+            <span>
+              {t('Read')} <b>{mbps(x.speed.read)}</b>
+            </span>
+            <small>{formatDateTime(x.speed.at)}</small>
+          </span>
+        ) : (
+          <span className="st-muted">—</span>
+        )}
+      </Label>
       <div className="core-sto-foot">
         {test.busy ? (
           <span className="st-muted">{t('Testing…')}</span>
@@ -407,10 +444,18 @@ function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () 
           )
         )}
         <span className="st-spacer" />
-        <button type="button" className="st-btn small" disabled={test.busy} onClick={() => void runTest(x, setTest)} data-tip={t('Writes a small file there, then removes it')}>
+        <button type="button" className="st-btn small" disabled={busy} onClick={() => void speedTest()}>
+          <Gauge size={13} /> {t('Speed')}
+        </button>
+        <button type="button" className="st-btn small" disabled={test.busy} onClick={() => void runTest(x, setTest)}>
           <Plug size={13} /> {t('Test')}
         </button>
       </div>
     </Tile>
   );
+}
+
+/** Un débit en Mo/s (base 1000, comme les disques). */
+function mbps(v: number): string {
+  return `${v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 1 : 0 })} ${t('MB')}/s`;
 }

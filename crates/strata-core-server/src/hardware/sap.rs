@@ -4,6 +4,9 @@
 //! Une annonce part toutes les 30 s vers 239.255.255.255:9875 ; elle porte le SDP du flux. Le Core
 //! écoute sur ses ports média et de gestion, garde ce qu'il entend (5 min sans nouvelle : oublié),
 //! et ne reçoit rien de lui-même : la page propose, l'administrateur choisit.
+//!
+//! Nos flux sont annoncés d'eux-mêmes tant qu'un autre appareil annonce les siens (Dante, AES67) :
+//! dès la première annonce entendue, jusqu'à 5 min sans plus rien entendre.
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -103,6 +106,8 @@ pub struct Sap {
     /// Nos flux annoncés (leur nom), et pourquoi rien n'écoute.
     pub(crate) announced: Mutex<Vec<String>>,
     error: Mutex<Option<String>>,
+    /// La dernière annonce entendue d'un autre appareil.
+    last_other: Mutex<Option<Instant>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -121,6 +126,9 @@ impl Sap {
     fn note(&self, p: Packet, mine: &[Ipv4Addr]) {
         if mine.contains(&p.origin) {
             return;
+        }
+        if !p.delete {
+            *self.last_other.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         }
         let mut h = self.heard.lock().unwrap_or_else(|e| e.into_inner());
         if p.delete {
@@ -162,6 +170,11 @@ impl Sap {
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name).then(a.origin.cmp(&b.origin)));
         out
+    }
+
+    /// Un appareil AES67 entendu ces 5 dernières minutes : nos flux sont annoncés.
+    pub fn others_heard(&self) -> bool {
+        self.last_other.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < FORGET)
     }
 
     pub fn error(&self) -> Option<String> {
@@ -307,7 +320,7 @@ fn sender(ip: Ipv4Addr) -> Option<UdpSocket> {
 
 /// Les SDP de nos flux de son envoyés : (nom, SDP, adresse d'origine).
 fn our_sdps(s: &crate::state::AppState, cfg: &HardwareConfig) -> Vec<(String, String, Ipv4Addr)> {
-    if !cfg.sap.announce {
+    if !s.sap.others_heard() {
         return Vec::new();
     }
     let ips = cfg.media_ips();
@@ -411,9 +424,11 @@ mod tests {
     #[test]
     fn keeps_what_others_announce() {
         let sap = Sap::default();
+        assert!(!sap.others_heard());
         let sdp = "v=0\r\no=- 1 1 IN IP4 10.0.0.9\r\ns=Dante Stage 1-8\r\nt=0 0\r\nm=audio 5004 RTP/AVP 97\r\nc=IN IP4 239.69.1.2/32\r\na=rtpmap:97 L24/48000/8\r\na=ptime:1\r\na=ts-refclk:ptp=IEEE1588-2008:00-1D-C1-FF-FE-00-00-01:0\r\n";
         let mine = [Ipv4Addr::new(10, 0, 0, 2)];
         sap.note(Packet { delete: false, hash: 7, origin: Ipv4Addr::new(10, 0, 0, 9), sdp: sdp.into() }, &mine);
+        assert!(sap.others_heard(), "an AES67 device heard: ours are announced");
         // Nos propres annonces : ignorées.
         sap.note(Packet { delete: false, hash: 8, origin: Ipv4Addr::new(10, 0, 0, 2), sdp: sdp.into() }, &mine);
         let h = sap.heard();

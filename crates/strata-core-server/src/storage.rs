@@ -176,6 +176,37 @@ pub fn find(data_dir: &Path, id: &str) -> Option<Target> {
     load(data_dir).into_iter().find(|t| t.id == id)
 }
 
+/// Le point de montage que `/etc/fstab` prévoit pour `path` (le plus long qui le contient, hors
+/// la racine) quand il n'est pas monté maintenant ; None : rien de prévu, ou monté.
+pub fn unmounted(path: &str, fstab: &str, mounts: &str) -> Option<String> {
+    let p = Path::new(path);
+    let planned = fstab
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_whitespace().nth(1).map(crate::disks::unescape))
+        .filter(|m| m.starts_with('/') && m != "/" && p.starts_with(m))
+        .max_by_key(|m| m.len())?;
+    let here = mounts.lines().filter_map(|l| l.split_whitespace().nth(1).map(crate::disks::unescape)).any(|m| m == planned);
+    (!here).then_some(planned)
+}
+
+/// Un dossier du serveur prêt à recevoir : son volume prévu est monté, et le dossier existe.
+pub fn mounted(t: &Target) -> Result<(), String> {
+    if t.kind != "dir" {
+        return Err("not mounted on this server".into());
+    }
+    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    if let Some(m) = unmounted(&t.path, &fstab, &mounts) {
+        return Err(format!("{m} is not mounted"));
+    }
+    if !Path::new(&t.path).is_dir() {
+        return Err("this folder does not exist on the server".into());
+    }
+    Ok(())
+}
+
 /// Un nom sûr pour un dossier ou un fichier.
 pub fn safe(s: &str) -> String {
     let t: String = s.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
@@ -561,6 +592,34 @@ impl Transfer<'_> {
         }
     }
 
+    /// Rapatrie un fichier de là-bas vers `to` (`/dev/null` : lu puis jeté).
+    pub async fn get(&self, dir: &str, name: &str, to: &Path) -> Result<(), String> {
+        let t = self.target;
+        match t.kind.as_str() {
+            "dir" => {
+                let from = Path::new(&t.path).join(dir).join(name);
+                tokio::fs::copy(&from, to).await.map(|_| ()).map_err(|e| format!("cannot read there: {e}"))
+            }
+            "smb" => {
+                let local = to.to_string_lossy().replace('"', "");
+                let (ok, said) = self.smb(dir, &format!("get \"{name}\" \"{local}\"")).await?;
+                if ok {
+                    Ok(())
+                } else {
+                    Err(explain("smb", None, &said))
+                }
+            }
+            kind => {
+                let (code, said) = self.curl(&["-o".into(), to.to_string_lossy().into_owned(), self.url(dir, name)], 3600).await?;
+                if code == Some(0) {
+                    Ok(())
+                } else {
+                    Err(explain(kind, code, &said))
+                }
+            }
+        }
+    }
+
     async fn mkcol(&self, dir: &str) -> Result<(), String> {
         let mut made = String::new();
         for part in dir.split('/').filter(|p| !p.is_empty()) {
@@ -592,9 +651,8 @@ impl Transfer<'_> {
         match t.kind.as_str() {
             "dir" => {
                 let path = PathBuf::from(&t.path);
-                if !path.is_dir() {
-                    return Err("this folder does not exist on the server".into());
-                }
+                let t2 = t.clone();
+                tokio::task::spawn_blocking(move || mounted(&t2)).await.map_err(|e| e.to_string())??;
                 let sp = tokio::task::spawn_blocking(move || crate::disks::space(&path)).await.map_err(|e| e.to_string())?;
                 Ok(sp.map(|(total, free)| (free, total)))
             }
@@ -716,6 +774,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     let backups = crate::backup::copy_settings(&s.data_dir).target;
     let confs = crate::appconf::all(&s.data_dir);
     let apps = s.apps.list();
+    let speeds = crate::storagespeed::all(&s.data_dir);
     let list = load(&s.data_dir)
         .iter()
         .map(|t| {
@@ -729,11 +788,38 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
                     used.push(json!({ "id": a.manifest.id, "name": a.manifest.name, "what": a.manifest.sends.as_ref().map(|x| x.name.clone()) }));
                 }
             }
+            for (a, d) in spaces_on(&apps, &confs, &t.id) {
+                used.push(json!({ "id": format!("{}/{}", a.manifest.id, d.id), "name": a.manifest.name, "what": d.name }));
+            }
             v["usedBy"] = Value::Array(used);
+            v["speed"] = json!(speeds.get(&t.id));
+            v["speedBusy"] = json!(crate::storagespeed::running(&t.id));
             v
         })
         .collect();
     Ok(Json(Value::Array(list)))
+}
+
+/// Les espaces des applis rangés sur ce serveur : (appli, espace).
+fn spaces_on<'a>(
+    apps: &'a [crate::apps::Installed],
+    confs: &std::collections::BTreeMap<String, crate::appconf::AppConf>,
+    id: &str,
+) -> Vec<(&'a crate::apps::Installed, &'a strata_core::manifest::StorageDecl)> {
+    let place = format!("server:{id}");
+    apps.iter()
+        .flat_map(|a| a.manifest.storage.iter().map(move |d| (a, d)))
+        .filter(|(a, d)| confs.get(&a.manifest.id).and_then(|c| c.storage.get(&d.id)).is_some_and(|sp| sp.place == place))
+        .collect()
+}
+
+/// Un serveur où des espaces d'applis sont rangés : ni effacé, ni changé en autre chose qu'un dossier.
+fn in_use(s: &Shared, id: &str) -> Option<String> {
+    let apps = s.apps.list();
+    let confs = crate::appconf::all(&s.data_dir);
+    let used = spaces_on(&apps, &confs, id);
+    let (a, d) = used.first()?;
+    Some(format!("{} › {} is stored there", a.manifest.name, d.name))
 }
 
 /// Le mot de passe gardé quand la page l'envoie masqué, pour le même serveur et compte seulement.
@@ -779,6 +865,11 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     t.normalize();
     keep_password(&mut t, Some(&all[i])).map_err(bad)?;
     t.validate().map_err(bad)?;
+    if t.kind != "dir" {
+        if let Some(why) = in_use(&s, &id) {
+            return Err(bad(why));
+        }
+    }
     t.id = id;
     all[i] = t.clone();
     save(&s.data_dir, &all).map_err(bad)?;
@@ -789,6 +880,9 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
 async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<StatusCode> {
     require(me.admin)?;
     let _w = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(why) = in_use(&s, &id) {
+        return Err(bad(why));
+    }
     let mut all = load(&s.data_dir);
     let before = all.len();
     all.retain(|t| t.id != id);
@@ -796,6 +890,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
         return Err((StatusCode::NOT_FOUND, "no such storage server".into()));
     }
     save(&s.data_dir, &all).map_err(bad)?;
+    crate::storagespeed::forget(&s.data_dir, &id);
     Ok(StatusCode::NO_CONTENT)
 }
 

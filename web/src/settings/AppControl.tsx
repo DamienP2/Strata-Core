@@ -1,4 +1,4 @@
-// Les onglets Contrôle et API d'un plugin : les mêmes pour tous, d'après ce qu'il déclare dans sa
+// L'onglet Contrôle d'un plugin (ses ports, puis son API et ses commandes) : le même pour tous, d'après ce qu'il déclare dans sa
 // fiche (`[control]`, `[api]`, `[[api.commands]]`, `[[api.vars]]`). Le Core garde les réglages
 // (protocoles, ports, adresses permises, retours, périphériques et leurs touches, la clé) et les lui
 // donne ; l'état vivant (clients, périphériques ouverts, valeurs) vient du plugin.
@@ -328,7 +328,7 @@ function deviceRows(view: ControlView): CtlRow[] {
   return out;
 }
 
-export function ControlTab({ app, view, apply, reload }: { app: AppInfo; view: ControlView; apply: Apply; reload: () => Promise<unknown> }) {
+export function ControlTab({ app, view, apply, reload, embedded }: { app: AppInfo; view: ControlView; apply: Apply; reload: () => Promise<unknown>; embedded?: boolean }) {
   const [kind, setKind] = useState('all');
   const [proto, setProto] = useState<string | null>(null);
   const [assign, setAssign] = useState<string | null>(null);
@@ -428,14 +428,30 @@ export function ControlTab({ app, view, apply, reload }: { app: AppInfo; view: C
           </tbody>
         </table>
       </div>
-      <BottomTabs
+      {!embedded && <BottomTabs
         label={t('Control')}
         value={kind}
         onChange={setKind}
         items={[{ id: 'all', label: tc('ctl', 'All'), n: rows.length }, ...kinds.map((k) => ({ id: k.kind, label: k.label(), n: rows.filter((r) => r.kind === k.kind).length }))]}
-      />
+      />}
       {proto && <ProtoModal app={app} view={view} p={proto} apply={apply} onClose={() => setProto(null)} />}
       {dev && <AssignModal view={view} row={dev} apply={apply} onClose={() => setAssign(null)} />}
+    </>
+  );
+}
+
+/** L'onglet Contrôle d'un plugin : ses ports (`[control]`) en haut, son API et ses commandes
+ * (`[api]`) dessous. */
+export function ControlPage({ app, view, apply, reload, control, api: apiOn }: { app: AppInfo; view: ControlView; apply: Apply; reload: () => Promise<unknown>; control: boolean; api: boolean }) {
+  return (
+    <>
+      {control && (
+        <>
+          <h3 className="ctl-h">{t('Ports')}</h3>
+          <ControlTab app={app} view={view} apply={apply} reload={reload} embedded />
+        </>
+      )}
+      {apiOn && <ApiTab app={app} view={view} apply={apply} reload={reload} stacked skip={control ? ['osc', 'tcp'] : []} />}
     </>
   );
 }
@@ -535,7 +551,16 @@ function fill(s: string, params: ParamDecl[] = []) {
   return s.replace(/\{([a-z0-9_]+)\}/g, (all, n) => params.find((p) => p.id === n)?.example ?? all);
 }
 
-export function ApiTab({ app, view, apply, reload }: { app: AppInfo; view: ControlView; apply: Apply; reload: () => Promise<unknown> }) {
+export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
+  app: AppInfo;
+  view: ControlView;
+  apply: Apply;
+  reload: () => Promise<unknown>;
+  /** Tout l'un sous l'autre (connexion, commandes, retours), sans onglets du bas. */
+  stacked?: boolean;
+  /** Les protocoles déjà montrés au-dessus (les ports). */
+  skip?: string[];
+}) {
   const [tab, setTab] = useState<'conn' | 'cmd' | 'vars'>('conn');
   const [proto, setProto] = useState<string | null>(null);
   const [cmd, setCmd] = useState<CommandDecl | null>(null);
@@ -552,12 +577,12 @@ export function ApiTab({ app, view, apply, reload }: { app: AppInfo; view: Contr
       toast(friendly(e), 'error');
     }
   };
-  let body: ReactNode = null;
-  if (tab === 'conn') {
-    const list = ['http', 'ws', 'osc', 'tcp'].filter((p) => view.protocols[p]);
+  let conn: ReactNode = null;
+  {
+    const list = ['http', 'ws', 'osc', 'tcp'].filter((p) => view.protocols[p] && !skip.includes(p));
     const port = (p: string) =>
       p === 'http' ? `TCP ${webPort(app.url)}` : p === 'ws' ? `TCP ${webPort(app.url)} · ${a.events ?? ''}` : `${p === 'osc' ? 'UDP' : 'TCP'} ${view.protocols[p].port}`;
-    body = (
+    conn = (
       <>
         <div className="ctl-apibar">
           <div>
@@ -640,12 +665,14 @@ export function ApiTab({ app, view, apply, reload }: { app: AppInfo; view: Contr
         <ButtonsCard app={app} view={view} base={base} />
       </>
     );
-  } else if (tab === 'cmd') {
+  }
+  let cmds: ReactNode = null;
+  if (!stacked || commands.length) {
     const groups = [...new Set(commands.map((c) => c.group))];
     const cols = (['http', 'osc', 'tcp'] as const).filter((k) => commands.some((c) => c[k]));
     const head = (k: (typeof cols)[number]) =>
       k === 'http' ? `HTTP · ${webPort(app.url)}` : k === 'osc' ? `OSC · UDP ${view.protocols.osc?.port ?? ''}` : `TCP · ${view.protocols.tcp?.port ?? ''}`;
-    body = (
+    cmds = (
       <div className="acc-wrap ctl-fill">
         <table className="acc-tbl ctl-tbl">
           <thead>
@@ -690,8 +717,10 @@ export function ApiTab({ app, view, apply, reload }: { app: AppInfo; view: Contr
         </table>
       </div>
     );
-  } else {
-    body = (
+  }
+  let varsT: ReactNode = null;
+  if (!stacked || vars.length) {
+    varsT = (
       <div className="acc-wrap ctl-fill">
         <table className="acc-tbl ctl-tbl">
           <thead>
@@ -726,6 +755,21 @@ export function ApiTab({ app, view, apply, reload }: { app: AppInfo; view: Contr
       </div>
     );
   }
+  if (stacked) {
+    return (
+      <>
+        <h3 className="ctl-h">API</h3>
+        {conn}
+        {cmds && <h3 className="ctl-h">{t('Commands')}</h3>}
+        {cmds}
+        {varsT && <h3 className="ctl-h">{t('State feedback')}</h3>}
+        {varsT}
+        {proto && <ProtoModal app={app} view={view} p={proto} apply={apply} onClose={() => setProto(null)} />}
+        {cmd && <CommandModal view={view} c={cmd} base={base} onClose={() => setCmd(null)} />}
+      </>
+    );
+  }
+  const body = tab === 'conn' ? conn : tab === 'cmd' ? cmds : varsT;
   return (
     <>
       {body}

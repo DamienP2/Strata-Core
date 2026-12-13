@@ -50,6 +50,7 @@ pub mod sso;
 pub mod state;
 pub mod stations;
 pub mod storage;
+pub mod storagespeed;
 pub mod storehealth;
 pub mod streams;
 pub mod supervisor;

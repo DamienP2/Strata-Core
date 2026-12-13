@@ -26,7 +26,7 @@ import { friendly } from '../errors';
 import type { ApiDecl, ControlDecl } from './AppControl';
 import { SendsCard } from './AppAccess';
 import { Tile } from './Bento';
-import { GB, LimitControl, NO_SPACE, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
+import { GB, LimitControl, NO_SPACE, SpaceFault, confirmMove, pct, placeOptions, room, type Space, type StorageServer, type Volume } from './SpaceControls';
 
 // ---------- Ce que le Core sait de l'appli ----------
 
@@ -75,6 +75,8 @@ interface SpaceView {
   free: number;
   /** Le détail par type de fichier, donné par le plugin (`usage` de l'espace) ; null : aucun. */
   parts?: { name: string; bytes: number }[] | null;
+  /** En défaut : son serveur de stockage pas monté, injoignable. */
+  fault?: string | null;
 }
 export interface ConfView {
   manifest: Manifest;
@@ -446,6 +448,8 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
   // Revenu à ce qu'a le serveur (absent : place du Core, sans limite), plus un changement.
   const setSpace = (sid: string, patch: Partial<Space>) => d.edit((c) => void (c.storage = putEntry(c.storage, sid, { ...(c.storage[sid] ?? NO_SPACE), ...patch }, view.conf.storage, NO_SPACE)));
   const save = async () => {
+    const moved = view.spaces.some((sv) => spaceOf(sv.decl.id).place !== (view.conf.storage[sv.decl.id]?.place ?? ''));
+    if (moved && !(await confirmMove())) return;
     if (d.dirty && !(await d.save())) return;
     if (e.dirty) await e.save();
   };
@@ -469,7 +473,7 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
               right={decl.local ? <span className="st-badge" title={t('{app} writes without a pause: a disk of this server', { app: appName })}>{t('Local disk')}</span> : undefined}
             >
               <div className="core-space-big">
-                <b>{sv.bytes === null ? '…' : formatBytes(bytes)}</b>
+                <b>{sv.fault ? '—' : sv.bytes === null ? '…' : formatBytes(bytes)}</b>
                 <span>{limit > 0 ? t('of {total}', { total: formatBytes(limit) }) : t('without limit')}</span>
               </div>
               <div className="core-space-bar">
@@ -489,6 +493,7 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
                 <div>
                   <Dropdown value={sp.place} options={placeOptions(view.volumes, view.servers, decl.local, appName)} onChange={(v) => setSpace(decl.id, { place: v })} />
                   {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app: appName })}</small>}
+                  {!moved && <SpaceFault fault={sv.fault} />}
                 </div>
                 <span>{t('Space limit')}</span>
                 <LimitControl limitGb={sp.limitGb} room={here} bytes={bytes} free={moved ? here : sv.free} onChange={(gb) => setSpace(decl.id, { limitGb: gb })} />

@@ -253,7 +253,7 @@ fn level_of(key: &str, event: &str) -> &'static str {
     let kind = key.split(':').next().unwrap_or("");
     match (event, kind) {
         ("apps" | "restart", _) => "error",
-        ("hardware", "card" | "media-link" | "input" | "stream-in" | "stream-out") => "error",
+        ("hardware", "card" | "media-link" | "input" | "stream-in" | "stream-out") | ("system", "space") => "error",
         _ => "warn",
     }
 }
@@ -374,6 +374,22 @@ fn look(s: &AppState) -> Vec<Problem> {
                     false,
                     say(format!("Processeurs saturés : {:.0} %", r.cpu), format!("Processors saturated: {:.0} %", r.cpu)),
                     say("Les processeurs ne sont plus saturés".into(), "Processors no longer saturated".into()),
+                );
+            }
+        }
+        // Un espace d'appli rangé sur un serveur de stockage qui n'est pas là (pas monté,
+        // injoignable, effacé) : il n'écrit nulle part, plutôt que sur le disque local.
+        for app in s.apps.list() {
+            for (d, sp, _) in crate::appconf::spaces(&s.data_dir, &app.manifest) {
+                let Some(why) = crate::appconf::place_fault(&s.data_dir, &sp.place) else { continue };
+                let name = format!("{} › {}", app.manifest.name, d.name);
+                push(
+                    format!("space:{}:{}", app.manifest.id, d.id),
+                    "system",
+                    now,
+                    false,
+                    say(format!("Stockage {name} en défaut : {why}"), format!("Storage {name} at fault: {why}")),
+                    say(format!("Stockage {name} de nouveau disponible"), format!("Storage {name} available again")),
                 );
             }
         }

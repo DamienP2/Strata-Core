@@ -228,16 +228,41 @@ fn data_mount(data_dir: &Path) -> String {
     crate::disks::mount_of(data_dir)
 }
 
-/// Le dossier d'un espace, selon sa place.
+/// Le dossier d'un espace, selon sa place. Un serveur de stockage absent ou qui n'est pas un
+/// dossier de ce serveur ne retombe pas sur le disque local : un chemin où rien ne s'écrit (l'espace
+/// est en défaut, `place_fault`).
 pub fn folder(data_dir: &Path, app: &str, space: &str, place: &str) -> PathBuf {
     if let Some(id) = place.strip_prefix("server:") {
-        if let Some(t) = crate::storage::find(data_dir, id).filter(|t| t.kind == "dir") {
-            return Path::new(&t.path).join("strata").join(app).join(space);
-        }
+        return match crate::storage::find(data_dir, id).filter(|t| t.kind == "dir") {
+            Some(t) => Path::new(&t.path).join("strata").join(app).join(space),
+            None => Path::new("/nonexistent/strata").join(app).join(space),
+        };
     } else if !place.is_empty() && place != data_mount(data_dir) {
         return Path::new(place).join("strata").join(app).join(space);
     }
     data_dir.join("app-storage").join(app).join(space)
+}
+
+/// Ce qui empêche un espace d'être à sa place : son serveur de stockage effacé, pas un dossier de ce
+/// serveur, son volume pas monté, ou injoignable à la dernière mesure. Ne touche pas au serveur
+/// lui-même (un partage réseau figé ne bloque rien) : `/etc/fstab`, `/proc/self/mounts` et la
+/// dernière mesure de `storehealth`.
+pub fn place_fault(data_dir: &Path, place: &str) -> Option<String> {
+    let id = place.strip_prefix("server:")?;
+    let Some(t) = crate::storage::find(data_dir, id) else { return Some("the storage server was deleted".into()) };
+    if t.kind != "dir" {
+        return Some(format!("{}: not mounted on this server", t.name));
+    }
+    let fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    if let Some(m) = crate::storage::unmounted(&t.path, &fstab, &mounts) {
+        return Some(format!("{}: {m} is not mounted", t.name));
+    }
+    let h = crate::storehealth::of(id);
+    if h.reachable == Some(false) {
+        return Some(format!("{}: {}", t.name, h.error.unwrap_or_else(|| "unreachable".into())));
+    }
+    None
 }
 
 /// Les espaces d'une appli : (déclaration, réglage, dossier).
@@ -262,8 +287,12 @@ pub fn env_name(space: &str) -> String {
 pub fn storage_env(data_dir: &Path, m: &AppManifest) -> Vec<(String, String)> {
     spaces(data_dir, m)
         .into_iter()
-        .map(|(d, _, dir)| {
-            if let Err(e) = ensure_folder(&dir) {
+        .map(|(d, sp, dir)| {
+            // En défaut : le dossier n'est pas fait (sur un partage pas monté, il le serait sur le
+            // disque local).
+            if let Some(f) = place_fault(data_dir, &sp.place) {
+                tracing::warn!("{}: {}: {f}", m.id, d.id);
+            } else if let Err(e) = ensure_folder(&dir) {
                 tracing::warn!("{}: {}: {e}", m.id, dir.display());
             }
             (env_name(&d.id), dir.display().to_string())
@@ -397,17 +426,34 @@ pub fn all_spaces(s: &Shared) -> Vec<Value> {
     let mut out = Vec::new();
     for a in s.apps.list() {
         for (d, sp, dir) in spaces(&s.data_dir, &a.manifest) {
-            let mount = crate::disks::mount_of(&dir);
-            let (total, free) = crate::disks::space(&dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
+            let u = measured(&s.data_dir, &sp.place, &dir);
             out.push(json!({
                 "app": a.manifest.id, "appName": a.manifest.name, "icon": a.manifest.icon,
-                "space": d.id, "name": d.name, "dir": dir, "mount": mount,
-                "bytes": size_of(&dir), "limit": (sp.limit_gb * GB) as u64,
-                "place": sp.place, "local": d.local, "total": total, "free": free,
+                "space": d.id, "name": d.name, "dir": dir, "mount": u.mount,
+                "bytes": u.bytes, "limit": (sp.limit_gb * GB) as u64,
+                "place": sp.place, "local": d.local, "total": u.total, "free": u.free, "fault": u.fault,
             }));
         }
     }
     out
+}
+
+/// Où est un espace et ce qu'il y prend, mesuré sur son dossier ; en défaut, rien n'est lu là-bas.
+struct Measured {
+    mount: String,
+    total: u64,
+    free: u64,
+    bytes: Option<u64>,
+    fault: Option<String>,
+}
+
+fn measured(data_dir: &Path, place: &str, dir: &Path) -> Measured {
+    if let Some(fault) = place_fault(data_dir, place) {
+        return Measured { mount: String::new(), total: 0, free: 0, bytes: None, fault: Some(fault) };
+    }
+    let mount = crate::disks::mount_of(dir);
+    let (total, free) = crate::disks::space(dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
+    Measured { mount, total, free, bytes: size_of(dir), fault: None }
 }
 
 /// Les réglages de stockage de chaque appli qui a des espaces (ceux réglés seulement).
@@ -437,11 +483,13 @@ pub fn places(s: &Shared) -> (Vec<Value>, Vec<Value>) {
             json!({ "mount": mnt, "device": dev, "fs": fs, "total": total, "free": free, "data": *mnt == data })
         })
         .collect();
+    // La place des serveurs : leur dernière mesure (un partage figé ne bloque pas la page).
     let servers = crate::storage::load(&s.data_dir)
         .iter()
         .map(|t| {
-            let (total, free) = if t.kind == "dir" { crate::disks::space(Path::new(&t.path)).unwrap_or((0, 0)) } else { (0, 0) };
-            json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address(), "total": total, "free": free })
+            let h = crate::storehealth::of(&t.id);
+            let fault = place_fault(&s.data_dir, &format!("server:{}", t.id));
+            json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address(), "total": h.total.unwrap_or(0), "free": h.free.unwrap_or(0), "fault": fault })
         })
         .collect();
     (volumes, servers)
@@ -484,10 +532,13 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         .into_iter()
         .map(|(d, sp, dir)| {
             // Une appli lancée à part n'est pas passée par le lancement : ses dossiers sont faits ici.
-            if let Err(e) = ensure_folder(&dir) {
-                tracing::warn!("{}: {}: {e}", m.id, dir.display());
+            let fault = place_fault(&s.data_dir, &sp.place);
+            if fault.is_none() {
+                if let Err(e) = ensure_folder(&dir) {
+                    tracing::warn!("{}: {}: {e}", m.id, dir.display());
+                }
             }
-            (d.id.clone(), json!({ "dir": dir, "limit": (sp.limit_gb * GB) as u64, "local": d.local, "place": sp.place }))
+            (d.id.clone(), json!({ "dir": dir, "limit": (sp.limit_gb * GB) as u64, "local": d.local, "place": sp.place, "fault": fault }))
         })
         .collect();
     let targets = crate::storage::load(&s.data_dir);
@@ -562,10 +613,9 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
         let spaces: Vec<Value> = spaces(&s2.data_dir, m)
             .into_iter()
             .map(|(d, sp, dir)| {
-                let mount = crate::disks::mount_of(&dir);
-                let (total, free) = crate::disks::space(&dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
-                let parts = usage_parts(&s2, &a, &d, &who);
-                json!({ "decl": d, "conf": sp, "dir": dir, "mount": mount, "bytes": size_of(&dir), "total": total, "free": free, "parts": parts })
+                let u = measured(&s2.data_dir, &sp.place, &dir);
+                let parts = if u.fault.is_none() { usage_parts(&s2, &a, &d, &who) } else { None };
+                json!({ "decl": d, "conf": sp, "dir": dir, "mount": u.mount, "bytes": u.bytes, "total": u.total, "free": u.free, "parts": parts, "fault": u.fault })
             })
             .collect();
         json!({
@@ -685,8 +735,10 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     b.storage.retain(|k, _| m.storage.iter().any(|d| d.id == *k));
     let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
     let targets = crate::storage::load(&s.data_dir);
+    let old = get(&s.data_dir, &m.id);
     for d in &m.storage {
         let Some(sp) = b.storage.get_mut(&d.id) else { continue };
+        let was = old.storage.get(&d.id).map(|x| x.place.as_str()).unwrap_or("");
         if !sp.limit_gb.is_finite() || sp.limit_gb < 0.0 {
             sp.limit_gb = 0.0;
         }
@@ -696,15 +748,22 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
                 return Err(format!("{}: a disk of this server only (it writes without a pause)", d.name));
             }
             if !targets.iter().any(|t| t.id == id && t.kind == "dir") {
-                return Err(format!("{}: only a storage server that is a folder of this server", d.name));
+                return Err(format!("{}: only a storage server mounted on this server", d.name));
+            }
+            // Une nouvelle place : prête maintenant (une place déjà donnée reste, même en défaut).
+            if sp.place != was {
+                if let Some(f) = place_fault(&s.data_dir, &sp.place) {
+                    return Err(format!("{}: {f}", d.name));
+                }
             }
         } else if !sp.place.is_empty() && !mounts.iter().any(|(mnt, _, _)| *mnt == sp.place) {
             return Err(format!("{}: not a data volume of this server", d.name));
         }
         if sp.limit_gb > 0.0 {
             let dir = folder(&s.data_dir, &m.id, &d.id, &sp.place);
-            let mount = if sp.place.starts_with("server:") || sp.place.is_empty() { crate::disks::mount_of(&dir) } else { sp.place.clone() };
-            if let Some((total, _)) = crate::disks::space(Path::new(&mount)) {
+            let at = if sp.place.starts_with("server:") || sp.place.is_empty() { dir.clone() } else { PathBuf::from(&sp.place) };
+            let total = if place_fault(&s.data_dir, &sp.place).is_some() { None } else { crate::disks::space(&at).map(|(t, _)| t) };
+            if let Some(total) = total {
                 if sp.limit_gb * GB > total as f64 {
                     return Err(format!("{}: the limit is more than the volume holds", d.name));
                 }
