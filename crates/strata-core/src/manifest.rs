@@ -31,6 +31,7 @@
 //! name = "Sorties"
 //! kinds = ["sdi", "ndi", "2110", "ip"]   # celles qu'elle sait alimenter (vide : toutes)
 //! audio = false       # true : du son seulement (un flux ST 2110 son seul)
+//! channels = "/strata/outputs"   # ses canaux, à qui le Core donne leurs sorties
 //!
 //! [[rights]]          # facultatif : ses droits, donnés aux groupes du Core dans ses réglages
 //! id = "clips.create"
@@ -50,6 +51,7 @@
 //! [control]           # facultatif : ce qu'elle écoute elle-même (onglet Contrôle du Core)
 //! osc = 9000          # son port OSC (UDP) par défaut
 //! tcp = 9001          # son port du protocole texte (TCP) par défaut
+//! tsl = 9002          # son port de tally TSL (UDP) par défaut
 //! devices = ["midi"]  # les périphériques qu'elle sait ouvrir : usb, midi, gpi
 //!
 //! [api]               # facultatif : son API (onglet API du Core)
@@ -191,6 +193,9 @@ pub struct ControlDecl {
     /// Son port du protocole texte (TCP) par défaut ; absent : pas de TCP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tcp: Option<u16>,
+    /// Son port de tally TSL (UDP) par défaut ; absent : pas de TSL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tsl: Option<u16>,
     /// Les périphériques qu'elle ouvre : `usb` (HID), `midi`, `gpi`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<String>,
@@ -329,7 +334,7 @@ pub struct SendsDecl {
 }
 
 /// `[outputs]` : elle alimente des destinations du Core (celles qui lui sont réservées).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct OutputsDecl {
     pub name: String,
     /// Les types de destinations qu'elle sait alimenter : `ip` (flux réseau), `ndi`, `sdi`, `2110` ;
@@ -339,6 +344,10 @@ pub struct OutputsDecl {
     /// Elle n'envoie que du son : seulement les destinations sans image (un flux ST 2110 son seul).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub audio: bool,
+    /// Où le Core lit ses canaux (`GET`, `{"channels": [{"id", "name", "many", "outputs"}]}`) : le
+    /// Core donne à chacun ses sorties (Réglages › l'appli). Absent : ses sorties, sans canal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<String>,
 }
 
 impl OutputsDecl {
@@ -378,9 +387,14 @@ pub struct Scopes {
     pub app_sources: bool,
 }
 
-/// Les `{noms}` d'une adresse.
+/// Les `{noms}` d'une adresse : `{` puis minuscules, chiffres ou `_`, puis `}`. Le reste (les
+/// accolades d'un corps JSON fixe, `{"mode": "continuous"}`) n'en est pas.
 pub fn placeholders(s: &str) -> Vec<&str> {
-    s.split('{').skip(1).filter_map(|p| p.split_once('}').map(|(n, _)| n)).collect()
+    s.split('{')
+        .skip(1)
+        .filter_map(|p| p.split_once('}').map(|(n, _)| n))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+        .collect()
 }
 
 /// Les verbes d'une commande HTTP (`WS` : un WebSocket).
@@ -571,9 +585,17 @@ impl AppManifest {
                 return Err("[mos] plugin must be a path (/mos/plugin)".into());
             }
         }
+        if let Some(o) = &self.outputs {
+            if o.channels.as_deref().is_some_and(|p| !valid_path(p)) {
+                return Err("[outputs] channels must be a path (/strata/outputs)".into());
+            }
+        }
         if let Some(c) = &self.control {
-            if [c.osc, c.tcp].into_iter().flatten().any(|p| p < 1024) {
+            if [c.osc, c.tcp, c.tsl].into_iter().flatten().any(|p| p < 1024) {
                 return Err("[control] ports are 1024 or more".into());
+            }
+            if c.osc.is_some() && c.osc == c.tsl {
+                return Err("[control] osc and tsl are two UDP ports".into());
             }
             if let Some(d) = c.devices.iter().find(|d| !DEVICE_KINDS.contains(&d.as_str())) {
                 return Err(format!("[control] devices are usb, midi or gpi: {d:?}"));
@@ -676,12 +698,15 @@ core = ">=0.1, <1"
 
     #[test]
     fn outputs_kinds() {
-        let all = OutputsDecl { name: "S".into(), kinds: vec![], audio: false };
+        let all = OutputsDecl { name: "S".into(), ..Default::default() };
         assert!(all.feeds("sdi", false) && all.feeds("stream", false) && all.feeds("2110", true));
-        let sound = OutputsDecl { name: "S".into(), kinds: vec![], audio: true };
+        let sound = OutputsDecl { name: "S".into(), audio: true, ..Default::default() };
         assert!(!sound.feeds("sdi", false) && !sound.feeds("2110", false) && sound.feeds("2110", true));
-        let net = OutputsDecl { name: "S".into(), kinds: vec!["IP".into(), "ndi".into()], audio: false };
+        let net = OutputsDecl { name: "S".into(), kinds: vec!["IP".into(), "ndi".into()], ..Default::default() };
         assert!(net.feeds("stream", false) && net.feeds("ndi", false) && !net.feeds("sdi", false));
+        let o = AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nchannels = \"/strata/outputs\"\n"), "t").unwrap().outputs.unwrap();
+        assert_eq!(o.channels.as_deref(), Some("/strata/outputs"));
+        assert!(AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nchannels = \"outputs\"\n"), "t").is_err());
     }
 
     #[test]
@@ -785,6 +810,15 @@ core = ">=0.1, <1"
         assert_eq!(a.commands[0].params[0].choices.as_deref(), Some("channel"));
         assert_eq!(a.vars[0].id, "{channel}_onair");
         assert_eq!(placeholders("POST /{channel}/take/{item}"), ["channel", "item"]);
+        assert_eq!(placeholders(r#"{"mode": "continuous", "v": "{value}"}"#), ["value"]);
+        assert!(placeholders(r#"{"mode": "continuous"}"#).is_empty());
+        let fixed = text.replace("\"\nparams = [", "\"\nbody = '{\"mode\": \"continuous\"}'\nparams = [");
+        assert!(fixed.contains("continuous"));
+        assert!(AppManifest::parse(&fixed, "t").is_ok(), "a fixed JSON body");
+        let tsl = AppManifest::parse(&text.replace("tcp = 9001", "tcp = 9001\ntsl = 9002"), "t").unwrap();
+        assert_eq!(tsl.control.unwrap().tsl, Some(9002));
+        assert!(AppManifest::parse(&text.replace("tcp = 9001", "tsl = 900"), "t").is_err(), "low TSL port");
+        assert!(AppManifest::parse(&text.replace("tcp = 9001", "tsl = 9000"), "t").is_err(), "TSL on the OSC port");
         assert!(AppManifest::parse(&text.replace("{item}\"\nosc", "{nope}\"\nosc"), "t").is_err(), "unknown parameter");
         assert!(AppManifest::parse(&text.replace("POST /", "SEND /"), "t").is_err(), "bad verb");
         assert!(AppManifest::parse(&text.replace("\"midi\"", "\"serial\""), "t").is_err(), "bad device kind");

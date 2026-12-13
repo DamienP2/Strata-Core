@@ -18,6 +18,10 @@ const SHAPED: [RegExp, string, string[]][] = [
   // Ce qui alimente une destination
   [/^this destination is used by (.+)$/, 'Used by {app}', ['app']],
   [/^(.+) cannot feed this destination$/, '{app} cannot feed this destination', ['app']],
+  [/^this destination is reserved for (.+) \(Settings › .+ › Outputs\)$/, 'this destination is reserved for {app} (Settings › {app} › Outputs)', ['app']],
+  [/^output (.+) is used by (.+)$/, '{output} is used by {app}', ['output', 'app']],
+  [/^output (.+) sends (.+)$/, '{output} sends {source}', ['output', 'source']],
+  [/^the plugin (.+) does not answer$/, '{app} does not answer', ['app']],
   // Installer une appli
   [/^no release of (.+) accepts the Core (.+) \(the latest, (.+), needs (.+)\)$/, 'No release of {repo} accepts the Core {core} (the latest, {version}, needs {range})', ['repo', 'core', 'version', 'range']],
   [/^(.+) has no Strata release$/, '{repo} has no Strata release', ['repo']],

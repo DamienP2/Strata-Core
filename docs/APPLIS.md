@@ -169,7 +169,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | `network` | les interfaces et leur adresse : `management`, `ndi`, `media1`, `media2`, `ptp` ; `mediaMode` : `redundant` (SMPTE 2022-7 : `media1` rouge, `media2` bleu) ou `separate` (deux ports indépendants) |
 | `flows` | les flux ST 2110 : identifiant (`id`), nom, sens, essence, `red` (et `blue` en 2022-7), `port` (1 ou 2, ports indépendants ; pour un flux envoyé sur un seul réseau, 2 : le réseau B) ; un flux envoyé a toujours une vidéo, deux sons et une ANC (`unused` : l'ANC coupée) ; pour un flux envoyé, le fichier où publier ses images (`share`) |
 | `ndi` | le dossier des réglages NDI (`configDir`), le serveur de découverte, le nom de machine |
-| `ndiOutputs` | les destinations NDI réservées à un plugin (Flux › NDI › Destinations) : `id`, `name` (la source NDI), `app` (le plugin), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
+| `ndiOutputs` | les destinations NDI prises par un plugin (Réglages › le plugin › Sorties) : `id`, `name` (la source NDI), `app` (le plugin), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
 | `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non, rôle (`role` : `all`, `encode`, `decode`, `off` — n'y mettre que ce travail) et numéro NVIDIA (`index`, pour `-gpu` / `-hwaccel_device`, ordre PCI : `CUDA_DEVICE_ORDER=PCI_BUS_ID`) |
 | `gpuMode` | la répartition choisie : `balance` (le GPU le moins chargé) ou `first` (la première carte) ; pour encoder, décoder ou rendre, demander le GPU au Core (voir [Les GPU : baux et file d'attente](#les-gpu--baux-et-file-dattente)) |
@@ -179,8 +179,8 @@ NDI : le Core donne `NDI_CONFIG_DIR` à l'appli qu'il lance ; la bibliothèque N
 le serveur de découverte et le nom de machine, les mêmes pour toutes les applis.
 
 Destinations NDI : plutôt que d'ouvrir un émetteur NDI elle-même, une appli écrit ses images et
-son son dans les flux MXL d'une destination NDI qui lui est réservée (`ndiOutputs`), et la lance
-(voir « Destinations réseau : `[outputs]` ») ; le Core l'envoie en NDI (UYVY 8 bits, cadencé par
+son son dans les flux MXL d'une destination NDI qu'elle a prise (`ndiOutputs`), et la lance
+(voir « Ses sorties : `[outputs]` ») ; le Core l'envoie en NDI (UYVY 8 bits, cadencé par
 NDI, son float plan par plan, calé sur l'image comme pour les flux réseau), avec du noir quand rien
 n'arrive. Les destinations se créent dans le Core (Flux › NDI) : une appli n'en crée ni n'en retire.
 Sans bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne normalement.
@@ -552,9 +552,9 @@ ffmpeg) : une appli ne parle jamais SRT ou RTMP, elle lit et écrit des flux MXL
   MPEG-TS sur `tcp://127.0.0.1:<port>` (chaque appli qui s'y connecte en reçoit une copie), pour
   enregistrer ou relayer sans décoder.
 - **Les destinations** : chacune indépendante (un flux, un encodage, une adresse), créée dans le
-  Core (Flux › IP › Destinations) : une appli n'en crée ni n'en retire. Une destination réservée à
+  Core (Flux › IP › Destinations) : une appli n'en crée ni n'en retire. Une destination prise par
   une appli est dans `streams.outputs` (avec `app` et ses flux `mxlFlow`, `audioFlow`) : l'appli y
-  écrit son image et son son, et la lance (voir « Destinations réseau : `[outputs]` ») ; le Core
+  écrit son image et son son, et la lance (voir « Ses sorties : `[outputs]` ») ; le Core
   l'encode (NVENC ou VA-API si le serveur a un GPU, sinon x264) et l'envoie. Sans image depuis une
   seconde : du noir et du silence, le flux continue. Le même flux à plusieurs endroits : une
   destination par endroit, toutes lancées avec le même `source` (le flux n'est écrit qu'une fois).
@@ -889,8 +889,8 @@ pas : elle le **déclare** dans sa fiche, le Core le règle et le lui transmet.
 Le menu d'une appli dans le Core : **Aperçu**, **Droits**, **Stockage** (si elle déclare des espaces
 ou des envois : ses dossiers, et les serveurs de stockage où elle peut envoyer), **Réglages** (les
 cartes de ses sections faites de champs, une seule barre d'enregistrement), un onglet par section qui
-est un éditeur (`page`), puis **Contrôle** (si elle déclare `[control]` ou `[api]`, voir plus bas). Les
-destinations qu'elle alimente se réservent dans la fenêtre de chaque flux (Flux).
+est un éditeur (`page`), puis **Contrôle** (si elle déclare `[control]` ou `[api]`, voir plus bas).
+Avec `[outputs]`, l'onglet **Sorties** : chacun de ses canaux y prend ses sorties (voir plus bas).
 
 ### Accès et droits : `[[rights]]`, `[scopes]`
 
@@ -1002,57 +1002,91 @@ GET $STRATA_CORE_URL/api/apps/<id>/storage-health
 protocole ne les donne pas (FTP, WebDAV sans quota RFC 4331) ; `at` en ms depuis 1970. Le même état
 est dans `runtime` (`sends[].health`), au moment de la lecture.
 
-### Destinations réseau : `[outputs]`
+### Ses sorties : `[outputs]`
 
 ```toml
-[outputs]               # elle envoie des sources vers les destinations du Core
-name = "Destinations"
+[outputs]               # elle envoie des images (ou du son) vers les sorties du Core
+name = "Sorties"
 kinds = ["stream", "ndi"] # facultatif : celles qu'elle sait alimenter (stream, ndi, sdi, 2110) ; rien : toutes
 audio = false             # facultatif : true, elle n'envoie que du son (aucune sortie vidéo)
+channels = "/strata/outputs" # facultatif : ses canaux, à qui le Core donne leurs sorties
 ```
 
-Les destinations se créent dans le Core, jamais par une appli : les flux réseau (adresse, clé,
-encodage ; Flux › IP › Destinations), les sorties NDI (Flux › NDI › Destinations), les sorties des
-cartes SDI (un connecteur en sortie) et les flux ST 2110 envoyés (Flux › 2110 › Senders, ceux qui
-ont une vidéo ; IPMX compris). Leur `kind` : `stream`, `ndi` (id `ndi:<id>`), `sdi` (id
+Les sorties se créent et se règlent dans le Core, jamais par une appli : les flux réseau (adresse,
+clé, encodage ; Flux › IP › Destinations), les sorties NDI (Flux › NDI › Destinations), les sorties
+des cartes SDI (un connecteur en sortie) et les flux ST 2110 envoyés (Flux › 2110 › Senders, ceux
+qui ont une vidéo ; IPMX compris). Leur `kind` : `stream`, `ndi` (id `ndi:<id>`), `sdi` (id
 `sdi:<carte>/<n>`) ou `2110` (id `2110:<flux>`, le `group` de ses essences, sinon l'id de sa vidéo).
 
-**Ce qui alimente une destination** se choisit dans sa fenêtre (« Alimentée par ») : un **plugin**
-ou une **source**. Une source du serveur y est envoyée en continu. Un plugin se la voit
-**réservée** : une seule appli à la fois, elle seule la lance et l'arrête. La liste ne propose que
-les applis qui savent l'alimenter (`[outputs]`, `kinds`, et pas une appli son seul pour une sortie
-vidéo). La réservation est portée par la destination (`plugin` dans ses réglages) :
+**Ses canaux.** Un canal est ce qui sort de l'appli : un player, un canal d'habillage, une
+diffusion. Le Core les lit chez elle (depuis la machine, sans identité, à chaque affichage et au
+plus toutes les 30 s pendant qu'elle lit ses destinations) :
 
 ```
+GET <port><channels>
+→ {"channels": [{"id": "a", "name": "Player A", "many": false, "outputs": ["sdi:c0/1"]}]}
+```
+
+`id` : 64 caractères au plus (stable : le Core le garde) ; `name` : le nom montré ; `many` : il
+prend plusieurs sorties (sinon une seule) ; `outputs` (facultatif) : ce qu'il envoie déjà, repris
+par le Core quand cette sortie est déjà réservée à l'appli sans canal (les réservations d'avant
+les canaux : rien ne change à l'antenne). Sans `channels`, l'appli a une seule ligne : ses sorties,
+sans canal.
+
+**Qui prend une sortie** se choisit dans **Réglages › l'appli › Sorties** (`/reglages/applis/<id>/outputs` ; chaque canal choisit
+parmi toutes les sorties du serveur qu'il sait alimenter) ou dans **Flux › Sorties** (une sortie
+libre, donnée à un canal d'une appli) : la même donnée, vue des deux côtés. La prendre la
+**réserve** à l'appli (une seule à la fois, elle seule la lance et l'arrête) ; la retirer la
+libère (rien n'y part plus). Une sortie prise par une autre appli, par un autre canal, ou **routée**
+(une source du serveur y est envoyée en continu, choisie dans Flux › Sorties ou dans sa fenêtre)
+est grisée : la libérer d'abord. Le plugin et le canal sont portés par la sortie (`plugin` dans
+ses réglages, son canal dans `<données>/dest-channels.json`) ; Flux les montre (logo, « Air ·
+Player A »), en lecture seule. Production › Régies ne montre pas les sorties : elles suivent le
+canal qui les a prises (une option d'un champ `sets` dont la `value` est l'id du canal amène les
+sorties de ce canal que le plugin propose aussi dans ce champ).
+
+```
+GET /api/apps/<id>/outputs     (administrateur)
+→ {"declared": true, "answers": true, "channels": [{id, name, many}],
+   "outputs": [{id, kind, name, audioOnly, enabled, plugin, channel, fits, used,
+                user: {plugin, name, icon, channelName} | {source, name} | null}]}
+PUT /api/apps/<id>/outputs     {"channel": "a", "outputs": ["sdi:c0/1"], "force": false}
 GET /api/destinations          (administrateur)
-→ {"destinations": [{id, kind, name, plugin, source, enabled, audioOnly, used, fit: [<applis>]}],
-   "plugins": [{id, name, icon, feeds}]}
-PUT /api/destinations/feed     {"id": "<dest>", "plugin": "<appli>"} ou {"id": "<dest>", "source": "<flux>"}
+→ {"destinations": [{id, kind, name, plugin, channel, channelName, source, enabled, audioOnly, used,
+                     fit: [<applis>], preview, detail, tag, sending}],
+   "plugins": [{id, name, icon, feeds}], "channels": [{plugin, id, name, many, outputs}],
+   "sources": [{flow, label, kind}]}
+PUT /api/destinations/feed     {"id": "<dest>", "source": "<flux>"}   ("" : coupée, libre)
 ```
 
-Quand l'appli réservée **s'en sert** (elle l'a lancée, ou écrit son flux MXL), la destination est
-verrouillée (`used`) : le choix est refusé (409) tant qu'elle s'en sert. Son interrupteur reste là
-(coupure d'urgence, confirmée). Les réservations de l'ancien onglet Accès des applis (`outputs` de
-leur configuration) et les destinations qu'elles avaient créées par l'API sont reprises au
-démarrage, sur les destinations elles-mêmes.
+`PUT …/outputs` donne au canal exactement ces sorties : une sortie libre lui est réservée (ou
+reprise, réservée à l'appli sans canal), une qui n'y est plus est libérée. Retirer une sortie dont
+l'appli **se sert** (elle l'a lancée, ou écrit son flux MXL : `used`) est refusé (409 `on air`)
+sans `force` (l'interface le demande d'abord). Router une source sur une sortie prise par une appli
+est refusé (409). L'interrupteur d'une sortie reste là (coupure d'urgence, confirmée). Le Core
+prévient l'appli (`POST /strata/changed`) à chaque changement de ses sorties. Les réservations de
+l'ancien onglet Accès des applis (`outputs` de leur configuration) et les destinations qu'elles
+avaient créées par l'API sont reprises au démarrage, sur les sorties elles-mêmes.
 
 Une sortie NDI, SDI ou ST 2110 n'a ni adresse ni clé pour l'appli : le Core y envoie le flux donné
 tel quel (en ST 2110, toutes les essences du flux : l'image, ses sons `<source>/audio`, comme une
 source choisie pour lui dans le Core), et l'arrêt la rend (une sortie NDI ou SDI n'envoie plus rien
 ; un flux ST 2110 envoie de nouveau son flux `2110/<id>`, du noir et du silence quand personne ne
 l'écrit). Les vues des sorties, des flux envoyés et des destinations disent à qui elle est réservée
-(`heldBy` : `[{id, name}]`). Une appli voit et pilote les destinations qui lui sont réservées,
-depuis la machine :
+(`heldBy` : `[{id, name}]`). Une appli voit et pilote les sorties qu'elle a prises, avec le canal
+qui les a prises (`channel`, vide : aucun), depuis la machine :
 
 ```
 GET  $STRATA_CORE_URL/api/apps/<id>/destinations
-→ {"destinations": [{id, name, kind, enabled, source, url (sans clé), hasKey, alpha, format, videoKbps, audioKbps, status}]}
+→ {"destinations": [{id, name, kind, channel, enabled, source, url (sans clé), hasKey, alpha, format, videoKbps, audioKbps, status}]}
 POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/start  {"source": "<flux du serveur>", "key": "<clé de ce live>", "alpha": "<flux de la key>"}
 POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/stop
 ```
 
 `source` : un flux du serveur ou un flux MXL écrit par l'appli ; `key` (facultative) remplace la
-clé réglée dans le Core (une clé donnée à chaque live).
+clé réglée dans le Core (une clé donnée à chaque live). Une appli qui déclare ses canaux envoie
+sur chaque sortie le flux du canal qui l'a prise (`channel`), relu après `POST /strata/changed`
+(ou à chaque lecture), et rend celles qu'elle n'a plus.
 
 `alpha` (facultatif) : la key de l'image, un flux MXL v210 écrit par l'appli au même grain que
 `source` (alpha en luma, plage légale). Quand la destination la prend (`alpha: true`) : une sortie
@@ -1092,7 +1126,8 @@ Une section avec `place` n'est pas un onglet de l'appli : le Core la montre aill
 les autres règlent sur le même sujet. `"newsroom/connectors"` et `"newsroom/protocol"` :
 *Production › MOS*, en cartes sous la liste ; `"newsroom/rooms"` : *Production › Régies* (la page réunit les champs `sets` de
 tous les plugins par nom de régie : players, recorders et sorties ; une option peut dire son `kind`,
-`player`, `recorder`, `graphics` ou `output`, sinon celui du canal MOS ou du type de l'appli ; chaque
+`player`, `recorder`, `graphics` ou `output` — une option `output` n'est pas montrée : la sortie
+suit le canal qui l'a prise —, sinon celui du canal MOS ou du type de l'appli ; chaque
 plugin reçoit toutes les régies, vides comprises ; un plugin met ses voies MOS dans ses options avec
 pour `value` l'identifiant du canal MOS : le Core en recopie l'appartenance chez Newsroom,
 `<plugin>/<voie>` ; sur un maître, les plugins des membres joignables y apportent aussi les leurs,
@@ -1133,6 +1168,7 @@ lui donne ; **l'appli écoute elle-même** ses ports, vérifie la clé et ouvre 
 [control]
 osc = 9000                    # elle écoute OSC (UDP) : son port par défaut
 tcp = 9001                    # elle écoute un protocole texte (TCP) : son port par défaut
+tsl = 9002                    # elle écoute le tally TSL (UDP, TSL UMD v3.1 / v5) : son port par défaut
 devices = ["midi"]            # les périphériques qu'elle sait ouvrir : usb (HID), midi, gpi
 
 [api]
@@ -1161,11 +1197,15 @@ name = "À l'antenne"
 osc = "/livecut/state/{channel}/onair" # envoyée à chaque changement (retours OSC)
 ```
 
-- Chaque `{nom}` d'une adresse est un de ses `params` (`type` : `text`, `number`, `bool` ;
-  `optional` ; `choices` : une liste de son état vivant où choisir la valeur d'une touche ;
-  `example` : la valeur des exemples). Une commande a au moins `http`, `osc` ou `tcp`.
+- Chaque `{nom}` d'une adresse ou du corps est un de ses `params` (`type` : `text`, `number`,
+  `bool` ; `optional` ; `choices` : une liste de son état vivant où choisir la valeur d'une touche ;
+  `example` : la valeur des exemples). Un `{nom}` : minuscules, chiffres et `_` entre accolades ;
+  le reste n'en est pas (un corps JSON fixe, `'{"mode": "continuous"}'`, passe tel quel). Une
+  commande a au moins `http`, `osc` ou `tcp`.
 - Le Core ne déclare rien à sa place : il ne montre que ce que l'appli fait vraiment.
-- Contrôle n'apparaît qu'avec `osc`, `tcp` ou `devices` ; API qu'avec `[api]`.
+- Contrôle n'apparaît qu'avec `osc`, `tcp`, `tsl` ou `devices` ; API qu'avec `[api]`. Le port TSL
+  est montré et réglé comme les autres (allumé ou non, port, adresses permises) ; il ne prend pas le
+  port OSC (deux ports UDP).
 
 **Ce que le Core garde et lui donne** (`<données>/app-control.json`, la clé dans
 `<données>/app-keys.json`), dans `GET /api/apps/<id>/runtime`, relu après `POST /strata/changed` :
@@ -1178,7 +1218,8 @@ osc = "/livecut/state/{channel}/onair" # envoyée à chaque changement (retours 
     "http": {"enabled": true, "port": 0, "allow": [], "feedback": "", "key": true},
     "ws":   {"enabled": true, "port": 0, "allow": [], "feedback": "", "key": true},
     "osc":  {"enabled": true, "port": 8000, "allow": ["10.0.0.0/24"], "feedback": "10.0.0.31:12321", "key": true},
-    "tcp":  {"enabled": false, "port": 9001, "allow": [], "feedback": "", "key": true}
+    "tcp":  {"enabled": false, "port": 9001, "allow": [], "feedback": "", "key": true},
+    "tsl":  {"enabled": true, "port": 9002, "allow": [], "feedback": "", "key": true}
   },
   "devices": [{"id": "midi:mini:0", "kind": "midi", "name": "Mini", "path": "/dev/snd/midiC1D0",
                "keys": {"0": {"command": "take", "params": {"channel": "main", "item": "1"}}}}]

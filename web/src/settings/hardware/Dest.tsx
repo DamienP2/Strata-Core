@@ -1,18 +1,20 @@
 // Ce qui alimente une destination du Core (flux 2110 envoyé, sortie SDI, destination NDI ou IP) :
 // un plugin, à qui elle est alors réservée (lui seul la lance et l'arrête), ou une source du
-// serveur, envoyée en continu. Réglé dans la fenêtre du flux (« Alimentée par ») ; la réservation
-// est portée par la destination (`/api/destinations`).
-// Verrou : quand le plugin s'en sert, le choix est grisé (« Utilisée par … ») ; l'interrupteur
-// reste là (coupure d'urgence), avec une confirmation.
+// serveur, envoyée en continu. Un plugin la prend dans ses réglages (Réglages › le plugin ›
+// Sorties) ou dans Flux › Sorties : la fenêtre du flux le montre (son logo, son canal), en lecture
+// seule ; elle n'y choisit que la source (`/api/destinations`).
+// Verrou : quand le plugin s'en sert, un cadenas ; l'interrupteur reste là (coupure d'urgence),
+// avec une confirmation.
 import { useEffect, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { AppWindow, Lock, Tv } from 'lucide-react';
+import { Lock, Tv } from 'lucide-react';
 import { Dot, Dropdown, Switch, confirmDialog, t, tc, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
 import { useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
+import { navigate } from '../../router';
 import { loadHw } from './store';
 
 export interface SourceChoice {
@@ -29,6 +31,9 @@ export interface DestInfo {
   name: string;
   /** Le plugin à qui elle est réservée ; vide : elle envoie `source`. */
   plugin: string;
+  /** Le canal du plugin qui l'a prise, et son nom. */
+  channel: string;
+  channelName: string;
   source: string;
   enabled: boolean;
   audioOnly: boolean;
@@ -36,6 +41,20 @@ export interface DestInfo {
   used: boolean;
   /** Les plugins qui savent l'alimenter. */
   fit: string[];
+  /** Son aperçu, son format, son protocole (IP), et si elle envoie. */
+  preview: string;
+  detail: string;
+  tag: string;
+  sending: boolean;
+}
+
+/** Un canal d'un plugin qui sort (`id` vide : le plugin, sans canal), et ses sorties. */
+export interface PluginChannel {
+  plugin: string;
+  id: string;
+  name: string;
+  many: boolean;
+  outputs: string[];
 }
 
 export interface PluginInfo {
@@ -48,6 +67,8 @@ export interface PluginInfo {
 interface DestsView {
   destinations: DestInfo[];
   plugins: PluginInfo[];
+  channels: PluginChannel[];
+  sources: SourceChoice[];
 }
 
 const useStore = create<{ view: DestsView | null }>(() => ({ view: null }));
@@ -68,8 +89,20 @@ export function useDestsPoll() {
 export const useDest = (id: string | null | undefined) => useStore((s) => (id ? s.view?.destinations.find((d) => d.id === id) : undefined));
 const NONE: PluginInfo[] = [];
 const NO_DESTS: DestInfo[] = [];
+const NO_CHANNELS: PluginChannel[] = [];
+const NO_SOURCES: SourceChoice[] = [];
 export const useDests = () => useStore((s) => s.view?.destinations ?? NO_DESTS);
 export const usePlugins = () => useStore((s) => s.view?.plugins ?? NONE);
+export const usePluginChannels = () => useStore((s) => s.view?.channels ?? NO_CHANNELS);
+export const useDestSources = () => useStore((s) => s.view?.sources ?? NO_SOURCES);
+export const useDestsLoaded = () => useStore((s) => !!s.view);
+
+/** « Air · Player 3 » : le plugin et le canal qui tiennent une sortie. */
+export function holderName(d: Pick<DestInfo, 'plugin' | 'channel' | 'channelName'>, plugins: PluginInfo[]) {
+  const app = plainName(plugins.find((x) => x.id === d.plugin)?.name ?? d.plugin);
+  const ch = d.channelName || d.channel;
+  return ch ? `${app} · ${ch}` : app;
+}
 
 export function sourceOptions(sources: SourceChoice[]) {
   return sources.map((x) => ({ value: x.flow, label: x.kind === 'pattern' ? `${t('Test pattern')} · ${x.label}` : x.kind === 'app' || x.kind === 'ndi' ? t('Same stream as {name}', { name: x.label }) : x.label }));
@@ -78,6 +111,11 @@ export function sourceOptions(sources: SourceChoice[]) {
 export function sourceName(flow: string, sources: SourceChoice[]) {
   return sources.find((x) => x.flow === flow)?.label ?? flow;
 }
+
+/** Le type d'une sortie, en court, et leur ordre (SDI, 2110, IP, NDI). */
+export const KIND_LABEL: Record<string, string> = { sdi: 'SDI', '2110': '2110', stream: 'IP', ndi: 'NDI' };
+export const KIND_ORDER = ['sdi', '2110', 'stream', 'ndi'] as const;
+export const kindOrder = (k: string) => (KIND_ORDER as readonly string[]).indexOf(k);
 
 /** L'icône d'un plugin (son logo), en petit. */
 export function PluginIcon({ icon, size = 14 }: { icon?: string; size?: number }) {
@@ -106,34 +144,39 @@ export function DestUse({ id, sources }: { id: string; sources: SourceChoice[] }
       </span>
     </span>
   );
-  if (d.plugin) return tag(d.used ? <Lock size={12} /> : <PluginIcon icon={p?.icon} />, plainName(p?.name ?? d.plugin));
+  if (d.plugin) return tag(d.used ? <Lock size={12} /> : <PluginIcon icon={p?.icon} />, holderName(d, p ? [p] : []));
   if (d.source) return tag(<Tv size={12} />, sourceName(d.source, sources));
   return <span className="fx-use free">—</span>;
 }
 
-/** « Alimentée par » : Plugin | Source, puis lequel. Grisé avec un cadenas quand le plugin s'en sert. */
+/** « Alimentée par » : le plugin et son canal (lecture seule, pris dans ses réglages ou Flux ›
+ * Sorties), sinon la source choisie ici (« — » : rien). */
 export function FeedBlock({ id, sources, onSaved }: { id: string; sources: SourceChoice[]; onSaved?: () => void }) {
   const d = useDest(id);
   const plugins = usePlugins();
-  const [pick, setPick] = useState<'plugin' | 'source' | null>(null);
   // Le choix envoyé : montré aussitôt, jusqu'à ce que le serveur le dise (ou le refuse).
-  const [pend, setPend] = useState<{ plugin?: string; source?: string } | null>(null);
-  const savedPlugin = d?.plugin ?? '';
-  const savedSource = d?.plugin ? '' : (d?.source ?? '');
+  const [pend, setPend] = useState<string | null>(null);
+  const saved = d?.plugin ? '' : (d?.source ?? '');
   useEffect(() => {
-    if (pend && (pend.plugin ? savedPlugin === pend.plugin : savedSource === pend.source)) setPend(null);
-  }, [pend, savedPlugin, savedSource]);
+    if (pend !== null && saved === pend) setPend(null);
+  }, [pend, saved]);
   if (!d) return null;
-  const plugin = pend ? (pend.plugin ?? '') : savedPlugin;
-  const source = pend ? (pend.source ?? '') : savedSource;
-  const locked = d.used;
-  const mode = locked ? 'plugin' : (pick ?? (plugin ? 'plugin' : source ? 'source' : 'plugin'));
-  const name = (pid: string) => plainName(plugins.find((x) => x.id === pid)?.name ?? pid);
-  const set = async (body: { plugin?: string; source?: string }) => {
-    setPend(body);
-    setPick(null);
+  const p = plugins.find((x) => x.id === d.plugin);
+  if (d.plugin && p)
+    return (
+      <div className="fx-feed">
+        <span className="k">{t('Fed by')}</span>
+        <a className="fx-lock fx-holder" href={`/reglages/applis/${encodeURIComponent(d.plugin)}/outputs`} onClick={(e) => (e.preventDefault(), navigate(`/reglages/applis/${encodeURIComponent(d.plugin)}/outputs`))}>
+          {d.used ? <Lock size={14} /> : <PluginIcon icon={p.icon} />} {holderName(d, plugins)}
+          {d.used && <Dot tone="ok" />}
+        </a>
+      </div>
+    );
+  const source = pend ?? saved;
+  const set = async (v: string) => {
+    setPend(v);
     try {
-      await api('PUT', '/api/destinations/feed', { id, ...body });
+      await api('PUT', '/api/destinations/feed', { id, source: v });
     } catch (e) {
       setPend(null);
       toast(friendly(e), 'error');
@@ -143,37 +186,10 @@ export function FeedBlock({ id, sources, onSaved }: { id: string; sources: Sourc
     if (d.kind === 'stream') onSaved?.();
     else await loadHw();
   };
-  const card = (m: 'plugin' | 'source', icon: ReactNode, label: string) => (
-    <button type="button" className={mode === m ? 'fx-card on' : 'fx-card'} aria-pressed={mode === m} disabled={locked} onClick={() => setPick(m)}>
-      <span className="ico">{icon}</span>
-      {label}
-    </button>
-  );
-  const fit = plugins.filter((x) => d.fit.includes(x.id) || x.id === plugin);
   return (
     <div className="fx-feed">
       <span className="k">{t('Fed by')}</span>
-      <div className="fx-cards">
-        {card('plugin', <AppWindow size={15} />, t('Plugin'))}
-        {card('source', <Tv size={15} />, t('Source'))}
-      </div>
-      {mode === 'plugin' ? (
-        <Dropdown
-          value={plugin}
-          disabled={locked}
-          placeholder={fit.length ? t('Choose…') : t('No plugin can feed it')}
-          options={fit.map((x) => ({ value: x.id, label: plainName(x.name), icon: <PluginIcon icon={x.icon} /> }))}
-          onChange={(v) => void set({ plugin: v })}
-        />
-      ) : (
-        <Dropdown value={source} placeholder={t('Choose…')} options={sourceOptions(sources)} onChange={(v) => void set({ source: v })} />
-      )}
-      {locked && (
-        <div className="fx-lock">
-          <Lock size={14} /> {t('Used by {app}', { app: name(d.plugin) })}
-          <Dot tone="ok" />
-        </div>
-      )}
+      <Dropdown value={source} placeholder={t('Choose…')} options={[{ value: '', label: '—' }, ...sourceOptions(sources)]} onChange={(v) => void set(v)} />
     </div>
   );
 }

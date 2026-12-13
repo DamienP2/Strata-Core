@@ -620,15 +620,20 @@ async fn dest_list(
     UrlPath(app): UrlPath<String>,
 ) -> ApiResult<Json<Value>> {
     dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, None)?;
-    // Celles qui lui sont réservées (`free` : toujours faux, gardé pour les plugins qui le lisent).
-    let mine: Vec<String> = crate::dests::reserved_for(&s, &app).into_iter().map(|d| d.id).collect();
+    // Celles qui lui sont réservées, avec le canal qui les a prises (`free` : toujours faux, gardé
+    // pour les plugins qui le lisent).
+    let reserved = crate::dests::reserved_for(&s, &app);
+    let mine: Vec<String> = reserved.iter().map(|d| d.id.clone()).collect();
     let cfg = StreamsConfig::load(&s.data_dir);
     let mut list: Vec<Value> = cfg.outputs.iter().filter(|o| mine.contains(&o.id)).map(|o| dest_view(&s, o)).collect();
     // Les sorties NDI, SDI et ST 2110.
     list.extend(mine.iter().filter_map(|id| hw_destination_view(&s, id)));
     for d in &mut list {
         d["free"] = json!(false);
+        d["channel"] = json!(reserved.iter().find(|x| d["id"] == x.id.as_str()).map(|x| x.channel.clone()).unwrap_or_default());
     }
+    // Ce que ses canaux envoient déjà est repris peu après (une fois ses canaux relus).
+    crate::dests::refresh_soon(&s, &app);
     Ok(Json(json!({ "destinations": list })))
 }
 
