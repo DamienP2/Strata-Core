@@ -93,9 +93,10 @@ pub struct IoStatus {
     /// Envoyé (vidéo) : les compteurs de MTL et le cadencement qu'il applique (ST 2110-21).
     pub mtl_tx: Option<TxIo>,
     pub error: Option<String>,
-    /// La lecture précédente des compteurs (instant, octets, paquets) : les débits.
+    /// La lecture précédente des compteurs (instant, octets, paquets, octets de chaque patte) :
+    /// les débits.
     #[serde(skip)]
-    prev: Option<(std::time::Instant, u64, u64)>,
+    prev: Option<(std::time::Instant, u64, u64, [u64; 2])>,
     /// Son : la crête de chaque canal (linéaire, 0 à 1) des 100 dernières ms, et quand.
     #[serde(skip)]
     peaks: Option<(Instant, Vec<f32>)>,
@@ -139,14 +140,23 @@ impl From<strata_mtl::TxStats> for TxIo {
 pub struct LegIo {
     pub packets: u64,
     pub lost: u64,
+    /// Le débit reçu sur cette patte à la dernière seconde (Mb/s, avant 2022-7) ; None : pas encore
+    /// mesuré (une seule lecture), ou la réception ne compte pas ses octets.
+    pub mbps: Option<f64>,
 }
 
 impl IoStatus {
     fn count(&mut self, st: strata_mtl::RxStats, legs: usize) {
+        self.count_at(st, legs, std::time::Instant::now());
+    }
+
+    fn count_at(&mut self, st: strata_mtl::RxStats, legs: usize, now: std::time::Instant) {
         self.packets = st.received;
         self.lost = st.lost;
         self.unrecovered = st.unrecovered;
-        self.legs = st.legs.iter().take(legs).map(|&(packets, lost)| LegIo { packets, lost }).collect();
+        // Le débit de chaque patte reste celui de la dernière mesure jusqu'à la suivante.
+        let old: Vec<Option<f64>> = self.legs.iter().map(|l| l.mbps).collect();
+        self.legs = st.legs.iter().take(legs).enumerate().map(|(i, &(packets, lost))| LegIo { packets, lost, mbps: old.get(i).copied().flatten() }).collect();
         self.wrong_ssrc = st.wrong_ssrc;
         self.wrong_pt = st.wrong_pt;
         self.redundant = st.redundant;
@@ -158,15 +168,20 @@ impl IoStatus {
         self.overflow = st.no_slot + st.ring_full;
         self.out_of_frame = st.out_of_frame;
         // Les débits : l'écart des compteurs depuis la lecture précédente.
-        let now = std::time::Instant::now();
         let bytes: u64 = st.bytes.iter().take(legs.max(1)).sum();
         let pkts: u64 = st.legs.iter().take(legs.max(1)).map(|l| l.0).sum();
-        if let Some((t, b0, p0)) = self.prev {
+        if let Some((t, b0, p0, l0)) = self.prev {
             let dt = now.duration_since(t).as_secs_f64();
             if dt >= 0.2 && bytes >= b0 && pkts >= p0 && (bytes > 0 || pkts > 0) {
                 let mbps = (bytes - b0) as f64 * 8.0 / dt / 1e6;
                 let pps = (pkts - p0) as f64 / dt;
                 let r = |x: f64| (x * 100.0).round() / 100.0;
+                // Par patte : seulement quand la réception compte ses octets.
+                if bytes > 0 {
+                    for (i, l) in self.legs.iter_mut().enumerate().take(2) {
+                        l.mbps = st.bytes[i].checked_sub(l0[i]).map(|d| r(d as f64 * 8.0 / dt / 1e6));
+                    }
+                }
                 self.mbps = Some(r(mbps));
                 self.pps = Some(pps.round());
                 if mbps > 0.0 {
@@ -177,7 +192,7 @@ impl IoStatus {
                 }
             }
         }
-        self.prev = Some((now, bytes, pkts));
+        self.prev = Some((now, bytes, pkts, st.bytes));
     }
 
     /// L'avance RTP → arrivée : la moyenne, et le plus petit et le plus grand vus.
@@ -2317,6 +2332,29 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_leg_has_its_bit_rate() {
+        let t0 = Instant::now();
+        let st = |a: u64, b: u64| strata_mtl::RxStats { received: 10, legs: [(10, 0), (9, 1)], bytes: [a, b], ..Default::default() };
+        let mut io = IoStatus::default();
+        io.count_at(st(1_000_000, 1_000_000), 2, t0);
+        assert_eq!(io.legs[0].mbps, None);
+        // Une seconde : 125 000 octets sur la rouge (1 Mb/s), 62 500 sur la bleue.
+        io.count_at(st(1_125_000, 1_062_500), 2, t0 + Duration::from_secs(1));
+        assert_eq!(io.legs[0].mbps, Some(1.0));
+        assert_eq!(io.legs[1].mbps, Some(0.5));
+        assert_eq!(io.mbps, Some(1.5));
+        // Une lecture trop proche : le débit de la mesure d'avant reste.
+        io.count_at(st(1_130_000, 1_070_000), 2, t0 + Duration::from_millis(1_100));
+        assert_eq!(io.legs[1].mbps, Some(0.5));
+        // Une seule patte : une seule valeur.
+        let mut one = IoStatus::default();
+        one.count_at(st(0, 0), 1, t0);
+        one.count_at(st(250_000, 0), 1, t0 + Duration::from_secs(1));
+        assert_eq!(one.legs.len(), 1);
+        assert_eq!(one.legs[0].mbps, Some(2.0));
+    }
 
     /// L'écrivain MXL, pour les essais : l'index pris pour un grain (`VideoWriter::next_index`),
     /// `now` l'index de maintenant.
