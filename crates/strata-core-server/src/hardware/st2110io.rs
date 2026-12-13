@@ -631,6 +631,26 @@ fn hand_ahead(period_ns: u64) -> (u64, u64) {
     (margin, (margin + period_ns / 2).min(50_000_000))
 }
 
+/// L'avance du contenu sur l'envoi, la même pour tous les flux envoyés : le contenu d'un créneau
+/// est lu au plus tard une marge avant son départ (`hand_ahead`), et doit alors être au moins
+/// `strata_mxl::sync::LATENCY` images derrière l'image en cours (une appli écrit l'image N dans le
+/// grain N avec jusqu'à deux images de retard) : marge + trois images, pour la cadence d'images
+/// qui en demande le plus ; 80 ms au moins (le son seul). `rates` : (grains par seconde `num/den`,
+/// grains par image).
+fn content_lead_ns(rates: &[(u64, u64, u64)]) -> u64 {
+    rates
+        .iter()
+        .map(|&(num, den, step)| {
+            let step = step.max(1);
+            let grain = 1e9 * den.max(1) as f64 / num.max(1) as f64;
+            // En grains entiers, arrondi au-dessus : l'image en cours à l'échéance est entamée.
+            let margin = (hand_ahead(grain as u64).0 as f64 / grain).ceil() as u64;
+            let units = (margin + strata_mxl::sync::LATENCY * step).div_ceil(step) * step;
+            (units as f64 * grain).round() as u64
+        })
+        .fold(80_000_000, u64::max)
+}
+
 /// L'avance du son en échantillons : celle de l'image quand les images envoyées ont une même
 /// cadence (`video` : grains par seconde `num/den`, `step` grains par image), arrondie comme elle
 /// à des images entières (aux cadences 1001, sinon, le son partirait jusqu'à une demi-image à
@@ -753,9 +773,6 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     let mut flows = Vec::new();
     let mut bad = Vec::new();
     let sent = cfg.send_flows();
-    // 80 ms (deux images à 25 images/s) : le temps qu'une image et son son soient écrits par
-    // l'appli avant de partir. Le même pour tous les flux, pour qu'image et son restent calés.
-    let lead_ns = 80_000_000u64;
     // La cadence des images envoyées, si elles n'en ont qu'une : l'avance du son suit la leur.
     let mut rates: Vec<(u64, u64, u64)> = video
         .iter()
@@ -770,6 +787,9 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     rates.sort_unstable();
     rates.dedup();
     let video_rate = if rates.len() == 1 { rates.first().copied() } else { None };
+    // Le contenu lu trois images derrière l'image en cours, comme les autres sorties (la synchro
+    // d'image) : la même avance pour tous les flux, pour qu'image et son restent calés.
+    let lead_ns = content_lead_ns(&rates);
     for f in video {
         let kind = if f.essence == Essence::Audio {
             Kind::Audio(strata_mtl::Audio { channels: f.channels.clamp(1, 64), bits: f.bits, ptime_us: f.ptime_us, frame_ms: 10 })
@@ -2678,6 +2698,19 @@ mod tests {
     fn frames_are_handed_two_periods_ahead_or_more() {
         // 50p : marge 40 ms (2 périodes), remise 50 ms (2,5) ; 59,94 : 2 et 2,5 périodes.
         assert_eq!(hand_ahead(20_000_000), (40_000_000, 50_000_000));
+        // L'avance du contenu : marge + trois images ; le contenu lu trois images derrière.
+        assert_eq!(content_lead_ns(&[]), 80_000_000);
+        assert_eq!(content_lead_ns(&[(50, 1, 1)]), 100_000_000);
+        assert_eq!(content_lead_ns(&[(50, 1, 2)]), 160_000_000);
+        assert_eq!(content_lead_ns(&[(25, 1, 1)]), 160_000_000);
+        assert_eq!(content_lead_ns(&[(50, 1, 1), (25, 1, 1)]), 160_000_000);
+        for &(num, den, step) in &[(50u64, 1u64, 1u64), (50, 1, 2), (25, 1, 1), (60000, 1001, 1), (60000, 1001, 2), (30000, 1001, 1), (24000, 1001, 1)] {
+            let grain = 1_000_000_000 * den / num;
+            let lead = lead_units(content_lead_ns(&[(num, den, step)]) as i64, num, den, step) as u64;
+            let margin = hand_ahead(grain).0.div_ceil(grain);
+            assert!(lead >= margin + 3 * step, "{num}/{den} ×{step}: {lead} grains");
+            assert!(content_lead_ns(&[(num, den, step)]) < 200_000_000, "MXL keeps 200 ms");
+        }
         assert_eq!(hand_ahead(16_683_350), (33_366_700, 41_708_375));
         // 25p : plafonnées (le contenu doit rester en avance de la remise).
         assert_eq!(hand_ahead(40_000_000), (40_000_000, 50_000_000));

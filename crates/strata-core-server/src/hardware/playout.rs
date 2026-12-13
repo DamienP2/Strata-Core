@@ -572,9 +572,9 @@ mod tests {
         use strata_mxl::sync::Avail;
         let p = Duration::from_millis(40);
         let at = |now: u64| move |s: &mut strata_mxl::FrameSync| s.decide(now, now, 1, 25.0, |i| if i <= now { Avail::Ready } else { Avail::NotYet });
-        // Le premier réveillé choisit (deux images derrière maintenant) ; l'autre prend la même.
-        assert_eq!(pair_grain("t/1", p, at(100)).0.map(|g| g.first), Some(98));
-        assert_eq!(pair_grain("t/1", p, at(101)).0.map(|g| g.first), Some(98));
+        // Le premier réveillé choisit (trois images derrière maintenant) ; l'autre prend la même.
+        assert_eq!(pair_grain("t/1", p, at(100)).0.map(|g| g.first), Some(97));
+        assert_eq!(pair_grain("t/1", p, at(101)).0.map(|g| g.first), Some(97));
         assert_eq!(pair_grain("t/7", p, |_| None).0, None);
     }
 

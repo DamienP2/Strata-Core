@@ -659,13 +659,15 @@ impl VideoReader {
 
     /// L'image à sortir à cette image d'une sortie à sa propre horloge (SDI, NDI, encodeur) : lue à
     /// latence fixe derrière maintenant, une de plus à chaque appel ([`FrameSync`]). None si rien
-    /// n'a été écrit depuis `fresh`. À lire ensuite avec [`Self::with_grain`] / [`Self::grain_into`].
+    /// n'a été écrit depuis `fresh` (au moins 250 ms : une source peut être en retard d'autant que
+    /// la latence la plus haute de la synchro). À lire ensuite avec [`Self::with_grain`] /
+    /// [`Self::grain_into`].
     pub fn frame_sync(&self, sync: &mut FrameSync, fresh: Duration) -> Option<Pick> {
         let head = self.head()?;
         let now = self.now_index();
         let (num, den) = self.grain_rate();
         let age = now.saturating_sub(head) as f64 * den as f64 / num as f64;
-        if age > fresh.as_secs_f64() {
+        if age > fresh.as_secs_f64().max(0.25) {
             sync.reset();
             return None;
         }

@@ -416,10 +416,16 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
   horloge de référence PTP ou `localmac` sans PTP) et leurs rapports RTCP (TR-10-1 : un par
   image, ou toutes les 10 ms pour le son, avec le bloc d'information IPMX) ; leurs images partent
   à l'instant de leur horodatage RTP. Rien ne change pour l'appli.
+- **Latence de lecture des sorties** : le Core lit ce que l'appli écrit pour une sortie (SDI,
+  NDI, ST 2110, flux réseau) trois images derrière l'image en cours, la même pour toutes : l'image
+  N peut être écrite dans le grain N jusqu'à deux images en retard sans être répétée. Un grain
+  resté vide fait répéter l'image d'avant ; la latence ne change pas (sauf une source plus en
+  retard encore : elle monte d'une image, et y reste).
 - **Calage image/son (ST 2110)** : l'image et le son restent calés comme l'appli les a écrits
   dans MXL (son posé à l'instant de l'image, `last_frame_audio_index`). À l'envoi, chaque image
   et chaque bloc de son porte comme horodatage RTP son instant dans MXL plus une avance fixe, la
-  même pour tous les flux (80 ms) ; à la réception, chacun est posé
+  même pour tous les flux (la marge d'envoi plus trois images : 100 ms en 1080p50, 160 ms en
+  1080i50 et en 25p ; 80 ms au moins) ; à la réception, chacun est posé
   dans MXL à l'instant de son horodatage (PTP, ST 2059), pas à son arrivée. Un émetteur sur une
   autre horloge : posé à l'arrivée. Mesuré en boucle (mire et bip coupé, `strata-core test bars
   2110/<vidéo> --audio 2110/<son>` puis `strata-core test sync 2110/<vidéo reçue> 2110/<son
