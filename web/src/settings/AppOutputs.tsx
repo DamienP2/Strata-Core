@@ -1,7 +1,7 @@
 // Réglages › un plugin › Sorties : chacun de ses canaux (un player, un canal d'habillage…) prend
 // ses sorties parmi toutes celles du serveur (`/api/apps/<id>/outputs`). Prendre une sortie la lui
 // réserve, la retirer la libère ; une sortie prise ailleurs (un autre plugin, un autre canal) ou
-// routée (Flux › Sorties) est grisée, avec qui s'en sert. Enregistré aussitôt ; retirer une sortie
+// routée (Flux › Gestion des flux › Sorties) est grisée, avec qui s'en sert. Enregistré aussitôt ; retirer une sortie
 // à l'antenne le demande d'abord. Un plugin sans canaux déclarés : une seule ligne, ses sorties.
 import { X } from 'lucide-react';
 import { Dropdown, Empty, confirmDialog, t, toast, type DropOption } from '@strata/ui';

@@ -2,7 +2,7 @@
 // pour la présence (qui est où) et le journal des actions (d'où part une action).
 import { t } from '@strata/ui';
 
-const FLOWS: Record<string, () => string> = { st2110: () => 'ST 2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mire: () => t('Test patterns'), sorties: () => t('Outputs') };
+const FLOWS: Record<string, () => string> = { st2110: () => 'ST 2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mire: () => t('Test patterns'), sorties: () => t('Outputs'), gestion: () => t('Flow management') };
 const APP_SECTIONS: Record<string, string> = { droits: 'Rights', acces: 'Access', stockage: 'Storage', outputs: 'Flows', flux: 'Flows' };
 const JOURNAL_TABS: Record<string, string> = { direct: 'Live', actions: 'Actions', alertes: 'Alerts' };
 
@@ -45,9 +45,9 @@ export function pageParts(path: string, apps: Record<string, string> = {}): stri
   if (path === '/') return [t('Cockpit')];
   const rest = path.replace(/^\/reglages\/?/, '');
   if (rest === path) return [path];
-  const [head, a, b] = rest.split('/');
+  const [head, a, b, c] = rest.split('/');
   if (head === 'applis' && a) return [t('Plugins'), apps[a] ?? a, ...(b && APP_SECTIONS[b] ? [t(APP_SECTIONS[b])] : [])];
-  if (head === 'flux') return [t('Flows'), ...(a ? [FLOWS[a]?.() ?? a] : []), ...(b ? [flowTab(b)] : [])];
+  if (head === 'flux') return [t('Flows'), ...(a ? [FLOWS[a]?.() ?? a] : []), ...(b ? [flowTab(b)] : []), ...(c ? [FLOWS[c === '2110' ? 'st2110' : c]?.() ?? c] : [])];
   if (head === 'journal') return [t('Journal'), ...(a && JOURNAL_TABS[a] ? [t(JOURNAL_TABS[a])] : [])];
   if (head === 'profils') return [t('Profiles')];
   const known = SETTINGS[head];
@@ -55,6 +55,6 @@ export function pageParts(path: string, apps: Record<string, string> = {}): stri
 }
 
 function flowTab(id: string): string {
-  const names: Record<string, string> = { senders: 'Senders', receivers: 'Receivers', in: 'In', out: 'Out', sources: t('Sources'), destinations: t('Destinations') };
+  const names: Record<string, string> = { senders: 'Senders', receivers: 'Receivers', in: 'In', out: 'Out', sources: t('Sources'), destinations: t('Destinations'), entrees: t('Inputs'), sorties: t('Outputs') };
   return names[id] ?? id;
 }

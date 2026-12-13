@@ -1,25 +1,22 @@
-// Flux › Sorties : toutes les sorties du serveur (SDI, 2110, IP, NDI ; un onglet en bas par type),
-// avec ce qui sort (aperçu), si elle envoie, et qui s'en sert :
+// Flux › Gestion des flux › Sorties : les sorties du serveur d'un type (2110, SDI, NDI, IP ; l'onglet
+// du bas, Manage.tsx), avec ce qui sort (aperçu), si elle envoie, et qui s'en sert :
 // - prise par un plugin : son logo et son canal (« Air · Player 1 »), qui mène à ses réglages ;
 //   × la libère (confirmé quand elle envoie) ;
 // - routée : la source qu'elle envoie, à changer dans le menu ; × la coupe (confirmé) ;
 // - libre : le menu y route une source, ou la donne à un canal d'un plugin (la même affectation
 //   que Réglages › le plugin › Flux : `/api/apps/<id>/outputs`).
 // Chaque choix s'applique aussitôt ; les autres pages le voient par les révisions (`outputs`).
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Check, ChevronDown, MonitorUp, Search, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, Search, X } from 'lucide-react';
 import { Empty, confirmDialog, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
-import { useRememberedTab } from '../remember';
 import { useRevs } from '../resource';
 import { navigate } from '../router';
-import { KIND_LABEL, KIND_ORDER, PluginIcon, holderName, loadDests, useDestSources, useDests, useDestsLoaded, useDestsPoll, usePluginChannels, usePlugins, type DestInfo, type PluginChannel, type SourceChoice } from './hardware/Dest';
+import { PluginIcon, holderName, loadDests, useDestSources, useDests, useDestsLoaded, useDestsPoll, usePluginChannels, usePlugins, type DestInfo, type PluginChannel, type SourceChoice } from './hardware/Dest';
 import { Preview } from './hardware/Inputs';
-
-type Kind = (typeof KIND_ORDER)[number];
 
 /** Le groupe d'une source dans le menu. */
 const GROUP: Record<string, () => string> = { sdi: () => 'SDI', '2110': () => '2110', stream: () => 'IP', pattern: () => t('Test patterns') };
@@ -36,8 +33,16 @@ export interface Pick {
   run: () => void;
 }
 
-/** Le bouton et sa liste (avec une recherche). */
-export function SourceMenu({ label, free, picks, disabled }: { label: string; free: boolean; picks: Pick[]; disabled?: boolean }) {
+/** Le bouton et sa liste (avec une recherche : `placeholder`, une source par défaut). */
+export function SourceMenu({ label, free, picks, disabled, placeholder, className, title }: {
+  label: ReactNode;
+  free: boolean;
+  picks: Pick[];
+  disabled?: boolean;
+  placeholder?: string;
+  className?: string;
+  title?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
@@ -76,7 +81,7 @@ export function SourceMenu({ label, free, picks, disabled }: { label: string; fr
   let last = '';
   return (
     <>
-      <button ref={btn} type="button" disabled={disabled} className={`st-dd-btn${free ? ' free' : ''}${open ? ' open' : ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
+      <button ref={btn} type="button" disabled={disabled} title={title} aria-label={title} className={`st-dd-btn${free ? ' free' : ''}${open ? ' open' : ''}${className ? ` ${className}` : ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
         <span className="st-dd-label">{label}</span>
         <ChevronDown size={12} />
       </button>
@@ -86,7 +91,7 @@ export function SourceMenu({ label, free, picks, disabled }: { label: string; fr
           <div ref={list} className="st-dd-list core-so-list" role="listbox" style={place}>
             <label className="core-so-q">
               <Search size={14} />
-              <input autoFocus placeholder={t('Source')} value={q} onChange={(e) => setQ(e.target.value)} />
+              <input autoFocus placeholder={placeholder ?? t('Source')} value={q} onChange={(e) => setQ(e.target.value)} />
             </label>
             <div className="core-so-opts">
               {shown.length ? (
@@ -128,7 +133,8 @@ export function SourceMenu({ label, free, picks, disabled }: { label: string; fr
   );
 }
 
-export function OutputsPage() {
+/** Les sorties d'un type (`kind` : celui de `/api/destinations`). */
+export function OutputsList({ kind }: { kind: DestInfo['kind'] }) {
   useDestsPoll();
   const revs = useRevs(['outputs', 'apps', 'hardware', 'streams']);
   useEffect(() => {
@@ -139,7 +145,6 @@ export function OutputsPage() {
   const plugins = usePlugins();
   const channels = usePluginChannels();
   const sources = useDestSources();
-  const [kind, setKind] = useRememberedTab<Kind>('outputs.kind', 'sdi', KIND_ORDER);
   const rows = dests.filter((d) => d.kind === kind);
   const nameOf = (id: string) => dests.find((d) => d.id === id)?.name ?? id;
 
@@ -227,15 +232,6 @@ export function OutputsPage() {
 
   return (
     <>
-      <div className="core-apphead">
-        <span className="core-app-icon big page">
-          <MonitorUp size={26} />
-        </span>
-        <div>
-          <h1>{t('Outputs')}</h1>
-        </div>
-        <div className="st-spacer" />
-      </div>
       {loaded && (
         <section className="st-card">
           {rows.length ? (
@@ -279,14 +275,6 @@ export function OutputsPage() {
           )}
         </section>
       )}
-      <nav className="core-bottom-tabs" aria-label={t('Outputs')}>
-        {KIND_ORDER.map((k) => (
-          <button key={k} type="button" className={kind === k ? 'on' : undefined} aria-pressed={kind === k} onClick={() => setKind(k)}>
-            {KIND_LABEL[k]}
-            <small>{dests.filter((d) => d.kind === k).length}</small>
-          </button>
-        ))}
-      </nav>
     </>
   );
 }

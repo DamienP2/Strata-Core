@@ -115,6 +115,30 @@ fn fetch(a: &Installed, path: &str, who: &Who) -> Option<Vec<Input>> {
     Some(l)
 }
 
+/// Les entrées de tous les plugins qui en déclarent (`[inputs]`), tournent et répondent :
+/// (plugin, entrée). Pour Flux › Gestion des flux (qui s'en sert) : lues chez eux tous en même
+/// temps, au plus une fois toutes les 5 s.
+pub fn taken(s: &AppState, who: &Who) -> Vec<(String, Input)> {
+    type Last = Option<(std::time::Instant, std::path::PathBuf, Vec<(String, Input)>)>;
+    static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
+    if let Some((at, dir, v)) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < Duration::from_secs(5) && *dir == s.data_dir {
+            return v.clone();
+        }
+    }
+    let apps: Vec<(Installed, String)> =
+        s.apps.all().iter().filter(|a| running(s, a)).filter_map(|a| a.manifest.inputs.as_ref().map(|i| (a.clone(), i.path.clone()))).collect();
+    let v: Vec<(String, Input)> = std::thread::scope(|sc| {
+        let jobs: Vec<_> = apps.iter().map(|(a, path)| (a.manifest.id.clone(), sc.spawn(move || fetch(a, path, who)))).collect();
+        jobs.into_iter()
+            .filter_map(|(id, j)| j.join().ok().flatten().map(|l| (id, l)))
+            .flat_map(|(id, l)| l.into_iter().map(move |i| (id.clone(), i)))
+            .collect()
+    });
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), s.data_dir.clone(), v.clone()));
+    v
+}
+
 /// Réglages › le plugin › Flux : ses entrées, et les sources qu'il peut prendre.
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app): UrlPath<String>) -> ApiResult<Json<Value>> {
     require(me.admin)?;

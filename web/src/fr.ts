@@ -2564,7 +2564,7 @@ export const fr: Record<string, string> = {
   'strata-sysupdate: {why}': 'strata-sysupdate : {why}',
   'run the installer again (it sets up the service that updates the system)': 'Relancez l’installateur (il pose le service qui met à jour le système)',
   'a system update is already running': 'Une mise à jour du système est déjà en cours',
-  // Sorties des plugins (Réglages › un plugin › Flux, Flux › Sorties)
+  // Sorties des plugins (Réglages › un plugin › Flux, Flux › Gestion des flux › Sorties)
   Routed: 'Routée',
   Use: 'Utilisation',
   'No channel': 'Aucun canal',
@@ -2579,6 +2579,8 @@ export const fr: Record<string, string> = {
   TSL: 'TSL',
   // Entrées des plugins (Réglages › un plugin › Flux)
   Inputs: 'Entrées',
+  'Flow management': 'Gestion des flux',
+  'Send to an output': 'Envoyer vers une sortie',
   'No input': 'Aucune entrée',
   'Taken now': 'En cours',
   'Change the source of {name}?': 'Changer la source de {name} ?',

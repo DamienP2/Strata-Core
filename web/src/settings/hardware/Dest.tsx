@@ -1,7 +1,7 @@
 // Ce qui alimente une destination du Core (flux 2110 envoyé, sortie SDI, destination NDI ou IP) :
 // un plugin, à qui elle est alors réservée (lui seul la lance et l'arrête), ou une source du
 // serveur, envoyée en continu. Un plugin la prend dans ses réglages (Réglages › le plugin ›
-// Flux) ou dans Flux › Sorties : la fenêtre du flux le montre (son logo, son canal), en lecture
+// Flux) ou dans Flux › Gestion des flux › Sorties : la fenêtre du flux le montre (son logo, son canal), en lecture
 // seule ; elle n'y choisit que la source (`/api/destinations`).
 // Verrou : quand le plugin s'en sert, un cadenas ; l'interrupteur reste là (coupure d'urgence),
 // avec une confirmation.

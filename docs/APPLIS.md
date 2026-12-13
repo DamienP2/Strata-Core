@@ -1168,11 +1168,11 @@ les canaux : rien ne change à l'antenne). Sans `channels`, l'appli a une seule 
 sans canal.
 
 **Qui prend une sortie** se choisit dans **Réglages › l'appli › Flux** (`/reglages/applis/<id>/flux` ; chaque canal choisit
-parmi toutes les sorties du serveur qu'il sait alimenter) ou dans **Flux › Sorties** (une sortie
+parmi toutes les sorties du serveur qu'il sait alimenter) ou dans **Flux › Gestion des flux › Sorties** (une sortie
 libre, donnée à un canal d'une appli) : la même donnée, vue des deux côtés. La prendre la
 **réserve** à l'appli (une seule à la fois, elle seule la lance et l'arrête) ; la retirer la
 libère (rien n'y part plus). Une sortie prise par une autre appli, par un autre canal, ou **routée**
-(une source du serveur y est envoyée en continu, choisie dans Flux › Sorties ou dans sa fenêtre)
+(une source du serveur y est envoyée en continu, choisie dans Flux › Gestion des flux › Sorties ou dans sa fenêtre)
 est grisée : la libérer d'abord. Le plugin et le canal sont portés par la sortie (`plugin` dans
 ses réglages, son canal dans `<données>/dest-channels.json`) ; Flux les montre (logo, « Air ·
 Player A »), en lecture seule. Production › Régies ne montre pas les sorties : elles suivent le

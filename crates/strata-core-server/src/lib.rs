@@ -33,6 +33,7 @@ pub mod inputs;
 pub mod install;
 pub mod loadtest;
 pub mod logs;
+pub mod manage;
 pub mod mos;
 pub mod nmos;
 pub mod patterns;

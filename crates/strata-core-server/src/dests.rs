@@ -828,7 +828,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
                 v
             })
             .collect();
-        // Les canaux des plugins qui sortent, avec leurs sorties (Flux › Sorties les attribue).
+        // Les canaux des plugins qui sortent, avec leurs sorties (Flux › Gestion des flux › Sorties les attribue).
         let mut channels: Vec<Value> = Vec::new();
         for a in &plugins {
             let id = a.manifest.id.as_str();
@@ -850,7 +850,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
     .await
 }
 
-/// Ce que montre Flux › Sorties d'une destination : son aperçu, son format, son protocole (flux
+/// Ce que montre Flux › Gestion des flux › Sorties d'une destination : son aperçu, son format, son protocole (flux
 /// réseau), et si elle envoie.
 fn shown(s: &AppState, d: &Dest, streams: &StreamsConfig, hw: &HardwareConfig, mxl: Option<&strata_mxl::Mxl>) -> (String, String, String, bool) {
     let enc = |x: &str| x.replace('%', "%25").replace('/', "%2F").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
