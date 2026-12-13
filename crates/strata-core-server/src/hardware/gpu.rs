@@ -3,10 +3,12 @@
 //! VA-API chez Intel et AMD), et sa charge. Les applis le lisent dans `/api/hardware/shared` pour
 //! choisir où encoder, décoder ou rendre.
 //!
-//! Lu sur le bus PCI (`/sys`), avec `lspci` pour le nom, `nvidia-smi` et `vainfo` pour le reste ;
+//! Lu sur le bus PCI (`/sys`), avec `lspci` pour le nom, NVML (`nvml`) et `vainfo` pour le reste ;
 //! gardé 3 s, relevé toutes les 2 s (les 60 dernières secondes de chacun, `history`).
-//! Un nvidia-smi qui échoue (pilote et bibliothèques de versions différentes…) : son erreur, en
-//! clair, dans la note de la carte, et il n'est redemandé qu'avec une attente croissante.
+//! Sans NVML : `nvidia-smi`, lourd (près d'une seconde de processeur à chaque lancement), espacé
+//! (10 s quand une page montre les GPU, 1 min sinon ; ses processus seulement quand une page les
+//! montre). Un nvidia-smi qui échoue (pilote et bibliothèques de versions différentes…) : son
+//! erreur, en clair, dans la note de la carte, et il n'est redemandé qu'avec une attente croissante.
 //! `STRATA_FAKE_GPU=nvidia,intel` : des GPU simulés (charge, processus, historique).
 //! Qui y travaille et où le Core met son travail : `gpu_tasks`.
 use serde::Serialize;
@@ -202,6 +204,52 @@ fn nvidia_smi() -> Result<SmiRows, String> {
     r
 }
 
+/// Une page qui montre la charge des GPU ou de leurs processus a été lue (ms depuis le départ).
+static VIEWED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn since_start() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// Une page montre les GPU (la barre du haut, l'utilisation, la page GPU) : sans NVML,
+/// nvidia-smi n'est relevé de près que pendant ce temps.
+pub fn viewed() {
+    VIEWED.store(since_start(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Une page montre les GPU depuis moins de 30 s.
+fn watched() -> bool {
+    let at = VIEWED.load(std::sync::atomic::Ordering::Relaxed);
+    at != 0 && since_start().saturating_sub(at) < 30_000
+}
+
+/// Sans NVML, nvidia-smi au plus tous les `SMI_WATCHED` quand une page montre les GPU, sinon tous
+/// les `SMI_IDLE` (la répartition du travail du Core sur les GPU s'en sert aussi).
+const SMI_WATCHED: Duration = Duration::from_secs(10);
+const SMI_IDLE: Duration = Duration::from_secs(60);
+/// Ses processus (`pmon`, une seconde de mesure) : seulement quand une page les montre, au plus
+/// tous les 12 s (le relevé reste valable 15 s).
+const PMON_EVERY: Duration = Duration::from_secs(12);
+
+/// La charge des GPU NVIDIA : NVML, sinon le dernier nvidia-smi s'il est assez récent.
+fn nvidia_rows() -> Result<SmiRows, String> {
+    if let Some(rows) = super::nvml::rows() {
+        return Ok(rows);
+    }
+    static LAST: Mutex<Option<(Instant, Result<SmiRows, String>)>> = Mutex::new(None);
+    let every = if watched() { SMI_WATCHED } else { SMI_IDLE };
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((at, r)) = last.as_ref() {
+        if at.elapsed() < every {
+            return r.clone();
+        }
+    }
+    let r = nvidia_smi();
+    *last = Some((Instant::now(), r.clone()));
+    r
+}
+
 fn query_smi() -> Result<SmiRows, String> {
     let mut why = String::from("nvidia-smi failed");
     for n in [SMI_FIELDS.len(), SMI_FIELDS.len() - 2] {
@@ -316,7 +364,7 @@ fn scan() -> Vec<Gpu> {
         };
         match vendor {
             "nvidia" if driver.as_deref() == Some("nvidia") => {
-                let rows = match smi.get_or_insert_with(nvidia_smi) {
+                let rows = match smi.get_or_insert_with(nvidia_rows) {
                     Ok(rows) => rows.as_slice(),
                     Err(why) => {
                         g.note = Some(why.clone());
@@ -632,9 +680,10 @@ pub fn sum(maps: impl IntoIterator<Item = HashMap<u32, ProcUse>>) -> HashMap<u32
     out
 }
 
-/// Ce que chaque processus prend de chaque GPU NVIDIA (vide sans eux). Prend une seconde
-/// (nvidia-smi mesure) : à demander hors des requêtes.
-fn measure_processes() -> ProcsByGpu {
+/// Ce que chaque processus prend de chaque GPU NVIDIA (vide sans eux) ; None : pas relevé cette
+/// fois (sans NVML, nvidia-smi est espacé). Sans NVML, prend une seconde (nvidia-smi mesure) : à
+/// demander hors des requêtes.
+fn measure_processes() -> Option<ProcsByGpu> {
     let gpus = detect();
     if fake_list().is_some() {
         // Simulé : les ffmpeg du Core, sur le GPU où le Core les a mis.
@@ -652,21 +701,36 @@ fn measure_processes() -> ProcsByGpu {
                 out.entry(g.pci.clone()).or_default().insert(pid, u);
             }
         }
-        return out;
+        return Some(out);
     }
     if !gpus.iter().any(|g| g.vendor == "nvidia" && g.usage.is_some()) {
-        return Default::default();
+        return Some(Default::default());
     }
-    let by_index = output("nvidia-smi", &["pmon", "-c", "1", "-s", "um"]).map(|o| parse_pmon_by_gpu(&o)).unwrap_or_default();
-    by_index.into_iter().filter_map(|(i, m)| Some((gpus.iter().find(|g| g.vendor == "nvidia" && g.index == Some(i))?.pci.clone(), m))).collect()
+    let by_index = match super::nvml::processes() {
+        Some(m) => m,
+        None => {
+            // Sans NVML : nvidia-smi pmon, seulement pour une page qui les montre, espacé.
+            static PMON: Mutex<Option<Instant>> = Mutex::new(None);
+            let mut last = PMON.lock().unwrap_or_else(|p| p.into_inner());
+            if !watched() || last.is_some_and(|t| t.elapsed() < PMON_EVERY) {
+                return None;
+            }
+            *last = Some(Instant::now());
+            drop(last);
+            output("nvidia-smi", &["pmon", "-c", "1", "-s", "um"]).map(|o| parse_pmon_by_gpu(&o)).unwrap_or_default()
+        }
+    };
+    Some(by_index.into_iter().filter_map(|(i, m)| Some((gpus.iter().find(|g| g.vendor == "nvidia" && g.index == Some(i))?.pci.clone(), m))).collect())
 }
 
 static PROCS: Mutex<Option<(Instant, ProcsByGpu)>> = Mutex::new(None);
 
-/// Relève ce que prennent les processus (le fil `gpu-procs`, toutes les 4 s).
+/// Relève ce que prennent les processus (le fil `gpu-procs`, toutes les 4 s ; sans NVML, plus
+/// espacé : le dernier relevé reste).
 pub fn watch_processes() {
-    let m = measure_processes();
-    *PROCS.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), m));
+    if let Some(m) = measure_processes() {
+        *PROCS.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), m));
+    }
 }
 
 /// Le dernier relevé des processus (vieux de plus de 15 s : rien).

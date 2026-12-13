@@ -7,6 +7,7 @@ pub mod ondemand;
 pub mod quota;
 pub mod relay;
 pub mod usage;
+pub mod written;
 
 use serde::Serialize;
 use serde_json::{json, Value};

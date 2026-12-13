@@ -1652,10 +1652,10 @@ fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &A
 /// chaque flux) : avant les encodages, qui peuvent attendre, quand le processeur manque (une image
 /// lue en retard est une image perdue). Le service du Core a le droit de la monter
 /// (CAP_SYS_NICE) ; sans lui, rien ne change.
-const MEDIA_NICE: i32 = -10;
+pub(crate) const MEDIA_NICE: i32 = -10;
 
 /// Change la priorité du fil appelant ; rend l'ancienne.
-fn set_thread_nice(nice: i32) -> i32 {
+pub(crate) fn set_thread_nice(nice: i32) -> i32 {
     // SAFETY: plain syscalls on the calling thread.
     unsafe {
         let tid = libc::gettid() as libc::id_t;

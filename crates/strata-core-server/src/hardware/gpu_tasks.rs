@@ -518,6 +518,7 @@ fn fake_consumers(g: &Gpu, first_of_vendor: bool) -> Vec<Consumer> {
 
 /// La page GPU : chaque GPU, son rôle, ses 60 dernières secondes, qui y travaille ; la répartition.
 pub fn view(s: &crate::state::AppState) -> Value {
+    gpu::viewed();
     let gpus = gpu::detect();
     let settings = settings();
     let tasks = tasks();

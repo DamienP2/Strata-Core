@@ -197,7 +197,13 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
     // L'accélération GPU installée par le Core (Matériel › GPU) : ONNX Runtime et les bibliothèques
     // CUDA, pour toutes les applis.
     env.extend(crate::hardware::gpu_libs::env(data_dir));
-    Some(Launch { program, args: run.args.clone(), cwd: a.dir.clone(), env, port: m.port })
+    // Une appli à sorties tient l'antenne : pas reléguée sous le Core, et la priorité temps réel
+    // permise à ses fils de cadence (docs/APPLIS.md, « La priorité des applis »).
+    let realtime = m.outputs.is_some();
+    if realtime {
+        env.push(("STRATA_RT_PRIORITY".into(), crate::supervisor::APP_RT_PRIORITY.to_string()));
+    }
+    Some(Launch { program, args: run.args.clone(), cwd: a.dir.clone(), env, port: m.port, realtime })
 }
 
 /// Met les applis lancées en accord avec les applis actives : lance celles qui doivent tourner,
