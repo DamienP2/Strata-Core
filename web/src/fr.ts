@@ -2573,7 +2573,7 @@ export const fr: Record<string, string> = {
   '{output} is used by {app}': '{output} est utilisée par {app}',
   '{output} sends {source}': '{output} envoie {source}',
   'this channel takes one output': 'Ce canal ne prend qu’une sortie',
-  'this destination is reserved for {app} (Settings › {app} › Outputs)': 'Cette sortie est prise par {app} (Réglages › {app} › Sorties)',
+  'this destination is reserved for {who} (Settings › {app} › Outputs)': 'Cette sortie est prise par {who} (Réglages › {app} › Sorties)',
   'a plugin takes its outputs in its settings (Settings › the plugin › Outputs)': 'Un plugin prend ses sorties dans ses réglages (Réglages › le plugin › Sorties)',
   TSL: 'TSL',
 };

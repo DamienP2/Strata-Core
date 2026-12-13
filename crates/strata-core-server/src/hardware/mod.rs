@@ -1702,7 +1702,11 @@ async fn set_output_source(
     }
     let s2 = s.clone();
     let id = format!("sdi:{card}/{n}");
-    blocking(move || crate::dests::set_feed(&s2, &id, crate::dests::Feed::Source(source.clone()))).await??;
+    blocking(move || {
+        crate::dests::refuse_if_taken(&s2, &id)?;
+        crate::dests::set_feed(&s2, &id, crate::dests::Feed::Source(source.clone()))
+    })
+    .await??;
     tracing::info!("SDI output {card}/{n} sends {} (set by {})", o.source.trim(), me.username);
     Ok(Json(json!({ "ok": true })))
 }
@@ -1729,7 +1733,9 @@ async fn set_flow_feed(
             .find(|f| f.id == id && f.direction == Direction::Output)
             .map(|f| f.group_key().to_string())
             .ok_or_else(|| bad("no such sent flow"))?;
-        crate::dests::set_feed(&s2, &st2110_dest(&group), crate::dests::Feed::Source(source))
+        let dest = st2110_dest(&group);
+        crate::dests::refuse_if_taken(&s2, &dest)?;
+        crate::dests::set_feed(&s2, &dest, crate::dests::Feed::Source(source))
     })
     .await??;
     tracing::info!("ST 2110 flow sends {what} (set by {})", me.username);

@@ -167,6 +167,26 @@ pub fn plugin_of(s: &AppState, id: &str) -> Option<String> {
     find(s, id).map(|d| d.plugin).filter(|p| !p.is_empty())
 }
 
+/// Une sortie prise par un plugin installé : « Nom · canal » (le nom seul sans canal) ; None : libre,
+/// ou son plugin n'est plus installé.
+pub fn taken_by(s: &AppState, id: &str) -> Option<String> {
+    let d = find(s, id)?;
+    let name = s.apps.get(&d.plugin).filter(|_| !d.plugin.is_empty())?.manifest.name;
+    Some(if d.channel.is_empty() { name } else { format!("{name} · {}", channel_name(s, &d.plugin, &d.channel)) })
+}
+
+/// Une source sur une sortie prise par un plugin installé : refusée (409), avec le plugin et son
+/// canal. Toutes les routes qui y routent une source passent par là.
+pub fn refuse_if_taken(s: &AppState, id: &str) -> Result<(), (StatusCode, String)> {
+    match taken_by(s, id) {
+        Some(who) => {
+            let name = who.split(" · ").next().unwrap_or(&who).to_string();
+            Err((StatusCode::CONFLICT, format!("this destination is reserved for {who} (Settings › {name} › Outputs)")))
+        }
+        None => Ok(()),
+    }
+}
+
 /// Les destinations réservées à ce plugin.
 pub fn reserved_for(s: &AppState, app: &str) -> Vec<Dest> {
     all(s).into_iter().filter(|d| d.plugin == app).collect()
@@ -888,10 +908,7 @@ async fn put_feed(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
     let what = format!("{feed:?}");
     let id = b.id.clone();
     blocking(move || {
-        if let Some(p) = plugin_of(&s2, &id).filter(|p| s2.apps.get(p).is_some()) {
-            let name = s2.apps.get(&p).map_or(p.clone(), |a| a.manifest.name);
-            return Err((StatusCode::CONFLICT, format!("this destination is reserved for {name} (Settings › {name} › Outputs)")));
-        }
+        refuse_if_taken(&s2, &id)?;
         set_feed(&s2, &id, feed)
     })
     .await??;

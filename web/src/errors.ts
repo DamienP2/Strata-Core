@@ -18,7 +18,7 @@ const SHAPED: [RegExp, string, string[]][] = [
   // Ce qui alimente une destination
   [/^this destination is used by (.+)$/, 'Used by {app}', ['app']],
   [/^(.+) cannot feed this destination$/, '{app} cannot feed this destination', ['app']],
-  [/^this destination is reserved for (.+) \(Settings › .+ › Outputs\)$/, 'this destination is reserved for {app} (Settings › {app} › Outputs)', ['app']],
+  [/^this destination is reserved for (.+) \(Settings › (.+) › Outputs\)$/, 'this destination is reserved for {who} (Settings › {app} › Outputs)', ['who', 'app']],
   [/^output (.+) is used by (.+)$/, '{output} is used by {app}', ['output', 'app']],
   [/^output (.+) sends (.+)$/, '{output} sends {source}', ['output', 'source']],
   [/^the plugin (.+) does not answer$/, '{app} does not answer', ['app']],
