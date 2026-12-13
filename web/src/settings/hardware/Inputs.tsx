@@ -7,8 +7,8 @@ import { Cable, Loader2 } from 'lucide-react';
 import { Badge, Empty, t } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
 import { FlowLine, Plugins } from '../FlowCard';
-import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, SourceSw, useSourceName } from '../FlowBand';
-import { SourceModal, useSources } from '../SourceIdentity';
+import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
+import { SourceName, SourceWindow } from '../SourceWindow';
 import { friendly } from '../../errors';
 import { switchHw, type HwConfig } from './store';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
@@ -210,10 +210,12 @@ function inState(i: InputStatus): { tone?: Tone; text: string; title?: string } 
   return { tone: 'ok', text: [i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ') };
 }
 
-function inPic(i: InputStatus) {
+/** `fmt` : le format en surimpression (sa fenêtre). */
+function inPic(i: InputStatus, fmt?: boolean) {
   const live = i.state === 'capturing' && i.signal !== false && i.frames > 0;
   return (
     <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Off') : t('No picture')}>
+      {fmt && i.format && <span className="core-fm-fmt">{i.format}</span>}
       <Tc tc={i.timecode} />
       {i.simulated && <span className="core-input-sim">{t('test pattern')}</span>}
     </Preview>
@@ -225,12 +227,11 @@ const readersOf = (i: InputStatus) => i.readers.map((r) => ({ id: r.app, name: r
 function InputBand({ i, cfg, onOpen }: { i: InputStatus; cfg: HwConfig; onOpen: () => void }) {
   const { wire, card } = wireOf(cfg, i.card, i.connector);
   const key = `sdi/${i.card}/${i.connector}`;
-  const name = useSourceName(key, wire || `SDI ${i.connector}`);
   const st = inState(i);
   return (
     <Band
       pic={inPic(i)}
-      name={name}
+      name={<SourceName k={key} name={wire || `SDI ${i.connector}`} />}
       from={i.format ?? undefined}
       tone={st.tone}
       state={st.text}
@@ -247,20 +248,28 @@ function InputBand({ i, cfg, onOpen }: { i: InputStatus; cfg: HwConfig; onOpen: 
   );
 }
 
-function InputModal({ i, cfg, onClose, onIdentity }: { i: InputStatus; cfg: HwConfig; onClose: () => void; onIdentity: () => void }) {
+/** La fenêtre d'une entrée SDI : rien à régler que son libellé et son logo. */
+function InputWindow({ i, cfg, onClose }: { i: InputStatus; cfg: HwConfig; onClose: () => void }) {
   const { wire, card } = wireOf(cfg, i.card, i.connector);
-  const key = `sdi/${i.card}/${i.connector}`;
-  const name = useSourceName(key, wire || `SDI ${i.connector}`);
   const st = inState(i);
   return (
-    <BandModal name={name} tone={st.tone} state={st.text} sw={<SourceSw k={key} />} media={inPic(i)} onClose={onClose} actions={<IdentityButton onClick={onIdentity} />}>
-      <FlowLine label={t('Used by')}>
-        <Plugins list={readersOf(i)} none="—" />
-      </FlowLine>
-      <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
-      <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: i.format ?? undefined, cells: [{ tone: st.tone, text: [`SDI ${i.connector}`, card].filter(Boolean).join(' · ') }] }]} />
-      {i.error && <p className="core-warn core-fm-err">{friendly(i.error)}</p>}
-    </BandModal>
+    <SourceWindow
+      k={`sdi/${i.card}/${i.connector}`}
+      name={wire || `SDI ${i.connector}`}
+      tag="SDI"
+      tone={st.tone}
+      state={st.text}
+      media={inPic(i, true)}
+      info={
+        <>
+          <FlowLine label={t('Connector')}>{[`SDI ${i.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
+          <FlowLine label={t('Format')}>{i.format || '—'}</FlowLine>
+          <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
+          {i.error && <p className="core-warn core-fm-err">{friendly(i.error)}</p>}
+        </>
+      }
+      onClose={onClose}
+    />
   );
 }
 
@@ -275,14 +284,11 @@ export function InputsCard({ cfg }: { cfg: HwConfig }) {
   const r = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs');
   const [filter, setFilter] = useFlowFilter('sdi.in', false);
   const [opened, setOpened] = useState<string | null>(null);
-  const [ident, setIdent] = useState<string | null>(null);
-  const sources = useSources();
   if (!r) return null;
   if (r.inputs.length === 0) return <Empty icon={Cable} text={t('No SDI input')} />;
   const idOf = (i: InputStatus) => `${i.card}/${i.connector}`;
   const on = (i: InputStatus) => i.state !== 'off';
   const open = r.inputs.find((i) => idOf(i) === opened);
-  const identity = ident ? sources?.find((x) => x.key === `sdi/${ident}`) : undefined;
   return (
     <>
       <Bands>
@@ -293,18 +299,7 @@ export function InputsCard({ cfg }: { cfg: HwConfig }) {
           ))}
       </Bands>
       <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => r.inputs.filter((i) => passes(f, on(i))).length} />
-      {open && (
-        <InputModal
-          i={open}
-          cfg={cfg}
-          onClose={() => setOpened(null)}
-          onIdentity={() => {
-            setOpened(null);
-            setIdent(idOf(open));
-          }}
-        />
-      )}
-      {identity && <SourceModal s={identity} onClose={() => setIdent(null)} />}
+      {open && <InputWindow key={idOf(open)} i={open} cfg={cfg} onClose={() => setOpened(null)} />}
     </>
   );
 }

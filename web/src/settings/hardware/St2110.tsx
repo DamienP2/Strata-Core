@@ -25,6 +25,7 @@ import { FlowLine, Plugins } from '../FlowCard';
 import { RxDiag } from './RxDiag';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes as filterPasses, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
 import { Band, BandModal, Lane, LaneAddr } from '../FlowBand';
+import { SourceName, SourceWindow } from '../SourceWindow';
 import { NewFlowModal, Row, Sep } from '../NewFlow';
 import { DEFAULT_CONVENTION, address, firstNum, legsFor, manualLegs, partOf, portOf, type Convention, type Slot } from './multicast';
 
@@ -272,27 +273,48 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       {(tab === 'input' || tab === 'output') && list.length > 0 && (
         <BottomFilters out={tab === 'output'} value={filter} onChange={setFilter} count={(f) => list.filter((g) => passes(g, f)).length} />
       )}
-      {openGroup && (tab === 'input' || tab === 'output') && !editing && !sdpOf && !diagOf && (
+      {openGroup && tab === 'input' && (
+        <ReceiverWindow
+          key={openGroup.id}
+          flows={openGroup.flows}
+          draft={draft}
+          nics={snap.nics}
+          conv={draft.convention}
+          redundant={redundant}
+          house={house}
+          status={statusOf(openGroup, tab)}
+          ioOf={ioOf}
+          levels={levels}
+          clock={clock}
+          nmosOn={draft.nmos?.enabled ?? false}
+          onToggle={(on) => toggle(openGroup.id, on)}
+          onDelete={async () => {
+            editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== openGroup.id)));
+            await saveHw();
+            const st = useHw.getState();
+            if (st.error || st.stale) throw new Error(st.error ?? t('Changed elsewhere.'));
+          }}
+          onDiag={() => setDiagOf(openGroup.flows)}
+          onClose={() => setOpened(null)}
+        />
+      )}
+      {openGroup && tab === 'output' && !editing && !sdpOf && (
         <FlowModal
-          dir={tab}
           flows={openGroup.flows}
           conv={draft.convention}
           redundant={redundant}
           house={house}
           status={statusOf(openGroup, tab)}
           ioOf={ioOf}
-          rowOf={rowOf}
           sources={io?.sources ?? []}
           levels={levels}
           clock={clock}
-          nmosOn={draft.nmos?.enabled ?? false}
           softPacing={snap.config.network.mediaIo === 'kernel' || snap.config.network.mediaIo === 'afXdp'}
           onClose={() => setOpened(null)}
           onToggle={(on) => toggle(openGroup.id, on)}
           onEdit={() => setEditing({ dir: tab, group: openGroup.id })}
           onDelete={() => void remove(openGroup.id, openGroup.flows[0].name)}
           onSdp={() => setSdpOf(openGroup.flows)}
-          onDiag={() => setDiagOf(openGroup.flows)}
         />
       )}
       {editing && (
@@ -517,9 +539,9 @@ function Spark({ id }: { id: string }) {
 type IoRow = FlowsState['flows'][number];
 
 /** Les applis qui lisent un flux reçu. */
-function UsedBy({ flows, rowOf, none }: { flows: Flow[]; rowOf: (id: string) => IoRow | undefined; none?: string }) {
+function UsedBy({ flows, rowOf }: { flows: Flow[]; rowOf: (id: string) => IoRow | undefined }) {
   const ids = [...new Set(flows.flatMap((f) => rowOf(f.id)?.usedBy ?? []))];
-  if (!ids.length) return none ? <span className="st-muted">{none}</span> : null;
+  if (!ids.length) return null;
   return <Plugins list={ids.map((id) => ({ id }))} />;
 }
 
@@ -583,7 +605,7 @@ function FlowBand({
           <SoundThumb flow={flows.find((f) => f.essence === 'audio')} levels={levels} on={on} />
         )
       }
-      name={head.name}
+      name={input ? <SourceName k={`2110in/${groupOf(head)}`} name={head.name} /> : head.name}
       from={from}
       tone={status.tone}
       state={status.text}
@@ -620,41 +642,226 @@ function FlowBand({
   );
 }
 
-// ---------- Un flux : sa fenêtre ----------
+// ---------- Un flux reçu : sa fenêtre (une source) ----------
+
+/** L'aperçu d'un flux (son image et le vumètre du son choisi, ou le vumètre seul) et le choix du
+ *  son montré. */
+function useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; levels: Levels; on: boolean; waiting: boolean; unplugged: boolean; house: string }) {
+  const video = flows.find((f) => f.essence === 'video');
+  const vio = video ? ioOf(video.id) : null;
+  const audios = flows.filter((f) => f.essence === 'audio');
+  const [pick, setPick] = useState(0);
+  const audio = audios[Math.min(pick, audios.length - 1)];
+  const audioLevels = (f: Flow) => {
+    const got = levels[f.id];
+    return Array.from({ length: Math.min(16, f.channels ?? 2) }, (_, i) => (on && got ? (got[i] ?? -120) : -120));
+  };
+  return {
+    media: (
+      <>
+        {video ? (
+          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')}>
+            <span className="core-fm-fmt">{vio?.format || formatOf(video, house)}</span>
+          </Preview>
+        ) : (
+          <SoundThumb flow={audio} levels={levels} on={on} big />
+        )}
+        {video && audio && (
+          <div className="core-fm-vu">
+            <Vu levels={audioLevels(audio)} size="compact" />
+          </div>
+        )}
+      </>
+    ),
+    below: audios.length > 1 && (
+      <Segmented<string>
+        value={String(Math.min(pick, audios.length - 1))}
+        onChange={(v) => setPick(Number(v))}
+        options={audios.map((f, i) => ({ value: String(i), label: shortName(f, flows), title: f.label || undefined }))}
+      />
+    ),
+  };
+}
+
+/** Les adresses d'un flux et l'état de chacune (paquets perdus en réception). */
+function LegsTable({ flows, ioOf, conv, two, input, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; conv?: Convention; two: boolean; input: boolean; house: string }) {
+  return (
+    <table className="core-fm-t">
+      <thead>
+        <tr>
+          <th>{t('Essence')}</th>
+          {two ? (
+            <>
+              <th>{t('Red')}</th>
+              <th>{t('Blue')}</th>
+            </>
+          ) : (
+            <th>{t('Address')}</th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {flows.map((f) => {
+          const io = ioOf(f.id);
+          return (
+            <tr key={f.id}>
+              <td>
+                <b>{shortName(f, flows)}</b>
+                <small>{f.essence === 'audio' ? formatOf(f, house) : whatOf(f, io, house)}</small>
+              </td>
+              {legsOf(f, two).map((l, i) => {
+                const [ip, port] = split(l.addr);
+                const set = ip && !ip.startsWith('0.0.0.0');
+                const leg = io?.legs[i];
+                return (
+                  <td key={l.color}>
+                    <span className="core-fm-ip">
+                      <Dot tone={set ? legTone(f, io, input, i) : undefined} />
+                      {set ? `${ip}:${port}` : '—'}
+                      <Hand want={wantOf(f, l.addr, manualLegs(conv, flows, f))} />
+                    </span>
+                    {input && set && leg && <small>{tn(leg.lost ?? 0, '{n} packet lost', '{n} packets lost')}</small>}
+                  </td>
+                );
+              })}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+/** Les erreurs des essences (du serveur, traduites), une fois chacune. */
+function FlowErrors({ flows, ioOf }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null }) {
+  const errors = [...new Set(flows.map((f) => ioOf(f.id)?.error).filter((e): e is string => !!e).map((e) => friendly(e)))];
+  return (
+    <>
+      {errors.map((e) => (
+        <p key={e} className="core-warn core-fm-err">
+          {e}
+        </p>
+      ))}
+    </>
+  );
+}
+
+/** La fenêtre d'un flux reçu : ce qu'on en voit à gauche, ses réglages à droite, directement. */
+function ReceiverWindow({
+  flows,
+  draft,
+  nics,
+  conv,
+  redundant,
+  house,
+  status,
+  ioOf,
+  levels,
+  clock,
+  nmosOn,
+  onToggle,
+  onDelete,
+  onDiag,
+  onClose,
+}: {
+  flows: Flow[];
+  draft: HwConfig;
+  nics: Nic[];
+  conv?: Convention;
+  redundant: boolean;
+  house: string;
+  status: GroupStatus;
+  ioOf: (id: string) => FlowIo | null;
+  levels: Levels;
+  clock: ClockState | null;
+  nmosOn: boolean;
+  onToggle: (on: boolean) => void;
+  onDelete: () => Promise<void>;
+  onDiag: () => void;
+  onClose: () => void;
+}) {
+  const head = flows[0];
+  const group = groupOf(head);
+  const form = useFlowForm({ dir: 'input', draft, nics, group, redundant, house });
+  const two = redundant || flows.some((f) => !!f.blue);
+  const { on, waiting, unplugged } = status;
+  const busy = useSwitching(`flow:${group}`);
+  const ptp = clock?.ptp;
+  const { media, below } = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
+  const sender = flows.find((f) => f.sender)?.sender;
+  const connection = waiting ? (nmosOn ? t('by NMOS or here') : t('to connect')) : unplugged ? t('cut by the NMOS controller') : head.setBy === 'nmos' ? 'NMOS' : nmosOn ? t('NMOS or here') : t('Here');
+  return (
+    <SourceWindow
+      k={`2110in/${group}`}
+      name={head.name}
+      tag="2110"
+      tone={status.tone}
+      state={status.text}
+      sw={<Switch checked={on} title={on ? t('Received') : t('Off')} onChange={onToggle} disabled={waiting || busy} />}
+      media={media}
+      info={
+        <>
+          {below}
+          {sender && <FlowLine label={t('Sender')}>{sender}</FlowLine>}
+          <FlowLine label={t('Connection')}>{connection}</FlowLine>
+          <FlowLine label={t('Media port')}>{redundant ? t('Port 1 and 2 · 2022-7') : t('Port {n}', { n: head.port ?? 1 })}</FlowLine>
+          <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
+          <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input house={house} />
+          <FlowErrors flows={flows} ioOf={ioOf} />
+        </>
+      }
+      valid={!!form.valid}
+      actions={
+        !waiting && (
+          <button type="button" className="st-btn ghost" onClick={onDiag}>
+            {t('Diagnostic')}
+          </button>
+        )
+      }
+      deleteMessage={t('Its video, audios and ANC are removed.')}
+      onSave={async () => {
+        if (!(await form.save())) throw new Error(useHw.getState().error ?? t('Changed elsewhere.'));
+      }}
+      onDelete={onDelete}
+      onCancel={() => {
+        form.cancel();
+        onClose();
+      }}
+      onClose={onClose}
+    >
+      {form.fields(false)}
+    </SourceWindow>
+  );
+}
+
+// ---------- Un flux envoyé : sa fenêtre ----------
 
 function FlowModal({
-  dir,
   flows,
   conv,
   redundant,
   house,
   status,
   ioOf,
-  rowOf,
   sources,
   levels,
   clock,
-  nmosOn,
   softPacing,
   onClose,
   onToggle,
   onEdit,
   onDelete,
   onSdp,
-  onDiag,
 }: {
-  dir: Dir;
   flows: Flow[];
   conv?: Convention;
   redundant: boolean;
   house: string;
   status: GroupStatus;
   ioOf: (id: string) => FlowIo | null;
-  rowOf: (id: string) => IoRow | undefined;
   sources: SourceChoice[];
   levels: Levels;
   clock: ClockState | null;
-  nmosOn: boolean;
   /** Envoyé en Noyau ou AF_XDP : cadencé par le logiciel. */
   softPacing: boolean;
   onClose: () => void;
@@ -662,145 +869,51 @@ function FlowModal({
   onEdit: () => void;
   onDelete: () => void;
   onSdp: () => void;
-  onDiag: () => void;
 }) {
   const head = flows[0];
-  const input = dir === 'input';
   const video = flows.find((f) => f.essence === 'video');
-  const vio = video ? ioOf(video.id) : null;
   // Deux colonnes, rouge et bleue : en 2022-7, ou un flux envoyé sur les deux réseaux.
   const two = redundant || flows.some((f) => !!f.blue);
-  const audios = flows.filter((f) => f.essence === 'audio');
-  const [pick, setPick] = useState(0);
-  const audio = audios[Math.min(pick, audios.length - 1)];
   const { on, waiting, unplugged } = status;
   const busy = useSwitching(`flow:${groupOf(flows[0])}`);
   const ptp = clock?.ptp;
   const dest = `2110:${groupOf(head)}`;
-  const title = on ? (input ? t('Received') : t('Sent')) : t('Off');
+  const title = on ? t('Sent') : t('Off');
   // Un son seul envoie aussi un son seul reçu ; une image, jamais.
   const choices = sources.filter((x) => (video ? x.kind !== 'audio' : true) && !flows.some((f) => x.flow === `2110/${f.id}`));
-  const audioLevels = (f: Flow) => {
-    const got = levels[f.id];
-    return Array.from({ length: Math.min(16, f.channels ?? 2) }, (_, i) => (on && got ? (got[i] ?? -120) : -120));
-  };
-  // Les erreurs des essences (du serveur, traduites), une fois chacune.
-  const errors = [...new Set(flows.map((f) => ioOf(f.id)?.error).filter((e): e is string => !!e).map((e) => friendly(e)))];
-  const connection = waiting ? (nmosOn ? t('by NMOS or here') : t('to connect')) : unplugged ? t('cut by the NMOS controller') : head.setBy === 'nmos' ? 'NMOS' : nmosOn ? t('NMOS or here') : t('Here');
+  const { media, below } = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
   return (
     <BandModal
       name={head.name}
       tone={status.tone}
       state={status.text}
-      sw={input ? <Switch checked={on} title={title} onChange={onToggle} disabled={waiting || busy} /> : <DestSwitch id={dest} name={head.name} on={on} title={title} onChange={onToggle} disabled={waiting || busy} />}
+      sw={<DestSwitch id={dest} name={head.name} on={on} title={title} onChange={onToggle} disabled={waiting || busy} />}
       onClose={onClose}
       onDelete={onDelete}
       actions={
         <>
-          {!input && (
-            <button type="button" className="st-btn" onClick={onSdp}>
-              SDP
-            </button>
-          )}
-          {input && !waiting && (
-            <button type="button" className="st-btn" onClick={onDiag}>
-              {t('Diagnostic')}
-            </button>
-          )}
+          <button type="button" className="st-btn" onClick={onSdp}>
+            SDP
+          </button>
           <button type="button" className="st-btn primary" onClick={onEdit}>
-            {waiting ? t('Connect…') : t('Edit')}
+            {t('Edit')}
           </button>
         </>
       }
-      media={
-        <>
-          {video ? (
-            <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')}>
-              <span className="core-fm-fmt">{vio?.format || formatOf(video, house)}</span>
-            </Preview>
-          ) : (
-            <SoundThumb flow={audio} levels={levels} on={on} big />
-          )}
-          {video && audio && (
-            <div className="core-fm-vu">
-              <Vu levels={audioLevels(audio)} size="compact" />
-            </div>
-          )}
-        </>
-      }
-      below={
-        audios.length > 1 && (
-          <Segmented<string>
-            value={String(Math.min(pick, audios.length - 1))}
-            onChange={(v) => setPick(Number(v))}
-            options={audios.map((f, i) => ({ value: String(i), label: shortName(f, flows), title: f.label || undefined }))}
-          />
-        )
-      }
+      media={media}
+      below={below}
     >
-          {!input && <FeedBlock id={dest} sources={choices} />}
-          {input ? <FlowLine label={t('Connection')}>{connection}</FlowLine> : null}
-          <FlowLine label={t('Media port')}>{input ? (redundant ? t('Port 1 and 2 · 2022-7') : t('Port {n}', { n: head.port ?? 1 })) : head.blue ? t('Networks A and B · 2022-7') : t('Network {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
-          {!input && softPacing && (
-            <FlowLine label={t('Pacing')}>
-              <span className="st-muted">{t('Software, less precise · DPDK recommended')}</span>
-            </FlowLine>
-          )}
-          <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
-          {input && (
-            <FlowLine label={t('Used by')}>
-              <UsedBy flows={flows} rowOf={rowOf} none="—" />
-            </FlowLine>
-          )}
-          <table className="core-fm-t">
-            <thead>
-              <tr>
-                <th>{t('Essence')}</th>
-                {two ? (
-                  <>
-                    <th>{t('Red')}</th>
-                    <th>{t('Blue')}</th>
-                  </>
-                ) : (
-                  <th>{t('Address')}</th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {flows.map((f) => {
-                const io = ioOf(f.id);
-                return (
-                  <tr key={f.id}>
-                    <td>
-                      <b>{shortName(f, flows)}</b>
-                      <small>{f.essence === 'audio' ? formatOf(f, house) : whatOf(f, io, house)}</small>
-                    </td>
-                    {legsOf(f, two).map((l, i) => {
-                      const [ip, port] = split(l.addr);
-                      const set = ip && !ip.startsWith('0.0.0.0');
-                      const leg = io?.legs[i];
-                      return (
-                        <td key={l.color}>
-                          <span className="core-fm-ip">
-                            <Dot tone={set ? legTone(f, io, input, i) : undefined} />
-                            {set ? `${ip}:${port}` : '—'}
-                            <Hand want={wantOf(f, l.addr, manualLegs(conv, flows, f))} />
-                          </span>
-                          {input && set && leg && <small>{tn(leg.lost ?? 0, '{n} packet lost', '{n} packets lost')}</small>}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {!input && on && <SendCounters flows={flows} ioOf={ioOf} />}
-          {errors.map((e) => (
-            <p key={e} className="core-warn core-fm-err">
-              {e}
-            </p>
-          ))}
+      <FeedBlock id={dest} sources={choices} />
+      <FlowLine label={t('Media port')}>{head.blue ? t('Networks A and B · 2022-7') : t('Network {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
+      {softPacing && (
+        <FlowLine label={t('Pacing')}>
+          <span className="st-muted">{t('Software, less precise · DPDK recommended')}</span>
+        </FlowLine>
+      )}
+      <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
+      <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input={false} house={house} />
+      {on && <SendCounters flows={flows} ioOf={ioOf} />}
+      <FlowErrors flows={flows} ioOf={ioOf} />
     </BandModal>
   );
 }
@@ -1011,7 +1124,20 @@ function nextFree(ip: string, taken: Set<string>): string {
   return ip;
 }
 
-function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }: { dir: Dir; draft: HwConfig; nics: Nic[]; group: string | null; add?: Flow['essence']; redundant: boolean; house: string; onClose: () => void }) {
+interface FormArgs {
+  dir: Dir;
+  draft: HwConfig;
+  nics: Nic[];
+  group: string | null;
+  add?: Flow['essence'];
+  redundant: boolean;
+  house: string;
+}
+
+/** Les réglages d'un flux, mis dans les réglages de la page à mesure qu'on les change : `fields`
+ *  (avec ou sans son nom), `save` (la barre d'enregistrement : vrai si enregistré), `cancel` (le
+ *  flux remis comme à l'ouverture). */
+function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArgs) {
   const existing = group ? draft.flows.filter((f) => groupOf(f) === group).sort((a, b) => ORDER[a.essence] - ORDER[b.essence]) : [];
   const head = existing[0];
   const input = dir === 'input';
@@ -1229,45 +1355,29 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
         x.flows = rest;
       });
     }
-    onClose();
   };
   const saving = useHw((x) => x.saving);
   const failed = useHw((x) => x.error ?? (x.stale ? t('Changed elsewhere.') : null));
   const [tried, setTried] = useState(false);
-  // Le bouton de la fenêtre enregistre la page et ferme ; refusé : l'erreur reste ici.
+  // Le bouton de la fenêtre enregistre la page ; refusé : l'erreur reste ici.
   const save = async () => {
-    if (!valid || saving) return;
+    if (!valid || saving) return false;
     if (!head) commit();
     setTried(true);
     await saveHw();
     const st = useHw.getState();
-    if (!st.error && !st.stale) onClose();
+    return !st.error && !st.stale;
   };
   // Reçu : lu dans les paquets si on ne le règle pas (le JPEG XS ne s'y lit pas).
   const formats = [{ value: '', label: codec === 'jpegxs' ? t('Default format') : t('Automatic') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
-  return (
-    <Modal
-      wide
-      title={head ? t('Edit {name}', { name: head.name }) : input ? t('New received flow') : t('New sent flow')}
-      icon={<Waves size={16} />}
-      onClose={onClose}
-      onSubmit={() => void save()}
-      footer={
-        <>
-          {tried && failed && <span className="core-warn core-grow">{failed}</span>}
-          <button type="button" className="st-btn" onClick={cancel}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={!valid || saving}>
-            {saving ? t('Applying…') : head ? t('Save') : t('Add the flow')}
-          </button>
-        </>
-      }
-    >
+  const fields = (withName: boolean) => (
+    <>
       <FieldGrid two>
-        <Field label={t('Name')}>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={input ? 'CAM 3 — Plateau' : 'PGM 2'} />
-        </Field>
+        {withName && (
+          <Field label={t('Name')}>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={input ? 'CAM 3 — Plateau' : 'PGM 2'} />
+          </Field>
+        )}
         {input && (
           <Field label={t('Content')} group>
             <Segmented<'av' | 'audio'>
@@ -1293,6 +1403,16 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
             />
           </Field>
         )}
+        {!withName && !audioOnly && input && (
+          <Field label={t('Video format')} group>
+            <Dropdown value={format} options={formats} onChange={setFormat} />
+          </Field>
+        )}
+        {!withName && input && !redundant && (
+          <Field label={t('Media port')} group>
+            <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
+          </Field>
+        )}
       </FieldGrid>
       {input && !head && (
         <Segmented<'sdp' | 'manual'>
@@ -1304,7 +1424,7 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
           ]}
         />
       )}
-      {!audioOnly && <FieldGrid two>
+      {withName && !audioOnly && <FieldGrid two>
         {input ? (
           <Field label={t('Video format')} group>
             <Dropdown value={format} options={formats} onChange={setFormat} />
@@ -1334,7 +1454,7 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
           )}
         </FieldGrid>
       )}
-      {input && !redundant && (
+      {withName && input && !redundant && (
         <FieldGrid two>
           <Field label={t('Media port')} group>
             <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
@@ -1475,6 +1595,42 @@ function FlowEditor({ dir, draft, nics, group, add, redundant, house, onClose }:
           ))}
         </div>
       </details>
+    </>
+  );
+  return { head, input, valid, saving, failed, tried, save, cancel, fields };
+}
+
+/** La fenêtre qui règle un flux envoyé (son nom compris). */
+function FlowEditor({ onClose, ...args }: FormArgs & { onClose: () => void }) {
+  const f = useFlowForm(args);
+  const { head, input } = f;
+  return (
+    <Modal
+      wide
+      title={head ? t('Edit {name}', { name: head.name }) : input ? t('New received flow') : t('New sent flow')}
+      icon={<Waves size={16} />}
+      onClose={onClose}
+      onSubmit={() => void f.save().then((ok) => ok && onClose())}
+      footer={
+        <>
+          {f.tried && f.failed && <span className="core-warn core-grow">{f.failed}</span>}
+          <button
+            type="button"
+            className="st-btn"
+            onClick={() => {
+              f.cancel();
+              onClose();
+            }}
+          >
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={!f.valid || f.saving}>
+            {f.saving ? t('Applying…') : head ? t('Save') : t('Add the flow')}
+          </button>
+        </>
+      }
+    >
+      {f.fields(true)}
     </Modal>
   );
 }

@@ -1,17 +1,18 @@
 // Réglages › Flux › Mire : les mires (image, son, timecode) faites par le Core, des sources comme
 // les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
-// ouvre sa fenêtre (Modifier, Supprimer).
+// ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu suivant les réglages.
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, TvMinimal } from 'lucide-react';
-import { Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, tn, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { FlowHead } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
 import { Preview } from './hardware/Inputs';
-import { FlowLine, Plugins } from './FlowCard';
-import { Band, BandModal, Bands, EssenceTable, Lane, useSourceName } from './FlowBand';
+import { Plugins } from './FlowCard';
+import { Band, Bands, Lane } from './FlowBand';
 import { refreshSources, useSource } from './SourceIdentity';
+import { SourceName, SourceWindow } from './SourceWindow';
 
 
 export interface Generator {
@@ -168,19 +169,15 @@ export function PatternsPage() {
         </Bands>
       )}
       {open && !editing && (
-        <PatternModal
+        <PatternWindow
+          key={open.id}
           g={open}
           on={pending[open.id] ?? open.enabled}
           busy={open.id in pending}
           onToggle={(on) => void toggle(open.id, on)}
           onClose={() => setOpened(null)}
-          onEdit={() => setEditing(open)}
-          onDelete={async () => {
-            if (await confirmDialog({ title: t('Delete {name}?', { name: open.name }), confirm: t('Delete'), danger: true })) {
-              setOpened(null);
-              await save((list) => list.filter((x) => x.id !== open.id));
-            }
-          }}
+          onSave={(v) => save((list) => list.map((x) => (x.id === v.id ? { ...v, enabled: x.enabled } : x)))}
+          onDelete={() => change((list) => list.filter((x) => x.id !== open.id))}
         />
       )}
       {editing && data && (
@@ -232,7 +229,7 @@ function PatternBand({ g, on, busy, onToggle, onOpen }: { g: Gen; on: boolean; b
   return (
     <Band
       pic={v.pic}
-      name={useSourceName(`pattern/${g.id}`, g.name)}
+      name={<SourceName k={`pattern/${g.id}`} name={g.name} />}
       from={v.st?.format || g.format || undefined}
       tone={v.state.tone}
       state={v.state.text}
@@ -250,36 +247,76 @@ function PatternBand({ g, on, busy, onToggle, onOpen }: { g: Gen; on: boolean; b
   );
 }
 
-function PatternModal({ g, on, busy, onToggle, onClose, onEdit, onDelete }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onEdit: () => void; onDelete: () => void }) {
-  const v = genView(g, on);
-  const s = useSource(`pattern/${g.id}`);
+/** La fenêtre d'une mire : l'aperçu suit ses réglages à mesure qu'on les change (comme il partira). */
+function PatternWindow({ g, on, busy, onToggle, onClose, onSave, onDelete }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onSave: (v: Generator) => Promise<boolean>; onDelete: () => Promise<void> }) {
+  const st = genView(g, on);
+  const [v, setV] = useState<Generator>(() => ({ ...g, overlays: overlaysOf(g) }));
+  const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV((cur) => ({ ...cur, [k]: x }));
+  const [sel, setSel] = useState<number | null>(null);
+  const overlays = v.overlays ?? [];
+  const setOverlays = (o: Overlay[]) => setV((cur) => ({ ...cur, overlays: o }));
   return (
-    <BandModal
-      name={useSourceName(`pattern/${g.id}`, g.name)}
-      tone={v.state.tone}
-      state={v.state.text}
+    <SourceWindow
+      k={`pattern/${g.id}`}
+      name={g.name}
+      tag={t('Test pattern')}
+      tone={st.state.tone}
+      state={st.state.text}
       sw={<Switch checked={on} disabled={busy} onChange={onToggle} />}
-      media={v.pic}
-      onClose={onClose}
-      onDelete={onDelete}
-      actions={
-        <button type="button" className="st-btn primary" onClick={onEdit}>
-          {t('Edit')}
-        </button>
+      media={
+        <Still g={v} overlays={overlays} sel={sel} setSel={setSel} onChange={setOverlays}>
+          {(v.format || st.st?.format) && <span className="core-fm-fmt">{v.format || st.st?.format}</span>}
+        </Still>
       }
+      info={st.error && <p className="core-warn core-fm-err">{st.error}</p>}
+      onSave={() => onSave(v)}
+      onDelete={onDelete}
+      onClose={onClose}
     >
-      <FlowLine label={t('Used by')}>
-        <Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />
-      </FlowLine>
-      <EssenceTable
-        heads={[t('Settings')]}
-        rows={[
-          { key: 'v', name: t('Video'), what: v.st?.format || g.format || undefined, cells: [{ tone: v.state.tone, text: [patternName(g.pattern), g.ident ? `« ${g.ident} »` : null].filter(Boolean).join(' · ') }] },
-          { key: 'a', name: t('Audio'), what: tn(g.channels, '{n} audio channel', '{n} audio channels'), cells: [{ tone: v.state.tone, text: g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} · ${g.level} dBFS` }] },
-        ]}
-      />
-      {v.error && <p className="core-warn core-fm-err">{v.error}</p>}
-    </BandModal>
+      <h3 className="core-src-h">{t('Picture')}</h3>
+      <FieldGrid two>
+        <Field group label={t('Pattern')}>
+          <Dropdown value={v.pattern} options={PATTERNS.map(([k, label]) => ({ value: k, label: t(label) }))} onChange={(x) => set('pattern', x)} />
+        </Field>
+        <Field group label={t('Format')}>
+          <Dropdown value={v.format} options={[{ value: '', label: t("The server's format") }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
+        </Field>
+        {v.pattern === 'solid' && (
+          <Field label={t('Colour')}>
+            <input type="color" value={v.color} onChange={(e) => set('color', e.target.value)} />
+          </Field>
+        )}
+        <div className="core-fm-full core-fm-sws">
+          <Switch checked={v.marker} onChange={(x) => set('marker', x)} label={t('Moving marker')} title={t('Moving marker (a frozen picture shows)')} />
+        </div>
+      </FieldGrid>
+      <OverlayList list={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
+      <h3 className="core-src-h">{t('Sound')}</h3>
+      <FieldGrid two>
+        <Field group label={t('Signal')}>
+          <Dropdown value={v.tone} options={TONES.map(([k, label]) => ({ value: k, label: t(label) }))} onChange={(x) => set('tone', x)} />
+        </Field>
+        <Field group label={t('Level')}>
+          <Dropdown
+            value={String(v.level)}
+            options={[
+              { value: '-18', label: '−18 dBFS (EBU)' },
+              { value: '-20', label: '−20 dBFS (SMPTE)' },
+              { value: '-12', label: '−12 dBFS' },
+              { value: '0', label: '0 dBFS' },
+            ]}
+            onChange={(x) => set('level', Number(x))}
+          />
+        </Field>
+        <Field group label={t('Channels')}>
+          <Dropdown value={String(v.channels)} options={[2, 4, 8, 16].map((n) => ({ value: String(n), label: String(n) }))} onChange={(x) => set('channels', Number(x))} />
+        </Field>
+        <div className="core-fm-full core-fm-sws">
+          <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Identify the channels')} title={t('Channel identification (channel n cut n times every 4 s)')} />
+          <Switch checked={v.tonePerChannel} onChange={(x) => set('tonePerChannel', x)} label={t('One frequency per channel')} title={t('One frequency per channel (channel n at n times the tone)')} />
+        </div>
+      </FieldGrid>
+    </SourceWindow>
   );
 }
 
@@ -382,7 +419,7 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
 
 /** L'aperçu d'un réglage pas encore enregistré : une image rendue par le Core (la même que
  *  celle qui partira), refaite à chaque changement et toutes les 2 s (timecode, heure). */
-function Still({ g, overlays, sel, setSel, onChange }: { g: Generator; overlays: Overlay[]; sel: number | null; setSel: (i: number | null) => void; onChange: (o: Overlay[]) => void }) {
+function Still({ g, overlays, sel, setSel, onChange, children }: { g: Generator; overlays: Overlay[]; sel: number | null; setSel: (i: number | null) => void; onChange: (o: Overlay[]) => void; children?: React.ReactNode }) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const body = JSON.stringify(g);
@@ -422,6 +459,7 @@ function Still({ g, overlays, sel, setSel, onChange }: { g: Generator; overlays:
   return (
     <div className="core-gen-still">
       {url ? <img src={url} alt={t('Preview of the test pattern')} /> : <span className="st-muted">{error ?? t('Loading…')}</span>}
+      {url && children}
       <OverlayBoxes list={overlays} sel={sel} setSel={setSel} onChange={onChange} />
     </div>
   );

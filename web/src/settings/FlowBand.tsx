@@ -1,8 +1,8 @@
-// Les flux en bandeaux, les mêmes sur les pages Flux (2110, SDI, NDI, IP) : un bandeau par flux
-// (aperçu, nom, état, ce qui l'alimente ou qui l'utilise, ses essences et leurs adresses,
-// interrupteur) ; un clic ouvre sa fenêtre (aperçu à gauche, détails et essences à droite,
-// Supprimer et Modifier en bas). Les sources ont leur interrupteur (`SourceSw`) et leur libellé,
-// logo et plafonds (`IdentityButton`, puis `SourceModal`).
+// Les flux en bandeaux, les mêmes sur les pages Flux (2110, SDI, NDI, IP, mires) : un bandeau par
+// flux (aperçu, nom, état, ce qui l'alimente ou qui l'utilise, ses essences et leurs adresses,
+// interrupteur) ; un clic ouvre sa fenêtre : celle d'une source (SourceWindow.tsx), ou celle d'une
+// destination (`BandModal` : aperçu à gauche, détails et essences à droite, Supprimer et Modifier en
+// bas). Les sources ont leur interrupteur (`SourceSw`).
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Dot, Modal, t } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
@@ -187,19 +187,4 @@ export function EssenceTable({ heads, rows }: { heads: string[]; rows: { key: st
 export function SourceSw({ k }: { k: string }) {
   const s = useSource(k);
   return s && switchable(s.key) ? <SourceSwitch s={s} /> : null;
-}
-
-/** Le nom d'une source : son libellé s'il y en a un. */
-export function useSourceName(k: string, name: string): string {
-  const s = useSource(k);
-  return s && s.label && s.label !== s.name ? s.label : name;
-}
-
-/** Le bouton « Libellé, logo et plafonds » d'une source (la page ouvre sa fenêtre). */
-export function IdentityButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" className="st-btn" onClick={onClick}>
-      {t('Label, logo and limits')}
-    </button>
-  );
 }

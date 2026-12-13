@@ -212,25 +212,17 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-diag-list li.bad > svg { color: var(--t-red); }
 .core-diag-scroll { overflow-x: auto; }
 .core-diag-table td, .core-diag-table th { white-space: nowrap; font-size: 12px; }
-/* La fenêtre d'un flux : le formulaire, et l'aperçu à droite. */
-.st-modal.wide:has(.core-flow-edit) { width: min(1180px, 96vw); max-width: 96vw; }
-.core-flow-edit { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
-.core-flow-edit > .core-flow-form { flex: 3 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.core-flow-edit > .core-flow-preview { flex: 2 1 340px; min-width: 0; position: sticky; top: 0; display: flex; flex-direction: column; gap: 8px; }
-.core-flow-preview .core-input-pic { border-radius: 8px; }
-.core-flow-preview-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); min-height: 28px; }
-.core-flow-preview-head .core-grow { flex: 1; }
-/* La fenêtre d'un flux 2110 : les réglages d'une essence passent sous ses adresses. */
-.core-flow-form .core-ess-row { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr) 30px; grid-template-areas: "k r b x" "s s s s"; row-gap: 6px; }
-.core-flow-form .core-ess-row.one { grid-template-columns: 88px minmax(0, 1fr) 30px; grid-template-areas: "k r x" "s s s"; }
-.core-flow-form .core-ess-row > :nth-child(1) { grid-area: k; }
-.core-flow-form .core-ess-row > :nth-child(2) { grid-area: s; }
-.core-flow-form .core-ess-row > :nth-child(3) { grid-area: r; }
-.core-flow-form .core-ess-row:not(.one) > :nth-child(4) { grid-area: b; }
-.core-flow-form .core-ess-row > :last-child { grid-area: x; }
-.core-flow-form .core-ess-row.head { grid-template-areas: "k r b x"; }
-.core-flow-form .core-ess-row.head.one { grid-template-areas: "k r x"; }
-.core-flow-form .core-ess-row.head > :nth-child(2), .core-flow-form .core-ess-set:empty { display: none; }
+/* La fenêtre d'un flux 2110 reçu : les réglages d'une essence passent sous ses adresses. */
+.core-fm-set .core-ess-row { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr) 30px; grid-template-areas: "k r b x" "s s s s"; row-gap: 6px; }
+.core-fm-set .core-ess-row.one { grid-template-columns: 88px minmax(0, 1fr) 30px; grid-template-areas: "k r x" "s s s"; }
+.core-fm-set .core-ess-row > :nth-child(1) { grid-area: k; }
+.core-fm-set .core-ess-row > :nth-child(2) { grid-area: s; }
+.core-fm-set .core-ess-row > :nth-child(3) { grid-area: r; }
+.core-fm-set .core-ess-row:not(.one) > :nth-child(4) { grid-area: b; }
+.core-fm-set .core-ess-row > :last-child { grid-area: x; }
+.core-fm-set .core-ess-row.head { grid-template-areas: "k r b x"; }
+.core-fm-set .core-ess-row.head.one { grid-template-areas: "k r x"; }
+.core-fm-set .core-ess-row.head > :nth-child(2), .core-fm-set .core-ess-set:empty { display: none; }
 .core-inputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
 .core-input { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .core-input-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #050607; border: 1px solid var(--line); display: grid; place-items: center; color: var(--text-3); font-size: var(--fs-12); }
@@ -708,11 +700,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-chip-x button:hover { background: var(--panel-3); }
 .core-apphead + .core-ptabs { margin-top: 16px; }
 
-/* Le libellé et le logo d'une source (repris par les applis) */
-.core-src-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.core-src-id b { font-size: 12.5px; color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-src-id small { display: block; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-src-id .st-grow { min-width: 0; }
+/* Le logo d'une source (repris par les applis) */
 .core-src-logo { flex: none; border-radius: 7px; object-fit: contain; background: #fff; }
 .core-src-logo.empty { display: grid; place-items: center; background: var(--panel-3); color: var(--text-3); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; }
 .core-src-logo-pick { align-items: center; gap: 12px; }
@@ -749,8 +737,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-sdi-pills { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- Sources activables ---------- */
-.core-src-id.off .core-src-logo { opacity: 0.45; }
-.core-src-id .st-switch { margin-right: 2px; }
 .core-src-h { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); margin: 18px 0 8px; }
 .core-all { display: flex; flex-direction: column; gap: 14px; }
 .core-all-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -876,7 +862,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 @media (max-width: 720px) { .core-dst { grid-template-columns: 1fr; } .core-dst-cards { grid-template-columns: 1fr; } }
 
 /* Sources NDI activées mais plus vues : grisées, à couper pour les retirer. */
-.core-ndi-gone > .core-input > :not(.core-src-id) { opacity: .5; }
 .core-ndi-gone-pic { background: repeating-linear-gradient(135deg, #0a0b0d 0 10px, #101216 10px 20px); }
 .core-ndi-gone-note { font-size: var(--fs-12); }
 
@@ -1382,27 +1367,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 @media (max-width: 640px) { .core-bento > .core-sys-kpi { grid-column: 1 / -1 !important; } }
 
 
-/* Lot B : les pages Flux (2110, SDI, NDI, IP, Mires), une carte par flux (FlowCard.tsx). */
-.core-fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 16px; align-items: stretch; }
-.core-fgrid.wide { grid-template-columns: repeat(auto-fill, minmax(min(540px, 100%), 1fr)); }
-.core-fc { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-.core-fc > header { height: 44px; padding: 0 12px 0 16px; min-height: 0; }
-.core-fc > header h2 { min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-fc > header .core-src-logo { width: 22px !important; height: 22px !important; border-radius: 6px; }
-.core-fc > header .core-src-logo.empty { font-size: 9.5px; color: var(--accent-2); background: var(--panel-3); }
-.core-fc-send { flex: none; color: var(--accent-2); }
-.core-fc-aside { min-width: 0; font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-fc-pic { position: relative; flex: none; }
-.core-fc-pic > .core-input-pic { border: 0; border-radius: 0; background: #05060a; }
-.core-fc > .core-fc-pic { border-bottom: 1px solid var(--line); }
-.core-fc .core-input-tc { left: auto; right: 8px; bottom: 8px; font-weight: 400; color: #e6e8f2; background: rgba(11, 12, 18, .75); padding: 2px 6px; }
-.core-fc-state { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 16px); }
-.core-fstate { height: 22px; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 0 9px 0 8px; border-radius: 11px; background: rgba(11, 12, 18, .82); color: #e6e8f2; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-fstate .st-dot { box-shadow: none; }
-.core-fc.off .core-fc-pic, .core-fc.off .core-fc-body, .core-fc.off .core-fc-w2 { opacity: .5; }
-.core-fc-body { display: flex; flex-direction: column; gap: 2px; padding: 10px 16px 12px; min-width: 0; }
-.core-fc-meta { font-size: 12px; line-height: 1.45; color: var(--text-3); margin-bottom: 4px; }
-.core-fc-err { margin: 2px 0 4px; }
 .core-fline { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 26px; font-size: 12.5px; }
 .core-fline > span:first-child { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .core-fline > span:last-child { min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1411,35 +1375,9 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-fc-plugins { display: inline-flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }
 .core-fc-plugin { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .core-fc-plugin .core-room-logo, .core-fc-plugin .core-room-logo > :is(.core-logo, svg) { width: 14px; height: 14px; border-radius: 4px; }
-.core-fc-foot { margin-top: auto; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 14px; border-top: 1px solid var(--line); }
-.core-fc-addr { flex: 1; min-width: 0; font: 11px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.core-fc-addr.plain { font: 12px var(--font, inherit); }
-.core-fc-addr a { color: var(--text-2); text-decoration: none; }
-.core-fc-addr a:hover { color: var(--text); }
-.core-fc-foot .st-icon-btn { width: 28px; height: 28px; color: var(--text-3); }
-.core-fc-foot .st-icon-btn:hover:not(:disabled) { color: var(--text); }
-.core-fc-foot > .st-btn { height: 26px; padding: 0 10px; font-size: 12px; margin-right: 4px; }
-/* Destination : Un plugin | Une source, la source choisie, ou la réservation. */
-.core-fc .core-flow-use { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 4px; }
-.core-fc .core-dst-mode { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-.core-fc .core-dst-mode .st-segmented { display: flex; width: 100%; padding: 2px; gap: 2px; border-radius: 7px; background: var(--bg, #0f1118); }
-.core-fc .core-dst-mode .st-segmented button { flex: 1; height: 24px; padding: 0 6px; border-radius: 5px; font-size: 12px; white-space: nowrap; }
-.core-fc .core-dst-mode.locked .st-segmented { opacity: 1; }
-.core-fc .core-dst-mode.locked .st-segmented button:not(.on) { color: var(--text-3); }
-.core-fc .core-dst-mode .st-badge { align-self: flex-start; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--panel-3); color: var(--accent-2); font-size: 11.5px; }
-.core-fc .core-flow-use .st-dropdown, .core-fc .core-flow-use .core-dst-src { width: 100%; max-width: none; }
-.core-fc .core-flow-use .st-dd-btn { height: 30px; font-size: 12.5px; }
 .core-dst-card.on { border-color: var(--line-2); background: var(--panel-3); }
 .core-dst-card:hover:not(:disabled) { border-color: var(--line-2); }
 .core-dst-card-icon { color: var(--text-2); }
-/* Carte large (2110) : l'aperçu et l'état à gauche, les essences à droite. */
-.core-fc-w2 { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; padding: 14px 16px; }
-.core-fc-left { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.core-fc-left > .core-fc-pic > .core-input-pic { border: 1px solid var(--line); border-radius: 7px; }
-.core-fc-left .core-fc-state { position: static; display: flex; }
-.core-fc-left .core-fstate { position: static; height: auto; min-height: 22px; padding: 3px 9px 3px 8px; line-height: 1.35; white-space: normal; background: var(--panel-3); align-self: flex-start; }
-.core-fc-left > .core-fc-pic { display: flex; flex-direction: column; gap: 8px; }
-.core-fc-table { min-width: 0; align-self: start; }
 .core-ess-t { width: 100%; font-size: 12px; table-layout: fixed; border-collapse: collapse; }
 .core-ess-t th { text-align: left; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); padding: 0 0 6px; }
 .core-ess-t td { padding: 6px 0; vertical-align: top; }
@@ -1449,7 +1387,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-ess-leg { display: flex; align-items: center; gap: 6px; font: 11px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 2px; }
 .core-ess-leg .st-dot { box-shadow: none; }
 .core-ess-leg.no { color: var(--text-3); }
-@media (max-width: 640px) { .core-fc-w2 { grid-template-columns: 1fr; } }
 /* Sous l'en-tête : ce qui ne va pas (PTP, 2022-7, MXL…). */
 .core-fwarn { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* Les tableaux AES67 (Receivers) et l'annonce SAP (Senders). */
@@ -1458,7 +1395,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-ftable td { height: 46px; padding: 0 14px 0 0; border-top: 1px solid var(--line); vertical-align: middle; }
 .core-ftable td small { display: block; color: var(--text-3); font-size: 11px; }
 .core-ftable td.r, .core-ftable th.r { text-align: right; padding-right: 0; }
-.core-ftable .core-fstate { background: var(--panel-3); }
 .core-ftable-wrap { overflow-x: auto; }
 .core-fchips { display: flex; flex-wrap: wrap; gap: 6px; }
 .core-fchips > span { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); font-size: 12.5px; white-space: nowrap; }
@@ -1466,7 +1402,6 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-fline .st-mono { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
 .core-ftable-clock { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-ptabs ~ .core-2110-status { margin: 0; }
-.core-ftable .core-fstate, .core-fc-left .core-fstate { color: var(--text); }
 
 
 /* Lot C : Bibliothèque, Cartes SDI, Réseau, GPU, Synchro. */
@@ -1714,7 +1649,7 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-fm-fmt { position: absolute; left: 8px; top: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(5, 6, 10, .8); font: 11px var(--mono); color: #e6e8f2; }
 .core-fm-left .st-segmented { align-self: flex-start; }
 .core-fm-right { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.core-fm-right .core-fline { grid-template-columns: 100px minmax(0, 1fr); }
+.core-fm .core-fline { grid-template-columns: 100px minmax(0, 1fr); }
 .core-fm-sends { margin: 4px 0; }
 .core-fm-t { width: 100%; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; border-collapse: separate; border-spacing: 0; font-size: 12px; overflow: hidden; }
 .core-fm-t th { text-align: left; padding: 7px 10px; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); background: var(--panel-2); border-bottom: 1px solid var(--line); }
@@ -1728,6 +1663,28 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-fm-t td:first-child small { font-family: inherit; white-space: nowrap; }
 .core-fm-ip { display: inline-flex; align-items: center; gap: 6px; font: 11.5px var(--mono); color: var(--text); white-space: nowrap; }
 .core-fm-ip .st-dot { width: 6px; height: 6px; }
+/* La fenêtre d'une source (SourceWindow.tsx) : son type en tête, ses réglages à droite. */
+.st-modal > header h2:has(> .core-fm-head) { min-width: 0; }
+.core-fm-head .core-so-tag { flex: none; }
+.core-fm-head .core-band-state { flex: none; }
+.core-fm-set { gap: 4px; }
+.core-fm-set > .st-grid + .core-src-h, .core-fm-set > .st-grid + .core-fm-t, .core-fm-set > .st-grid + .core-gen-overlays, .core-fm-set > .core-gen-overlays + .core-src-h { margin-top: 14px; }
+.core-fm-set > .core-src-h:first-child, .core-fm-sep + .core-src-h { margin-top: 0; }
+.core-fm-sep { height: 1px; background: var(--line); margin: 16px 0 12px; }
+.core-fm-set .st-field input:not([type='checkbox']):not([type='range']) { width: 100%; box-sizing: border-box; }
+.core-fm-set input[type='color'] { height: var(--h-control); padding: 2px; }
+.core-fm-full { grid-column: 1 / -1; }
+.core-fm-set .core-src-logo-pick { flex-wrap: nowrap; gap: 8px; }
+.core-fm-sws { display: flex; gap: 18px; flex-wrap: wrap; min-height: var(--h-control); align-items: center; }
+.core-fm-set .core-ess { margin-top: 12px; }
+/* Un flux 2110 reçu : la fenêtre plus large, ses adresses à droite. */
+.st-modal.wide:has(.core-fm-set .core-ess) { width: min(1200px, 96vw); max-width: 96vw; }
+.core-fm:has(.core-fm-set .core-ess) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.core-fm-set .core-ess-row, .core-fm-set .core-ess-row.one { column-gap: 8px; }
+.core-fm-set .core-ess-ipp { grid-template-columns: minmax(0, 1fr) 62px; }
+.core-fm-media > .core-gen-still { flex: 1; min-width: 0; }
+.core-band-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.core-band-name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 860px) { .core-fm { grid-template-columns: 1fr; } }
 /* Ce qui alimente une destination (Dest.tsx) : dans son bandeau, et « Alimentée par » dans sa fenêtre. */
 .core-lane-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

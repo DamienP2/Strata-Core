@@ -10,13 +10,14 @@ import { FlowHead } from '../FlowHead';
 import { HwSaveBar, useHardware } from './common';
 import { Preview } from './Inputs';
 import { FlowLine, Plugins } from '../FlowCard';
-import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, SourceSw } from '../FlowBand';
+import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
+import { SourceName, SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
 import { editHw, saveHw, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
-import { SourceModal, refreshSources, setEnabled, useSources, type SourceInfo } from '../SourceIdentity';
+import { refreshSources, setEnabled, useSources } from '../SourceIdentity';
 import { NewFlowModal, Row } from '../NewFlow';
 import { EthernetPort } from 'lucide-react';
 import { PageHero } from '../PageHero';
@@ -278,7 +279,6 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
   const { sources, error } = seen;
   const [filter, setFilter] = useFlowFilter('ndi.in', false);
   const [opened, setOpened] = useState<string | null>(null);
-  const [ident, setIdent] = useState<SourceInfo | null>(null);
   const all = useSources();
   // Les sources NDI activées un jour mais plus vues : grisées, à couper pour les retirer.
   const gone = sources === null ? [] : (all ?? []).filter((s) => s.key.startsWith('ndi-in/') && s.enabled && !sources.includes(s.key.slice('ndi-in/'.length)));
@@ -288,7 +288,6 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
   const view = (r: { full: string; gone: boolean }) => {
     const s = info(r.full);
     const { name, machine } = split(r.full);
-    const label = s && s.label && s.label !== s.name ? s.label : name;
     const st: { tone?: Tone; text: string } = r.gone ? { tone: 'warn', text: t('Gone') } : s?.enabled ? { tone: 'ok', text: t('Received') } : { text: t('Off') };
     const pic = r.gone ? (
       <div className="core-input-pic">
@@ -297,7 +296,7 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
     ) : (
       <Preview src={`/api/hardware/ndi/${enc(r.full)}/preview.jpg`} on empty={t('No picture')} />
     );
-    return { s, label, machine, st, pic, users: (s?.usedBy ?? []).map((id) => ({ id })) };
+    return { name, machine, st, pic, users: (s?.usedBy ?? []).map((id) => ({ id })) };
   };
   const open = rows.find((r) => r.full === opened);
   return (
@@ -315,7 +314,7 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
                 <Band
                   key={r.full}
                   pic={v.pic}
-                  name={v.label}
+                  name={<SourceName k={`ndi-in/${r.full}`} name={v.name} />}
                   from={v.machine || undefined}
                   tone={v.st.tone}
                   state={v.st.text}
@@ -338,37 +337,31 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
         (() => {
           const v = view(open);
           return (
-            <BandModal
-              name={v.label}
+            <SourceWindow
+              key={open.full}
+              k={`ndi-in/${open.full}`}
+              name={v.name}
+              tag="NDI"
               tone={v.st.tone}
               state={v.st.text}
-              sw={<SourceSw k={`ndi-in/${open.full}`} />}
               media={v.pic}
-              onClose={() => setOpened(null)}
-              actions={
-                v.s && (
-                  <IdentityButton
-                    onClick={() => {
-                      setOpened(null);
-                      setIdent(v.s ?? null);
-                    }}
-                  />
-                )
+              info={
+                <>
+                  {v.machine && (
+                    <FlowLine label={t('Machine')}>
+                      <span className="st-mono">{v.machine}</span>
+                    </FlowLine>
+                  )}
+                  <FlowLine label={t('NDI name')}>
+                    <span className="st-mono">{open.full}</span>
+                  </FlowLine>
+                </>
               }
-            >
-              <FlowLine label={t('Used by')}>
-                <Plugins list={v.users} none="—" />
-              </FlowLine>
-              {v.machine && (
-                <FlowLine label={t('Machine')}>
-                  <span className="st-mono">{v.machine}</span>
-                </FlowLine>
-              )}
-              <EssenceTable heads={[t('NDI name')]} rows={[{ key: 'n', name: 'NDI', cells: [{ tone: v.st.tone, text: open.full }] }]} />
-            </BandModal>
+              limits="ndi"
+              onClose={() => setOpened(null)}
+            />
           );
         })()}
-      {ident && <SourceModal s={ident} onClose={() => setIdent(null)} />}
     </>
   );
 }

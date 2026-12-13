@@ -5,16 +5,17 @@
 // qui alimente une destination (un plugin, à qui elle est alors réservée, ou une source) se choisit
 // dans sa fenêtre.
 import { useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Cast, ExternalLink, Globe, MonitorPlay, Plus, RefreshCw, Settings2 } from 'lucide-react';
+import { ArrowUpFromLine, Cast, ExternalLink, Globe, MonitorPlay, Plus, Settings2 } from 'lucide-react';
 import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
 import { CopyValue, NewFlowModal, Num, Row, Sep } from './NewFlow';
 import { useHardware } from './hardware/common';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { Preview } from './hardware/Inputs';
-import { FlowEdit, FlowLine, Plugins, PreviewHead } from './FlowCard';
-import { refreshSources, SourceModal, useSource } from './SourceIdentity';
-import { Band, BandModal, Bands, EssenceTable, IdentityButton, Lane, LaneAddr, SourceSw, useSourceName } from './FlowBand';
+import { FlowLine, Plugins } from './FlowCard';
+import { refreshSources, useSource } from './SourceIdentity';
+import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from './FlowBand';
+import { SourceName, SourceWindow } from './SourceWindow';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
 import { FlowHead } from './FlowHead';
@@ -470,7 +471,6 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const [pending, setPending] = useState<Record<string, boolean>>({});
   // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
   // positions peuvent changer pendant qu'un dialogue est ouvert.
-  const [editIn, setEditIn] = useState<Input | null>(null);
   const [editOut, setEditOut] = useState<Output | null>(null);
   const [yt, setYt] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -483,7 +483,6 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const type = out ? outType : inType;
   const [adding, setAdding] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
-  const [ident, setIdent] = useState<string | null>(null);
   useDestsPoll();
   if (!data) return null;
   const onOf = (o: Output) => pending[o.id] ?? o.enabled;
@@ -524,7 +523,6 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     }
   };
   const idsOf = (d: StreamsView) => [...d.inputs.map((x) => x.id), ...d.outputs.map((x) => x.id)];
-  const newInput: Input = { id: '', name: '', url: '', enabled: false, format: '', relay: true, relayPort: 0 };
   const newOutput: Output = { id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' };
   const addOut = (
     <button type="button" className="st-btn primary" onClick={() => setEditOut(newOutput)}>
@@ -577,9 +575,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           <button type="button" className="st-btn ghost" onClick={() => setYt(true)}>
             <Settings2 size={14} /> YouTube
           </button>
-            <button type="button" className="st-btn primary" onClick={() => setEditIn(newInput)}>
-              <Plus size={14} /> {t('New flow')}
-            </button>
+            {addTyped}
           </>
         ) : (
           addOut
@@ -632,19 +628,20 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           }}
         />
       )}
-      {openIn && !editIn && (
-        <InModal
+      {openIn && (
+        <InWindow
+          key={openIn.id}
           x={openIn}
           onClose={() => setOpened(null)}
-          onEdit={() => setEditIn(openIn)}
-          onDelete={() => void remove('inputs', openIn.id, openIn.name)}
-          onDuplicate={() => {
-            setOpened(null);
-            setEditIn({ ...openIn, id: '', name: t('{name} (copy)', { name: openIn.name }), enabled: false, relayPort: 0, status: undefined });
-          }}
-          onIdentity={() => {
-            setOpened(null);
-            setIdent(`stream-in/${openIn.id}`);
+          onSave={(v) => change((cur) => ({ ...cur, inputs: cur.inputs.map((y) => (y.id === v.id ? { ...y, url: v.url, opts: v.opts } : y)) }))}
+          onDelete={() => change((cur) => ({ ...cur, inputs: cur.inputs.filter((y) => y.id !== openIn.id) }))}
+          onDuplicate={async () => {
+            let id = '';
+            if (await save((cur) => {
+              id = slug(t('{name} (copy)', { name: openIn.name }), idsOf(cur));
+              return { ...cur, inputs: [...cur.inputs, { ...openIn, id, name: t('{name} (copy)', { name: openIn.name }), enabled: false, relayPort: 0, status: undefined }] };
+            }))
+              setOpened(id);
           }}
         />
       )}
@@ -661,7 +658,6 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           onDelete={() => void remove('outputs', openOut.id, openOut.name)}
         />
       )}
-      {ident && <Identity k={ident} onClose={() => setIdent(null)} />}
       {editOut && (
         <OutputEditor
           value={editOut}
@@ -677,25 +673,6 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
               return { ...cur, outputs };
             });
             if (ok) setEditOut(null);
-          }}
-        />
-      )}
-      {editIn && (
-        <InputEditor
-          value={editIn}
-          others={data.inputs}
-          busy={saving}
-          onClose={() => setEditIn(null)}
-          onSave={async (v) => {
-            const ok = await save((cur) => {
-              const inputs = [...cur.inputs];
-              const item = { ...v, id: v.id || slug(v.name, idsOf(cur)) };
-              const k = editIn.id ? inputs.findIndex((y) => y.id === editIn.id) : -1;
-              if (k < 0) inputs.push(item);
-              else inputs[k] = item;
-              return { ...cur, inputs };
-            });
-            if (ok) setEditIn(null);
           }}
         />
       )}
@@ -716,13 +693,24 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
 // ---------- Les bandeaux et leurs fenêtres ----------
 
+/** L'image d'une source (`fmt` : son format en surimpression). */
+function inPic(x: Input, fmt?: string | null) {
+  const st = x.status;
+  const wait = x.enabled && settling(st);
+  return (
+    <Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null}>
+      {fmt && <span className="core-fm-fmt">{fmt}</span>}
+    </Preview>
+  );
+}
+
 function inView(x: Input) {
   const st = x.status;
   const wait = x.enabled && settling(st);
   const reserve = st?.state === 'running' && st.reserveMs != null ? t('{n} s ahead', { n: (st.reserveMs / 1000).toFixed(0) }) : null;
   const state = !x.enabled ? { text: t('Off') } : wait ? { text: t('Reception in progress') } : stateOf(st?.state, t('Receiving'));
   const from = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, reserve].filter(Boolean).join(' · ');
-  const pic = <Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null} />;
+  const pic = inPic(x);
   // Ses essences : ce qui est reçu (vidéo, son), sinon la vidéo attendue.
   const parts = (st?.state === 'running' && st.source?.length ? st.source : ['Video: ']).map((d, i) => ({ key: String(i), name: /^Audio/.test(d) ? t('Audio') : t('Video'), what: codec(d) || undefined }));
   return { st, state, from, pic, parts };
@@ -734,7 +722,7 @@ function InBand({ x, onOpen }: { x: Input; onOpen: () => void }) {
   return (
     <Band
       pic={v.pic}
-      name={useSourceName(`stream-in/${x.id}`, x.name)}
+      name={<SourceName k={`stream-in/${x.id}`} name={x.name} />}
       from={v.from}
       tone={v.state.tone}
       state={v.state.text}
@@ -751,42 +739,46 @@ function InBand({ x, onOpen }: { x: Input; onOpen: () => void }) {
   );
 }
 
-function InModal({ x, onClose, onEdit, onDelete, onDuplicate, onIdentity }: { x: Input; onClose: () => void; onEdit: () => void; onDelete: () => void; onDuplicate: () => void; onIdentity: () => void }) {
+/** La fenêtre d'une source IP : son adresse et les réglages de son protocole, directement. */
+function InWindow({ x, onClose, onSave, onDelete, onDuplicate }: { x: Input; onClose: () => void; onSave: (v: Input) => Promise<void>; onDelete: () => Promise<void>; onDuplicate: () => void }) {
   const v = inView(x);
-  const s = useSource(`stream-in/${x.id}`);
+  const [d, setD] = useState<Input>(x);
+  const set = <K extends keyof Input>(k: K, val: Input[K]) => setD((cur) => ({ ...cur, [k]: val }));
+  const fmt = v.st?.state === 'running' ? v.st.format : null;
   return (
-    <BandModal
-      name={useSourceName(`stream-in/${x.id}`, x.name)}
+    <SourceWindow
+      k={`stream-in/${x.id}`}
+      name={x.name}
+      tag={`IP · ${proto(x.url)}`}
       tone={v.state.tone}
       state={v.state.text}
-      sw={<SourceSw k={`stream-in/${x.id}`} />}
-      media={v.pic}
-      onClose={onClose}
-      onDelete={onDelete}
-      actions={
+      media={inPic(x, fmt)}
+      info={
         <>
-          <IdentityButton onClick={onIdentity} />
-          <button type="button" className="st-btn" onClick={onDuplicate}>
-            {t('Duplicate')}
-          </button>
-          <button type="button" className="st-btn primary" onClick={onEdit}>
-            {t('Edit')}
-          </button>
+          {v.from && <FlowLine label={t('Received')}>{v.from}</FlowLine>}
+          {v.st?.state === 'running' && v.parts.map((p) => p.what && <FlowLine key={p.key} label={p.name}>{p.what}</FlowLine>)}
+          {x.relayUrl && (
+            <FlowLine label={t('Original')}>
+              <span className="st-mono">{x.relayUrl}</span>
+            </FlowLine>
+          )}
+          {x.enabled && v.st?.error && <p className="core-warn core-fm-err">{friendly(v.st.error)}</p>}
         </>
       }
+      limits="stream"
+      valid={!!d.url.trim()}
+      actions={
+        <button type="button" className="st-btn ghost" onClick={onDuplicate}>
+          {t('Duplicate')}
+        </button>
+      }
+      onSave={() => onSave(d)}
+      onDelete={onDelete}
+      onClose={onClose}
     >
-      <FlowLine label={t('Used by')}>
-        <Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />
-      </FlowLine>
-      {v.from && <FlowLine label={t('Received')}>{v.from}</FlowLine>}
-      {x.relayUrl && (
-        <FlowLine label={t('Original')}>
-          <span className="st-mono">{x.relayUrl}</span>
-        </FlowLine>
-      )}
-      <EssenceTable heads={[t('Address')]} rows={v.parts.map((p, i) => ({ ...p, cells: [{ tone: v.state.tone, text: i === 0 ? x.url : '—' }] }))} />
-      {x.enabled && v.st?.error && <p className="core-warn core-fm-err">{friendly(v.st.error)}</p>}
-    </BandModal>
+      <ProtoFields url={d.url} opts={d.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
+      {/^https?:\/\//.test(d.url) && d.url.includes('.m3u8') && <HlsVariant url={d.url} value={d.opts?.hlsVariant ?? ''} onChange={(h) => set('opts', { ...(d.opts ?? {}), hlsVariant: h })} />}
+    </SourceWindow>
   );
 }
 
@@ -873,12 +865,6 @@ function OutModal({ o, on, busy, sources, onToggle, onSaved, onClose, onEdit, on
       {v.error && <p className="core-warn core-fm-err">{v.error}</p>}
     </BandModal>
   );
-}
-
-/** Le libellé, le logo et les plafonds d'une source. */
-function Identity({ k, onClose }: { k: string; onClose: () => void }) {
-  const s = useSource(k);
-  return s ? <SourceModal s={s} onClose={onClose} /> : null;
 }
 
 /** Les clients dont yt-dlp peut se faire passer, avec ce qu'ils permettent. */
@@ -1004,53 +990,6 @@ function HlsVariant({ url, value, onChange }: { url: string; value: string; onCh
   );
 }
 
-function InputEditor({ value, others, busy, onClose, onSave }: { value: Input; others: Input[]; busy: boolean; onClose: () => void; onSave: (v: Input) => void }) {
-  const [v, setV] = useState<Input>(value);
-  const set = <K extends keyof Input>(k: K, x: Input[K]) => setV({ ...v, [k]: x });
-  // Une source qui tourne déjà à la même adresse (celle-ci, ou une autre qui tient déjà le port) :
-  // son image ; sinon une image lue à l'adresse.
-  const same = (x: Input) => x.enabled && x.status?.state === 'running' && x.url === v.url.trim() && (x.id !== value.id || JSON.stringify(v.opts ?? {}) === JSON.stringify(x.opts ?? {}));
-  const live = others.find((x) => x.id === value.id && same(x)) ?? others.find(same);
-  return (
-    <Modal
-      wide
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New flow')}
-      icon={<ArrowDownToLine size={16} />}
-      onClose={onClose}
-      onSubmit={() => onSave(v)}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={busy || !v.name.trim() || !v.url.trim()}>
-            {t('OK')}
-          </button>
-        </>
-      }
-    >
-      <FlowEdit
-        preview={
-          live ? (
-            <>
-              <PreviewHead>{live.id === value.id ? t('Received now') : t('Received now by {name}', { name: live.name })}</PreviewHead>
-              <Preview src={`/api/streams/inputs/${enc(live.id)}/preview.jpg`} on empty={t('No picture')} />
-            </>
-          ) : (
-            <ProbePreview url={v.url} opts={v.opts ?? {}} />
-          )
-        }
-      >
-        <Field label={t('Name')}>
-          <input value={v.name} placeholder={t('Studio camera')} onChange={(e) => set('name', e.target.value)} />
-        </Field>
-        <ProtoFields url={v.url} opts={v.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
-        {/^https?:\/\//.test(v.url) && v.url.includes('.m3u8') && <HlsVariant url={v.url} value={v.opts?.hlsVariant ?? ''} onChange={(x) => set('opts', { ...(v.opts ?? {}), hlsVariant: x })} />}
-      </FlowEdit>
-    </Modal>
-  );
-}
-
 /** Déclare une destination (nom, protocole, adresse, format) ; ce qui l'alimente se choisit dans sa
  * fenêtre. */
 function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
@@ -1134,75 +1073,6 @@ function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: b
         <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
       </FieldGrid>
     </Modal>
-  );
-}
-
-/** L'image d'une source avant de la créer : lue à son adresse, relue quand elle change. */
-function ProbePreview({ url, opts }: { url: string; opts: ProtoOpts }) {
-  const [img, setImg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [again, setAgain] = useState(0);
-  const ready = /^[a-z][a-z0-9+.-]*:\/\/[^\s]+/i.test(url.trim()) && !url.trim().endsWith('://');
-  const key = JSON.stringify([url.trim(), opts]);
-  useEffect(() => {
-    setError(null);
-    if (!ready) {
-      setImg(null);
-      setBusy(false);
-      return;
-    }
-    const ctl = new AbortController();
-    const timer = setTimeout(async () => {
-      setBusy(true);
-      try {
-        const r = await fetch('/api/streams/probe.jpg', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url.trim(), opts }), signal: ctl.signal });
-        if (!r.ok) throw new Error((await r.text()) || r.statusText);
-        const blob = await r.blob();
-        setImg((old) => {
-          if (old) URL.revokeObjectURL(old);
-          return URL.createObjectURL(blob);
-        });
-      } catch (e) {
-        if (!ctl.signal.aborted) {
-          setImg(null);
-          setError(friendly(e));
-        }
-      } finally {
-        if (!ctl.signal.aborted) setBusy(false);
-      }
-    }, 900);
-    return () => {
-      clearTimeout(timer);
-      ctl.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, again, ready]);
-  return (
-    <>
-      <PreviewHead
-        actions={
-          <button type="button" className="st-btn small ghost" disabled={!ready || busy} onClick={() => setAgain((n) => n + 1)}>
-            <RefreshCw size={13} className={busy ? 'st-spin' : undefined} /> {t('Read again')}
-          </button>
-        }
-      >
-        {t('One picture read at this address')}
-      </PreviewHead>
-      <div className="core-input-pic">
-        {busy && !img ? (
-          <span className="core-input-wait" role="status">
-            <RefreshCw size={18} className="st-spin" />
-            {t('Reading…')}
-          </span>
-        ) : img ? (
-          <img src={img} alt="" />
-        ) : (
-          <span>{ready ? (error ? t('No picture') : '—') : t('Enter the address')}</span>
-        )}
-      </div>
-      {error && <p className="core-warn">{error}</p>}
-    </>
   );
 }
 

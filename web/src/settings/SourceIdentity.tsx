@@ -1,8 +1,8 @@
 // Ce qu'on donne à une source dans le Core : active ou non (une source active est écrite en MXL en
-// permanence et offerte aux applis), son libellé et son logo (repris par les applis), ses plafonds.
+// permanence et offerte aux applis), son libellé et son logo (repris par les applis), ses limites.
+// Sa fenêtre : SourceWindow.tsx.
 import { useEffect, useState } from 'react';
-import { ImagePlus, SlidersHorizontal } from 'lucide-react';
-import { Dropdown, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { Switch, confirmDialog, t, toast } from '@strata/ui';
 import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
 
@@ -27,7 +27,7 @@ export interface Limits {
   bandwidth: '' | 'low';
 }
 
-const NO_LIMITS: Limits = { decode: '', threads: 0, maxHeight: 0, maxFps: 0, bandwidth: '' };
+export const NO_LIMITS: Limits = { decode: '', threads: 0, maxHeight: 0, maxFps: 0, bandwidth: '' };
 
 /** Une source qu'on active et coupe d'ici (les autres : là où on les règle). */
 export function switchable(key: string): boolean {
@@ -161,7 +161,7 @@ export function SourceLogo({ s, size = 32 }: { s?: Pick<SourceInfo, 'label' | 'l
 }
 
 /** Réduit une image (dans le navigateur) à 128 px de côté au plus, en WebP (PNG sinon). */
-async function shrink(file: File): Promise<string> {
+export async function shrink(file: File): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((ok, ko) => {
@@ -184,144 +184,6 @@ async function shrink(file: File): Promise<string> {
   }
 }
 
-/** Les réglages d'une source : son libellé et son logo, ses plafonds. */
-export function SourceModal({ s, onClose, onSaved }: { s: SourceInfo; onClose: () => void; onSaved?: () => void }) {
-  const [label, setLabel] = useState(s.label === s.name ? '' : s.label);
-  const [logo, setLogo] = useState(s.logo ?? '');
-  const [limits, setLimits] = useState<Limits | null>(null);
-  const [busy, setBusy] = useState(false);
-  const stream = s.key.startsWith('stream-in/');
-  const ndi = s.key.startsWith('ndi-in/');
-  const capped = stream || ndi;
-  useEffect(() => {
-    if (!capped) return;
-    api<{ sources: { key: string; limits: Limits }[] }>('GET', '/api/sources/usage')
-      .then((r) => setLimits({ ...NO_LIMITS, ...(r.sources.find((x) => x.key === s.key)?.limits ?? {}) }))
-      .catch(() => setLimits({ ...NO_LIMITS }));
-  }, [s.key, capped]);
-  const pick = async (f: File | undefined) => {
-    if (!f) return;
-    try {
-      setLogo(await shrink(f));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  const save = async () => {
-    setBusy(true);
-    try {
-      await api('PUT', '/api/sources/meta', { key: s.key, label, logo });
-      if (capped && limits) await api('PUT', '/api/sources/limits', { key: s.key, limits });
-      await load(true);
-      onSaved?.();
-      onClose();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  const lim = (k: keyof Limits, v: string | number) => setLimits((x) => (x ? { ...x, [k]: v } : x));
-  const heights = [0, 2160, 1080, 720, 540, 360];
-  const rates = [0, 60, 50, 30, 25];
-  return (
-    <Modal
-      wide
-      title={s.label}
-      icon={<SlidersHorizontal size={16} />}
-      onClose={onClose}
-      onSubmit={() => void save()}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={busy}>
-            {t('Save')}
-          </button>
-        </>
-      }
-    >
-      <FieldGrid>
-        <Field label={t('Label in the plugins')}>
-          <input value={label} maxLength={80} placeholder={s.name} onChange={(e) => setLabel(e.target.value)} />
-        </Field>
-        <Field label={t('Logo')}>
-          <div className="st-row core-src-logo-pick">
-            <SourceLogo s={{ label: label || s.name, logo }} size={40} />
-            <label className="st-btn small">
-              <ImagePlus size={14} /> {logo ? t('Change…') : t('Choose…')}
-              <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => void pick(e.target.files?.[0])} />
-            </label>
-            {logo && (
-              <button type="button" className="st-btn small ghost" onClick={() => setLogo('')}>
-                {t('Remove')}
-              </button>
-            )}
-          </div>
-        </Field>
-      </FieldGrid>
-      {capped && limits && (
-        <>
-          <h3 className="core-src-h">{t('Limits')}</h3>
-          <FieldGrid>
-            {stream && (
-              <Field group label={t('Decoding')}>
-                <Segmented<Limits['decode']>
-                  value={limits.decode}
-                  options={[
-                    { value: '', label: t('Best') },
-                    { value: 'gpu', label: 'GPU' },
-                    { value: 'cpu', label: 'CPU' },
-                  ]}
-                  onChange={(v) => lim('decode', v)}
-                />
-              </Field>
-            )}
-            {stream && (
-              <Field label={t('Decoding threads')}>
-                <Dropdown<string>
-                  value={String(limits.threads)}
-                  options={[0, 1, 2, 4, 8].map((n) => ({ value: String(n), label: n ? String(n) : t('No limit') }))}
-                  onChange={(v) => lim('threads', Number(v))}
-                />
-              </Field>
-            )}
-            {stream && (
-              <Field label={t('Picture height at most')}>
-                <Dropdown<string>
-                  value={String(limits.maxHeight)}
-                  options={heights.map((h) => ({ value: String(h), label: h ? `${h} p` : t('As received') }))}
-                  onChange={(v) => lim('maxHeight', Number(v))}
-                />
-              </Field>
-            )}
-            <Field label={t('Frames per second at most')}>
-              <Dropdown<string>
-                value={String(limits.maxFps)}
-                options={rates.map((r) => ({ value: String(r), label: r ? String(r) : t('As received') }))}
-                onChange={(v) => lim('maxFps', Number(v))}
-              />
-            </Field>
-            {ndi && (
-              <Field group label={t('NDI bandwidth')}>
-                <Segmented<Limits['bandwidth']>
-                  value={limits.bandwidth}
-                  options={[
-                    { value: '', label: t('Full quality') },
-                    { value: 'low', label: t('Reduced stream') },
-                  ]}
-                  onChange={(v) => lim('bandwidth', v)}
-                />
-              </Field>
-            )}
-          </FieldGrid>
-        </>
-      )}
-    </Modal>
-  );
-}
-
 /** L'interrupteur d'une source : active (écrite en MXL, offerte aux applis) ou non. */
 export function SourceSwitch({ s, onChanged }: { s: SourceInfo; onChanged?: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -336,24 +198,5 @@ export function SourceSwitch({ s, onChanged }: { s: SourceInfo; onChanged?: () =
         setBusy(false);
       }}
     />
-  );
-}
-
-/** Une source dans sa tuile : active ou non, son libellé et son logo, de quoi la régler. */
-export function SourceIdentity({ k }: { k: string }) {
-  const s = useSource(k);
-  const [editing, setEditing] = useState(false);
-  if (!s) return null;
-  const renamed = s.label !== s.name;
-  return (
-    <div className={`core-src-id${s.enabled ? '' : ' off'}`}>
-      {switchable(s.key) && <SourceSwitch s={s} />}
-      <SourceLogo s={s} size={28} />
-      <span className="st-grow">{renamed ? <b title={t('Label in the apps')}>{s.label}</b> : !s.enabled && <small className="st-muted">{t('Off')}</small>}</span>
-      <button type="button" className="st-btn small ghost" title={t('Settings of the source')} aria-label={t('Settings of the source')} onClick={() => setEditing(true)}>
-        <SlidersHorizontal size={14} />
-      </button>
-      {editing && <SourceModal s={s} onClose={() => setEditing(false)} />}
-    </div>
   );
 }
