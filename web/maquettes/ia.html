@@ -13,12 +13,12 @@
       .mq-models tbody tr { cursor: pointer; }
       .mq-models tbody tr:hover td { background: var(--panel-2); }
       .mq-models { table-layout: fixed; }
-      .mq-models th:nth-child(2), .mq-models th:nth-child(3) { width: 11%; }
-      .mq-models th:nth-child(4) { width: 15%; }
-      .mq-models th:nth-child(5) { width: 18%; }
+      .mq-models th:nth-child(2), .mq-models th:nth-child(3) { width: 10%; }
+      .mq-models th:nth-child(4) { width: 13%; }
+      .mq-models th:nth-child(5) { width: 14%; }
+      .mq-models th:nth-child(6) { width: 15%; }
       .mq-models th:last-child { width: 150px; }
-      .mq-models td:nth-child(4) { padding-left: 24px; }
-      .mq-models th:nth-child(4) { padding-left: 24px; }
+      .mq-models :is(td, th):nth-child(4) { padding-left: 24px; }
       .mq-slot { display: inline-block; width: 62px; }
       .mq-slot.icon { width: var(--hit-min); }
       .mq-models td.r { color: var(--text-2); font-variant-numeric: tabular-nums; }
@@ -36,6 +36,14 @@
       .mq-key { display: flex; gap: 6px; }
       .mq-key input { flex: 1; min-width: 0; }
       .core-sys-row.mq-off > span:first-child { opacity: .5; }
+      .mq-link { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; color: inherit; }
+      .mq-link:hover .core-sys-state { color: var(--text); text-decoration: underline; }
+      .mq-free { gap: 8px; }
+      .mq-rts { padding: 0 16px 6px; }
+      .mq-rts .core-sys-row:first-child { border-top: 1px solid var(--line); }
+      .mq-rt { display: inline-flex; align-items: baseline; gap: 8px; }
+      .mq-rt small { color: var(--text-3); font-size: 12px; }
+      .mq-rts .st-btn small { opacity: .7; font-size: 11.5px; }
       .mq-full { grid-column: 1 / -1; }
       .st-modal .st-field input { width: 100%; box-sizing: border-box; }
       .mq-access .st-switch { gap: 0; }

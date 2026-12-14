@@ -1,12 +1,13 @@
 // Maquette : Réglages › Système › IA, faite avec les vrais composants et le vrai CSS du Core. Le Core
 // gère les modèles ; les plugins les font tourner. Chaque plugin déclare ses besoins, on choisit un
 // modèle par besoin (changé à chaud). Deux familles : les modèles locaux (temps réel, sur le GPU) et les
-// services (LLM, connecteurs MCP). Données fausses, sans serveur.
+// services (LLM, connecteurs MCP). La page Matériel › GPU (gpu-page.tsx) est dans la même maquette.
+// Données fausses, sans serveur.
 // Construite par docs/maquettes/build-ia.mjs en un seul fichier : docs/maquettes/ia.html.
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { StrictMode, createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Archive, ArrowLeftRight, BellRing, BrainCircuit, Clapperboard, Clock, CloudDownload, Download, EthernetPort, FileCog, Gauge, Globe, Gpu as GpuIcon, HardDrive, Info, KeyRound, LayoutDashboard,
+  Archive, ArrowLeftRight, BellRing, BrainCircuit, ChevronRight, Clapperboard, Clock, CloudDownload, Download, EthernetPort, FileCog, Gauge, Globe, Gpu as GpuIcon, HardDrive, Info, KeyRound, LayoutDashboard,
   LayoutGrid, MonitorPlay, Network, Newspaper, Play, Plug, Plus, ScrollText, ServerCog, Server as ServersIcon, ToggleRight, Trash2, Users, X,
 } from 'lucide-react';
 import '@strata/ui/styles.css';
@@ -18,6 +19,7 @@ import { Bento, Tile } from '../src/settings/Bento';
 import { FLOW_ICON, FLOW_ORDER, flowLabel } from '../src/settings/FlowHead';
 import { PageHero } from '../src/settings/PageHero';
 import { Row, State } from '../src/settings/Rows';
+import { BASE, GPU_MB, GpuPage, usedMb, type Consumer, type Runtime } from './gpu-page';
 
 addTranslations('fr', fr);
 setLang('fr');
@@ -26,8 +28,6 @@ installTooltips();
 installEscape();
 
 // ---------- Les données ----------
-const GPU = { name: 'NVIDIA GeForce RTX 2080', mb: 8192 };
-
 type Compat = 'ok' | 'warn' | 'bad';
 type Avail = 'ready' | 'get' | 'dl';
 
@@ -40,7 +40,8 @@ interface Model {
   files: [string, number][];
   /** Mo de mémoire GPU, estimés. */
   gpu: number;
-  compat: Compat;
+  /** Le moteur qui le fait tourner. */
+  runtime: Runtime['id'];
   avail: Avail;
   progress?: number;
   src: string;
@@ -61,8 +62,6 @@ interface Plugin {
   id: string;
   name: string;
   icon: string;
-  /** Mo de mémoire GPU pour son rendu. */
-  render: number;
   needs: Need[];
 }
 
@@ -73,16 +72,15 @@ const START: Plugin[] = [
     id: 'graphics',
     name: 'Graphics',
     icon: 'layers',
-    render: 1450,
     needs: [
       {
         id: 'cut',
         name: 'Découpe des personnes',
         active: 'modnet',
         models: [
-          { id: 'modnet', name: 'MODNet + détection', licence: 'Apache-2.0', size: 35, files: [['modnet.onnx', 26], ['detecteur.onnx', 9]], gpu: 520, compat: 'ok', avail: 'ready', src: 'https://github.com/ZHKKKe/MODNet', sha: sha('modnet') },
-          { id: 'sam2', name: 'SAM 2', licence: 'Apache-2.0', size: 324, files: [['sam2_encoder.onnx', 308], ['sam2_decoder.onnx', 16]], gpu: 3400, compat: 'warn', avail: 'get', src: 'https://github.com/facebookresearch/sam2', sha: sha('sam2') },
-          { id: 'maxine', name: 'NVIDIA Maxine', licence: 'NVIDIA AI Enterprise', size: 410, files: [['aigs.trt', 410]], gpu: 1300, compat: 'ok', avail: 'get', src: 'https://developer.nvidia.com/maxine', sha: sha('maxine'), key: '' },
+          { id: 'modnet', name: 'MODNet + détection', licence: 'Apache-2.0', size: 35, files: [['modnet.onnx', 26], ['detecteur.onnx', 9]], gpu: 520, runtime: 'onnx', avail: 'ready', src: 'https://github.com/ZHKKKe/MODNet', sha: sha('modnet') },
+          { id: 'sam2', name: 'SAM 2', licence: 'Apache-2.0', size: 324, files: [['sam2_encoder.onnx', 308], ['sam2_decoder.onnx', 16]], gpu: 3400, runtime: 'onnx', avail: 'get', src: 'https://github.com/facebookresearch/sam2', sha: sha('sam2') },
+          { id: 'maxine', name: 'NVIDIA Maxine', licence: 'NVIDIA AI Enterprise', size: 410, files: [['aigs.trt', 410]], gpu: 1300, runtime: 'trt', avail: 'get', src: 'https://developer.nvidia.com/maxine', sha: sha('maxine'), key: '' },
         ],
       },
     ],
@@ -91,75 +89,62 @@ const START: Plugin[] = [
     id: 'livecut',
     name: 'LiveCut',
     icon: 'scissors',
-    render: 640,
     needs: [
       {
         id: 'stt',
         name: 'Transcription',
         active: 'w-small',
         models: [
-          { id: 'w-small', name: 'Whisper small', licence: 'MIT', size: 488, files: [['whisper-small.onnx', 488]], gpu: 1100, compat: 'ok', avail: 'ready', src: 'https://github.com/openai/whisper', sha: sha('small') },
-          { id: 'w-turbo', name: 'Whisper large-v3-turbo', licence: 'MIT', size: 1620, files: [['whisper-turbo.onnx', 1620]], gpu: 2300, compat: 'ok', avail: 'get', src: 'https://github.com/openai/whisper', sha: sha('turbo') },
-          { id: 'w-large', name: 'Whisper large-v3', licence: 'MIT', size: 3090, files: [['whisper-large-v3.onnx', 3090]], gpu: 10200, compat: 'bad', avail: 'get', src: 'https://github.com/openai/whisper', sha: sha('large') },
+          { id: 'w-small', name: 'Whisper small', licence: 'MIT', size: 488, files: [['whisper-small.onnx', 488]], gpu: 1100, runtime: 'onnx', avail: 'ready', src: 'https://github.com/openai/whisper', sha: sha('small') },
+          { id: 'w-turbo', name: 'Whisper large-v3-turbo', licence: 'MIT', size: 1620, files: [['whisper-turbo.onnx', 1620]], gpu: 2300, runtime: 'onnx', avail: 'get', src: 'https://github.com/openai/whisper', sha: sha('turbo') },
+          { id: 'w-large', name: 'Whisper large-v3', licence: 'MIT', size: 3090, files: [['whisper-large-v3.onnx', 3090]], gpu: 10200, runtime: 'onnx', avail: 'get', src: 'https://github.com/openai/whisper', sha: sha('large') },
         ],
       },
     ],
   },
 ];
 
-/** La mémoire du Core (encodage, décodage), hors plugins. */
-const CORE_MB = 520;
-const TONES = ['var(--accent)', 'var(--t-green)', 'var(--t-orange)', 'var(--t-pink)', 'var(--t-violet)', 'var(--t-blue)'];
-const COMPAT: Record<Compat, string> = { ok: 'Compatible', warn: 'Carte juste', bad: 'Incompatible' };
-
 const mo = (n: number) => (n >= 1000 ? `${(n / 1024).toLocaleString('fr', { maximumFractionDigits: 1 })} Go` : `${n} Mo`);
 const go = (n: number) => (n / 1024).toLocaleString('fr', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const locked = (m: Model) => m.key !== undefined && !m.key && !m.eval;
 
-// ---------- La mémoire du GPU ----------
-function GpuMemory({ plugins }: { plugins: Plugin[] }) {
-  const parts: { label: string; mb: number; color?: string }[] = [{ label: 'Core', mb: CORE_MB }];
-  let c = 0;
-  for (const p of plugins) {
-    parts.push({ label: `${p.name} · rendu`, mb: p.render, color: TONES[c++ % TONES.length] });
-    for (const n of p.needs) {
-      const m = n.models.find((x) => x.id === n.active);
-      if (m) parts.push({ label: m.name, mb: m.gpu, color: TONES[c++ % TONES.length] });
-    }
-  }
-  const used = parts.reduce((s, x) => s + x.mb, 0);
-  const tone = used > GPU.mb ? 'bad' : used > GPU.mb * 0.85 ? 'warn' : 'ok';
+// ---------- La place sur le GPU, les moteurs ----------
+/** Ce que la page partage : la mémoire libre mesurée (encodages compris), les moteurs, le lien vers la page GPU. */
+const Ctx = createContext<{ free: number; runtimes: Runtime[]; goGpu: () => void }>({ free: 0, runtimes: [], goGpu: () => {} });
+
+/** Le modèle tient-il dans la mémoire libre (en plus de ce qu'il remplace) ? */
+function fit(m: Model, need: Need, free: number): [Compat, string, number] {
+  if (m.gpu > GPU_MB) return ['bad', 'Incompatible', 0];
+  if (need.active === m.id) return ['ok', 'Chargé', 0];
+  const room = free + (need.models.find((x) => x.id === need.active)?.gpu ?? 0);
+  return m.gpu <= room ? ['ok', 'Tient', room] : ['warn', `Manque ${go(m.gpu - room)} Go`, room];
+}
+
+function Fit({ m, need }: { m: Model; need: Need }) {
+  const { free } = useContext(Ctx);
+  const [tone, label] = fit(m, need, free);
+  return <State tone={tone}>{label}</State>;
+}
+
+function Engine({ id }: { id: Runtime['id'] }) {
+  const { runtimes, goGpu } = useContext(Ctx);
+  const r = runtimes.find((x) => x.id === id)!;
   return (
-    <Tile
-      icon={<GpuIcon size={15} />}
-      title={GPU.name}
-      span={4}
-      right={
-        <State tone={tone}>
-          {go(used)} / {go(GPU.mb)} Go
-        </State>
-      }
+    <button
+      type="button"
+      className="mq-link"
+      data-tip={r.installed ? 'Installé' : r.progress != null ? 'Installation' : 'Non installé'}
+      onClick={(e) => {
+        e.stopPropagation();
+        goGpu();
+      }}
     >
-      <div className={`core-sto-bar ${tone === 'ok' ? '' : tone}`}>
-        {parts.map((x) => (
-          <i key={x.label} className={x.color ? undefined : 'others'} style={{ width: `${(x.mb / Math.max(used, GPU.mb)) * 100}%`, background: x.color }} data-tip={`${x.label} · ${mo(x.mb)}`} />
-        ))}
-      </div>
-      <div className="core-sto-leg">
-        {parts.map((x) => (
-          <span key={x.label}>
-            <i className={x.color ? undefined : 'others'} style={{ background: x.color }} />
-            {x.label} <b>{mo(x.mb)}</b>
-          </span>
-        ))}
-        <span>
-          <i className="free" />
-          Libre <b>{used > GPU.mb ? '—' : mo(GPU.mb - used)}</b>
-        </span>
-      </div>
-    </Tile>
+      <State tone={r.installed ? 'ok' : r.progress != null ? undefined : 'warn'}>{r.progress != null ? `${r.name} · ${Math.floor(r.progress)} %` : r.name}</State>
+    </button>
   );
 }
+
+const engineOk = (runtimes: Runtime[], m: Model) => !!runtimes.find((r) => r.id === m.runtime)?.installed;
 
 // ---------- La fiche d'un modèle ----------
 function ModelWindow({ plugin, need, m, onClose, onKey, onDelete, onGet }: {
@@ -199,7 +184,7 @@ function ModelWindow({ plugin, need, m, onClose, onKey, onDelete, onGet }: {
               <Play size={14} /> Tester
             </button>
           )}
-          {m.avail === 'get' && m.compat !== 'bad' && !locked(m) && (
+          {m.avail === 'get' && m.gpu <= GPU_MB && !locked(m) && (
             <button type="button" className="st-btn" onClick={onGet}>
               <Download size={14} /> Télécharger
             </button>
@@ -229,8 +214,11 @@ function ModelWindow({ plugin, need, m, onClose, onKey, onDelete, onGet }: {
           </Row>
         ))}
         <Row label="Mémoire GPU">{mo(m.gpu)}</Row>
-        <Row label={GPU.name}>
-          <State tone={m.compat}>{COMPAT[m.compat]}</State>
+        <Row label="RTX 2080">
+          <Fit m={m} need={need} />
+        </Row>
+        <Row label="Moteur">
+          <Engine id={m.runtime} />
         </Row>
         <Row label="SHA-256">
           <span className="st-mono" data-tip={m.sha}>
@@ -273,6 +261,7 @@ function NeedTable({ need, onUse, onGet, onCancel, onOpen, onDelete }: {
   onOpen: (m: Model) => void;
   onDelete: (m: Model) => void;
 }) {
+  const { runtimes } = useContext(Ctx);
   return (
     <div className="mq-need">
       <h3 className="mq-need-h">{need.name}</h3>
@@ -284,6 +273,7 @@ function NeedTable({ need, onUse, onGet, onCancel, onOpen, onDelete }: {
               <th className="r">Taille</th>
               <th className="r">Mémoire GPU</th>
               <th>RTX 2080</th>
+              <th>Moteur</th>
               <th>État</th>
               <th className="fit" />
             </tr>
@@ -293,7 +283,7 @@ function NeedTable({ need, onUse, onGet, onCancel, onOpen, onDelete }: {
               const active = need.active === m.id;
               const lock = locked(m);
               return (
-                <tr key={m.id} className={lock || m.compat === 'bad' ? 'mq-dim' : undefined} onClick={() => onOpen(m)}>
+                <tr key={m.id} className={lock || m.gpu > GPU_MB ? 'mq-dim' : undefined} onClick={() => onOpen(m)}>
                   <td>
                     <span className="core-sto-name">
                       <span>
@@ -305,7 +295,10 @@ function NeedTable({ need, onUse, onGet, onCancel, onOpen, onDelete }: {
                   <td className="r">{mo(m.size)}</td>
                   <td className="r">{mo(m.gpu)}</td>
                   <td>
-                    <State tone={m.compat}>{COMPAT[m.compat]}</State>
+                    <Fit m={m} need={need} />
+                  </td>
+                  <td>
+                    <Engine id={m.runtime} />
                   </td>
                   <td onClick={(e) => e.stopPropagation()}>
                     {m.avail === 'ready' ? (
@@ -324,7 +317,7 @@ function NeedTable({ need, onUse, onGet, onCancel, onOpen, onDelete }: {
                       <button type="button" className="st-btn small" onClick={() => onOpen(m)}>
                         <KeyRound size={13} /> Clé
                       </button>
-                    ) : m.compat === 'bad' ? (
+                    ) : m.gpu > GPU_MB ? (
                       <span className="st-muted">—</span>
                     ) : (
                       <button type="button" className="st-btn small" onClick={() => onGet(m)}>
@@ -336,7 +329,7 @@ function NeedTable({ need, onUse, onGet, onCancel, onOpen, onDelete }: {
                     <span className="mq-acts">
                       {active ? (
                         <Badge tone="accent">Actif</Badge>
-                      ) : m.avail === 'ready' && m.compat !== 'bad' ? (
+                      ) : m.avail === 'ready' && m.gpu <= GPU_MB && engineOk(runtimes, m) ? (
                         <button type="button" className="st-btn small" onClick={() => onUse(m)}>
                           Utiliser
                         </button>
@@ -372,6 +365,7 @@ function NeedTable({ need, onUse, onGet, onCancel, onOpen, onDelete }: {
 }
 
 function LocalModels({ plugins, setPlugins }: { plugins: Plugin[]; setPlugins: (f: (p: Plugin[]) => Plugin[]) => void }) {
+  const { free } = useContext(Ctx);
   const [open, setOpen] = useState<{ p: string; n: string; m: string } | null>(null);
   const timers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
   useEffect(() => () => Object.values(timers.current).forEach(clearInterval), []);
@@ -399,7 +393,6 @@ function LocalModels({ plugins, setPlugins }: { plugins: Plugin[]; setPlugins: (
   const curModel = curNeed && curNeed.models.find((m) => m.id === open!.m);
   return (
     <Bento>
-      <GpuMemory plugins={plugins} />
       {plugins.map((p) => {
         const Icon = appIcon(p.icon);
         return (
@@ -409,8 +402,13 @@ function LocalModels({ plugins, setPlugins }: { plugins: Plugin[]; setPlugins: (
                 key={n.id}
                 need={n}
                 onUse={(m) => {
-                  edit(p.id, n.id, (x) => ({ ...x, active: m.id }));
-                  toast(`${n.name} : ${m.name}`);
+                  const use = () => {
+                    edit(p.id, n.id, (x) => ({ ...x, active: m.id }));
+                    toast(`${n.name} : ${m.name}`);
+                  };
+                  const [tone, , room] = fit(m, n, free);
+                  if (tone !== 'warn') return use();
+                  void confirmDialog({ title: 'Mémoire GPU insuffisante', message: `${m.name} : ${mo(m.gpu)} · ${go(room)} Go libres`, confirm: 'Utiliser quand même' }).then((ok) => ok && use());
                 }}
                 onGet={(m) => get(p.id, n.id, m)}
                 onCancel={(m) => cancel(p.id, n.id, m)}
@@ -704,7 +702,9 @@ const APPS = [
   { id: 'multiview', name: 'Multiview', icon: 'layout-grid' },
 ];
 
-function Nav() {
+type Page = 'ia' | 'gpu';
+
+function Nav({ page, setPage }: { page: Page; setPage: (p: Page) => void }) {
   const go = () => {};
   return (
     <>
@@ -736,7 +736,7 @@ function Nav() {
         <NavSection title={t('Hardware')} />
         <NavItem icon={MonitorPlay} label={t('SDI cards')} onClick={go} />
         <NavItem icon={EthernetPort} label={t('Network')} onClick={go} />
-        <NavItem icon={GpuIcon} label="GPU" onClick={go} />
+        <NavItem icon={GpuIcon} label="GPU" on={page === 'gpu'} onClick={() => setPage('gpu')} />
         <NavItem icon={Clock} label={t('Synchro')} onClick={go} />
       </div>
       <div>
@@ -755,7 +755,7 @@ function Nav() {
         <NavItem icon={Globe} label={t('Server')} onClick={go} />
         <NavItem icon={ServersIcon} label={t('Servers')} onClick={go} />
         <NavItem icon={ToggleRight} label={t('Features')} onClick={go} />
-        <NavItem icon={BrainCircuit} label="IA" on onClick={go} />
+        <NavItem icon={BrainCircuit} label="IA" on={page === 'ia'} onClick={() => setPage('ia')} />
         <NavItem icon={Gauge} label={t('Tests')} onClick={go} />
         <NavItem icon={CloudDownload} label={t('Updates')} onClick={go} />
         <NavItem icon={Archive} label={t('Backups')} onClick={go} />
@@ -765,31 +765,77 @@ function Nav() {
   );
 }
 
+const RUNTIMES: Runtime[] = [
+  { id: 'onnx', name: 'ONNX Runtime', version: '1.20.1', bytes: 1150, installed: true },
+  { id: 'trt', name: 'TensorRT', version: '10.7', bytes: 1640, installed: false },
+];
+
 function App() {
+  const [page, setPage] = useState<Page>('ia');
   const [tab, setTab] = useState<'local' | 'services'>('local');
   const [plugins, setPlugins] = useState(START);
+  const [runtimes, setRuntimes] = useState(RUNTIMES);
+  const timers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
+  useEffect(() => () => Object.values(timers.current).forEach(clearInterval), []);
   const models = plugins.reduce((s, p) => s + p.needs.reduce((s2, n) => s2 + n.models.length, 0), 0);
+  // Ce qui occupe la carte : les encodages, décodages et rendus, puis les modèles chargés.
+  const ai: Consumer[] = plugins.flatMap((p) =>
+    p.needs.flatMap((n) => {
+      const m = n.models.find((x) => x.id === n.active);
+      return m ? [{ app: p.id, appName: p.name, appIcon: p.icon, name: `${n.name} · ${m.name}`, work: ['ai' as const], use: { gpu: Math.max(3, Math.round(m.gpu / 120)), encoder: 0, decoder: 0, memory: m.gpu } }] : [];
+    }),
+  );
+  const used = [...BASE, ...ai];
+  const free = Math.max(0, GPU_MB - usedMb(used));
+  const setRt = (id: Runtime['id'], f: (r: Runtime) => Runtime) => setRuntimes((l) => l.map((r) => (r.id === id ? f(r) : r)));
+  const onRuntime = (id: Runtime['id'], action: 'install' | 'cancel' | 'remove') => {
+    clearInterval(timers.current[id]);
+    if (action === 'remove') return setRt(id, (r) => ({ ...r, installed: false }));
+    if (action === 'cancel') return setRt(id, (r) => ({ ...r, progress: undefined }));
+    let p = 0;
+    setRt(id, (r) => ({ ...r, progress: 0 }));
+    timers.current[id] = setInterval(() => {
+      p = Math.min(100, p + 2 + Math.random() * 3);
+      if (p < 100) return setRt(id, (r) => ({ ...r, progress: p }));
+      clearInterval(timers.current[id]);
+      setRt(id, (r) => ({ ...r, progress: undefined, installed: true }));
+    }, 100);
+  };
+  const goGpu = () => setPage('gpu');
   return (
-    <div className="st-app">
-      <TopBar module="Core" />
-      <div className="st-content">
-        <SidePage className="core-settings" nav={<Nav />}>
-          <PageHero
-            icon={<BrainCircuit size={26} />}
-            title="IA"
-            tabs={[
-              { id: 'local', label: 'Modèles locaux', count: models },
-              { id: 'services', label: 'Services' },
-            ]}
-            value={tab}
-            onTab={(v) => setTab(v as 'local' | 'services')}
-          />
-          {tab === 'local' ? <LocalModels plugins={plugins} setPlugins={setPlugins} /> : <Services />}
-        </SidePage>
+    <Ctx.Provider value={{ free, runtimes, goGpu }}>
+      <div className="st-app">
+        <TopBar module="Core" />
+        <div className="st-content">
+          <SidePage key={page} className="core-settings" nav={<Nav page={page} setPage={setPage} />}>
+            {page === 'gpu' ? (
+              <GpuPage used={used} runtimes={runtimes} onRuntime={onRuntime} />
+            ) : (
+              <>
+                <PageHero
+                  icon={<BrainCircuit size={26} />}
+                  title="IA"
+                  actions={
+                    <button type="button" className="st-btn mq-free" onClick={goGpu}>
+                      <GpuIcon size={14} /> RTX 2080 · {go(free)} Go libres <ChevronRight size={14} />
+                    </button>
+                  }
+                  tabs={[
+                    { id: 'local', label: 'Modèles locaux', count: models },
+                    { id: 'services', label: 'Services' },
+                  ]}
+                  value={tab}
+                  onTab={(v) => setTab(v as 'local' | 'services')}
+                />
+                {tab === 'local' ? <LocalModels plugins={plugins} setPlugins={setPlugins} /> : <Services />}
+              </>
+            )}
+          </SidePage>
+        </div>
+        <DialogHost />
+        <Toasts />
       </div>
-      <DialogHost />
-      <Toasts />
-    </div>
+    </Ctx.Provider>
   );
 }
 
