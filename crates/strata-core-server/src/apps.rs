@@ -197,6 +197,8 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
     // L'accélération GPU installée par le Core (Matériel › GPU) : ONNX Runtime et les bibliothèques
     // CUDA, pour toutes les applis.
     env.extend(crate::hardware::gpu_libs::env(data_dir));
+    // Le dossier des modèles d'IA téléchargés par le Core (Système › IA).
+    env.extend(crate::ai::launch_env(data_dir));
     // Une appli à sorties tient l'antenne : pas reléguée sous le Core, et la priorité temps réel
     // permise à ses fils de cadence (docs/APPLIS.md, « La priorité des applis »).
     let realtime = m.outputs.is_some();

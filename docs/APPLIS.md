@@ -86,7 +86,9 @@ ces variables :
 | `STRATA_SERVER_NAME` | `Régie A` | le nom d'usage du serveur |
 | `STRATA_MXL_DOMAIN` | `/dev/shm/mxl` | le domaine MXL du Core |
 | `STRATA_MXL_LIB` | `/opt/strata/lib/libmxl.so.1` | la bibliothèque MXL du Core (si elle est à côté de son programme) |
-| `STRATA_ONNXRUNTIME` | `/var/lib/strata-core/gpu-libs/1.26.0/libonnxruntime.so` | ONNX Runtime GPU, si l'accélération GPU est installée (voir [L'accélération GPU](#laccélération-gpu-onnx-runtime-cuda)) ; son dossier est alors en tête de `LD_LIBRARY_PATH` |
+| `STRATA_ONNXRUNTIME` | `/var/lib/strata-core/gpu-libs/1.26.0/libonnxruntime.so` | ONNX Runtime GPU, si l'accélération GPU est installée (voir [L'accélération GPU](#laccélération-gpu-onnx-runtime-cuda-tensorrt)) ; son dossier est alors en tête de `LD_LIBRARY_PATH` |
+| `STRATA_TENSORRT` | `/var/lib/strata-core/tensorrt/10.16.1.11/libnvinfer.so.10` | TensorRT, s'il est installé ; son dossier est aussi dans `LD_LIBRARY_PATH` |
+| `STRATA_AI_MODELS` | `/var/lib/strata-core/ai-models` | le dossier des modèles d'IA téléchargés par le Core (voir [L'IA](#lia--modèles-et-services)) |
 
 - **Arrêt** : `SIGTERM` à son groupe de processus, `SIGKILL` 10 s plus tard. L'appli doit finir
   proprement sur `SIGTERM` (fermer ses fichiers, ses entrées).
@@ -192,7 +194,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | `ndi` | le dossier des réglages NDI (`configDir`), le serveur de découverte, le nom de machine |
 | `ndiOutputs` | les destinations NDI prises par un plugin (Réglages › le plugin › Flux) : `id`, `name` (la source NDI), `app` (le plugin), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
-| `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non, rôle (`role` : `all`, `encode`, `decode`, `off` — n'y mettre que ce travail) et numéro NVIDIA (`index`, pour `-gpu` / `-hwaccel_device`, ordre PCI : `CUDA_DEVICE_ORDER=PCI_BUS_ID`) |
+| `gpus` | les GPU : fabricant, nom, pilote, nœud de rendu (`renderNode`), interface (`nvenc` ou `vaapi`), codecs encodés et décodés, prêt ou non, rôle (`role` : `all`, `encode`, `decode`, `ai`, `off` — n'y mettre que ce travail) et numéro NVIDIA (`index`, pour `-gpu` / `-hwaccel_device`, ordre PCI : `CUDA_DEVICE_ORDER=PCI_BUS_ID`) |
 | `gpuMode` | la répartition choisie : `balance` (le GPU le moins chargé) ou `first` (la première carte) ; pour encoder, décoder ou rendre, demander le GPU au Core (voir [Les GPU : baux et file d'attente](#les-gpu--baux-et-file-dattente)) |
 | `clock` | d'où le serveur prend l'heure (`ptp` ou `ntp`), le timecode maison (`house` : cadence interne — qui ne compte que sans synchro externe —, heure locale / UTC / décalage, drop frame et recalage quotidien des formats à 59,94 Hz) et le fuseau du serveur |
 
@@ -299,7 +301,7 @@ X-Strata-App: livecut
 | --- | --- |
 | `name` | ce que c'est, montré sur la page (120 caractères au plus) |
 | `task` | ce qu'il fait, en clair (`MPEG-2 → H.264`) ; sinon le travail, le codec et le format |
-| `work` | `encode`, `decode` ou `render` (le rendu : une carte au rôle « tout ») |
+| `work` | `encode`, `decode`, `render` (le rendu : une carte au rôle « tout ») ou `ai` (un modèle d'IA : une carte au rôle « tout » ou « IA ») |
 | `codec` | le codec encodé ou décodé (`h264`, `hevc`, `av1`, `vp9`…) : seule une carte qui le sait est choisie |
 | `format` | `1080p50`… (pour la page) |
 | `api` | `nvenc` ou `vaapi` pour imposer l'interface ; absent : n'importe laquelle |
@@ -361,7 +363,7 @@ Restream un bail temps réel par destination qui transcode ; un plugin d'extract
 un travail par lot (`priority` pour l'urgent), se met en pause et reprend selon `state`, et donne
 son avancement à chaque battement.
 
-## L'accélération GPU (ONNX Runtime, CUDA)
+## L'accélération GPU (ONNX Runtime, CUDA, TensorRT)
 
 Un plugin n'embarque ni ONNX Runtime ni CUDA : le **Core** les installe une fois pour tout le serveur,
 depuis *Réglages › Matériel › GPU* (bouton « Installer », visible avec une carte NVIDIA, Linux x86_64).
@@ -376,6 +378,15 @@ bibliothèques utiles sont gardées, à plat, dans `<données du Core>/gpu-libs/
 
 Environ 2 Go à télécharger, 3,1 Go sur le disque. CUDA 12 demande un pilote NVIDIA 525 ou plus récent.
 
+**TensorRT** (depuis le Core 0.5.146) s'installe à part, sur sa propre ligne de la même carte
+(installer, mettre à jour, supprimer, avec avancement et annulation) : les bibliothèques de TensorRT 10
+(`libnvinfer`, son greffon, l'analyseur ONNX, les ressources de construction des moteurs) prises de la
+wheel officielle de NVIDIA (`tensorrt-cu12-libs` 10.16.1.11, sur `pypi.nvidia.com`, taille et empreinte
+SHA-256 fixées dans le Core), dans `<données du Core>/tensorrt/<version>/`. Environ 4,3 Go à
+télécharger. Il s'appuie sur cudart, cuBLAS et cuDNN d'ONNX Runtime : installer ONNX Runtime d'abord.
+Le fournisseur TensorRT d'ONNX Runtime (`libonnxruntime_providers_tensorrt.so`) est gardé avec ONNX
+Runtime ; une installation d'ONNX Runtime plus ancienne qui ne l'a pas est proposée à la mise à jour.
+
 Le contrat, pour chaque plugin lancé par le Core quand c'est installé :
 
 - `STRATA_ONNXRUNTIME` : le chemin de `libonnxruntime.so` ; le charger tel quel (avec le crate `ort` :
@@ -385,7 +396,9 @@ Le contrat, pour chaque plugin lancé par le Core quand c'est installé :
   CUDA d'ONNX Runtime trouve cudart, cuBLAS, cuDNN, cuFFT et cuRAND. Un plugin qui embarque ses
   propres bibliothèques CUDA 12 les charge par son `RPATH`, ou passe derrière celles-ci (même version
   majeure : compatibles) ;
-- sans installation, aucune des deux n'est donnée (`LD_LIBRARY_PATH` reste celui du Core) : le plugin
+- `STRATA_TENSORRT` : le chemin de `libnvinfer.so.10`, si TensorRT est installé (son dossier est
+  aussi dans `LD_LIBRARY_PATH`) : le fournisseur TensorRT d'ONNX Runtime le trouve ainsi ;
+- sans installation, aucune n'est donnée (`LD_LIBRARY_PATH` reste celui du Core) : le plugin
   calcule sur le processeur, et dit pourquoi en renvoyant vers *Core › Matériel › GPU*.
 
 Ces variables sont lues au **lancement** : après une installation ou une suppression, les plugins
@@ -394,9 +407,122 @@ déjà en marche ne sont **pas** relancés d'office (l'un d'eux peut être à l'
 le prend aussi. Supprimer laisse les plugins en marche avec ce qu'ils ont déjà chargé.
 
 API (administrateurs) : `GET /api/hardware/gpus` (champ `accel` : `installed`, `job` avec `done` /
-`total` / `error`), `POST /api/hardware/gpus/accel` `{"action": "install" | "cancel" | "remove"}`.
+`total` / `error`, `outdated` ; `tensorrt` : la même chose pour TensorRT),
+`POST /api/hardware/gpus/accel` `{"action": "install" | "cancel" | "remove", "runtime": "onnxruntime" | "tensorrt"}`
+(`onnxruntime` sans `runtime`).
 Le téléchargement passe par le proxy HTTPS du système (`HTTPS_PROXY`, `ALL_PROXY`, sinon
 `/etc/environment`).
+
+## L'IA : modèles et services
+
+Depuis le Core 0.5.146. Le Core **gère** les modèles d'IA (catalogue, téléchargement, choix) ; le
+plugin les **fait tourner** dans son propre processus (la vidéo temps réel ne passe pas par le Core).
+Page : *Réglages › Système › IA* (onglets *Modèles locaux* et *Services*).
+
+### Ses besoins : `[[ai]]`
+
+```toml
+[[ai]]
+id = "people.matte"              # minuscules, chiffres, . - _ ; unique dans la fiche
+name = "Découpe des personnes"   # montré sur la page
+models = ["modnet-yolox", "sam2.1-tiny", "maxine-aigs"]   # ceux du catalogue du Core qu'il sait faire tourner
+default = "modnet-yolox"         # facultatif : sinon le premier
+notify = "/strata/ai"            # facultatif : où le Core dit le modèle choisi (sinon /strata/changed)
+test = "/strata/ai/test"         # facultatif : où le Core demande d'essayer un modèle (bouton « Tester »)
+```
+
+Un plugin ne voit sur la page que ses besoins ; un modèle du catalogue n'y est que si un besoin le
+nomme. Le catalogue du Core (`crates/strata-core-server/ai-models.json`) :
+
+| id | Modèle | Licence | Moteur | Mémoire GPU (estimée) | Fichiers |
+| --- | --- | --- | --- | --- | --- |
+| `modnet-yolox` | MODNet + détection (YOLOX-S) | Apache-2.0 | `onnxruntime` | 600 Mo | `modnet.onnx`, `yolox_s.onnx` |
+| `sam2.1-tiny` | SAM 2.1 tiny | Apache-2.0 | `onnxruntime` | 1,5 Go | `vision_encoder.onnx` (+ `.onnx_data`), `prompt_encoder_mask_decoder.onnx` (+ `.onnx_data`) |
+| `maxine-aigs` | NVIDIA Maxine | NVIDIA AI Enterprise (clé de licence) | `tensorrt` | 1,3 Go | fournis à la main (voir plus bas) |
+| `whisper-small` | Whisper small | MIT | `onnxruntime` | 1,1 Go | `encoder_model.onnx`, `decoder_model_merged.onnx`, `tokenizer.json`, `config.json`… |
+
+Chaque fichier téléchargé a son adresse figée (une révision précise) et son empreinte SHA-256 : le
+Core le vérifie avant de le mettre en place (`<STRATA_AI_MODELS>/<modèle>/`, dans `.partial-<modèle>`
+puis renommé d'un coup ; annulable ; refusé s'il ne correspond pas). Maxine n'a pas de téléchargement
+public : l'administrateur pose les fichiers du SDK dans `<STRATA_AI_MODELS>/maxine-aigs/` (le dossier
+est montré dans *Détails*), puis entre sa clé de licence ou choisit *Évaluation* (90 jours).
+
+### Le modèle choisi
+
+Pour chaque besoin, le plugin reçoit le même objet :
+
+```json
+{"need": "people.matte", "model": "modnet-yolox", "name": "MODNet + détection",
+ "runtime": "onnxruntime", "ready": true, "why": null,
+ "dir": "/var/lib/strata-core/ai-models/modnet-yolox",
+ "files": {"modnet.onnx": "/var/lib/strata-core/ai-models/modnet-yolox/modnet.onnx",
+           "yolox_s.onnx": "/var/lib/strata-core/ai-models/modnet-yolox/yolox_s.onnx"},
+ "gpuMb": 600, "gpu": {"pci": "0000:01:00.0", "index": 0, "name": "NVIDIA RTX A4000"},
+ "key": null, "evaluation": false}
+```
+
+- `ready` : le modèle est là et son moteur installé (et, s'il en demande une, sa licence est
+  valable) ; sinon `why` dit pourquoi (`the model is not downloaded`, `ONNX Runtime is not installed`,
+  `TensorRT is not installed`, `the model needs a licence key`…) et le plugin ne charge rien (ou
+  calcule autrement) ;
+- `files` : nom → chemin (un modèle fourni à la main : ce qu'il y a dans son dossier) ;
+- `runtime` : `onnxruntime` (avec `STRATA_ONNXRUNTIME`) ou `tensorrt` (`STRATA_TENSORRT`) ;
+- `gpu` : la carte des modèles choisie par le Core (une carte NVIDIA au rôle « IA » s'il y en a,
+  sinon au rôle « tout », selon la répartition) ; `index` pour CUDA (`CUDA_DEVICE_ORDER=PCI_BUS_ID`) ;
+  `null` : pas de carte (le processeur) ;
+- `key` : la clé de licence (Maxine), donnée au plugin seulement ; `evaluation` : l'évaluation court.
+
+Où le plugin le lit :
+
+- **au lancement** : `GET $STRATA_CORE_URL/api/apps/<id>/runtime`, champ `ai` : `{<besoin>: <objet>}` ;
+- **à chaque changement** (un autre modèle choisi, un modèle téléchargé ou effacé, une clé entrée, un
+  moteur installé, le rôle des cartes changé) : `POST <port><notify>` avec l'objet du besoin ; le
+  plugin **change de modèle sans redémarrer** et répond `200`. Sans `notify` :
+  `POST /strata/changed`, puis il relit son runtime.
+
+Un moteur installé après le lancement du plugin : ses variables ne sont lues qu'au lancement (le
+bandeau « redémarrage nécessaire » le nomme).
+
+**Essayer** (facultatif, `test`) : le bouton *Tester* de la page envoie `POST <port><test>` avec
+l'objet d'un modèle (pas forcément le choisi) ; le plugin le charge à part, le fait tourner sur une
+image de test et répond `{"ms": 7.8}` (temps par image) ou `{"speed": 3.2}` (× le temps réel), ou
+`{"error": "…"}` (60 s au plus).
+
+**Ce qu'il a chargé** : le plugin le dit au Core (depuis la machine, `X-Strata-App`) ; la page GPU le
+montre dans *Utilisé par* (étiquette « IA ») et la page IA marque le modèle « Chargé » :
+
+```
+POST $STRATA_CORE_URL/api/ai/loaded
+X-Strata-App: graphics
+{"need": "people.matte", "model": "modnet-yolox", "gpu": "0000:01:00.0", "memoryMb": 640}
+```
+
+`gpu` et `memoryMb` facultatifs (sans `memoryMb`, l'estimation du catalogue) ; `"model": null` :
+plus rien de chargé. Oublié quand le plugin s'arrête ou est relancé : à redire après chaque chargement.
+La mémoire dite est retirée de la ligne des processus du plugin (pas comptée deux fois).
+
+### Les services
+
+L'onglet *Services* : des **fournisseurs** (l'API d'Anthropic avec une clé, ou un serveur
+compatible OpenAI local par son adresse : vLLM, llama.cpp, Ollama…), des **connecteurs MCP** (adresse
+HTTP « streamable », jeton facultatif ; le Core s'y connecte pour montrer leur état et leurs outils)
+et, pour chaque plugin, ceux qu'il a le droit d'utiliser (rien par défaut). Clés et jetons sont
+gardés dans `<données>/ai.json` (lisible par le seul compte du Core) et ne sont jamais renvoyés au
+navigateur (il n'en voit que la fin).
+
+Le plugin demande ce qui lui est permis (depuis la machine, `X-Strata-App`) :
+
+```
+GET $STRATA_CORE_URL/api/ai/granted
+X-Strata-App: graphics
+→ {"services": [
+    {"id": "p…", "name": "Claude", "kind": "anthropic", "url": "https://api.anthropic.com", "key": "sk-ant-…"},
+    {"id": "p…", "name": "LLM local", "kind": "openai", "url": "http://127.0.0.1:8000", "key": null},
+    {"id": "c…", "name": "Rédaction", "kind": "mcp", "url": "https://mcp.exemple.fr/mcp", "token": "…"}]}
+```
+
+Il appelle lui-même le service. Une permission donnée ou retirée, un service coupé ou supprimé :
+`POST /strata/changed`, et il redemande.
 
 ## Le timecode maison
 

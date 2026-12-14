@@ -1523,6 +1523,50 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-gpu-acc-run { display: flex; align-items: center; gap: 12px; padding: 0 16px 14px; }
 .core-gpu-acc-run .core-progress { flex: 1; }
 .core-gpu-acc-run small { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.core-gpu-rts { padding: 0 16px 6px; }
+.core-gpu-rts .core-sys-row:first-child { border-top: 1px solid var(--line); }
+.core-gpu-rt { display: inline-flex; align-items: baseline; gap: 8px; }
+.core-gpu-rt small { color: var(--text-3); font-size: 12px; }
+.core-gpu-rts .st-btn small { opacity: .7; font-size: 11.5px; }
+
+/* Réglages › IA */
+.core-ai-plugin .core-tile-body { gap: 0; }
+.core-ai-need { padding: 4px 16px 10px; }
+.core-ai-need + .core-ai-need { border-top: 1px solid var(--line); }
+.core-ai-need-h { margin: 10px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
+.core-ai-models { table-layout: fixed; }
+.core-ai-models tbody tr { cursor: pointer; }
+.core-ai-models tbody tr:hover td { background: var(--panel-2); }
+.core-ai-models th:nth-child(2), .core-ai-models th:nth-child(3) { width: 10%; }
+.core-ai-models th:nth-child(4) { width: 13%; }
+.core-ai-models th:nth-child(5) { width: 14%; }
+.core-ai-models th:nth-child(6) { width: 15%; }
+.core-ai-models th:last-child { width: 150px; }
+.core-ai-models :is(td, th):nth-child(4) { padding-left: 24px; }
+.core-ai-models td.r { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.core-ai-models tr.core-ai-dim td:nth-child(-n+4) { opacity: .45; }
+.core-ai-slot { display: inline-block; width: 62px; }
+.core-ai-slot.icon { width: var(--hit-min); }
+.core-ai-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.core-ai-acts .st-badge { justify-content: center; min-width: 62px; height: 24px; }
+.core-ai-acts .st-btn.small { justify-content: center; min-width: 62px; }
+.core-ai-dl { display: inline-flex; align-items: center; gap: 8px; min-width: 150px; }
+.core-ai-dl .core-progress { flex: 1; min-width: 80px; }
+.core-ai-dl small { width: 34px; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.core-ai-rows { margin: -4px 0 8px; }
+.core-ai-rows a { color: var(--text-2); }
+.core-ai-sha { color: var(--text-2); }
+.core-ai-test { display: block; width: 120px; }
+.core-ai-keyf { margin-top: 6px; }
+.core-ai-key { display: flex; gap: 6px; }
+.core-ai-key input { flex: 1; min-width: 0; }
+.core-sys-row.core-ai-off > span:first-child { opacity: .5; }
+.core-ai-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.core-ai-link:hover .core-sys-state { color: var(--text); text-decoration: underline; }
+.core-ai-free { gap: 8px; }
+.core-ai-full { grid-column: 1 / -1; }
+.st-modal .st-field input { box-sizing: border-box; width: 100%; }
+.core-ai-access .st-switch { gap: 0; }
 .core-gpu-meters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
 .core-gpu-m { padding: 12px 16px; border-right: 1px solid var(--line); min-width: 0; }
 .core-gpu-m:last-child { border-right: 0; }

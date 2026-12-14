@@ -39,6 +39,7 @@ pub const HEADER: &str = "x-strata-rev";
 /// Les domaines suivis (la liste est donnée en entier par `/api/health`).
 pub const DOMAINS: &[&str] = &[
     "access",
+    "ai",
     "actions",
     "alerts",
     "apps",

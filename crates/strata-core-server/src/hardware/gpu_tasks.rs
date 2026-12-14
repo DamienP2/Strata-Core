@@ -40,6 +40,9 @@ pub enum Work {
     Decode,
     /// Le rendu (3D, calcul) : le GPU lui-même, sur une carte au rôle « tout ».
     Render,
+    /// Un modèle d'IA (Réglages › Système › IA) : le GPU et sa mémoire, sur une carte au rôle
+    /// « tout » ou « IA ».
+    Ai,
 }
 
 impl Work {
@@ -48,7 +51,7 @@ impl Work {
         match self {
             Work::Encode => u.encoder,
             Work::Decode => u.decoder,
-            Work::Render => u.gpu,
+            Work::Render | Work::Ai => u.gpu,
         }
     }
 
@@ -56,12 +59,12 @@ impl Work {
         match self {
             Work::Encode => u.encoder,
             Work::Decode => u.decoder,
-            Work::Render => u.gpu,
+            Work::Render | Work::Ai => u.gpu,
         }
     }
 }
 
-pub const ROLES: [&str; 4] = ["all", "encode", "decode", "off"];
+pub const ROLES: [&str; 5] = ["all", "encode", "decode", "ai", "off"];
 pub const MODES: [&str; 2] = ["balance", "first"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -69,7 +72,7 @@ pub const MODES: [&str; 2] = ["balance", "first"];
 pub struct Settings {
     /// `balance` (le moins chargé) ou `first` (la première carte).
     pub mode: String,
-    /// Le rôle de chaque GPU (par son pci) : `encode`, `decode`, `off` ; absent : `all`.
+    /// Le rôle de chaque GPU (par son pci) : `encode`, `decode`, `ai`, `off` ; absent : `all`.
     pub roles: BTreeMap<String, String>,
     /// La réserve temps réel (%, 0 à 80) de l'encodeur et du décodeur : les travaux de la file
     /// d'attente n'ont que le reste.
@@ -94,6 +97,7 @@ impl Settings {
             "off" => false,
             "encode" => work == Work::Encode,
             "decode" => work == Work::Decode,
+            "ai" => work == Work::Ai,
             "all" => true,
             _ => false,
         }
@@ -104,7 +108,7 @@ impl Settings {
             return Err("mode: balance or first".into());
         }
         if let Some((_, r)) = self.roles.iter().find(|(_, r)| !ROLES.contains(&r.as_str())) {
-            return Err(format!("{r} is not a role (all, encode, decode, off)"));
+            return Err(format!("{r} is not a role (all, encode, decode, ai, off)"));
         }
         if self.reserve > 80 {
             return Err("reserve: 0 to 80 %".into());
@@ -263,7 +267,7 @@ pub fn capable(g: &Gpu, s: &Settings, work: Work, codec: Option<&str>, api: Opti
     let list = match work {
         Work::Encode => &g.encode,
         Work::Decode => &g.decode,
-        Work::Render => return g.ready && g.api.is_some() && api.is_none_or(|a| g.api == Some(a)) && s.allows(&g.pci, work),
+        Work::Render | Work::Ai => return g.ready && g.api.is_some() && api.is_none_or(|a| g.api == Some(a)) && s.allows(&g.pci, work),
     };
     g.ready
         && g.api.is_some()
@@ -329,6 +333,19 @@ pub fn lease(work: Work, codec: Option<&str>, api: Option<&str>, kind: &'static 
     Some(Lease { id, pick })
 }
 
+/// La carte des modèles d'IA : une NVIDIA prête dont le rôle permet l'IA (celles au rôle « IA »
+/// d'abord) ; première carte : la première, équilibrée : celle qui a le plus de mémoire libre.
+pub fn ai_card<'a>(gpus: &'a [Gpu], s: &Settings) -> Option<&'a Gpu> {
+    let free = |g: &Gpu| g.memory_mb.unwrap_or(0).saturating_sub(g.usage.as_ref().map_or(0, |u| u.memory_used_mb));
+    let ok: Vec<&Gpu> = gpus.iter().filter(|g| g.vendor == "nvidia" && g.ready && g.memory_mb.is_some() && s.allows(&g.pci, Work::Ai)).collect();
+    let pool: Vec<&Gpu> = if ok.iter().any(|g| s.role(&g.pci) == "ai") { ok.into_iter().filter(|g| s.role(&g.pci) == "ai").collect() } else { ok };
+    if s.mode == "first" {
+        pool.into_iter().min_by(|a, b| a.pci.cmp(&b.pci))
+    } else {
+        pool.into_iter().max_by(|a, b| free(a).cmp(&free(b)).then_with(|| b.pci.cmp(&a.pci)))
+    }
+}
+
 /// Un GPU peut faire ce travail (l'estimation du coût d'une source).
 pub fn can(work: Work) -> bool {
     choose(&gpu::detect(), &settings(), work, None, None, &[]).is_some()
@@ -365,6 +382,9 @@ pub struct Consumer {
     /// Ce qu'il prend (rien de mesuré : None).
     #[serde(rename = "use")]
     pub usage: Option<ProcUse>,
+    /// Sa mémoire (octets) quand rien n'est mesuré : un modèle d'IA, dit par son plugin ou estimé.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
 }
 
 /// Les processus qui ont ce nœud de rendu ouvert (VA-API : rien ne mesure ce que chacun prend).
@@ -528,6 +548,7 @@ pub fn view(s: &crate::state::AppState) -> Value {
     let names: HashMap<String, (String, String)> =
         s.apps.list().into_iter().map(|a| (a.manifest.id.clone(), (a.manifest.name.clone(), a.manifest.icon.clone()))).collect();
     let fake = std::env::var("STRATA_FAKE_GPU").is_ok_and(|v| !v.trim().is_empty());
+    let ai_pci = ai_card(&gpus, &settings).map(|g| g.pci.clone());
     let me = std::process::id();
     let none = HashMap::new();
     let list: Vec<Value> = gpus
@@ -543,6 +564,8 @@ pub fn view(s: &crate::state::AppState) -> Value {
             if fake && settings.role(&g.pci) != "off" {
                 who.extend(fake_consumers(g, !gpus[..i].iter().any(|x| x.vendor == g.vendor)));
             }
+            // Les modèles d'IA chargés par les plugins sur cette carte.
+            crate::ai::gpu_rows(s, g, ai_pci.as_deref(), &mut who);
             for c in who.iter_mut().filter(|c| c.app != "core" && c.app != "system") {
                 let (name, icon) = names.get(&c.app).cloned().unwrap_or_else(|| (c.app_name.clone().unwrap_or_else(|| c.app.clone()), String::new()));
                 c.app_name = Some(name);
@@ -603,6 +626,7 @@ pub async fn put_settings(State(s): State<Shared>, CurrentUser(me): CurrentUser,
         if let Some(n) = b.per_card {
             next.per_card = n;
         }
+        let roles_changed = !b.roles.is_empty();
         next.roles.extend(b.roles);
         next.check().map_err(bad)?;
         strata_core::files::write_json(&path(&data_dir), &next, false).map_err(|e| bad(format!("cannot save the GPU settings: {e}")))?;
@@ -610,9 +634,15 @@ pub async fn put_settings(State(s): State<Shared>, CurrentUser(me): CurrentUser,
         drop(g);
         revise(&next);
         super::gpu_queue::tick();
-        Ok::<_, (axum::http::StatusCode, String)>(next)
+        Ok::<_, (axum::http::StatusCode, String)>((next, roles_changed))
     })
     .await??;
+    let (saved, roles_changed) = saved;
+    // La carte des modèles d'IA peut changer : les plugins le savent.
+    if roles_changed {
+        crate::ai::notify_all(&s);
+        s.revs.bump("ai");
+    }
     tracing::info!("GPU: {} by {} ({:?}, reserve {} %, {} per card)", saved.mode, me.username, saved.roles, saved.reserve, saved.per_card);
     Ok(Json(saved))
 }
@@ -681,6 +711,31 @@ mod tests {
         let mut ok = Settings { roles: [("a".to_string(), "all".to_string())].into(), ..Settings::default() };
         ok.check().unwrap();
         assert!(ok.roles.is_empty());
+    }
+
+    #[test]
+    fn the_ai_card_follows_the_roles() {
+        let mem = |pci: &str, total: u64, used: u64| Gpu {
+            memory_mb: Some(total),
+            usage: Some(gpu::Usage { memory_used_mb: used, ..Default::default() }),
+            ..g(pci, "nvenc", 0.0, 0.0)
+        };
+        let gpus = vec![g("0000:00:02.0", "vaapi", 0.0, 0.0), mem("0000:3b:00.0", 8192, 6000), mem("0000:5e:00.0", 8192, 1000)];
+        let mut s = Settings::default();
+        // Équilibrée : la NVIDIA la plus libre (jamais l'Intel).
+        assert_eq!(ai_card(&gpus, &s).map(|g| g.pci.as_str()), Some("0000:5e:00.0"));
+        s.mode = "first".into();
+        assert_eq!(ai_card(&gpus, &s).map(|g| g.pci.as_str()), Some("0000:3b:00.0"));
+        // Une carte au rôle « IA » passe devant ; elle ne prend plus que l'IA.
+        s.mode = "balance".into();
+        s.roles.insert("0000:3b:00.0".into(), "ai".into());
+        s.check().unwrap();
+        assert_eq!(ai_card(&gpus, &s).map(|g| g.pci.as_str()), Some("0000:3b:00.0"));
+        assert!(!s.allows("0000:3b:00.0", Work::Encode) && s.allows("0000:3b:00.0", Work::Ai));
+        // Encodage seulement : pas d'IA.
+        s.roles.insert("0000:3b:00.0".into(), "encode".into());
+        s.roles.insert("0000:5e:00.0".into(), "off".into());
+        assert!(ai_card(&gpus, &s).is_none());
     }
 
     #[test]

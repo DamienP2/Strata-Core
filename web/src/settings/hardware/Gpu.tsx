@@ -3,7 +3,9 @@
 // du Core entre les GPU. Rôle et répartition s'appliquent aussitôt (un état, pas un formulaire).
 // Les plugins demandent leur GPU au Core (un bail temps réel, ou un travail de la file d'attente) :
 // l'onglet « File d'attente » montre ces travaux, leur ordre, leur avancement, et les règle.
-// Avec une carte NVIDIA : l'accélération GPU des plugins (ONNX Runtime et CUDA), installée par le Core.
+// Avec une carte NVIDIA : l'accélération GPU des plugins, un moteur par ligne (ONNX Runtime et CUDA,
+// TensorRT), installés par le Core. Les modèles d'IA chargés par les plugins sont dans « Utilisé par »
+// (Système › IA) ; le rôle « IA » réserve une carte aux modèles.
 import { useRef, useState } from 'react';
 import { ArrowUp, Cast, Cpu, Download, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, Trash2, X, Zap } from 'lucide-react';
 import { Empty, Segmented, confirmDialog, formatBytes, locale, t, toast } from '@strata/ui';
@@ -40,8 +42,8 @@ interface ProcUse {
   memory: number;
 }
 
-type Work = 'encode' | 'decode' | 'render';
-type Role = 'all' | 'encode' | 'decode' | 'off';
+type Work = 'encode' | 'decode' | 'render' | 'ai';
+type Role = 'all' | 'encode' | 'decode' | 'ai' | 'off';
 type Mode = 'balance' | 'first';
 
 interface Consumer {
@@ -55,6 +57,8 @@ interface Consumer {
   format?: string | null;
   kbps?: number | null;
   use?: ProcUse | null;
+  /** Un modèle d'IA : sa mémoire (octets), dite par son plugin ou estimée. */
+  memory?: number | null;
 }
 
 export interface Gpu {
@@ -109,13 +113,23 @@ interface Versions {
   cudnn: string;
 }
 
-/** L'accélération GPU des plugins : ONNX Runtime et les bibliothèques CUDA, dans le Core. */
+interface InstallJob {
+  running: boolean;
+  done: number;
+  total: number;
+  error?: string | null;
+}
+
+/** L'accélération GPU des plugins : ONNX Runtime et les bibliothèques CUDA, TensorRT, dans le Core. */
 interface Accel {
   available: boolean;
   installed?: (Versions & { bytes: number }) | null;
-  job: { running: boolean; done: number; total: number; error?: string | null };
+  /** Installée avant que le fournisseur TensorRT d'ONNX Runtime soit gardé. */
+  outdated?: boolean;
+  job: InstallJob;
   download: number;
   versions: Versions;
+  tensorrt?: { installed?: { version: string; bytes: number } | null; job: InstallJob; download: number; version: string };
 }
 
 interface GpusData {
@@ -132,7 +146,7 @@ const API: Record<string, string> = { nvenc: 'NVENC / NVDEC', vaapi: 'VA-API' };
 const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1', vp9: 'VP9', jpeg: 'JPEG', mpeg2video: 'MPEG-2' };
 const codec = (c: string) => CODEC[c] ?? c.toUpperCase();
 const KIND: Record<string, string> = { output: 'IP stream', input: 'Source', relay: 'Relay' };
-const WORK: Record<Work, string> = { encode: 'Encoding', decode: 'Decoding', render: 'Rendering' };
+const WORK: Record<Work, string> = { encode: 'Encoding', decode: 'Decoding', render: 'Rendering', ai: 'AI' };
 const pct = (v?: number | null) => (v == null ? '—' : `${Math.round(v)} %`);
 
 /** La courbe des 60 dernières secondes (0 → `max`). */
@@ -209,6 +223,7 @@ function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy
           <option value="all">{t('All work')}</option>
           <option value="encode">{t('Encoding')}</option>
           <option value="decode">{t('Decoding')}</option>
+          <option value="ai">{t('AI')}</option>
           <option value="off">{t('Turned off')}</option>
         </select>
       </div>
@@ -271,7 +286,7 @@ function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy
                     </td>
                     <td className="n">{pct(c.use?.encoder)}</td>
                     <td className="n">{pct(c.use?.decoder)}</td>
-                    <td className="n">{c.use ? formatBytes(c.use.memory) : '—'}</td>
+                    <td className="n">{c.use ? formatBytes(c.use.memory) : c.memory != null ? formatBytes(c.memory) : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -313,6 +328,11 @@ function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy
         <span>
           {t('Decodings')} <b>{count('decode')}</b>
         </span>
+        {count('ai') > 0 && (
+          <span>
+            {t('AI')} <b>{count('ai')}</b>
+          </span>
+        )}
         {g.api === 'nvenc' && u?.sessions != null && (
           <span>
             {t('NVENC sessions')} <b>{u.sessions}</b>
@@ -331,13 +351,75 @@ function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy
   );
 }
 
+/** Un moteur : son état (installé, sa taille), son installation en cours, ses actions. */
+function RuntimeRow({ name, version, installed, job, download, update, onAct, busy }: {
+  name: string;
+  version: string;
+  installed: number | null;
+  job: InstallJob;
+  download: number;
+  update: boolean;
+  onAct: (action: 'install' | 'cancel' | 'remove') => void;
+  busy: boolean;
+}) {
+  const done = job.total ? Math.min(100, (job.done / job.total) * 100) : 0;
+  const install = (label: string) => (
+    <button type="button" className="st-btn small primary" disabled={busy} onClick={() => onAct('install')}>
+      <Download size={14} /> {label} <small>{formatBytes(download)}</small>
+    </button>
+  );
+  return (
+    <div className={`core-sys-row${job.error && !job.running ? ' core-gpu-rt-err' : ''}`}>
+      <span className="core-gpu-rt">
+        <b>{name}</b>
+        <small>{version}</small>
+      </span>
+      <span className="r">
+        {job.running ? (
+          <span className="core-ai-dl">
+            <span className="core-progress">
+              <span style={{ width: `${done}%` }} />
+            </span>
+            <small>{Math.floor(done)} %</small>
+          </span>
+        ) : job.error ? (
+          <span className="core-sys-state" title={friendly(job.error)}>
+            <span className="st-dot bad" />
+            {t('Failed')}
+          </span>
+        ) : (
+          <span className="core-sys-state">
+            <span className={installed != null ? 'st-dot ok' : 'st-dot'} />
+            {installed != null ? t('Installed · {size}', { size: formatBytes(installed) }) : t('Not installed')}
+          </span>
+        )}
+        {job.running ? (
+          <button type="button" className="st-btn small" disabled={busy} onClick={() => onAct('cancel')}>
+            <X size={14} /> {t('Cancel')}
+          </button>
+        ) : installed != null ? (
+          <>
+            {update && install(t('Update'))}
+            <button type="button" className="st-btn small" disabled={busy} onClick={() => onAct('remove')}>
+              <Trash2 size={14} /> {t('Delete')}
+            </button>
+          </>
+        ) : (
+          install(t('Install'))
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** L'accélération GPU des plugins : un moteur par ligne (ONNX Runtime, TensorRT), installés par le Core. */
 function AccelCard({ a, reload }: { a: Accel; reload: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
-  const act = async (action: 'install' | 'cancel' | 'remove') => {
-    if (action === 'remove' && !(await confirmDialog({ title: t('Delete GPU acceleration?'), confirm: t('Delete'), danger: true }))) return;
+  const act = async (runtime: 'onnxruntime' | 'tensorrt', name: string, action: 'install' | 'cancel' | 'remove') => {
+    if (action === 'remove' && !(await confirmDialog({ title: t('Delete {name}?', { name }), confirm: t('Delete'), danger: true }))) return;
     setBusy(true);
     try {
-      await api('POST', '/api/hardware/gpus/accel', { action });
+      await api('POST', '/api/hardware/gpus/accel', { action, runtime });
       await reload();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -345,15 +427,9 @@ function AccelCard({ a, reload }: { a: Accel; reload: () => Promise<unknown> }) 
       setBusy(false);
     }
   };
-  const { installed: i, job: j, versions: v } = a;
+  const { installed: i, versions: v } = a;
   const shown = i ?? v;
-  const sub = [`ONNX Runtime ${shown.onnxruntime}`, `CUDA ${shown.cuda}`, `cuDNN ${shown.cudnn}`, i ? formatBytes(i.bytes) : null].filter(Boolean).join(' · ');
-  const done = j.total ? Math.min(100, (j.done / j.total) * 100) : 0;
-  const install = (label: string) => (
-    <button type="button" className="st-btn primary" disabled={busy} onClick={() => void act('install')}>
-      <Download size={14} /> {label} <small>{formatBytes(a.download)}</small>
-    </button>
-  );
+  const trt = a.tensorrt;
   return (
     <section className="core-gpu core-gpu-acc">
       <div className="core-gpu-head">
@@ -362,35 +438,33 @@ function AccelCard({ a, reload }: { a: Accel; reload: () => Promise<unknown> }) 
         </span>
         <div>
           <h3>{t('GPU acceleration')}</h3>
-          <small>{sub}</small>
+          <small>{`CUDA ${shown.cuda} · cuDNN ${shown.cudnn}`}</small>
         </div>
-        <span className="st-spacer" />
-        {j.running ? (
-          <button type="button" className="st-btn" disabled={busy} onClick={() => void act('cancel')}>
-            <X size={14} /> {t('Cancel')}
-          </button>
-        ) : i ? (
-          <>
-            {i.onnxruntime !== v.onnxruntime && install(t('Update'))}
-            <button type="button" className="st-btn" disabled={busy} onClick={() => void act('remove')}>
-              <Trash2 size={14} /> {t('Delete')}
-            </button>
-          </>
-        ) : (
-          install(t('Install'))
+      </div>
+      <div className="core-sys-rows core-gpu-rts">
+        <RuntimeRow
+          name="ONNX Runtime"
+          version={shown.onnxruntime}
+          installed={i ? i.bytes : null}
+          job={a.job}
+          download={a.download}
+          update={!!i && (i.onnxruntime !== v.onnxruntime || !!a.outdated)}
+          busy={busy}
+          onAct={(x) => void act('onnxruntime', 'ONNX Runtime', x)}
+        />
+        {trt && (
+          <RuntimeRow
+            name="TensorRT"
+            version={trt.installed?.version ?? trt.version}
+            installed={trt.installed ? trt.installed.bytes : null}
+            job={trt.job}
+            download={trt.download}
+            update={!!trt.installed && trt.installed.version !== trt.version}
+            busy={busy}
+            onAct={(x) => void act('tensorrt', 'TensorRT', x)}
+          />
         )}
       </div>
-      {j.running && (
-        <div className="core-gpu-acc-run">
-          <div className="core-progress">
-            <span style={{ width: `${done}%` }} />
-          </div>
-          <small>
-            {formatBytes(j.done)} / {formatBytes(j.total)} · {Math.floor(done)} %
-          </small>
-        </div>
-      )}
-      {!j.running && j.error && <p className="core-warn core-gpu-note">{friendly(j.error)}</p>}
     </section>
   );
 }
@@ -625,7 +699,7 @@ export function GpuPage() {
   const [tab, setTab] = useRememberedTab<'cards' | 'queue'>('gpu', 'cards', ['cards', 'queue']);
   const jobs = data?.queue ?? [];
   const accel = data?.accel;
-  const installing = !!accel?.job.running;
+  const installing = !!accel?.job.running || !!accel?.tensorrt?.job.running;
   if (installing !== fast) setFast(installing);
   const mode = sent.mode ?? data?.mode ?? 'balance';
   const put = async (body: { mode?: Mode; roles?: Record<string, Role> }) => {
@@ -674,7 +748,7 @@ export function GpuPage() {
           <Empty icon={GpuIcon} text={t('No GPU: the apps encode and render with the processors.')} />
         </div>
       )}
-      {tab === 'cards' && accel?.available && (accel.installed || installing || gpus?.some((g) => g.vendor === 'nvidia')) && <AccelCard a={accel} reload={res.reload} />}
+      {tab === 'cards' && accel?.available && (accel.installed || accel.tensorrt?.installed || installing || gpus?.some((g) => g.vendor === 'nvidia')) && <AccelCard a={accel} reload={res.reload} />}
       {tab === 'cards' &&
         gpus?.map((g) => (
           <GpuCard

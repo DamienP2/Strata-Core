@@ -1,0 +1,122 @@
+{
+  "models": [
+    {
+      "id": "modnet-yolox",
+      "name": "MODNet + détection",
+      "licence": "Apache-2.0",
+      "source": "https://github.com/ZHKKKe/MODNet",
+      "runtime": "onnxruntime",
+      "gpuMb": 600,
+      "files": [
+        {
+          "name": "modnet.onnx",
+          "url": "https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx",
+          "bytes": 25888640,
+          "sha256": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
+          "licence": "Apache-2.0",
+          "source": "https://huggingface.co/Xenova/modnet"
+        },
+        {
+          "name": "yolox_s.onnx",
+          "url": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx",
+          "bytes": 35858002,
+          "sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+          "licence": "Apache-2.0",
+          "source": "https://github.com/Megvii-BaseDetection/YOLOX"
+        }
+      ]
+    },
+    {
+      "id": "sam2.1-tiny",
+      "name": "SAM 2.1 tiny",
+      "licence": "Apache-2.0",
+      "source": "https://github.com/facebookresearch/sam2",
+      "runtime": "onnxruntime",
+      "gpuMb": 1500,
+      "files": [
+        {
+          "name": "vision_encoder.onnx",
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder.onnx",
+          "bytes": 354238,
+          "sha256": "4f30aacd3aaefbca81a0b7fe4c1fc96345570ea0a6f80ced599493d1b3be2e8c"
+        },
+        {
+          "name": "vision_encoder.onnx_data",
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder.onnx_data",
+          "bytes": 134084864,
+          "sha256": "e83df9866a5afe68ea7f0f721f18f65137fc3acbf0da1c74e946d363e09c69cc"
+        },
+        {
+          "name": "prompt_encoder_mask_decoder.onnx",
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder.onnx",
+          "bytes": 213114,
+          "sha256": "874414704c5d686db7d206a35f6e15d26563d50c8c4468fccc6739bd7e491dcf"
+        },
+        {
+          "name": "prompt_encoder_mask_decoder.onnx_data",
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder.onnx_data",
+          "bytes": 20958208,
+          "sha256": "e9874d900dd4134ed60eab1e97910327c2419e0b2954485d8fd6e7f1a1470f47"
+        }
+      ]
+    },
+    {
+      "id": "maxine-aigs",
+      "name": "NVIDIA Maxine",
+      "licence": "NVIDIA AI Enterprise",
+      "source": "https://developer.nvidia.com/maxine",
+      "runtime": "tensorrt",
+      "gpuMb": 1300,
+      "arch": "Turing",
+      "key": true,
+      "provided": true,
+      "files": []
+    },
+    {
+      "id": "whisper-small",
+      "name": "Whisper small",
+      "licence": "MIT",
+      "source": "https://github.com/openai/whisper",
+      "runtime": "onnxruntime",
+      "gpuMb": 1100,
+      "files": [
+        {
+          "name": "encoder_model.onnx",
+          "url": "https://huggingface.co/onnx-community/whisper-small/resolve/36050c46d777d46dc4b5f43f6d90574fc38f8732/onnx/encoder_model.onnx",
+          "bytes": 352825870,
+          "sha256": "b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc766320c7b"
+        },
+        {
+          "name": "decoder_model_merged.onnx",
+          "url": "https://huggingface.co/onnx-community/whisper-small/resolve/36050c46d777d46dc4b5f43f6d90574fc38f8732/onnx/decoder_model_merged.onnx",
+          "bytes": 615324301,
+          "sha256": "6ed5e35feaba79ad2e89b368ddc7b4ddaa3c00b4c37a664375d3428a76fecc6a"
+        },
+        {
+          "name": "tokenizer.json",
+          "url": "https://huggingface.co/onnx-community/whisper-small/resolve/36050c46d777d46dc4b5f43f6d90574fc38f8732/tokenizer.json",
+          "bytes": 2480466,
+          "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566"
+        },
+        {
+          "name": "config.json",
+          "url": "https://huggingface.co/onnx-community/whisper-small/resolve/36050c46d777d46dc4b5f43f6d90574fc38f8732/config.json",
+          "bytes": 2227,
+          "sha256": "457854d452f17661e197d74aee12b8e74fb75ba30ebfaa7426d0d61ea1e08a18"
+        },
+        {
+          "name": "generation_config.json",
+          "url": "https://huggingface.co/onnx-community/whisper-small/resolve/36050c46d777d46dc4b5f43f6d90574fc38f8732/generation_config.json",
+          "bytes": 3893,
+          "sha256": "f538b28220c6a6d6f1af1458d4141cacb4ef4963df3de98a19490440c412ddf0"
+        },
+        {
+          "name": "preprocessor_config.json",
+          "url": "https://huggingface.co/onnx-community/whisper-small/resolve/36050c46d777d46dc4b5f43f6d90574fc38f8732/preprocessor_config.json",
+          "bytes": 339,
+          "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d"
+        }
+      ]
+    }
+  ]
+}

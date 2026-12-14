@@ -39,6 +39,7 @@ pub fn router() -> Router<Shared> {
         .merge(crate::auth::routes())
         .merge(crate::prefs::routes())
         .merge(crate::apps::routes())
+        .merge(crate::ai::routes())
         .merge(crate::appconf::routes())
         .merge(crate::control::routes())
         .merge(crate::appguard::routes())

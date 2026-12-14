@@ -5,6 +5,7 @@
 //! relais vers elles, l'interface web embarquée. À venir (brief) : installer une appli, matériel,
 //! santé, mises à jour, plusieurs serveurs.
 pub mod access;
+pub mod ai;
 pub mod alerts;
 pub mod api;
 pub mod appconf;

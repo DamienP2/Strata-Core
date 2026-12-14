@@ -56,7 +56,11 @@ pub struct Wheel {
 /// cudart, cuBLAS/cuBLASLt, cuDNN, cuFFT et cuRAND ; cuFFT demande nvJitLink ; cuDNN compile
 /// certains calculs avec NVRTC.
 pub const WHEELS: [Wheel; 8] = [
-    Wheel { name: "onnxruntime-gpu", version: ORT, keep: &["libonnxruntime.so.", "libonnxruntime_providers_cuda.so", "libonnxruntime_providers_shared.so"] },
+    Wheel {
+        name: "onnxruntime-gpu",
+        version: ORT,
+        keep: &["libonnxruntime.so.", "libonnxruntime_providers_cuda.so", "libonnxruntime_providers_shared.so", "libonnxruntime_providers_tensorrt.so"],
+    },
     Wheel { name: "nvidia-cuda-runtime-cu12", version: "12.9.79", keep: &["libcudart.so.12"] },
     Wheel { name: "nvidia-cublas-cu12", version: "12.9.3.13", keep: &["libcublas.so.12", "libcublasLt.so.12"] },
     Wheel { name: "nvidia-cudnn-cu12", version: "9.29.0.40", keep: &["libcudnn"] },
@@ -124,15 +128,34 @@ pub fn installed(data_dir: &Path) -> Option<Installed> {
     dirs.into_iter().rev().find_map(read)
 }
 
-/// Ce que reçoit un plugin lancé par le Core (rien sans installation).
+/// Ce que reçoit un plugin lancé par le Core (rien sans installation) : ONNX Runtime, TensorRT
+/// (`trt_libs`), et leurs dossiers en tête de `LD_LIBRARY_PATH`.
 pub fn env(data_dir: &Path) -> Vec<(String, String)> {
-    let Some(i) = installed(data_dir) else { return Vec::new() };
-    let dir = i.dir.display().to_string();
-    let path = match std::env::var(VAR_PATH) {
-        Ok(p) if !p.is_empty() => format!("{dir}:{p}"),
-        _ => dir.clone(),
-    };
-    vec![(VAR_ORT.into(), i.dir.join("libonnxruntime.so").display().to_string()), (VAR_PATH.into(), path)]
+    let mut vars = Vec::new();
+    let mut dirs = Vec::new();
+    if let Some(i) = installed(data_dir) {
+        vars.push((VAR_ORT.to_string(), i.dir.join("libonnxruntime.so").display().to_string()));
+        dirs.push(i.dir.display().to_string());
+    }
+    if let Some(t) = super::trt_libs::installed(data_dir) {
+        vars.push((super::trt_libs::VAR.to_string(), t.dir.join(super::trt_libs::LIB).display().to_string()));
+        dirs.push(t.dir.display().to_string());
+    }
+    if dirs.is_empty() {
+        return vars;
+    }
+    if let Ok(p) = std::env::var(VAR_PATH) {
+        if !p.is_empty() {
+            dirs.push(p);
+        }
+    }
+    vars.push((VAR_PATH.into(), dirs.join(":")));
+    vars
+}
+
+/// Installée avant que le fournisseur TensorRT d'ONNX Runtime soit gardé : à mettre à jour.
+pub fn outdated(i: &Installed) -> bool {
+    !i.dir.join("libonnxruntime_providers_tensorrt.so").exists()
 }
 
 // ---------- L'installation en cours ----------
@@ -151,7 +174,7 @@ pub struct Job {
 
 static JOB: Mutex<Job> = Mutex::new(Job { running: false, done: 0, total: 0, error: None });
 static CANCEL: AtomicBool = AtomicBool::new(false);
-const CANCELLED: &str = "cancelled";
+pub const CANCELLED: &str = "cancelled";
 
 fn job() -> std::sync::MutexGuard<'static, Job> {
     JOB.lock().unwrap_or_else(|p| p.into_inner())
@@ -183,10 +206,12 @@ pub fn start(s: &Shared) -> Result<(), String> {
             Err(e) if e == CANCELLED => tracing::info!("GPU acceleration: installation cancelled"),
             Err(e) => tracing::warn!("GPU acceleration not installed: {e}"),
         }
-        if r.is_ok() {
-            if let Some(s) = weak.upgrade() {
+        if let Some(s) = weak.upgrade() {
+            if r.is_ok() {
                 mark_stale(&s);
+                crate::ai::notify_runtime(&s, "onnxruntime");
             }
+            s.revs.bump("ai");
         }
         let mut j = job();
         j.running = false;
@@ -215,49 +240,76 @@ pub fn remove(s: &AppState) -> Result<(), String> {
     }
     job().error = None;
     mark_stale(s);
+    crate::ai::notify_runtime(s, "onnxruntime");
     Ok(())
 }
 
-/// Les plugins en marche lancés avec d'autres bibliothèques que celles en place : à relancer.
-fn mark_stale(s: &AppState) {
-    let want = env(&s.data_dir).into_iter().find(|(k, _)| k == VAR_ORT).map(|(_, v)| v);
-    let stale: Vec<String> = s.supervisor.running().into_iter().filter(|id| s.supervisor.launched_var(id, VAR_ORT) != want).collect();
+/// Les plugins en marche lancés avec d'autres bibliothèques que celles en place (ONNX Runtime,
+/// TensorRT) : à relancer.
+pub fn mark_stale(s: &AppState) {
+    let now = env(&s.data_dir);
+    let want = |k: &str| now.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
+    let stale: Vec<String> =
+        s.supervisor.running().into_iter().filter(|id| [VAR_ORT, super::trt_libs::VAR].iter().any(|k| s.supervisor.launched_var(id, k) != want(k))).collect();
     s.revs.need_app_restart(stale);
 }
 
-/// Ce que la page GPU montre.
+/// L'installation d'ONNX Runtime en cours (pour la page IA).
+pub fn job_now() -> Job {
+    job().clone()
+}
+
+/// Ce que la page GPU montre : ONNX Runtime (et CUDA), puis TensorRT.
 pub fn view(data_dir: &Path) -> Value {
+    let i = installed(data_dir);
     json!({
         "available": supported(),
-        "installed": installed(data_dir),
+        "outdated": i.as_ref().is_some_and(outdated),
+        "installed": i,
         "job": job().clone(),
         "download": DOWNLOAD,
         "versions": { "onnxruntime": ORT, "cuda": CUDA, "cudnn": CUDNN },
+        "tensorrt": super::trt_libs::view(data_dir),
     })
 }
 
 #[derive(Deserialize)]
 pub struct Action {
     action: String,
+    /// `onnxruntime` (par défaut) ou `tensorrt`.
+    #[serde(default)]
+    runtime: Option<String>,
 }
 
-/// `install`, `cancel`, `remove` (administrateurs).
+/// `install`, `cancel`, `remove` (administrateurs), d'ONNX Runtime ou de TensorRT.
 pub async fn act(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<Action>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
     let action = b.action.clone();
-    blocking(move || match action.as_str() {
-        "install" => start(&s2),
-        "cancel" => {
+    let trt = match b.runtime.as_deref() {
+        None | Some("onnxruntime") => false,
+        Some("tensorrt") => true,
+        Some(o) => return Err(bad(format!("unknown runtime: {o}"))),
+    };
+    blocking(move || match (action.as_str(), trt) {
+        ("install", false) => start(&s2),
+        ("install", true) => super::trt_libs::start(&s2),
+        ("cancel", false) => {
             cancel();
             Ok(())
         }
-        "remove" => remove(&s2),
-        other => Err(format!("unknown action: {other}")),
+        ("cancel", true) => {
+            super::trt_libs::cancel();
+            Ok(())
+        }
+        ("remove", false) => remove(&s2),
+        ("remove", true) => super::trt_libs::remove(&s2),
+        (other, _) => Err(format!("unknown action: {other}")),
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("GPU acceleration: {} by {}", b.action, me.username);
+    tracing::info!("GPU acceleration: {} {} by {}", b.action, if trt { "TensorRT" } else { "ONNX Runtime" }, me.username);
+    s.revs.bump("ai");
     Ok(Json(view(&s.data_dir)))
 }
 
@@ -268,7 +320,20 @@ pub trait Fetch {
     fn get(&self, url: &str) -> Result<Box<dyn Read>, String>;
 }
 
-struct Http(ureq::Agent);
+/// Par HTTPS (le proxy du système compris).
+pub struct Http(ureq::Agent);
+
+impl Http {
+    pub fn new() -> Self {
+        Http(agent())
+    }
+}
+
+impl Default for Http {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Fetch for Http {
     fn get(&self, url: &str) -> Result<Box<dyn Read>, String> {
@@ -283,7 +348,7 @@ impl Fetch for Http {
 
 /// Un client qui passe par le proxy du système, et n'attend pas un serveur muet (une minute sans
 /// rien recevoir : coupé), sans limite de durée pour les grosses wheels.
-fn agent() -> ureq::Agent {
+pub fn agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     let proxy = ureq::Proxy::try_from_env().or_else(|| {
         let text = std::fs::read_to_string("/etc/environment").ok()?;
@@ -352,7 +417,7 @@ pub fn pick(w: Wheel, meta: &Value) -> Result<Resolved, String> {
     Ok(Resolved { wheel: w, filename: f["filename"].as_str().unwrap_or_default().into(), url, size: f["size"].as_u64().unwrap_or(0), sha256 })
 }
 
-fn stopped(cancel: &AtomicBool) -> Result<(), String> {
+pub fn stopped(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::SeqCst) {
         Err(CANCELLED.into())
     } else {
@@ -362,7 +427,20 @@ fn stopped(cancel: &AtomicBool) -> Result<(), String> {
 
 /// Copie `from` vers `to` en calculant l'empreinte ; refuse une taille ou une empreinte autres
 /// que celles annoncées. `progress(octets de plus)`.
-pub fn save(mut from: impl Read, to: &Path, r: &Resolved, cancel: &AtomicBool, mut progress: impl FnMut(u64)) -> Result<(), String> {
+pub fn save(from: impl Read, to: &Path, r: &Resolved, cancel: &AtomicBool, progress: impl FnMut(u64)) -> Result<(), String> {
+    save_checked(from, to, &r.filename, r.size, &r.sha256, cancel, progress)
+}
+
+/// Copie `from` vers `to` : `size` octets (0 : inconnu) d'empreinte SHA-256 `sha256`, sinon refusé.
+pub fn save_checked(
+    mut from: impl Read,
+    to: &Path,
+    name: &str,
+    size: u64,
+    sha256: &str,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64),
+) -> Result<(), String> {
     let mut out = File::create(to).map_err(|e| format!("cannot write {}: {e}", to.display()))?;
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = vec![0u8; 256 * 1024];
@@ -374,18 +452,18 @@ pub fn save(mut from: impl Read, to: &Path, r: &Resolved, cancel: &AtomicBool, m
             break;
         }
         done += n as u64;
-        if r.size > 0 && done > r.size {
-            return Err(format!("{} is bigger than PyPI says", r.filename));
+        if size > 0 && done > size {
+            return Err(format!("{} is bigger than announced", name));
         }
         hash.update(&buf[..n]);
         out.write_all(&buf[..n]).map_err(|e| format!("cannot write {}: {e}", to.display()))?;
         progress(n as u64);
     }
-    if r.size > 0 && done != r.size {
-        return Err(format!("the download was cut: {} of {} bytes", done, r.size));
+    if size > 0 && done != size {
+        return Err(format!("the download was cut: {} of {} bytes", done, size));
     }
-    if crate::install::hex(hash.finish().as_ref()) != r.sha256 {
-        return Err(format!("{} does not match its PyPI fingerprint", r.filename));
+    if crate::install::hex(hash.finish().as_ref()) != sha256.to_lowercase() {
+        return Err(format!("{} does not match its fingerprint", name));
     }
     out.sync_all().map_err(|e| format!("cannot write {}: {e}", to.display()))
 }
@@ -439,7 +517,7 @@ pub fn install(src: &dyn Fetch, wheels: &[Wheel], root: &Path, cancel: &AtomicBo
     r
 }
 
-fn gb(b: u64) -> String {
+pub fn gb(b: u64) -> String {
     format!("{:.1} GB", b as f64 / 1e9)
 }
 

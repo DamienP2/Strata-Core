@@ -403,7 +403,7 @@ pub fn page(list: &[Lease], names: &HashMap<String, (String, String)>) -> Vec<Va
 // ---------- L'API des plugins ----------
 
 /// Le plugin qui appelle : depuis la machine, nommé par `X-Strata-App`, installé et actif.
-fn caller(s: &Shared, peer: SocketAddr, headers: &HeaderMap) -> ApiResult<String> {
+pub(crate) fn caller(s: &Shared, peer: SocketAddr, headers: &HeaderMap) -> ApiResult<String> {
     if !guard::this_machine(peer, headers) {
         return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
     }

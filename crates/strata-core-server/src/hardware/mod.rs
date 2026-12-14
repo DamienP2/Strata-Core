@@ -41,6 +41,7 @@ pub mod sap;
 pub mod st2110;
 pub mod st2110io;
 pub mod sync;
+pub mod trt_libs;
 
 use axum::{
     extract::{ConnectInfo, Path as UrlPath, State},

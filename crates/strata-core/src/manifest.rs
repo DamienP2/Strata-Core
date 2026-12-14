@@ -77,6 +77,14 @@
 //! id = "{channel}_onair"
 //! name = "À l'antenne"
 //! osc = "/livecut/state/{channel}/onair"
+//!
+//! [[ai]]              # facultatif : un besoin d'IA ; le Core en télécharge les modèles, elle les fait tourner
+//! id = "people.matte"
+//! name = "Découpe des personnes"
+//! models = ["modnet-yolox", "sam2.1-tiny", "maxine-aigs"]   # ceux du catalogue du Core qu'elle sait faire tourner
+//! default = "modnet-yolox"
+//! notify = "/strata/ai"   # facultatif : où le Core lui dit le modèle choisi (sinon /strata/changed)
+//! test = "/strata/ai/test" # facultatif : où le Core lui demande d'essayer un modèle
 //! ```
 //!
 //! `settings = "/strata/settings"` (avant les tables) : où elle décrit ses réglages propres, que le
@@ -161,6 +169,44 @@ pub struct AppManifest {
     /// qu'en coûte une, et la réserve qu'on lui donne ; absent : pas de ligne pour elle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<TestsDecl>,
+    /// Ses besoins d'IA (Réglages › Système › IA) : pour chacun, les modèles du catalogue du Core
+    /// qu'elle sait faire tourner ; le Core les télécharge et lui dit celui qui est choisi.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai: Vec<AiNeed>,
+}
+
+/// Un besoin d'IA (`[[ai]]`) : ce qu'elle fait d'un modèle, et ceux qu'elle sait faire tourner.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AiNeed {
+    /// Minuscules, chiffres, `.`, `-`, `_` (`people.matte`).
+    pub id: String,
+    /// Ce qu'il fait (« Découpe des personnes »).
+    pub name: String,
+    /// Les modèles du catalogue du Core qu'elle sait faire tourner (`modnet-yolox`), dans l'ordre montré.
+    pub models: Vec<String>,
+    /// Celui choisi tant qu'on n'a rien choisi ; vide : le premier.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub default: String,
+    /// Où le Core lui dit le modèle choisi (`POST`, le même objet que `ai.<id>` du runtime) ; absent :
+    /// `POST /strata/changed`, puis elle relit son runtime.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notify: Option<String>,
+    /// Où le Core lui demande d'essayer un modèle téléchargé (`POST`, même objet) : elle répond
+    /// `{"ms": 4.2}` (par image) ou `{"speed": 18}` (× le temps réel), ou `{"error": "…"}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
+}
+
+impl AiNeed {
+    /// Le modèle choisi tant qu'on n'a rien choisi.
+    pub fn default_model(&self) -> Option<&str> {
+        if !self.default.is_empty() {
+            Some(self.default.as_str())
+        } else {
+            self.models.first().map(String::as_str)
+        }
+    }
 }
 
 /// `[tests]` : les unités qu'elle sait faire tourner à la demande du Core.
@@ -674,6 +720,26 @@ impl AppManifest {
             }
         }
         let mut seen = std::collections::HashSet::new();
+        for n in &self.ai {
+            if !valid_key(&n.id, ".-_") || !seen.insert(n.id.as_str()) {
+                return Err(format!("[[ai]] ids are unique, lower-case letters, digits, . - _: {:?}", n.id));
+            }
+            if n.name.trim().is_empty() {
+                return Err(format!("[[ai]] {} needs a name", n.id));
+            }
+            if n.models.is_empty() || n.models.len() > 32 || n.models.iter().any(|m| !valid_key(m, ".-_")) {
+                return Err(format!("[[ai]] {}: models are 1 to 32 ids of the Core's catalogue", n.id));
+            }
+            if !n.default.is_empty() && !n.models.contains(&n.default) {
+                return Err(format!("[[ai]] {}: default is one of its models", n.id));
+            }
+            for (k, p) in [("notify", &n.notify), ("test", &n.test)] {
+                if p.as_deref().is_some_and(|p| !valid_path(p)) {
+                    return Err(format!("[[ai]] {}: {k} must be a path (/strata/ai)", n.id));
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
         for r in &self.rights {
             if !valid_key(&r.id, ".-_") || !seen.insert(r.id.as_str()) {
                 return Err(format!("[[rights]] ids are unique, lower-case letters, digits, . - _: {:?}", r.id));
@@ -740,6 +806,20 @@ core = ">=0.1, <1"
         assert_eq!((t.path.as_str(), t.units[0].id.as_str(), t.units[0].name.as_str()), ("/strata/test", "channel", "canal 1080p50"));
         assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"x\"\n"), "t").is_err());
         assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"/t\"\n[[tests.units]]\nid = \"A\"\nname = \"a\"\n"), "t").is_err());
+    }
+
+    #[test]
+    fn ai_needs_are_declared() {
+        let ai = "[[ai]]\nid = \"people.matte\"\nname = \"Découpe\"\nmodels = [\"modnet-yolox\", \"sam2.1-tiny\"]\ndefault = \"sam2.1-tiny\"\nnotify = \"/strata/ai\"\n";
+        let m = AppManifest::parse(&format!("{LIVECUT}{ai}"), "t").unwrap();
+        assert_eq!((m.ai[0].id.as_str(), m.ai[0].default_model(), m.ai[0].notify.as_deref()), ("people.matte", Some("sam2.1-tiny"), Some("/strata/ai")));
+        let first = AiNeed { models: vec!["a".into()], ..Default::default() };
+        assert_eq!(first.default_model(), Some("a"));
+        // Un défaut qui n'est pas l'un de ses modèles, aucun modèle, un chemin qui n'en est pas un.
+        assert!(AppManifest::parse(&format!("{LIVECUT}{}", ai.replace("default = \"sam2.1-tiny\"", "default = \"x\"")), "t").is_err());
+        assert!(AppManifest::parse(&format!("{LIVECUT}[[ai]]\nid = \"a\"\nname = \"A\"\nmodels = []\n"), "t").is_err());
+        assert!(AppManifest::parse(&format!("{LIVECUT}{}", ai.replace("/strata/ai", "ai")), "t").is_err());
+        assert!(AppManifest::parse(&format!("{LIVECUT}{ai}{ai}"), "t").is_err());
     }
 
     #[test]

@@ -46,6 +46,10 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^cannot reach (\S+): (.+)$/, 'Cannot reach {host}: {why}', ['host', 'why']],
   [/^(\S+) answered HTTP (\d+)$/, '{host} answered HTTP {code}', ['host', 'code']],
   [/^(\S+) does not match its PyPI fingerprint$/, '{file} does not match its PyPI fingerprint', ['file']],
+  [/^(\S+) does not match its fingerprint$/, '{file} does not match its fingerprint', ['file']],
+  // Les modèles d'IA
+  [/^(.+) is being downloaded$/, '{name} is being downloaded', ['name']],
+  [/^(.+) is in use: (.+)$/, '{name} is in use: {who}', ['name', 'who']],
   [/^(\S+) is damaged \((.+)\)$/, '{file} is damaged ({part})', ['file', 'part']],
   // Tests et répartition
   [/^the reserve of (.+) is full \((\d+) reserved\)$/, 'the reserve of {name} is full ({n} reserved)', ['~name', 'n']],

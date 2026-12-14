@@ -29,6 +29,7 @@ const SETTINGS: Record<string, () => string[]> = {
   https: () => [t('Server'), 'HTTPS'],
   serveurs: () => [t('Servers')],
   fonctions: () => [t('Features')],
+  ia: () => [t('AI')],
   'mises-a-jour': () => [t('Updates')],
   sauvegardes: () => [t('Backups')],
   stockage: () => [t('Storage')],

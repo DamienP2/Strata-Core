@@ -46,14 +46,14 @@ pub struct Launch {
 
 impl Launch {
     /// La même façon de lancer, à ce qui ne change qu'à l'antenne près : le nom du serveur,
-    /// l'adresse de l'appli (renommer le serveur, passer en HTTPS) et l'accélération GPU (installée
-    /// ou supprimée) ne relancent pas les applis en cours — elles les liront à leur prochain
+    /// l'adresse de l'appli (renommer le serveur, passer en HTTPS) et l'accélération GPU (ONNX
+    /// Runtime, TensorRT, installés ou supprimés) ne relancent pas les applis en cours — elles les liront à leur prochain
     /// démarrage (le bandeau propose de les relancer).
     pub fn same_run(&self, o: &Launch) -> bool {
         let stable = |l: &Launch| -> Vec<(String, String)> {
             l.env
                 .iter()
-                .filter(|(k, _)| !matches!(k.as_str(), "STRATA_SERVER_NAME" | "STRATA_APP_URL" | "STRATA_ONNXRUNTIME" | "LD_LIBRARY_PATH"))
+                .filter(|(k, _)| !matches!(k.as_str(), "STRATA_SERVER_NAME" | "STRATA_APP_URL" | "STRATA_ONNXRUNTIME" | "STRATA_TENSORRT" | "LD_LIBRARY_PATH"))
                 .cloned()
                 .collect()
         };

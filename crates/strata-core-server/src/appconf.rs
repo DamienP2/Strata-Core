@@ -582,6 +582,8 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         // Son contrôle et son API (`[control]`, `[api]` de sa fiche) : la clé, chaque protocole, les
         // périphériques qui lui sont donnés. Absent : elle n'en déclare pas.
         "control": crate::control::runtime(s, m),
+        // Ses besoins d'IA (`[[ai]]` de sa fiche) : le modèle choisi pour chacun, ses fichiers, sa carte.
+        "ai": crate::ai::runtime(&s.data_dir, m),
     })
 }
 
