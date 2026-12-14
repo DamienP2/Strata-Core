@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Réglages · IA</title>
+    <style>
+      /* Ce que la maquette ajoute au CSS du Core. */
+      .mq-plugin .core-tile-body { gap: 0; }
+      .mq-need { padding: 4px 16px 10px; }
+      .mq-need + .mq-need { border-top: 1px solid var(--line); }
+      .mq-need-h { margin: 10px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
+      .mq-models tbody tr { cursor: pointer; }
+      .mq-models tbody tr:hover td { background: var(--panel-2); }
+      .mq-models { table-layout: fixed; }
+      .mq-models th:nth-child(2), .mq-models th:nth-child(3) { width: 11%; }
+      .mq-models th:nth-child(4) { width: 15%; }
+      .mq-models th:nth-child(5) { width: 18%; }
+      .mq-models th:last-child { width: 150px; }
+      .mq-models td:nth-child(4) { padding-left: 24px; }
+      .mq-models th:nth-child(4) { padding-left: 24px; }
+      .mq-slot { display: inline-block; width: 62px; }
+      .mq-slot.icon { width: var(--hit-min); }
+      .mq-models td.r { color: var(--text-2); font-variant-numeric: tabular-nums; }
+      .mq-models tr.mq-dim td:nth-child(-n+4) { opacity: .45; }
+      .mq-acts { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; }
+      .mq-acts .st-badge { min-width: 62px; justify-content: center; height: 24px; }
+      .mq-acts .st-btn.small { min-width: 62px; justify-content: center; }
+      .mq-dl { display: inline-flex; align-items: center; gap: 8px; min-width: 150px; }
+      .mq-dl .core-progress { flex: 1; min-width: 80px; }
+      .mq-dl small { width: 34px; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+      .mq-rows { margin: -4px 0 8px; }
+      .mq-rows a { color: var(--text-2); }
+      .mq-test { display: block; width: 120px; }
+      .mq-keyf { margin-top: 6px; }
+      .mq-key { display: flex; gap: 6px; }
+      .mq-key input { flex: 1; min-width: 0; }
+      .core-sys-row.mq-off > span:first-child { opacity: .5; }
+      .mq-full { grid-column: 1 / -1; }
+      .st-modal .st-field input { width: 100%; box-sizing: border-box; }
+      .mq-access .st-switch { gap: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./ia.tsx"></script>
+  </body>
+</html>

@@ -9,7 +9,7 @@ import path from 'node:path';
 const here = path.dirname(new URL(import.meta.url).pathname);
 const web = path.resolve(here, '..', '..', 'web');
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'maquette-'));
-execFileSync('npx', ['vite', 'build', '--config', 'maquettes/vite.config.ts', '--logLevel', 'warn'], { cwd: web, stdio: 'inherit', env: { ...process.env, MAQUETTE_OUT: out } });
+execFileSync('npx', ['vite', 'build', '--config', 'maquettes/vite.config.ts', '--logLevel', 'warn'], { cwd: web, stdio: 'inherit', env: { ...process.env, MAQUETTE: 'source', MAQUETTE_OUT: out } });
 
 let html = fs.readFileSync(path.join(out, 'source.html'), 'utf8');
 const read = (ref) => fs.readFileSync(path.join(out, ref.replace(/^\.\//, '')), 'utf8');
