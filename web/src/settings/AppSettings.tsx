@@ -138,6 +138,8 @@ export interface SettingSection {
   description?: string;
   /** Une page de l'appli (un chemin chez elle), montrée telle quelle dans l'onglet. */
   page?: string;
+  /** La page règle aussi les entrées et les sorties de l'appli : pas d'onglet Flux. */
+  flows?: boolean;
   cards: SettingCard[];
 }
 export interface SettingsDoc {

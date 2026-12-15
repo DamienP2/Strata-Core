@@ -40,7 +40,9 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const apiOn = hasApi(m?.api);
   const control = useControl(app.id, ctl || apiOn);
   const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends);
-  const hasFlows = !!m && (!!m.inputs || !!m.outputs);
+  // Une page de l'appli qui règle ses entrées et ses sorties (`flows`) : pas d'onglet Flux.
+  const flowsPage = pages.find((x) => x.flows);
+  const hasFlows = !!m && (!!m.inputs || !!m.outputs) && !flowsPage;
   const to = (s: string) => {
     remember(`app.${app.id}`, s);
     navigate(`/reglages/applis/${app.id}${s ? `/${s}` : ''}`);
@@ -62,7 +64,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   useEffect(() => {
     if (section === 'acces' && view) to(hasStorage ? 'stockage' : '');
     // L'ancien onglet Sorties : Flux.
-    else if (section === 'outputs' && m) to(hasFlows ? 'flux' : '');
+    else if ((section === 'outputs' || (section === 'flux' && flowsPage)) && m) to(hasFlows ? 'flux' : (flowsPage?.id ?? ''));
     // L'ancien onglet API : dans Contrôle.
     else if (section === 'api' && m) to(ctl || apiOn ? 'controle' : '');
     // Une section de champs (l'ancien onglet) : ses cartes sont dans Réglages.

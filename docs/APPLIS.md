@@ -1353,6 +1353,13 @@ GET /api/destinations          (administrateur)
 PUT /api/destinations/feed     {"id": "<dest>", "source": "<flux>"}   ("" : coupée, libre)
 ```
 
+**Depuis sa page.** Le plugin peut aussi régler les sorties de ses canaux dans sa propre page de
+réglages (une section `page`) : `GET` et `PUT $STRATA_CORE_URL/api/apps/<id>/outputs`, depuis la
+machine avec `X-Strata-App: <id>` (ses canaux seulement), mêmes corps et mêmes réponses ; c'est
+à lui de vérifier que la personne est administrateur (`X-Strata-Admin`). Une section `page` avec
+`"flows": true` dit que sa page règle ses entrées et ses sorties : le Core ne montre plus l'onglet
+Flux de l'appli (Flux › Gestion des flux les montre toujours).
+
 `PUT …/outputs` donne au canal exactement ces sorties : une sortie libre lui est réservée (ou
 reprise, réservée à l'appli sans canal), une qui n'y est plus est libérée. Retirer une sortie dont
 l'appli **se sert** (elle l'a lancée, ou écrit son flux MXL : `used`) est refusé (409 `on air`)
@@ -1441,7 +1448,8 @@ et clés API n'y sont pas soumis.
 
 Une section avec `page` (un chemin chez l'appli, `"page": "/outputs?embed=1"`, `cards` vide) est un
 onglet qui montre cette page de l'appli telle quelle (un cadre) : pour un réglage que les champs ne
-savent pas dire (un schéma de câblage). La page s'enregistre elle-même.
+savent pas dire (un schéma de câblage). La page s'enregistre elle-même. Avec `"flows": true`, elle
+règle aussi les entrées et les sorties de l'appli : pas d'onglet Flux (voir « Ses sorties »).
 
 `PUT` reçoit `{"values": {"<key>": <valeur>, …}}` (seulement les champs changés) et renvoie le
 document à jour, ou une erreur `4xx` avec `{"error": "…"}` (montrée telle quelle). L'appli garde ses

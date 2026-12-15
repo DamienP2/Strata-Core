@@ -30,16 +30,17 @@ use std::{
 };
 
 use axum::{
-    extract::{Path as UrlPath, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Path as UrlPath, State},
+    http::{HeaderMap, StatusCode},
     routing, Json, Router,
 };
+use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
     api::{bad, blocking, require, ApiResult},
-    auth::CurrentUser,
+    auth::{CurrentUser, MaybeUser},
     hardware::{Direction, Essence, Function, HardwareConfig},
     state::{AppState, Shared},
     streams::StreamsConfig,
@@ -725,9 +726,29 @@ fn user_of(s: &AppState, d: &Dest, sources: &[crate::sources::Source]) -> Value 
     Value::Null
 }
 
-/// Réglages › le plugin › Flux : ses canaux, et toutes les sorties du serveur avec qui s'en sert.
-async fn plugin_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app): UrlPath<String>) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
+/// Un administrateur, ou le plugin lui-même depuis la machine (`X-Strata-App` : sa page de
+/// réglages, qui règle les sorties de ses canaux) ; rend le nom de qui change, pour le journal.
+fn outputs_caller(s: &Shared, peer: SocketAddr, headers: &HeaderMap, me: Option<crate::auth::User>, app: &str) -> ApiResult<String> {
+    if let Some(u) = me.filter(|u| u.admin) {
+        return Ok(u.username);
+    }
+    match crate::hardware::gpu_queue::caller(s, peer, headers) {
+        Ok(a) if a == app => Ok(format!("the plugin {app}")),
+        Ok(_) => Err((StatusCode::FORBIDDEN, "the outputs of another plugin".into())),
+        Err(e) => Err(e),
+    }
+}
+
+/// Réglages › le plugin › Flux (ou sa page, depuis la machine) : ses canaux, et toutes les sorties
+/// du serveur avec qui s'en sert.
+async fn plugin_outputs(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(me): MaybeUser,
+    UrlPath(app): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    outputs_caller(&s, peer, &headers, me, &app)?;
     let s2 = s.clone();
     blocking(move || {
         let a = s2.apps.get(&app).ok_or((StatusCode::NOT_FOUND, "no such plugin".to_string()))?;
@@ -775,15 +796,17 @@ async fn plugin_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
 
 async fn put_plugin_outputs(
     State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(me): MaybeUser,
     UrlPath(app): UrlPath<String>,
     Json(b): Json<ChannelBody>,
 ) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
+    let by = outputs_caller(&s, peer, &headers, me, &app)?;
     let s2 = s.clone();
     let (a2, what) = (app.clone(), format!("{:?} → {:?}", b.channel, b.outputs));
     blocking(move || set_channel(&s2, &a2, b)).await??;
-    tracing::info!("{app}: outputs of {what} (set by {})", me.username);
+    tracing::info!("{app}: outputs of {what} (set by {by})");
     crate::appconf::notify(&s, &app);
     s.revs.bump("outputs");
     Ok(Json(json!({ "ok": true })))
