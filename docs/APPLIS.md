@@ -1355,8 +1355,9 @@ PUT /api/destinations/feed     {"id": "<dest>", "source": "<flux>"}   ("" : coup
 
 **Depuis sa page.** Le plugin peut aussi régler les sorties de ses canaux dans sa propre page de
 réglages (une section `page`) : `GET` et `PUT $STRATA_CORE_URL/api/apps/<id>/outputs`, depuis la
-machine avec `X-Strata-App: <id>` (ses canaux seulement), mêmes corps et mêmes réponses ; c'est
-à lui de vérifier que la personne est administrateur (`X-Strata-Admin`). Une section `page` avec
+machine avec `X-Strata-App: <id>` (ses canaux seulement ; le plugin doit tourner), mêmes corps et
+mêmes réponses ; c'est à lui de vérifier que la personne est administrateur (`X-Strata-Admin`).
+Air : chaque player prend plusieurs sorties (`many`), une sortie ne va qu'à un player. Une section `page` avec
 `"flows": true` dit que sa page règle ses entrées et ses sorties : le Core ne montre plus l'onglet
 Flux de l'appli (Flux › Gestion des flux les montre toujours).
 

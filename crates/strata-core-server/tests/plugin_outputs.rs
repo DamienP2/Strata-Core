@@ -16,6 +16,8 @@ use tower::ServiceExt;
 struct Srv {
     dir: PathBuf,
     remote: Router,
+    /// Le même serveur, appelé depuis la machine.
+    local: Router,
     cookie: String,
 }
 
@@ -42,7 +44,8 @@ fn server() -> Srv {
     let cookie = format!("strata_session={}", s.auth.open_session(&admin.id));
     let app = strata_core_server::app(s, None);
     let far: SocketAddr = "10.0.0.50:50000".parse().unwrap();
-    Srv { remote: app.layer(MockConnectInfo(far)), dir, cookie }
+    let near: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+    Srv { remote: app.clone().layer(MockConnectInfo(far)), local: app.layer(MockConnectInfo(near)), dir, cookie }
 }
 
 async fn call(app: &Router, method: &str, path: &str, host: &str, cookie: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
@@ -111,4 +114,40 @@ async fn a_source_does_not_override_a_plugin_output() {
     std::fs::remove_dir_all(&app).unwrap();
     let (st, v) = call(&srv.remote, "PUT", &format!("/api/hardware/outputs/{quad}/2/source"), host, c, Some(src)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
+}
+
+/// Les sorties des canaux d'un plugin : un administrateur, ou le plugin lui-même depuis la machine
+/// (sa page de réglages, `X-Strata-App`) ; personne d'autre, ni un autre plugin, ni un plugin éteint.
+#[tokio::test]
+async fn the_outputs_of_a_plugin_are_for_an_admin_or_the_plugin_itself() {
+    let srv = server();
+    let host = "strata.test";
+    let app = srv.dir.join("apps/air");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        app.join("strata-app.toml"),
+        "id = \"air\"\nname = \"Air\"\nversion = \"0.5.34\"\nport = 8105\n\n[requires]\ncore = \">=0.1, <1\"\n\n[outputs]\nname = \"Sorties\"\nchannels = \"/strata/outputs\"\n",
+    )
+    .unwrap();
+    let (st, v) = call(&srv.remote, "GET", "/api/apps/air/outputs", host, Some(srv.cookie.as_str()), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["outputs"].is_array(), "{v}");
+    // D'ailleurs, sans session : refusé.
+    let (st, _) = call(&srv.remote, "GET", "/api/apps/air/outputs", host, None, None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = call(&srv.remote, "PUT", "/api/apps/air/outputs", host, None, Some(json!({"channel": "A", "outputs": []}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    // Depuis la machine : le plugin doit se nommer, et tourner.
+    let here = srv.local.clone();
+    let mine = |path: &str, app: Option<&str>| {
+        let mut req = Request::builder().method("GET").uri(path).header(header::HOST, "127.0.0.1:8443");
+        if let Some(a) = app {
+            req = req.header("x-strata-app", a);
+        }
+        req.body(Body::empty()).unwrap()
+    };
+    let res = here.clone().oneshot(mine("/api/apps/air/outputs", None)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "unnamed");
+    let res = here.clone().oneshot(mine("/api/apps/air/outputs", Some("air"))).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST, "not running");
 }
