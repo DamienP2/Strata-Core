@@ -241,32 +241,36 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
     .await?
 }
 
-fn jpeg(j: std::sync::Arc<Vec<u8>>) -> impl IntoResponse {
-    ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*j).clone())
-}
-
-/// L'aperçu d'un flux MXL du serveur.
-async fn mxl_preview(s: Shared, key: String, flow: String) -> ApiResult<impl IntoResponse> {
-    let j = blocking(move || {
+/// L'aperçu d'un flux MXL du serveur (une image, ou en direct).
+async fn mxl_preview(s: Shared, key: String, flow: String, live: bool) -> ApiResult<axum::response::Response> {
+    crate::hardware::preview::answer(live, move || {
         let mxl = mxl_of(&s).ok_or("no MXL")?;
         s.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None, last: None })
     })
-    .await?
-    .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    Ok(jpeg(j))
+    .await
 }
 
-async fn input_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<impl IntoResponse> {
+async fn input_preview(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
-    mxl_preview(s, format!("stream-in/{id}"), input_flow(&id)).await
+    mxl_preview(s, format!("stream-in/{id}"), input_flow(&id), q.on()).await
 }
 
-async fn output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<impl IntoResponse> {
+async fn output_preview(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
     let cfg = StreamsConfig::load(&s.data_dir);
     let o = cfg.outputs.iter().find(|o| o.id == id).ok_or((StatusCode::NOT_FOUND, "no such output".to_string()))?;
     let src = if o.source.trim().is_empty() { output_flow(&o.id) } else { o.source.clone() };
-    mxl_preview(s, format!("stream-out/{id}"), src).await
+    mxl_preview(s, format!("stream-out/{id}"), src, q.on()).await
 }
 
 // ---------- Lire une source avant de la créer ----------

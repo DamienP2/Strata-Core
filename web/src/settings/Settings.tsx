@@ -30,7 +30,6 @@ const NdiPage = lazy(() => hw().then((m) => ({ default: m.NdiPage })));
 // La page ST 2110 et celle de Dante (AES67) : à part.
 const st2110 = () => import('./hardware/St2110');
 const St2110Page = lazy(() => st2110().then((m) => ({ default: m.St2110Page })));
-const ConventionPage = lazy(() => import('./hardware/Convention').then((m) => ({ default: m.ConventionPage })));
 const PatternsPage = lazy(() => import('./Patterns').then((m) => ({ default: m.PatternsPage })));
 const NetworkPage = lazy(() => hw().then((m) => ({ default: m.NetworkPage })));
 const ClockPage = lazy(() => hw().then((m) => ({ default: m.ClockPage })));
@@ -92,7 +91,7 @@ export function Settings({ path }: { path: string }) {
   }, [flowKind, flowTab]);
   // /reglages/flux/gestion/<entrees|sorties>/<type> (et l'ancienne /reglages/flux/sorties) : les
   // types dont la fonction est en marche.
-  const manageKinds = (Object.keys(FLOW_OF) as ManageKind[]).filter((k) => kinds.includes(FLOW_OF[k]));
+  const manageKinds: ManageKind[] = ['all', ...(Object.keys(FLOW_OF) as (keyof typeof FLOW_OF)[]).filter((k) => kinds.includes(FLOW_OF[k]))];
   const managed = resolveManage(path, manageKinds, { side: recall('gestion', ''), in: recall('gestion.in', ''), out: recall('gestion.out', '') });
   // /reglages/journal/<onglet>
   const journalTab = JOURNAL_TABS.find((x) => path === `journal/${x}`) ?? null;
@@ -203,7 +202,6 @@ export function Settings({ path }: { path: string }) {
   else if (managed) page = <ManagePage side={managed.side} kind={managed.kind} allowed={manageKinds} />;
   // Les flux, par type : un onglet par sens (la mire : un seul générateur).
   else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
-  else if (flowKind === 'st2110' && flowTab === 'convention') page = <ConventionPage />;
   else if (flowKind === 'sdi' && (flowTab === 'in' || flowTab === 'out')) page = <SdiPage only={flowTab === 'in' ? 'inputs' : 'outputs'} />;
   else if (flowKind === 'ndi' && (flowTab === 'sources' || flowTab === 'destinations')) page = <NdiPage only={flowTab} />;
   else if (flowKind === 'ip' && (flowTab === 'sources' || flowTab === 'destinations')) page = <StreamsPage only={flowTab} />;

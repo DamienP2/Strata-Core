@@ -2710,4 +2710,7 @@ export const fr: Record<string, string> = {
   '{file} does not match its fingerprint': '{file} ne correspond pas à son empreinte',
   '{name} is being downloaded': '{name} est en cours de téléchargement',
   '{name} is in use: {who}': '{name} est utilisé : {who}',
+  // Flux : « Tous », les récepteurs 2110 sans interrupteur
+  'No flow': 'Aucun flux',
+  'a receiver follows its connection (NMOS or its addresses)': 'Un récepteur suit sa connexion (NMOS ou ses adresses)',
 };

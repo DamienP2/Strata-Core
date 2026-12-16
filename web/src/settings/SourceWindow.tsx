@@ -10,6 +10,7 @@ import { api } from '../api';
 import { friendly } from '../errors';
 import { BandState, SourceSw } from './FlowBand';
 import { NO_LIMITS, SourceLogo, refreshSources, shrink, useSource, type Limits } from './SourceIdentity';
+import { LivePreview } from './live';
 
 type Tone = 'ok' | 'warn' | 'bad';
 
@@ -175,7 +176,9 @@ export function SourceWindow({
     >
       <div className="core-fm">
         <div className="core-fm-left">
-          <div className="core-fm-media">{media}</div>
+          <div className="core-fm-media">
+            <LivePreview.Provider value>{media}</LivePreview.Provider>
+          </div>
           {info}
         </div>
         <div className="core-fm-right core-fm-set">

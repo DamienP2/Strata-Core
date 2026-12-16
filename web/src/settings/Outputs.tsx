@@ -11,13 +11,13 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
-import { Empty, confirmDialog, t, toast } from '@strata/ui';
+import { Empty, confirmDialog, openContextMenu, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
 import { useRevs } from '../resource';
 import { navigate } from '../router';
-import { PluginIcon, holderName, loadDests, useDestSources, useDests, useDestsLoaded, useDestsPoll, usePluginChannels, usePlugins, type DestInfo, type PluginChannel, type SourceChoice } from './hardware/Dest';
+import { KIND_LABEL, PluginIcon, holderName, loadDests, useDestSources, useDests, useDestsLoaded, useDestsPoll, usePluginChannels, usePlugins, type DestInfo, type PluginChannel, type SourceChoice } from './hardware/Dest';
 import { Preview } from './hardware/Inputs';
 import { useHardware } from './hardware/common';
 import { editHw, loadHw, saveHw, useHw, type HwConfig } from './hardware/store';
@@ -54,18 +54,33 @@ function removeDest(d: DestInfo): Promise<unknown> {
 }
 
 /** « Nouveau flux » d'un type de sortie : la fenêtre de création de sa page. */
-export function AddOutput({ kind }: { kind: DestInfo['kind'] }) {
+/** « Nouveau flux » d'un type ; depuis « Tous » (`all`), le type se choisit dans un menu. */
+export function AddOutput({ kind: tab }: { kind: DestInfo['kind'] | 'all' }) {
   const hw = useHardware();
   const [open, setOpen] = useState(false);
-  if (!MADE.includes(kind) || (kind !== 'stream' && !hw)) return null;
+  const [picked, setPicked] = useState<DestInfo['kind']>('2110');
+  const kind = tab === 'all' ? picked : tab;
+  if (tab !== 'all' && (!MADE.includes(kind) || (kind !== 'stream' && !hw))) return null;
   const close = () => {
     setOpen(false);
     void loadDests();
   };
+  const choose = (e: React.MouseEvent) =>
+    openContextMenu(
+      e,
+      MADE.filter((k) => k === 'stream' || hw).map((k) => ({
+        label: KIND_LABEL[k] ?? k,
+        onClick: () => {
+          setPicked(k);
+          setOpen(true);
+        },
+      })),
+    );
   return (
     <>
-      <button type="button" className="st-btn primary" onClick={() => setOpen(true)}>
+      <button type="button" className="st-btn primary" onClick={(e) => (tab === 'all' ? choose(e) : setOpen(true))}>
         <Plus size={14} /> {t('New flow')}
+        {tab === 'all' && <ChevronDown size={14} />}
       </button>
       <Suspense fallback={null}>
         {open && hw && kind === '2110' && <New2110 dir="output" draft={hw[1]} onClose={close} />}
@@ -192,7 +207,7 @@ export function SourceMenu({ label, free, picks, disabled, placeholder, classNam
 }
 
 /** Les sorties d'un type (`kind` : celui de `/api/destinations`). */
-export function OutputsList({ kind }: { kind: DestInfo['kind'] }) {
+export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
   useDestsPoll();
   const revs = useRevs(['outputs', 'apps', 'hardware', 'streams']);
   useEffect(() => {
@@ -203,7 +218,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] }) {
   const plugins = usePlugins();
   const channels = usePluginChannels();
   const sources = useDestSources();
-  const rows = dests.filter((d) => d.kind === kind);
+  const rows = dests.filter((d) => kind === 'all' || d.kind === kind);
   const nameOf = (id: string) => dests.find((d) => d.id === id)?.name ?? id;
 
   const after = async (p: Promise<unknown>) => {
@@ -318,6 +333,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] }) {
                         <div className="core-so-name">
                           <b>
                             {d.name}
+                            {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[d.kind] ?? d.kind}</span>}
                             {d.tag && <span className="core-so-tag">{d.tag}</span>}
                           </b>
                           {d.detail && <small>{d.detail}</small>}

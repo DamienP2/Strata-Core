@@ -10,6 +10,9 @@
 //!
 //! Une image faite sert à tous ceux qui regardent pendant une seconde : dix navigateurs ouverts
 //! coûtent autant qu'un. Un aperçu que personne n'a demandé depuis 5 s est fermé (`sweep`).
+//!
+//! **En direct** (`?live=1`, la fenêtre d'un flux) : la même adresse répond en MJPEG
+//! (`multipart/x-mixed-replace`), 25 images par seconde au plus, tant que la page la lit (`mjpeg`).
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -24,6 +27,8 @@ use super::{capture, st2110};
 pub const WIDTH: u32 = 480;
 /// Une image par seconde au plus.
 const EVERY: Duration = Duration::from_millis(900);
+/// En direct : une image toutes les 40 ms au plus.
+const LIVE: Duration = Duration::from_millis(40);
 /// Fermé quand personne ne l'a demandé depuis.
 const IDLE: Duration = Duration::from_secs(5);
 
@@ -44,6 +49,77 @@ impl Feed {
     pub fn share(path: PathBuf) -> Feed {
         Feed::Share { path, reader: None }
     }
+}
+
+thread_local! {
+    /// Une image demandée par un aperçu en direct (`fast`) : refaite plus souvent.
+    static FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Fait `f` (qui lit un aperçu) en direct : l'image est refaite toutes les 40 ms au plus.
+pub fn fast<T>(f: impl FnOnce() -> T) -> T {
+    FAST.set(true);
+    let r = f();
+    FAST.set(false);
+    r
+}
+
+/// L'aperçu en direct : `frame` (bloquant, une image) relu toutes les 40 ms et envoyé en MJPEG tant
+/// que la page le lit ; une image identique n'est pas renvoyée. Sans image depuis 10 s, il s'arrête.
+pub fn mjpeg<F>(frame: F) -> axum::response::Response
+where
+    F: Fn() -> Result<Arc<Vec<u8>>, String> + Send + Sync + 'static,
+{
+    use axum::{body::Body, http::header, response::IntoResponse};
+    let frame = Arc::new(frame);
+    let start: (Arc<F>, Option<Arc<Vec<u8>>>, Instant) = (frame, None, Instant::now());
+    let body = futures_util::stream::unfold(start, |(frame, last, mut seen)| async move {
+        loop {
+            let f = frame.clone();
+            match tokio::task::spawn_blocking(move || fast(|| f())).await.ok().and_then(Result::ok) {
+                Some(j) => {
+                    seen = Instant::now();
+                    if !last.as_ref().is_some_and(|l| Arc::ptr_eq(l, &j)) {
+                        let mut part = format!("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", j.len()).into_bytes();
+                        part.extend_from_slice(&j);
+                        part.extend_from_slice(b"\r\n");
+                        tokio::time::sleep(LIVE).await;
+                        return Some((Ok::<_, std::io::Error>(part), (frame, Some(j), seen)));
+                    }
+                }
+                None if seen.elapsed() > Duration::from_secs(10) => return None,
+                None => {}
+            }
+            tokio::time::sleep(LIVE).await;
+        }
+    });
+    ([(header::CONTENT_TYPE, "multipart/x-mixed-replace; boundary=frame"), (header::CACHE_CONTROL, "no-store")], Body::from_stream(body)).into_response()
+}
+
+/// `?live=1` : l'aperçu en direct (MJPEG) au lieu d'une image.
+#[derive(serde::Deserialize, Default)]
+pub struct LiveQuery {
+    #[serde(default)]
+    pub live: Option<String>,
+}
+
+impl LiveQuery {
+    pub fn on(&self) -> bool {
+        self.live.as_deref().is_some_and(|v| v != "0" && v != "false")
+    }
+}
+
+/// La réponse d'une adresse d'aperçu : une image (404 sans image), ou le MJPEG en direct.
+pub async fn answer<F>(live: bool, frame: F) -> crate::api::ApiResult<axum::response::Response>
+where
+    F: Fn() -> Result<Arc<Vec<u8>>, String> + Send + Sync + 'static,
+{
+    use axum::{http::header, response::IntoResponse};
+    if live {
+        return Ok(mjpeg(frame));
+    }
+    let j = crate::api::blocking(frame).await?.map_err(|e| (axum::http::StatusCode::NOT_FOUND, e))?;
+    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*j).clone()).into_response())
 }
 
 struct Entry {
@@ -69,7 +145,7 @@ impl Previews {
         let mut e = entry.lock().unwrap_or_else(|p| p.into_inner());
         e.asked = Instant::now();
         if let Some((at, jpeg)) = &e.made {
-            if at.elapsed() < EVERY {
+            if at.elapsed() < if FAST.get() { LIVE } else { EVERY } {
                 return Ok(jpeg.clone());
             }
         }

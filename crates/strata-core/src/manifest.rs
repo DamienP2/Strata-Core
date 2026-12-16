@@ -90,6 +90,9 @@
 //! `settings = "/strata/settings"` (avant les tables) : où elle décrit ses réglages propres, que le
 //! Core affiche dans ses réglages et lui renvoie.
 //!
+//! `convention = "/strata/convention"` (avant les tables) : où elle donne la convention d'adressage
+//! multicast ST 2110 qu'elle tient (Network) ; le Core la suit pour ses flux envoyés.
+//!
 //! Le contrat complet (variables d'environnement, en-têtes d'identité) : docs/APPLIS.md.
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
@@ -151,6 +154,10 @@ pub struct AppManifest {
     /// Ses entrées (un recorder, une caméra…) : chacune prend une source du Core.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<InputsDecl>,
+    /// Où elle donne la convention d'adressage multicast ST 2110 qu'elle tient (Network) :
+    /// `GET` → `{"convention": {…}}`. Le Core la suit pour ses flux envoyés (docs/APPLIS.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub convention: Option<String>,
     /// Ses droits, que le Core donne aux groupes et lui transmet (`X-Strata-Rights`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rights: Vec<RightDecl>,

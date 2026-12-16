@@ -2,7 +2,7 @@
 // (entrées et sorties SDI, flux ST 2110 vidéo). Une petite
 // image par seconde, demandée seulement quand la vignette est à l'écran et l'onglet visible : le
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Cable, Loader2 } from 'lucide-react';
 import { Badge, Empty, t } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
@@ -10,6 +10,7 @@ import { FlowLine, Plugins } from '../FlowCard';
 import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { friendly } from '../../errors';
+import { LivePreview } from '../live';
 import { switchHw, type HwConfig } from './store';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
 
@@ -115,10 +116,23 @@ export interface OutputStatus extends Sent {
 /** `wait` : la source n'est pas encore stable (elle part, ou sa lecture vient d'être relancée) — un
  * panneau le dit à la place de l'image, qui va et vient pendant ce temps. */
 export function Preview({ src, on, empty, wait, children }: { src: string; on: boolean; empty: string; wait?: string | null; children?: ReactNode }) {
+  const live = useContext(LivePreview);
   const box = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   const visible = usePageVisible();
   const [img, setImg] = useState<string | null>(null);
+  // En direct : un seul flux MJPEG, rouvert s'il s'arrête (source revenue, serveur relancé).
+  const [again, setAgain] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!live || !on || !seen || !visible) return;
+    setFailed(false);
+  }, [live, on, seen, visible, again]);
+  useEffect(() => {
+    if (!live || !failed) return;
+    const id = setTimeout(() => setAgain((n) => n + 1), 1000);
+    return () => clearTimeout(id);
+  }, [live, failed]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -128,7 +142,7 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
   }, []);
   useEffect(() => {
     if (!on) setImg(null);
-    if (!on || !seen || !visible) return;
+    if (live || !on || !seen || !visible) return;
     let gone = false;
     let n = 0;
     // La réponse attendue : une image en retard (d'une lecture précédente) est ignorée.
@@ -167,7 +181,9 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
         im.src = '';
       }
     };
-  }, [src, on, seen, visible]);
+  }, [src, on, seen, visible, live]);
+  const stream = live && on && seen && visible && !failed ? `${src}${src.includes('?') ? '&' : '?'}live=1&n=${again}` : null;
+  const shown = stream ?? (live ? null : img);
   return (
     <div className="core-input-pic" ref={box}>
       {wait ? (
@@ -175,12 +191,12 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
           <Loader2 size={18} className="st-spin" />
           {wait}
         </span>
-      ) : img ? (
-        <img src={img} alt="" />
+      ) : shown ? (
+        <img key={shown} src={shown} alt="" onError={() => live && setFailed(true)} />
       ) : (
         <span>{empty}</span>
       )}
-      {img && !wait && children}
+      {shown && !wait && children}
     </div>
   );
 }

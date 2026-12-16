@@ -1000,9 +1000,23 @@ impl HardwareConfig {
         cfg.ensure_ids();
         cfg.normalize_senders();
         cfg.adopt_convention();
+        cfg.normalize_receivers();
         convention::fill_numbers(&mut cfg);
         map.insert(path, (rev, cfg.clone()));
         cfg
+    }
+
+    /// Un récepteur n'a plus d'interrupteur : il reçoit dès qu'il a des adresses (branché à la main
+    /// ou par NMOS) et ne rejoint aucun groupe sans elles. Seul un contrôleur NMOS le débranche en
+    /// gardant ses adresses ; un récepteur coupé à la main d'avant (adresses gardées) est rebranché.
+    pub fn normalize_receivers(&mut self) {
+        for f in self.flows.iter_mut().filter(|f| f.direction == Direction::Input) {
+            if f.unset() {
+                f.enabled = false;
+            } else if !f.enabled && f.set_by != "nmos" {
+                f.enabled = true;
+            }
+        }
     }
 
     /// Chaque flux envoyé est une vidéo (2110-20 ou -22), deux sons (2110-30) et une ANC (2110-40),
@@ -1379,6 +1393,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/ndi/outputs/{id}/preview.jpg", get(ndi_output_preview))
         .route("/api/hardware/shared", get(shared))
         .route("/api/hardware/convention", get(convention_get).put(convention_put))
+        .route("/api/hardware/convention/changed", axum::routing::post(convention_changed))
         .route("/api/hardware/inputs", get(inputs))
         .route("/api/hardware/inputs/{card}/{n}/preview.jpg", get(preview))
         .route("/api/hardware/decklink/profile", axum::routing::post(decklink_profile))
@@ -1617,22 +1632,24 @@ fn published_mxl(mxl: &strata_mxl::Mxl, id: strata_mxl::Uuid) -> Value {
     json!({"sending": true, "mxlFlow": id.to_string(), "format": format, "appName": mxl.flow_label(id)})
 }
 
-fn jpeg_response(jpeg: std::sync::Arc<Vec<u8>>) -> impl IntoResponse {
-    ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*jpeg).clone())
-}
-
 /// L'image la plus récente d'une entrée, en petit (JPEG), une par seconde pour tous.
-async fn preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath((card, n)): UrlPath<(String, u32)>) -> ApiResult<impl IntoResponse> {
+async fn preview(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath((card, n)): UrlPath<(String, u32)>,
+    axum::extract::Query(q): axum::extract::Query<preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
-    let feed = match (s.captures.mxl_flow_of(&card, n).and_then(|f| f.parse().ok()), mxl_of(&s)) {
-        (Some(id), Some(mxl)) => Some(preview::Feed::Mxl { mxl, id, reader: None, last: None }),
-        _ => s.captures.share_of(&card, n).map(preview::Feed::share),
-    };
-    let feed = feed.ok_or((StatusCode::NOT_FOUND, "this input is not captured".to_string()))?;
-    let s2 = s.clone();
     let key = format!("in/{card}/{n}");
-    let jpeg = blocking(move || s2.previews.jpeg(&key, || feed)).await?.map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    Ok(jpeg_response(jpeg))
+    preview::answer(q.on(), move || {
+        let feed = match (s.captures.mxl_flow_of(&card, n).and_then(|f| f.parse().ok()), mxl_of(&s)) {
+            (Some(id), Some(mxl)) => Some(preview::Feed::Mxl { mxl, id, reader: None, last: None }),
+            _ => s.captures.share_of(&card, n).map(preview::Feed::share),
+        };
+        let feed = feed.ok_or("this input is not captured")?;
+        s.previews.jpeg(&key, || feed)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -1843,9 +1860,13 @@ async fn outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRe
     Ok(Json(v))
 }
 
-async fn output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath((card, n)): UrlPath<(String, u32)>) -> ApiResult<impl IntoResponse> {
+async fn output_preview(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath((card, n)): UrlPath<(String, u32)>,
+    axum::extract::Query(q): axum::extract::Query<preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
-    let s2 = s.clone();
     let flow = HardwareConfig::load(&s.data_dir)
         .cards
         .iter()
@@ -1853,15 +1874,13 @@ async fn output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
         .and_then(|c| c.connectors.get((n as usize).saturating_sub(1)))
         .map_or_else(|| format!("sdi-out/{card}/{n}"), |k| k.out_flow(&card, n as usize));
     let key = format!("out/{card}/{n}/{flow}");
-    let jpeg = blocking(move || {
-        s2.previews.jpeg(&key, || match mxl_of(&s2) {
+    preview::answer(q.on(), move || {
+        s.previews.jpeg(&key, || match mxl_of(&s) {
             Some(mxl) => preview::Feed::Mxl { mxl, id: crate::sources::flow_of(&flow), reader: None, last: None },
             None => preview::Feed::share(strata_share::sdi_out_path(&card, n)),
         })
     })
-    .await?
-    .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    Ok(jpeg_response(jpeg))
+    .await
 }
 
 /// Les pattes d'un flux reçu : le réseau rouge par le port média 1 (ou le port choisi), le bleu
@@ -2020,11 +2039,14 @@ async fn flow_levels(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> A
 }
 
 /// L'aperçu d'un flux vidéo : publié par l'appli qui l'envoie, ou reçu pendant qu'on le regarde.
-async fn flow_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<impl IntoResponse> {
+async fn flow_preview(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    axum::extract::Query(q): axum::extract::Query<preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
-    let s2 = s.clone();
-    let jpeg = blocking(move || flow_jpeg(&s2, &id)).await?.map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    Ok(jpeg_response(jpeg))
+    preview::answer(q.on(), move || flow_jpeg(&s, &id)).await
 }
 
 /// L'aperçu d'un flux ST 2110 vidéo (bloquant).
@@ -2216,16 +2238,20 @@ fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
         let old = before.flows.iter().find(|o| o.id == f.id && o.direction == Direction::Input);
         let same = old.is_some_and(|o| (o.red, o.blue, o.source, o.source_blue) == (f.red, f.blue, f.source, f.source_blue));
         match old {
+            // Mêmes adresses : connecté ou non comme avant (NMOS a pu le débrancher).
             Some(o) if same => {
                 f.set_by = o.set_by.clone();
                 f.set_at = o.set_at;
+                f.enabled = o.enabled;
             }
             _ if f.unset() => {
                 f.set_by.clear();
                 f.set_at = 0;
                 f.sender.clear();
             }
+            // Adresses données ici : branché à la main, donc reçu.
             _ => {
+                f.enabled = true;
                 f.set_by = user.to_string();
                 f.set_at = crate::logs::now_ms();
                 // Adresses changées à la main (pas d'un SDP importé) : l'émetteur n'est plus connu.
@@ -2360,6 +2386,10 @@ async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
         let mut cfg = HardwareConfig::load(&s2.data_dir);
         match kind.as_str() {
             "flow" => {
+                // Un récepteur suit sa connexion (NMOS, ou ses adresses) : pas d'interrupteur.
+                if cfg.flows.iter().any(|f| f.group_key() == id && f.direction == Direction::Input) {
+                    return Err(bad("a receiver follows its connection (NMOS or its addresses)"));
+                }
                 let mut found = false;
                 for f in cfg.flows.iter_mut().filter(|f| f.group_key() == id) {
                     f.enabled = on;
@@ -2506,13 +2536,14 @@ async fn ndi_sources(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
 }
 
 /// L'aperçu d'une source NDI (reçue pendant qu'on la regarde).
-async fn ndi_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(source): UrlPath<String>) -> ApiResult<impl IntoResponse> {
+async fn ndi_preview(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(source): UrlPath<String>,
+    axum::extract::Query(q): axum::extract::Query<preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
-    let s2 = s.clone();
-    let jpeg = blocking(move || s2.previews.jpeg(&format!("ndi/{source}"), || preview::Feed::Ndi(None, source.clone())))
-        .await?
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    Ok(jpeg_response(jpeg))
+    preview::answer(q.on(), move || s.previews.jpeg(&format!("ndi/{source}"), || preview::Feed::Ndi(None, source.clone()))).await
 }
 
 /// Les destinations NDI : réglages, état, et les flux du serveur qu'elles peuvent envoyer.
@@ -2556,19 +2587,21 @@ async fn ndi_outputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> A
 }
 
 /// L'aperçu de ce qui part en NDI (le flux MXL envoyé).
-async fn ndi_output_preview(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<impl IntoResponse> {
+async fn ndi_output_preview(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(id): UrlPath<String>,
+    axum::extract::Query(q): axum::extract::Query<preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
-    let s2 = s.clone();
-    let jpeg = blocking(move || {
-        let cfg = HardwareConfig::load(&s2.data_dir);
+    preview::answer(q.on(), move || {
+        let cfg = HardwareConfig::load(&s.data_dir);
         let o = cfg.ndi_outputs.iter().find(|o| o.id == id).ok_or("no such NDI destination")?;
-        let mxl = mxl_of(&s2).ok_or("no MXL")?;
+        let mxl = mxl_of(&s).ok_or("no MXL")?;
         let flow = o.flow();
-        s2.previews.jpeg(&format!("ndi-out/{id}"), || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None, last: None })
+        s.previews.jpeg(&format!("ndi-out/{id}"), || preview::Feed::Mxl { mxl, id: strata_mxl::flow_id(&flow), reader: None, last: None })
     })
-    .await?
-    .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    Ok(jpeg_response(jpeg))
+    .await
 }
 
 /// La convention multicast et les flux envoyés du Core (leurs adresses, celles saisies à la main) :
@@ -2591,9 +2624,28 @@ async fn convention_get(
             "secondBytes": cfg.convention.second_bytes(),
             "senders": convention::senders(&cfg),
             "revision": revision(&s2.data_dir),
+            // Le plugin qui la tient (son id) ; absent : le Core garde la sienne.
+            "from": convention::provider(&s2).map(|p| p.0),
         })
     })
     .await?;
+    Ok(Json(v))
+}
+
+/// Le plugin qui tient la convention (Network) l'a changée : relue chez lui aussitôt. Depuis la
+/// machine seulement (ou un administrateur).
+async fn convention_changed(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+) -> ApiResult<Json<Value>> {
+    if !(guard::this_machine(peer, &headers) || user.is_some_and(|u| u.admin)) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server and its administrators".into()));
+    }
+    convention::sync(&s).await;
+    let s2 = s.clone();
+    let v = blocking(move || json!({ "convention": HardwareConfig::load(&s2.data_dir).convention, "revision": revision(&s2.data_dir) })).await?;
     Ok(Json(v))
 }
 
@@ -2619,6 +2671,10 @@ async fn convention_put(
     Json(b): Json<ConventionBody>,
 ) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    // Tenue par un plugin (Network) : elle se change chez lui.
+    if let Some((_, name, _, _)) = convention::provider(&s) {
+        return Err((StatusCode::CONFLICT, format!("the multicast convention is set in {name}")));
+    }
     let issues = b.convention.issues();
     if !issues.is_empty() {
         return Err(bad(issues.join(", ")));

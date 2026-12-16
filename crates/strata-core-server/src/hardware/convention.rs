@@ -1,6 +1,9 @@
-//! La convention d'adressage multicast (Flux › 2110 › Convention), tenue par le Core : il en tire les
-//! adresses de ses flux envoyés, même sans Network, et les plugins la lisent
-//! (`GET /api/hardware/convention`, docs/APPLIS.md).
+//! La convention d'adressage multicast : le Core en tire les adresses de ses flux envoyés. Elle se
+//! règle dans le plugin qui la tient (Network, `convention` dans sa fiche) : le Core la lit chez lui
+//! (au lancement, toutes les 30 s, et aussitôt quand il le prévient :
+//! `POST /api/hardware/convention/changed`). Sans ce plugin, le Core garde la dernière suivie (la
+//! convention par défaut sur un serveur neuf). Les plugins la lisent (`GET /api/hardware/convention`,
+//! docs/APPLIS.md).
 //!
 //! Une adresse : `{préfixe}.{E}{R}.{ID}.{F}`.
 //! - E (dizaine du 2e octet) : l'essence (2 vidéo, 3 son, 4 données) ;
@@ -381,6 +384,85 @@ pub fn senders(cfg: &HardwareConfig) -> Vec<serde_json::Value> {
             })
         })
         .collect()
+}
+
+/// Le plugin qui tient la convention : actif, lancé, qui la déclare (`convention` dans sa fiche).
+/// (id, nom, port, chemin) ; plusieurs : le premier par id.
+pub fn provider(s: &crate::state::AppState) -> Option<(String, String, u16, String)> {
+    let running = s.supervisor.running();
+    let mut l: Vec<_> = s
+        .apps
+        .list()
+        .into_iter()
+        .filter(|a| a.active && a.compatible && (a.manifest.run.is_none() || running.contains(&a.manifest.id)))
+        .filter_map(|a| {
+            a.manifest.convention.clone().filter(|p| p.starts_with('/')).map(|p| (a.manifest.id.clone(), a.manifest.name.clone(), a.manifest.port, p))
+        })
+        .collect();
+    l.sort();
+    l.into_iter().next()
+}
+
+/// Lit la convention chez son plugin (3 s au plus).
+pub fn fetch(port: u16, path: &str) -> Result<Convention, String> {
+    #[derive(Deserialize)]
+    struct Body {
+        convention: Convention,
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(3))).http_status_as_error(false).build().into();
+    let mut res = agent.get(&format!("http://127.0.0.1:{port}{path}")).call().map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("HTTP {}", res.status().as_u16()));
+    }
+    let body = res.body_mut().with_config().limit(256 * 1024).read_to_vec().map_err(|e| e.to_string())?;
+    let c = serde_json::from_slice::<Body>(&body).map_err(|e| e.to_string())?.convention;
+    let issues = c.issues();
+    if !issues.is_empty() {
+        return Err(issues.join(", "));
+    }
+    Ok(c)
+}
+
+/// Suit la convention du plugin qui la tient : changée, les adresses des flux envoyés qui la
+/// suivaient prennent les nouvelles (celles saisies à la main restent). Vrai : quelque chose a changé.
+pub fn follow(s: &crate::state::AppState) -> Result<bool, String> {
+    let Some((_, _, port, path)) = provider(s) else { return Ok(false) };
+    let c = fetch(port, &path)?;
+    if super::HardwareConfig::load(&s.data_dir).convention == c {
+        return Ok(false);
+    }
+    let _w = super::write_lock();
+    let mut cfg = super::HardwareConfig::load(&s.data_dir);
+    if cfg.convention == c {
+        return Ok(false);
+    }
+    let moved = reassign(&mut cfg, &c, true);
+    let (cards, _, _) = super::decklink::detect();
+    cfg.check(&cards)?;
+    strata_core::files::write_json(&super::HardwareConfig::path(&s.data_dir), &cfg, false).map_err(|e| format!("cannot save the hardware settings: {e}"))?;
+    tracing::info!("multicast convention taken from its plugin ({} addresses moved)", moved.iter().map(|m| m.moved).sum::<usize>());
+    s.revs.bump("hardware");
+    Ok(true)
+}
+
+/// `follow`, puis les flux et NMOS remis à jour s'il a changé quelque chose.
+pub async fn sync(s: &crate::state::Shared) {
+    let s2 = s.clone();
+    let changed = tokio::task::spawn_blocking(move || {
+        let r = follow(&s2);
+        if let Err(e) = &r {
+            tracing::warn!("cannot read the multicast convention of its plugin: {e}");
+        }
+        if r == Ok(true) {
+            super::reconcile_inputs(&s2);
+        }
+        r == Ok(true)
+    })
+    .await
+    .unwrap_or(false);
+    if changed {
+        crate::nmos::apply(s).await;
+    }
 }
 
 #[cfg(test)]

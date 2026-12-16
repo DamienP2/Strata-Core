@@ -9,8 +9,7 @@
 //! garde-fou estime d'abord ce qu'elle coûtera), règle ses plafonds et suit ce que prend chacune.
 use axum::{
     extract::{ConnectInfo, Query, State},
-    http::{header, HeaderMap, StatusCode},
-    response::IntoResponse,
+    http::{HeaderMap, StatusCode},
     routing::{get, put},
     Json, Router,
 };
@@ -199,22 +198,20 @@ async fn preview(
     headers: HeaderMap,
     MaybeUser(user): MaybeUser,
     Query(q): Query<Pick>,
-) -> ApiResult<impl IntoResponse> {
+    Query(l): Query<crate::hardware::preview::LiveQuery>,
+) -> ApiResult<axum::response::Response> {
     let admin = user.is_some_and(|u| u.admin);
     allowed(peer, &headers, admin)?;
-    let s2 = s.clone();
-    let j = blocking(move || {
-        let src = pick(&s2, &headers, admin, &q.source).map_err(|e| e.1)?;
+    crate::hardware::preview::answer(l.on(), move || {
+        let src = pick(&s, &headers, admin, &q.source).map_err(|e| e.1)?;
         let video = src.video.clone().ok_or("no picture")?;
         if on_demand(&src.key) {
-            sources::keep_receiving(&s2, &src);
+            sources::keep_receiving(&s, &src);
         }
-        let mxl = crate::hardware::mxl_of(&s2).ok_or("no MXL")?;
-        s2.previews.jpeg(&format!("source/{}", src.key), || crate::hardware::preview::Feed::Mxl { mxl, id: sources::flow_of(&video), reader: None, last: None })
+        let mxl = crate::hardware::mxl_of(&s).ok_or("no MXL")?;
+        s.previews.jpeg(&format!("source/{}", src.key), || crate::hardware::preview::Feed::Mxl { mxl, id: sources::flow_of(&video), reader: None, last: None })
     })
-    .await?
-    .map_err(|e: String| (StatusCode::NOT_FOUND, e))?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*j).clone()))
+    .await
 }
 
 #[derive(Deserialize)]

@@ -325,6 +325,9 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
         let s = s.clone();
         tokio::spawn(async move {
             let mut tls_at = std::time::Instant::now();
+            // La convention multicast du plugin qui la tient : relue toutes les 30 s (et dès qu'il
+            // prévient), la première fois au premier tour.
+            let mut conv_at: Option<std::time::Instant> = None;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 // Chaque tâche à part : une panique dans l'une est notée, et le gardien continue
@@ -347,6 +350,11 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
                 // gardien.
                 let s2 = s.clone();
                 tokio::spawn(async move { updates::tick(&s2).await });
+                if conv_at.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
+                    conv_at = Some(std::time::Instant::now());
+                    let s2 = s.clone();
+                    step("convention", async move { hardware::convention::sync(&s2).await }).await;
+                }
                 // Le certificat fait par Strata : revu toutes les 12 h (à l'horloge, pas au compte
                 // des tours).
                 if tls_at.elapsed() >= std::time::Duration::from_secs(12 * 3600) {

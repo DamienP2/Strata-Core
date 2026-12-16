@@ -23,12 +23,12 @@ import { PageHero } from './PageHero';
 import { KIND_LABEL, PluginIcon, loadDests, useDests, useDestsPoll, type DestInfo } from './hardware/Dest';
 import { Preview } from './hardware/Inputs';
 import { AddOutput, OutputsList, SourceMenu, type Pick } from './Outputs';
-import { KINDS, destKindOf, kindOfDest, managePath, type ManageKind, type Side } from './manage';
+import { KINDS, destKindOf, kindOfDest, managePath, type FlowType, type ManageKind, type Side } from './manage';
 
 /** Une entrée du serveur, comme `/api/sources/inputs` la donne. */
 interface InputInfo {
   key: string;
-  kind: ManageKind;
+  kind: FlowType;
   label: string;
   name: string;
   /** L'émetteur (ST 2110), le nom d'origine quand elle a un libellé. */
@@ -57,7 +57,7 @@ interface InputsView {
   plugins: { id: string; name: string; icon: string }[];
 }
 
-const LABEL: Record<ManageKind, () => string> = { '2110': () => '2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mire: () => t('Test patterns') };
+const LABEL: Record<ManageKind, () => string> = { all: () => t('All'), '2110': () => '2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mire: () => t('Test patterns') };
 
 /** `allowed` : les types dont la fonction est en marche. */
 export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKind; allowed: ManageKind[] }) {
@@ -71,7 +71,7 @@ export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKi
   const kinds = (s: Side) => KINDS[s].filter((k) => allowed.includes(k));
   const inputs = (res.data?.inputs ?? []).filter((x) => allowed.includes(x.kind));
   const outputs = dests.filter((d) => allowed.includes(kindOfDest(d.kind)));
-  const count = (s: Side, k: ManageKind) => (s === 'in' ? inputs.filter((x) => x.kind === k).length : outputs.filter((d) => kindOfDest(d.kind) === k).length);
+  const count = (s: Side, k: ManageKind) => (s === 'in' ? inputs.filter((x) => k === 'all' || x.kind === k).length : outputs.filter((d) => k === 'all' || kindOfDest(d.kind) === k).length);
   return (
     <>
       <PageHero
@@ -83,12 +83,12 @@ export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKi
         ]}
         value={side}
         onTab={(v) => navigate(managePath(v as Side, kinds(v as Side).includes(kind) ? kind : kinds(v as Side)[0]))}
-        actions={side === 'out' ? <AddOutput kind={destKindOf(kind) as DestInfo['kind']} /> : undefined}
+        actions={side === 'out' ? <AddOutput kind={kind === 'all' ? 'all' : (destKindOf(kind) as DestInfo['kind'])} /> : undefined}
       />
       {side === 'out' ? (
-        <OutputsList kind={destKindOf(kind) as DestInfo['kind']} />
+        <OutputsList kind={kind === 'all' ? 'all' : (destKindOf(kind) as DestInfo['kind'])} />
       ) : (
-        res.data && <InputsTable rows={inputs.filter((x) => x.kind === kind)} view={res.data} dests={dests} onChanged={() => void res.reload().catch(() => {})} />
+        res.data && <InputsTable all={kind === 'all'} rows={inputs.filter((x) => kind === 'all' || x.kind === kind)} view={res.data} dests={dests} onChanged={() => void res.reload().catch(() => {})} />
       )}
       <nav className="core-bottom-tabs" aria-label={t('Type')}>
         {kinds(side).map((k) => (
@@ -122,7 +122,7 @@ function stateOf(i: InputInfo): { tone?: 'ok' | 'warn' | 'bad'; text: string } {
   }
 }
 
-function InputsTable({ rows, view, dests, onChanged }: { rows: InputInfo[]; view: InputsView; dests: DestInfo[]; onChanged: () => void }) {
+function InputsTable({ all, rows, view, dests, onChanged }: { all: boolean; rows: InputInfo[]; view: InputsView; dests: DestInfo[]; onChanged: () => void }) {
   const plugin = (id: string) => view.plugins.find((p) => p.id === id);
   const pluginName = (id: string) => plainName(plugin(id)?.name ?? id);
   // Les sorties libres (ni plugin ni source) qui prennent une image.
@@ -213,7 +213,10 @@ function InputsTable({ rows, view, dests, onChanged }: { rows: InputInfo[]; view
                   <td className="pic">{i.preview ? <Preview src={i.preview} on={i.state === 'ok' || i.state === 'on'} empty="" /> : <span className="core-so-nopic" />}</td>
                   <td>
                     <div className="core-so-name">
-                      <b>{i.label}</b>
+                      <b>
+                        {i.label}
+                        {all && <span className="core-so-tag">{LABEL[i.kind]()}</span>}
+                      </b>
                       {i.detail && <small>{i.detail}</small>}
                     </div>
                   </td>

@@ -210,9 +210,10 @@ Sans bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne
 
 ## La convention d'adressage multicast
 
-Le Core tient la convention d'adressage multicast des flux ST 2110 (*Réglages › Flux › 2110 ›
-Convention*) : il en tire les adresses de ses propres flux envoyés, même sans Network, et un plugin
-(Network) la lit au lieu d'avoir la sienne. Seul un administrateur la change, dans le Core.
+La convention d'adressage multicast des flux ST 2110 **se règle dans Network** (ses réglages) :
+le Core la suit et en tire les adresses de ses propres flux envoyés. Sans Network (pas installé,
+coupé ou qui ne répond pas), le Core garde la dernière convention suivie (celle par défaut sur un
+serveur neuf) : ses flux envoyés ne changent pas d'adresse.
 
 Une adresse : `{préfixe}.{E}{R}.{ID}.{F}`, et un port par norme.
 
@@ -264,9 +265,30 @@ GET $STRATA_CORE_URL/api/hardware/convention
   adresses) et `manual` (une adresse saisie à la main, hors de la convention).
 - **Changements** : la révision `hardware` (`/api/events`, `/api/health`) avance quand la
   convention ou les flux changent ; relire alors. `revision` est celle de `hardware.json`.
-- Le changement (`PUT /api/hardware/convention`, administrateur, depuis la page) réattribue aussitôt
-  les adresses des flux envoyés qui la suivaient ; les adresses saisies à la main restent si on le
-  choisit. Un plugin ne l'écrit pas.
+- `from` : l'id du plugin qui la tient (`"network"`) ; absent : le Core garde la sienne.
+
+### Tenir la convention (Network)
+
+Le plugin qui tient la convention le dit dans sa fiche, avant les tables :
+
+```toml
+convention = "/strata/convention"
+```
+
+- **Le Core la lit** chez lui, sur son port interne : `GET http://127.0.0.1:<port>/strata/convention`
+  → `{"convention": {…}}` (le même objet que `convention` ci-dessus : `prefix`, `e`, `r`, `ports`,
+  `ids`, `core`). Il la lit au premier tour de son gardien, puis toutes les 30 s, tant que le
+  plugin est actif et lancé. Une convention invalide (préfixe hors de 224 à 239, deux essences au
+  même E, port impair…) est ignorée et notée dans le journal du Core.
+- **Le plugin prévient** dès qu'elle change : `POST $STRATA_CORE_URL/api/hardware/convention/changed`
+  depuis la machine (sans corps) ; le Core la relit aussitôt et répond `{"convention", "revision"}`.
+- Quand elle change, le Core réattribue les adresses de ses flux envoyés qui la suivaient (celles
+  saisies à la main restent), les relance, met NMOS à jour et fait avancer la révision `hardware`.
+- `ids` : la plage où le plugin range les équipements ; `core` : l'ID des flux du Core (dans la
+  plage, réservé au Core par le plugin).
+- Plusieurs plugins la déclarent : le premier par id.
+- `PUT /api/hardware/convention` (administrateur) n'est permis que sans plugin qui la tient (409
+  sinon : « the multicast convention is set in <nom> ») ; le Core n'a plus de page pour elle.
 
 ## Les GPU : baux et file d'attente
 

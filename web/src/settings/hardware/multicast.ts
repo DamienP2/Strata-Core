@@ -1,4 +1,4 @@
-// La convention d'adressage multicast (Flux › 2110 › Convention), la même que le serveur
+// La convention d'adressage multicast, la même que le serveur (tenue par Network quand il est installé)
 // (crates/strata-core-server/src/hardware/convention.rs) : `{préfixe}.{E}{R}.{ID}.{F}`, un port par
 // norme. Les flux envoyés du Core en tirent leurs adresses (ID : celui du Core).
 import type { Flow } from './store';

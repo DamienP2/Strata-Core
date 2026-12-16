@@ -6,6 +6,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Dot, Modal, t } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
+import { LivePreview } from './live';
 
 type Tone = 'ok' | 'warn' | 'bad';
 
@@ -137,7 +138,9 @@ export function BandModal({ name, tone, state, sw, media, below, children, onClo
     >
       <div className="core-fm">
         <div className="core-fm-left">
-          <div className="core-fm-media">{media}</div>
+          <div className="core-fm-media">
+            <LivePreview.Provider value>{media}</LivePreview.Provider>
+          </div>
           {below}
         </div>
         <div className="core-fm-right">{children}</div>

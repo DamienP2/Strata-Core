@@ -372,6 +372,8 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
+/** Un onglet du bas : « Tous », ou un type. */
+type View = Tab | 'all';
 /** Les onglets du bas : un par type de flux (RTMPS avec RTMP, HTTP avec HTTPS). */
 type Tab = 'srt' | 'rtmp' | 'rtsp' | 'https' | 'youtube' | 'udp' | 'rtp' | 'rist' | 'hls' | 'html5';
 const SRC_TABS: [Tab, string][] = [
@@ -478,17 +480,22 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   const tab = only ?? tab0;
   const out = tab === 'destinations';
   // Le type ouvert en bas, gardé pour chaque sens.
-  const [inType, setInType] = useRememberedTab<Tab>('streams.sources.type', 'srt', SRC_TABS.map((x) => x[0]));
-  const [outType, setOutType] = useRememberedTab<Tab>('streams.destinations.type', 'srt', DST_TABS.map((x) => x[0]));
-  const type = out ? outType : inType;
+  // « Tous » en premier : tous les flux, de tous les types.
+  const [inType, setInType] = useRememberedTab<View>('streams.sources.type', 'all', ['all', ...SRC_TABS.map((x) => x[0])]);
+  const [outType, setOutType] = useRememberedTab<View>('streams.destinations.type', 'all', ['all', ...DST_TABS.map((x) => x[0])]);
+  const view = out ? outType : inType;
+  // Le type d'un nouveau flux : celui de l'onglet, ou choisi dans la fenêtre depuis « Tous ».
+  const [newType, setNewType] = useState<Tab>('srt');
+  const type: Tab = view === 'all' ? newType : view;
   const [adding, setAdding] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   useDestsPoll();
   if (!data) return null;
   const onOf = (o: Output) => pending[o.id] ?? o.enabled;
-  const inputs = data.inputs.filter((x) => tabOf(x.url) === inType);
-  const outputs = data.outputs.filter((o) => tabOf(o.url) === outType);
+  const inputs = data.inputs.filter((x) => inType === 'all' || tabOf(x.url) === inType);
+  const outputs = data.outputs.filter((o) => outType === 'all' || tabOf(o.url) === outType);
   const typeLabel = (out ? DST_TABS : SRC_TABS).find((x) => x[0] === type)?.[1] ?? '';
+  const noFlow = view === 'all' ? t('No flow') : t('No {type} flow', { type: typeLabel });
   const openIn = tab === 'sources' ? data.inputs.find((x) => x.id === opened) : undefined;
   const openOut = tab === 'destinations' ? data.outputs.find((x) => x.id === opened) : undefined;
 
@@ -531,7 +538,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   );
   const addTyped = (
     <button type="button" className="st-btn primary" onClick={() => setAdding(true)}>
-      <Plus size={14} /> {t('New {type} flow', { type: typeLabel })}
+      <Plus size={14} /> {view === 'all' ? t('New flow') : t('New {type} flow', { type: typeLabel })}
     </button>
   );
   const putIn = (v: Input) =>
@@ -584,7 +591,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
       {tab === 'sources' &&
         (inputs.length === 0 ? (
-          <Empty icon={Cast} text={t('No {type} flow', { type: typeLabel })} />
+          <Empty icon={Cast} text={noFlow} />
         ) : (
           <Bands>
             {inputs.map((x) => (
@@ -595,7 +602,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
       {tab === 'destinations' &&
         (outputs.length === 0 ? (
-          <Empty icon={Cast} text={t('No {type} flow', { type: typeLabel })} />
+          <Empty icon={Cast} text={noFlow} />
         ) : (
           <Bands>
             {outputs.map((o) => (
@@ -605,10 +612,10 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         ))}
 
       <nav className="core-bottom-tabs" aria-label={t('Type')}>
-        {(out ? DST_TABS : SRC_TABS).map(([k, label]) => (
-          <button key={k} type="button" className={type === k ? 'on' : undefined} aria-pressed={type === k} onClick={() => (out ? setOutType(k) : setInType(k))}>
+        {([['all', t('All')], ...(out ? DST_TABS : SRC_TABS)] as [View, string][]).map(([k, label]) => (
+          <button key={k} type="button" className={view === k ? 'on' : undefined} aria-pressed={view === k} onClick={() => (out ? setOutType(k) : setInType(k))}>
             {label}
-            <small>{(out ? data.outputs : data.inputs).filter((x) => tabOf(x.url) === k).length}</small>
+            <small>{(out ? data.outputs : data.inputs).filter((x) => k === 'all' || tabOf(x.url) === k).length}</small>
           </button>
         ))}
       </nav>
@@ -619,6 +626,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           label={typeLabel}
           data={data}
           busy={saving}
+          onType={view === 'all' ? setNewType : undefined}
           onClose={() => setAdding(false)}
           onInput={async (v) => {
             if (await putIn(v)) setAdding(false);
