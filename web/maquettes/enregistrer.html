@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core · Enregistrer</title>
+    <style>
+      /* Ce que la maquette ajoute au CSS du Core. */
+      .mq-bar { display: inline-flex; align-items: center; gap: 8px; }
+      .mq-bar .st-btn { min-height: 30px; padding: 4px 11px; font-size: 13px; }
+      .mq-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; background: rgba(0, 0, 0, .22); }
+      .st-dot.mq { width: 6px; height: 6px; background: var(--text-2); box-shadow: none; }
+      .core-ptabs .st-dot.mq { margin: 0 0 0 2px; vertical-align: 2px; }
+      .mq-mk { width: 6px; height: 6px; flex: none; border-radius: 50%; background: transparent; }
+      .mq-mk.on { background: var(--text-2); }
+      .st-field.mq-dirty > .st-field-label::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: var(--text-2); vertical-align: 1px; }
+      .mq-dirty input, .mq-dirty .st-dd-btn, .mq-dirty .st-segmented { border-color: var(--text-3); }
+      .mq-cell { display: flex; align-items: center; gap: 8px; margin-left: -14px; }
+      .mq-cell > :not(.mq-mk) { flex: 1; min-width: 0; }
+      .mq-card { padding: 14px 20px 6px; overflow-x: auto; }
+      .mq-tbl { min-width: 640px; }
+      .mq-tbl { table-layout: fixed; }
+      .mq-tbl input { width: 100%; box-sizing: border-box; }
+      .mq-tbl th:first-child { padding-left: 0; }
+      .mq-tbl :is(th, td):nth-child(1) { width: 30%; }
+      .mq-tbl :is(th, td):nth-child(2) { width: 18%; }
+      .mq-tbl :is(th, td):nth-child(3) { width: 22%; }
+      .mq-tbl th:nth-child(5) { width: 120px; }
+      .mq-dim { color: var(--text-2); }
+      .mq-tbl.mq-sto :is(th, td):nth-child(1), .mq-tbl.mq-sto :is(th, td):nth-child(2) { width: 26%; }
+      .mq-tbl.mq-sto :is(th, td):nth-child(3) { width: auto; }
+      .mq-tbl.mq-sto :is(th, td):nth-child(4) { width: 210px; padding-left: 32px; }
+      .mq-copy { align-items: end; }
+      .mq-copy > .st-btn, .mq-copy > .core-sys-state { justify-self: start; margin-bottom: 4px; }
+      .mq-run { min-width: 96px; justify-content: center; }
+      .mq-hsw { display: inline-flex; align-items: center; gap: 8px; }
+      .mq-hsw .st-switch { gap: 0; }
+      .mq-kind { display: inline-flex; align-items: center; gap: 8px; }
+      .st-modal:has(.mq-recap) { width: min(720px, 100%); }
+      .mq-count { margin-left: 6px; color: var(--text-3); font-weight: 500; }
+      .mq-recap { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+      .mq-line { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px; align-items: center; column-gap: 14px; padding: 9px 4px 9px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+      .mq-line.conflict { background: var(--panel-2); }
+      .mq-path { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; }
+      .mq-path svg { flex: none; opacity: .7; }
+      .mq-path b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+      .mq-vals { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--text-3); }
+      .mq-old { text-decoration: line-through; text-decoration-color: var(--text-3); }
+      .mq-new { color: var(--text); font-weight: 600; }
+      .mq-x { width: 30px; height: 30px; display: grid; place-items: center; }
+      .mq-sub { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 12px; color: var(--text-2); }
+      .mq-err { color: var(--warn); }
+      .mq-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--text-2); animation: mq-spin .8s linear infinite; }
+      @keyframes mq-spin { to { transform: rotate(360deg); } }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./enregistrer.tsx"></script>
+  </body>
+</html>
