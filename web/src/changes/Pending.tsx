@@ -39,8 +39,8 @@ export function PendingButtons({ apps }: { apps?: Record<string, string> }) {
           <button type="button" className="st-btn" onClick={() => void discard()}>
             <RotateCcw size={14} /> {t('Cancel')}
           </button>
-          <button type="button" className="st-btn primary" onClick={() => setOpen(true)}>
-            <Save size={14} /> {t('Save')} <span className="core-save-n">{n}</span>
+          <button type="button" className="st-btn core-save-go" onClick={() => setOpen(true)}>
+            <Save size={14} /> {t('Save')} ({n})
           </button>
         </span>
       )}

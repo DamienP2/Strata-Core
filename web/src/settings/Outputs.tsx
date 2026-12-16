@@ -11,7 +11,7 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, ArrowUpRight, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
-import { confirmDialog, openContextMenu, t, toast } from '@strata/ui';
+import { ChangeTag, confirmDialog, openContextMenu, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
@@ -22,6 +22,7 @@ import { Preview } from './hardware/Inputs';
 import { useHardware } from './hardware/common';
 import { editHw, loadHw, useHw, type HwConfig } from './hardware/store';
 import { usePendingStore, type Change } from '../changes/store';
+import type { Edit } from '../edits';
 import { NoFlow } from './FlowHead';
 
 // Les fenêtres de création, celles des pages de chaque type (chargées avec elles).
@@ -292,6 +293,19 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
     const group = d.id.replace(/^2110:/, '');
     return pending.some((c) => c.kind === 'hardware' && c.edits.some((e) => e.path[0] === 'flows' && e.path.length === 2 && e.value === undefined && typeof e.path[1] === 'object' && ((e.base as { group?: string; id?: string } | undefined)?.group || (e.base as { id?: string } | undefined)?.id) === group));
   };
+  /** Changée en attente (« Modifié ») : un de ses réglages. */
+  const touched = (d: DestInfo) => {
+    const ed = (kind: string) => pending.filter((c) => c.kind === kind && c.key === '').flatMap((c) => c.edits);
+    const at = (e: Edit, list: string, id: (x: string) => boolean) => e.path[0] === list && typeof e.path[1] === 'object' && id(e.path[1].id);
+    if (d.kind === 'stream') return ed('streams').some((e) => at(e, 'outputs', (x) => x === d.id));
+    if (d.kind === 'ndi') return ed('hardware').some((e) => at(e, 'ndiOutputs', (x) => `ndi:${x}` === d.id));
+    if (d.kind === 'sdi') {
+      const [card, n] = d.id.replace(/^sdi:/, '').split('/');
+      return ed('hardware').some((e) => e.path[0] === 'cards' && typeof e.path[1] === 'object' && e.path[1].id === card && (e.path.length < 4 || e.path[3] === Number(n) - 1));
+    }
+    const group = d.id.replace(/^2110:/, '');
+    return ed('hardware').some((e) => at(e, 'flows', (x) => x === group || x.startsWith(`${group}-`)));
+  };
   const cut = async (d: DestInfo) => {
     if (!(await confirmDialog({ title: t('Cut {name}?', { name: d.name }), confirm: t('Cut it'), danger: true }))) return;
     await route(d, '');
@@ -381,7 +395,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
               </thead>
               <tbody>
                 {rows.map((d) => (
-                  <tr key={d.id} className={[d.plugin ? 'lock' : '', gone(d) ? 'core-dirty core-gone' : fresh.has(d.id) ? 'core-dirty' : ''].filter(Boolean).join(' ') || undefined}>
+                  <tr key={d.id} className={[d.plugin ? 'lock' : '', gone(d) ? 'core-gone' : fresh.has(d.id) ? 'core-new' : ''].filter(Boolean).join(' ') || undefined}>
                     <td className="pic">{d.preview ? <Preview src={d.preview} on={d.sending} empty="" /> : <span className="core-so-nopic" />}</td>
                     <td>
                       <div className="core-so-name">
@@ -389,6 +403,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
                           {d.name}
                           {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[d.kind] ?? d.kind}</span>}
                           {d.tag && <span className="core-so-tag">{d.tag}</span>}
+                          {!gone(d) && (fresh.has(d.id) ? <ChangeTag kind="new" /> : touched(d) && <ChangeTag kind="changed" />)}
                         </b>
                         {d.detail && <small>{d.detail}</small>}
                       </div>

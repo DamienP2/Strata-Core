@@ -2,7 +2,8 @@
 // groupe choisi (son nom), les groupes de l'annuaire qui le remplissent et ses membres.
 import { useCallback, useContext, useMemo, useState } from 'react';
 import { Check, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, UsersRound, KeyRound } from 'lucide-react';
-import { Badge, Dot, Empty, Field, Modal, initial, t, tn, toast } from '@strata/ui';
+import { Badge, ChangeTag, Dot, Empty, Field, Modal, Was, initial, t, tn, toast } from '@strata/ui';
+import { RowTag } from '../changes/Marks';
 import { api, type PublicUser } from '../api';
 import { friendly } from '../errors';
 import { usePending, usePendingStore } from '../changes/store';
@@ -169,7 +170,7 @@ function GroupDetail({ group, users }: { group: GroupInfo; users: PublicUser[] }
   return (
     <>
       <Tile icon={<span className="ppl-av sm sq">{initial(group.name)}</span>} title={t('Group')}>
-        <Field label={t('Name')} className={d.changed('name') ? 'core-dirty' : undefined}>
+        <Field label={t('Name')} changed={d.mark('name').changed}>
           <input value={name} onChange={(e) => d.set({ name: e.target.value })} />
         </Field>
         <div className="ppl-foot">
@@ -184,6 +185,7 @@ function GroupDetail({ group, users }: { group: GroupInfo; users: PublicUser[] }
         span={2}
       >
         <TagInput className={d.changed('directory') ? 'core-dirty' : undefined} value={directory} onChange={(v) => d.set({ directory: v })} placeholder="/Realisateurs" />
+        {d.mark('directory').changed && <Was {...d.mark('directory').changed!} />}
       </Tile>
       <Tile
         icon={<UsersIcon size={15} />}
@@ -203,13 +205,14 @@ function GroupDetail({ group, users }: { group: GroupInfo; users: PublicUser[] }
         ) : (
           <div className="ppl-members">
             {members.map((u) => (
-              <div key={u.id} className={`ppl-member${u.disabled ? ' off' : ''}${base.members.includes(u.id) ? '' : ' core-dirty'}`}>
+              <div key={u.id} className={`ppl-member${u.disabled ? ' off' : ''}`}>
                 <span className="ppl-av">{initial(u.displayName)}</span>
                 <span className="ppl-txt">
                   <b>{u.displayName}</b>
                   <small className="st-mono">{u.username}</small>
                 </span>
                 <span className="ppl-badges">
+                  {!base.members.includes(u.id) && <ChangeTag kind="new" />}
                   {u.admin && <Badge>{t('Administrator')}</Badge>}
                   {u.disabled && (
                     <span className="ppl-state">
@@ -288,12 +291,13 @@ export function Groups() {
             <nav className="ppl-list" aria-label={t('Groups')}>
               {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nothing matches.')}</div>}
               {shown.map((g) => (
-                <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}${pending.some((c) => c.kind === 'group' && c.key === g.id) ? ' core-dirty' : ''}`} onClick={() => g.id !== group?.id && pick(g.id)} onKeyDown={(e) => e.key === 'Enter' && g.id !== group?.id && pick(g.id)}>
+                <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}`} onClick={() => g.id !== group?.id && pick(g.id)} onKeyDown={(e) => e.key === 'Enter' && g.id !== group?.id && pick(g.id)}>
                   <span className="ppl-av sq">{initial(g.name)}</span>
                   <span className="ppl-txt">
                     <b>{g.name}</b>
                     <small>{tn(g.members, '{n} member', '{n} members')}</small>
                   </span>
+                  <RowTag edits={pending.find((c) => c.kind === 'group' && c.key === g.id)?.edits} />
                   {g.directory.length > 0 && (
                     <span className="ppl-badges">
                       <Badge>{t('Directory')}</Badge>

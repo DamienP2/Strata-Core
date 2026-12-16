@@ -8,6 +8,7 @@ import { ImagePlus, X } from 'lucide-react';
 import { Dropdown, Field, FieldGrid, Modal, Segmented, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { usePending } from '../changes/store';
+import { differs } from '../changes/Marks';
 import { friendly } from '../errors';
 import { BandState, SourceSw, askDelete } from './FlowBand';
 import { NO_LIMITS, SourceLogo, shrink, sourcesKnown, useSource, type Limits } from './SourceIdentity';
@@ -139,6 +140,14 @@ export function SourceWindow({
   };
   const setL = (key: keyof Limits, v: string | number) => setLim((x) => (x ? { ...x, [key]: v } : x));
   const stream = capped === 'stream';
+  const LIM_TEXT: Record<keyof Limits, (v: unknown) => string> = {
+    decode: (v) => (v === 'gpu' ? 'GPU' : v === 'cpu' ? 'CPU' : t('Best')),
+    threads: (v) => (v ? String(v) : t('No limit')),
+    maxHeight: (v) => (v ? `${v} p` : t('As received')),
+    maxFps: (v) => (v ? String(v) : t('As received')),
+    bandwidth: (v) => (v === 'low' ? t('Reduced stream') : t('Full quality')),
+  };
+  const limChanged = (key: keyof Limits) => lim && lim0 ? differs<unknown>(lim[key], lim0[key], (v) => setL(key, v as string | number), LIM_TEXT[key]) : undefined;
   return (
     <Modal
       wide
@@ -181,10 +190,10 @@ export function SourceWindow({
         </div>
         <div className="core-fm-right core-fm-set">
           <FieldGrid two>
-            <Field label={t('Label')} className={meta.changed('label') ? 'core-dirty' : undefined}>
+            <Field label={t('Label')} changed={differs(label ?? '', saved?.label, setLabel, (v) => v || name)}>
               <input value={label ?? ''} maxLength={80} placeholder={name} onChange={(e) => setLabel(e.target.value)} />
             </Field>
-            <Field group label={t('Logo')} className={meta.changed('logo') ? 'core-dirty' : undefined}>
+            <Field group label={t('Logo')} changed={differs(logo ?? '', saved?.logo, setLogo)}>
               <div className="st-row core-src-logo-pick">
                 <SourceLogo s={{ label: shown, logo: logo ?? '' }} size={32} />
                 <label className="st-btn small">
@@ -206,7 +215,7 @@ export function SourceWindow({
               <h3 className="core-src-h">{t('Limits')}</h3>
               <FieldGrid two>
                 {stream && (
-                  <Field group label={t('Decoding')}>
+                  <Field group label={t('Decoding')} changed={limChanged('decode')}>
                     <Segmented<Limits['decode']>
                       value={lim.decode}
                       options={[
@@ -219,20 +228,20 @@ export function SourceWindow({
                   </Field>
                 )}
                 {stream && (
-                  <Field group label={t('Decoding threads')}>
+                  <Field group label={t('Decoding threads')} changed={limChanged('threads')}>
                     <Dropdown<string> value={String(lim.threads)} options={[0, 1, 2, 4, 8].map((n) => ({ value: String(n), label: n ? String(n) : t('No limit') }))} onChange={(v) => setL('threads', Number(v))} />
                   </Field>
                 )}
                 {stream && (
-                  <Field group label={t('Picture height at most')}>
+                  <Field group label={t('Picture height at most')} changed={limChanged('maxHeight')}>
                     <Dropdown<string> value={String(lim.maxHeight)} options={HEIGHTS.map((h) => ({ value: String(h), label: h ? `${h} p` : t('As received') }))} onChange={(v) => setL('maxHeight', Number(v))} />
                   </Field>
                 )}
-                <Field group label={t('Frames per second at most')}>
+                <Field group label={t('Frames per second at most')} changed={limChanged('maxFps')}>
                   <Dropdown<string> value={String(lim.maxFps)} options={RATES.map((r) => ({ value: String(r), label: r ? String(r) : t('As received') }))} onChange={(v) => setL('maxFps', Number(v))} />
                 </Field>
                 {!stream && (
-                  <Field group label={t('NDI bandwidth')}>
+                  <Field group label={t('NDI bandwidth')} changed={limChanged('bandwidth')}>
                     <Segmented<Limits['bandwidth']>
                       value={lim.bandwidth}
                       options={[

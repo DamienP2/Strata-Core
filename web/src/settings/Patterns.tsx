@@ -8,7 +8,7 @@ import { FlowHead, NoFlow } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
-import { touchedIds, usePending } from '../changes/store';
+import { freshIds, touchedIds, usePending } from '../changes/store';
 import { Preview } from './hardware/Inputs';
 import { Plugins } from './FlowCard';
 import { Band, Bands, Lane, withGone } from './FlowBand';
@@ -121,6 +121,7 @@ export function PatternsPage() {
     return { ...v, generators: d.view.generators.map((g) => ({ ...v.generators.find((x) => x.id === g.id), ...g })) };
   }, [res.data, d.view, server]);
   const changedIds = touchedIds(d.edits);
+  const newIds = freshIds(d.edits);
   const [editing, setEditing] = useState<Generator | null>(null);
   const saving = false;
   // Les interrupteurs en cours d'envoi : montrés tout de suite dans leur nouvel état.
@@ -177,7 +178,7 @@ export function PatternsPage() {
       ) : (
         <Bands>
           {rows.map(({ x: g, gone }) => (
-            <PatternBand key={g.id} g={g} dirty={changedIds.has(g.id)} gone={gone} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} onDelete={() => remove(g.id)} onRestore={() => restore(g.id)} />
+            <PatternBand key={g.id} g={g} dirty={changedIds.has(g.id)} fresh={newIds.has(g.id)} gone={gone} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} onDelete={() => remove(g.id)} onRestore={() => restore(g.id)} />
           ))}
         </Bands>
       )}
@@ -236,18 +237,20 @@ function genView(g: Gen, on: boolean) {
   return { st, state, pic, video, audio, error: on && st?.error ? friendly(st.error) : null };
 }
 
-function PatternBand({ g, dirty, gone, on, busy, onToggle, onOpen, onDelete, onRestore }: { g: Gen; dirty?: boolean; gone: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void; onDelete: () => void; onRestore: () => void }) {
+function PatternBand({ g, dirty, fresh, gone, on, busy, onToggle, onOpen, onDelete, onRestore }: { g: Gen; dirty?: boolean; fresh?: boolean; gone: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void; onDelete: () => void; onRestore: () => void }) {
   const v = genView(g, on);
   const s = useSource(`pattern/${g.id}`);
   return (
     <Band
       pic={v.pic}
+      src={`pattern/${g.id}`}
       name={<SourceName k={`pattern/${g.id}`} name={g.name} />}
       from={v.st?.format || g.format || undefined}
       tone={v.state.tone}
       state={v.state.text}
       use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
       dirty={dirty}
+      fresh={fresh}
       gone={gone}
       onDelete={onDelete}
       onRestore={onRestore}

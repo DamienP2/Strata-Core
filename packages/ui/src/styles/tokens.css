@@ -32,6 +32,11 @@
   /* Aplats vifs (identiques au sombre ; le clair fonce --pvw et --warn pour le texte) */
   --pvw-fill: #22c55e;
   --warn-fill: #f5a524;
+  /* Pas encore enregistré (et rien d'autre) : l'ambre. */
+  --unsaved: #f2b23a;
+  --unsaved-soft: rgba(242, 178, 58, 0.1);
+  --unsaved-fill: #f2b23a;
+  --on-unsaved: #1a1405;
   /* Texte de couleur (le sombre prend des teintes pâles) */
   --t-red: #ff8aa0;
   --t-green: #4ade80;
@@ -95,6 +100,10 @@
   --mask: #0d9488;
   --pvw-fill: #22c55e;
   --warn-fill: #f5a524;
+  --unsaved: #9a6208;
+  --unsaved-soft: rgba(242, 178, 58, 0.16);
+  --unsaved-fill: #f2b23a;
+  --on-unsaved: #1a1405;
   --t-red: #c8183f;
   --t-green: #15803d;
   --t-blue: #0369a1;

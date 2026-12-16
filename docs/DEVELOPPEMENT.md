@@ -112,9 +112,15 @@ Une règle pour toutes les pages des réglages du Core (pas celles des plugins, 
   personne (`GET/PUT /api/me/changes`, `crates/strata-core-server/src/changes.rs`) : ils survivent
   au rechargement et suivent dans un autre onglet, jusqu'à Enregistrer ou Annuler.
   - `web/src/changes/store.ts` : `usePending(kind, key, server, item)` dans une page donne la vue
-    (serveur + changements), `set`/`edit`, `changed(...chemin)` pour la marque discrète
-    (`core-dirty`, neutre) ; seuls les champs changés sont gardés (`edits.ts`, avec la valeur du
-    serveur au moment du changement), le reste suit le serveur.
+    (serveur + changements), `set`/`edit`, `changed(...chemin)`, et `mark(chemin)` : le `changed`
+    d'un `Field` (ou d'une `Row`) ; seuls les champs changés sont gardés (`edits.ts`, avec la valeur
+    du serveur au moment du changement, et la page où ils l'ont été), le reste suit le serveur.
+  - Les repères (maquette : docs/maquettes/reperes.html, « Combiné ») : l'ambre (`--unsaved`) ne
+    dit que « pas encore enregistré ». Un champ changé : fond ambre pâle, point ambre, « avant :
+    ~~valeur~~ » et ↺ qui ne remet que lui (`Field changed`, `Was` de @strata/ui) ; une carte ou une
+    ligne : « Modifié » ou « Nouveau » (`ChangeTag`, `RowTag`, `Band dirty/fresh` ; Nouveau : contour
+    gris en tirets) ; le menu, ses sections et les onglets : le nombre de changements de la page
+    (`pending` de `NavItem`, `NavSection`, des onglets ; `usePendingAt`) ; « Enregistrer (n) » ambre.
   - `web/src/changes/kinds.ts` : pour chaque réglage, comment relire son document et l'écrire, et
     son rang (`order` : le matériel et les flux avant le libellé de leur source, les groupes avant
     les comptes). Un nouveau réglage s'y ajoute ; le document lu doit être celui que la page donne à

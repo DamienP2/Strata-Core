@@ -53,6 +53,7 @@ const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default
 import { api } from '../api';
 import { useRevs } from '../resource';
 import { recall, remember } from '../remember';
+import { usePendingAt } from '../changes/store';
 
 /** `path` : ce qui suit /reglages/ (« serveur », « adresses », « https », « bibliotheque », « applis/livecut », « utilisateurs »…). */
 export function Settings({ path }: { path: string }) {
@@ -125,25 +126,28 @@ export function Settings({ path }: { path: string }) {
     const last = recall(`grp.${k}`, '');
     navigate(`/reglages/${groups[k].tabs.some((x) => x.path === last) ? last : groups[k].tabs[0].path}`);
   };
-  const item = (k: string, icon: typeof Waves, label: string, count?: number) => <NavItem icon={icon} label={label} on={group === k} onClick={() => goGroup(k)} count={count || undefined} />;
+  // Les changements pas encore enregistrés de chaque page (une pastille ambre), et de chaque section.
+  const at = usePendingAt();
+  const P = (...pages: string[]) => at(pages.map((x) => `/reglages/${x}`));
+  const item = (k: string, icon: typeof Waves, label: string, count?: number) => <NavItem icon={icon} label={label} on={group === k} onClick={() => goGroup(k)} count={count || undefined} pending={P(...groups[k].tabs.map((x) => x.path))} />;
   const nav = (
     <>
       <div>
         <NavItem icon={LayoutDashboard} label={t('Overview')} on={path === 'serveur'} onClick={() => navigate('/reglages/serveur')} />
       </div>
       <div>
-        <NavSection title={t('Production')} />
-        <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} />
-        <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate('/reglages/mos')} />
-        <NavItem icon={FileCog} label={t('Profiles')} on={path === 'profils' || path.startsWith('profils/')} onClick={() => navigate('/reglages/profils')} />
-        <NavItem icon={ServerCog} label={t('Storage servers')} on={path === 'serveurs-stockage'} onClick={() => navigate('/reglages/serveurs-stockage')} />
+        <NavSection title={t('Production')} pending={P('regies', 'mos', 'profils', 'serveurs-stockage')} />
+        <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} pending={P('regies')} />
+        <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate('/reglages/mos')} pending={P('mos')} />
+        <NavItem icon={FileCog} label={t('Profiles')} on={path === 'profils' || path.startsWith('profils/')} onClick={() => navigate('/reglages/profils')} pending={P('profils')} />
+        <NavItem icon={ServerCog} label={t('Storage servers')} on={path === 'serveurs-stockage'} onClick={() => navigate('/reglages/serveurs-stockage')} pending={P('serveurs-stockage')} />
       </div>
       <div>
-        <NavSection title={t('Flows')} />
+        <NavSection title={t('Flows')} pending={P('flux')} />
         {kinds.map((k) => (
-          <NavItem key={k} icon={FLOW_ICON[k]} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} />
+          <NavItem key={k} icon={FLOW_ICON[k]} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} pending={P(`flux/${k}`)} />
         ))}
-        <NavItem icon={ArrowLeftRight} label={t('Flow management')} on={path === 'flux/gestion' || path.startsWith('flux/gestion/')} onClick={() => navigate('/reglages/flux/gestion')} />
+        <NavItem icon={ArrowLeftRight} label={t('Flow management')} on={path === 'flux/gestion' || path.startsWith('flux/gestion/')} onClick={() => navigate('/reglages/flux/gestion')} pending={P('flux/gestion')} />
       </div>
       <div>
         <NavSection title={t('Plugins')} />
@@ -153,33 +157,33 @@ export function Settings({ path }: { path: string }) {
         ))}
       </div>
       <div>
-        <NavSection title={t('Hardware')} />
-        <NavItem icon={MonitorPlay} label={t('SDI cards')} on={path === 'sdi'} onClick={() => navigate('/reglages/sdi')} />
+        <NavSection title={t('Hardware')} pending={P('sdi', 'reseau', 'st2110', 'ndi', 'gpu', 'horloge')} />
+        <NavItem icon={MonitorPlay} label={t('SDI cards')} on={path === 'sdi'} onClick={() => navigate('/reglages/sdi')} pending={P('sdi')} />
         {item('network', Ethernet, t('Network'))}
-        <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} />
-        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} />
+        <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} pending={P('gpu')} />
+        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} pending={P('horloge')} />
       </div>
       <div>
-        <NavSection title={t('Monitoring')} />
+        <NavSection title={t('Monitoring')} pending={P('envoi-alertes', 'alertes', 'snmp')} />
         <NavItem icon={ScrollText} label={t('Journal')} on={path === 'journal' || path.startsWith('journal/')} onClick={() => navigate('/reglages/journal')} count={problems || undefined} />
-        <NavItem icon={BellRing} label={t('Alert sending')} on={path === 'envoi-alertes'} onClick={() => navigate('/reglages/envoi-alertes')} />
-        <NavItem icon={NetworkIcon} label="SNMP" on={path === 'snmp'} onClick={() => navigate('/reglages/snmp')} />
+        <NavItem icon={BellRing} label={t('Alert sending')} on={path === 'envoi-alertes'} onClick={() => navigate('/reglages/envoi-alertes')} pending={P('envoi-alertes', 'alertes')} />
+        <NavItem icon={NetworkIcon} label="SNMP" on={path === 'snmp'} onClick={() => navigate('/reglages/snmp')} pending={P('snmp')} />
       </div>
       <div>
-        <NavSection title={t('Access')} />
+        <NavSection title={t('Access')} pending={P('utilisateurs', 'groupes', 'annuaire')} />
         {item('people', UsersIcon, t('People'))}
-        <NavItem icon={KeyRound} label={t('Directory')} on={path === 'annuaire'} onClick={() => navigate('/reglages/annuaire')} />
+        <NavItem icon={KeyRound} label={t('Directory')} on={path === 'annuaire'} onClick={() => navigate('/reglages/annuaire')} pending={P('annuaire')} />
       </div>
       <div>
-        <NavSection title={t('System')} />
+        <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques')} />
         {item('server', Globe, t('Server'))}
         <NavItem icon={ServersIcon} label={t('Servers')} on={path === 'serveurs'} onClick={() => navigate('/reglages/serveurs')} />
         <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
         <NavItem icon={BrainCircuit} label={t('AI')} on={path === 'ia'} onClick={() => navigate('/reglages/ia')} />
         <NavItem icon={Gauge} label={t('Tests')} on={path === 'tests'} onClick={() => navigate('/reglages/tests')} />
-        <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending + pluginUpdates || undefined} />
-        <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} />
-        <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage' || path === 'disques'} onClick={() => navigate('/reglages/stockage')} />
+        <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending + pluginUpdates || undefined} pending={P('mises-a-jour')} />
+        <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} pending={P('sauvegardes')} />
+        <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage' || path === 'disques'} onClick={() => navigate('/reglages/stockage')} pending={P('stockage', 'disques')} />
       </div>
     </>
   );
@@ -242,7 +246,7 @@ export function Settings({ path }: { path: string }) {
 
   // Une entrée à onglets : ses onglets, que la page affiche sous son en-tête.
   const tabs = group
-    ? { tabs: groups[group].tabs.map((x) => ({ id: x.path, label: x.label, count: x.count })), value: path, onTab: (v: string) => navigate(`/reglages/${v}`), label: groups[group].title }
+    ? { tabs: groups[group].tabs.map((x) => ({ id: x.path, label: x.label, count: x.count, pending: P(x.path) })), value: path, onTab: (v: string) => navigate(`/reglages/${v}`), label: groups[group].title }
     : null;
   return (
     <SidePage nav={nav} className="core-settings">

@@ -11,7 +11,7 @@
 // par les révisions (`rooms`, `apps`, `servers`, `mos`).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Circle, Clapperboard, Laptop, Layers, Play, Plus, Radio, Trash2, X } from 'lucide-react';
-import { Empty, Modal, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
+import { ChangeTag, Empty, Modal, Was, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { useRevs } from '../resource';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -107,11 +107,23 @@ export function RoomsPage() {
     return !!a && !!b && a.apps.some((x) => x.id === app) !== b.apps.some((x) => x.id === app);
   };
   const newSeat = (room: string, st: string) => !seatOf(serverRoom(room), st);
-  const dirtyRoom = (r: RoomDoc) => {
+  /** Le nombre de changements d'une régie (son onglet) : nom, canaux, postes et leurs accès. */
+  const roomChanges = (r: RoomDoc) => {
     const was = serverRoom(r.id);
-    if (!was || was.name !== r.name) return true;
-    if ([...g.items.keys()].some((k) => changedItem(k) && (ownerOf(server, k)?.id === r.id || ownerOf(view, k)?.id === r.id))) return true;
-    return JSON.stringify(was.stations.map((x) => [x.id, x.apps.map((a) => a.id).sort()])) !== JSON.stringify(r.stations.map((x) => [x.id, x.apps.map((a) => a.id).sort()]));
+    if (!was) return 1;
+    let n = was.name !== r.name ? 1 : 0;
+    n += [...g.items.keys()].filter((k) => changedItem(k) && (ownerOf(server, k)?.id === r.id || ownerOf(view, k)?.id === r.id)).length;
+    const apps = (x?: { apps: { id: string }[] }) => new Set((x?.apps ?? []).map((a) => a.id));
+    for (const id of new Set([...was.stations, ...r.stations].map((x) => x.id))) {
+      const a = was.stations.find((x) => x.id === id);
+      const b = r.stations.find((x) => x.id === id);
+      if (!a || !b) n++;
+      else {
+        const [x, y] = [apps(a), apps(b)];
+        n += [...new Set([...x, ...y])].filter((k) => x.has(k) !== y.has(k)).length;
+      }
+    }
+    return n;
   };
 
   /** Change la régie `id` (en attente). */
@@ -282,7 +294,7 @@ export function RoomsPage() {
         {cur && (
           <div className="core-rg-act">
             <input
-              className={`core-rg-rename${serverRoom(cur.id)?.name !== cur.name ? ' core-dirty' : ''}`}
+              className={`core-rg-rename${serverRoom(cur.id) && serverRoom(cur.id)!.name !== cur.name ? ' core-dirty' : ''}`}
               aria-label={t('Name')}
               value={draft ?? cur.name}
               onChange={(e) => setDraft(e.target.value)}
@@ -296,6 +308,16 @@ export function RoomsPage() {
                 }
               }}
             />
+            {serverRoom(cur.id) && serverRoom(cur.id)!.name !== cur.name && (
+              <Was
+                old={serverRoom(cur.id)!.name}
+                revert={() => {
+                  const was = serverRoom(cur.id)!.name;
+                  setDraft(null);
+                  editRoom(cur.id, (r) => void (r.name = was));
+                }}
+              />
+            )}
             <button type="button" className="st-icon-btn" title={t('Delete')} aria-label={t('Delete')} onClick={() => void remove()}>
               <Trash2 size={15} />
             </button>
@@ -306,7 +328,7 @@ export function RoomsPage() {
         {list.map((r) => (
           <button key={r.id} type="button" role="tab" aria-selected={r === cur} className={r === cur ? 'on' : ''} onClick={() => setSel(r.id)}>
             {(r === cur && draft !== null ? draft : r.name) || '—'}
-            {dirtyRoom(r) && <span className="core-rg-mark" />}
+            {!!roomChanges(r) && <span className="st-pending">{roomChanges(r)}</span>}
           </button>
         ))}
         <button type="button" className="core-rg-add" title={t('New control room')} aria-label={t('New control room')} onClick={() => setCreating({ name: nextName(), items: [], seats: [] })}>
@@ -402,6 +424,7 @@ export function RoomsPage() {
           <Logo icon={meta.icon} size={34} big off={meta.off} />
           <div className="core-rg-band-t">
             <b>{meta.name}</b>
+            {items.some((i) => changedItem(i.key)) && <ChangeTag kind="changed" />}
             <span className="core-rg-cnt">
               <b>{n}</b>/{items.length}
             </span>
@@ -471,11 +494,12 @@ export function RoomsPage() {
               const x = stationOf(seat.id)!;
               const live = x.lastSeen != null && Date.now() - x.lastSeen < 120000;
               return (
-                <tr key={seat.id} className={newSeat(room, seat.id) ? 'core-dirty' : undefined} onContextMenu={(e) => stationMenu(e, x)}>
+                <tr key={seat.id} onContextMenu={(e) => stationMenu(e, x)}>
                   <td>
                     <span className="core-rg-name">
                       <span className={`core-room-dot${live ? ' on' : ''}`} />
                       {x.name}
+                      {newSeat(room, seat.id) && <ChangeTag kind="new" />}
                       {x.id === snap.here && (
                         <span className="core-rg-here" data-tip={t('This computer')} aria-label={t('This computer')}>
                           <Laptop size={13} />

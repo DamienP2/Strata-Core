@@ -7,6 +7,8 @@ export interface Edit {
   path: Path;
   base: unknown;
   value: unknown;
+  /** La page où il a été fait (`/reglages/…`) : son nombre dans le menu et les onglets. */
+  page?: string;
 }
 
 /** Égaux en valeur (l'ordre des clés ne compte pas). */
@@ -97,6 +99,24 @@ export function recordEdits(server: unknown, edits: Edit[], view: unknown, next:
   }
   return out;
 }
+
+/**
+ * Sans le changement d'un champ (`path`) : il revient à la valeur du serveur. Les changements de ses
+ * sous-champs partent aussi ; un changement qui l'englobe (tout un objet) y reprend la valeur du
+ * serveur, et part s'il redevient pareil.
+ */
+export function revertPath(server: unknown, edits: Edit[], path: Path): Edit[] {
+  return edits.flatMap((e) => {
+    if (isPrefix(path, e.path)) return [];
+    if (!isPrefix(e.path, path)) return [e];
+    const holder = { v: clone(e.value) };
+    setAt(holder, ['v', ...path.slice(e.path.length)], getAt(server, path));
+    return same(holder.v, e.base) ? [] : [{ ...e, value: holder.v }];
+  });
+}
+
+/** Le chemin `path` (ou un de ses sous-champs, ou ce qui l'englobe) est changé. */
+export const touches = (edits: Edit[], path: Path) => edits.some((e) => isPrefix(path, e.path) || isPrefix(e.path, path));
 
 /** Les changements faits ici sur des champs que le serveur a changés depuis (autrement). */
 export const conflictsOf = (server: unknown, edits: Edit[]) =>

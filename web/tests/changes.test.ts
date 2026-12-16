@@ -37,3 +37,32 @@ assert.equal(show(''), '—');
 assert.equal(show('data:image/png;base64,xx'), 'Image');
 assert.equal(show([{ id: 'a', name: 'A' }, 'b']), 'A, b');
 console.log('changes: ok');
+
+// ↺ sur un champ : seul ce champ revient à la valeur du serveur.
+{
+  const { revertPath } = await import('../src/edits.ts');
+  const base = { name: 'A', port: 1, flows: [{ id: 'f1', name: 'F1', red: '1' }] };
+  const v = structuredClone(base);
+  const n = structuredClone(v);
+  n.name = 'B';
+  n.port = 2;
+  n.flows[0].red = '9';
+  const es = recordEdits(base, [], v, n);
+  assert.equal(es.length, 3);
+  const r1 = revertPath(base, es, ['port']);
+  assert.equal(r1.length, 2);
+  assert.ok(!r1.some((e) => e.path[0] === 'port'));
+  assert.equal(applyEdits(base, r1).name, 'B');
+  // Un champ dans un objet d'une liste (par son id).
+  const r2 = revertPath(base, es, ['flows', { id: 'f1' }, 'red']);
+  assert.equal(applyEdits(base, r2).flows[0].red, '1');
+  assert.equal(r2.length, 2);
+  // Un changement qui l'englobe (un objet ajouté entier) : ce champ y reprend la valeur du serveur.
+  const whole = [{ path: ['flows', { id: 'f1' }], base: base.flows[0], value: { id: 'f1', name: 'X', red: '9' } }];
+  const r3 = revertPath(base, whole, ['flows', { id: 'f1' }, 'red']);
+  assert.equal(r3.length, 1);
+  assert.deepEqual(r3[0].value, { id: 'f1', name: 'X', red: '1' });
+  // Revenu pareil au serveur : plus de changement.
+  assert.equal(revertPath(base, r3, ['flows', { id: 'f1' }, 'name']).length, 0);
+}
+console.log('revert: ok');

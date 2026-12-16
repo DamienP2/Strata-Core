@@ -4,7 +4,8 @@
 import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, KeyRound, Search, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, UsersRound } from 'lucide-react';
-import { Badge, Dot, Empty, Field, FieldGrid, Modal, Switch, initial, promptDialog, t, tn, toast } from '@strata/ui';
+import { Badge, Dot, Empty, Field, FieldGrid, Modal, Switch, initial, promptDialog, t, tn, toast, type FieldChange } from '@strata/ui';
+import { ChLabel, RowTag } from '../changes/Marks';
 import { api, useApp, type PublicUser } from '../api';
 import { friendly } from '../errors';
 import { usePending, usePendingStore } from '../changes/store';
@@ -132,9 +133,9 @@ function NewUser({ groups, onClose, onCreated }: { groups: GroupInfo[]; onClose:
 }
 
 /** Une ligne d'une rubrique : le libellé, le réglage à droite (comme les profils et les droits). */
-const line = (label: ReactNode, control: ReactNode, key?: string) => (
-  <div key={key ?? String(label)} className="acc-line acc-ctl">
-    <span>{label}</span>
+const line = (label: ReactNode, control: ReactNode, key?: string, changed?: FieldChange) => (
+  <div key={key ?? String(label)} className={`acc-line acc-ctl${changed ? ' core-dirty' : ''}`}>
+    <ChLabel label={label} changed={changed} />
     <div>{control}</div>
   </div>
 );
@@ -161,6 +162,7 @@ function UserDetail({ user, self, groups }: { user: PublicUser; self: boolean; g
   const { displayName, admin, groups: mine, disabled } = d.view ?? base;
   const gone = !!d.view?.$delete;
   const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
+  const was = (k: string) => d.mark(k).changed;
   const setMine = (v: string[]) => d.set({ groups: [...v].sort() });
   const setDisabled = (v: boolean) => d.set({ disabled: v });
   const changePassword = async () => {
@@ -208,16 +210,16 @@ function UserDetail({ user, self, groups }: { user: PublicUser; self: boolean; g
       </header>
       <div className="acc-rubrics">
         {rubric(t('Account'), [
-          line(t('Display name'), <input className={mark('displayName')} value={displayName} aria-label={t('Display name')} onChange={(e) => d.set({ displayName: e.target.value })} />),
+          line(t('Display name'), <input value={displayName} aria-label={t('Display name')} onChange={(e) => d.set({ displayName: e.target.value })} />, undefined, was('displayName')),
           line(t('User name'), <span className="st-mono st-muted">{user.username}</span>),
           line(t('Sign-in'), <span className="core-prof-pill">{user.sso ? t('Directory') : t('Local')}</span>),
         ])}
         {rubric(t('Security'), [
           line(
             t('Administrator'),
-            <span className={mark('admin')}>
-              <Switch checked={admin} disabled={self} title={self ? t('You cannot take away your own admin rights') : undefined} onChange={(v) => d.set({ admin: v })} />
-            </span>,
+            <Switch checked={admin} disabled={self} title={self ? t('You cannot take away your own admin rights') : undefined} onChange={(v) => d.set({ admin: v })} />,
+            undefined,
+            was('admin'),
           ),
           !user.sso &&
             line(
@@ -232,9 +234,10 @@ function UserDetail({ user, self, groups }: { user: PublicUser; self: boolean; g
           groups.length ? (
             groups.map((g) => {
               const on = mine.includes(g.id);
+              const before = base.groups.includes(g.id);
               return (
-                <label key={g.id} className={`acc-line${base.groups.includes(g.id) !== on ? ' core-dirty' : ''}`} title={user.sso ? t('The groups of a directory account come from the directory, at each sign-in.') : undefined}>
-                  <span>{g.name}</span>
+                <label key={g.id} className={`acc-line${before !== on ? ' core-dirty' : ''}`} title={user.sso ? t('The groups of a directory account come from the directory, at each sign-in.') : undefined}>
+                  <ChLabel label={g.name} changed={before !== on ? { old: before ? t('Yes') : t('No'), revert: () => setMine(before ? [...mine, g.id] : mine.filter((x) => x !== g.id)) } : undefined} />
                   <Switch checked={on} disabled={user.sso} onChange={(v) => setMine(v ? [...mine, g.id] : mine.filter((x) => x !== g.id))} />
                 </label>
               );
@@ -266,7 +269,7 @@ export function Users() {
   // Les changements d'un compte attendent l'enregistrement : on passe d'un compte à l'autre sans les perdre.
   const pick = (id: string) => setSel(id);
   const pending = usePendingStore((s) => s.list);
-  const changedUser = (id: string) => pending.some((c) => c.kind === 'user' && c.key === id);
+  const changedUser = (id: string) => pending.find((c) => c.kind === 'user' && c.key === id)?.edits;
   const refresh = async () => {
     await Promise.all([res.reload().catch(() => {}), reloadGroups()]);
   };
@@ -297,7 +300,7 @@ export function Users() {
               key={u.id}
               role="button"
               tabIndex={0}
-              className={`acc-group${u.id === user?.id ? ' on' : ''}${u.disabled ? ' noacc' : ''}${changedUser(u.id) ? ' core-dirty' : ''}`}
+              className={`acc-group${u.id === user?.id ? ' on' : ''}${u.disabled ? ' noacc' : ''}`}
               onClick={() => u.id !== user?.id && pick(u.id)}
               onKeyDown={(e) => e.key === 'Enter' && u.id !== user?.id && pick(u.id)}
             >
@@ -306,6 +309,7 @@ export function Users() {
                 <b>{u.displayName}</b>
                 <small>{u.groupNames.join(' · ') || u.username}</small>
               </span>
+              <RowTag edits={changedUser(u.id)} />
               <span className="ppl-badges">
                 <UserBadges u={u} />
               </span>

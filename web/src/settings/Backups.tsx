@@ -252,7 +252,7 @@ function CopyCard({ saved, last, defaultFolder, reload, span }: { saved: CopySet
   const d = usePending<CopySettings>('backups.copy', '', saved);
   const c = d.view ?? saved;
   const setC = (v: CopySettings) => d.set(v);
-  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
+  const mark = (k: string) => d.mark(k).changed;
   const [copying, setCopying] = useState(false);
   const now = async () => {
     setCopying(true);
@@ -289,17 +289,17 @@ function CopyCard({ saved, last, defaultFolder, reload, span }: { saved: CopySet
         </div>
       ) : (
         <div className="core-sys-form core-sys-copy">
-          <Field label={t('Storage server')} group className={mark('target')}>
+          <Field label={t('Storage server')} group changed={mark('target')}>
             <Dropdown
               value={c.target}
               options={[{ value: '', label: t('No copy') }, ...(storage ?? []).map((s) => ({ value: s.id, label: `${s.name} · ${t(KIND_TAG[s.kind])}` }))]}
               onChange={(target) => setC({ ...c, target })}
             />
           </Field>
-          <Field label={t('Folder')} className={mark('folder')}>
+          <Field label={t('Folder')} changed={mark('folder')}>
             <input className="st-mono" value={c.folder} title={where} disabled={!c.target} placeholder={defaultFolder} onChange={(e) => setC({ ...c, folder: e.target.value })} />
           </Field>
-          <Field label={t('Kept')} className={mark('keep')}>
+          <Field label={t('Kept')} changed={mark('keep')}>
             <input
               className="st-mono"
               inputMode="numeric"

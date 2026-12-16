@@ -26,10 +26,11 @@ export function Page({ children, className, wide = true }: { children: ReactNode
 }
 
 /** Un titre de section de la liste de gauche, avec des actions à droite si besoin. */
-export function NavSection({ title, actions }: { title: string; actions?: ReactNode }) {
+export function NavSection({ title, actions, pending }: { title: string; actions?: ReactNode; pending?: number }) {
   return (
     <div className="st-side-section">
       <span className="st-grow">{title}</span>
+      {!!pending && <span className="st-pending">{pending}</span>}
       {actions}
     </div>
   );
@@ -43,9 +44,11 @@ export interface NavItemProps {
   /** Un point : `ok` (vert), `warn` (orange), `bad` (rouge). */
   status?: 'ok' | 'warn' | 'bad' | null;
   count?: number;
+  /** Les changements pas encore enregistrés de cette page (une pastille ambre). */
+  pending?: number;
 }
 
-export function NavItem({ icon: Icon, label, on, onClick, status, count }: NavItemProps) {
+export function NavItem({ icon: Icon, label, on, onClick, status, count, pending }: NavItemProps) {
   return (
     <div
       className={`st-side-item ${on ? 'on' : ''}`}
@@ -63,6 +66,7 @@ export function NavItem({ icon: Icon, label, on, onClick, status, count }: NavIt
       <Icon size={15} />
       <span className="st-grow">{label}</span>
       {count !== undefined && <span className="st-count">{count}</span>}
+      {!!pending && <span className="st-pending">{pending}</span>}
       {status && <span className={`st-dot ${status}`} />}
     </div>
   );
@@ -87,6 +91,8 @@ export interface SubTab<T extends string> {
   label: string;
   icon?: ReactNode;
   count?: number;
+  /** Les changements pas encore enregistrés (une pastille ambre). */
+  pending?: number;
 }
 
 /** Les pages d'une section, sous son titre ; `children` : les actions de la page ouverte. */
@@ -99,6 +105,7 @@ export function SubTabs<T extends string>({ items, value, onChange, children }: 
             {i.icon}
             <span>{i.label}</span>
             {i.count !== undefined && <span className="st-subtab-n">{i.count}</span>}
+            {!!i.pending && <span className="st-pending">{i.pending}</span>}
           </button>
         ))}
       </div>

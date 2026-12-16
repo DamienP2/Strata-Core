@@ -2,7 +2,7 @@
 // les cinq pages (store.ts) et enregistrés d'un coup.
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, Cable, Clock, EthernetPort, Gauge, ListChecks, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
-import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
+import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
 import { navigate } from '../../router';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
@@ -21,7 +21,7 @@ import { FlowHead } from '../FlowHead';
 import { printedOf } from './decklink';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
-import { cardOf, editCard, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Snapshot, type Card } from './store';
+import { cardOf, editCard, useConnDirty, useHwMark, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Snapshot, type Card } from './store';
 
 function Rescan() {
   const [busy, setBusy] = useState(false);
@@ -123,6 +123,7 @@ function PortBand({ d, i, k, printed, ins, outs, sources, onSel }: { d: Detected
   const o = input ? undefined : outs?.find((x) => x.card === d.id && x.connector === n);
   const cut = !input && !!k.off;
   const live = !!st && st.state === 'capturing' && st.signal !== false && st.frames > 0;
+  const dirty = useConnDirty(d.id, n);
   const fmt = input ? (st?.format ?? d.signalFormats?.[i] ?? null) : (o?.format ?? null);
   let tone: 'ok' | 'warn' | 'bad' | undefined;
   let state: string;
@@ -144,6 +145,7 @@ function PortBand({ d, i, k, printed, ins, outs, sources, onSel }: { d: Detected
   const readers = (st?.readers ?? []).map((r) => ({ id: r.app, name: r.name || r.app || t('a program') }));
   return (
     <Band
+      dirty={dirty}
       pic={pic}
       name={`SDI ${n}`}
       from={printed !== null && printed !== n ? t('n° {n}', { n: printed }) : undefined}
@@ -193,6 +195,9 @@ function RefText({ d, c, reference }: { d: DetectedCard; c: Card; reference: boo
   const r = usePoll<RefState>(reference ? `/api/hardware/sdi/${encodeURIComponent(d.id)}/reference` : null, 1000);
   const present = r?.locked === true;
   const kind = r?.kind === 'triLevel' ? 'Tri-level' : r?.kind === 'blackBurst' ? 'Black burst' : '';
+  const mk = useHwMark();
+  const lockWas = mk(['cards', { id: d.id }, 'genlock'], (v) => (v ? t('Locked to REF') : t('Internal clock')));
+  const offWas = mk(['cards', { id: d.id }, 'genlockOffset']);
   return (
     <div className="sd-ref">
       <div className="sd-ref-h">
@@ -225,6 +230,7 @@ function RefText({ d, c, reference }: { d: DetectedCard; c: Card; reference: boo
             ]}
             onChange={(v) => editCard(d, (x) => void (x.genlock = v === 'genlock'))}
           />
+          {lockWas && <Was {...lockWas} />}
         </span>
         {c.genlock && (
           <>
@@ -232,6 +238,7 @@ function RefText({ d, c, reference }: { d: DetectedCard; c: Card; reference: boo
             <span className="core-sdi-offset">
               <NumberField value={c.genlockOffset} min={-1485000} max={1485000} onChange={(v) => editCard(d, (x) => void (x.genlockOffset = Math.round(v)))} />
               <small className="st-muted">{t('pixels')}</small>
+              {offWas && <Was {...offWas} />}
             </span>
           </>
         )}
@@ -341,8 +348,8 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
       ) : (
         <SdiTabs cards={dl.cards} snap={snap} draft={draft} />
       ))}
-      {(!only || only === 'inputs') && <InputsCard cfg={snap.config} />}
-      {(!only || only === 'outputs') && <OutputsCard cfg={snap.config} />}
+      {(!only || only === 'inputs') && <InputsCard cfg={draft} />}
+      {(!only || only === 'outputs') && <OutputsCard cfg={draft} />}
       {only !== 'inputs' && only !== 'outputs' && absent.map((c) => (
         <Tile
           key={c.id}
@@ -491,6 +498,7 @@ function RolesCard({ nics, cfg }: { nics: Nic[]; cfg: HwConfig }) {
       if (v && k === 'media1' && m.media2 === v) m.media2 = '';
       if (v && k === 'media2' && m.media1 === v) m.media1 = '';
     });
+  const mk = useHwMark();
   return (
     <Tile icon={<NetIcon size={15} />} title={t('Roles of the ports')} span={4}>
       <div className="core-roles">
@@ -498,7 +506,7 @@ function RolesCard({ nics, cfg }: { nics: Nic[]; cfg: HwConfig }) {
           const nic = nics.find((x) => x.name === n[r.k]);
           return (
             <div key={r.k} className="core-role">
-              <Field label={r.label}>
+              <Field label={r.label} changed={mk(['network', r.k])}>
                 <Dropdown value={n[r.k] ?? ''} options={options(n[r.k] ?? '')} onChange={(v) => set(r.k, v)} />
               </Field>
               {!n[r.k] ? (
@@ -827,6 +835,7 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
   const redundant = r.mediaMode !== 'separate';
   const set = (k: keyof HwConfig['network'], v: string) => editHw((x) => void ((x.network as Record<string, string>)[k] = v));
   const io = r.mediaIo ?? 'off';
+  const mk = useHwMark();
   const port = (name: string) => {
     const nic = nics.find((x) => x.name === name);
     return (
@@ -851,7 +860,7 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
         <Field label={redundant ? t('Port 1 · red') : t('Port {n}', { n: 1 })}>{port(r.media1)}</Field>
         <Field label={redundant ? t('Port 2 · blue') : t('Port {n}', { n: 2 })}>{port(r.media2)}</Field>
       </div>
-      <Field label={t('Use of the two ports')} group>
+      <Field label={t('Use of the two ports')} group changed={mk(['network', 'mediaMode'], (v) => (v === 'separate' ? t('Two separate ports') : t('SMPTE 2022-7 (red + blue)')))}>
         <Segmented<'redundant' | 'separate'>
           className="core-seg-full"
           value={redundant ? 'redundant' : 'separate'}
@@ -862,7 +871,7 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
           ]}
         />
       </Field>
-      <Field label={t('Flows received and sent by the Core (MTL)')} group>
+      <Field label={t('Flows received and sent by the Core (MTL)')} group changed={mk(['network', 'mediaIo'], (v) => ({ kernel: t('Kernel'), afXdp: 'AF_XDP', dpdk: 'DPDK' })[String(v)] ?? t('No'))}>
         <Segmented<'off' | 'kernel' | 'afXdp' | 'dpdk'>
           className="core-seg-full"
           value={io}
@@ -877,10 +886,10 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
       </Field>
       {io === 'dpdk' && (
         <div className="core-fields">
-          <Field label={t('Address of port 1')}>
+          <Field label={t('Address of port 1')} changed={mk(['network', 'media1Address'])}>
             <input className="st-mono" value={r.media1Address ?? ''} placeholder="10.10.1.21/24" onChange={(e) => set('media1Address', e.target.value)} />
           </Field>
-          <Field label={t('Address of port 2')}>
+          <Field label={t('Address of port 2')} changed={mk(['network', 'media2Address'])}>
             <input className="st-mono" value={r.media2Address ?? ''} placeholder="10.20.1.21/24" onChange={(e) => set('media2Address', e.target.value)} />
           </Field>
         </div>
@@ -898,6 +907,7 @@ function NmosTile({ draft, opts, status, span = 2 }: { draft: HwConfig; opts: Dr
       fn(x.nmos);
     });
   const busy = useSwitching('nmos');
+  const mk = useHwMark();
   const state = !n.enabled ? undefined : status?.error ? <State tone="bad">{t('Error')}</State> : status?.running ? <State tone="ok">{t('Announced')}</State> : undefined;
   return (
     <Tile icon={<Cable size={15} />} title="NMOS (IS-04 · IS-05)" span={span} right={state}>
@@ -906,17 +916,17 @@ function NmosTile({ draft, opts, status, span = 2 }: { draft: HwConfig; opts: Dr
         <>
           {status?.error ? <p className="core-warn">{friendly(status.error)}</p> : status?.running && status.url ? <span className="st-mono st-muted">{status.url}</span> : null}
           <div className="core-nmos-row">
-            <Field label={t('Interface')} group>
+            <Field label={t('Interface')} group changed={mk(['nmos', 'interface'], (v) => String(v || t('Management interface')))}>
               <Dropdown value={n.interface} options={[{ value: '', label: t('Management interface') }, ...opts.filter((o) => o.value !== '')]} onChange={(v) => set((x) => void (x.interface = v))} />
             </Field>
-            <Field label={t('Port')}>
+            <Field label={t('Port')} changed={mk(['nmos', 'port'])}>
               <NumberField value={n.port} min={1} max={65535} onChange={(v) => set((x) => void (x.port = v))} />
             </Field>
           </div>
-          <Field label={t('Allowed controllers')}>
+          <Field label={t('Allowed controllers')} changed={mk(['nmos', 'allowed'])}>
             <TagInput value={n.allowed ?? []} onChange={(v) => set((x) => void (x.allowed = v))} placeholder="10.10.0.0/24" />
           </Field>
-          <Field label={t('Web pages allowed to connect')}>
+          <Field label={t('Web pages allowed to connect')} changed={mk(['nmos', 'origins'])}>
             <TagInput value={n.origins ?? []} onChange={(v) => set((x) => void (x.origins = v))} placeholder="http://10.10.0.5:8080" />
           </Field>
         </>

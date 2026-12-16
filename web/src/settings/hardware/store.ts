@@ -6,8 +6,9 @@ import { toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import type { Convention } from './multicast';
-import { applyEdits, pruneEdits, recordEdits, same, type Edit } from '../../edits';
-import { setEdits, usePendingStore } from '../../changes/store';
+import { applyEdits, pruneEdits, recordEdits, same, touches, type Edit, type Path } from '../../edits';
+import type { FieldChange } from '@strata/ui';
+import { markOf, setEdits, usePendingStore } from '../../changes/store';
 
 export type Port = 'in' | 'out' | 'both';
 export type Fn = 'unused' | 'input' | 'output';
@@ -322,6 +323,16 @@ export function editHw(fn: (d: HwConfig) => void) {
 
 /** Un objet d'une liste du matériel (`flows`, `ndiOutputs`) a un changement en attente. */
 export const changedIn = (edits: Edit[], list: string, id: string) => edits.some((e) => e.path[0] === list && typeof e.path[1] === 'object' && e.path[1].id === id);
+/** Les propriétés d'un champ du matériel (`changed` d'un `Field`) : changé, sa valeur d'avant, ↺. */
+export function useHwMark(): (path: Path, fmt?: (v: unknown) => string) => FieldChange | undefined {
+  const snap = useHw((x) => x.snap);
+  const edits = useHw((x) => x.edits);
+  return (path, fmt) => markOf('hardware', '', snap?.config, edits, path, fmt).changed;
+}
+/** Un connecteur SDI (`card`, n° `n`) a des changements en attente. */
+export const useConnDirty = (card: string, n: number) => useHw((x) => touches(x.edits, ['cards', { id: card }, 'connectors', n - 1]));
+/** Créé ici, pas encore enregistré. */
+export const freshIn = (edits: Edit[], list: string, id: string) => edits.some((e) => e.path.length === 2 && e.path[0] === list && typeof e.path[1] === 'object' && e.path[1].id === id && e.base === undefined && e.value !== undefined);
 
 /** Ce qu'un connecteur fait par défaut : ce que seul il sait faire, sinon rien. */
 export const defaultFn = (p: Port | undefined): Fn => (p === 'in' ? 'input' : p === 'out' ? 'output' : 'unused');

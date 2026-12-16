@@ -8,7 +8,7 @@
 // (Système › IA) ; le rôle « IA » réserve une carte aux modèles.
 import { useMemo, useState } from 'react';
 import { ArrowUp, Cast, Cpu, Download, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, Trash2, X, Zap } from 'lucide-react';
-import { Empty, Segmented, confirmDialog, formatBytes, locale, t, toast } from '@strata/ui';
+import { ChangeTag, Empty, Segmented, Was, confirmDialog, formatBytes, locale, t, toast, type FieldChange } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
@@ -196,7 +196,10 @@ function Who({ c }: { c: Consumer }) {
   );
 }
 
-function GpuCard({ g, role, dirty, jobs, onRole }: { g: GpuView; role: Role; dirty: boolean; jobs: number; onRole: (r: Role) => void }) {
+const ROLE_LABEL: Record<string, string> = { all: 'All work', encode: 'Encoding', decode: 'Decoding', ai: 'AI', off: 'Turned off' };
+const roleText = (v: unknown) => t(ROLE_LABEL[String(v)] ?? String(v));
+
+function GpuCard({ g, role, changed, jobs, onRole }: { g: GpuView; role: Role; changed?: FieldChange; jobs: number; onRole: (r: Role) => void }) {
   const u = g.usage;
   const h = g.history;
   const off = role === 'off';
@@ -217,11 +220,14 @@ function GpuCard({ g, role, dirty, jobs, onRole }: { g: GpuView; role: Role; dir
           <GpuIcon size={18} />
         </span>
         <div>
-          <h3>{g.name}</h3>
+          <h3>
+            {g.name} {changed && <ChangeTag kind="changed" />}
+          </h3>
           <small>{sub}</small>
+          {changed && <Was {...changed} />}
         </div>
         <span className="st-spacer" />
-        <select className={`st-input core-gpu-role${dirty ? ' core-dirty' : ''}`} value={role} aria-label={g.name} onChange={(e) => onRole(e.target.value as Role)}>
+        <select className={`st-input core-gpu-role${changed ? ' core-dirty' : ''}`} value={role} aria-label={g.name} onChange={(e) => onRole(e.target.value as Role)}>
           <option value="all">{t('All work')}</option>
           <option value="encode">{t('Encoding')}</option>
           <option value="decode">{t('Decoding')}</option>
@@ -612,6 +618,7 @@ function Queue({ data, reload, d }: { data: GpusData; reload: () => Promise<unkn
             }}
           />
           <b>{reserve} %</b>
+          {d.mark('reserve').changed && <Was {...d.mark('reserve', (v) => `${v} %`).changed!} />}
         </label>
         <label className={d.changed('perCard') ? 'core-dirty' : undefined}>
           {t('At once per card')}
@@ -627,6 +634,7 @@ function Queue({ data, reload, d }: { data: GpusData; reload: () => Promise<unkn
               d.set({ perCard: v });
             }}
           />
+          {d.mark('perCard').changed && <Was {...d.mark('perCard').changed!} />}
         </label>
       </div>
       <div className="core-gpq">
@@ -708,6 +716,7 @@ export function GpuPage() {
                   ]}
                   onChange={(m) => d.set({ mode: m })}
                 />
+                {d.mark('mode').changed && <Was {...d.mark('mode', (v) => (v === 'first' ? t('First card') : t('Balanced'))).changed!} />}
               </>
             )}
             <button type="button" className="st-btn" onClick={() => void res.reload().catch(() => {})}>
@@ -728,7 +737,7 @@ export function GpuPage() {
             key={g.pci}
             g={g}
             role={(d.view?.roles[g.pci] as Role | undefined) ?? g.role}
-            dirty={d.changed('roles', g.pci)}
+            changed={d.mark(['roles', g.pci], roleText).changed}
             jobs={jobs.filter((j) => j.state === 'running' && j.gpu === g.pci).length}
             onRole={(r) => d.edit((x) => (x.roles[g.pci] = r))}
           />
@@ -741,12 +750,17 @@ export function GpuPage() {
               ['cards', t('Cards'), gpus.length],
               ['queue', t('Queue'), jobs.length],
             ] as const
-          ).map(([id, label, n]) => (
-            <button key={id} type="button" className={tab === id ? 'on' : undefined} aria-pressed={tab === id} onClick={() => setTab(id)}>
-              {label}
-              <small>{n}</small>
-            </button>
-          ))}
+          ).map(([id, label, n]) => {
+            // Les changements en attente de l'onglet : la file (réserve, simultanés), les cartes (le reste).
+            const pend = d.edits.filter((e) => (e.path[0] === 'reserve' || e.path[0] === 'perCard') === (id === 'queue')).length;
+            return (
+              <button key={id} type="button" className={tab === id ? 'on' : undefined} aria-pressed={tab === id} onClick={() => setTab(id)}>
+                {label}
+                <small>{n}</small>
+                {!!pend && <span className="st-pending">{pend}</span>}
+              </button>
+            );
+          })}
         </nav>
       )}
     </>

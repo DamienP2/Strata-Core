@@ -16,7 +16,7 @@ import { SourceName, SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
-import { changedIn, editHw, switchHw, useHw, useSwitching, type NdiOutput } from './store';
+import { changedIn, editHw, freshIn, useHwMark, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
 import { refreshSources, setEnabled, useSources } from '../SourceIdentity';
 import { NewFlowModal, Row } from '../NewFlow';
@@ -167,6 +167,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                       <Band
                         key={o.id || o.name}
                         dirty={changedIn(useHw.getState().edits, 'ndiOutputs', o.id)}
+                        fresh={freshIn(useHw.getState().edits, 'ndiOutputs', o.id)}
                         gone={gone}
                         onDelete={() => removeOut(o.id)}
                         onRestore={() => restoreOut(o.id)}
@@ -345,6 +346,7 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
                   onDelete={on(r.full) ? () => remove(r.full) : undefined}
                   onRestore={() => dropChange('source', `ndi-in/${r.full}`)}
                   pic={v.pic}
+                  src={`ndi-in/${r.full}`}
                   name={<SourceName k={`ndi-in/${r.full}`} name={v.name} />}
                   from={v.machine || undefined}
                   tone={v.st.tone}
@@ -451,6 +453,7 @@ function OutputEditor({ value, taken, onClose, onSave }: { value: NdiOutput; tak
 
 /** Réseau › NDI : la bibliothèque NDI, puis le réseau NDI (interface, découverte, nom de machine). */
 function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
+  const mk = useHwMark();
   return (
     <Bento>
       <Tile icon={<Radio size={15} />} title={t('NDI library')} span={1}>
@@ -461,13 +464,13 @@ function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
       </Tile>
       <Tile icon={<NetIcon size={15} />} title={t('NDI network')} span={3}>
         <div className="core-fields">
-          <Field label={t('Interface')} group>
+          <Field label={t('Interface')} group changed={mk(['network', 'ndi'])}>
             <Dropdown value={draft.network.ndi} options={nicOptions(snap.nics)} onChange={(v) => editHw((x) => void (x.network.ndi = v))} />
           </Field>
-          <Field label={t('Discovery server')}>
+          <Field label={t('Discovery server')} changed={mk(['ndi', 'discovery'])}>
             <input className="st-mono" value={draft.ndi.discovery} placeholder="10.0.0.2" onChange={(e) => editHw((x) => void (x.ndi.discovery = e.target.value))} />
           </Field>
-          <Field label={t('Machine name')}>
+          <Field label={t('Machine name')} changed={mk(['ndi', 'machine'])}>
             <input value={draft.ndi.machine} placeholder={t('The computer’s')} onChange={(e) => editHw((x) => void (x.ndi.machine = e.target.value))} />
           </Field>
         </div>

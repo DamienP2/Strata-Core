@@ -11,7 +11,8 @@ import { useMounted, usePoll, useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { navigate } from '../../router';
 import { useHardware } from './common';
-import { editHw, type ApplyStep, type PtpSettings, type TcRate } from './store';
+import type { Path } from '../../edits';
+import { editHw, useHw, useHwMark, type ApplyStep, type PtpSettings, type TcRate } from './store';
 import { Bento, Tile } from '../Bento';
 import { KpiTile, Kv, State } from './bits';
 
@@ -586,8 +587,10 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
   const v4 = !linuxptp || Number(linuxptp.split('.')[0]) >= 4;
   const profile = profileOf(p);
   const set = (f: (x: PtpSettings) => void) => editHw((x) => void f(x.ptp));
-  const interval = (label: React.ReactNode, v: number, put: (x: PtpSettings, v: number) => void) => (
-    <Field label={label}>
+  const mk = useHwMark();
+  const ch = (k: keyof PtpSettings, opts?: { value: string; label: React.ReactNode }[]) => mk(['ptp', k], opts && ((v) => String(opts.find((o) => o.value === String(v))?.label ?? v)));
+  const interval = (label: React.ReactNode, v: number, put: (x: PtpSettings, v: number) => void, k: keyof PtpSettings) => (
+    <Field label={label} changed={ch(k, INTERVALS)}>
       <Dropdown value={String(v)} options={INTERVALS} onChange={(s) => set((x) => put(x, Number(s)))} />
     </Field>
   );
@@ -605,10 +608,10 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
         />
       </Field>
       <div className="core-clock-grid">
-        <Field label={t('Domain')} group>
+        <Field label={t('Domain')} group changed={ch('domain')}>
           <NumberField value={p.domain} min={0} max={127} onChange={(v) => set((x) => void (x.domain = Math.round(v)))} />
         </Field>
-        <Field label={t('PTP version')} group>
+        <Field label={t('PTP version')} group changed={ch('minorVersion')}>
           <Segmented<string>
             className="core-seg-full"
             value={String(p.minorVersion ?? 0)}
@@ -619,7 +622,7 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
             onChange={(v) => set((x) => void (x.minorVersion = Number(v)))}
           />
         </Field>
-        <Field label={t('Transport')} group>
+        <Field label={t('Transport')} group changed={ch('transport', [{ value: 'udpv4', label: 'UDP / IPv4' }, { value: 'l2', label: 'Ethernet (L2)' }])}>
           <Segmented<'udpv4' | 'l2'>
             className="core-seg-full"
             value={p.transport}
@@ -630,7 +633,7 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
             onChange={(v) => set((x) => void (x.transport = v))}
           />
         </Field>
-        <Field label={t('Delay measurement')} group>
+        <Field label={t('Delay measurement')} group changed={ch('delay', [{ value: 'e2e', label: t('End to end (E2E)') }, { value: 'p2p', label: t('Peer to peer (P2P)') }])}>
           <Segmented<'e2e' | 'p2p'>
             className="core-seg-full"
             value={p.delay}
@@ -641,7 +644,7 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
             onChange={(v) => set((x) => void (x.delay = v))}
           />
         </Field>
-        <Field label={t('Timestamping')} group>
+        <Field label={t('Timestamping')} group changed={ch('timestamping', [{ value: 'auto', label: t('Auto') }, { value: 'hardware', label: t('Network card') }, { value: 'software', label: t('System') }])}>
           <Segmented<PtpSettings['timestamping']>
             className="core-seg-full"
             value={p.timestamping}
@@ -653,13 +656,13 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
             onChange={(v) => set((x) => void (x.timestamping = v))}
           />
         </Field>
-        {interval(t('Announce interval'), p.logAnnounce, (x, v) => (x.logAnnounce = v))}
-        <Field label={t('Missed announces')} group>
+        {interval(t('Announce interval'), p.logAnnounce, (x, v) => (x.logAnnounce = v), 'logAnnounce')}
+        <Field label={t('Missed announces')} group changed={ch('announceTimeout')}>
           <NumberField value={p.announceTimeout} min={2} max={10} onChange={(v) => set((x) => void (x.announceTimeout = Math.round(v)))} />
         </Field>
-        {interval(t('Sync interval'), p.logSync, (x, v) => (x.logSync = v))}
-        {interval(t('Delay request interval'), p.logDelayReq, (x, v) => (x.logDelayReq = v))}
-        <Field label="TAI − UTC (s)" group>
+        {interval(t('Sync interval'), p.logSync, (x, v) => (x.logSync = v), 'logSync')}
+        {interval(t('Delay request interval'), p.logDelayReq, (x, v) => (x.logDelayReq = v), 'logDelayReq')}
+        <Field label="TAI − UTC (s)" group changed={ch('taiOffset')}>
           <NumberField value={p.taiOffset} min={0} max={100} onChange={(v) => set((x) => void (x.taiOffset = Math.round(v)))} />
         </Field>
       </div>
@@ -673,6 +676,10 @@ type Tab = 'ptp' | 'ntp' | 'ref' | 'timecode';
 
 export function ClockPage() {
   const hw = useHardware();
+  const mk = useHwMark();
+  const hwEdits = useHw((x) => x.edits);
+  /** Les changements en attente d'un onglet (d'après leur chemin). */
+  const pend = (f: (p: Path) => boolean) => hwEdits.filter((e) => f(e.path)).length;
   const [st, setSt] = useState<ClockStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useRememberedTab<Tab>('synchro', 'ptp', ['ptp', 'ntp', 'ref', 'timecode'] as const);
@@ -744,10 +751,10 @@ export function ClockPage() {
           </button>
         }
         tabs={[
-          { id: 'ptp', label: 'PTP' },
-          { id: 'ntp', label: t('NTP · server time') },
+          { id: 'ptp', label: 'PTP', pending: pend((p) => p[0] === 'ptp') },
+          { id: 'ntp', label: t('NTP · server time'), pending: pend((p) => p[0] === 'clock' && p[1] !== 'house') },
           { id: 'ref', label: t('Reference (REF)'), count: refChecks.length || undefined },
-          { id: 'timecode', label: t('Timecode') },
+          { id: 'timecode', label: t('Timecode'), pending: pend((p) => p[0] === 'clock' && p[1] === 'house') },
         ]}
         value={tab}
         onTab={(v: string) => setTab(v as Tab)}
@@ -858,7 +865,7 @@ export function ClockPage() {
         {tab === 'ntp' && (
           <Tile icon={<Settings2 size={15} />} title={t('Settings')} span={2}>
             <div className="core-clock-form">
-              <Field label={t('Source')} group>
+              <Field label={t('Source')} group changed={mk(['clock', 'source'], (v) => (v === 'ntp' ? t('NTP only') : t('PTP only')))}>
                 <Segmented<'ptp' | 'ntp'>
                   className="core-seg-full"
                   value={c.source}
@@ -869,7 +876,7 @@ export function ClockPage() {
                   onChange={(v) => editHw((x) => void (x.clock.source = v))}
                 />
               </Field>
-              <Field label={t('NTP servers')}>
+              <Field label={t('NTP servers')} changed={mk(['clock', 'ntpServers'])}>
                 <textarea rows={4} className="st-mono" value={c.ntpServers.join('\n')} placeholder="10.0.0.1" onChange={(e) => editHw((x) => void (x.clock.ntpServers = e.target.value.split('\n')))} />
               </Field>
             </div>
@@ -914,11 +921,11 @@ export function ClockPage() {
           <Tile icon={<Settings2 size={15} />} title={t('Timecode settings')} span={2}>
             <div className="core-clock-form">
               {internal && (
-                <Field label={t('Internal rate')} group>
+                <Field label={t('Internal rate')} group changed={mk(['clock', 'house', 'rate'], (v) => String(RATES.find((r) => r.value === v)?.label ?? v))}>
                   <Segmented<TcRate> className="core-seg-full" value={c.house.rate ?? '25'} options={RATES} onChange={(v) => editHw((x) => void (x.clock.house.rate = v))} />
                 </Field>
               )}
-              <Field label={t('Timecode time')} group>
+              <Field label={t('Timecode time')} group changed={mk(['clock', 'house', 'offset'], (v) => (v === 'utc' ? 'UTC' : v === 'fixed' ? t('Fixed offset') : t('Local time'))) ?? mk(['clock', 'house', 'fixedMinutes'])}>
                 <div className="core-service">
                   <Segmented<'local' | 'utc' | 'fixed'>
                     value={c.house.offset}
@@ -938,10 +945,10 @@ export function ClockPage() {
                 </div>
               </Field>
               <div className="core-clock-grid">
-                <Field label={t('Drop frame')} group>
+                <Field label={t('Drop frame')} group changed={mk(['clock', 'house', 'dropFrame'])}>
                   <Switch checked={c.house.dropFrame} onChange={(v) => editHw((x) => void (x.clock.house.dropFrame = v))} label={t('Drop frame (29.97 DF)')} />
                 </Field>
-                <Field label={t('Daily jam')}>
+                <Field label={t('Daily jam')} changed={mk(['clock', 'house', 'dailyJam'])}>
                   <input className="st-mono" value={c.house.dailyJam} placeholder="00:00" onChange={(e) => editHw((x) => void (x.clock.house.dailyJam = e.target.value))} />
                 </Field>
               </div>

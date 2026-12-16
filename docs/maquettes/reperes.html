@@ -1,0 +1,125 @@
+<title>Repères non enregistrés</title>
+<meta name="claude:search" content="Maquette légère comparant plusieurs façons de montrer les réglages modifiés mais pas encore enregistrés dans une interface d'administration sombre : point, fond teinté, ancienne valeur, pastilles sur les cartes. On bascule entre les propositions et on modifie des champs pour voir le repère.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root{color-scheme:dark;--bg:#0f1115;--panel:#171a20;--line:#2a2e36;--ink:#e7e9ee;--mute:#8d94a1;--amb:#f2b23a;--ambbg:rgba(242,178,58,.10);--ok:#3ccf7a;--acc:#7c8cff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.top{display:flex;align-items:center;gap:12px;padding:10px max(3vw,16px);border-bottom:1px solid var(--line);background:#12151a;flex-wrap:wrap}
+.top b{font-size:15px}
+.sp{flex:1}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{background:none;border:0;color:var(--mute);padding:8px 12px;font:inherit;cursor:pointer;min-height:36px}
+.seg button.on{background:#232733;color:var(--ink)}
+.btn{border:1px solid var(--line);background:#1c2027;color:var(--ink);border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer;min-height:36px}
+.btn.save.pend{background:var(--amb);color:#1a1405;border-color:var(--amb);font-weight:600}
+.btn:disabled{opacity:.4;cursor:default}
+.wrap{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:calc(100vh - 58px)}
+nav{border-right:1px solid var(--line);padding:14px 10px}
+nav a{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;color:var(--mute);text-decoration:none}
+nav a.on{background:#1c2027;color:var(--ink)}
+.cnt{margin-left:auto;font-size:11px;border-radius:999px;padding:0 7px;line-height:18px;display:none}
+.v-dot .cnt,.v-tint .cnt,.v-full .cnt{display:inline-block;background:var(--amb);color:#1a1405}
+.v-ghost .cnt{display:inline-block;background:#2c313b;color:var(--ink)}
+main{padding:18px max(3vw,16px)}
+h2{font-size:16px;margin:0 0 14px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;position:relative}
+.card h3{margin:0 0 10px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.pill{font-size:11px;padding:1px 8px;border-radius:999px;font-weight:600;display:none}
+.f{display:grid;grid-template-columns:110px minmax(0,1fr) 26px;align-items:center;gap:8px;margin:6px 0;border-radius:6px;padding:2px 4px}
+.f label{color:var(--mute);font-size:13px;display:flex;align-items:center;gap:6px}
+.f input,.f select{width:100%;background:#0f1218;border:1px solid var(--line);color:var(--ink);border-radius:6px;padding:7px 8px;font:inherit;font-size:14px}
+.rv{background:none;border:0;color:var(--mute);cursor:pointer;font-size:15px;visibility:hidden;width:26px;height:26px;border-radius:5px}
+.rv:hover{background:#232733;color:var(--ink)}
+.old{grid-column:2;font-size:12px;color:var(--mute);margin-top:-4px;display:none}
+.old s{opacity:.8}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--amb);display:none}
+/* Variante 1 : point */
+.v-dot .f.ch .dot{display:inline-block}
+.v-dot .f.ch .rv{visibility:visible}
+/* Variante 2 : fond teinté */
+.v-tint .f.ch{background:var(--ambbg)}
+.v-tint .f.ch .dot{display:inline-block}
+.v-tint .f.ch .rv{visibility:visible}
+.v-tint .f.ch input,.v-tint .f.ch select{border-color:#3a3322}
+/* Variante 3 : ancienne valeur barrée */
+.v-ghost .f.ch .old{display:block}
+.v-ghost .f.ch .rv{visibility:visible}
+.v-ghost .f.ch input,.v-ghost .f.ch select{font-style:italic}
+/* Variante 4 : tout */
+.v-full .f.ch{background:var(--ambbg)}
+.v-full .f.ch .dot{display:inline-block}
+.v-full .f.ch .old{display:block}
+.v-full .f.ch .rv{visibility:visible}
+/* Cartes */
+.card.new{opacity:.85}
+.card.new{border-style:dashed}
+.v-dot .card.ch .pill.m,.v-tint .card.ch .pill.m,.v-full .card.ch .pill.m{display:inline-block;background:var(--ambbg);color:var(--amb)}
+.v-ghost .card.ch .pill.m{display:inline-block;background:#2c313b;color:var(--ink)}
+.card.new .pill.n{display:inline-block;background:var(--ambbg);color:var(--amb)}
+.v-ghost .card.new .pill.n{background:#2c313b;color:var(--ink)}
+.note{color:var(--mute);font-size:12px;margin-top:16px}
+@media(max-width:700px){.wrap{grid-template-columns:1fr}nav{display:flex;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}nav a{flex:none}}
+</style>
+
+<div class="top">
+  <b>Strata Core</b>
+  <div class="seg" id="seg">
+    <button data-v="v-dot" class="on">1 · Point</button>
+    <button data-v="v-tint">2 · Fond teinté</button>
+    <button data-v="v-ghost">3 · Ancienne valeur</button>
+    <button data-v="v-full">4 · Combiné</button>
+  </div>
+  <span class="sp"></span>
+  <button class="btn" id="undo" disabled>Annuler</button>
+  <button class="btn save" id="save" disabled>Enregistrer</button>
+</div>
+<div class="wrap v-dot" id="app">
+  <nav>
+    <a class="on" href="#">2110 <span class="cnt" id="c2110"></span></a>
+    <a href="#">SDI</a><a href="#">NDI</a><a href="#">IP</a>
+    <a href="#">Gestion des flux <span class="cnt" id="cges"></span></a>
+  </nav>
+  <main>
+    <h2>Flux › 2110 › Senders</h2>
+    <div class="grid" id="grid"></div>
+    <div class="note">Données fictives · modifie un champ pour voir le repère</div>
+  </main>
+</div>
+
+<script>
+{
+const cards=[
+ {id:'s1',name:'PGM A',fields:[['Nom','PGM A'],['Format',['1080i50','1080p50','2160p50'],'1080i50'],['Réseau',['A + B','A','B'],'A + B']]},
+ {id:'s2',name:'Multiviewer',fields:[['Nom','Multiviewer'],['Format',['1080i50','1080p50','2160p50'],'1080p50'],['Réseau',['A + B','A','B'],'A']]},
+ {id:'s3',name:'Retour plateau',fresh:1,fields:[['Nom','Retour plateau'],['Format',['1080i50','1080p50','2160p50'],'1080i50'],['Réseau',['A + B','A','B'],'A + B']]}
+];
+const orig={},cur={};
+cards.forEach(c=>c.fields.forEach((f,i)=>{const k=c.id+i;orig[k]=f.length===3?f[2]:f[1];cur[k]=orig[k]}));
+// un changement de départ pour montrer le repère
+cur['s10']='PGM A HDR';cur['s21']='2160p50';
+const grid=document.getElementById('grid');
+const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+function render(){
+  grid.innerHTML=cards.map(c=>{
+    const ch=c.fields.some((f,i)=>cur[c.id+i]!==orig[c.id+i]);
+    return `<div class="card${ch?' ch':''}${c.fresh?' new':''}"><h3>${esc(cur[c.id+'0'])}<span class="pill m">Modifié</span><span class="pill n">Nouveau</span></h3>`+
+    c.fields.map((f,i)=>{const k=c.id+i,chg=!c.fresh&&cur[k]!==orig[k];
+      const input=f.length===3?`<select data-k="${k}">${f[1].map(o=>`<option${o===cur[k]?' selected':''}>${esc(o)}</option>`).join('')}</select>`:`<input data-k="${k}" value="${esc(cur[k])}">`;
+      return `<div class="f${chg?' ch':''}"><label><span class="dot" title="Avant : ${esc(orig[k])}"></span>${esc(f[0])}</label>${input}<button class="rv" data-r="${k}" title="Rétablir">↺</button><div class="old">avant : <s>${esc(orig[k])}</s></div></div>`}).join('')+'</div>';
+  }).join('');
+  const n=Object.keys(cur).filter(k=>cur[k]!==orig[k]&&!k.startsWith('s3')).length+1;
+  const s=document.getElementById('save'),u=document.getElementById('undo');
+  s.textContent=n?`Enregistrer (${n})`:'Enregistrer';s.disabled=!n;u.disabled=!n;s.classList.toggle('pend',n>0&&document.getElementById('app').className!=='wrap v-ghost');
+  document.getElementById('c2110').textContent=n||'';document.getElementById('c2110').style.display=n?'':'none';
+  document.getElementById('cges').textContent='1';
+}
+grid.addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;cur[k]=e.target.value;const pos=e.target.selectionStart;render();const el=grid.querySelector(`[data-k="${k}"]`);el.focus();if(pos!=null&&el.setSelectionRange)el.setSelectionRange(pos,pos)});
+grid.addEventListener('click',e=>{const k=e.target.dataset.r;if(!k)return;cur[k]=orig[k];render()});
+document.getElementById('undo').onclick=()=>{Object.keys(cur).forEach(k=>cur[k]=orig[k]);cards[2].fresh=0;cards.splice(2,1);render()};
+document.getElementById('save').onclick=()=>{Object.keys(cur).forEach(k=>orig[k]=cur[k]);cards.forEach(c=>c.fresh=0);render()};
+document.getElementById('seg').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll('#seg button').forEach(x=>x.classList.toggle('on',x===b));document.getElementById('app').className='wrap '+b.dataset.v;render()};
+render();
+}
+</script>

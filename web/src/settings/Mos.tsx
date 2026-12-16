@@ -4,10 +4,10 @@
 // `app/mos`, docs/APPLIS.md) suit, en cartes.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Newspaper, Package, Radio } from 'lucide-react';
-import { Dot, Dropdown, Field, FieldGrid, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
+import { ChangeTag, Dot, Dropdown, Field, FieldGrid, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
 import { api } from '../api';
 import { pruneEdits, recordEdits, applyEdits } from '../edits';
-import { editsOf, setEdits, usePending, usePendingStore } from '../changes/store';
+import { editsOf, markOf, setEdits, usePending, usePendingStore } from '../changes/store';
 import { appValues } from '../changes/kinds';
 import { useRevs } from '../resource';
 import { friendly } from '../errors';
@@ -155,7 +155,6 @@ function usePlaced(ids: string, nameOf: (id: string) => string | undefined) {
   }, [values]);
   const editsFor = (app: string) => pending.find((c) => c.kind === 'app.values' && c.key === app)?.edits ?? [];
   const valueOf = (app: string, f: SettingField) => editsFor(app).find((e) => e.path[0] === f.key)?.value ?? f.value;
-  const changedField = (app: string, f: SettingField) => editsFor(app).some((e) => e.path[0] === f.key);
   const setField = (app: string, f: SettingField, v: unknown) => {
     const server = values[app];
     if (!server) return;
@@ -177,9 +176,7 @@ function usePlaced(ids: string, nameOf: (id: string) => string | undefined) {
           <Tile key={`${app}.${section.id}.${i}`} icon={<Icon size={15} />} title={who ? `${who} · ${c.title}` : c.title} span={wide ? 3 : 1}>
             <FieldGrid>
               {fields.map((f) => (
-                <div key={f.key} className={changedField(app, f) ? 'core-dirty' : undefined} style={{ display: 'contents' }}>
-                  <OwnFieldRow f={f} value={valueOf(app, f)} onChange={(v) => setField(app, f, v)} />
-                </div>
+                <OwnFieldRow key={f.key} f={f} value={valueOf(app, f)} onChange={(v) => setField(app, f, v)} changed={markOf('app.values', app, values[app], editsFor(app), f.key).changed} />
               ))}
             </FieldGrid>
           </Tile>,
@@ -241,11 +238,12 @@ export function MosPage() {
   if (!st || !server) return <PageHero icon={<Newspaper size={26} />} title="MOS" />;
   const view = d.view ?? server;
   const cur = view.settings;
-  const mark = (...k: string[]) => (d.changed(...k) ? 'core-dirty' : undefined);
+  const mark = (...k: string[]) => d.mark(k).changed;
   const edit = (x: Partial<MosSettings>) => d.edit((m) => Object.assign(m.settings, x));
   const draftOf = (a: MosApp): AppDraft => view.apps[a.id] ?? { mode: a.mode, settings: a.settings };
   const editApp = (a: MosApp, x: Partial<AppDraft>) => d.edit((m) => (m.apps[a.id] = { ...draftOf(a), ...x }));
   const trio = (s: MosSettings) => [s.lowerPort, s.upperPort, s.queryPort];
+  const TRIO = ['lowerPort', 'upperPort', 'queryPort'];
   /** Un plugin qui devient dédié : des ports libres (par dizaines depuis 10640) si les siens sont pris. */
   const setMode = (a: MosApp, mode: Mode) => {
     let settings = draftOf(a).settings;
@@ -267,25 +265,25 @@ export function MosPage() {
       />
       <Bento className="core-mos">
         <Tile icon={<Radio size={15} />} title={t('Strata device')} right={deviceState(st.status)} span={2}>
-          <Field label="MOS ID" className={mark('settings', 'mosId')}>
+          <Field label="MOS ID" changed={mark('settings', 'mosId')}>
             <input className="core-mono" value={cur.mosId} onChange={(e) => edit({ mosId: e.target.value })} />
           </Field>
-          <Field label={t('Ports')} className={d.changed('settings', 'lowerPort') || d.changed('settings', 'upperPort') || d.changed('settings', 'queryPort') ? 'core-dirty' : undefined}>
+          <Field label={t('Ports')} changed={TRIO.some((k) => d.changed('settings', k)) ? { old: ports(server.settings), revert: () => TRIO.forEach((k) => d.mark(['settings', k]).changed?.revert()) } : undefined}>
             <Ports s={cur} edit={edit} />
           </Field>
         </Tile>
         <Tile icon={<Newspaper size={15} />} title={t('Newsroom')} right={newsroomState(st.status)} span={2}>
           <div className="core-mos-nr">
-            <Field label={t('Source')} className={mark('settings', 'source')}>
+            <Field label={t('Source')} changed={mark('settings', 'source')}>
               <Dropdown value={cur.source} options={sourceOptions(st, cur.source)} onChange={(v) => edit({ source: v })} />
             </Field>
-            <Field label="NCS ID" className={mark('settings', 'ncsId')}>
+            <Field label="NCS ID" changed={mark('settings', 'ncsId')}>
               <input className="core-mono" disabled={!external} value={external ? cur.ncsId : ''} placeholder={t('Automatic')} onChange={(e) => edit({ ncsId: e.target.value })} />
             </Field>
-            <Field label={t('Address')} className={mark('settings', 'ncsHost')}>
+            <Field label={t('Address')} changed={mark('settings', 'ncsHost')}>
               <input className="core-mono" disabled={!external} placeholder="iNews, ENPS…" value={external ? cur.ncsHost : ''} onChange={(e) => edit({ ncsHost: e.target.value })} />
             </Field>
-            <Field label={t('Port')} className={mark('settings', 'ncsPort')}>
+            <Field label={t('Port')} changed={mark('settings', 'ncsPort')}>
               <input className="core-mono" disabled={!external} inputMode="numeric" value={cur.ncsPort || ''} onChange={(e) => edit({ ncsPort: portOf(e.target.value, cur.ncsPort) })} />
             </Field>
           </div>
@@ -315,6 +313,7 @@ export function MosPage() {
                         <Icon size={20} />
                       </span>
                       {plainName(a.name)}
+                      {d.changed('apps', a.id) && <ChangeTag kind="changed" />}
                     </span>
                     <Segmented<Mode>
                       value={dd.mode}

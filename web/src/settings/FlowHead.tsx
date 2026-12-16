@@ -6,6 +6,7 @@ import { Empty, t } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { navigate } from '../router';
 import { recall, remember } from '../remember';
+import { usePendingAt } from '../changes/store';
 
 export type FlowKind = 'st2110' | 'sdi' | 'ndi' | 'ip' | 'mire';
 
@@ -46,12 +47,13 @@ export const FLOW_ICON: Record<FlowKind, typeof Waves> = { st2110: Waves, sdi: C
 export function FlowHead({ kind, tab, counts, children }: { kind: FlowKind; tab?: string; counts?: Record<string, number | undefined>; children?: ReactNode }) {
   const tabs = FLOW_KINDS[kind].tabs;
   const Icon = FLOW_ICON[kind];
+  const at = usePendingAt();
   return (
     <PageHero
       icon={<Icon size={26} />}
       title={kind === 'mire' ? t('Test patterns') : flowLabel(kind)}
       actions={children}
-      tabs={tabs.length && tab ? tabs.map((x) => ({ id: x.id, label: x.label(), count: counts?.[x.id] })) : undefined}
+      tabs={tabs.length && tab ? tabs.map((x) => ({ id: x.id, label: x.label(), count: counts?.[x.id], pending: at(`/reglages/flux/${kind}/${x.id}`) })) : undefined}
       value={tab}
       onTab={(v) => {
         remember(`flux.${kind}`, v);

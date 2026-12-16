@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Copy, FileCog, Plus, Trash2 } from 'lucide-react';
 import { Dropdown, Empty, Segmented, t, toast } from '@strata/ui';
+import { ChLabel, RowTag } from '../changes/Marks';
 import { api } from '../api';
 import { navigate } from '../router';
 import { friendly } from '../errors';
-import { usePending, usePendingStore } from '../changes/store';
+import { usePending, usePendingAt, usePendingStore } from '../changes/store';
 import { useResource } from '../resource';
 import { PageHero } from './PageHero';
 
@@ -100,6 +101,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
   const set = d.set;
   const gone = !!draft?.$delete;
   const pending = usePendingStore((s) => s.list);
+  const at = usePendingAt();
   const count = (k: Kind) => (all ?? []).filter((p) => p.kind === k).length;
   const pick = (id: string) => id !== curId && setSel(id);
 
@@ -123,12 +125,15 @@ export function ProfilesPage({ tab }: { tab: string }) {
 
   const used = cur?.usedBy ?? [];
   /** Une ligne d'une rubrique : le libellé, le réglage à droite (comme les droits). */
-  const line = (label: string, control: ReactNode, key?: string) => (
-    <div key={label} className={`acc-line acc-ctl${key && d.changed(key) ? ' core-dirty' : ''}`}>
-      <span>{label}</span>
-      <div>{control}</div>
-    </div>
-  );
+  const line = (label: string, control: ReactNode, key?: string) => {
+    const m = key ? d.mark(key).changed : undefined;
+    return (
+      <div key={label} className={`acc-line acc-ctl${m ? ' core-dirty' : ''}`}>
+        <ChLabel label={label} changed={m} />
+        <div>{control}</div>
+      </div>
+    );
+  };
   const rubric = (title: string, lines: ReactNode[]) => (
     <div key={title} className="acc-rubric">
       <div className="acc-rubric-head">
@@ -147,7 +152,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
             <Plus size={14} /> {t('New profile')}
           </button>
         }
-        tabs={PROFILE_TABS.map((x) => ({ id: x.slug, label: t(x.label), count: all ? count(x.kind) : undefined }))}
+        tabs={PROFILE_TABS.map((x) => ({ id: x.slug, label: t(x.label), count: all ? count(x.kind) : undefined, pending: at(`/reglages/profils/${x.slug}`) }))}
         value={tab}
         onTab={(v) => navigate(`/reglages/profils/${v}`)}
       />
@@ -160,7 +165,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
                 key={p.id}
                 role="button"
                 tabIndex={0}
-                className={`acc-group${p.id === cur?.id ? ' on' : ''}${pending.some((c) => c.kind === 'profile' && c.key === p.id) ? ' core-dirty' : ''}`}
+                className={`acc-group${p.id === cur?.id ? ' on' : ''}`}
                 onClick={() => pick(p.id)}
                 onKeyDown={(e) => e.key === 'Enter' && pick(p.id)}
               >
@@ -169,6 +174,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
                   <b>{p.name}</b>
                   <small>{summary(p).join(' · ')}</small>
                 </span>
+                <RowTag edits={pending.find((c) => c.kind === 'profile' && c.key === p.id)?.edits} />
                 {!!p.usedBy?.length && (
                   <span className="st-badge" title={t('Used by')}>
                     {p.usedBy.length}

@@ -6,10 +6,11 @@
 // stockage).
 import { useState, type ReactNode } from 'react';
 import { ChevronRight, Database, FolderLock, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
-import { Dropdown, Empty, confirmDialog, formatBytes, t, tc, tn, toast } from '@strata/ui';
+import { Dropdown, Empty, Was, confirmDialog, formatBytes, t, tc, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { putEntry } from '../draft';
 import { usePending } from '../changes/store';
+import { RowTag } from '../changes/Marks';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
 import { appIcon, plainName } from '../icons';
@@ -268,6 +269,8 @@ export function StoragePage() {
                     const sp = spaceOf(x);
                     const app = plainName(x.appName);
                     const moved = sp.place !== x.place;
+                    const was = data.storage[x.app]?.[x.space] ?? NO_SPACE;
+                    const opts = placeOptions(data.volumes, data.servers, x.local);
                     return (
                       <tr key={`${x.app}/${x.space}`} className={d.changed(x.app, x.space) ? 'core-dirty' : undefined}>
                         <td>
@@ -276,13 +279,16 @@ export function StoragePage() {
                               <Icon size={15} />
                             </span>
                             <span>
-                              <b>{x.name}</b>
+                              <b>
+                                {x.name} <RowTag edits={d.changed(x.app, x.space) ? d.edits : undefined} />
+                              </b>
                               <small>{app}</small>
                             </span>
                           </span>
                         </td>
                         <td>
-                          <Dropdown value={sp.place} options={placeOptions(data.volumes, data.servers, x.local)} onChange={(v) => setSpace(x, { place: v })} />
+                          <Dropdown value={sp.place} options={opts} onChange={(v) => setSpace(x, { place: v })} />
+                          {sp.place !== was.place && <Was old={String(opts.find((o) => o.value === was.place)?.label ?? (was.place || '—'))} revert={() => setSpace(x, { place: was.place })} />}
                           {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app })}</small>}
                           {!moved && <SpaceFault fault={x.fault} />}
                         </td>
@@ -302,6 +308,7 @@ export function StoragePage() {
                             free={moved ? room(sp.place, { ...x, bytes: x.bytes ?? 0 }, data.volumes, data.servers) : x.free}
                             onChange={(gb) => setSpace(x, { limitGb: gb })}
                           />
+                          {sp.limitGb !== was.limitGb && <Was old={was.limitGb ? `${was.limitGb} ${t('GB')}` : t('No limit')} revert={() => setSpace(x, { limitGb: was.limitGb })} />}
                         </td>
                         <td className="r">
                           <button type="button" className="st-icon-btn ghost" aria-label={app} data-tip={app} onClick={() => navigate(`/reglages/applis/${x.app}/stockage`)}>

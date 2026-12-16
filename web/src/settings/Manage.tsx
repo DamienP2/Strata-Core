@@ -17,6 +17,7 @@ import { api, ApiError } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
 import { remember } from '../remember';
+import { usePendingAt } from '../changes/store';
 import { useResource } from '../resource';
 import { navigate } from '../router';
 import { PageHero } from './PageHero';
@@ -73,6 +74,7 @@ export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKi
   const inputs = (res.data?.inputs ?? []).filter((x) => allowed.includes(x.kind));
   const all = useAllDests().list;
   const outputs = all.filter((d) => allowed.includes(kindOfDest(d.kind)));
+  const at = usePendingAt();
   const count = (s: Side, k: ManageKind) => (s === 'in' ? inputs.filter((x) => k === 'all' || x.kind === k).length : outputs.filter((d) => k === 'all' || kindOfDest(d.kind) === k).length);
   return (
     <>
@@ -80,8 +82,8 @@ export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKi
         icon={<ArrowLeftRight size={26} />}
         title={t('Flow management')}
         tabs={[
-          { id: 'in', label: t('Inputs'), count: res.data ? inputs.length : undefined },
-          { id: 'out', label: t('Outputs'), count: outputs.length },
+          { id: 'in', label: t('Inputs'), count: res.data ? inputs.length : undefined, pending: at(managePath('in', 'all').replace(/\/[^/]*$/, '')) },
+          { id: 'out', label: t('Outputs'), count: outputs.length, pending: at(managePath('out', 'all').replace(/\/[^/]*$/, '')) },
         ]}
         value={side}
         onTab={(v) => navigate(managePath(v as Side, kinds(v as Side).includes(kind) ? kind : kinds(v as Side)[0]))}

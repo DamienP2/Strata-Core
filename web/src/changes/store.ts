@@ -8,8 +8,10 @@
 // moment du changement (`base`), d'où les conflits (changé ailleurs entre-temps).
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { create } from 'zustand';
+import { t } from '@strata/ui';
 import { api, useApp } from '../api';
-import { applyEdits, pruneEdits, recordEdits, same, type Edit } from '../edits';
+import { applyEdits, getAt, pruneEdits, recordEdits, revertPath, same, touches, type Edit, type Path } from '../edits';
+import { show } from './describe';
 
 export interface Change {
   /** Le réglage (kinds.ts). */
@@ -102,6 +104,9 @@ export function setEdits(kind: string, key: string, edits: Edit[], meta: { page?
   update((list) => {
     const i = list.findIndex((c) => c.kind === kind && c.key === key);
     if (!edits.length) return i < 0 ? list : list.filter((_, k) => k !== i);
+    // Chaque champ garde la page où il a été changé (un même document sert plusieurs pages).
+    const here = meta.page ?? location.pathname;
+    edits = edits.map((e) => (e.page ? e : { ...e, page: here }));
     if (i >= 0 && same(list[i].edits, edits) && (meta.item === undefined || meta.item === list[i].item)) return list;
     const page = meta.page ?? (i >= 0 ? list[i].page : location.pathname);
     const next: Change = { kind, key, page, item: meta.item ?? list[i]?.item, edits, at: i >= 0 ? list[i].at : Date.now() };
@@ -123,6 +128,13 @@ export function dropChange(kind: string, key: string, edit?: number) {
       return edits.length ? [{ ...c, edits }] : [];
     }),
   );
+}
+
+/** Remet un champ comme sur le serveur (`server` : le document lu), sans toucher aux autres. */
+export function revertField(kind: string, key: string, server: unknown, path: Path) {
+  const now = editsOf(kind, key);
+  const next = revertPath(server, now, path);
+  if (next.length !== now.length || !same(next, now)) setEdits(kind, key, next);
 }
 
 /** Remplace la valeur de départ d'une ligne (garder la sienne malgré un changement fait ailleurs). */
@@ -147,9 +159,30 @@ export interface Pending<T> {
   set: (patch: Partial<T>) => void;
   /** Un champ (son chemin, ou le début de son chemin) est changé ici. */
   changed: (...path: (string | number)[]) => boolean;
+  /** Les propriétés d'un champ (`Field`, `Row`) : changé, son ancienne valeur et ↺. */
+  mark: (path: string | Path, fmt?: (v: unknown) => string) => Mark;
   /** Annule les changements de ce document. */
   discard: () => void;
   edits: Edit[];
+}
+
+/** Un champ changé en attente : sa valeur sur le serveur, et le remettre. */
+export interface Changed {
+  old: string;
+  revert: () => void;
+}
+
+export interface Mark {
+  className?: string;
+  changed?: Changed;
+}
+
+/** Les propriétés d'un champ (`path` dans le document `server`) d'après les changements `edits`. */
+export function markOf(kind: string, key: string, server: unknown, edits: Edit[], path: string | Path, fmt?: (v: unknown) => string): Mark {
+  const p = typeof path === 'string' ? [path] : path;
+  if (!touches(edits, p)) return {};
+  const was = getAt(server, p);
+  return { className: 'core-dirty', changed: { old: fmt ? fmt(was) : show(was, t), revert: () => revertField(kind, key, server, p) } };
 }
 
 /**
@@ -186,7 +219,8 @@ export function usePending<T>(kind: string, key: string, server: T | null, item?
   const set = useCallback((patch: Partial<T>) => edit((d) => Object.assign(d as object, patch)), [edit]);
   const changed = useCallback((...path: (string | number)[]) => edits.some((e) => path.every((p, i) => e.path[i] === p)), [edits]);
   const discard = useCallback(() => dropChange(kind, key), [kind, key]);
-  return { view, dirty: edits.length > 0, edit, set, changed, discard, edits };
+  const mark = useCallback((path: string | Path, fmt?: (v: unknown) => string) => markOf(kind, key, server, edits, path, fmt), [kind, key, server, edits]);
+  return { view, dirty: edits.length > 0, edit, set, changed, mark, discard, edits };
 }
 
 /** Les objets (des listes par `id`) qui ont un changement : leurs `id`. */
@@ -196,7 +230,34 @@ export function touchedIds(edits: Edit[]): Set<string> {
   return out;
 }
 
+/** Les objets (des listes par `id`) ajoutés en attente : pas encore sur le serveur. */
+export function freshIds(edits: Edit[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of edits) {
+    const last = e.path[e.path.length - 1];
+    if (typeof last === 'object' && e.base === undefined && e.value !== undefined) out.add(last.id);
+  }
+  return out;
+}
+
 const NONE: Edit[] = [];
+
+/** La page d'un champ changé (celle où il l'a été). */
+const pageOf = (c: Change, e: Edit) => e.page ?? c.page;
+const under = (page: string, at: string) => page === at || page.startsWith(`${at}/`);
+
+/** Le nombre de champs changés sur ces pages (`/reglages/…`, et leurs sous-pages). */
+export function countAt(list: Change[], pages: string[]): number {
+  let n = 0;
+  for (const c of list) for (const e of c.edits) if (pages.some((p) => under(pageOf(c, e), p))) n++;
+  return n;
+}
+
+/** Le nombre de champs en attente par page : `at(['/reglages/gpu'])`. */
+export function usePendingAt(): (pages: string | string[]) => number {
+  const list = usePendingStore((s) => s.list);
+  return useCallback((pages: string | string[]) => countAt(list, typeof pages === 'string' ? [pages] : pages), [list]);
+}
 
 /** Le nombre de lignes en attente (une par champ changé). */
 export const usePendingCount = () => usePendingStore((s) => s.list.reduce((n, c) => n + c.edits.length, 0));

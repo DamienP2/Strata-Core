@@ -4,7 +4,7 @@ import { appIcon, plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CloudDownload, Download, FileKey, Globe, LayoutDashboard, Lock, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
 import {
-  Field, Segmented, confirmDialog, formatDate, formatDuration, formatTime, t, tc, tn, toast,
+  Field, Segmented, Was, confirmDialog, formatDate, formatDuration, formatTime, t, tc, tn, toast,
 } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { api, expectRestart } from '../api';
@@ -375,7 +375,7 @@ export function Addresses() {
   }, []);
   if (!info || !form) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
   const set = (k: keyof Form, v: string) => d.set({ [k]: v });
-  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
+  const mark = (k: string) => d.mark(k).changed;
   const cockpit = info.addresses.find((a) => !a.app && a.label === 'Cockpit')?.url;
   const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')));
   return (
@@ -394,13 +394,13 @@ export function Addresses() {
       <Bento>
         <Tile icon={<ServerIcon size={15} />} title={t('Server')} span={2}>
           <div className="core-sys-form">
-            <Field label={t('Name')} className={mark('name')}>
+            <Field label={t('Name')} changed={mark('name')}>
               <input value={form.name} onChange={(e) => set('name', e.target.value)} />
             </Field>
-            <Field label={t('DNS name')} className={mark('dnsName')}>
+            <Field label={t('DNS name')} changed={mark('dnsName')}>
               <input className="st-mono" value={form.dnsName} spellCheck={false} autoCapitalize="none" onChange={(e) => set('dnsName', e.target.value)} />
             </Field>
-            <Field label={t('Time zone')} className={mark('timezone')}>
+            <Field label={t('Time zone')} changed={mark('timezone')}>
               <input value={form.timezone} list="core-zones" spellCheck={false} onChange={(e) => set('timezone', e.target.value)} />
               <datalist id="core-zones">
                 {zones.map((z) => (
@@ -559,6 +559,7 @@ export function Https() {
   const take = (x: HttpsInfo) => res.set(x);
   const dirty = d.dirty;
   const served = mode === 'strata' || mode === 'company';
+  const modeMark = d.mark('mode', (v) => t(MODES.find((m) => m.value === v)?.label ?? String(v)));
   return (
     <>
       <PageHero
@@ -575,9 +576,10 @@ export function Https() {
       <Bento>
         <Tile icon={<Lock size={15} />} title={t('Origin')} span={2}>
           <Segmented<Mode> className={`core-sys-seg ${d.changed('mode') ? 'core-dirty' : ''}`} value={mode} onChange={setMode} options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))} />
+          {modeMark.changed && <Was {...modeMark.changed} />}
           {served && (
             <div className="core-sys-form">
-              <Field label={t('HTTPS port')} className={d.changed('port') ? 'core-dirty' : undefined}>
+              <Field label={t('HTTPS port')} changed={d.mark('port').changed}>
                 <input className="st-mono" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
               </Field>
               <Field label={t('State')} group>

@@ -9,6 +9,8 @@ export interface HeroTab {
   label: ReactNode;
   /** Un nombre gris après le libellé. */
   count?: number;
+  /** Les changements pas encore enregistrés de l'onglet (une pastille ambre). */
+  pending?: number;
 }
 
 /** Les onglets d'une entrée du menu, donnés à la page qu'elle affiche. */
@@ -60,6 +62,7 @@ export function PageHero({ icon, app, off, title, side, sub, actions, tabs, valu
             <button key={x.id || '-'} type="button" role="tab" aria-selected={value === x.id} className={value === x.id ? 'on' : ''} onClick={() => onTab?.(x.id)}>
               {x.label}
               {x.count !== undefined && <small>{x.count}</small>}
+              {!!x.pending && <span className="st-pending">{x.pending}</span>}
             </button>
           ))}
         </div>

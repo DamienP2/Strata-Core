@@ -12,7 +12,7 @@ import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { friendly } from '../../errors';
 import { LivePreview } from '../live';
-import { switchHw, type HwConfig } from './store';
+import { switchHw, useConnDirty, type HwConfig } from './store';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
 
 export interface InputStatus {
@@ -245,9 +245,12 @@ function InputBand({ i, cfg, onOpen }: { i: InputStatus; cfg: HwConfig; onOpen: 
   const { wire, card } = wireOf(cfg, i.card, i.connector);
   const key = `sdi/${i.card}/${i.connector}`;
   const st = inState(i);
+  const dirty = useConnDirty(i.card, i.connector);
   return (
     <Band
+      dirty={dirty}
       pic={inPic(i)}
+      src={key}
       name={<SourceName k={key} name={wire || `SDI ${i.connector}`} />}
       from={card || undefined}
       tone={st.tone}
@@ -377,7 +380,9 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
           .map((o) => {
             const { name, card, st, sw } = view(o);
             return (
-              <Band
+              <ConnBand
+                card={o.card}
+                n={o.connector}
                 key={idOf(o)}
                 pic={outPic(o)}
                 name={name}
@@ -415,3 +420,8 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
 }
 
 /** `state` : déjà relu par la page (une seule lecture par seconde pour les deux). */
+
+/** Un bandeau de connecteur SDI : « Modifié » quand ses réglages attendent l'enregistrement. */
+function ConnBand({ card, n, ...p }: { card: string; n: number } & Parameters<typeof Band>[0]) {
+  return <Band {...p} dirty={useConnDirty(card, n)} />;
+}

@@ -18,7 +18,7 @@ import {
   SlidersHorizontal,
   Upload,
 } from 'lucide-react';
-import { Dropdown, Field, NumberField, SaveBar, Switch, formatBytes, t, toast } from '@strata/ui';
+import { Dropdown, Field, NumberField, SaveBar, Switch, formatBytes, t, toast, type FieldChange } from '@strata/ui';
 import { api, revOf } from '../api';
 import { putEntry, setValue, useDraft } from '../draft';
 import { useResource } from '../resource';
@@ -347,7 +347,7 @@ export function OwnField({ f, value, onChange, sources = [] }: { f: SettingField
 const LABELLED: SettingField['type'][] = ['select', 'text', 'secret'];
 
 /** Un champ et son libellé (un interrupteur porte son libellé lui-même). */
-export function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string; sources?: SourceRef[] }) {
+export function OwnFieldRow({ f, value, onChange, by, sources, changed }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string; sources?: SourceRef[]; changed?: FieldChange }) {
   const label = (
     <>
       {f.type === 'switch' ? '' : f.label}
@@ -355,7 +355,7 @@ export function OwnFieldRow({ f, value, onChange, by, sources }: { f: SettingFie
     </>
   );
   return (
-    <Field label={label} hint={f.hint} group={!LABELLED.includes(f.type)} className={f.type === 'list' || f.type === 'sets' ? 'core-wide' : undefined}>
+    <Field label={label} hint={f.hint} group={!LABELLED.includes(f.type)} className={f.type === 'list' || f.type === 'sets' ? 'core-wide' : undefined} changed={changed}>
       <OwnField f={f} value={value} onChange={onChange} sources={sources} />
     </Field>
   );

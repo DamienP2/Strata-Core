@@ -361,7 +361,7 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
                 <State tone="warn">{blocked.map((b) => `${plainName(b.name)} ${b.version} · Core ${b.needs}`).join(' · ')}</State>
               </Row>
             )}
-            <Row label={t('Check every day')} className={daily.dirty ? 'core-dirty' : undefined}>
+            <Row label={t('Check every day')} changed={daily.mark('daily').changed}>
               <Switch
                 checked={daily.view?.daily ?? info.daily}
                 onChange={(v) => daily.set({ daily: v })}
@@ -531,6 +531,8 @@ const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, '0')}:00` }));
 /** La version d'un paquet sans sa révision Ubuntu (« 580.105.08-0ubuntu0.24.04.1 » → « 580.105.08 »). */
 const upstream = (v: string) => v.split('-')[0];
+/** Le créneau automatique, en une ligne (sa valeur d'avant, sous la ligne changée). */
+const slotText = (s: SysInfo['schedule']) => (s.auto ? [...[...s.days].sort().map((i) => tc('day', DAYS[i - 1])), HOURS[s.hour]?.label ?? ''].join(' ') : t('Off'));
 
 /** Le pilote NVIDIA (s'il y a une carte) et le noyau : ce qui attend, la mise à jour avec le
  *  redémarrage, le créneau automatique, la dernière opération. */
@@ -659,7 +661,7 @@ function SystemTile() {
         </table>
       </div>
       <div className="core-sys-rows">
-        <Row label={t('Automatic slot')} className={d.dirty ? 'core-dirty' : undefined}>
+        <Row label={t('Automatic slot')} changed={d.dirty && info?.schedule ? { old: slotText(info.schedule), revert: d.discard } : undefined}>
           <span className="core-sys-vers">
             {s.auto && (
               <>

@@ -18,7 +18,7 @@ import { St2110Settings } from './Hardware';
 import { PageHero } from '../PageHero';
 import { EthernetPort } from 'lucide-react';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
-import { changedIn, editHw, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
+import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead, NoFlow } from '../FlowHead';
 import { FlowLine, Plugins } from '../FlowCard';
@@ -548,6 +548,7 @@ function FlowBand({
   const busy = useSwitching(`flow:${groupOf(flows[0])}`);
   const edits = useHw((x) => x.edits);
   const dirty = flows.some((f) => changedIn(edits, 'flows', f.id));
+  const fresh = flows.every((f) => freshIn(edits, 'flows', f.id));
   // Reçu : l'émetteur branché (son SDP) et le format lu dans les paquets.
   const from = input ? [flows.find((f) => f.sender)?.sender, vio?.state === 'running' ? vio.format : null].filter(Boolean).join(' · ') : '';
   const dest = `2110:${groupOf(head)}`;
@@ -555,6 +556,7 @@ function FlowBand({
   return (
     <Band
       dirty={dirty}
+      fresh={fresh}
       gone={gone}
       onDelete={onDelete}
       onRestore={onRestore}
@@ -565,6 +567,7 @@ function FlowBand({
           <SoundThumb flow={flows.find((f) => f.essence === 'audio')} levels={levels} on={on} />
         )
       }
+      src={input ? `2110in/${groupOf(head)}` : undefined}
       name={input ? <SourceName k={`2110in/${groupOf(head)}`} name={head.name} /> : head.name}
       from={from}
       tone={status.tone}

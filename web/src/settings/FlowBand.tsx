@@ -7,9 +7,10 @@
 // (`SourceSw`).
 import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Pencil, Trash2, Undo2 } from 'lucide-react';
-import { Dot, Modal, confirmDialog, t } from '@strata/ui';
+import { ChangeTag, Dot, Modal, confirmDialog, t } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
 import { LivePreview } from './live';
+import { usePendingStore } from '../changes/store';
 
 type Tone = 'ok' | 'warn' | 'bad';
 
@@ -55,7 +56,7 @@ export const askDelete = (name: string) => confirmDialog({ title: t('Delete {nam
 
 const stop = { onClick: (e: MouseEvent) => e.stopPropagation(), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
 
-export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, onOpen, onDelete, gone, onRestore }: {
+export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, fresh, src, onOpen, onDelete, gone, onRestore }: {
   pic: ReactNode;
   name: ReactNode;
   /** Une ligne discrète à côté du nom (format reçu, machine). */
@@ -68,8 +69,12 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
   on: boolean;
   /** Son interrupteur (rien : aucun). */
   sw?: ReactNode;
-  /** Des changements attendent l'enregistrement. */
+  /** Des changements attendent l'enregistrement : « Modifié ». */
   dirty?: boolean;
+  /** Créé, pas encore enregistré : « Nouveau » (contour en tirets). */
+  fresh?: boolean;
+  /** Sa source (`stream-in/<id>`…) : son libellé, son logo ou ses limites changés la disent « Modifié ». */
+  src?: string;
   onOpen: () => void;
   /** Le supprimer (en attente) ; rien : il ne se supprime pas (une entrée SDI). */
   onDelete?: () => void;
@@ -78,17 +83,20 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
   onRestore?: () => void;
 }) {
   const title = useRef<HTMLElement>(null);
+  const srcDirty = usePendingStore((st) => !!src && st.list.some((c) => c.key === src && (c.kind === 'source.meta' || c.kind === 'source.limits')));
+  if (srcDirty) dirty = true;
   const remove = async () => {
     // Son nom tel qu'affiché (sans les initiales de son logo).
     const shown = (title.current?.querySelector('.core-band-name > span:last-child') ?? title.current)?.textContent?.trim();
     if (onDelete && (await askDelete(shown || t('this flow')))) onDelete();
   };
   return (
-    <div className={`core-band${on ? '' : ' off'}${dirty && !gone ? ' core-dirty' : ''}${gone ? ' gone' : ''}`} {...(gone ? {} : opener(onOpen))}>
+    <div className={`core-band${on ? '' : ' off'}${fresh && !gone ? ' core-new' : ''}${gone ? ' gone' : ''}`} {...(gone ? {} : opener(onOpen))}>
       <div className="core-band-pic">{pic}</div>
       <div className="core-band-meta">
         <div className="core-band-title">
           <b ref={title}>{name}</b>
+          {!gone && (fresh || dirty) && <ChangeTag kind={fresh ? 'new' : 'changed'} />}
           {from && <span className="core-band-from">{from}</span>}
         </div>
         {gone ? <BandState>{t('Deleted')}</BandState> : <BandState tone={tone}>{state}</BandState>}

@@ -1,6 +1,6 @@
 /* Cartes de réglages, champs, et la barre d'enregistrement. Repris de settings/ui.tsx (LiveCut). */
 import { useEffect, useRef, type ReactNode } from 'react';
-import { RotateCw, Save } from 'lucide-react';
+import { RotateCcw, RotateCw, Save } from 'lucide-react';
 import { t } from '../i18n';
 import { confirmDialog } from './dialogs';
 
@@ -23,16 +23,50 @@ export function Card({ icon, title, children, actions, className }: { icon?: Rea
  * Un champ avec son libellé. `group` : un <div> au lieu d'un <label> (plusieurs boutons dedans, comme
  * un Segmented, ou un interrupteur). `hint` : une ligne dessous.
  */
-export function Field({ label, children, hint, group, className }: { label: ReactNode; children: ReactNode; hint?: ReactNode; group?: boolean; className?: string }) {
+export function Field({ label, children, hint, group, className, changed }: { label: ReactNode; children: ReactNode; hint?: ReactNode; group?: boolean; className?: string; changed?: FieldChange }) {
   const body = (
     <>
       <span className="st-field-label">{label}</span>
       {children}
       {hint && <span className="st-field-hint">{hint}</span>}
+      {changed && <Was {...changed} />}
     </>
   );
-  const cls = className ? `st-field ${className}` : 'st-field';
+  const cls = ['st-field', className, changed && 'st-changed'].filter(Boolean).join(' ');
   return group ? <div className={cls}>{body}</div> : <label className={cls}>{body}</label>;
+}
+
+/** Un champ changé, pas encore enregistré : sa valeur d'avant, et ↺ pour la remettre. */
+export interface FieldChange {
+  old: ReactNode;
+  revert: () => void;
+}
+
+/** « avant : ~~old~~ ↺ », sous un champ changé. */
+export function Was({ old, revert }: FieldChange) {
+  return (
+    <span className="st-was">
+      {t('before')} : <s>{old}</s>
+      <button
+        type="button"
+        className="st-was-undo"
+        data-tip={t('Undo')}
+        aria-label={t('Undo')}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          revert();
+        }}
+      >
+        <RotateCcw size={12} />
+      </button>
+    </span>
+  );
+}
+
+/** « Modifié » (un champ changé) ou « Nouveau » (créé), pas encore enregistré. */
+export function ChangeTag({ kind }: { kind: 'changed' | 'new' }) {
+  return <span className="st-chtag">{kind === 'new' ? t('New') : t('Modified')}</span>;
 }
 
 /** Une grille de champs : 3 colonnes, ou 2 avec `two` ; une seule sur écran étroit. */

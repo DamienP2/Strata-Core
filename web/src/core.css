@@ -1020,9 +1020,9 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-rg-pick svg { margin-left: -2px; }
 @media (max-width: 640px) { .core-rg-form { grid-template-columns: minmax(0, 1fr); gap: 6px; } .core-rg-form > span { padding-top: 6px; } .core-rg-rename { width: 140px; } }
 /* Régies : une bande par plugin, ses canaux en vignettes ; les postes, un accès par plugin. */
-.core-rg-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); flex: none; }
 .core-rg-ch { position: relative; }
-.core-rg-ch::after { content: ''; position: absolute; top: -4px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--text-2); box-shadow: 0 0 0 2px var(--panel); }
+.core-rg-ch::after { content: ''; position: absolute; top: -4px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--unsaved); box-shadow: 0 0 0 2px var(--panel); }
+.core-rg-tile.core-rg-ch, .core-rg-tile.core-rg-ch .core-rg-tile-pic { background: var(--unsaved-soft); }
 .core-room-logo.big, .core-room-logo.big > .core-logo { width: 34px; height: 34px; border-radius: 9px; }
 .core-rg-band { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: stretch; }
 .core-rg-band-h { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 14px 16px; border-right: 1px solid var(--line); }
@@ -2062,10 +2062,9 @@ a.fx-holder:hover { background: var(--panel-3); }
 
 
 /* Les changements en attente (changes/Pending.tsx) : en haut, Annuler et Enregistrer ; le
-   récapitulatif ; la marque neutre d'un champ changé. */
+   récapitulatif. */
 .core-save { display: inline-flex; align-items: center; gap: 8px; margin-right: 6px; }
 .core-save .st-btn { min-height: 30px; padding: 4px 11px; font-size: 13px; }
-.core-save-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; background: rgba(0, 0, 0, .22); }
 .core-recap-count { margin-left: 6px; color: var(--text-3); font-weight: 500; }
 .core-recap { display: flex; flex-direction: column; border-top: 1px solid var(--line); max-height: min(60vh, 560px); overflow-y: auto; }
 .core-recap-l { display: grid; grid-template-columns: minmax(0, 1fr) auto 32px; align-items: center; column-gap: 14px; padding: 9px 4px 9px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -2081,10 +2080,16 @@ a.fx-holder:hover { background: var(--panel-3); }
 .core-recap-sub.err { color: var(--warn); }
 .core-recap-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--text-2); animation: core-recap-spin .8s linear infinite; }
 @keyframes core-recap-spin { to { transform: rotate(360deg); } }
-.core-dirty > .st-field-label::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: var(--text-2); vertical-align: 1px; }
-.core-dirty input, .core-dirty .st-dd-btn, .core-dirty .st-segmented, input.core-dirty, textarea.core-dirty, .st-segmented.core-dirty, .core-dirty > textarea { border-color: var(--text-3); }
-.core-band.core-dirty, .acc-line.core-dirty, .core-recap-mark { box-shadow: inset 3px 0 0 var(--text-3); }
 .st-dot.mq { background: var(--text-2); }
-.core-dirty > .st-field > .st-field-label::after, .core-sys-row.core-dirty > span:first-child::after, .core-gpq-bar .core-dirty > b::after, .ppl-row.core-dirty b::after, .acc-group.core-dirty b::after, .ppl-member.core-dirty b::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: var(--text-2); vertical-align: 1px; }
-tr.core-dirty > td:first-child { box-shadow: inset 3px 0 0 var(--text-3); }
+/* Pas encore enregistré (--unsaved, l'ambre, rien d'autre) : un champ ou une ligne changés ont un
+   fond ambre pâle et un point ambre ; « Modifié » / « Nouveau » sur les cartes (Nouveau : contour
+   gris en tirets, un peu pâle). */
+.core-dirty:not(.st-field):not(tr):not(.core-band):not(.acc-group):not(.ppl-row):not(.core-gpu) { background: var(--unsaved-soft); border-radius: 6px; }
+tr.core-dirty > td { background: var(--unsaved-soft); }
+.core-sys-row.core-dirty, .st-card .acc-line.core-dirty, .core-mosl-row.core-dirty { padding-left: 8px; padding-right: 8px; margin-left: -8px; margin-right: -8px; }
+.core-chl { display: grid; justify-items: start; gap: 2px; flex: none; min-width: 0; }
+.core-dirty .core-chl-t::before, .core-gpq-bar label.core-dirty::before, .core-mosl-row.core-dirty > :first-child::before, tr.core-dirty > td:first-child::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--unsaved); vertical-align: 1px; }
+.core-new { outline: 1px dashed var(--line-2); outline-offset: -1px; opacity: .85; }
+.core-save .st-btn.core-save-go { background: var(--unsaved-fill); color: var(--on-unsaved); border-color: transparent; font-weight: 600; }
+.core-save .st-btn.core-save-go:hover { filter: brightness(1.06); }
 tr.core-gone > td { opacity: .5; text-decoration: line-through; text-decoration-color: var(--text-3); }

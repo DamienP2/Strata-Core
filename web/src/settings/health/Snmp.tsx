@@ -1,8 +1,9 @@
 // Réglages › Surveillance › SNMP : l'agent (lecture seule, v2c) que la supervision interroge, les
 // machines autorisées, les destinations des traps, la MIB, et ce que l'agent répond maintenant.
 import { BellRing, Download, ListTree, Network, Send, ShieldCheck } from 'lucide-react';
-import { Dot, Field, NumberField, Switch, t, tn } from '@strata/ui';
+import { Dot, Field, Was, NumberField, Switch, t, tn } from '@strata/ui';
 import { usePending } from '../../changes/store';
+import { hidden } from '../../changes/Marks';
 import { useResource } from '../../resource';
 import { friendly } from '../../errors';
 import { PageHero } from '../PageHero';
@@ -34,7 +35,7 @@ export function SnmpPage() {
   const st = res.data;
   const d = usePending<Settings>('snmp', '', st?.settings ?? null);
   const draft = d.view;
-  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
+  const mark = (k: string, fmt?: (v: unknown) => string) => d.mark(k, fmt).changed;
   const icon = <BellRing size={26} />;
   const mib = (
     <a className="st-btn primary" href="/api/health/snmp/mib" download>
@@ -76,25 +77,27 @@ export function SnmpPage() {
         >
           {st.error && <p className="core-warn">{friendly(st.error)}</p>}
           <div className="mon-two">
-            <Field label={t('Community')} className={mark('community')}>
+            <Field label={t('Community')} changed={mark('community', hidden)}>
               <input type="password" value={draft.community} autoComplete="new-password" onChange={(e) => edit({ community: e.target.value })} />
             </Field>
-            <Field label={t('UDP port')} group className={mark('port')}>
+            <Field label={t('UDP port')} group changed={mark('port')}>
               <NumberField value={draft.port} min={1} max={65535} onChange={(v) => edit({ port: Math.round(v) })} />
             </Field>
-            <Field label={t('Contact')} className={mark('contact')}>
+            <Field label={t('Contact')} changed={mark('contact')}>
               <input value={draft.contact} placeholder="technique@exemple.fr" onChange={(e) => edit({ contact: e.target.value })} />
             </Field>
-            <Field label={t('Location')} className={mark('location')}>
+            <Field label={t('Location')} changed={mark('location')}>
               <input value={draft.location} placeholder={t('Control room A, rack 3')} onChange={(e) => edit({ location: e.target.value })} />
             </Field>
           </div>
         </Tile>
         <Tile icon={<ShieldCheck size={15} />} title={t('Allowed machines')}>
-          <textarea className={`st-mono mon-area ${mark('allowed') ?? ''}`} aria-label={t('Allowed machines')} placeholder={'10.0.0.5\n10.0.0.0/24'} value={lines(draft.allowed)} onChange={(e) => edit({ allowed: split(e.target.value) })} />
+          <textarea className={`st-mono mon-area${mark('allowed') ? ' core-dirty' : ''}`} aria-label={t('Allowed machines')} placeholder={'10.0.0.5\n10.0.0.0/24'} value={lines(draft.allowed)} onChange={(e) => edit({ allowed: split(e.target.value) })} />
+          {mark('allowed') && <Was {...mark('allowed')!} />}
         </Tile>
         <Tile icon={<Send size={15} />} title={t('Trap destinations')}>
-          <textarea className={`st-mono mon-area ${mark('traps') ?? ''}`} aria-label={t('Trap destinations')} placeholder="10.0.0.9:162" value={lines(draft.traps)} onChange={(e) => edit({ traps: split(e.target.value) })} />
+          <textarea className={`st-mono mon-area${mark('traps') ? ' core-dirty' : ''}`} aria-label={t('Trap destinations')} placeholder="10.0.0.9:162" value={lines(draft.traps)} onChange={(e) => edit({ traps: split(e.target.value) })} />
+          {mark('traps') && <Was {...mark('traps')!} />}
         </Tile>
         <Tile
           icon={<ListTree size={15} />}

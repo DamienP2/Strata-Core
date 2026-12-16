@@ -5,6 +5,7 @@ import { AtSign, Copy, KeyRound, LockKeyhole, Send, ShieldCheck, Users as UsersI
 import { Dot, Dropdown, Field, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { usePending } from '../changes/store';
+import { hidden } from '../changes/Marks';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { TagInput } from './TagInput';
@@ -45,7 +46,7 @@ export function Directory() {
   const saved = res.data;
   const d = usePending<Sso>('directory', '', saved?.sso ?? null);
   const sso = d.view;
-  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
+  const mark = (k: string, fmt?: (v: unknown) => string) => d.mark(k, fmt).changed;
   const [testing, setTesting] = useState(false);
   const icon = <KeyRound size={26} />;
   if (!saved || !sso) return <PageHero icon={icon} title={t('Directory')} />;
@@ -97,16 +98,16 @@ export function Directory() {
           }
         >
           <div className="dir-oidc">
-            <Field label={t('Provider')} group className={mark('provider')}>
+            <Field label={t('Provider')} group changed={mark('provider')}>
               <Dropdown value={sso.provider} onChange={(v) => set('provider', v)} options={PROVIDERS.map((p) => ({ ...p, label: p.value === 'other' ? t('Other') : p.label }))} />
             </Field>
-            <Field label={t('Issuer')} className={`dir-2 ${mark('issuer') ?? ''}`}>
+            <Field label={t('Issuer')} className="dir-2" changed={mark('issuer')}>
               <input className="st-mono" value={sso.issuer} placeholder="https://" spellCheck={false} onChange={(e) => set('issuer', e.target.value)} />
             </Field>
-            <Field label={t('Client id')} className={mark('clientId')}>
+            <Field label={t('Client id')} changed={mark('clientId')}>
               <input className="st-mono" value={sso.clientId} spellCheck={false} onChange={(e) => set('clientId', e.target.value)} />
             </Field>
-            <Field label={t('Client secret')} className={mark('clientSecret')}>
+            <Field label={t('Client secret')} changed={mark('clientSecret', hidden)}>
               <input type="password" value={sso.clientSecret} autoComplete="off" onChange={(e) => set('clientSecret', e.target.value)} />
             </Field>
             <Field label={t('Redirect address')} group className="dir-3">
@@ -120,17 +121,17 @@ export function Directory() {
           </div>
         </Tile>
         <Tile icon={<ShieldCheck size={15} />} title={t('Administrators')}>
-          <Field label={t('Directory groups')} group className={mark('adminGroups')}>
+          <Field label={t('Directory groups')} group changed={mark('adminGroups')}>
             <TagInput value={sso.adminGroups} onChange={(v) => set('adminGroups', v)} placeholder="/it-admins" />
           </Field>
         </Tile>
         <Tile icon={<AtSign size={15} />} title={t('Domains')}>
-          <Field label={t('Allowed e-mail')} group className={mark('domains')}>
+          <Field label={t('Allowed e-mail')} group changed={mark('domains')}>
             <TagInput value={sso.domains} onChange={(v) => set('domains', v)} placeholder="exemple.fr" />
           </Field>
         </Tile>
         <Tile icon={<UsersIcon size={15} />} title={t('Groups')}>
-          <Field label={t('Groups claim')} className={mark('groupsClaim')}>
+          <Field label={t('Groups claim')} changed={mark('groupsClaim')}>
             <input className="st-mono" value={sso.groupsClaim} spellCheck={false} onChange={(e) => set('groupsClaim', e.target.value)} />
           </Field>
           <Switch checked={sso.allowAny} onChange={(v) => set('allowAny', v)} label={t('Accept accounts in no known group')} />

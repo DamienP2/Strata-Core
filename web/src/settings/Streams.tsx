@@ -18,7 +18,7 @@ import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw, withGon
 import { SourceName, SourceWindow } from './SourceWindow';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
-import { touchedIds, usePending } from '../changes/store';
+import { freshIds, touchedIds, usePending } from '../changes/store';
 import { editKind } from '../changes/apply';
 import { cleanStreams } from '../changes/kinds';
 import { FlowHead, NoFlow } from './FlowHead';
@@ -480,6 +480,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     return { ...v, inputs: d.view.inputs.map((x) => st(v.inputs, x)), outputs: d.view.outputs.map((x) => st(v.outputs, x)), youtube: d.view.youtube };
   }, [res.data, d.view, server]);
   const changedIds = touchedIds(d.edits);
+  const newIds = freshIds(d.edits);
   const [pending, setPending] = useState<Record<string, boolean>>({});
   // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
   // positions peuvent changer pendant qu'un dialogue est ouvert.
@@ -603,7 +604,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         ) : (
           <Bands>
             {inputs.map(({ x, gone }) => (
-              <InBand key={x.id} x={x} dirty={changedIds.has(x.id)} gone={gone} onOpen={() => setOpened(x.id)} onDelete={() => remove('inputs', x.id)} onRestore={() => restore('inputs', x.id)} />
+              <InBand key={x.id} x={x} dirty={changedIds.has(x.id)} fresh={newIds.has(x.id)} gone={gone} onOpen={() => setOpened(x.id)} onDelete={() => remove('inputs', x.id)} onRestore={() => restore('inputs', x.id)} />
             ))}
           </Bands>
         ))}
@@ -614,7 +615,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         ) : (
           <Bands>
             {outputs.map(({ x: o, gone }) => (
-              <OutBand key={o.id} o={o} dirty={changedIds.has(o.id)} gone={gone} on={onOf(o)} busy={o.id in pending} sources={data.sources} onToggle={(on) => void toggle(o.id, on)} onOpen={() => setOpened(o.id)} onDelete={() => remove('outputs', o.id)} onRestore={() => restore('outputs', o.id)} />
+              <OutBand key={o.id} o={o} dirty={changedIds.has(o.id)} fresh={newIds.has(o.id)} gone={gone} on={onOf(o)} busy={o.id in pending} sources={data.sources} onToggle={(on) => void toggle(o.id, on)} onOpen={() => setOpened(o.id)} onDelete={() => remove('outputs', o.id)} onRestore={() => restore('outputs', o.id)} />
             ))}
           </Bands>
         ))}
@@ -732,20 +733,22 @@ function inView(x: Input) {
   return { st, state, from, pic, parts };
 }
 
-type Gone = { gone: boolean; onDelete: () => void; onRestore: () => void };
+type Gone = { gone: boolean; fresh?: boolean; onDelete: () => void; onRestore: () => void };
 
-function InBand({ x, dirty, gone, onOpen, onDelete, onRestore }: { x: Input; dirty?: boolean; onOpen: () => void } & Gone) {
+function InBand({ x, dirty, fresh, gone, onOpen, onDelete, onRestore }: { x: Input; dirty?: boolean; onOpen: () => void } & Gone) {
   const v = inView(x);
   const s = useSource(`stream-in/${x.id}`);
   return (
     <Band
       pic={v.pic}
+      src={`stream-in/${x.id}`}
       name={<SourceName k={`stream-in/${x.id}`} name={x.name} />}
       from={v.from}
       tone={v.state.tone}
       state={v.state.text}
       use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
       dirty={dirty}
+      fresh={fresh}
       gone={gone}
       onDelete={onDelete}
       onRestore={onRestore}
@@ -816,7 +819,7 @@ function outView(o: Output, on: boolean) {
   return { st, state, pic, addr, video, audio, error };
 }
 
-function OutBand({ o, dirty, gone, on, busy, sources, onToggle, onOpen, onDelete, onRestore }: { o: Output; dirty?: boolean; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onOpen: () => void } & Gone) {
+function OutBand({ o, dirty, fresh, gone, on, busy, sources, onToggle, onOpen, onDelete, onRestore }: { o: Output; dirty?: boolean; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onOpen: () => void } & Gone) {
   const v = outView(o, on);
   return (
     <Band
@@ -827,6 +830,7 @@ function OutBand({ o, dirty, gone, on, busy, sources, onToggle, onOpen, onDelete
       state={v.state.text}
       use={<DestUse id={o.id} sources={sources} />}
       dirty={dirty}
+      fresh={fresh}
       gone={gone}
       onDelete={onDelete}
       onRestore={onRestore}
