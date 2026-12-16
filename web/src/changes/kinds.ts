@@ -90,6 +90,21 @@ export const KINDS: Record<string, KindDef> = {
     },
     write: (_k, d) => api('PUT', '/api/patterns', d),
   },
+  // Une source reçue sans réglage à elle (NDI) : supprimée, elle n'est plus reçue et perd son libellé
+  // et son logo (un changement `$delete`).
+  source: {
+    order: 19,
+    read: async (key) => {
+      const r = await api<{ sources: { key: string; enabled: boolean }[] }>('GET', '/api/sources?all=1');
+      return { doc: { enabled: !!r.sources.find((x) => x.key === key)?.enabled } };
+    },
+    write: async () => undefined,
+    remove: async (key) => {
+      await api('PUT', '/api/sources/enabled', { key, enabled: false });
+      await api('PUT', '/api/sources/meta', { key, label: '', logo: '' });
+      sources();
+    },
+  },
   // Le libellé et le logo d'une source (après ses flux : une source nouvelle existe alors).
   'source.meta': {
     order: 20,

@@ -6,7 +6,7 @@
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 // Les flux en bandeaux (FlowBand.tsx) ; un flux envoyé est une destination : « Alimentée par » un
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileText, Pencil, Plus, Waves, X } from 'lucide-react';
 import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, t, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
@@ -24,7 +24,7 @@ import { FlowHead } from '../FlowHead';
 import { FlowLine, Plugins } from '../FlowCard';
 import { RxDiag } from './RxDiag';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes as filterPasses, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
-import { Band, BandModal, Lane, LaneAddr } from '../FlowBand';
+import { Band, BandModal, Lane, LaneAddr, withGone } from '../FlowBand';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { NewFlowModal, Row, Sep } from '../NewFlow';
 import { DEFAULT_CONVENTION, address, firstNum, legsFor, manualLegs, partOf, portOf, type Convention, type Slot } from './multicast';
@@ -164,7 +164,6 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const cap = usePoll<Capacity>('/api/hardware/ports', tab === 'settings' || diagOf ? 1000 : 5000);
   // Le débit de chaque essence, d'une lecture à l'autre.
   const live = io?.io?.active ? io : null;
-  useMemo(() => record(live), [live]);
   const draftFlows = hw?.[1].flows ?? [];
   const shown = tab === 'input' || tab === 'output' ? groupsOf(draftFlows, tab) : [];
   // Les crêtes du son : pour les vignettes des flux sans image, et la fenêtre d'un flux.
@@ -180,11 +179,13 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const levels = lv?.levels ?? {};
   // Un flux sans format est en 1080i50.
   const house = '1080i50';
-  // Supprimé en attente (le récapitulatif le confirme).
+  // Supprimé en attente (le récapitulatif le confirme) ; Rétablir le remet comme sur le serveur.
   const remove = (group: string) => {
     setOpened(null);
     editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== group)));
   };
+  const restore = (group: string) =>
+    editHw((x) => void x.flows.push(...snap.config.flows.filter((f) => groupOf(f) === group && !x.flows.some((y) => y.id === f.id))));
   // Recevoir / envoyer : aussitôt (un flux pas encore enregistré suit la barre).
   const toggle = (group: string, on: boolean) => {
     const set = (x: HwConfig) => void x.flows.forEach((f) => groupOf(f) === group && (f.enabled = on));
@@ -200,7 +201,9 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
     );
   const list = tab === 'input' ? ins : outs;
   const passes = (g: { id: string; flows: Flow[] }, f: FlowFilter) => filterPasses(f, g.flows.some((x) => x.enabled), tab === 'output' ? dests.find((d) => d.id === `2110:${g.id}`) : undefined);
-  const visible = list.filter((g) => passes(g, filter));
+  // Les flux supprimés en attente restent, barrés.
+  const rows = tab === 'input' || tab === 'output' ? withGone(groupsOf(snap.config.flows, tab), list, (g) => g.id) : [];
+  const visible = rows.filter((r) => passes(r.x, filter));
   const openGroup = opened ? (tab === 'input' ? ins : outs).find((g) => g.id === opened) : undefined;
   const newButton = (dir: Dir) => (
     <button type="button" className="st-btn primary" onClick={() => setAdding(dir)}>
@@ -241,7 +244,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       )}
       {tab === 'settings' && <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />}
       {(tab === 'input' || tab === 'output') &&
-        (list.length === 0 ? (
+        (rows.length === 0 ? (
           <div className="core-empty">
             <Empty icon={Waves} text={tab === 'input' ? t('No receiver') : t('No sender')} />
           </div>
@@ -249,9 +252,10 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           <>
             {visible.length > 0 && (
               <div className="core-bands">
-                {visible.map((g) => (
+                {visible.map(({ x: g, gone }) => (
                   <FlowBand
                     key={g.id}
+                    gone={gone}
                     dir={tab}
                     flows={g.flows}
                     conv={draft.convention}
@@ -264,13 +268,15 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
                     levels={levels}
                     onOpen={() => setOpened(g.id)}
                     onToggle={(on) => toggle(g.id, on)}
+                    onDelete={() => remove(g.id)}
+                    onRestore={() => restore(g.id)}
                   />
                 ))}
               </div>
             )}
           </>
         ))}
-      {(tab === 'input' || tab === 'output') && list.length > 0 && (
+      {(tab === 'input' || tab === 'output') && rows.length > 0 && (
         <BottomFilters out={tab === 'output'} value={filter} onChange={setFilter} count={(f) => list.filter((g) => passes(g, f)).length} />
       )}
       {openGroup && tab === 'input' && (
@@ -484,49 +490,6 @@ function whatOf(f: Flow, io: FlowIo | null, house: string): string {
   return '2110-40';
 }
 
-// ---------- Le débit de chaque essence, en direct ----------
-
-/** Par essence : le compteur lu en dernier, et le débit (paquets, ou images envoyées, par seconde)
- * de chacune des 30 dernières lectures, avec ses pertes. */
-const history = new Map<string, { last: number; lost: number; at: number; vals: { v: number; bad: boolean }[] }>();
-const recorded = new WeakSet<object>();
-
-function record(state: FlowsState | null) {
-  if (!state || recorded.has(state)) return;
-  recorded.add(state);
-  const now = Date.now();
-  for (const x of state.flows) {
-    const io = x.io;
-    if (!io) continue;
-    const count = io.packets || io.frames || 0;
-    const lost = io.unrecovered || 0;
-    const h = history.get(x.id);
-    if (!h || count < h.last) {
-      history.set(x.id, { last: count, lost, at: now, vals: h?.vals ?? [] });
-      continue;
-    }
-    const dt = Math.max(0.2, (now - h.at) / 1000);
-    h.vals.push({ v: (count - h.last) / dt, bad: lost > h.lost });
-    if (h.vals.length > 30) h.vals.shift();
-    h.last = count;
-    h.lost = lost;
-    h.at = now;
-  }
-}
-
-function Spark({ id }: { id: string }) {
-  const vals = history.get(id)?.vals ?? [];
-  const max = Math.max(1, ...vals.map((x) => x.v));
-  const pad = Array.from({ length: Math.max(0, 30 - vals.length) }, () => null);
-  return (
-    <span className="core-spark" aria-hidden="true">
-      {[...pad, ...vals].map((x, i) => (
-        <i key={i} className={x?.bad ? 'bad' : undefined} style={{ height: x ? `${Math.max(8, (x.v / max) * 100)}%` : '8%' }} />
-      ))}
-    </span>
-  );
-}
-
 // ---------- Un flux : son bandeau ----------
 
 type IoRow = FlowsState['flows'][number];
@@ -561,8 +524,11 @@ function FlowBand({
   rowOf,
   sources,
   levels,
+  gone,
   onOpen,
   onToggle,
+  onDelete,
+  onRestore,
 }: {
   dir: Dir;
   flows: Flow[];
@@ -574,8 +540,11 @@ function FlowBand({
   rowOf: (id: string) => IoRow | undefined;
   sources: SourceChoice[];
   levels: Levels;
+  gone: boolean;
   onOpen: () => void;
   onToggle: (on: boolean) => void;
+  onDelete: () => void;
+  onRestore: () => void;
 }) {
   const head = flows[0];
   const input = dir === 'input';
@@ -594,6 +563,9 @@ function FlowBand({
   return (
     <Band
       dirty={dirty}
+      gone={gone}
+      onDelete={onDelete}
+      onRestore={onRestore}
       pic={
         video ? (
           <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')} />
@@ -609,7 +581,6 @@ function FlowBand({
       on={on}
       lanes={
         <>
-          {!video && <div className="core-lane empty">{t('No video')}</div>}
           {flows.map((f) => {
             const io = ioOf(f.id);
             const man = manualLegs(conv, flows, f);
@@ -626,7 +597,6 @@ function FlowBand({
                     </LaneAddr>
                   );
                 })}
-                <Spark id={f.id} />
               </Lane>
             );
           })}

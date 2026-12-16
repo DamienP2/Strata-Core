@@ -11,7 +11,7 @@ import { useResource } from '../resource';
 import { touchedIds, usePending } from '../changes/store';
 import { Preview } from './hardware/Inputs';
 import { Plugins } from './FlowCard';
-import { Band, Bands, Lane } from './FlowBand';
+import { Band, Bands, Lane, withGone } from './FlowBand';
 import { refreshSources, useSource } from './SourceIdentity';
 import { SourceName, SourceWindow } from './SourceWindow';
 
@@ -148,6 +148,17 @@ export function PatternsPage() {
     return true;
   };
   const gens = data?.generators ?? [];
+  // Les mires supprimées en attente restent, barrées (Rétablir les remet comme sur le serveur).
+  const rows = withGone(res.data?.generators ?? [], gens, (g) => g.id);
+  const remove = (id: string) => {
+    setOpened(null);
+    void save((list) => list.filter((x) => x.id !== id));
+  };
+  const restore = (id: string) =>
+    d.edit((x) => {
+      const back = server?.generators.find((g) => g.id === id);
+      if (back && !x.generators.some((g) => g.id === id)) x.generators.push(structuredClone(back));
+    });
   // La mire ouverte, par son id : la liste est relue toutes les 2 s.
   const [opened, setOpened] = useState<string | null>(null);
   const open = gens.find((x) => x.id === opened);
@@ -161,12 +172,12 @@ export function PatternsPage() {
         </button>
       </FlowHead>
       {data && !data.mxl && <p className="core-warn">{t('Test patterns are unavailable on this server.')}</p>}
-      {gens.length === 0 ? (
+      {rows.length === 0 ? (
         <Empty icon={TvMinimal} text={t('No test pattern')} />
       ) : (
         <Bands>
-          {gens.map((g) => (
-            <PatternBand key={g.id} g={g} dirty={changedIds.has(g.id)} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} />
+          {rows.map(({ x: g, gone }) => (
+            <PatternBand key={g.id} g={g} dirty={changedIds.has(g.id)} gone={gone} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} onDelete={() => remove(g.id)} onRestore={() => restore(g.id)} />
           ))}
         </Bands>
       )}
@@ -179,10 +190,7 @@ export function PatternsPage() {
           onToggle={(on) => void toggle(open.id, on)}
           onClose={() => setOpened(null)}
           onSave={(v) => save((list) => list.map((x) => (x.id === v.id ? { ...v, enabled: x.enabled } : x)))}
-          onDelete={() => {
-            setOpened(null);
-            void save((list) => list.filter((x) => x.id !== open.id));
-          }}
+          onDelete={() => remove(open.id)}
         />
       )}
       {editing && data && (
@@ -228,7 +236,7 @@ function genView(g: Gen, on: boolean) {
   return { st, state, pic, video, audio, error: on && st?.error ? friendly(st.error) : null };
 }
 
-function PatternBand({ g, dirty, on, busy, onToggle, onOpen }: { g: Gen; dirty?: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void }) {
+function PatternBand({ g, dirty, gone, on, busy, onToggle, onOpen, onDelete, onRestore }: { g: Gen; dirty?: boolean; gone: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void; onDelete: () => void; onRestore: () => void }) {
   const v = genView(g, on);
   const s = useSource(`pattern/${g.id}`);
   return (
@@ -240,6 +248,9 @@ function PatternBand({ g, dirty, on, busy, onToggle, onOpen }: { g: Gen; dirty?:
       state={v.state.text}
       use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
       dirty={dirty}
+      gone={gone}
+      onDelete={onDelete}
+      onRestore={onRestore}
       on={on}
       lanes={
         <>

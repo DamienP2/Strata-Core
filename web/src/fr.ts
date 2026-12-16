@@ -2756,4 +2756,7 @@ export const fr: Record<string, string> = {
   'NCS ID': 'NCS ID',
   'Redundant': 'Redondant',
   'Separate': 'Séparé',
+  // Les bandeaux des flux : Supprimer, en attente.
+  'Undo': 'Rétablir',
+  'this flow': 'ce flux',
 };

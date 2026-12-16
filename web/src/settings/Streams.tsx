@@ -14,7 +14,7 @@ import { friendly } from '../errors';
 import { Preview } from './hardware/Inputs';
 import { FlowLine, Plugins } from './FlowCard';
 import { refreshSources, useSource } from './SourceIdentity';
-import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from './FlowBand';
+import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw, withGone } from './FlowBand';
 import { SourceName, SourceWindow } from './SourceWindow';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
@@ -502,8 +502,15 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   useDestsPoll();
   if (!data) return null;
   const onOf = (o: Output) => pending[o.id] ?? o.enabled;
-  const inputs = data.inputs.filter((x) => inType === 'all' || tabOf(x.url) === inType);
-  const outputs = data.outputs.filter((o) => outType === 'all' || tabOf(o.url) === outType);
+  // Les flux supprimés en attente restent, barrés (Rétablir les remet comme sur le serveur).
+  const inputs = withGone(res.data?.inputs ?? [], data.inputs, (x) => x.id).filter((r) => inType === 'all' || tabOf(r.x.url) === inType);
+  const outputs = withGone(res.data?.outputs ?? [], data.outputs, (x) => x.id).filter((r) => outType === 'all' || tabOf(r.x.url) === outType);
+  const restore = (kind: 'inputs' | 'outputs', id: string) =>
+    d.edit((x) => {
+      const back = (server?.[kind] as { id: string }[] | undefined)?.find((y) => y.id === id);
+      const list = x[kind] as { id: string }[];
+      if (back && !list.some((y) => y.id === id)) list.push(structuredClone(back));
+    });
   const typeLabel = (out ? DST_TABS : SRC_TABS).find((x) => x[0] === type)?.[1] ?? '';
   const noFlow = view === 'all' ? t('No flow') : t('No {type} flow', { type: typeLabel });
   const openIn = tab === 'sources' ? data.inputs.find((x) => x.id === opened) : undefined;
@@ -596,8 +603,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           <Empty icon={Cast} text={noFlow} />
         ) : (
           <Bands>
-            {inputs.map((x) => (
-              <InBand key={x.id} x={x} dirty={changedIds.has(x.id)} onOpen={() => setOpened(x.id)} />
+            {inputs.map(({ x, gone }) => (
+              <InBand key={x.id} x={x} dirty={changedIds.has(x.id)} gone={gone} onOpen={() => setOpened(x.id)} onDelete={() => remove('inputs', x.id)} onRestore={() => restore('inputs', x.id)} />
             ))}
           </Bands>
         ))}
@@ -607,8 +614,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           <Empty icon={Cast} text={noFlow} />
         ) : (
           <Bands>
-            {outputs.map((o) => (
-              <OutBand key={o.id} o={o} dirty={changedIds.has(o.id)} on={onOf(o)} busy={o.id in pending} sources={data.sources} onToggle={(on) => void toggle(o.id, on)} onOpen={() => setOpened(o.id)} />
+            {outputs.map(({ x: o, gone }) => (
+              <OutBand key={o.id} o={o} dirty={changedIds.has(o.id)} gone={gone} on={onOf(o)} busy={o.id in pending} sources={data.sources} onToggle={(on) => void toggle(o.id, on)} onOpen={() => setOpened(o.id)} onDelete={() => remove('outputs', o.id)} onRestore={() => restore('outputs', o.id)} />
             ))}
           </Bands>
         ))}
@@ -726,7 +733,9 @@ function inView(x: Input) {
   return { st, state, from, pic, parts };
 }
 
-function InBand({ x, dirty, onOpen }: { x: Input; dirty?: boolean; onOpen: () => void }) {
+type Gone = { gone: boolean; onDelete: () => void; onRestore: () => void };
+
+function InBand({ x, dirty, gone, onOpen, onDelete, onRestore }: { x: Input; dirty?: boolean; onOpen: () => void } & Gone) {
   const v = inView(x);
   const s = useSource(`stream-in/${x.id}`);
   return (
@@ -738,6 +747,9 @@ function InBand({ x, dirty, onOpen }: { x: Input; dirty?: boolean; onOpen: () =>
       state={v.state.text}
       use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
       dirty={dirty}
+      gone={gone}
+      onDelete={onDelete}
+      onRestore={onRestore}
       on={x.enabled}
       lanes={v.parts.map((p, i) => (
         <Lane key={p.key} title={p.name} what={p.what}>
@@ -805,7 +817,7 @@ function outView(o: Output, on: boolean) {
   return { st, state, pic, addr, video, audio, error };
 }
 
-function OutBand({ o, dirty, on, busy, sources, onToggle, onOpen }: { o: Output; dirty?: boolean; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onOpen: () => void }) {
+function OutBand({ o, dirty, gone, on, busy, sources, onToggle, onOpen, onDelete, onRestore }: { o: Output; dirty?: boolean; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onOpen: () => void } & Gone) {
   const v = outView(o, on);
   return (
     <Band
@@ -816,6 +828,9 @@ function OutBand({ o, dirty, on, busy, sources, onToggle, onOpen }: { o: Output;
       state={v.state.text}
       use={<DestUse id={o.id} sources={sources} />}
       dirty={dirty}
+      gone={gone}
+      onDelete={onDelete}
+      onRestore={onRestore}
       on={on}
       lanes={
         <>

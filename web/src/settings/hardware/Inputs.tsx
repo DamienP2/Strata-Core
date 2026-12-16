@@ -248,13 +248,13 @@ function InputBand({ i, cfg, onOpen }: { i: InputStatus; cfg: HwConfig; onOpen: 
     <Band
       pic={inPic(i)}
       name={<SourceName k={key} name={wire || `SDI ${i.connector}`} />}
-      from={i.format ?? undefined}
+      from={card || undefined}
       tone={st.tone}
       state={st.text}
       use={<Plugins list={readersOf(i)} none="—" />}
       on={i.state !== 'off'}
       lanes={
-        <Lane title={card} what={t('Input {n}', { n: i.connector })}>
+        <Lane title={t('Video')} what={i.format ?? undefined}>
           <LaneAddr tone={st.tone}>{`SDI ${i.connector}`}</LaneAddr>
         </Lane>
       }
@@ -379,12 +379,13 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
                 key={idOf(o)}
                 pic={outPic(o)}
                 name={name}
+                from={card || undefined}
                 tone={st.tone}
                 state={st.text}
                 use={<DestUse id={idOf(o)} sources={sources} />}
                 on={on(o)}
                 lanes={
-                  <Lane title={card} what={t('Output {n}', { n: o.connector })}>
+                  <Lane title={t('Video')} what={o.format ?? undefined}>
                     <LaneAddr tone={st.tone}>{`SDI ${o.connector}`}</LaneAddr>
                   </Lane>
                 }

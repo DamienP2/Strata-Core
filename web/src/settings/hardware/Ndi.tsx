@@ -10,7 +10,8 @@ import { FlowHead } from '../FlowHead';
 import { useHardware } from './common';
 import { Preview } from './Inputs';
 import { FlowLine, Plugins } from '../FlowCard';
-import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
+import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw, withGone } from '../FlowBand';
+import { dropChange, setEdits, usePendingStore } from '../../changes/store';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
@@ -85,6 +86,17 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
     return { meta, groups: o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group') };
   };
   const openOut = outs.find((o) => o.id === opened);
+  // Supprimée en attente, elle reste barrée (Rétablir la remet comme sur le serveur).
+  const rows = withGone(snap.config.ndiOutputs ?? [], outs, (o) => o.id);
+  const removeOut = (id: string) => {
+    setOpened(null);
+    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== id)));
+  };
+  const restoreOut = (id: string) =>
+    editHw((x) => {
+      const back = snap.config.ndiOutputs?.find((y) => y.id === id);
+      if (back && !x.ndiOutputs?.some((y) => y.id === id)) x.ndiOutputs = [...(x.ndiOutputs ?? []), back];
+    });
   return (
     <>
       {only === 'sources' || only === 'destinations' ? (
@@ -132,14 +144,14 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {view && !view.on && <p className="core-warn">{t('NDI is off in Features: nothing is sent.')}</p>}
           {view?.on && view.sendError && outs.some((o) => o.enabled) && <p className="core-warn">{t('Nothing is sent in NDI: {why}', { why: friendly(view.sendError) })}</p>}
           {view && !view.mxl && outs.length > 0 && <p className="core-warn">{t('MXL is not available: the NDI destinations need it.')}</p>}
-          {outs.length === 0 ? (
+          {rows.length === 0 ? (
             <Empty icon={Send} text={t('No NDI destination')} />
           ) : (
             <>
               <Bands>
-                {outs
-                  .filter((o) => pass(filter, o))
-                  .map((o) => {
+                {rows
+                  .filter((r) => pass(filter, r.x))
+                  .map(({ x: o, gone }) => {
                     const st = statusOf(o);
                     const b = badge(o, st);
                     const l = lane(o, st);
@@ -147,6 +159,9 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                       <Band
                         key={o.id || o.name}
                         dirty={changedIn(useHw.getState().edits, 'ndiOutputs', o.id)}
+                        gone={gone}
+                        onDelete={() => removeOut(o.id)}
+                        onRestore={() => restoreOut(o.id)}
                         pic={pic(o, st)}
                         name={o.name}
                         tone={b.tone}
@@ -154,9 +169,12 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                         use={<DestUse id={`ndi:${o.id}`} sources={view?.sources ?? []} />}
                         on={o.enabled}
                         lanes={
-                          <Lane title="NDI" what={l.meta || undefined}>
-                            <LaneAddr tone={b.tone}>{l.groups}</LaneAddr>
-                          </Lane>
+                          <>
+                            <Lane title={t('Video')} what={st?.format || undefined}>
+                              <LaneAddr tone={b.tone}>{l.groups}</LaneAddr>
+                            </Lane>
+                            {st?.audio && <Lane title={t('Audio')} what={t('{n} ch', { n: st.channels })} />}
+                          </>
                         }
                         sw={sw(o)}
                         onOpen={() => setOpened(o.id)}
@@ -182,10 +200,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                   sw={sw(o)}
                   media={pic(o, st)}
                   onClose={() => setOpened(null)}
-                  onDelete={() => {
-                    setOpened(null);
-                    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== o.id)));
-                  }}
+                  onDelete={() => removeOut(o.id)}
                   actions={
                     <button type="button" className="st-btn primary" onClick={() => setEditing(o)}>
                       {t('Edit')}
@@ -282,6 +297,13 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
   const gone = sources === null ? [] : (all ?? []).filter((s) => s.key.startsWith('ndi-in/') && s.enabled && !sources.includes(s.key.slice('ndi-in/'.length)));
   const rows = [...gone.map((s) => ({ full: s.key.slice('ndi-in/'.length), gone: true })), ...(sources ?? []).map((full) => ({ full, gone: false }))];
   const info = (full: string) => all?.find((s) => s.key === `ndi-in/${full}`);
+  // Les sources supprimées en attente (reçues par le Core : plus reçues une fois enregistré).
+  const deleted = usePendingStore((st) => st.list.filter((c) => c.kind === 'source' && c.edits.some((e) => e.path[0] === '$delete')).map((c) => c.key).join('\n'));
+  const isDeleted = (full: string) => deleted.split('\n').includes(`ndi-in/${full}`);
+  const remove = (full: string) => {
+    const s = info(full);
+    setEdits('source', `ndi-in/${full}`, [{ path: ['$delete'], base: undefined, value: true }], { page: location.pathname, item: s?.label || split(full).name });
+  };
   const on = (full: string) => !!info(full)?.enabled;
   const view = (r: { full: string; gone: boolean }) => {
     const s = info(r.full);
@@ -311,6 +333,9 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
               return (
                 <Band
                   key={r.full}
+                  gone={isDeleted(r.full)}
+                  onDelete={on(r.full) ? () => remove(r.full) : undefined}
+                  onRestore={() => dropChange('source', `ndi-in/${r.full}`)}
                   pic={v.pic}
                   name={<SourceName k={`ndi-in/${r.full}`} name={v.name} />}
                   from={v.machine || undefined}

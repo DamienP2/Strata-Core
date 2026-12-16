@@ -9,7 +9,7 @@ import { Dropdown, Field, FieldGrid, Modal, Segmented, t, toast } from '@strata/
 import { api } from '../api';
 import { usePending } from '../changes/store';
 import { friendly } from '../errors';
-import { BandState, SourceSw } from './FlowBand';
+import { BandState, SourceSw, askDelete } from './FlowBand';
 import { NO_LIMITS, SourceLogo, shrink, sourcesKnown, useSource, type Limits } from './SourceIdentity';
 import { LivePreview } from './live';
 
@@ -129,7 +129,7 @@ export function SourceWindow({
     }
   };
   const remove = async () => {
-    if (!onDelete) return;
+    if (!onDelete || !(await askDelete(shown))) return;
     try {
       await onDelete();
       onClose();

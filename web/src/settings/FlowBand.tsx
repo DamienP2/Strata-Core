@@ -1,10 +1,13 @@
 // Les flux en bandeaux, les mêmes sur les pages Flux (2110, SDI, NDI, IP, mires) : un bandeau par
-// flux (aperçu, nom, état, ce qui l'alimente ou qui l'utilise, ses essences et leurs adresses,
-// interrupteur) ; un clic ouvre sa fenêtre : celle d'une source (SourceWindow.tsx), ou celle d'une
-// destination (`BandModal` : aperçu à gauche, détails et essences à droite, Supprimer et Modifier en
-// bas). Les sources ont leur interrupteur (`SourceSw`).
-import type { KeyboardEvent, ReactNode } from 'react';
-import { Dot, Modal, t } from '@strata/ui';
+// flux (maquette : docs/maquettes/cartes.html) ; à gauche, son aperçu, son nom, son état et qui
+// l'utilise ; à droite, ses essences en petites étiquettes (et leurs adresses), puis Modifier,
+// Supprimer et son interrupteur. Supprimer est confirmé, puis attend l'enregistrement (en haut) : le
+// bandeau reste, barré, avec Rétablir. Un clic ouvre sa fenêtre : celle d'une source
+// (SourceWindow.tsx), ou celle d'une destination (`BandModal`). Les sources ont leur interrupteur
+// (`SourceSw`).
+import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { Pencil, Trash2, Undo2 } from 'lucide-react';
+import { Dot, Modal, confirmDialog, t } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
 import { LivePreview } from './live';
 
@@ -39,10 +42,23 @@ export function BandState({ tone, children }: { tone?: Tone; children: ReactNode
   );
 }
 
-export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, onOpen }: {
+/** Les objets montrés (`view` : le serveur et les changements en attente), et ceux que ces
+ * changements suppriment (encore sur le serveur : `gone`), chacun à sa place. */
+export function withGone<T>(server: T[], view: T[], id: (x: T) => string): { x: T; gone: boolean }[] {
+  const shown = new Map(view.map((v) => [id(v), v]));
+  const known = new Set(server.map(id));
+  return [...server.map((x) => ({ x: shown.get(id(x)) ?? x, gone: !shown.has(id(x)) })), ...view.filter((v) => !known.has(id(v))).map((x) => ({ x, gone: false }))];
+}
+
+/** Supprimer `name` ? (confirmé ; le flux attend ensuite l'enregistrement). */
+export const askDelete = (name: string) => confirmDialog({ title: t('Delete {name}?', { name }), confirm: t('Delete'), cancel: t('Keep'), danger: true });
+
+const stop = { onClick: (e: MouseEvent) => e.stopPropagation(), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
+
+export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, onOpen, onDelete, gone, onRestore }: {
   pic: ReactNode;
   name: ReactNode;
-  /** Une ligne discrète sous le nom (format reçu, machine). */
+  /** Une ligne discrète à côté du nom (format reçu, machine). */
   from?: ReactNode;
   tone?: Tone;
   state: ReactNode;
@@ -55,45 +71,82 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
   /** Des changements attendent l'enregistrement. */
   dirty?: boolean;
   onOpen: () => void;
+  /** Le supprimer (en attente) ; rien : il ne se supprime pas (une entrée SDI). */
+  onDelete?: () => void;
+  /** Supprimé, en attente de l'enregistrement : barré, avec Rétablir. */
+  gone?: boolean;
+  onRestore?: () => void;
 }) {
+  const title = useRef<HTMLElement>(null);
+  const remove = async () => {
+    // Son nom tel qu'affiché (sans les initiales de son logo).
+    const shown = (title.current?.querySelector('.core-band-name > span:last-child') ?? title.current)?.textContent?.trim();
+    if (onDelete && (await askDelete(shown || t('this flow')))) onDelete();
+  };
   return (
-    <div className={`core-band${on ? '' : ' off'}${dirty ? ' core-dirty' : ''}`} {...opener(onOpen)}>
+    <div className={`core-band${on ? '' : ' off'}${dirty && !gone ? ' core-dirty' : ''}${gone ? ' gone' : ''}`} {...(gone ? {} : opener(onOpen))}>
       <div className="core-band-pic">{pic}</div>
       <div className="core-band-meta">
-        <b>{name}</b>
-        {from && <span className="core-band-from">{from}</span>}
-        <BandState tone={tone}>{state}</BandState>
+        <div className="core-band-title">
+          <b ref={title}>{name}</b>
+          {from && <span className="core-band-from">{from}</span>}
+        </div>
+        {gone ? <BandState>{t('Deleted')}</BandState> : <BandState tone={tone}>{state}</BandState>}
         {use && <span className="core-band-use">{use}</span>}
       </div>
       <div className="core-lanes">{lanes}</div>
-      <span className="core-band-sw" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-        {sw}
-      </span>
+      <div className="core-band-act" {...stop}>
+        {gone ? (
+          <button type="button" className="st-btn small" onClick={onRestore}>
+            <Undo2 size={13} /> {t('Undo')}
+          </button>
+        ) : (
+          <>
+            <button type="button" className="st-icon-btn ghost" data-tip={t('Edit')} aria-label={t('Edit')} onClick={onOpen}>
+              <Pencil size={15} />
+            </button>
+            {onDelete ? (
+              <button type="button" className="st-icon-btn ghost" data-tip={t('Delete')} aria-label={t('Delete')} onClick={() => void remove()}>
+                <Trash2 size={15} />
+              </button>
+            ) : (
+              <span className="core-band-nodel" />
+            )}
+            <span className="core-band-sw">{sw}</span>
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
-/** Une essence dans un bandeau : son nom, ce qu'elle est, puis ses adresses. */
+/** Une essence dans un bandeau : son nom, ce qu'elle est (en étiquettes : « 1080i50 · 2110-20 »),
+ * puis ses adresses ; trois cellules de la grille des essences. */
 export function Lane({ title, what, children }: { title: ReactNode; what?: ReactNode; children?: ReactNode }) {
+  const chips = typeof what === 'string' ? what.split(' · ').filter((c) => c && c !== '—') : what ? [what] : [];
   return (
-    <div className="core-lane">
-      <div className="core-lane-t">
-        {title}
-        {what && <small>{what}</small>}
-      </div>
-      {children}
-    </div>
+    <>
+      <span className="core-lane-t">{title}</span>
+      <span className="core-lane-chips">
+        {chips.map((c, i) => (
+          <span key={i} className="core-tchip">
+            {c}
+          </span>
+        ))}
+      </span>
+      <span className="core-lane-addrs">{children}</span>
+    </>
   );
 }
 
 /** Une adresse d'une essence, avec sa pastille (et la lettre de son réseau). */
 export function LaneAddr({ tone, letter, title, children }: { tone?: Tone; letter?: ReactNode; title?: string; children: ReactNode }) {
   return (
-    <div className="core-lane-ip" title={title}>
+    <span className="core-lane-ip" title={title}>
       {letter}
       <Dot tone={tone} />
       <span className="core-lane-v">{children}</span>
-    </div>
+    </span>
   );
 }
 
@@ -128,7 +181,7 @@ export function BandModal({ name, tone, state, sw, media, below, children, onClo
         onDelete || actions ? (
           <>
             {onDelete && (
-              <button type="button" className="st-btn" onClick={onDelete}>
+              <button type="button" className="st-btn" onClick={() => void askDelete(typeof name === 'string' ? name : t('this flow')).then((ok) => ok && onDelete())}>
                 {t('Delete')}
               </button>
             )}
