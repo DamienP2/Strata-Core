@@ -1,31 +1,30 @@
-// Maquette : Réglages › Production › Régies rangée par plugin, quatre propositions à comparer.
-// - Matrice : les canaux des plugins en lignes (rangés par plugin), les régies en colonnes, un clic
-//   pour donner un canal à une régie (une seule à la fois) ; les postes en dessous.
-// - Régies : une grande tuile par régie (une petite régie dessinée : un écran par canal, un poste par
-//   poste), les logos de ses plugins avec leur nombre de canaux ; un logo ouvre le panneau de la régie.
-// - Plugins : la liste des plugins à gauche, le plugin choisi à droite (ses canaux et leur régie, les
-//   postes qui y ont accès dans chaque régie).
-// - Glisser : les canaux libres à gauche, par plugin ; on les glisse dans les régies.
+// Maquette : Réglages › Production › Régies rangée par plugin, trois propositions à comparer. Les
+// régies restent en onglets (renommer et supprimer dans l'en-tête, « + » pour en créer) ; dans
+// l'onglet d'une régie :
+// - Cartes : une carte par plugin, ses canaux en pastilles à cocher (pris ailleurs : grisés, avec
+//   la régie) ; une carte des postes, un logo par plugin (gris sans accès).
+// - Bandes : une bande par plugin, ses canaux en vignettes ; les postes en tableau, une colonne par
+//   plugin.
+// - Liste : les plugins à gauche, le plugin choisi à droite (ses canaux, les postes qui y ont accès).
 // Rien n'est écrit tout de suite : chaque changement attend l'« Enregistrer » du Core, en haut. Faite
 // avec les vrais composants et le vrai CSS du Core ; données fausses, sans serveur.
 // Construite par docs/maquettes/build-regies.mjs en un seul fichier : docs/maquettes/regies.html.
-import { Fragment, StrictMode, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, StrictMode, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Archive, ArrowLeftRight, ArrowRight, BellRing, BrainCircuit, Check, ChevronRight, CircleHelp, Clapperboard, Clock, CloudDownload, Ellipsis, EthernetPort, FileCog, Gauge, Globe, Gpu as GpuIcon,
-  Grid3x3, Hand, HardDrive, KeyRound, Laptop, LayoutDashboard, LayoutGrid, LayoutPanelLeft, MonitorPlay, Moon, Network, Newspaper, PanelsTopLeft, Plus, RotateCcw, Save, ServerCog,
-  Server as ServersIcon, Settings as SettingsIcon, ScrollText, ToggleRight, Users, X,
+  Archive, ArrowLeftRight, ArrowRight, BellRing, BrainCircuit, Check, ChevronRight, Circle, CircleHelp, Clapperboard, Clock, CloudDownload, EthernetPort, FileCog, Gauge, Globe, Gpu as GpuIcon,
+  HardDrive, KeyRound, Laptop, Layers, LayoutDashboard, LayoutGrid, LayoutPanelLeft, MonitorPlay, Moon, Network, Newspaper, Play, Plus, Radio, RotateCcw, Rows3, Save, ServerCog,
+  Server as ServersIcon, Settings as SettingsIcon, ScrollText, ToggleRight, Trash2, Tv, Users, X,
 } from 'lucide-react';
 import '@strata/ui/styles.css';
 import '../src/core.css';
 import {
   ContextMenuHost, DialogHost, Modal, NavItem, NavSection, Segmented, ServerClock, SidePage, Switch, Toasts, TopBar, addTranslations, confirmDialog, installEscape, installTooltips, openContextMenu,
-  promptDialog, setLang, setTheme, t, toast, type MenuEntry,
+  setLang, setTheme, t, toast,
 } from '@strata/ui';
 import { fr } from '../src/fr';
 import { appIcon } from '../src/icons';
 import { FLOW_ICON, FLOW_ORDER, flowLabel } from '../src/settings/FlowHead';
-import { PageHero } from '../src/settings/PageHero';
 
 addTranslations('fr', fr);
 setLang('fr');
@@ -275,519 +274,308 @@ function SeatName({ st }: { st: string }) {
 
 const Mk = ({ on }: { on: boolean }) => <span className={`mq-mk${on ? ' on' : ''}`} />;
 
-/** Ce que les vues reçoivent : l'état, l'état enregistré et les changements. */
+/** Ce que les vues reçoivent : la régie montrée, l'état, l'état enregistré et les changements. */
 interface Ops {
+  room: Room;
   m: Model;
   s: Model;
   setOwner: (k: string, room: string | null) => void;
   setAccess: (room: string, st: string, app: string, on: boolean) => void;
   addSeat: (room: string, st: string) => void;
   dropSeat: (room: string, st: string) => void;
-  roomMenu: (e: MouseEvent, r: Room) => void;
-  access: (room: string, st: string) => void;
 }
 const changedItem = (o: Ops, k: string) => ownerOf(o.s, k) !== ownerOf(o.m, k);
-const changedSeat = (o: Ops, room: string, st: string) => {
-  const a = o.s.seats[sk(room, st)];
-  const b = o.m.seats[sk(room, st)];
-  return !!a !== !!b || (!!a && !!b && (a.length !== b.length || a.some((x) => !b.includes(x))));
+const changedAcc = (o: Ops, st: string, app: string) => {
+  const a = o.s.seats[sk(o.room.id, st)];
+  const b = o.m.seats[sk(o.room.id, st)];
+  return !!a && !!b && a.includes(app) !== b.includes(app);
 };
-const changedRoom = (o: Ops, r: Room) => o.s.rooms.find((x) => x.id === r.id)?.name !== r.name;
+const newSeat = (o: Ops, st: string) => !o.s.seats[sk(o.room.id, st)];
+/** L'état d'un canal pour la régie montrée : à elle, libre, ou pris par une autre (son nom). */
+const stateOf = (o: Ops, i: Item) => {
+  const own = ownerOf(o.m, i.key);
+  return { on: own === o.room.id, taken: own && own !== o.room.id ? roomName(o.m, own) : null };
+};
+const toggle = (o: Ops, i: Item) => {
+  const { on, taken } = stateOf(o, i);
+  if (!taken) o.setOwner(i.key, on ? null : o.room.id);
+};
+const seatsOf = (o: Ops) => STATIONS.filter((x) => o.m.seats[sk(o.room.id, x.id)]);
+const inRoom = (o: Ops, plugin: string) => itemsOf(plugin).filter((i) => ownerOf(o.m, i.key) === o.room.id).length;
 
-/** Les régies en pastilles (renommer, supprimer). */
-function RoomStrip(o: Ops) {
-  return (
-    <div className="mq-strip">
-      {o.m.rooms.map((r) => (
-        <button key={r.id} type="button" className="mq-rchip" onClick={(e) => o.roomMenu(e, r)}>
-          <Mk on={changedRoom(o, r)} />
-          <Clapperboard size={14} />
-          {r.name}
-          <small>{ITEMS.filter((i) => ownerOf(o.m, i.key) === r.id).length}</small>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-// ---------- 1. Matrice ----------
-function Matrix(o: Ops) {
-  const { m } = o;
-  const cols = m.rooms.length;
-  return (
-    <section className="st-card mq-mx">
-      <div className="mq-mx-g" style={{ gridTemplateColumns: `minmax(118px, 1fr) repeat(${cols}, minmax(48px, 92px))` }}>
-        <div className="mq-mx-h mq-mx-first" />
-        {m.rooms.map((r) => (
-          <button key={r.id} type="button" className="mq-mx-h mq-mx-room" onClick={(e) => o.roomMenu(e, r)}>
-            <Mk on={changedRoom(o, r)} />
-            <span className="mq-ell">{r.name}</span>
-          </button>
-        ))}
-        {PLUGS.map((p) => {
-          const list = itemsOf(p.id);
-          return (
-            <Fragment key={p.id}>
-              <div className="mq-mx-grp mq-mx-first">
-                <Logo id={p.id} off={!p.on} />
-                <b>{p.name}</b>
-                {!p.on && <span className="core-room-dot" data-tip="Arrêté" />}
-              </div>
-              {m.rooms.map((r) => {
-                const n = list.filter((i) => ownerOf(m, i.key) === r.id).length;
-                return (
-                  <div key={r.id} className="mq-mx-grp mq-mx-n">
-                    {n || ''}
-                  </div>
-                );
-              })}
-              {list.map((i) => (
-                <Fragment key={i.key}>
-                  <div className="mq-mx-name mq-mx-first">
-                    <Mk on={changedItem(o, i.key)} />
-                    <span className="mq-ell">{i.name}</span>
-                    <Tag i={i} />
-                  </div>
-                  {m.rooms.map((r) => {
-                    const on = ownerOf(m, i.key) === r.id;
-                    return (
-                      <div key={r.id} className="mq-mx-c">
-                        <button type="button" className={`mq-pin${on ? ' on' : ''}`} aria-pressed={on} aria-label={`${i.name} · ${r.name}`} onClick={() => o.setOwner(i.key, on ? null : r.id)} />
-                      </div>
-                    );
-                  })}
-                </Fragment>
-              ))}
-            </Fragment>
-          );
-        })}
-        <div className="mq-mx-grp mq-mx-first">
-          <MonitorPlay size={16} />
-          <b>{t('Stations')}</b>
-        </div>
-        {m.rooms.map((r) => (
-          <div key={r.id} className="mq-mx-grp mq-mx-n">
-            {STATIONS.filter((x) => m.seats[sk(r.id, x.id)]).length || ''}
-          </div>
-        ))}
-        {STATIONS.map((x) => (
-          <Fragment key={x.id}>
-            <div className="mq-mx-name mq-mx-first">
-              <Mk on={m.rooms.some((r) => changedSeat(o, r.id, x.id))} />
-              <SeatName st={x.id} />
-            </div>
-            {m.rooms.map((r) => {
-              const list = m.seats[sk(r.id, x.id)];
-              return (
-                <div key={r.id} className="mq-mx-c">
-                  {list ? (
-                    <button type="button" className="mq-acc-n" onClick={() => o.access(r.id, x.id)}>
-                      {list.length}/{APPS.length}
-                    </button>
-                  ) : (
-                    <button type="button" className="mq-pin" aria-label={`${x.name} · ${r.name}`} onClick={() => o.addSeat(r.id, x.id)} />
-                  )}
-                </div>
-              );
-            })}
-          </Fragment>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-// ---------- 2. Régies en tuiles ----------
-/** Une petite régie : le mur d'écrans (un par canal, son logo ; au moins quatre), le pupitre et ses
- * postes (allumés en ligne). */
-function Mini({ items, seats }: { items: Item[]; seats: { live: boolean; name: string }[] }) {
-  const n = Math.max(4, items.length);
-  return (
-    <div className="mq-mini">
-      <div className="mq-wall">
-        {Array.from({ length: n }, (_, k) => {
-          const i = items[k];
-          return (
-            <span key={k} className={`mq-mon${i ? ' on' : ''}`} data-tip={i ? label(i) : undefined}>
-              {i && <Logo id={i.plugin} off={!appOf(i.plugin).on} />}
-            </span>
-          );
-        })}
-      </div>
-      <div className="mq-desk">
-        {seats.map((x, k) => (
-          <span key={k} className={`mq-scr${x.live ? ' on' : ''}`} data-tip={x.name} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Board(o: Ops) {
-  const { m } = o;
-  const [open, setOpen] = useState<{ room: string; plugin?: string } | null>(null);
-  const room = open && m.rooms.find((r) => r.id === open.room);
-  return (
-    <>
-      <div className="mq-board">
-        {m.rooms.map((r) => {
-          const items = ITEMS.filter((i) => ownerOf(m, i.key) === r.id);
-          const seats = STATIONS.filter((x) => m.seats[sk(r.id, x.id)]);
-          const dirty = changedRoom(o, r) || ITEMS.some((i) => changedItem(o, i.key) && (ownerOf(m, i.key) === r.id || ownerOf(o.s, i.key) === r.id)) || STATIONS.some((x) => changedSeat(o, r.id, x.id));
-          return (
-            <section key={r.id} className={`st-card mq-tile${open?.room === r.id ? ' sel' : ''}`}>
-              <button type="button" className="mq-tile-art" aria-label={r.name} onClick={() => setOpen({ room: r.id })}>
-                <Mini items={items} seats={seats} />
-              </button>
-              <header className="mq-tile-h">
-                <Mk on={dirty} />
-                <h2>{r.name}</h2>
-                <div className="st-spacer" />
-                <button type="button" className="st-icon-btn ghost small" aria-label="Plus" onClick={(e) => o.roomMenu(e, r)}>
-                  <Ellipsis size={15} />
-                </button>
-              </header>
-              <div className="mq-badges">
-                {PLUGS.filter((p) => items.some((i) => i.plugin === p.id)).map((p) => (
-                  <button key={p.id} type="button" className="mq-badge" data-tip={p.name} onClick={() => setOpen({ room: r.id, plugin: p.id })}>
-                    <Logo id={p.id} off={!p.on} />
-                    <b>{items.filter((i) => i.plugin === p.id).length}</b>
-                  </button>
-                ))}
-                <button type="button" className="mq-badge add" aria-label="Ajouter" onClick={() => setOpen({ room: r.id })}>
-                  <Plus size={14} />
-                </button>
-              </div>
-              <div className="mq-tile-seats">
-                {seats.map((x) => (
-                  <button key={x.id} type="button" className="mq-schip" onClick={() => o.access(r.id, x.id)}>
-                    <span className={`core-room-dot${x.live ? ' on' : ''}`} />
-                    {x.name}
-                  </button>
-                ))}
-                <SeatAdd {...o} room={r.id} />
-              </div>
-            </section>
-          );
-        })}
-      </div>
-      {room && (
-        <aside className="mq-drawer">
-          <header className="mq-drawer-h">
-            <Clapperboard size={16} />
-            <h2>{room.name}</h2>
-            <div className="st-spacer" />
-            <button type="button" className="st-icon-btn ghost" aria-label="Fermer" onClick={() => setOpen(null)}>
-              <X size={15} />
-            </button>
-          </header>
-          <div className="mq-drawer-b">
-            {PLUGS.map((p) => (
-              <DrawerPlugin key={p.id} o={o} room={room.id} plugin={p.id} focus={open?.plugin === p.id} />
-            ))}
-          </div>
-        </aside>
-      )}
-    </>
-  );
-}
-
-function DrawerPlugin({ o, room, plugin, focus }: { o: Ops; room: string; plugin: string; focus: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (focus) ref.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, [focus]);
-  const p = appOf(plugin);
-  return (
-    <div ref={ref} className={`mq-dp${focus ? ' focus' : ''}`}>
-      <div className="mq-dp-h">
-        <Logo id={plugin} off={!p.on} />
-        <b>{p.name}</b>
-        {!p.on && <span className="core-room-dot" data-tip="Arrêté" />}
-      </div>
-      {itemsOf(plugin).map((i) => {
-        const own = ownerOf(o.m, i.key);
-        const other = own && own !== room;
-        return (
-          <div key={i.key} className={`mq-dp-l${other ? ' taken' : ''}`}>
-            <Mk on={changedItem(o, i.key)} />
-            <span className="mq-ell">{i.name}</span>
-            <Tag i={i} />
-            <div className="st-spacer" />
-            {other && <span className="core-rg-other">{roomName(o.m, own)}</span>}
-            <Switch checked={own === room} disabled={!!other} onChange={(v) => o.setOwner(i.key, v ? room : null)} />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function SeatAdd(o: Ops & { room: string }) {
-  const out = STATIONS.filter((x) => !o.m.seats[sk(o.room, x.id)]);
+/** « + Poste » : les postes qui ne sont pas encore dans la régie. */
+function SeatAdd({ o, chip }: { o: Ops; chip?: boolean }) {
+  const out = STATIONS.filter((x) => !o.m.seats[sk(o.room.id, x.id)]);
   if (!out.length) return null;
-  return (
-    <button
-      type="button"
-      className="mq-schip add"
-      aria-label={t('Station')}
-      onClick={(e) => openContextMenu(e, out.map((x) => ({ label: x.name, side: x.here ? t('This computer') : undefined, onClick: () => o.addSeat(o.room, x.id) })))}
-    >
-      <Plus size={13} />
+  const open = (e: MouseEvent) => openContextMenu(e, out.map((x) => ({ label: x.name, side: x.here ? t('This computer') : undefined, onClick: () => o.addSeat(o.room.id, x.id) })));
+  return chip ? (
+    <button type="button" className="st-btn small ghost" onClick={open}>
+      <Plus size={13} /> {t('Station')}
+    </button>
+  ) : (
+    <button type="button" className="st-icon-btn ghost small" aria-label={t('Station')} data-tip={t('Station')} onClick={open}>
+      <Plus size={15} />
     </button>
   );
 }
 
-// ---------- 3. Plugins : liste et détail ----------
-function Master(o: Ops) {
-  const { m } = o;
+/** Les plugins d'un poste : un logo chacun, gris sans accès. */
+function AccLogos({ o, st }: { o: Ops; st: string }) {
+  const list = o.m.seats[sk(o.room.id, st)] ?? [];
+  return (
+    <span className="mq-acc">
+      {APPS.map((a) => {
+        const on = list.includes(a.id);
+        return (
+          <button key={a.id} type="button" className={`mq-acc-b${changedAcc(o, st, a.id) ? ' mq-ch' : ''}`} aria-pressed={on} data-tip={a.name} aria-label={a.name} onClick={() => o.setAccess(o.room.id, st, a.id, !on)}>
+            <Logo id={a.id} off={!on} />
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
+const SeatX = ({ o, st }: { o: Ops; st: string }) => (
+  <button type="button" className="st-icon-btn ghost small mq-x" aria-label="Retirer" data-tip="Retirer" onClick={() => o.dropSeat(o.room.id, st)}>
+    <X size={13} />
+  </button>
+);
+
+const Count = ({ n, of }: { n: number; of: number }) => (
+  <span className="mq-cnt">
+    <b>{n}</b>/{of}
+  </span>
+);
+
+const CAT_ICON: Record<Cat, typeof Play> = { play: Play, rec: Circle, gfx: Layers, str: Radio };
+
+// ---------- 1. Cartes ----------
+function Cards(o: Ops) {
+  const seats = seatsOf(o);
+  return (
+    <div className="mq-cards">
+      {PLUGS.map((p) => {
+        const list = itemsOf(p.id);
+        return (
+          <section key={p.id} className="st-card mq-pc">
+            <header className="mq-pc-h">
+              <Logo id={p.id} size={28} cls="big" off={!p.on} />
+              <h2>{p.name}</h2>
+              {!p.on && <span className="core-room-dot" data-tip="Arrêté" />}
+              <div className="st-spacer" />
+              <Count n={inRoom(o, p.id)} of={list.length} />
+            </header>
+            <div className="mq-pc-b">
+              {list.map((i) => {
+                const { on, taken } = stateOf(o, i);
+                return (
+                  <button key={i.key} type="button" className={`mq-tog${on ? ' on' : ''}${changedItem(o, i.key) ? ' mq-ch' : ''}`} disabled={!!taken} aria-pressed={on} onClick={() => toggle(o, i)}>
+                    {on && <Check size={13} />}
+                    {i.name}
+                    <Tag i={i} />
+                    {taken && <span className="mq-tog-r">{taken}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+      <section className="st-card mq-pc mq-wide-card">
+        <header className="mq-pc-h">
+          <span className="mq-pc-ic">
+            <MonitorPlay size={17} />
+          </span>
+          <h2>{t('Stations')}</h2>
+          <div className="st-spacer" />
+          <SeatAdd o={o} />
+        </header>
+        <div className="mq-seats">
+          {seats.map((x) => (
+            <div key={x.id} className={`mq-seat${newSeat(o, x.id) ? ' mq-new' : ''}`}>
+              <SeatName st={x.id} />
+              <AccLogos o={o} st={x.id} />
+              <SeatX o={o} st={x.id} />
+            </div>
+          ))}
+          {!seats.length && <div className="mq-none">—</div>}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ---------- 2. Bandes ----------
+function Bands(o: Ops) {
+  const seats = seatsOf(o);
+  return (
+    <>
+      {PLUGS.map((p) => {
+        const list = itemsOf(p.id);
+        return (
+          <section key={p.id} className="st-card mq-band">
+            <div className="mq-band-h">
+              <Logo id={p.id} size={34} cls="big" off={!p.on} />
+              <div className="mq-band-t">
+                <b>
+                  {p.name}
+                  {!p.on && <span className="core-room-dot" data-tip="Arrêté" />}
+                </b>
+                <Count n={inRoom(o, p.id)} of={list.length} />
+              </div>
+            </div>
+            <div className="mq-tiles">
+              {list.map((i) => {
+                const { on, taken } = stateOf(o, i);
+                const Icon = CAT_ICON[i.cat];
+                return (
+                  <button key={i.key} type="button" className={`mq-ct${on ? ' on' : ''}${changedItem(o, i.key) ? ' mq-ch' : ''}`} disabled={!!taken} aria-pressed={on} onClick={() => toggle(o, i)}>
+                    <span className="mq-ct-prev">
+                      <Icon size={16} />
+                      {on && (
+                        <span className="mq-ct-ok">
+                          <Check size={11} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="mq-ct-n mq-ell">{i.name}</span>
+                    <span className="mq-ct-t">{taken ? <span className="mq-tog-r">{taken}</span> : <Tag i={i} />}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+      <section className="st-card">
+        <table className="core-rg-table mq-tbl">
+          <thead>
+            <tr>
+              <th>{t('Station')}</th>
+              {APPS.map((a) => (
+                <th key={a.id} className="mq-lc" data-tip={a.name}>
+                  <Logo id={a.id} off={!a.on} />
+                </th>
+              ))}
+              <th className="r" />
+            </tr>
+          </thead>
+          <tbody>
+            {seats.map((x) => {
+              const list = o.m.seats[sk(o.room.id, x.id)] ?? [];
+              return (
+                <tr key={x.id} className={newSeat(o, x.id) ? 'mq-new' : undefined}>
+                  <td>
+                    <SeatName st={x.id} />
+                  </td>
+                  {APPS.map((a) => {
+                    const on = list.includes(a.id);
+                    return (
+                      <td key={a.id} className="mq-lc">
+                        <button type="button" className={`mq-dotb${on ? ' on' : ''}${changedAcc(o, x.id, a.id) ? ' mq-ch' : ''}`} aria-pressed={on} aria-label={`${x.name} · ${a.name}`} onClick={() => o.setAccess(o.room.id, x.id, a.id, !on)} />
+                      </td>
+                    );
+                  })}
+                  <td className="r">
+                    <SeatX o={o} st={x.id} />
+                  </td>
+                </tr>
+              );
+            })}
+            {!seats.length && (
+              <tr>
+                <td colSpan={APPS.length + 2} className="core-rg-none">
+                  —
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <div className="core-rg-foot">
+          <SeatAdd o={o} chip />
+        </div>
+      </section>
+    </>
+  );
+}
+
+// ---------- 3. Liste et détail ----------
+function Split(o: Ops) {
   const [sel, setSel] = useState(PLUGS[0].id);
   const p = appOf(sel);
   const list = itemsOf(sel);
-  const opts = [{ value: '', label: '—' }, ...m.rooms.map((r) => ({ value: r.id, label: r.name }))];
+  const seats = seatsOf(o);
+  const users = (id: string) => seats.filter((x) => o.m.seats[sk(o.room.id, x.id)]?.includes(id)).length;
   return (
-    <>
-      <RoomStrip {...o} />
-      <div className="mq-md">
-        <nav className="st-card mq-md-list">
-          {PLUGS.map((x) => {
-            const all = itemsOf(x.id);
-            const used = all.filter((i) => ownerOf(m, i.key)).length;
-            return (
-              <button key={x.id} type="button" className={`mq-md-i${x.id === sel ? ' on' : ''}`} onClick={() => setSel(x.id)}>
-                <Logo id={x.id} size={26} cls="big" off={!x.on} />
-                <span className="mq-md-t">
-                  <b>
-                    {x.name}
-                    {all.some((i) => changedItem(o, i.key)) && <Mk on />}
-                  </b>
-                  <span className="mq-bar">
-                    <i style={{ width: `${(used / all.length) * 100}%` }} />
-                  </span>
-                </span>
-                <small>
-                  {used}/{all.length}
-                </small>
-              </button>
-            );
-          })}
-        </nav>
-        <div className="mq-md-d">
-          <section className="st-card">
-            <header className="mq-pcard-h">
-              <Logo id={sel} size={28} cls="big" off={!p.on} />
-              <h2>{p.name}</h2>
-              {!p.on && <span className="core-room-dot" data-tip="Arrêté" />}
-            </header>
-            <div className="mq-pcard-b">
-              {list.map((i) => (
-                <div key={i.key} className="mq-line">
-                  <span className="mq-line-n">
-                    <Mk on={changedItem(o, i.key)} />
-                    <span className="mq-ell">{i.name}</span>
-                    <Tag i={i} />
-                  </span>
-                  <Segmented className="mq-seg" value={ownerOf(m, i.key) ?? ''} options={opts} onChange={(v) => o.setOwner(i.key, v || null)} />
-                </div>
-              ))}
-            </div>
-          </section>
-          <section className="st-card">
-            <header className="mq-pcard-h">
-              <MonitorPlay size={18} />
-              <h2>{t('Stations')}</h2>
-            </header>
-            <div className="mq-acc-g" style={{ gridTemplateColumns: `minmax(118px, 1fr) repeat(${m.rooms.length}, minmax(48px, 84px))` }}>
-              <span />
-              {m.rooms.map((r) => (
-                <span key={r.id} className="mq-acc-th mq-ell">
-                  {r.name}
-                </span>
-              ))}
-              {STATIONS.map((x) => (
-                <Fragment key={x.id}>
-                  <span className="mq-acc-st">
-                    <Mk on={m.rooms.some((r) => (o.s.seats[sk(r.id, x.id)]?.includes(sel) ?? false) !== (m.seats[sk(r.id, x.id)]?.includes(sel) ?? false))} />
-                    <SeatName st={x.id} />
-                  </span>
-                  {m.rooms.map((r) => (
-                    <span key={r.id} className="mq-acc-c">
-                      <Switch checked={!!m.seats[sk(r.id, x.id)]?.includes(sel)} title={`${x.name} · ${r.name}`} onChange={(v) => o.setAccess(r.id, x.id, sel, v)} />
-                    </span>
-                  ))}
-                </Fragment>
-              ))}
-            </div>
-          </section>
-        </div>
-      </div>
-    </>
-  );
-}
-
-// ---------- 4. Glisser ----------
-function Drag(o: Ops) {
-  const { m } = o;
-  const [over, setOver] = useState<string | null>(null);
-  const zone = (id: string) => ({
-    onDragOver: (e: DragEvent) => {
-      e.preventDefault();
-      setOver(id);
-    },
-    onDragLeave: (e: DragEvent) => {
-      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver((x) => (x === id ? null : x));
-    },
-    onDrop: (e: DragEvent) => {
-      e.preventDefault();
-      setOver(null);
-      const k = e.dataTransfer.getData('text/item');
-      const st = e.dataTransfer.getData('text/station');
-      if (k) o.setOwner(k, id === 'pool' ? null : id);
-      if (st && id !== 'pool' && !m.seats[sk(id, st)]) o.addSeat(id, st);
-    },
-  });
-  const moveMenu = (e: MouseEvent, i: Item) =>
-    openContextMenu(e, [
-      ...m.rooms.map((r) => ({ label: r.name, icon: ownerOf(m, i.key) === r.id ? <Check size={14} /> : <span style={{ width: 14 }} />, onClick: () => o.setOwner(i.key, r.id) })),
-      'sep' as const,
-      { label: 'Libre', icon: ownerOf(m, i.key) ? <span style={{ width: 14 }} /> : <Check size={14} />, onClick: () => o.setOwner(i.key, null) },
-    ]);
-  const chip = (i: Item) => (
-    <button
-      key={i.key}
-      type="button"
-      className={`mq-dchip${changedItem(o, i.key) ? ' mq-ch' : ''}`}
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData('text/item', i.key);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-      onClick={(e) => moveMenu(e, i)}
-    >
-      {i.name}
-      <Tag i={i} />
-    </button>
-  );
-  const groups = (items: Item[]) =>
-    PLUGS.filter((p) => items.some((i) => i.plugin === p.id)).map((p) => (
-      <div key={p.id} className="mq-dgrp">
-        <span className="mq-dgrp-h" data-tip={p.name}>
-          <Logo id={p.id} off={!p.on} />
-        </span>
-        <span className="mq-chips">{items.filter((i) => i.plugin === p.id).map(chip)}</span>
-      </div>
-    ));
-  const free = ITEMS.filter((i) => !ownerOf(m, i.key));
-  return (
-    <div className="mq-dd">
-      <aside className="mq-dd-side">
-        <section className={`st-card mq-pool${over === 'pool' ? ' over' : ''}`} {...zone('pool')}>
-          <header className="mq-pool-h">
-            Libres <small>{free.length}</small>
-          </header>
-          <div className="mq-pool-b">{free.length ? groups(free) : <div className="mq-none">—</div>}</div>
-        </section>
-        <section className="st-card mq-pool">
-          <header className="mq-pool-h">{t('Stations')}</header>
-          <div className="mq-pool-b mq-chips">
-            {STATIONS.map((x) => (
-              <span
-                key={x.id}
-                className="mq-dchip st"
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('text/station', x.id);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-              >
-                <SeatName st={x.id} />
-              </span>
-            ))}
-          </div>
-        </section>
-      </aside>
-      <div className="mq-dd-rooms">
-        {m.rooms.map((r) => {
-          const items = ITEMS.filter((i) => ownerOf(m, i.key) === r.id);
-          const seats = STATIONS.filter((x) => m.seats[sk(r.id, x.id)]);
+    <div className="mq-split">
+      <nav className="st-card mq-sl">
+        {APPS.map((a) => {
+          const all = itemsOf(a.id);
           return (
-            <section key={r.id} className={`st-card mq-drop${over === r.id ? ' over' : ''}`} {...zone(r.id)}>
-              <header className="mq-room-h">
-                <Mk on={changedRoom(o, r)} />
-                <Clapperboard size={16} />
-                <h2>{r.name}</h2>
-                <small>{items.length}</small>
-                <div className="st-spacer" />
-                <button type="button" className="st-icon-btn ghost small" aria-label="Plus" onClick={(e) => o.roomMenu(e, r)}>
-                  <Ellipsis size={15} />
-                </button>
-              </header>
-              <div className="mq-drop-b">{items.length ? groups(items) : <div className="mq-drop-empty" />}</div>
-              <div className="mq-tile-seats">
-                {seats.map((x) => (
-                  <button key={x.id} type="button" className={`mq-schip${changedSeat(o, r.id, x.id) ? ' mq-ch' : ''}`} onClick={() => o.access(r.id, x.id)}>
-                    <span className={`core-room-dot${x.live ? ' on' : ''}`} />
-                    {x.name}
-                  </button>
-                ))}
-                <SeatAdd {...o} room={r.id} />
-              </div>
-            </section>
+            <button key={a.id} type="button" className={`mq-sl-i${a.id === sel ? ' on' : ''}`} onClick={() => setSel(a.id)}>
+              <Logo id={a.id} size={24} cls="mid" off={!a.on} />
+              <span className="mq-ell">{a.name}</span>
+              <span className="mq-sl-n">
+                {all.length > 0 && (
+                  <span data-tip="Canaux">
+                    <Tv size={12} /> {inRoom(o, a.id)}
+                  </span>
+                )}
+                <span data-tip={t('Stations')}>
+                  <MonitorPlay size={12} /> {users(a.id)}
+                </span>
+              </span>
+            </button>
           );
         })}
-      </div>
+      </nav>
+      <section className="st-card mq-sd">
+        <header className="mq-pc-h">
+          <Logo id={sel} size={34} cls="big" off={!p.on} />
+          <h2>{p.name}</h2>
+          {!p.on && <span className="core-room-dot" data-tip="Arrêté" />}
+        </header>
+        {list.length > 0 && (
+          <>
+            <div className="mq-sd-h">
+              Canaux <Count n={inRoom(o, sel)} of={list.length} />
+            </div>
+            {list.map((i) => {
+              const { on, taken } = stateOf(o, i);
+              return (
+                <div key={i.key} className={`mq-sd-l${taken ? ' taken' : ''}`}>
+                  <Mk on={changedItem(o, i.key)} />
+                  <span className="mq-ell">{i.name}</span>
+                  <Tag i={i} />
+                  <div className="st-spacer" />
+                  {taken && <span className="mq-tog-r">{taken}</span>}
+                  <Switch checked={on} disabled={!!taken} onChange={() => toggle(o, i)} />
+                </div>
+              );
+            })}
+          </>
+        )}
+        <div className="mq-sd-h">
+          {t('Stations')} <Count n={users(sel)} of={seats.length} />
+          <div className="st-spacer" />
+          <SeatAdd o={o} />
+        </div>
+        {seats.map((x) => (
+          <div key={x.id} className="mq-sd-l">
+            <Mk on={changedAcc(o, x.id, sel) || newSeat(o, x.id)} />
+            <SeatName st={x.id} />
+            <div className="st-spacer" />
+            <Switch checked={!!o.m.seats[sk(o.room.id, x.id)]?.includes(sel)} onChange={(v) => o.setAccess(o.room.id, x.id, sel, v)} />
+          </div>
+        ))}
+        {!seats.length && <div className="mq-none mq-sd-l">—</div>}
+      </section>
     </div>
   );
 }
 
 // ---------- Les fenêtres ----------
-/** Les plugins auxquels un poste a accès dans une régie. */
-function Access({ o, room, st, onClose }: { o: Ops; room: string; st: string; onClose: () => void }) {
-  const list = o.m.seats[sk(room, st)] ?? [];
-  const before = o.s.seats[sk(room, st)];
-  return (
-    <Modal
-      title={
-        <>
-          {stationOf(st).name} <span className="core-recap-count">{roomName(o.m, room)}</span>
-        </>
-      }
-      icon={<MonitorPlay size={16} />}
-      onClose={onClose}
-      onSubmit={onClose}
-      footer={
-        <>
-          <button
-            type="button"
-            className="st-btn danger mq-left"
-            onClick={() => {
-              o.dropSeat(room, st);
-              onClose();
-            }}
-          >
-            Retirer
-          </button>
-          <button type="submit" className="st-btn primary">
-            OK
-          </button>
-        </>
-      }
-    >
-      <div className="mq-accl">
-        {APPS.map((a) => (
-          <label key={a.id} className="mq-accl-l">
-            <Mk on={!!before && before.includes(a.id) !== list.includes(a.id)} />
-            <Logo id={a.id} off={!a.on} />
-            <span className="mq-ell">{a.name}</span>
-            <div className="st-spacer" />
-            <Switch checked={list.includes(a.id)} onChange={(v) => o.setAccess(room, st, a.id, v)} />
-          </label>
-        ))}
-      </div>
-    </Modal>
-  );
-}
-
 /** La nouvelle régie : son nom, ses canaux libres (par plugin), ses postes. */
 function Create({ m, onClose, onCreate }: { m: Model; onClose: () => void; onCreate: (name: string, items: string[], seats: string[]) => void }) {
   const next = () => {
@@ -989,24 +777,26 @@ function Nav({ dirty }: { dirty: boolean }) {
 }
 
 // ---------- L'appli ----------
-type View = 'matrix' | 'board' | 'plugins' | 'drag';
+type View = 'cards' | 'bands' | 'split';
 const VIEWS: { value: View; icon: ReactNode; label: string }[] = [
-  { value: 'matrix', icon: <Grid3x3 size={14} />, label: 'Matrice' },
-  { value: 'board', icon: <PanelsTopLeft size={14} />, label: 'Régies' },
-  { value: 'plugins', icon: <LayoutPanelLeft size={14} />, label: 'Plugins' },
-  { value: 'drag', icon: <Hand size={14} />, label: 'Glisser' },
+  { value: 'cards', icon: <LayoutGrid size={14} />, label: 'Cartes' },
+  { value: 'bands', icon: <Rows3 size={14} />, label: 'Bandes' },
+  { value: 'split', icon: <LayoutPanelLeft size={14} />, label: 'Liste' },
 ];
 
 function App() {
-  const [view, setView] = useState<View>(() => VIEWS.find((v) => `#${v.value}` === location.hash)?.value ?? 'matrix');
+  const [view, setView] = useState<View>(() => VIEWS.find((v) => `#${v.value}` === location.hash)?.value ?? 'cards');
   const [saved, setSaved] = useState<Model>(SAVED);
   const [m, setM] = useState<Model>(SAVED);
+  const [sel, setSel] = useState('a');
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancelRename = useRef(false);
   const [creating, setCreating] = useState(false);
-  const [acc, setAcc] = useState<{ room: string; st: string } | null>(null);
   const [recap, setRecap] = useState(false);
   const [busy, setBusy] = useState(false);
   const lines = linesOf(saved, m);
   const n = lines.length;
+  const cur = m.rooms.find((r) => r.id === sel) ?? m.rooms[0] ?? null;
 
   useEffect(() => {
     history.replaceState(null, '', `#${view}`);
@@ -1030,8 +820,8 @@ function App() {
   const setAccess = (room: string, st: string, app: string, on: boolean) =>
     setM((x) => {
       const k = sk(room, st);
-      const cur = (x.seats[k] ?? []).filter((a) => a !== app);
-      const next = on ? ALL.filter((a) => a === app || cur.includes(a)) : cur;
+      const was = x.seats[k] ?? [];
+      const next = ALL.filter((a) => (a === app ? on : was.includes(a)));
       const seats = { ...x.seats };
       if (next.length) seats[k] = next;
       else delete seats[k];
@@ -1044,26 +834,29 @@ function App() {
       delete seats[sk(room, st)];
       return { ...x, seats };
     });
-  const rename = async (r: Room) => {
-    const name = (await promptDialog({ title: 'Renommer', label: t('Name'), value: r.name, confirm: 'Renommer' }))?.trim();
-    if (!name || name === r.name) return;
-    if (m.rooms.some((x) => x.id !== r.id && x.name === name)) return toast('Chaque régie a son propre nom', 'error');
-    setM((x) => ({ ...x, rooms: x.rooms.map((y) => (y.id === r.id ? { ...y, name } : y)) }));
+  const rename = () => {
+    if (cancelRename.current) {
+      cancelRename.current = false;
+      return;
+    }
+    if (draft === null || !cur) return;
+    const name = draft.trim();
+    setDraft(null);
+    if (name === cur.name) return;
+    if (!name || m.rooms.some((x) => x.id !== cur.id && x.name === name)) return toast('Chaque régie a son propre nom', 'error');
+    setM((x) => ({ ...x, rooms: x.rooms.map((y) => (y.id === cur.id ? { ...y, name } : y)) }));
   };
-  const remove = async (r: Room) => {
-    if (!(await confirmDialog({ title: `Supprimer ${r.name} ?`, confirm: 'Supprimer', danger: true }))) return;
+  const remove = async () => {
+    if (!cur) return;
+    if (!(await confirmDialog({ title: `Supprimer ${cur.name} ?`, confirm: 'Supprimer', danger: true }))) return;
+    const at = m.rooms.indexOf(cur);
+    setSel(m.rooms.filter((r) => r !== cur)[Math.max(0, at - 1)]?.id ?? '');
     setM((x) => ({
-      rooms: x.rooms.filter((y) => y.id !== r.id),
-      owner: Object.fromEntries(Object.entries(x.owner).map(([k, v]) => [k, v === r.id ? null : v])),
-      seats: Object.fromEntries(Object.entries(x.seats).filter(([k]) => !k.startsWith(`${r.id}|`))),
+      rooms: x.rooms.filter((y) => y.id !== cur.id),
+      owner: Object.fromEntries(Object.entries(x.owner).map(([k, v]) => [k, v === cur.id ? null : v])),
+      seats: Object.fromEntries(Object.entries(x.seats).filter(([k]) => !k.startsWith(`${cur.id}|`))),
     }));
   };
-  const roomMenu = (e: MouseEvent, r: Room) =>
-    openContextMenu(e, [
-      { label: 'Renommer…', onClick: () => void rename(r) },
-      'sep',
-      { label: 'Supprimer', danger: true, onClick: () => void remove(r) },
-    ] as MenuEntry[]);
   const create = (name: string, items: string[], seats: string[]) => {
     const id = `n${Date.now()}`;
     setM((x) => ({
@@ -1071,6 +864,7 @@ function App() {
       owner: { ...x.owner, ...Object.fromEntries(items.map((k) => [k, id])) },
       seats: { ...x.seats, ...Object.fromEntries(seats.map((st) => [sk(id, st), ALL])) },
     }));
+    setSel(id);
     setCreating(false);
   };
   const discard = () =>
@@ -1082,8 +876,15 @@ function App() {
       setBusy(false);
     }, 800);
   };
+  /** Ce qui a changé dans une régie (son onglet porte un point). */
+  const dirtyRoom = (r: Room) => {
+    const was = saved.rooms.find((x) => x.id === r.id);
+    if (!was || was.name !== r.name) return true;
+    if (ITEMS.some((i) => ownerOf(saved, i.key) !== ownerOf(m, i.key) && (ownerOf(saved, i.key) === r.id || ownerOf(m, i.key) === r.id))) return true;
+    return STATIONS.some((x) => JSON.stringify(saved.seats[sk(r.id, x.id)] ?? null) !== JSON.stringify(m.seats[sk(r.id, x.id)] ?? null));
+  };
 
-  const ops: Ops = { m, s: saved, setOwner, setAccess, addSeat, dropSeat, roomMenu, access: (room, st) => setAcc({ room, st }) };
+  const ops: Ops | null = cur && { room: cur, m, s: saved, setOwner, setAccess, addSeat, dropSeat };
   return (
     <div className="st-app">
       <TopBar
@@ -1117,45 +918,66 @@ function App() {
       />
       <div className="st-content">
         <SidePage className="core-settings" nav={<Nav dirty={n > 0} />}>
-          <PageHero
-            icon={<Clapperboard size={26} />}
-            title={t('Control rooms')}
-            actions={
-              <div className="mq-acts">
-                <Segmented
-                  className="mq-view"
-                  value={view}
-                  options={VIEWS.map((v) => ({
-                    value: v.value,
-                    title: v.label,
-                    label: (
-                      <>
-                        {v.icon} <span className="mq-wide">{v.label}</span>
-                      </>
-                    ),
-                  }))}
-                  onChange={setView}
+          <div className="core-apphead">
+            <span className="core-app-icon big page">
+              <Clapperboard size={26} />
+            </span>
+            <div>
+              <h1>{t('Control rooms')}</h1>
+            </div>
+            <div className="st-spacer" />
+            {cur && (
+              <div className="core-rg-act">
+                <input
+                  className="core-rg-rename"
+                  aria-label={t('Name')}
+                  value={draft ?? cur.name}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onBlur={rename}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    if (e.key === 'Escape') {
+                      cancelRename.current = true;
+                      setDraft(null);
+                      e.currentTarget.blur();
+                    }
+                  }}
                 />
-                <button type="button" className="st-btn primary" onClick={() => setCreating(true)}>
-                  <Plus size={14} /> Régie
+                <button type="button" className="st-icon-btn" title="Supprimer" aria-label="Supprimer" onClick={() => void remove()}>
+                  <Trash2 size={15} />
                 </button>
               </div>
-            }
-          />
-          {!m.rooms.length ? (
-            <div className="mq-none big">—</div>
-          ) : view === 'matrix' ? (
-            <Matrix {...ops} />
-          ) : view === 'board' ? (
-            <Board {...ops} />
-          ) : view === 'plugins' ? (
-            <Master {...ops} />
-          ) : (
-            <Drag {...ops} />
-          )}
+            )}
+          </div>
+          <div className="core-ptabs" role="tablist" aria-label={t('Control rooms')}>
+            {m.rooms.map((r) => (
+              <button key={r.id} type="button" role="tab" aria-selected={r === cur} className={r === cur ? 'on' : ''} onClick={() => setSel(r.id)}>
+                {(r === cur && draft !== null ? draft : r.name) || '—'}
+                {dirtyRoom(r) && <span className="st-dot mq" />}
+              </button>
+            ))}
+            <button type="button" className="core-rg-add" title={t('New control room')} aria-label={t('New control room')} onClick={() => setCreating(true)}>
+              <Plus size={15} />
+            </button>
+            <span className="core-ptabs-fill" />
+            <Segmented
+              className="mq-view"
+              value={view}
+              options={VIEWS.map((v) => ({
+                value: v.value,
+                title: v.label,
+                label: (
+                  <>
+                    {v.icon} <span className="mq-wide">{v.label}</span>
+                  </>
+                ),
+              }))}
+              onChange={setView}
+            />
+          </div>
+          {!ops ? <div className="mq-none big">—</div> : view === 'cards' ? <Cards {...ops} /> : view === 'bands' ? <Bands {...ops} /> : <Split key={ops.room.id} {...ops} />}
         </SidePage>
       </div>
-      {acc && m.rooms.some((r) => r.id === acc.room) && <Access o={ops} room={acc.room} st={acc.st} onClose={() => setAcc(null)} />}
       {creating && <Create m={m} onClose={() => setCreating(false)} onCreate={create} />}
       {recap && n > 0 && <Recap lines={lines} busy={busy} onDrop={(l) => setM((x) => l.revert(x))} onSave={save} onClose={() => setRecap(false)} />}
       <ContextMenuHost />
