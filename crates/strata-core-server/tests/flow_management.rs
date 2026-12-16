@@ -94,3 +94,34 @@ async fn the_inputs_by_kind_and_the_outputs_that_send_them() {
     // Les sorties ne sont pas des entrées.
     assert!(v["inputs"].as_array().unwrap().iter().all(|x| x["kind"].is_string() && !x["key"].as_str().unwrap().contains("-out/")));
 }
+
+#[tokio::test]
+async fn the_flows_of_a_card_no_longer_seen_are_hidden_and_kept() {
+    let srv = server();
+    let c = Some(srv.cookie.as_str());
+    let (_, v) = call(&srv.remote, "GET", "/api/hardware", c, None).await;
+    let quad = v["decklink"]["cards"].as_array().unwrap().iter().find(|c| c["modelName"] == "DeckLink Quad 2").unwrap()["id"].as_str().unwrap().to_string();
+    // Une carte réglée un jour, que le pilote ne voit plus.
+    let gone = "0BADCAFE";
+    let cfg = json!({
+        "cards": [
+            {"id": quad, "name": "Plateau", "connectors": [{"function": "input"}, {"function": "output"}]},
+            {"id": gone, "name": "Partie", "connectors": [{"function": "input"}, {"function": "output"}]},
+        ],
+    });
+    let (st, v) = call(&srv.remote, "PUT", "/api/hardware", c, Some(cfg)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (_, v) = call(&srv.remote, "GET", "/api/sources/inputs", c, None).await;
+    let keys: Vec<&str> = v["inputs"].as_array().unwrap().iter().filter_map(|x| x["key"].as_str()).collect();
+    assert!(keys.contains(&format!("sdi/{quad}/1").as_str()), "{keys:?}");
+    assert!(!keys.iter().any(|k| k.contains(gone)), "hidden: {keys:?}");
+    let (_, v) = call(&srv.remote, "GET", "/api/destinations", c, None).await;
+    let ids: Vec<&str> = v["destinations"].as_array().unwrap().iter().filter_map(|x| x["id"].as_str()).collect();
+    assert!(ids.contains(&format!("sdi:{quad}/2").as_str()), "{ids:?}");
+    assert!(!ids.iter().any(|k| k.contains(gone)), "hidden: {ids:?}");
+    let (_, v) = call(&srv.remote, "GET", "/api/hardware/inputs", c, None).await;
+    assert!(v["inputs"].as_array().unwrap().iter().all(|x| x["card"] != gone), "{v}");
+    // Gardée dans les réglages : elle revient avec la carte.
+    let (_, v) = call(&srv.remote, "GET", "/api/hardware", c, None).await;
+    assert!(v["config"]["cards"].as_array().unwrap().iter().any(|x| x["id"] == gone), "kept");
+}

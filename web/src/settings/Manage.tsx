@@ -12,7 +12,7 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeftRight, MonitorUp, Plus, X } from 'lucide-react';
-import { Empty, confirmDialog, t, tc, toast } from '@strata/ui';
+import { confirmDialog, t, tc, toast } from '@strata/ui';
 import { api, ApiError } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
@@ -22,7 +22,8 @@ import { navigate } from '../router';
 import { PageHero } from './PageHero';
 import { KIND_LABEL, PluginIcon, loadDests, useDests, useDestsPoll, type DestInfo } from './hardware/Dest';
 import { Preview } from './hardware/Inputs';
-import { AddOutput, OutputsList, SourceMenu, type Pick } from './Outputs';
+import { AddOutput, OutputsList, SourceMenu, useAllDests, type Pick } from './Outputs';
+import { NoFlow } from './FlowHead';
 import { KINDS, destKindOf, kindOfDest, managePath, type FlowType, type ManageKind, type Side } from './manage';
 
 /** Une entrée du serveur, comme `/api/sources/inputs` la donne. */
@@ -70,7 +71,8 @@ export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKi
   }, [side, kind]);
   const kinds = (s: Side) => KINDS[s].filter((k) => allowed.includes(k));
   const inputs = (res.data?.inputs ?? []).filter((x) => allowed.includes(x.kind));
-  const outputs = dests.filter((d) => allowed.includes(kindOfDest(d.kind)));
+  const all = useAllDests().list;
+  const outputs = all.filter((d) => allowed.includes(kindOfDest(d.kind)));
   const count = (s: Side, k: ManageKind) => (s === 'in' ? inputs.filter((x) => k === 'all' || x.kind === k).length : outputs.filter((d) => k === 'all' || kindOfDest(d.kind) === k).length);
   return (
     <>
@@ -184,12 +186,7 @@ function InputsTable({ all, rows, view, dests, onChanged }: { all: boolean; rows
       {text}
     </>
   );
-  if (!rows.length)
-    return (
-      <section className="st-card">
-        <Empty text="—" />
-      </section>
-    );
+  if (!rows.length) return <NoFlow icon={ArrowLeftRight} />;
   return (
     <section className="st-card">
       <div className="core-so-scroll">

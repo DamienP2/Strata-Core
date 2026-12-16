@@ -6,7 +6,7 @@
 // dans sa fenêtre.
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpFromLine, Cast, ExternalLink, Globe, MonitorPlay, Plus, Settings2 } from 'lucide-react';
-import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast } from '@strata/ui';
+import { Dropdown, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast } from '@strata/ui';
 import { CopyValue, NewFlowModal, Num, Row, Sep } from './NewFlow';
 import { useHardware } from './hardware/common';
 import { api } from '../api';
@@ -21,7 +21,7 @@ import { useResource } from '../resource';
 import { touchedIds, usePending } from '../changes/store';
 import { editKind } from '../changes/apply';
 import { cleanStreams } from '../changes/kinds';
-import { FlowHead } from './FlowHead';
+import { FlowHead, NoFlow } from './FlowHead';
 import { useRememberedTab } from '../remember';
 
 type State = 'starting' | 'running' | 'waiting' | 'error';
@@ -512,7 +512,6 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       if (back && !list.some((y) => y.id === id)) list.push(structuredClone(back));
     });
   const typeLabel = (out ? DST_TABS : SRC_TABS).find((x) => x[0] === type)?.[1] ?? '';
-  const noFlow = view === 'all' ? t('No flow') : t('No {type} flow', { type: typeLabel });
   const openIn = tab === 'sources' ? data.inputs.find((x) => x.id === opened) : undefined;
   const openOut = tab === 'destinations' ? data.outputs.find((x) => x.id === opened) : undefined;
 
@@ -600,7 +599,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
       {tab === 'sources' &&
         (inputs.length === 0 ? (
-          <Empty icon={Cast} text={noFlow} />
+          <NoFlow icon={Cast} />
         ) : (
           <Bands>
             {inputs.map(({ x, gone }) => (
@@ -611,7 +610,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
       {tab === 'destinations' &&
         (outputs.length === 0 ? (
-          <Empty icon={Cast} text={noFlow} />
+          <NoFlow icon={Cast} />
         ) : (
           <Bands>
             {outputs.map(({ x: o, gone }) => (

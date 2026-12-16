@@ -4,9 +4,10 @@
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Cable, Loader2 } from 'lucide-react';
-import { Badge, Empty, t } from '@strata/ui';
+import { Badge, t } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
 import { FlowLine, Plugins } from '../FlowCard';
+import { NoFlow } from '../FlowHead';
 import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { friendly } from '../../errors';
@@ -289,9 +290,10 @@ function InputWindow({ i, cfg, onClose }: { i: InputStatus; cfg: HwConfig; onClo
   );
 }
 
-/** Le nombre d'entrées et de sorties SDI réglées (les onglets In et Out). */
-export function sdiCounts(cfg: HwConfig): { in: number; out: number } {
-  const all = cfg.cards.flatMap((c) => c.connectors);
+/** Le nombre d'entrées et de sorties SDI réglées (les onglets In et Out) des cartes vues (`seen`) :
+ * celles d'une carte qui n'est plus vue sont cachées. */
+export function sdiCounts(cfg: HwConfig, seen: string[]): { in: number; out: number } {
+  const all = cfg.cards.filter((c) => seen.includes(c.id)).flatMap((c) => c.connectors);
   return { in: all.filter((x) => x.function === 'input').length, out: all.filter((x) => x.function === 'output').length };
 }
 
@@ -301,7 +303,7 @@ export function InputsCard({ cfg }: { cfg: HwConfig }) {
   const [filter, setFilter] = useFlowFilter('sdi.in', false);
   const [opened, setOpened] = useState<string | null>(null);
   if (!r) return null;
-  if (r.inputs.length === 0) return <Empty icon={Cable} text={t('No SDI input')} />;
+  if (r.inputs.length === 0) return <NoFlow icon={Cable} />;
   const idOf = (i: InputStatus) => `${i.card}/${i.connector}`;
   const on = (i: InputStatus) => i.state !== 'off';
   const open = r.inputs.find((i) => idOf(i) === opened);
@@ -354,7 +356,7 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
   useDestsPoll();
   const dests = useDests();
   if (!r) return null;
-  if (r.outputs.length === 0) return <Empty icon={Cable} text={t('No SDI output')} />;
+  if (r.outputs.length === 0) return <NoFlow icon={Cable} />;
   const sources = r.sources ?? [];
   const idOf = (o: OutputStatus) => `sdi:${o.card}/${o.connector}`;
   const on = (o: OutputStatus) => !wireOf(cfg, o.card, o.connector).off;

@@ -1019,6 +1019,48 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-rg-pick.on { background: var(--line-2); border-color: var(--line-2); color: var(--text); }
 .core-rg-pick svg { margin-left: -2px; }
 @media (max-width: 640px) { .core-rg-form { grid-template-columns: minmax(0, 1fr); gap: 6px; } .core-rg-form > span { padding-top: 6px; } .core-rg-rename { width: 140px; } }
+/* Régies : une bande par plugin, ses canaux en vignettes ; les postes, un accès par plugin. */
+.core-rg-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); flex: none; }
+.core-rg-ch { position: relative; }
+.core-rg-ch::after { content: ''; position: absolute; top: -4px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--text-2); box-shadow: 0 0 0 2px var(--panel); }
+.core-room-logo.big, .core-room-logo.big > .core-logo { width: 34px; height: 34px; border-radius: 9px; }
+.core-rg-band { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: stretch; }
+.core-rg-band-h { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 14px 16px; border-right: 1px solid var(--line); }
+.core-rg-band-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.core-rg-band-t > b { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-rg-cnt { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.core-rg-cnt b { color: var(--text); font-weight: 650; }
+.core-rg-tiles { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 14px; }
+.core-rg-tile { display: flex; flex-direction: column; align-items: stretch; width: 128px; padding: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.core-rg-tile:hover:not(:disabled) { border-color: var(--line-2); }
+.core-rg-tile-pic { position: relative; display: grid; place-items: center; height: 48px; border-radius: 8px 8px 0 0; background: var(--panel-2); color: var(--text-3); border-bottom: 1px solid var(--line); }
+.core-rg-tile.on { border-color: var(--line-2); color: var(--text); background: var(--panel-2); }
+.core-rg-tile.on .core-rg-tile-pic { background: radial-gradient(90% 120% at 50% 0%, var(--line-2), var(--panel-3)); color: var(--text); }
+.core-rg-tile-ok { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--text); color: var(--panel); }
+.core-rg-tile-n { min-width: 0; padding: 7px 10px 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-rg-tile-t { display: flex; align-items: center; gap: 4px; min-height: 18px; padding: 3px 10px 8px; overflow: hidden; }
+.core-rg-tile-t .core-rg-other { font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.core-rg-tile:disabled { cursor: default; opacity: .55; }
+.core-rg-seats :is(th, td).lc { text-align: center; width: 44px; padding-left: 4px; padding-right: 4px; }
+.core-rg-seats th.lc .core-room-logo { vertical-align: middle; }
+.core-rg-seats th.lc .core-room-logo, .core-rg-seats th.lc .core-room-logo > .core-logo { width: 18px; height: 18px; border-radius: 5px; }
+.core-rg-acc { width: 20px; height: 20px; padding: 0; border-radius: 6px; border: 1.5px solid var(--line-2); background: none; cursor: pointer; vertical-align: middle; }
+.core-rg-acc:hover { border-color: var(--text-3); }
+.core-rg-acc.on { background: var(--text); border-color: var(--text); box-shadow: inset 0 0 0 3px var(--panel); }
+.core-rg-acc.core-rg-ch::after { width: 6px; height: 6px; }
+.core-rg-here { display: grid; place-items: center; color: var(--text-3); flex: none; }
+.core-rg-x { opacity: .5; }
+tr:hover .core-rg-x { opacity: 1; }
+.core-rg-form > span.core-rg-form-p { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); }
+.core-rg-form-p .core-room-logo, .core-rg-form-p .core-room-logo > .core-logo { width: 16px; height: 16px; border-radius: 4px; }
+@media (max-width: 760px) {
+  .core-rg-band { grid-template-columns: minmax(0, 1fr); }
+  .core-rg-band-h { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 14px; }
+  .core-rg-tile { width: calc(50% - 5px); }
+  .core-rg-seats :is(th, td).lc { width: 30px; padding-left: 1px; padding-right: 1px; }
+  .core-rg-seats :is(th, td):first-child { padding-left: 10px; padding-right: 4px; }
+  .core-rg-seats .core-rg-here { display: none; }
+}
 
 /* ---------- Barre du haut : jauges et cloche ---------- */
 .core-gauges { display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 10px; margin-right: 6px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; cursor: pointer; min-width: 0; }
@@ -1682,6 +1724,9 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 
 /* Les filtres : des onglets en bas de page (comme la Régie de LiveCut). */
 .core-settings .st-page-inner:has(> .core-bottom-tabs) { min-height: 100%; padding-bottom: 0; }
+/* Aucun flux : au milieu de la place libre de la page. */
+.core-settings .st-page-inner:has(> .core-noflow) { min-height: 100%; box-sizing: border-box; }
+.core-noflow { flex: 1; display: flex; min-height: 200px; }
 .core-bottom-tabs { position: sticky; bottom: 0; z-index: 5; margin: auto -20px 0; height: 40px; flex: none; display: flex; align-items: stretch; border-top: 1px solid var(--line); background: var(--panel); overflow-x: auto; }
 .core-bottom-tabs > button { border: 0; border-top: 2px solid transparent; background: none; color: var(--text-2); padding: 0 16px; font: inherit; font-size: 12.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .core-bottom-tabs > button:hover { background: var(--panel-2); color: var(--text); }

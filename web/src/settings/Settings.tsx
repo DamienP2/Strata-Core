@@ -226,7 +226,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'profils' || path.startsWith('profils/')) redirect = `/reglages/profils/${PROFILE_SLUGS.find((x) => x === recall('profils', '')) ?? 'video'}`;
   else if (path === 'serveurs-stockage') page = <StorageServersPage />;
   else if (path === 'regies' || path === 'redaction/regies') {
-    if (path === 'regies') page = <RoomsPage apps={apps} />;
+    if (path === 'regies') page = <RoomsPage />;
     else redirect = '/reglages/regies';
   }
   // Un ancien lien (ses onglets, « Rédaction ») : la page MOS.

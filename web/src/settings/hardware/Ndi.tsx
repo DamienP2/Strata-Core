@@ -2,11 +2,11 @@
 // une destination est alimentée par un plugin (à qui elle est réservée) ou une source du serveur.
 // Matériel › NDI : la bibliothèque et le réseau NDI.
 import { useState } from 'react';
-import { Network as NetIcon, Plus, Radio, RefreshCw, Search, Send } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, PageHead, Segmented, SubTabs, t, tn, toast } from '@strata/ui';
+import { Network as NetIcon, Plus, Radio, RefreshCw, Send } from 'lucide-react';
+import { Dropdown, Field, Modal, PageHead, Segmented, SubTabs, t, tn, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
-import { FlowHead } from '../FlowHead';
+import { FlowHead, NoFlow } from '../FlowHead';
 import { useHardware } from './common';
 import { Preview } from './Inputs';
 import { FlowLine, Plugins } from '../FlowCard';
@@ -135,7 +135,15 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {tab !== 'sources' || !only ? (
           <NdiSettings snap={snap} draft={draft} />
           ) : null}
-          {tab === 'sources' && (snap.ndi.path ? <NdiSources seen={seen} /> : <p className="core-warn">{t('NDI is not installed on this server.')}</p>)}
+          {tab === 'sources' &&
+            (snap.ndi.path ? (
+              <NdiSources seen={seen} />
+            ) : (
+              <>
+                <p className="core-warn">{t('NDI is not installed on this server.')}</p>
+                <NoFlow icon={Radio} />
+              </>
+            ))}
         </>
       )}
 
@@ -145,7 +153,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           {view?.on && view.sendError && outs.some((o) => o.enabled) && <p className="core-warn">{t('Nothing is sent in NDI: {why}', { why: friendly(view.sendError) })}</p>}
           {view && !view.mxl && outs.length > 0 && <p className="core-warn">{t('MXL is not available: the NDI destinations need it.')}</p>}
           {rows.length === 0 ? (
-            <Empty icon={Send} text={t('No NDI destination')} />
+            <NoFlow icon={Radio} />
           ) : (
             <>
               <Bands>
@@ -323,7 +331,7 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
     <>
       {error && <p className="core-warn">{error}</p>}
       {sources !== null && rows.length === 0 ? (
-        <Empty icon={Search} text={t('No source seen')} />
+        <NoFlow icon={Radio} />
       ) : (
         <Bands>
           {rows

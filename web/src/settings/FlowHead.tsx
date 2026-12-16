@@ -2,7 +2,7 @@
 // /reglages/flux/<type>/<onglet>, le dernier onglet ouvert retrouvé.
 import type { ReactNode } from 'react';
 import { Cable, Globe, Radio, Rainbow, Waves } from 'lucide-react';
-import { t } from '@strata/ui';
+import { Empty, t } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { navigate } from '../router';
 import { recall, remember } from '../remember';
@@ -58,5 +58,14 @@ export function FlowHead({ kind, tab, counts, children }: { kind: FlowKind; tab?
         navigate(`/reglages/flux/${kind}/${v}`);
       }}
     />
+  );
+}
+
+/** Aucun flux, quel que soit le type : l'icône et « Aucun flux », au milieu de la place libre. */
+export function NoFlow({ icon }: { icon: typeof Waves }) {
+  return (
+    <div className="core-noflow">
+      <Empty icon={icon} text={t('No flow')} />
+    </div>
   );
 }

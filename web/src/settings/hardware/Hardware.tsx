@@ -327,7 +327,7 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
   return (
     <>
       {only === 'inputs' || only === 'outputs' ? (
-        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config)} />
+        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config, dl.cards.map((c) => c.id))} />
       ) : (
         dl.cards.length === 0 && <PageHero icon={<MonitorPlay size={26} />} title={t('SDI cards')} actions={<Rescan />} />
       )}

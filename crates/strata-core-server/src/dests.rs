@@ -156,7 +156,14 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
 }
 
 pub fn all(s: &AppState) -> Vec<Dest> {
-    with_channels(list_of(&StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir)), &given(&s.data_dir))
+    seen(with_channels(list_of(&StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir)), &given(&s.data_dir)))
+}
+
+/// Sans les sorties SDI d'une carte qui n'est plus vue : cachées, gardées dans les réglages.
+fn seen(mut v: Vec<Dest>) -> Vec<Dest> {
+    let cards = crate::hardware::seen_cards();
+    v.retain(|d| d.kind != "sdi" || d.id.trim_start_matches("sdi:").rsplit_once('/').is_some_and(|(card, _)| cards.contains(card)));
+    v
 }
 
 pub fn find(s: &AppState, id: &str) -> Option<Dest> {
@@ -833,7 +840,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
         let plugins: Vec<_> = apps.iter().filter(|a| a.manifest.outputs.is_some()).collect();
         let streams = StreamsConfig::load(&s2.data_dir);
         let hw = HardwareConfig::load(&s2.data_dir);
-        let dests = with_channels(list_of(&streams, &hw), &given(&s2.data_dir));
+        let dests = seen(with_channels(list_of(&streams, &hw), &given(&s2.data_dir)));
         let list: Vec<Value> = dests
             .iter()
             .map(|d| {
@@ -903,7 +910,20 @@ fn shown(s: &AppState, d: &Dest, streams: &StreamsConfig, hw: &HardwareConfig, m
             let f = hw.flows.iter().find(|f| f.id == flow);
             let preview = if d.audio_only { String::new() } else { format!("/api/hardware/flows/{}/preview.jpg", enc(flow)) };
             let detail = format.or_else(|| f.map(|f| f.red.to_string())).unwrap_or_default();
-            (preview, detail, String::new(), fed)
+            // Tenu par le Core (MTL) : il part dès que ses essences tournent, même sans source ni
+            // appli qui écrit (du noir et du silence partent alors).
+            let sending = if s.st2110.active() {
+                let g = d.id.trim_start_matches("2110:");
+                d.enabled
+                    && hw.flows.iter().filter(|f| f.direction == Direction::Output && f.group_key() == g && f.enabled).any(|f| {
+                        s.st2110
+                            .status_of(&f.id)
+                            .is_some_and(|x| matches!(x.state, crate::hardware::st2110io::IoState::Running | crate::hardware::st2110io::IoState::Idle))
+                    })
+            } else {
+                fed
+            };
+            (preview, detail, String::new(), sending)
         }
     }
 }

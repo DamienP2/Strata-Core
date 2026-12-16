@@ -2,9 +2,9 @@
 // les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
 // ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu suivant les réglages.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, TvMinimal } from 'lucide-react';
-import { Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, t, tn, toast } from '@strata/ui';
-import { FlowHead } from './FlowHead';
+import { Plus, Rainbow, Trash2, TvMinimal } from 'lucide-react';
+import { Dropdown, Field, FieldGrid, Modal, Segmented, Switch, t, tn, toast } from '@strata/ui';
+import { FlowHead, NoFlow } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
@@ -173,7 +173,7 @@ export function PatternsPage() {
       </FlowHead>
       {data && !data.mxl && <p className="core-warn">{t('Test patterns are unavailable on this server.')}</p>}
       {rows.length === 0 ? (
-        <Empty icon={TvMinimal} text={t('No test pattern')} />
+        <NoFlow icon={Rainbow} />
       ) : (
         <Bands>
           {rows.map(({ x: g, gone }) => (

@@ -8,10 +8,10 @@
 // Chaque choix s'applique aussitôt ; les autres pages le voient par les révisions (`outputs`).
 // « Nouveau flux » (`AddOutput`, en haut de la page) ouvre la fenêtre de création du type (celle de
 // sa page) ; la corbeille supprime une sortie créée (2110, NDI, IP ; pas une sortie SDI).
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpRight, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
-import { Empty, confirmDialog, openContextMenu, t, toast } from '@strata/ui';
+import { ArrowLeftRight, ArrowUpRight, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
+import { confirmDialog, openContextMenu, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
@@ -21,7 +21,8 @@ import { KIND_LABEL, PluginIcon, holderName, loadDests, useDestSources, useDests
 import { Preview } from './hardware/Inputs';
 import { useHardware } from './hardware/common';
 import { editHw, loadHw, useHw, type HwConfig } from './hardware/store';
-import { usePendingStore } from '../changes/store';
+import { usePendingStore, type Change } from '../changes/store';
+import { NoFlow } from './FlowHead';
 
 // Les fenêtres de création, celles des pages de chaque type (chargées avec elles).
 const New2110 = lazy(() => import('./hardware/St2110').then((m) => ({ default: m.New2110 })));
@@ -48,7 +49,57 @@ function removeDest(d: DestInfo): Promise<unknown> {
   return editHwLoaded((x) => void (x.flows = x.flows.filter((f) => (f.group || f.id) !== group)));
 }
 
-/** « Nouveau flux » d'un type de sortie : la fenêtre de création de sa page. */
+/** Les sorties créées (ici ou dans la page de leur type) mais pas encore enregistrées : le serveur ne
+ * les connaît pas encore, elles sont montrées tout de suite, marquées. Un flux 2110 : un par groupe,
+ * son image ou son premier son (comme le serveur). */
+export function pendingDests(list: Change[]): DestInfo[] {
+  type O = Record<string, unknown>;
+  const added = (kind: string, field: string): O[] =>
+    list
+      .filter((c) => c.kind === kind && c.key === '')
+      .flatMap((c) => c.edits)
+      .filter((e) => e.path.length === 2 && e.path[0] === field && typeof e.path[1] === 'object' && e.base === undefined && !!e.value && typeof e.value === 'object')
+      .map((e) => e.value as O);
+  const row = (x: { id: string; kind: DestInfo['kind']; name: string; enabled: boolean } & Partial<DestInfo>): DestInfo => ({
+    plugin: '',
+    channel: '',
+    channelName: '',
+    source: '',
+    audioOnly: false,
+    used: false,
+    fit: [],
+    preview: '',
+    detail: '',
+    tag: '',
+    sending: false,
+    ...x,
+  });
+  const out: DestInfo[] = [];
+  const flows = added('hardware', 'flows').filter((f) => f.direction === 'output');
+  const groupOf = (f: O) => String(f.group || f.id);
+  for (const g of [...new Set(flows.map(groupOf))]) {
+    const m = flows.filter((f) => groupOf(f) === g);
+    const main = m.find((f) => f.essence === 'video') ?? m.find((f) => f.essence === 'audio');
+    if (main) out.push(row({ id: `2110:${g}`, kind: '2110', name: String(main.name ?? g), enabled: m.some((f) => f.enabled), audioOnly: main.essence === 'audio', detail: String(main.red ?? '') }));
+  }
+  for (const o of added('hardware', 'ndiOutputs')) out.push(row({ id: `ndi:${String(o.id)}`, kind: 'ndi', name: String(o.name ?? o.id), enabled: !!o.enabled }));
+  for (const o of added('streams', 'outputs')) {
+    const url = String(o.url ?? '').toLowerCase();
+    out.push(row({ id: String(o.id), kind: 'stream', name: String(o.name ?? o.id), enabled: !!o.enabled, tag: url.includes('://') ? url.split('://')[0].toUpperCase() : '' }));
+  }
+  return out;
+}
+
+/** Les sorties du serveur, puis celles créées en attente (`fresh`). */
+export function useAllDests(): { list: DestInfo[]; fresh: Set<string> } {
+  const dests = useDests();
+  const pending = usePendingStore((x) => x.list);
+  return useMemo(() => {
+    const fresh = pendingDests(pending).filter((d) => !dests.some((x) => x.id === d.id));
+    return { list: [...dests, ...fresh], fresh: new Set(fresh.map((d) => d.id)) };
+  }, [dests, pending]);
+}
+
 /** « Nouveau flux » d'un type ; depuis « Tous » (`all`), le type se choisit dans un menu. */
 export function AddOutput({ kind: tab }: { kind: DestInfo['kind'] | 'all' }) {
   const hw = useHardware();
@@ -209,7 +260,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
     void loadDests();
   }, [revs]);
   const loaded = useDestsLoaded();
-  const dests = useDests();
+  const { list: dests, fresh } = useAllDests();
   const plugins = usePlugins();
   const channels = usePluginChannels();
   const sources = useDestSources();
@@ -281,6 +332,8 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
   };
 
   const use = (d: DestInfo) => {
+    // Pas encore enregistrée : rien à y router avant.
+    if (fresh.has(d.id)) return <span className="core-gf-none">—</span>;
     const p = plugins.find((x) => x.id === d.plugin);
     if (d.plugin && p) {
       const to = `/reglages/applis/${encodeURIComponent(d.plugin)}/flux`;
@@ -310,58 +363,55 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
     );
   };
 
+  if (loaded && !rows.length) return <NoFlow icon={ArrowLeftRight} />;
   return (
     <>
       {loaded && (
         <section className="st-card">
-          {rows.length ? (
-            <div className="core-so-scroll">
-              <table className="core-so-table">
-                <thead>
-                  <tr>
-                    <th className="pic" />
-                    <th>{t('Output')}</th>
-                    <th className="st">{t('State')}</th>
-                    <th className="use">{t('Use')}</th>
-                    <th className="act" />
+          <div className="core-so-scroll">
+            <table className="core-so-table">
+              <thead>
+                <tr>
+                  <th className="pic" />
+                  <th>{t('Output')}</th>
+                  <th className="st">{t('State')}</th>
+                  <th className="use">{t('Use')}</th>
+                  <th className="act" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((d) => (
+                  <tr key={d.id} className={[d.plugin ? 'lock' : '', gone(d) ? 'core-dirty core-gone' : fresh.has(d.id) ? 'core-dirty' : ''].filter(Boolean).join(' ') || undefined}>
+                    <td className="pic">{d.preview ? <Preview src={d.preview} on={d.sending} empty="" /> : <span className="core-so-nopic" />}</td>
+                    <td>
+                      <div className="core-so-name">
+                        <b>
+                          {d.name}
+                          {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[d.kind] ?? d.kind}</span>}
+                          {d.tag && <span className="core-so-tag">{d.tag}</span>}
+                        </b>
+                        {d.detail && <small>{d.detail}</small>}
+                      </div>
+                    </td>
+                    <td className="st">
+                      <span className={`core-so-state${d.sending ? '' : ' off'}`}>
+                        <span className={`st-dot${d.sending ? ' ok' : ''}`} />
+                        {d.sending ? t('Sends') : t('Stopped')}
+                      </span>
+                    </td>
+                    <td className="use">{use(d)}</td>
+                    <td className="act">
+                      {MADE.includes(d.kind) && (
+                        <button type="button" className="st-icon-btn ghost small" title={t('Delete')} aria-label={t('Delete')} onClick={() => void remove(d)}>
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {rows.map((d) => (
-                    <tr key={d.id} className={[d.plugin ? 'lock' : '', gone(d) ? 'core-dirty core-gone' : ''].filter(Boolean).join(' ') || undefined}>
-                      <td className="pic">{d.preview ? <Preview src={d.preview} on={d.sending} empty="" /> : <span className="core-so-nopic" />}</td>
-                      <td>
-                        <div className="core-so-name">
-                          <b>
-                            {d.name}
-                            {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[d.kind] ?? d.kind}</span>}
-                            {d.tag && <span className="core-so-tag">{d.tag}</span>}
-                          </b>
-                          {d.detail && <small>{d.detail}</small>}
-                        </div>
-                      </td>
-                      <td className="st">
-                        <span className={`core-so-state${d.sending ? '' : ' off'}`}>
-                          <span className={`st-dot${d.sending ? ' ok' : ''}`} />
-                          {d.sending ? t('Sends') : t('Stopped')}
-                        </span>
-                      </td>
-                      <td className="use">{use(d)}</td>
-                      <td className="act">
-                        {MADE.includes(d.kind) && (
-                          <button type="button" className="st-icon-btn ghost small" title={t('Delete')} aria-label={t('Delete')} onClick={() => void remove(d)}>
-                            <Trash2 size={14} />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty text="—" />
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
     </>

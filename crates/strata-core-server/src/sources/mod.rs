@@ -236,7 +236,10 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         disconnected: false,
         app: None,
     };
-    for c in &hw.cards {
+    // Une carte qui n'est plus vue : ses entrées et ses sorties sont cachées (gardées dans les
+    // réglages, elles reviennent avec elle).
+    let seen = crate::hardware::seen_cards();
+    for c in hw.cards.iter().filter(|c| seen.contains(&c.id)) {
         for (i, k) in c.connectors.iter().enumerate() {
             let name = if k.name.is_empty() { format!("{} · SDI {}", c.label(), i + 1) } else { format!("{} · SDI {} · {}", c.label(), i + 1, k.name) };
             match k.function {

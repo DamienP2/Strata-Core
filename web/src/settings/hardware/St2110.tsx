@@ -8,7 +8,7 @@
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileText, Pencil, Plus, Waves, X } from 'lucide-react';
-import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, t, tn, toast } from '@strata/ui';
+import { Badge, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, t, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
@@ -20,10 +20,10 @@ import { EthernetPort } from 'lucide-react';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { changedIn, editHw, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
 import { useRememberedTab } from '../../remember';
-import { FlowHead } from '../FlowHead';
+import { FlowHead, NoFlow } from '../FlowHead';
 import { FlowLine, Plugins } from '../FlowCard';
 import { RxDiag } from './RxDiag';
-import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes as filterPasses, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
+import { DestSwitch, DestUse, FeedBlock, useDestsPoll, type SourceChoice } from './Dest';
 import { Band, BandModal, Lane, LaneAddr, withGone } from '../FlowBand';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { NewFlowModal, Row, Sep } from '../NewFlow';
@@ -149,9 +149,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
   const tab: Dir | 'settings' = only ?? tab0;
-  const [filter, setFilter] = useFlowFilter('st2110', tab === 'output');
   useDestsPoll();
-  const dests = useDests();
   const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [adding, setAdding] = useState<Dir | null>(null);
@@ -200,10 +198,9 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       redundant,
     );
   const list = tab === 'input' ? ins : outs;
-  const passes = (g: { id: string; flows: Flow[] }, f: FlowFilter) => filterPasses(f, g.flows.some((x) => x.enabled), tab === 'output' ? dests.find((d) => d.id === `2110:${g.id}`) : undefined);
   // Les flux supprimés en attente restent, barrés.
   const rows = tab === 'input' || tab === 'output' ? withGone(groupsOf(snap.config.flows, tab), list, (g) => g.id) : [];
-  const visible = rows.filter((r) => passes(r.x, filter));
+  const visible = rows;
   const openGroup = opened ? (tab === 'input' ? ins : outs).find((g) => g.id === opened) : undefined;
   const newButton = (dir: Dir) => (
     <button type="button" className="st-btn primary" onClick={() => setAdding(dir)}>
@@ -245,9 +242,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       {tab === 'settings' && <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />}
       {(tab === 'input' || tab === 'output') &&
         (rows.length === 0 ? (
-          <div className="core-empty">
-            <Empty icon={Waves} text={tab === 'input' ? t('No receiver') : t('No sender')} />
-          </div>
+          <NoFlow icon={Waves} />
         ) : (
           <>
             {visible.length > 0 && (
@@ -276,9 +271,6 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
             )}
           </>
         ))}
-      {(tab === 'input' || tab === 'output') && rows.length > 0 && (
-        <BottomFilters out={tab === 'output'} value={filter} onChange={setFilter} count={(f) => list.filter((g) => passes(g, f)).length} />
-      )}
       {openGroup && tab === 'input' && (
         <ReceiverWindow
           key={openGroup.id}
