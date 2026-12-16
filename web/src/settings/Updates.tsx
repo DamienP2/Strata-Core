@@ -2,7 +2,7 @@
 // jour), sa mise à jour (depuis GitHub ou une archive), la clé GitHub générale ; le pilote NVIDIA
 // et le noyau (`/api/updates/system`) ; les plugins et leur mise à jour (même recherche, même
 // `/api/updates`).
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CircleArrowUp, CloudDownload, Copy, Cpu, Download, FileArchive, KeyRound, Package, RefreshCw, RotateCw, ScrollText, Upload } from 'lucide-react';
 import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast } from '@strata/ui';
 import { api, expectRestart, upload } from '../api';
@@ -13,6 +13,7 @@ import { JobLine, running, type Job } from './Install';
 import { JobButton, appJob, updateApp, type AppInfo } from './Library';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
+import { usePending } from '../changes/store';
 import { Row, State } from './Rows';
 
 interface CoreCheck {
@@ -225,6 +226,8 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
   const picker = useRef<HTMLInputElement>(null);
   const done = info?.job?.step === 'done';
   const pluginsBusy = jobs.some(running);
+  const dailyBase = useMemo(() => (info ? { daily: info.daily } : null), [info?.daily]); // eslint-disable-line react-hooks/exhaustive-deps
+  const daily = usePending<{ daily: boolean }>('updates.daily', '', dailyBase);
   // À l'ouverture : une recherche si la dernière date de plus de 10 minutes (sans attendre).
   useEffect(() => {
     api<UpdatesInfo>('POST', '/api/updates/check?maxAge=600&background=true')
@@ -358,16 +361,10 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
                 <State tone="warn">{blocked.map((b) => `${plainName(b.name)} ${b.version} · Core ${b.needs}`).join(' · ')}</State>
               </Row>
             )}
-            <Row label={t('Check every day')}>
+            <Row label={t('Check every day')} className={daily.dirty ? 'core-dirty' : undefined}>
               <Switch
-                checked={info.daily}
-                onChange={async (daily) => {
-                  try {
-                    setInfo(await api<UpdatesInfo>('PUT', '/api/updates/settings', { daily }));
-                  } catch (e) {
-                    toast(friendly(e), 'error');
-                  }
-                }}
+                checked={daily.view?.daily ?? info.daily}
+                onChange={(v) => daily.set({ daily: v })}
                 title={t('Updates are never installed by themselves')}
               />
             </Row>
@@ -551,6 +548,7 @@ function SystemTile() {
   useEffect(() => {
     if (rebooting) expectRestart('restart');
   }, [rebooting]);
+  const d = usePending<SysInfo['schedule']>('updates.schedule', '', info?.schedule ?? null);
   if (!info) return null;
   const st = info.status;
   const of = (k: SysPkg['kind']) => st.packages.filter((p) => p.kind === k);
@@ -571,13 +569,8 @@ function SystemTile() {
       toast(friendly(e), 'error');
     }
   };
-  const save = async (schedule: SysInfo['schedule']) => {
-    try {
-      setInfo(await api<SysInfo>('PUT', '/api/updates/system/schedule', schedule));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
+  // Le créneau automatique attend l'enregistrement (en haut).
+  const save = (schedule: SysInfo['schedule']) => d.set({ ...schedule, days: [...schedule.days].sort((a, b) => a - b) });
   const openLog = async () => {
     try {
       setLog((await api<{ text: string }>('GET', '/api/updates/system/log')).text);
@@ -619,7 +612,7 @@ function SystemTile() {
   rows.push({ name: t('Kernel'), now: st.kernel || '—', next: next(ks, (p) => p.name === 'linux-image-generic' || p.name === 'linux-generic'), state: state(ks, reboot(['kernel', 'system'])) });
 
   const last = info.last?.action && info.last.action !== 'refresh' ? info.last : null;
-  const s = info.schedule;
+  const s = d.view ?? info.schedule;
   const action = info.running ? (
     <State title={info.progress ?? undefined}>
       <RefreshCw size={12} className="st-spin" /> {t('Updating…')}
@@ -666,7 +659,7 @@ function SystemTile() {
         </table>
       </div>
       <div className="core-sys-rows">
-        <Row label={t('Automatic slot')}>
+        <Row label={t('Automatic slot')} className={d.dirty ? 'core-dirty' : undefined}>
           <span className="core-sys-vers">
             {s.auto && (
               <>

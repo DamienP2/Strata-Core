@@ -2,9 +2,9 @@
 // elle laisse entrer : administrateurs, domaines, groupes, comptes locaux ; en bento.
 import { useState } from 'react';
 import { AtSign, Copy, KeyRound, LockKeyhole, Send, ShieldCheck, Users as UsersIcon } from 'lucide-react';
-import { Dot, Dropdown, Field, SaveBar, Segmented, Switch, t, tn, toast } from '@strata/ui';
+import { Dot, Dropdown, Field, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
-import { useDraft } from '../draft';
+import { usePending } from '../changes/store';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { TagInput } from './TagInput';
@@ -43,11 +43,9 @@ const PROVIDERS = [
 export function Directory() {
   const res = useResource<SsoAnswer>('/api/sso', 'directory');
   const saved = res.data;
-  const d = useDraft<Sso>(saved?.sso ?? null, {
-    read: async () => (await res.reload()).sso,
-    write: (body) => api('PUT', '/api/sso', body, { rev: res.rev() }),
-  });
+  const d = usePending<Sso>('directory', '', saved?.sso ?? null);
   const sso = d.view;
+  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
   const [testing, setTesting] = useState(false);
   const icon = <KeyRound size={26} />;
   if (!saved || !sso) return <PageHero icon={icon} title={t('Directory')} />;
@@ -99,16 +97,16 @@ export function Directory() {
           }
         >
           <div className="dir-oidc">
-            <Field label={t('Provider')} group>
+            <Field label={t('Provider')} group className={mark('provider')}>
               <Dropdown value={sso.provider} onChange={(v) => set('provider', v)} options={PROVIDERS.map((p) => ({ ...p, label: p.value === 'other' ? t('Other') : p.label }))} />
             </Field>
-            <Field label={t('Issuer')} className="dir-2">
+            <Field label={t('Issuer')} className={`dir-2 ${mark('issuer') ?? ''}`}>
               <input className="st-mono" value={sso.issuer} placeholder="https://" spellCheck={false} onChange={(e) => set('issuer', e.target.value)} />
             </Field>
-            <Field label={t('Client id')}>
+            <Field label={t('Client id')} className={mark('clientId')}>
               <input className="st-mono" value={sso.clientId} spellCheck={false} onChange={(e) => set('clientId', e.target.value)} />
             </Field>
-            <Field label={t('Client secret')}>
+            <Field label={t('Client secret')} className={mark('clientSecret')}>
               <input type="password" value={sso.clientSecret} autoComplete="off" onChange={(e) => set('clientSecret', e.target.value)} />
             </Field>
             <Field label={t('Redirect address')} group className="dir-3">
@@ -122,17 +120,17 @@ export function Directory() {
           </div>
         </Tile>
         <Tile icon={<ShieldCheck size={15} />} title={t('Administrators')}>
-          <Field label={t('Directory groups')} group>
+          <Field label={t('Directory groups')} group className={mark('adminGroups')}>
             <TagInput value={sso.adminGroups} onChange={(v) => set('adminGroups', v)} placeholder="/it-admins" />
           </Field>
         </Tile>
         <Tile icon={<AtSign size={15} />} title={t('Domains')}>
-          <Field label={t('Allowed e-mail')} group>
+          <Field label={t('Allowed e-mail')} group className={mark('domains')}>
             <TagInput value={sso.domains} onChange={(v) => set('domains', v)} placeholder="exemple.fr" />
           </Field>
         </Tile>
         <Tile icon={<UsersIcon size={15} />} title={t('Groups')}>
-          <Field label={t('Groups claim')}>
+          <Field label={t('Groups claim')} className={mark('groupsClaim')}>
             <input className="st-mono" value={sso.groupsClaim} spellCheck={false} onChange={(e) => set('groupsClaim', e.target.value)} />
           </Field>
           <Switch checked={sso.allowAny} onChange={(v) => set('allowAny', v)} label={t('Accept accounts in no known group')} />
@@ -150,7 +148,6 @@ export function Directory() {
           />
         </Tile>
       </Bento>
-      <SaveBar {...d.bar} />
     </>
   );
 }

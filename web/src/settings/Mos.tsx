@@ -2,11 +2,13 @@
 // `[mos]` — partagé (dans l'appareil du Core), dédié (son appareil, avec sa rédaction) ou désactivé.
 // Ce que les plugins règlent sur ce sujet (`place` : `newsroom/connectors`, `newsroom/protocol`,
 // `app/mos`, docs/APPLIS.md) suit, en cartes.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Newspaper, Package, Radio } from 'lucide-react';
-import { Dot, Dropdown, Field, FieldGrid, SaveBar, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
+import { Dot, Dropdown, Field, FieldGrid, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
 import { api } from '../api';
-import { setValue, useDraft } from '../draft';
+import { pruneEdits, recordEdits, applyEdits } from '../edits';
+import { editsOf, setEdits, usePending, usePendingStore } from '../changes/store';
+import { appValues } from '../changes/kinds';
 import { useRevs } from '../resource';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -122,9 +124,9 @@ function sourceOptions(st: State, cur: string): DropOption[] {
 }
 
 /** Les sections que les plugins placent ici (`place`), et leurs changements. */
-function usePlaced(ids: string) {
+function usePlaced(ids: string, nameOf: (id: string) => string | undefined) {
   const [docs, setDocs] = useState<Record<string, SettingsDoc>>({});
-  const [edits, setEdits] = useState<Record<string, Record<string, unknown>>>({});
+  const pending = usePendingStore((s) => s.list);
   const appsRev = useRevs('apps');
   useEffect(() => {
     let gone = false;
@@ -142,16 +144,24 @@ function usePlaced(ids: string) {
   }, [ids, appsRev]);
   const placed = (place: string): { app: string; section: SettingSection }[] =>
     Object.entries(docs).flatMap(([app, d]) => d.sections.filter((s) => s.place === place).map((section) => ({ app, section })));
-  const valueOf = (app: string, f: SettingField) => (edits[app] && f.key in edits[app] ? edits[app][f.key] : f.value);
-  const setField = (app: string, f: SettingField, v: unknown) => setEdits((e) => ({ ...e, [app]: setValue(e[app] ?? {}, f.key, v, f.value) }));
-  const dirty = Object.values(edits).some((e) => Object.keys(e).length > 0);
-  const save = async () => {
-    for (const [app, values] of Object.entries(edits)) {
-      if (!Object.keys(values).length) continue;
-      const d = await api<SettingsDoc>('PUT', `/api/apps/${app}/settings`, { values });
-      setDocs((all) => ({ ...all, [app]: d }));
-      setEdits((e) => ({ ...e, [app]: {} }));
+  // Leurs changements attendent l'enregistrement (en haut), comme ceux du Core.
+  const values = useMemo(() => Object.fromEntries(Object.entries(docs).map(([app, d]) => [app, appValues(d)])), [docs]);
+  useEffect(() => {
+    for (const [app, v] of Object.entries(values)) {
+      const es = editsOf('app.values', app);
+      const kept = es.length ? pruneEdits(v, es) : es;
+      if (kept.length !== es.length) setEdits('app.values', app, kept);
     }
+  }, [values]);
+  const editsFor = (app: string) => pending.find((c) => c.kind === 'app.values' && c.key === app)?.edits ?? [];
+  const valueOf = (app: string, f: SettingField) => editsFor(app).find((e) => e.path[0] === f.key)?.value ?? f.value;
+  const changedField = (app: string, f: SettingField) => editsFor(app).some((e) => e.path[0] === f.key);
+  const setField = (app: string, f: SettingField, v: unknown) => {
+    const server = values[app];
+    if (!server) return;
+    const es = editsOf('app.values', app);
+    const cur = applyEdits(server, es);
+    setEdits('app.values', app, recordEdits(server, es, cur, { ...cur, [f.key]: v }), { item: nameOf(app) ?? app });
   };
   /** Les champs des sections placées, en cartes du bento (large pour une liste) ; `named` : le nom du
    * plugin devant le titre. */
@@ -167,14 +177,16 @@ function usePlaced(ids: string) {
           <Tile key={`${app}.${section.id}.${i}`} icon={<Icon size={15} />} title={who ? `${who} · ${c.title}` : c.title} span={wide ? 3 : 1}>
             <FieldGrid>
               {fields.map((f) => (
-                <OwnFieldRow key={f.key} f={f} value={valueOf(app, f)} onChange={(v) => setField(app, f, v)} />
+                <div key={f.key} className={changedField(app, f) ? 'core-dirty' : undefined} style={{ display: 'contents' }}>
+                  <OwnFieldRow f={f} value={valueOf(app, f)} onChange={(v) => setField(app, f, v)} />
+                </div>
               ))}
             </FieldGrid>
           </Tile>,
         ];
       }),
     );
-  return { placed, dirty, save, discard: () => setEdits({}), cards };
+  return { placed, cards };
 }
 
 /** L'état MOS du Core, relu toutes les 3 s. */
@@ -213,35 +225,26 @@ function SourceRow({ st, s, edit }: { st: State; s: MosSettings; edit: (x: Parti
   );
 }
 
-export function MosPage() {
-  const [st, setSt] = useMos();
-  const p = usePlaced((st?.settingsOf ?? []).join(','));
-  const [apps, setApps] = useState<Record<string, AppDraft>>({});
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const changed = (st?.apps ?? []).filter((a) => apps[a.id] && JSON.stringify(apps[a.id]) !== JSON.stringify({ mode: a.mode, settings: a.settings }));
-  // Les réglages de l'appareil : seuls les champs changés ici ; le reste suit le serveur.
-  const coreD = useDraft<MosSettings>(st?.settings ?? null, {
-    read: async () => {
-      const r = await api<State>('GET', '/api/mos');
-      setSt(r);
-      return r.settings;
-    },
-    write: async (settings) => {
-      const r = await api<State>('PUT', '/api/mos', { settings, apps: Object.fromEntries(changed.map((a) => [a.id, apps[a.id]])) });
-      setSt(r);
-      setApps({});
-      const e = r.status.error ?? r.apps.find((a) => a.status.error)?.status.error;
-      if (e) throw new Error(e);
-    },
-  });
-  const dirty = coreD.dirty || changed.length > 0 || p.dirty;
+type MosDoc = { settings: MosSettings; apps: Record<string, AppDraft> };
 
-  if (!st) return <PageHero icon={<Newspaper size={26} />} title="MOS" />;
-  const cur = coreD.view ?? st.settings;
-  const edit = (x: Partial<MosSettings>) => coreD.set(x);
-  const draftOf = (a: MosApp): AppDraft => apps[a.id] ?? { mode: a.mode, settings: a.settings };
-  const editApp = (a: MosApp, x: Partial<AppDraft>) => setApps((m) => ({ ...m, [a.id]: { ...draftOf(a), ...x } }));
+export function MosPage() {
+  const [st] = useMos();
+  const nameOf = (id: string) => {
+    const a = st?.apps.find((x) => x.id === id);
+    return a ? plainName(a.name) : undefined;
+  };
+  const p = usePlaced((st?.settingsOf ?? []).join(','), nameOf);
+  // L'appareil du Core et ceux des plugins : leurs changements attendent l'enregistrement (en haut).
+  const server = useMemo<MosDoc | null>(() => (st ? { settings: st.settings, apps: Object.fromEntries(st.apps.map((a) => [a.id, { mode: a.mode, settings: a.settings }])) } : null), [st]);
+  const d = usePending<MosDoc>('mos', '', server);
+
+  if (!st || !server) return <PageHero icon={<Newspaper size={26} />} title="MOS" />;
+  const view = d.view ?? server;
+  const cur = view.settings;
+  const mark = (...k: string[]) => (d.changed(...k) ? 'core-dirty' : undefined);
+  const edit = (x: Partial<MosSettings>) => d.edit((m) => Object.assign(m.settings, x));
+  const draftOf = (a: MosApp): AppDraft => view.apps[a.id] ?? { mode: a.mode, settings: a.settings };
+  const editApp = (a: MosApp, x: Partial<AppDraft>) => d.edit((m) => (m.apps[a.id] = { ...draftOf(a), ...x }));
   const trio = (s: MosSettings) => [s.lowerPort, s.upperPort, s.queryPort];
   /** Un plugin qui devient dédié : des ports libres (par dizaines depuis 10640) si les siens sont pris. */
   const setMode = (a: MosApp, mode: Mode) => {
@@ -253,24 +256,8 @@ export function MosPage() {
     }
     editApp(a, { mode, settings });
   };
-  const discard = () => (coreD.discard(), setApps({}), p.discard(), setError(null));
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      if (coreD.dirty || changed.length) await coreD.save();
-      await p.save();
-    } catch (e) {
-      setError(friendly(e));
-    }
-    setSaving(false);
-  };
   const external = cur.source === 'external';
   const ports = (s: MosSettings) => `${s.lowerPort} · ${s.upperPort} · ${s.queryPort}`;
-  const nameOf = (id: string) => {
-    const a = st.apps.find((x) => x.id === id);
-    return a ? plainName(a.name) : undefined;
-  };
 
   return (
     <>
@@ -280,25 +267,25 @@ export function MosPage() {
       />
       <Bento className="core-mos">
         <Tile icon={<Radio size={15} />} title={t('Strata device')} right={deviceState(st.status)} span={2}>
-          <Field label="MOS ID">
+          <Field label="MOS ID" className={mark('settings', 'mosId')}>
             <input className="core-mono" value={cur.mosId} onChange={(e) => edit({ mosId: e.target.value })} />
           </Field>
-          <Field label={t('Ports')}>
+          <Field label={t('Ports')} className={d.changed('settings', 'lowerPort') || d.changed('settings', 'upperPort') || d.changed('settings', 'queryPort') ? 'core-dirty' : undefined}>
             <Ports s={cur} edit={edit} />
           </Field>
         </Tile>
         <Tile icon={<Newspaper size={15} />} title={t('Newsroom')} right={newsroomState(st.status)} span={2}>
           <div className="core-mos-nr">
-            <Field label={t('Source')}>
+            <Field label={t('Source')} className={mark('settings', 'source')}>
               <Dropdown value={cur.source} options={sourceOptions(st, cur.source)} onChange={(v) => edit({ source: v })} />
             </Field>
-            <Field label="NCS ID">
+            <Field label="NCS ID" className={mark('settings', 'ncsId')}>
               <input className="core-mono" disabled={!external} value={external ? cur.ncsId : ''} placeholder={t('Automatic')} onChange={(e) => edit({ ncsId: e.target.value })} />
             </Field>
-            <Field label={t('Address')}>
+            <Field label={t('Address')} className={mark('settings', 'ncsHost')}>
               <input className="core-mono" disabled={!external} placeholder="iNews, ENPS…" value={external ? cur.ncsHost : ''} onChange={(e) => edit({ ncsHost: e.target.value })} />
             </Field>
-            <Field label={t('Port')}>
+            <Field label={t('Port')} className={mark('settings', 'ncsPort')}>
               <input className="core-mono" disabled={!external} inputMode="numeric" value={cur.ncsPort || ''} onChange={(e) => edit({ ncsPort: portOf(e.target.value, cur.ncsPort) })} />
             </Field>
           </div>
@@ -317,12 +304,12 @@ export function MosPage() {
               </div>
               {st.apps.map((a) => {
                 const Icon = appIcon(a.icon);
-                const d = draftOf(a);
-                const s = d.settings;
+                const dd = draftOf(a);
+                const s = dd.settings;
                 const editDev = (x: Partial<MosSettings>) => editApp(a, { settings: { ...s, ...x } });
-                const url = a.url && d.mode === 'dedicated' ? a.url.replace(/mosID=[^&]*/, `mosID=${encodeURIComponent(s.mosId)}`) : a.url;
+                const url = a.url && dd.mode === 'dedicated' ? a.url.replace(/mosID=[^&]*/, `mosID=${encodeURIComponent(s.mosId)}`) : a.url;
                 return (
-                  <div key={a.id} className={`core-mosl-row ${d.mode === 'off' ? 'off' : ''}`}>
+                  <div key={a.id} className={`core-mosl-row ${dd.mode === 'off' ? 'off' : ''}${d.changed('apps', a.id) ? ' core-dirty' : ''}`}>
                     <span className="core-mosl-name">
                       <span className={`core-room-logo ${a.running ? '' : 'off'}`}>
                         <Icon size={20} />
@@ -330,7 +317,7 @@ export function MosPage() {
                       {plainName(a.name)}
                     </span>
                     <Segmented<Mode>
-                      value={d.mode}
+                      value={dd.mode}
                       onChange={(mode) => setMode(a, mode)}
                       options={[
                         { value: 'shared', label: t('Shared') },
@@ -338,21 +325,21 @@ export function MosPage() {
                         { value: 'off', label: t('Off') },
                       ]}
                     />
-                    {d.mode === 'dedicated' ? (
+                    {dd.mode === 'dedicated' ? (
                       <input className="core-mono" aria-label="MOS ID" value={s.mosId} onChange={(e) => editDev({ mosId: e.target.value })} />
                     ) : (
-                      <span className="core-mos-mut">{d.mode === 'shared' ? cur.mosId : '—'}</span>
+                      <span className="core-mos-mut">{dd.mode === 'shared' ? cur.mosId : '—'}</span>
                     )}
-                    {d.mode === 'dedicated' ? <Ports s={s} edit={editDev} /> : <span className="core-mos-mut">{d.mode === 'shared' ? ports(cur) : '—'}</span>}
-                    {d.mode === 'off' ? <StateOf text="—" /> : !a.running ? <StateOf text={tc('plugin', 'Stopped')} /> : deviceState(d.mode === 'shared' ? st.status : a.status)}
-                    {url && d.mode !== 'off' ? (
+                    {dd.mode === 'dedicated' ? <Ports s={s} edit={editDev} /> : <span className="core-mos-mut">{dd.mode === 'shared' ? ports(cur) : '—'}</span>}
+                    {dd.mode === 'off' ? <StateOf text="—" /> : !a.running ? <StateOf text={tc('plugin', 'Stopped')} /> : deviceState(dd.mode === 'shared' ? st.status : a.status)}
+                    {url && dd.mode !== 'off' ? (
                       <button type="button" className="st-icon-btn ghost core-ov-get" data-tip={t('Copy the address of the HTML5 plugin')} aria-label={t('Copy the address of the HTML5 plugin')} onClick={() => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')))}>
                         <Copy size={14} />
                       </button>
                     ) : (
                       <span />
                     )}
-                    {d.mode === 'dedicated' && (
+                    {dd.mode === 'dedicated' && (
                       <div className="core-mosl-sub">
                         <span className="st-field-label">{t('Newsroom')}</span>
                         <div>
@@ -370,7 +357,6 @@ export function MosPage() {
         {p.cards([...p.placed('newsroom/connectors'), ...p.placed('newsroom/protocol')])}
         {p.cards(p.placed('app/mos'), nameOf)}
       </Bento>
-      <SaveBar dirty={dirty} saving={saving || coreD.saving} error={error ?? coreD.error} conflict={coreD.conflict} onSave={() => void save()} onDiscard={discard} onReload={coreD.bar.onReload} />
     </>
   );
 }

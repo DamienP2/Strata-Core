@@ -6,7 +6,7 @@
 // Avec une carte NVIDIA : l'accélération GPU des plugins, un moteur par ligne (ONNX Runtime et CUDA,
 // TensorRT), installés par le Core. Les modèles d'IA chargés par les plugins sont dans « Utilisé par »
 // (Système › IA) ; le rôle « IA » réserve une carte aux modèles.
-import { useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowUp, Cast, Cpu, Download, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, Trash2, X, Zap } from 'lucide-react';
 import { Empty, Segmented, confirmDialog, formatBytes, locale, t, toast } from '@strata/ui';
 import { api } from '../../api';
@@ -14,6 +14,8 @@ import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
 import { useRememberedTab } from '../../remember';
 import { useResource } from '../../resource';
+import { usePending, type Pending } from '../../changes/store';
+import { gpuDoc, type GpuDoc } from '../../changes/kinds';
 import { PageHero } from '../PageHero';
 
 export interface GpuUsage {
@@ -194,7 +196,7 @@ function Who({ c }: { c: Consumer }) {
   );
 }
 
-function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy: boolean; jobs: number; onRole: (r: Role) => void }) {
+function GpuCard({ g, role, dirty, jobs, onRole }: { g: GpuView; role: Role; dirty: boolean; jobs: number; onRole: (r: Role) => void }) {
   const u = g.usage;
   const h = g.history;
   const off = role === 'off';
@@ -219,7 +221,7 @@ function GpuCard({ g, role, busy, jobs, onRole }: { g: GpuView; role: Role; busy
           <small>{sub}</small>
         </div>
         <span className="st-spacer" />
-        <select className="st-input core-gpu-role" value={role} disabled={busy} aria-label={g.name} onChange={(e) => onRole(e.target.value as Role)}>
+        <select className={`st-input core-gpu-role${dirty ? ' core-dirty' : ''}`} value={role} aria-label={g.name} onChange={(e) => onRole(e.target.value as Role)}>
           <option value="all">{t('All work')}</option>
           <option value="encode">{t('Encoding')}</option>
           <option value="decode">{t('Decoding')}</option>
@@ -480,27 +482,15 @@ function clock(s: number) {
 const STATE: Record<Job['state'], [string, string]> = { running: ['run', 'job|Running'], paused: ['pause', 'Paused'], queued: ['', 'Waiting'] };
 
 /** La file d'attente : ses réglages (appliqués aussitôt), les travaux en cours puis en attente. */
-function Queue({ data, reload }: { data: GpusData; reload: () => Promise<unknown> }) {
+function Queue({ data, reload, d }: { data: GpusData; reload: () => Promise<unknown>; d: Pending<GpuDoc> }) {
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  // Les réglages en cours d'envoi (la réserve suit le curseur, envoyée quand il s'arrête).
-  const [draft, setDraft] = useState<{ reserve?: number; perCard?: number }>({});
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [drag, setDrag] = useState<string | null>(null);
   const jobs = data.queue;
   const act = jobs.filter((j) => j.state !== 'queued');
   const wait = jobs.filter((j) => j.state === 'queued');
-  const reserve = draft.reserve ?? data.reserve;
-  const perCard = draft.perCard ?? data.perCard;
-  const put = async (body: { reserve?: number; perCard?: number }) => {
-    try {
-      await api('PUT', '/api/hardware/gpus/settings', body);
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setDraft((d) => ({ reserve: body.reserve !== undefined ? undefined : d.reserve, perCard: body.perCard !== undefined ? undefined : d.perCard }));
-    }
-  };
+  // Les réglages de la file attendent l'enregistrement (en haut).
+  const reserve = d.view?.reserve ?? data.reserve;
+  const perCard = d.view?.perCard ?? data.perCard;
   const order = async (id: string, action: string, to?: number) => {
     setBusy((b) => ({ ...b, [id]: true }));
     try {
@@ -609,7 +599,7 @@ function Queue({ data, reload }: { data: GpusData; reload: () => Promise<unknown
   return (
     <>
       <div className="core-gpq-bar">
-        <label>
+        <label className={d.changed('reserve') ? 'core-dirty' : undefined}>
           {t('Real-time reserve')}
           <input
             type="range"
@@ -618,15 +608,12 @@ function Queue({ data, reload }: { data: GpusData; reload: () => Promise<unknown
             step={5}
             value={reserve}
             onChange={(e) => {
-              const v = Number(e.target.value);
-              setDraft((d) => ({ ...d, reserve: v }));
-              clearTimeout(timer.current);
-              timer.current = setTimeout(() => void put({ reserve: v }), 400);
+              d.set({ reserve: Number(e.target.value) });
             }}
           />
           <b>{reserve} %</b>
         </label>
-        <label>
+        <label className={d.changed('perCard') ? 'core-dirty' : undefined}>
           {t('At once per card')}
           <input
             className="st-input"
@@ -637,8 +624,7 @@ function Queue({ data, reload }: { data: GpusData; reload: () => Promise<unknown
             onChange={(e) => {
               const v = Math.round(Number(e.target.value));
               if (!(v >= 1 && v <= 8)) return;
-              setDraft((d) => ({ ...d, perCard: v }));
-              void put({ perCard: v });
+              d.set({ perCard: v });
             }}
           />
         </label>
@@ -692,31 +678,17 @@ export function GpuPage() {
   // réglage du matériel change ailleurs.
   const [fast, setFast] = useState(false);
   const res = useResource<GpusData>('/api/hardware/gpus', 'hardware', { ms: fast ? 1000 : 3000 });
-  // Un rôle ou la répartition en cours d'envoi : montré aussitôt, remis si le serveur refuse.
-  const [sent, setSent] = useState<{ mode?: Mode; roles: Record<string, Role> }>({ roles: {} });
   const data = res.data;
+  // La répartition, les rôles et la file : leurs changements attendent l'enregistrement (en haut).
+  const server = useMemo(() => (data ? (gpuDoc(data as never) as GpuDoc) : null), [data]);
+  const d = usePending<GpuDoc>('gpu', '', server);
   const gpus = data?.gpus ?? null;
   const [tab, setTab] = useRememberedTab<'cards' | 'queue'>('gpu', 'cards', ['cards', 'queue']);
   const jobs = data?.queue ?? [];
   const accel = data?.accel;
   const installing = !!accel?.job.running || !!accel?.tensorrt?.job.running;
   if (installing !== fast) setFast(installing);
-  const mode = sent.mode ?? data?.mode ?? 'balance';
-  const put = async (body: { mode?: Mode; roles?: Record<string, Role> }) => {
-    setSent((s) => ({ mode: body.mode ?? s.mode, roles: { ...s.roles, ...body.roles } }));
-    try {
-      await api('PUT', '/api/hardware/gpus/settings', body);
-      await res.reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setSent((s) => {
-        const roles = { ...s.roles };
-        for (const k of Object.keys(body.roles ?? {})) delete roles[k];
-        return { mode: body.mode ? undefined : s.mode, roles };
-      });
-    }
-  };
+  const mode = d.view?.mode ?? data?.mode ?? 'balance';
   return (
     <>
       <PageHero
@@ -728,12 +700,13 @@ export function GpuPage() {
               <>
                 <span className="lbl">{t('Distribution')}</span>
                 <Segmented<Mode>
+                  className={d.changed('mode') ? 'core-dirty' : undefined}
                   value={mode}
                   options={[
-                    { value: 'balance', label: t('Balanced'), disabled: sent.mode !== undefined },
-                    { value: 'first', label: t('First card'), disabled: sent.mode !== undefined },
+                    { value: 'balance', label: t('Balanced') },
+                    { value: 'first', label: t('First card') },
                   ]}
-                  onChange={(m) => m !== mode && void put({ mode: m })}
+                  onChange={(m) => d.set({ mode: m })}
                 />
               </>
             )}
@@ -754,13 +727,13 @@ export function GpuPage() {
           <GpuCard
             key={g.pci}
             g={g}
-            role={sent.roles[g.pci] ?? g.role}
-            busy={g.pci in sent.roles}
+            role={(d.view?.roles[g.pci] as Role | undefined) ?? g.role}
+            dirty={d.changed('roles', g.pci)}
             jobs={jobs.filter((j) => j.state === 'running' && j.gpu === g.pci).length}
-            onRole={(r) => void put({ roles: { [g.pci]: r } })}
+            onRole={(r) => d.edit((x) => (x.roles[g.pci] = r))}
           />
         ))}
-      {tab === 'queue' && data && <Queue data={data} reload={res.reload} />}
+      {tab === 'queue' && data && <Queue data={data} reload={res.reload} d={d} />}
       {gpus && gpus.length > 0 && (
         <nav className="core-bottom-tabs" aria-label="GPU">
           {(

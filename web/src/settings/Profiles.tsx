@@ -3,11 +3,11 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Copy, FileCog, Plus, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, SaveBar, Segmented, confirmDialog, t, toast } from '@strata/ui';
+import { Dropdown, Empty, Segmented, t, toast } from '@strata/ui';
 import { api } from '../api';
 import { navigate } from '../router';
 import { friendly } from '../errors';
-import { useDraft } from '../draft';
+import { usePending, usePendingStore } from '../changes/store';
 import { useResource } from '../resource';
 import { PageHero } from './PageHero';
 
@@ -93,32 +93,20 @@ export function ProfilesPage({ tab }: { tab: string }) {
   const list = (all ?? []).filter((p) => p.kind === kind);
   const cur = list.find((p) => p.id === sel) ?? list[0] ?? null;
   const curId = cur?.id;
-  const d = useDraft<Profile>(cur, {
-    read: async () => {
-      const p = (await res.reload()).profiles.find((x) => x.id === curId);
-      if (!p) throw new Error('this profile no longer exists');
-      return p;
-    },
-    write: (body) => api('PUT', `/api/profiles/${body.id}`, body, { rev: res.rev() }),
-  });
+  // Ses changements attendent l'enregistrement (en haut) : on passe d'un profil à l'autre sans les perdre.
+  const d = usePending<Profile & { $delete?: boolean }>('profile', curId ?? '', cur, cur?.name);
   const draft = d.view;
   const dirty = d.dirty;
   const set = d.set;
+  const gone = !!draft?.$delete;
+  const pending = usePendingStore((s) => s.list);
   const count = (k: Kind) => (all ?? []).filter((p) => p.kind === k).length;
-  /** Un autre profil : les changements de celui-ci se perdraient, on demande. */
-  const pick = async (id: string) => {
-    if (id === curId) return;
-    if (dirty && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
-    d.discard();
-    setSel(id);
-  };
+  const pick = (id: string) => id !== curId && setSel(id);
 
-  const create = async (base: Partial<Profile>, name: string) => {
-    if (dirty && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
+  const create = async (base: Partial<Profile> & { $delete?: boolean }, name: string) => {
     setBusy(true);
     try {
       const p = await api<Profile>('POST', '/api/profiles', { ...base, id: '', kind, name });
-      d.discard();
       await res.reload();
       setSel(p.id);
     } catch (e) {
@@ -127,22 +115,16 @@ export function ProfilesPage({ tab }: { tab: string }) {
       setBusy(false);
     }
   };
-  const remove = async () => {
-    if (!draft || !(await confirmDialog({ title: t('Delete {name}?', { name: draft.name }), confirm: t('Delete'), danger: true }))) return;
-    try {
-      await api('DELETE', `/api/profiles/${draft.id}`);
-      d.discard();
-      setSel(null);
-      await res.reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
+  const remove = () =>
+    d.edit((x) => {
+      if (gone) delete x.$delete;
+      else x.$delete = true;
+    });
 
   const used = cur?.usedBy ?? [];
   /** Une ligne d'une rubrique : le libellé, le réglage à droite (comme les droits). */
-  const line = (label: string, control: ReactNode) => (
-    <div key={label} className="acc-line acc-ctl">
+  const line = (label: string, control: ReactNode, key?: string) => (
+    <div key={label} className={`acc-line acc-ctl${key && d.changed(key) ? ' core-dirty' : ''}`}>
       <span>{label}</span>
       <div>{control}</div>
     </div>
@@ -178,9 +160,9 @@ export function ProfilesPage({ tab }: { tab: string }) {
                 key={p.id}
                 role="button"
                 tabIndex={0}
-                className={`acc-group${p.id === cur?.id ? ' on' : ''}`}
-                onClick={() => void pick(p.id)}
-                onKeyDown={(e) => e.key === 'Enter' && void pick(p.id)}
+                className={`acc-group${p.id === cur?.id ? ' on' : ''}${pending.some((c) => c.kind === 'profile' && c.key === p.id) ? ' core-dirty' : ''}`}
+                onClick={() => pick(p.id)}
+                onKeyDown={(e) => e.key === 'Enter' && pick(p.id)}
               >
                 <span className="acc-group-av">{(p.name || '?').slice(0, 1).toUpperCase()}</span>
                 <span className="acc-group-txt">
@@ -200,16 +182,16 @@ export function ProfilesPage({ tab }: { tab: string }) {
               <header className="acc-head">
                 <h2>{draft.name || '—'}</h2>
                 <span className="st-spacer" />
-                <button type="button" className="st-btn small" disabled={busy || dirty} onClick={() => void create({ ...draft, usedBy: undefined }, `${draft.name} 2`)}>
+                <button type="button" className="st-btn small" disabled={busy || dirty} onClick={() => void create({ ...draft, usedBy: undefined, $delete: undefined }, `${draft.name} 2`)}>
                   <Copy size={13} /> {t('Duplicate')}
                 </button>
-                <button type="button" className="st-btn small" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={() => void remove()}>
-                  <Trash2 size={13} /> {t('Delete')}
+                <button type="button" className="st-btn small" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={remove}>
+                  <Trash2 size={13} /> {gone ? t('Keep') : t('Delete')}
                 </button>
               </header>
               <div className="acc-rubrics">
                 {rubric(t('Profile'), [
-                  line(t('Name'), <input value={draft.name} aria-label={t('Name')} onChange={(e) => set({ name: e.target.value })} />),
+                  line(t('Name'), <input value={draft.name} aria-label={t('Name')} onChange={(e) => set({ name: e.target.value })} />, 'name'),
                   line(
                     t('Used by'),
                     <span className="core-prof-used">
@@ -227,15 +209,15 @@ export function ProfilesPage({ tab }: { tab: string }) {
                 ])}
                 {draft.kind === 'video' && [
                   rubric(t('Video'), [
-                    line(t('Codec'), <Dropdown value={draft.codec} options={opts(o.videoCodecs)} onChange={(v) => set({ codec: v })} />),
-                    line(t('Bitrate'), <Num value={draft.rate} unit="Mb/s" onChange={(n) => set({ rate: n })} />),
-                    line(t('Mode'), <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />),
-                    line(t('Container'), <Dropdown value={draft.container} options={opts(o.videoBoxes)} onChange={(v) => set({ container: v })} />),
+                    line(t('Codec'), <Dropdown value={draft.codec} options={opts(o.videoCodecs)} onChange={(v) => set({ codec: v })} />, 'codec'),
+                    line(t('Bitrate'), <Num value={draft.rate} unit="Mb/s" onChange={(n) => set({ rate: n })} />, 'rate'),
+                    line(t('Mode'), <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />, 'mode'),
+                    line(t('Container'), <Dropdown value={draft.container} options={opts(o.videoBoxes)} onChange={(v) => set({ container: v })} />, 'container'),
                   ]),
                   rubric(t('Picture'), [
-                    line(t('Resolution'), <Dropdown value={draft.size} options={opts(o.sizes)} onChange={(v) => set({ size: v })} />),
-                    line(t('Frame rate'), <Dropdown value={draft.fps} options={opts(o.rates)} onChange={(v) => set({ fps: v })} />),
-                    line('GOP', <Num value={draft.gop} unit={t('fr.')} onChange={(n) => set({ gop: n })} />),
+                    line(t('Resolution'), <Dropdown value={draft.size} options={opts(o.sizes)} onChange={(v) => set({ size: v })} />, 'size'),
+                    line(t('Frame rate'), <Dropdown value={draft.fps} options={opts(o.rates)} onChange={(v) => set({ fps: v })} />, 'fps'),
+                    line('GOP', <Num value={draft.gop} unit={t('fr.')} onChange={(n) => set({ gop: n })} />, 'gop'),
                   ]),
                   rubric(t('Sound'), [
                     line(
@@ -245,28 +227,30 @@ export function ProfilesPage({ tab }: { tab: string }) {
                         options={[{ value: '', label: '—' }, ...all.filter((p) => p.kind === 'audio').map((p) => ({ value: p.id, label: p.name }))]}
                         onChange={(v) => set({ audio: v })}
                       />,
+                      'audio',
                     ),
                   ]),
                 ]}
                 {draft.kind === 'audio' &&
                   rubric(t('Sound'), [
-                    line(t('Codec'), <Dropdown value={draft.codec} options={opts(o.audioCodecs)} onChange={(v) => set({ codec: v })} />),
-                    line(t('Bitrate'), <Num value={draft.rate} unit="kb/s" onChange={(n) => set({ rate: n })} />),
-                    line(t('Mode'), <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />),
-                    line(t('Container'), <Dropdown value={draft.container} options={opts(o.audioBoxes)} onChange={(v) => set({ container: v })} />),
-                    line(t('Sample rate'), <Dropdown value={String(draft.hz)} options={o.hz.map((h) => ({ value: String(h), label: `${h / 1000} kHz` }))} onChange={(v) => set({ hz: Number(v) })} />),
-                    line(t('Channels'), <Segmented value={String(draft.channels)} options={opts(o.channels)} onChange={(v) => set({ channels: Number(v) })} />),
+                    line(t('Codec'), <Dropdown value={draft.codec} options={opts(o.audioCodecs)} onChange={(v) => set({ codec: v })} />, 'codec'),
+                    line(t('Bitrate'), <Num value={draft.rate} unit="kb/s" onChange={(n) => set({ rate: n })} />, 'rate'),
+                    line(t('Mode'), <Segmented value={draft.mode} options={opts(['CBR', 'VBR'])} onChange={(v) => set({ mode: v })} />, 'mode'),
+                    line(t('Container'), <Dropdown value={draft.container} options={opts(o.audioBoxes)} onChange={(v) => set({ container: v })} />, 'container'),
+                    line(t('Sample rate'), <Dropdown value={String(draft.hz)} options={o.hz.map((h) => ({ value: String(h), label: `${h / 1000} kHz` }))} onChange={(v) => set({ hz: Number(v) })} />, 'hz'),
+                    line(t('Channels'), <Segmented value={String(draft.channels)} options={opts(o.channels)} onChange={(v) => set({ channels: Number(v) })} />, 'channels'),
                   ])}
                 {draft.kind === 'image' &&
                   rubric(t('Image'), [
-                    line(t('Format'), <Segmented value={draft.format} options={opts(o.images)} onChange={(v) => set({ format: v })} />),
-                    line(t('Max size'), <Num value={draft.max} unit="px" onChange={(n) => set({ max: n })} />),
+                    line(t('Format'), <Segmented value={draft.format} options={opts(o.images)} onChange={(v) => set({ format: v })} />, 'format'),
+                    line(t('Max size'), <Num value={draft.max} unit="px" onChange={(n) => set({ max: n })} />, 'max'),
                     line(
                       t('Quality'),
                       <span className="core-prof-rng">
                         <input type="range" min={10} max={100} step={5} value={draft.quality} disabled={draft.format === 'PNG'} onChange={(e) => set({ quality: Number(e.target.value) })} />
                         <span className="st-mono">{draft.quality} %</span>
                       </span>,
+                      'quality',
                     ),
                   ])}
               </div>
@@ -274,7 +258,6 @@ export function ProfilesPage({ tab }: { tab: string }) {
           )}
         </div>
       )}
-      <SaveBar {...d.bar} />
     </>
   );
 }

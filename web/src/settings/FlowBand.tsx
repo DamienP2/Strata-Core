@@ -39,7 +39,7 @@ export function BandState({ tone, children }: { tone?: Tone; children: ReactNode
   );
 }
 
-export function Band({ pic, name, from, tone, state, use, lanes, on, sw, onOpen }: {
+export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, onOpen }: {
   pic: ReactNode;
   name: ReactNode;
   /** Une ligne discrète sous le nom (format reçu, machine). */
@@ -52,10 +52,12 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, onOpen 
   on: boolean;
   /** Son interrupteur (rien : aucun). */
   sw?: ReactNode;
+  /** Des changements attendent l'enregistrement. */
+  dirty?: boolean;
   onOpen: () => void;
 }) {
   return (
-    <div className={on ? 'core-band' : 'core-band off'} {...opener(onOpen)}>
+    <div className={`core-band${on ? '' : ' off'}${dirty ? ' core-dirty' : ''}`} {...opener(onOpen)}>
       <div className="core-band-pic">{pic}</div>
       <div className="core-band-meta">
         <b>{name}</b>

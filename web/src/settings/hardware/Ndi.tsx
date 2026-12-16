@@ -3,11 +3,11 @@
 // Matériel › NDI : la bibliothèque et le réseau NDI.
 import { useState } from 'react';
 import { Network as NetIcon, Plus, Radio, RefreshCw, Search, Send } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, PageHead, Segmented, SubTabs, confirmDialog, t, tn, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, Modal, PageHead, Segmented, SubTabs, t, tn, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { FlowHead } from '../FlowHead';
-import { HwSaveBar, useHardware } from './common';
+import { useHardware } from './common';
 import { Preview } from './Inputs';
 import { FlowLine, Plugins } from '../FlowCard';
 import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
@@ -15,7 +15,7 @@ import { SourceName, SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
-import { editHw, saveHw, switchHw, useHw, useSwitching, type NdiOutput } from './store';
+import { changedIn, editHw, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
 import { refreshSources, setEnabled, useSources } from '../SourceIdentity';
 import { NewFlowModal, Row } from '../NewFlow';
@@ -146,6 +146,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                     return (
                       <Band
                         key={o.id || o.name}
+                        dirty={changedIn(useHw.getState().edits, 'ndiOutputs', o.id)}
                         pic={pic(o, st)}
                         name={o.name}
                         tone={b.tone}
@@ -181,11 +182,9 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                   sw={sw(o)}
                   media={pic(o, st)}
                   onClose={() => setOpened(null)}
-                  onDelete={async () => {
-                    if (await confirmDialog({ title: t('Delete {name}?', { name: o.name }), confirm: t('Delete'), danger: true })) {
-                      setOpened(null);
-                      editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== o.id)));
-                    }
+                  onDelete={() => {
+                    setOpened(null);
+                    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== o.id)));
                   }}
                   actions={
                     <button type="button" className="st-btn primary" onClick={() => setEditing(o)}>
@@ -223,7 +222,6 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
       )}
       {adding && tab === 'sources' && <NewNdiSource seen={seen.sources ?? []} onClose={() => setAdding(false)} />}
       {adding && tab === 'destinations' && <NewNdiOutput taken={outs.map((o) => o.id)} onClose={() => setAdding(false)} />}
-      <HwSaveBar />
     </>
   );
 }
@@ -504,19 +502,14 @@ function NewNdiSource({ seen, onClose }: { seen: string[]; onClose: () => void }
 export function NewNdiOutput({ taken, onClose }: { taken: string[]; onClose: () => void }) {
   const [name, setName] = useState('');
   const [groups, setGroups] = useState('');
-  const saving = useHw((x) => x.saving);
   const n = name.trim();
-  const create = async () => {
+  const create = () => {
     const id = slug(n, taken);
     editHw((x) => void (x.ndiOutputs = [...(x.ndiOutputs ?? []), { id, name: n, enabled: false, source: '', groups: groups.trim() }]));
-    await saveHw();
-    const st = useHw.getState();
-    if (!st.error && !st.stale) return onClose();
-    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== id)));
-    toast(st.error ?? t('Changed elsewhere.'), 'error');
+    onClose();
   };
   return (
-    <NewFlowModal title={t('New NDI flow')} sub={t('Destination')} icon={<Radio size={16} />} valid={!!n && !/[()]/.test(n)} busy={saving} onClose={onClose} onCreate={() => void create()}>
+    <NewFlowModal title={t('New NDI flow')} sub={t('Destination')} icon={<Radio size={16} />} valid={!!n && !/[()]/.test(n)} onClose={onClose} onCreate={create}>
       <Row label={t('NDI name')}>
         <input value={name} placeholder={t('Programme, Clean feed…')} onChange={(e) => setName(e.target.value)} />
       </Row>

@@ -3,11 +3,11 @@
 // (en cours et finies) sont dans Journal › Alertes.
 import { useEffect, useState } from 'react';
 import { BellRing, CircleStop, HardDrive, ListChecks, Mail, Network, Send, Settings2, Webhook } from 'lucide-react';
-import { Dot, Field, NumberField, SaveBar, Segmented, Switch, t, timeAgo, toast } from '@strata/ui';
+import { Dot, Field, NumberField, Segmented, Switch, t, timeAgo, toast } from '@strata/ui';
 import { api } from '../../api';
 import { navigate } from '../../router';
 import { friendly } from '../../errors';
-import { useDraft } from '../../draft';
+import { usePending } from '../../changes/store';
 import { useResource } from '../../resource';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
@@ -74,11 +74,9 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
   // Les derniers messages changent sans écriture : relus toutes les 5 s.
   const res = useResource<State>('/api/health/alerts', 'alerts', { ms: 5000 });
   const st = res.data;
-  const d = useDraft<Settings>(st?.settings ?? null, {
-    read: async () => (await res.reload()).settings,
-    write: (body) => api('PUT', '/api/health/alerts', body, { rev: res.rev() }),
-  });
+  const d = usePending<Settings>('alerts', '', st?.settings ?? null);
   const draft = d.view;
+  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
   const [testing, setTesting] = useState(false);
   // Les destinations des traps : réglées dans l'onglet SNMP, rappelées ici.
   const snmp = useResource<{ settings: { traps: string[] } }>('/api/health/snmp', 'snmp', { quiet: true });
@@ -119,7 +117,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
       />
       <Bento>
         <Tile icon={<Settings2 size={15} />} title={t('Sending')} right={<Switch checked={draft.enabled} onChange={(v) => edit({ enabled: v })} title={t('Send the alerts')} />}>
-          <Field label={t('Delay before an alert (s)')} group>
+          <Field label={t('Delay before an alert (s)')} group className={mark('delaySecs')}>
             <NumberField value={draft.delaySecs} min={5} max={3600} onChange={(v) => edit({ delaySecs: Math.round(v) })} />
           </Field>
           <Field label={t('Language of the messages')} group>
@@ -134,19 +132,19 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
           </Field>
         </Tile>
         <Tile icon={<Webhook size={15} />} title="Webhook" className={off} right={<Switch checked={draft.webhookEnabled} onChange={(v) => edit({ webhookEnabled: v })} title="Webhook" />}>
-          <Field label={t('Address')}>
+          <Field label={t('Address')} className={mark('webhook')}>
             <input className="st-mono" value={draft.webhook} placeholder="https://hooks.slack.com/services/…" onChange={(e) => edit({ webhook: e.target.value })} />
           </Field>
         </Tile>
         <Tile icon={<Mail size={15} />} title={t('E-mail')} span={2} className={off} right={<Switch checked={draft.emailEnabled} onChange={(v) => edit({ emailEnabled: v })} title={t('E-mail')} />}>
           <div className="mon-mail">
-            <Field label={t('Recipients')} className="mon-all">
+            <Field label={t('Recipients')} className={`mon-all ${mark('emailTo') ?? ''}`}>
               <input value={draft.emailTo} placeholder="regie@exemple.fr, technique@exemple.fr" onChange={(e) => edit({ emailTo: e.target.value })} />
             </Field>
-            <Field label={t('Mail server')}>
+            <Field label={t('Mail server')} className={mark('smtpHost')}>
               <input value={draft.smtpHost} placeholder="smtp.exemple.fr" onChange={(e) => edit({ smtpHost: e.target.value })} />
             </Field>
-            <Field label={t('Port')} group>
+            <Field label={t('Port')} group className={mark('smtpPort')}>
               <NumberField value={draft.smtpPort} min={1} max={65535} onChange={(v) => edit({ smtpPort: Math.round(v) })} />
             </Field>
             <Field label={t('Security')} group>
@@ -160,13 +158,13 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
                 onChange={(v) => edit({ smtpSecurity: v })}
               />
             </Field>
-            <Field label={t('User')}>
+            <Field label={t('User')} className={mark('smtpUser')}>
               <input value={draft.smtpUser} autoComplete="off" onChange={(e) => edit({ smtpUser: e.target.value })} />
             </Field>
-            <Field label={t('Password')}>
+            <Field label={t('Password')} className={mark('smtpPassword')}>
               <input type="password" value={draft.smtpPassword} autoComplete="new-password" onChange={(e) => edit({ smtpPassword: e.target.value })} />
             </Field>
-            <Field label={t('Sender')}>
+            <Field label={t('Sender')} className={mark('smtpFrom')}>
               <input value={draft.smtpFrom} placeholder="strata@exemple.fr" onChange={(e) => edit({ smtpFrom: e.target.value })} />
             </Field>
           </div>
@@ -180,18 +178,18 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
           </div>
         </Tile>
         <Tile icon={<HardDrive size={15} />} title={t('Fill thresholds')}>
-          <Field label={t('Warning (%)')} group>
+          <Field label={t('Warning (%)')} group className={mark('diskWarn')}>
             <NumberField value={draft.diskWarn} min={1} max={98} onChange={(v) => edit({ diskWarn: Math.round(v) })} />
           </Field>
-          <Field label={t('Critical (%)')} group>
+          <Field label={t('Critical (%)')} group className={mark('diskCritical')}>
             <NumberField value={draft.diskCritical} min={2} max={99} onChange={(v) => edit({ diskCritical: Math.round(v) })} />
           </Field>
         </Tile>
         <Tile icon={<CircleStop size={15} />} title={t('Stop the recordings')} className={draft.stopRecordings ? undefined : 'mon-off'} right={<Switch checked={draft.stopRecordings} onChange={(v) => edit({ stopRecordings: v })} title={t('Stop the recordings')} />}>
-          <Field label={t('At (%)')} group>
+          <Field label={t('At (%)')} group className={mark('diskStop')}>
             <NumberField value={draft.diskStop} min={3} max={99} onChange={(v) => edit({ diskStop: Math.round(v) })} />
           </Field>
-          <Field label={t('Or under (GB free)')} group>
+          <Field label={t('Or under (GB free)')} group className={mark('diskStopGb')}>
             <NumberField value={draft.diskStopGb} min={0} max={100000} onChange={(v) => edit({ diskStopGb: Math.round(v) })} />
           </Field>
         </Tile>
@@ -205,7 +203,6 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
         </Tile>
       </Bento>
 
-      <SaveBar {...d.bar} />
     </>
   );
 }

@@ -6,9 +6,10 @@
 // stockage).
 import { useState, type ReactNode } from 'react';
 import { ChevronRight, Database, FolderLock, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
-import { Dropdown, Empty, SaveBar, confirmDialog, formatBytes, t, tc, tn, toast } from '@strata/ui';
+import { Dropdown, Empty, confirmDialog, formatBytes, t, tc, tn, toast } from '@strata/ui';
 import { api } from '../api';
-import { putEntry, useDraft } from '../draft';
+import { putEntry } from '../draft';
+import { usePending } from '../changes/store';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
 import { appIcon, plainName } from '../icons';
@@ -16,7 +17,7 @@ import { navigate } from '../router';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { Row, State } from './Rows';
-import { GB, LimitControl, NO_SPACE, SpaceFault, SpaceUse, confirmMove, fillTone, pct, placeOptions, room, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
+import { GB, LimitControl, NO_SPACE, SpaceFault, SpaceUse, fillTone, pct, placeOptions, room, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
 
 interface Physical {
   disk: string;
@@ -95,16 +96,8 @@ export function StoragePage() {
   const data = res.data;
   const [busy, setBusy] = useState<string | null>(null);
   // Les places et limites changées ici, enregistrées ensemble ; le reste suit le serveur.
-  const d = useDraft<Storage>(data?.storage ?? null, {
-    read: async () => (await res.reload()).storage,
-    write: async (body) => {
-      const r = await api<{ restarted: string[] }>('PUT', '/api/disks/spaces', { storage: body }, { rev: res.rev() });
-      for (const id of r.restarted) {
-        const name = data?.spaces.find((x) => x.app === id)?.appName ?? id;
-        toast(t('{app} restarted with its new folders', { app: plainName(name) }));
-      }
-    },
-  });
+  // Les places et limites changées ici attendent l'enregistrement ; le reste suit le serveur.
+  const d = usePending<Storage>('disks', '', data?.storage ?? null);
   const extend = async (disk: Disk) => {
     const p = disk.physical;
     if (!p) return;
@@ -276,7 +269,7 @@ export function StoragePage() {
                     const app = plainName(x.appName);
                     const moved = sp.place !== x.place;
                     return (
-                      <tr key={`${x.app}/${x.space}`}>
+                      <tr key={`${x.app}/${x.space}`} className={d.changed(x.app, x.space) ? 'core-dirty' : undefined}>
                         <td>
                           <span className="core-sto-name">
                             <span className="ico">
@@ -324,15 +317,6 @@ export function StoragePage() {
           )}
         </Tile>
       </Bento>
-      <SaveBar
-        {...d.bar}
-        onSave={() =>
-          void (async () => {
-            if (data.spaces.some((x) => spaceOf(x).place !== x.place) && !(await confirmMove())) return;
-            d.bar.onSave();
-          })()
-        }
-      />
     </>
   );
 }

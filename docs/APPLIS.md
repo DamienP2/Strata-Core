@@ -1457,7 +1457,8 @@ pour `value` l'identifiant du canal MOS : le Core en recopie l'appartenance chez
 `<plugin>/<voie>` ; sur un maître, les plugins des membres joignables y apportent aussi les leurs,
 chacun reçoit sa part chez lui) ; `"app/mos"` : *Production › MOS*, sous la liste (le nom de l'appli devant le
 titre de la carte). Les valeurs
-restent à l'appli (`PUT` comme les autres). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
+restent à l'appli (`PUT` comme les autres ; dans *MOS*, elles attendent l'« Enregistrer » du Core
+comme le reste de la page). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 
 **Postes de travail.** Un poste est un ordinateur déclaré dans *Production › Régies* (depuis cet

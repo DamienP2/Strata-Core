@@ -10,7 +10,7 @@ import { friendly, pollError } from '../../errors';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { navigate } from '../../router';
-import { HwSaveBar, useHardware } from './common';
+import { useHardware } from './common';
 import { editHw, type ApplyStep, type PtpSettings, type TcRate } from './store';
 import { Bento, Tile } from '../Bento';
 import { KpiTile, Kv, State } from './bits';
@@ -952,7 +952,6 @@ export function ClockPage() {
       </Bento>
 
       {st && <SystemFiles files={st.files} />}
-      <HwSaveBar />
     </>
   );
 }

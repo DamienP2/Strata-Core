@@ -4,11 +4,11 @@ import { appIcon, plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CloudDownload, Download, FileKey, Globe, LayoutDashboard, Lock, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
 import {
-  Field, SaveBar, Segmented, confirmDialog, formatDate, formatDuration, formatTime, setTimezone, t, tc, tn, toast,
+  Field, Segmented, confirmDialog, formatDate, formatDuration, formatTime, t, tc, tn, toast,
 } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { api, expectRestart } from '../api';
-import { useDraft } from '../draft';
+import { usePending } from '../changes/store';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import { navigate } from '../router';
@@ -361,14 +361,7 @@ export function Addresses() {
   type Form = { name: string; dnsName: string; timezone: string };
   const formOf = (x: ServerInfo): Form => ({ name: x.name, dnsName: x.dnsName, timezone: x.timezone });
   const base = useMemo(() => (info ? formOf(info) : null), [info]);
-  const d = useDraft<Form>(base, {
-    read: async () => formOf(await res.reload()),
-    write: async (body) => {
-      const next = await api<ServerInfo>('PUT', '/api/server', body, { rev: res.rev() });
-      res.set(next);
-      setTimezone(next.timezone);
-    },
-  });
+  const d = usePending<Form>('server.addresses', '', base);
   const form = d.view;
   // Les icônes des plugins (leurs adresses).
   const apps = useResource<{ apps: AppInfo[] }>('/api/apps', 'apps', { quiet: true });
@@ -381,18 +374,8 @@ export function Addresses() {
     }
   }, []);
   if (!info || !form) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
-  const save = async () => {
-    if (form.dnsName.trim().toLowerCase() !== info.dnsName) {
-      const ok = await confirmDialog({
-        title: t('Change the DNS name?'),
-        message: t('The addresses of the cockpit and of every app change. Bookmarks and the DNS records must follow.'),
-        confirm: t('Change'),
-      });
-      if (!ok) return;
-    }
-    await d.save();
-  };
   const set = (k: keyof Form, v: string) => d.set({ [k]: v });
+  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
   const cockpit = info.addresses.find((a) => !a.app && a.label === 'Cockpit')?.url;
   const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')));
   return (
@@ -411,13 +394,13 @@ export function Addresses() {
       <Bento>
         <Tile icon={<ServerIcon size={15} />} title={t('Server')} span={2}>
           <div className="core-sys-form">
-            <Field label={t('Name')}>
+            <Field label={t('Name')} className={mark('name')}>
               <input value={form.name} onChange={(e) => set('name', e.target.value)} />
             </Field>
-            <Field label={t('DNS name')}>
+            <Field label={t('DNS name')} className={mark('dnsName')}>
               <input className="st-mono" value={form.dnsName} spellCheck={false} autoCapitalize="none" onChange={(e) => set('dnsName', e.target.value)} />
             </Field>
-            <Field label={t('Time zone')}>
+            <Field label={t('Time zone')} className={mark('timezone')}>
               <input value={form.timezone} list="core-zones" spellCheck={false} onChange={(e) => set('timezone', e.target.value)} />
               <datalist id="core-zones">
                 {zones.map((z) => (
@@ -472,7 +455,6 @@ export function Addresses() {
           </div>
         </Tile>
       </Bento>
-      <SaveBar {...d.bar} onSave={() => void save()} />
     </>
   );
 }
@@ -569,24 +551,7 @@ export function Https() {
   const h = res.data;
   type Form = { mode: Mode; port: string };
   const base = useMemo(() => (h ? { mode: h.mode, port: String(h.port) } : null), [h]);
-  const d = useDraft<Form>(base, {
-    read: async () => {
-      const x = await res.reload();
-      return { mode: x.mode, port: String(x.port) };
-    },
-    write: async (body) => {
-      const next = await api<HttpsInfo>('PUT', '/api/https', { mode: body.mode, port: Number(body.port) }, { rev: res.rev() });
-      res.set(next);
-      // Le HTTP renvoie maintenant vers le HTTPS : la page y va aussi.
-      const p = next.listening.port;
-      if (p && location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname)) {
-        location.href = `https://${location.hostname}${p === 443 ? '' : `:${p}`}${location.pathname}`;
-      } else if (!p && location.protocol === 'https:' && next.mode !== 'proxy' && next.http) {
-        // L'écoute HTTPS s'est arrêtée : retour en HTTP.
-        location.href = `http://${location.hostname}${next.http === 80 ? '' : `:${next.http}`}${location.pathname}`;
-      }
-    },
-  });
+  const d = usePending<Form>('server.https', '', base);
   if (!h || !d.view) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
   const { mode, port } = d.view;
   const setMode = (m: Mode) => d.set({ mode: m });
@@ -594,20 +559,6 @@ export function Https() {
   const take = (x: HttpsInfo) => res.set(x);
   const dirty = d.dirty;
   const served = mode === 'strata' || mode === 'company';
-  const save = async () => {
-    if (served && h.mode !== mode && location.protocol === 'http:') {
-      const ok = await confirmDialog({
-        title: t('Switch to HTTPS?'),
-        message:
-          mode === 'strata'
-            ? t('The cockpit and the apps move to HTTPS. Install the authority of this server on this computer first (button below), or the browser will warn.')
-            : t('The cockpit and the apps move to HTTPS, with the company certificate.'),
-        confirm: t('Switch to HTTPS'),
-      });
-      if (!ok) return;
-    }
-    await d.save();
-  };
   return (
     <>
       <PageHero
@@ -623,10 +574,10 @@ export function Https() {
       />
       <Bento>
         <Tile icon={<Lock size={15} />} title={t('Origin')} span={2}>
-          <Segmented<Mode> className="core-sys-seg" value={mode} onChange={setMode} options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))} />
+          <Segmented<Mode> className={`core-sys-seg ${d.changed('mode') ? 'core-dirty' : ''}`} value={mode} onChange={setMode} options={MODES.map((m) => ({ value: m.value, label: t(m.label) }))} />
           {served && (
             <div className="core-sys-form">
-              <Field label={t('HTTPS port')}>
+              <Field label={t('HTTPS port')} className={d.changed('port') ? 'core-dirty' : undefined}>
                 <input className="st-mono" value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} />
               </Field>
               <Field label={t('State')} group>
@@ -647,7 +598,6 @@ export function Https() {
         {mode === 'company' && h.company && h.cert?.origin !== 'company' && <CertCard cert={h.company} title={t('Company certificate')} span={2} />}
         {mode === 'company' && <ImportCard onDone={take} span={2} />}
       </Bento>
-      <SaveBar {...d.bar} onSave={() => void save()} />
     </>
   );
 }

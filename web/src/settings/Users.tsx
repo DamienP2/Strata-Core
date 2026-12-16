@@ -1,14 +1,14 @@
 // Réglages › Personnes › Utilisateurs : les comptes en liste à gauche ; à droite le compte choisi, en
 // rubriques comme les profils (Compte, Sécurité, Groupes), et ses actions (le désactiver, le supprimer).
 // Un compte se crée avec ses groupes.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, KeyRound, Search, ShieldCheck, Trash2, UserCheck, UserPlus, UserX, UsersRound } from 'lucide-react';
-import { Badge, Dot, Empty, Field, FieldGrid, Modal, SaveBar, Switch, confirmDialog, initial, promptDialog, t, tn, toast } from '@strata/ui';
+import { Badge, Dot, Empty, Field, FieldGrid, Modal, Switch, initial, promptDialog, t, tn, toast } from '@strata/ui';
 import { api, useApp, type PublicUser } from '../api';
 import { friendly } from '../errors';
-import { useDraft } from '../draft';
-import { useResource, type Resource } from '../resource';
+import { usePending, usePendingStore } from '../changes/store';
+import { useResource } from '../resource';
 import { navigate } from '../router';
 import { PeopleHero, useGroups, type GroupInfo } from './Groups';
 
@@ -150,34 +150,19 @@ const rubric = (title: string, lines: ReactNode, right?: ReactNode) => (
 );
 
 /** Le compte choisi : ce qui s'enregistre d'un coup (nom, rôle, groupes), et ses actions. */
-function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; self: boolean; groups: GroupInfo[]; res: Resource<{ users: PublicUser[] }>; onDirty: (d: boolean) => void }) {
-  type Form = { displayName: string; admin: boolean; groups: string[] };
-  const formOf = (u: PublicUser): Form => ({ displayName: u.displayName, admin: u.admin, groups: [...u.groups].sort() });
-  const base = useMemo(() => formOf(user), [user]);
-  const d = useDraft<Form>(base, {
-    read: async () => {
-      const u = (await res.reload()).users.find((x) => x.id === user.id);
-      if (!u) throw new Error('this account no longer exists');
-      return formOf(u);
-    },
-    // Les groupes d'un compte de l'annuaire viennent de l'annuaire, à chaque connexion.
-    write: (b) => api('PATCH', `/api/users/${user.id}`, user.sso ? { displayName: b.displayName, admin: b.admin } : b, { rev: res.rev() }),
-  });
-  // Un bloc : une valeur rendue serait prise pour le nettoyage de l'effet (et appelée au changement de compte).
-  useEffect(() => {
-    onDirty(d.dirty);
-  }, [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { displayName, admin, groups: mine } = d.view ?? base;
+/** Le compte en attente : ce qui se change ici (nom, rôle, groupes, désactivé, supprimé). */
+export type UserForm = { displayName: string; admin: boolean; disabled: boolean; groups: string[]; $delete?: boolean };
+export const userForm = (u: PublicUser): UserForm => ({ displayName: u.displayName, admin: u.admin, disabled: u.disabled, groups: [...u.groups].sort() });
+
+/** Le compte choisi : ses changements attendent l'enregistrement (en haut). */
+function UserDetail({ user, self, groups }: { user: PublicUser; self: boolean; groups: GroupInfo[] }) {
+  const base = useMemo(() => userForm(user), [user]);
+  const d = usePending<UserForm>('user', user.id, base, user.displayName);
+  const { displayName, admin, groups: mine, disabled } = d.view ?? base;
+  const gone = !!d.view?.$delete;
+  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
   const setMine = (v: string[]) => d.set({ groups: [...v].sort() });
-  const reload = async () => void (await res.reload().catch(() => {}));
-  const setDisabled = async (disabled: boolean) => {
-    try {
-      await api('PATCH', `/api/users/${user.id}`, { disabled });
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
+  const setDisabled = (v: boolean) => d.set({ disabled: v });
   const changePassword = async () => {
     const password = await promptDialog({ title: t('Change the password'), message: user.displayName, label: t('New password'), password: true, confirm: t('Save') });
     if (!password) return;
@@ -188,15 +173,11 @@ function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; se
       toast(friendly(e), 'error');
     }
   };
-  const remove = async () => {
-    if (!(await confirmDialog({ title: t('Delete {name}?', { name: user.displayName }), message: user.username, confirm: t('Delete the account'), danger: true }))) return;
-    try {
-      await api('DELETE', `/api/users/${user.id}`);
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
+  const remove = () =>
+    d.edit((x) => {
+      if (gone) delete x.$delete;
+      else x.$delete = true;
+    });
   return (
     <section className="acc-detail">
       <header className="acc-head">
@@ -204,36 +185,39 @@ function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; se
           {user.displayName}
           {self && <small className="ppl-you"> · {t('you')}</small>}
         </h2>
-        {user.disabled && (
-          <span className="ppl-state">
+        {disabled && (
+          <span className={`ppl-state ${mark('disabled') ?? ''}`}>
             <Dot />
             {t('Disabled')}
           </span>
         )}
+        {gone && <span className="ppl-state core-dirty">{t('Deleted')}</span>}
         <span className="st-spacer" />
-        {user.disabled ? (
-          <button type="button" className="st-btn small" onClick={() => void setDisabled(false)}>
+        {disabled ? (
+          <button type="button" className="st-btn small" disabled={gone} onClick={() => setDisabled(false)}>
             <UserCheck size={13} /> {t('Enable')}
           </button>
         ) : (
-          <button type="button" className="st-btn small" disabled={self} title={self ? t('You cannot disable your own account') : undefined} onClick={() => void setDisabled(true)}>
+          <button type="button" className="st-btn small" disabled={self || gone} title={self ? t('You cannot disable your own account') : undefined} onClick={() => setDisabled(true)}>
             <UserX size={13} /> {t('Disable')}
           </button>
         )}
-        <button type="button" className="st-btn small" disabled={self} onClick={() => void remove()}>
-          <Trash2 size={13} /> {t('Delete')}
+        <button type="button" className={`st-btn small${gone ? ' on' : ''}`} disabled={self} onClick={remove}>
+          <Trash2 size={13} /> {gone ? t('Keep') : t('Delete')}
         </button>
       </header>
       <div className="acc-rubrics">
         {rubric(t('Account'), [
-          line(t('Display name'), <input value={displayName} aria-label={t('Display name')} onChange={(e) => d.set({ displayName: e.target.value })} />),
+          line(t('Display name'), <input className={mark('displayName')} value={displayName} aria-label={t('Display name')} onChange={(e) => d.set({ displayName: e.target.value })} />),
           line(t('User name'), <span className="st-mono st-muted">{user.username}</span>),
           line(t('Sign-in'), <span className="core-prof-pill">{user.sso ? t('Directory') : t('Local')}</span>),
         ])}
         {rubric(t('Security'), [
           line(
             t('Administrator'),
-            <Switch checked={admin} disabled={self} title={self ? t('You cannot take away your own admin rights') : undefined} onChange={(v) => d.set({ admin: v })} />,
+            <span className={mark('admin')}>
+              <Switch checked={admin} disabled={self} title={self ? t('You cannot take away your own admin rights') : undefined} onChange={(v) => d.set({ admin: v })} />
+            </span>,
           ),
           !user.sso &&
             line(
@@ -249,7 +233,7 @@ function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; se
             groups.map((g) => {
               const on = mine.includes(g.id);
               return (
-                <label key={g.id} className="acc-line" title={user.sso ? t('The groups of a directory account come from the directory, at each sign-in.') : undefined}>
+                <label key={g.id} className={`acc-line${base.groups.includes(g.id) !== on ? ' core-dirty' : ''}`} title={user.sso ? t('The groups of a directory account come from the directory, at each sign-in.') : undefined}>
                   <span>{g.name}</span>
                   <Switch checked={on} disabled={user.sso} onChange={(v) => setMine(v ? [...mine, g.id] : mine.filter((x) => x !== g.id))} />
                 </label>
@@ -267,7 +251,6 @@ function UserDetail({ user, self, groups, res, onDirty }: { user: PublicUser; se
           <Badge>{mine.length}</Badge>,
         )}
       </div>
-      <SaveBar {...d.bar} />
     </section>
   );
 }
@@ -280,13 +263,10 @@ export function Users() {
   const [sel, setSel] = useState<string>('');
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
-  // Un autre compte : les changements de celui-ci se perdraient, on demande.
-  const dirty = useRef(false);
-  const pick = async (id: string) => {
-    if (dirty.current && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
-    dirty.current = false;
-    setSel(id);
-  };
+  // Les changements d'un compte attendent l'enregistrement : on passe d'un compte à l'autre sans les perdre.
+  const pick = (id: string) => setSel(id);
+  const pending = usePendingStore((s) => s.list);
+  const changedUser = (id: string) => pending.some((c) => c.kind === 'user' && c.key === id);
   const refresh = async () => {
     await Promise.all([res.reload().catch(() => {}), reloadGroups()]);
   };
@@ -317,9 +297,9 @@ export function Users() {
               key={u.id}
               role="button"
               tabIndex={0}
-              className={`acc-group${u.id === user?.id ? ' on' : ''}${u.disabled ? ' noacc' : ''}`}
-              onClick={() => u.id !== user?.id && void pick(u.id)}
-              onKeyDown={(e) => e.key === 'Enter' && u.id !== user?.id && void pick(u.id)}
+              className={`acc-group${u.id === user?.id ? ' on' : ''}${u.disabled ? ' noacc' : ''}${changedUser(u.id) ? ' core-dirty' : ''}`}
+              onClick={() => u.id !== user?.id && pick(u.id)}
+              onKeyDown={(e) => e.key === 'Enter' && u.id !== user?.id && pick(u.id)}
             >
               <span className="acc-group-av">{initial(u.displayName)}</span>
               <span className="acc-group-txt">
@@ -338,10 +318,6 @@ export function Users() {
             user={user}
             self={user.id === me?.id}
             groups={groups ?? []}
-            res={res}
-            onDirty={(v) => {
-              dirty.current = v;
-            }}
           />
         ) : (
           <Empty icon={UsersRound} text={t('No user')} />

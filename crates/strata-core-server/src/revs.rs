@@ -44,6 +44,7 @@ pub const DOMAINS: &[&str] = &[
     "alerts",
     "apps",
     "backups",
+    "changes",
     "control",
     "directory",
     "disks",
@@ -217,6 +218,7 @@ pub fn domain_of(path: &str) -> Option<&'static str> {
 
 /// Le début de l'adresse → son domaine (le premier qui va).
 const MAP: &[(&str, &str)] = &[
+    ("/api/me/changes", "changes"),
     ("/api/users", "users"),
     ("/api/auth/setup", "users"),
     ("/api/groups", "groups"),

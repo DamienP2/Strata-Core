@@ -90,11 +90,7 @@ async fn the_inputs_by_kind_and_the_outputs_that_send_them() {
     let cam1 = of(&v, "2110in/cam1");
     assert_eq!((cam1["kind"].as_str(), cam1["feed"].as_str(), cam1["label"].as_str()), (Some("2110"), Some("2110/cam1"), Some("CAM 1")));
     let cam2 = of(&v, "2110in/cam2");
-    assert_eq!(
-        (cam2["kind"].as_str(), cam2["enabled"].as_bool()),
-        (Some("2110"), Some(true)),
-        "a receiver has no switch: with its addresses, it receives"
-    );
+    assert_eq!((cam2["kind"].as_str(), cam2["enabled"].as_bool()), (Some("2110"), Some(true)), "a receiver has no switch: with its addresses, it receives");
     // Les sorties ne sont pas des entrées.
     assert!(v["inputs"].as_array().unwrap().iter().all(|x| x["kind"].is_string() && !x["key"].as_str().unwrap().contains("-out/")));
 }

@@ -20,7 +20,8 @@ import { navigate } from '../router';
 import { KIND_LABEL, PluginIcon, holderName, loadDests, useDestSources, useDests, useDestsLoaded, useDestsPoll, usePluginChannels, usePlugins, type DestInfo, type PluginChannel, type SourceChoice } from './hardware/Dest';
 import { Preview } from './hardware/Inputs';
 import { useHardware } from './hardware/common';
-import { editHw, loadHw, saveHw, useHw, type HwConfig } from './hardware/store';
+import { editHw, loadHw, useHw, type HwConfig } from './hardware/store';
+import { usePendingStore } from '../changes/store';
 
 // Les fenêtres de création, celles des pages de chaque type (chargées avec elles).
 const New2110 = lazy(() => import('./hardware/St2110').then((m) => ({ default: m.New2110 })));
@@ -30,27 +31,21 @@ const NewStreamOutput = lazy(() => import('./Streams').then((m) => ({ default: m
 /** Les sorties qu'on crée (et supprime) ici ; une sortie SDI est un connecteur. */
 const MADE: DestInfo['kind'][] = ['2110', 'ndi', 'stream'];
 
-/** Enregistre aussitôt un changement du matériel ; refusé, il est défait et l'erreur est levée. */
-async function saveHwNow(field: 'flows' | 'ndiOutputs', fn: (x: HwConfig) => void) {
+/** Un changement du matériel, en attente (lu d'abord s'il ne l'est pas). */
+async function editHwLoaded(fn: (x: HwConfig) => void) {
   if (!useHw.getState().draft) await loadHw();
-  const before = structuredClone(useHw.getState().draft?.[field]);
   editHw(fn);
-  await saveHw();
-  const st = useHw.getState();
-  if (!st.error && !st.stale) return;
-  editHw((x) => void ((x as unknown as Record<string, unknown>)[field] = before));
-  throw new Error(st.error ?? t('Changed elsewhere.'));
 }
 
-/** Supprime une sortie créée, par la même route que sa page. */
+/** Supprime une sortie créée (en attente), par la même route que sa page. */
 function removeDest(d: DestInfo): Promise<unknown> {
   if (d.kind === 'stream') return import('./Streams').then((m) => m.removeStreamOutput(d.id));
   if (d.kind === 'ndi') {
     const id = d.id.replace(/^ndi:/, '');
-    return saveHwNow('ndiOutputs', (x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== id)));
+    return editHwLoaded((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== id)));
   }
   const group = d.id.replace(/^2110:/, '');
-  return saveHwNow('flows', (x) => void (x.flows = x.flows.filter((f) => (f.group || f.id) !== group)));
+  return editHwLoaded((x) => void (x.flows = x.flows.filter((f) => (f.group || f.id) !== group)));
 }
 
 /** « Nouveau flux » d'un type de sortie : la fenêtre de création de sa page. */
@@ -234,11 +229,17 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
   const give = (plugin: string, channel: string, ids: string[], force = false) => after(api('PUT', `/api/apps/${encodeURIComponent(plugin)}/outputs`, { channel, outputs: ids, force }));
   const outsOf = (plugin: string, channel: string) => channels.find((c) => c.plugin === plugin && c.id === channel)?.outputs ?? dests.filter((x) => x.plugin === plugin && x.channel === channel).map((x) => x.id);
 
-  /** Supprimée : confirmé, avec qui la tient et si elle envoie. */
-  const remove = async (d: DestInfo) => {
-    const what = [d.plugin ? holderName(d, plugins) : '', d.sending ? t('On air') : ''].filter(Boolean).join(' · ');
-    if (!(await confirmDialog({ title: t('Delete {name}?', { name: d.name }), message: what || undefined, confirm: t('Delete'), danger: true }))) return;
-    await after(removeDest(d));
+  /** Supprimée en attente (le récapitulatif le confirme). */
+  const remove = (d: DestInfo) => after(removeDest(d));
+  // Les sorties supprimées en attente : marquées jusqu'à l'enregistrement.
+  const pending = usePendingStore((x) => x.list);
+  const gone = (d: DestInfo) => {
+    const del = (kind: string, list: string, id: string) =>
+      pending.some((c) => c.kind === kind && c.edits.some((e) => e.path[0] === list && typeof e.path[1] === 'object' && e.path[1].id === id && e.path.length === 2 && e.value === undefined));
+    if (d.kind === 'stream') return del('streams', 'outputs', d.id);
+    if (d.kind === 'ndi') return del('hardware', 'ndiOutputs', d.id.replace(/^ndi:/, ''));
+    const group = d.id.replace(/^2110:/, '');
+    return pending.some((c) => c.kind === 'hardware' && c.edits.some((e) => e.path[0] === 'flows' && e.path.length === 2 && e.value === undefined && typeof e.path[1] === 'object' && ((e.base as { group?: string; id?: string } | undefined)?.group || (e.base as { id?: string } | undefined)?.id) === group));
   };
   const cut = async (d: DestInfo) => {
     if (!(await confirmDialog({ title: t('Cut {name}?', { name: d.name }), confirm: t('Cut it'), danger: true }))) return;
@@ -327,7 +328,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
                 </thead>
                 <tbody>
                   {rows.map((d) => (
-                    <tr key={d.id} className={d.plugin ? 'lock' : undefined}>
+                    <tr key={d.id} className={[d.plugin ? 'lock' : '', gone(d) ? 'core-dirty core-gone' : ''].filter(Boolean).join(' ') || undefined}>
                       <td className="pic">{d.preview ? <Preview src={d.preview} on={d.sending} empty="" /> : <span className="core-so-nopic" />}</td>
                       <td>
                         <div className="core-so-name">

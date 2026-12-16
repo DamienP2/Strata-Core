@@ -3,12 +3,12 @@
 // télécharger, ou à envoyer depuis un autre serveur. Une restauration redémarre le Core.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, Download, FileArchive, History, HardDrive, Plus, Trash2, Upload } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, SaveBar, Switch, confirmDialog, formatBytes, formatDateTime, t, timeAgo, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatBytes, formatDateTime, t, timeAgo, toast } from '@strata/ui';
 import { navigate } from '../router';
 import { KIND_TAG, useStorage } from './Storage';
-import { useDraft } from '../draft';
+import { usePending } from '../changes/store';
 import { useRevs } from '../resource';
-import { api, expectRestart, revOf, upload } from '../api';
+import { api, expectRestart, upload } from '../api';
 import { friendly } from '../errors';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
@@ -133,7 +133,7 @@ export function Backups() {
         </div>
       )}
       <Bento>
-        {copy && <CopyCard saved={copy} last={last} defaultFolder={defaultFolder} onSaved={(c) => setCopy(c)} reload={reload} span={4} />}
+        {copy && <CopyCard saved={copy} last={last} defaultFolder={defaultFolder} reload={reload} span={4} />}
         <Tile icon={<Archive size={15} />} title={t('Backups of this server')} span={4} right={<Switch checked={withApps} onChange={setWithApps} label={t('With the plugins')} />}>
           {list === null ? null : list.length === 0 ? (
             <Empty icon={Archive} text={t('No backup yet')} />
@@ -247,14 +247,12 @@ function RestoreModal({ backup, onClose, onDone }: { backup: Backup; onClose: ()
 }
 
 /** La copie des sauvegardes vers un serveur de stockage (Ce serveur › Stockage). */
-function CopyCard({ saved, last, defaultFolder, onSaved, reload, span }: { saved: CopySettings; last: LastCopy | null; defaultFolder: string; onSaved: (c: CopySettings) => void; reload: () => Promise<void>; span?: number }) {
+function CopyCard({ saved, last, defaultFolder, reload, span }: { saved: CopySettings; last: LastCopy | null; defaultFolder: string; reload: () => Promise<void>; span?: number }) {
   const [storage] = useStorage();
-  const d = useDraft<CopySettings>(saved, {
-    read: async () => (await api<{ copy: CopySettings }>('GET', '/api/backups')).copy,
-    write: async (body) => onSaved(await api<CopySettings>('PUT', '/api/backups/copy', body, { rev: revOf('/api/backups') })),
-  });
+  const d = usePending<CopySettings>('backups.copy', '', saved);
   const c = d.view ?? saved;
   const setC = (v: CopySettings) => d.set(v);
+  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
   const [copying, setCopying] = useState(false);
   const now = async () => {
     setCopying(true);
@@ -291,17 +289,17 @@ function CopyCard({ saved, last, defaultFolder, onSaved, reload, span }: { saved
         </div>
       ) : (
         <div className="core-sys-form core-sys-copy">
-          <Field label={t('Storage server')} group>
+          <Field label={t('Storage server')} group className={mark('target')}>
             <Dropdown
               value={c.target}
               options={[{ value: '', label: t('No copy') }, ...(storage ?? []).map((s) => ({ value: s.id, label: `${s.name} · ${t(KIND_TAG[s.kind])}` }))]}
               onChange={(target) => setC({ ...c, target })}
             />
           </Field>
-          <Field label={t('Folder')}>
+          <Field label={t('Folder')} className={mark('folder')}>
             <input className="st-mono" value={c.folder} title={where} disabled={!c.target} placeholder={defaultFolder} onChange={(e) => setC({ ...c, folder: e.target.value })} />
           </Field>
-          <Field label={t('Kept')}>
+          <Field label={t('Kept')} className={mark('keep')}>
             <input
               className="st-mono"
               inputMode="numeric"
@@ -329,7 +327,6 @@ function CopyCard({ saved, last, defaultFolder, onSaved, reload, span }: { saved
           </Field>
         </div>
       )}
-      <SaveBar {...d.bar} />
     </Tile>
   );
 }

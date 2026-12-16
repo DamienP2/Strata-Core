@@ -6,7 +6,7 @@ import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, 
 import { navigate } from '../../router';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
-import { HwSaveBar, useHardware } from './common';
+import { useHardware } from './common';
 import { BigMeter, State } from './bits';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
@@ -357,7 +357,6 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
           <State tone="warn">{t('Not seen any more')}</State>
         </Tile>
       ))}
-      <HwSaveBar />
     </>
   );
 }
@@ -956,7 +955,6 @@ export function NetworkPage() {
         <RolesCard nics={snap.nics} cfg={draft} />
         <InterfacesCard nics={snap.nics} cfg={draft} ip={ip} />
       </div>
-      <HwSaveBar />
     </>
   );
 }

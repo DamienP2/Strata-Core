@@ -102,20 +102,38 @@ l'interface : `cargo run -p strata-core-server -- https off --data-dir ./data`, 
 
 ## Enregistrer et temps réel dans l'interface
 
-Une règle pour toutes les pages des réglages :
+Une règle pour toutes les pages des réglages du Core (pas celles des plugins, qui gardent leur
+`SaveBar`, docs/APPLIS.md) :
 
-- **Un état** (interrupteur, activation, choix d'une source, membre ajouté ou retiré) s'applique
-  aussitôt : montré tout de suite, commande désactivée pendant l'envoi, remis comme avant avec
-  l'erreur si le serveur refuse, aucun message de réussite. Côté serveur, une route qui ne change
-  que lui (`PUT /api/hardware/switch`, `PUT /api/sources/enabled`…), jamais tout le document.
-- **Un formulaire** (plusieurs champs liés, ou un réglage qui relance un service) passe par la
-  barre d'enregistrement (`SaveBar`), une seule par page, avec `useDraft` (`web/src/draft.ts`) :
-  seuls les champs changés ici sont gardés, le reste suit le serveur ; en enregistrant, la page
-  relit puis envoie serveur + changements avec `X-Strata-Rev`. Un champ changé ailleurs aussi, ou
-  un 409 : la barre dit « Modifié ailleurs » avec Recharger. Jamais de fusion silencieuse, jamais
-  de `useEffect(() => setDraft(server), [server])` (une relecture effacerait la saisie). Pas de
-  bouton Enregistrer dans un en-tête ou une carte, pas d'enregistrement en quittant un champ.
-- **Un objet d'une liste** se crée ou s'édite dans une fenêtre, dont le bouton enregistre et ferme.
+- **Un réglage** (un champ, un objet créé, édité ou supprimé dans une liste) n'est pas envoyé : il
+  attend, comme dans AZedit. En haut, « Annuler » et « Enregistrer (n) » ; Enregistrer (ou Ctrl+S)
+  ouvre le récapitulatif, une ligne par champ (page › objet › champ : avant → après), chacune
+  retirable, puis applique tout. Les changements en attente sont gardés sur le serveur pour chaque
+  personne (`GET/PUT /api/me/changes`, `crates/strata-core-server/src/changes.rs`) : ils survivent
+  au rechargement et suivent dans un autre onglet, jusqu'à Enregistrer ou Annuler.
+  - `web/src/changes/store.ts` : `usePending(kind, key, server, item)` dans une page donne la vue
+    (serveur + changements), `set`/`edit`, `changed(...chemin)` pour la marque discrète
+    (`core-dirty`, neutre) ; seuls les champs changés sont gardés (`edits.ts`, avec la valeur du
+    serveur au moment du changement), le reste suit le serveur.
+  - `web/src/changes/kinds.ts` : pour chaque réglage, comment relire son document et l'écrire, et
+    son rang (`order` : le matériel et les flux avant le libellé de leur source, les groupes avant
+    les comptes). Un nouveau réglage s'y ajoute ; le document lu doit être celui que la page donne à
+    `usePending` (sinon des conflits fantômes).
+  - `web/src/changes/apply.ts` : en enregistrant, chaque document est relu ; un champ changé
+    ailleurs entre-temps est montré dans le récapitulatif (« Modifié ailleurs · valeur ») avant de
+    confirmer ; l'écriture part avec la révision lue (`X-Strata-Rev`, `?rev=`) ; un refus reste en
+    attente avec son erreur. Supprimer un objet : le champ `$delete` (`remove` du réglage).
+  - Une fenêtre d'objet (source, flux) : son bouton OK garde le tout en attente.
+- **Un état ou une action en direct** s'applique aussitôt, jamais en attente : démarrer ou arrêter
+  (interrupteurs des flux, sources, destinations, mires), prendre une source à l'antenne
+  (`/api/destinations/feed`, sorties des plugins), installer, mettre à jour, retirer, télécharger,
+  tester, sauvegarder et restaurer, firmware et profil des cartes, adresse IP (avec son retour
+  automatique), heure appliquée, grappe (inviter, rejoindre), serveurs de stockage (secrets, montage),
+  fonctions, comptes, groupes, profils et postes créés (le serveur donne leur id), mots de passe,
+  régies (elles écrivent les réglages des plugins et des autres serveurs). Montré tout de suite,
+  commande désactivée pendant l'envoi, remis comme avant avec l'erreur si le serveur refuse, aucun
+  message de réussite. Côté serveur, une route qui ne change que lui (`PUT /api/hardware/switch`,
+  `PUT /api/sources/enabled`…), jamais tout le document.
 - **Une action** (redémarrer, sauvegarder, tester) : un bouton qui montre qu'il travaille.
 - **Un redémarrage nécessaire** : le serveur le garde (`s.revs.need_core_restart`,
   `need_app_restart`) et `/api/health` le donne (`restart`) ; le bandeau du haut le dit avec son

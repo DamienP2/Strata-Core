@@ -8,17 +8,17 @@
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Download, FileText, Pencil, Plus, Waves, X } from 'lucide-react';
-import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, confirmDialog, t, tn, toast } from '@strata/ui';
+import { Badge, Dot, Dropdown, Empty, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, t, tn, toast } from '@strata/ui';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
-import { HwSaveBar, useHardware } from './common';
+import { useHardware } from './common';
 import { Preview } from './Inputs';
 import { St2110Settings } from './Hardware';
 import { PageHero } from '../PageHero';
 import { EthernetPort } from 'lucide-react';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
-import { editHw, saveHw, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
+import { changedIn, editHw, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { FlowLine, Plugins } from '../FlowCard';
@@ -180,8 +180,8 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const levels = lv?.levels ?? {};
   // Un flux sans format est en 1080i50.
   const house = '1080i50';
-  const remove = async (group: string, name: string) => {
-    if (!(await confirmDialog({ title: t('Delete the flow {name}?', { name }), message: t('Its video, audios and ANC are removed.'), confirm: t('Delete'), danger: true }))) return;
+  // Supprimé en attente (le récapitulatif le confirme).
+  const remove = (group: string) => {
     setOpened(null);
     editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== group)));
   };
@@ -287,12 +287,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           levels={levels}
           clock={clock}
           nmosOn={draft.nmos?.enabled ?? false}
-          onDelete={async () => {
-            editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== openGroup.id)));
-            await saveHw();
-            const st = useHw.getState();
-            if (st.error || st.stale) throw new Error(st.error ?? t('Changed elsewhere.'));
-          }}
+          onDelete={() => editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== openGroup.id)))}
           onDiag={() => setDiagOf(openGroup.flows)}
           onClose={() => setOpened(null)}
         />
@@ -312,7 +307,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           onClose={() => setOpened(null)}
           onToggle={(on) => toggle(openGroup.id, on)}
           onEdit={() => setEditing({ dir: tab, group: openGroup.id })}
-          onDelete={() => void remove(openGroup.id, openGroup.flows[0].name)}
+          onDelete={() => remove(openGroup.id)}
           onSdp={() => setSdpOf(openGroup.flows)}
         />
       )}
@@ -331,7 +326,6 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       {adding && <New2110 dir={adding} draft={draft} onClose={() => setAdding(null)} />}
       {sdpOf && <SdpModal flows={sdpOf} onClose={() => setSdpOf(null)} />}
       {diagOf && <RxDiag name={diagOf[0].name} items={diagOf.map((f) => ({ flow: f, label: essenceName(f, diagOf) }))} redundant={redundant} house={house} flows={io} clock={clock} cap={cap} onClose={() => setDiagOf(null)} />}
-      <HwSaveBar />
     </>
   );
 }
@@ -591,12 +585,15 @@ function FlowBand({
   const two = redundant || flows.some((f) => !!f.blue);
   const { on, waiting, unplugged } = status;
   const busy = useSwitching(`flow:${groupOf(flows[0])}`);
+  const edits = useHw((x) => x.edits);
+  const dirty = flows.some((f) => changedIn(edits, 'flows', f.id));
   // Reçu : l'émetteur branché (son SDP) et le format lu dans les paquets.
   const from = input ? [flows.find((f) => f.sender)?.sender, vio?.state === 'running' ? vio.format : null].filter(Boolean).join(' · ') : '';
   const dest = `2110:${groupOf(head)}`;
   const title = on ? t('Sent') : t('Off');
   return (
     <Band
+      dirty={dirty}
       pic={
         video ? (
           <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')} />
@@ -773,7 +770,7 @@ function ReceiverWindow({
   levels: Levels;
   clock: ClockState | null;
   nmosOn: boolean;
-  onDelete: () => Promise<void>;
+  onDelete: () => void;
   onDiag: () => void;
   onClose: () => void;
 }) {
@@ -813,10 +810,7 @@ function ReceiverWindow({
           </button>
         )
       }
-      deleteMessage={t('Its video, audios and ANC are removed.')}
-      onSave={async () => {
-        if (!(await form.save())) throw new Error(useHw.getState().error ?? t('Changed elsewhere.'));
-      }}
+      onSave={() => form.save()}
       onDelete={onDelete}
       onCancel={() => {
         form.cancel();
@@ -1351,17 +1345,11 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       });
     }
   };
-  const saving = useHw((x) => x.saving);
-  const failed = useHw((x) => x.error ?? (x.stale ? t('Changed elsewhere.') : null));
-  const [tried, setTried] = useState(false);
-  // Le bouton de la fenêtre enregistre la page ; refusé : l'erreur reste ici.
-  const save = async () => {
-    if (!valid || saving) return false;
+  // OK : le flux reste changé dans les réglages en attente (enregistrés en haut).
+  const save = () => {
+    if (!valid) return false;
     if (!head) commit();
-    setTried(true);
-    await saveHw();
-    const st = useHw.getState();
-    return !st.error && !st.stale;
+    return true;
   };
   // Reçu : lu dans les paquets si on ne le règle pas (le JPEG XS ne s'y lit pas).
   const formats = [{ value: '', label: codec === 'jpegxs' ? t('Default format') : t('Automatic') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
@@ -1592,7 +1580,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       </details>
     </>
   );
-  return { head, input, valid, saving, failed, tried, save, cancel, fields };
+  return { head, input, valid, save, cancel, fields };
 }
 
 /** La fenêtre qui règle un flux envoyé (son nom compris). */
@@ -1605,10 +1593,9 @@ function FlowEditor({ onClose, ...args }: FormArgs & { onClose: () => void }) {
       title={head ? t('Edit {name}', { name: head.name }) : input ? t('New received flow') : t('New sent flow')}
       icon={<Waves size={16} />}
       onClose={onClose}
-      onSubmit={() => void f.save().then((ok) => ok && onClose())}
+      onSubmit={() => f.save() && onClose()}
       footer={
         <>
-          {f.tried && f.failed && <span className="core-warn core-grow">{f.failed}</span>}
           <button
             type="button"
             className="st-btn"
@@ -1619,8 +1606,8 @@ function FlowEditor({ onClose, ...args }: FormArgs & { onClose: () => void }) {
           >
             {t('Cancel')}
           </button>
-          <button type="submit" className="st-btn primary" disabled={!f.valid || f.saving}>
-            {f.saving ? t('Applying…') : head ? t('Save') : t('Add the flow')}
+          <button type="submit" className="st-btn primary" disabled={!f.valid}>
+            {head ? t('OK') : t('Add the flow')}
           </button>
         </>
       }
@@ -1706,8 +1693,7 @@ export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; on
   const cols = ([1, 2] as const).filter((k) => (k === 1 ? net !== 'b' : net !== 'a'));
   const used = rows.flatMap((r) => cols.map((k) => addr[`${r.key}${k}`] ?? ''));
   const valid = !!name.trim() && (input || (used.every(okAddr) && rows.every((r) => cols.every((k) => !!addr[`${r.key}${k}`]))));
-  const saving = useHw((x) => x.saving);
-  const create = async () => {
+  const create = () => {
     const taken = new Set(draft.flows.map(groupOf).concat(draft.flows.map((f) => f.id)));
     let gid = slug(name);
     for (let k = 2; taken.has(gid); k++) gid = `${slug(name)}-${k}`;
@@ -1737,15 +1723,10 @@ export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; on
       sourceBlue: null,
     }));
     editHw((x) => void (x.flows = [...x.flows, ...flows]));
-    await saveHw();
-    const st = useHw.getState();
-    if (!st.error && !st.stale) return onClose();
-    // Refusé : retiré des réglages de la page, la fenêtre reste.
-    editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== gid)));
-    toast(st.error ?? t('Changed elsewhere.'), 'error');
+    onClose();
   };
   return (
-    <NewFlowModal title={t('New 2110 flow')} sub={input ? 'Receiver' : 'Sender'} icon={<Waves size={16} />} valid={valid} busy={saving} onClose={onClose} onCreate={() => void create()}>
+    <NewFlowModal title={t('New 2110 flow')} sub={input ? 'Receiver' : 'Sender'} icon={<Waves size={16} />} valid={valid} onClose={onClose} onCreate={create}>
       <Row label={t('Name')}>
         <input value={name} placeholder={t('Name of the flow')} onChange={(e) => setName(e.target.value)} autoFocus />
       </Row>

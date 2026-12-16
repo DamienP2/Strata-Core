@@ -1,4 +1,5 @@
 // L'interface du Core : la connexion (et le premier administrateur), puis le cockpit.
+import { PendingButtons } from './changes/Pending';
 import { StrictMode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Bell, CircleHelp, CloudDownload, LoaderCircle, Moon, RotateCw, Settings as SettingsIcon, Sun, Unplug } from 'lucide-react';
@@ -469,6 +470,7 @@ function App() {
         start={<Launcher data={data ?? empty} onOpen={open} onCockpit={() => navigate('/')} />}
         end={
           <>
+            {user.admin && <PendingButtons apps={Object.fromEntries((data?.apps ?? []).map((a) => [a.id, a.name]))} />}
             {user.admin && <Gauges />}
             <ServerClock name={auth.serverName} now={serverNow} tz={auth.timezone} title={t('Server time')} />
             <button

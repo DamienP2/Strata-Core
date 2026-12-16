@@ -1,13 +1,14 @@
 // Réglages › Flux › Mire : les mires (image, son, timecode) faites par le Core, des sources comme
 // les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
 // ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu suivant les réglages.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, TvMinimal } from 'lucide-react';
 import { Dropdown, Empty, Field, FieldGrid, Modal, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { FlowHead } from './FlowHead';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
+import { touchedIds, usePending } from '../changes/store';
 import { Preview } from './hardware/Inputs';
 import { Plugins } from './FlowCard';
 import { Band, Bands, Lane } from './FlowBand';
@@ -111,9 +112,17 @@ function slug(name: string, taken: string[]): string {
 export function PatternsPage() {
   // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état).
   const res = useResource<View>('/api/patterns', 'patterns', { ms: 2000 });
-  const data = res.data;
+  // Les réglages des mires attendent l'enregistrement (en haut) ; leur état suit le serveur.
+  const server = useMemo(() => (res.data ? { generators: res.data.generators.map(({ status: _s, source: _f, ...g }: Generator & { status?: unknown; source?: unknown }) => g as Generator) } : null), [res.data]);
+  const d = usePending<{ generators: Generator[] }>('patterns', '', server);
+  const data = useMemo(() => {
+    const v = res.data;
+    if (!v || !d.view || d.view === server) return v;
+    return { ...v, generators: d.view.generators.map((g) => ({ ...v.generators.find((x) => x.id === g.id), ...g })) };
+  }, [res.data, d.view, server]);
+  const changedIds = touchedIds(d.edits);
   const [editing, setEditing] = useState<Generator | null>(null);
-  const [saving, setSaving] = useState(false);
+  const saving = false;
   // Les interrupteurs en cours d'envoi : montrés tout de suite dans leur nouvel état.
   const [pending, setPending] = useState<Record<string, boolean>>({});
   /** Change la liste à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
@@ -133,17 +142,10 @@ export function PatternsPage() {
       setPending(({ [id]: _, ...rest }) => rest);
     }
   };
+  /** Un changement en attente (enregistré en haut). */
   const save = async (fn: (list: Generator[]) => Generator[]) => {
-    setSaving(true);
-    try {
-      await change(fn);
-      return true;
-    } catch (e) {
-      toast(friendly(e), 'error');
-      return false;
-    } finally {
-      setSaving(false);
-    }
+    d.edit((x) => void (x.generators = fn(x.generators)));
+    return true;
   };
   const gens = data?.generators ?? [];
   // La mire ouverte, par son id : la liste est relue toutes les 2 s.
@@ -164,7 +166,7 @@ export function PatternsPage() {
       ) : (
         <Bands>
           {gens.map((g) => (
-            <PatternBand key={g.id} g={g} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} />
+            <PatternBand key={g.id} g={g} dirty={changedIds.has(g.id)} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} />
           ))}
         </Bands>
       )}
@@ -177,7 +179,10 @@ export function PatternsPage() {
           onToggle={(on) => void toggle(open.id, on)}
           onClose={() => setOpened(null)}
           onSave={(v) => save((list) => list.map((x) => (x.id === v.id ? { ...v, enabled: x.enabled } : x)))}
-          onDelete={() => change((list) => list.filter((x) => x.id !== open.id))}
+          onDelete={() => {
+            setOpened(null);
+            void save((list) => list.filter((x) => x.id !== open.id));
+          }}
         />
       )}
       {editing && data && (
@@ -223,7 +228,7 @@ function genView(g: Gen, on: boolean) {
   return { st, state, pic, video, audio, error: on && st?.error ? friendly(st.error) : null };
 }
 
-function PatternBand({ g, on, busy, onToggle, onOpen }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void }) {
+function PatternBand({ g, dirty, on, busy, onToggle, onOpen }: { g: Gen; dirty?: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void }) {
   const v = genView(g, on);
   const s = useSource(`pattern/${g.id}`);
   return (
@@ -234,6 +239,7 @@ function PatternBand({ g, on, busy, onToggle, onOpen }: { g: Gen; on: boolean; b
       tone={v.state.tone}
       state={v.state.text}
       use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
+      dirty={dirty}
       on={on}
       lanes={
         <>
@@ -248,7 +254,7 @@ function PatternBand({ g, on, busy, onToggle, onOpen }: { g: Gen; on: boolean; b
 }
 
 /** La fenêtre d'une mire : l'aperçu suit ses réglages à mesure qu'on les change (comme il partira). */
-function PatternWindow({ g, on, busy, onToggle, onClose, onSave, onDelete }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onSave: (v: Generator) => Promise<boolean>; onDelete: () => Promise<void> }) {
+function PatternWindow({ g, on, busy, onToggle, onClose, onSave, onDelete }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onSave: (v: Generator) => Promise<boolean>; onDelete: () => void }) {
   const st = genView(g, on);
   const [v, setV] = useState<Generator>(() => ({ ...g, overlays: overlaysOf(g) }));
   const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV((cur) => ({ ...cur, [k]: x }));

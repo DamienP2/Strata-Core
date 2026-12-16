@@ -1,10 +1,8 @@
 // Réglages › Surveillance › SNMP : l'agent (lecture seule, v2c) que la supervision interroge, les
 // machines autorisées, les destinations des traps, la MIB, et ce que l'agent répond maintenant.
-import { useState } from 'react';
 import { BellRing, Download, ListTree, Network, Send, ShieldCheck } from 'lucide-react';
-import { Dot, Field, NumberField, SaveBar, Switch, t, tn } from '@strata/ui';
-import { api } from '../../api';
-import { useDraft } from '../../draft';
+import { Dot, Field, NumberField, Switch, t, tn } from '@strata/ui';
+import { usePending } from '../../changes/store';
 import { useResource } from '../../resource';
 import { friendly } from '../../errors';
 import { PageHero } from '../PageHero';
@@ -34,15 +32,9 @@ const split = (v: string) => v.split('\n');
 export function SnmpPage() {
   const res = useResource<State>('/api/health/snmp', 'snmp');
   const st = res.data;
-  const [warn, setWarn] = useState<string | null>(null);
-  const d = useDraft<Settings>(st?.settings ?? null, {
-    read: async () => (await res.reload()).settings,
-    write: async (body) => {
-      const r = await api<{ settings: Settings; listening?: string | null; error?: string | null }>('PUT', '/api/health/snmp', body, { rev: res.rev() });
-      setWarn(r.error ? friendly(r.error) : null);
-    },
-  });
+  const d = usePending<Settings>('snmp', '', st?.settings ?? null);
   const draft = d.view;
+  const mark = (k: string) => (d.changed(k) ? 'core-dirty' : undefined);
   const icon = <BellRing size={26} />;
   const mib = (
     <a className="st-btn primary" href="/api/health/snmp/mib" download>
@@ -84,25 +76,25 @@ export function SnmpPage() {
         >
           {st.error && <p className="core-warn">{friendly(st.error)}</p>}
           <div className="mon-two">
-            <Field label={t('Community')}>
+            <Field label={t('Community')} className={mark('community')}>
               <input type="password" value={draft.community} autoComplete="new-password" onChange={(e) => edit({ community: e.target.value })} />
             </Field>
-            <Field label={t('UDP port')} group>
+            <Field label={t('UDP port')} group className={mark('port')}>
               <NumberField value={draft.port} min={1} max={65535} onChange={(v) => edit({ port: Math.round(v) })} />
             </Field>
-            <Field label={t('Contact')}>
+            <Field label={t('Contact')} className={mark('contact')}>
               <input value={draft.contact} placeholder="technique@exemple.fr" onChange={(e) => edit({ contact: e.target.value })} />
             </Field>
-            <Field label={t('Location')}>
+            <Field label={t('Location')} className={mark('location')}>
               <input value={draft.location} placeholder={t('Control room A, rack 3')} onChange={(e) => edit({ location: e.target.value })} />
             </Field>
           </div>
         </Tile>
         <Tile icon={<ShieldCheck size={15} />} title={t('Allowed machines')}>
-          <textarea className="st-mono mon-area" aria-label={t('Allowed machines')} placeholder={'10.0.0.5\n10.0.0.0/24'} value={lines(draft.allowed)} onChange={(e) => edit({ allowed: split(e.target.value) })} />
+          <textarea className={`st-mono mon-area ${mark('allowed') ?? ''}`} aria-label={t('Allowed machines')} placeholder={'10.0.0.5\n10.0.0.0/24'} value={lines(draft.allowed)} onChange={(e) => edit({ allowed: split(e.target.value) })} />
         </Tile>
         <Tile icon={<Send size={15} />} title={t('Trap destinations')}>
-          <textarea className="st-mono mon-area" aria-label={t('Trap destinations')} placeholder="10.0.0.9:162" value={lines(draft.traps)} onChange={(e) => edit({ traps: split(e.target.value) })} />
+          <textarea className={`st-mono mon-area ${mark('traps') ?? ''}`} aria-label={t('Trap destinations')} placeholder="10.0.0.9:162" value={lines(draft.traps)} onChange={(e) => edit({ traps: split(e.target.value) })} />
         </Tile>
         <Tile
           icon={<ListTree size={15} />}
@@ -127,7 +119,6 @@ export function SnmpPage() {
           </table>
         </Tile>
       </Bento>
-      <SaveBar {...d.bar} error={d.error ?? warn} />
     </>
   );
 }

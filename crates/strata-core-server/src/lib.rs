@@ -18,6 +18,7 @@ pub mod auth;
 pub mod backup;
 pub mod cached;
 pub mod catalog;
+pub mod changes;
 pub mod cli;
 pub mod cluster;
 pub mod cmd;

@@ -1,15 +1,16 @@
 // La fenêtre d'une source, la même pour tous les types (2110, SDI, NDI, IP, mire) : en tête son
 // logo, son nom, son type, son état et son interrupteur ; à gauche l'aperçu en direct et ce qu'on en
 // lit ; à droite son libellé et son logo, puis les réglages de son type, puis ses limites (IP, NDI) ;
-// en bas Supprimer, Annuler et Enregistrer (qui applique tout). Chaque page donne l'aperçu, les
-// infos et les champs de son type.
-import { useEffect, useState, type ReactNode } from 'react';
+// en bas Supprimer, Annuler et OK. OK garde le tout en attente (changes/store.ts) : rien ne part
+// avant « Enregistrer » en haut. Chaque page donne l'aperçu, les infos et les champs de son type.
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ImagePlus, X } from 'lucide-react';
-import { Dropdown, Field, FieldGrid, Modal, Segmented, confirmDialog, t, toast } from '@strata/ui';
+import { Dropdown, Field, FieldGrid, Modal, Segmented, t, toast } from '@strata/ui';
 import { api } from '../api';
+import { usePending } from '../changes/store';
 import { friendly } from '../errors';
 import { BandState, SourceSw } from './FlowBand';
-import { NO_LIMITS, SourceLogo, refreshSources, shrink, useSource, type Limits } from './SourceIdentity';
+import { NO_LIMITS, SourceLogo, shrink, sourcesKnown, useSource, type Limits } from './SourceIdentity';
 import { LivePreview } from './live';
 
 type Tone = 'ok' | 'warn' | 'bad';
@@ -26,6 +27,7 @@ export function SourceName({ k, name }: { k: string; name: string }) {
   );
 }
 
+const NO_META = { label: '', logo: '' };
 const HEIGHTS = [0, 2160, 1080, 720, 540, 360];
 const RATES = [0, 60, 50, 30, 25];
 
@@ -42,7 +44,6 @@ export function SourceWindow({
   valid = true,
   children,
   actions,
-  deleteMessage,
   onSave,
   onDelete,
   onCancel,
@@ -69,41 +70,41 @@ export function SourceWindow({
   children?: ReactNode;
   /** Des actions rares, discrètes, à côté de Supprimer. */
   actions?: ReactNode;
-  deleteMessage?: string;
-  /** Enregistre les réglages du type (avant le libellé et le logo) ; `false` : rien de plus. */
-  onSave?: () => Promise<boolean | void>;
-  /** Supprime la source (après confirmation). */
+  /** Garde en attente les réglages du type (avant le libellé et le logo) ; `false` : rien de plus. */
+  onSave?: () => Promise<boolean | void> | boolean | void;
+  /** Supprime la source (en attente). */
   onDelete?: () => Promise<unknown> | void;
   /** Fermée sans enregistrer (sinon `onClose`). */
   onCancel?: () => void;
   onClose: () => void;
 }) {
   const s = useSource(k);
-  // Le libellé et le logo, pris de la source dès qu'elle est lue (`base` : ce qui est enregistré).
-  const [base, setBase] = useState<{ label: string; logo: string } | null>(null);
-  const [label, setLabel] = useState('');
-  const [logo, setLogo] = useState('');
+  // Le libellé et le logo enregistrés, et ceux en attente (`meta.view`) ; la fenêtre en garde une
+  // copie, reprise en attente par OK.
+  const saved = useMemo(() => (s ? { label: s.label === s.name ? '' : s.label, logo: s.logo ?? '' } : null), [s?.label, s?.name, s?.logo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const meta = usePending<{ label: string; logo: string }>('source.meta', k, saved ?? (sourcesKnown() ? NO_META : null), name);
+  const [label, setLabel] = useState<string | null>(null);
+  const [logo, setLogo] = useState<string | null>(null);
   useEffect(() => {
-    if (base || !s) return;
-    const b = { label: s.label === s.name ? '' : s.label, logo: s.logo ?? '' };
-    setBase(b);
-    setLabel(b.label);
-    setLogo(b.logo);
-  }, [s, base]);
-  const [lim, setLim] = useState<Limits | null>(null);
+    if (label !== null || !meta.view) return;
+    setLabel(meta.view.label);
+    setLogo(meta.view.logo);
+  }, [meta.view, label]);
   const [lim0, setLim0] = useState<Limits | null>(null);
+  const limits = usePending<Limits>('source.limits', k, lim0, name);
+  const [lim, setLim] = useState<Limits | null>(null);
   useEffect(() => {
     if (!capped) return;
     api<{ sources: { key: string; limits: Limits }[] }>('GET', '/api/sources/usage')
       .then((r) => ({ ...NO_LIMITS, ...(r.sources.find((x) => x.key === k)?.limits ?? {}) }))
       .catch(() => ({ ...NO_LIMITS }))
-      .then((l) => {
-        setLim(l);
-        setLim0(l);
-      });
+      .then(setLim0);
   }, [k, capped]);
+  useEffect(() => {
+    if (lim === null && limits.view) setLim(limits.view);
+  }, [limits.view, lim]);
   const [busy, setBusy] = useState(false);
-  const shown = label.trim() || name;
+  const shown = (label ?? '').trim() || name;
   const cancel = onCancel ?? onClose;
   const pick = async (f: File | undefined) => {
     if (!f) return;
@@ -118,10 +119,8 @@ export function SourceWindow({
     setBusy(true);
     try {
       if ((await onSave?.()) === false) return;
-      const b = base ?? { label: '', logo: '' };
-      if (label.trim() !== b.label || logo !== b.logo) await api('PUT', '/api/sources/meta', { key: k, label: label.trim(), logo });
-      if (capped && lim && JSON.stringify(lim) !== JSON.stringify(lim0)) await api('PUT', '/api/sources/limits', { key: k, limits: lim });
-      await refreshSources();
+      if (label !== null) meta.set({ label: label.trim(), logo: logo ?? '' });
+      if (capped && lim) limits.set(lim);
       onClose();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -130,10 +129,9 @@ export function SourceWindow({
     }
   };
   const remove = async () => {
-    if (!onDelete || !(await confirmDialog({ title: t('Delete {name}?', { name: shown }), message: deleteMessage, confirm: t('Delete'), danger: true }))) return;
+    if (!onDelete) return;
     try {
       await onDelete();
-      await refreshSources();
       onClose();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -146,7 +144,7 @@ export function SourceWindow({
       wide
       title={
         <span className="core-fm-head">
-          <SourceLogo s={{ label: shown, logo }} size={30} />
+          <SourceLogo s={{ label: shown, logo: logo ?? '' }} size={30} />
           <span className="core-fm-name">{shown}</span>
           <span className="core-so-tag">{tag}</span>
           <BandState tone={tone}>{state}</BandState>
@@ -169,7 +167,7 @@ export function SourceWindow({
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={busy || !valid}>
-            {t('Save')}
+            {t('OK')}
           </button>
         </>
       }
@@ -183,12 +181,12 @@ export function SourceWindow({
         </div>
         <div className="core-fm-right core-fm-set">
           <FieldGrid two>
-            <Field label={t('Label')}>
-              <input value={label} maxLength={80} placeholder={name} onChange={(e) => setLabel(e.target.value)} />
+            <Field label={t('Label')} className={meta.changed('label') ? 'core-dirty' : undefined}>
+              <input value={label ?? ''} maxLength={80} placeholder={name} onChange={(e) => setLabel(e.target.value)} />
             </Field>
-            <Field group label={t('Logo')}>
+            <Field group label={t('Logo')} className={meta.changed('logo') ? 'core-dirty' : undefined}>
               <div className="st-row core-src-logo-pick">
-                <SourceLogo s={{ label: shown, logo }} size={32} />
+                <SourceLogo s={{ label: shown, logo: logo ?? '' }} size={32} />
                 <label className="st-btn small">
                   <ImagePlus size={14} /> {logo ? t('Change…') : t('Choose…')}
                   <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => void pick(e.target.files?.[0])} />

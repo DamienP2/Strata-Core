@@ -1,12 +1,12 @@
 // Réglages › Personnes › Groupes : les groupes du Core en liste à gauche ; à droite, en cartes, le
 // groupe choisi (son nom), les groupes de l'annuaire qui le remplissent et ses membres.
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { Check, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, UsersRound, KeyRound } from 'lucide-react';
-import { Badge, Dot, Empty, Field, Modal, SaveBar, confirmDialog, initial, t, tn, toast } from '@strata/ui';
+import { Badge, Dot, Empty, Field, Modal, initial, t, tn, toast } from '@strata/ui';
 import { api, type PublicUser } from '../api';
 import { friendly } from '../errors';
-import { useDraft } from '../draft';
-import { useResource, type Resource } from '../resource';
+import { usePending, usePendingStore } from '../changes/store';
+import { useResource } from '../resource';
 import { TagInput } from './TagInput';
 import { HeroTabs, PageHero } from './PageHero';
 import { Tile } from './Bento';
@@ -84,37 +84,25 @@ function NewGroup({ onClose, onCreated }: { onClose: () => void; onCreated: (g: 
 }
 
 /** Choisir les comptes à faire entrer dans un groupe (ceux qui n'y sont pas). */
-function AddMembers({ group, users, onClose, onAdded }: { group: GroupInfo; users: PublicUser[]; onClose: () => void; onAdded: () => void }) {
+function AddMembers({ group, users, members, onClose, onAdd }: { group: GroupInfo; users: PublicUser[]; members: string[]; onClose: () => void; onAdd: (ids: string[]) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [q, setQ] = useState('');
-  const [busy, setBusy] = useState(false);
-  const outside = users.filter((u) => !u.groups.includes(group.id));
+  const outside = users.filter((u) => !members.includes(u.id));
   const words = q.trim().toLowerCase();
   const shown = outside.filter((u) => !words || `${u.displayName} ${u.username}`.toLowerCase().includes(words));
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await api('PUT', `/api/groups/${group.id}/members`, { add: picked });
-      toast(tn(picked.length, '{n} member added', '{n} members added'));
-      onAdded();
-    } catch (e) {
-      toast(friendly(e), 'error');
-      setBusy(false);
-    }
-  };
   return (
     <Modal
       wide
       title={t('Add members to {name}', { name: group.name })}
       icon={<UserPlus size={16} />}
       onClose={onClose}
-      onSubmit={() => void submit()}
+      onSubmit={() => onAdd(picked)}
       footer={
         <>
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
-          <button type="submit" className="st-btn primary" disabled={!picked.length || busy}>
+          <button type="submit" className="st-btn primary" disabled={!picked.length}>
             <UserPlus size={14} /> {picked.length ? tn(picked.length, 'Add {n} member', 'Add {n} members') : t('Add')}
           </button>
         </>
@@ -157,52 +145,36 @@ function AddMembers({ group, users, onClose, onAdded }: { group: GroupInfo; user
 }
 
 /** Les cartes du groupe choisi : son nom (et le supprimer), ses groupes de l'annuaire, ses membres. */
-function GroupDetail({ group, users, reload, res, onDirty }: { group: GroupInfo; users: PublicUser[]; reload: () => Promise<void>; res: Resource<{ groups: GroupInfo[] }>; onDirty: (d: boolean) => void }) {
+/** Le groupe en attente : son nom, ses groupes de l'annuaire, ses membres (supprimé : `$delete`). */
+type GroupForm = { name: string; directory: string[]; members: string[]; $delete?: boolean };
+
+/** Les cartes du groupe choisi : ses changements attendent l'enregistrement (en haut). */
+function GroupDetail({ group, users }: { group: GroupInfo; users: PublicUser[] }) {
   const [adding, setAdding] = useState(false);
-  // Le nom et les groupes de l'annuaire : un seul formulaire, avec la barre d'enregistrement.
-  type Form = { name: string; directory: string[] };
-  const base = useMemo(() => ({ name: group.name, directory: group.directory }), [group]);
-  const d = useDraft<Form>(base, {
-    read: async () => {
-      const g = (await res.reload()).groups.find((x) => x.id === group.id);
-      if (!g) throw new Error('this group no longer exists');
-      return { name: g.name, directory: g.directory };
-    },
-    write: (b) => api('PATCH', `/api/groups/${group.id}`, { name: b.name.trim(), directory: b.directory }, { rev: res.rev() }),
-  });
-  // Un bloc : une valeur rendue serait prise pour le nettoyage de l'effet (et appelée au changement de compte).
-  useEffect(() => {
-    onDirty(d.dirty);
-  }, [d.dirty]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { name, directory } = d.view ?? base;
-  const members = users.filter((u) => u.groups.includes(group.id));
-  const removeMember = async (u: PublicUser) => {
-    try {
-      await api('PUT', `/api/groups/${group.id}/members`, { remove: [u.id] });
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  const remove = async () => {
-    const message = members.length ? tn(members.length, '{n} member leaves it', '{n} members leave it') : undefined;
-    if (!(await confirmDialog({ title: t('Delete {name}?', { name: group.name }), message, confirm: t('Delete the group'), danger: true }))) return;
-    try {
-      await api('DELETE', `/api/groups/${group.id}`);
-      await reload();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
+  const base = useMemo<GroupForm>(
+    () => ({ name: group.name, directory: group.directory, members: users.filter((u) => u.groups.includes(group.id)).map((u) => u.id).sort() }),
+    [group, users],
+  );
+  const d = usePending<GroupForm>('group', group.id, base, group.name);
+  const { name, directory, members: ids } = d.view ?? base;
+  const gone = !!d.view?.$delete;
+  const members = users.filter((u) => ids.includes(u.id));
+  const setMembers = (v: string[]) => d.set({ members: [...new Set(v)].sort() });
+  const removeMember = (u: PublicUser) => setMembers(ids.filter((x) => x !== u.id));
+  const remove = () =>
+    d.edit((x) => {
+      if (gone) delete x.$delete;
+      else x.$delete = true;
+    });
   return (
     <>
       <Tile icon={<span className="ppl-av sm sq">{initial(group.name)}</span>} title={t('Group')}>
-        <Field label={t('Name')}>
+        <Field label={t('Name')} className={d.changed('name') ? 'core-dirty' : undefined}>
           <input value={name} onChange={(e) => d.set({ name: e.target.value })} />
         </Field>
         <div className="ppl-foot">
-          <button type="button" className="st-btn ghost small" onClick={() => void remove()}>
-            <Trash2 size={14} /> {t('Delete the group')}
+          <button type="button" className={`st-btn ghost small${gone ? ' on core-dirty' : ''}`} onClick={remove}>
+            <Trash2 size={14} /> {gone ? t('Keep') : t('Delete the group')}
           </button>
         </div>
       </Tile>
@@ -211,7 +183,7 @@ function GroupDetail({ group, users, reload, res, onDirty }: { group: GroupInfo;
         title={t('Directory groups')}
         span={2}
       >
-        <TagInput value={directory} onChange={(v) => d.set({ directory: v })} placeholder="/Realisateurs" />
+        <TagInput className={d.changed('directory') ? 'core-dirty' : undefined} value={directory} onChange={(v) => d.set({ directory: v })} placeholder="/Realisateurs" />
       </Tile>
       <Tile
         icon={<UsersIcon size={15} />}
@@ -231,7 +203,7 @@ function GroupDetail({ group, users, reload, res, onDirty }: { group: GroupInfo;
         ) : (
           <div className="ppl-members">
             {members.map((u) => (
-              <div key={u.id} className={`ppl-member${u.disabled ? ' off' : ''}`}>
+              <div key={u.id} className={`ppl-member${u.disabled ? ' off' : ''}${base.members.includes(u.id) ? '' : ' core-dirty'}`}>
                 <span className="ppl-av">{initial(u.displayName)}</span>
                 <span className="ppl-txt">
                   <b>{u.displayName}</b>
@@ -248,7 +220,7 @@ function GroupDetail({ group, users, reload, res, onDirty }: { group: GroupInfo;
                   {u.sso ? (
                     <Badge>{t('Directory')}</Badge>
                   ) : (
-                    <button type="button" className="st-icon-btn ghost small" title={t('Take out of the group')} aria-label={t('Take {name} out of the group', { name: u.displayName })} onClick={() => void removeMember(u)}>
+                    <button type="button" className="st-icon-btn ghost small" title={t('Take out of the group')} aria-label={t('Take {name} out of the group', { name: u.displayName })} onClick={() => removeMember(u)}>
                       <UserMinus size={15} />
                     </button>
                   )}
@@ -262,30 +234,26 @@ function GroupDetail({ group, users, reload, res, onDirty }: { group: GroupInfo;
         <AddMembers
           group={group}
           users={users}
+          members={ids}
           onClose={() => setAdding(false)}
-          onAdded={() => {
+          onAdd={(v) => {
             setAdding(false);
-            void reload();
+            setMembers([...ids, ...v]);
           }}
         />
       )}
-      <SaveBar {...d.bar} />
     </>
   );
 }
 
 export function Groups() {
-  const { groups, reload: reloadGroups, res: groupsRes } = useGroups();
+  const { groups, reload: reloadGroups } = useGroups();
   const usersRes = useResource<{ users: PublicUser[] }>('/api/users', ['users', 'groups']);
   const users = usersRes.data?.users ?? null;
   const [sel, setSel] = useState('');
-  // Un autre groupe : les changements de celui-ci se perdraient, on demande.
-  const dirty = useRef(false);
-  const pick = async (id: string) => {
-    if (dirty.current && !(await confirmDialog({ title: t('Discard the changes?'), confirm: t('Discard'), danger: true }))) return;
-    dirty.current = false;
-    setSel(id);
-  };
+  // Les changements d'un groupe attendent l'enregistrement : on passe d'un groupe à l'autre sans les perdre.
+  const pick = (id: string) => setSel(id);
+  const pending = usePendingStore((s) => s.list);
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
   const reload = async () => {
@@ -320,7 +288,7 @@ export function Groups() {
             <nav className="ppl-list" aria-label={t('Groups')}>
               {shown.length === 0 && <div className="ppl-empty st-muted">{t('Nothing matches.')}</div>}
               {shown.map((g) => (
-                <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}`} onClick={() => g.id !== group?.id && void pick(g.id)} onKeyDown={(e) => e.key === 'Enter' && g.id !== group?.id && void pick(g.id)}>
+                <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}${pending.some((c) => c.kind === 'group' && c.key === g.id) ? ' core-dirty' : ''}`} onClick={() => g.id !== group?.id && pick(g.id)} onKeyDown={(e) => e.key === 'Enter' && g.id !== group?.id && pick(g.id)}>
                   <span className="ppl-av sq">{initial(g.name)}</span>
                   <span className="ppl-txt">
                     <b>{g.name}</b>
@@ -340,11 +308,6 @@ export function Groups() {
               key={group.id}
               group={group}
               users={users}
-              reload={reload}
-              res={groupsRes}
-              onDirty={(v) => {
-                dirty.current = v;
-              }}
             />
           )}
         </div>

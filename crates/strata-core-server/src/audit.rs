@@ -428,6 +428,7 @@ fn not_an_action(path: &str) -> bool {
             "/api/auth",
             "/api/presence",
             "/api/me/prefs",
+            "/api/me/changes",
             "/api/health/seen",
             "/api/health/purge",
             "/api/health/alerts/app",

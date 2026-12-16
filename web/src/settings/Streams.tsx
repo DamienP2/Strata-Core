@@ -4,9 +4,9 @@
 // clic ouvre sa fenêtre. « Nouveau flux <type> » déclare un flux du type ouvert (`NewStream`) : ce
 // qui alimente une destination (un plugin, à qui elle est alors réservée, ou une source) se choisit
 // dans sa fenêtre.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpFromLine, Cast, ExternalLink, Globe, MonitorPlay, Plus, Settings2 } from 'lucide-react';
-import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, confirmDialog, t, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast } from '@strata/ui';
 import { CopyValue, NewFlowModal, Num, Row, Sep } from './NewFlow';
 import { useHardware } from './hardware/common';
 import { api } from '../api';
@@ -18,6 +18,9 @@ import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '
 import { SourceName, SourceWindow } from './SourceWindow';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
+import { touchedIds, usePending } from '../changes/store';
+import { editKind } from '../changes/apply';
+import { cleanStreams } from '../changes/kinds';
 import { FlowHead } from './FlowHead';
 import { useRememberedTab } from '../remember';
 
@@ -434,15 +437,13 @@ function proto(url: string): string {
   return s === 'HTTPS' || s === 'HTTP' ? 'HLS / HTTP' : s;
 }
 
-/** Change les flux à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
-async function changeStreams(fn: (cur: StreamsView) => StreamsView) {
-  const cur = await api<StreamsView>('GET', '/api/streams');
-  await api('PUT', '/api/streams', clean(fn(cur)));
-  void refreshSources();
-}
+type Doc = { inputs: Input[]; outputs: Output[]; youtube: YoutubeCfg };
 
-/** Supprime une destination IP (Flux › Gestion des flux › Sorties). */
-export const removeStreamOutput = (id: string) => changeStreams((cur) => ({ ...cur, outputs: cur.outputs.filter((y) => y.id !== id) }));
+/** Un changement des flux, en attente (hors de leur page). */
+const editStreams = (fn: (d: Doc) => void) => editKind<Doc>('streams', '', fn, { page: '/reglages/flux/ip' });
+
+/** Supprime une destination IP (Flux › Gestion des flux › Sorties), en attente. */
+export const removeStreamOutput = (id: string) => editStreams((d) => void (d.outputs = d.outputs.filter((y) => y.id !== id)));
 
 /** Une nouvelle destination IP, son type choisi dans la fenêtre (Flux › Gestion des flux › Sorties). */
 export function NewStreamOutput({ onClose }: { onClose: () => void }) {
@@ -453,7 +454,7 @@ export function NewStreamOutput({ onClose }: { onClose: () => void }) {
   const add = async (v: Output) => {
     setBusy(true);
     try {
-      await changeStreams((cur) => ({ ...cur, outputs: [...cur.outputs, { ...v, id: slug(v.name, [...cur.inputs.map((x) => x.id), ...cur.outputs.map((x) => x.id)]) }] }));
+      await editStreams((cur) => void cur.outputs.push({ ...v, id: slug(v.name, [...cur.inputs.map((x) => x.id), ...cur.outputs.map((x) => x.id)]) }));
       onClose();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -469,13 +470,22 @@ export function NewStreamOutput({ onClose }: { onClose: () => void }) {
 export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}) {
   // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs.
   const res = useResource<StreamsView>('/api/streams', 'streams', { ms: 1000 });
-  const data = res.data;
+  // Les réglages des flux attendent l'enregistrement (en haut) ; leur état suit le serveur.
+  const server = useMemo(() => (res.data ? (cleanStreams(res.data as never) as unknown as Doc) : null), [res.data]);
+  const d = usePending<Doc>('streams', '', server);
+  const data = useMemo(() => {
+    const v = res.data;
+    if (!v || !d.view || d.view === server) return v;
+    const st = <T extends { id: string }>(list: T[], x: T) => ({ ...list.find((y) => y.id === x.id), ...x });
+    return { ...v, inputs: d.view.inputs.map((x) => st(v.inputs, x)), outputs: d.view.outputs.map((x) => st(v.outputs, x)), youtube: d.view.youtube };
+  }, [res.data, d.view, server]);
+  const changedIds = touchedIds(d.edits);
   const [pending, setPending] = useState<Record<string, boolean>>({});
   // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
   // positions peuvent changer pendant qu'un dialogue est ouvert.
   const [editOut, setEditOut] = useState<Output | null>(null);
   const [yt, setYt] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const saving = false;
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
   const out = tab === 'destinations';
@@ -517,17 +527,10 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       setPending(({ [id]: _, ...rest }) => rest);
     }
   };
+  /** Un changement en attente (enregistré en haut). */
   const save = async (fn: (cur: StreamsView) => StreamsView) => {
-    setSaving(true);
-    try {
-      await change(fn);
-      return true;
-    } catch (e) {
-      toast(friendly(e), 'error');
-      return false;
-    } finally {
-      setSaving(false);
-    }
+    d.edit((x) => Object.assign(x, cleanStreams(fn(x as unknown as StreamsView) as never)));
+    return true;
   };
   const idsOf = (d: StreamsView) => [...d.inputs.map((x) => x.id), ...d.outputs.map((x) => x.id)];
   const newOutput: Output = { id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' };
@@ -545,10 +548,9 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
     save((cur) => ({ ...cur, inputs: [...cur.inputs, { ...v, id: v.id || slug(v.name, idsOf(cur)) }] }));
   const putOut = (v: Output) =>
     save((cur) => ({ ...cur, outputs: [...cur.outputs, { ...v, id: v.id || slug(v.name, idsOf(cur)) }] }));
-  const remove = async (kind: 'inputs' | 'outputs', id: string, name: string) => {
-    if (!(await confirmDialog({ title: t('Delete {name}?', { name }), confirm: t('Delete'), danger: true }))) return;
+  const remove = (kind: 'inputs' | 'outputs', id: string) => {
     setOpened(null);
-    await save((cur) => ({ ...cur, [kind]: (cur[kind] as { id: string }[]).filter((y) => y.id !== id) }));
+    void save((cur) => ({ ...cur, [kind]: (cur[kind] as { id: string }[]).filter((y) => y.id !== id) }));
   };
 
   return (
@@ -595,7 +597,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         ) : (
           <Bands>
             {inputs.map((x) => (
-              <InBand key={x.id} x={x} onOpen={() => setOpened(x.id)} />
+              <InBand key={x.id} x={x} dirty={changedIds.has(x.id)} onOpen={() => setOpened(x.id)} />
             ))}
           </Bands>
         ))}
@@ -606,7 +608,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         ) : (
           <Bands>
             {outputs.map((o) => (
-              <OutBand key={o.id} o={o} on={onOf(o)} busy={o.id in pending} sources={data.sources} onToggle={(on) => void toggle(o.id, on)} onOpen={() => setOpened(o.id)} />
+              <OutBand key={o.id} o={o} dirty={changedIds.has(o.id)} on={onOf(o)} busy={o.id in pending} sources={data.sources} onToggle={(on) => void toggle(o.id, on)} onOpen={() => setOpened(o.id)} />
             ))}
           </Bands>
         ))}
@@ -641,8 +643,8 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           key={openIn.id}
           x={openIn}
           onClose={() => setOpened(null)}
-          onSave={(v) => change((cur) => ({ ...cur, inputs: cur.inputs.map((y) => (y.id === v.id ? { ...y, url: v.url, opts: v.opts } : y)) }))}
-          onDelete={() => change((cur) => ({ ...cur, inputs: cur.inputs.filter((y) => y.id !== openIn.id) }))}
+          onSave={(v) => save((cur) => ({ ...cur, inputs: cur.inputs.map((y) => (y.id === v.id ? { ...y, url: v.url, opts: v.opts } : y)) }))}
+          onDelete={() => remove('inputs', openIn.id)}
           onDuplicate={async () => {
             let id = '';
             if (await save((cur) => {
@@ -663,7 +665,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           onSaved={() => void res.reload().catch(() => {})}
           onClose={() => setOpened(null)}
           onEdit={() => setEditOut(openOut)}
-          onDelete={() => void remove('outputs', openOut.id, openOut.name)}
+          onDelete={() => remove('outputs', openOut.id)}
         />
       )}
       {editOut && (
@@ -724,7 +726,7 @@ function inView(x: Input) {
   return { st, state, from, pic, parts };
 }
 
-function InBand({ x, onOpen }: { x: Input; onOpen: () => void }) {
+function InBand({ x, dirty, onOpen }: { x: Input; dirty?: boolean; onOpen: () => void }) {
   const v = inView(x);
   const s = useSource(`stream-in/${x.id}`);
   return (
@@ -735,6 +737,7 @@ function InBand({ x, onOpen }: { x: Input; onOpen: () => void }) {
       tone={v.state.tone}
       state={v.state.text}
       use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
+      dirty={dirty}
       on={x.enabled}
       lanes={v.parts.map((p, i) => (
         <Lane key={p.key} title={p.name} what={p.what}>
@@ -748,7 +751,7 @@ function InBand({ x, onOpen }: { x: Input; onOpen: () => void }) {
 }
 
 /** La fenêtre d'une source IP : son adresse et les réglages de son protocole, directement. */
-function InWindow({ x, onClose, onSave, onDelete, onDuplicate }: { x: Input; onClose: () => void; onSave: (v: Input) => Promise<void>; onDelete: () => Promise<void>; onDuplicate: () => void }) {
+function InWindow({ x, onClose, onSave, onDelete, onDuplicate }: { x: Input; onClose: () => void; onSave: (v: Input) => Promise<boolean>; onDelete: () => void; onDuplicate: () => void }) {
   const v = inView(x);
   const [d, setD] = useState<Input>(x);
   const set = <K extends keyof Input>(k: K, val: Input[K]) => setD((cur) => ({ ...cur, [k]: val }));
@@ -802,7 +805,7 @@ function outView(o: Output, on: boolean) {
   return { st, state, pic, addr, video, audio, error };
 }
 
-function OutBand({ o, on, busy, sources, onToggle, onOpen }: { o: Output; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onOpen: () => void }) {
+function OutBand({ o, dirty, on, busy, sources, onToggle, onOpen }: { o: Output; dirty?: boolean; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onOpen: () => void }) {
   const v = outView(o, on);
   return (
     <Band
@@ -812,6 +815,7 @@ function OutBand({ o, on, busy, sources, onToggle, onOpen }: { o: Output; on: bo
       tone={v.state.tone}
       state={v.state.text}
       use={<DestUse id={o.id} sources={sources} />}
+      dirty={dirty}
       on={on}
       lanes={
         <>

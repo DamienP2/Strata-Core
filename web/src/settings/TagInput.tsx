@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { t } from '@strata/ui';
 
-export function TagInput({ value, onChange, placeholder }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string }) {
+export function TagInput({ value, onChange, placeholder, className }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string; className?: string }) {
   const [text, setText] = useState('');
   // La case s'ouvre par + ; ouverte d'emblée tant que la liste est vide.
   const [open, setOpen] = useState(false);
@@ -15,7 +15,7 @@ export function TagInput({ value, onChange, placeholder }: { value: string[]; on
     setText('');
   };
   return (
-    <div className="core-chips">
+    <div className={`core-chips${className ? ` ${className}` : ''}`}>
       {value.map((v) => (
         <span key={v} className="core-chip">
           {v}

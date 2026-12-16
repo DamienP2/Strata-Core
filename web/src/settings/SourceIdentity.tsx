@@ -109,6 +109,9 @@ export function refreshSources(): Promise<void> {
 // Une clé encore inconnue (un flux qui vient d'être créé) : relue quelques fois, pas en boucle.
 const misses = new Map<string, { n: number; at: number }>();
 
+/** La liste des sources est lue (une source absente n'existe pas encore). */
+export const sourcesKnown = () => known != null;
+
 export function useSource(key: string): SourceInfo | undefined {
   const [, tick] = useState(0);
   useEffect(() => {
