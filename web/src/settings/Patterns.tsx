@@ -9,6 +9,7 @@ import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
 import { freshIds, touchedIds, usePending } from '../changes/store';
+import { Marked, windowMarks } from '../changes/Marks';
 import { Preview } from './hardware/Inputs';
 import { Plugins } from './FlowCard';
 import { Band, Bands, Lane, withGone } from './FlowBand';
@@ -186,6 +187,7 @@ export function PatternsPage() {
         <PatternWindow
           key={open.id}
           g={open}
+          base={server?.generators.find((x) => x.id === open.id)}
           on={pending[open.id] ?? open.enabled}
           busy={open.id in pending}
           onToggle={(on) => void toggle(open.id, on)}
@@ -268,13 +270,15 @@ function PatternBand({ g, dirty, fresh, gone, on, busy, onToggle, onOpen, onDele
 }
 
 /** La fenêtre d'une mire : l'aperçu suit ses réglages à mesure qu'on les change (comme il partira). */
-function PatternWindow({ g, on, busy, onToggle, onClose, onSave, onDelete }: { g: Gen; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onSave: (v: Generator) => Promise<boolean>; onDelete: () => void }) {
+function PatternWindow({ g, base, on, busy, onToggle, onClose, onSave, onDelete }: { g: Gen; base?: Generator; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onSave: (v: Generator) => Promise<boolean>; onDelete: () => void }) {
   const st = genView(g, on);
   const [v, setV] = useState<Generator>(() => ({ ...g, overlays: overlaysOf(g) }));
   const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV((cur) => ({ ...cur, [k]: x }));
   const [sel, setSel] = useState<number | null>(null);
   const overlays = v.overlays ?? [];
   const setOverlays = (o: Overlay[]) => setV((cur) => ({ ...cur, overlays: o }));
+  const ch = windowMarks<Generator>(v, base && { ...base, overlays: overlaysOf(base) }, set);
+  const label = (list: [string, string][]) => (k: string) => t(list.find(([x]) => x === k)?.[1] ?? k);
   return (
     <SourceWindow
       k={`pattern/${g.id}`}
@@ -295,28 +299,32 @@ function PatternWindow({ g, on, busy, onToggle, onClose, onSave, onDelete }: { g
     >
       <h3 className="core-src-h">{t('Picture')}</h3>
       <FieldGrid two>
-        <Field group label={t('Pattern')}>
+        <Field group label={t('Pattern')} changed={ch('pattern', label(PATTERNS))}>
           <Dropdown value={v.pattern} options={PATTERNS.map(([k, label]) => ({ value: k, label: t(label) }))} onChange={(x) => set('pattern', x)} />
         </Field>
-        <Field group label={t('Format')}>
+        <Field group label={t('Format')} changed={ch('format', (f) => f || t("The server's format"))}>
           <Dropdown value={v.format} options={[{ value: '', label: t("The server's format") }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
         </Field>
         {v.pattern === 'solid' && (
-          <Field label={t('Colour')}>
+          <Field label={t('Colour')} changed={ch('color')}>
             <input type="color" value={v.color} onChange={(e) => set('color', e.target.value)} />
           </Field>
         )}
         <div className="core-fm-full core-fm-sws">
-          <Switch checked={v.marker} onChange={(x) => set('marker', x)} label={t('Moving marker')} title={t('Moving marker (a frozen picture shows)')} />
+          <Marked changed={ch('marker')}>
+            <Switch checked={v.marker} onChange={(x) => set('marker', x)} label={t('Moving marker')} title={t('Moving marker (a frozen picture shows)')} />
+          </Marked>
         </div>
       </FieldGrid>
-      <OverlayList list={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
+      <Marked changed={ch('overlays', (o) => tn((o ?? []).length, '{n} overlay', '{n} overlays'))}>
+        <OverlayList list={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
+      </Marked>
       <h3 className="core-src-h">{t('Sound')}</h3>
       <FieldGrid two>
-        <Field group label={t('Signal')}>
+        <Field group label={t('Signal')} changed={ch('tone', label(TONES))}>
           <Dropdown value={v.tone} options={TONES.map(([k, label]) => ({ value: k, label: t(label) }))} onChange={(x) => set('tone', x)} />
         </Field>
-        <Field group label={t('Level')}>
+        <Field group label={t('Level')} changed={ch('level', (n) => `${String(n).replace('-', '−')} dBFS`)}>
           <Dropdown
             value={String(v.level)}
             options={[
@@ -328,12 +336,16 @@ function PatternWindow({ g, on, busy, onToggle, onClose, onSave, onDelete }: { g
             onChange={(x) => set('level', Number(x))}
           />
         </Field>
-        <Field group label={t('Channels')}>
+        <Field group label={t('Channels')} changed={ch('channels')}>
           <Dropdown value={String(v.channels)} options={[2, 4, 8, 16].map((n) => ({ value: String(n), label: String(n) }))} onChange={(x) => set('channels', Number(x))} />
         </Field>
         <div className="core-fm-full core-fm-sws">
-          <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Identify the channels')} title={t('Channel identification (channel n cut n times every 4 s)')} />
-          <Switch checked={v.tonePerChannel} onChange={(x) => set('tonePerChannel', x)} label={t('One frequency per channel')} title={t('One frequency per channel (channel n at n times the tone)')} />
+          <Marked changed={ch('channelIdent')}>
+            <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Identify the channels')} title={t('Channel identification (channel n cut n times every 4 s)')} />
+          </Marked>
+          <Marked changed={ch('tonePerChannel')}>
+            <Switch checked={v.tonePerChannel} onChange={(x) => set('tonePerChannel', x)} label={t('One frequency per channel')} title={t('One frequency per channel (channel n at n times the tone)')} />
+          </Marked>
         </div>
       </FieldGrid>
     </SourceWindow>

@@ -1873,6 +1873,8 @@ export const fr: Record<string, string> = {
   'Take {name} out of the group': 'Retirer {name} du groupe',
   '{n} member': '{n} membre',
   '{n} members': '{n} membres',
+  '{n} overlay': '{n} incrustation',
+  '{n} overlays': '{n} incrustations',
   '{n} member added': '{n} membre ajouté',
   '{n} members added': '{n} membres ajoutés',
   'Add {n} member': 'Ajouter {n} membre',

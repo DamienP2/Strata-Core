@@ -8,7 +8,8 @@
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileText, Pencil, Plus, Waves, X } from 'lucide-react';
-import { Badge, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, t, tn, toast } from '@strata/ui';
+import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tn, toast, type FieldChange } from '@strata/ui';
+import { Marked, differs } from '../../changes/Marks';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
@@ -1095,6 +1096,11 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   const existing = group ? draft.flows.filter((f) => groupOf(f) === group).sort((a, b) => ORDER[a.essence] - ORDER[b.essence]) : [];
   const head = existing[0];
   const input = dir === 'input';
+  // Le même flux sur le serveur (enregistré) : les champs qui n'y sont plus pareils le montrent.
+  const saved = useHw((x) => x.snap?.config.flows);
+  const was = group && saved ? saved.filter((f) => groupOf(f) === group).sort((a, b) => ORDER[a.essence] - ORDER[b.essence]) : [];
+  const wasHead = was[0];
+  const wasVideo = was.find((f) => f.essence === 'video');
   const [name, setName] = useState(head?.name ?? '');
   // Un émetteur : allumé ou coupé sur sa carte, pas ici (créé, il reste coupé). Un récepteur reçoit
   // dès qu'il a des adresses (le serveur le tient : NMOS peut le débrancher).
@@ -1178,6 +1184,43 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
     } else if (!list.some((e) => e.essence === 'video')) {
       setList([blankEss('video'), ...list]);
     }
+  };
+  // Les repères des champs changés (rien pour un flux nouveau).
+  const wasNet: 'a' | 'b' | 'ab' | undefined = wasHead && (wasHead.blue && media2 ? 'ab' : wasHead.port === 2 && media2 ? 'b' : 'a');
+  const wasContent: 'av' | 'audio' | undefined = wasHead && (input && !was.some((f) => f.essence !== 'audio') ? 'audio' : 'av');
+  const mark = <T,>(cur: T, old: T | undefined, put: (v: T) => void, fmt?: (v: T) => string) => (wasHead ? differs<T>(cur, old, put, fmt) : undefined);
+  const nameWas = mark(name, wasHead?.name, setName);
+  const contentWas = mark(content, wasContent, (c) => changeContent(c), (c) => (c === 'audio' ? t('Audio only') : t('Video and audio')));
+  const netWas = mark(net, wasNet, (n) => changeNet(n), (n) => (n === 'ab' ? 'A + B' : n.toUpperCase()));
+  const formatWas = mark(format, wasVideo?.format ?? wasHead?.format ?? '', setFormat, (f) => f || (codec === 'jpegxs' ? t('Default format') : t('Automatic')));
+  const portWas = mark(port, wasHead?.port ?? 1, setPort, (n) => t('Port {n}', { n }));
+  const codecWas = mark<string>(codec, wasVideo?.codec ?? '', (c) => changeCodec(c as '' | 'jpegxs'), (c) => (c === 'jpegxs' ? 'JPEG XS (2110-22)' : t('Uncompressed (2110-20)')));
+  const bppWas = mark(bpp, wasVideo?.bpp || 4, setBpp, (b) => bppLabel(b, format || house));
+  const nmosWas = mark(nmosAddresses, wasHead?.nmosAddresses ?? false, setNmosAddresses);
+  const pacingWas = mark<string>(pacing, wasVideo?.pacing ?? '', (v) => setPacing(v as NonNullable<Flow['pacing']>), (v) => v || 'N');
+  /** L'essence du serveur, la même (son id). */
+  const wasEss = (e: Ess) => {
+    const f = e.id ? was.find((x) => x.id === e.id) : undefined;
+    return f && essOf(f);
+  };
+  const leg = (l: Leg) => (l.ip ? `${l.ip}:${l.port || '5004'}` : '—');
+  /** Une essence changée : ce qui l'était, en une ligne, et ↺ qui la remet comme sur le serveur. */
+  const essWas = (e: Ess, i: number): FieldChange | undefined => {
+    const w = wasEss(e);
+    if (!w) return undefined;
+    const parts: string[] = [];
+    if (leg(w.red) !== leg(e.red)) parts.push(leg(w.red));
+    if (twoNets && leg(w.blue) !== leg(e.blue)) parts.push(leg(w.blue));
+    if (w.channels !== e.channels && e.essence === 'audio') parts.push(t('{n} ch', { n: w.channels }));
+    if ((w.bits !== e.bits || w.ptimeUs !== e.ptimeUs) && e.essence === 'audio') parts.push(`L${w.bits} · ${w.ptimeUs === 125 ? '125 µs' : '1 ms'}`);
+    if (w.label !== e.label) parts.push(w.label || '—');
+    if (w.on !== e.on) parts.push(w.on ? t('Sent') : t('Off'));
+    if (!parts.length) return undefined;
+    return { old: parts.join(' · '), revert: () => setEss(i, { red: w.red, blue: w.blue, channels: w.channels, bits: w.bits, ptimeUs: w.ptimeUs, label: w.label, on: w.on }) };
+  };
+  const essField = <K extends 'payloadType' | 'source' | 'sourceBlue'>(e: Ess, i: number, k: K) => {
+    const w = wasEss(e);
+    return w ? differs<Ess[K]>(e[k], w[k], (v) => setEss(i, { [k]: v } as Partial<Ess>)) : undefined;
   };
   const setEss = (i: number, p: Partial<Ess>) => setList(list.map((e, k) => (k === i ? { ...e, ...p } : e)));
   const addEss = (e: Flow['essence']) => setList([...list, blankEss(e)].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]));
@@ -1322,12 +1365,12 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
     <>
       <FieldGrid two>
         {withName && (
-          <Field label={t('Name')}>
+          <Field label={t('Name')} changed={nameWas}>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder={input ? 'CAM 3 — Plateau' : 'PGM 2'} />
           </Field>
         )}
         {input && (
-          <Field label={t('Content')} group>
+          <Field label={t('Content')} group changed={contentWas}>
             <Segmented<'av' | 'audio'>
               value={content}
               onChange={changeContent}
@@ -1339,7 +1382,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
           </Field>
         )}
         {!input && media2 && (
-          <Field label={t('Networks')} group>
+          <Field label={t('Networks')} group changed={netWas}>
             <Segmented<'a' | 'b' | 'ab'>
               value={net}
               onChange={changeNet}
@@ -1352,12 +1395,12 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
           </Field>
         )}
         {!withName && !audioOnly && input && (
-          <Field label={t('Video format')} group>
+          <Field label={t('Video format')} group changed={formatWas}>
             <Dropdown value={format} options={formats} onChange={setFormat} />
           </Field>
         )}
         {!withName && input && !redundant && (
-          <Field label={t('Media port')} group>
+          <Field label={t('Media port')} group changed={portWas}>
             <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
           </Field>
         )}
@@ -1374,7 +1417,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       )}
       {withName && !audioOnly && <FieldGrid two>
         {input ? (
-          <Field label={t('Video format')} group>
+          <Field label={t('Video format')} group changed={formatWas}>
             <Dropdown value={format} options={formats} onChange={setFormat} />
           </Field>
         ) : (
@@ -1385,7 +1428,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       </FieldGrid>}
       {!audioOnly && videos > 0 && jpegxsOffered && (
         <FieldGrid two>
-          <Field label={t('Video')} group>
+          <Field label={t('Video')} group changed={codecWas}>
             <Segmented<'' | 'jpegxs'>
               value={codec}
               onChange={changeCodec}
@@ -1396,7 +1439,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
             />
           </Field>
           {codec === 'jpegxs' && (
-            <Field label={t('JPEG XS bit rate')} group>
+            <Field label={t('JPEG XS bit rate')} group changed={bppWas}>
               <Dropdown value={String(bpp)} options={BPPS.map((b) => ({ value: String(b), label: bppLabel(b, format || house) }))} onChange={(x) => setBpp(Number(x))} />
             </Field>
           )}
@@ -1404,7 +1447,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       )}
       {withName && input && !redundant && (
         <FieldGrid two>
-          <Field label={t('Media port')} group>
+          <Field label={t('Media port')} group changed={portWas}>
             <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
           </Field>
         </FieldGrid>
@@ -1452,10 +1495,13 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
           {twoNets && (input ? <span>{t('Blue (2022-7) · IP · port')}</span> : <span>{t('Network {n}', { n: 'B' })} · {srcOf(2) || '—'}</span>)}
           <span />
         </div>
-        {list.map((e, i) => (
-          <div key={i} className={`core-ess-row ${twoNets ? '' : 'one'}`}>
+        {list.map((e, i) => {
+          const ch = essWas(e, i);
+          return (
+          <div key={i} className={`core-ess-row ${twoNets ? '' : 'one'}${ch ? ' core-dirty' : ''}`}>
             <span className="core-flux-kind">
               <b>{e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio')}</b>
+              {wasHead && !wasEss(e) && <ChangeTag kind="new" />}
               <span className="st-muted">{e.essence === 'video' ? (codec === 'jpegxs' ? '2110-22' : '2110-20') : e.essence === 'data' ? '2110-40' : '2110-30'}</span>
             </span>
             <span className="core-ess-set">
@@ -1497,8 +1543,14 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
             ) : (
               <span />
             )}
+            {ch && (
+              <span className="core-ess-was">
+                <Was {...ch} />
+              </span>
+            )}
           </div>
-        ))}
+          );
+        })}
         {input && <div className="core-ess-tools">
           {videos === 0 && !audioOnly && (
             <button type="button" className="st-btn small" onClick={() => addEss('video')}>
@@ -1515,27 +1567,31 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
           )}
         </div>}
       </div>
-      {!input && <Switch checked={nmosAddresses} onChange={setNmosAddresses} label={t('Let the NMOS controller choose the addresses (address plan of the orchestrator)')} />}
+      {!input && (
+        <Marked changed={nmosWas}>
+          <Switch checked={nmosAddresses} onChange={setNmosAddresses} label={t('Let the NMOS controller choose the addresses (address plan of the orchestrator)')} />
+        </Marked>
+      )}
       <details className="core-adv">
         <summary>{t('Advanced')}</summary>
         <div className="core-adv-body">
           {!input && codec !== 'jpegxs' && list.some((e) => e.essence === 'video') && (
-            <Field label={t('Video pacing (ST 2110-21)')} group>
+            <Field label={t('Video pacing (ST 2110-21)')} group changed={pacingWas}>
               <Segmented<'N' | 'NL' | 'W'> value={(pacing || 'N') as 'N' | 'NL' | 'W'} onChange={(v) => setPacing(v)} options={[{ value: 'N', label: 'N' }, { value: 'NL', label: 'NL' }, { value: 'W', label: 'W' }]} />
             </Field>
           )}
           {list.map((e, i) => (
             <FieldGrid key={i} two={!input || !redundant}>
-              <Field label={t('{what} · RTP payload type', { what: e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio') })}>
+              <Field label={t('{what} · RTP payload type', { what: e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio') })} changed={essField(e, i, 'payloadType')}>
                 <input className="st-mono" inputMode="numeric" value={e.payloadType || ''} placeholder={e.essence === 'video' ? '96' : e.essence === 'audio' ? '97' : '100'} onChange={(x) => setEss(i, { payloadType: Math.min(127, Number(x.target.value.replace(/\D/g, '')) || 0) })} />
               </Field>
               {input && (
-                <Field label={t('Source only (SSM), red')}>
+                <Field label={t('Source only (SSM), red')} changed={essField(e, i, 'source')}>
                   <input className="st-mono" value={e.source} placeholder={t('any source')} onChange={(x) => setEss(i, { source: x.target.value.trim() })} />
                 </Field>
               )}
               {input && redundant && (
-                <Field label={t('Source only (SSM), blue')}>
+                <Field label={t('Source only (SSM), blue')} changed={essField(e, i, 'sourceBlue')}>
                   <input className="st-mono" value={e.sourceBlue} placeholder={t('any source')} onChange={(x) => setEss(i, { sourceBlue: x.target.value.trim() })} />
                 </Field>
               )}

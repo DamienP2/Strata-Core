@@ -219,7 +219,9 @@ button.core-lib-id:hover strong { text-decoration: underline; text-underline-off
 .core-fm-set .core-ess-row > :nth-child(2) { grid-area: s; }
 .core-fm-set .core-ess-row > :nth-child(3) { grid-area: r; }
 .core-fm-set .core-ess-row:not(.one) > :nth-child(4) { grid-area: b; }
-.core-fm-set .core-ess-row > :last-child { grid-area: x; }
+.core-fm-set .core-ess-row > :last-child:not(.core-ess-was), .core-fm-set .core-ess-row > :nth-last-child(2):has(+ .core-ess-was) { grid-area: x; }
+.core-ess-row > .core-ess-was { grid-column: 1 / -1; grid-area: auto / 1 / auto / -1; }
+.core-ess-row.core-dirty { padding-left: 8px; padding-right: 8px; margin: 0 -8px; }
 .core-fm-set .core-ess-row.head { grid-template-areas: "k r b x"; }
 .core-fm-set .core-ess-row.head.one { grid-template-areas: "k r x"; }
 .core-fm-set .core-ess-row.head > :nth-child(2), .core-fm-set .core-ess-set:empty { display: none; }
@@ -2089,6 +2091,9 @@ tr.core-dirty > td { background: var(--unsaved-soft); }
 .core-sys-row.core-dirty, .st-card .acc-line.core-dirty, .core-mosl-row.core-dirty { padding-left: 8px; padding-right: 8px; margin-left: -8px; margin-right: -8px; }
 .core-chl { display: grid; justify-items: start; gap: 2px; flex: none; min-width: 0; }
 .core-dirty .core-chl-t::before, .core-gpq-bar label.core-dirty::before, .core-mosl-row.core-dirty > :first-child::before, tr.core-dirty > td:first-child::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--unsaved); vertical-align: 1px; }
+.core-marked { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.core-marked.core-dirty { padding: 5px 7px; margin: -5px -7px; border-radius: 7px; }
+.core-marked.core-dirty .st-num-scrub::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--unsaved); vertical-align: 1px; }
 .core-new { outline: 1px dashed var(--line-2); outline-offset: -1px; opacity: .85; }
 .core-save .st-btn.core-save-go { background: var(--unsaved-fill); color: var(--on-unsaved); border-color: transparent; font-weight: 600; }
 .core-save .st-btn.core-save-go:hover { filter: brightness(1.06); }

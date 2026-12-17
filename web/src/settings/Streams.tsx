@@ -6,7 +6,7 @@
 // dans sa fenêtre.
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpFromLine, Cast, ExternalLink, Globe, MonitorPlay, Plus, Settings2 } from 'lucide-react';
-import { Dropdown, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast } from '@strata/ui';
+import { Dropdown, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast, type FieldChange } from '@strata/ui';
 import { CopyValue, NewFlowModal, Num, Row, Sep } from './NewFlow';
 import { useHardware } from './hardware/common';
 import { api } from '../api';
@@ -19,6 +19,7 @@ import { SourceName, SourceWindow } from './SourceWindow';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
 import { freshIds, touchedIds, usePending } from '../changes/store';
+import { Marked, differs, hidden, windowMarks } from '../changes/Marks';
 import { editKind } from '../changes/apply';
 import { cleanStreams } from '../changes/kinds';
 import { FlowHead, NoFlow } from './FlowHead';
@@ -190,10 +191,20 @@ function withKind(url: string, k: Kind): string {
 /** L'adresse complète d'un flux servi par le Core. */
 const full = (path: string) => `${location.origin}${path}`;
 
+const SRT_MODES = () => [
+  { value: '', label: t('Auto (listener without a host)') },
+  { value: 'caller', label: t('Caller') },
+  { value: 'listener', label: t('Listener') },
+  { value: 'rendezvous', label: t('Rendezvous') },
+];
+const KEY_LENS = () => [{ value: '0', label: t('Default') }, { value: '16', label: 'AES-128' }, { value: '24', label: 'AES-192' }, { value: '32', label: 'AES-256' }];
+
 /** Le type de flux, puis l'adresse et les réglages de ce type. */
-function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }: {
+function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra, base }: {
   url: string;
   opts: ProtoOpts;
+  /** L'adresse et les réglages enregistrés (le serveur) : les champs changés le montrent. */
+  base?: { url: string; opts: ProtoOpts };
   output: boolean;
   kinds: Kind[];
   /** L'adresse d'un flux servi par le Core (connue une fois la sortie enregistrée). */
@@ -204,8 +215,12 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
 }) {
   const kind = kindOf(url);
   const set = <K extends keyof ProtoOpts>(k: K, x: ProtoOpts[K]) => onOpts({ ...opts, [k]: x });
+  const ch = windowMarks<ProtoOpts>(opts, base?.opts ?? (base ? {} : undefined), set);
+  const urlWas = base ? differs(url, base.url, onUrl) : undefined;
+  const kindWas = base ? differs<string>(kind ?? '', kindOf(base.url) ?? '', (k) => onUrl(k === kindOf(base.url) ? base.url : withKind(url, k as Kind)), (k) => (k ? kindLabel(k as Kind) : '—')) : undefined;
+  const opt = (k: keyof ProtoOpts, values: { value: string; label: string }[]) => ch(k, (v) => values.find((x) => x.value === String(v ?? ''))?.label ?? String(v ?? '—'));
   const num = (k: keyof ProtoOpts, label: string, suffix: string, max: number, placeholder: string) => (
-    <Field label={suffix ? `${label} (${suffix})` : label}>
+    <Field label={suffix ? `${label} (${suffix})` : label} changed={ch(k, (v) => (v ? String(v) : placeholder || '—'))}>
       <input
         className="st-mono"
         inputMode="numeric"
@@ -216,7 +231,7 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
     </Field>
   );
   const text = (k: keyof ProtoOpts, label: string, placeholder = '', secret = false) => (
-    <Field label={label}>
+    <Field label={label} changed={ch(k, secret ? hidden : undefined)}>
       <input
         className="st-mono"
         type={secret ? 'password' : 'text'}
@@ -231,7 +246,7 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
   return (
     <>
       <FieldGrid two>
-        <Field label={t('Type')} group>
+        <Field label={t('Type')} group changed={kindWas}>
           <Dropdown
             value={kind ?? ''}
             options={kinds.map((k) => ({ value: k, label: kindLabel(k) }))}
@@ -249,7 +264,7 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
             )}
           </Field>
         ) : (
-          <Field label={t('Address')}>
+          <Field label={t('Address')} changed={kindWas ? undefined : urlWas}>
             <input
               className="st-mono"
               value={url}
@@ -268,15 +283,10 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
       {kind === 'srt' && (
         <>
           <FieldGrid two>
-            <Field label={t('SRT mode')} group>
+            <Field label={t('SRT mode')} group changed={opt('srtMode', SRT_MODES())}>
               <Dropdown
                 value={opts.srtMode ?? ''}
-                options={[
-                  { value: '', label: t('Auto (listener without a host)') },
-                  { value: 'caller', label: t('Caller') },
-                  { value: 'listener', label: t('Listener') },
-                  { value: 'rendezvous', label: t('Rendezvous') },
-                ]}
+                options={SRT_MODES()}
                 onChange={(x) => set('srtMode', x)}
               />
             </Field>
@@ -284,10 +294,10 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
           </FieldGrid>
           <FieldGrid two>
             {text('srtPassphrase', t('Passphrase (encryption)'), t('none'), true)}
-            <Field label={t('Key length')} group>
+            <Field label={t('Key length')} group changed={opt('srtKeyLen', KEY_LENS())}>
               <Dropdown
                 value={String(opts.srtKeyLen ?? 0)}
-                options={[{ value: '0', label: t('Default') }, { value: '16', label: 'AES-128' }, { value: '24', label: 'AES-192' }, { value: '32', label: 'AES-256' }]}
+                options={KEY_LENS()}
                 onChange={(x) => set('srtKeyLen', Number(x))}
               />
             </Field>
@@ -297,7 +307,7 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
       )}
       {kind === 'rtsp' && (
         <FieldGrid two>
-          <Field label={t('Transport')} group>
+          <Field label={t('Transport')} group changed={ch('rtspTransport', (v) => String(v || 'tcp').toUpperCase())}>
             <Segmented value={opts.rtspTransport || 'tcp'} onChange={(x) => set('rtspTransport', x)} options={[{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }, { value: 'http', label: 'HTTP' }]} />
           </Field>
           {num('timeoutS', t('Give up after'), 's', 600, '10')}
@@ -305,7 +315,7 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
       )}
       {(kind === 'rtmp' || kind === 'rtmps') && !output && (
         <FieldGrid two>
-          <Field label={t('Connection')} group>
+          <Field label={t('Connection')} group changed={ch('rtmpListen')}>
             <Switch checked={!!opts.rtmpListen} onChange={(x) => set('rtmpListen', x)} label={t('The stream is pushed to the server')} />
           </Field>
           {num('timeoutS', t('Give up after'), 's', 600, '10')}
@@ -322,14 +332,14 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra }:
       {kind === 'rist' && (
         <>
           <FieldGrid two>
-            <Field label={t('RIST profile')} group>
+            <Field label={t('RIST profile')} group changed={ch('ristProfile', (v) => String(v || 'main').replace(/^./, (c) => c.toUpperCase()))}>
               <Segmented value={opts.ristProfile || 'main'} onChange={(x) => set('ristProfile', x)} options={[{ value: 'simple', label: 'Simple' }, { value: 'main', label: 'Main' }, { value: 'advanced', label: 'Advanced' }]} />
             </Field>
             {num('ristBufferMs', t('Recovery buffer'), 'ms', 30000, '1000')}
           </FieldGrid>
           <FieldGrid two>
             {text('ristSecret', t('Secret (encryption)'), t('none'), true)}
-            <Field label={t('Encryption')} group>
+            <Field label={t('Encryption')} group changed={ch('ristEncryption', (v) => `AES-${v || 128}`)}>
               <Dropdown value={String(opts.ristEncryption || 128)} options={[{ value: '128', label: 'AES-128' }, { value: '256', label: 'AES-256' }]} onChange={(x) => set('ristEncryption', Number(x))} />
             </Field>
           </FieldGrid>
@@ -649,6 +659,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         <InWindow
           key={openIn.id}
           x={openIn}
+          base={(server?.inputs as Input[] | undefined)?.find((y) => y.id === openIn.id)}
           onClose={() => setOpened(null)}
           onSave={(v) => save((cur) => ({ ...cur, inputs: cur.inputs.map((y) => (y.id === v.id ? { ...y, url: v.url, opts: v.opts } : y)) }))}
           onDelete={() => remove('inputs', openIn.id)}
@@ -678,6 +689,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       {editOut && (
         <OutputEditor
           value={editOut}
+          base={editOut.id ? (server?.outputs as Output[] | undefined)?.find((y) => y.id === editOut.id) : undefined}
           busy={saving}
           onClose={() => setEditOut(null)}
           onSave={async (v) => {
@@ -696,6 +708,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       {yt && (
         <YoutubeEditor
           value={{ ...NO_YOUTUBE, ...(data.youtube ?? {}) }}
+          base={{ ...NO_YOUTUBE, ...((server?.youtube as YoutubeCfg | null) ?? {}) }}
           ytdlp={data.ytdlp ?? null}
           busy={saving}
           onClose={() => setYt(false)}
@@ -765,7 +778,7 @@ function InBand({ x, dirty, fresh, gone, onOpen, onDelete, onRestore }: { x: Inp
 }
 
 /** La fenêtre d'une source IP : son adresse et les réglages de son protocole, directement. */
-function InWindow({ x, onClose, onSave, onDelete, onDuplicate }: { x: Input; onClose: () => void; onSave: (v: Input) => Promise<boolean>; onDelete: () => void; onDuplicate: () => void }) {
+function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { x: Input; base?: { url: string; opts?: ProtoOpts }; onClose: () => void; onSave: (v: Input) => Promise<boolean>; onDelete: () => void; onDuplicate: () => void }) {
   const v = inView(x);
   const [d, setD] = useState<Input>(x);
   const set = <K extends keyof Input>(k: K, val: Input[K]) => setD((cur) => ({ ...cur, [k]: val }));
@@ -801,8 +814,15 @@ function InWindow({ x, onClose, onSave, onDelete, onDuplicate }: { x: Input; onC
       onDelete={onDelete}
       onClose={onClose}
     >
-      <ProtoFields url={d.url} opts={d.opts ?? {}} output={false} kinds={IN_KINDS} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
-      {/^https?:\/\//.test(d.url) && d.url.includes('.m3u8') && <HlsVariant url={d.url} value={d.opts?.hlsVariant ?? ''} onChange={(h) => set('opts', { ...(d.opts ?? {}), hlsVariant: h })} />}
+      <ProtoFields url={d.url} opts={d.opts ?? {}} output={false} kinds={IN_KINDS} base={base && { url: base.url, opts: base.opts ?? {} }} onUrl={(u) => set('url', u)} onOpts={(o) => set('opts', o)} />
+      {/^https?:\/\//.test(d.url) && d.url.includes('.m3u8') && (
+        <HlsVariant
+          url={d.url}
+          value={d.opts?.hlsVariant ?? ''}
+          onChange={(h) => set('opts', { ...(d.opts ?? {}), hlsVariant: h })}
+          changed={base ? differs(d.opts?.hlsVariant ?? '', base.opts?.hlsVariant ?? '', (h) => set('opts', { ...(d.opts ?? {}), hlsVariant: h }), (h) => (h ? t('Variant {n}', { n: Number(h) + 1 }) : t('The best (highest bit rate)'))) : undefined}
+        />
+      )}
     </SourceWindow>
   );
 }
@@ -909,9 +929,10 @@ const YT_CLIENTS: { value: string; label: string; sub: string }[] = [
 ];
 
 /** Ce que yt-dlp utilise pour que YouTube laisse ce serveur lire ses directs. */
-function YoutubeEditor({ value, ytdlp, busy, onClose, onSave }: { value: YoutubeCfg; ytdlp: string | null; busy: boolean; onClose: () => void; onSave: (v: YoutubeCfg) => void }) {
+function YoutubeEditor({ value, base, ytdlp, busy, onClose, onSave }: { value: YoutubeCfg; base?: YoutubeCfg; ytdlp: string | null; busy: boolean; onClose: () => void; onSave: (v: YoutubeCfg) => void }) {
   const [y, setY] = useState<YoutubeCfg>(value);
-  const set = (p: Partial<YoutubeCfg>) => setY({ ...y, ...p });
+  const set = (p: Partial<YoutubeCfg>) => setY((cur) => ({ ...cur, ...p }));
+  const ch = windowMarks<YoutubeCfg>(y, base, (k, v) => set({ [k]: v } as Partial<YoutubeCfg>));
   const importCookies = (file: File | undefined) => {
     if (file) void file.text().then((text) => set({ cookies: text }));
   };
@@ -937,6 +958,7 @@ function YoutubeEditor({ value, ytdlp, busy, onClose, onSave }: { value: Youtube
       <Field
         label={t('Cookies of a signed-in account')}
         group
+        changed={ch('cookies', hidden)}
         hint={t('The most effective: YouTube lets a signed-in account through. In a private window, sign in to YouTube (an account made for this), export its cookies.txt (extension “Get cookies.txt LOCALLY”), close the window and import the file here.')}
       >
         {y.cookies === MASK ? (
@@ -956,18 +978,18 @@ function YoutubeEditor({ value, ytdlp, busy, onClose, onSave }: { value: Youtube
           )}
         </div>
       </Field>
-      <Field label={t('YouTube client')} group hint={t('The application yt-dlp passes for. YouTube treats them differently: when it refuses one, another may be let through.')}>
+      <Field label={t('YouTube client')} group changed={ch('client', (c) => t(YT_CLIENTS.find((x) => x.value === c)?.label ?? String(c)))} hint={t('The application yt-dlp passes for. YouTube treats them differently: when it refuses one, another may be let through.')}>
         <Dropdown value={y.client} options={YT_CLIENTS.map((c) => ({ value: c.value, label: t(c.label), sub: t(c.sub) }))} onChange={(v) => set({ client: v })} />
       </Field>
       <FieldGrid two>
-        <Field label={t('PO Token')} hint={t('Given as is, or as “web.gvs+TOKEN”. Made in a browser where YouTube plays; lasts a few hours to a few days.')}>
+        <Field label={t('PO Token')} changed={ch('poToken', hidden)} hint={t('Given as is, or as “web.gvs+TOKEN”. Made in a browser where YouTube plays; lasts a few hours to a few days.')}>
           <input type="password" className="st-mono" value={y.poToken} autoComplete="off" placeholder={t('Optional')} spellCheck={false} onFocus={(e) => y.poToken === MASK && e.target.select()} onChange={(e) => set({ poToken: e.target.value })} />
         </Field>
-        <Field label={t('Visitor data')} hint={t('Only without cookies.')}>
+        <Field label={t('Visitor data')} changed={ch('visitorData')} hint={t('Only without cookies.')}>
           <input className="st-mono" value={y.visitorData} placeholder={t('Optional')} spellCheck={false} onChange={(e) => set({ visitorData: e.target.value })} />
         </Field>
       </FieldGrid>
-      <Field label={t('Proxy')} hint={t('YouTube refuses some addresses (data centres especially): through a proxy, it sees another one. For YouTube only.')}>
+      <Field label={t('Proxy')} changed={ch('proxy', hidden)} hint={t('YouTube refuses some addresses (data centres especially): through a proxy, it sees another one. For YouTube only.')}>
         <input className="st-mono" value={y.proxy} placeholder="socks5://user:password@host:1080" spellCheck={false} onFocus={(e) => y.proxy === MASK && e.target.select()} onChange={(e) => set({ proxy: e.target.value })} />
       </Field>
       <p className="st-muted">{t('The settings apply from the next reading of each live.')}</p>
@@ -985,7 +1007,7 @@ interface HlsVariantInfo {
 }
 
 /** La variante d'un flux HLS : celles du master playlist (lu par le Core), la meilleure par défaut. */
-function HlsVariant({ url, value, onChange }: { url: string; value: string; onChange: (v: string) => void }) {
+function HlsVariant({ url, value, onChange, changed }: { url: string; value: string; onChange: (v: string) => void; changed?: FieldChange }) {
   const [list, setList] = useState<HlsVariantInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -1007,7 +1029,7 @@ function HlsVariant({ url, value, onChange }: { url: string; value: string; onCh
   if (!list) return <p className="st-muted core-note">{t('Reading the HLS playlist…')}</p>;
   if (list.length === 0) return <p className="st-muted core-note">{t('A single HLS stream (no variants).')}</p>;
   return (
-    <Field label={t('Variant received')} group>
+    <Field label={t('Variant received')} group changed={changed}>
       <Dropdown
         value={value}
         options={[
@@ -1022,9 +1044,10 @@ function HlsVariant({ url, value, onChange }: { url: string; value: string; onCh
 
 /** Déclare une destination (nom, protocole, adresse, format) ; ce qui l'alimente se choisit dans sa
  * fenêtre. */
-function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
+function OutputEditor({ value, base, busy, onClose, onSave }: { value: Output; base?: Output; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
   const [v, setV] = useState<Output>(value);
-  const set = <K extends keyof Output>(k: K, x: Output[K]) => setV({ ...v, [k]: x });
+  const set = <K extends keyof Output>(k: K, x: Output[K]) => setV((cur) => ({ ...cur, [k]: x }));
+  const ch = windowMarks<Output>(v, base, set);
   const kind = kindOf(v.url);
   const valid = v.name.trim() && kind && (SERVED.includes(kind) || v.url.split('://')[1]?.trim());
   return (
@@ -1045,7 +1068,7 @@ function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: b
         </>
       }
     >
-      <Field label={t('Name')}>
+      <Field label={t('Name')} changed={ch('name')}>
         <input value={v.name} placeholder={t('YouTube, CDN…')} onChange={(e) => set('name', e.target.value)} />
       </Field>
       <ProtoFields
@@ -1054,18 +1077,19 @@ function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: b
         output
         kinds={OUT_KINDS}
         served={value.url === v.url ? value.servedUrl : null}
+        base={base && { url: base.url, opts: base.opts ?? {} }}
         onUrl={(u) => set('url', u)}
         onOpts={(o) => set('opts', o)}
         extra={
           v.url === 'html5' ? (
             <FieldGrid two>
-              <Field label={t('Web address')}>
+              <Field label={t('Web address')} changed={ch('path')}>
                 <div className="core-path">
                   <span className="st-mono st-muted">/output/</span>
                   <input className="st-mono" value={v.path ?? ''} placeholder={value.id || slugOf(v.name) || 'programme'} onChange={(e) => set('path', e.target.value.replace(/[^A-Za-z0-9_\-/]/g, ''))} />
                 </div>
               </Field>
-              <Field label={t('Background')} group>
+              <Field label={t('Background')} group changed={ch('background', (b) => b || t('Transparent'))}>
                 <div className="core-bg">
                   <Switch checked={!v.background} onChange={(x) => set('background', x ? '' : '#000000')} label={t('Transparent')} />
                   {!!v.background && <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(v.background) ? v.background : '#000000'} onChange={(e) => set('background', e.target.value)} aria-label={t('Background')} />}
@@ -1074,7 +1098,7 @@ function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: b
             </FieldGrid>
           ) : (
             (v.url.startsWith('rtmp') || v.key) && (
-              <Field label={t('Stream key')}>
+              <Field label={t('Stream key')} changed={ch('key', hidden)}>
                 <input className="st-mono" type="password" autoComplete="off" value={v.key} onFocus={(e) => v.key === MASK && e.target.select()} onChange={(e) => set('key', e.target.value)} />
               </Field>
             )
@@ -1082,10 +1106,10 @@ function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: b
         }
       />
       <FieldGrid two>
-        <Field label={t('Video sent')} group>
+        <Field label={t('Video sent')} group changed={ch('format', (f) => f || t('As the source'))}>
           <Dropdown value={v.format} options={[{ value: '', label: t('As the source') }, ...OUT_FORMATS.map((x) => ({ value: x, label: x }))]} onChange={(x) => set('format', x)} />
         </Field>
-        <Field label={t('Encoder')} group>
+        <Field label={t('Encoder')} group changed={ch('encoder', (e) => (e === 'auto' ? t('Auto (GPU)') : e === 'nvenc' ? 'NVENC' : e === 'vaapi' ? 'VA-API' : String(e)))}>
           <Segmented<Output['encoder']>
             value={v.encoder}
             onChange={(x) => set('encoder', x)}
@@ -1099,8 +1123,12 @@ function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: b
         </Field>
       </FieldGrid>
       <FieldGrid two>
-        <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
-        <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
+        <Marked changed={ch('videoKbps', (n) => `${n} kb/s`)}>
+          <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
+        </Marked>
+        <Marked changed={ch('audioKbps', (n) => `${n} kb/s`)}>
+          <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
+        </Marked>
       </FieldGrid>
     </Modal>
   );

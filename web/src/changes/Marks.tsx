@@ -17,8 +17,29 @@ export function RowTag({ edits, fresh }: { edits?: Edit[]; fresh?: boolean }) {
  * serveur (`base`) ; ↺ y remet la copie.
  */
 export function differs<T>(cur: T, base: T | undefined, revert: (v: T) => void, fmt: (v: T) => string = (v) => show(v, t)): FieldChange | undefined {
-  if (base === undefined || same(cur, base)) return undefined;
+  if (base === undefined || same(empty(cur), empty(base))) return undefined;
   return { old: fmt(base), revert: () => revert(base) };
+}
+
+/** Rien, zéro, faux, vide : la même absence de réglage. */
+const empty = (v: unknown) => (v === '' || v === 0 || v === false || v === null ? undefined : v);
+
+/**
+ * Les champs d'une copie (`cur`, d'une fenêtre) comparés à l'objet du serveur (`base`, absent pour
+ * un objet nouveau : aucun repère) : `ch('clé')` donne le `changed` d'un `Field`.
+ */
+export function windowMarks<T extends object>(cur: T, base: T | undefined, put: <K extends keyof T>(k: K, v: T[K]) => void) {
+  return <K extends keyof T>(k: K, fmt?: (v: T[K]) => string) => (base ? differs<T[K]>(cur[k], base[k], (v) => put(k, v), fmt) : undefined);
+}
+
+/** Un réglage sans `Field` (un `NumberField` à libellé, un bloc) : le même repère autour. */
+export function Marked({ changed, children, className }: { changed?: FieldChange; children: ReactNode; className?: string }) {
+  return (
+    <div className={['core-marked', className, changed && 'core-dirty'].filter(Boolean).join(' ')}>
+      {children}
+      {changed && <Was {...changed} />}
+    </div>
+  );
 }
 
 /** La valeur d'avant d'un secret (mot de passe, communauté) : jamais montrée. */

@@ -16,6 +16,7 @@ import { SourceName, SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { nicOptions } from './Hardware';
+import { windowMarks } from '../../changes/Marks';
 import { changedIn, editHw, freshIn, useHwMark, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
 import { refreshSources, setEnabled, useSources } from '../SourceIdentity';
@@ -417,7 +418,10 @@ function slug(name: string, taken: string[]): string {
 /** Déclare une destination NDI (son nom, ses groupes) ; ce qui l'alimente se choisit dans sa fenêtre. */
 function OutputEditor({ value, taken, onClose, onSave }: { value: NdiOutput; taken: string[]; onClose: () => void; onSave: (v: NdiOutput) => void }) {
   const [v, setV] = useState<NdiOutput>(value);
-  const set = <K extends keyof NdiOutput>(k: K, x: NdiOutput[K]) => setV({ ...v, [k]: x });
+  const set = <K extends keyof NdiOutput>(k: K, x: NdiOutput[K]) => setV((cur) => ({ ...cur, [k]: x }));
+  // Enregistrée : ses champs changés le montrent.
+  const base = useHw((x) => (value.id ? x.snap?.config.ndiOutputs?.find((y) => y.id === value.id) : undefined));
+  const ch = windowMarks<NdiOutput>(v, base, set);
   const name = v.name.trim();
   const valid = name && !/[()]/.test(name);
   const save = () => {
@@ -441,10 +445,10 @@ function OutputEditor({ value, taken, onClose, onSave }: { value: NdiOutput; tak
         </>
       }
     >
-      <Field label={t('NDI name')} hint={t('Receivers see “MACHINE (name)”. No brackets.')}>
+      <Field label={t('NDI name')} changed={ch('name')} hint={t('Receivers see “MACHINE (name)”. No brackets.')}>
         <input value={v.name} autoFocus placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
       </Field>
-      <Field label={t('NDI groups')} hint={t('Separated by commas. Empty: the public group.')}>
+      <Field label={t('NDI groups')} changed={ch('groups', (g) => g || 'public')} hint={t('Separated by commas. Empty: the public group.')}>
         <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
       </Field>
     </Modal>
