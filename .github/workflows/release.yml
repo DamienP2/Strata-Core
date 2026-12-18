@@ -115,15 +115,18 @@ jobs:
           path: /tmp/mtl-out
           key: mtl-${{ hashFiles('scripts/build-mtl.sh') }}
 
-      - name: MTL et DPDK (ST 2110, embarqués dans l'archive du Core sous lib/mtl)
+      - name: MTL et DPDK (ST 2110, embarqués dans l'archive du Core sous lib/mtl), MTL Manager (AF_XDP)
         if: steps.mtl.outputs.cache-hit != 'true'
         run: |
-          pkgs="meson ninja-build python3-pyelftools libnuma-dev libjson-c-dev libpcap-dev libssl-dev libxdp-dev libbpf-dev systemtap-sdt-dev pkg-config nasm cmake"
+          # clang, llvm et gcc-multilib : le programme XDP de MTL Manager (cible bpf).
+          pkgs="meson ninja-build python3-pyelftools libnuma-dev libjson-c-dev libpcap-dev libssl-dev libxdp-dev libbpf-dev libelf-dev systemtap-sdt-dev pkg-config nasm cmake clang llvm gcc-multilib"
           # Trois essais (un miroir indisponible quelques minutes ne fait pas échouer la release).
           for i in 1 2 3; do sudo apt-get install -y -q $pkgs && break; [ "$i" = 3 ] && exit 1; sleep 60; sudo apt-get update -q; done
           sudo scripts/build-mtl.sh /tmp/mtl-work /tmp/mtl-out
           ls /tmp/mtl-out/lib/mtl
           test -f /tmp/mtl-out/lib/mtl/lib/libst_plugin_st22_svt_jpeg_xs.so
+          test -x /tmp/mtl-out/mtl-manager/MtlManager
+          test -f /tmp/mtl-out/mtl-manager/mtl.xdp.o
           # Construit en root : le cache doit pouvoir le relire.
           sudo chown -R "$(id -u):$(id -g)" /tmp/mtl-out
           # Pas de recherche d'AVX ici, contrairement à libmxl : DPDK (-Dplatform=generic, soit
@@ -147,6 +150,9 @@ jobs:
           cp -P /tmp/mxl/build/lib/libmxl.so* "build/$NAME/lib/"
           cp /tmp/mxl/LICENSE.txt "build/$NAME/lib/LICENSE-MXL.txt"
           cp -a /tmp/mtl-out/lib/mtl "build/$NAME/lib/mtl"
+          # MTL Manager (AF_XDP) hors de lib/ : l'installateur le copie à root, le Core n'y touche pas.
+          test -x /tmp/mtl-out/mtl-manager/MtlManager
+          cp -a /tmp/mtl-out/mtl-manager "build/$NAME/mtl-manager"
           cp README.md "build/$NAME/"
           cp packages/ui/src/styles/fonts/OFL.txt "build/$NAME/OFL-Inter.txt"
           cp crates/strata-core-server/assets/fonts/OFL.txt "build/$NAME/OFL-polices-des-mires.txt"

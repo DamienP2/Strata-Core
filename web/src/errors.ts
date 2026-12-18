@@ -55,7 +55,7 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^the reserve of (.+) is full \((\d+) reserved\)$/, 'the reserve of {name} is full ({n} reserved)', ['~name', 'n']],
   [/^(\d+) flows are on air: the tests load the server$/, '{n} flows are on air: the tests load the server', ['n']],
   // ST 2110
-  [/^(.+); AF_XDP needs the MTL Manager service running \(or choose the kernel or DPDK mode\): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}; AF_XDP needs the MTL Manager service running (or choose the kernel or DPDK mode): fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
+  [/^(.+); AF_XDP: see journalctl -u strata-mtl-manager \(or choose the kernel or DPDK mode\): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}; AF_XDP: see journalctl -u strata-mtl-manager (or choose the kernel or DPDK mode): fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
   [/^(.+): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}: fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
   [/^ST 2110 by MTL is not available: (.+)$/, 'ST 2110 by MTL is not available: {why}', ['~why']],
   [/^libmtl has no (.+) \(another version\?\)$/, 'libmtl has no {what} (another version?)', ['what']],

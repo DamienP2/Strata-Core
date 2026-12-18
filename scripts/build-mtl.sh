@@ -2,11 +2,15 @@
 # Construit DPDK, Intel Media Transport Library (MTL) et le codec JPEG XS (SVT-JPEG-XS, avec son
 # greffon pour MTL) pour le Core, installés sous
 # /opt/strata/lib/mtl (le chemin final : DPDK y cherche ses pilotes). Utilisé par la release.
+# Aussi MTL Manager (le démon root de MTL qui charge le programme XDP et passe les sockets AF_XDP
+# au Core : le mode AF_XDP du ST 2110), avec son programme XDP.
 #
 #   scripts/build-mtl.sh <dossier de travail> [<dossier de sortie>]
 #
 # La sortie reçoit lib/mtl/lib/ (libmtl.so, les bibliothèques et les pilotes DPDK), prête à
-# archiver : la même disposition que sous /opt/strata/lib/mtl.
+# archiver : la même disposition que sous /opt/strata/lib/mtl ; et mtl-manager/ (MtlManager,
+# mtl.xdp.o), que l'installateur copie à root sous /usr/lib/strata/mtl-manager (jamais dans
+# /opt/strata, au compte du service : root n'y lance rien).
 set -euo pipefail
 WORK=$(realpath "$1")
 OUT=$(realpath "${2:-$WORK/out}")
@@ -63,6 +67,18 @@ ninja -C svt-jpeg-xs/mtl-plugin/build-strata
 DESTDIR="$WORK/stage" meson install -C svt-jpeg-xs/mtl-plugin/build-strata
 test -f "$WORK/stage$PREFIX/lib/libst_plugin_st22_svt_jpeg_xs.so"
 
+# MTL Manager : sans le chemin des bibliothèques de MTL (il ne lie que libxdp et libbpf du
+# système). Le programme XDP (clang, cible bpf) demande les en-têtes 32 bits (gcc-multilib).
+# Sans libxdp ni libbpf, meson le construirait sans AF_XDP : refusé.
+cd "$WORK/mtl/manager"
+rm -rf build-strata
+env -u LDFLAGS meson setup build-strata --prefix=/usr/lib/strata/mtl-manager
+env -u LDFLAGS ninja -C build-strata
+if ! readelf -d build-strata/MtlManager | grep -q 'libxdp\.so' || [ ! -f build-strata/mtl.xdp.o ]; then
+  echo "MTL Manager built without AF_XDP (libxdp-dev, libbpf-dev, clang, llvm, gcc-multilib needed)" >&2
+  exit 1
+fi
+
 # La sortie : les bibliothèques (sans en-têtes ni pkg-config), les pilotes DPDK, les licences.
 rm -rf "$OUT/lib/mtl"
 mkdir -p "$OUT/lib/mtl/lib"
@@ -72,4 +88,9 @@ find "$OUT/lib/mtl" -name '*.a' -delete
 cp "$WORK/mtl/LICENSE" "$OUT/lib/mtl/LICENSE-MTL.txt"
 cp "$WORK/svt-jpeg-xs/LICENSE.md" "$OUT/lib/mtl/LICENSE-SVT-JPEG-XS.md"
 cp "$WORK/dpdk/license/bsd-3-clause.txt" "$OUT/lib/mtl/LICENSE-DPDK.txt" 2>/dev/null || true
-echo "MTL ready in $OUT/lib/mtl"
+rm -rf "$OUT/mtl-manager"
+mkdir -p "$OUT/mtl-manager"
+install -m 0755 "$WORK/mtl/manager/build-strata/MtlManager" "$OUT/mtl-manager/MtlManager"
+install -m 0644 "$WORK/mtl/manager/build-strata/mtl.xdp.o" "$OUT/mtl-manager/mtl.xdp.o"
+cp "$WORK/mtl/LICENSE" "$OUT/mtl-manager/LICENSE-MTL.txt"
+echo "MTL ready in $OUT/lib/mtl, MTL Manager in $OUT/mtl-manager"

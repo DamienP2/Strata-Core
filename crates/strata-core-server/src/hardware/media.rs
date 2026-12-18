@@ -12,6 +12,11 @@
 //! Garde-fous du côté root : seuls des ports Ethernet sont touchés, jamais celui qui porte la
 //! route par défaut ; seuls les ports que Strata a passés en DPDK sont rendus au noyau ; les
 //! hugepages ne dépassent pas la moitié de la mémoire.
+//!
+//! - **AF_XDP** : MTL passe par MTL Manager (le démon root de MTL, livré avec le Core et copié à
+//!   root par l'installateur), qui charge le programme XDP et lui passe les sockets. Le Core
+//!   démarre `strata-mtl-manager.service` (autorisé par polkit) avant d'ouvrir MTL en AF_XDP, et
+//!   l'arrête dans les autres modes : libmtl s'y relie dès qu'il répond, quel que soit le mode.
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -189,6 +194,129 @@ fn ask(want: &Wanted) -> Result<(), String> {
         Some(o) if o.ok => Ok(()),
         Some(o) => Err(o.error.unwrap_or("the media setup failed".into())),
         None => Err("strata-media gave no outcome".into()),
+    }
+}
+
+// ---------- MTL Manager (AF_XDP) ----------
+
+/// Le service MTL Manager (posé par l'installateur, avec le programme sous
+/// [`MTL_MANAGER_BIN`]). Sans `[Install]` : seul le Core le démarre, en AF_XDP.
+pub const MTL_MANAGER_UNIT: &str = "[Unit]\n\
+Description=Strata: MTL Manager (ST 2110 by AF_XDP)\n\
+\n\
+[Service]\n\
+Type=exec\n\
+ExecStart=/usr/lib/strata/mtl-manager/MtlManager\n\
+# Son programme XDP, et ceux de libxdp (des liens vers le système).\n\
+Environment=LIBXDP_OBJECT_PATH=/usr/lib/strata/mtl-manager/bpf\n\
+# Le dossier du socket (/run/imtl) : à root et au groupe du compte du service seulement.\n\
+Group=strata\n\
+RuntimeDirectory=imtl\n\
+RuntimeDirectoryMode=0750\n\
+Restart=on-failure\n\
+RestartSec=2\n\
+LimitMEMLOCK=infinity\n\
+# Programmes XDP (BPF, bpffs de libxdp), règles et files de la carte (ethtool).\n\
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_IPC_LOCK CAP_SYS_RESOURCE\n\
+NoNewPrivileges=yes\n\
+ProtectSystem=full\n\
+ProtectHome=yes\n\
+PrivateTmp=yes\n";
+
+/// Le programme, copié à root par l'installateur (jamais sous /opt/strata).
+pub const MTL_MANAGER_BIN: &str = "/usr/lib/strata/mtl-manager/MtlManager";
+const MTL_MANAGER_UNIT_FILE: &str = "/etc/systemd/system/strata-mtl-manager.service";
+/// Le socket où libmtl le trouve (`/var/run/imtl/mtl_manager.sock`, /var/run étant /run).
+const MTL_MANAGER_SOCK: &str = "/run/imtl/mtl_manager.sock";
+
+pub const MANAGER_MISSING: &str = "the MTL Manager service is not installed (AF_XDP): update Strata Core, or choose the kernel or DPDK mode";
+pub const MANAGER_NO_START: &str = "the MTL Manager service does not start (AF_XDP): see systemctl status strata-mtl-manager";
+pub const MANAGER_NO_ANSWER: &str = "the MTL Manager service does not answer (AF_XDP): see journalctl -u strata-mtl-manager";
+
+/// Où le chercher (ailleurs pour les essais).
+struct Manager {
+    unit: PathBuf,
+    bin: PathBuf,
+    sock: PathBuf,
+}
+
+impl Manager {
+    fn system() -> Manager {
+        Manager { unit: MTL_MANAGER_UNIT_FILE.into(), bin: MTL_MANAGER_BIN.into(), sock: MTL_MANAGER_SOCK.into() }
+    }
+
+    fn answers(&self) -> bool {
+        std::os::unix::net::UnixStream::connect(&self.sock).is_ok()
+    }
+
+    /// Le fait répondre : `start` lance le service (Some : son erreur), puis on attend son socket.
+    fn up(&self, start: impl FnOnce() -> Option<String>, wait: std::time::Duration) -> Result<(), String> {
+        // Déjà là (lancé par le Core, ou à la main en développement).
+        if self.answers() {
+            return Ok(());
+        }
+        if !self.unit.exists() || !self.bin.exists() {
+            return Err(MANAGER_MISSING.into());
+        }
+        if let Some(e) = start() {
+            tracing::warn!("strata-mtl-manager: {e}");
+            return Err(MANAGER_NO_START.into());
+        }
+        let until = std::time::Instant::now() + wait;
+        while std::time::Instant::now() < until {
+            if self.answers() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Err(MANAGER_NO_ANSWER.into())
+    }
+
+    /// Le nôtre tourne-t-il (son socket là, son service posé) ?
+    fn ours_running(&self) -> bool {
+        self.unit.exists() && self.sock.exists()
+    }
+}
+
+/// Le dernier échec du démarrage, et quand : redemandé 30 s plus tard au plus tôt.
+static MANAGER_FAILED: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+/// Le dernier arrêt demandé : pas plus d'une fois par minute s'il échoue.
+static MANAGER_STOPPED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// AF_XDP : MTL Manager démarré et qui répond, avant d'ouvrir MTL ; Err : pourquoi (en clair).
+pub fn mtl_manager_up() -> Result<(), String> {
+    let mut failed = MANAGER_FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, e)) = failed.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(30) {
+            return Err(e.clone());
+        }
+    }
+    let start = || super::clock::run_for("systemctl", &["start", "strata-mtl-manager"], std::time::Duration::from_secs(20));
+    let r = Manager::system().up(start, std::time::Duration::from_secs(5));
+    match &r {
+        Ok(()) => tracing::info!("MTL Manager answers (AF_XDP)"),
+        Err(e) => tracing::warn!("MTL: {e}"),
+    }
+    *failed = r.as_ref().err().map(|e| (std::time::Instant::now(), e.clone()));
+    r
+}
+
+/// Hors AF_XDP : MTL Manager arrêté s'il tourne, pour que les modes Noyau et DPDK restent tels
+/// quels (libmtl s'y relie dès qu'il répond et lui confie ses cœurs).
+pub fn mtl_manager_down() {
+    let m = Manager::system();
+    if !m.ours_running() {
+        return;
+    }
+    let mut last = MANAGER_STOPPED.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    *MANAGER_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    match super::clock::run_for("systemctl", &["stop", "strata-mtl-manager"], std::time::Duration::from_secs(20)) {
+        None => tracing::info!("MTL Manager stopped (not AF_XDP)"),
+        Some(e) => tracing::warn!("strata-mtl-manager: {e}"),
     }
 }
 
@@ -385,6 +513,53 @@ mod tests {
     fn a_failed_setup_is_asked_again_less_and_less_often() {
         let s = |f| retry_after(f).as_secs();
         assert_eq!((s(1), s(2), s(3), s(6), s(7), s(30)), (30, 60, 120, 960, 1800, 1800));
+    }
+
+    #[test]
+    fn mtl_manager_is_started_then_waited_for() {
+        let dir = std::env::temp_dir().join(format!("strata-mtlm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let m = Manager { unit: dir.join("strata-mtl-manager.service"), bin: dir.join("MtlManager"), sock: dir.join("mtl_manager.sock") };
+        let wait = std::time::Duration::from_millis(300);
+        // Pas posé : le dire, sans rien lancer.
+        assert_eq!(m.up(|| panic!("started"), wait).unwrap_err(), MANAGER_MISSING);
+        std::fs::write(&m.unit, MTL_MANAGER_UNIT).unwrap();
+        assert_eq!(m.up(|| panic!("started"), wait).unwrap_err(), MANAGER_MISSING);
+        std::fs::write(&m.bin, b"").unwrap();
+        assert!(!m.ours_running());
+        // Le service refusé (polkit, unité absente pour systemd).
+        assert_eq!(m.up(|| Some("exit status 5".into()), wait).unwrap_err(), MANAGER_NO_START);
+        // Démarré, mais son socket ne répond pas.
+        assert_eq!(m.up(|| None, wait).unwrap_err(), MANAGER_NO_ANSWER);
+        // Démarré : son socket répond.
+        let sock = m.sock.clone();
+        let r = m.up(
+            move || {
+                let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+                std::thread::spawn(move || drop(l.accept()));
+                None
+            },
+            wait,
+        );
+        assert!(r.is_ok() && m.ours_running());
+        // Déjà là : rien de relancé.
+        std::fs::remove_file(&m.sock).unwrap();
+        let _l = std::os::unix::net::UnixListener::bind(&m.sock).unwrap();
+        assert!(m.up(|| panic!("started again"), wait).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mtl_manager_unit_runs_only_when_asked() {
+        let u = MTL_MANAGER_UNIT;
+        // Jamais au démarrage du serveur : seul le Core le démarre (AF_XDP).
+        assert!(!u.contains("[Install]") && !u.contains("WantedBy"));
+        assert!(u.contains(&format!("ExecStart={MTL_MANAGER_BIN}\n")) && MTL_MANAGER_BIN.starts_with("/usr/lib/strata/"));
+        // Le socket au seul compte du service (et root).
+        assert!(u.contains("Group=strata\n") && u.contains("RuntimeDirectory=imtl\n") && u.contains("RuntimeDirectoryMode=0750\n"));
+        assert!(u.contains("LIBXDP_OBJECT_PATH=/usr/lib/strata/mtl-manager/bpf\n"));
+        assert!(u.contains("CAP_BPF") && u.contains("CAP_NET_ADMIN"));
     }
 
     #[test]

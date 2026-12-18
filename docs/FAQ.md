@@ -237,6 +237,23 @@ canaux (`ethtool -l <port>`). *Réseau › ST 2110* montre, par port, les files 
 combien de flux complets tiennent encore. Un flux ajouté au-delà le dit (redémarrer le Core pour
 ouvrir plus de files) ; si c'est la carte qui n'en donne pas plus, la page le dit aussi.
 
+## ST 2110 en AF_XDP : « MTL Manager »
+
+En AF_XDP, MTL passe par MTL Manager, son démon root : il charge le programme XDP sur les ports
+média et passe les sockets au Core. Il est livré avec le Core (`/usr/lib/strata/mtl-manager/`,
+service `strata-mtl-manager`), et le Core le démarre avant d'ouvrir MTL ; dans les modes Noyau et
+DPDK, il l'arrête (sinon MTL s'y relierait et lui confierait ses cœurs).
+
+| Message | Que faire |
+|---|---|
+| *Le service MTL Manager n'est pas installé* | Mettre à jour le Core (Réglages › Mises à jour : les fichiers du système suivent), ou relancer l'installateur (`--update`) |
+| *ne démarre pas* | `systemctl status strata-mtl-manager` ; `journalctl -u strata-mtl-manager` |
+| *ne répond pas* | `journalctl -u strata-mtl-manager` ; `ls -l /run/imtl` (dossier `root:strata`, 0750) |
+| *AF_XDP : voir journalctl -u strata-mtl-manager* | MTL Manager tourne mais a refusé le port (programme XDP, files de la carte) : son journal le dit ; puis redémarrer le Core |
+
+`sudo xdp-loader status` (paquet `xdp-tools`) montre `mtl_dp_filter` et `xsk_def_prog` sur chaque
+port média tenu en AF_XDP.
+
 ## Machine virtuelle : AVX2 absent
 
 Avec le type de processeur par défaut de Proxmox (« kvm64 »), la VM ne voit ni AVX2 ni AVX-512.

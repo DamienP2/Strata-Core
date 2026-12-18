@@ -38,6 +38,8 @@ enum Cmd {
     ChronyMain,
     /// Le service strata-media (posé par l'installateur).
     MediaUnit,
+    /// Le service strata-mtl-manager, MTL Manager pour le ST 2110 en AF_XDP (posé par l'installateur).
+    MtlManagerUnit,
     /// Essaie de charger une bibliothèque native (mxl, mtl) : le Core le fait dans un processus à
     /// part avant de la charger.
     #[command(hide = true)]
@@ -107,6 +109,10 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::MediaUnit) => {
             print!("{}", strata_core_server::hardware::media::UNIT);
+            Ok(())
+        }
+        Some(Cmd::MtlManagerUnit) => {
+            print!("{}", strata_core_server::hardware::media::MTL_MANAGER_UNIT);
             Ok(())
         }
         Some(Cmd::LibProbe { lib }) => strata_core_server::lib_probe(&lib),

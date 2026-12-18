@@ -78,8 +78,9 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `/opt/strata/lib` | MXL (`libmxl.so`), et sous `mtl/` Intel Media Transport Library avec DPDK (ST 2110) |
 | `strata-media.service` | en root, au démarrage et quand le Core le demande : réserve les hugepages et passe les ports média en DPDK (`/etc/strata/media.json`), seulement si le Core tient le ST 2110 |
 | `strata-sysupdate.service` | en root, quand le Core le demande (Réglages › Mises à jour › Système) : rafraîchit les listes d'apt, ou met à jour ensemble le pilote NVIDIA, ses modules et le noyau (même retenus par `apt-mark hold`, retenus de nouveau ensuite), vérifie que le pilote a son module pour le noyau qui démarrera, puis redémarre le serveur ; ou le redémarre seulement ; ou repose les fichiers du système d'une nouvelle version du Core (voir plus bas). Le Core ne dépose que l'une de ces demandes (`/etc/strata/sysupdate.json`) ; bilan et journal dans `/var/log/strata-sysupdate.json` et `.log` (`/var/log/strata-sysfiles.json` et `.log` pour les fichiers du système) |
+| `strata-mtl-manager.service`, `/usr/lib/strata/mtl-manager/` | MTL Manager (ST 2110 en AF_XDP) : le démon root de MTL qui charge son programme XDP sur les ports média et passe les sockets AF_XDP au Core (par `/run/imtl/mtl_manager.sock`, au seul groupe `strata`). Pris dans l'archive du Core et copié à root ; jamais démarré avec le serveur : le Core le démarre en AF_XDP et l'arrête dans les autres modes |
 | `/usr/lib/strata/strata-media-setup`, `/usr/lib/strata/system-files.version` | la copie à root du Core que lancent ces services, et la version des fichiers du système posés |
-| `/etc/polkit-1/rules.d/50-strata-core.rules` | le compte `strata` peut relancer chrony, ptp4l, phc2sys, strata-media, strata-net, strata-disks, strata-folders et strata-mounts, et démarrer strata-sysupdate, rien d'autre |
+| `/etc/polkit-1/rules.d/50-strata-core.rules` | le compte `strata` peut relancer chrony, ptp4l, phc2sys, strata-media, strata-mtl-manager, strata-net, strata-disks, strata-folders et strata-mounts, et démarrer strata-sysupdate, rien d'autre |
 | `/etc/sysctl.d/60-strata.conf` | des tampons réseau larges (flux UDP) |
 
 Le service du Core a aussi les droits du ST 2110 par MTL : sockets brutes et AF_XDP
@@ -145,7 +146,12 @@ l'état passe en échec, et l'installateur se relance avec la même archive (`--
 
 - **Noyau** : rien à préparer. Pour quelques flux HD.
 - **AF_XDP** : rien à préparer non plus, bien plus rapide ; le port reste au noyau (son adresse
-  aussi).
+  aussi). Le Core démarre le service `strata-mtl-manager` (MTL Manager, installé avec lui) avant
+  d'ouvrir MTL. À vérifier : `systemctl status strata-mtl-manager` (actif) et
+  `journalctl -u strata-mtl-manager` (« Loaded xdp prog succ » par port) ; `sudo xdp-loader status`
+  (paquet `xdp-tools`) montre `mtl_dp_filter` et `xsk_def_prog` sur les ports média. Un serveur
+  installé avant ce service le reçoit à la mise à jour suivante du Core ; changer de mode demande
+  de redémarrer le Core.
 - **DPDK** : le plus rapide (UHD, nombreux flux). Les ports média quittent le noyau : donnez leur
   adresse dans la page. Il faut l'IOMMU : ajoutez `intel_iommu=on iommu=pt` à
   `GRUB_CMDLINE_LINUX` dans `/etc/default/grub`, puis `sudo update-grub` et redémarrez. Le port qui

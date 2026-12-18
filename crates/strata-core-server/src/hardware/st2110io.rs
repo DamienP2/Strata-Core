@@ -984,6 +984,23 @@ impl Engine {
                 return;
             }
         }
+        // AF_XDP : MTL passe par MTL Manager (root), démarré avant la première ouverture ; dans
+        // les autres modes (ou ST 2110 coupé), il est arrêté. Hors du verrou : son démarrage peut
+        // prendre quelques secondes.
+        match &want {
+            Some(p) if !opened && !p.flows.is_empty() && !OPENED.load(Ordering::Relaxed) && OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).is_none() => {
+                if p.ports.iter().any(|port| port.1 == Pmd::AfXdp) {
+                    if let Err(e) = super::media::mtl_manager_up() {
+                        self.stop(Some(e));
+                        return;
+                    }
+                } else {
+                    super::media::mtl_manager_down();
+                }
+            }
+            None => super::media::mtl_manager_down(),
+            _ => {}
+        }
         let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let Some(plan) = want else {
             if let Some(r) = run.take() {
@@ -1046,11 +1063,12 @@ impl Engine {
             let mtl = match opened {
                 Ok(m) => Arc::new(m),
                 Err(e) => {
-                    // AF_XDP : MTL passe par son gestionnaire (le service MTL Manager).
+                    // AF_XDP : MTL Manager répondait ; son journal dit ce qu'il a refusé (le
+                    // programme XDP, les files de la carte).
                     let xdp = list.iter().any(|p| p.pmd == Pmd::AfXdp);
                     let e = format!(
                         "{e}{}: fix it, then restart Strata Core (MTL starts once per Core run)",
-                        if xdp { "; AF_XDP needs the MTL Manager service running (or choose the kernel or DPDK mode)" } else { "" }
+                        if xdp { "; AF_XDP: see journalctl -u strata-mtl-manager (or choose the kernel or DPDK mode)" } else { "" }
                     );
                     tracing::warn!("MTL: {e}");
                     *OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());

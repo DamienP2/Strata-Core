@@ -62,7 +62,7 @@ ensemble.
 | --- | --- | --- |
 | 4.1 | *Matériel › Réseau* : rôles des ports (média 1, média 2, PTP, gestion) | Les ports E810 avec leur vitesse (25/100G) et leur lien |
 | 4.2 | Flux reçus et envoyés par le Core : **Noyau** | Un flux reçu (2110-20 1080i50 d'un appareil de la régie) : image dans l'aperçu, 0 paquet perdu |
-| 4.3 | Même chose en **AF_XDP**, puis **DPDK** (IOMMU actif, adresses des ports données, redémarrage du Core demandé) | Idem ; en DPDK, les ports média quittent le noyau (`ip link` ne les montre plus), le port de gestion jamais |
+| 4.3 | Même chose en **AF_XDP**, puis **DPDK** (IOMMU actif, adresses des ports données, redémarrage du Core demandé) | Idem ; en AF_XDP, `systemctl status strata-mtl-manager` actif et `journalctl -u strata-mtl-manager` dit « Loaded xdp prog succ » par port ; de retour en Noyau ou DPDK (Core redémarré), le service est arrêté ; en DPDK, les ports média quittent le noyau (`ip link` ne les montre plus), le port de gestion jamais |
 | 4.4 | Flux en 2022-7 (rouge + bleu) ; débrancher le câble rouge, puis le rebrancher et débrancher le bleu | Aucune image perdue ; l'état montre la patte coupée |
 | 4.5 | Flux vidéo envoyé ; `test bars 2110/<flux>` ; le recevoir sur un appareil ou un analyseur | Image juste, cadencement 2110-21 accepté (pas d'erreur de buffer côté récepteur) |
 | 4.6 | Flux de son envoyé (L24 1 ms, 8 canaux) ; `test tone 2110/<flux> --channels 8` | Reçu par un appareil AES67/2110-30 à -21 RMS |

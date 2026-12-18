@@ -114,6 +114,26 @@ pub fn extract_core(archive: &Path, to: &Path) -> Result<(), String> {
     Err("this archive holds no strata-core".into())
 }
 
+/// Le fichier `rel` de l'archive, sous son dossier de tête (`strata-core-x.y.z-linux-x86_64/<rel>`),
+/// copié vers `to` (un fichier neuf) ; false s'il n'y est pas.
+pub fn extract_file(archive: &Path, rel: &Path, to: &Path) -> Result<bool, String> {
+    let f = std::fs::File::open(archive).map_err(|e| format!("cannot open {}: {e}", archive.display()))?;
+    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(f));
+    for e in ar.entries().map_err(|_| "not a .tar.gz archive".to_string())? {
+        let mut e = e.map_err(|_| "the archive is damaged".to_string())?;
+        let p = e.path().map_err(|e| e.to_string())?.to_path_buf();
+        let mut parts = p.components();
+        parts.next();
+        if parts.as_path() == rel && e.header().entry_type().is_file() {
+            let _ = std::fs::remove_file(to);
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+            std::io::copy(&mut e, &mut out).map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Le dossier `rel` sous `base`, créé au besoin et ouvert sans suivre aucun lien : `base` est au
 /// compte du service, qui pourrait y remplacer un dossier par un lien vers /etc. Son chemin sûr
 /// est `/proc/self/fd/<n>` tant que le fichier rendu reste ouvert.
@@ -207,6 +227,8 @@ mod tests {
         std::fs::write(top.join("lib/libmxl.so.1.2.0"), b"mxl").unwrap();
         std::os::unix::fs::symlink("libmxl.so.1.2.0", top.join("lib/libmxl.so")).unwrap();
         std::fs::write(top.join("lib/mtl/dpdk/pmds-26.2/librte_net_ice.so"), b"ice").unwrap();
+        std::fs::create_dir_all(top.join("mtl-manager")).unwrap();
+        std::fs::write(top.join("mtl-manager/MtlManager"), b"manager").unwrap();
         let status = std::process::Command::new("tar")
             .args(["-C", dir.join("pkg").to_str().unwrap(), "-czf", dir.join("core.tar.gz").to_str().unwrap(), "strata-core-9.9.9-linux-x86_64"])
             .status()
@@ -217,6 +239,12 @@ mod tests {
         assert_eq!(std::fs::read_link(out.join("libmxl.so")).unwrap(), std::path::PathBuf::from("libmxl.so.1.2.0"));
         assert_eq!(std::fs::read(out.join("mtl/dpdk/pmds-26.2/librte_net_ice.so")).unwrap(), b"ice");
         assert!(!out.join("strata-core").exists());
+        // MTL Manager hors de lib/ : jamais dans le dossier du compte du service ; pris à part.
+        assert!(!out.join("mtl-manager").exists());
+        assert!(extract_file(&dir.join("core.tar.gz"), Path::new("mtl-manager/MtlManager"), &dir.join("m")).unwrap());
+        assert_eq!(std::fs::read(dir.join("m")).unwrap(), b"manager");
+        assert!(!extract_file(&dir.join("core.tar.gz"), Path::new("mtl-manager/mtl.xdp.o"), &dir.join("x")).unwrap());
+        assert!(!extract_file(&dir.join("core.tar.gz"), Path::new("MtlManager"), &dir.join("x")).unwrap());
         // Un dossier remplacé par un lien (vers /etc…) n'est jamais suivi.
         let elsewhere = dir.join("elsewhere");
         std::fs::create_dir_all(&elsewhere).unwrap();

@@ -405,7 +405,8 @@ fn core_unit() -> String {
 }
 
 const POLKIT_RULE: &str = "// Strata Core : le compte du service relance chrony et ptp4l (Matériel › Horloge), et\n\
-// strata-media (hugepages et ports DPDK du ST 2110), strata-net (adresses IP, Matériel › Réseau),\n\
+// strata-media (hugepages et ports DPDK du ST 2110), strata-mtl-manager (MTL Manager, ST 2110 en\n\
+// AF_XDP), strata-net (adresses IP, Matériel › Réseau),\n\
 // strata-disks (agrandir un volume de données, Ce serveur › Disques), strata-folders (les dossiers\n\
 // des applis sur un volume de données), strata-mounts (monter les serveurs de stockage SMB et NFS) ;\n\
 // et démarre strata-sysupdate (pilote NVIDIA et noyau mis à\n\
@@ -417,7 +418,7 @@ polkit.addRule(function (action, subject) {\n\
     var verb = action.lookup(\"verb\");\n\
     var ok = verb == \"start\" || verb == \"stop\" || verb == \"restart\";\n\
     if (ok && (unit == \"chrony.service\" || unit == \"strata-ptp4l.service\" || unit == \"strata-phc2sys.service\" ||\n\
-        unit == \"strata-media.service\" ||\n\
+        unit == \"strata-media.service\" || unit == \"strata-mtl-manager.service\" ||\n\
         unit == \"strata-net.service\" || unit == \"strata-net-revert.timer\" || unit == \"strata-net-revert.service\" ||\n\
         unit == \"strata-disks.service\" || unit == \"strata-folders.service\" || unit == \"strata-mounts.service\")) return polkit.Result.YES;\n\
     if (verb == \"start\" && unit == \"strata-sysupdate.service\") return polkit.Result.YES;\n\
@@ -611,6 +612,7 @@ fn put_core(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<String, Stri
     ctx.chown(paths::BIN_DIR, true)?;
     // La copie à root vient du fichier essayé dans le dossier privé, pas de /opt/strata/bin.
     put_media_helper(ctx, &new)?;
+    put_mtl_manager(ctx, &archive, &tmp.0)?;
     *ctx.version.lock().unwrap() = Some(shown.clone());
     ctx.log(&format!("Strata Core {shown} → {}", bin.display()));
     Ok(format!("Strata Core {shown}"))
@@ -623,16 +625,56 @@ fn put_media_helper(ctx: &Ctx, bin: &Path) -> Result<(), String> {
     let dir = ctx.p(paths::HELPER_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
-    let dst = ctx.p(paths::MEDIA_HELPER);
+    put_root_copy(ctx, bin, &ctx.p(paths::MEDIA_HELPER), 0o755)
+}
+
+/// Copie `src` (dans un dossier à root seul) à root vers `dst` : posée à côté, puis renommée (un
+/// programme qui tourne garde l'ancienne).
+fn put_root_copy(ctx: &Ctx, src: &Path, dst: &Path, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
     let tmp = dst.with_extension("new");
     let _ = std::fs::remove_file(&tmp);
-    std::fs::copy(bin, &tmp).map_err(|e| format!("cannot copy the Core to {}: {e}", tmp.display()))?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    std::fs::copy(src, &tmp).map_err(|e| format!("cannot copy {} to {}: {e}", src.display(), tmp.display()))?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
     if !ctx.dry() {
         ctx.run("chown", &["root:root", &tmp.display().to_string()])?;
     }
-    std::fs::rename(&tmp, &dst).map_err(|e| format!("cannot replace {}: {e}", dst.display()))?;
+    std::fs::rename(&tmp, dst).map_err(|e| format!("cannot replace {}: {e}", dst.display()))?;
     Ok(())
+}
+
+/// Les programmes XDP de libxdp dont MTL Manager a besoin (le répartiteur, celui des sockets AF_XDP).
+const LIBXDP_PROGS: [&str; 3] = ["xdp-dispatcher.o", "xsk_def_xdp_prog.o", "xsk_def_xdp_prog_5.3.o"];
+
+/// MTL Manager (ST 2110 en AF_XDP) : pris dans l'archive du Core (sortie dans `tmp`, un dossier à
+/// root seul) et posé à root sous /usr/lib/strata/mtl-manager, jamais sous /opt/strata (au
+/// compte du service) : root ne lance pas un programme que ce compte peut remplacer. Son programme
+/// XDP dans `bpf/`, avec des liens vers ceux de libxdp (son service lui donne ce dossier). Un
+/// manager qui tourne garde l'ancien jusqu'à son prochain démarrage (par le Core). Une archive sans
+/// lui (ancienne, de développement) : rien de posé (false), le Core dira qu'il manque en AF_XDP.
+fn put_mtl_manager(ctx: &Ctx, archive: &Path, tmp: &Path) -> Result<bool, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let (bin, xdp) = (tmp.join("MtlManager"), tmp.join("mtl.xdp.o"));
+    if !release::extract_file(archive, Path::new("mtl-manager/MtlManager"), &bin)? || !release::extract_file(archive, Path::new("mtl-manager/mtl.xdp.o"), &xdp)?
+    {
+        ctx.log("this archive holds no MTL Manager (ST 2110 by AF_XDP)");
+        return Ok(false);
+    }
+    let dir = ctx.p(paths::MTL_MANAGER_DIR);
+    let bpf = dir.join("bpf");
+    std::fs::create_dir_all(&bpf).map_err(|e| format!("cannot create {}: {e}", bpf.display()))?;
+    for d in [&dir, &bpf] {
+        let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755));
+    }
+    put_root_copy(ctx, &bin, &dir.join("MtlManager"), 0o755)?;
+    put_root_copy(ctx, &xdp, &bpf.join("mtl.xdp.o"), 0o644)?;
+    for name in LIBXDP_PROGS {
+        let link = bpf.join(name);
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(format!("{}/{name}", paths::LIBXDP_OBJECTS), &link).map_err(|e| format!("cannot link {}: {e}", link.display()))?;
+    }
+    ctx.log(&format!("MTL Manager → {}", dir.display()));
+    Ok(true)
 }
 
 fn service_user(ctx: &Ctx) -> Result<String, String> {
@@ -684,6 +726,12 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
             // Une installation d'avant la copie à root : la mise à jour la pose.
             ctx.log(&format!("{} is missing: run the update to set up ST 2110 (DPDK, hugepages)", paths::MEDIA_HELPER));
         }
+    }
+    // MTL Manager (ST 2110 en AF_XDP) : jamais activé, le Core le démarre en AF_XDP seulement
+    // (un Core plus ancien n'a pas ce service).
+    let mtl_manager = ctx.core_plain(&["mtl-manager-unit"]).unwrap_or_default();
+    if !mtl_manager.trim().is_empty() {
+        ctx.write(paths::MTL_MANAGER_UNIT, &mtl_manager, 0o644)?;
     }
     // Les adresses IP des interfaces (un Core plus ancien n'a pas ce service).
     let net = ctx.core_plain(&["net-unit"]).unwrap_or_default();
@@ -798,7 +846,7 @@ fn release_system_files(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<
     }
     *ctx.units_from.lock().unwrap() = Some(new.clone());
     *ctx.version.lock().unwrap() = Some(version.clone());
-    let r = put_media_helper(ctx, &new).and_then(|_| system_files(ctx));
+    let r = put_media_helper(ctx, &new).and_then(|_| put_mtl_manager(ctx, &archive, &tmp.0)).and_then(|_| system_files(ctx));
     *ctx.units_from.lock().unwrap() = None;
     ctx.log(&format!("system files of Strata Core {version}"));
     r.map(|m| format!("{version} : {m}"))
@@ -1214,6 +1262,10 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     }
                     let _ = ctx.run("systemctl", &["disable", "--now", "strata-media"]);
                 }
+                // Ses programmes XDP retirés des ports (AF_XDP).
+                if ctx.p(paths::MTL_MANAGER_UNIT).exists() {
+                    let _ = ctx.run("systemctl", &["stop", "strata-mtl-manager"]);
+                }
                 // Un retour arrière des adresses IP en attente : il lancerait la copie retirée.
                 let _ = ctx.run("systemctl", &["stop", "strata-net-revert.timer"]);
                 let _ = ctx.run("systemctl", &["disable", "--now", "strata-net"]);
@@ -1233,6 +1285,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     paths::PTP_UNIT,
                     paths::PHC2SYS_UNIT,
                     paths::MEDIA_UNIT,
+                    paths::MTL_MANAGER_UNIT,
                     paths::NET_UNIT,
                     paths::DISKS_UNIT,
                     paths::FOLDERS_UNIT,
@@ -1435,11 +1488,13 @@ mod tests {
         assert!(rule.contains("verb == \"start\" && unit == \"strata-sysupdate.service\""));
         // Les autres services, absents de ce faux Core, ne sont pas posés.
         assert!(!ctx.p(paths::DISKS_UNIT).exists());
+        ctx.write(paths::MTL_MANAGER_UNIT, "[Service]\n", 0o644).unwrap();
         let plan = Plan { action: Action::Uninstall { purge: false }, ..Plan::default() };
         for s in steps(&plan) {
             (s.run)(&ctx, &|_| {}).unwrap();
         }
         assert!(!ctx.p(paths::SYSUPDATE_UNIT).exists() && !ctx.p(paths::POLKIT).exists());
+        assert!(!ctx.p(paths::MTL_MANAGER_UNIT).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1449,10 +1504,14 @@ mod tests {
         let top = dir.join(format!("pkg/strata-core-{v}-linux-x86_64"));
         std::fs::create_dir_all(&top).unwrap();
         let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'strata-core {v}' ;;\nsysupdate-unit) printf '[Service]\\nExecStart=/usr/lib/strata/strata-media-setup sysupdate-setup\\n' ;;\nesac\nexit 0\n"
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'strata-core {v}' ;;\nsysupdate-unit) printf '[Service]\\nExecStart=/usr/lib/strata/strata-media-setup sysupdate-setup\\n' ;;\nmtl-manager-unit) printf '[Service]\\nExecStart=/usr/lib/strata/mtl-manager/MtlManager\\n' ;;\nesac\nexit 0\n"
         );
         std::fs::write(top.join("strata-core"), script).unwrap();
         std::fs::set_permissions(top.join("strata-core"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        // MTL Manager, hors de lib/.
+        std::fs::create_dir_all(top.join("mtl-manager")).unwrap();
+        std::fs::write(top.join("mtl-manager/MtlManager"), format!("manager {v}")).unwrap();
+        std::fs::write(top.join("mtl-manager/mtl.xdp.o"), b"xdp").unwrap();
         let archive = dir.join(format!("core-{v}.tar.gz"));
         let ok = Command::new("tar")
             .args(["-C", dir.join("pkg").to_str().unwrap(), "-czf", archive.to_str().unwrap(), &format!("strata-core-{v}-linux-x86_64")])
@@ -1488,6 +1547,17 @@ mod tests {
         assert!(unit.contains("sysupdate-setup") && !unit.contains("evil"), "{unit}");
         assert_eq!(std::fs::read_to_string(ctx.p(paths::SYSFILES_VERSION)).unwrap(), "9.9.9\n");
         assert!(std::fs::read_to_string(ctx.p(paths::MEDIA_HELPER)).unwrap().contains("strata-core 9.9.9"));
+        // MTL Manager : à root, de l'archive vérifiée ; son service posé mais jamais activé.
+        let mtlm = ctx.p(paths::MTL_MANAGER_DIR);
+        assert_eq!(std::fs::read_to_string(mtlm.join("MtlManager")).unwrap(), "manager 9.9.9");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(mtlm.join("MtlManager")).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        assert_eq!(std::fs::read(mtlm.join("bpf/mtl.xdp.o")).unwrap(), b"xdp");
+        assert_eq!(std::fs::read_link(mtlm.join("bpf/xdp-dispatcher.o")).unwrap(), PathBuf::from("/usr/lib/x86_64-linux-gnu/bpf/xdp-dispatcher.o"));
+        assert!(std::fs::read_to_string(ctx.p(paths::MTL_MANAGER_UNIT)).unwrap().contains("ExecStart=/usr/lib/strata/mtl-manager/MtlManager"));
+        assert!(std::fs::read_to_string(ctx.p(paths::POLKIT)).unwrap().contains("unit == \"strata-mtl-manager.service\""));
         // Le Core en place n'est pas touché ; le dossier privé est effacé.
         assert_eq!(std::fs::read_to_string(&bin).unwrap(), decoy);
         let left: Vec<_> =
@@ -1504,8 +1574,10 @@ mod tests {
         let older = fake_core_archive(&root.join("src"), "9.8.0");
         assert!(run("9.8.0", &older).unwrap_err().contains("older"));
         assert_eq!(std::fs::read_to_string(ctx.p(paths::SYSFILES_VERSION)).unwrap(), "9.9.9\n");
-        // La même version, de nouveau : permis.
+        // La même version, de nouveau : permis (les liens reposés).
         run("9.9.9", &archive).unwrap();
+        assert!(std::fs::symlink_metadata(ctx.p(paths::MTL_MANAGER_DIR)).unwrap().is_dir());
+        assert_eq!(std::fs::read_dir(ctx.p(paths::MTL_MANAGER_DIR).join("bpf")).unwrap().count(), 4);
         let _ = std::fs::remove_dir_all(&root);
     }
 

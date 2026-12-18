@@ -20,6 +20,13 @@ pub const HELPER_DIR: &str = "/usr/lib/strata";
 pub const MEDIA_HELPER: &str = "/usr/lib/strata/strata-media-setup";
 /// Hugepages et ports DPDK pour le ST 2110 (en root, relancé par le Core).
 pub const MEDIA_UNIT: &str = "/etc/systemd/system/strata-media.service";
+/// MTL Manager, pour le ST 2110 en AF_XDP (en root, démarré et arrêté par le Core) : son
+/// programme et son programme XDP, à root (pris dans l'archive du Core, jamais sous /opt/strata).
+pub const MTL_MANAGER_UNIT: &str = "/etc/systemd/system/strata-mtl-manager.service";
+pub const MTL_MANAGER_DIR: &str = "/usr/lib/strata/mtl-manager";
+/// Les programmes XDP de libxdp (paquet libxdp1), que MTL Manager trouve par des liens dans son
+/// dossier `bpf/` (le service le lui donne : il ne cherche alors que là).
+pub const LIBXDP_OBJECTS: &str = "/usr/lib/x86_64-linux-gnu/bpf";
 /// Les adresses IP des interfaces (en root, relancé par le Core).
 pub const NET_UNIT: &str = "/etc/systemd/system/strata-net.service";
 /// Agrandir un volume de données (en root, relancé par le Core : Ce serveur › Disques).
