@@ -247,6 +247,73 @@ pub fn lib_probe(lib: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Ouvre MXL sur le domaine du serveur, préparé d'abord : `options.json` y règle l'historique des
+/// flux à 500 ms (`strata_mxl::HISTORY_MS`), ce qu'il faut à la synchro d'image des sorties à
+/// 25 et 30 images/s. Les flux créés avant gardent leur taille : ceux qui n'ont plus d'écrivain
+/// sont effacés (ils seront recréés à la bonne), les autres le seront à la relance de leur
+/// écrivain.
+fn open_mxl_domain() -> Result<strata_mxl::Mxl, String> {
+    let domain = strata_mxl::domain();
+    let prepared = strata_mxl::prepare_domain(&domain);
+    if let Err(e) = &prepared {
+        tracing::warn!("MXL: {e}; the flows keep the history already set for this domain");
+    }
+    let mxl = strata_mxl::Mxl::open()?;
+    if prepared.is_ok_and(|p| p.changed) {
+        mxl.collect();
+        tracing::info!(
+            "MXL: flow history set to {} ms in {}/options.json; the flows left without a writer were removed",
+            mxl.history_ns() / 1_000_000,
+            domain.display()
+        );
+    }
+    let ms = mxl.history_ns() / 1_000_000;
+    if ms < strata_mxl::HISTORY_MS {
+        tracing::warn!(
+            "MXL: the flows of {} keep {ms} ms only; the outputs at 25 and 30 pictures a second need {} ms to stay fluid",
+            domain.display(),
+            strata_mxl::HISTORY_MS
+        );
+    }
+    if let Some((total, free)) = space_of(&domain) {
+        if let Some(w) = shm_warning(total, free, mxl.history_ns()) {
+            tracing::warn!("MXL: {} ({}): {w}", domain.display(), "shared memory");
+        }
+    }
+    Ok(mxl)
+}
+
+/// La taille et la place libre (octets) du système de fichiers de `path`.
+fn space_of(path: &std::path::Path) -> Option<(u64, u64)> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    // SAFETY : `st` est rempli par statvfs ; le chemin est une chaîne C valide.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some((st.f_blocks as u64 * st.f_frsize as u64, st.f_bavail as u64 * st.f_frsize as u64))
+}
+
+/// La mémoire partagée trop petite pour l'historique des flux : ce qu'il faut dire. Un flux
+/// 1080p50 en v210 pèse 11 Mo par image (25 images en 500 ms : 138 Mo), un 2160p50 quatre fois
+/// plus ; en dessous de huit flux 1080p50 de place (ou de deux, libres), les flux finiront par ne
+/// plus s'ouvrir.
+fn shm_warning(total: u64, free: u64, history_ns: u64) -> Option<String> {
+    // Un flux 1080p50 : 5120 octets par ligne × 1080 lignes × 50 images/s × l'historique.
+    let flow = 5120u64 * 1080 * 50 * history_ns / 1_000_000_000;
+    let mb = |b: u64| b / 1_000_000;
+    (total < 8 * flow || free < 2 * flow).then(|| {
+        format!(
+            "{} MB in all, {} MB free; each flow keeps {} ms of pictures ({} MB in 1080p50, {} MB in 2160p50): enlarge /dev/shm (tmpfs size=) or flows will fail to open",
+            mb(total),
+            mb(free),
+            history_ns / 1_000_000,
+            mb(flow),
+            mb(4 * flow)
+        )
+    })
+}
+
 /// MXL : les entrées deviennent des flux MXL que les applis lisent (sinon, le partage
 /// `strata-share`).
 async fn open_mxl(s: &Shared) {
@@ -260,7 +327,7 @@ async fn open_mxl(s: &Shared) {
         return;
     }
     let r = match tokio::task::spawn_blocking(|| probe("mxl")).await.unwrap_or_else(|e| Err(e.to_string())) {
-        Ok(()) => tokio::task::spawn_blocking(strata_mxl::Mxl::open).await.unwrap_or_else(|e| Err(e.to_string())),
+        Ok(()) => tokio::task::spawn_blocking(open_mxl_domain).await.unwrap_or_else(|e| Err(e.to_string())),
         Err(e) => Err(e),
     };
     match &r {
@@ -442,4 +509,22 @@ async fn stop(s: Shared) {
         clean_stop();
         std::process::exit(if restart { RESTART_EXIT } else { 1 });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_shared_memory_is_said() {
+        let gb = 1_000_000_000u64;
+        // 500 ms : 138 Mo par flux 1080p50. 64 Go dont 60 libres : rien à dire.
+        assert_eq!(shm_warning(64 * gb, 60 * gb, 500_000_000), None);
+        // 512 Mo en tout (un conteneur) : dit, avec les chiffres.
+        let w = shm_warning(gb / 2, gb / 2, 500_000_000).unwrap();
+        assert!(w.contains("500 MB in all") && w.contains("138 MB in 1080p50") && w.contains("552 MB in 2160p50"), "{w}");
+        // Assez grand, mais presque plein.
+        assert!(shm_warning(16 * gb, gb / 10, 500_000_000).is_some());
+        assert!(space_of(&std::env::temp_dir()).is_some_and(|(total, free)| total >= free && total > 0));
+    }
 }

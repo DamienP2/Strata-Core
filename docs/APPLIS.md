@@ -627,8 +627,29 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
 - **Latence de lecture des sorties** : le Core lit ce que l'appli écrit pour une sortie (SDI,
   NDI, ST 2110, flux réseau) trois images derrière l'image en cours, la même pour toutes : l'image
   N peut être écrite dans le grain N jusqu'à deux images en retard sans être répétée. Un grain
-  resté vide fait répéter l'image d'avant ; la latence ne change pas (sauf une source plus en
-  retard encore : elle monte d'une image, et y reste).
+  resté vide fait répéter l'image d'avant ; la latence ne change pas. Une source plus en retard
+  encore la fait monter d'une image (200 ms au plus) ; elle redescend, une image sautée par
+  cran, quand la source est de nouveau à l'heure depuis dix secondes.
+- **L'historique des flux : 500 ms.** MXL garde de chaque flux un anneau d'images ; le Core règle
+  sa profondeur à 500 ms (200 par défaut dans MXL) en écrivant `options.json` à la racine du
+  domaine avant d'ouvrir MXL : `{"urn:x-mxl:option:history_duration/v1.0": 500000000}`. La
+  latence ne change pas ; c'est ce qui laisse la lecture « trois images derrière, deux de recul »
+  tenir dans l'anneau à 25 et 30 images/s (11 images lisibles en 25p, 12 en 1080i50, 24 en
+  1080p50 ; 4 avec 200 ms). Ce qu'une appli doit en retenir :
+  - elle n'écrit **jamais** `options.json` ; sa `libmxl` le lit en ouvrant le domaine, et crée
+    ses flux à cette taille. Un flux garde la taille de sa création : au premier démarrage du
+    Core après ce réglage, les flux sans écrivain sont effacés, et une appli restée en marche
+    recrée les siens à sa relance ;
+  - la mémoire par flux (`/dev/shm`) : 69 Mo en 1080i50, 138 Mo en 1080p50, 553 Mo en 2160p50 ;
+    le son : une seconde allouée, 500 ms lisibles derrière la tête ;
+  - un lecteur ne suppose ni 200 ni 500 ms : la taille de l'anneau se lit dans le flux
+    (`grainCount` de `mxlFlowConfigInfo`, `VideoReader::ring_grains`), le plus vieux grain lisible
+    est `tête − grainCount + 2` ;
+  - un écrivain pose l'image N dans le grain N, à son heure (`write_*_at`, `strata_mxl::sync::place`) : jamais en
+    avance sur l'instant, deux images de retard au plus. « Le grain de maintenant » est celui dont
+    la période contient l'instant (index arrondi en dessous, `strata_mxl::grain_at`) ;
+    `mxlGetCurrentIndex` arrondit au plus proche, une demi-période plus tôt.
+  `STRATA_MXL_HISTORY_MS` (200 à 2000) change la valeur pour un essai.
 - **Calage image/son (ST 2110)** : l'image et le son restent calés comme l'appli les a écrits
   dans MXL (son posé à l'instant de l'image, `last_frame_audio_index`). À l'envoi, chaque image
   et chaque bloc de son porte comme horodatage RTP son instant dans MXL plus une avance fixe, la

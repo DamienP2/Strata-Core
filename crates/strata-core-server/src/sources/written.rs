@@ -81,6 +81,8 @@ impl Count {
             match avail(p) {
                 Avail::Ready => self.frames += 1,
                 Avail::Missing => self.missing += 1,
+                // Déjà écrasée (ce regard a trop tardé) : ni vue ni manquante.
+                Avail::TooOld => {}
                 Avail::NotYet => break,
             }
             p += step;

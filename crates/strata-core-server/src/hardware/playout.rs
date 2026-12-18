@@ -571,7 +571,12 @@ mod tests {
     fn a_fill_and_its_key_send_the_same_picture() {
         use strata_mxl::sync::Avail;
         let p = Duration::from_millis(40);
-        let at = |now: u64| move |s: &mut strata_mxl::FrameSync| s.decide(now, now, 1, 25.0, |i| if i <= now { Avail::Ready } else { Avail::NotYet });
+        let at = |now: u64| {
+            move |s: &mut strata_mxl::FrameSync| {
+                let w = strata_mxl::sync::Window { now, head: now, oldest: None, step: 1, rate: 25.0 };
+                s.decide(w, |i| if i <= now { Avail::Ready } else { Avail::NotYet })
+            }
+        };
         // Le premier réveillé choisit (trois images derrière maintenant) ; l'autre prend la même.
         assert_eq!(pair_grain("t/1", p, at(100)).0.map(|g| g.first), Some(97));
         assert_eq!(pair_grain("t/1", p, at(101)).0.map(|g| g.first), Some(97));

@@ -372,6 +372,9 @@ fn core_unit() -> String {
          SupplementaryGroups=video render\n\
          # Le dossier partagé des images (MXL) au compte du service, même créé par root (sudo).\n\
          ExecStartPre=+/usr/bin/install -d -o {user} -g {user} -m 0755 /dev/shm/mxl\n\
+         # L'historique des flux MXL : 500 ms (au lieu de 200), pour toute instance ouverte sur le\n\
+         # domaine. Le Core le réécrit lui-même à son démarrage (strata_mxl::HISTORY_MS).\n\
+         ExecStartPre=+/bin/sh -c \"test -s /dev/shm/mxl/options.json || echo '{{\\\"urn:x-mxl:option:history_duration/v1.0\\\": 500000000}}' > /dev/shm/mxl/options.json\"\n\
          ExecStartPre=+/usr/bin/chown -R {user}:{user} /dev/shm/mxl\n\
          ExecStart={bin} run --bind 0.0.0.0:{port} --data-dir {data}\n\
          Restart=always\n\
@@ -1572,5 +1575,7 @@ mod tests {
         p.action = Action::Uninstall { purge: false };
         assert_eq!(steps(&p).last().map(|s| s.label.clone()).as_deref(), Some("Données"));
         assert!(core_unit().contains("ExecStart=/opt/strata/bin/strata-core run --bind 0.0.0.0:80 --data-dir /var/lib/strata-core"));
+        // L'historique MXL : la ligne que systemd lit (guillemets échappés), 500 ms.
+        assert!(core_unit().contains(r#"echo '{\"urn:x-mxl:option:history_duration/v1.0\": 500000000}' > /dev/shm/mxl/options.json""#));
     }
 }
