@@ -8,7 +8,7 @@
 // Les vraies pages, sur un faux serveur (core-mock.ts) : la liste discrète en haut change la situation.
 // Construite par docs/maquettes/build-st2110.mjs en un seul fichier : docs/maquettes/st2110.html.
 import { APPS, clone, noteAt, picture, serve, useMockPath } from './core-mock';
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { Fragment, StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, Network as NetIcon, Settings2 } from 'lucide-react';
 import '@strata/ui/styles.css';
@@ -662,11 +662,11 @@ function App() {
   };
   return (
     <Shell flow="st2110" worlds={WORLDS} world={w} onWorld={pick}>
-      <div key={`${w}/${tab}`} style={{ display: 'contents' }}>
+      <Fragment key={`${w}/${tab}`}>
         {tab === 'receivers' && <St2110Page only="input" />}
         {tab === 'senders' && <St2110Page only="output" />}
         {tab === 'reglages' && <Reglages />}
-      </div>
+      </Fragment>
     </Shell>
   );
 }

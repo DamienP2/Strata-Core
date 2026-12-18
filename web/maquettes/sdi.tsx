@@ -6,7 +6,7 @@
 // Les vraies pages, sur un faux serveur (core-mock.ts) : la liste discrète en haut change la situation.
 // Construite par docs/maquettes/build-sdi.mjs en un seul fichier : docs/maquettes/sdi.html.
 import { APPS, clone, noteAt, picture, serve, useMockPath } from './core-mock';
-import { StrictMode, useEffect, useState } from 'react';
+import { Fragment, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, CheckCircle2, Info, MonitorUp, TriangleAlert, XCircle } from 'lucide-react';
 import '@strata/ui/styles.css';
@@ -14,13 +14,14 @@ import '../src/core.css';
 import { t } from '@strata/ui';
 import { usePendingStore } from '../src/changes/store';
 import { usePoll } from '../src/poll';
+import { recall, remember } from '../src/remember';
 import { Bento, Tile } from '../src/settings/Bento';
 import { FLOW_KINDS, FlowHead } from '../src/settings/FlowHead';
 import { SdiPage } from '../src/settings/hardware/Hardware';
 import { sdiCounts, type OutputStatus } from '../src/settings/hardware/Inputs';
 import { State } from '../src/settings/hardware/bits';
 import { useHardware } from '../src/settings/hardware/common';
-import { loadHw, type Card, type DetectedCard, type HwConfig, type Model } from '../src/settings/hardware/store';
+import { cardOf, loadHw, type Card, type DetectedCard, type HwConfig, type Model } from '../src/settings/hardware/store';
 import { Shell } from './core-shell';
 
 // L'onglet de plus, après In et Out.
@@ -230,11 +231,15 @@ function CheckList({ checks }: { checks: Check[] }) {
 // ---------- L'onglet Réglages ----------
 function Reglages() {
   const hw = useHardware();
+  // La carte montrée : celle que les cartes de Matériel › Cartes SDI retrouvent (`sdi.card`).
+  const [cur, setCur] = useState(() => recall('sdi.card', ''));
   const clock = usePoll<{ checks: Check[] }>('/api/hardware/clock', 2000);
   const outs = usePoll<{ outputs: OutputStatus[] }>('/api/hardware/outputs', 2000);
   if (!hw) return null;
   const [snap, draft] = hw;
   const counts = sdiCounts(snap.config, snap.decklink.cards.map((c) => c.id));
+  const cards = snap.decklink.cards;
+  const shown = cards.some((c) => c.id === cur) ? cur : cards[0]?.id;
   const refChecks = (clock?.checks ?? []).filter((x) => x.code.startsWith('ref'));
   const worst = refChecks.some((c) => c.level === 'bad') ? 'bad' : refChecks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
   const slipped = (outs?.outputs ?? []).filter((o) => o.playout?.repeats || o.playout?.drops);
@@ -245,7 +250,7 @@ function Reglages() {
   return (
     <>
       <FlowHead kind="sdi" tab="reglages" counts={counts} />
-      <div className="mq-cards">
+      <div className="mq-cards" key={shown}>
         <SdiPage only="cards" />
       </div>
       <Bento>
@@ -278,6 +283,30 @@ function Reglages() {
           </Tile>
         )}
       </Bento>
+      {cards.length > 0 && (
+        <nav className="core-bottom-tabs" aria-label={t('SDI cards')}>
+          {cards.map((c) => {
+            const k = cardOf(draft, c);
+            const warn = k.genlock && c.hasReference && c.referenceLocked === false;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={shown === c.id ? 'on' : undefined}
+                aria-pressed={shown === c.id}
+                onClick={() => {
+                  remember('sdi.card', c.id);
+                  setCur(c.id);
+                }}
+              >
+                {warn && <span className="st-dot warn" />}
+                {k.name || c.modelName}
+                <small>{c.connectors}</small>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </>
   );
 }
@@ -303,11 +332,11 @@ function App() {
   };
   return (
     <Shell flow="sdi" worlds={WORLDS} world={w} onWorld={pick}>
-      <div key={`${w}/${tab}`} style={{ display: 'contents' }}>
+      <Fragment key={`${w}/${tab}`}>
         {tab === 'in' && <SdiPage only="inputs" />}
         {tab === 'out' && <SdiPage only="outputs" />}
         {tab === 'reglages' && <Reglages />}
-      </div>
+      </Fragment>
     </Shell>
   );
 }

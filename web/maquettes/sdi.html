@@ -8,9 +8,9 @@
       /* Ce que la maquette ajoute au CSS du Core : le choix de la situation montrée. */
       .mq-sc { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; color: var(--text-3); }
       .mq-sc .st-dd-btn { min-height: 28px; padding: 3px 10px; font-size: 12.5px; color: var(--text-2); }
-      /* Les cartes de Matériel › Cartes SDI, sous l'en-tête de Flux › SDI : sans leur propre en-tête. */
+      /* Les cartes de Matériel › Cartes SDI, sous l'en-tête de Flux › SDI : sans leur propre en-tête ni leurs onglets (en bas). */
       .mq-cards { display: contents; }
-      .mq-cards > .core-apphead { display: none; }
+      .mq-cards > .core-apphead, .mq-cards > .core-ptabs { display: none; }
     </style>
   </head>
   <body>
