@@ -1,32 +1,29 @@
-// Maquette : le routage source → destination, fait seulement dans Flux › Gestion des flux.
-// - Un seul menu de source (`SourceSelect`), partout le même : les sources par type (2110, SDI, NDI,
-//   IP, Mires, Plugins), chacune avec son logo, son nom, sa pastille (en marche / absente) et, discret,
-//   le nombre de destinations qui la reçoivent ; « — » : aucune ; une recherche quand la liste est
-//   longue. La source d'une destination n'est montrée que par ce menu : plus de pastille avec croix.
-// - Sorties : chaque sortie du serveur a son menu de source (les canaux des plugins y sont des sources).
-// - Plugins : chaque entrée d'un plugin a son menu de source.
-// - Entrées : qui les reçoit, en lecture (un clic mène à la ligne) ; « + » l'envoie vers une
-//   destination, prise ou non.
-// - Remplacer la source d'une destination déjà alimentée le demande d'abord.
-// - La fenêtre d'un flux et les réglages d'un plugin ne montrent plus que la source, en lecture,
-//   qui mène à Gestion des flux.
-// Rien ne part avant « Enregistrer » en haut. Faite avec les vrais composants et le vrai CSS du Core ;
-// données fausses, sans serveur. Construite par docs/maquettes/build-routage.mjs : docs/maquettes/routage.html.
+// Maquette : le routage source → destination, fait seulement dans Flux › Gestion des flux. Le design
+// et la structure de la page ne changent pas (Entrées / Sorties, onglets du bas par type, mêmes
+// tableaux) ; seulement :
+// - la cellule Utilisation d'une sortie est le menu de source (celui d'Outputs.tsx, enrichi du logo,
+//   de la pastille et du nombre de destinations de chaque source) ; « — » la retire ; plus de croix ;
+// - les entrées des plugins sont des sorties comme les autres (onglet du bas « Plugins ») ;
+// - Entrées : plus de croix ; « + » envoie aussi vers une destination prise ;
+// - remplacer une source le demande d'abord (confirmDialog) ;
+// - la fenêtre d'un flux et l'onglet Flux d'un plugin montrent la source en lecture, un lien.
+// Rien ne part avant « Enregistrer » en haut. Vrais composants et vrai CSS du Core ; données
+// fausses, sans serveur. Construite par docs/maquettes/build-routage.mjs : docs/maquettes/routage.html.
 import { Fragment, StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
   Archive, ArrowLeftRight, ArrowRight, ArrowUpRight, BellRing, BrainCircuit, Check, ChevronDown, ChevronRight, CircleHelp, Clapperboard, Clock, CloudDownload, EthernetPort, FileCog, FlaskConical,
   Gauge, Globe, Gpu as GpuIcon, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, MonitorPlay, MonitorUp, Moon, Network, Newspaper, Plus, RotateCcw, Save, ScrollText, Search,
-  Server as ServersIcon, ServerCog, Settings as SettingsIcon, Share2, Sun, ToggleRight, Users, X,
+  Server as ServersIcon, ServerCog, Settings as SettingsIcon, Sun, ToggleRight, Trash2, Tv, Users, X,
 } from 'lucide-react';
 import '@strata/ui/styles.css';
 import '../src/core.css';
-import { DialogHost, Dropdown, Modal, NavItem, NavSection, ServerClock, SidePage, Switch, TopBar, addTranslations, confirmDialog, installEscape, installTooltips, setLang, setTheme, t } from '@strata/ui';
+import { ChangeTag, DialogHost, Dot as UiDot, Dropdown, Modal, NavItem, NavSection, ServerClock, SidePage, Switch, TopBar, addTranslations, confirmDialog, installEscape, installTooltips, setLang, setTheme, t } from '@strata/ui';
 import { fr } from '../src/fr';
 import { appIcon } from '../src/icons';
-import { Band, BandModal, BandState, Bands, Lane } from '../src/settings/FlowBand';
-import { FlowLine } from '../src/settings/FlowCard';
+import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr } from '../src/settings/FlowBand';
+import { BottomFilters, PluginIcon, type FlowFilter } from '../src/settings/hardware/Dest';
 import { FLOW_ICON, FLOW_ORDER, flowLabel } from '../src/settings/FlowHead';
 import { PageHero } from '../src/settings/PageHero';
 import { SourceLogo } from '../src/settings/SourceIdentity';
@@ -160,73 +157,58 @@ const usersOf = (r: Routes, key: string) => DESTS.filter((d) => r[d.id] === key)
 
 // ---------- Les petits morceaux ----------
 /** Le logo d'une source : le sien (ou ses initiales), celui du plugin pour un canal. */
-function Ident({ s, size = 18 }: { s?: Src; size?: number }) {
-  if (s?.plugin) {
-    const Icon = appIcon(plugin(s.plugin).icon);
-    return (
-      <span className="core-room-logo mq-ident" style={{ width: size, height: size }}>
-        <Icon size={size} />
-      </span>
-    );
-  }
+function Ident({ s, size = 16 }: { s?: Src; size?: number }) {
+  if (s?.plugin) return <PluginIcon icon={plugin(s.plugin).icon} size={size - 2} />;
   return <SourceLogo s={s ? { label: s.label, logo: s.logo } : undefined} size={size} />;
 }
 
-const Dot = ({ on }: { on: boolean }) => <span className={`st-dot${on ? ' ok' : ''}`} data-tip={on ? 'En marche' : 'Absente'} />;
+const SDot = ({ on }: { on: boolean }) => <span className={`st-dot${on ? ' ok' : ''}`} />;
 
-/** L'image d'une source (ou rien). */
+/** L'aperçu d'une ligne (Preview du Core : une image, ou rien). */
 function Pic({ s, small }: { s?: Src; small?: boolean }) {
-  if (!s?.pic || !s.on) return small ? <span className="core-so-nopic" /> : <div className="core-input-pic mq-pic">—</div>;
-  return <div className="core-input-pic mq-pic" style={{ background: s.pic }} />;
+  if (!s?.pic || !s.on) return small ? <span className="core-so-nopic" /> : <div className="core-input-pic">—</div>;
+  return <div className="core-input-pic" style={{ background: s.pic }} />;
 }
 
-/** Un choix d'une liste. */
+/** Un choix du menu (comme `Pick` d'Outputs.tsx), plus le logo et la pastille de la source. */
 interface Opt {
   value: string;
   label: string;
-  group?: string;
-  ident?: ReactNode;
-  /** Sa pastille : en marche (true), absente (false), aucune (undefined). */
+  group: string;
+  icon?: ReactNode;
   on?: boolean;
-  /** Repère à droite : les destinations qui la reçoivent (source), ce qu'elle reçoit (destination). */
-  right?: ReactNode;
-  tip?: string;
-  muted?: boolean;
+  note?: string;
 }
 
-/** La liste dessinée, avec sa recherche (au-delà de 8 choix) : la même pour les sources et les
- * destinations. `button` : le contenu du bouton. */
-function Picker({ value, options, onPick, button, className, title, placeholder = 'Source', disabled }: {
-  value: string;
-  options: Opt[];
+/** `SourceMenu` d'Outputs.tsx, le même bouton et la même liste (recherche, groupes, coche, note),
+ * enrichi : le logo et la pastille de chaque source. */
+function Menu({ label, free, opts, value, onPick, placeholder, className, title }: {
+  label: ReactNode;
+  free: boolean;
+  opts: Opt[];
+  value?: string;
   onPick: (v: string) => void;
-  button: ReactNode;
+  placeholder?: string;
   className?: string;
   title?: string;
-  placeholder?: string;
-  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const [hover, setHover] = useState(0);
-  const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number; minWidth: number } | null>(null);
+  const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const searchable = options.length > 8;
   const show = () => {
     const r = btn.current?.getBoundingClientRect();
     if (!r) return;
-    const up = innerHeight - r.bottom < 400 && r.top > innerHeight - r.bottom;
-    setPlace({ left: r.left, minWidth: Math.max(300, r.width), ...(up ? { bottom: innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
+    const up = innerHeight - r.bottom < 390 && r.top > innerHeight - r.bottom;
+    setPlace(up ? { left: r.left, bottom: innerHeight - r.top + 4 } : { left: r.left, top: r.bottom + 4 });
     setQ('');
-    setHover(Math.max(0, options.findIndex((o) => o.value === value)));
     setOpen(true);
   };
   useLayoutEffect(() => {
     if (!open || !list.current || !place) return;
     const r = list.current.getBoundingClientRect();
-    if (r.right > innerWidth - 8) list.current.style.left = `${Math.max(8, innerWidth - 8 - r.width)}px`;
-    list.current.querySelector('.st-dd-opt.on')?.scrollIntoView({ block: 'nearest' });
+    if (r.right > innerWidth - 8) setPlace({ ...place, left: Math.max(8, innerWidth - 8 - r.width) });
   }, [open, place]);
   useEffect(() => {
     if (!open) return;
@@ -234,106 +216,71 @@ function Picker({ value, options, onPick, button, className, title, placeholder 
       const n = e.target as Node;
       if (!list.current?.contains(n) && !btn.current?.contains(n)) setOpen(false);
     };
-    const resize = () => setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
     document.addEventListener('pointerdown', away, true);
-    addEventListener('resize', resize);
+    document.addEventListener('keydown', key);
     return () => {
       document.removeEventListener('pointerdown', away, true);
-      removeEventListener('resize', resize);
+      document.removeEventListener('keydown', key);
     };
   }, [open]);
   const words = q.trim().toLowerCase();
-  const shown = options.filter((o) => !words || `${o.label} ${o.group ?? ''}`.toLowerCase().includes(words));
-  const pick = (o?: Opt) => {
-    if (!o) return;
-    setOpen(false);
-    btn.current?.focus();
-    if (o.value !== value) onPick(o.value);
-  };
-  const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-      btn.current?.focus();
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setHover((h) => Math.min(shown.length - 1, h + 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setHover((h) => Math.max(0, h - 1));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      pick(shown[hover]);
-    }
-  };
-  let last: string | undefined;
+  const shown = opts.filter((p) => !words || `${p.label} ${p.note ?? ''}`.toLowerCase().includes(words));
+  let last = '';
   return (
     <>
-      <button
-        ref={btn}
-        type="button"
-        disabled={disabled}
-        title={title}
-        aria-label={title}
-        className={`st-dd-btn mq-pk${open ? ' open' : ''}${className ? ` ${className}` : ''}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => (open ? setOpen(false) : show())}
-        onKeyDown={(e) => {
-          if (!open && (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            show();
-          } else if (open) onKey(e);
-        }}
-      >
-        {button}
+      <button ref={btn} type="button" title={title} aria-label={title} className={`st-dd-btn${free ? ' free' : ''}${open ? ' open' : ''}${className ? ` ${className}` : ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
+        <span className="st-dd-label">{label}</span>
         <ChevronDown size={12} />
       </button>
       {open &&
         place &&
         createPortal(
-          <div ref={list} className="st-dd-list core-so-list mq-pk-list" role="listbox" style={place} onKeyDown={onKey}>
-            {searchable && (
-              <label className="core-so-q">
-                <Search size={14} />
-                <input
-                  autoFocus
-                  placeholder={placeholder}
-                  value={q}
-                  onChange={(e) => {
-                    setQ(e.target.value);
-                    setHover(0);
-                  }}
-                />
-              </label>
-            )}
+          <div ref={list} className="st-dd-list core-so-list" role="listbox" style={place}>
+            <label className="core-so-q">
+              <Search size={14} />
+              <input
+                autoFocus
+                placeholder={placeholder ?? t('Source')}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && shown[0]) {
+                    setOpen(false);
+                    if (shown[0].value !== value) onPick(shown[0].value);
+                  }
+                }}
+              />
+            </label>
             <div className="core-so-opts">
               {shown.length ? (
-                shown.map((o, i) => {
-                  const head = o.group !== last && o.group ? o.group : null;
-                  last = o.group;
-                  const on = o.value === value;
-                  return (
-                    <Fragment key={o.value || '-'}>
-                      {head && <div className="st-dd-group">{head}</div>}
-                      <div
-                        role="option"
-                        aria-selected={on}
-                        className={`st-dd-opt mq-pk-opt${on ? ' on' : ''}${i === hover ? ' hover' : ''}${o.muted ? ' mq-muted' : ''}`}
-                        onPointerEnter={() => setHover(i)}
-                        onClick={() => pick(o)}
-                      >
-                        {o.ident !== undefined && <span className="mq-pk-ident">{o.ident}</span>}
-                        <span className="st-dd-text">{o.label}</span>
-                        {o.on !== undefined && <Dot on={o.on} />}
-                        <span className="mq-pk-right" data-tip={o.tip}>
-                          {o.right}
-                        </span>
-                        <span className="st-dd-check">{on && <Check size={13} />}</span>
+                shown.map((p) => {
+                  const head = p.group !== last;
+                  last = p.group;
+                  const on = p.value === value;
+                  return [
+                    head && p.group && (
+                      <div key={`g-${p.group}`} className="st-dd-group">
+                        {p.group}
                       </div>
-                    </Fragment>
-                  );
+                    ),
+                    <div
+                      key={p.value || '-'}
+                      role="option"
+                      aria-selected={on}
+                      className={`st-dd-opt${on ? ' on' : ''}`}
+                      onClick={() => {
+                        setOpen(false);
+                        if (!on) onPick(p.value);
+                      }}
+                    >
+                      <span className="st-dd-check">{on && <Check size={13} />}</span>
+                      {p.icon && <span className="st-dd-icon">{p.icon}</span>}
+                      <span className="st-dd-text">{p.label}</span>
+                      {p.on !== undefined && <SDot on={p.on} />}
+                      {p.note && <span className="st-dd-note">{p.note}</span>}
+                    </div>,
+                  ];
                 })
               ) : (
                 <div className="core-so-none">—</div>
@@ -346,91 +293,48 @@ function Picker({ value, options, onPick, button, className, title, placeholder 
   );
 }
 
-/** Le menu de source d'une destination, le seul endroit où elle se choisit : la source montrée
- * dedans (logo, nom, pastille), changée ou retirée (« — ») par lui. */
+/** Le menu de source d'une destination, le seul endroit où elle se choisit : la source dedans
+ * (logo, nom, pastille), changée ou retirée (« — ») par lui. */
 function SourceSelect({ d, routes, value, onPick }: { d: Dest; routes: Routes; value: string; onPick: (v: string) => void }) {
   const s = srcOf(value);
   const opts: Opt[] = [
-    { value: '', label: '—', muted: true },
+    { value: '', label: '—', group: '' },
     ...KIND_ORDER.flatMap((k) =>
       SOURCES.filter((x) => x.kind === k && !(d.plugin && x.plugin === d.plugin)).map((x): Opt => {
-        const users = usersOf(routes, x.key).filter((u) => u.id !== d.id);
-        return {
-          value: x.key,
-          label: x.label,
-          group: KIND_LABEL[k],
-          ident: <Ident s={x} />,
-          on: x.on,
-          muted: !x.on,
-          right: users.length ? (
-            <span className="mq-use">
-              <Share2 size={11} />
-              {users.length}
-            </span>
-          ) : undefined,
-          tip: users.length ? users.map(destName).join(', ') : undefined,
-        };
+        const n = usersOf(routes, x.key).filter((u) => u.id !== d.id).length;
+        return { value: x.key, label: x.label, group: KIND_LABEL[k], icon: <Ident s={x} />, on: x.on, note: n ? String(n) : undefined };
       }),
     ),
   ];
   return (
-    <Picker
+    <Menu
+      free={!s}
       value={value}
-      options={opts}
+      opts={opts}
       onPick={onPick}
-      className={`mq-ss${s ? '' : ' free'}`}
-      title={s ? undefined : 'Source'}
-      button={
+      label={
         s ? (
-          <>
+          <span className="mq-lbl">
             <Ident s={s} />
-            <span className="st-dd-label">{s.label}</span>
-            <Dot on={s.on} />
-          </>
+            <span>{s.label}</span>
+            <SDot on={s.on} />
+          </span>
         ) : (
-          <span className="st-dd-label">—</span>
+          t('Free')
         )
       }
     />
   );
 }
 
-/** La source d'une destination, en lecture : son logo, son nom, sa pastille ; un clic mène à sa
- * ligne dans Gestion des flux. */
-function SourceTag({ k, onGo, box }: { k: string; onGo: () => void; box?: boolean }) {
-  const s = srcOf(k);
-  return (
-    <a
-      href="#"
-      className={box ? 'fx-lock fx-holder mq-tag' : 'core-so-plug mq-tag'}
-      data-tip={t('Flow management')}
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onGo();
-      }}
-    >
-      {s ? (
-        <>
-          <Ident s={s} size={box ? 20 : 16} />
-          <span className="mq-ell">{s.label}</span>
-          <Dot on={s.on} />
-        </>
-      ) : (
-        <span className="mq-free">—</span>
-      )}
-      <ArrowUpRight size={13} className="mq-go" />
-    </a>
-  );
-}
-
 // ---------- Gestion des flux ----------
-type Side = 'in' | 'out' | 'plug';
+type Side = 'in' | 'out';
 type Sel = { side: Side; kind: string };
 const IN_KINDS = ['all', '2110', 'sdi', 'ndi', 'ip', 'mire'];
-const OUT_KINDS = ['all', '2110', 'sdi', 'ndi', 'ip'];
-const PLUG_KINDS = ['all', ...PLUGINS.map((p) => p.id)];
-const tabLabel = (side: Side, k: string) => (k === 'all' ? t('All') : side === 'plug' ? plugin(k).name : KIND_LABEL[k as Kind]);
+const OUT_KINDS = ['all', '2110', 'sdi', 'ndi', 'ip', 'plugin'];
+const tabLabel = (k: string) => (k === 'all' ? t('All') : KIND_LABEL[k as Kind]);
+/** Les sorties qu'on crée (et supprime) ici ; une sortie SDI est un connecteur. */
+const MADE = ['2110', 'ndi', 'ip'];
 
 interface Ops {
   routes: Routes;
@@ -441,10 +345,12 @@ interface Ops {
   flash: string | null;
 }
 
-const rowClass = (o: Ops, id: string) => [o.routes[id] !== o.saved[id] ? 'core-dirty' : '', o.flash === id ? 'mq-flash' : ''].filter(Boolean).join(' ') || undefined;
+const rowClass = (o: Ops, d: Dest) => (o.flash === d.id ? 'mq-flash' : undefined);
+/** Une destination dans un onglet du bas : son type, ou « Plugins » pour une entrée d'un plugin. */
+const inTab = (d: Dest, k: string) => k === 'all' || (k === 'plugin' ? d.side === 'plug' : d.kind === k);
 
 function OutputsTable({ o, kind }: { o: Ops; kind: string }) {
-  const rows = DESTS.filter((d) => d.side === 'out' && (kind === 'all' || d.kind === kind));
+  const rows = DESTS.filter((d) => inTab(d, kind));
   return (
     <section className="st-card">
       <div className="core-so-scroll">
@@ -454,89 +360,55 @@ function OutputsTable({ o, kind }: { o: Ops; kind: string }) {
               <th className="pic" />
               <th>{t('Output')}</th>
               <th className="st">{t('State')}</th>
-              <th className="use">{t('Source')}</th>
+              <th className="use">{t('Use')}</th>
+              <th className="act" />
             </tr>
           </thead>
           <tbody>
             {rows.map((d) => {
               const k = o.routes[d.id];
-              const sending = !!k && !!srcOf(k)?.on;
+              const live = !!k && !!srcOf(k)?.on;
+              const changed = k !== o.saved[d.id];
               return (
-                <tr key={d.id} id={`row-${d.id}`} className={rowClass(o, d.id)}>
+                <tr key={d.id} id={`row-${d.id}`} className={rowClass(o, d)}>
                   <td className="pic">
-                    <Pic s={sending ? srcOf(k) : undefined} small />
+                    <Pic s={live ? srcOf(k) : undefined} small />
                   </td>
                   <td>
                     <div className="core-so-name">
                       <b>
                         {d.name}
-                        {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[d.kind!]}</span>}
+                        {kind === 'all' && <span className="core-so-tag">{d.plugin ? 'Plugins' : KIND_LABEL[d.kind!]}</span>}
                         {d.tag && <span className="core-so-tag">{d.tag}</span>}
+                        {changed && <ChangeTag kind="changed" />}
                       </b>
-                      <small>{d.detail}</small>
+                      <small>{d.plugin ? plugin(d.plugin).name : d.detail}</small>
                     </div>
                   </td>
                   <td className="st">
-                    <span className={`core-so-state${sending ? '' : ' off'}`}>
-                      <span className={`st-dot${sending ? ' ok' : ''}`} />
-                      {sending ? t('Sends') : t('Stopped')}
-                    </span>
-                  </td>
-                  <td className="use">
-                    <SourceSelect d={d} routes={o.routes} value={k} onPick={(v) => o.route(d, v)} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function PluginInputsTable({ o, kind }: { o: Ops; kind: string }) {
-  const rows = DESTS.filter((d) => d.side === 'plug' && (kind === 'all' || d.plugin === kind));
-  return (
-    <section className="st-card">
-      <div className="core-so-scroll">
-        <table className="core-so-table">
-          <thead>
-            <tr>
-              <th>{t('Input')}</th>
-              <th className="st">{t('State')}</th>
-              <th className="use">{t('Source')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((d) => {
-              const p = plugin(d.plugin!);
-              const Icon = appIcon(p.icon);
-              return (
-                <tr key={d.id} id={`row-${d.id}`} className={rowClass(o, d.id)}>
-                  <td>
-                    <div className="mq-pin">
-                      <span className="core-room-logo">
-                        <Icon size={20} />
-                      </span>
-                      <div className="core-so-name">
-                        <b>{d.name}</b>
-                        <small>{p.name}</small>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="st">
-                    {d.busy ? (
-                      <span className="core-so-state">
-                        <span className="st-dot ok" />
-                        Utilisée
+                    {d.plugin ? (
+                      <span className={`core-so-state${d.busy ? '' : ' off'}`}>
+                        <span className={`st-dot${d.busy ? ' ok' : ''}`} />
+                        {d.busy ? t('Taken now') : k ? '—' : t('Free')}
                       </span>
                     ) : (
-                      <span className="mq-free">—</span>
+                      <span className={`core-so-state${live ? '' : ' off'}`}>
+                        <span className={`st-dot${live ? ' ok' : ''}`} />
+                        {live ? t('Sends') : t('Stopped')}
+                      </span>
                     )}
                   </td>
                   <td className="use">
-                    <SourceSelect d={d} routes={o.routes} value={o.routes[d.id]} onPick={(v) => o.route(d, v)} />
+                    <div className="core-so-route">
+                      <SourceSelect d={d} routes={o.routes} value={k} onPick={(v) => o.route(d, v)} />
+                    </div>
+                  </td>
+                  <td className="act">
+                    {d.kind && MADE.includes(d.kind) && (
+                      <button type="button" className="st-icon-btn ghost small" title={t('Delete')} aria-label={t('Delete')}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </td>
                 </tr>
               );
@@ -548,31 +420,16 @@ function PluginInputsTable({ o, kind }: { o: Ops; kind: string }) {
   );
 }
 
-/** Les destinations, pour « + » d'une entrée : chacune avec ce qu'elle reçoit (prise : à remplacer). */
+/** « + » d'une entrée : les sorties et les entrées des plugins, libres ou prises (leur source en note). */
 function SendTo({ s, o }: { s: Src; o: Ops }) {
   const groups: [string, Dest[]][] = [
     ...(['sdi', '2110', 'ndi', 'ip'] as const).map((k): [string, Dest[]] => [KIND_LABEL[k], DESTS.filter((d) => d.side === 'out' && d.kind === k)]),
-    ['Plugins', DESTS.filter((d) => d.side === 'plug')],
+    [t('Plugins'), DESTS.filter((d) => d.side === 'plug')],
   ];
   const opts: Opt[] = groups.flatMap(([g, list]) =>
-    list
-      .filter((d) => o.routes[d.id] !== s.key)
-      .map((d): Opt => {
-        const cur = srcOf(o.routes[d.id]);
-        return {
-          value: d.id,
-          label: destName(d),
-          group: g,
-          right: cur ? (
-            <span className="mq-cur">
-              <Ident s={cur} size={14} />
-              {cur.label}
-            </span>
-          ) : undefined,
-        };
-      }),
+    list.filter((d) => o.routes[d.id] !== s.key).map((d): Opt => ({ value: d.id, label: destName(d), group: g, note: o.routes[d.id] ? srcName(o.routes[d.id]) : undefined })),
   );
-  return <Picker value="" options={opts} onPick={(id) => o.route(destOf(id), s.key)} className="core-gf-add mq-add" title="Envoyer vers" placeholder="Destination" button={<Plus size={13} />} />;
+  return <Menu label={<Plus size={13} />} title={t('Send to an output')} free opts={opts} onPick={(id) => o.route(destOf(id), s.key)} placeholder={t('Output')} className="core-gf-add" />;
 }
 
 function InputsTable({ o, kind }: { o: Ops; kind: string }) {
@@ -592,57 +449,66 @@ function InputsTable({ o, kind }: { o: Ops; kind: string }) {
           <tbody>
             {rows.map((s) => {
               const users = usersOf(o.routes, s.key);
+              const link = (d: Dest, body: ReactNode) => (
+                <span key={d.id} className="core-gf-chip">
+                  <a
+                    href="#"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      o.go(d.id);
+                    }}
+                  >
+                    {body}
+                  </a>
+                </span>
+              );
               return (
                 <tr key={s.key}>
                   <td className="pic">
                     <Pic s={s} small />
                   </td>
                   <td>
-                    <div className="mq-pin">
-                      <Ident s={s} size={20} />
-                      <div className="core-so-name">
-                        <b>
-                          {s.label}
-                          {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[s.kind]}</span>}
-                        </b>
-                        {s.detail && <small>{s.detail}</small>}
-                      </div>
+                    <div className="core-so-name">
+                      <b>
+                        {s.label}
+                        {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[s.kind]}</span>}
+                      </b>
+                      {s.detail && <small>{s.detail}</small>}
                     </div>
                   </td>
                   <td className="st">
-                    <span className={`core-so-state${s.on ? '' : ' off'}`}>
-                      <span className={`st-dot${s.on ? ' ok' : ''}`} />
+                    <span className="core-so-state">
+                      <span className={`st-dot${s.on ? ' ok' : ' warn'}`} />
                       {s.on ? (s.format ?? t('Received')) : t('No signal')}
                     </span>
                   </td>
                   <td className="use">
                     <div className="core-gf-use">
-                      {users.map((d) => (
-                        <span key={d.id} className={`core-gf-chip${o.routes[d.id] !== o.saved[d.id] ? ' mq-chip-dirty' : ''}`}>
-                          <a
-                            href="#"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              o.go(d.id);
-                            }}
-                          >
-                            {d.plugin ? (
-                              <span className="core-room-logo">
-                                {(() => {
-                                  const I = appIcon(plugin(d.plugin).icon);
-                                  return <I size={14} />;
-                                })()}
-                              </span>
-                            ) : (
+                      {users
+                        .filter((d) => d.plugin)
+                        .map((d) =>
+                          link(
+                            d,
+                            <>
+                              <PluginIcon icon={plugin(d.plugin!).icon} size={12} />
+                              {destName(d)}
+                            </>,
+                          ),
+                        )}
+                      {users
+                        .filter((d) => !d.plugin)
+                        .map((d) =>
+                          link(
+                            d,
+                            <>
                               <MonitorUp size={12} />
-                            )}
-                            {destName(d)}
-                            {d.kind && <small>{KIND_LABEL[d.kind]}</small>}
-                          </a>
-                        </span>
-                      ))}
+                              {d.name}
+                              <small>{KIND_LABEL[d.kind!]}</small>
+                            </>,
+                          ),
+                        )}
                       {!users.length && <span className="core-gf-none">—</span>}
-                      <SendTo s={s} o={o} />
+                      {s.on && <SendTo s={s} o={o} />}
                     </div>
                   </td>
                 </tr>
@@ -656,12 +522,10 @@ function InputsTable({ o, kind }: { o: Ops; kind: string }) {
 }
 
 function ManagePage({ o, sel, setSel }: { o: Ops; sel: Sel; setSel: (s: Sel) => void }) {
-  const kinds = sel.side === 'in' ? IN_KINDS : sel.side === 'out' ? OUT_KINDS : PLUG_KINDS;
-  const changed = (side: 'out' | 'plug') => DESTS.filter((d) => d.side === side && o.routes[d.id] !== o.saved[d.id]).length;
-  const count = (k: string) =>
-    sel.side === 'in'
-      ? SOURCES.filter((s) => s.kind !== 'plugin' && (k === 'all' || s.kind === k)).length
-      : DESTS.filter((d) => d.side === sel.side && (k === 'all' || (sel.side === 'out' ? d.kind === k : d.plugin === k))).length;
+  const kinds = sel.side === 'in' ? IN_KINDS : OUT_KINDS;
+  const pending = DESTS.filter((d) => o.routes[d.id] !== o.saved[d.id]).length;
+  const count = (k: string) => (sel.side === 'in' ? SOURCES.filter((s) => s.kind !== 'plugin' && (k === 'all' || s.kind === k)).length : DESTS.filter((d) => inTab(d, k)).length);
+  const made = sel.side === 'out' && (sel.kind === 'all' || MADE.includes(sel.kind));
   return (
     <>
       <PageHero
@@ -669,19 +533,24 @@ function ManagePage({ o, sel, setSel }: { o: Ops; sel: Sel; setSel: (s: Sel) => 
         title={t('Flow management')}
         tabs={[
           { id: 'in', label: t('Inputs'), count: SOURCES.filter((s) => s.kind !== 'plugin').length },
-          { id: 'out', label: t('Outputs'), count: DESTS.filter((d) => d.side === 'out').length, pending: changed('out') || undefined },
-          { id: 'plug', label: t('Plugins'), count: DESTS.filter((d) => d.side === 'plug').length, pending: changed('plug') || undefined },
+          { id: 'out', label: t('Outputs'), count: DESTS.length, pending: pending || undefined },
         ]}
         value={sel.side}
         onTab={(v) => setSel({ side: v as Side, kind: 'all' })}
+        actions={
+          made ? (
+            <button type="button" className="st-btn primary">
+              <Plus size={14} /> {t('New flow')}
+              {sel.kind === 'all' && <ChevronDown size={14} />}
+            </button>
+          ) : undefined
+        }
       />
-      {sel.side === 'in' && <InputsTable o={o} kind={sel.kind} />}
-      {sel.side === 'out' && <OutputsTable o={o} kind={sel.kind} />}
-      {sel.side === 'plug' && <PluginInputsTable o={o} kind={sel.kind} />}
+      {sel.side === 'in' ? <InputsTable o={o} kind={sel.kind} /> : <OutputsTable o={o} kind={sel.kind} />}
       <nav className="core-bottom-tabs" aria-label={t('Type')}>
         {kinds.map((k) => (
           <button key={k} type="button" className={sel.kind === k ? 'on' : undefined} aria-pressed={sel.kind === k} onClick={() => setSel({ ...sel, kind: k })}>
-            {tabLabel(sel.side, k)}
+            {tabLabel(k)}
             <small>{count(k)}</small>
           </button>
         ))}
@@ -691,37 +560,71 @@ function ManagePage({ o, sel, setSel }: { o: Ops; sel: Sel; setSel: (s: Sel) => 
 }
 
 // ---------- La fenêtre d'un flux (Flux › SDI › Out) ----------
+/** Ce qui l'alimente, dans son bandeau (DestUse de Dest.tsx, inchangé). */
+function Use({ k }: { k: string }) {
+  if (!k) return <span className="fx-use free">—</span>;
+  const s = srcOf(k);
+  return (
+    <span className="core-fc-plugins">
+      <span className="core-fc-plugin">
+        {s?.plugin ? <PluginIcon icon={plugin(s.plugin).icon} /> : <Tv size={12} />}
+        {srcName(k)}
+      </span>
+    </span>
+  );
+}
+
 function SdiPage({ o, open, setOpen }: { o: Ops; open: string | null; setOpen: (id: string | null) => void }) {
   const outs = DESTS.filter((d) => d.kind === 'sdi');
   const [on, setOn] = useState<Record<string, boolean>>({ 'sdi:o1': true, 'sdi:o2': true, 'sdi:o3': false, 'sdi:o4': true });
+  const [filter, setFilter] = useState<FlowFilter>('all');
   const cur = open ? destOf(open) : null;
   const state = (d: Dest) => {
     const s = srcOf(o.routes[d.id]);
-    return on[d.id] && s?.on ? { tone: 'ok' as const, text: t('Sends') } : { text: t('Stopped') };
+    return on[d.id] && s?.on ? { tone: 'ok' as const, text: t('On air') } : { text: t('Off') };
   };
+  const fromApp = (d: Dest) => o.routes[d.id].startsWith('app/');
+  const pass = (f: FlowFilter, d: Dest) => (f === 'off' ? !on[d.id] : f === 'source' ? !!o.routes[d.id] && !fromApp(d) : f === 'plugin' || f === 'used' ? fromApp(d) : true);
+  const SdiIcon = FLOW_ICON.sdi;
   return (
     <>
-      <PageHero icon={<MonitorPlay size={26} />} title="SDI" tabs={[{ id: 'in', label: 'In' }, { id: 'out', label: 'Out' }]} value="out" onTab={() => {}} />
+      <PageHero
+        icon={<SdiIcon size={26} />}
+        title="SDI"
+        tabs={[
+          { id: 'in', label: 'In', count: 4 },
+          { id: 'out', label: 'Out', count: outs.length },
+        ]}
+        value="out"
+        onTab={() => {}}
+      />
       <Bands>
-        {outs.map((d) => {
-          const st = state(d);
-          return (
-            <Band
-              key={d.id}
-              pic={<Pic s={st.tone ? srcOf(o.routes[d.id]) : undefined} />}
-              name={d.name}
-              from={d.detail}
-              tone={st.tone}
-              state={st.text}
-              use={<SourceTag k={o.routes[d.id]} onGo={() => o.go(d.id)} />}
-              lanes={<Lane title="Vidéo" what="1080i50 · 10 bits" />}
-              on={!!on[d.id]}
-              sw={<Switch checked={!!on[d.id]} onChange={(v) => setOn({ ...on, [d.id]: v })} />}
-              onOpen={() => setOpen(d.id)}
-            />
-          );
-        })}
+        {outs
+          .filter((d) => pass(filter, d))
+          .map((d) => {
+            const st = state(d);
+            return (
+              <Band
+                key={d.id}
+                pic={<Pic s={st.tone ? srcOf(o.routes[d.id]) : undefined} />}
+                name={d.name}
+                from={d.detail}
+                tone={st.tone}
+                state={st.text}
+                use={<Use k={o.routes[d.id]} />}
+                lanes={
+                  <Lane title={t('Video')} what="1080i50">
+                    <LaneAddr tone={st.tone}>{`SDI ${d.name.slice(-1)}`}</LaneAddr>
+                  </Lane>
+                }
+                on={!!on[d.id]}
+                sw={<Switch checked={!!on[d.id]} onChange={(v) => setOn({ ...on, [d.id]: v })} />}
+                onOpen={() => setOpen(d.id)}
+              />
+            );
+          })}
       </Bands>
+      <BottomFilters out value={filter} onChange={setFilter} count={(f) => outs.filter((d) => pass(f, d)).length} />
       {cur && (
         <BandModal
           name={cur.name}
@@ -731,22 +634,62 @@ function SdiPage({ o, open, setOpen }: { o: Ops; open: string | null; setOpen: (
           media={<Pic s={state(cur).tone ? srcOf(o.routes[cur.id]) : undefined} />}
           onClose={() => setOpen(null)}
         >
-          <div className="fx-feed">
-            <span className="k">{t('Fed by')}</span>
-            <SourceTag box k={o.routes[cur.id]} onGo={() => o.go(cur.id)} />
-          </div>
-          <FlowLine label="Format">1080i50 · 10 bits</FlowLine>
-          <FlowLine label="Carte">{cur.detail}</FlowLine>
-          <FlowLine label="Référence">
-            <BandState tone="ok">Black burst</BandState>
-          </FlowLine>
+          <Feed k={o.routes[cur.id]} onGo={() => o.go(cur.id)} />
+          <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: '1080i50', cells: [{ tone: state(cur).tone, text: `SDI ${cur.name.slice(-1)} · ${cur.detail}` }] }]} />
         </BandModal>
       )}
     </>
   );
 }
 
+/** « Alimentée par », en lecture : comme quand un plugin la tient (`fx-lock fx-holder`), un lien
+ * vers sa ligne dans Gestion des flux. */
+function Feed({ k, onGo }: { k: string; onGo: () => void }) {
+  const s = srcOf(k);
+  return (
+    <div className="fx-feed">
+      <span className="k">{t('Fed by')}</span>
+      <a
+        className="fx-lock fx-holder"
+        href="#"
+        onClick={(e) => {
+          e.preventDefault();
+          onGo();
+        }}
+      >
+        {s ? (
+          <>
+            <Ident s={s} /> {s.label}
+            {s.on && <UiDot tone="ok" />}
+          </>
+        ) : (
+          '—'
+        )}
+      </a>
+    </div>
+  );
+}
+
 // ---------- Les réglages d'un plugin (Réglages › le plugin › Flux) ----------
+/** Un lien en lecture, comme le plugin d'une sortie dans Sorties (`core-so-plug`). */
+function Ro({ icon, text, extra, onGo }: { icon?: ReactNode; text: string; extra?: ReactNode; onGo: () => void }) {
+  return (
+    <a
+      className="core-so-plug"
+      href="#"
+      onClick={(e) => {
+        e.preventDefault();
+        onGo();
+      }}
+    >
+      {icon}
+      {text}
+      {extra}
+      <ArrowUpRight size={13} />
+    </a>
+  );
+}
+
 function PluginPage({ o, id }: { o: Ops; id: string }) {
   const p = plugin(id);
   const Icon = appIcon(p.icon);
@@ -756,13 +699,20 @@ function PluginPage({ o, id }: { o: Ops; id: string }) {
     <>
       <PageHero
         app
-        icon={<Icon size={40} />}
+        icon={<Icon size={26} />}
         title={p.name}
         side={<Switch checked onChange={() => {}} />}
+        sub={`1.4.2 · http://strata-01:${8100 + PLUGINS.indexOf(p)}`}
+        actions={
+          <button type="button" className="st-btn primary">
+            <ArrowUpRight size={14} /> {t('Open')}
+          </button>
+        }
         tabs={[
-          { id: 'gen', label: 'Général' },
-          { id: 'flux', label: 'Flux' },
-          { id: 'acc', label: 'Accès' },
+          { id: '', label: t('Overview') },
+          { id: 'droits', label: t('Rights') },
+          { id: 'flux', label: t('Flows') },
+          { id: 'reglages', label: t('Settings') },
         ]}
         value="flux"
         onTab={() => {}}
@@ -779,14 +729,20 @@ function PluginPage({ o, id }: { o: Ops; id: string }) {
                 </tr>
               </thead>
               <tbody>
-                {ins.map((d) => (
-                  <tr key={d.id} className={o.routes[d.id] !== o.saved[d.id] ? 'core-dirty' : undefined}>
-                    <td className="core-ao-ch">{d.name}</td>
-                    <td>
-                      <SourceTag k={o.routes[d.id]} onGo={() => o.go(d.id)} />
-                    </td>
-                  </tr>
-                ))}
+                {ins.map((d) => {
+                  const s = srcOf(o.routes[d.id]);
+                  return (
+                    <tr key={d.id}>
+                      <td className="core-ao-ch">{d.name}</td>
+                      <td>
+                        <div className="core-so-route">
+                          {s ? <Ro icon={<Ident s={s} />} text={s.label} onGo={() => o.go(d.id)} /> : <Ro text="—" onGo={() => o.go(d.id)} />}
+                          {d.busy && <span className="core-ao-kind">{t('Taken now')}</span>}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </section>
@@ -810,26 +766,12 @@ function PluginPage({ o, id }: { o: Ops; id: string }) {
                     <tr key={c.key}>
                       <td className="core-ao-ch">{c.label.split(' · ')[1]}</td>
                       <td>
-                        <span className="mq-outs">
+                        <div className="core-ao-many">
                           {outs.map((d) => (
-                            <a
-                              key={d.id}
-                              href="#"
-                              className="core-so-plug mq-tag"
-                              data-tip={t('Flow management')}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                o.go(d.id);
-                              }}
-                            >
-                              <MonitorUp size={13} />
-                              {d.name}
-                              <span className="core-ao-kind">{KIND_LABEL[d.kind!]}</span>
-                              <ArrowUpRight size={13} className="mq-go" />
-                            </a>
+                            <Ro key={d.id} text={d.name} extra={<span className="core-ao-kind">{KIND_LABEL[d.kind!]}</span>} onGo={() => o.go(d.id)} />
                           ))}
-                          {!outs.length && <span className="mq-free">—</span>}
-                        </span>
+                          {!outs.length && <span className="core-gf-none">—</span>}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -975,7 +917,7 @@ const VIEWS = [
 ];
 
 function App() {
-  const [view, setView] = useState<View>(() => (location.hash === '#fenetre' ? { page: 'sdi' } : location.hash === '#plugin' ? { page: 'plugin', id: 'livecut' } : { page: 'manage' }));
+  const [view, setView] = useState<View>(() => (location.hash === '#fenetre' ? { page: 'sdi' } : location.hash === '#plugin' ? { page: 'plugin', id: 'graphics' } : { page: 'manage' }));
   const [sel, setSel] = useState<Sel>({ side: 'out', kind: 'all' });
   const [saved, setSaved] = useState<Routes>(SAVED);
   const [routes, setRoutes] = useState<Routes>(SAVED);
@@ -987,7 +929,7 @@ function App() {
 
   const lines: Line[] = DESTS.filter((d) => routes[d.id] !== saved[d.id]).map((d) => ({
     id: d.id,
-    path: [t('Flow management'), d.side === 'out' ? t('Outputs') : t('Plugins')],
+    path: [t('Flow management'), t('Outputs')],
     field: destName(d),
     from: srcName(saved[d.id]),
     to: srcName(routes[d.id]),
@@ -1036,7 +978,7 @@ function App() {
     const d = destOf(id);
     setOpen(null);
     setView({ page: 'manage' });
-    setSel(d.side === 'out' ? { side: 'out', kind: d.kind! } : { side: 'plug', kind: d.plugin! });
+    setSel({ side: 'out', kind: d.side === 'out' ? d.kind! : 'plugin' });
     setFlash(id);
   };
   const discard = () => void confirmDialog({ title: `Annuler ${n} changement${n > 1 ? 's' : ''} ?`, confirm: 'Tout annuler', cancel: 'Garder', danger: true }).then((y) => y && setRoutes(saved));
@@ -1050,7 +992,7 @@ function App() {
   const o: Ops = { routes, saved, route: (d, k) => void route(d, k), go, flash };
   const pickView = (v: string) => {
     if (v === 'sdi') setOpen('sdi:o1');
-    setView(v === 'sdi' ? { page: 'sdi' } : v === 'plugin' ? { page: 'plugin', id: 'livecut' } : { page: 'manage' });
+    setView(v === 'sdi' ? { page: 'sdi' } : v === 'plugin' ? { page: 'plugin', id: 'graphics' } : { page: 'manage' });
   };
 
   return (
