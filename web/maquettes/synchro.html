@@ -11,7 +11,8 @@
 
       /* État : le verdict et la chaîne. */
       .mq-top { display: flex; flex-direction: column; gap: 20px; padding: 20px; margin-bottom: 16px; }
-      .mq-verdict { display: flex; align-items: center; gap: 14px; min-width: 0; }
+      .mq-verdict { display: flex; align-items: center; gap: 14px; min-width: 0; min-height: 34px; }
+      .mq-verdict .st-btn, .mq-verdict .st-chtag { flex: none; }
       .mq-top .mq-verdict h2 { margin: 0; font-size: 26px; font-weight: 600; white-space: nowrap; }
       .mq-vdot { flex: none; width: 14px; height: 14px; border-radius: 50%; }
       .mq-vdot.ok { background: var(--pvw); box-shadow: 0 0 0 5px color-mix(in srgb, var(--pvw) 16%, transparent); }
@@ -30,22 +31,13 @@
       .mq-wire::after { content: ''; position: absolute; right: 1px; top: 1px; width: 6px; height: 6px; border-top: 1px solid var(--text-3); border-right: 1px solid var(--text-3); transform: rotate(45deg); }
       .mq-wire .st-dot { position: relative; width: 9px; height: 9px; }
 
-      /* État : les obligations. */
-      .mq-obs { display: flex; flex-direction: column; padding: 0 16px; }
-      .mq-ob { display: grid; grid-template-columns: 7px 96px minmax(0, auto) minmax(0, 1fr); column-gap: 12px; align-items: center; min-height: 46px; padding: 6px 0; border-top: 1px solid var(--line); }
-      .mq-ob:first-child { border-top: 0; }
-      .mq-ob > b { font-size: 13.5px; font-weight: 600; white-space: nowrap; }
-      .mq-ob-rule { font-size: 13px; color: var(--text-2); white-space: nowrap; }
-      .mq-ob-do { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 14px; min-width: 0; font-size: 13px; text-align: right; }
-      .mq-ob-do .st-btn { flex: none; }
-
       /* Réglages. */
       .mq-ntp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .core-settings .core-tile .st-dd-btn { width: 100%; }
       .core-settings .core-tile input.st-mono { width: 100%; box-sizing: border-box; }
       .mq-tc { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--text-2); }
 
-      /* Surveillance. */
+      /* État : la surveillance. */
       .core-chart.mq-chart svg { height: 190px; }
       .mq-guide { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
       .core-tile-body.flush > .core-ctbl :is(th, td):first-child { padding-left: 16px; }
@@ -61,7 +53,8 @@
       .mq-ev > :first-child { font-size: 12px; }
       .mq-ev > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-      /* Avancé. */
+      /* Réglages : avancé. */
+      .mq-adv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 32px; align-items: start; }
       .mq-files { display: flex; flex-direction: column; gap: 10px; }
       .mq-files .core-files { margin-top: 0; }
 
@@ -71,9 +64,9 @@
         .mq-link b { position: static; }
         .mq-wire { width: 9px; }
         .mq-wire::before, .mq-wire::after { display: none; }
-        .mq-ob { grid-template-columns: 7px minmax(0, auto) minmax(0, 1fr); }
-        .mq-ob-do { grid-column: 2 / -1; justify-content: flex-start; text-align: left; }
+        .mq-verdict { flex-wrap: wrap; }
         .mq-cause { white-space: normal; }
+        .mq-adv { grid-template-columns: minmax(0, 1fr); }
       }
     </style>
   </head>
