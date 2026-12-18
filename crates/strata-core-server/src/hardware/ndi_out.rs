@@ -316,11 +316,17 @@ fn planar(interleaved: &[f32], ch: usize, out: &mut Vec<f32>) {
 /// Change l'état d'une destination.
 type Setter<'a> = &'a dyn Fn(&dyn Fn(&mut Status));
 
-/// Dort jusqu'à `t` (déjà passé : rend la main tout de suite).
-fn sleep_until(t: Instant) {
-    let now = Instant::now();
+/// L'heure TAI du serveur (celle de MXL), en ns.
+fn tai_now() -> u64 {
+    super::fluidity::tai_ns().max(0) as u64
+}
+
+/// Dort jusqu'à l'instant `t` de l'heure TAI (déjà passé : rend la main tout de suite ; une
+/// seconde au plus : si l'heure recule pendant l'attente, l'appelant refait ses comptes).
+fn sleep_until(t: u64) {
+    let now = tai_now();
     if t > now {
-        std::thread::sleep(t - now);
+        super::rt::sleep(Duration::from_nanos((t - now).min(1_000_000_000)));
     }
 }
 
@@ -328,11 +334,16 @@ fn sleep_until(t: Instant) {
 /// créneaux passés sont sautés.
 const CATCH_UP: u64 = 3;
 
-/// L'horloge d'une destination : l'échéance absolue de chaque image depuis le départ (pas de dérive,
-/// même en 59,94), et son timecode nominal (unités de 100 ns, depuis l'heure du départ).
+/// L'horloge d'une destination : la grille des images de MXL (l'heure TAI du serveur). L'image n
+/// part à la frontière d'image `k0 + n` de cette grille, et se lit une demi-période avant : au
+/// milieu d'un grain, loin de la frontière où « l'image de maintenant » change. La phase est
+/// donc choisie (elle n'est plus celle, quelconque, de l'instant du démarrage) et la cadence est
+/// celle de MXL : la lecture ne glisse pas contre les flux. Le timecode de chaque image est
+/// nominal (unités de 100 ns, depuis l'heure du départ).
 struct Pacer {
     rate: (u64, u64),
-    start: Instant,
+    /// La frontière d'image de la première image, comptée sur la grille (depuis l'époque TAI).
+    k0: u64,
     /// L'heure du départ, en 100 ns depuis 1970.
     tc0: i64,
     /// L'image à envoyer, comptée depuis le départ.
@@ -340,9 +351,12 @@ struct Pacer {
 }
 
 impl Pacer {
-    fn new(rate: (u32, u32), now: Instant) -> Pacer {
+    /// Part de la prochaine frontière d'image après `now` (l'heure TAI, en ns).
+    fn new(rate: (u32, u32), now: u64) -> Pacer {
         let tc0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_nanos() / 100) as i64);
-        Pacer { rate: (rate.0.max(1) as u64, rate.1.max(1) as u64), start: now, tc0, n: 0 }
+        let rate = (rate.0.max(1) as u64, rate.1.max(1) as u64);
+        let k0 = (now as u128 * rate.0 as u128 / (1_000_000_000 * rate.1 as u128)) as u64 + 1;
+        Pacer { rate, k0, tc0, n: 0 }
     }
 
     /// `n` images, en ns.
@@ -354,9 +368,9 @@ impl Pacer {
         Duration::from_nanos(self.ns(1) as u64)
     }
 
-    /// L'échéance de l'image à envoyer.
-    fn due(&self) -> Instant {
-        self.start + Duration::from_nanos(self.ns(self.n) as u64)
+    /// L'échéance de l'image à envoyer (l'heure TAI, en ns).
+    fn due(&self) -> u64 {
+        self.ns(self.k0 + self.n) as u64
     }
 
     /// Le timecode de l'image à envoyer.
@@ -364,12 +378,20 @@ impl Pacer {
         self.tc0 + (self.ns(self.n) / 100) as i64
     }
 
+    /// De combien de tours l'image à envoyer est en retard à l'instant `now` où on la lit (lue
+    /// une demi-période avant son échéance quand tout va bien : 0) : son « maintenant » pour la
+    /// synchro d'image est celui de son tour, pas celui du rattrapage.
+    fn behind(&self, now: u64) -> u64 {
+        let p = self.ns(1).max(1) as u64;
+        ((now + p).saturating_sub(self.due()) / p).min(CATCH_UP + 1)
+    }
+
     /// L'image est partie (à `now`) : la suivante. En retard de plus de `CATCH_UP` images, les
     /// créneaux passés sont sautés (l'échéance et le timecode restent sur la grille) ; rend
     /// combien.
-    fn sent(&mut self, now: Instant) -> u64 {
+    fn sent(&mut self, now: u64) -> u64 {
         self.n += 1;
-        let behind = now.saturating_duration_since(self.due()).as_nanos();
+        let behind = now.saturating_sub(self.due()) as u128;
         let missed = (behind / self.ns(1).max(1)) as u64;
         if missed <= CATCH_UP {
             return 0;
@@ -401,10 +423,13 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
     let mut frames = 0u64;
     let mut checked = Instant::now() - Duration::from_secs(1);
     let mut tick = Instant::now() - Duration::from_secs(1);
-    let mut pace = Pacer::new(fmt.rate, Instant::now());
+    let mut pace = Pacer::new(fmt.rate, tai_now());
     let mut late = 0u64;
     let mut sync = strata_mxl::FrameSync::new();
     let mut rec = super::fluidity::Recorder::default();
+    // Le fil de cadence en temps réel (la source NDI est ouverte : ses fils de compression,
+    // lancés avant, gardent leur priorité ordinaire).
+    rec.wake.realtime = super::rt::realtime(super::rt::PACED_PRIORITY);
     while !stop.load(Ordering::Relaxed) {
         // Les flux, revus deux fois par seconde (chaque vérification ouvre un fichier).
         if checked.elapsed() >= Duration::from_millis(500) {
@@ -445,14 +470,22 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
                 }
                 is_black = true;
                 acc = 0;
-                pace = Pacer::new(fmt.rate, Instant::now());
+                pace = Pacer::new(fmt.rate, tai_now());
             }
         }
         let period = pace.period();
-        // L'image se prépare une demi-image avant son échéance, part à l'échéance.
-        sleep_until(pace.due().checked_sub(period / 2).unwrap_or_else(Instant::now));
-        // L'image de ce tick : à latence fixe derrière maintenant (synchro d'image).
-        let pick = reader.as_ref().filter(|r| r.video == fmt).and_then(|r| r.frame_sync(&mut sync, period * 3).filter(|p| r.grain_into(p.first, &mut v210)));
+        // L'heure a reculé de plus de deux secondes : la grille repart de maintenant.
+        if pace.due() > tai_now() + 2_000_000_000 {
+            pace = Pacer::new(fmt.rate, tai_now());
+        }
+        // L'image se prépare une demi-image avant son échéance (au milieu d'un grain de MXL),
+        // part à l'échéance.
+        sleep_until(pace.due().saturating_sub(period.as_nanos() as u64 / 2));
+        // L'image de ce tour : à latence fixe derrière le « maintenant » de son tour (synchro
+        // d'image) ; des images rattrapées d'affilée après un retard se suivent sans saut.
+        let back = pace.behind(tai_now());
+        let pick =
+            reader.as_ref().filter(|r| r.video == fmt).and_then(|r| r.frame_sync_at(&mut sync, period * 3, back).filter(|p| r.grain_into(p.first, &mut v210)));
         if let Some(pick) = pick {
             let stride = strata_mxl::v210_stride(fmt.width);
             let line = fmt.width as usize * 2;
@@ -539,14 +572,14 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
         }
         // À l'échéance : le son puis l'image, au même timecode (l'instant nominal de l'image).
         sleep_until(pace.due());
-        rec.wake.note(Instant::now().saturating_duration_since(pace.due()), period);
+        rec.wake.note(Duration::from_nanos(tai_now().saturating_sub(pace.due())), period);
         let tc = pace.timecode();
         if channels > 0 {
             sender.audio(&mut pbuf, channels, samples, tc);
         }
         sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced, kid.is_some(), tc);
         frames += 1;
-        late += pace.sent(Instant::now());
+        late += pace.sent(tai_now());
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
             let connections = sender.connections();
@@ -623,28 +656,42 @@ mod tests {
 
     #[test]
     fn the_pacer_keeps_its_grid() {
-        let t0 = Instant::now();
-        let mut p = Pacer::new((50, 1), t0);
+        const MS: u64 = 1_000_000;
+        // Démarré 7 ms après une frontière d'image : la première image part à la suivante.
+        let now = 1_000_000 * 20 * MS + 7 * MS;
+        let mut p = Pacer::new((50, 1), now);
+        let t0 = p.due();
+        assert_eq!(t0, 1_000_001 * 20 * MS);
         assert_eq!(p.period(), Duration::from_millis(20));
+        // Lue une demi-période avant l'échéance, au milieu d'un grain : pas en retard.
+        assert_eq!(p.behind(t0 - 10 * MS), 0);
+        assert_eq!(p.behind(t0 - 19 * MS), 0);
+        // Lue 25 ms trop tard (une période et quart) : l'image d'il y a un tour ; au plus quatre.
+        assert_eq!((p.behind(t0 + 15 * MS), p.behind(t0 + 35 * MS), p.behind(t0 + 3000 * MS)), (1, 2, 4));
         let tc0 = p.timecode();
         // À l'heure : une image par créneau, 20 ms de timecode chacune.
         for k in 1..=10u64 {
-            assert_eq!(p.sent(t0 + Duration::from_millis(20 * k - 19)), 0);
+            assert_eq!(p.sent(t0 + (20 * k - 19) * MS), 0);
         }
-        assert_eq!(p.due(), t0 + Duration::from_millis(200));
+        assert_eq!(p.due(), t0 + 200 * MS);
         assert_eq!(p.timecode() - tc0, 200 * 10_000);
         // Un peu en retard (50 ms) : rattrapé, rien de sauté.
-        assert_eq!(p.sent(t0 + Duration::from_millis(250)), 0);
-        assert_eq!(p.due(), t0 + Duration::from_millis(220));
+        assert_eq!(p.sent(t0 + 250 * MS), 0);
+        assert_eq!(p.due(), t0 + 220 * MS);
         // Très en retard (une demi-seconde) : les créneaux passés sautés, toujours sur la grille.
-        let skipped = p.sent(t0 + Duration::from_millis(745));
+        let skipped = p.sent(t0 + 745 * MS);
         assert_eq!(skipped, 25);
-        assert_eq!(p.due(), t0 + Duration::from_millis(740));
+        assert_eq!(p.due(), t0 + 740 * MS);
         assert_eq!(p.timecode() - tc0, 740 * 10_000);
-        // 59,94 : pas de dérive (180 000 images : 3003 s tout juste).
-        let mut q = Pacer::new((60000, 1001), t0);
+        // 59,94 : pas de dérive (180 000 images : 3003 s tout juste), toujours sur une frontière.
+        let mut q = Pacer::new((60000, 1001), 0);
+        let first = q.due();
         q.n = 180_000;
-        assert_eq!(q.due() - t0, Duration::from_secs(3003));
+        assert_eq!(q.due() - first, 3_003_000 * MS);
+        assert_eq!(
+            (strata_mxl::grain_at(q.due() - 1, (60000, 1001), false), strata_mxl::grain_at(q.due() + 1, (60000, 1001), false)),
+            (q.k0 + q.n - 1, q.k0 + q.n)
+        );
     }
 
     #[test]

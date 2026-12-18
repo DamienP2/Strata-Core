@@ -680,6 +680,62 @@ impl VideoWriter {
     }
 }
 
+/// La cadence d'un écrivain : chaque image à l'instant de son grain, sur la grille de MXL.
+///
+/// ```ignore
+/// let mut pace = strata_mxl::Pacer::new();
+/// loop {
+///     let at = pace.wait(&writer);          // dort jusqu'à l'instant du prochain grain
+///     paint(&mut frame);
+///     writer.write_uyvy_at(&frame, stride, at)?;
+/// }
+/// ```
+///
+/// Une boucle « écrire, puis dormir une période » dérive (la période s'allonge du temps de
+/// peinture) et laisse des grains vides ; une écriture « à l'arrivée » tombe tantôt dans le grain
+/// de maintenant, tantôt dans le suivant. Ici l'image N va dans le grain N, à son heure : c'est
+/// ce que lisent les sorties du Core, trois images plus tard.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    /// Le prochain grain à écrire (le premier de son image).
+    at: Option<u64>,
+    skipped: u64,
+}
+
+impl Pacer {
+    pub fn new() -> Pacer {
+        Pacer::default()
+    }
+
+    /// Attend l'instant du prochain grain d'image de `w` et rend son index (pair en entrelacé), à
+    /// donner à [`VideoWriter::write_v210_at`] / [`VideoWriter::write_uyvy_at`]. Plus de deux
+    /// images de retard (la machine chargée, un calcul trop long) : les grains passés sont
+    /// sautés (comptés, [`Self::skipped`]) et on repart de celui de maintenant.
+    pub fn wait(&mut self, w: &VideoWriter) -> u64 {
+        let step = 1 + w.video.interlaced as u64;
+        let now = w.inst.get_time();
+        let mut at = self.at.unwrap_or_else(|| w.index_at(now) + step);
+        // L'heure revenue en arrière : on repart de maintenant.
+        if w.time_of(at) > now + 1_000_000_000 {
+            at = w.index_at(now) + step;
+        }
+        let due = w.time_of(at);
+        if due > now {
+            w.inst.sleep_for(Duration::from_nanos(due - now));
+        } else if w.index_at(now) > at + 2 * step {
+            self.skipped += (w.index_at(now) - at) / step;
+            at = w.index_at(now);
+        }
+        self.at = Some(at + step);
+        at
+    }
+
+    /// Les images sautées parce que l'écrivain avait plus de deux images de retard.
+    pub fn skipped(&self) -> u64 {
+        self.skipped
+    }
+}
+
 /// Un flux vidéo suivi par un consommateur (sortie SDI, envoi ST 2110, aperçu) : le lecteur est
 /// ouvert quand l'écrivain apparaît, fermé quand il disparaît, et rouvert quand il recrée le flux à
 /// un autre format (le flux recréé est un autre fichier : l'ancien lecteur ne verrait plus rien).

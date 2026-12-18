@@ -20,14 +20,15 @@ pub const PACED_PRIORITY: i32 = 8;
 pub const WITNESS_PRIORITY: i32 = 12;
 
 /// Passe le fil appelant en `SCHED_FIFO` à cette priorité ; faux si ce n'est pas permis (rien n'a
-/// changé).
+/// changé). Les fils qu'il crée ensuite n'en héritent pas (`SCHED_RESET_ON_FORK`) : ceux qu'une
+/// bibliothèque lance derrière lui (la compression de NDI) ne passent pas en temps réel.
 pub fn realtime_quiet(priority: i32) -> bool {
     if std::env::var("STRATA_NO_REALTIME").is_ok_and(|v| !v.is_empty() && v != "0") {
         return false;
     }
     let p = libc::sched_param { sched_priority: priority };
-    // SAFETY : appel système sur le fil appelant, argument initialisé.
-    unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &p) == 0 }
+    // SAFETY : appel système sur le fil appelant (0 : lui-même), argument initialisé.
+    unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK, &p) == 0 }
 }
 
 /// Passe le fil appelant en temps réel ; sans le droit : la priorité des fils média (nice −10),
@@ -82,6 +83,36 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 /// La mémoire du Core est verrouillée.
 pub fn memory_locked() -> bool {
     LOCKED.load(Ordering::Relaxed)
+}
+
+/// Verrouille la mémoire du Core (`mlockall`) : une page déjà utilisée par un fil de cadence ne
+/// part plus sur le disque d'échange, et n'en revient donc pas au milieu d'une image. Seulement
+/// les pages touchées (`MCL_ONFAULT` : les piles des fils ne sont pas réservées d'avance), et
+/// seulement quand la limite de mémoire verrouillée est levée (`LimitMEMLOCK=infinity` du
+/// service) : avec une limite, une allocation au-delà échouerait. Les programmes lancés par le
+/// Core (plugins, ffmpeg) ne sont pas concernés. `STRATA_NO_MLOCK=1` l'évite. Dit une fois.
+pub fn lock_memory() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    if std::env::var("STRATA_NO_MLOCK").is_ok_and(|v| !v.is_empty() && v != "0") {
+        return;
+    }
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY : `lim` est rempli par getrlimit.
+    let unlimited = unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut lim) } == 0 && lim.rlim_cur == libc::RLIM_INFINITY;
+    if !unlimited {
+        tracing::info!("memory not locked: the locked-memory limit is set (LimitMEMLOCK=infinity in the service lifts it)");
+        return;
+    }
+    // SAFETY : appel système sans argument à tenir.
+    if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE | libc::MCL_ONFAULT) } == 0 {
+        LOCKED.store(true, Ordering::Relaxed);
+        tracing::info!("memory locked (mlockall, on fault): the media threads no longer wait for swapped pages");
+    } else {
+        tracing::info!("memory not locked: {}", std::io::Error::last_os_error());
+    }
 }
 
 #[cfg(test)]

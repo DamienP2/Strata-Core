@@ -37,8 +37,11 @@ typedef const char *dl_string;
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <deque>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // What identifies a device and where it sits (same layout as `RawDevice`).
@@ -90,15 +93,35 @@ struct dl_mode {
 
 namespace {
 
-// Frames scheduled ahead of the one on air (latency of the output).
-const int64_t PREROLL = 3;
-// Pushes beyond this many frames ahead are dropped (the producer runs fast).
-const int64_t MAX_AHEAD = PREROLL + 2;
-// Fewer frames than this queued after a completion: the last one is
-// repeated (the producer stalled or runs late).
-const int64_t LOW_WATER = 2;
-// Output frame pool: preroll + headroom + frames in flight on the card.
-const int POOL = (int)MAX_AHEAD + 4;
+// Frames scheduled ahead of the one on air, by default: the preroll, and the
+// level the producer fills the queue back to at each frame boundary (the
+// latency of the output). An output may ask for more (dl_output_open).
+const int64_t DEPTH = 3;
+const int64_t MAX_DEPTH = 8;
+// Pushes beyond this many frames past the depth are refused (the producer
+// runs fast).
+const int64_t HEADROOM = 2;
+// Output frame pool: the deepest queue + headroom + frames in flight on the card.
+const int POOL = (int)(MAX_DEPTH + HEADROOM) + 4;
+// A picture scheduled for the very next slot (to catch up after the producer
+// woke late) that the card then reports late or dropped, this many times:
+// the card needs more lead than that, the catch-up is given up and the last
+// picture is repeated from the callback instead, as early as possible.
+const int TIGHT_FAILS = 3;
+// Captured frames kept between the driver's callback and the reader.
+const size_t IN_QUEUE = 4;
+
+int64_t tai_now_ns() {
+#if defined(__linux__)
+    struct timespec ts;
+    if (clock_gettime(CLOCK_TAI, &ts) == 0) {
+        return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+    }
+#endif
+    return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
 
 void set_err(char *err, int len, const char *msg) {
     if (err && len > 0) {
@@ -367,6 +390,15 @@ class Output final : public IDeckLinkVideoOutputCallback {
     std::mutex m;
     std::condition_variable cv;
     std::vector<IDeckLinkMutableVideoFrame *> pool;
+    // For each frame of the pool: scheduled for a slot less than two ahead of
+    // the card (a catch-up), until it completes.
+    std::vector<char> tight;
+    // The card takes such catch-up frames (until it reports enough of them
+    // late: TIGHT_FAILS).
+    bool tight_ok = true;
+    int tight_fails = 0;
+    // Frames scheduled ahead of the one on air (see DEPTH).
+    int64_t depth = DEPTH;
     std::vector<IDeckLinkMutableVideoFrame *> free_frames;
     IDeckLinkMutableVideoFrame *last = NULL; // most recently scheduled
     int64_t next = 0;         // index of the next frame to schedule
@@ -379,7 +411,16 @@ class Output final : public IDeckLinkVideoOutputCallback {
     // shim because the producer was behind, re-aims of the schedule after a
     // late frame, pushes refused (queue full) and pushes that failed.
     uint64_t n_late = 0, n_dropped = 0, n_flushed = 0;
-    uint64_t n_repeats = 0, n_resyncs = 0, n_refused = 0, n_failed = 0;
+    uint64_t n_repeats = 0, n_resyncs = 0, n_refused = 0, n_failed = 0, n_tight = 0;
+
+    int index_of(IDeckLinkVideoFrame *f) {
+        for (size_t i = 0; i < pool.size(); i++) {
+            if (static_cast<IDeckLinkVideoFrame *>(pool[i]) == f) {
+                return (int)i;
+            }
+        }
+        return -1;
+    }
 
     // IUnknown
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, LPVOID *ppv) override {
@@ -422,20 +463,26 @@ class Output final : public IDeckLinkVideoOutputCallback {
             } else if (result == bmdOutputFrameFlushed) {
                 n_flushed++;
             }
-            IDeckLinkMutableVideoFrame *mine = NULL;
-            for (IDeckLinkMutableVideoFrame *f : pool) {
-                if (static_cast<IDeckLinkVideoFrame *>(f) == frame) {
-                    mine = f;
+            bool bad = result == bmdOutputFrameDisplayedLate || result == bmdOutputFrameDropped;
+            int i = index_of(frame);
+            if (i >= 0) {
+                // A catch-up frame the card could not show in time: it needs
+                // more lead than one slot.
+                if (tight[(size_t)i] && bad && ++tight_fails >= TIGHT_FAILS) {
+                    tight_ok = false;
                 }
+                tight[(size_t)i] = 0;
+                free_frames.push_back(pool[(size_t)i]);
             }
-            if (mine) {
-                free_frames.push_back(mine);
-            }
-            if (!stopping && result != bmdOutputFrameFlushed && outstanding < LOW_WATER && last &&
+            // Nothing left to show (only the frame on air, when the card needs
+            // the lead): hold the picture, and keep the clock ticking, by
+            // queueing the last frame again, copied under the lock so no push
+            // can reuse its buffer meanwhile. With a card that takes catch-up
+            // frames, the producer still has a frame's time to push the next
+            // picture itself: nothing is repeated while one is on air.
+            int64_t low = tight_ok ? 1 : 2;
+            if (!stopping && result != bmdOutputFrameFlushed && outstanding < low && last &&
                 !free_frames.empty()) {
-                // The producer is behind: hold the picture (and keep the
-                // clock ticking) by queueing the last frame again, copied
-                // under the lock so no push can reuse its buffer meanwhile.
                 repeat = free_frames.back();
                 free_frames.pop_back();
                 if (repeat != last) {
@@ -506,27 +553,51 @@ class Output final : public IDeckLinkVideoOutputCallback {
         return true;
     }
 
+    // How many pictures the producer should push now to fill the queue back to
+    // its depth: one in the steady state, more after it woke late (they are
+    // consecutive pictures, the card shows them in order), none when full.
+    // Counted on the frames scheduled and not completed (what the completion
+    // callbacks, which wake the producer, have seen), not on the stream time.
+    int room() {
+        std::lock_guard<std::mutex> lk(m);
+        int64_t r = depth - outstanding;
+        return (int)(r < 0 ? 0 : r > depth ? depth : r);
+    }
+
+    // The slot the next picture goes to, with `cur` on air (under the lock):
+    // never one the card cannot show any more (the next one at the earliest;
+    // the one after with a card that needs the lead).
+    int64_t aim(int64_t cur) const {
+        int64_t first = cur + (tight_ok ? 1 : 2);
+        return next < first ? first : next;
+    }
+
     // 0 scheduled, 1 dropped (too far ahead / no free frame), -1 error.
     // `when`: the stream time the frame goes out at (in `scale`).
     int schedule(IDeckLinkMutableVideoFrame *f, bool resync_allowed, BMDTimeValue *when = NULL) {
         int64_t cur = 0;
         bool have_cur = on_air(&cur);
         BMDTimeValue at;
+        int i = index_of(f);
         {
             std::lock_guard<std::mutex> lk(m);
             if (have_cur && resync_allowed) {
-                if (late || next <= cur + 1) {
-                    // Behind the card: aim the preroll distance ahead again
-                    // (never back over frames already scheduled).
-                    if (next < cur + PREROLL) {
-                        next = cur + PREROLL;
-                        n_resyncs++;
-                    }
-                    late = false;
-                } else if (next - cur > MAX_AHEAD) {
+                int64_t to = aim(cur);
+                if (to != next) {
+                    // Behind the card: slots it has passed are skipped (never
+                    // back over frames already scheduled).
+                    next = to;
+                    n_resyncs++;
+                }
+                late = false;
+                if (next - cur > depth + HEADROOM) {
                     free_frames.push_back(f);
                     n_refused++;
                     return 1;
+                }
+                if (i >= 0 && next <= cur + 1) {
+                    tight[(size_t)i] = 1;
+                    n_tight++;
                 }
             }
             at = next * duration;
@@ -537,6 +608,9 @@ class Output final : public IDeckLinkVideoOutputCallback {
         if (out->ScheduleVideoFrame(f, at, duration, scale) != S_OK) {
             std::lock_guard<std::mutex> lk(m);
             outstanding--;
+            if (i >= 0) {
+                tight[(size_t)i] = 0;
+            }
             free_frames.push_back(f);
             n_failed++;
             return -1;
@@ -593,18 +667,31 @@ class Input final : public IDeckLinkInputCallback {
 
     std::mutex m;
     std::condition_variable arrived; // a frame (or the loss of the signal) came
-    // The newest frame (v210, else UYVY), `rowbytes` per row: the card's own
-    // buffer, held (AddRef) until a newer one comes; dl_input_take copies
-    // straight out of it, outside the lock.
-    IDeckLinkVideoInputFrame *held = NULL;
-    int width = 0, height = 0;
-    long rowbytes = 0;
+    // A captured frame waiting for the reader (v210, else UYVY), `rowbytes`
+    // per row: the card's own buffer, held (AddRef) until taken; with when it
+    // came (the system's TAI clock, read in the callback; the card's hardware
+    // clock), its timecode and the audio that came with it.
+    struct Captured {
+        IDeckLinkVideoInputFrame *frame;
+        int width, height;
+        long rowbytes;
+        int64_t tai_ns, hw_us, hw_dur;
+        int tc_ok;
+        uint8_t tc[4];
+        int tc_drop, tc_mark;
+        std::vector<int32_t> audio;
+        int64_t audio_frames;
+    };
+    // The frames not taken yet, oldest first (IN_QUEUE at most: a reader that
+    // wakes a few frames late loses none; beyond, the oldest is dropped and
+    // counted). dl_input_take copies straight out of the card's buffer,
+    // outside the lock.
+    std::deque<Captured> queue;
     // 10-bit 4:2:2 (v210, what MXL keeps) when the card captures it, else 8-bit UYVY.
     BMDPixelFormat format = bmdFormat10BitYUV;
     uint64_t seq = 0;
-    // The frame last given to dl_input_take, and the frames replaced by a newer
-    // one before anyone took them (the reader was late).
-    uint64_t taken = 0;
+    // The frames dropped from the queue before anyone took them (the reader
+    // was too late).
     uint64_t n_lost = 0;
     int signal = -1; // -1 unknown, 0 no input source, 1 locked
     uint32_t mode = 0; // the BMDDisplayMode captured (the detected one once the signal is known)
@@ -614,8 +701,11 @@ class Input final : public IDeckLinkInputCallback {
     int tc_drop = 0;
     int tc_mark = 0; // field mark: the second frame of a pair (rates above 30)
     uint64_t tc_seq = 0; // the frame it came with
-    // The embedded audio (48 kHz, 32-bit, interleaved), queued since the last
-    // dl_input_audio; `audio_last`: the sample frames of the newest packet.
+    // The embedded audio (48 kHz, 32-bit, interleaved): what came without a
+    // picture kept (it goes with the next one), and the audio of the pictures
+    // taken since the last dl_input_audio; `audio_last`: the sample frames
+    // of the last taken picture's packet.
+    std::vector<int32_t> pending;
     std::vector<int32_t> audio;
     int audio_channels = 0;
     int64_t audio_last = 0;
@@ -669,10 +759,12 @@ class Input final : public IDeckLinkInputCallback {
 
     HRESULT STDMETHODCALLTYPE VideoInputFrameArrived(IDeckLinkVideoInputFrame *f,
                                                      IDeckLinkAudioInputPacket *audio) override {
+        int64_t tai = tai_now_ns();
         // The audio of this frame, kept in order (at most 2 s of it). None
         // without a signal: nobody takes it then (no picture), and 2 s of
         // stale audio would come out at once when the signal is back.
         bool no_source = f && (f->GetFlags() & bmdFrameHasNoInputSource);
+        long audio_frames = 0;
         if (audio && audio_channels > 0 && !no_source) {
             void *pcm = NULL;
             long frames = audio->GetSampleFrameCount();
@@ -682,11 +774,11 @@ class Input final : public IDeckLinkInputCallback {
                 // Nobody took it for 2 s: dropped at once (not 6 MB moved at
                 // every packet to keep the last 2 s).
                 size_t cap = (size_t)96000 * (size_t)audio_channels;
-                if (this->audio.size() + (size_t)frames * (size_t)audio_channels > cap) {
-                    this->audio.clear();
+                if (pending.size() + (size_t)frames * (size_t)audio_channels > cap) {
+                    pending.clear();
                 }
-                this->audio.insert(this->audio.end(), p, p + (size_t)frames * (size_t)audio_channels);
-                audio_last = frames;
+                pending.insert(pending.end(), p, p + (size_t)frames * (size_t)audio_channels);
+                audio_frames = frames;
             }
         }
         if (!f) {
@@ -696,15 +788,19 @@ class Input final : public IDeckLinkInputCallback {
             {
                 std::lock_guard<std::mutex> lk(m);
                 signal = 0;
+                pending.clear();
                 this->audio.clear();
             }
             arrived.notify_all();
             return S_OK;
         }
+        int64_t hw_us = 0, hw_dur = 0;
         // When it came (hardware clock), and the frames skipped before it.
         {
             BMDTimeValue ht = 0, hd = 0, st = 0, sd = 0;
             if (f->GetHardwareReferenceTimestamp(1000000, &ht, &hd) == S_OK && hd > 0) {
+                hw_us = (int64_t)ht;
+                hw_dur = (int64_t)hd;
                 bool has_st = f->GetStreamTime(&st, &sd, 1000000) == S_OK && sd > 0;
                 std::lock_guard<std::mutex> lk(m);
                 if (t_n > 0) {
@@ -767,19 +863,38 @@ class Input final : public IDeckLinkInputCallback {
             return S_OK;
         }
         // No copy here: the frame is kept as the card gives it (v210 rows
-        // already have the stride MXL wants), the previous one let go.
+        // already have the stride MXL wants), queued for the reader with its
+        // audio; the oldest one is let go when the queue is full (its audio
+        // stays, ahead of the next picture's).
         IDeckLinkVideoInputFrame *old = NULL;
         f->AddRef();
         {
             std::lock_guard<std::mutex> lk(m);
-            old = held;
-            held = f;
-            if (old && taken != seq && taken != 0) {
+            Captured c;
+            c.frame = f;
+            c.width = (int)w;
+            c.height = (int)h;
+            c.rowbytes = row;
+            c.tai_ns = tai;
+            c.hw_us = hw_us;
+            c.hw_dur = hw_dur;
+            c.tc_ok = tc_ok;
+            std::memcpy(c.tc, tc, sizeof c.tc);
+            c.tc_drop = tc_drop;
+            c.tc_mark = tc_mark;
+            c.audio.swap(pending);
+            c.audio_frames = audio_frames;
+            if (queue.size() >= IN_QUEUE) {
+                Captured &gone = queue.front();
+                old = gone.frame;
+                std::vector<int32_t> kept;
+                kept.swap(gone.audio);
+                queue.pop_front();
                 n_lost++;
+                Captured &heir = queue.empty() ? c : queue.front();
+                heir.audio.insert(heir.audio.begin(), kept.begin(), kept.end());
             }
-            width = (int)w;
-            height = (int)h;
-            rowbytes = row;
+            queue.push_back(std::move(c));
             seq++;
             signal = 1;
         }
@@ -805,7 +920,9 @@ class Input final : public IDeckLinkInputCallback {
   private:
     std::atomic<ULONG> refs{1};
     virtual ~Input() {
-        release(held);
+        for (Captured &c : queue) {
+            release(c.frame);
+        }
         release(in);
         release(dev);
     }
@@ -1035,7 +1152,7 @@ int dl_device_modes(int index, int input, dl_mode *out, int cap, char *err, int 
 // key; BGRA only). `set_ref_offset`: also set the reference input timing
 // offset (genlock timing offset, `ref_offset` pixels).
 void *dl_output_open(int index, uint32_t mode, int width, int height, int keyer, int set_ref_offset,
-                     int ref_offset, int ten_bit, char *err, int errlen) {
+                     int ref_offset, int ten_bit, int depth, char *err, int errlen) {
     set_err(err, errlen, "");
     IDeckLink *dev = device_at(index, err, errlen);
     if (!dev) {
@@ -1047,6 +1164,7 @@ void *dl_output_open(int index, uint32_t mode, int width, int height, int keyer,
     o->height = height;
     o->format = ten_bit ? bmdFormat10BitYUV : bmdFormat8BitBGRA;
     o->line = ten_bit ? ((width + 47) / 48) * 128 : width * 4;
+    o->depth = depth < 2 ? DEPTH : depth > MAX_DEPTH ? MAX_DEPTH : depth;
     if (ten_bit) {
         keyer = 0;
     }
@@ -1140,6 +1258,7 @@ void *dl_output_open(int index, uint32_t mode, int width, int height, int keyer,
             }
         }
         o->pool.push_back(f);
+        o->tight.push_back(0);
         o->free_frames.push_back(f);
     }
     if (o->out->SetScheduledFrameCompletionCallback(o) != S_OK) {
@@ -1147,7 +1266,7 @@ void *dl_output_open(int index, uint32_t mode, int width, int height, int keyer,
         goto fail;
     }
     // Preroll black (transparent: no key) frames, then roll.
-    for (int64_t i = 0; i < PREROLL; i++) {
+    for (int64_t i = 0; i < o->depth; i++) {
         IDeckLinkMutableVideoFrame *f = o->take_free();
         if (!f || o->schedule(f, false) != 0) {
             set_err(err, errlen, "cannot schedule the preroll frames");
@@ -1247,11 +1366,20 @@ int dl_output_wait(void *h, int timeout_ms, uint64_t *frames) {
     return ticked && o->completed != start ? 1 : 0;
 }
 
-// What happened to the output's frames since it opened, 11 values: frame
+// How many pictures to push now to fill the queue back to its depth (see
+// Output::room).
+int dl_output_room(void *h) {
+    com_init();
+    return ((Output *)h)->room();
+}
+
+// What happened to the output's frames since it opened, 14 values: frame
 // boundaries seen, frames the card displayed late, dropped, flushed; pictures
 // this shim repeated itself (the producer was behind); re-aims of the schedule;
 // pushes refused (queue full) and failed; frames scheduled and not completed
-// yet; frames and audio sample frames the card holds now (-1: it does not say).
+// yet; frames and audio sample frames the card holds now (-1: it does not say);
+// pictures scheduled for the very next slot (catch-ups), whether the card
+// takes them (1) or needs the lead (0), and the depth of the queue.
 void dl_output_stats(void *h, int64_t *out) {
     com_init();
     Output *o = (Output *)h;
@@ -1270,6 +1398,9 @@ void dl_output_stats(void *h, int64_t *out) {
     out[8] = o->outstanding;
     out[9] = has_video ? (int64_t)video : -1;
     out[10] = has_audio ? (int64_t)audio : -1;
+    out[11] = (int64_t)o->n_tight;
+    out[12] = o->tight_ok ? 1 : 0;
+    out[13] = o->depth;
 }
 
 // 1 locked to the reference input, 0 not locked, -1 unknown.
@@ -1384,33 +1515,55 @@ fail:
     return NULL;
 }
 
-// Copies the newest captured frame when newer than *seq: `rowbytes` per
-// row, v210 (`ten_bit`) or UYVY. 1 copied, 0 nothing new, -n: `cap` too
-// small, n bytes needed.
+// Copies the oldest captured frame not taken yet: `rowbytes` per row, v210
+// (`ten_bit`) or UYVY. 1 copied, 0 nothing waiting, -n: `cap` too small, n
+// bytes needed (the frame stays queued). `info`, 11 values: when it came on
+// the system's TAI clock (ns, read in the driver's callback) and on the
+// card's hardware clock (µs; 0: the card does not say), its duration there;
+// its timecode (1 when it has one, hours, minutes, seconds, frames,
+// drop-frame flag, field mark); the frames still waiting.
 int64_t dl_input_take(void *h, uint8_t *out, int64_t cap, int *width, int *height, int64_t *rowbytes, int *ten_bit,
-                      uint64_t *seq) {
+                      uint64_t *seq, int64_t *info) {
     Input *in = (Input *)h;
     IDeckLinkVideoInputFrame *f = NULL;
     int64_t need = 0;
     {
-        // Only the frame is taken under the lock (a hold on it): the copy is
-        // made outside, so the card's callback never waits for it.
+        // Only the frame is taken under the lock (it leaves the queue with
+        // its hold): the copy is made outside, so the card's callback never
+        // waits for it.
         std::lock_guard<std::mutex> lk(in->m);
-        if (in->seq == *seq || !in->held) {
+        if (in->queue.empty()) {
             return 0;
         }
-        need = (int64_t)in->rowbytes * (int64_t)in->height;
+        Input::Captured &c = in->queue.front();
+        need = (int64_t)c.rowbytes * (int64_t)c.height;
         if (cap < need) {
             return -need;
         }
-        f = in->held;
-        f->AddRef();
-        *width = in->width;
-        *height = in->height;
-        *rowbytes = in->rowbytes;
+        f = c.frame;
+        *width = c.width;
+        *height = c.height;
+        *rowbytes = c.rowbytes;
         *ten_bit = in->format == bmdFormat10BitYUV ? 1 : 0;
-        *seq = in->seq;
-        in->taken = in->seq;
+        info[0] = c.tai_ns;
+        info[1] = c.hw_us;
+        info[2] = c.hw_dur;
+        info[3] = c.tc_ok;
+        for (int i = 0; i < 4; i++) {
+            info[4 + i] = c.tc[i];
+        }
+        info[8] = c.tc_drop;
+        info[9] = c.tc_mark;
+        // Its audio, after what was taken before and not read yet.
+        size_t cap_audio = (size_t)96000 * (size_t)(in->audio_channels > 0 ? in->audio_channels : 1);
+        if (in->audio.size() + c.audio.size() > cap_audio) {
+            in->audio.clear();
+        }
+        in->audio.insert(in->audio.end(), c.audio.begin(), c.audio.end());
+        in->audio_last = c.audio_frames;
+        in->queue.pop_front();
+        info[10] = (int64_t)in->queue.size();
+        (*seq)++;
     }
     void *bytes = NULL;
     int64_t r = 0;
@@ -1422,12 +1575,14 @@ int64_t dl_input_take(void *h, uint8_t *out, int64_t cap, int *width, int *heigh
     return r;
 }
 
-// Waits up to timeout_ms for a frame newer than seq (or the signal lost):
-// 1 something came, 0 timed out.
+// Waits up to timeout_ms for a frame to take (or the signal lost): 1
+// something came, 0 timed out.
 int dl_input_wait(void *h, uint64_t seq, int timeout_ms) {
+    (void)seq;
     Input *in = (Input *)h;
     std::unique_lock<std::mutex> lk(in->m);
-    return in->arrived.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return in->seq != seq || in->signal == 0; })
+    return in->arrived.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                                [&] { return !in->queue.empty() || in->signal == 0; })
                ? 1
                : 0;
 }
@@ -1455,7 +1610,7 @@ void dl_input_stats(void *h, int64_t *out) {
     std::lock_guard<std::mutex> lk(in->m);
     out[0] = (int64_t)in->seq;
     out[1] = (int64_t)in->n_lost;
-    out[2] = in->held && in->taken != in->seq ? 1 : 0;
+    out[2] = (int64_t)in->queue.size();
 }
 
 // The BMDDisplayMode captured: the detected one once the card saw the signal.
@@ -1489,11 +1644,11 @@ int dl_input_timecode(void *h, int *out, uint64_t *count) {
     return 1;
 }
 
-// The embedded audio queued since the last call (48 kHz, 32-bit,
-// interleaved; the queue is emptied): the sample frames copied, -n when `cap`
-// (in samples) is too small for the n needed. `channels`: per sample frame (0:
-// no audio); `last`: the sample frames of the newest packet (the newest
-// frame's audio ends the copy).
+// The embedded audio of the pictures taken since the last call (48 kHz,
+// 32-bit, interleaved; emptied): the sample frames copied, -n when `cap` (in
+// samples) is too small for the n needed. `channels`: per sample frame (0: no
+// audio); `last`: the sample frames of the last taken picture's packet (its
+// audio ends the copy).
 int64_t dl_input_audio(void *h, int32_t *out, int64_t cap, int *channels, int64_t *last) {
     Input *in = (Input *)h;
     std::lock_guard<std::mutex> lk(in->m);

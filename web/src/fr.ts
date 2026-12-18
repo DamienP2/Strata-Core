@@ -1821,6 +1821,7 @@ export const fr: Record<string, string> = {
   'card: repeated': 'carte : répétées',
   'card: refused': 'carte : refusées',
   'missed ticks': 'tops ratés',
+  'caught up': 'rattrapées',
   lost: 'perdues',
   'dropped (source fast)': 'jetées (source rapide)',
   'holes (source slow)': 'trous (source lente)',

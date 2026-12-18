@@ -612,7 +612,8 @@ impl TxClock {
     fn report(&mut self, ts: u64) {
         let now = self.now();
         if ts > now + self.ahead_ns {
-            std::thread::sleep(Duration::from_nanos((ts - self.ahead_ns - now).min(1_000_000_000)));
+            // À échéance absolue : le fil suspendu juste avant de dormir ne dort pas plus.
+            super::rt::sleep(Duration::from_nanos((ts - self.ahead_ns - now).min(1_000_000_000)));
         }
         if let Some(r) = self.rep.as_mut() {
             if let Some(b) = self.update.as_ref().and_then(|u| u.lock().unwrap_or_else(|e| e.into_inner()).take()) {

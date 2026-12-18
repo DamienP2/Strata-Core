@@ -77,6 +77,11 @@ Les tests (Réglages › Tests) : `STRATA_FAKE_TESTS=1` donne des chiffres simul
 tourner sans le matériel (réception et envoi ST 2110, SDI, NDI ; l'encodeur et le décodeur GPU avec
 `STRATA_FAKE_GPU`). Sans lui, ces lignes restent « non mesuré ».
 
+La fluidité : `STRATA_SDI_QUEUE` (2 à 8, 3 par défaut) règle la profondeur de la file des sorties
+SDI (une image de plus : une période de marge et de latence de plus) ; `STRATA_MXL_HISTORY_MS`
+(200 à 2000, 500 par défaut) l'historique des flux MXL ; `STRATA_NO_REALTIME=1` laisse les fils de
+cadence à la priorité ordinaire, `STRATA_NO_MLOCK=1` ne verrouille pas la mémoire.
+
 L'horloge : `STRATA_FAKE_CLOCK=ptp` (ou `ntp`, `none`) simule l'état de PTP et de chrony ;
 `STRATA_SYSTEM_ROOT=./data/root` fait écrire les fichiers de chrony et ptp4l dans ce dossier au lieu
 de `/etc`, sans rien relancer.

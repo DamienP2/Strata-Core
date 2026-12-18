@@ -387,6 +387,9 @@ fn core_unit() -> String {
          AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN CAP_BPF CAP_IPC_LOCK CAP_SYS_NICE\n\
          CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN CAP_BPF CAP_IPC_LOCK CAP_SYS_NICE\n\
          LimitMEMLOCK=infinity\n\
+         # Les fils de cadence (entrées et sorties SDI, NDI, ST 2110, mires) en temps réel\n\
+         # (SCHED_FIFO 8 à 12 ; ceux des plugins jusqu'à 5).\n\
+         LimitRTPRIO=20\n\
          # SIGTERM au Core, qui arrête ses applis ; SIGKILL au reste après le délai.\n\
          KillMode=mixed\n\
          TimeoutStopSec=20\n\
@@ -1575,6 +1578,8 @@ mod tests {
         p.action = Action::Uninstall { purge: false };
         assert_eq!(steps(&p).last().map(|s| s.label.clone()).as_deref(), Some("Données"));
         assert!(core_unit().contains("ExecStart=/opt/strata/bin/strata-core run --bind 0.0.0.0:80 --data-dir /var/lib/strata-core"));
+        // Le temps réel des fils de cadence : la capacité, la limite, la mémoire verrouillée.
+        assert!(core_unit().contains("CAP_SYS_NICE") && core_unit().contains("LimitRTPRIO=20\n") && core_unit().contains("LimitMEMLOCK=infinity\n"));
         // L'historique MXL : la ligne que systemd lit (guillemets échappés), 500 ms.
         assert!(core_unit().contains(r#"echo '{\"urn:x-mxl:option:history_duration/v1.0\": 500000000}' > /dev/shm/mxl/options.json""#));
     }

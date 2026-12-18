@@ -2174,7 +2174,7 @@ fn feed_encoder(
         next += period;
         let now = Instant::now();
         if next > now {
-            std::thread::sleep(next - now);
+            crate::hardware::rt::sleep_until(next);
         } else if now - next > Duration::from_secs(1) {
             next = now;
         }

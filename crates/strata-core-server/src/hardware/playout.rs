@@ -239,7 +239,10 @@ fn start(w: WantedOut, mxl: Arc<Mxl>) -> Running {
             .name(format!("sdi-out-{}", w.connector))
             .spawn(move || {
                 let _busy = super::MediaBusy::hold();
-                run(&w, &mxl, &stop, &status)
+                // Un fil qui sert la carte à chaque image : en temps réel (il ne fait que copier
+                // une image par top, puis dort).
+                let realtime = super::rt::realtime(super::rt::CARD_PRIORITY);
+                run(&w, &mxl, &stop, &status, realtime)
             })
             .ok()
     };
@@ -267,7 +270,16 @@ fn pair_grain(
     (g, sync.clone())
 }
 
-fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
+/// La profondeur de la file de la carte : les images planifiées en avance sur celle à l'antenne.
+/// Trois par défaut (deux périodes d'avance, comme avant) : c'est la latence de la sortie, et le
+/// retard que son fil peut prendre sans qu'une image soit répétée. `STRATA_SDI_QUEUE` (2 à 8) la
+/// change : une image de plus, une période de marge et de latence de plus.
+fn queue_depth() -> u32 {
+    let set = std::env::var("STRATA_SDI_QUEUE").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|d| (2..=8).contains(d));
+    set.unwrap_or(strata_decklink::QUEUE_DEPTH)
+}
+
+fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>, realtime: bool) {
     let id = crate::sources::flow_of(&w.flow);
     let mut follow = strata_mxl::Follow::new(id);
     // Son son (float32 48 kHz) : embarqué dans la sortie, image par image, calé sur elle ; un flux
@@ -283,6 +295,8 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
     // La synchro de la paire fill + key, telle que vue au dernier tour (ses compteurs).
     let mut paired: Option<strata_mxl::FrameSync> = None;
     let mut probe = Probe::default();
+    probe.rec.wake.realtime = realtime;
+    let depth = queue_depth();
     let set = |f: &dyn Fn(&mut OutStatus)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     while !stop.load(Ordering::Relaxed) {
         // Le flux de l'appli : ouvert quand il apparaît, fermé quand il disparaît, rouvert quand
@@ -292,7 +306,7 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
         // La sortie, au format du flux (rouverte s'il change).
         if out.as_ref().is_none_or(|(_, v)| *v != video) {
             out = None;
-            match decklink_out::Out::open(w.device, &video, w.genlock) {
+            match decklink_out::Out::open(w.device, &video, w.genlock, depth) {
                 Ok(o) => {
                     out = Some((o, video));
                     probe.reopened();
@@ -321,71 +335,85 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
                 }
             }
         }
-        // Une image de la carte : la plus récente du flux, sinon (au-delà d'une seconde) du noir.
+        // Un top de la carte, puis la file de la carte remplie jusqu'à sa profondeur : une image
+        // par top en régime ; plusieurs d'affilée quand le fil s'est réveillé en retard (elles
+        // sont déjà dans MXL : on lit trois images derrière maintenant, et la carte les sort dans
+        // l'ordre, sans rien répéter tant que sa file ne s'est pas vidée).
         let ticks = o.wait(Duration::from_millis(200), v);
         let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
         probe.tick(ticks, period);
         let stride = strata_mxl::v210_stride(v.width);
-        // Progressif : poussé à la carte droit depuis le grain MXL (sans copie) ; entrelacé : les
-        // deux trames remises ensemble dans un tampon réutilisé (pas d'allocation à chaque image).
-        // L'image d'abord (son instant dit où prendre le son), puis les deux ensemble à la carte.
         let channels = o.audio_channels();
-        let mut heard = None;
-        if let Some(r) = follow.reader(mxl).filter(|r| r.video == *v) {
-            // L'image de ce tick : à latence fixe derrière maintenant (synchro d'image) ; une paire
-            // fill + key : la même image sur les deux sorties.
-            let pick = match w.pair.as_deref() {
-                Some(p) => {
-                    let (g, s) = pair_grain(p, period, |s| r.frame_sync(s, period * 3));
-                    paired = Some(s);
-                    g
-                }
-                None => r.frame_sync(&mut sync, period * 3),
-            };
-            if let Some(g) = pick.map(|p| p.first) {
-                if r.video.interlaced {
-                    if r.grain_into(g, &mut woven) {
-                        heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
-                        o.push_av(&woven, stride, &sound.pcm);
+        // Une paire fill + key : une image par top, la même sur les deux sorties.
+        let room = if w.pair.is_some() { 1 } else { o.room(ticks) };
+        // Chaque image : la plus récente du flux à son tour, sinon (au-delà d'une seconde) du noir.
+        for back in (0..u64::from(room)).rev() {
+            // Progressif : poussé à la carte droit depuis le grain MXL (sans copie) ; entrelacé :
+            // les deux trames remises ensemble dans un tampon réutilisé (pas d'allocation à
+            // chaque image). L'image d'abord (son instant dit où prendre le son), puis les deux
+            // ensemble à la carte.
+            let mut heard = None;
+            let mut pushed = None;
+            if let Some(r) = follow.reader(mxl).filter(|r| r.video == *v) {
+                // L'image de ce tour : à latence fixe derrière le « maintenant » de son tour
+                // (synchro d'image) ; une paire fill + key : la même image sur les deux sorties.
+                let pick = match w.pair.as_deref() {
+                    Some(p) => {
+                        let (g, s) = pair_grain(p, period, |s| r.frame_sync(s, period * 3));
+                        paired = Some(s);
+                        g
                     }
-                } else {
-                    r.with_grain(g, |a, _| {
-                        heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
-                        o.push_av(a, stride, &sound.pcm);
+                    None => r.frame_sync_at(&mut sync, period * 3, back),
+                };
+                if let Some(g) = pick.map(|p| p.first) {
+                    if r.video.interlaced {
+                        if r.grain_into(g, &mut woven) {
+                            heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
+                            pushed = Some(o.push_av(&woven, stride, &sound.pcm));
+                        }
+                    } else {
+                        r.with_grain(g, |a, _| {
+                            heard = Some(sound.frame(mxl, aid, v, r.last_frame_audio_index(), channels));
+                            pushed = Some(o.push_av(a, stride, &sound.pcm));
+                        });
+                    }
+                }
+            }
+            let got = heard.is_some();
+            let heard = heard.unwrap_or_else(|| sound.frame(mxl, aid, v, None, channels));
+            let read = paired.as_ref().unwrap_or(&sync);
+            let counts = (read.repeats, read.drops);
+            match got {
+                true => {
+                    last_new = Instant::now();
+                    // Une image que la carte a refusée (sa file pleine) n'est pas partie.
+                    let sent = pushed != Some(strata_decklink::Pushed::Dropped) && pushed != Some(strata_decklink::Pushed::Failed);
+                    set(&|s| {
+                        s.state = OutState::Playing;
+                        s.frames += sent as u64;
+                        s.audio = heard;
+                        (s.repeats, s.drops) = counts;
                     });
                 }
+                false if last_new.elapsed() > Duration::from_secs(1) => {
+                    if black_frame.as_ref().is_none_or(|(bv, _)| bv != v) {
+                        black_frame = Some((*v, black(v)));
+                    }
+                    o.push_av(&black_frame.as_ref().unwrap().1, stride, &sound.pcm);
+                    set(&|s| {
+                        s.state = OutState::Black;
+                        s.audio = heard;
+                    });
+                }
+                // Un raté : rien n'est poussé ; l'image manquante sera rattrapée au tour suivant
+                // (la file a de l'avance), sinon la carte répète l'image d'avant.
+                false => {}
             }
         }
-        let got = heard.is_some();
-        let heard = heard.unwrap_or_else(|| sound.frame(mxl, aid, v, None, channels));
         // Les mesures de fluidité, une fois par seconde.
         let read = paired.as_ref().unwrap_or(&sync);
-        let counts = (read.repeats, read.drops);
         if let Some(p) = probe.point(o, v, read, follow.reader(mxl).map_or(0, |r| r.ring_frames()), sound.resyncs) {
             set(&|s| s.fluidity = Some(p.clone()));
-        }
-        match got {
-            true => {
-                last_new = Instant::now();
-                set(&|s| {
-                    s.state = OutState::Playing;
-                    s.frames += 1;
-                    s.audio = heard;
-                    (s.repeats, s.drops) = counts;
-                });
-            }
-            false if last_new.elapsed() > Duration::from_secs(1) => {
-                if black_frame.as_ref().is_none_or(|(bv, _)| bv != v) {
-                    black_frame = Some((*v, black(v)));
-                }
-                o.push_av(&black_frame.as_ref().unwrap().1, stride, &sound.pcm);
-                set(&|s| {
-                    s.state = OutState::Black;
-                    s.audio = heard;
-                });
-            }
-            // Un raté : la carte répète l'image d'avant.
-            false => {}
         }
     }
 }
@@ -488,6 +516,9 @@ impl Probe {
             refused: s.refused,
             failed: s.failed,
             missed_ticks: self.missed,
+            depth: Some(s.depth),
+            catch_ups: s.catch_ups,
+            catch_up_ok: Some(s.catch_up_ok),
             audio_resyncs,
             reference_locked: o.reference_locked(),
             drift_ppm: self.drift.ppm(),
@@ -604,14 +635,33 @@ mod decklink_out {
 
     pub enum Out {
         Card(OutputHandle),
-        Simulated { start: Instant, n: std::cell::Cell<u64> },
+        /// `n` : les tops passés ; `fed` : ceux déjà servis.
+        Simulated {
+            start: Instant,
+            n: std::cell::Cell<u64>,
+            fed: std::cell::Cell<u64>,
+            depth: u32,
+        },
     }
 
     impl Out {
-        pub fn open(device: Option<u32>, v: &Video, genlock: Option<i32>) -> Result<Out, String> {
+        pub fn open(device: Option<u32>, v: &Video, genlock: Option<i32>, depth: u32) -> Result<Out, String> {
             match device {
-                Some(d) => OutputHandle::open_v210(d, v.width, v.height, v.rate, genlock, v.interlaced).map(Out::Card),
-                None => Ok(Out::Simulated { start: Instant::now(), n: std::cell::Cell::new(0) }),
+                Some(d) => OutputHandle::open_v210(d, v.width, v.height, v.rate, genlock, v.interlaced, depth).map(Out::Card),
+                None => Ok(Out::Simulated { start: Instant::now(), n: std::cell::Cell::new(0), fed: std::cell::Cell::new(0), depth }),
+            }
+        }
+
+        /// Combien d'images pousser maintenant pour remplir la file jusqu'à sa profondeur
+        /// (`ticks` : le compte de tops rendu par [`Self::wait`]). Simulée : une par top passé
+        /// depuis le dernier appel, au plus la profondeur.
+        pub fn room(&self, ticks: u64) -> u32 {
+            match self {
+                Out::Card(o) => o.room(),
+                Out::Simulated { fed, depth, .. } => {
+                    let n = ticks.saturating_sub(fed.replace(ticks));
+                    n.min(u64::from(*depth)) as u32
+                }
             }
         }
 
@@ -635,14 +685,14 @@ mod decklink_out {
         pub fn wait(&self, timeout: Duration, v: &Video) -> u64 {
             match self {
                 Out::Card(o) => o.wait_ticks(timeout).1,
-                Out::Simulated { start, n } => {
+                Out::Simulated { start, n, .. } => {
+                    // Le top suivant celui de maintenant, sur la grille de la sortie (un fil
+                    // réveillé en retard a raté des tops, comme avec une carte).
                     let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
-                    n.set(n.get() + 1);
-                    let next = *start + period * n.get() as u32;
-                    let now = Instant::now();
-                    if next > now {
-                        std::thread::sleep((next - now).min(timeout));
-                    }
+                    let passed = (start.elapsed().as_secs_f64() / period.as_secs_f64()) as u64;
+                    let next = *start + period.mul_f64((passed + 1) as f64);
+                    crate::hardware::rt::sleep_until(next.min(Instant::now() + timeout));
+                    n.set((start.elapsed().as_secs_f64() / period.as_secs_f64()) as u64);
                     n.get()
                 }
             }
@@ -664,10 +714,13 @@ mod decklink_out {
             }
         }
 
-        /// Une image et son son (`channels` canaux entrelacés).
-        pub fn push_av(&self, frame: &[u8], stride: usize, pcm: &[i32]) {
-            if let Out::Card(o) = self {
-                let _ = if o.audio_channels() > 0 { o.push_av(frame, stride, pcm) } else { o.push(frame, stride) };
+        /// Une image et son son (`channels` canaux entrelacés) : posée dans la file de la carte,
+        /// refusée (file pleine) ou en erreur.
+        pub fn push_av(&self, frame: &[u8], stride: usize, pcm: &[i32]) -> strata_decklink::Pushed {
+            match self {
+                Out::Card(o) if o.audio_channels() > 0 => o.push_av(frame, stride, pcm),
+                Out::Card(o) => o.push(frame, stride),
+                Out::Simulated { .. } => strata_decklink::Pushed::Queued,
             }
         }
     }
@@ -691,6 +744,25 @@ mod tests {
         assert_eq!(pair_grain("t/1", p, at(100)).0.map(|g| g.first), Some(97));
         assert_eq!(pair_grain("t/1", p, at(101)).0.map(|g| g.first), Some(97));
         assert_eq!(pair_grain("t/7", p, |_| None).0, None);
+    }
+
+    /// La file d'une sortie se remplit d'une image par top ; un fil réveillé en retard doit les
+    /// images des tops qu'il a ratés (au plus la profondeur de la file), pas une seule.
+    #[test]
+    fn a_late_thread_owes_the_pictures_of_the_ticks_it_missed() {
+        let v = Video { width: 64, height: 36, rate: (100, 1), interlaced: false };
+        let o = decklink_out::Out::open(None, &v, None, 3).unwrap();
+        let timeout = Duration::from_millis(200);
+        let t = o.wait(timeout, &v);
+        assert_eq!(o.room(t), 1);
+        let t = o.wait(timeout, &v);
+        assert!((1..=2).contains(&o.room(t)));
+        // Trois tops et demi sans passer : trois images dues (la profondeur), puis une par top.
+        std::thread::sleep(Duration::from_millis(45));
+        let t = o.wait(timeout, &v);
+        assert_eq!(o.room(t), 3);
+        assert_eq!(o.push_av(&[], 0, &[]), strata_decklink::Pushed::Queued);
+        assert_eq!(queue_depth(), strata_decklink::QUEUE_DEPTH);
     }
 
     /// Une sortie SDI dont la source est un flux ST 2110 reçu : ses sons (des flux à part,

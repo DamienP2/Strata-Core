@@ -590,7 +590,9 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
   ST 2110 sortant. L'appli **écrit** ce flux (son `label` est le nom montré dans les réglages) ; le
   Core l'envoie (SDI en 10 bits, calé sur la référence de la carte ; du noir quand rien n'arrive)
   et l'aperçu des réglages le montre. **Avec MXL, une appli n'ouvre jamais une sortie DeckLink
-  elle-même.** Exemple : `crates/strata-mxl/examples/send.rs`.
+  elle-même.** Exemple : `crates/strata-mxl/examples/send.rs` (chaque image dans le grain de
+  son instant : `strata_mxl::Pacer::wait` attend l'instant du prochain grain et rend son index,
+  `write_uyvy_at` / `write_v210_at` l'y posent ; jamais « écrire puis dormir une période »).
   Le son de la sortie SDI : l'appli écrit `audioFlow` du connecteur (float32 48 kHz, autant de
   canaux qu'elle veut) ; le Core l'embarque avec l'image, rangé dans les canaux de la carte (16,
   8 ou 2 : en trop, ignorés ; en moins, silence), du silence quand rien n'arrive. Pour un son
@@ -650,6 +652,15 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
     la période contient l'instant (index arrondi en dessous, `strata_mxl::grain_at`) ;
     `mxlGetCurrentIndex` arrondit au plus proche, une demi-période plus tôt.
   `STRATA_MXL_HISTORY_MS` (200 à 2000) change la valeur pour un essai.
+- **Ce que le Core fait de la gigue** : la sortie SDI remplit la file de la carte (trois images
+  planifiées, deux périodes d'avance) à chaque top, et rattrape d'un coup les tops que son fil a
+  ratés : une image n'est répétée à l'antenne que si cette file s'est vidée. L'entrée SDI garde
+  quatre images entre le pilote et le Core, datées par l'horloge de la carte. L'envoi NDI est
+  cadencé par la grille de MXL (il ne glisse pas contre les flux) ; une source NDI reçue passe par
+  une réserve de deux images, asservie. Ces fils tournent en temps réel. Ce qu'il reste se lit
+  dans `fluidity` de chaque état (`/api/hardware/outputs`, `/inputs`, `/ndi/outputs`,
+  `/api/sources/status`, `/api/streams`) et dans `GET /api/hardware/fluidity` (administrateur) :
+  images répétées, sautées ou perdues par cause, gigue du fil, file et dérive de la carte.
 - **Calage image/son (ST 2110)** : l'image et le son restent calés comme l'appli les a écrits
   dans MXL (son posé à l'instant de l'image, `last_frame_audio_index`). À l'envoi, chaque image
   et chaque bloc de son porte comme horodatage RTP son instant dans MXL plus une avance fixe, la

@@ -511,6 +511,8 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     let mut acc = 0u64;
     let mut tick = Instant::now();
     let mut rec = crate::hardware::fluidity::Recorder::default();
+    // Un fil de cadence : en temps réel (une image peinte par grain, puis il dort).
+    rec.wake.realtime = crate::hardware::rt::realtime(crate::hardware::rt::PACED_PRIORITY);
     let period = Duration::from_nanos(1_000_000_000 * den / num);
     for n in 0u64.. {
         if stop.load(Ordering::Relaxed) {
@@ -523,7 +525,7 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         }
         let due = vw.time_of(at);
         if due > now {
-            std::thread::sleep(Duration::from_nanos((due - now).min(1_000_000_000)));
+            crate::hardware::rt::sleep(Duration::from_nanos((due - now).min(1_000_000_000)));
         } else if vw.index_at(now) > at + 2 * step {
             // Plus de deux images de retard (machine chargée, heure qui a sauté) : on repart de
             // maintenant.

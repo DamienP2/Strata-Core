@@ -84,7 +84,23 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 
 Le service du Core a aussi les droits du ST 2110 par MTL : sockets brutes et AF_XDP
 (`CAP_NET_RAW`, `CAP_NET_ADMIN`, `CAP_BPF`), mémoire verrouillée (`CAP_IPC_LOCK`,
-`LimitMEMLOCK=infinity`), priorités (`CAP_SYS_NICE`).
+`LimitMEMLOCK=infinity`), priorités (`CAP_SYS_NICE`, `LimitRTPRIO=20`).
+
+Avec ces droits, les fils de cadence du Core tournent en temps réel (`SCHED_FIFO`) : sorties et
+entrées SDI et envois ST 2110 à la priorité 10, envoi et réception NDI et mires à 8 (les fils de
+cadence des plugins : 5 au plus), et sa mémoire est verrouillée (`mlockall`, pages touchées
+seulement). Sans eux (un lancement à la main), tout marche à la priorité ordinaire et le journal
+le dit une fois (« real-time priority not permitted », « memory not locked »). À vérifier :
+`ps -eLo cls,rtprio,ni,comm -p $(pidof strata-core) | grep -E 'sdi|ndi|2110|pattern|witness'`
+(`FF 10` sur `sdi-out-*` et `sdi-*`), et `machine.realtime` de `GET /api/hardware/fluidity`.
+`STRATA_NO_REALTIME=1` et `STRATA_NO_MLOCK=1` (dans l'unité) les coupent.
+
+Sur une machine virtuelle (Proxmox), ce que le Core ne peut pas régler lui-même : processeur
+`host`, vCPU épinglés (`affinity`) sur des cœurs que l'hôte ne donne à personne d'autre, pas de
+ballooning, pas de sauvegarde par instantané à l'antenne. `machine.stealPercent` (le temps de
+processeur volé par l'hôte) et `machine.normal.maxUs` / `machine.realtime.maxUs` (le retard d'un
+réveil à échéance fixe) de `GET /api/hardware/fluidity` disent ce qu'il en est : 0 % et moins
+d'une milliseconde sur un hôte bien réglé.
 
 ## Mises à jour du Core et fichiers du système
 

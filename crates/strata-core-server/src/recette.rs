@@ -168,19 +168,22 @@ fn bars(mxl: &Mxl, vid: Uuid, tone: Option<(Uuid, u32)>, v: Video) -> Result<(),
     let mut frame = vec![0u8; stride * height];
     let (num, den) = (v.rate.0.max(1) as u64, v.rate.1.max(1) as u64);
     let per_second = num.div_ceil(den);
-    let start = Instant::now();
+    // Chaque image dans le grain de son instant, sur la grille de MXL (comme une vraie source) :
+    // la mire de recette est fluide par construction, ce qu'on voit en sortie est la sortie.
+    let mut pace = strata_mxl::Pacer::new();
     let mut acc = 0u64;
     let mut phase = 0u64;
     for n in 0u64.. {
+        let at = pace.wait(&w);
         let flash = n % per_second == 0;
         if flash {
-            w.write_uyvy(&white, stride)?;
+            w.write_uyvy_at(&white, stride, at)?;
         } else {
             let off = ((n * 8) as usize % width) & !1;
             for y in 0..height {
                 frame[y * stride..(y + 1) * stride].copy_from_slice(&row[off * 2..off * 2 + stride]);
             }
-            w.write_uyvy(&frame, stride)?;
+            w.write_uyvy_at(&frame, stride, at)?;
         }
         if let Some((a, ch)) = aw.as_mut() {
             // Le son de cette image, posé à son instant ; silence pendant l'éclair.
@@ -192,8 +195,6 @@ fn bars(mxl: &Mxl, vid: Uuid, tone: Option<(Uuid, u32)>, v: Video) -> Result<(),
             phase += k as u64;
             a.write_at(at, &pcm)?;
         }
-        let due = start + Duration::from_nanos((n + 1) * 1_000_000_000 * den / num);
-        std::thread::sleep(due.saturating_duration_since(Instant::now()));
     }
     Ok(())
 }

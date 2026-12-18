@@ -214,6 +214,7 @@ mod ffi {
             set_ref_offset: c_int,
             ref_offset: c_int,
             ten_bit: c_int,
+            depth: c_int,
             err: *mut c_char,
             errlen: c_int,
         ) -> *mut c_void;
@@ -222,6 +223,7 @@ mod ffi {
         pub fn dl_output_push_av(h: *mut c_void, pic: *const u8, stride: c_int, pcm: *const i32, frames: c_int) -> c_int;
         pub fn dl_output_wait(h: *mut c_void, timeout_ms: c_int, frames: *mut u64) -> c_int;
         pub fn dl_output_stats(h: *mut c_void, out: *mut i64);
+        pub fn dl_output_room(h: *mut c_void) -> c_int;
         pub fn dl_reference_locked(h: *mut c_void) -> c_int;
         pub fn dl_output_clock(h: *mut c_void, out: *mut i64) -> c_int;
         pub fn dl_output_close(h: *mut c_void);
@@ -235,6 +237,7 @@ mod ffi {
             rowbytes: *mut i64,
             ten_bit: *mut c_int,
             seq: *mut u64,
+            info: *mut i64,
         ) -> i64;
         pub fn dl_input_signal(h: *mut c_void) -> c_int;
         pub fn dl_input_mode(h: *mut c_void) -> u32;
@@ -457,6 +460,9 @@ fn pick(device: u32, input: bool, width: u32, height: u32, rate: (u32, u32), int
     Ok(c)
 }
 
+/// The frames an output schedules ahead of the one on air, by default.
+pub const QUEUE_DEPTH: u32 = 3;
+
 /// An open DeckLink output. Thread-safe: frames are pushed from one thread
 /// while others wait on its frame clock. Closed when dropped.
 pub struct OutputHandle {
@@ -479,13 +485,17 @@ impl OutputHandle {
     /// Opens a device's output in the mode matching width × height at `rate`.
     /// `ref_offset`: the genlock timing offset (pixels) to set on the card.
     pub fn open(device: u32, width: u32, height: u32, rate: (u32, u32), keyer: Keyer, ref_offset: Option<i32>, interlaced: bool) -> Result<Self, String> {
-        Self::open_as(device, width, height, rate, keyer, ref_offset, interlaced, false)
+        Self::open_as(device, width, height, rate, keyer, ref_offset, interlaced, false, QUEUE_DEPTH)
     }
 
     /// The same, for v210 pictures (10-bit YUV 4:2:2, rows of `((width + 47) / 48) × 128` bytes):
     /// what MXL flows carry. No keying.
-    pub fn open_v210(device: u32, width: u32, height: u32, rate: (u32, u32), ref_offset: Option<i32>, interlaced: bool) -> Result<Self, String> {
-        Self::open_as(device, width, height, rate, Keyer::None, ref_offset, interlaced, true)
+    ///
+    /// `depth`: the frames scheduled ahead of the one on air ([`QUEUE_DEPTH`] by default, up to
+    /// 8): the latency of the output, and how late its producer may wake without a picture
+    /// being repeated.
+    pub fn open_v210(device: u32, width: u32, height: u32, rate: (u32, u32), ref_offset: Option<i32>, interlaced: bool, depth: u32) -> Result<Self, String> {
+        Self::open_as(device, width, height, rate, Keyer::None, ref_offset, interlaced, true, depth)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -498,6 +508,7 @@ impl OutputHandle {
         ref_offset: Option<i32>,
         interlaced: bool,
         ten_bit: bool,
+        depth: u32,
     ) -> Result<Self, String> {
         let line = if ten_bit { (width as usize).div_ceil(48) * 128 } else { width as usize * 4 };
         #[cfg(decklink_shim)]
@@ -517,6 +528,7 @@ impl OutputHandle {
                         ref_offset.is_some() as _,
                         ref_offset.unwrap_or(0) as _,
                         ten_bit as _,
+                        depth as _,
                         err.as_mut_ptr(),
                         err.len() as _,
                     )
@@ -530,7 +542,7 @@ impl OutputHandle {
         }
         #[cfg(not(decklink_shim))]
         {
-            let _ = (device, width, height, rate, keyer, ref_offset, interlaced, ten_bit, line, pick);
+            let _ = (device, width, height, rate, keyer, ref_offset, interlaced, ten_bit, depth, line, pick);
             Err(NOT_BUILT.into())
         }
     }
@@ -624,12 +636,25 @@ impl OutputHandle {
         }
     }
 
+    /// How many pictures to push now to fill the queue back to its depth: one at each frame
+    /// boundary in the steady state, more after the caller woke late (consecutive pictures:
+    /// the card shows them in order), none when the queue is full.
+    pub fn room(&self) -> u32 {
+        #[cfg(decklink_shim)]
+        {
+            // SAFETY: open handle.
+            unsafe { ffi::dl_output_room(self.raw) }.max(0) as u32
+        }
+        #[cfg(not(decklink_shim))]
+        0
+    }
+
     /// What happened to the frames since the output opened.
     pub fn stats(&self) -> OutputStats {
         #[cfg(decklink_shim)]
         {
-            let mut v = [0i64; 11];
-            // SAFETY: open handle; 11 values written.
+            let mut v = [0i64; 14];
+            // SAFETY: open handle; 14 values written.
             unsafe { ffi::dl_output_stats(self.raw, v.as_mut_ptr()) };
             let n = |x: i64| x.max(0) as u64;
             OutputStats {
@@ -644,6 +669,9 @@ impl OutputHandle {
                 scheduled: n(v[8]) as u32,
                 buffered: (v[9] >= 0).then_some(v[9] as u32),
                 buffered_audio: (v[10] >= 0).then_some(v[10] as u32),
+                catch_ups: n(v[11]),
+                catch_up_ok: v[12] != 0,
+                depth: n(v[13]) as u32,
             }
         }
         #[cfg(not(decklink_shim))]
@@ -700,6 +728,12 @@ pub struct OutputStats {
     /// Frames, and audio sample frames, the card holds now (None: it does not say).
     pub buffered: Option<u32>,
     pub buffered_audio: Option<u32>,
+    /// Pictures scheduled for the very next slot, to catch up after the producer woke late;
+    /// and whether the card takes them (else it repeats the last picture itself, earlier).
+    pub catch_ups: u64,
+    pub catch_up_ok: bool,
+    /// The frames scheduled ahead of the one on air (the depth of the queue).
+    pub depth: u32,
 }
 
 impl Drop for OutputHandle {
@@ -735,6 +769,14 @@ pub struct Taken {
     pub stride: usize,
     /// v210 (10-bit 4:2:2); else UYVY (8-bit).
     pub v210: bool,
+    /// When the frame came: the system's TAI clock (ns), read in the driver's callback.
+    pub arrived_tai_ns: u64,
+    /// When it was captured on the card's hardware clock (µs), if the card says.
+    pub hardware_us: Option<i64>,
+    /// Its timecode (None: the signal carries none).
+    pub timecode: Option<InputTimecode>,
+    /// Frames still waiting to be taken after this one.
+    pub waiting: u32,
 }
 
 pub struct InputHandle {
@@ -795,8 +837,9 @@ impl InputHandle {
         self.mode.clone()
     }
 
-    /// The newest frame into `buf` when newer than `*seq`: v210 (10-bit,
-    /// MXL's format) when the card captures it, else UYVY.
+    /// The oldest frame not taken yet into `buf` (the input keeps a few: a reader that wakes
+    /// late takes them one after the other): v210 (10-bit, MXL's format) when the card
+    /// captures it, else UYVY. `*seq` counts the frames taken.
     pub fn take(&self, buf: &mut Vec<u8>, seq: &mut u64) -> Option<Taken> {
         #[cfg(decklink_shim)]
         {
@@ -805,15 +848,36 @@ impl InputHandle {
             }
             for _ in 0..3 {
                 let (mut w, mut h, mut row, mut ten) = (0, 0, 0i64, 0);
+                let mut info = [0i64; 11];
                 // SAFETY: `buf` has `capacity` writable bytes; the shim
-                // writes at most that many (else returns the size needed).
-                let r = unsafe { ffi::dl_input_take(self.raw, buf.as_mut_ptr(), buf.capacity() as i64, &mut w, &mut h, &mut row, &mut ten, seq) };
+                // writes at most that many (else returns the size needed); `info` holds 11 values.
+                let r = unsafe {
+                    ffi::dl_input_take(self.raw, buf.as_mut_ptr(), buf.capacity() as i64, &mut w, &mut h, &mut row, &mut ten, seq, info.as_mut_ptr())
+                };
                 match r {
                     1 => {
                         let len = row.max(0) as usize * h.max(0) as usize;
                         // SAFETY: the shim wrote `len` <= capacity bytes.
                         unsafe { buf.set_len(len.min(buf.capacity())) };
-                        return Some(Taken { width: w as u32, height: h as u32, stride: row as usize, v210: ten != 0 });
+                        let timecode = (info[3] != 0).then(|| InputTimecode {
+                            hours: info[4] as u8,
+                            minutes: info[5] as u8,
+                            seconds: info[6] as u8,
+                            frames: info[7] as u8,
+                            drop_frame: info[8] != 0,
+                            field_mark: info[9] != 0,
+                            count: *seq,
+                        });
+                        return Some(Taken {
+                            width: w as u32,
+                            height: h as u32,
+                            stride: row as usize,
+                            v210: ten != 0,
+                            arrived_tai_ns: info[0].max(0) as u64,
+                            hardware_us: (info[1] != 0 && info[2] > 0).then_some(info[1]),
+                            timecode,
+                            waiting: info[10].max(0) as u32,
+                        });
                     }
                     0 => return None,
                     need => {

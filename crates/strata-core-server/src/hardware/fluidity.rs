@@ -218,6 +218,12 @@ pub struct DeviceTiming {
     pub failed: u64,
     /// Tops de la carte que le fil a ratés (réveillé après plusieurs images).
     pub missed_ticks: u64,
+    /// La profondeur visée de la file (images planifiées en avance sur celle à l'antenne).
+    pub depth: Option<u32>,
+    /// Images rattrapées : planifiées pour le créneau suivant après un réveil en retard du fil ;
+    /// et si la carte les prend (sinon le pont répète l'image lui-même, plus tôt).
+    pub catch_ups: u64,
+    pub catch_up_ok: Option<bool>,
     /// Recalages du son sur l'image.
     pub audio_resyncs: u64,
     /// Calée sur sa référence (None : la carte ne le dit pas).

@@ -161,6 +161,14 @@ pub fn ndi_names() -> Vec<String> {
     cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// La profondeur visée de la réserve d'une source NDI, en images : ce qui attend, en régime, au
+/// moment d'en sortir une. Deux : une image de marge contre la gigue du réseau, 40 à 80 ms de
+/// latence en 25 i/s.
+const NDI_DEPTH: usize = 2;
+/// La réserve restée au-dessus de sa profondeur visée pendant ce temps : une image est sautée
+/// (la source va plus vite que l'heure du serveur, ou une rafale a laissé de la latence).
+const NDI_SETTLE: Duration = Duration::from_secs(10);
+
 fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
     let vid = strata_mxl::flow_id(key);
     let aid = strata_mxl::flow_id(&crate::streams::audio_of(key));
@@ -187,17 +195,30 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
         let mut audio: VecDeque<f32> = VecDeque::new();
         let mut last: Option<Vec<u8>> = None;
         let (mut written, mut repeated, mut window, mut window_start) = (0u64, 0u64, 0u64, Instant::now());
-        let mut next = Instant::now();
+        // Le prochain grain à écrire (son index) : les images partent vers MXL sur sa grille,
+        // une par grain, chacune à l'instant du sien (jamais en avance).
+        let mut slot: Option<u64> = None;
         let mut primed = false;
+        // Le moins qu'il y ait eu en réserve, au moment de sortir une image, depuis `settle`.
+        let (mut low, mut settle) = (usize::MAX, Instant::now());
         let mut acc = 0u64;
         let mut heard = Instant::now();
         // Les mesures de fluidité : le retard du fil sur ses échéances, la file, ce qui en tombe.
         let mut rec = crate::hardware::fluidity::Recorder::default();
         let mut depth = crate::hardware::fluidity::Extreme::max();
         let mut overflow = 0u64;
+        // Une cadence plafonnée saute des images exprès : elles ne sont pas des pertes.
+        let counted = (rx.limits.max_fps == 0) as u64;
+        // Le fil de cadence en temps réel (le récepteur NDI est ouvert : ses fils, lancés avant,
+        // gardent leur priorité).
+        rec.wake.realtime = crate::hardware::rt::realtime(crate::hardware::rt::PACED_PRIORITY);
         while !rx.over() {
-            // Ce qui arrive, jusqu'à la prochaine échéance.
-            let wait = if primed { next.saturating_duration_since(Instant::now()).as_millis().min(40) as u32 } else { 40 };
+            // Ce qui arrive, jusqu'à l'instant du prochain grain.
+            let due = slot.zip(vw.as_ref()).map(|(at, (w, _))| w.time_of(at));
+            let wait = match due {
+                Some(due) if primed => (due.saturating_sub(mxl.now_ns()) / 1_000_000).min(40) as u32,
+                _ => 40,
+            };
             match recv.capture(wait) {
                 ndi::Capture::Video { width, height, rate, uyvy } => {
                     heard = Instant::now();
@@ -215,16 +236,18 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
                         }
                         frames.clear();
                         primed = false;
+                        slot = None;
                         rx.set(|s| s.format = Some(crate::streams::engine::format_name(&v)));
                     }
                     frames.push_back(uyvy);
                     while frames.len() > 12 {
                         frames.pop_front();
-                        overflow += 1;
+                        overflow += counted;
                     }
-                    if !primed && frames.len() >= 4 {
+                    if !primed && frames.len() >= NDI_DEPTH {
                         primed = true;
-                        next = Instant::now();
+                        slot = None;
+                        (low, settle) = (usize::MAX, Instant::now());
                     }
                 }
                 ndi::Capture::Audio { rate, channels, pcm } => {
@@ -249,32 +272,53 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
                 rx.set(|s| s.state = "waiting".into());
             }
             let Some((w, v)) = vw.as_mut() else { continue };
-            if !primed || Instant::now() < next {
+            if !primed {
+                continue;
+            }
+            let step = 1 + v.interlaced as u64;
+            let now = mxl.now_ns();
+            let mut at = *slot.get_or_insert_with(|| w.index_at(now) + step);
+            if now < w.time_of(at) {
                 continue;
             }
             let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
-            rec.wake.note(Instant::now().saturating_duration_since(next), period);
-            depth.note(frames.len() as u32);
-            next += period;
-            if Instant::now().saturating_duration_since(next) > Duration::from_secs(1) {
-                next = Instant::now() + period;
+            rec.wake.note(Duration::from_nanos(now - w.time_of(at)), period);
+            // Plus de deux images de retard (machine chargée), ou l'heure revenue en arrière : on
+            // repart du grain de maintenant.
+            if w.index_at(now) > at + 2 * step || w.time_of(at) > now + 1_000_000_000 {
+                at = w.index_at(now);
             }
+            slot = Some(at + step);
+            depth.note(frames.len() as u32);
+            low = low.min(frames.len());
             match frames.pop_front() {
                 Some(f) => {
                     last = Some(f);
                     window += 1;
                 }
+                // La réserve vide : l'image d'avant est répétée, et la réserve y gagne une image
+                // de marge (celle qui arrive attendra un tour).
                 None => repeated += 1,
             }
-            // La réserve tenue courte (plus courte encore quand la cadence est plafonnée : les
-            // images en trop sont sautées).
+            // La réserve restée trop pleine : une image sautée, la latence revient à sa visée.
+            if settle.elapsed() >= NDI_SETTLE {
+                if low > NDI_DEPTH {
+                    if let Some(f) = frames.pop_front() {
+                        last = Some(f);
+                        overflow += counted;
+                    }
+                }
+                (low, settle) = (usize::MAX, Instant::now());
+            }
+            // Jamais plus que ceci (une rafale ; plus court encore quand la cadence est plafonnée :
+            // les images en trop sont sautées).
             let keep = if rx.limits.max_fps > 0 { 2 } else { 8 };
             while frames.len() > keep {
                 frames.pop_front();
-                overflow += 1;
+                overflow += counted;
             }
             if let Some(f) = last.as_ref() {
-                let _ = w.write_uyvy(f, v.width as usize * 2);
+                let _ = w.write_uyvy_at(f, v.width as usize * 2, at);
                 written += 1;
             }
             // Le son de cette image.

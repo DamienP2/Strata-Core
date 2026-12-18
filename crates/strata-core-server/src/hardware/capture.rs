@@ -522,7 +522,11 @@ fn start(w: Wanted, mxl: Option<Arc<strata_mxl::Mxl>>) -> Running {
                     },
                 };
                 match (w.device, &w.pattern) {
-                    (Some(device), _) => capture(&mut writer, device, &stop, &status),
+                    (Some(device), _) => {
+                        // Un fil qui sert la carte à chaque image : en temps réel.
+                        let realtime = super::rt::realtime(super::rt::CARD_PRIORITY);
+                        capture(&mut writer, device, &stop, &status, realtime)
+                    }
                     (None, Some(p)) => simulate(&mut writer, w.connector, p, &stop, &status),
                     (None, None) => {
                         simulate(&mut writer, w.connector, &Pattern { house: Default::default(), timezone: "UTC".into(), tai_offset: 37 }, &stop, &status)
@@ -583,8 +587,35 @@ fn gcd(a: u64, b: u64) -> u64 {
     }
 }
 
+/// L'instant de chaque image captée sur l'heure du serveur, d'après son horodatage matériel.
+///
+/// L'horloge de la carte date chaque image à la microseconde ; l'instant où le pilote nous la
+/// remet, lui, dépend de l'ordonnancement. L'écart entre les deux (heure du serveur à l'arrivée −
+/// horodatage) a un plancher : celui des images remises sans attendre. On le suit (le plus petit
+/// vu, qui remonte de 200 ppm par image pour suivre la dérive de la carte), et l'instant d'une
+/// image est son horodatage plus ce plancher : régulier, jamais après son arrivée.
+#[derive(Default)]
+struct Stamps {
+    /// Heure du serveur − horloge de la carte (ns), au plancher.
+    offset: Option<i64>,
+}
+
+impl Stamps {
+    fn stamp(&mut self, hardware_us: Option<i64>, arrived_tai_ns: u64, period_ns: u64) -> u64 {
+        let Some(hw) = hardware_us else { return arrived_tai_ns };
+        let sample = arrived_tai_ns as i64 - hw * 1000;
+        let offset = match self.offset {
+            // Plus d'une seconde d'écart : l'heure a sauté, ou la carte a repris : on repart.
+            Some(o) if (sample - o).abs() < 1_000_000_000 => (o + (period_ns / 5000) as i64).min(sample),
+            _ => sample,
+        };
+        self.offset = Some(offset);
+        (hw * 1000 + offset).max(0) as u64
+    }
+}
+
 /// Une vraie entrée DeckLink.
-fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Status>) {
+fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Status>, realtime: bool) {
     let card = status.lock().unwrap_or_else(|e| e.into_inner()).card.clone();
     while !stop.load(Ordering::Relaxed) {
         // 1080i50 par défaut ; une carte qui détecte le format suit le signal d'elle-même.
@@ -617,25 +648,37 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
         // la période), la dérive de la source contre l'heure du serveur.
         let mut rec = super::fluidity::Recorder::default();
         let mut drift = super::fluidity::Drift::default();
-        let (mut taken_at, mut told): (Option<Instant>, Instant) = (None, Instant::now());
+        let mut told = Instant::now();
+        let mut stamps = Stamps::default();
+        let mut counted: Option<(i64, i128)> = None;
+        let mut waiting = super::fluidity::Extreme::max();
+        rec.wake.realtime = realtime;
         // Le son de chaque image, dans des tampons gardés (pas 120 Ko alloués par image).
         let (mut audio_raw, mut audio_pcm): (Vec<i32>, Vec<f32>) = (Vec::new(), Vec::new());
         while !stop.load(Ordering::Relaxed) {
             let mut got = false;
             if input.wait(seq, 200) {
-                // L'instant de l'image : à son arrivée, avant la copie.
-                let captured = writer.now_ns();
-                if let Some(t) = input.take(&mut buf, &mut seq) {
+                // Toutes les images en attente (la carte en garde quelques-unes : un fil réveillé
+                // en retard n'en perd pas), chacune à son instant.
+                let mut first = true;
+                while let Some(t) = input.take(&mut buf, &mut seq) {
                     got = true;
+                    let period_ns = 1_000_000_000 * input.current_mode().duration.max(1) as u64 / input.current_mode().timescale.max(1) as u64;
+                    // L'instant de l'image sur l'heure de MXL : son horodatage matériel (la
+                    // carte), ramené à l'heure du serveur ; sans lui, son arrivée dans le pilote.
+                    let at = stamps.stamp(t.hardware_us, t.arrived_tai_ns, period_ns);
+                    let captured = writer.now_ns().map(|_| at);
+                    if std::mem::take(&mut first) {
+                        // Le retard du fil : de l'arrivée de l'image dans le pilote à sa prise.
+                        let late = (super::fluidity::tai_ns().max(0) as u64).saturating_sub(t.arrived_tai_ns);
+                        rec.wake.note(Duration::from_nanos(late), Duration::from_nanos(period_ns));
+                    }
+                    waiting.note(t.waiting + 1);
                     let (w, h) = (t.width, t.height);
                     let m = input.current_mode();
                     let (num, den) = (m.timescale.max(1) as u64, m.duration.max(1) as u64);
                     let g = gcd(num, den).max(1);
-                    let period = Duration::from_nanos(1_000_000_000 * den / num);
-                    if let Some(at) = taken_at.replace(Instant::now()) {
-                        rec.wake.note(at.elapsed().saturating_sub(period), period);
-                    }
-                    let tc = input.timecode().map(|t| Timecode {
+                    let tc = t.timecode.map(|t| Timecode {
                         hours: t.hours,
                         minutes: t.minutes,
                         seconds: t.seconds,
@@ -685,8 +728,15 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                     }
                     // Son synchronisme (une fois par seconde).
                     let hw = input.timing();
-                    if let (Some(tm), Some(at)) = (hw, captured) {
-                        drift.note(tm.frames as i128 * 1_000_000_000 * den as i128 / num as i128, at as i128);
+                    // La dérive de la source contre l'heure du serveur : ses images comptées sur
+                    // l'horloge de la carte (une image perdue par le fil compte quand même).
+                    if let Some(hw_us) = t.hardware_us {
+                        let k = match counted {
+                            Some((prev, k)) => k + ((hw_us - prev) as f64 * 1000.0 / period_ns.max(1) as f64).round() as i128,
+                            None => 0,
+                        };
+                        counted = Some((hw_us, k));
+                        drift.note(k * period_ns as i128, at as i128);
                     }
                     let timing = hw.and_then(|tm| sync.update(tm, 1e6 * den as f64 / num as f64, h, super::decklink::ref_grid(&card)));
                     if !published {
@@ -714,7 +764,7 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                     holes: placed.map_or(0, |p| p.1),
                     repeated: 0,
                     queue: Some(st.waiting),
-                    queue_max: None,
+                    queue_max: waiting.get(),
                     ahead: placed.map(|p| p.2),
                     drift_ppm: drift.ppm(),
                 };
@@ -904,6 +954,44 @@ pub fn format_name(info: &FrameInfo) -> String {
     let r = (r * 100.0).round() / 100.0;
     let r = if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r}") };
     format!("{}{}{r}", info.height, if info.interlaced { 'i' } else { 'p' })
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::Stamps;
+
+    /// Des images datées par la carte toutes les 40 ms, remises par le pilote avec 0,2 à 15 ms de
+    /// retard : leur instant sur l'heure du serveur est régulier (à quelques dizaines de µs),
+    /// jamais après leur arrivée, et suit une carte qui dérive.
+    #[test]
+    fn a_frame_is_stamped_on_its_hardware_time_not_on_its_arrival() {
+        let period = 40_000_000u64;
+        for ppm in [0.0, 50.0, -50.0] {
+            let mut s = Stamps::default();
+            let (mut prev, mut worst) = (None::<u64>, 0i64);
+            for k in 0..5000u64 {
+                // L'horloge de la carte : partie d'ailleurs, et qui dérive contre l'heure.
+                let hw_us = 7_000_000 + k as i64 * 40_000;
+                let true_tai = 1_000_000_000_000 + (k as f64 * period as f64 * (1.0 + ppm * 1e-6)) as u64;
+                let late = if k % 97 == 13 { 15_000_000 } else { 200_000 + (k * 7919 % 300) * 1000 };
+                let arrived = true_tai + late;
+                let at = s.stamp(Some(hw_us), arrived, period);
+                assert!(at <= arrived, "frame {k}");
+                if let (Some(p), true) = (prev, k > 200) {
+                    worst = worst.max((at as i64 - p as i64 - period as i64).abs());
+                }
+                prev = Some(at);
+            }
+            // La gigue d'arrivée (15 ms) a disparu : il reste la dérive de la carte, lissée.
+            assert!(worst < 320_000, "{ppm} ppm: {worst} ns");
+        }
+        // Sans horodatage matériel : l'arrivée.
+        assert_eq!(Stamps::default().stamp(None, 42, period), 42);
+        // L'heure saute : on repart de la nouvelle.
+        let mut s = Stamps::default();
+        s.stamp(Some(1_000_000), 5_000_000_000, period);
+        assert_eq!(s.stamp(Some(1_040_000), 65_040_000_000, period), 65_040_000_000);
+    }
 }
 
 #[cfg(test)]

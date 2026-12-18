@@ -24,6 +24,10 @@ export interface Fluidity {
     repeats: number;
     refused: number;
     missedTicks: number;
+    /** La profondeur de la file ; les images rattrapées après un réveil en retard du fil. */
+    depth?: number | null;
+    catchUps?: number;
+    catchUpOk?: boolean | null;
     referenceLocked?: boolean | null;
     driftPpm?: number | null;
   } | null;
@@ -65,6 +69,7 @@ export function fluidityDetail(p: Fluidity, t: T): string {
     [t('card: repeated'), p.device?.repeats],
     [t('card: refused'), p.device?.refused],
     [t('missed ticks'), p.device?.missedTicks],
+    [t('caught up'), p.device?.catchUps],
     [t('lost'), p.input?.lost],
     [t('dropped (source fast)'), p.input?.dropped],
     [t('holes (source slow)'), p.input?.holes],
