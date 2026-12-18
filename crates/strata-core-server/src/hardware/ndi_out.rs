@@ -135,6 +135,10 @@ pub struct Status {
     /// Créneaux d'envoi sautés : le fil en retard de plus de quelques images.
     pub late: u64,
     pub error: Option<String>,
+    /// Les mesures de fluidité de l'envoi (synchro d'image par cause, retard du fil sur ses
+    /// échéances), refaites chaque seconde.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fluidity: Option<super::fluidity::Point>,
 }
 
 /// Ce que tient une destination en marche (relancée quand ça change).
@@ -218,6 +222,11 @@ impl NdiOutputs {
 
     pub fn status_of(&self, id: &str) -> Option<Status> {
         self.running.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    /// L'état de chaque destination en marche.
+    pub fn list(&self) -> Vec<Status> {
+        self.running.lock().unwrap_or_else(|e| e.into_inner()).values().map(|r| r.status.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect()
     }
 }
 
@@ -395,6 +404,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
     let mut pace = Pacer::new(fmt.rate, Instant::now());
     let mut late = 0u64;
     let mut sync = strata_mxl::FrameSync::new();
+    let mut rec = super::fluidity::Recorder::default();
     while !stop.load(Ordering::Relaxed) {
         // Les flux, revus deux fois par seconde (chaque vérification ouvre un fichier).
         if checked.elapsed() >= Duration::from_millis(500) {
@@ -529,6 +539,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
         }
         // À l'échéance : le son puis l'image, au même timecode (l'instant nominal de l'image).
         sleep_until(pace.due());
+        rec.wake.note(Instant::now().saturating_duration_since(pace.due()), period);
         let tc = pace.timecode();
         if channels > 0 {
             sender.audio(&mut pbuf, channels, samples, tc);
@@ -540,7 +551,12 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             tick = Instant::now();
             let connections = sender.connections();
             let format = super::playout::format_of(&fmt);
+            let read = super::fluidity::ReadTiming::of(&sync, reader.as_ref().map_or(0, |r| r.ring_frames()));
+            // Les créneaux sautés par le fil : des images que le récepteur n'a pas eues.
+            let skipped = super::fluidity::InputTiming { lost: late, ..Default::default() };
+            let point = rec.point(Some(read), None, Some(skipped));
             set(&|s| {
+                s.fluidity = Some(point.clone());
                 s.state = if live { State::Live } else { State::Black };
                 s.format = Some(format.clone());
                 s.frames = frames;

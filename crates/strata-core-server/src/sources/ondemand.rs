@@ -42,6 +42,10 @@ pub struct RxStatus {
     pub channels: u32,
     pub repeated: u64,
     pub error: Option<String>,
+    /// Les mesures de fluidité de la réception (file, images répétées ou jetées, gigue du fil),
+    /// refaites chaque seconde.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fluidity: Option<crate::hardware::fluidity::Point>,
 }
 
 struct Rx {
@@ -96,6 +100,12 @@ impl OnDemand {
             r2.done.store(true, Ordering::Relaxed);
         });
         map.insert(key.to_string(), rx);
+    }
+
+    /// L'état de chaque source reçue, par sa clé.
+    pub fn statuses(&self) -> Vec<(String, RxStatus)> {
+        let map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        map.iter().map(|(k, rx)| (k.clone(), rx.status.lock().unwrap_or_else(|e| e.into_inner()).clone())).collect()
     }
 
     pub fn status(&self, key: &str) -> Option<RxStatus> {
@@ -181,6 +191,10 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
         let mut primed = false;
         let mut acc = 0u64;
         let mut heard = Instant::now();
+        // Les mesures de fluidité : le retard du fil sur ses échéances, la file, ce qui en tombe.
+        let mut rec = crate::hardware::fluidity::Recorder::default();
+        let mut depth = crate::hardware::fluidity::Extreme::max();
+        let mut overflow = 0u64;
         while !rx.over() {
             // Ce qui arrive, jusqu'à la prochaine échéance.
             let wait = if primed { next.saturating_duration_since(Instant::now()).as_millis().min(40) as u32 } else { 40 };
@@ -206,6 +220,7 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
                     frames.push_back(uyvy);
                     while frames.len() > 12 {
                         frames.pop_front();
+                        overflow += 1;
                     }
                     if !primed && frames.len() >= 4 {
                         primed = true;
@@ -238,6 +253,8 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
                 continue;
             }
             let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
+            rec.wake.note(Instant::now().saturating_duration_since(next), period);
+            depth.note(frames.len() as u32);
             next += period;
             if Instant::now().saturating_duration_since(next) > Duration::from_secs(1) {
                 next = Instant::now() + period;
@@ -254,6 +271,7 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
             let keep = if rx.limits.max_fps > 0 { 2 } else { 8 };
             while frames.len() > keep {
                 frames.pop_front();
+                overflow += 1;
             }
             if let Some(f) = last.as_ref() {
                 let _ = w.write_uyvy(f, v.width as usize * 2);
@@ -274,7 +292,19 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
             }
             if window_start.elapsed() >= Duration::from_secs(1) {
                 let fps = window as f64 / window_start.elapsed().as_secs_f64();
+                let flow = crate::hardware::fluidity::InputTiming {
+                    lost: overflow,
+                    dropped: w.dropped(),
+                    holes: w.holes(),
+                    repeated,
+                    queue: Some(frames.len() as u32),
+                    queue_max: depth.get(),
+                    ahead: Some(w.ahead()),
+                    drift_ppm: None,
+                };
+                let point = rec.point(None, None, Some(flow));
                 rx.set(|s| {
+                    s.fluidity = Some(point);
                     s.state = if heard.elapsed() < Duration::from_secs(2) { "running".into() } else { "waiting".into() };
                     s.frames = written;
                     s.fps = (fps * 10.0).round() / 10.0;

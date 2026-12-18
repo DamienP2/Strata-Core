@@ -14,6 +14,8 @@ import { friendly } from '../../errors';
 import { LivePreview } from '../live';
 import { switchHw, useConnDirty, type HwConfig } from './store';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
+import { FluidityLine } from './Fluidity';
+import type { Fluidity } from './fluidity';
 
 export interface InputStatus {
   card: string;
@@ -32,6 +34,7 @@ export interface InputStatus {
   mxlFlow?: string | null;
   /** Son synchronisme, mesuré sur l'horloge matérielle de la carte. */
   timing?: SyncTiming | null;
+  fluidity?: Fluidity | null;
 }
 
 export interface SyncTiming {
@@ -109,7 +112,7 @@ export interface OutputStatus extends Sent {
   /** Une source du serveur envoyée au lieu du flux d'une appli (`pattern/<id>`…). */
   source?: string;
   /** Avec MXL, le Core tient la sortie : ce qui part sur le câble. */
-  playout?: { state: 'opening' | 'playing' | 'black' | 'error'; format?: string | null; error?: string | null; simulated: boolean; audio?: boolean; repeats?: number; drops?: number } | null;
+  playout?: { state: 'opening' | 'playing' | 'black' | 'error'; format?: string | null; error?: string | null; simulated: boolean; audio?: boolean; repeats?: number; drops?: number; fluidity?: Fluidity | null } | null;
 }
 
 
@@ -285,6 +288,7 @@ function InputWindow({ i, cfg, onClose }: { i: InputStatus; cfg: HwConfig; onClo
           <FlowLine label={t('Connector')}>{[`SDI ${i.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
           <FlowLine label={t('Format')}>{i.format || '—'}</FlowLine>
           <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
+          <FluidityLine p={i.fluidity} />
           {i.error && <p className="core-warn core-fm-err">{friendly(i.error)}</p>}
         </>
       }
@@ -410,6 +414,7 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
             <BandModal name={name} tone={st.tone} state={st.text} sw={sw} media={outPic(o)} onClose={() => setOpened(null)}>
               <FeedBlock id={idOf(o)} sources={sources} />
               {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
+              <FluidityLine p={o.playout?.fluidity} />
               <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: o.format ?? undefined, cells: [{ tone: st.tone, text: [`SDI ${o.connector}`, card].filter(Boolean).join(' · ') }] }]} />
               {o.playout?.error && <p className="core-warn core-fm-err">{friendly(o.playout.error)}</p>}
             </BandModal>

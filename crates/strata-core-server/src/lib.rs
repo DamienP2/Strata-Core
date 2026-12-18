@@ -335,6 +335,8 @@ async fn open_mxl(s: &Shared) {
         Err(e) => tracing::info!("no MXL ({e}): the inputs are shared with strata-share"),
     }
     let r = r.map(std::sync::Arc::new);
+    // Le témoin de la machine (retard des réveils, temps volé, pente de l'heure).
+    hardware::fluidity::start_witness();
     // MTL (ST 2110 sur les ports média), qui passe par MXL.
     let mtl = match tokio::task::spawn_blocking(|| probe("mtl")).await.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(()) => tokio::task::spawn_blocking(strata_mtl::load).await.unwrap_or_else(|e| Err(e.to_string())),

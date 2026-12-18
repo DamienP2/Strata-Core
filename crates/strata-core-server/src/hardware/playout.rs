@@ -118,6 +118,10 @@ pub struct OutStatus {
     /// Synchro d'image : images répétées, sautées.
     pub repeats: u64,
     pub drops: u64,
+    /// Les mesures de fluidité de la sortie (synchro d'image par cause, gigue du fil, file et
+    /// horloge de la carte), refaites chaque seconde.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fluidity: Option<super::fluidity::Point>,
 }
 
 struct Running {
@@ -245,18 +249,22 @@ fn start(w: WantedOut, mxl: Arc<Mxl>) -> Running {
 /// L'image choisie par une paire fill + key à cette image de la carte : la première des deux
 /// sorties réveillées la choisit (par la synchro d'image de la paire : la key, écrite juste après
 /// son image, est là aussi deux images plus tard), l'autre prend la même.
-/// Rend aussi les compteurs de la synchro de la paire (répétées, sautées).
-fn pair_grain(pair: &str, period: Duration, pick: impl FnOnce(&mut strata_mxl::FrameSync) -> Option<strata_mxl::Pick>) -> (Option<strata_mxl::Pick>, u64, u64) {
+/// Rend aussi la synchro de la paire (ses compteurs).
+fn pair_grain(
+    pair: &str,
+    period: Duration,
+    pick: impl FnOnce(&mut strata_mxl::FrameSync) -> Option<strata_mxl::Pick>,
+) -> (Option<strata_mxl::Pick>, strata_mxl::FrameSync) {
     type Pairs = HashMap<String, (strata_mxl::FrameSync, Option<(strata_mxl::Pick, Instant)>)>;
     static PAIRS: Mutex<Option<Pairs>> = Mutex::new(None);
     let mut m = PAIRS.lock().unwrap_or_else(|e| e.into_inner());
     let (sync, last) = m.get_or_insert_with(HashMap::new).entry(pair.to_string()).or_default();
     if let Some((g, _)) = last.filter(|(_, at)| at.elapsed() < period / 2) {
-        return (Some(g), sync.repeats, sync.drops);
+        return (Some(g), sync.clone());
     }
     let g = pick(sync);
     *last = g.map(|g| (g, Instant::now()));
-    (g, sync.repeats, sync.drops)
+    (g, sync.clone())
 }
 
 fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
@@ -272,7 +280,9 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
     let mut black_frame: Option<(Video, Vec<u8>)> = None;
     let mut woven: Vec<u8> = Vec::new();
     let mut sync = strata_mxl::FrameSync::new();
-    let mut counts = (0u64, 0u64);
+    // La synchro de la paire fill + key, telle que vue au dernier tour (ses compteurs).
+    let mut paired: Option<strata_mxl::FrameSync> = None;
+    let mut probe = Probe::default();
     let set = |f: &dyn Fn(&mut OutStatus)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     while !stop.load(Ordering::Relaxed) {
         // Le flux de l'appli : ouvert quand il apparaît, fermé quand il disparaît, rouvert quand
@@ -285,6 +295,7 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
             match decklink_out::Out::open(w.device, &video, w.genlock) {
                 Ok(o) => {
                     out = Some((o, video));
+                    probe.reopened();
                     set(&|s| {
                         s.format = Some(format_of(&video));
                         s.error = None;
@@ -311,8 +322,9 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
             }
         }
         // Une image de la carte : la plus récente du flux, sinon (au-delà d'une seconde) du noir.
-        o.wait(Duration::from_millis(200), v);
+        let ticks = o.wait(Duration::from_millis(200), v);
         let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
+        probe.tick(ticks, period);
         let stride = strata_mxl::v210_stride(v.width);
         // Progressif : poussé à la carte droit depuis le grain MXL (sans copie) ; entrelacé : les
         // deux trames remises ensemble dans un tampon réutilisé (pas d'allocation à chaque image).
@@ -324,15 +336,11 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
             // fill + key : la même image sur les deux sorties.
             let pick = match w.pair.as_deref() {
                 Some(p) => {
-                    let (g, rep, drop) = pair_grain(p, period, |s| r.frame_sync(s, period * 3));
-                    counts = (rep, drop);
+                    let (g, s) = pair_grain(p, period, |s| r.frame_sync(s, period * 3));
+                    paired = Some(s);
                     g
                 }
-                None => {
-                    let g = r.frame_sync(&mut sync, period * 3);
-                    counts = (sync.repeats, sync.drops);
-                    g
-                }
+                None => r.frame_sync(&mut sync, period * 3),
             };
             if let Some(g) = pick.map(|p| p.first) {
                 if r.video.interlaced {
@@ -350,6 +358,12 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>) {
         }
         let got = heard.is_some();
         let heard = heard.unwrap_or_else(|| sound.frame(mxl, aid, v, None, channels));
+        // Les mesures de fluidité, une fois par seconde.
+        let read = paired.as_ref().unwrap_or(&sync);
+        let counts = (read.repeats, read.drops);
+        if let Some(p) = probe.point(o, v, read, follow.reader(mxl).map_or(0, |r| r.ring_frames()), sound.resyncs) {
+            set(&|s| s.fluidity = Some(p.clone()));
+        }
         match got {
             true => {
                 last_new = Instant::now();
@@ -394,6 +408,92 @@ struct Sound {
     read: Vec<f32>,
     /// Ce qui part avec l'image : `channels` canaux entrelacés, 32 bits.
     pcm: Vec<i32>,
+    /// Recalages du curseur sur l'instant de l'image (un saut dans le son).
+    resyncs: u64,
+}
+
+/// Les mesures de fluidité d'une sortie SDI : la gigue des tops de la carte vus par le fil, les
+/// tops ratés, la file et les fins d'image de la carte, sa dérive contre l'heure du serveur.
+#[derive(Default)]
+struct Probe {
+    rec: super::fluidity::Recorder,
+    /// Le dernier top : quand, et le compte de la carte.
+    last: Option<(Instant, u64)>,
+    missed: u64,
+    queue_min: Option<super::fluidity::Extreme>,
+    drift: super::fluidity::Drift,
+    /// La grille de la carte : le début de la dernière image vue (µs, son horloge) et les images
+    /// comptées depuis l'ouverture.
+    grid: Option<(i64, i128)>,
+    published: Option<Instant>,
+}
+
+impl Probe {
+    /// La sortie vient d'être (r)ouverte : la carte recompte de zéro.
+    fn reopened(&mut self) {
+        self.last = None;
+        self.grid = None;
+        self.drift.reset();
+    }
+
+    /// Un top de la carte (`ticks` : son compte de tops) : le retard du réveil sur la période, les
+    /// tops ratés.
+    fn tick(&mut self, ticks: u64, period: Duration) {
+        let now = Instant::now();
+        if let Some((at, n)) = self.last {
+            let gone = ticks.saturating_sub(n);
+            if gone > 0 {
+                // Réveillé `gone` tops après le précédent : en retard de ce qui dépasse une période.
+                self.rec.wake.note(now.duration_since(at).saturating_sub(period), period);
+                self.missed += gone - 1;
+            }
+        }
+        self.last = Some((now, ticks));
+    }
+
+    /// Le point de maintenant, une fois par seconde.
+    fn point(&mut self, o: &decklink_out::Out, v: &Video, sync: &strata_mxl::FrameSync, ring: u64, audio_resyncs: u64) -> Option<super::fluidity::Point> {
+        let queue = o.stats().and_then(|s| s.buffered);
+        if let Some(q) = queue {
+            self.queue_min.get_or_insert_with(super::fluidity::Extreme::min).note(q);
+        }
+        if self.published.is_some_and(|p| p.elapsed() < Duration::from_secs(1)) {
+            return None;
+        }
+        self.published = Some(Instant::now());
+        // La dérive : la grille des images de la carte (son horloge matérielle) contre l'heure du
+        // serveur, lues ensemble ; une lecture interrompue entre les deux (plus de 200 µs) est
+        // laissée.
+        let before = super::fluidity::tai_ns();
+        if let Some((hw, in_frame, per)) = o.clock().filter(|c| c.2 > 0) {
+            let after = super::fluidity::tai_ns();
+            if after - before < 200_000 {
+                let start = hw - in_frame;
+                let n = match self.grid {
+                    Some((prev, n)) => n + ((start - prev) as f64 / per as f64).round() as i128,
+                    None => 0,
+                };
+                self.grid = Some((start, n));
+                let nominal = n * 1_000_000_000 * v.rate.1.max(1) as i128 / v.rate.0.max(1) as i128;
+                self.drift.note(nominal, (before + after) / 2 - in_frame as i128 * 1000);
+            }
+        }
+        let device = o.stats().map(|s| super::fluidity::DeviceTiming {
+            queue: s.buffered,
+            queue_min: self.queue_min.as_ref().and_then(|q| q.get()),
+            late: s.late,
+            dropped: s.dropped,
+            flushed: s.flushed,
+            repeats: s.repeats,
+            refused: s.refused,
+            failed: s.failed,
+            missed_ticks: self.missed,
+            audio_resyncs,
+            reference_locked: o.reference_locked(),
+            drift_ppm: self.drift.ppm(),
+        });
+        Some(self.rec.point(Some(super::fluidity::ReadTiming::of(sync, ring)), device, None))
+    }
 }
 
 impl Sound {
@@ -445,7 +545,10 @@ impl Sound {
             _ => a,
         });
         match (self.cursor, target) {
-            (Some(c), Some(t)) if c.abs_diff(t) > n as u64 * 3 / 2 => self.cursor = Some(t),
+            (Some(c), Some(t)) if c.abs_diff(t) > n as u64 * 3 / 2 => {
+                self.cursor = Some(t);
+                self.resyncs += 1;
+            }
             (None, Some(t)) => self.cursor = Some(t),
             _ => {}
         }
@@ -528,12 +631,10 @@ mod decklink_out {
             }
         }
 
-        /// Attend la prochaine image de la carte.
-        pub fn wait(&self, timeout: Duration, v: &Video) {
+        /// Attend la prochaine image de la carte ; rend son compte de tops depuis l'ouverture.
+        pub fn wait(&self, timeout: Duration, v: &Video) -> u64 {
             match self {
-                Out::Card(o) => {
-                    o.wait(timeout);
-                }
+                Out::Card(o) => o.wait_ticks(timeout).1,
                 Out::Simulated { start, n } => {
                     let period = Duration::from_secs_f64(v.rate.1 as f64 / v.rate.0.max(1) as f64);
                     n.set(n.get() + 1);
@@ -542,7 +643,16 @@ mod decklink_out {
                     if next > now {
                         std::thread::sleep((next - now).min(timeout));
                     }
+                    n.get()
                 }
+            }
+        }
+
+        /// Ce que la carte dit de ses images (None : simulée).
+        pub fn stats(&self) -> Option<strata_decklink::OutputStats> {
+            match self {
+                Out::Card(o) => Some(o.stats()),
+                Out::Simulated { .. } => None,
             }
         }
 

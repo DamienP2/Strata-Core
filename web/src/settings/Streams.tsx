@@ -24,6 +24,8 @@ import { editKind } from '../changes/apply';
 import { cleanStreams } from '../changes/kinds';
 import { FlowHead, NoFlow } from './FlowHead';
 import { useRememberedTab } from '../remember';
+import { FluidityLine } from './hardware/Fluidity';
+import type { Fluidity } from './hardware/fluidity';
 
 type State = 'starting' | 'running' | 'waiting' | 'error';
 
@@ -102,6 +104,7 @@ interface OutputStatus {
   kbps: number;
   repeats?: number;
   drops?: number;
+  fluidity?: Fluidity | null;
   error?: string | null;
   destinations: DestStatus[];
 }
@@ -889,6 +892,7 @@ function OutModal({ o, on, busy, sources, onToggle, onSaved, onClose, onEdit, on
     >
       <FeedBlock id={o.id} sources={sources} onSaved={onSaved} />
       {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
+      <FluidityLine p={st?.fluidity} />
       <EssenceTable
         heads={[t('Address')]}
         rows={[

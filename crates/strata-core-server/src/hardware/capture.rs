@@ -122,6 +122,10 @@ pub struct Status {
     /// Son synchronisme, mesuré sur l'horloge matérielle de la carte (une vraie carte).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timing: Option<SyncTiming>,
+    /// Les mesures de fluidité de l'entrée (images perdues par le fil, jetées ou laissées vides
+    /// par le synchroniseur, gigue du fil), refaites chaque seconde.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fluidity: Option<super::fluidity::Point>,
 }
 
 /// Le synchronisme d'une entrée : où arrivent ses images par rapport à la grille de la REF (celle
@@ -363,7 +367,8 @@ impl Sink {
                 }
                 let w = writer.as_mut().unwrap();
                 match captured {
-                    // Jetée (la source a plus d'une image d'avance sur l'heure) : pas comptée.
+                    // Jetée (elle aurait été posée en avance sur son instant : la source va plus
+                    // vite que l'heure) : comptée par l'écrivain (`VideoWriter::dropped`).
                     Some(t) => {
                         if !w.write_uyvy_at(data, info.stride as usize, w.index_at(t))? {
                             return Ok(());
@@ -432,6 +437,15 @@ impl Sink {
         match writer.as_ref().and_then(|w| w.last_frame_audio_index()) {
             Some(at) => a.write_at((at + last as u64).saturating_sub(total as u64), pcm),
             None => a.write_interleaved(pcm),
+        }
+    }
+
+    /// Ce que le synchroniseur de l'écrivain MXL a fait : (images jetées, images laissées vides,
+    /// avance sur le grain de maintenant).
+    fn placed(&self) -> Option<(u64, u64, i64)> {
+        match self {
+            Sink::Mxl { writer: Some(w), .. } => Some((w.dropped(), w.holes(), w.ahead())),
+            _ => None,
         }
     }
 
@@ -599,6 +613,11 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
         let mut sync = SyncMeter::default();
         let mut refused: Option<String> = None;
         let (mut refused_count, mut refused_said) = (0u64, Instant::now());
+        // Les mesures de fluidité : la gigue du fil (l'écart entre deux images prises, au-delà de
+        // la période), la dérive de la source contre l'heure du serveur.
+        let mut rec = super::fluidity::Recorder::default();
+        let mut drift = super::fluidity::Drift::default();
+        let (mut taken_at, mut told): (Option<Instant>, Instant) = (None, Instant::now());
         // Le son de chaque image, dans des tampons gardés (pas 120 Ko alloués par image).
         let (mut audio_raw, mut audio_pcm): (Vec<i32>, Vec<f32>) = (Vec::new(), Vec::new());
         while !stop.load(Ordering::Relaxed) {
@@ -612,6 +631,10 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                     let m = input.current_mode();
                     let (num, den) = (m.timescale.max(1) as u64, m.duration.max(1) as u64);
                     let g = gcd(num, den).max(1);
+                    let period = Duration::from_nanos(1_000_000_000 * den / num);
+                    if let Some(at) = taken_at.replace(Instant::now()) {
+                        rec.wake.note(at.elapsed().saturating_sub(period), period);
+                    }
                     let tc = input.timecode().map(|t| Timecode {
                         hours: t.hours,
                         minutes: t.minutes,
@@ -661,7 +684,11 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                         let _ = writer.publish_audio(&audio_pcm, ch, last);
                     }
                     // Son synchronisme (une fois par seconde).
-                    let timing = input.timing().and_then(|tm| sync.update(tm, 1e6 * den as f64 / num as f64, h, super::decklink::ref_grid(&card)));
+                    let hw = input.timing();
+                    if let (Some(tm), Some(at)) = (hw, captured) {
+                        drift.note(tm.frames as i128 * 1_000_000_000 * den as i128 / num as i128, at as i128);
+                    }
+                    let timing = hw.and_then(|tm| sync.update(tm, 1e6 * den as f64 / num as f64, h, super::decklink::ref_grid(&card)));
                     if !published {
                         // Reçue mais pas partagée : la page le dit quand même (le signal est là).
                         status.lock().unwrap_or_else(|e| e.into_inner()).format = Some(m.name.clone());
@@ -676,6 +703,23 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                         });
                     }
                 }
+            }
+            if told.elapsed() >= Duration::from_secs(1) {
+                told = Instant::now();
+                let st = input.stats();
+                let placed = writer.placed();
+                let flow = super::fluidity::InputTiming {
+                    lost: st.lost,
+                    dropped: placed.map_or(0, |p| p.0),
+                    holes: placed.map_or(0, |p| p.1),
+                    repeated: 0,
+                    queue: Some(st.waiting),
+                    queue_max: None,
+                    ahead: placed.map(|p| p.2),
+                    drift_ppm: drift.ppm(),
+                };
+                let p = rec.point(None, None, Some(flow));
+                status.lock().unwrap_or_else(|e| e.into_inner()).fluidity = Some(p);
             }
             let signal = input.signal();
             writer.set_signal(signal);

@@ -23,6 +23,7 @@ pub mod capture;
 pub mod clock;
 pub mod convention;
 pub mod decklink;
+pub mod fluidity;
 pub mod gpu;
 pub mod gpu_libs;
 pub mod gpu_queue;
@@ -37,6 +38,7 @@ pub mod nvml;
 pub mod playout;
 pub mod preview;
 pub mod ptpscan;
+pub mod rt;
 pub mod sap;
 pub mod st2110;
 pub mod st2110io;
@@ -1390,6 +1392,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware", get(read).put(write))
         .route("/api/hardware/switch", axum::routing::put(switch))
         .route("/api/hardware/clock", get(clock))
+        .route("/api/hardware/fluidity", get(fluidity_state))
         .route("/api/hardware/ptp/history", get(ptp_history))
         .route("/api/hardware/ptp/scan", get(ptp_scan))
         .route("/api/hardware/clock/apply", axum::routing::post(clock_apply))
@@ -2465,6 +2468,41 @@ async fn clock(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
         v["files"] = json!(clock::files(&cfg));
         v["linuxptp"] = json!(clock::linuxptp_version());
         v
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// La fluidité : les mesures de chaque fil média en marche (images répétées, sautées, perdues, par
+/// cause ; gigue d'ordonnancement ; file et horloge des cartes), le témoin de la machine, et ce
+/// qui tient l'heure du serveur. Sur un site où la REF des cartes et le PTP viennent du même
+/// générateur, tout doit rester à zéro : `referenceLocked` vrai et `driftPpm` nul sur chaque
+/// sortie SDI, `clock.source` « PTP » verrouillé.
+async fn fluidity_state(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let v = blocking(move || {
+        let cfg = HardwareConfig::load(&s2.data_dir);
+        s2.clock.set_domain(cfg.ptp.domain);
+        let st = s2.clock.read();
+        let mxl = mxl_of(&s2);
+        json!({
+            "points": fluidity::rows(&s2),
+            "machine": fluidity::machine(),
+            // Ce qui tient l'heure du serveur (celle des index MXL) : lu par la page Horloge.
+            "clock": {
+                "wanted": cfg.clock.source,
+                "source": st.ntp.source,
+                "synced": st.ntp.synced,
+                "offsetMs": st.ntp.offset_ms,
+                "ptpLocked": st.ptp.locked,
+                "ptpSetsClock": st.ptp.sets_clock,
+                "ptpOffsetNs": st.ptp.offset_ns,
+                "grandmaster": st.ptp.grandmaster,
+            },
+            "mxl": mxl.as_ref().map(|m| json!({ "historyMs": m.history_ns() / 1_000_000, "wantedMs": strata_mxl::HISTORY_MS })),
+            "thresholds": { "slipsPerTenMinutes": fluidity::SLIPS_ALERT, "driftPpm": fluidity::DRIFT_ALERT_PPM },
+        })
     })
     .await?;
     Ok(Json(v))

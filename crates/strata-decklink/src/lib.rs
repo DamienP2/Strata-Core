@@ -221,6 +221,7 @@ mod ffi {
         pub fn dl_output_audio_channels(h: *mut c_void) -> c_int;
         pub fn dl_output_push_av(h: *mut c_void, pic: *const u8, stride: c_int, pcm: *const i32, frames: c_int) -> c_int;
         pub fn dl_output_wait(h: *mut c_void, timeout_ms: c_int, frames: *mut u64) -> c_int;
+        pub fn dl_output_stats(h: *mut c_void, out: *mut i64);
         pub fn dl_reference_locked(h: *mut c_void) -> c_int;
         pub fn dl_output_clock(h: *mut c_void, out: *mut i64) -> c_int;
         pub fn dl_output_close(h: *mut c_void);
@@ -238,6 +239,7 @@ mod ffi {
         pub fn dl_input_signal(h: *mut c_void) -> c_int;
         pub fn dl_input_mode(h: *mut c_void) -> u32;
         pub fn dl_input_timing(h: *mut c_void, out: *mut i64) -> c_int;
+        pub fn dl_input_stats(h: *mut c_void, out: *mut i64);
         pub fn dl_input_wait(h: *mut c_void, seq: u64, timeout_ms: c_int) -> c_int;
         pub fn dl_input_timecode(h: *mut c_void, out: *mut c_int, count: *mut u64) -> c_int;
         pub fn dl_input_audio(h: *mut c_void, out: *mut i32, cap: i64, channels: *mut c_int, last: *mut i64) -> i64;
@@ -587,6 +589,25 @@ impl OutputHandle {
         }
     }
 
+    /// Waits for the card's next frame boundary: whether one came before the timeout, and the
+    /// boundaries seen since the output opened (several more than at the last call: the caller
+    /// woke late and missed some).
+    pub fn wait_ticks(&self, timeout: Duration) -> (bool, u64) {
+        #[cfg(decklink_shim)]
+        {
+            let ms = timeout.as_millis().clamp(1, i32::MAX as u128) as std::ffi::c_int;
+            let mut frames = 0u64;
+            // SAFETY: open handle; `frames` is a valid out pointer.
+            let ticked = unsafe { ffi::dl_output_wait(self.raw, ms, &mut frames) == 1 };
+            (ticked, frames)
+        }
+        #[cfg(not(decklink_shim))]
+        {
+            std::thread::sleep(timeout);
+            (false, 0)
+        }
+    }
+
     /// Waits for the card's next frame boundary; false on timeout.
     pub fn wait(&self, timeout: Duration) -> bool {
         #[cfg(decklink_shim)]
@@ -601,6 +622,32 @@ impl OutputHandle {
             std::thread::sleep(timeout);
             false
         }
+    }
+
+    /// What happened to the frames since the output opened.
+    pub fn stats(&self) -> OutputStats {
+        #[cfg(decklink_shim)]
+        {
+            let mut v = [0i64; 11];
+            // SAFETY: open handle; 11 values written.
+            unsafe { ffi::dl_output_stats(self.raw, v.as_mut_ptr()) };
+            let n = |x: i64| x.max(0) as u64;
+            OutputStats {
+                completed: n(v[0]),
+                late: n(v[1]),
+                dropped: n(v[2]),
+                flushed: n(v[3]),
+                repeats: n(v[4]),
+                resyncs: n(v[5]),
+                refused: n(v[6]),
+                failed: n(v[7]),
+                scheduled: n(v[8]) as u32,
+                buffered: (v[9] >= 0).then_some(v[9] as u32),
+                buffered_audio: (v[10] >= 0).then_some(v[10] as u32),
+            }
+        }
+        #[cfg(not(decklink_shim))]
+        OutputStats::default()
     }
 
     /// Locked to the reference input (None: the card cannot tell).
@@ -630,6 +677,29 @@ impl OutputHandle {
         #[cfg(not(decklink_shim))]
         None
     }
+}
+
+/// What happened to an output's frames since it opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutputStats {
+    /// Frame boundaries seen (the card's clock).
+    pub completed: u64,
+    /// Frames the card says it displayed late, dropped, flushed.
+    pub late: u64,
+    pub dropped: u64,
+    pub flushed: u64,
+    /// Pictures the shim repeated itself: nothing new was queued in time.
+    pub repeats: u64,
+    /// Times the schedule was aimed ahead of the card again (after a late frame).
+    pub resyncs: u64,
+    /// Pushes refused (the queue was full) and pushes that failed.
+    pub refused: u64,
+    pub failed: u64,
+    /// Frames scheduled and not completed yet.
+    pub scheduled: u32,
+    /// Frames, and audio sample frames, the card holds now (None: it does not say).
+    pub buffered: Option<u32>,
+    pub buffered_audio: Option<u32>,
 }
 
 impl Drop for OutputHandle {
@@ -858,6 +928,19 @@ impl InputHandle {
         None
     }
 
+    /// The frames since the input opened: arrived, lost (taken too late), waiting.
+    pub fn stats(&self) -> InputStats {
+        #[cfg(decklink_shim)]
+        {
+            let mut v = [0i64; 3];
+            // SAFETY: open handle; 3 values written.
+            unsafe { ffi::dl_input_stats(self.raw, v.as_mut_ptr()) };
+            InputStats { arrived: v[0].max(0) as u64, lost: v[1].max(0) as u64, waiting: v[2].max(0) as u32 }
+        }
+        #[cfg(not(decklink_shim))]
+        InputStats::default()
+    }
+
     /// When the frames came, on the card's hardware clock (None before the first one).
     pub fn timing(&self) -> Option<InputTiming> {
         #[cfg(decklink_shim)]
@@ -875,6 +958,17 @@ impl InputHandle {
         #[cfg(not(decklink_shim))]
         None
     }
+}
+
+/// An input's frames since it opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputStats {
+    /// Frames that arrived from the card.
+    pub arrived: u64,
+    /// Frames lost because the reader was late (replaced before being taken).
+    pub lost: u64,
+    /// Frames waiting to be taken.
+    pub waiting: u32,
 }
 
 /// When an input's frames came, on the card's hardware clock (µs).

@@ -229,6 +229,10 @@ pub struct GenStatus {
     pub format: Option<String>,
     pub frames: u64,
     pub error: Option<String>,
+    /// Les mesures de fluidité de la mire (retard du fil sur l'instant de chaque image, images
+    /// laissées vides), refaites chaque seconde.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fluidity: Option<crate::hardware::fluidity::Point>,
 }
 
 /// Ce que tient une mire en marche (relancée quand ça change).
@@ -300,6 +304,17 @@ impl Engine {
 
     pub fn stop_all(&self) {
         self.apply(Vec::new(), None);
+    }
+
+    /// Les mesures de fluidité des mires en marche : (identifiant, format, mesures).
+    pub fn fluidity(&self) -> Vec<(String, Option<String>, crate::hardware::fluidity::Point)> {
+        let run = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        run.iter()
+            .filter_map(|(id, r)| {
+                let s = r.status.lock().unwrap_or_else(|e| e.into_inner());
+                Some((id.clone(), s.format.clone(), s.fluidity.clone()?))
+            })
+            .collect()
     }
 
     pub fn status_of(&self, id: &str) -> Option<GenStatus> {
@@ -495,6 +510,8 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     let mut at = vw.index_at(mxl.now_ns()) + step;
     let mut acc = 0u64;
     let mut tick = Instant::now();
+    let mut rec = crate::hardware::fluidity::Recorder::default();
+    let period = Duration::from_nanos(1_000_000_000 * den / num);
     for n in 0u64.. {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -512,6 +529,8 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
             // maintenant.
             at = vw.index_at(now);
         }
+        // Le retard du réveil sur l'instant du grain.
+        rec.wake.note(Duration::from_nanos(mxl.now_ns().saturating_sub(due)), period);
         let tc = strata_core::timecode::house_timecode(now_unix_ns(), &w.house, strata_core::timecode::TcRate::of_rate(v.rate), &w.timezone, w.tai_offset);
         let clock = clock_text(&w.timezone);
         let flash = painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n);
@@ -526,7 +545,10 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         }
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
+            let flow = crate::hardware::fluidity::InputTiming { dropped: vw.dropped(), holes: vw.holes(), ahead: Some(vw.ahead()), ..Default::default() };
+            let point = rec.point(None, None, Some(flow));
             set(&|st| {
+                st.fluidity = Some(point.clone());
                 st.state = GenState::Running;
                 st.frames = n + 1;
                 st.error = None;

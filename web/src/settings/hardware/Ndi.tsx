@@ -26,6 +26,8 @@ import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
 import { State } from './bits';
 import type { HwConfig, Snapshot } from './store';
+import { FluidityLine } from './Fluidity';
+import type { Fluidity } from './fluidity';
 
 const enc = encodeURIComponent;
 
@@ -39,6 +41,7 @@ interface OutStatus {
   repeats?: number;
   drops?: number;
   late?: number;
+  fluidity?: Fluidity | null;
   error?: string | null;
 }
 
@@ -220,6 +223,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
                   <FeedBlock id={`ndi:${o.id}`} sources={(view?.sources ?? []).filter((x) => x.output !== o.id)} />
                   {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
                   {st?.frames ? <FlowLine label={t('Sent / repeated / dropped')}>{`${st.frames} / ${st.repeats ?? 0} / ${(st.drops ?? 0) + (st.late ?? 0)}`}</FlowLine> : null}
+                  <FluidityLine p={st?.fluidity} />
                   <EssenceTable heads={[t('NDI groups')]} rows={[{ key: 'n', name: 'NDI', what: l.meta || undefined, cells: [{ tone: b.tone, text: l.groups }] }]} />
                   {o.enabled && st?.error && <p className="core-warn core-fm-err">{friendly(st.error)}</p>}
                 </BandModal>

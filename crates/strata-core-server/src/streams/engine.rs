@@ -130,6 +130,10 @@ pub struct OutputStatus {
     /// Synchro d'image : images répétées, sautées.
     pub repeats: u64,
     pub drops: u64,
+    /// Les mesures de fluidité de la lecture de la source (synchro d'image par cause, retard du
+    /// fil sur ses échéances), refaites chaque seconde.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fluidity: Option<crate::hardware::fluidity::Point>,
     pub error: Option<String>,
     pub destinations: Vec<DestStatus>,
     pub since: u64,
@@ -342,6 +346,12 @@ impl Engine {
             s.srt = Some(link);
         }
         Some(s)
+    }
+
+    /// Les mesures de fluidité des sorties en marche : (identifiant, format, mesures).
+    pub fn fluidity(&self) -> Vec<(String, Option<String>, crate::hardware::fluidity::Point)> {
+        let st = self.out_status.lock().unwrap_or_else(|e| e.into_inner());
+        st.iter().filter_map(|(id, s)| Some((id.clone(), s.format.clone(), s.fluidity.clone()?))).collect()
     }
 
     pub fn output_status(&self, id: &str) -> Option<OutputStatus> {
@@ -1773,6 +1783,7 @@ struct HubInfo {
     audio_missing: u64,
     repeats: u64,
     drops: u64,
+    fluidity: Option<crate::hardware::fluidity::Point>,
     error: Option<String>,
 }
 
@@ -1851,6 +1862,7 @@ fn run_output(c: &OutputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMa
                 s.live = i.live;
                 s.audio_missing = i.audio_missing;
                 (s.repeats, s.drops) = (i.repeats, i.drops);
+                s.fluidity = i.fluidity.clone();
                 s.destinations = ds.clone();
                 match &i.error {
                     Some(e) => {
@@ -2016,6 +2028,7 @@ fn feed_encoder(
     // nouvelle image (là où l'appli a posé son son) ; sans image nouvelle, il continue.
     let mut audio_at: Option<u64> = None;
     let mut sync = strata_mxl::FrameSync::new();
+    let mut rec = crate::hardware::fluidity::Recorder::default();
     let mut next = Instant::now();
     let mut tick = Instant::now();
     let mut checked = Instant::now() - Duration::from_secs(1);
@@ -2069,6 +2082,7 @@ fn feed_encoder(
         // d'allocation de 5 Mo à chaque image.
         // L'image de ce tick : à latence fixe derrière maintenant (synchro d'image) ; répétée :
         // l'image d'avant repart, sans copie.
+        rec.wake.note(Instant::now().saturating_duration_since(next), period);
         let pick = reader.as_ref().and_then(|r| r.frame_sync(&mut sync, period * 3));
         let slot = pool.iter_mut().find(|b| Arc::strong_count(b) == 1 && !Arc::ptr_eq(b, &last));
         let fresh_frame = match (pick, slot, reader.as_ref()) {
@@ -2143,7 +2157,10 @@ fn feed_encoder(
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
             let log = p.log.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let read = crate::hardware::fluidity::ReadTiming::of(&sync, reader.as_ref().map_or(0, |r| r.ring_frames()));
+            let point = rec.point(Some(read), None, None);
             set(&|s| {
+                s.fluidity = Some(point.clone());
                 s.frames = frames;
                 s.fps = log.num("fps").unwrap_or(0.0);
                 s.kbps = log.num("bitrate").unwrap_or(0.0);

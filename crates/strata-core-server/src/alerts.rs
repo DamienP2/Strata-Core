@@ -604,6 +604,31 @@ fn look(s: &AppState) -> Vec<Problem> {
         }
     }
 
+    // La fluidité : un fil média qui répète, saute ou perd trop d'images, une sortie SDI dont
+    // l'horloge dérive contre l'heure du serveur.
+    if a.hardware {
+        for r in hardware::fluidity::rows(s) {
+            let what = match r.kind {
+                "sdi-out" => say(format!("Sortie SDI {}", r.id), format!("SDI output {}", r.id)),
+                "sdi-in" => say(format!("Entrée SDI {}", r.id), format!("SDI input {}", r.id)),
+                "ndi-out" => say(format!("Envoi NDI {}", r.id), format!("NDI output {}", r.id)),
+                "ndi-in" => say(format!("Réception {}", r.id), format!("Reception {}", r.id)),
+                "stream-out" => say(format!("Sortie réseau {}", r.id), format!("Network output {}", r.id)),
+                _ => say(format!("Mire {}", r.id), format!("Pattern {}", r.id)),
+            };
+            for (key, fr_text, en_text) in hardware::fluidity::faults(&r) {
+                push(
+                    format!("fluidity-{key}:{}:{}", r.kind, r.id),
+                    "hardware",
+                    now,
+                    false,
+                    say(format!("{what} : {fr_text}"), format!("{what}: {en_text}")),
+                    say(format!("{what} : de nouveau fluide"), format!("{what}: fluid again")),
+                );
+            }
+        }
+    }
+
     // Les flux réseau : une entrée qui ne reçoit plus, une destination qui n'envoie plus.
     if a.hardware {
         let cfg = crate::streams::StreamsConfig::load(&s.data_dir);

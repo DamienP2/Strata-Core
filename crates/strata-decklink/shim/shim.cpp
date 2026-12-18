@@ -374,6 +374,12 @@ class Output final : public IDeckLinkVideoOutputCallback {
     uint64_t completed = 0;   // frame boundaries seen (the clock)
     bool late = false;        // the card reported a late or dropped frame
     bool stopping = false;
+    // What happened to the frames, since the output opened (dl_output_stats):
+    // completion results as the card gives them, pictures repeated by this
+    // shim because the producer was behind, re-aims of the schedule after a
+    // late frame, pushes refused (queue full) and pushes that failed.
+    uint64_t n_late = 0, n_dropped = 0, n_flushed = 0;
+    uint64_t n_repeats = 0, n_resyncs = 0, n_refused = 0, n_failed = 0;
 
     // IUnknown
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, LPVOID *ppv) override {
@@ -409,6 +415,13 @@ class Output final : public IDeckLinkVideoOutputCallback {
             if (result == bmdOutputFrameDisplayedLate || result == bmdOutputFrameDropped) {
                 late = true;
             }
+            if (result == bmdOutputFrameDisplayedLate) {
+                n_late++;
+            } else if (result == bmdOutputFrameDropped) {
+                n_dropped++;
+            } else if (result == bmdOutputFrameFlushed) {
+                n_flushed++;
+            }
             IDeckLinkMutableVideoFrame *mine = NULL;
             for (IDeckLinkMutableVideoFrame *f : pool) {
                 if (static_cast<IDeckLinkVideoFrame *>(f) == frame) {
@@ -435,6 +448,7 @@ class Output final : public IDeckLinkVideoOutputCallback {
                 next++;
                 outstanding++;
                 last = repeat;
+                n_repeats++;
             }
         }
         cv.notify_all();
@@ -476,6 +490,11 @@ class Output final : public IDeckLinkVideoOutputCallback {
         free_frames.push_back(f);
     }
 
+    void count_refused() {
+        std::lock_guard<std::mutex> lk(m);
+        n_refused++;
+    }
+
     // Frame index currently on air (by the card's playback clock).
     bool on_air(int64_t *index) {
         BMDTimeValue t = 0;
@@ -501,10 +520,12 @@ class Output final : public IDeckLinkVideoOutputCallback {
                     // (never back over frames already scheduled).
                     if (next < cur + PREROLL) {
                         next = cur + PREROLL;
+                        n_resyncs++;
                     }
                     late = false;
                 } else if (next - cur > MAX_AHEAD) {
                     free_frames.push_back(f);
+                    n_refused++;
                     return 1;
                 }
             }
@@ -517,6 +538,7 @@ class Output final : public IDeckLinkVideoOutputCallback {
             std::lock_guard<std::mutex> lk(m);
             outstanding--;
             free_frames.push_back(f);
+            n_failed++;
             return -1;
         }
         if (when) {
@@ -580,6 +602,10 @@ class Input final : public IDeckLinkInputCallback {
     // 10-bit 4:2:2 (v210, what MXL keeps) when the card captures it, else 8-bit UYVY.
     BMDPixelFormat format = bmdFormat10BitYUV;
     uint64_t seq = 0;
+    // The frame last given to dl_input_take, and the frames replaced by a newer
+    // one before anyone took them (the reader was late).
+    uint64_t taken = 0;
+    uint64_t n_lost = 0;
     int signal = -1; // -1 unknown, 0 no input source, 1 locked
     uint32_t mode = 0; // the BMDDisplayMode captured (the detected one once the signal is known)
     // The timecode of the newest frame (RP188: VITC / LTC in the signal; else VITC).
@@ -748,6 +774,9 @@ class Input final : public IDeckLinkInputCallback {
             std::lock_guard<std::mutex> lk(m);
             old = held;
             held = f;
+            if (old && taken != seq && taken != 0) {
+                n_lost++;
+            }
             width = (int)w;
             height = (int)h;
             rowbytes = row;
@@ -1144,6 +1173,7 @@ int dl_output_push(void *h, const uint8_t *bgra, int stride) {
     Output *o = (Output *)h;
     IDeckLinkMutableVideoFrame *f = o->take_free();
     if (!f) {
+        o->count_refused();
         return 1;
     }
     void *bytes = NULL;
@@ -1176,6 +1206,7 @@ int dl_output_push_av(void *h, const uint8_t *pic, int stride, const int32_t *pc
     Output *o = (Output *)h;
     IDeckLinkMutableVideoFrame *f = o->take_free();
     if (!f) {
+        o->count_refused();
         return 1;
     }
     void *bytes = NULL;
@@ -1214,6 +1245,31 @@ int dl_output_wait(void *h, int timeout_ms, uint64_t *frames) {
         *frames = o->completed;
     }
     return ticked && o->completed != start ? 1 : 0;
+}
+
+// What happened to the output's frames since it opened, 11 values: frame
+// boundaries seen, frames the card displayed late, dropped, flushed; pictures
+// this shim repeated itself (the producer was behind); re-aims of the schedule;
+// pushes refused (queue full) and failed; frames scheduled and not completed
+// yet; frames and audio sample frames the card holds now (-1: it does not say).
+void dl_output_stats(void *h, int64_t *out) {
+    com_init();
+    Output *o = (Output *)h;
+    uint32_t video = 0, audio = 0;
+    bool has_video = o->out && o->out->GetBufferedVideoFrameCount(&video) == S_OK;
+    bool has_audio = o->out && o->audio_channels && o->out->GetBufferedAudioSampleFrameCount(&audio) == S_OK;
+    std::lock_guard<std::mutex> lk(o->m);
+    out[0] = (int64_t)o->completed;
+    out[1] = (int64_t)o->n_late;
+    out[2] = (int64_t)o->n_dropped;
+    out[3] = (int64_t)o->n_flushed;
+    out[4] = (int64_t)o->n_repeats;
+    out[5] = (int64_t)o->n_resyncs;
+    out[6] = (int64_t)o->n_refused;
+    out[7] = (int64_t)o->n_failed;
+    out[8] = o->outstanding;
+    out[9] = has_video ? (int64_t)video : -1;
+    out[10] = has_audio ? (int64_t)audio : -1;
 }
 
 // 1 locked to the reference input, 0 not locked, -1 unknown.
@@ -1354,6 +1410,7 @@ int64_t dl_input_take(void *h, uint8_t *out, int64_t cap, int *width, int *heigh
         *rowbytes = in->rowbytes;
         *ten_bit = in->format == bmdFormat10BitYUV ? 1 : 0;
         *seq = in->seq;
+        in->taken = in->seq;
     }
     void *bytes = NULL;
     int64_t r = 0;
@@ -1388,6 +1445,17 @@ int dl_input_timing(void *h, int64_t *out) {
     out[4] = (int64_t)in->t_missed;
     in->t_jit = 0;
     return in->t_n > 0 ? 1 : 0;
+}
+
+// The input's frames since it opened, 3 values: frames that arrived, frames
+// lost because the reader took them too late (replaced by a newer one first),
+// frames waiting to be taken.
+void dl_input_stats(void *h, int64_t *out) {
+    Input *in = (Input *)h;
+    std::lock_guard<std::mutex> lk(in->m);
+    out[0] = (int64_t)in->seq;
+    out[1] = (int64_t)in->n_lost;
+    out[2] = in->held && in->taken != in->seq ? 1 : 0;
 }
 
 // The BMDDisplayMode captured: the detected one once the card saw the signal.
