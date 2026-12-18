@@ -1,19 +1,19 @@
-// Maquette : Réglages › Matériel › Synchro, simplifiée. Une seule page, sans onglets : un verdict
-// (Synchronisé / À vérifier / Problème) et la chaîne Grandmaster → Horloge du serveur → Cartes (REF) →
-// Sorties ; les obligations tirées de ce que le Core utilise (ST 2110 : PTP ; SDI : REF à la cadence
-// maison ; NDI : l'heure du serveur ; fichiers, Graphics : aucune), avec le correctif quand il y en a un ;
-// les réglages (source Auto / PTP / NTP, cadence et timecode maison) par les changements en suspens du
-// Core ; la surveillance (écart au grandmaster, dérive des cartes, images répétées ou sautées des
-// sorties, événements) ; le reste de la page d'aujourd'hui (PTP fin, grandmasters vus, fichiers de
-// chrony, ptp4l et phc2sys) replié dans « Détails ». « Scénario », en haut, change le site montré.
+// Maquette : Réglages › Matériel › Synchro, simplifiée. Quatre onglets (ceux du Core, soulignés) :
+// « État » : le verdict (Synchronisé / À vérifier / Problème) et sa cause, la chaîne Grandmaster → Horloge
+// du serveur → Cartes (REF) → Sorties, et les obligations de ce que le Core utilise (ST 2110 : PTP ; SDI :
+// REF ; NDI : l'heure du serveur), avec le correctif quand il y en a un ; « Réglages » : la source de
+// l'heure (Auto / PTP / NTP) et ses seuls champs utiles, la cadence et le timecode maison, par les
+// changements en suspens du Core ; « Surveillance » : l'écart au grandmaster, les REF des cartes, les
+// images répétées ou sautées, les événements ; « Avancé » : le profil PTP, l'état de ptp4l, les fichiers
+// écrits pour le système. La liste discrète en haut change le site montré.
 // Faite avec les vrais composants et le vrai CSS du Core ; données fausses, sans serveur.
 // Construite par docs/maquettes/build-synchro.mjs en un seul fichier : docs/maquettes/synchro.html.
-import { Fragment, StrictMode, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, Archive, ArrowLeftRight, ArrowRight, BellRing, BrainCircuit, Check, ChevronRight, CircleHelp, Clapperboard, Clock, CloudDownload, EthernetPort, FileCode2, FileCog, FlaskConical, Gauge, Globe,
-  Gpu as GpuIcon, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, ListChecks, Minus, MonitorPlay, MonitorUp, Moon, Network, Newspaper, Plus, RefreshCw, RotateCcw, Save, ScrollText,
-  Server as ServersIcon, ServerCog, Settings as SettingsIcon, Settings2, Sun, ToggleRight, TriangleAlert, Users, X,
+  Activity, Archive, ArrowLeftRight, ArrowRight, BellRing, BrainCircuit, ChevronRight, CircleHelp, Clapperboard, Clock, CloudDownload, EthernetPort, FileCode2, FileCog, FlaskConical, Gauge, Globe,
+  Gpu as GpuIcon, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, ListChecks, MonitorPlay, MonitorUp, Moon, Network, Newspaper, Plus, RefreshCw, RotateCcw, Save, ScrollText,
+  Server as ServersIcon, ServerCog, Settings as SettingsIcon, Sun, Timer, ToggleRight, Users, X,
 } from 'lucide-react';
 import '@strata/ui/styles.css';
 import '../src/core.css';
@@ -98,8 +98,8 @@ interface World {
   gm: Gm;
   cards: SdiCard[];
   outs: Out[];
-  /** Ce que le Core utilise, en nombre de flux. */
-  uses: { st2110: number; sdi: number; ndi: number };
+  /** Ce que le Core utilise. */
+  uses: { st2110: boolean; sdi: boolean; ndi: boolean };
   cfg: Cfg;
   events: Ev[];
 }
@@ -130,11 +130,10 @@ const NDI_OUTS: Out[] = [
   { id: 'n1', kind: 'ndi', name: 'STRATA (PGM)' },
   { id: 'n2', kind: 'ndi', name: 'STRATA (Multiview)' },
 ];
-const ALL = { st2110: 8, sdi: 6, ndi: 5 };
+const ALL = { st2110: true, sdi: true, ndi: true };
 const START: Ev[] = [
   { at: '08:02:11', tone: 'ok', text: 'PTP verrouillé · ec4670.fffe.0a1b2c' },
   { at: '08:02:04', tone: 'ok', text: 'REF verrouillée · Carte 1, Carte 2' },
-  { at: '08:01:58', text: 'Démarrage du Core' },
 ];
 
 const WORLDS: World[] = [
@@ -169,7 +168,6 @@ const WORLDS: World[] = [
       { at: '09:14:40', tone: 'bad', text: 'ST 2110 utilisé sans PTP' },
       { at: '08:02:05', tone: 'ok', text: 'NTP · 10.0.0.1' },
       START[1],
-      START[2],
     ],
   },
   {
@@ -204,7 +202,6 @@ const WORLDS: World[] = [
       { at: '09:40:12', tone: 'warn', text: 'Saut de l’horloge · −84 µs' },
       { at: '08:02:11', tone: 'warn', text: 'PTP verrouillé · horodatage par le système' },
       START[1],
-      START[2],
     ],
   },
   {
@@ -214,18 +211,18 @@ const WORLDS: World[] = [
     gm: GM,
     cards: CARDS,
     outs: [...SDI_OUTS, ...NDI_OUTS],
-    uses: { st2110: 0, sdi: 6, ndi: 5 },
+    uses: { st2110: false, sdi: true, ndi: true },
     cfg: { ...CFG, iface: 'eno1' },
-    events: [{ at: '08:02:05', tone: 'ok', text: 'NTP · 10.0.0.1' }, START[1], START[2]],
+    events: [{ at: '08:02:05', tone: 'ok', text: 'NTP · 10.0.0.1' }, START[1]],
   },
 ];
 
 // ---------- Les mots ----------
 const SRC: Record<Source, string> = { auto: 'Auto', ptp: 'PTP', ntp: 'NTP' };
-const PROFILES: Record<Profile, { label: string; announce: string; sync: string; delayReq: string }> = {
-  st2059: { label: 'SMPTE ST 2059-2', announce: '1/4 s', sync: '1/8 s', delayReq: '1/8 s' },
-  aes67: { label: 'AES67', announce: '2 s', sync: '1/8 s', delayReq: '1 s' },
-  default: { label: 'IEEE 1588', announce: '2 s', sync: '1 s', delayReq: '1 s' },
+const PROFILES: Record<Profile, { label: string; logs: [number, number, number] }> = {
+  st2059: { label: 'SMPTE ST 2059-2', logs: [-2, -3, -3] },
+  aes67: { label: 'AES67', logs: [1, -3, 0] },
+  default: { label: 'IEEE 1588', logs: [1, 0, 0] },
 };
 const RATES: { value: Rate; label: string; fam: string; fps: number; nominal: number }[] = [
   { value: '25', label: '25 (50 Hz)', fam: '50', fps: 25, nominal: 25 },
@@ -250,6 +247,8 @@ const KEY: Record<keyof Cfg, string> = {
 };
 /** Ce qui change l'heure du serveur : après l'enregistrement, elle se recale. */
 const TIME_KEYS: (keyof Cfg)[] = ['source', 'iface', 'domain', 'profile', 'ntp'];
+/** Les réglages de l'onglet « Avancé » ; les autres sont dans « Réglages ». */
+const ADVANCED: (keyof Cfg)[] = ['profile'];
 
 function show<K extends keyof Cfg>(k: K, v: Cfg[K]): string {
   switch (k) {
@@ -387,56 +386,40 @@ function step(s: Sim, w: World, b: Base, settle: number): Sim {
 }
 
 // ---------- Le bilan : la chaîne, les obligations, le verdict ----------
-interface Chip {
-  label: string;
-  state: Tone | 'na';
-}
 interface Fix {
   label: string;
   set: Partial<Cfg>;
 }
+/** Ce qu'un usage du Core exige de la synchro. */
 interface Ob {
   id: string;
   name: string;
-  count?: string;
-  used: boolean;
   rule: string;
-  tone?: Tone;
-  chips: Chip[];
+  tone: Tone;
+  /** La cause, quand elle n'est pas tenue. */
   hint?: string;
   /** Ce qu'il reste à faire à la main. */
   todo?: string;
   fix?: Fix;
 }
 interface Link {
-  label: string;
-  value: string;
+  value?: string;
   tone: Tone;
-}
-interface Node {
-  title: string;
-  main: string;
-  sub: string;
-  mono?: boolean;
 }
 interface Status {
   base: Base;
   settling: boolean;
   offset: number | null;
-  nodes: Node[];
+  nodes: { title: string; main: string; mono?: boolean }[];
   links: Link[];
   obs: Ob[];
   verdict: Tone;
-  reason?: string;
-  /** Le plus grand écart des dernières mesures, en ns. */
-  recent: number | null;
-  drift: number;
+  /** L'obligation qui donne le verdict. */
+  cause?: Ob;
   slipping: Set<string>;
-  slipTotal: number;
 }
 
-const worst = (l: (Tone | undefined)[]): Tone => (l.includes('bad') ? 'bad' : l.includes('warn') ? 'warn' : 'ok');
-const yes = (v: boolean, bad: Tone = 'bad'): Tone => (v ? 'ok' : bad);
+const worst = (l: Tone[]): Tone => (l.includes('bad') ? 'bad' : l.includes('warn') ? 'warn' : 'ok');
 
 function assess(w: World, c: Cfg, sim: Sim, settling: boolean): Status {
   const b = resolve(w, c);
@@ -445,7 +428,6 @@ function assess(w: World, c: Cfg, sim: Sim, settling: boolean): Status {
   const tail = sim.samples.slice(-3).filter((v): v is number => v != null);
   const recent = tail.length ? Math.max(...tail.map(Math.abs)) : null;
   const timeOk = ptp ? b.locked : true;
-  const use2110 = w.uses.st2110 > 0;
   const micro = recent != null && recent < 1000;
   const lost = w.cards.filter((k) => !k.ref);
   const drift = Math.max(0, ...w.cards.map((k) => Math.abs(sim.ppm[k.id] ?? 0)));
@@ -455,108 +437,92 @@ function assess(w: World, c: Cfg, sim: Sim, settling: boolean): Status {
   const slipTotal = w.outs.reduce((n, o) => n + (sim.slips[o.id]?.rep ?? 0) + (sim.slips[o.id]?.skip ?? 0), 0);
   const other = w.nics.find((n) => n.hears && n.phc && n !== b.nic);
   const heard = w.nics.find((n) => n.hears && n.phc) ?? w.nics.find((n) => n.hears);
+  const auto: Fix = { label: 'Revenir en Auto', set: { source: 'auto' } };
+  const obs: Ob[] = [];
 
   // ST 2110 : le PTP, horodaté par la carte réseau, au domaine et au profil du grandmaster, à moins d'1 µs.
-  const st: Ob = { id: 'st2110', name: 'ST 2110', count: `${w.uses.st2110} flux`, used: use2110, rule: 'PTP obligatoire', chips: [] };
-  if (use2110) {
-    const na = !ptp;
-    st.chips = [
-      { label: 'PTP', state: yes(ptp && b.locked) },
-      { label: 'Horodatage matériel', state: na ? 'na' : yes(b.hw, 'warn') },
-      { label: `Domaine ${w.gm.domain}`, state: na ? 'na' : yes(b.domain === w.gm.domain) },
-      { label: 'Profil ST 2059-2', state: na ? 'na' : yes(c.profile === 'st2059', 'warn') },
-      { label: '< 1 µs', state: na || !b.locked ? 'na' : yes(micro, 'warn') },
-    ];
-    st.tone = worst(st.chips.map((x) => (x.state === 'na' ? undefined : x.state)));
+  if (w.uses.st2110) {
+    const o: Ob = { id: 'st2110', name: 'ST 2110', rule: 'PTP obligatoire', tone: 'ok' };
     if (!ptp) {
-      st.hint = heard ? 'L’heure suit le NTP' : 'L’heure suit le NTP, aucun grandmaster entendu';
-      if (heard) st.fix = { label: 'Passer en PTP', set: { source: 'ptp', iface: heard.name, domain: w.gm.domain } };
-    } else if (!b.nic) {
-      st.hint = 'Aucune interface PTP';
-      st.fix = { label: 'Revenir en Auto', set: { source: 'auto' } };
-    } else if (!b.nic.hears) {
-      st.hint = `Aucun grandmaster entendu sur ${b.nic.name}`;
-      st.fix = heard ? { label: `Utiliser ${heard.name}`, set: { iface: heard.name } } : { label: 'Revenir en Auto', set: { source: 'auto' } };
+      o.tone = 'bad';
+      o.hint = heard ? 'L’heure suit le NTP' : 'L’heure suit le NTP, aucun grandmaster entendu';
+      if (heard) o.fix = { label: 'Passer en PTP', set: { source: 'ptp', iface: heard.name, domain: w.gm.domain } };
+    } else if (!b.nic?.hears) {
+      o.tone = 'bad';
+      o.hint = b.nic ? `Aucun grandmaster entendu sur ${b.nic.name}` : 'Aucune interface PTP';
+      o.fix = b.nic && heard ? { label: `Utiliser ${heard.name}`, set: { iface: heard.name } } : auto;
     } else if (b.domain !== w.gm.domain) {
-      st.hint = `Grandmaster entendu sur le domaine ${w.gm.domain}`;
-      st.fix = { label: `Domaine ${w.gm.domain}`, set: { domain: w.gm.domain } };
+      o.tone = 'bad';
+      o.hint = `Grandmaster entendu sur le domaine ${w.gm.domain}`;
+      o.fix = { label: `Domaine ${w.gm.domain}`, set: { domain: w.gm.domain } };
     } else if (!b.hw) {
-      st.hint = `${b.nic.name} : ${w.vm ? 'virtio, ' : ''}sans horodatage matériel`;
-      if (!other && w.vm) st.todo = 'Passer une carte réseau physique à la VM (passthrough PCI)';
-      if (other) st.fix = { label: `Utiliser ${other.name}`, set: { source: 'ptp', iface: other.name, domain: w.gm.domain } };
+      o.tone = 'warn';
+      o.hint = `${b.nic.name} : ${w.vm ? 'virtio, ' : ''}sans horodatage matériel`;
+      if (other) o.fix = { label: `Utiliser ${other.name}`, set: { source: 'ptp', iface: other.name, domain: w.gm.domain } };
+      else if (w.vm) o.todo = 'Passer une carte réseau physique à la VM (passthrough PCI)';
     } else if (c.profile !== 'st2059') {
-      st.hint = `Profil ${PROFILES[c.profile].label}`;
-      st.fix = { label: 'Appliquer ST 2059-2', set: { profile: 'st2059' } };
+      o.tone = 'warn';
+      o.hint = `Profil ${PROFILES[c.profile].label}`;
+      o.fix = { label: 'Appliquer ST 2059-2', set: { profile: 'st2059' } };
     } else if (settling) {
-      st.tone = 'warn';
-      st.hint = 'Recalage en cours';
-    } else if (!micro) st.hint = `Écart de ${fmtNs(recent)}`;
+      o.tone = 'warn';
+      o.hint = 'Recalage en cours';
+    } else if (!micro) {
+      o.tone = 'warn';
+      o.hint = 'Écart de plus d’1 µs';
+    }
+    obs.push(o);
   }
 
   // SDI : la REF de chaque carte verrouillée, à la cadence maison, sans dériver de l'heure du serveur.
-  const sdi: Ob = { id: 'sdi', name: 'SDI', count: `${w.uses.sdi} flux`, used: w.uses.sdi > 0, rule: 'REF verrouillée', chips: [] };
-  if (sdi.used) {
-    sdi.chips = [
-      ...w.cards.map((k): Chip => ({ label: `${k.name} · REF`, state: yes(!!k.ref) })),
-      { label: `Cadence ${fr1(c.rate)}`, state: yes(!offRate) },
-      { label: 'Dérive < 1 ppm', state: yes(drift < 1, 'warn') },
-    ];
-    sdi.tone = worst(sdi.chips.map((x) => x.state as Tone));
+  if (w.uses.sdi) {
+    const o: Ob = { id: 'sdi', name: 'SDI', rule: 'REF verrouillée', tone: 'ok' };
     if (lost.length) {
-      sdi.hint = `${lost.map((k) => k.name).join(', ')} : pas de signal sur l’entrée REF`;
-      sdi.todo = 'Brancher la référence (black burst ou tri-level)';
-    }
-    else if (offRate) {
+      o.tone = 'bad';
+      o.hint = `${lost.map((k) => k.name).join(', ')} : pas de signal sur l’entrée REF`;
+    } else if (offRate) {
       const r = RATES.find((x) => x.fam === offRate.fam);
-      sdi.hint = `REF en ${fr1(offRate.fam)} Hz, cadence maison ${fr1(c.rate)}`;
-      if (r) sdi.fix = { label: `Cadence ${fr1(r.value)}`, set: { rate: r.value } };
-    } else if (drift >= 1) sdi.hint = `La REF dérive de ${fmtPpm(drift)} de l’heure du serveur`;
+      o.tone = 'bad';
+      o.hint = `REF en ${fr1(offRate.fam)} Hz, cadence maison ${fr1(c.rate)}`;
+      if (r) o.fix = { label: `Cadence ${fr1(r.value)}`, set: { rate: r.value } };
+    } else if (drift >= 1) {
+      o.tone = 'warn';
+      o.hint = 'La REF dérive de l’heure du serveur';
+    }
+    obs.push(o);
   }
 
   // NDI : l'heure du serveur, PTP ou NTP.
-  const ndi: Ob = { id: 'ndi', name: 'NDI', count: `${w.uses.ndi} flux`, used: w.uses.ndi > 0, rule: 'Heure du serveur', chips: [] };
-  if (ndi.used) {
-    ndi.chips = [{ label: ptp ? 'PTP' : 'NTP', state: yes(timeOk) }];
-    ndi.tone = yes(timeOk);
-    if (!timeOk && !use2110) {
-      ndi.hint = b.nic ? `Aucun grandmaster entendu sur ${b.nic.name}` : 'Aucune interface PTP';
-      ndi.fix = { label: 'Revenir en Auto', set: { source: 'auto' } };
+  if (w.uses.ndi) {
+    const o: Ob = { id: 'ndi', name: 'NDI', rule: 'Heure du serveur', tone: timeOk ? 'ok' : 'bad' };
+    if (!timeOk && !w.uses.st2110) {
+      o.hint = b.nic ? `Aucun grandmaster entendu sur ${b.nic.name}` : 'Aucune interface PTP';
+      o.fix = auto;
     }
+    obs.push(o);
   }
-  const files: Ob = { id: 'files', name: 'Fichiers · Graphics', used: true, rule: 'Aucune', chips: [] };
-  const obs = [st, sdi, ndi, files];
 
   const links: Link[] = [
     {
-      label: ptp ? 'PTP' : 'NTP',
-      value: ptp && !b.locked ? '—' : fmtNs(last, true),
-      tone: settling ? 'warn' : ptp ? (!b.locked ? 'bad' : use2110 && (!b.hw || !micro) ? 'warn' : 'ok') : use2110 ? 'bad' : 'ok',
+      value: ptp && !b.locked ? undefined : fmtNs(last, true),
+      tone: settling ? 'warn' : ptp ? (!b.locked ? 'bad' : w.uses.st2110 && (!b.hw || !micro) ? 'warn' : 'ok') : w.uses.st2110 ? 'bad' : 'ok',
     },
-    { label: 'REF', value: fmtPpm(drift), tone: lost.length || offRate ? 'bad' : drift >= 1 ? 'warn' : 'ok' },
-    { label: 'Sauts d’image', value: String(slipTotal), tone: slipping.size ? 'warn' : 'ok' },
+    { value: fmtPpm(drift), tone: lost.length || offRate ? 'bad' : drift >= 1 ? 'warn' : 'ok' },
+    { value: slipTotal ? `${slipTotal} saut${slipTotal > 1 ? 's' : ''}` : undefined, tone: slipping.size ? 'warn' : 'ok' },
   ];
-  const kinds = (['sdi', 'st2110', 'ndi'] as const).map((k) => [k === 'st2110' ? '2110' : k.toUpperCase(), w.outs.filter((o) => o.kind === k).length] as const).filter(([, n]) => n);
-  const refs = [...new Set(w.cards.map((k) => k.ref).filter(Boolean))];
-  const nodes: Node[] = [
-    ptp && !b.locked
-      ? { title: 'Grandmaster', main: '—', sub: b.nic?.hears ? `Entendu sur le domaine ${w.gm.domain}` : 'Aucun entendu' }
-      : ptp || b.ntpGm
-        ? { title: 'Grandmaster', main: ptp ? w.gm.id : b.server, sub: ptp ? `GPS · domaine ${w.gm.domain}` : 'GPS · NTP', mono: true }
-        : { title: 'Serveur NTP', main: b.server, sub: 'NTP', mono: true },
-    {
-      title: 'Horloge du serveur',
-      main: ptp ? `PTP · ${b.nic?.name ?? '—'}` : 'NTP',
-      sub: !ptp ? 'chrony' : !b.locked ? 'Non verrouillé' : b.hw ? 'Horodatage matériel' : 'Horodatage système',
-    },
-    { title: 'Cartes · REF', main: `${w.cards.length - lost.length} / ${w.cards.length} verrouillées`, sub: refs.join(', ') || '—' },
-    { title: 'Sorties', main: `${w.outs.length} sorties`, sub: kinds.map(([k, n]) => `${k} ${n}`).join(' · ') },
+  const kinds = (['sdi', 'st2110', 'ndi'] as const).filter((k) => w.outs.some((o) => o.kind === k)).map((k) => KIND[k]);
+  const nodes: Status['nodes'] = [
+    ptp && !b.locked ? { title: 'Grandmaster', main: '—' } : ptp || b.ntpGm ? { title: 'Grandmaster', main: ptp ? w.gm.id : b.server, mono: true } : { title: 'Serveur NTP', main: b.server, mono: true },
+    { title: 'Horloge du serveur', main: ptp ? `PTP · ${b.nic?.name ?? '—'}` : 'NTP' },
+    { title: 'Cartes · REF', main: `${w.cards.length - lost.length} / ${w.cards.length}` },
+    { title: 'Sorties', main: kinds.join(' · ') },
   ];
-  const bad = obs.find((o) => o.used && o.tone === 'bad') ?? obs.find((o) => o.used && o.tone === 'warn');
-  const verdict = worst([...obs.filter((o) => o.used).map((o) => o.tone), ...links.map((l) => l.tone)]);
-  return { base: b, settling, offset: last, nodes, links, obs, verdict, reason: bad ? `${bad.name} · ${bad.hint ?? bad.rule}` : undefined, recent, drift, slipping, slipTotal };
+  const cause = obs.find((o) => o.tone === 'bad') ?? obs.find((o) => o.tone === 'warn');
+  return { base: b, settling, offset: last, nodes, links, obs, verdict: worst([...obs.map((o) => o.tone), ...links.map((l) => l.tone)]), cause, slipping };
 }
 
 const VERDICT: Record<Tone, string> = { ok: 'Synchronisé', warn: 'À vérifier', bad: 'Problème' };
+const KIND: Record<Out['kind'], string> = { sdi: 'SDI', st2110: '2110', ndi: 'NDI' };
 
 // ---------- Le timecode maison, en direct ----------
 function tcOf(frame: number, nominal: number, df: boolean): string {
@@ -588,161 +554,126 @@ function LiveTc({ c }: { c: Cfg }) {
     tick();
     return () => cancelAnimationFrame(id);
   }, [r, ntsc, tcTime, fixedMinutes, dropFrame]);
-  return <span ref={el} className="st-mono" />;
+  return <span ref={el} className="st-mono mq-tc" />;
 }
 
-// ---------- Le verdict et la chaîne ----------
-function Top({ s, c }: { s: Status; c: Cfg }) {
-  return (
-    <section className="st-card mq-top">
-      <div className="mq-verdict">
-        <span className={`mq-vdot ${s.verdict}`} />
-        <h2 data-verdict={s.verdict}>{VERDICT[s.verdict]}</h2>
-        {s.reason && <span className="mq-reason">{s.reason}</span>}
-        <span className="st-spacer" />
-        <div className="mq-tc">
-          <LiveTc c={c} />
-          <small>
-            {fr1(c.rate)} · {TCT[c.tcTime].toLowerCase()}
-          </small>
-        </div>
-      </div>
-      <div className="mq-chain">
-        {s.nodes.map((n, i) => (
-          <Fragment key={n.title}>
-            {i > 0 && (
-              <div className="mq-link" data-link={i} data-tone={s.links[i - 1].tone}>
-                <small>{s.links[i - 1].label}</small>
-                <span className="mq-wire">
-                  <i className={`st-dot ${s.links[i - 1].tone}`} />
-                </span>
-                <b>{s.links[i - 1].value}</b>
-              </div>
-            )}
-            <div className="mq-node">
-              <span className="st-field-label">{n.title}</span>
-              <b className={n.mono ? 'st-mono' : undefined}>{n.main}</b>
-              <small>{n.sub}</small>
-            </div>
-          </Fragment>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-// ---------- Les obligations ----------
-const CHIP_ICON = { ok: Check, warn: TriangleAlert, bad: X, na: Minus };
-
-function Obligations({ obs, draft, onFix, span }: { obs: Ob[]; draft: Cfg; onFix: (f: Fix) => void; span?: number }) {
-  return (
-    <Tile icon={<ListChecks size={15} />} title="Obligations" span={span}>
-      <div className="mq-obs">
-        {obs.map((o) => {
-          const none = o.id === 'files';
-          const applied = o.fix && (Object.keys(o.fix.set) as (keyof Cfg)[]).every((k) => same(draft[k], o.fix!.set[k]));
-          return (
-            <div key={o.id} className={`mq-ob${o.used && !none ? '' : ' off'}`} data-ob={o.id} data-tone={o.used ? (o.tone ?? '') : 'off'}>
-              <span className="mq-ob-use">
-                <span className={`st-dot ${o.used && !none ? (o.tone ?? '') : ''}`} />
-                <b>{o.name}</b>
-                {o.used && o.count && <small>{o.count}</small>}
-              </span>
-              <span className="mq-ob-rule">
-                <ArrowRight size={13} />
-                {o.used ? o.rule : 'Non utilisé'}
-              </span>
-              <span className="mq-ob-chips">
-                {o.chips.map((x) => {
-                  const Icon = CHIP_ICON[x.state];
-                  return (
-                    <span key={x.label} className={`mq-ck ${x.state}`}>
-                      <Icon size={12} strokeWidth={2.6} />
-                      {x.label}
-                    </span>
-                  );
-                })}
-              </span>
-              {o.used && o.hint && (
-                <span className="mq-ob-fix">
-                  <span>{o.hint}</span>
-                  {o.todo && (
-                    <span className="mq-todo">
-                      <ArrowRight size={12} /> {o.todo}
-                    </span>
-                  )}
-                  {o.fix && (applied ? <ChangeTag kind="changed" /> : (
-                    <button type="button" className="st-btn small" onClick={() => onFix(o.fix!)}>
-                      {o.fix.label}
-                    </button>
-                  ))}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </Tile>
-  );
-}
-
-// ---------- Les réglages ----------
 type Mark = <K extends keyof Cfg>(k: K) => FieldChange | undefined;
 type Put = (p: Partial<Cfg>) => void;
 
-function SettingsTile({ w, c, mk, put, span }: { w: World; c: Cfg; mk: Mark; put: Put; span?: number }) {
+// ---------- État : le verdict, la chaîne, les obligations ----------
+function StateTab({ s, draft, onFix }: { s: Status; draft: Cfg; onFix: (f: Fix) => void }) {
+  return (
+    <>
+      <section className="st-card mq-top">
+        <div className="mq-verdict">
+          <span className={`mq-vdot ${s.verdict}`} />
+          <h2 data-verdict={s.verdict}>{VERDICT[s.verdict]}</h2>
+          {s.cause?.hint && <span className="mq-cause">{s.cause.hint}</span>}
+        </div>
+        <div className="mq-chain">
+          {s.nodes.map((n, i) => (
+            <Fragment key={n.title}>
+              {i > 0 && (
+                <div className="mq-link" data-tone={s.links[i - 1].tone}>
+                  <span className="mq-wire">
+                    <i className={`st-dot ${s.links[i - 1].tone}`} />
+                  </span>
+                  <b>{s.links[i - 1].value}</b>
+                </div>
+              )}
+              <div className="mq-node">
+                <span className="st-field-label">{n.title}</span>
+                <b className={n.mono ? 'st-mono' : undefined}>{n.main}</b>
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      </section>
+      <Tile icon={<ListChecks size={15} />} title="Obligations" flush>
+        <div className="mq-obs">
+          {s.obs.map((o) => {
+            const applied = o.fix && (Object.keys(o.fix.set) as (keyof Cfg)[]).every((k) => same(draft[k], o.fix!.set[k]));
+            return (
+              <div key={o.id} className="mq-ob" data-ob={o.id} data-tone={o.tone}>
+                <span className={`st-dot ${o.tone}`} />
+                <b>{o.name}</b>
+                <span className="mq-ob-rule">{o.rule}</span>
+                <span className="mq-ob-do">
+                  {/* La cause du verdict est déjà dite en haut. */}
+                  {o.hint && o !== s.cause && <span>{o.hint}</span>}
+                  {o.todo && <span>{o.todo}</span>}
+                  {o.fix &&
+                    (applied ? (
+                      <ChangeTag kind="changed" />
+                    ) : (
+                      <button type="button" className="st-btn small" onClick={() => onFix(o.fix!)}>
+                        {o.fix.label}
+                      </button>
+                    ))}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </Tile>
+    </>
+  );
+}
+
+// ---------- Réglages ----------
+function SettingsTab({ w, c, mk, put }: { w: World; c: Cfg; mk: Mark; put: Put }) {
   const b = resolve(w, c);
   const ntsc = rateOf(c.rate).fps !== rateOf(c.rate).nominal;
-  const suggest = !c.ntp.includes(w.gm.ntp);
   return (
-    <Tile icon={<Settings2 size={15} />} title="Réglages" span={span}>
-      <div className="core-clock-form">
-        <Field
-          label="Source de l’heure"
-          group
-          changed={mk('source')}
-          hint={c.source === 'auto' ? <span data-auto>{b.eff === 'ptp' ? `PTP · ${b.nic?.name} · domaine ${b.domain}` : `NTP · ${b.server}`}</span> : undefined}
-        >
-          <Segmented<Source>
-            className="core-seg-full"
-            value={c.source}
-            options={[
-              { value: 'auto', label: 'Auto' },
-              { value: 'ptp', label: 'PTP' },
-              { value: 'ntp', label: 'NTP' },
-            ]}
-            onChange={(v) => put({ source: v })}
-          />
-        </Field>
-        {c.source === 'ptp' && (
-          <div className="core-clock-grid">
-            <Field label="Interface" changed={mk('iface')}>
-              <Dropdown
-                value={c.iface}
-                options={w.nics.map((n) => ({ value: n.name, label: n.name, sub: `${n.model} · ${n.phc ? 'horodatage matériel' : 'sans horodatage matériel'}${n.hears ? ' · grandmaster entendu' : ''}` }))}
-                onChange={(v) => put({ iface: v })}
-              />
+    <Bento>
+      <Tile icon={<Clock size={15} />} title="Heure du serveur" span={2}>
+        <div className="core-clock-form">
+          <Field label="Source" group changed={mk('source')} hint={c.source === 'auto' ? <span data-auto>{b.eff === 'ptp' ? `PTP · ${b.nic?.name} · domaine ${b.domain}` : `NTP · ${b.server}`}</span> : undefined}>
+            <Segmented<Source>
+              className="core-seg-full"
+              value={c.source}
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: 'ptp', label: 'PTP' },
+                { value: 'ntp', label: 'NTP' },
+              ]}
+              onChange={(v) => put({ source: v })}
+            />
+          </Field>
+          {c.source === 'ptp' && (
+            <div className="core-clock-grid">
+              <Field label="Interface" changed={mk('iface')}>
+                <Dropdown
+                  value={c.iface}
+                  options={w.nics.map((n) => ({ value: n.name, label: n.name, sub: `${n.model} · ${n.phc ? 'horodatage matériel' : 'sans horodatage matériel'}${n.hears ? ' · grandmaster entendu' : ''}` }))}
+                  onChange={(v) => put({ iface: v })}
+                />
+              </Field>
+              <Field label="Domaine" group changed={mk('domain')} hint={w.nics.some((n) => n.hears) && c.domain !== w.gm.domain ? `Grandmaster : ${w.gm.domain}` : undefined}>
+                <NumberField value={c.domain} min={0} max={127} onChange={(v) => put({ domain: Math.round(v) })} />
+              </Field>
+            </div>
+          )}
+          {b.eff === 'ntp' && (
+            <Field label="Serveurs NTP" group changed={mk('ntp')}>
+              <div className="mq-ntp">
+                <TagInput value={c.ntp} onChange={(v) => put({ ntp: v })} placeholder="10.0.0.1" />
+                {!c.ntp.includes(w.gm.ntp) && (
+                  <button type="button" className="core-chip add" onClick={() => put({ ntp: [w.gm.ntp, ...c.ntp] })}>
+                    <Plus size={12} /> {w.gm.ntp} · grandmaster
+                  </button>
+                )}
+              </div>
             </Field>
-            <Field label="Domaine" group changed={mk('domain')} hint={w.nics.some((n) => n.hears) && c.domain !== w.gm.domain ? `Grandmaster : ${w.gm.domain}` : undefined}>
-              <NumberField value={c.domain} min={0} max={127} onChange={(v) => put({ domain: Math.round(v) })} />
-            </Field>
-          </div>
-        )}
-        <Field label={b.eff === 'ptp' ? 'Serveurs NTP · mesure' : 'Serveurs NTP'} group changed={mk('ntp')}>
-          <div className="mq-ntp">
-            <TagInput value={c.ntp} onChange={(v) => put({ ntp: v })} placeholder="10.0.0.1" />
-            {suggest && (
-              <button type="button" className="core-chip add" onClick={() => put({ ntp: [w.gm.ntp, ...c.ntp] })}>
-                <Plus size={12} /> {w.gm.ntp} · grandmaster
-              </button>
-            )}
-          </div>
-        </Field>
+          )}
+        </div>
+      </Tile>
+      <Tile icon={<Timer size={15} />} title="Maison" span={2} right={<LiveTc c={c} />}>
         <div className="core-clock-grid">
-          <Field label="Cadence maison" changed={mk('rate')}>
+          <Field label="Cadence" changed={mk('rate')}>
             <Dropdown value={c.rate} options={RATES} onChange={(v) => put({ rate: v })} />
           </Field>
-          <Field label="Timecode maison" changed={mk('tcTime')}>
+          <Field label="Timecode" changed={mk('tcTime')}>
             <Dropdown value={c.tcTime} options={(Object.keys(TCT) as TcTime[]).map((k) => ({ value: k, label: TCT[k] }))} onChange={(v) => put({ tcTime: v })} />
           </Field>
           {c.tcTime === 'fixed' && (
@@ -761,13 +692,13 @@ function SettingsTile({ w, c, mk, put, span }: { w: World; c: Cfg; mk: Mark; put
             </>
           )}
         </div>
-      </div>
-    </Tile>
+      </Tile>
+    </Bento>
   );
 }
 
-// ---------- L'écart, dans le temps ----------
-const H = 200;
+// ---------- Surveillance ----------
+const H = 190;
 const PAD = { l: 58, r: 10, t: 10, b: 8 };
 
 function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
@@ -789,6 +720,7 @@ function nice(v: number): number {
   return ([1, 2, 5, 10].find((m) => m * p >= v) ?? 10) * p;
 }
 
+/** L'écart, centré sur zéro ; `zone` : la bande où il doit rester (±1 µs pour le ST 2110). */
 function OffsetChart({ samples, zone }: { samples: (number | null)[]; zone?: number }) {
   const [wrap, W] = useWidth<HTMLDivElement>();
   const n = samples.length;
@@ -801,7 +733,6 @@ function OffsetChart({ samples, zone }: { samples: (number | null)[]; zone?: num
     if (v != null) d += `${i && samples[i - 1] != null ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
   });
   const z = zone ? Math.min(zone, top) : 0;
-  const avg = vals.length ? vals.reduce((a, v) => a + v, 0) / vals.length : null;
   return (
     <div className="core-chart mq-chart" ref={wrap}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Écart">
@@ -816,29 +747,88 @@ function OffsetChart({ samples, zone }: { samples: (number | null)[]; zone?: num
         ))}
         {zone && zone < top && (
           <text x={W - PAD.r - 4} y={y(zone) - 4} textAnchor="end" className="core-ptp-guide-label mq-guide">
-            ±1 µs · ST 2110
+            ±1 µs
           </text>
         )}
         <path d={d} fill="none" className="core-ptp-line" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
       </svg>
-      <div className="mq-stats">
-        <span>
-          min <b>{fmtNs(vals.length ? Math.min(...vals) : null, true)}</b>
-        </span>
-        <span>
-          moy. <b>{fmtNs(avg, true)}</b>
-        </span>
-        <span>
-          max <b>{fmtNs(vals.length ? Math.max(...vals) : null, true)}</b>
-        </span>
-        <span className="st-spacer" />
-        <span>2 min</span>
-      </div>
     </div>
   );
 }
 
-// ---------- Les détails ----------
+function WatchTab({ w, saved, sim, s, events }: { w: World; saved: Cfg; sim: Sim; s: Status; events: Ev[] }) {
+  const b = s.base;
+  const ptp = b.eff === 'ptp';
+  const fam = rateOf(saved.rate).fam;
+  // Les sorties qui ont répété ou sauté des images ; les autres n'ont rien à montrer.
+  const slipped = w.outs.filter((o) => (sim.slips[o.id]?.rep ?? 0) + (sim.slips[o.id]?.skip ?? 0) > 0);
+  const num = (v: number) => (v ? String(v) : '');
+  return (
+    <Bento>
+      <Tile icon={<Activity size={15} />} title={ptp || b.ntpGm ? 'Écart au grandmaster' : 'Écart au serveur NTP'} span={2} right={<State tone={s.links[0].tone}>{ptp && !b.locked ? 'Non verrouillé' : fmtNs(s.offset, true)}</State>}>
+        <OffsetChart samples={sim.samples} zone={w.uses.st2110 ? 1000 : undefined} />
+      </Tile>
+      <Tile icon={<ScrollText size={15} />} title="Événements" span={2} flush>
+        <div className="mq-evs">
+          {events.slice(0, 6).map((e, i) => (
+            <div key={`${e.at}${e.text}${i}`} className="mq-ev">
+              <span className="st-mono st-muted">{e.at}</span>
+              <span className={`st-dot ${e.tone ?? ''}`} />
+              <span>{e.text}</span>
+            </div>
+          ))}
+        </div>
+      </Tile>
+      <Tile icon={<MonitorPlay size={15} />} title="Cartes · REF" span={2} flush>
+        <table className="core-ctbl dense">
+          <tbody>
+            {w.cards.map((k) => (
+              <tr key={k.id} data-card={k.id}>
+                <td>
+                  {k.name} <span className="st-muted core-ctbl-sub">{k.model}</span>
+                </td>
+                <td>
+                  <State tone={k.ref && k.fam === fam ? 'ok' : 'bad'}>{k.ref ?? 'Pas de signal'}</State>
+                </td>
+                <td className="r st-mono">{fmtPpm(sim.ppm[k.id] ?? 0)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Tile>
+      <Tile icon={<MonitorUp size={15} />} title="Sorties" span={2} flush right={!slipped.length ? <State tone="ok">{w.outs.length}</State> : undefined}>
+        {slipped.length > 0 ? (
+          <table className="core-ctbl dense mq-outs">
+            <thead>
+              <tr>
+                <th />
+                <th className="r">Répétées</th>
+                <th className="r">Sautées</th>
+              </tr>
+            </thead>
+            <tbody>
+              {slipped.map((o) => (
+                <tr key={o.id} data-out={o.id}>
+                  <td>
+                    <span className="mq-out">
+                      <span className={`st-dot ${s.slipping.has(o.id) ? 'warn' : 'ok'}`} />
+                      <span className="mq-kind">{KIND[o.kind]}</span>
+                      {o.name}
+                    </span>
+                  </td>
+                  <td className="r st-mono">{num(sim.slips[o.id].rep)}</td>
+                  <td className="r st-mono">{num(sim.slips[o.id].skip)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : undefined}
+      </Tile>
+    </Bento>
+  );
+}
+
+// ---------- Avancé ----------
 function filesOf(c: Cfg, b: Base): [string, string][] {
   const ptp = b.eff === 'ptp' && b.nic;
   const servers = (c.ntp.length ? c.ntp.map((s) => `server ${s} iburst`) : ['pool ntp.ubuntu.com iburst maxsources 4']).map((l) => (ptp ? `${l} noselect` : l)).join('\n');
@@ -851,7 +841,7 @@ function filesOf(c: Cfg, b: Base): [string, string][] {
     ],
   ];
   if (ptp) {
-    const p = { st2059: [-2, -3, -3], aes67: [1, -3, 0], default: [1, 0, 0] }[c.profile];
+    const p = PROFILES[c.profile].logs;
     out.push([
       '/etc/strata/ptp4l.conf',
       `[global]\ndomainNumber            ${b.domain}\nslaveOnly               1\ntime_stamping           ${b.hw ? 'hardware' : 'software'}\nnetwork_transport       UDPv4\ndelay_mechanism         E2E\nlogAnnounceInterval     ${p[0]}\nlogSyncInterval         ${p[1]}\nlogMinDelayReqInterval  ${p[2]}\nannounceReceiptTimeout  3\n\n[${b.nic!.name}]`,
@@ -861,69 +851,28 @@ function filesOf(c: Cfg, b: Base): [string, string][] {
   return out;
 }
 
-function Details({ w, c, saved, s, mk, put }: { w: World; c: Cfg; saved: Cfg; s: Status; mk: Mark; put: Put }) {
+function AdvancedTab({ w, c, saved, s, mk, put }: { w: World; c: Cfg; saved: Cfg; s: Status; mk: Mark; put: Put }) {
   const b = s.base;
-  const p = PROFILES[c.profile];
-  const heard = w.nics.filter((n) => n.hears);
   const [busy, setBusy] = useState(false);
   return (
-    <details className="st-card core-fold" data-details>
-      <summary>
-        <FileCode2 size={15} /> <b>Détails</b> <span className="st-muted">PTP · grandmasters · chrony · ptp4l</span>
-      </summary>
-      <div className="core-fold-body">
-        <div className="mq-det">
-          <div className="core-clock-form">
-            <Field label="Profil PTP" group changed={mk('profile')}>
-              <Segmented<Profile> className="core-seg-full" value={c.profile} options={(Object.keys(PROFILES) as Profile[]).map((k) => ({ value: k, label: PROFILES[k].label }))} onChange={(v) => put({ profile: v })} />
-            </Field>
-            <div className="core-lines">
-              <Kv label="Version">2.0 (IEEE 1588-2008)</Kv>
-              <Kv label="Transport">UDP / IPv4</Kv>
-              <Kv label="Mesure du délai">E2E</Kv>
-              <Kv label="Annonces">{`${p.announce} · 3 manquées`}</Kv>
-              <Kv label="Sync · Delay req">{`${p.sync} · ${p.delayReq}`}</Kv>
-              <Kv label="TAI − UTC">37 s</Kv>
-            </div>
-          </div>
+    <Bento>
+      <Tile icon={<Network size={15} />} title="PTP" span={2}>
+        <Field label="Profil" group changed={mk('profile')}>
+          <Segmented<Profile> className="core-seg-full" value={c.profile} options={(Object.keys(PROFILES) as Profile[]).map((k) => ({ value: k, label: PROFILES[k].label }))} onChange={(v) => put({ profile: v })} />
+        </Field>
+        {b.eff === 'ptp' && (
           <div className="core-lines">
-            <Kv label="linuxptp">4.2</Kv>
-            <Kv label="État du port">{b.eff !== 'ptp' ? (heard.length ? 'Mesuré seulement' : null) : b.locked ? (s.settling ? 'UNCALIBRATED' : 'SLAVE') : 'LISTENING'}</Kv>
+            <Kv label="ptp4l">{b.locked ? (s.settling ? 'UNCALIBRATED' : 'SLAVE') : 'LISTENING'}</Kv>
             <Kv label="Grandmaster">{b.locked ? w.gm.id : null}</Kv>
-            <Kv label="Écart">{b.eff === 'ptp' ? fmtNs(s.offset, true) : null}</Kv>
             <Kv label="Délai du chemin">{b.locked ? (b.hw ? '412 ns' : '38,6 µs') : null}</Kv>
-            <Kv label="Écart au NTP">{b.eff === 'ptp' && b.locked ? '0,3 ms' : null}</Kv>
-            <Kv label="Lu avec">chronyc · pmc</Kv>
           </div>
-        </div>
-        <table className="core-ctbl dense">
-          <thead>
-            <tr>
-              <th>Grandmaster</th>
-              <th>Domaine</th>
-              <th>Qualité</th>
-              <th>Interface</th>
-            </tr>
-          </thead>
-          <tbody>
-            {heard.map((n) => (
-              <tr key={n.name}>
-                <td className="st-mono">{w.gm.id}</td>
-                <td className="st-mono">{w.gm.domain}</td>
-                <td>P1 128 · classe 6 · GPS</td>
-                <td className="st-mono">{n.name}</td>
-              </tr>
-            ))}
-            {!heard.length && (
-              <tr>
-                <td colSpan={4} className="st-muted">
-                  Aucun grandmaster entendu
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-        <div>
+        )}
+      </Tile>
+      <Tile
+        icon={<FileCode2 size={15} />}
+        title="Fichiers"
+        span={2}
+        right={
           <button
             type="button"
             className="st-btn small"
@@ -938,15 +887,18 @@ function Details({ w, c, saved, s, mk, put }: { w: World; c: Cfg; saved: Cfg; s:
           >
             <RefreshCw size={13} /> Appliquer à nouveau
           </button>
+        }
+      >
+        <div className="mq-files">
+          {filesOf(saved, resolve(w, saved)).map(([path, text]) => (
+            <details key={path} className="core-files">
+              <summary>{path}</summary>
+              <pre>{text}</pre>
+            </details>
+          ))}
         </div>
-        {filesOf(saved, resolve(w, saved)).map(([path, text]) => (
-          <details key={path} className="core-files">
-            <summary>{path}</summary>
-            <pre>{text}</pre>
-          </details>
-        ))}
-      </div>
-    </details>
+      </Tile>
+    </Bento>
   );
 }
 
@@ -1075,124 +1027,9 @@ function Nav({ pending }: { pending: number }) {
   );
 }
 
-// ---------- La page ----------
-const KIND: Record<Out['kind'], string> = { sdi: 'SDI', st2110: '2110', ndi: 'NDI' };
-
-function Stack({ span = 2, children }: { span?: number; children: ReactNode }) {
-  return (
-    <div className="mq-stack" style={{ gridColumn: `span ${span}` }}>
-      {children}
-    </div>
-  );
-}
-
-function Page({ w, saved, draft, sim, s, events, mk, put, onFix, onZero }: {
-  w: World;
-  saved: Cfg;
-  draft: Cfg;
-  sim: Sim;
-  s: Status;
-  events: Ev[];
-  mk: Mark;
-  put: Put;
-  onFix: (f: Fix) => void;
-  onZero: () => void;
-}) {
-  const ptp = s.base.eff === 'ptp';
-  const offTone: Tone | undefined = s.links[0].tone;
-  return (
-    <>
-      <PageHero icon={<Clock size={26} />} title={t('Synchro')} />
-      <Top s={s} c={saved} />
-      <Bento>
-        <Obligations span={4} obs={s.obs} draft={draft} onFix={onFix} />
-        <SettingsTile span={2} w={w} c={draft} mk={mk} put={put} />
-        <Tile icon={<Activity size={15} />} title={ptp || s.base.ntpGm ? 'Écart au grandmaster' : 'Écart au serveur NTP'} span={2} right={<State tone={offTone}>{ptp && !s.base.locked ? 'Non verrouillé' : fmtNs(s.offset, true)}</State>}>
-          <OffsetChart samples={sim.samples} zone={w.uses.st2110 > 0 ? 1000 : undefined} />
-        </Tile>
-        <Tile
-          icon={<MonitorUp size={15} />}
-          title="Sorties"
-          span={2}
-          flush
-          right={
-            <button type="button" className="st-icon-btn ghost" data-tip="Remettre à zéro" aria-label="Remettre à zéro" onClick={onZero}>
-              <RotateCcw size={14} />
-            </button>
-          }
-        >
-          <table className="core-ctbl dense mq-outs">
-            <thead>
-              <tr>
-                <th>Sortie</th>
-                <th className="r">Répétées</th>
-                <th className="r">Sautées</th>
-              </tr>
-            </thead>
-            <tbody>
-              {w.outs.map((o) => {
-                const x = sim.slips[o.id];
-                return (
-                  <tr key={o.id} data-out={o.id}>
-                    <td>
-                      <span className="mq-out">
-                        <span className={`st-dot ${s.slipping.has(o.id) ? 'warn' : 'ok'}`} />
-                        <span className="mq-kind">{KIND[o.kind]}</span>
-                        {o.name}
-                      </span>
-                    </td>
-                    <td className={`r st-mono${x?.rep ? '' : ' st-muted'}`}>{x?.rep ?? 0}</td>
-                    <td className={`r st-mono${x?.skip ? '' : ' st-muted'}`}>{x?.skip ?? 0}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Tile>
-        <Stack span={2}>
-          <Tile icon={<MonitorPlay size={15} />} title="Cartes · REF" flush>
-            <table className="core-ctbl dense mq-cards">
-              <thead>
-                <tr>
-                  <th>Carte</th>
-                  <th>REF</th>
-                  <th className="r">Dérive</th>
-                </tr>
-              </thead>
-              <tbody>
-                {w.cards.map((k) => (
-                  <tr key={k.id} data-card={k.id}>
-                    <td>
-                      {k.name} <span className="st-muted core-ctbl-sub">{k.model}</span>
-                    </td>
-                    <td>
-                      <State tone={k.ref ? (k.fam === rateOf(saved.rate).fam ? 'ok' : 'bad') : 'bad'}>{k.ref ?? 'Pas de signal'}</State>
-                    </td>
-                    <td className="r st-mono">{fmtPpm(sim.ppm[k.id] ?? 0)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Tile>
-          <Tile icon={<ScrollText size={15} />} title="Événements" flush className="mq-grow">
-            <div className="mq-evs">
-              {events.slice(0, 6).map((e, i) => (
-                <div key={`${e.at}${e.text}${i}`} className="mq-ev">
-                  <span className="st-mono st-muted">{e.at}</span>
-                  <span className={`st-dot ${e.tone ?? ''}`} />
-                  <span>{e.text}</span>
-                </div>
-              ))}
-            </div>
-          </Tile>
-        </Stack>
-      </Bento>
-      <Details w={w} c={draft} saved={saved} s={s} mk={mk} put={put} />
-    </>
-  );
-}
-
 // ---------- L'appli ----------
+type Tab = 'etat' | 'reglages' | 'surveillance' | 'avance';
+
 function App() {
   const [w, setW] = useState<World>(WORLDS[0]);
   const [saved, setSaved] = useState<Cfg>(WORLDS[0].cfg);
@@ -1200,6 +1037,7 @@ function App() {
   const [sim, setSim] = useState<Sim>(() => startSim(WORLDS[0]));
   const [events, setEvents] = useState<Ev[]>(WORLDS[0].events);
   const [settle, setSettle] = useState(0);
+  const [tab, setTab] = useState<Tab>('etat');
   const [recap, setRecap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dark, setDark] = useState(true);
@@ -1217,10 +1055,12 @@ function App() {
   const s = assess(w, saved, sim, Date.now() < settle);
   const keys = (Object.keys(saved) as (keyof Cfg)[]).filter((k) => !same(saved[k], draft[k]));
   const n = keys.length;
+  const nAdv = keys.filter((k) => ADVANCED.includes(k)).length;
   const lines: Line[] = keys.map((k) => ({ key: k, from: show(k, saved[k]), to: show(k, draft[k]) }));
   const put: Put = (p) => setDraft((d) => ({ ...d, ...p }));
   const mk: Mark = (k) => (same(saved[k], draft[k]) ? undefined : { old: show(k, saved[k]), revert: () => put({ [k]: saved[k] }) });
   const log = (e: Omit<Ev, 'at'>) => setEvents((l) => [{ at: nowText(), ...e }, ...l]);
+  const failing = s.obs.filter((o) => o.tone !== 'ok').length;
 
   useEffect(() => {
     if (!n) setRecap(false);
@@ -1269,7 +1109,6 @@ function App() {
       }, SETTLE);
     }, 900);
   };
-  const zero = () => setSim((x) => ({ ...x, slips: Object.fromEntries(Object.entries(x.slips).map(([k, v]) => [k, { ...v, rep: 0, skip: 0 }])) }));
 
   return (
     <div className="st-app">
@@ -1291,7 +1130,7 @@ function App() {
                 </button>
               </span>
             )}
-            <ServerClock name="strata-01" tz="Europe/Paris" />
+            <ServerClock name="strata-01" tz={TZ} />
             <button
               type="button"
               className="st-help"
@@ -1314,7 +1153,23 @@ function App() {
       />
       <div className="st-content">
         <SidePage className="core-settings" nav={<Nav pending={n} />}>
-          <Page key={w.id} w={w} saved={saved} draft={draft} sim={sim} s={s} events={events} mk={mk} put={put} onFix={(f) => put(f.set)} onZero={zero} />
+          <PageHero
+            icon={<Clock size={26} />}
+            title={t('Synchro')}
+            tabs={[
+              { id: 'etat', label: 'État', count: failing || undefined },
+              { id: 'reglages', label: 'Réglages', pending: n - nAdv },
+              { id: 'surveillance', label: 'Surveillance' },
+              { id: 'avance', label: 'Avancé', pending: nAdv },
+            ]}
+            value={tab}
+            onTab={(v) => setTab(v as Tab)}
+            tabsLabel={t('Synchro')}
+          />
+          {tab === 'etat' && <StateTab s={s} draft={draft} onFix={(f) => put(f.set)} />}
+          {tab === 'reglages' && <SettingsTab w={w} c={draft} mk={mk} put={put} />}
+          {tab === 'surveillance' && <WatchTab key={w.id} w={w} saved={saved} sim={sim} s={s} events={events} />}
+          {tab === 'avance' && <AdvancedTab w={w} c={draft} saved={saved} s={s} mk={mk} put={put} />}
         </SidePage>
       </div>
       {recap && n > 0 && <Recap lines={lines} busy={busy} onDrop={(k) => put({ [k]: saved[k] })} onSave={save} onClose={() => setRecap(false)} />}
