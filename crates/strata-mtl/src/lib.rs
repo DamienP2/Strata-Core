@@ -56,6 +56,7 @@ mod ffi {
     extern "C" {
         pub fn smtl_load(path: *const c_char, err: *mut c_char, errlen: c_int) -> c_int;
         pub fn smtl_open(ports: *const Port, n: c_int, tai_offset: u32, lcores: *const c_char, err: *mut c_char, errlen: c_int) -> *mut c_void;
+        pub fn smtl_set_sch_quota(mbs: u32);
         pub fn smtl_close(h: *mut c_void);
         pub fn smtl_port_stats(h: *mut c_void, port: c_int, rx_bytes: *mut u64, tx_bytes: *mut u64, rx_dropped: *mut u64) -> c_int;
         pub fn smtl_rx_open(
@@ -414,6 +415,18 @@ unsafe impl Send for Mtl {}
 unsafe impl Sync for Mtl {}
 
 impl Mtl {
+    /// Le débit (Mb/s) que chaque fil d'envoi de MTL prend au plus, pour les instances ouvertes
+    /// ensuite (0 : celui de MTL). Au-delà, MTL lance un autre fil.
+    pub fn set_sch_quota(mbs: u32) {
+        #[cfg(mtl_shim)]
+        // SAFETY: plain store read by the next `smtl_open`.
+        unsafe {
+            ffi::smtl_set_sch_quota(mbs)
+        };
+        #[cfg(not(mtl_shim))]
+        let _ = mbs;
+    }
+
     /// Ouvre MTL sur les ports média (1, ou 2 en 2022-7) ; l'heure TAI vient de l'horloge du
     /// système (tenue par PTP) plus `tai_offset` secondes.
     pub fn open(ports: &[Port], tai_offset: u32, lcores: Option<&str>) -> Result<Mtl, String> {

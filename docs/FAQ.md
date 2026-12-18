@@ -190,6 +190,12 @@ source (l'appli, ou le flux du serveur réglé) n'a pas d'image à temps, la der
 à son créneau ; jamais de rattrapage en rafale. Le SDP annonce ce que MTL envoie (`PM=2110BPM`,
 `RANGE=NARROW`, `TP=2110TPN` par défaut).
 
+En **Noyau** et **AF_XDP**, chaque paquet part d'un fil de MTL : le Core en demande un par flux
+vidéo HD envoyé (au plus le débit du plus gros flux, 1 400 Mb/s au moins), sur les cœurs ordinaires.
+Un seul fil pour plusieurs flux HD ne suit pas : le journal dit « frames fall behind: move sessions
+off this scheduler » et les images sont jetées (Jetées). Tout flux envoyé part en permanence, du
+noir sans source : supprimez ceux qui ne servent pas.
+
 Pour un récepteur exigeant (mélangeur 2110…), préférez le mode **DPDK** : le cadencement y est fait
 par la carte (étroit, « N »). En **Noyau** et **AF_XDP**, il est fait par le logiciel, et des
 paquets peuvent partir groupés (la fenêtre du sender le rappelle).

@@ -212,6 +212,13 @@ static uint64_t system_tai(void *priv) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + tai_offset_ns;
 }
 
+// Le débit (Mb/s) que chaque fil d'envoi de MTL prend au plus (0 : celui de MTL). Posé avant
+// `smtl_open` : par les sockets du noyau, un seul fil ne suit pas plusieurs flux HD.
+static uint32_t sch_quota_mbs;
+void smtl_set_sch_quota(uint32_t mbs) {
+    sch_quota_mbs = mbs;
+}
+
 typedef struct {
     mtl_handle mt;
     char ports[MTL_PORT_MAX][MTL_PORT_MAX_LEN];
@@ -259,6 +266,9 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, const char *
     }
     if (kernel) {
         p.flags |= MTL_FLAG_TASKLET_SLEEP;
+    }
+    if (sch_quota_mbs) {
+        p.data_quota_mbs_per_sch = sch_quota_mbs;
     }
     p.log_level = MTL_LOG_LEVEL_ERR;
     p.ptp_get_time_fn = system_tai;

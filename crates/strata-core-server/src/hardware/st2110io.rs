@@ -627,6 +627,32 @@ impl TxClock {
 /// La marge (un créneau n'est pris que s'il commence au moins tant après maintenant) et l'avance
 /// de remise à MTL, pour des créneaux de `period_ns` : deux périodes et deux et demie, à 40 et 50 ms
 /// au plus (l'avance du contenu, 80 ms, doit laisser à la source le temps d'écrire).
+/// Ce que chaque fil d'envoi de MTL prend au plus, en Mb/s, quand les paquets partent par le
+/// logiciel : le plus gros flux vidéo envoyé (un fil le tient seul), 1 400 au moins (un 1080i50,
+/// 1 070 Mb/s, seul sur son fil) ; 0 sans vidéo envoyée (le réglage de MTL).
+fn sch_quota_mbs(flows: &[FlowPlan]) -> u32 {
+    let biggest = flows
+        .iter()
+        .filter(|f| !f.input)
+        .filter_map(|f| match &f.kind {
+            Kind::Video(v) => Some(match f.jpegxs {
+                Some(bpp) => super::capacity::jpegxs_mbps(v.width, v.height, v.rate, bpp),
+                None => super::capacity::video_mbps(v.width, v.height, v.rate),
+            }),
+            _ => None,
+        })
+        .fold(0.0f64, f64::max);
+    quota_for(biggest)
+}
+
+fn quota_for(biggest_mbps: f64) -> u32 {
+    if biggest_mbps <= 0.0 {
+        0
+    } else {
+        (biggest_mbps * 1.05).max(1400.0).ceil() as u32
+    }
+}
+
 fn hand_ahead(period_ns: u64) -> (u64, u64) {
     let margin = (2 * period_ns).min(40_000_000);
     (margin, (margin + period_ns / 2).min(50_000_000))
@@ -1004,8 +1030,18 @@ impl Engine {
             // Ses fils naissent ici : ils prennent la priorité du fil qui l'ouvre. Ses cœurs : des
             // cœurs isolés s'il y en a.
             let cpus = cpus();
+            // Par le noyau (ou AF_XDP), chaque paquet part d'un fil de MTL : un seul ne suit pas
+            // plusieurs flux HD (« frames fall behind »). Un fil par flux vidéo envoyé, sur les
+            // cœurs ordinaires (un cœur isolé n'en tiendrait qu'un) ; DPDK garde son réglage.
+            let software = list.iter().all(|p| p.pmd != Pmd::Dpdk);
+            let quota = if software { sch_quota_mbs(&plan.flows) } else { 0 };
+            Mtl::set_sch_quota(quota);
+            let lcores = if software && std::env::var("STRATA_MTL_LCORES").is_err() { None } else { cpus.mtl.clone() };
+            if quota > 0 {
+                tracing::info!("MTL: one send thread per {quota} Mb/s (software pacing)");
+            }
             let before = set_thread_nice(MEDIA_NICE);
-            let opened = Mtl::open(&list, plan.tai_offset, cpus.mtl.as_deref());
+            let opened = Mtl::open(&list, plan.tai_offset, lcores.as_deref());
             set_thread_nice(before);
             let mtl = match opened {
                 Ok(m) => Arc::new(m),
@@ -2602,6 +2638,17 @@ mod tests {
         // Repart de zéro.
         p.at -= Duration::from_millis(150);
         assert_eq!(p.add(&[0.0, 0.0]).unwrap(), vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn one_software_send_thread_per_hd_video() {
+        use super::super::capacity::video_mbps;
+        assert_eq!(quota_for(0.0), 0, "rien d'envoyé : le réglage de MTL");
+        let i50 = video_mbps(1920, 1080, (25, 1));
+        let p50 = video_mbps(1920, 1080, (50, 1));
+        // Deux 1080i50 ne tiennent pas sur un fil ; un 1080p50 tient seul sur le sien.
+        assert!(2.0 * i50 > quota_for(i50) as f64 && i50 <= quota_for(i50) as f64);
+        assert!(p50 <= quota_for(p50) as f64 && 2.0 * i50 <= quota_for(p50) as f64);
     }
 
     #[test]
