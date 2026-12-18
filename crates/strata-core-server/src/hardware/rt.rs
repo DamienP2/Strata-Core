@@ -48,6 +48,19 @@ pub fn realtime(priority: i32) -> bool {
     false
 }
 
+/// Le fil de cadence d'une mire, d'une réception ou d'un envoi NDI : il calcule chaque image
+/// (peinture, conversion, compression), trop pour le temps réel. En `SCHED_FIFO`, il prenait le
+/// processeur aux fils de MTL, qui ne le sont pas : en cadencement logiciel (une VM), MTL
+/// recevait les trames ST 2110 trop tard et les jetait. Priorité des fils média (nice −10) ;
+/// `STRATA_PACED_REALTIME=1` le remet en temps réel. Rend vrai s'il est en temps réel.
+pub fn paced() -> bool {
+    if std::env::var("STRATA_PACED_REALTIME").is_ok_and(|v| v.trim() == "1") {
+        return realtime(PACED_PRIORITY);
+    }
+    super::st2110io::set_thread_nice(super::st2110io::MEDIA_NICE);
+    false
+}
+
 /// L'horloge monotone du système, en ns (celle des échéances de [`sleep_until_ns`]).
 pub fn mono_ns() -> u64 {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };

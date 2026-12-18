@@ -87,8 +87,10 @@ Le service du Core a aussi les droits du ST 2110 par MTL : sockets brutes et AF_
 `LimitMEMLOCK=infinity`), priorités (`CAP_SYS_NICE`, `LimitRTPRIO=20`).
 
 Avec ces droits, les fils de cadence du Core tournent en temps réel (`SCHED_FIFO`) : sorties et
-entrées SDI et envois ST 2110 à la priorité 10, envoi et réception NDI et mires à 8 (les fils de
-cadence des plugins : 5 au plus), et sa mémoire est verrouillée (`mlockall`, pages touchées
+entrées SDI et envois ST 2110 à la priorité 10 (les fils de cadence des plugins : 5 au plus). Les
+mires et la réception et l'envoi NDI calculent chaque image : ils restent à nice −10, sinon ils
+prennent le processeur aux fils de MTL et, en cadencement logiciel, MTL jette les trames ST 2110
+en retard (`STRATA_PACED_REALTIME=1` les remet en temps réel, à 8). Sa mémoire est verrouillée (`mlockall`, pages touchées
 seulement). Sans eux (un lancement à la main), tout marche à la priorité ordinaire et le journal
 le dit une fois (« real-time priority not permitted », « memory not locked »). À vérifier :
 `ps -eLo cls,rtprio,ni,comm -p $(pidof strata-core) | grep -E 'sdi|ndi|2110|pattern|witness'`

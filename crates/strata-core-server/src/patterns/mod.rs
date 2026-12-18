@@ -511,8 +511,8 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     let mut acc = 0u64;
     let mut tick = Instant::now();
     let mut rec = crate::hardware::fluidity::Recorder::default();
-    // Un fil de cadence : en temps réel (une image peinte par grain, puis il dort).
-    rec.wake.realtime = crate::hardware::rt::realtime(crate::hardware::rt::PACED_PRIORITY);
+    // Un fil de cadence : une image peinte par grain, puis il dort (pas en temps réel : `rt::paced`).
+    rec.wake.realtime = crate::hardware::rt::paced();
     let period = Duration::from_nanos(1_000_000_000 * den / num);
     for n in 0u64.. {
         if stop.load(Ordering::Relaxed) {

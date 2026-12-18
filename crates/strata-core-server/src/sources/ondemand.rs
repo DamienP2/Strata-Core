@@ -209,9 +209,8 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
         let mut overflow = 0u64;
         // Une cadence plafonnée saute des images exprès : elles ne sont pas des pertes.
         let counted = (rx.limits.max_fps == 0) as u64;
-        // Le fil de cadence en temps réel (le récepteur NDI est ouvert : ses fils, lancés avant,
-        // gardent leur priorité).
-        rec.wake.realtime = crate::hardware::rt::realtime(crate::hardware::rt::PACED_PRIORITY);
+        // Le fil de cadence, à la priorité des fils média (`rt::paced`).
+        rec.wake.realtime = crate::hardware::rt::paced();
         while !rx.over() {
             // Ce qui arrive, jusqu'à l'instant du prochain grain.
             let due = slot.zip(vw.as_ref()).map(|(at, (w, _))| w.time_of(at));

@@ -427,9 +427,8 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
     let mut late = 0u64;
     let mut sync = strata_mxl::FrameSync::new();
     let mut rec = super::fluidity::Recorder::default();
-    // Le fil de cadence en temps réel (la source NDI est ouverte : ses fils de compression,
-    // lancés avant, gardent leur priorité ordinaire).
-    rec.wake.realtime = super::rt::realtime(super::rt::PACED_PRIORITY);
+    // Le fil de cadence, à la priorité des fils média (`rt::paced`).
+    rec.wake.realtime = super::rt::paced();
     while !stop.load(Ordering::Relaxed) {
         // Les flux, revus deux fois par seconde (chaque vérification ouvre un fichier).
         if checked.elapsed() >= Duration::from_millis(500) {
