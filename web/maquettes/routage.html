@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core · Routage</title>
+    <style>
+      /* Ce que la maquette ajoute au CSS du Core. */
+      .mq-sc { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; color: var(--text-3); }
+      .mq-sc .st-dd-btn { min-height: 28px; padding: 3px 10px; font-size: 12.5px; color: var(--text-2); }
+      .mq-ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .mq-free { color: var(--text-3); }
+      .mq-ident { border-radius: 5px; overflow: hidden; }
+      .mq-ident > .core-logo, .mq-ident > svg { width: 100% !important; height: 100% !important; border-radius: 5px; }
+      .mq-pic { width: 100%; height: 100%; }
+
+      /* Le menu de source : la source dedans (logo, nom, pastille). */
+      .st-dd-btn.mq-pk { gap: 8px; }
+      .st-dd-btn.mq-ss .st-dd-label { flex: 0 1 auto; }
+      .st-dd-btn.mq-ss .st-dot { margin-right: auto; }
+      .st-dd-btn.mq-ss.free .st-dd-label { flex: 1; color: var(--text-3); }
+      .core-so-route .st-dd-btn.mq-ss, td.use > .st-dd-btn.mq-ss { width: 260px; height: 32px; font-size: 12.5px; padding-left: 6px; }
+      .mq-pk-list { width: auto; max-width: 340px; }
+      .mq-pk-list .core-so-opts { max-height: 340px; }
+      .mq-pk-opt { gap: 9px; height: 32px; padding: 0 8px 0 7px; }
+      .mq-pk-opt .st-dd-text { flex: 0 1 auto; min-width: 0; color: var(--text); }
+      .mq-pk-opt.mq-muted .st-dd-text { color: var(--text-3); }
+      .mq-pk-opt.mq-muted .mq-pk-ident { opacity: .55; }
+      .mq-pk-opt .st-dot { width: 6px; height: 6px; }
+      .mq-pk-opt .st-dot.ok { box-shadow: none; }
+      .mq-pk-ident { display: grid; place-items: center; flex: none; }
+      .mq-pk-right { margin-left: auto; padding-left: 10px; display: inline-flex; align-items: center; }
+      .mq-pk-opt .st-dd-check { order: 9; }
+      .mq-use { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+      .mq-cur { display: inline-flex; align-items: center; gap: 5px; max-width: 150px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .core-so-opts .st-dd-group:first-child { padding-top: 4px; }
+      .st-dd-btn.mq-add { width: auto; height: 26px; }
+
+      /* La source en lecture : un lien vers Gestion des flux. */
+      .mq-tag { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+      .core-so-plug.mq-tag { color: var(--text); }
+      .core-so-plug.mq-tag > svg:not(.mq-go) { opacity: 1; flex: none; }
+      .mq-tag .mq-go { flex: none; color: var(--text-3); opacity: 0; transition: opacity .12s; }
+      .mq-tag:hover .mq-go { opacity: 1; }
+      .fx-lock.mq-tag { display: flex; max-width: none; padding: 7px 10px; font-size: 13px; }
+      .fx-lock.mq-tag .mq-go { margin-left: auto; opacity: 1; }
+      .fx-lock.mq-tag .st-dot { margin-left: 0; }
+      .core-band-use .mq-tag { margin-left: -8px; padding: 2px 8px; }
+      .mq-outs { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+
+      /* Les lignes. */
+      .mq-pin { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .core-so-table td.use { width: 300px; }
+      .core-gf-in td.use { width: 52%; }
+      .core-gf-chip.mq-chip-dirty { background: var(--unsaved-soft); border-color: var(--line); }
+      /* Le point ambre d'une ligne changée : devant son nom (pas devant l'aperçu). */
+      .core-so-table tr.core-dirty > td.pic::before { content: none; }
+      .core-so-table tr.core-dirty > td.pic + td .core-so-name > b::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: -12px; border-radius: 50%; background: var(--unsaved); }
+      @keyframes mq-flash { from { background: var(--panel-3); } to { background: transparent; } }
+      tr.mq-flash > td { animation: mq-flash 1.6s ease-out; }
+
+      @media (max-width: 760px) {
+        .st-side-page { grid-template-columns: minmax(0, 1fr) !important; }
+        .st-side-nav { display: none !important; }
+        .mq-wide { display: none !important; }
+        .core-settings .st-page-inner, .core-settings .st-page-inner.wide { padding: 12px 12px 0; }
+        .core-so-table .pic, .core-so-table .st { display: none; }
+        .core-so-table td.use { width: auto; }
+        .core-so-route .st-dd-btn.mq-ss, td.use > .st-dd-btn.mq-ss { width: 150px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./routage.tsx"></script>
+  </body>
+</html>
