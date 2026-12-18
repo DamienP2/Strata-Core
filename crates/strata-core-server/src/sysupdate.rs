@@ -390,6 +390,11 @@ struct Inner {
 
 static INNER: Mutex<Option<Inner>> = Mutex::new(None);
 
+/// Le moment où ce Core a démarré sa surveillance (0 avant).
+pub fn started() -> u64 {
+    with(|i| i.started)
+}
+
 fn with<R>(f: impl FnOnce(&mut Inner) -> R) -> R {
     let mut g = INNER.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(Inner::default))

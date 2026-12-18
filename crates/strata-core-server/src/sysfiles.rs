@@ -364,7 +364,9 @@ pub fn view() -> Value {
     if st == State::Running && !running && asked(|a| a.error.is_some()) {
         st = State::Failed;
     }
-    let restart = st == State::Ok && outcome.as_ref().is_some_and(|o| o.ok && o.restart_core && o.version.as_deref() == Some(strata_core::VERSION));
+    // Seulement si les fichiers ont été posés après le démarrage de ce Core : redémarré depuis, plus rien à faire.
+    let started = crate::sysupdate::started();
+    let restart = st == State::Ok && outcome.as_ref().is_some_and(|o| needs_restart(o, started));
     json!({
         "state": match st { State::Ok => "ok", State::Running => "running", State::Failed => "failed", State::Installer => "installer" },
         "error": if st == State::Failed { error } else { None },
@@ -404,11 +406,15 @@ pub fn ask() -> Result<(), String> {
     r
 }
 
+/// Le service strata-core a été changé après le démarrage de ce Core (`started`, 0 : inconnu).
+fn needs_restart(o: &Outcome, started: u64) -> bool {
+    started > 0 && o.ok && o.restart_core && o.version.as_deref() == Some(strata_core::VERSION) && o.end.is_some_and(|e| e >= started)
+}
+
 /// Le service strata-core a changé depuis le démarrage de ce Core : le bandeau le dit.
 pub fn tell_restart(s: &crate::state::AppState, started: u64) {
     if let Some(o) = read_outcome() {
-        let needed = o.ok && o.restart_core && o.version.as_deref() == Some(strata_core::VERSION) && o.end.is_some_and(|e| e >= started);
-        if needed {
+        if needs_restart(&o, started) {
             s.revs.need_core_restart("system-files", true);
         }
     }
@@ -417,6 +423,15 @@ pub fn tell_restart(s: &crate::state::AppState, started: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_only_for_files_laid_after_this_core_started() {
+        let o = Outcome { version: Some(strata_core::VERSION.into()), ok: true, restart_core: true, end: Some(1_000), ..Outcome::default() };
+        assert!(needs_restart(&o, 900), "posés après le démarrage : à redémarrer");
+        assert!(!needs_restart(&o, 1_100), "Core redémarré depuis : plus rien");
+        assert!(!needs_restart(&o, 0), "démarrage inconnu : rien");
+        assert!(!needs_restart(&Outcome { restart_core: false, ..o.clone() }, 900));
+    }
 
     #[test]
     fn versions_are_strict() {
