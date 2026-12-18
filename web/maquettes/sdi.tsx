@@ -1,714 +1,314 @@
-// Maquette : Flux › SDI, avec un troisième onglet « Réglages » après In et Out. Il réunit ce qui est
-// aujourd'hui dans Matériel › Cartes SDI et dans la Synchro : la cadence maison, la référence de chaque
-// carte (signal sur l'entrée REF, calage, cadence vue), chaque carte DeckLink (mode des connecteurs,
-// entrée ou sortie par connecteur, sorties calées sur la REF et leur décalage, pilote et firmware), puis
-// la surveillance (le calage dans le temps, les images répétées ou sautées par sortie). Les changements
-// passent par les changements en attente du Core (Enregistrer en haut). La liste discrète en haut change
-// la situation montrée.
-// Faite avec les vrais composants et le vrai CSS du Core ; données fausses, sans serveur.
+// Maquette : Flux › SDI avec un onglet « Réglages » après In et Out. In et Out sont la vraie page
+// (SdiPage) ; Réglages réunit, tels qu'ils sont aujourd'hui, les blocs du SDI pris ailleurs : les cartes
+// de Matériel › Cartes SDI (la carte en 3D, sa référence, le calage des sorties, le mode des
+// connecteurs, le rôle de chaque connecteur, une carte qui n'est plus vue) et le bilan des REF de la
+// Synchro ; s'y ajoutent, pour la surveillance, les images répétées ou sautées des sorties.
+// Les vraies pages, sur un faux serveur (core-mock.ts) : la liste discrète en haut change la situation.
 // Construite par docs/maquettes/build-sdi.mjs en un seul fichier : docs/maquettes/sdi.html.
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { APPS, clone, noteAt, picture, serve, useMockPath } from './core-mock';
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  Activity, Archive, ArrowDownToLine, ArrowLeftRight, ArrowRight, ArrowUpFromLine, BellRing, BrainCircuit, Cable, ChevronRight, CircleHelp, Clapperboard, Clock, CloudDownload, EthernetPort,
-  FileCog, FlaskConical, Gauge, Globe, Gpu as GpuIcon, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, MonitorPlay, MonitorUp, Moon, Network, Newspaper, RotateCcw, Save, ScrollText,
-  Server as ServersIcon, ServerCog, Settings as SettingsIcon, Sun, Timer, ToggleRight, Trash2, Undo2, Users, X,
-} from 'lucide-react';
+import { Activity, CheckCircle2, Info, MonitorUp, TriangleAlert, XCircle } from 'lucide-react';
 import '@strata/ui/styles.css';
 import '../src/core.css';
-import { DialogHost, Dropdown, Field, Modal, NavItem, NavSection, NumberField, Segmented, ServerClock, SidePage, Switch, Toasts, TopBar, addTranslations, confirmDialog, installEscape, installTooltips, setLang, setTheme, t, type FieldChange } from '@strata/ui';
-import { fr } from '../src/fr';
-import { appIcon } from '../src/icons';
+import { t } from '@strata/ui';
+import { usePendingStore } from '../src/changes/store';
+import { usePoll } from '../src/poll';
 import { Bento, Tile } from '../src/settings/Bento';
-import { Band, Bands, Lane, LaneAddr } from '../src/settings/FlowBand';
-import { FLOW_ICON, FLOW_ORDER, flowLabel } from '../src/settings/FlowHead';
-import { PageHero } from '../src/settings/PageHero';
-import { Kv, State } from '../src/settings/hardware/bits';
+import { FLOW_KINDS, FlowHead } from '../src/settings/FlowHead';
+import { SdiPage } from '../src/settings/hardware/Hardware';
+import { sdiCounts, type OutputStatus } from '../src/settings/hardware/Inputs';
+import { State } from '../src/settings/hardware/bits';
+import { useHardware } from '../src/settings/hardware/common';
+import { loadHw, type Card, type DetectedCard, type HwConfig, type Model } from '../src/settings/hardware/store';
+import { Shell } from './core-shell';
 
-addTranslations('fr', fr);
-setLang('fr');
-setTheme('dark');
-installTooltips();
-installEscape();
+// L'onglet de plus, après In et Out.
+FLOW_KINDS.sdi.tabs.push({ id: 'reglages', label: () => t('Settings') });
 
-// ---------- Les données ----------
-type Tone = 'ok' | 'warn' | 'bad';
-type Rate = '25' | '29.97' | '30' | '24' | '23.98';
-type Fn = 'input' | 'output';
-type Prof = 'indep' | 'pairs';
-type Val = string | number | boolean;
+// ---------- Le faux serveur ----------
+const MODELS: Model[] = [
+  { name: 'DeckLink 8K Pro', legacy: '', jack: 'din', connectors: 4, order: [1, 2, 3, 4], reference: true, ports: ['both', 'both', 'both', 'both'] },
+  { name: 'DeckLink Duo 2', legacy: '', jack: 'din', connectors: 4, order: [1, 2, 3, 4], reference: true, ports: ['both', 'both', 'both', 'both'] },
+];
+const D8K: DetectedCard = {
+  id: 'dl0', modelName: 'DeckLink 8K Pro', legacyModel: '', connectors: 4, devices: [0, 1, 2, 3], ports: ['both', 'both', 'both', 'both'], hasReference: true, referenceLocked: true, referenceKind: 'blackBurst', referenceFormat: '625i50',
+  profile: '4dhd', profiles: ['4dhd', '2dfd'], internalKeyer: true, externalKeyer: true, paired: [false, false, false, false], fullDuplex: false, signals: [true, true, null, null], signalFormats: ['1080i50', '1080i50', null, null],
+};
+const DUO: DetectedCard = {
+  id: 'dl1', modelName: 'DeckLink Duo 2', legacyModel: '', connectors: 4, devices: [4, 5, 6, 7], ports: ['both', 'both', 'both', 'both'], hasReference: true, referenceLocked: true, referenceKind: 'blackBurst', referenceFormat: '625i50',
+  profile: '2dfd', profiles: ['4dhd', '2dfd'], internalKeyer: true, externalKeyer: false, paired: [false, true, false, true], fullDuplex: true, signals: [true, null, null, null], signalFormats: ['1080i50', null, null, null],
+};
+const CARDS: Card[] = [
+  { id: 'dl0', name: '', modelName: 'DeckLink 8K Pro', genlock: true, genlockOffset: 0, connectors: [{ name: 'CAM 4', function: 'input' }, { name: 'CAM 5', function: 'input' }, { name: 'PGM', function: 'output', plugin: 'livecut' }, { name: 'MV', function: 'output', plugin: 'multiview' }] },
+  { id: 'dl1', name: '', modelName: 'DeckLink Duo 2', genlock: true, genlockOffset: 0, connectors: [{ name: 'SERVEUR', function: 'input' }, { name: '', function: 'output' }, { name: 'CLEAN', function: 'output', plugin: 'livecut' }, { name: '', function: 'output' }] },
+];
+const CONFIG: HwConfig = {
+  cards: CARDS,
+  network: { management: 'eno1', ndi: 'eno1', media1: '', media2: '', ptp: '', mediaMode: 'redundant', mediaIo: 'off' },
+  ndi: { discovery: '', machine: '' },
+  flows: [],
+  ptp: { domain: 127, taiOffset: 37, transport: 'udpv4', delay: 'e2e', logAnnounce: -2, logSync: -3, logDelayReq: -3, announceTimeout: 3, timestamping: 'auto', minorVersion: 0 },
+  clock: { source: 'ptp', ntpServers: [], house: { rate: '25', offset: 'local', fixedMinutes: 0, dropFrame: false, dailyJam: '00:00' } },
+};
 
-/** Les réglages, à plat : `rate` (la cadence maison, Synchro), puis par carte (`cards[].…` du Core) :
- *  `c1.present` (oubliée : false), `c1.profile` (profil Desktop Video), `c1.fn0`… (le rôle de chaque
- *  connecteur), `c1.genlock` (sorties calées sur la REF), `c1.offset` (leur décalage, en pixels). */
-type Cfg = Record<string, Val>;
-
-interface Ref {
-  kind: 'blackBurst' | 'triLevel';
-  format: string;
-  /** La famille de cadence : celle qu'elle peut tenir. */
-  fam: string;
-}
-interface Card {
-  id: string;
-  name: string;
-  model: string;
-  connectors: number;
-  firmware: string;
-  /** Vue par le pilote. */
-  present: boolean;
-  ref: Ref | null;
-  losses: number;
-  /** Le calage dans le temps, du plus ancien au plus récent (null : carte pas vue). */
-  history: (Tone | null)[];
-}
+type Ref = 'ok' | 'lost' | 'rate';
 interface World {
   id: string;
   label: string;
-  driver: string;
-  cards: Card[];
-  cfg: Cfg;
+  refs: [Ref, Ref];
+  /** La seconde carte n'est plus vue. */
+  gone?: boolean;
 }
-
-const RATES: { value: Rate; label: string; fam: string }[] = [
-  { value: '25', label: '25 (50 Hz)', fam: '50' },
-  { value: '29.97', label: '29,97 (59,94 Hz)', fam: '59.94' },
-  { value: '30', label: '30 (60 Hz)', fam: '60' },
-  { value: '24', label: '24', fam: '24' },
-  { value: '23.98', label: '23,98', fam: '23.98' },
-];
-const famOf = (r: Val) => RATES.find((x) => x.value === r)?.fam ?? '50';
-const hz = (fam: string) => `${fam.replace('.', ',')} Hz`;
-
-const SLOTS = 60;
-const hist = (tail: (Tone | null)[] = []) => [...Array<Tone>(SLOTS - tail.length).fill('ok'), ...tail];
-const BB: Ref = { kind: 'blackBurst', format: '625i50', fam: '50' };
-const C1: Card = { id: 'c1', name: 'Carte 1', model: 'DeckLink 8K Pro', connectors: 4, firmware: '14.2', present: true, ref: BB, losses: 0, history: hist() };
-const C2: Card = { id: 'c2', name: 'Carte 2', model: 'DeckLink Duo 2', connectors: 4, firmware: '14.2', present: true, ref: BB, losses: 0, history: hist() };
-const CFG: Cfg = {
-  rate: '25',
-  'c1.present': true,
-  'c1.profile': 'indep',
-  'c1.fn0': 'input',
-  'c1.fn1': 'input',
-  'c1.fn2': 'output',
-  'c1.fn3': 'output',
-  'c1.genlock': true,
-  'c1.offset': 0,
-  'c2.present': true,
-  'c2.profile': 'pairs',
-  'c2.fn0': 'input',
-  'c2.fn1': 'output',
-  'c2.fn2': 'output',
-  'c2.fn3': 'output',
-  'c2.genlock': true,
-  'c2.offset': 0,
-};
-
 const WORLDS: World[] = [
-  { id: 'ok', label: 'Référence OK', driver: '14.2.1', cards: [C1, C2], cfg: CFG },
-  {
-    id: 'lost',
-    label: 'Référence perdue',
-    driver: '14.2.1',
-    cards: [C1, { ...C2, ref: null, losses: 2, history: hist([...Array(6).fill('bad'), 'ok', 'ok', ...Array(12).fill('bad')]) }],
-    cfg: CFG,
-  },
-  {
-    id: 'rate',
-    label: 'Mauvaise cadence',
-    driver: '14.2.1',
-    cards: [
-      { ...C1, ref: { kind: 'triLevel', format: '1080i59.94', fam: '59.94' }, history: hist(Array(30).fill('bad')) },
-      { ...C2, ref: { kind: 'triLevel', format: '1080i59.94', fam: '59.94' }, history: hist(Array(30).fill('bad')) },
-    ],
-    cfg: CFG,
-  },
-  {
-    id: 'absent',
-    label: 'Carte absente',
-    driver: '14.2.1',
-    cards: [C1, { ...C2, present: false, ref: null, history: hist(Array(22).fill(null)) }],
-    cfg: CFG,
-  },
+  { id: 'ok', label: 'Référence OK', refs: ['ok', 'ok'] },
+  { id: 'lost', label: 'Référence perdue', refs: ['ok', 'lost'] },
+  { id: 'rate', label: 'Mauvaise cadence', refs: ['rate', 'rate'] },
+  { id: 'absent', label: 'Carte absente', refs: ['ok', 'ok'], gone: true },
 ];
 
-// ---------- Les mots ----------
-const PROF: Record<Prof, string> = { indep: t('Independent'), pairs: t('In pairs') };
-const FN: Record<Fn, string> = { input: t('Input'), output: t('Output') };
-const refText = (r: Ref) => `${r.kind === 'triLevel' ? 'Tri-level' : 'Black burst'} ${r.format}`;
+const srv = { w: WORLDS[0], config: clone(CONFIG), cards: [clone(D8K), clone(DUO)], rev: 1, slips: {} as Record<string, { repeats: number; drops: number }>, start: Date.now() };
 
-function label(k: string, cards: Card[]): [string | null, string] {
-  if (k === 'rate') return [null, 'Cadence maison'];
-  const [id, f] = k.split('.');
-  const card = cards.find((c) => c.id === id)?.name ?? id;
-  if (f === 'present') return [card, card];
-  if (f === 'profile') return [card, t('Connectors')];
-  if (f === 'genlock') return [card, t('Outputs')];
-  if (f === 'offset') return [card, t('Offset')];
-  return [card, `SDI ${Number(f.slice(2)) + 1}`];
+function startWorld(w: World) {
+  srv.w = w;
+  srv.config = clone(CONFIG);
+  srv.cards = [clone(D8K), clone(DUO)].filter((_, i) => !(w.gone && i === 1));
+  srv.cards.forEach((d, i) => {
+    const r = w.refs[i];
+    d.referenceLocked = r !== 'lost';
+    if (r === 'lost') Object.assign(d, { referenceKind: null, referenceFormat: null });
+    if (r === 'rate') Object.assign(d, { referenceKind: 'triLevel', referenceFormat: '1080i59.94' });
+  });
+  srv.rev++;
+  srv.slips = {};
+  srv.start = Date.now();
 }
-function show(k: string, v: Val): string {
-  if (k === 'rate') return RATES.find((x) => x.value === v)?.label ?? String(v);
-  const f = k.split('.')[1];
-  if (f === 'present') return v ? 'Gardée' : 'Oubliée';
-  if (f === 'profile') return PROF[v as Prof];
-  if (f === 'genlock') return v ? t('Locked to REF') : t('Internal clock');
-  if (f === 'offset') return `${v} px`;
-  return FN[v as Fn];
+const refOf = (id: string): Ref => srv.w.refs[id === 'dl0' ? 0 : 1];
+
+function snapshot() {
+  return { config: clone(srv.config), revision: String(srv.rev), decklink: { built: true, driver: true, version: '14.2.1', fake: false, cards: clone(srv.cards) }, models: MODELS, nics: [], ndi: {} };
 }
 
-/** Le connecteur `i` d'une carte en paires : les connecteurs pairs sont la sortie de leur paire. */
-const paired = (c: Cfg, id: string, i: number) => c[`${id}.profile`] === 'pairs' && i % 2 === 1;
-const fnOf = (c: Cfg, id: string, i: number): Fn => (paired(c, id, i) ? 'output' : (c[`${id}.fn${i}`] as Fn));
+const conns = (fn: 'input' | 'output') =>
+  srv.cards.flatMap((d) => {
+    const c = srv.config.cards.find((x) => x.id === d.id);
+    return (c?.connectors ?? []).map((k, i) => ({ d, k, n: i + 1, fn: d.paired[i] ? 'output' : k.function })).filter((x) => x.fn === fn);
+  });
 
-// ---------- Ce qui tourne (les réglages enregistrés, sur ces cartes) ----------
-interface CardRun {
-  tone: Tone | null;
-  /** Ce que dit la REF : « Verrouillée », « Pas de signal », « 59,94 Hz ». */
-  text: string;
-  locked: boolean;
-}
-function runOf(card: Card, c: Cfg): CardRun {
-  if (!card.present) return { tone: null, text: '—', locked: false };
-  if (!card.ref) return { tone: 'bad', text: t('Not locked'), locked: false };
-  if (card.ref.fam !== famOf(c.rate)) return { tone: 'bad', text: hz(card.ref.fam), locked: false };
-  return { tone: 'ok', text: t('Locked'), locked: true };
+function inputs() {
+  const s = (Date.now() - srv.start) / 1000;
+  return {
+    inputs: conns('input').map(({ d, n }) => {
+      const sig = d.signalFormats?.[n - 1] ?? null;
+      const r = refOf(d.id);
+      return {
+        card: d.id, connector: n, simulated: false, state: 'capturing', signal: !!sig, format: sig, fps: 25, frames: Math.round(s * 25), share: '',
+        readers: sig ? [{ app: 'livecut', pid: 4012, name: 'LiveCut' }] : [],
+        timing: r === 'ok' ? { synchronous: true, against: 'ref', phaseLines: 0, phaseUs: 0.4, driftPpm: 0.01, jitterUs: 38, skipped: 0 } : { synchronous: false, against: r === 'lost' ? 'card' : 'ref', driftPpm: r === 'lost' ? 3.8 : 1.2, jitterUs: 410, skipped: 0 },
+      };
+    }),
+  };
 }
 
-// ---------- Les mesures, en direct ----------
-interface Slip {
-  rep: number;
-  skip: number;
-  /** Le tic du dernier compté. */
-  last: number;
+function outputs(): { outputs: OutputStatus[]; sources: [] } {
+  return {
+    outputs: conns('output').map(({ d, k, n }) => {
+      const id = `${d.id}/${n}`;
+      const bad = refOf(d.id) !== 'ok' && !d.paired[n - 1];
+      const sl = (srv.slips[id] ??= { repeats: bad ? 130 + n * 7 : 0, drops: bad && refOf(d.id) === 'rate' ? 110 + n * 5 : 0 });
+      if (bad && Math.random() < 0.4) sl.repeats++;
+      if (bad && refOf(d.id) === 'rate' && Math.random() < 0.3) sl.drops++;
+      const sending = !!k.plugin;
+      return {
+        card: d.id, connector: n, sending, share: '', app: k.plugin ?? null, appName: APPS.find((x) => x.id === k.plugin)?.name ?? null, format: sending ? '1080i50' : null,
+        playout: sending ? { state: 'playing', format: '1080i50', simulated: false, audio: true, repeats: sl.repeats, drops: sl.drops } : null,
+      };
+    }),
+    sources: [],
+  };
 }
-interface Sim {
-  t: number;
-  history: Record<string, (Tone | null)[]>;
-  slips: Record<string, Slip>;
-}
-const outsOf = (w: World, c: Cfg) => w.cards.filter((k) => k.present).flatMap((k) => Array.from({ length: k.connectors }, (_, i) => i).filter((i) => fnOf(c, k.id, i) === 'output').map((i) => ({ card: k, i, id: `${k.id}/${i}` })));
 
-function startSim(w: World): Sim {
-  const slips: Record<string, Slip> = {};
-  for (const o of outsOf(w, w.cfg)) {
-    const r = runOf(o.card, w.cfg);
-    slips[o.id] = { rep: r.locked || !w.cfg[`${o.card.id}.genlock`] ? 0 : 140 + o.i * 7, skip: o.card.ref && !r.locked ? 120 + o.i * 5 : 0, last: 0 };
+function reference(id: string) {
+  const d = srv.cards.find((x) => x.id === id);
+  const r = refOf(id);
+  return {
+    hasReference: true,
+    locked: r !== 'lost',
+    kind: d?.referenceKind ?? null,
+    format: d?.referenceFormat ?? null,
+    since: r === 'lost' ? Date.now() - 4 * 60000 : Date.now() - (3 * 3600 + 12 * 60) * 1000,
+    losses: r === 'lost' ? 2 : 0,
+    genlock: true,
+  };
+}
+
+function checks() {
+  return srv.cards.map((d) => {
+    const card = d.modelName;
+    const r = refOf(d.id);
+    if (r === 'lost') return { code: 'refMissing', level: 'bad', params: { card } };
+    if (r === 'rate') return { code: 'refMismatch', level: 'bad', params: { card, format: d.referenceFormat, output: 3, outputFormat: '1080i50' } };
+    return { code: 'refLocked', level: 'ok', params: { card, format: `Black burst ${d.referenceFormat}` } };
+  });
+}
+
+serve((method, url, body) => {
+  const path = url.split('?')[0];
+  if (path === '/api/hardware' && method === 'GET') return snapshot();
+  if (path === '/api/hardware' && method === 'PUT') {
+    srv.config = clone(body as HwConfig);
+    srv.rev++;
+    return {};
   }
-  return { t: 0, history: Object.fromEntries(w.cards.map((k) => [k.id, k.history])), slips };
-}
-function step(s: Sim, w: World, c: Cfg): Sim {
-  const slips = { ...s.slips };
-  for (const o of outsOf(w, c)) {
-    const r = runOf(o.card, c);
-    const cur = slips[o.id] ?? { rep: 0, skip: 0, last: -99 };
-    if (r.locked || !c[`${o.card.id}.genlock`]) continue;
-    const rep = Math.random() < 0.3 ? 1 : 0;
-    const skip = o.card.ref && Math.random() < 0.25 ? 1 : 0;
-    if (rep || skip) slips[o.id] = { rep: cur.rep + rep, skip: cur.skip + skip, last: s.t + 1 };
+  if (path === '/api/hardware/switch') return {};
+  if (path === '/api/hardware/decklink/profile') {
+    const b = body as { card: string; profile: string };
+    const d = srv.cards.find((x) => x.id === b.card);
+    if (d) {
+      d.profile = b.profile;
+      d.paired = d.connectors === 4 && b.profile === '2dfd' ? [false, true, false, true] : [false, false, false, false];
+      d.fullDuplex = b.profile.endsWith('dfd');
+    }
+    return {};
   }
-  // Une case toutes les 3 s (30 s en vrai).
-  const shift = (s.t + 1) % 3 === 0;
-  const history = Object.fromEntries(w.cards.map((k) => [k.id, shift ? [...s.history[k.id].slice(1), runOf(k, c).tone] : s.history[k.id]]));
-  return { t: s.t + 1, history, slips };
+  if (path === '/api/hardware/inputs') return inputs();
+  if (path === '/api/hardware/outputs') return outputs();
+  const m = /^\/api\/hardware\/sdi\/([^/]+)\/reference$/.exec(path);
+  if (m) return reference(decodeURIComponent(m[1]));
+  if (path === '/api/hardware/clock') return { checks: checks() };
+  if (path === '/api/sources')
+    return { sources: conns('input').map(({ d, k, n }) => ({ key: `sdi/${d.id}/${n}`, label: '', name: k.name || `SDI ${n}`, kind: 'sdi', way: 'in', enabled: true, usedBy: ['livecut'] })) };
+  if (path === '/api/destinations')
+    return {
+      destinations: conns('output').map(({ d, k, n }) => ({
+        id: `sdi:${d.id}/${n}`, kind: 'sdi', name: k.name || `SDI ${n}`, plugin: k.plugin ?? '', channel: k.plugin ? (k.name || '').toLowerCase() : '', channelName: k.plugin ? k.name : '', source: '', enabled: true, audioOnly: false, used: !!k.plugin, fit: ['livecut', 'multiview'], preview: '', detail: '1080i50', tag: '', sending: !!k.plugin,
+      })),
+      plugins: APPS.map((x) => ({ ...x, feeds: true })),
+      channels: [],
+      sources: [],
+    };
+  return undefined;
+});
+
+const LOOK: Record<string, [number, string]> = { 'inputs/dl0/1': [205, 'CAM 4'], 'inputs/dl0/2': [280, 'CAM 5'], 'inputs/dl1/1': [140, 'SERVEUR'], 'outputs/dl0/3': [20, 'PGM'], 'outputs/dl0/4': [240, 'MV'], 'outputs/dl1/3': [190, 'CLEAN'] };
+picture((p) => {
+  const k = p.replace(/^\/api\/hardware\//, '').replace(/\/preview\.jpg$/, '');
+  const h = LOOK[k];
+  return h ? { hue: h[0], label: h[1] } : null;
+});
+
+// ---------- Le bilan des REF (Synchro, onglet Référence : CheckList) ----------
+interface Check {
+  code: string;
+  level: 'ok' | 'info' | 'warn' | 'bad';
+  params: Record<string, string | number | boolean | null>;
 }
+const CHECK_TEXT: Record<string, string> = {
+  refMismatch: '{card}: the REF ({format}) cannot lock SDI {output} in {outputFormat} (another frame rate family)',
+  refLocked: '{card}: REF locked ({format}), outputs genlocked',
+  refMissing: '{card}: no REF, the outputs are not genlocked',
+};
+const checkText = (c: Check) => t(CHECK_TEXT[c.code] ?? c.code, Object.fromEntries(Object.entries(c.params).map(([k, v]) => [k, v == null ? '—' : String(v)])));
+const LEVEL_ICON = { ok: CheckCircle2, info: Info, warn: TriangleAlert, bad: XCircle };
 
-// ---------- In et Out (simplifiés) ----------
-const FMT: Record<string, string | null> = { 'c1/0': '1080i50', 'c1/1': '1080i50', 'c2/0': null };
-const USE: Record<string, string> = { 'c1/0': 'LiveCut', 'c1/1': 'LiveCut · Multiview', 'c2/0': '—', 'c1/2': 'LiveCut · PGM', 'c1/3': 'Multiview', 'c2/1': 'Sortie de sa paire', 'c2/2': 'LiveCut · Clean', 'c2/3': '—' };
-const PICS = ['', 'b', 'c'];
-
-function PortsTab({ w, c, dir }: { w: World; c: Cfg; dir: Fn }) {
-  const list = w.cards.filter((k) => k.present).flatMap((k) => Array.from({ length: k.connectors }, (_, i) => ({ k, i })).filter(({ i }) => fnOf(c, k.id, i) === dir));
+function CheckList({ checks }: { checks: Check[] }) {
   return (
-    <Bands>
-      {list.map(({ k, i }, n) => {
-        const id = `${k.id}/${i}`;
-        const input = dir === 'input';
-        const fmt = input ? FMT[id] ?? null : '1080i50';
-        const pair = paired(c, k.id, i);
-        const on = input ? !!fmt : !pair && USE[id] !== '—';
-        const [tone, state]: [Tone | undefined, string] = input ? (fmt ? ['ok', t('Signal')] : ['warn', t('No signal')]) : on ? ['ok', t('Sending')] : [undefined, pair ? t('Output of its pair') : t('Nothing sent')];
+    <div className="core-checks">
+      {checks.map((c, i) => {
+        const Icon = LEVEL_ICON[c.level];
         return (
-          <Band
-            key={id}
-            pic={<div className={`mq-pic ${on ? `on ${PICS[n % 3]}` : ''}`}>{on ? '' : '—'}</div>}
-            name={`SDI ${i + 1}`}
-            from={k.name}
-            tone={tone}
-            state={state}
-            use={<span className="st-muted">{USE[id] ?? '—'}</span>}
-            on={on}
-            lanes={
-              <Lane
-                title={
-                  <>
-                    {input ? <ArrowDownToLine size={12} /> : <ArrowUpFromLine size={12} />}
-                    {input ? t('Input') : t('Output')}
-                  </>
-                }
-                what={fmt ?? '—'}
-              >
-                <LaneAddr tone={tone === 'ok' ? 'ok' : undefined}>{fmt ? 'HD-SDI' : '—'}</LaneAddr>
-              </Lane>
-            }
-            sw={input ? undefined : <Switch checked={on} onChange={() => {}} />}
-            onOpen={() => {}}
-          />
-        );
-      })}
-    </Bands>
-  );
-}
-
-// ---------- Réglages ----------
-type Mark = (k: string) => FieldChange | undefined;
-type Put = (p: Cfg) => void;
-
-function SettingsTab({ w, c, saved, sim, mk, put }: { w: World; c: Cfg; saved: Cfg; sim: Sim; mk: Mark; put: Put }) {
-  const fam = famOf(saved.rate);
-  const outs = outsOf(w, saved);
-  const slipped = outs.filter((o) => (sim.slips[o.id]?.rep ?? 0) + (sim.slips[o.id]?.skip ?? 0) > 0);
-  const num = (v: number) => (v ? String(v) : '');
-  return (
-    <Bento>
-      <Tile icon={<Timer size={15} />} title={t('House format')} span={1}>
-        <Field label={t('Frame rate')} changed={mk('rate')}>
-          <Dropdown value={c.rate as Rate} options={RATES} onChange={(v) => put({ rate: v })} />
-        </Field>
-      </Tile>
-      <Tile icon={<Clock size={15} />} title={t('Reference')} span={3} flush>
-        <table className="core-ctbl dense">
-          <thead>
-            <tr>
-              <th />
-              <th>{t('REF signal')}</th>
-              <th>{t('State')}</th>
-              <th className="r">{t('Losses of lock')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {w.cards.map((k) => {
-              const r = runOf(k, saved);
-              return (
-                <tr key={k.id} data-ref={k.id}>
-                  <td>
-                    {k.name}
-                    <span className="mq-sub">{k.model}</span>
-                  </td>
-                  <td>{!k.present ? <span className="st-muted">—</span> : k.ref ? <span className="st-mono">{refText(k.ref)}</span> : <State tone="bad">{t('No signal')}</State>}</td>
-                  <td>{r.tone ? <State tone={r.tone}>{k.ref && !r.locked ? `${hz(k.ref.fam)} · maison ${hz(fam)}` : r.text}</State> : <State tone="warn">{t('Not seen any more')}</State>}</td>
-                  <td className="r st-mono">{k.present ? k.losses : '—'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </Tile>
-
-      {w.cards.map((k) => {
-        const forgotten = c[`${k.id}.present`] === false;
-        if (!k.present)
-          return (
-            <Tile
-              key={k.id}
-              icon={<MonitorPlay size={15} />}
-              title={k.model}
-              span={2}
-              right={
-                forgotten ? (
-                  <button type="button" className="st-btn small" onClick={() => put({ [`${k.id}.present`]: true })}>
-                    <Undo2 size={13} /> {t('Undo')}
-                  </button>
-                ) : (
-                  <button type="button" className="st-btn small danger" onClick={() => put({ [`${k.id}.present`]: false })}>
-                    <Trash2 size={13} /> {t('Forget')}
-                  </button>
-                )
-              }
-            >
-              <div className="mq-off">
-                <State tone="warn">{forgotten ? 'Oubliée' : t('Not seen any more')}</State>
-                <span className="st-muted">{k.name}</span>
-              </div>
-            </Tile>
-          );
-        const pairs = c[`${k.id}.profile`] === 'pairs';
-        const genlock = !!c[`${k.id}.genlock`];
-        return (
-          <Tile key={k.id} icon={<MonitorPlay size={15} />} title={k.model} span={2} right={<span className="st-muted">{k.name}</span>}>
-            <div className="mq-two">
-              <Field label={t('Connectors')} group changed={mk(`${k.id}.profile`)}>
-                <Segmented<Prof> className="core-seg-full" value={pairs ? 'pairs' : 'indep'} options={(['indep', 'pairs'] as Prof[]).map((v) => ({ value: v, label: PROF[v] }))} onChange={(v) => put({ [`${k.id}.profile`]: v })} />
-              </Field>
-              <Field label={t('Outputs')} group changed={mk(`${k.id}.genlock`)}>
-                <Segmented<'genlock' | 'internal'>
-                  className="core-seg-full"
-                  value={genlock ? 'genlock' : 'internal'}
-                  options={[
-                    { value: 'genlock', label: t('Locked to REF') },
-                    { value: 'internal', label: t('Internal clock') },
-                  ]}
-                  onChange={(v) => put({ [`${k.id}.genlock`]: v === 'genlock' })}
-                />
-              </Field>
-            </div>
-            <table className="core-ctbl dense mq-conns">
-              <tbody>
-                {Array.from({ length: k.connectors }, (_, i) => {
-                  const key = `${k.id}.fn${i}`;
-                  const p = paired(c, k.id, i);
-                  const ch = p ? undefined : mk(key);
-                  return (
-                    <tr key={i}>
-                      <td>SDI {i + 1}</td>
-                      <td>
-                        {p ? (
-                          <span className="st-muted">{t('Output of its pair')}</span>
-                        ) : (
-                          <Field label="" group changed={ch} className="mq-fn">
-                            <Segmented<Fn> className="core-seg-full" value={c[key] as Fn} options={(['input', 'output'] as Fn[]).map((v) => ({ value: v, label: FN[v] }))} onChange={(v) => put({ [key]: v })} />
-                          </Field>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {genlock && (
-              <Field label={t('Offset')} group className="mq-offset" changed={mk(`${k.id}.offset`)}>
-                <NumberField value={c[`${k.id}.offset`] as number} min={-1485000} max={1485000} suffix="px" onChange={(v) => put({ [`${k.id}.offset`]: Math.round(v) })} />
-              </Field>
-            )}
-            <div className="core-lines">
-              <Kv label={t('Driver')}>Desktop Video {w.driver}</Kv>
-              <Kv label="Firmware">{k.firmware}</Kv>
-            </div>
-          </Tile>
-        );
-      })}
-
-      <Tile icon={<Activity size={15} />} title="Calage" span={slipped.length ? 2 : 4}>
-        <div className="mq-tl">
-          {w.cards.map((k) => {
-            const r = runOf(k, saved);
-            return (
-              <div key={k.id} style={{ display: 'contents' }} data-tl={k.id}>
-                <span className="mq-tl-name">{k.name}</span>
-                <span className="mq-strip">
-                  {sim.history[k.id].map((tone, i) => (
-                    <i key={i} className={tone ?? ''} />
-                  ))}
-                </span>
-                {r.tone ? <State tone={r.tone}>{r.locked ? t('Locked') : t('Not locked')}</State> : <State>—</State>}
-              </div>
-            );
-          })}
-          <span className="mq-tl-axis">
-            <span>30 min</span>
-            <span>0</span>
-          </span>
-        </div>
-      </Tile>
-      {slipped.length > 0 && (
-        <Tile icon={<MonitorUp size={15} />} title={t('Outputs')} span={2} flush>
-          <table className="core-ctbl dense">
-            <thead>
-              <tr>
-                <th />
-                <th className="r">Répétées</th>
-                <th className="r">Sautées</th>
-              </tr>
-            </thead>
-            <tbody>
-              {slipped.map((o) => (
-                <tr key={o.id} data-out={o.id}>
-                  <td>
-                    <span className="mq-out">
-                      <span className={`st-dot ${sim.t - sim.slips[o.id].last < 8 ? 'warn' : 'ok'}`} />
-                      {o.card.name} · SDI {o.i + 1}
-                    </span>
-                  </td>
-                  <td className="r st-mono">{num(sim.slips[o.id].rep)}</td>
-                  <td className="r st-mono">{num(sim.slips[o.id].skip)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Tile>
-      )}
-    </Bento>
-  );
-}
-
-// ---------- Le récapitulatif ----------
-interface Line {
-  key: string;
-  card: string | null;
-  what: string;
-  from: string;
-  to: string;
-}
-
-function Recap({ lines, busy, onDrop, onSave, onClose }: { lines: Line[]; busy: boolean; onDrop: (k: string) => void; onSave: () => void; onClose: () => void }) {
-  const n = lines.length;
-  return (
-    <Modal
-      wide
-      title={
-        <>
-          {t('Changes')} <span className="core-recap-count">{n}</span>
-        </>
-      }
-      onClose={() => !busy && onClose()}
-      onSubmit={() => !busy && onSave()}
-      footer={
-        <button type="submit" className="st-btn primary" disabled={busy}>
-          <Save size={14} /> Enregistrer {n} changement{n > 1 ? 's' : ''}
-        </button>
-      }
-    >
-      <div className="core-recap">
-        {lines.map((l) => (
-          <div key={l.key} className="core-recap-l">
-            <span className="core-recap-path">
-              <span>{t('Flows')}</span>
-              <ChevronRight size={12} />
-              <span>SDI</span>
-              {l.card && l.card !== l.what && (
-                <>
-                  <ChevronRight size={12} />
-                  <span>{l.card}</span>
-                </>
-              )}
-              <ChevronRight size={12} />
-              <b>{l.what}</b>
-            </span>
-            <span className="core-recap-v">
-              <span className="core-recap-old">{l.from}</span>
-              <ArrowRight size={13} />
-              <span className="core-recap-new">{l.to}</span>
-            </span>
-            {busy ? (
-              <span className="core-recap-x">
-                <span className="core-recap-spin" />
-              </span>
-            ) : (
-              <button type="button" className="st-icon-btn ghost core-recap-x" data-tip="Retirer" aria-label="Retirer" onClick={() => onDrop(l.key)}>
-                <X size={14} />
-              </button>
-            )}
+          <div key={i} className={`core-check ${c.level}`}>
+            <Icon size={15} />
+            <span>{checkText(c)}</span>
           </div>
-        ))}
-      </div>
-    </Modal>
+        );
+      })}
+    </div>
   );
 }
 
-// ---------- Le menu ----------
-const APPS = [
-  { id: 'graphics', name: 'Graphics', icon: 'layers' },
-  { id: 'livecut', name: 'LiveCut', icon: 'scissors' },
-  { id: 'multiview', name: 'Multiview', icon: 'layout-grid' },
-  { id: 'recplay', name: 'RecPlay', icon: 'recplay' },
-];
-
-function Nav({ pending }: { pending: number }) {
-  const go = () => {};
+// ---------- L'onglet Réglages ----------
+function Reglages() {
+  const hw = useHardware();
+  const clock = usePoll<{ checks: Check[] }>('/api/hardware/clock', 2000);
+  const outs = usePoll<{ outputs: OutputStatus[] }>('/api/hardware/outputs', 2000);
+  if (!hw) return null;
+  const [snap, draft] = hw;
+  const counts = sdiCounts(snap.config, snap.decklink.cards.map((c) => c.id));
+  const refChecks = (clock?.checks ?? []).filter((x) => x.code.startsWith('ref'));
+  const worst = refChecks.some((c) => c.level === 'bad') ? 'bad' : refChecks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
+  const slipped = (outs?.outputs ?? []).filter((o) => o.playout?.repeats || o.playout?.drops);
+  const nameOf = (o: OutputStatus) => {
+    const c = draft.cards.find((x) => x.id === o.card);
+    return [c?.connectors[o.connector - 1]?.name || `SDI ${o.connector}`, c?.name || c?.modelName].filter(Boolean).join(' · ');
+  };
   return (
     <>
-      <div>
-        <NavItem icon={LayoutDashboard} label={t('Overview')} onClick={go} />
+      <FlowHead kind="sdi" tab="reglages" counts={counts} />
+      <div className="mq-cards">
+        <SdiPage only="cards" />
       </div>
-      <div>
-        <NavSection title={t('Production')} />
-        <NavItem icon={Clapperboard} label={t('Control rooms')} onClick={go} />
-        <NavItem icon={Newspaper} label="MOS" onClick={go} />
-        <NavItem icon={FileCog} label={t('Profiles')} onClick={go} />
-        <NavItem icon={ServerCog} label={t('Storage servers')} onClick={go} />
-      </div>
-      <div>
-        <NavSection title={t('Flows')} pending={pending} />
-        {FLOW_ORDER.map((k) => (
-          <NavItem key={k} icon={FLOW_ICON[k]} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={k === 'sdi'} pending={k === 'sdi' ? pending : undefined} onClick={go} />
-        ))}
-        <NavItem icon={ArrowLeftRight} label={t('Flow management')} onClick={go} />
-      </div>
-      <div>
-        <NavSection title={t('Plugins')} />
-        <NavItem icon={LayoutGrid} label={t('Library')} onClick={go} />
-        {APPS.map((a) => (
-          <NavItem key={a.id} icon={appIcon(a.icon)} label={a.name} onClick={go} />
-        ))}
-      </div>
-      <div>
-        <NavSection title={t('Hardware')} />
-        <NavItem icon={MonitorPlay} label={t('SDI cards')} onClick={go} />
-        <NavItem icon={EthernetPort} label={t('Network')} onClick={go} />
-        <NavItem icon={GpuIcon} label="GPU" onClick={go} />
-        <NavItem icon={Clock} label={t('Synchro')} onClick={go} />
-      </div>
-      <div>
-        <NavSection title={t('Monitoring')} />
-        <NavItem icon={ScrollText} label={t('Journal')} onClick={go} />
-        <NavItem icon={BellRing} label={t('Alert sending')} onClick={go} />
-        <NavItem icon={Network} label="SNMP" onClick={go} />
-      </div>
-      <div>
-        <NavSection title={t('Access')} />
-        <NavItem icon={Users} label={t('People')} onClick={go} />
-        <NavItem icon={KeyRound} label={t('Directory')} onClick={go} />
-      </div>
-      <div>
-        <NavSection title={t('System')} />
-        <NavItem icon={Globe} label={t('Server')} onClick={go} />
-        <NavItem icon={ServersIcon} label={t('Servers')} onClick={go} />
-        <NavItem icon={ToggleRight} label={t('Features')} onClick={go} />
-        <NavItem icon={BrainCircuit} label="IA" onClick={go} />
-        <NavItem icon={Gauge} label={t('Tests')} onClick={go} />
-        <NavItem icon={CloudDownload} label={t('Updates')} onClick={go} />
-        <NavItem icon={Archive} label={t('Backups')} onClick={go} />
-        <NavItem icon={HardDrive} label={t('Storage')} onClick={go} />
-      </div>
+      <Bento>
+        <Tile
+          icon={<Activity size={15} />}
+          title={t('Reference (REF) of the SDI cards')}
+          span={slipped.length ? 2 : 4}
+          right={refChecks.length ? <State tone={worst}>{worst === 'ok' ? t('All good') : worst === 'warn' ? t('To look at') : t('To fix')}</State> : undefined}
+        >
+          {refChecks.length ? <CheckList checks={refChecks} /> : <p className="st-muted core-note">{t('No SDI card with a REF input.')}</p>}
+        </Tile>
+        {slipped.length > 0 && (
+          <Tile icon={<MonitorUp size={15} />} title={t('Outputs')} span={2}>
+            <table className="core-ctbl dense">
+              <thead>
+                <tr>
+                  <th>{t('Output')}</th>
+                  <th className="r">{t('Repeated / dropped')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {slipped.map((o) => (
+                  <tr key={`${o.card}/${o.connector}`}>
+                    <td>{nameOf(o)}</td>
+                    <td className="r st-mono">{`${o.playout?.repeats ?? 0} / ${o.playout?.drops ?? 0}`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Tile>
+        )}
+      </Bento>
     </>
   );
 }
 
 // ---------- L'appli ----------
-type Tab = 'in' | 'out' | 'reglages';
+startWorld(WORLDS[0]);
+useMockPath.setState({ path: '/reglages/flux/sdi/reglages' });
 
 function App() {
-  const [w, setW] = useState<World>(WORLDS[0]);
-  const [saved, setSaved] = useState<Cfg>(WORLDS[0].cfg);
-  const [draft, setDraft] = useState<Cfg>(WORLDS[0].cfg);
-  const [sim, setSim] = useState<Sim>(() => startSim(WORLDS[0]));
-  const [tab, setTab] = useState<Tab>('reglages');
-  const [recap, setRecap] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [dark, setDark] = useState(true);
-  const gen = useRef(0);
-
-  // Une carte oubliée et enregistrée disparaît.
-  const shown: World = { ...w, cards: w.cards.filter((k) => saved[`${k.id}.present`] !== false) };
-  const live = useRef({ w: shown, saved });
-  live.current = { w: shown, saved };
+  const path = useMockPath((s) => s.path);
+  const [w, setW] = useState(WORLDS[0].id);
+  const [tab, setTab] = useState('reglages');
   useEffect(() => {
-    const id = setInterval(() => setSim((x) => step(x, live.current.w, live.current.saved)), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const keys = Object.keys(saved).filter((k) => saved[k] !== draft[k]);
-  const n = keys.length;
-  const lines: Line[] = keys.map((k) => {
-    const [card, what] = label(k, w.cards);
-    return { key: k, card, what, from: show(k, saved[k]), to: show(k, draft[k]) };
-  });
-  const put: Put = (p) => setDraft((d) => ({ ...d, ...p }));
-  const mk: Mark = (k) => (saved[k] === draft[k] ? undefined : { old: show(k, saved[k]), revert: () => put({ [k]: saved[k] }) });
-  const count = (dir: Fn) => shown.cards.filter((k) => k.present).reduce((s, k) => s + Array.from({ length: k.connectors }, (_, i) => i).filter((i) => fnOf(saved, k.id, i) === dir).length, 0);
-  const warn = shown.cards.some((k) => runOf(k, saved).tone === 'bad' || !k.present);
-
-  useEffect(() => {
-    if (!n) setRecap(false);
-  }, [n]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-        e.preventDefault();
-        if (n) setRecap(true);
-      }
-    };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, [n]);
-
+    const m = /^\/reglages\/flux\/sdi\/(in|out|reglages)$/.exec(path);
+    if (m) setTab(m[1]);
+  }, [path]);
+  noteAt(`/reglages/flux/sdi/${tab}`, tab === 'reglages' ? '/reglages/flux/sdi' : `/reglages/flux/sdi/${tab}`);
   const pick = (id: string) => {
-    const x = WORLDS.find((y) => y.id === id)!;
-    gen.current++;
-    setW(x);
-    setSaved(x.cfg);
-    setDraft(x.cfg);
-    setSim(startSim(x));
-    setRecap(false);
+    startWorld(WORLDS.find((x) => x.id === id)!);
+    usePendingStore.setState({ list: [] });
+    void loadHw();
+    setW(id);
   };
-  const discard = () => void confirmDialog({ title: `Annuler ${n} changement${n > 1 ? 's' : ''} ?`, confirm: 'Tout annuler', cancel: 'Garder', danger: true }).then((y) => y && setDraft(saved));
-  const save = () => {
-    setBusy(true);
-    const at = gen.current;
-    setTimeout(() => {
-      setBusy(false);
-      if (at !== gen.current) return;
-      setSaved(draft);
-    }, 900);
-  };
-
   return (
-    <div className="st-app">
-      <TopBar
-        module="Core"
-        end={
-          <>
-            <span className="mq-sc" data-tip="Maquette : la situation montrée">
-              <FlaskConical size={13} />
-              <Dropdown value={w.id} options={WORLDS.map((x) => ({ value: x.id, label: x.label }))} onChange={pick} />
-            </span>
-            {n > 0 && (
-              <span className="core-save">
-                <button type="button" className="st-btn" onClick={discard}>
-                  <RotateCcw size={14} /> {t('Cancel')}
-                </button>
-                <button type="button" className="st-btn core-save-go" onClick={() => setRecap(true)}>
-                  <Save size={14} /> {t('Save')} ({n})
-                </button>
-              </span>
-            )}
-            <ServerClock />
-            <button type="button" className="st-help" title={dark ? t('Light theme') : t('Dark theme')} onClick={() => { setTheme(dark ? 'light' : 'dark'); setDark(!dark); }}>
-              {dark ? <Moon size={17} /> : <Sun size={17} />}
-            </button>
-            <button type="button" className="st-help" title={t('Help')}>
-              <CircleHelp size={17} />
-            </button>
-            <button type="button" className="st-help on" title={t('Server settings')}>
-              <SettingsIcon size={17} />
-            </button>
-          </>
-        }
-      />
-      <div className="st-content">
-        <SidePage className="core-settings" nav={<Nav pending={n} />}>
-          <PageHero
-            icon={<Cable size={26} />}
-            title="SDI"
-            tabs={[
-              { id: 'in', label: 'In', count: count('input') },
-              { id: 'out', label: 'Out', count: count('output') },
-              {
-                id: 'reglages',
-                label: (
-                  <>
-                    {warn && <span className="st-dot bad" />}
-                    {t('Settings')}
-                  </>
-                ),
-                pending: n,
-              },
-            ]}
-            value={tab}
-            onTab={(v) => setTab(v as Tab)}
-            tabsLabel="SDI"
-          />
-          {tab === 'in' && <PortsTab w={shown} c={saved} dir="input" />}
-          {tab === 'out' && <PortsTab w={shown} c={saved} dir="output" />}
-          {tab === 'reglages' && <SettingsTab w={shown} c={draft} saved={saved} sim={sim} mk={mk} put={put} />}
-        </SidePage>
+    <Shell flow="sdi" worlds={WORLDS} world={w} onWorld={pick}>
+      <div key={`${w}/${tab}`} style={{ display: 'contents' }}>
+        {tab === 'in' && <SdiPage only="inputs" />}
+        {tab === 'out' && <SdiPage only="outputs" />}
+        {tab === 'reglages' && <Reglages />}
       </div>
-      {recap && n > 0 && <Recap lines={lines} busy={busy} onDrop={(k) => put({ [k]: saved[k] })} onSave={save} onClose={() => setRecap(false)} />}
-      <DialogHost />
-      <Toasts />
-    </div>
+    </Shell>
   );
 }
 
