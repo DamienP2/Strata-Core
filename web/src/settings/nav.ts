@@ -2,7 +2,7 @@
 // (testé par `npm test`) : les filtres d'Entrées et de Sorties, les anciennes adresses et où elles
 // mènent maintenant, la fenêtre d'un flux d'après son nœud du graphe, et la page où se règle la
 // cause d'une alerte.
-import { legacyRouting } from './routing/model.ts';
+import { legacyRouting, type DestNode, type Graph, type SourceNode } from './routing/model.ts';
 
 /** Les filtres (onglets du bas) d'Entrées et de Sorties. */
 export const IN_FILTERS = ['2110', 'sdi', 'ndi', 'ip', 'mires'] as const;
@@ -114,6 +114,49 @@ export function targetOf(n: FlowNodeRef): { filter: FlowFilterId; side: Side; id
     if (n.kind === 'ip') return { filter: 'ip', side: 'out', id: d };
   }
   return null;
+}
+
+// ---------- Les vignettes ----------
+
+/** Le logo d'une vignette sans image : son type, le son seul, MXL ; null : aucun type connu. */
+export type ThumbLogo = FlowFilterId | 'audio' | 'mxl' | null;
+
+/** Un flux ST 2110 réglé, réduit à ce qu'il faut pour savoir si un groupe reçu a une image. */
+export interface HwFlowRef {
+  id: string;
+  group?: string;
+  direction: 'input' | 'output';
+  essence: string;
+}
+
+/** Une source 2110 reçue sans vidéo (son seul) : aucun flux vidéo dans son groupe. */
+function audio2110(key: string, flows?: HwFlowRef[]): boolean {
+  if (!key.startsWith('2110in/') || !flows) return false;
+  const g = key.slice(7);
+  const mine = flows.filter((f) => f.direction === 'input' && (f.group || f.id) === g);
+  return mine.length > 0 && !mine.some((f) => f.essence === 'video');
+}
+
+/**
+ * La vignette d'une ligne d'Entrées ou de Sorties : l'image d'une source active (une source en
+ * veille, coupée ou en défaut n'est jamais réveillée pour elle), et pour une sortie celle de sa
+ * source active ou du plugin actif qui l'alimente ; sinon le logo du type. Le son seul : son icône.
+ * `on` : ce qu'elle montre tourne.
+ */
+export function thumbOf(n: SourceNode | DestNode, g: Graph, routes: Record<string, string>, flows?: HwFlowRef[]): { url: string | null; logo: ThumbLogo; on: boolean } {
+  const enc = encodeURIComponent;
+  const logo: ThumbLogo = n.kind === 'mxl' ? 'mxl' : filterOfKind(n.kind);
+  if (n.type === 'source') {
+    const on = n.state === 'active';
+    if (n.kind === 'audio' || audio2110(n.key, flows)) return { url: null, logo: 'audio', on };
+    return { url: on ? `/api/sources/thumb.jpg?source=${enc(n.key)}` : null, logo, on };
+  }
+  const from = routes[n.id];
+  const up = from ? g.nodes.find((x) => (x.type === 'plugin' ? from.startsWith(`o:${x.plugin}/`) : x.id === from)) : undefined;
+  const live = !!up && up.type !== 'destination' && up.state === 'active';
+  if (n.audioOnly) return { url: null, logo: 'audio', on: live };
+  const on = live && !(up?.type === 'source' && (up.kind === 'audio' || audio2110(up.key, flows)));
+  return { url: on ? `/api/sources/thumb.jpg?dest=${enc(n.dest)}` : null, logo, on };
 }
 
 // ---------- Les alertes ----------

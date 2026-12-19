@@ -3,12 +3,13 @@
 // (`GET /api/flows/graph`), avec sa cause ; ce qu'elle alimente (une entrée) ou sa source (une
 // sortie, choisie ici, tout de suite, « Annuler » 5 s) ; son interrupteur. Un clic ouvre la fenêtre
 // du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Ellipsis, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Undo2, Waypoints } from 'lucide-react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { AudioLines, ChevronDown, Ellipsis, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Undo2, Waypoints } from 'lucide-react';
 import { Dropdown, Empty, Status, Switch, Table, TableActions, Tabs, Thumb, confirmDialog, openContextMenu, t, tc, toast, type DropOption, type MenuEntry, type StatusTone } from '@strata/ui';
 import { ApiError, api } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
+import { usePageVisible } from '../poll';
 import { remember } from '../remember';
 import { useResource } from '../resource';
 import { PageHero } from './PageHero';
@@ -21,7 +22,7 @@ import { switchHw } from './hardware/store';
 import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
 import { cleanStreams } from '../changes/kinds';
-import { IN_FILTERS, OUT_FILTERS, filterOfKind, listPath, targetOf, type FlowFilterId, type Side } from './nav';
+import { IN_FILTERS, OUT_FILTERS, filterOfKind, listPath, targetOf, thumbOf, type FlowFilterId, type Side, type ThumbLogo } from './nav';
 import { fits, indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode, type St } from './routing/model';
 
 const St2110Page = lazy(() => import('./hardware/St2110').then((m) => ({ default: m.St2110Page })));
@@ -64,7 +65,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
   const g = res.data ?? EMPTY;
   const features = useFeatures((s) => s.list);
   // Les interrupteurs des sorties 2110, SDI et NDI passent par les réglages du matériel.
-  useHardware();
+  const hwc = useHardware()?.[0].config;
   const filters = (side === 'in' ? IN_FILTERS : OUT_FILTERS).filter((f) => !FEATURE[f] || featureOn(features, FEATURE[f]!));
   const ix = useMemo(() => indexGraph(g), [g]);
   const routes = useMemo(() => routesOf(g), [g]);
@@ -174,7 +175,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
         </div>
       ) : (
         shown.length > 0 && (
-          <Table media className="core-fl">
+          <Table media="preview" className="core-fl">
             <thead>
               <tr>
                 <th className="core-fl-pic" />
@@ -186,8 +187,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
             </thead>
             <tbody>
               {shown.map((n) => {
-                const f = kindOf(n);
-                const I = f ? ICON[f] : LogIn;
+                const pic = thumbOf(n, g, routes, hwc?.flows);
                 const can = !!targetOf(n);
                 const state = <FlowState s={n.state} cause={n.cause} side={side} />;
                 const link =
@@ -199,7 +199,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
                 return (
                   <tr key={n.id} className={can ? 'click' : undefined} onClick={() => can && open(n)}>
                     <td className="core-fl-pic">
-                      <Thumb src={n.type === 'source' && n.state === 'active' && n.preview ? n.preview : undefined} icon={I} />
+                      <FlowThumb url={pic.url} icon={logoOf(pic.logo)} on={pic.on} />
                     </td>
                     <td>
                       <div className="core-fl-name">
@@ -244,6 +244,62 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
         </Suspense>
       )}
     </>
+  );
+}
+
+// ---------- Les vignettes ----------
+
+/** Le logo de chaque type, sur une vignette sans image. */
+function logoOf(k: ThumbLogo): typeof LogIn {
+  return k === 'audio' ? AudioLines : k === 'mxl' ? Layers : k ? ICON[k] : LogIn;
+}
+
+/** Une image toutes les 3 s, seulement visible (la ligne à l'écran, l'onglet affiché). */
+function FlowThumb({ url, icon, on }: { url: string | null; icon: typeof LogIn; on: boolean }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(false);
+  const visible = usePageVisible();
+  const [img, setImg] = useState<string | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setSeen(e.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!url) setImg(null);
+    if (!url || !seen || !visible) return;
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const im = new Image();
+    const load = () => {
+      const u = `${url}&n=${Date.now()}`;
+      im.onload = () => {
+        if (gone) return;
+        setImg(u);
+        timer = setTimeout(load, 3000);
+      };
+      // Pas (encore) d'image : le logo, et un nouvel essai plus tard.
+      im.onerror = () => {
+        if (gone) return;
+        setImg(null);
+        timer = setTimeout(load, 10000);
+      };
+      im.src = u;
+    };
+    load();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+      im.onload = im.onerror = null;
+      im.src = '';
+    };
+  }, [url, seen, visible]);
+  return (
+    <span ref={box} className="core-fl-thumb">
+      <Thumb big src={url ? img : null} icon={icon} on={on} />
+    </span>
   );
 }
 

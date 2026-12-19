@@ -501,6 +501,7 @@ button.st-tile:hover { background: var(--surface-2); }
 .st-table th:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; }
 .st-table td { height: var(--h-row); padding: 0 var(--sp-3); border-bottom: 1px solid var(--line); vertical-align: middle; }
 .st-table.media td { height: var(--h-row-media); }
+.st-table.preview td { height: var(--h-row-preview); }
 .st-table tbody tr:last-child td { border-bottom: 0; }
 .st-table tbody tr { transition: background var(--dur) var(--ease); }
 .st-table tbody tr:hover { background: var(--surface-2); }
@@ -525,6 +526,15 @@ button.st-tile:hover { background: var(--surface-2); }
 /* Une vignette 16:9 de 64 × 36 (ou en grand dans une fenêtre). */
 .st-thumb { position: relative; width: 64px; aspect-ratio: 16 / 9; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text-3); font-size: var(--fs-xs); }
 .st-thumb > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* La grande vignette : une image, toujours sur fond sombre ; sans image, le logo du type estompé. */
+.st-thumb.big { width: var(--w-preview); background: var(--media-panel); color: var(--media-ink-3); }
+.st-thumb.big > svg { opacity: 0.55; }
+.st-thumb.big.on > svg { opacity: 1; color: var(--media-ink-2); }
+.st-thumb.big > img { object-fit: contain; background: var(--media-bg); }
+@media (max-width: 760px) {
+  .st-table.preview td { height: var(--h-row-preview-sm); }
+  .st-thumb.big { width: var(--w-preview-sm); }
+}
 
 /* ---------- Téléphone et tablette : le menu de gauche en tiroir sous 900 px ---------- */
 .st-burger { display: none; }

@@ -1,7 +1,7 @@
 // Le menu par tâches (src/settings/nav.ts) : les anciennes adresses, les filtres d'Entrées et de
 // Sorties, la fenêtre d'un flux, le lien d'une alerte. `npm test`.
 import assert from 'node:assert';
-import { alertLink, filterOfKind, listPath, parseList, redirectOf, targetOf } from '../src/settings/nav.ts';
+import { alertLink, filterOfKind, listPath, parseList, redirectOf, targetOf, thumbOf } from '../src/settings/nav.ts';
 import { routingPath } from '../src/settings/routing/model.ts';
 
 // Entrées et Sorties, et leurs filtres.
@@ -87,5 +87,27 @@ assert.equal(alertLink('stream-out:yt:x'), '/reglages/sorties/ip#yt');
 assert.equal(alertLink('ptp'), '/reglages/horloge');
 assert.equal(alertLink('memory'), '/reglages/serveur');
 assert.equal(alertLink('whatever'), null);
+
+// Les vignettes : une image seulement de ce qui tourne déjà ; sinon le logo du type.
+{
+  const S = (id: string, kind: string, state: string) => ({ id, type: 'source', key: id.slice(2), kind, label: id, name: id, state, cause: '', keepActive: false, always: false, nmos: false, feed: null }) as never;
+  const D = (id: string, kind: string, audioOnly = false) => ({ id: `d:${id}`, type: 'destination', dest: id, kind, label: id, state: 'active', cause: '', enabled: true, audioOnly, keepActive: false, pinnable: true, nmos: false }) as never;
+  const P = { id: 'p:livecut', type: 'plugin', plugin: 'livecut', label: 'LiveCut', icon: '', state: 'active', cause: '', inputs: [], outputs: [] };
+  const g = { nodes: [S('s:sdi/c0/1', 'sdi', 'active'), S('s:2110in/cam2', '2110', 'standby'), S('s:aes67/x', 'audio', 'active'), S('s:2110in/snd', '2110', 'active'), P], links: [] } as never;
+  const flows = [{ id: 'snd', direction: 'input' as const, essence: 'audio' }, { id: 'cam2', direction: 'input' as const, essence: 'video' }];
+  const routes = { 'd:sdi:c0/2': 's:sdi/c0/1', 'd:ndi:a': 's:2110in/cam2', 'd:ip1': 'o:livecut/ch:pgm', 'd:2110:out': 's:sdi/c0/1' };
+  const T = (n: never) => thumbOf(n, g, routes, flows);
+  assert.deepEqual(T(S('s:sdi/c0/1', 'sdi', 'active')), { url: '/api/sources/thumb.jpg?source=sdi%2Fc0%2F1', logo: 'sdi', on: true });
+  for (const st of ['standby', 'off', 'fault', 'warming']) assert.deepEqual(T(S('s:2110in/cam2', '2110', st)), { url: null, logo: '2110', on: false }, st);
+  assert.deepEqual(T(S('s:aes67/x', 'audio', 'active')), { url: null, logo: 'audio', on: true }, 'AES67: sound only');
+  assert.deepEqual(T(S('s:2110in/snd', '2110', 'active')), { url: null, logo: 'audio', on: true }, '2110 audio receiver');
+  assert.deepEqual(T(S('s:mxl/abc', 'mxl', 'standby')), { url: null, logo: 'mxl', on: false });
+  assert.deepEqual(T(D('sdi:c0/2', 'sdi')), { url: '/api/sources/thumb.jpg?dest=sdi%3Ac0%2F2', logo: 'sdi', on: true }, 'its active source');
+  assert.deepEqual(T(D('ndi:a', 'ndi')), { url: null, logo: 'ndi', on: false }, 'its source in standby');
+  assert.deepEqual(T(D('ndi:b', 'ndi')), { url: null, logo: 'ndi', on: false }, 'no source');
+  assert.equal(T(D('ip1', 'ip')).url, '/api/sources/thumb.jpg?dest=ip1', 'a running plugin');
+  assert.deepEqual(T(D('2110:out', '2110', true)), { url: null, logo: 'audio', on: true }, 'sound only');
+}
+
 
 console.log('nav: ok');

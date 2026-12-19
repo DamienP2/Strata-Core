@@ -1430,7 +1430,8 @@ tr.core-dirty > td { background: var(--pending-soft); }
 
 /* Entrées et Sorties : une liste pour tous les types. */
 .core-fl td { vertical-align: middle; }
-.core-fl-pic { width: 80px; }
+.core-fl :is(th, td).core-fl-pic { width: var(--w-preview); padding-right: 0; }
+.core-fl-thumb { display: block; }
 .core-fl-name { display: flex; flex-direction: column; min-width: 0; }
 .core-fl-name b { font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-fl-name small { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1443,7 +1444,9 @@ tr.core-dirty > td { background: var(--pending-soft); }
 .core-fl-narrow { display: none; }
 .core-fl tr.click { cursor: pointer; }
 @media (max-width: 760px) {
-  .core-fl .core-fl-wide, .core-fl .core-fl-pic { display: none; }
+  .core-fl .core-fl-wide { display: none; }
+  .core-fl :is(th, td).core-fl-pic { width: var(--w-preview-sm); }
+  .core-fl td { padding-block: var(--sp-2); }
   .core-fl-narrow { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-1); }
   .core-fl-src { max-width: 100%; }
 }
