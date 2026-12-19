@@ -43,6 +43,9 @@ pub use graph::routes;
 #[serde(default)]
 struct Pins {
     pins: BTreeSet<String>,
+    /// Les receivers ST 2110 d'avant la règle ont été épinglés (une fois : ni ceux créés ensuite,
+    /// ni une épingle retirée depuis).
+    receivers_pinned: bool,
 }
 
 static PINS_LOCK: Mutex<()> = Mutex::new(());
@@ -77,22 +80,47 @@ pub fn set_dest_pin(dir: &Path, id: &str, on: bool) -> Result<bool, String> {
     Ok(was)
 }
 
-/// Une fois, au premier démarrage avec la règle : les senders ST 2110 allumés et non reliés
-/// envoyaient du noir ; épinglés, ils continuent (rien ne change à l'antenne).
+/// Une fois, au premier démarrage avec la règle (rien ne change à l'antenne) :
+/// - les senders ST 2110 allumés et non reliés envoyaient du noir : épinglés, ils continuent ;
+/// - les receivers ST 2110 étaient tous reçus : épinglés (`keepActive`), ils le restent. Un
+///   receiver créé ensuite ne l'est pas, une épingle retirée ne revient pas.
 pub fn migrate(s: &AppState) {
-    let path = pins_path(&s.data_dir);
-    if path.exists() {
-        return;
+    migrate_in(&s.data_dir, &HardwareConfig::load(&s.data_dir));
+}
+
+fn migrate_in(dir: &Path, hw: &HardwareConfig) {
+    let _g = PINS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = pins_path(dir);
+    let mut pins = if path.exists() {
+        strata_core::files::read_json::<Pins>(&path).unwrap_or_default()
+    } else {
+        let p = Pins { pins: first_pins(hw), receivers_pinned: false };
+        if !p.pins.is_empty() {
+            tracing::info!("flows: {} unlinked ST 2110 senders pinned (they keep sending black)", p.pins.len());
+        }
+        p
+    };
+    if !pins.receivers_pinned {
+        let receivers = first_receivers(hw);
+        for key in &receivers {
+            if let Err(e) = crate::sources::meta::update(dir, key, |m| m.keep_active = true) {
+                tracing::warn!("flows: cannot pin {key}: {e}");
+                return;
+            }
+        }
+        if !receivers.is_empty() {
+            tracing::info!("flows: {} ST 2110 receivers pinned (they keep being received)", receivers.len());
+        }
+        pins.receivers_pinned = true;
     }
-    let hw = HardwareConfig::load(&s.data_dir);
-    let pins = Pins { pins: first_pins(&hw) };
     if let Err(e) = strata_core::files::write_json(&path, &pins, false) {
         tracing::warn!("flows: cannot save the pins: {e}");
-        return;
     }
-    if !pins.pins.is_empty() {
-        tracing::info!("flows: {} unlinked ST 2110 senders pinned (they keep sending black)", pins.pins.len());
-    }
+}
+
+/// Les receivers ST 2110 réglés (avec leurs adresses), hors NMOS, par clé de source.
+fn first_receivers(hw: &HardwareConfig) -> BTreeSet<String> {
+    hw.flows.iter().filter(|f| f.direction == Direction::Input && !f.unset() && f.set_by != "nmos").map(|f| format!("2110in/{}", f.group_key())).collect()
 }
 
 /// Les senders allumés, ni reliés ni réservés, pas allumés par NMOS.
@@ -383,6 +411,25 @@ mod tests {
         assert!(on("clean") && on("black") && on("ctrl") && on("app"), "linked, pinned, NMOS, written by an app");
         let ndi: Vec<bool> = cfg.ndi_outputs.iter().map(|o| o.enabled).collect();
         assert_eq!(ndi, [true, false, true], "an unlinked NDI destination only sends black when pinned");
+    }
+
+    #[test]
+    fn existing_receivers_are_pinned_once() {
+        let dir = std::env::temp_dir().join(format!("strata-flows-pins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pinned = |key: &str| crate::sources::meta::load(&dir).get(key).is_some_and(|m| m.keep_active);
+        let mut hw = HardwareConfig { flows: vec![flow("cam1", Direction::Input, true), flow("pgm", Direction::Output, true)], ..Default::default() };
+        migrate_in(&dir, &hw);
+        assert!(pinned("2110in/cam1"), "an existing receiver keeps being received");
+        assert_eq!(dest_pins(&dir), BTreeSet::from(["2110:pgm".to_string()]));
+        // L'épingle retirée, un receiver créé ensuite, un nouveau démarrage : rien ne revient.
+        crate::sources::meta::update(&dir, "2110in/cam1", |m| m.keep_active = false).unwrap();
+        hw.flows.push(flow("cam2", Direction::Input, true));
+        migrate_in(&dir, &hw);
+        assert!(!pinned("2110in/cam1"), "an unpinned receiver stays unpinned");
+        assert!(!pinned("2110in/cam2"), "a new receiver is not pinned");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

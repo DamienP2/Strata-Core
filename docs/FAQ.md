@@ -313,4 +313,5 @@ Ce qui n'est relié à rien ne tourne pas.
 - Une source qu'une appli lit sans demander son état au Core reste noire : épinglez-la (Flux › Routage), ou allumez son interrupteur.
 - Un connecteur SDI qui peut aussi recevoir n'envoie rien tant qu'il n'est pas relié : il écoute (un signal qui arrive en fait une entrée).
 - Un sender 2110 qui doit envoyer du noir sans source : épinglez-le. Ceux qui envoyaient du noir avant la mise à jour sont épinglés d'office.
+- Les receivers 2110 qui existaient avant la mise à jour sont épinglés d'office (toujours reçus). Retirez l'épingle pour qu'un receiver passe en veille ; un receiver créé ensuite n'est pas épinglé.
 - Ce qu'un contrôleur NMOS a branché ou allumé n'est jamais arrêté par cette règle.
