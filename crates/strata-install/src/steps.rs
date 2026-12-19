@@ -902,7 +902,9 @@ fn ice_ddp(ctx: &Ctx) -> Result<&'static str, String> {
         crate::checks::Ddp::Missing => return Err("paquet DDP absent : installez linux-firmware".into()),
         crate::checks::Ddp::Packed(f, t) => (ctx.p(&f), t),
     };
-    let data = Command::new(tool).arg("-dc").arg(&packed).output().map_err(|e| format!("{tool}: {e}"))?;
+    // Le vrai fichier : `ice.pkg.zst` est un lien, que zstd refuse (« is a symbolic link »).
+    let real = std::fs::canonicalize(&packed).unwrap_or_else(|_| packed.clone());
+    let data = Command::new(tool).arg("-dc").arg(&real).output().map_err(|e| format!("{tool}: {e}"))?;
     if !data.status.success() || data.stdout.is_empty() {
         return Err(format!("{} : décompression impossible", packed.display()));
     }

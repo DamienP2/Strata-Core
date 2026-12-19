@@ -524,9 +524,11 @@ fn ice_ddp(sys: &SysRoot, ports: &[DpdkPort]) -> Result<(), String> {
             if !packed.exists() {
                 continue;
             }
+            // Le vrai fichier : `ice.pkg.zst` est un lien, que zstd refuse (« is a symbolic link »).
+            let real = std::fs::canonicalize(&packed).unwrap_or_else(|_| packed.clone());
             let data = std::process::Command::new(tool)
                 .args(["-dc"])
-                .arg(&packed)
+                .arg(&real)
                 .output()
                 .map_err(|e| format!("Intel E810: cannot unpack its DDP package {} ({tool}: {e})", packed.display()))?;
             if !data.status.success() || data.stdout.is_empty() {
