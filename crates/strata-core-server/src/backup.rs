@@ -268,7 +268,7 @@ pub fn apply_pending(data_dir: &Path) {
         let src = staging.join("data").join(p);
         if src.exists() {
             if let Err(e) = std::fs::rename(&src, &dest) {
-                tracing::error!("restore: cannot put {p} in place: {e}");
+                tracing::error!("restauration : impossible de mettre {p} en place : {e}");
             }
         }
         let _ = std::fs::write(done.join(p), b"");
@@ -276,7 +276,7 @@ pub fn apply_pending(data_dir: &Path) {
     // Les sessions ouvertes étaient celles des anciens comptes.
     let _ = std::fs::remove_file(data_dir.join("sessions.json"));
     let _ = std::fs::remove_dir_all(&staging);
-    tracing::warn!("settings restored from a backup ({})", parts.join(", "));
+    tracing::warn!("réglages restaurés depuis une sauvegarde ({})", parts.join(", "));
 }
 
 /// Une sauvegarde par jour (réglages seuls), les 14 dernières gardées.
@@ -292,7 +292,7 @@ pub fn daily(data_dir: &Path, config: &crate::config::ServerConfig) {
     match create(data_dir, config, "daily", false) {
         Ok(name) => daily.push(name),
         Err(e) => {
-            tracing::warn!("daily backup: {e}");
+            tracing::warn!("sauvegarde du jour : {e}");
             return;
         }
     }
@@ -422,7 +422,7 @@ pub async fn copy(s: &Shared, name: &str) -> Result<String, String> {
                 let extra = there.len().saturating_sub(set.keep);
                 for (n, _) in &there[..extra] {
                     if let Err(e) = tr.remove(&to, n).await {
-                        tracing::warn!("backup copy: cannot remove the old {n}: {e}");
+                        tracing::warn!("copie des sauvegardes : impossible de retirer l'ancienne {n} : {e}");
                     }
                 }
             }
@@ -441,8 +441,8 @@ pub async fn copy(s: &Shared, name: &str) -> Result<String, String> {
     }
     let _ = strata_core::files::write_json(&dir(&s.data_dir).join(".copy.json"), &state, true);
     match &r {
-        Ok(n) => tracing::info!("backup {n} copied to the storage server"),
-        Err(e) => tracing::warn!("backup copy of {name}: {e}"),
+        Ok(n) => tracing::info!("sauvegarde {n} copiée sur le serveur de stockage"),
+        Err(e) => tracing::warn!("copie de la sauvegarde {name} : {e}"),
     }
     r
 }
@@ -497,7 +497,7 @@ async fn set_copy(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mu
     }
     set.keep = set.keep.min(1000);
     strata_core::files::write_json(&s.data_dir.join("backup-copy.json"), &set, true).map_err(internal)?;
-    tracing::info!("backup copy set by {} (storage server: {})", me.username, if set.target.is_empty() { "none" } else { &set.target });
+    tracing::info!("copie des sauvegardes réglée par {} (serveur de stockage : {})", me.username, if set.target.is_empty() { "none" } else { &set.target });
     Ok(Json(set))
 }
 
@@ -532,7 +532,7 @@ async fn make(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Js
     require(me.admin)?;
     let s2 = s.clone();
     let name = blocking(move || create(&s2.data_dir, &s2.config.load(), "manual", b.apps)).await?.map_err(internal)?;
-    tracing::info!("backup {name} made by {}", me.username);
+    tracing::info!("sauvegarde {name} faite par {}", me.username);
     // Copiée vers le serveur de stockage, si c'est réglé, sans faire attendre la page.
     let (s2, n) = (s.clone(), name.clone());
     tokio::spawn(async move {
@@ -641,7 +641,7 @@ async fn restore(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(
         })
         .await
         .map_err(|e| e.to_string())??;
-        tracing::warn!("restore of {name} asked by {who} (apps: {}, identity: {}): restarting", b.apps && m.apps, b.identity);
+        tracing::warn!("restauration de {name} demandée par {who} (applis : {}, identité : {}) : redémarrage", b.apps && m.apps, b.identity);
         let s3 = s2.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(500)).await;

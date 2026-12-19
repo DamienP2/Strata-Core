@@ -643,7 +643,7 @@ pub async fn put_settings(State(s): State<Shared>, CurrentUser(me): CurrentUser,
         crate::ai::notify_all(&s);
         s.revs.bump("ai");
     }
-    tracing::info!("GPU: {} by {} ({:?}, reserve {} %, {} per card)", saved.mode, me.username, saved.roles, saved.reserve, saved.per_card);
+    tracing::info!("GPU : {} par {} ({:?}, réserve {} %, {} par carte)", saved.mode, me.username, saved.roles, saved.reserve, saved.per_card);
     Ok(Json(saved))
 }
 

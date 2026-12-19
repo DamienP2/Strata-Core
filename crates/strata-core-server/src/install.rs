@@ -531,7 +531,7 @@ pub fn start(s: &Shared, repo: &str, key: Option<String>, only: Option<String>) 
         match result {
             Ok(app) => {
                 restart_if_active(&s, &app).await;
-                tracing::info!("{} {} installed from {repo}", app.manifest.id, app.manifest.version);
+                tracing::info!("{} {} installé depuis {repo}", app.manifest.id, app.manifest.version);
                 s.installer.job(&repo, |j| {
                     j.step = Step::Done;
                     j.app = Some(app.manifest.id.clone());
@@ -539,7 +539,7 @@ pub fn start(s: &Shared, repo: &str, key: Option<String>, only: Option<String>) 
                 });
             }
             Err(e) => {
-                tracing::warn!("install from {repo} failed: {e}");
+                tracing::warn!("installation depuis {repo} échouée : {e}");
                 s.installer.job(&repo, |j| {
                     j.step = Step::Failed;
                     j.error = Some(e);
@@ -658,7 +658,7 @@ struct InstallBody {
 async fn install(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<InstallBody>) -> ApiResult<(StatusCode, Json<Job>)> {
     require(me.admin)?;
     let job = start(&s, &b.repo, b.key, None).map_err(bad)?;
-    tracing::info!("install from {} asked by {}", job.repo, me.username);
+    tracing::info!("installation depuis {} demandée par {}", job.repo, me.username);
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -703,7 +703,7 @@ async fn upload(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: 
     .await?
     .map_err(bad)?;
     restart_if_active(&s, &app).await;
-    tracing::info!("{} {} installed from an archive by {}", app.manifest.id, app.manifest.version, me.username);
+    tracing::info!("{} {} installé depuis une archive par {}", app.manifest.id, app.manifest.version, me.username);
     Ok(Json(app_json(&s, &app, &s.config.load(), host(&headers)).await))
 }
 
@@ -726,7 +726,7 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     let app = s.apps.get(&id).ok_or((StatusCode::NOT_FOUND, format!("no such app: {id}")))?;
     let src = s.installer.source(&id).ok_or_else(|| bad(format!("{} was not installed from GitHub", app.manifest.name)))?;
     let job = start(&s, &src.repo, None, Some(id)).map_err(bad)?;
-    tracing::info!("update of {} asked by {}", app.manifest.id, me.username);
+    tracing::info!("mise à jour de {} demandée par {}", app.manifest.id, me.username);
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -741,7 +741,7 @@ async fn set_key(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(
     let mut src = s.installer.source(&id).ok_or_else(|| bad(format!("{id} was not installed from GitHub")))?;
     src.key = b.key.trim().to_string();
     s.installer.set_source(&id, Some(src)).map_err(crate::api::internal)?;
-    tracing::info!("key of {id} changed by {}", me.username);
+    tracing::info!("clé de {id} changée par {}", me.username);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -762,7 +762,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     let id2 = id.clone();
     let app =
         blocking(move || uninstall(&s2, &id2, q.data)).await?.map_err(|e| if e.starts_with("no such app") { (StatusCode::NOT_FOUND, e) } else { bad(e) })?;
-    tracing::info!("{} uninstalled by {}{}", app.manifest.id, me.username, if q.data { " (data removed)" } else { "" });
+    tracing::info!("{} désinstallé par {}{}", app.manifest.id, me.username, if q.data { " (données effacées)" } else { "" });
     Ok(StatusCode::NO_CONTENT)
 }
 

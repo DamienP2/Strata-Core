@@ -198,7 +198,7 @@ impl Playouts {
                     Some(w) => {
                         let r = run.get_mut(&k).unwrap();
                         if r.feed.set(w.feed()) {
-                            tracing::info!("SDI {} of card {}: now plays out {}", w.connector, w.card, w.flow);
+                            tracing::info!("SDI {} de la carte {} : envoie maintenant {}", w.connector, w.card, w.flow);
                         }
                         r.wanted = w.clone();
                     }
@@ -208,7 +208,7 @@ impl Playouts {
         // D'abord fermées (hors du verrou) : une sortie changée (genlock, cadence) libère la carte
         // avant d'être rouverte.
         for r in stopped {
-            tracing::info!("no longer playing out SDI {} of card {}", r.wanted.connector, r.wanted.card);
+            tracing::info!("fin de l'envoi sur SDI {} de la carte {}", r.wanted.connector, r.wanted.card);
             r.halt();
         }
         let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -218,7 +218,7 @@ impl Playouts {
                 continue;
             }
             if let Some(m) = &mxl {
-                tracing::info!("playing out SDI {} of card {}{}", w.connector, w.card, if w.device.is_none() { " (simulated)" } else { "" });
+                tracing::info!("envoi sur SDI {} de la carte {}{}", w.connector, w.card, if w.device.is_none() { " (simulée)" } else { "" });
                 run.insert(key, start(w, m.clone()));
             }
         }
@@ -360,7 +360,7 @@ fn run(w: &WantedOut, target: &super::handover::Target<Feed>, mxl: &Mxl, stop: &
                 aids = sounds_of(hand.current());
                 sound = Sound::default();
                 sync = strata_mxl::FrameSync::new();
-                tracing::info!("SDI {} of card {}: switched to {}", w.connector, w.card, hand.current().flow);
+                tracing::info!("SDI {} de la carte {} : passée sur {}", w.connector, w.card, hand.current().flow);
             }
             let pending = hand.pending().map(|f| f.flow.clone());
             set(&|s| s.pending = pending.clone());

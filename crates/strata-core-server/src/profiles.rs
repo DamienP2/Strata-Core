@@ -499,7 +499,7 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut 
     p.id = new_id(&p.name, &all);
     all.push(p.clone());
     save(&s.data_dir, &all).map_err(bad)?;
-    tracing::info!("{} adds the {} profile {}", me.username, p.kind, p.name);
+    tracing::info!("{} ajoute le profil {} {}", me.username, if p.kind == "video" { "vidéo" } else { p.kind.as_str() }, p.name);
     changed(&s);
     Ok(Json(json!(p)))
 }
@@ -514,7 +514,7 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     p.validate().map_err(bad)?;
     all[i] = p.clone();
     save(&s.data_dir, &all).map_err(bad)?;
-    tracing::info!("{} changes the profile {}", me.username, p.name);
+    tracing::info!("{} change le profil {}", me.username, p.name);
     changed(&s);
     Ok(Json(json!(p)))
 }
@@ -535,7 +535,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
         return Err((StatusCode::NOT_FOUND, "no such profile".into()));
     }
     save(&s.data_dir, &all).map_err(bad)?;
-    tracing::info!("{} deletes the profile {id}", me.username);
+    tracing::info!("{} supprime le profil {id}", me.username);
     changed(&s);
     Ok(Json(json!({ "ok": true })))
 }

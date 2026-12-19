@@ -339,13 +339,13 @@ pub fn tick() {
     let changes = plan(&gpus, &s, &tasks, &procs, &mut list, settling.get_or_insert_with(HashMap::new), Instant::now());
     for c in changes {
         let (what, id) = match &c {
-            Change::Started(id) => ("started", id),
-            Change::Paused(id) => ("paused (real time needs the room)", id),
-            Change::Resumed(id) => ("resumed", id),
-            Change::Expired(id) => ("given back: no news from its plugin", id),
-            Change::Moved(id) => ("moved: its card no longer takes this work", id),
+            Change::Started(id) => ("lancée", id),
+            Change::Paused(id) => ("en pause (le temps réel a besoin de la place)", id),
+            Change::Resumed(id) => ("reprise", id),
+            Change::Expired(id) => ("rendue : pas de nouvelles de son plugin", id),
+            Change::Moved(id) => ("déplacée : sa carte ne prend plus ce travail", id),
         };
-        tracing::info!("GPU lease {id} {what}");
+        tracing::info!("réservation GPU {id} {what}");
     }
     GONE.lock().unwrap_or_else(|p| p.into_inner()).retain(|(_, _, at)| at.elapsed() < Duration::from_secs(600));
 }
@@ -496,7 +496,7 @@ pub async fn ask(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketA
             if l.realtime {
                 l.pick = realtime_pick(&gpus, &st, &l, &list, &tasks, &procs, now);
                 l.status = Status::Running;
-                tracing::info!("GPU lease {} for {} ({}): {}", l.id, l.app, l.name, l.pick.as_ref().map_or("the processors", |p| p.name.as_str()));
+                tracing::info!("réservation GPU {} pour {} ({}) : {}", l.id, l.app, l.name, l.pick.as_ref().map_or("les processeurs", |p| p.name.as_str()));
             }
             let id = l.id.clone();
             // Dans la file : après ceux de même priorité ou plus.
@@ -666,7 +666,7 @@ pub async fn order(CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, J
         if let Some(l) = removed {
             GONE.lock().unwrap_or_else(|p| p.into_inner()).push((l.app.clone(), l.id.clone(), Instant::now()));
         }
-        tracing::info!("GPU queue: {} {id} by {user}", b.action);
+        tracing::info!("file GPU : {} {id} par {user}", b.action);
         tick();
         Ok::<_, (StatusCode, String)>(())
     })

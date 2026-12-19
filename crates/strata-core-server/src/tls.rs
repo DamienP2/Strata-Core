@@ -246,7 +246,7 @@ pub fn ensure_strata(dir: &Path, dns: &str, server_name: &str) -> Result<(Certif
         let cert = p.self_signed(&key).map_err(err)?;
         write(dir, "strata-ca.key", &key.serialize_pem(), true)?;
         write(dir, "strata-ca.crt", &cert.pem(), false)?;
-        tracing::info!("HTTPS: the authority of this server was made");
+        tracing::info!("HTTPS : l'autorité de ce serveur est créée");
     }
     if let Ok((ck, info)) = load(dir, "strata", dns) {
         if info.missing.is_empty() && info.not_after - now.unix_timestamp() > RENEW_DAYS * 86400 {
@@ -268,7 +268,7 @@ pub fn ensure_strata(dir: &Path, dns: &str, server_name: &str) -> Result<(Certif
     let cert = p.signed_by(&key, &issuer).map_err(err)?;
     write(dir, "strata.key", &key.serialize_pem(), true)?;
     write(dir, "strata.crt", &format!("{}{ca_pem}", cert.pem()), false)?;
-    tracing::info!("HTTPS: certificate made for {dns} and *.{dns}");
+    tracing::info!("HTTPS : certificat fait pour {dns} et *.{dns}");
     load(dir, "strata", dns)
 }
 
@@ -309,7 +309,7 @@ pub async fn apply(s: &Shared) {
     let cert = match cert {
         Ok(c) => c,
         Err(e) => {
-            tracing::warn!("HTTPS: {e}");
+            tracing::warn!("HTTPS : {e}");
             s.tls.stop();
             s.tls.status.lock().unwrap_or_else(|e| e.into_inner()).error = Some(e);
             return;
@@ -335,11 +335,11 @@ pub async fn apply(s: &Shared) {
             let handle = tokio::spawn(accept(l, router, Some(s.tls.current.clone()), None));
             *s.tls.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some((addr, handle));
             *s.tls.status.lock().unwrap_or_else(|e| e.into_inner()) = Listening { port: Some(port), error: None };
-            tracing::info!("HTTPS on {}", SocketAddr::new(ip, port));
+            tracing::info!("HTTPS sur {}", SocketAddr::new(ip, port));
         }
         Err(e) => {
             let why = format!("cannot listen on port {}: {e}", addr.port());
-            tracing::warn!("HTTPS: {why}");
+            tracing::warn!("HTTPS : {why}");
             *s.tls.status.lock().unwrap_or_else(|e| e.into_inner()) = Listening { port: None, error: Some(why) };
         }
     }

@@ -249,7 +249,7 @@ async fn put(
     let what = format!("{input:?} → {:?}", b.source);
     let (s2, a2) = (s.clone(), app.clone());
     blocking(move || set_input(&s2, &a2, &input, &who, &b.source, b.force)).await??;
-    tracing::info!("{app}: source of its input {what} (set by {})", me.username);
+    tracing::info!("{app} : source de son entrée {what} (par {})", me.username);
     Ok(Json(json!({ "ok": true })))
 }
 

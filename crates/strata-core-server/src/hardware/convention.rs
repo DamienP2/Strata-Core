@@ -440,7 +440,7 @@ pub fn follow(s: &crate::state::AppState) -> Result<bool, String> {
     let (cards, _, _) = super::decklink::detect();
     cfg.check(&cards)?;
     strata_core::files::write_json(&super::HardwareConfig::path(&s.data_dir), &cfg, false).map_err(|e| format!("cannot save the hardware settings: {e}"))?;
-    tracing::info!("multicast convention taken from its plugin ({} addresses moved)", moved.iter().map(|m| m.moved).sum::<usize>());
+    tracing::info!("convention multicast reprise de son plugin ({} adresses déplacées)", moved.iter().map(|m| m.moved).sum::<usize>());
     s.revs.bump("hardware");
     Ok(true)
 }
@@ -451,7 +451,7 @@ pub async fn sync(s: &crate::state::Shared) {
     let changed = tokio::task::spawn_blocking(move || {
         let r = follow(&s2);
         if let Err(e) = &r {
-            tracing::warn!("cannot read the multicast convention of its plugin: {e}");
+            tracing::warn!("impossible de lire la convention multicast de son plugin : {e}");
         }
         if r == Ok(true) {
             super::reconcile_inputs(&s2);

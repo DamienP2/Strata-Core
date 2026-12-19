@@ -128,7 +128,7 @@ pub fn keep(wanted: Vec<(String, Feed, u16)>) {
         let fan = match Fanout::start(port, &key) {
             Ok(f) => f,
             Err(e) => {
-                tracing::warn!("{key}: no original stream for the apps ({e})");
+                tracing::warn!("{key} : pas de flux d'origine pour les applis ({e})");
                 continue;
             }
         };
@@ -158,7 +158,7 @@ fn run(fan: Fanout, group: &Group, stop: &AtomicBool, key: &str) {
         let sock = match open(group) {
             Ok(s) => s,
             Err(e) => {
-                tracing::warn!("{key}: cannot join {} for the original stream: {e}", group.addr);
+                tracing::warn!("{key} : impossible de rejoindre {} pour le flux d'origine : {e}", group.addr);
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             }

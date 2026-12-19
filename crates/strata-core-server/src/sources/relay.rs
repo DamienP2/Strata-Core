@@ -132,7 +132,7 @@ impl Relays {
         let port = (FIRST_PORT..=LAST_PORT).find(|p| !map.values().any(|x| x == p))?;
         map.insert(key.to_string(), port);
         if let Err(e) = strata_core::files::write_json(&ports_path(data_dir), map, false) {
-            tracing::warn!("relay-ports.json: {e}");
+            tracing::warn!("relay-ports.json : {e}");
         }
         Some(port)
     }
@@ -281,7 +281,7 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
         match end {
             End::Stopped => break,
             End::Idle => {
-                tracing::info!("relay of {key}: nobody reads it any more, the encoder stops");
+                tracing::info!("relais de {key} : plus personne ne le lit, l'encodeur s'arrête");
                 failures = 0;
             }
             End::FormatChanged => failures = 0,
@@ -289,15 +289,15 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
                 if let Some(pci) = nvenc.filter(|_| started.elapsed() < Duration::from_secs(5)) {
                     crate::hardware::gpu_tasks::fallback(&pci);
                     if interlaced {
-                        tracing::warn!("relay of {key}: NVENC refuses this interlaced source ({e}): x264 for the interlaced sources");
+                        tracing::warn!("relais de {key} : NVENC refuse cette source entrelacée ({e}) : x264 pour les sources entrelacées");
                     } else {
-                        tracing::warn!("relay of {key}: NVENC failed ({e}), x264 for 10 min");
+                        tracing::warn!("relais de {key} : NVENC en échec ({e}), x264 pendant 10 min");
                     }
                     nvenc_failed.failed(interlaced);
                     continue;
                 }
                 failures += 1;
-                tracing::warn!("relay of {key}: {e}");
+                tracing::warn!("relais de {key} : {e}");
                 set(&|s| {
                     s.state = "error";
                     s.error = Some(e.clone());
@@ -574,7 +574,7 @@ fn encode(
         return with(End::Failed("no encoder input".into()));
     };
     tracing::info!(
-        "relay of {key}: encoding {} with {} ({} sound channel(s))",
+        "relais de {key} : encode {} avec {} ({} canal(aux) de son)",
         format_name(&v),
         if nvenc { "NVENC" } else { "x264" },
         if r.silent { 0 } else { r.channels }
@@ -665,7 +665,7 @@ fn pump(
             checked = Instant::now();
             // Son GPU n'encode plus (son rôle a changé) : l'encodage repart sur un autre.
             if gpu.is_some_and(|l| l.stale()) {
-                tracing::info!("relay of {key}: its GPU no longer encodes, started again");
+                tracing::info!("relais de {key} : son GPU n'encode plus, relancé");
                 return End::FormatChanged;
             }
             let clients = fanout.clients();
@@ -717,7 +717,7 @@ fn pump(
                 last_report = Instant::now();
                 if repeated + silent + resynced > 0 {
                     tracing::warn!(
-                        "relay of {}: the last minute, {repeated} picture(s) gone before they were read (the one before repeated), {silent} without their sound in time (silence), {resynced} jump(s) back onto the writer",
+                        "relais de {} : la dernière minute, {repeated} image(s) partie(s) avant d'être lue(s) (la précédente répétée), {silent} sans leur son à temps (silence), {resynced} recalage(s) sur l'écrivain",
                         r.label
                     );
                 }

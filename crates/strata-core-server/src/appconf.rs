@@ -200,7 +200,7 @@ pub fn migrate_sources(s: &crate::state::AppState) {
         let mut c = conf.clone();
         c.sources.clear();
         if let Err(e) = save(&s.data_dir, &app, &c) {
-            tracing::warn!("{app}: {e}");
+            tracing::warn!("{app} : {e}");
         }
     }
 }
@@ -233,7 +233,7 @@ pub fn close_to_new_group(s: &crate::state::AppState, group: &str) {
         let next = closed_to(&old, &a.manifest, group);
         if next != old {
             if let Err(e) = save(&s.data_dir, &a.manifest.id, &next) {
-                tracing::warn!("{}: {e}", a.manifest.id);
+                tracing::warn!("{} : {e}", a.manifest.id);
             }
         }
     }
@@ -322,9 +322,9 @@ pub fn storage_env(data_dir: &Path, m: &AppManifest) -> Vec<(String, String)> {
             // En défaut : le dossier n'est pas fait (sur un partage pas monté, il le serait sur le
             // disque local).
             if let Some(f) = place_fault(data_dir, &sp.place) {
-                tracing::warn!("{}: {}: {f}", m.id, d.id);
+                tracing::warn!("{} : {} : {f}", m.id, d.id);
             } else if let Err(e) = ensure_folder(&dir) {
-                tracing::warn!("{}: {}: {e}", m.id, dir.display());
+                tracing::warn!("{} : {} : {e}", m.id, dir.display());
             }
             (env_name(&d.id), dir.display().to_string())
         })
@@ -582,7 +582,7 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
             let fault = place_fault(&s.data_dir, &sp.place);
             if fault.is_none() {
                 if let Err(e) = ensure_folder(&dir) {
-                    tracing::warn!("{}: {}: {e}", m.id, dir.display());
+                    tracing::warn!("{} : {} : {e}", m.id, dir.display());
                 }
             }
             // Plein (`alerts`, seuil d'arrêt) : elle n'y écrit plus (`full` de sa fiche).
@@ -717,7 +717,7 @@ fn store(s: &Shared, m: &AppManifest, b: &AppConf, who: &str) -> Result<bool, St
         }
     }
     save(&s.data_dir, &m.id, b)?;
-    tracing::info!("{}: settings changed by {who}", m.id);
+    tracing::info!("{} : réglages changés par {who}", m.id);
     Ok(moved)
 }
 
@@ -933,7 +933,7 @@ pub fn write_settings(s: &Shared, id: &str, who: &crate::access::Who, body: Valu
         let msg = v["error"].as_str().unwrap_or("the app refused these settings").to_string();
         return Err((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), msg));
     }
-    tracing::info!("{id}: its own settings changed by {}", who.username);
+    tracing::info!("{id} : ses propres réglages changés par {}", who.username);
     Ok(v)
 }
 

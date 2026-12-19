@@ -296,10 +296,10 @@ pub fn keep_updated(data_dir: PathBuf) {
                 Ok(o) => {
                     let text = String::from_utf8_lossy(&o.stdout);
                     if let Some(l) = text.lines().rev().find(|l| l.contains("Updated") || l.contains("up to date") || l.contains("ERROR")) {
-                        tracing::info!("yt-dlp: {}", l.trim());
+                        tracing::info!("yt-dlp : {}", l.trim());
                     }
                 }
-                Err(e) => tracing::warn!("yt-dlp: cannot update ({e})"),
+                Err(e) => tracing::warn!("yt-dlp : mise à jour impossible ({e})"),
             }
         }
         std::thread::sleep(Duration::from_secs(24 * 3600));

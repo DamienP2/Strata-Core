@@ -424,7 +424,7 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
     } else {
         return Err(bad("this source is turned on and off where it is set (ST 2110, destinations, apps)"));
     }
-    tracing::info!("source {key} {} by {user}", if enabled { "on" } else { "off" });
+    tracing::info!("source {key} {} par {user}", if enabled { "allumée" } else { "coupée" });
     Ok(json!({ "ok": true, "room": detail }))
 }
 

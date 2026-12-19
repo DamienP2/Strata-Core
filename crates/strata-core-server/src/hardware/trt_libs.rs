@@ -106,9 +106,9 @@ pub fn start(s: &Shared) -> Result<(), String> {
             j.total = total;
         });
         match &r {
-            Ok(i) => tracing::info!("TensorRT {} installed ({} bytes)", i.version, i.bytes),
-            Err(e) if e == CANCELLED => tracing::info!("TensorRT: installation cancelled"),
-            Err(e) => tracing::warn!("TensorRT not installed: {e}"),
+            Ok(i) => tracing::info!("TensorRT {} installé ({} octets)", i.version, i.bytes),
+            Err(e) if e == CANCELLED => tracing::info!("TensorRT : installation annulée"),
+            Err(e) => tracing::warn!("TensorRT non installé : {e}"),
         }
         if let Some(s) = weak.upgrade() {
             if r.is_ok() {

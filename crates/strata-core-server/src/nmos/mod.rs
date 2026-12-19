@@ -97,7 +97,7 @@ impl Saved {
 
     pub fn save(&self, data_dir: &Path) {
         if let Err(e) = strata_core::files::write_json(&Self::path(data_dir), self, false) {
-            tracing::warn!("NMOS: cannot save {}: {e}", Self::path(data_dir).display());
+            tracing::warn!("NMOS : impossible d'enregistrer {} : {e}", Self::path(data_dir).display());
         }
     }
 
@@ -599,7 +599,7 @@ pub async fn apply(s: &Shared) {
             Ok(l) => l,
             Err(e) => {
                 let why = format!("cannot listen on {}:{}: {e}", key.ip, key.port);
-                tracing::warn!("NMOS: {why}");
+                tracing::warn!("NMOS : {why}");
                 s.nmos.lock().error = Some(why);
                 return;
             }
@@ -624,7 +624,7 @@ pub async fn apply(s: &Shared) {
             Err(e) => (None, Some(format!("mDNS: {e}"))),
         };
         let fullname = format!("strata-{}-{}._nmos-node._tcp.local.", key.host, key.port);
-        tracing::info!("NMOS node on http://{}:{} ({})", key.ip, key.port, if key.iface.is_empty() { "all interfaces" } else { &key.iface });
+        tracing::info!("nœud NMOS sur http://{}:{} ({})", key.ip, key.port, if key.iface.is_empty() { "all interfaces" } else { &key.iface });
         let mut inner = s.nmos.lock();
         inner.error = error;
         inner.run = Some(Run { key, allowed: allowed.clone(), origins: origins.clone(), server, mdns, fullname, announced: Vec::new() });
@@ -669,7 +669,7 @@ fn cancel_pending(s: &AppState) {
         if let Some(st) = inner.staged.get_mut(&id) {
             st["activation"] = json!({ "mode": null, "requested_time": null, "activation_time": null });
         }
-        tracing::warn!("NMOS: the scheduled activation of {id} is cancelled (NMOS turned off)");
+        tracing::warn!("NMOS : l'activation programmée de {id} est annulée (NMOS coupé)");
     }
 }
 
@@ -688,9 +688,9 @@ pub(crate) fn announce(s: &AppState) {
     {
         Ok(info) => match d.register(info) {
             Ok(()) => run.announced = txt,
-            Err(e) => tracing::warn!("NMOS: mDNS announce failed: {e}"),
+            Err(e) => tracing::warn!("NMOS : annonce mDNS échouée : {e}"),
         },
-        Err(e) => tracing::warn!("NMOS: mDNS record: {e}"),
+        Err(e) => tracing::warn!("NMOS : enregistrement mDNS : {e}"),
     }
 }
 

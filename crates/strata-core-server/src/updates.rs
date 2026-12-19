@@ -213,7 +213,7 @@ pub fn check(s: &Shared) -> Checked {
     }
     let checked = Checked { at: Some(unix_now()), core: Some(core), apps: out };
     *s.updates.checked.lock().unwrap_or_else(|e| e.into_inner()) = checked.clone();
-    tracing::info!("updates checked: {} available", checked.count());
+    tracing::info!("mises à jour cherchées : {} disponible(s)", checked.count());
     checked
 }
 
@@ -322,11 +322,11 @@ pub fn replace_binary(exe: &Path, archive: &Path, expected: Option<&Version>) ->
     let _ = std::fs::write(pending_path(exe), "0");
     // Les bibliothèques livrées avec lui (MXL, MTL), à côté : `<bin>/../lib`.
     match put_libs(archive, &dir.join("../lib")) {
-        Ok(n) if n > 0 => tracing::info!("{n} library files put in {}", dir.join("../lib").display()),
+        Ok(n) if n > 0 => tracing::info!("{n} fichiers de bibliothèques posés dans {}", dir.join("../lib").display()),
         Ok(_) => {}
-        Err(e) => tracing::warn!("libraries of the new Core not put in place: {e}"),
+        Err(e) => tracing::warn!("bibliothèques du nouveau Core non mises en place : {e}"),
     }
-    tracing::info!("Core {version} put in place of {} (previous kept)", strata_core::VERSION);
+    tracing::info!("Core {version} mis à la place de {} (le précédent gardé)", strata_core::VERSION);
     Ok(version)
 }
 
@@ -429,7 +429,7 @@ pub fn start_core(s: &Shared) -> Result<Job, String> {
                 restart_soon(&s);
             }
             Err(e) => {
-                tracing::warn!("Core update failed: {e}");
+                tracing::warn!("mise à jour du Core échouée : {e}");
                 s.updates.set_job(|j| {
                     j.error = Some(e);
                     j.finish(Step::Failed);
@@ -598,7 +598,7 @@ async fn settings(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
 async fn update_core(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<(StatusCode, Json<Value>)> {
     require(me.admin)?;
     start_core(&s).map_err(bad)?;
-    tracing::info!("Core update asked by {}", me.username);
+    tracing::info!("mise à jour du Core demandée par {}", me.username);
     Ok((StatusCode::ACCEPTED, Json(state(&s))))
 }
 
@@ -647,7 +647,7 @@ async fn upload_core(State(s): State<Shared>, CurrentUser(me): CurrentUser, mut 
                     j.version = Some(v.to_string());
                     j.finish(Step::Done);
                 });
-                tracing::info!("Core {v} installed from an archive by {who}");
+                tracing::info!("Core {v} installé depuis une archive par {who}");
                 restart_soon(&s2);
             }
             Err(e) => s2.updates.set_job(|j| {
@@ -670,7 +670,7 @@ async fn core_key(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
     require(me.admin)?;
     s.installer.set_core_key(&b.key).map_err(crate::api::internal)?;
     crate::catalog::forget();
-    tracing::info!("key of the Core's repository changed by {}", me.username);
+    tracing::info!("clé du dépôt du Core changée par {}", me.username);
     Ok(Json(state(&s)))
 }
 

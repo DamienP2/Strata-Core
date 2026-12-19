@@ -386,13 +386,13 @@ pub fn migrate(s: &AppState) {
     let (streams_changed, hw_changed) = carry_over(&mut streams, &mut hw, &wanted);
     if streams_changed {
         if let Err(e) = streams.save(&s.data_dir) {
-            tracing::warn!("destinations: cannot save the network streams: {e}");
+            tracing::warn!("destinations : impossible d'enregistrer les flux réseau : {e}");
             return;
         }
     }
     if hw_changed {
         if let Err(e) = strata_core::files::write_json(&HardwareConfig::path(&s.data_dir), &hw, false) {
-            tracing::warn!("destinations: cannot save the hardware settings: {e}");
+            tracing::warn!("destinations : impossible d'enregistrer les réglages du matériel : {e}");
             return;
         }
     }
@@ -401,12 +401,12 @@ pub fn migrate(s: &AppState) {
     for (app, c) in &confs {
         if !c.outputs.is_empty() {
             if let Err(e) = crate::appconf::clear_outputs(&s.data_dir, app) {
-                tracing::warn!("{app}: {e}");
+                tracing::warn!("{app} : {e}");
             }
         }
     }
     if streams_changed || hw_changed {
-        tracing::info!("destinations: reservations moved onto the destinations");
+        tracing::info!("destinations : réservations reportées sur les destinations");
         crate::streams::reconcile(s);
     }
 }
@@ -441,7 +441,7 @@ fn carry_over(streams: &mut StreamsConfig, hw: &mut HardwareConfig, wanted: &[(S
         let Some(d) = current else { continue };
         if !d.plugin.is_empty() {
             if d.plugin != *app {
-                tracing::warn!("destinations: {id} was reserved for {} and {app}: kept for {}", d.plugin, d.plugin);
+                tracing::warn!("destinations : {id} était réservée à {} et à {app} : gardée pour {}", d.plugin, d.plugin);
             }
             continue;
         }
@@ -623,10 +623,10 @@ fn adopt(s: &AppState, app: &str, channels: &[Channel]) {
     let mut g = given(&s.data_dir);
     if adopt_in(&all(s), &mut g, app, channels) {
         if let Err(e) = save_given(&s.data_dir, &g) {
-            tracing::warn!("{app}: {}", e.1);
+            tracing::warn!("{app} : {}", e.1);
             return;
         }
-        tracing::info!("{app}: the channels of its outputs carried over");
+        tracing::info!("{app} : les canaux de ses sorties repris");
     }
 }
 
@@ -745,14 +745,14 @@ fn set_channel(s: &AppState, app: &str, b: ChannelBody) -> Result<(), (StatusCod
     }
     for d in &removing {
         write_feed(s, d, Feed::None)?;
-        tracing::info!("{app}: {} given back", d.id);
+        tracing::info!("{app} : {} rendue", d.id);
     }
     for id in &adding {
         let d = dests.iter().find(|d| d.id == **id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
         if d.plugin != app {
             write_feed(s, d, Feed::Plugin(app.to_string()))?;
         }
-        tracing::info!("{app}: {} taken by its channel {channel:?}", d.id);
+        tracing::info!("{app} : {} prise par son canal {channel:?}", d.id);
     }
     // Ceux à qui on en a repris une : prévenus.
     for p in &others {
@@ -875,7 +875,7 @@ async fn put_plugin_outputs(
     let s2 = s.clone();
     let (a2, what) = (app.clone(), format!("{:?} → {:?}", b.channel, b.outputs));
     blocking(move || set_channel(&s2, &a2, b)).await??;
-    tracing::info!("{app}: outputs of {what} (set by {by})");
+    tracing::info!("{app} : sorties de {what} (par {by})");
     crate::appconf::notify(&s, &app);
     s.revs.bump("outputs");
     Ok(Json(json!({ "ok": true })))
@@ -1023,7 +1023,7 @@ async fn put_feed(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
         set_feed_with(&s2, &id, feed, force).map(|_| held)
     })
     .await??;
-    tracing::info!("destination {}: {what} (set by {})", b.id, me.username);
+    tracing::info!("destination {} : {what} (par {})", b.id, me.username);
     // Reprise à son plugin : il est prévenu.
     if let Some(p) = held {
         crate::appconf::notify(&s, &p);

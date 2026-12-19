@@ -274,8 +274,9 @@ fn save_crash(c: &Crash) {
         let _ = fs::write(dir.join(crash_file(c)), s);
     }
     let msg = match c.kind.as_str() {
-        "panic" => format!("panic: {} · {}", c.message, c.location),
-        "app" => format!("{} stopped by itself ({})", c.app, c.message),
+        "panic" => format!("panique : {} · {}", c.message, c.location),
+        "app" => format!("{} s'est arrêtée seule ({})", c.app, c.message),
+        "stop" => "arrêt inattendu (coupure, arrêt forcé ou plantage)".to_string(),
         _ => c.message.clone(),
     };
     let (cat, target) = if c.app.is_empty() { ("server", "crash") } else { ("app", c.app.as_str()) };
@@ -694,7 +695,7 @@ async fn purge_route(
     let s2 = s.clone();
     let (w2, days) = (what.clone(), b.days);
     blocking(move || purge_what(&s2, &w2, days)).await?.map_err(internal)?;
-    tracing::info!("{} purged {} ({})", me.username, what.join(", "), days.map_or("everything".to_string(), |d| format!("older than {d} days")));
+    tracing::info!("{} a purgé {} ({})", me.username, what.join(", "), days.map_or("tout".to_string(), |d| format!("d'avant {d} jours")));
     let ip = crate::guard::client_ip(peer, &headers).to_string();
     crate::audit::record(
         &s,
@@ -825,7 +826,7 @@ mod tests {
         assert!(c.iter().any(|c| c.kind == "app" && c.app == "livecut" && c.log == ["ERROR no input"]));
         let lines = read_journal(JOURNAL_DAYS, None, |l| l.level == "CRASH", 10);
         assert!(lines.iter().any(|l| l.msg.contains("boom in a test")));
-        assert!(lines.iter().any(|l| l.msg == "livecut stopped by itself (code 3)"));
+        assert!(lines.iter().any(|l| l.msg == "livecut s'est arrêtée seule (code 3)"));
         let app = read_journal(1, None, |l| l.cat == "app" && l.level == "ERROR", 10);
         assert_eq!(app[0].target, "livecut");
         stopped();
@@ -855,5 +856,49 @@ mod tests {
         assert_eq!(v["smtp"]["host"], "h");
         assert_eq!(v["sso"]["clientSecret"], "•••");
         assert_eq!(v["keyer"], 2);
+    }
+
+    /// Les lignes du Core dans le journal (Journal › Direct) sont en français, comme les actions.
+    #[test]
+    fn the_journal_speaks_french() {
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            for e in fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let english = ["by", "the", "of", "from", "cannot", "signed", "capturing", "stopped", "started", "changed", "failed"];
+        let mut found = Vec::new();
+        for f in files {
+            let text = fs::read_to_string(&f).unwrap();
+            for mac in ["tracing::info!(", "tracing::warn!(", "tracing::error!("] {
+                for (at, _) in text.match_indices(mac) {
+                    let rest = &text[at + mac.len()..];
+                    let Some(start) = rest.find('"') else { continue };
+                    let lit: String = rest[start + 1..].chars().take_while(|c| *c != '"').collect();
+                    // Sans ce qui est remplacé (`{e}`, `{}`).
+                    let mut plain = String::new();
+                    let mut depth = 0;
+                    for c in lit.chars() {
+                        match c {
+                            '{' => depth += 1,
+                            '}' => depth -= 1,
+                            _ if depth == 0 => plain.push(c),
+                            _ => {}
+                        }
+                    }
+                    if plain.split(|c: char| !c.is_alphabetic()).any(|w| english.contains(&w)) {
+                        found.push(format!("{}: {lit}", f.display()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "in English: {found:#?}");
     }
 }

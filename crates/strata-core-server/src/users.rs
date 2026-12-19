@@ -72,7 +72,7 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("user {} created by {}", user.username, me.username);
+    tracing::info!("utilisateur {} créé par {}", user.username, me.username);
     crate::access::changed(&s);
     Ok(Json(user.public(&s.groups)))
 }
@@ -148,7 +148,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, Path(id):
     }
     let auth = s.auth.clone();
     let user = blocking(move || auth.delete(&id)).await?.map_err(refused)?;
-    tracing::info!("user {} deleted by {}", user.username, me.username);
+    tracing::info!("utilisateur {} supprimé par {}", user.username, me.username);
     crate::access::changed(&s);
     Ok(StatusCode::NO_CONTENT)
 }

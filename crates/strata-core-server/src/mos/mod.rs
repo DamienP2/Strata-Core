@@ -249,7 +249,7 @@ impl Modes {
         }
         let _ = std::fs::create_dir_all(&dir);
         if let Err(e) = strata_core::files::write_json(&dir.join("modes.json"), &m, false) {
-            tracing::warn!("MOS: cannot save the modes of the plugins: {e}");
+            tracing::warn!("MOS : impossible d'enregistrer les modes des plugins : {e}");
         }
         m
     }
@@ -532,7 +532,7 @@ impl Mos {
             let _ = std::fs::create_dir_all(d);
         }
         if let Err(e) = strata_core::files::write_json(&self.settings_path, &set, false) {
-            tracing::warn!("MOS: cannot save the settings: {e}");
+            tracing::warn!("MOS : impossible d'enregistrer les réglages : {e}");
         }
         *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = set;
         self.rev.send_modify(|r| *r += 1);
@@ -589,7 +589,7 @@ impl Mos {
                 let _ = std::fs::create_dir_all(d);
             }
             if let Err(e) = strata_core::files::write_json(&self.path, &saved, false) {
-                tracing::warn!("MOS: cannot save the running orders: {e}");
+                tracing::warn!("MOS : impossible d'enregistrer les conducteurs : {e}");
             }
             self.rev.send_replace(rev);
         }
@@ -601,7 +601,7 @@ impl Mos {
             return "no roID".into();
         }
         ro.updated = now_ms();
-        tracing::info!("MOS: running order {} ({} stories)", ro.id, ro.stories.len());
+        tracing::info!("MOS : conducteur {} ({} sujets)", ro.id, ro.stories.len());
         // Un conducteur renvoyé garde sa position d'antenne.
         self.change(|ros| {
             if let Some(old) = ros.get(&ro.id) {
@@ -784,7 +784,7 @@ pub fn handle_with(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>, a
     let doc = match roxmltree::Document::parse(xml) {
         Ok(d) => d,
         Err(e) => {
-            tracing::warn!("MOS: invalid XML: {e}");
+            tracing::warn!("MOS : XML invalide : {e}");
             return None;
         }
     };
@@ -899,7 +899,7 @@ pub fn handle_with(mos: &Mos, xml: &str, objects: &dyn Fn() -> Vec<AppObject>, a
         "roItemCue" | "roStorySend" => proto::ro_ack(&ro_id, "OK"),
         "mosAck" | "roAck" => return None,
         other => {
-            tracing::info!("MOS: {other} not supported");
+            tracing::info!("MOS : {other} non pris en charge");
             if ro_id.is_empty() {
                 proto::mos_nack("", &format!("{other} not supported"))
             } else {
@@ -1070,11 +1070,11 @@ async fn apply_dev(s: &Shared, dev: &Arc<Mos>, allowed: bool) {
     for port in set.ports() {
         match TcpListener::bind(("0.0.0.0", port)).await {
             Ok(l) => {
-                tracing::info!("MOS device {} on TCP {port}", set.mos_id);
+                tracing::info!("appareil MOS {} sur TCP {port}", set.mos_id);
                 tasks.push(tokio::spawn(accept_loop(Arc::downgrade(s), Arc::downgrade(dev), l)));
             }
             Err(e) => {
-                tracing::warn!("MOS: cannot listen on TCP port {port}: {e}");
+                tracing::warn!("MOS : impossible d'écouter sur le port TCP {port} : {e}");
                 errors.push(format!("cannot listen on TCP port {port}: {e}"));
             }
         }
@@ -1102,14 +1102,14 @@ async fn accept_loop(weak: Weak<AppState>, wdev: Weak<Mos>, listener: TcpListene
         let Some(dev) = wdev.upgrade() else { return };
         let host = dev.allowed_host();
         if !from_ncs(host.as_deref(), peer.ip()).await {
-            tracing::warn!("MOS: {peer} refused (not the newsroom system of the settings)");
+            tracing::warn!("MOS : {peer} refusé (pas la rédaction des réglages)");
             continue;
         }
         if dev.status().connections >= MAX_CONNECTIONS {
-            tracing::warn!("MOS: {peer} refused (too many connections)");
+            tracing::warn!("MOS : {peer} refusé (trop de connexions)");
             continue;
         }
-        tracing::info!("MOS: newsroom system {peer} connected");
+        tracing::info!("MOS : rédaction {peer} connectée");
         let generation = {
             let mut st = dev.status.lock().unwrap_or_else(|e| e.into_inner());
             st.connections += 1;
@@ -1266,7 +1266,7 @@ async fn send_loop(weak: Weak<Mos>) {
         match r {
             Ok(reply) => {
                 if reply.contains("NACK") {
-                    tracing::warn!("MOS: the newsroom system refused a state: {reply}");
+                    tracing::warn!("MOS : la rédaction a refusé un état : {reply}");
                 }
                 s.stat_sent(&key, stat.seq);
                 s.set_status(|st| {
@@ -1644,7 +1644,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: H
     .await?
     .map_err(bad)?;
     apply(&s).await;
-    tracing::info!("MOS settings changed by {}", me.username);
+    tracing::info!("réglages MOS changés par {}", me.username);
     Ok(Json(view(&s, &headers).await?))
 }
 

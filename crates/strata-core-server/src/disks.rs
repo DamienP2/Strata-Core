@@ -351,7 +351,7 @@ async fn extend(CurrentUser(me): CurrentUser, Json(b): Json<Request>) -> ApiResu
     })
     .await?
     .map_err(bad)?;
-    tracing::warn!("{} extended by {who}: {} GB → {} GB", out.mount, out.before / 1_000_000_000, out.after / 1_000_000_000);
+    tracing::warn!("{} agrandi par {who} : {} Go → {} Go", out.mount, out.before / 1_000_000_000, out.after / 1_000_000_000);
     Ok(Json(json!({ "total": out.after })))
 }
 

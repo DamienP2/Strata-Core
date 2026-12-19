@@ -234,7 +234,7 @@ impl NdiOutputs {
             for w in &wanted {
                 if let Some(r) = run.get_mut(&w.out.id).filter(|r| r.wanted != *w) {
                     if r.feed.set(w.feed()) {
-                        tracing::info!("NDI destination {}: now sends {}", w.out.name, w.out.flow());
+                        tracing::info!("destination NDI {} : envoie maintenant {}", w.out.name, w.out.flow());
                     }
                     r.wanted = w.clone();
                 }
@@ -243,7 +243,7 @@ impl NdiOutputs {
         };
         // Arrêtées d'abord (hors du verrou) : un nom changé libère l'ancienne source NDI.
         for r in stopped {
-            tracing::info!("NDI destination {} stopped", r.wanted.out.name);
+            tracing::info!("destination NDI {} arrêtée", r.wanted.out.name);
             r.halt();
         }
         let Some(mxl) = mxl else { return };
@@ -252,7 +252,7 @@ impl NdiOutputs {
             if run.contains_key(&w.out.id) {
                 continue;
             }
-            tracing::info!("NDI destination {} started", w.out.name);
+            tracing::info!("destination NDI {} lancée", w.out.name);
             run.insert(w.out.id.clone(), start(w, mxl.clone()));
         }
     }
@@ -498,7 +498,7 @@ fn send(w: &Wanted, target: &super::handover::Target<Feed>, mxl: &Mxl, sender: &
                 reader = next.take();
                 (areader, kreader, audio_at) = (None, None, None);
                 sync = strata_mxl::FrameSync::new();
-                tracing::info!("NDI destination {}: switched to {}", w.out.name, hand.current().flow);
+                tracing::info!("destination NDI {} : passée sur {}", w.out.name, hand.current().flow);
             }
             if mxl.is_active(vid) {
                 if reader.as_ref().is_none_or(|r| mxl.stale(vid, r.stamp)) {

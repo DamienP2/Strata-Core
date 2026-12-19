@@ -84,7 +84,7 @@ fn output(prog: &str, args: &[&str]) -> Option<String> {
     match crate::cmd::run(prog, args, std::time::Duration::from_secs(5)) {
         Ok(d) => d.ok.then_some(d.stdout),
         Err(crate::cmd::Fail::Timeout) => {
-            tracing::warn!("{prog} did not answer in 5 s: stopped");
+            tracing::warn!("{prog} n'a pas répondu en 5 s : arrêté");
             None
         }
         Err(_) => None,
@@ -189,14 +189,14 @@ fn nvidia_smi() -> Result<SmiRows, String> {
     match &r {
         Ok(_) => {
             if f.take().is_some() {
-                tracing::info!("nvidia-smi answers again");
+                tracing::info!("nvidia-smi répond de nouveau");
             }
         }
         Err(why) => {
             let wait = f.as_ref().map_or(Duration::from_secs(10), |(_, _, w)| (*w * 2).min(Duration::from_secs(60)));
             // Une fois dans le journal (pas à chaque nouvel essai).
             if f.as_ref().is_none_or(|(w, _, _)| w != why) {
-                tracing::warn!("nvidia-smi: {why}");
+                tracing::warn!("nvidia-smi : {why}");
             }
             *f = Some((why.clone(), Instant::now(), wait));
         }

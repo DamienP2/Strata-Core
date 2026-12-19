@@ -880,7 +880,7 @@ fn fill(s: &AppState, a: &AlertSettings) -> (Vec<(Gauge, Level)>, Vec<Stopped>) 
             last.unwrap_or(now)
         };
         if last.is_none() {
-            tracing::warn!("{label}: {} full, the recordings stop", g.scope);
+            tracing::warn!("{label} : {} plein, les enregistrements s'arrêtent", g.scope);
         }
         still.insert(key, told);
         stopped.push((app.manifest.id.clone(), d.id.clone(), label, g.clone()));
@@ -922,8 +922,8 @@ fn tell_full(s: &AppState, app: &crate::apps::Installed, d: &strata_core::manife
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).http_status_as_error(false).build().into();
         match agent.post(&url).header("content-type", "application/json").send(body.to_string().as_bytes()) {
             Ok(r) if r.status().is_success() => {}
-            Ok(r) => tracing::warn!("{id}: {url} answered HTTP {}", r.status().as_u16()),
-            Err(e) => tracing::warn!("{id}: {url}: {e}"),
+            Ok(r) => tracing::warn!("{id} : {url} a répondu HTTP {}", r.status().as_u16()),
+            Err(e) => tracing::warn!("{id} : {url} : {e}"),
         }
     });
 }
@@ -1023,7 +1023,7 @@ pub fn start(s: &Shared) {
                     }
                     for (channel, r) in &results {
                         if let Some(e) = r {
-                            tracing::warn!("alert by {channel}: {e}");
+                            tracing::warn!("alerte par {channel} : {e}");
                         }
                     }
                     let mut recent = s2.alerts.recent.lock().unwrap_or_else(|e| e.into_inner());
@@ -1307,7 +1307,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut a
     a.check().map_err(bad)?;
     strata_core::files::write_json(&AlertSettings::path(&s.data_dir), &a, true).map_err(|e| bad(format!("cannot save the alerts: {e}")))?;
     s.alerts.settings.store(Arc::new(a.clone()));
-    tracing::info!("alert settings changed by {}", me.username);
+    tracing::info!("réglages des alertes changés par {}", me.username);
     Ok(Json(json!({ "settings": a.masked() })))
 }
 

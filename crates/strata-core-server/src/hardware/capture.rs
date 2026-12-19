@@ -279,7 +279,7 @@ impl Captures {
         // D'abord fermées (hors du verrou) : une entrée changée libère la carte avant d'être
         // rouverte.
         for r in stopped {
-            tracing::info!("no longer capturing SDI {} of card {}", r.wanted.connector, r.wanted.card);
+            tracing::info!("fin de la capture de SDI {} de la carte {}", r.wanted.connector, r.wanted.card);
             r.halt();
         }
         let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -288,7 +288,7 @@ impl Captures {
             if run.contains_key(&key) {
                 continue;
             }
-            tracing::info!("capturing SDI {} of card {}{}", w.connector, w.card, if w.device.is_none() { " (simulated)" } else { "" });
+            tracing::info!("capture de SDI {} de la carte {}{}", w.connector, w.card, if w.device.is_none() { " (simulée)" } else { "" });
             let mxl = self.mxl.lock().unwrap_or_else(|e| e.into_inner()).clone();
             run.insert(key, start(w, mxl));
         }
@@ -710,12 +710,12 @@ fn capture(writer: &mut Sink, device: u32, stop: &AtomicBool, status: &Mutex<Sta
                             let cause: String = why.chars().filter(|c| !c.is_ascii_digit()).collect();
                             let same = refused.as_deref().is_some_and(|r| r.chars().filter(|c| !c.is_ascii_digit()).eq(cause.chars()));
                             if !same {
-                                tracing::warn!("{card} · SDI: {why}");
+                                tracing::warn!("{card} · SDI : {why}");
                                 (refused_count, refused_said) = (0, Instant::now());
                             }
                             refused_count += 1;
                             if refused_said.elapsed() >= Duration::from_secs(60) {
-                                tracing::warn!("{card} · SDI: still not shared, {refused_count} picture(s) the last minute ({why})");
+                                tracing::warn!("{card} · SDI : toujours pas partagée, {refused_count} image(s) la dernière minute ({why})");
                                 (refused_count, refused_said) = (0, Instant::now());
                             }
                             refused = Some(why);

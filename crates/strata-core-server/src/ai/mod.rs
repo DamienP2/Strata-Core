@@ -242,8 +242,8 @@ pub fn notify(s: &AppState, app: &str, need_ids: &[String]) {
         for (p, body) in calls {
             match tell(port, &p, &body, Duration::from_secs(5)) {
                 Ok((c, _)) if (200..300).contains(&c) => {}
-                Ok((c, _)) => tracing::warn!("{id}: {p} answered HTTP {c}"),
-                Err(e) => tracing::warn!("{id}: {p}: {e}"),
+                Ok((c, _)) => tracing::warn!("{id} : {p} a répondu HTTP {c}"),
+                Err(e) => tracing::warn!("{id} : {p} : {e}"),
             }
         }
     });
@@ -458,7 +458,7 @@ async fn download(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
         }
     })
     .map_err(bad)?;
-    tracing::info!("AI model {}: download started by {}", m.id, me.username);
+    tracing::info!("modèle d'IA {} : téléchargement lancé par {}", m.id, me.username);
     s.revs.bump("ai");
     Ok(Json(json!({ "ok": true })))
 }
@@ -493,7 +493,7 @@ async fn delete(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
         Ok(())
     })
     .await??;
-    tracing::info!("AI model {} deleted by {}", id, me.username);
+    tracing::info!("modèle d'IA {} supprimé par {}", id, me.username);
     s.revs.bump("ai");
     Ok(Json(json!({ "ok": true })))
 }
@@ -536,7 +536,7 @@ async fn put_licence(
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("AI model {}: licence changed by {}", id, me.username);
+    tracing::info!("modèle d'IA {} : licence changée par {}", id, me.username);
     notify_model(&s, &id);
     s.revs.bump("ai");
     Ok(Json(json!({ "ok": true })))
@@ -575,7 +575,7 @@ async fn put_choice(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("AI: {} › {} uses {} ({})", b.app, b.need, b.model, me.username);
+    tracing::info!("IA : {} › {} utilise {} ({})", b.app, b.need, b.model, me.username);
     notify(&s, &b.app, std::slice::from_ref(&b.need));
     s.revs.bump("ai");
     Ok(Json(json!({ "ok": true })))
@@ -719,7 +719,7 @@ async fn add_provider(State(s): State<Shared>, CurrentUser(me): CurrentUser, Jso
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("AI: provider {} added by {}", p.name, me.username);
+    tracing::info!("IA : fournisseur {} ajouté par {}", p.name, me.username);
     s.revs.bump("ai");
     Ok(Json(p.public()))
 }
@@ -747,7 +747,7 @@ async fn patch_provider(
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("AI: provider {id} {} by {}", if b.on { "on" } else { "off" }, me.username);
+    tracing::info!("IA : fournisseur {id} {} par {}", if b.on { "activé" } else { "désactivé" }, me.username);
     tell_granted(&s, &set, &id);
     s.revs.bump("ai");
     Ok(Json(json!({ "ok": true })))
@@ -778,7 +778,7 @@ async fn remove_service(s: Shared, who: String, id: String, connector: bool) -> 
     .await?
     .map_err(|e| (StatusCode::NOT_FOUND, e))?;
     services::forget(&id);
-    tracing::info!("AI: service {id} removed by {who}");
+    tracing::info!("IA : service {id} retiré par {who}");
     tell_granted(&s, &before, &id);
     s.revs.bump("ai");
     Ok(Json(json!({ "ok": true })))
@@ -814,7 +814,7 @@ async fn add_connector(State(s): State<Shared>, CurrentUser(me): CurrentUser, Js
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("AI: MCP connector {} added by {}", c.name, me.username);
+    tracing::info!("IA : connecteur MCP {} ajouté par {}", c.name, me.username);
     s.revs.bump("ai");
     Ok(Json(c.public()))
 }
@@ -858,7 +858,7 @@ async fn put_access(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("AI: {} {} {} ({})", b.app, if b.on { "may use" } else { "may no longer use" }, b.service, me.username);
+    tracing::info!("IA : {} {} {} ({})", b.app, if b.on { "peut utiliser" } else { "ne peut plus utiliser" }, b.service, me.username);
     crate::appconf::notify(&s, &b.app);
     s.revs.bump("ai");
     Ok(Json(json!({ "ok": true })))

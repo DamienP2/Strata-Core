@@ -264,7 +264,7 @@ fn reap_leftovers() {
 #[cfg(unix)]
 fn restart(exe: &std::path::Path) -> anyhow::Result<()> {
     use std::os::unix::process::CommandExt;
-    tracing::info!("restarting");
+    tracing::info!("redémarrage");
     if std::env::var_os("INVOCATION_ID").is_some() {
         std::process::exit(strata_core_server::RESTART_EXIT);
     }

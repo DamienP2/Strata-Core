@@ -127,6 +127,6 @@ async fn put_guard(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(m
     g.max_memory = g.max_memory.clamp(30, 100);
     g.max_out_mbps = g.max_out_mbps.min(400_000);
     strata_core::files::write_json(&path_of(&s.data_dir), &g, false).map_err(|e| bad(format!("cannot save the guard: {e}")))?;
-    tracing::info!("resources' guard changed by {}", me.username);
+    tracing::info!("garde des ressources changée par {}", me.username);
     Ok(Json(status(&s)))
 }

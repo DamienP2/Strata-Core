@@ -167,7 +167,7 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
     let program = if Path::new(&run.command).is_absolute() { PathBuf::from(&run.command) } else { a.dir.join(&run.command) };
     let data = data_dir.join("app-data").join(&m.id);
     if let Err(e) = std::fs::create_dir_all(&data) {
-        tracing::warn!("cannot create {}: {e}", data.display());
+        tracing::warn!("impossible de créer {} : {e}", data.display());
     }
     let env = [
         ("STRATA_APP_ID", m.id.clone()),
@@ -339,7 +339,7 @@ async fn update(
     }
     let s2 = s.clone();
     let app = blocking(move || s2.apps.set_active(&id, on)).await?.map_err(not_found)?;
-    tracing::info!("{} {} by {}", app.manifest.id, if on { "activated" } else { "deactivated" }, me.username);
+    tracing::info!("{} {} par {}", app.manifest.id, if on { "activé" } else { "désactivé" }, me.username);
     reconcile(&s).await;
     Ok(Json(app_json(&s, &app, &s.config.load(), host(&headers)).await))
 }
@@ -353,7 +353,7 @@ async fn restart(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
     }
     let cfg = s.config.load();
     let launch = launch_of(&app, &s.data_dir, &cfg, s.core_port()).ok_or_else(|| bad(format!("{} is started apart from the Core", app.manifest.name)))?;
-    tracing::info!("{} restarted by {}", app.manifest.id, me.username);
+    tracing::info!("{} relancé par {}", app.manifest.id, me.username);
     s.supervisor.restart(&id, launch).await;
     s.revs.app_restarted(&id);
     Ok(Json(app_json(&s, &app, &cfg, host(&headers)).await))

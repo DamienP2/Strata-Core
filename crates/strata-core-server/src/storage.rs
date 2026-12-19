@@ -977,7 +977,7 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut 
     let mut all = load(&s.data_dir);
     all.push(t.clone());
     save(&s.data_dir, &all).map_err(bad)?;
-    tracing::info!("{} adds the storage server {} ({})", me.username, t.name, t.address());
+    tracing::info!("{} ajoute le serveur de stockage {} ({})", me.username, t.name, t.address());
     if t.mounts() {
         crate::mounts::sync_later(&s);
     }

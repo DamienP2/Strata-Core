@@ -234,7 +234,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
         cfg.check().map_err(bad)?;
         crate::loadtest::plan::check_core(&s2, None, Some(&cfg), &[])?;
         cfg.save(&s2.data_dir).map_err(bad)?;
-        tracing::info!("network streams set by {}", me.username);
+        tracing::info!("flux réseau réglés par {}", me.username);
         super::reconcile(&s2);
         Ok(Json(view(&s2, &cfg)))
     })
@@ -676,7 +676,7 @@ async fn dest_start(
             }
             let v = set_hw_destination(&s2, &id, &source, alpha).map_err(bad)?;
             crate::hardware::reconcile_inputs(&s2);
-            tracing::info!("{app}: {source} sent to {id}");
+            tracing::info!("{app} : {source} envoyée vers {id}");
             return Ok(Json(v));
         }
         let _w = super::write_lock();
@@ -695,7 +695,7 @@ async fn dest_start(
         crate::loadtest::plan::check_core(&s2, None, Some(&cfg), &[])?;
         cfg.save(&s2.data_dir).map_err(bad)?;
         super::reconcile(&s2);
-        tracing::info!("{app}: {source} sent to the destination {id}");
+        tracing::info!("{app} : {source} envoyée vers la destination {id}");
         let o = cfg.outputs.iter().find(|x| x.id == id).cloned().unwrap_or_default();
         Ok(Json(dest_view(&s2, &o)))
     })
@@ -715,7 +715,7 @@ async fn dest_stop(
         if crate::appconf::is_hw(&id) {
             let v = set_hw_destination(&s2, &id, "", "").map_err(bad)?;
             crate::hardware::reconcile_inputs(&s2);
-            tracing::info!("{app}: {id} given back");
+            tracing::info!("{app} : {id} rendue");
             return Ok(Json(v));
         }
         let _w = super::write_lock();
@@ -731,7 +731,7 @@ async fn dest_stop(
         }
         cfg.save(&s2.data_dir).map_err(bad)?;
         super::reconcile(&s2);
-        tracing::info!("{app}: the destination {id} stopped");
+        tracing::info!("{app} : la destination {id} arrêtée");
         let o = cfg.outputs.iter().find(|x| x.id == id).cloned().unwrap_or_default();
         Ok(Json(dest_view(&s2, &o)))
     })

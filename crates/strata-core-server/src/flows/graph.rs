@@ -617,7 +617,7 @@ async fn post_link(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b
     let s2 = s.clone();
     let (to, from) = (b.to.clone(), b.from.clone());
     let previous = blocking(move || link(&s2, &who, &b)).await??;
-    tracing::info!("routing: {from:?} → {to} (was {previous:?}, set by {})", me.username);
+    tracing::info!("routage : {from:?} → {to} (avant {previous:?}, par {})", me.username);
     Ok(Json(json!({ "ok": true, "previous": { "to": to, "from": previous } })))
 }
 
@@ -665,7 +665,7 @@ async fn put_pin(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b):
     let node = b.node.clone();
     let on = b.keep_active;
     let was = blocking(move || pin(&s2, &b, &user)).await??;
-    tracing::info!("routing: {node} {} (set by {})", if on { "pinned" } else { "unpinned" }, me.username);
+    tracing::info!("routage : {node} {} (par {})", if on { "épinglé" } else { "désépinglé" }, me.username);
     Ok(Json(json!({ "ok": true, "previous": { "node": node, "keepActive": was } })))
 }
 

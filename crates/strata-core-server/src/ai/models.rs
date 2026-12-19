@@ -266,9 +266,9 @@ pub fn start(data_dir: &Path, m: &'static Model, src: Box<dyn Fetch + Send>, don
             }
         });
         match &r {
-            Ok(()) => tracing::info!("AI model {} downloaded", m.id),
-            Err(e) if e == CANCELLED => tracing::info!("AI model {}: download cancelled", m.id),
-            Err(e) => tracing::warn!("AI model {} not downloaded: {e}", m.id),
+            Ok(()) => tracing::info!("modèle d'IA {} téléchargé", m.id),
+            Err(e) if e == CANCELLED => tracing::info!("modèle d'IA {} : téléchargement annulé", m.id),
+            Err(e) => tracing::warn!("modèle d'IA {} non téléchargé : {e}", m.id),
         }
         if let Some(j) = jobs().as_mut().and_then(|x| x.get_mut(&id)) {
             j.running = false;

@@ -614,7 +614,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
                 {
                     let mut st = stats.lock().unwrap_or_else(|e| e.into_inner());
                     if st.error.as_deref() != Some(e.as_str()) {
-                        tracing::info!("network input {name}: SRT: {e}");
+                        tracing::info!("entrée réseau {name} : SRT : {e}");
                     }
                     st.error = Some(e);
                     st.state = "connecting";
@@ -638,7 +638,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
             st.connected_since = Some(now_ms());
             st.stream_id = get_str(lib, s, SRTO_STREAMID);
             st.peer_version = get_int(lib, s, SRTO_PEERVERSION).filter(|v| *v > 0).map(|v| format!("{}.{}.{}", v >> 16, (v >> 8) & 0xFF, v & 0xFF));
-            tracing::info!("network input {name}: SRT connected ({})", st.peer.clone().unwrap_or_default());
+            tracing::info!("entrée réseau {name} : SRT connecté ({})", st.peer.clone().unwrap_or_default());
         }
         // La première lecture compte depuis la connexion, les suivantes depuis la précédente.
         let mut perf = PerfMon([0; 2048]);
@@ -660,7 +660,7 @@ fn run(lib: &'static Lib, p: &Params, port: u16, stop: &AtomicBool, stats: &Mute
                 let state = unsafe { (lib.state)(s) };
                 if state != SRTS_CONNECTED {
                     let e = error_text(lib);
-                    tracing::info!("network input {name}: SRT connection lost ({e})");
+                    tracing::info!("entrée réseau {name} : connexion SRT perdue ({e})");
                     stats.lock().unwrap_or_else(|e| e.into_inner()).error = Some(format!("connection lost ({e})"));
                     break;
                 }

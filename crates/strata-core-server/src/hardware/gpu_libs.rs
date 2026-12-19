@@ -202,9 +202,9 @@ pub fn start(s: &Shared) -> Result<(), String> {
             j.total = total;
         });
         match &r {
-            Ok(i) => tracing::info!("GPU acceleration installed: ONNX Runtime {}, CUDA {}, cuDNN {} ({} bytes)", i.onnxruntime, i.cuda, i.cudnn, i.bytes),
-            Err(e) if e == CANCELLED => tracing::info!("GPU acceleration: installation cancelled"),
-            Err(e) => tracing::warn!("GPU acceleration not installed: {e}"),
+            Ok(i) => tracing::info!("accélération GPU installée : ONNX Runtime {}, CUDA {}, cuDNN {} ({} octets)", i.onnxruntime, i.cuda, i.cudnn, i.bytes),
+            Err(e) if e == CANCELLED => tracing::info!("accélération GPU : installation annulée"),
+            Err(e) => tracing::warn!("accélération GPU non installée : {e}"),
         }
         if let Some(s) = weak.upgrade() {
             if r.is_ok() {
@@ -308,7 +308,12 @@ pub async fn act(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b):
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("GPU acceleration: {} {} by {}", b.action, if trt { "TensorRT" } else { "ONNX Runtime" }, me.username);
+    let action = match b.action.as_str() {
+        "install" => "installation de",
+        "cancel" => "annulation de",
+        _ => "retrait de",
+    };
+    tracing::info!("accélération GPU : {} {} par {}", action, if trt { "TensorRT" } else { "ONNX Runtime" }, me.username);
     s.revs.bump("ai");
     Ok(Json(view(&s.data_dir)))
 }

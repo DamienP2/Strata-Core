@@ -151,8 +151,8 @@ async fn send(
         set(&job, |j| j.name = name.clone());
         let result = t.put(&file, &dir, &name).await;
         match &result {
-            Ok(()) => tracing::info!("{app}: {} sent to {}", name, target.name),
-            Err(e) => tracing::warn!("{app}: {} not sent to {}: {e}", name, target.name),
+            Ok(()) => tracing::info!("{app} : {} envoyé à {}", name, target.name),
+            Err(e) => tracing::warn!("{app} : {} non envoyé à {} : {e}", name, target.name),
         }
         set(&job, |j| {
             j.state = if result.is_ok() { "done" } else { "error" };
