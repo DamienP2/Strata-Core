@@ -45,7 +45,7 @@ Le Core tourne dans une machine virtuelle, à ces conditions :
 | **Mémoire** | 16 Go au moins pour du ST 2110 (8 Go sinon), **sans ballooning** (Proxmox : *Ballooning Device* décoché) | Les hugepages réservées par le Core ne doivent pas être reprises par l'hôte |
 | **Disque** | 40 Go, VirtIO SCSI | Le Core, les applis, les journaux, les sauvegardes |
 | **Réseau de gestion** | Une carte VirtIO, ponts de l'hôte | Le cockpit, SSH, les mises à jour |
-| **ST 2110 (Intel E810)** | La carte passée à la VM en **PCI passthrough** (Proxmox : *Hardware › Add › PCI Device*, « All Functions », « PCI-Express »), IOMMU actif sur l'hôte (`intel_iommu=on iommu=pt`) **et** dans la VM pour DPDK ; machine `q35` | Une carte réseau virtuelle (VirtIO) ne tient pas le débit ni le cadencement ST 2110 ; DPDK et AF_XDP veulent la vraie carte |
+| **ST 2110 (Intel E810)** | La carte passée à la VM en **PCI passthrough** (Proxmox : *Hardware › Add › PCI Device*, « All Functions », « PCI-Express »), machine `q35`. Pour DPDK, en plus : **vIOMMU** dans la VM, voir [DPDK dans une VM Proxmox](#dpdk-dans-une-vm-proxmox) | Une carte réseau virtuelle (VirtIO) ne tient pas le débit ni le cadencement ST 2110 ; DPDK et AF_XDP veulent la vraie carte |
 | **PTP** | Le port PTP passé en passthrough comme la E810 (horloge matérielle) | Une carte virtuelle n'a pas d'horloge PTP matérielle : l'heure serait trop imprécise pour le ST 2110 |
 | **Cartes DeckLink** | Passées en **PCI passthrough** (PCI-Express, « All Functions ») ; le pilote Desktop Video s'installe dans la VM | Le pilote Blackmagic parle directement à la carte |
 | **GPU** | En passthrough s'il encode ou décode (NVENC, VA-API) | Un GPU virtuel n'a pas les encodeurs matériels |
@@ -66,7 +66,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `/opt/strata/bin/strata-core` | le Core (au compte du service : il se met à jour lui-même) ; `strata-core` dans le PATH |
 | `/var/lib/strata-core` | ses données |
 | `strata-core.service` | le service, sous le compte `strata` (groupes `video` et `render` : cartes et GPU), port 80 (et 443, 161, 10540-10541) |
-| `strata-ptp4l.service` | ptp4l, démarré seulement si le PTP est réglé (Flux › 2110 › Réglages) et tenu par le noyau (pas en DPDK sur un port média : MTL le tient) |
+| `strata-ptp4l.service` | ptp4l, démarré seulement si le PTP est réglé (Système › Synchro) et tenu par le noyau (pas en DPDK sur un port média : MTL le tient) |
 | `strata-phc2sys.service` | phc2sys, démarré avec ptp4l : donne l'heure PTP à chrony une fois ptp4l synchronisé (carte avec horloge matérielle) |
 | `/etc/strata/`, `/etc/chrony/conf.d/strata.conf` | ce que le Core écrit pour l'heure |
 | `/etc/chrony/strata-main.conf` | le fichier principal de chrony de Strata, sans les serveurs NTP d'Ubuntu (lu avec `-f`, ajouté à `DAEMON_OPTS` dans `/etc/default/chrony`) : l'heure vient du PTP ou du NTP, jamais des deux |
@@ -142,10 +142,11 @@ l'état passe en échec, et l'installateur se relance avec la même archive (`--
 
 ## ST 2110 avec une Intel E810
 
-*Réglages › Flux › 2110 › Réglages* : les rôles des ports (ST 2110 rouge, bleu, PTP), puis « Flux
-reçus et envoyés par le Core » :
+*Système › Réseau* : le rôle de chaque port (ST 2110 A, ST 2110 B, PTP) et son adresse, puis le
+mode « Flux reçus et envoyés par le Core » :
 
-- **Noyau** : rien à préparer. Pour quelques flux HD.
+- **Noyau** : rien à préparer. Le Core demande à MTL un fil d'envoi par flux vidéo HD. Pour
+  quelques flux HD.
 - **AF_XDP** : rien à préparer non plus, bien plus rapide ; le port reste au noyau (son adresse
   aussi). Le Core démarre le service `strata-mtl-manager` (MTL Manager, installé avec lui) avant
   d'ouvrir MTL. À vérifier : `systemctl status strata-mtl-manager` (actif) et
@@ -153,10 +154,16 @@ reçus et envoyés par le Core » :
   (paquet `xdp-tools`) montre `mtl_dp_filter` et `xsk_def_prog` sur les ports média. Un serveur
   installé avant ce service le reçoit à la mise à jour suivante du Core ; changer de mode demande
   de redémarrer le Core.
-- **DPDK** : le plus rapide (UHD, nombreux flux). Les ports média quittent le noyau : leur adresse
-  est reprise dans la page (celle que Linux leur donnait, à vérifier avant d'enregistrer). Il faut l'IOMMU : ajoutez `intel_iommu=on iommu=pt` à
-  `GRUB_CMDLINE_LINUX` dans `/etc/default/grub`, puis `sudo update-grub` et redémarrez. Le port qui
-  porte la route par défaut (l'administration) n'est jamais passé en DPDK.
+- **DPDK** : le plus rapide (UHD, nombreux flux), cadencement fait par la carte. Le port média
+  quitte le noyau (`ip link` ne le montre plus, il est tenu par `vfio-pci`) : c'est le Core qui
+  porte son adresse. **Chaque port média en DPDK doit avoir une adresse fixe** (`adresse/masque`)
+  dans *Système › Réseau* ; sans elle, MTL ne s'ouvre pas et la page le dit. Il faut l'IOMMU :
+  - **serveur physique** : `intel_iommu=on iommu=pt` dans `GRUB_CMDLINE_LINUX`
+    (`/etc/default/grub`), puis `sudo update-grub` et redémarrage ;
+  - **VM** : voir [DPDK dans une VM Proxmox](#dpdk-dans-une-vm-proxmox) (là, **pas** de
+    `iommu=pt`).
+
+  Le port qui porte la route par défaut (l'administration) n'est jamais passé en DPDK.
 
 Le Core réserve lui-même les hugepages (2 Go, plus 512 Mo par flux HD et 2 Go par flux UHD, au
 plus la moitié de la mémoire) et les rend quand on repasse à « Non ». Si la mémoire est trop
@@ -169,8 +176,9 @@ et phc2sys sont arrêtés. L'heure du serveur suit toujours chrony : le Core lui
 (en UTC) par la mémoire partagée 2 (`refclock SHM 2 perm 0666 … refid PTP`), une fois le PTP calé.
 MTL suit le premier grandmaster qu'il entend, quel que soit son domaine : sur un réseau à plusieurs
 domaines, donnez au port PTP un VLAN où n'est que le bon. Le PTP sur une autre carte (que le noyau
-voit) reste tenu par ptp4l. En Noyau et AF_XDP, rien ne change : ptp4l et phc2sys. Le suivi en direct
-(écart, délai), l'état et les réglages du PTP sont dans la même page.
+voit) reste tenu par ptp4l. En Noyau et AF_XDP, rien ne change : ptp4l et phc2sys. En DPDK, MTL s'ouvre au
+démarrage du Core même sans flux, pour tenir le PTP. Le suivi en direct (écart, délai), l'état et
+les réglages du PTP sont dans *Système › Synchro*.
 
 La carte **Charge des ports média** (même page) suit chaque port en direct : débit reçu et envoyé
 mesuré (compteurs du noyau, ou de MTL en DPDK), ce que demandent les flux réglés, la vitesse du
@@ -178,9 +186,71 @@ lien, et combien de flux de chaque format y tiennent encore (marge de 10 % ; en 
 plus chargé décide). Une alerte part si un port dépasse 90 %, si son lien tombe, ou si les flux
 réglés demandent plus que le lien.
 
+### DPDK dans une VM Proxmox
+
+À faire hors antenne : la VM est arrêtée. Testé sur Proxmox VE avec noyau 6.8 et 7.0.
+
+**Hôte.** L'IOMMU y est actif par défaut sur les noyaux Proxmox récents : `dmesg | grep "DMAR: DRHD"`
+doit afficher des lignes, et `ls /sys/kernel/iommu_groups | wc -l` un nombre > 0. Sinon, ajoutez
+`intel_iommu=on` à la ligne de démarrage de l'hôte.
+
+**VM (interface de Proxmox › VM › Hardware).**
+
+| Ligne | Réglage |
+| --- | --- |
+| **PCI Device** (la E810) | *Edit* : « All Functions » ; en *Advanced*, « PCI-Express » |
+| **Machine** | *Advanced* : Type `q35`, **vIOMMU : Intel (AMD Compatible)** (`qm set <id> --machine q35,viommu=intel`) |
+| **Processors** | Type `host` |
+| **Memory** | *Ballooning Device* décoché |
+
+Puis **Shutdown**, attendre l'arrêt, **Start** (un redémarrage depuis la VM ne suffit pas).
+**Attendez 2 à 3 minutes avant d'ouvrir la console** : avec une carte en passthrough, QEMU fige
+toute la mémoire de la VM au démarrage, et la console ouverte trop tôt échoue (« qmp command
+'set_password' failed … timeout »). `qm status <id> --verbose | grep -E "qmpstatus|uptime"` montre
+quand la VM tourne.
+
+**Dans la VM.**
+
+1. Ligne de démarrage : `intel_iommu=on` **sans** `iommu=pt`. Avec le vIOMMU, `iommu=pt` empêche le
+   pilote de la carte de démarrer (`ice_init_hw failed: -5`, la carte disparaît de `ip link`).
+   ```bash
+   grep -E "GRUB_CMDLINE_LINUX(_DEFAULT)?=" /etc/default/grub   # pas de iommu=pt
+   sudo update-grub && sudo reboot
+   ```
+2. Vérifier :
+   ```bash
+   ls /sys/kernel/iommu_groups | wc -l      # > 0
+   sudo dmesg | grep "DMAR: DRHD"           # au moins une ligne
+   sudo dmesg | grep -w ice | tail -3       # pas de « failed »
+   ip -br link
+   ```
+3. **Les cartes changent de nom** avec le vIOMMU (elles changent d'adresse PCI), par exemple
+   `ens18` → `enp6s18` (gestion) et `ens16f0np0` → `enp1s0f0np0` (média). Remplacez l'ancien nom
+   par le nouveau dans :
+   - `/etc/netplan/*.yaml` (gestion), puis `sudo netplan apply` ;
+   - `/etc/strata/network.json` et `/var/lib/strata-core/hardware.json` ;
+   - `/etc/systemd/network/05-strata-<ancien nom>.network` (contenu **et** nom du fichier), puis
+     `sudo systemctl restart systemd-networkd`.
+
+   Puis `sudo systemctl restart strata-core`.
+4. Dans le Core, *Système › Réseau* : mode **DPDK**, adresse du port média renseignée,
+   **Enregistrer**, puis redémarrer le Core.
+5. Contrôle :
+   ```bash
+   lspci -k -s <adresse PCI du port> | grep "driver in use"    # vfio-pci
+   journalctl -u strata-core -b --no-pager | grep -E "MTL sur|MTL tient le PTP|MTL pas" | tail
+   chronyc sources | grep PTP
+   ```
+   Le journal doit dire « MTL sur dpdk:… » et, si le port PTP est le port média, « MTL tient le PTP
+   sur le port média ». « MTL pas … » donne la raison d'un échec (adresse manquante, hugepages…).
+
+**Retour en arrière.** *Système › Réseau* : mode **Noyau**, Enregistrer, redémarrer le Core. Dans
+Proxmox, *Machine* : vIOMMU « None », Shutdown puis Start ; les cartes reprennent leurs anciens noms
+(refaire l'étape 3 dans l'autre sens).
+
 ## NMOS (Bitfocus Buttons, sans registre)
 
-*Réglages › Flux › 2110 › Réglages*, carte **NMOS** : le Core s'annonce en mDNS
+*Système › Réseau*, carte **NMOS** : le Core s'annonce en mDNS
 (`_nmos-node._tcp`, IS-04 en pair-à-pair) sur l'interface de gestion (ou celle choisie), et
 répond sur le port 3212 (IS-04 Node API v1.2/v1.3, IS-05 Connection API v1.1). Le contrôleur doit
 être sur le même réseau (mDNS ne traverse pas les routeurs).

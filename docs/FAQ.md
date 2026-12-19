@@ -5,7 +5,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 
 - [Cartes DeckLink](#cartes-decklink)
   - [Quelles cartes sont prises en charge ?](#quelles-cartes-sont-prises-en-charge-)
-  - [Ma carte n'apparaît pas dans Flux › SDI › Réglages](#ma-carte-napparaît-pas-dans-flux--sdi--réglages)
+  - [Ma carte n'apparaît pas dans Système › Cartes vidéo](#ma-carte-napparaît-pas-dans-système--cartes-vidéo)
   - [Firmware à mettre à jour (PLEASE_UPDATE)](#firmware-à-mettre-à-jour-please_update)
   - [Le pilote est installé mais le Core ne voit rien](#le-pilote-est-installé-mais-le-core-ne-voit-rien)
   - [Le module blackmagic_io ne se charge pas](#le-module-blackmagic_io-ne-se-charge-pas)
@@ -16,6 +16,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 - [ST 2110 : l'image envoyée saute sur le récepteur](#st-2110--limage-envoyée-saute-sur-le-récepteur)
   - [Combien de flux reçus tient une carte ?](#combien-de-flux-reçus-tient-une-carte-)
 - [Machine virtuelle : AVX2 absent](#machine-virtuelle--avx2-absent)
+- [DPDK dans une VM](#dpdk-dans-une-vm)
 - [Plugins : dépôt GitHub privé](#plugins--dépôt-github-privé)
 - [Probe : erreurs TR 101 290 sur un flux UDP](#probe--erreurs-tr-101-290-sur-un-flux-udp)
 - [SRT : lire l'état du lien](#srt--lire-létat-du-lien)
@@ -26,7 +27,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 ### Quelles cartes sont prises en charge ?
 
 Toutes les DeckLink que le pilote Blackmagic Desktop Video voit : le Core passe par la bibliothèque
-de Blackmagic (SDK 12), il ne parle pas à la carte lui-même. Pour huit modèles, Flux › SDI › Réglages
+de Blackmagic (SDK 12), il ne parle pas à la carte lui-même. Pour huit modèles, Système › Cartes vidéo
 dessine la plaque arrière avec ses vrais connecteurs : DeckLink Quad 2, 8K Pro, Duo 2, SDI 4K, Mini
 Monitor, Mini Monitor 4K, Mini Recorder et Mini Recorder 4K. Les autres s'affichent avec une plaque
 générique, un connecteur par entrée ou sortie que le pilote annonce, et fonctionnent de la même
@@ -35,9 +36,9 @@ façon.
 En capture, le Core prend les formats jusqu'à l'UHD 2160p. Le DCI 4K et le 8K ne sont pas pris en
 charge, même sur une 8K Pro.
 
-### Ma carte n'apparaît pas dans Flux › SDI › Réglages
+### Ma carte n'apparaît pas dans Système › Cartes vidéo
 
-Flux › SDI › Réglages (un onglet en bas par carte, avec sa référence et le bilan des REF) fait le diagnostic toute seule : quand une carte est là mais invisible, un encadré
+Système › Cartes vidéo (un onglet en bas par carte, avec sa référence et le bilan des REF) fait le diagnostic toute seule : quand une carte est là mais invisible, un encadré
 dit pourquoi et donne les commandes. Les causes, dans l'ordre où le Core les cherche :
 
 | Ce que le Core voit | Cause | Voir |
@@ -236,7 +237,7 @@ CMAX), passez la capture dans EBU LIST.
 Chaque patte d'un flux prend une file de la carte réseau : un flux reçu complet (vidéo, deux sons,
 ANC) en 2022-7 prend 4 files par port. En DPDK, MTL ouvre ses files au démarrage, selon les flux
 réglés (jusqu'à 64 par port, moins si la carte en a moins) ; en AF_XDP, autant que la carte a de
-canaux (`ethtool -l <port>`). *Flux › 2110 › Réglages* montre, par port, les files prises et ouvertes et
+canaux (`ethtool -l <port>`). *Système › Réseau* montre, par port, les files prises et ouvertes et
 combien de flux complets tiennent encore. Un flux ajouté au-delà le dit (redémarrer le Core pour
 ouvrir plus de files) ; si c'est la carte qui n'en donne pas plus, la page le dit aussi.
 
@@ -263,6 +264,19 @@ Avec le type de processeur par défaut de Proxmox (« kvm64 »), la VM ne voit n
 MXL, MTL et les conversions d'images en ont besoin pour aller vite. Mettez le type **`host`**
 (*Hardware › Processors › Type*, ou `qm set <id> --cpu host`), puis arrêtez complètement la VM et
 redémarrez-la. `grep -o -w 'avx2\|avx512f' /proc/cpuinfo | sort -u` doit les montrer.
+
+## DPDK dans une VM
+
+La procédure complète est dans [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une-vm-proxmox).
+
+| Symptôme | Cause | Que faire |
+| --- | --- | --- |
+| Console Proxmox : « qmp command 'set_password' failed … timeout » | QEMU fige la mémoire de la VM au démarrage (passthrough) | Attendre 2 à 3 minutes après Start |
+| `ls /sys/kernel/iommu_groups` donne 0 dans la VM | Pas de vIOMMU | *Machine* : vIOMMU « Intel », puis Shutdown et Start |
+| `ice_init_hw failed: -5`, la E810 absente de `ip link` | `iommu=pt` dans la VM avec le vIOMMU | Retirer `iommu=pt` (garder `intel_iommu=on`), `update-grub`, redémarrer |
+| Plus de SSH, port média absent après le vIOMMU | Les cartes ont changé de nom | Mettre les nouveaux noms dans netplan, `/etc/strata/network.json`, `hardware.json` et le fichier `05-strata-*.network` |
+| Aucune image 2110, journal : « MTL pas ouvert : adresse du port média … manquante » | Port média en DPDK sans adresse | *Système › Réseau* : adresse `adresse/masque` du port, Enregistrer, redémarrer le Core |
+| « port média … introuvable », ou pas de ligne « MTL sur dpdk » | Le port n'est pas tenu par `vfio-pci`, nom changé, ou hugepages manquantes | `lspci -k -s <pci>` ; `grep Huge /proc/meminfo` ; `cat /run/strata-media.json` |
 
 ## Plugins : dépôt GitHub privé
 
