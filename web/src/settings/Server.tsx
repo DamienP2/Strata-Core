@@ -153,7 +153,7 @@ function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { a
       }}
     >
       <Download size={13} />
-      {t('Install')}
+      {t('Update')}
     </button>
   );
   const row = (key: string, tone: string | null, logo: ReactNode, name: string, version: string, st: ReactNode, act: ReactNode, to: string) => (
@@ -183,7 +183,7 @@ function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { a
           {all.n > 0 && (
             <button type="button" className="st-btn small primary" onClick={() => void all.updateAll()}>
               <Download size={13} />
-              {t('Update all')} <span className="core-hero-n">{all.n}</span>
+              {t('Update')}
             </button>
           )}
         </>

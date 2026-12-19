@@ -21,7 +21,7 @@ import { useHardware } from './hardware/common';
 import { switchHw } from './hardware/store';
 import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
-import { FlowState, publishGraph } from './flowState';
+import { FlowState, publishGraph, stateWord } from './flowState';
 import { cleanStreams } from '../changes/kinds';
 import { IN_FILTERS, OUT_FILTERS, filterOfKind, listPath, targetOf, thumbOf, type FlowFilterId, type Side, type ThumbLogo } from './nav';
 import { indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode } from './routing/model';
@@ -347,7 +347,7 @@ function DestSw({ d, reload }: { d: DestNode; reload: () => void }) {
     setOver(null);
     setBusy(false);
   };
-  return <Switch checked={on} disabled={busy} onChange={(v) => void set(v)} title={on ? t('On air') : t('Cut')} />;
+  return <Switch checked={on} disabled={busy} onChange={(v) => void set(v)} title={stateWord(d.state)} />;
 }
 
 /** Allume ou arrête une sortie : le matériel (2110, SDI, NDI) ou les flux réseau (IP). */

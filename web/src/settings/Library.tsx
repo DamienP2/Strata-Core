@@ -42,6 +42,8 @@ export interface RunInfo {
   /** Secondes Unix. */
   since: number;
   exit?: string;
+  /** Ce que montrent la Bibliothèque, la Vue d'ensemble et le Routage : un seul calcul, au serveur. */
+  service: 'inactive' | 'running' | 'starting' | 'restarting' | 'silent';
 }
 
 interface LogLine {
@@ -75,10 +77,7 @@ export function ActiveSwitch({ app: a, setActive }: { app: AppInfo; setActive: (
 }
 
 export function serviceTone(a: AppInfo): 'ok' | 'warn' | 'bad' | null {
-  if (!a.active) return null;
-  if (a.run.answers) return 'ok';
-  if (a.run.managed && a.run.state === 'starting') return 'warn';
-  return 'bad';
+  return { inactive: null, running: 'ok' as const, starting: 'warn' as const, restarting: 'bad' as const, silent: 'bad' as const }[a.run.service] ?? null;
 }
 
 /** Les applis du serveur, relues à la demande ; partagées par la liste de gauche et les pages. */
@@ -153,12 +152,7 @@ export const open = (a: AppInfo) => openAppTab(a.url, `${a.id}@local`);
 
 /** Ce que fait son service, en quelques mots. */
 function serviceText(a: AppInfo): string {
-  const r = a.run;
-  if (!a.active) return t('Stopped');
-  if (r.answers) return t('Running');
-  if (r.managed && r.state === 'starting') return t('Starting');
-  if (r.managed && r.state === 'crashed') return t('Stopped by itself, restarting');
-  return t('Does not answer');
+  return { inactive: t('Disabled'), running: t('Running'), starting: t('Starting'), restarting: t('Stopped by itself, restarting'), silent: t('Does not answer') }[a.run.service] ?? t('Does not answer');
 }
 
 /** Ce que fait son service, en une pastille. */

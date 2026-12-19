@@ -187,8 +187,9 @@ function Ago({ at }: { at: number }) {
   return <>{s < 60 ? t('{n} s ago', { n: s }) : timeAgo(at * 1000)}</>;
 }
 
-/** Le nombre de mises à jour du Core qui attendent (0 ou 1) : celles des applis sont dans la Bibliothèque. */
-export const coreUpdateCount = (u: Pick<UpdatesInfo, 'checked' | 'system'>) => (u.checked.core?.newer ? 1 : 0) + (u.system ?? 0);
+/** Le nombre de mises à jour qui attendent, le seul que montrent les pages : le Core, les plugins
+ * et le système (compté par le serveur). */
+export const updateCount = (u: Pick<UpdatesInfo, 'count'>) => u.count ?? 0;
 
 /** Met le Core à jour (après confirmation) ; il redémarre à la fin, la page suit. */
 export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo | null> {
@@ -215,7 +216,7 @@ export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo
 export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; reloadApps?: () => Promise<void>; onCount: (n: number) => void }) {
   const { info, setInfo, reload } = useUpdates();
   // Le compteur du menu suit chaque recherche.
-  const count = info ? coreUpdateCount(info) : 0;
+  const count = info ? updateCount(info) : 0;
   useEffect(() => onCount(count), [count, onCount]);
   const [asked, setAsked] = useState(false);
   const [restarting, setRestarting] = useState(false);
@@ -467,7 +468,7 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
                           ) : (
                             x?.newer && (
                               <button type="button" className="st-btn small" onClick={() => void updateApp(a).then(() => reloadApps?.())}>
-                                {t('Install')}
+                                {t('Update')}
                               </button>
                             )
                           )}

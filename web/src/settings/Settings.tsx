@@ -17,7 +17,7 @@ import { Directory } from './Directory';
 import { Groups } from './Groups';
 import { Users } from './Users';
 import { Addresses, Https, Overview } from './Server';
-import { Updates, coreUpdateCount, type UpdatesInfo } from './Updates';
+import { Updates, updateCount, type UpdatesInfo } from './Updates';
 import { Backups } from './Backups';
 import { StoragePage } from './Disks';
 import { StorageServersPage } from './Storage';
@@ -65,7 +65,7 @@ export function Settings({ path }: { path: string }) {
   const counts = useRevs(['updates', 'alerts']);
   useEffect(() => {
     api<UpdatesInfo>('GET', '/api/updates')
-      .then((u) => setPending(coreUpdateCount(u)))
+      .then((u) => setPending(updateCount(u)))
       .catch(() => {});
     api<{ active: unknown[] }>('GET', '/api/health/alerts')
       .then((a) => setProblems(a.active.length))
@@ -170,7 +170,7 @@ export function Settings({ path }: { path: string }) {
         {page1(ToggleRight, t('Features'), '/reglages/fonctions', path === 'fonctions')}
         {page1(BrainCircuit, t('AI'), '/reglages/ia', path === 'ia')}
         {page1(Gauge, t('Capacities'), '/reglages/tests', path === 'tests')}
-        {page1(CloudDownload, t('Updates'), '/reglages/mises-a-jour', path === 'mises-a-jour', { count: pending + pluginUpdates, pending: P('mises-a-jour') })}
+        {page1(CloudDownload, t('Updates'), '/reglages/mises-a-jour', path === 'mises-a-jour', { count: pending, pending: P('mises-a-jour') })}
         {page1(Archive, t('Backups'), '/reglages/sauvegardes', path === 'sauvegardes', { pending: P('sauvegardes') })}
         {page1(ServersIcon, t('Cluster'), '/reglages/serveurs', path === 'serveurs')}
       </div>

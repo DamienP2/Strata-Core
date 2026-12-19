@@ -11,7 +11,7 @@
 // sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Spline, Undo2, Unlink, X } from 'lucide-react';
-import { Empty, IconButton, Tabs, confirmDialog, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
+import { Empty, IconButton, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
 import { useResource } from '../../resource';
@@ -30,8 +30,9 @@ const EMPTY: Graph = { nodes: [], links: [] };
 const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
 const DOT: Record<St, string> = { active: 'st-dot ok', standby: 'st-dot rt-idle', warming: 'st-dot rt-warm', fault: 'st-dot bad', off: 'st-dot' };
-const stLabel = (s: St) => ({ active: t('Active'), standby: t('In standby'), warming: t('Starting'), fault: t('In fault'), off: t('Cut') })[s];
-const Dot = ({ st, cause }: { st: St; cause?: string }) => <span className={DOT[st]} data-tip={cause || stLabel(st)} />;
+/** Le mot d'un état ; un plugin, au masculin (« Actif », « Désactivé »). */
+const stLabel = (s: St, plugin?: boolean) => (plugin ? { active: tc('plugin', 'Active'), standby: t('In standby'), warming: t('Starting'), fault: t('In fault'), off: t('Disabled') } : { active: t('Active'), standby: t('In standby'), warming: t('Starting'), fault: t('In fault'), off: t('Cut') })[s];
+const Dot = ({ st, cause, plugin }: { st: St; cause?: string; plugin?: boolean }) => <span className={DOT[st]} data-tip={cause || stLabel(st, plugin)} />;
 
 // ---------- Le graphe et les gestes ----------
 
@@ -433,7 +434,7 @@ function PlugCards({ v }: { v: View }) {
                   {p.label}
                 </button>
               </div>
-              <Dot st={p.state} cause={p.cause} />
+              <Dot st={p.state} cause={p.cause} plugin />
               <More onClick={(e) => nodeMenu(v, e, node, portsOf(p), p.label)} />
             </div>
             {!closed && (ins.length > 0 || outs.length > 0) && (

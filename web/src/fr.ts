@@ -2201,7 +2201,6 @@ export const fr: Record<string, string> = {
   Domains: 'Domaines',
   'Allowed e-mail': 'E-mail autorisés',
   // Lot A
-  'Update all': 'Tout mettre à jour',
   'tile|Update': 'Mise à jour',
   'Checked at {time}': 'Vérifié à {time}',
   // Lot E
@@ -2423,6 +2422,7 @@ export const fr: Record<string, string> = {
   'Cut it': 'Couper',
   'flux|Used': 'Utilisées',
   'flux|Active': 'Actives',
+  'plugin|Active': 'Actif',
   'flux|Cut': 'Coupées',
   'Input {n}': 'Entrée {n}',
   'Output {n}': 'Sortie {n}',
