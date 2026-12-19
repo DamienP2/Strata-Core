@@ -7,6 +7,7 @@ import { Dropdown, Field, Modal, PageHead, Segmented, SubTabs, t, tn, toast } fr
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { FlowHead, NoFlow } from '../FlowHead';
+import { useAsked } from '../flowAsk';
 import { useHardware } from './common';
 import { Preview } from './Inputs';
 import { FlowLine, Plugins } from '../FlowCard';
@@ -15,7 +16,6 @@ import { dropChange, setEdits, usePendingStore } from '../../changes/store';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
-import { nicOptions } from './Hardware';
 import { windowMarks } from '../../changes/Marks';
 import { changedIn, editHw, freshIn, useHwMark, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
@@ -52,7 +52,7 @@ interface OutputsView {
 }
 
 /** NDI : `only` montre une partie seule (Sources, Destinations, ou Matériel : la bibliothèque et le réseau NDI). */
-export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'settings' } = {}) {
+export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 'settings'; bare?: boolean } = {}) {
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('ndi', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
@@ -61,6 +61,8 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
   const [adding, setAdding] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   const [filter, setFilter] = useFlowFilter('ndi.out', true);
+  useAsked('ndi', 'out', (a) => (a.add ? setAdding(true) : a.id && setOpened(a.id)));
+  useAsked('ndi', 'in', () => setAdding(true), (a) => !!a.add);
   useDestsPoll();
   const dests = useDests();
   // Les sources vues : relues pour les deux onglets (leur nombre est sur l'onglet Sources).
@@ -101,7 +103,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
     });
   return (
     <>
-      {only === 'sources' || only === 'destinations' ? (
+      {bare ? null : only === 'sources' || only === 'destinations' ? (
         <FlowHead kind="ndi" tab={only} counts={{ sources: seen.sources?.length, destinations: outs.length }}>
           {only === 'destinations' ? (
             addOut
@@ -138,8 +140,8 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           <NdiSettings snap={snap} draft={draft} />
           ) : null}
           {tab === 'sources' &&
-            (snap.ndi.path ? (
-              <NdiSources seen={seen} />
+            (snap.ndi.path || bare ? (
+              <NdiSources seen={seen} bare={bare} />
             ) : (
               <>
                 <p className="core-warn">{t('NDI is not installed on this server.')}</p>
@@ -151,10 +153,10 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
 
       {tab === 'destinations' && (
         <>
-          {view && !view.on && <p className="core-warn">{t('NDI is off in Features: nothing is sent.')}</p>}
-          {view?.on && view.sendError && outs.some((o) => o.enabled) && <p className="core-warn">{t('Nothing is sent in NDI: {why}', { why: friendly(view.sendError) })}</p>}
-          {view && !view.mxl && outs.length > 0 && <p className="core-warn">{t('MXL is not available: the NDI destinations need it.')}</p>}
-          {rows.length === 0 ? (
+          {!bare && view && !view.on && <p className="core-warn">{t('NDI is off in Features: nothing is sent.')}</p>}
+          {!bare && view?.on && view.sendError && outs.some((o) => o.enabled) && <p className="core-warn">{t('Nothing is sent in NDI: {why}', { why: friendly(view.sendError) })}</p>}
+          {!bare && view && !view.mxl && outs.length > 0 && <p className="core-warn">{t('MXL is not available: the NDI destinations need it.')}</p>}
+          {bare ? null : rows.length === 0 ? (
             <NoFlow icon={Radio} />
           ) : (
             <>
@@ -300,10 +302,11 @@ function split(full: string): { name: string; machine: string } {
   return m ? { name: m[2], machine: m[1] } : { name: full, machine: '' };
 }
 
-function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
+function NdiSources({ seen, bare }: { seen: ReturnType<typeof useNdiSources>; bare?: boolean }) {
   const { sources, error } = seen;
   const [filter, setFilter] = useFlowFilter('ndi.in', false);
   const [opened, setOpened] = useState<string | null>(null);
+  useAsked('ndi', 'in', (a) => setOpened(a.id!), (a) => !!a.id);
   const all = useSources();
   // Les sources NDI activées un jour mais plus vues : grisées, à couper pour les retirer.
   const gone = sources === null ? [] : (all ?? []).filter((s) => s.key.startsWith('ndi-in/') && s.enabled && !sources.includes(s.key.slice('ndi-in/'.length)));
@@ -330,11 +333,12 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
     );
     return { name, machine, st, pic, users: (s?.usedBy ?? []).map((id) => ({ id })) };
   };
-  const open = rows.find((r) => r.full === opened);
+  // Une source reçue mais plus vue sur le réseau s'ouvre quand même (depuis Entrées).
+  const open = rows.find((r) => r.full === opened) ?? (opened && bare ? { full: opened, gone: false } : undefined);
   return (
     <>
-      {error && <p className="core-warn">{error}</p>}
-      {sources !== null && rows.length === 0 ? (
+      {!bare && error && <p className="core-warn">{error}</p>}
+      {bare ? null : sources !== null && rows.length === 0 ? (
         <NoFlow icon={Radio} />
       ) : (
         <Bands>
@@ -368,7 +372,7 @@ function NdiSources({ seen }: { seen: ReturnType<typeof useNdiSources> }) {
             })}
         </Bands>
       )}
-      {rows.length > 0 && <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => rows.filter((r) => passes(f, on(r.full))).length} />}
+      {!bare && rows.length > 0 && <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => rows.filter((r) => passes(f, on(r.full))).length} />}
       {open &&
         (() => {
           const v = view(open);
@@ -458,6 +462,14 @@ function OutputEditor({ value, taken, onClose, onSave }: { value: NdiOutput; tak
 }
 
 /** Réseau › NDI : la bibliothèque NDI, puis le réseau NDI (interface, découverte, nom de machine). */
+/** Système › Réseau › NDI : la bibliothèque, le serveur de découverte et le nom de machine (la carte
+ *  réseau du NDI est dans les rôles, au-dessus). */
+export function NdiNetwork() {
+  const hw = useHardware();
+  if (!hw) return null;
+  return <NdiSettings snap={hw[0]} draft={hw[1]} />;
+}
+
 function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
   const mk = useHwMark();
   return (
@@ -470,9 +482,6 @@ function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
       </Tile>
       <Tile icon={<NetIcon size={15} />} title={t('NDI network')} span={3}>
         <div className="core-fields">
-          <Field label={t('Interface')} group changed={mk(['network', 'ndi'])}>
-            <Dropdown value={draft.network.ndi} options={nicOptions(snap.nics)} onChange={(v) => editHw((x) => void (x.network.ndi = v))} />
-          </Field>
           <Field label={t('Discovery server')} changed={mk(['ndi', 'discovery'])}>
             <input className="st-mono" value={draft.ndi.discovery} placeholder="10.0.0.2" onChange={(e) => editHw((x) => void (x.ndi.discovery = e.target.value))} />
           </Field>

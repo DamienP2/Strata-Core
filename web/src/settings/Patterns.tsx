@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Rainbow, Trash2, TvMinimal } from 'lucide-react';
 import { Dropdown, Field, FieldGrid, Modal, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { FlowHead, NoFlow } from './FlowHead';
+import { useAsked } from './flowAsk';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
@@ -110,7 +111,7 @@ function slug(name: string, taken: string[]): string {
 }
 
 /** Sources › Mires. */
-export function PatternsPage() {
+export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état).
   const res = useResource<View>('/api/patterns', 'patterns', { ms: 2000 });
   // Les réglages des mires attendent l'enregistrement (en haut) ; leur état suit le serveur.
@@ -165,16 +166,20 @@ export function PatternsPage() {
   const [opened, setOpened] = useState<string | null>(null);
   const open = gens.find((x) => x.id === opened);
   const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, tonePerChannel: false };
+  // Entrées : une mire à ouvrir, ou une nouvelle, demandée par la liste.
+  useAsked('mires', 'in', (a) => (a.add ? setEditing({ ...fresh, name: '' }) : a.id && setOpened(a.id)));
 
   return (
     <>
-      <FlowHead kind="mire">
-        <button type="button" className="st-btn primary" onClick={() => setEditing({ ...fresh, name: '' })}>
-          <Plus size={14} /> {t('New test pattern')}
-        </button>
-      </FlowHead>
-      {data && !data.mxl && <p className="core-warn">{t('Test patterns are unavailable on this server.')}</p>}
-      {rows.length === 0 ? (
+      {!bare && (
+        <FlowHead kind="mire">
+          <button type="button" className="st-btn primary" onClick={() => setEditing({ ...fresh, name: '' })}>
+            <Plus size={14} /> {t('New test pattern')}
+          </button>
+        </FlowHead>
+      )}
+      {!bare && data && !data.mxl && <p className="core-warn">{t('Test patterns are unavailable on this server.')}</p>}
+      {bare ? null : rows.length === 0 ? (
         <NoFlow icon={Rainbow} />
       ) : (
         <Bands>

@@ -22,6 +22,7 @@ import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead, NoFlow } from '../FlowHead';
+import { useAsked } from '../flowAsk';
 import { FlowLine, Plugins } from '../FlowCard';
 import { RxDiag } from './RxDiag';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll, type SourceChoice } from './Dest';
@@ -147,7 +148,7 @@ type Levels = Record<string, number[]>;
 
 /** ST 2110 : `only` montre une partie seule (flux reçus, flux envoyés, ou les réglages : rôles des
  *  ports, ports média, NMOS, PTP). */
-export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } = {}) {
+export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settings'; bare?: boolean } = {}) {
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
   const tab: Dir | 'settings' = only ?? tab0;
@@ -157,6 +158,9 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const [adding, setAdding] = useState<Dir | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
   const [diagOf, setDiagOf] = useState<Flow[] | null>(null);
+  // Entrées / Sorties : la fenêtre d'un flux, ou celle de création, demandée par la liste.
+  const askDir: Dir = only === 'output' ? 'output' : 'input';
+  useAsked('2110', askDir === 'input' ? 'in' : 'out', (a) => (a.add ? setAdding(askDir) : a.id && setOpened(a.id)));
   const io = usePoll<FlowsState>('/api/hardware/flows');
   const nmos = usePoll<NmosStatus>('/api/hardware/nmos', 5000);
   // La fenêtre de diagnostic les lit d'ici : plus souvent tant qu'elle est ouverte.
@@ -211,7 +215,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   );
   return (
     <>
-      {only === 'input' || only === 'output' ? (
+      {bare ? null : only === 'input' || only === 'output' ? (
         <FlowHead kind="st2110" tab={only === 'input' ? 'receivers' : 'senders'} counts={{ receivers: ins.length, senders: outs.length }}>
           <Badges clock={clock} redundant={redundant} flows={draft.flows} ioOf={ioOf} />
           {newButton(only)}
@@ -221,8 +225,8 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
       ) : (
         <PageHead title="ST 2110" />
       )}
-      {io?.io?.problem && <p className="core-warn">{friendly(io.io.problem)}</p>}
-      {(tab === 'input' || tab === 'output') && room(io?.io?.capacity ?? [], tab) && <p className="core-warn">{room(io?.io?.capacity ?? [], tab)}</p>}
+      {!bare && io?.io?.problem && <p className="core-warn">{friendly(io.io.problem)}</p>}
+      {!bare && (tab === 'input' || tab === 'output') && room(io?.io?.capacity ?? [], tab) && <p className="core-warn">{room(io?.io?.capacity ?? [], tab)}</p>}
       {!only && (
         <SubTabs<'input' | 'output' | 'settings'>
           items={[
@@ -252,7 +256,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           </Bento>
         </>
       )}
-      {(tab === 'input' || tab === 'output') &&
+      {!bare && (tab === 'input' || tab === 'output') &&
         (rows.length === 0 ? (
           <NoFlow icon={Waves} />
         ) : (

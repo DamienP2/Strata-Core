@@ -8,6 +8,7 @@ import { Badge, t } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
 import { FlowLine, Plugins } from '../FlowCard';
 import { NoFlow } from '../FlowHead';
+import { useAsked } from '../flowAsk';
 import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { friendly } from '../../errors';
@@ -196,7 +197,7 @@ export function Preview({ src, on, empty, wait, children }: { src: string; on: b
           {wait}
         </span>
       ) : shown ? (
-        <img key={shown} src={shown} alt="" onError={() => live && setFailed(true)} />
+        <StreamImg key={shown} src={shown} onError={() => live && setFailed(true)} />
       ) : (
         <span>{empty}</span>
       )}
@@ -297,6 +298,21 @@ function InputWindow({ i, cfg, onClose }: { i: InputStatus; cfg: HwConfig; onClo
   );
 }
 
+/** Une image (un flux MJPEG en direct) : retirée, sa connexion est fermée (Chrome la garde sinon
+ * ouverte, et au-delà de six le navigateur n'envoie plus rien au serveur). */
+function StreamImg({ src, onError }: { src: string; onError: () => void }) {
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (!el) return;
+      // Une image vide valide : pas d'erreur (qui relancerait le flux), la connexion fermée.
+      el.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    };
+  }, []);
+  return <img ref={ref} src={src} alt="" onError={onError} />;
+}
+
 /** Le nombre d'entrées et de sorties SDI réglées (les onglets In et Out) des cartes vues (`seen`) :
  * celles d'une carte qui n'est plus vue sont cachées. */
 export function sdiCounts(cfg: HwConfig, seen: string[]): { in: number; out: number } {
@@ -305,11 +321,16 @@ export function sdiCounts(cfg: HwConfig, seen: string[]): { in: number; out: num
 }
 
 /** Les entrées SDI, en bandeaux (rien quand aucun connecteur n'est réglé en entrée). */
-export function InputsCard({ cfg }: { cfg: HwConfig }) {
+export function InputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
   const r = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs');
   const [filter, setFilter] = useFlowFilter('sdi.in', false);
   const [opened, setOpened] = useState<string | null>(null);
+  useAsked('sdi', 'in', (a) => a.id && setOpened(a.id));
   if (!r) return null;
+  if (bare) {
+    const o = r.inputs.find((i) => `${i.card}/${i.connector}` === opened);
+    return o ? <InputWindow key={opened!} i={o} cfg={cfg} onClose={() => setOpened(null)} /> : null;
+  }
   if (r.inputs.length === 0) return <NoFlow icon={Cable} />;
   const idOf = (i: InputStatus) => `${i.card}/${i.connector}`;
   const on = (i: InputStatus) => i.state !== 'off';
@@ -356,14 +377,15 @@ function switchOut(o: OutputStatus, on: boolean) {
 
 /** Les sorties SDI, en bandeaux : chacune alimentée par un plugin (à qui elle est réservée) ou une
  * source du serveur. */
-export function OutputsCard({ cfg }: { cfg: HwConfig }) {
+export function OutputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
   const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>('/api/hardware/outputs');
   const [filter, setFilter] = useFlowFilter('sdi.out', true);
   const [opened, setOpened] = useState<string | null>(null);
+  useAsked('sdi', 'out', (a) => a.id && setOpened(a.id));
   useDestsPoll();
   const dests = useDests();
   if (!r) return null;
-  if (r.outputs.length === 0) return <NoFlow icon={Cable} />;
+  if (r.outputs.length === 0 && !bare) return <NoFlow icon={Cable} />;
   const sources = r.sources ?? [];
   const idOf = (o: OutputStatus) => `sdi:${o.card}/${o.connector}`;
   const on = (o: OutputStatus) => !wireOf(cfg, o.card, o.connector).off;
@@ -378,6 +400,7 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
   };
   return (
     <>
+      {!bare && (
       <Bands>
         {r.outputs
           .filter((o) => pass(filter, o))
@@ -406,7 +429,8 @@ export function OutputsCard({ cfg }: { cfg: HwConfig }) {
             );
           })}
       </Bands>
-      <BottomFilters out value={filter} onChange={setFilter} count={(f) => r.outputs.filter((o) => pass(f, o)).length} />
+      )}
+      {!bare && <BottomFilters out value={filter} onChange={setFilter} count={(f) => r.outputs.filter((o) => pass(f, o)).length} />}
       {o &&
         (() => {
           const { name, card, st, sw } = view(o);

@@ -23,6 +23,7 @@ import { Marked, differs, hidden, windowMarks } from '../changes/Marks';
 import { editKind } from '../changes/apply';
 import { cleanStreams } from '../changes/kinds';
 import { FlowHead, NoFlow } from './FlowHead';
+import { useAsked } from './flowAsk';
 import { useRememberedTab } from '../remember';
 import { FluidityLine } from './hardware/Fluidity';
 import type { Fluidity } from './hardware/fluidity';
@@ -477,7 +478,7 @@ export function NewStreamOutput({ onClose }: { onClose: () => void }) {
 }
 
 /** Flux réseau : `only` montre les sources ou les destinations seules. */
-export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}) {
+export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations'; bare?: boolean } = {}) {
   // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs.
   const res = useResource<StreamsView>('/api/streams', 'streams', { ms: 1000 });
   // Les réglages des flux attendent l'enregistrement (en haut) ; leur état suit le serveur.
@@ -504,12 +505,20 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
   // « Tous » en premier : tous les flux, de tous les types.
   const [inType, setInType] = useRememberedTab<View>('streams.sources.type', 'all', ['all', ...SRC_TABS.map((x) => x[0])]);
   const [outType, setOutType] = useRememberedTab<View>('streams.destinations.type', 'all', ['all', ...DST_TABS.map((x) => x[0])]);
-  const view = out ? outType : inType;
+  const view = bare ? 'all' : out ? outType : inType;
   // Le type d'un nouveau flux : celui de l'onglet, ou choisi dans la fenêtre depuis « Tous ».
   const [newType, setNewType] = useState<Tab>('srt');
   const type: Tab = view === 'all' ? newType : view;
   const [adding, setAdding] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
+  // Entrées / Sorties : une fenêtre demandée par la liste.
+  useAsked('ip', out ? 'out' : 'in', (a) => {
+    if (a.yt) setYt(true);
+    else if (a.add) {
+      if (out) setEditOut({ id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' });
+      else setAdding(true);
+    } else if (a.id) setOpened(a.id);
+  });
   useDestsPoll();
   if (!data) return null;
   const onOf = (o: Output) => pending[o.id] ?? o.enabled;
@@ -572,7 +581,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
 
   return (
     <>
-      {only ? (
+      {bare ? null : only ? (
         <FlowHead kind="ip" tab={only} counts={{ sources: data.inputs.length, destinations: data.outputs.length }}>
           <div className="core-actions">
             {only === 'sources' && inType === 'youtube' && (
@@ -586,7 +595,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
       ) : (
         <PageHead title={t('Network streams')} />
       )}
-      {data.problem && <p className="core-warn">{friendly(data.problem)}</p>}
+      {!bare && data.problem && <p className="core-warn">{friendly(data.problem)}</p>}
 
       {!only && <SubTabs<'sources' | 'destinations'>
         items={[
@@ -608,7 +617,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
         )}
       </SubTabs>}
 
-      {tab === 'sources' &&
+      {!bare && tab === 'sources' &&
         (inputs.length === 0 ? (
           <NoFlow icon={Cast} />
         ) : (
@@ -619,7 +628,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           </Bands>
         ))}
 
-      {tab === 'destinations' &&
+      {!bare && tab === 'destinations' &&
         (outputs.length === 0 ? (
           <NoFlow icon={Cast} />
         ) : (
@@ -630,14 +639,14 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           </Bands>
         ))}
 
-      <nav className="st-ltabs bottom bar" aria-label={t('Type')}>
+      {!bare && <nav className="st-ltabs bottom bar" aria-label={t('Type')}>
         {([['all', t('All')], ...(out ? DST_TABS : SRC_TABS)] as [View, string][]).map(([k, label]) => (
           <button key={k} type="button" className={view === k ? 'on' : undefined} aria-pressed={view === k} onClick={() => (out ? setOutType(k) : setInType(k))}>
             {label}
             <small>{(out ? data.outputs : data.inputs).filter((x) => k === 'all' || tabOf(x.url) === k).length}</small>
           </button>
         ))}
-      </nav>
+      </nav>}
       {adding && (
         <NewStream
           out={out}
