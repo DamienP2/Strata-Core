@@ -419,34 +419,11 @@ fn look(s: &AppState) -> Vec<Problem> {
                 );
             }
         }
-        // Les disques, serveurs de stockage et espaces limités qui se remplissent.
+        // Les disques, serveurs de stockage et espaces limités qui se remplissent : une ligne par
+        // disque, la plus grave, avec le seuil vraiment atteint.
         for (g, l) in &filling {
-            let name = &g.name;
-            let p = g.used as f64 / g.total.max(1) as f64 * 100.0;
-            let limit = g.scope.starts_with("limit:");
-            for (lvl, key, th, fr_th, en_th) in [
-                (Level::Warn, "full-warn", a.disk_warn, "seuil d'attention", "warning threshold"),
-                (Level::Critical, "full-critical", a.disk_critical, "seuil critique", "critical threshold"),
-            ] {
-                if *l < lvl {
-                    continue;
-                }
-                let (text, over) = if limit {
-                    let gb = g.total as f64 / (1u64 << 30) as f64;
-                    (
-                        say(
-                            format!("{name} : {p:.0} % de sa limite de {gb:.0} Go ({fr_th} : {th} %)"),
-                            format!("{name}: {p:.0} % of its {gb:.0} GB limit ({en_th}: {th} %)"),
-                        ),
-                        say(format!("{name} de nouveau sous {th} % de sa limite"), format!("{name} back under {th} % of its limit")),
-                    )
-                } else {
-                    (
-                        say(format!("{name} rempli à {p:.0} % ({fr_th} : {th} %)"), format!("{name} {p:.0} % full ({en_th}: {th} %)")),
-                        say(format!("{name} de nouveau sous {th} %"), format!("{name} back under {th} %")),
-                    )
-                };
-                push(format!("{key}:{}", g.scope), "system", now, false, text, over);
+            if let Some((key, text, over)) = fill_alert(g, *l, &a, fr) {
+                push(key, "system", now, false, text, over);
             }
         }
         // Les enregistrements arrêtés : dit tout de suite.
@@ -498,7 +475,7 @@ fn look(s: &AppState) -> Vec<Problem> {
         let cfg = HardwareConfig::load(&s.data_dir);
         let (cards, _, _) = hardware::decklink::detect();
         for c in &cfg.cards {
-            let name = if c.name.is_empty() { c.model_name.clone() } else { format!("« {} » ({})", c.name, c.model_name) };
+            let name = card_name(c);
             match cards.iter().find(|d| d.id == c.id) {
                 None => push(
                     format!("card:{}", c.id),
@@ -506,10 +483,10 @@ fn look(s: &AppState) -> Vec<Problem> {
                     now,
                     false,
                     say(
-                        format!("Carte DeckLink {name} plus vue : pilote Desktop Video arrêté, ou noyau mis à jour ?"),
-                        format!("DeckLink card {name} no longer seen: Desktop Video stopped, or kernel updated?"),
+                        format!("Carte {name} absente : pilote Desktop Video arrêté, ou noyau mis à jour ?"),
+                        format!("Card {name} missing: Desktop Video stopped, or kernel updated?"),
                     ),
-                    say(format!("Carte DeckLink {name} de nouveau vue"), format!("DeckLink card {name} seen again")),
+                    say(format!("Carte {name} de nouveau présente"), format!("Card {name} present again")),
                 ),
                 Some(d) if c.genlock && d.has_reference && d.reference_locked == Some(false) => push(
                     format!("ref:{}", c.id),
@@ -761,6 +738,76 @@ struct Gauge {
     total: u64,
 }
 
+/// Le nom d'une carte dans une alerte : son modèle (« DeckLink 8K Pro »), ou son nom d'usage et
+/// son modèle ; sans modèle connu, son numéro.
+fn card_name(c: &hardware::Card) -> String {
+    let model = if c.model_name.is_empty() { format!("DeckLink {}", c.id) } else { c.model_name.clone() };
+    if c.name.is_empty() {
+        model
+    } else {
+        format!("« {} » ({model})", c.name)
+    }
+}
+
+/// L'alerte d'un disque (ou d'un espace limité) qui se remplit, au niveau `l` : (clé, texte, fin).
+/// Une seule par disque, la plus grave ; son texte dit le seuil vraiment atteint (au seuil d'arrêt :
+/// le pourcentage, ou trop peu de place libre).
+fn fill_alert(g: &Gauge, l: Level, a: &AlertSettings, fr: bool) -> Option<(String, String, String)> {
+    let say = |f: String, e: String| if fr { f } else { e };
+    let name = &g.name;
+    let p = g.used as f64 / g.total.max(1) as f64 * 100.0;
+    let (key, th, fr_th, en_th) = match l {
+        Level::Ok => return None,
+        Level::Warn => ("full-warn", a.disk_warn, "seuil d'attention", "warning threshold"),
+        Level::Critical | Level::Stop => ("full-critical", a.disk_critical, "seuil critique", "critical threshold"),
+    };
+    let key = format!("{key}:{}", g.scope);
+    if g.scope.starts_with("limit:") {
+        let gb = g.total as f64 / (1u64 << 30) as f64;
+        let warn = a.disk_warn;
+        return Some((
+            key,
+            say(
+                format!("{name} : {p:.0} % de sa limite de {gb:.0} Go ({fr_th} : {th} %)"),
+                format!("{name}: {p:.0} % of its {gb:.0} GB limit ({en_th}: {th} %)"),
+            ),
+            say(format!("{name} de nouveau sous {warn} % de sa limite"), format!("{name} back under {warn} % of its limit")),
+        ));
+    }
+    if l == Level::Stop {
+        // Ce qui l'a fait atteindre : trop peu de place libre, ou le pourcentage (le premier vrai
+        // maintenant, sinon le plus proche dans la marge).
+        let free = g.total.saturating_sub(g.used);
+        let floor = u64::from(a.disk_stop_gb) << 30;
+        let extra = (g.total as f64 * crate::fullness::MARGIN / 100.0) as u64;
+        let by_free = floor > 0 && (free < floor || (p < f64::from(a.disk_stop) && free < floor.saturating_add(extra)));
+        let text = if by_free {
+            let gb = free as f64 / (1u64 << 30) as f64;
+            let fr_gb = format!("{gb:.1}").replace('.', ",");
+            let stop = a.disk_stop_gb;
+            say(format!("{name} : {fr_gb} Go libres (seuil d'arrêt : {stop} Go)"), format!("{name}: {gb:.1} GB free (stop threshold: {stop} GB)"))
+        } else {
+            let stop = a.disk_stop;
+            say(format!("{name} rempli à {p:.0} % (seuil d'arrêt : {stop} %)"), format!("{name} {p:.0} % full (stop threshold: {stop} %)"))
+        };
+        return Some((key, text, say(format!("{name} : de nouveau de la place"), format!("{name}: room again"))));
+    }
+    let warn = a.disk_warn;
+    Some((
+        key,
+        say(format!("{name} rempli à {p:.0} % ({fr_th} : {th} %)"), format!("{name} {p:.0} % full ({en_th}: {th} %)")),
+        say(format!("{name} de nouveau sous {warn} %"), format!("{name} back under {warn} %")),
+    ))
+}
+
+/// Le même disque à un autre niveau (`full-warn:…`, `full-critical:…`) : l'une remplace l'autre.
+fn same_fill(a: &str, b: &str) -> bool {
+    fn rest(k: &str) -> Option<&str> {
+        k.strip_prefix("full-warn:").or_else(|| k.strip_prefix("full-critical:"))
+    }
+    a != b && rest(a).is_some() && rest(a) == rest(b)
+}
+
 /// Un espace dont les enregistrements sont arrêtés : (appli, espace, « Appli › Espace », où).
 type Stopped = (String, String, String, Gauge);
 
@@ -900,6 +947,9 @@ fn round(s: &AppState) -> Vec<(&'static str, String, String)> {
         if let Some(before) = active.iter().find(|b| b.key == p.key) {
             p.since = p.since.min(before.since);
             p.told = before.told;
+        } else if let Some(before) = active.iter().find(|b| same_fill(&b.key, &p.key) && b.level == "error" && p.level == "warn") {
+            // Un disque qui redescend d'un niveau : pas redit (il l'a été plus grave).
+            p.told = before.told;
         }
         // Le redémarrage nécessaire : dit une fois pour ce démarrage du serveur et ces raisons,
         // même si le Core est relancé entre-temps.
@@ -923,7 +973,9 @@ fn round(s: &AppState) -> Vec<(&'static str, String, String)> {
     // Fini : dit s'il avait été dit, et gardé (le redémarrage est déjà dans les arrêts inattendus).
     let mut ended = Vec::new();
     for b in active.iter().filter(|b| !seen.iter().any(|p| p.key == b.key)) {
-        if a.enabled && b.told && !b.over.is_empty() {
+        // Remplacé par le même disque à un autre niveau : pas fini.
+        let replaced = seen.iter().any(|p| same_fill(&b.key, &p.key));
+        if a.enabled && b.told && !b.over.is_empty() && !replaced {
             out.push(("ok", b.key.clone(), b.over.clone()));
         }
         if b.key != "restart" {
@@ -1372,7 +1424,7 @@ mod tests {
         assert!(round(&s).is_empty(), "not yet: it has not lasted");
         let active = s.alerts.active();
         assert_eq!(active[0].key, "card:gone");
-        assert!(active[0].text.contains("« Plateau » (DeckLink Quad 2) plus vue"));
+        assert!(active[0].text.starts_with("Carte « Plateau » (DeckLink Quad 2) absente :"));
         // Il dure.
         s.alerts.active.lock().unwrap_or_else(|e| e.into_inner())[0].since -= 10_000;
         let out = round(&s);
@@ -1382,7 +1434,7 @@ mod tests {
         // Fini.
         std::fs::write(dir.join("hardware.json"), "{}").unwrap();
         let out = round(&s);
-        assert_eq!((out[0].0, out[0].1.as_str(), out[0].2.as_str()), ("ok", "card:gone", "Carte DeckLink « Plateau » (DeckLink Quad 2) de nouveau vue"));
+        assert_eq!((out[0].0, out[0].1.as_str(), out[0].2.as_str()), ("ok", "card:gone", "Carte « Plateau » (DeckLink Quad 2) de nouveau présente"));
         assert!(s.alerts.active().is_empty());
         // Fini : gardé, avec son début et sa fin, dans la liste des alertes.
         let h = s.alerts.history();
@@ -1488,8 +1540,8 @@ mod tests {
         assert!(at(75.0).1.is_empty());
         assert_eq!(at(85.0).1, [format!("full-warn:{store}")]);
         let (_, keys) = at(92.0);
-        assert_eq!(keys, [format!("full-warn:{store}"), format!("full-critical:{store}")]);
-        assert_eq!(level_of(&keys[1], "system"), "error");
+        assert_eq!(keys, [format!("full-critical:{store}")], "one line per disk: the worst");
+        assert_eq!(level_of(&keys[0], "system"), "error");
         // Le seuil d'arrêt : l'appli est prévenue, l'alerte part aussitôt.
         let (out, keys) = at(97.5);
         assert!(keys.contains(&"rec-stop:rec:loops".to_string()));
@@ -1510,6 +1562,50 @@ mod tests {
         assert_eq!(v["full"], json!(false));
         assert!(!s.alerts.is_full("rec", "loops"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_full_disk_says_its_true_cause_once() {
+        let a = AlertSettings { disk_critical: 93, ..AlertSettings::default() };
+        // 10 Go, 75 % pleins : moins de 3 Go libres, le seuil d'arrêt.
+        let total: u64 = 10 << 30;
+        let g = Gauge { scope: "disk:/opt".into(), name: "Disque /opt".into(), used: total * 7 / 10 + (1 << 29), total };
+        let th = Thresholds::of(&a);
+        let l = crate::fullness::level(Level::Ok, g.used, g.total, &th);
+        assert_eq!(l, Level::Stop);
+        let (key, text, over) = fill_alert(&g, l, &a, true).unwrap();
+        assert_eq!((key.as_str(), text.as_str()), ("full-critical:disk:/opt", "Disque /opt : 2,5 Go libres (seuil d'arrêt : 3 Go)"));
+        assert_eq!(over, "Disque /opt : de nouveau de la place");
+        // Au pourcentage d'arrêt sur un grand disque.
+        let big = Gauge { used: (1u64 << 40) / 100 * 98, total: 1 << 40, ..g.clone() };
+        assert_eq!(fill_alert(&big, Level::Stop, &a, true).unwrap().1, "Disque /opt rempli à 98 % (seuil d'arrêt : 97 %)");
+        // Critique, attention : leur seuil.
+        let at = |pct: u64| Gauge { used: (1u64 << 40) / 100 * pct, total: 1 << 40, ..g.clone() };
+        assert_eq!(fill_alert(&at(94), Level::Critical, &a, true).unwrap().1, "Disque /opt rempli à 94 % (seuil critique : 93 %)");
+        assert_eq!(
+            fill_alert(&at(85), Level::Warn, &a, true).unwrap(),
+            (
+                "full-warn:disk:/opt".to_string(),
+                "Disque /opt rempli à 85 % (seuil d'attention : 80 %)".to_string(),
+                "Disque /opt de nouveau sous 80 %".to_string()
+            )
+        );
+        assert!(fill_alert(&at(10), Level::Ok, &a, true).is_none());
+        // L'une remplace l'autre : pas de « de nouveau sous » quand il monte.
+        assert!(same_fill("full-warn:disk:/opt", "full-critical:disk:/opt"));
+        assert!(!same_fill("full-warn:disk:/opt", "full-critical:disk:/data"));
+        assert!(!same_fill("full-warn:disk:/opt", "full-warn:disk:/opt"));
+    }
+
+    #[test]
+    fn a_card_is_named_once() {
+        let mut c = hardware::Card { id: "7B10A04E".into(), model_name: "DeckLink 8K Pro".into(), ..Default::default() };
+        assert_eq!(card_name(&c), "DeckLink 8K Pro");
+        c.name = "Régie".into();
+        assert_eq!(card_name(&c), "« Régie » (DeckLink 8K Pro)");
+        c.model_name.clear();
+        c.name.clear();
+        assert_eq!(card_name(&c), "DeckLink 7B10A04E");
     }
 
     #[test]
