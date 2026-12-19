@@ -169,3 +169,6 @@ table.rt-grid { border-collapse: separate; border-spacing: 0; font-size: var(--f
 .rt-grid td i.bad { background: var(--err); }
 .rt-grid td i.off { background: var(--text-3); }
 .rt-grid td i.pre { background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); animation: rt-pulse 0.8s ease-in-out infinite alternate; }
+
+/* Les messages (« Annuler ») au-dessus de la barre du bas. */
+body:has(.rt-fill) .st-toasts { bottom: calc(var(--h-tabs) + var(--sp-3)); }
