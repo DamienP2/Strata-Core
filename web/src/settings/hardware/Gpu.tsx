@@ -378,7 +378,7 @@ function RuntimeRow({ name, version, installed, job, download, update, onAct, bu
 }) {
   const done = job.total ? Math.min(100, (job.done / job.total) * 100) : 0;
   const install = (label: string) => (
-    <button type="button" className="st-btn small primary" disabled={busy} onClick={() => onAct('install')}>
+    <button type="button" className="st-btn small" disabled={busy} onClick={() => onAct('install')}>
       <Download size={14} /> {label} <small>{formatBytes(download)}</small>
     </button>
   );
@@ -703,11 +703,20 @@ export function GpuPage() {
   const installing = !!accel?.job.running || !!accel?.tensorrt?.job.running;
   if (installing !== fast) setFast(installing);
   const mode = d.view?.mode ?? data?.mode ?? 'balance';
+  // Les changements en attente d'un onglet : la file (réserve, simultanés), les cartes (le reste).
+  const pend = (queue: boolean) => d.edits.filter((e) => (e.path[0] === 'reserve' || e.path[0] === 'perCard') === queue).length;
+  const tabs = [
+    { id: 'cards', label: t('Cards'), count: gpus?.length ?? 0, pending: pend(false) },
+    { id: 'queue', label: t('Queue'), count: jobs.length, pending: pend(true) },
+  ];
   return (
     <>
       <PageHero
         icon={<GpuIcon size={26} />}
         title="GPU"
+        tabs={gpus && gpus.length > 0 ? tabs : undefined}
+        value={tab}
+        onTab={(x) => setTab(x as 'cards' | 'queue')}
         actions={
           <div className="core-gpu-hero">
             {gpus && gpus.length > 1 && (
@@ -749,26 +758,6 @@ export function GpuPage() {
           />
         ))}
       {tab === 'queue' && data && <Queue data={data} reload={res.reload} d={d} />}
-      {gpus && gpus.length > 0 && (
-        <nav className="st-ltabs bottom bar" aria-label="GPU">
-          {(
-            [
-              ['cards', t('Cards'), gpus.length],
-              ['queue', t('Queue'), jobs.length],
-            ] as const
-          ).map(([id, label, n]) => {
-            // Les changements en attente de l'onglet : la file (réserve, simultanés), les cartes (le reste).
-            const pend = d.edits.filter((e) => (e.path[0] === 'reserve' || e.path[0] === 'perCard') === (id === 'queue')).length;
-            return (
-              <button key={id} type="button" className={tab === id ? 'on' : undefined} aria-pressed={tab === id} onClick={() => setTab(id)}>
-                {label}
-                <small>{n}</small>
-                {!!pend && <span className="st-pending">{pend}</span>}
-              </button>
-            );
-          })}
-        </nav>
-      )}
     </>
   );
 }

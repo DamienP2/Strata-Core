@@ -6,8 +6,8 @@
 //   un clic mène au réglage en cause (nav.ts, `alertLink`).
 // Purger (administrateurs, confirmé) et Exporter dans l'en-tête.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, CircleAlert, Download, Info, Pause, Play, ScrollText, Search, Trash2, TriangleAlert, X } from 'lucide-react';
-import { Badge, Dot, Dropdown, Segmented, Tabs, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table } from '@strata/ui';
+import { ArrowRight, Download, Pause, Play, ScrollText, Search, Trash2, X } from 'lucide-react';
+import { Dropdown, Segmented, Status, Tabs, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { plainName } from '../../icons';
@@ -101,26 +101,12 @@ function stamp(at: number): string {
   return `${formatDate(at)} ${formatTime(at).slice(0, 5)}`;
 }
 
-/** Le niveau d'une ligne ou d'une alerte. */
+/** Le niveau d'une ligne ou d'une alerte : un point et un mot. */
 function LevelBadge({ level }: { level: string }) {
   const l = level.toUpperCase();
-  if (l === 'CRASH' || l === 'ERROR')
-    return (
-      <Badge tone="bad">
-        <CircleAlert size={11} /> {l === 'CRASH' ? t('Crash') : tc('lvl', 'Error')}
-      </Badge>
-    );
-  if (l === 'WARN')
-    return (
-      <Badge tone="warn">
-        <TriangleAlert size={11} /> {tc('lvl', 'Warning')}
-      </Badge>
-    );
-  return (
-    <Badge>
-      <Info size={11} /> {t('Info')}
-    </Badge>
-  );
+  if (l === 'CRASH' || l === 'ERROR') return <Status tone="err">{l === 'CRASH' ? t('Crash') : tc('lvl', 'Error')}</Status>;
+  if (l === 'WARN') return <Status tone="warn">{tc('lvl', 'Warning')}</Status>;
+  return <Status>{t('Info')}</Status>;
 }
 
 /** Les noms des plugins (pour « où »). */
@@ -337,16 +323,6 @@ function Live({ names }: { names: Record<string, string> }) {
         <button type="button" className="st-btn small" onClick={() => (paused ? resume() : setPaused(true))}>
           {paused ? <Play size={13} /> : <Pause size={13} />} {paused ? t('Resume') : t('Pause')}
         </button>
-        <Segmented<Level>
-          value={level}
-          options={[
-            { value: 'all', label: t('Everything') },
-            { value: 'error', label: t('Errors') },
-            { value: 'warn', label: tc('lvl', 'Warnings') },
-            { value: 'info', label: t('Infos') },
-          ]}
-          onChange={setLevel}
-        />
         <Dropdown className="mon-drop" value={cat} options={catOptions} onChange={setCat} />
         <label className="st-search mon-search">
           <Search size={14} />
@@ -404,6 +380,19 @@ function Live({ names }: { names: Record<string, string> }) {
           </div>
         )}
       </div>
+      <Tabs<Level>
+        pos="bottom"
+        bar
+        label={t('Level')}
+        value={level}
+        items={[
+          { id: 'all', label: tc('fem', 'All') },
+          { id: 'error', label: t('Errors') },
+          { id: 'warn', label: tc('lvl', 'Warnings') },
+          { id: 'info', label: t('Infos') },
+        ]}
+        onChange={setLevel}
+      />
     </>
   );
 }
@@ -506,11 +495,7 @@ function Actions({ names, who, setWho, q, setQ }: { names: Record<string, string
   return (
     <>
       <div className="mon-jbar">
-        {people.length <= 5 ? (
-          <Segmented<string> value={who} options={peopleOptions} onChange={setWho} />
-        ) : (
-          <Dropdown className="mon-drop" value={who} options={peopleOptions} onChange={setWho} />
-        )}
+        {people.length > 5 && <Dropdown className="mon-drop" value={who} options={peopleOptions} onChange={setWho} />}
         <label className="st-search mon-search">
           <Search size={14} />
           <input value={typed} placeholder={t('Search')} aria-label={t('Search')} onChange={(e) => setTyped(e.target.value)} />
@@ -568,6 +553,7 @@ function Actions({ names, who, setWho, q, setQ }: { names: Record<string, string
           </div>
         )}
       </div>
+      {people.length > 0 && people.length <= 5 && <Tabs<string> pos="bottom" bar label={t('Who')} value={who} items={peopleOptions.map((p) => ({ id: p.value, label: p.label }))} onChange={setWho} />}
     </>
   );
 }
@@ -613,7 +599,6 @@ function Alerts({ names, items }: { names: Record<string, string>; items: AlertI
         <Table flat className="mon-jr">
           <thead>
             <tr>
-              <th />
               <th>{t('Level')}</th>
               <th>{t('Where')}</th>
               <th>{t('Alert')}</th>
@@ -628,9 +613,6 @@ function Alerts({ names, items }: { names: Record<string, string>; items: AlertI
               const to = alertLink(i.key);
               return (
               <tr key={`${i.key}|${i.since}`} className={to ? 'click' : undefined} onClick={() => to && navigate(to)}>
-                <td className="mon-lv">
-                  <Dot tone={i.end == null ? (i.level === 'error' ? 'bad' : 'warn') : undefined} />
-                </td>
                 <td className="mon-lv">
                   <LevelBadge level={i.level === 'error' ? 'ERROR' : 'WARN'} />
                 </td>

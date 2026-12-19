@@ -3,7 +3,7 @@
 // élément, appliquée ou non), les capacités du serveur et les tests passés.
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Cast, Cpu, EthernetPort, Gauge, Globe, HardDrive, MemoryStick, MonitorPlay, Play, Radio, Square } from 'lucide-react';
-import { Dot, Segmented, Switch, confirmDialog, formatDateTime, t, tc, toast, Table } from '@strata/ui';
+import { Dot, Segmented, Switch, confirmDialog, formatDateTime, t, tc, tn, toast, Table } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -110,7 +110,20 @@ export function TestsPage() {
     }, 500);
   };
 
-  const hero = (actions?: React.ReactNode) => <PageHero icon={<Gauge size={26} />} title={t('Capacities')} actions={actions} />;
+  const hero = (actions?: React.ReactNode) => (
+    <PageHero
+      icon={<Gauge size={26} />}
+      title={t('Capacities')}
+      tabs={[
+        { id: 'plan', label: t('Allocation') },
+        { id: 'caps', label: t('Capacities') },
+        { id: 'hist', label: t('History'), count: v?.history.length || undefined },
+      ]}
+      value={tab}
+      onTab={setTab}
+      actions={actions}
+    />
+  );
   if (!v) return hero();
 
   const reserved = (e: Elem) => (e.id in typed ? typed[e.id] : e.reserved);
@@ -134,7 +147,7 @@ export function TestsPage() {
   const stop = () => {
     api('POST', '/api/tests/stop').catch((e) => toast(friendly(e), 'error'));
   };
-  const blocked = v.onAir > 0 ? t('{n} outputs on air', { n: v.onAir }) : undefined;
+  const blocked = v.onAir > 0 ? tn(v.onAir, '{n} output on air', '{n} outputs on air') : undefined;
   const actions = (
     <div className="ts-hr">
       {v.last && <span className="lbl">{formatDateTime(v.last.at)}</span>}
@@ -396,19 +409,6 @@ export function TestsPage() {
         </div>
       )}
       {tab === 'caps' ? caps : tab === 'hist' ? hist : plan}
-      <div style={{ flex: 1 }} />
-      <nav className="st-ltabs bottom bar" aria-label={t('Tests')}>
-        {[
-          ['plan', t('Allocation')],
-          ['caps', t('Capacities')],
-          ['hist', t('History')],
-        ].map(([id, l]) => (
-          <button key={id} type="button" className={tab === id ? 'on' : undefined} aria-pressed={tab === id} onClick={() => setTab(id)}>
-            {l}
-            {id === 'hist' && v.history.length > 0 && <small>{v.history.length}</small>}
-          </button>
-        ))}
-      </nav>
     </>
   );
 }
