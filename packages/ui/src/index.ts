@@ -12,6 +12,8 @@ export { Dropdown, type DropOption, type DropdownProps } from './components/Drop
 export { ContextMenu, ContextMenuHost, openContextMenu, closeContextMenu, type MenuItem, type MenuNote, type MenuEntry } from './components/ContextMenu';
 export { confirmDialog, promptDialog, alertDialog, DialogHost, type ConfirmOptions, type PromptOptions, type AlertOptions } from './components/dialogs';
 export { toast, Toasts, type ToastKind } from './components/Toasts';
+/** Pastille du serveur dans la barre du haut : gardée pour les plugins qui l'importent (Sound). */
+export { StatusPill, type MachineLoad } from './components/StatusPill';
 export { SidePage, Page, NavSection, NavItem, NavToggle, useNavDrawer, PageHead, SubTabs, type NavItemProps, type SubTab, type PageFig } from './components/SidePage';
 export {
   Button, IconButton, Tooltip, Status, Tag, Checkbox, RadioGroup, Slider, Meter, meterLevel, Stat, Stats, KeyValue, Section, Table, TableActions, Thumb, Banner, Tabs,
