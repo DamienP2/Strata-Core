@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core · Réseau</title>
+    <style>
+      /* Ce que la maquette ajoute au CSS du Core : le choix de la situation, et les pièces de la ligne d'un port. */
+      .mq-sc { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; color: var(--text-3); }
+      .mq-sc .st-dd-btn { min-height: 28px; padding: 3px 10px; font-size: 12.5px; color: var(--text-2); }
+      .mq-roles { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); min-height: var(--h-sm); padding: 0 var(--sp-1); margin-left: calc(-1 * var(--sp-1)); border: 0; border-radius: var(--r-md); background: none; color: var(--text-3); font: inherit; cursor: pointer; }
+      .mq-roles:hover { background: var(--surface-3); }
+      .mq-net input.mq-addr { width: 17ch; }
+      .mq-addr-ro, .mq-rate, .mq-port { display: inline-flex; align-items: center; gap: var(--sp-2); }
+      .mq-rate { gap: var(--sp-1); }
+      .mq-ports .st-kv { grid-template-columns: 2em minmax(0, 1fr); }
+      .mq-rate svg { color: var(--text-3); }
+      .mq-rate svg + svg, .mq-rate svg:last-of-type { margin-left: var(--sp-2); }
+      .mq-rate svg:first-of-type { margin-left: 0; }
+      /* Sur téléphone, une ligne par port en petite fiche : nom et lien, rôles et débit, adresse. */
+      @media (max-width: 760px) {
+        .mq-net thead, .mq-net tbody tr:not(.grp) > td.mq-c-mtu { display: none; }
+        .mq-net, .mq-net tbody { display: block; }
+        .mq-net tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name link' 'roles rate' 'addr act'; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3); border-bottom: 1px solid var(--line); }
+        .mq-net tbody tr:last-child { border-bottom: 0; }
+        .mq-net tbody tr.grp { display: block; padding: 0; border-bottom: 0; }
+        .mq-net tbody tr.grp td { display: flex; align-items: center; padding: 0 var(--sp-3); }
+        .mq-net tbody tr:not(.grp) > td { display: block; height: auto; padding: 0; border: 0; background: none; }
+        .mq-net tbody tr.core-dirty { background: var(--pending-soft); }
+        .mq-net .mq-c-name { grid-area: name; } .mq-net .mq-c-link { grid-area: link; justify-self: end; }
+        .mq-net .mq-c-roles { grid-area: roles; } .mq-net .mq-c-rate { grid-area: rate; }
+        .mq-net .mq-c-addr { grid-area: addr; } .mq-net .mq-c-act { grid-area: act; }
+        .mq-net input.mq-addr { width: 100%; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./reseau.tsx"></script>
+  </body>
+</html>
