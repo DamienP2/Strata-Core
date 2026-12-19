@@ -2,7 +2,7 @@
 // pour la présence (qui est où) et le journal des actions (d'où part une action).
 import { t } from '@strata/ui';
 
-const FLOWS: Record<string, () => string> = { st2110: () => 'ST 2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mire: () => t('Test patterns'), sorties: () => t('Outputs'), gestion: () => t('Flow management'), tous: () => t('All'), plugins: () => t('Plugins') };
+const FLOWS: Record<string, () => string> = { st2110: () => 'ST 2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mire: () => t('Test patterns'), sorties: () => t('Outputs'), gestion: () => t('Flow management'), routage: () => t('Routing'), tous: () => t('All'), plugins: () => t('Plugins') };
 const APP_SECTIONS: Record<string, string> = { droits: 'Rights', acces: 'Access', stockage: 'Storage', outputs: 'Flows', flux: 'Flows' };
 const JOURNAL_TABS: Record<string, string> = { direct: 'Live', actions: 'Actions', alertes: 'Alerts' };
 

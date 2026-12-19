@@ -361,6 +361,19 @@ fn plugins_of(s: &AppState) -> Vec<PluginInfo> {
         .collect()
 }
 
+/// L'aperçu d'une source dans le graphe : reçue avec une image, celui de la page de son type (le
+/// regarder ne la fait pas recevoir) ; en veille, celui des sources, qui la réveille le temps qu'on
+/// la regarde (à la demande, il passe par MXL) ; sinon aucun (rien à montrer : pas de requête vaine).
+fn preview_for(src: &Source, d: Option<&Decision>, run: &str, mxl: bool, enc: &dyn Fn(&str) -> String) -> Option<String> {
+    src.video.as_ref()?;
+    match d {
+        Some(Decision::Standby) => mxl.then(|| format!("/api/sources/preview.jpg?source={}", enc(&src.key))),
+        Some(Decision::Off(_)) => None,
+        _ if run == "ok" => Some(crate::manage::preview_of(src)).filter(|p| !p.is_empty()),
+        _ => None,
+    }
+}
+
 fn world(s: &AppState, who: &Who) -> World {
     let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
     let streams = crate::streams::StreamsConfig::load(&s.data_dir);
@@ -374,9 +387,10 @@ fn world(s: &AppState, who: &Who) -> World {
     };
     let mut w = World { pins: super::dest_pins(&s.data_dir), plugins: plugins_of(s), ..World::default() };
     for src in &sources {
-        w.runs.insert(src.key.clone(), crate::manage::run_state(s, src).0);
-        if src.video.is_some() {
-            w.previews.insert(src.key.clone(), format!("/api/sources/preview.jpg?source={}", enc(&src.key)));
+        let run = crate::manage::run_state(s, src).0;
+        w.runs.insert(src.key.clone(), run);
+        if let Some(p) = preview_for(src, rule.get(&src.key), run, mxl.is_some(), &enc) {
+            w.previews.insert(src.key.clone(), p);
         }
         if src.key.starts_with("2110in/") && matches!(rule.get(&src.key), Some(Decision::Active(Why::Nmos)) | Some(Decision::Off("débranchée par NMOS"))) {
             w.nmos.push(src.key.clone());
@@ -714,6 +728,31 @@ mod tests {
         assert_eq!((node("d:sdi:c0/1")["state"].as_str(), node("d:sdi:c0/1")["cause"].as_str()), (Some("standby"), Some("noir")));
         assert_eq!((node("d:fb")["state"].as_str(), node("d:fb")["kind"].as_str()), (Some("off"), Some("ip")));
         assert_eq!(node("d:ndi:mv")["state"], "warming");
+    }
+
+    #[test]
+    fn previews_only_when_there_is_something_to_show() {
+        let enc = |x: &str| x.replace('/', "%2F");
+        let mut cam = src("sdi/c0/1", "sdi", "in", "sdi/c0/1");
+        cam.enabled = true;
+        let active = Decision::Active(Why::Sdi);
+        assert_eq!(
+            preview_for(&cam, Some(&active), "ok", false, &enc).as_deref(),
+            Some("/api/hardware/inputs/c0/1/preview.jpg"),
+            "received: its page's preview"
+        );
+        assert_eq!(preview_for(&cam, Some(&active), "nosignal", true, &enc), None, "no picture yet");
+        let bars = src("pattern/bars", "pattern", "in", "pattern/bars");
+        assert_eq!(
+            preview_for(&bars, Some(&Decision::Standby), "off", true, &enc).as_deref(),
+            Some("/api/sources/preview.jpg?source=pattern%2Fbars"),
+            "in standby: on demand"
+        );
+        assert_eq!(preview_for(&bars, Some(&Decision::Standby), "off", false, &enc), None, "on demand needs MXL");
+        assert_eq!(preview_for(&bars, Some(&Decision::Off("coupée")), "off", true, &enc), None);
+        let mut sound = src("aes67/a", "audio", "in", "");
+        sound.video = None;
+        assert_eq!(preview_for(&sound, Some(&active), "ok", true, &enc), None, "no picture");
     }
 
     #[test]

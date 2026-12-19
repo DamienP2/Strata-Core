@@ -1178,24 +1178,26 @@ est un éditeur (`page`), puis **Contrôle** (si elle déclare `[control]` ou `[
 Avec `[inputs]` ou `[outputs]`, l'onglet **Flux** (`/reglages/applis/<id>/flux` ; l'ancienne adresse
 `…/outputs` y mène) : en haut ses **Entrées** (la source de chacune), dessous ses **Sorties** (celles
 de chacun de ses canaux) ; chaque partie seulement si elle la déclare (voir plus bas), **en lecture** :
-chaque ligne mène à la sienne dans Flux › Gestion des flux, où se fait le routage.
+chaque ligne mène à son port dans Flux › Routage, où se fait le routage.
 
 ### Le routage : fait par le Core
 
 Ce qui alimente une destination, une sortie du serveur ou une **entrée d'une appli**, se choisit
-**seulement** dans **Flux › Gestion des flux › Sorties** (onglets du bas 2110, SDI, NDI, IP,
-**Plugins** pour les entrées des applis, Tous), par un seul menu de source : la recherche, les
-sources par type (2110, SDI, NDI, IP, Mires, Plugins), chacune avec son logo, sa pastille d'état et
-le nombre de destinations qui la reçoivent déjà ; « — » la retire. Remplacer la source d'une
-destination déjà alimentée est demandé d'abord ; tout attend « Enregistrer » (les changements en
-attente du Core). Ailleurs (la fenêtre d'un flux, Réglages › l'appli › Flux), la source se lit.
+**seulement** dans **Flux › Routage** : trois colonnes (les Sources du serveur ; les Plugins, une carte
+chacun, ses entrées à gauche et ses sorties à droite ; les Destinations) et les liens entre leurs
+ports, colorés selon leur état (`GET /api/flows/graph`). Un clic sur un port le sélectionne, un clic
+sur la cible relie (ou glisser) ; remplacer une source est demandé d'abord ; c'est **immédiat**
+(`POST /api/flows/link`), « Annuler » 5 s après. Une grille Sources × Destinations fait la même
+chose. Ailleurs (la fenêtre d'un flux, Réglages › l'appli › Flux), la source se lit.
 
 **L'appli ne propose plus de choix de source** (ni pour ses entrées, ni pour les sorties de ses
 canaux) : dans ses pages, elle montre la source de chaque entrée (son nom, son logo) et, à côté, un
-lien `…` vers sa ligne dans Gestion des flux, à l'adresse du Core (`X-Strata-Cockpit`) :
+lien `…` vers son port dans le Routage, à l'adresse du Core (`X-Strata-Cockpit`), qui s'ouvre l'entrée
+sélectionnée (l'ancienne adresse, `…/reglages/flux/gestion/sorties/plugins#in%3A<appli>%2F<entrée>`,
+y mène aussi) :
 
 ```
-<Core>/reglages/flux/gestion/sorties/plugins#in%3A<id de l'appli>%2F<id de l'entrée>
+<Core>/reglages/flux/routage#i%3A<id de l'appli>%2F<id de l'entrée>
 ```
 
 (le fragment est `in:<appli>/<entrée>` encodé en URI : `encodeURIComponent("in:" + app + "/" + input)` ;
@@ -1374,14 +1376,11 @@ réencoder) ; `busy` (facultatif) : elle s'en sert (elle enregistre, elle est à
 changer est demandé d'abord, puis envoyé avec `force: true` (sans `force`, l'appli peut répondre
 409) ; `locked` (facultatif) : elle ne peut pas changer maintenant (grisée).
 
-La source d'une entrée se choisit dans **Flux › Gestion des flux › Sorties**, onglet **Plugins** :
-une ligne par entrée (« Rec 1 », son appli dessous, « En cours » quand elle est `busy`) et le menu
-de source (les sources actives reçues du Core et les flux des autres applis, celles qu'elle prend :
-`kinds`, `relay` ; pas celles qu'elle écrit elle-même) ; grisé quand elle est `locked`. Enregistré
-avec les autres changements, envoyé avec `force: true` (le remplacement a été demandé). Dans
-**Réglages › l'appli › Flux**, la source de chaque entrée se lit (relue toutes les 2 s), un lien vers
-sa ligne. Dans **Flux › Gestion des flux › Entrées**, chaque entrée est une pastille sur la source
-qu'elle a prise (un clic : sa ligne) ; « + » y envoie la source.
+La source d'une entrée se choisit dans **Flux › Routage** : un port sur le bord gauche de la carte
+de l'appli (les sources du Core et les flux des autres applis s'y relient, celles qu'elle prend :
+`kinds` ; pas celles qu'elle écrit elle-même) ; grisé quand elle est `locked`. Elle `busy`, la
+prendre est demandé d'abord, puis envoyé avec `force: true`. Dans **Réglages › l'appli › Flux**, la
+source de chaque entrée se lit (relue toutes les 2 s), un lien vers son port.
 
 ```
 GET /api/apps/<id>/inputs            (administrateur)
@@ -1430,11 +1429,10 @@ par le Core quand cette sortie est déjà réservée à l'appli sans canal (les 
 les canaux : rien ne change à l'antenne). Sans `channels`, l'appli a une seule ligne : ses sorties,
 sans canal.
 
-**Qui prend une sortie** se choisit seulement dans **Flux › Gestion des flux › Sorties** : le canal
-est une source du menu de la sortie (groupe Plugins, « Air · Player A »), seulement pour les sorties
-que l'appli sait alimenter ; un canal qui ne prend qu'une sortie (`many: false`) et en a déjà une est
-grisé. **Réglages › l'appli › Flux** montre les sorties de chaque canal, en lecture (un lien vers
-leur ligne). La prendre la **réserve** à l'appli (une seule à la fois, elle seule la lance et
+**Qui prend une sortie** se choisit seulement dans **Flux › Routage** : le canal est un port sur le
+bord droit de la carte de l'appli (« Player A »), relié aux sorties que l'appli sait alimenter (un
+canal `many: false` n'en prend qu'une). **Réglages › l'appli › Flux** montre les sorties de chaque
+canal, en lecture (un lien vers leur port). La prendre la **réserve** à l'appli (une seule à la fois, elle seule la lance et
 l'arrête) ; « — » la libère (rien n'y part plus) ; choisir une source du serveur ou un autre canal la
 reprend (demandé d'abord). Le plugin et le canal sont portés par la sortie (`plugin` dans ses
 réglages, son canal dans `<données>/dest-channels.json`) ; la fenêtre du flux les montre, en lecture. Production › Régies ne montre pas les sorties : elles suivent le
@@ -1455,18 +1453,18 @@ GET /api/destinations          (administrateur)
 PUT /api/destinations/feed     {"id": "<dest>", "source": "<flux>", "force": false}   ("" : coupée, libre)
 ```
 
-`force` (Gestion des flux, après « Remplacer ») : `PUT …/feed` reprend la sortie à l'appli qui la
+`force` (le Routage, après confirmation) : `PUT …/feed` reprend la sortie à l'appli qui la
 tient, même quand elle s'en sert (l'appli est prévenue) ; `PUT …/outputs` donne au canal une sortie
 routée ou prise par une autre appli ou un autre canal (reprise, l'autre appli est prévenue), et en
 retire une à l'antenne.
 
 **Depuis sa page.** Le plugin peut lire les sorties de ses canaux (`GET
 $STRATA_CORE_URL/api/apps/<id>/outputs`, depuis la machine avec `X-Strata-App: <id>`) pour les
-montrer, avec le lien vers leur ligne dans Gestion des flux ; il ne les choisit plus (le `PUT` reste
+montrer, avec le lien vers leur port dans le Routage ; il ne les choisit plus (le `PUT` reste
 accepté pour les applis d'avant, mêmes corps et mêmes réponses).
 Air : chaque player prend plusieurs sorties (`many`), une sortie ne va qu'à un player. Une section `page` avec
 `"flows": true` dit que sa page montre ses entrées et ses sorties : le Core ne montre plus l'onglet
-Flux de l'appli (Flux › Gestion des flux les montre toujours et seul les règle).
+Flux de l'appli (Flux › Routage les montre toujours et seul les règle).
 
 `PUT …/outputs` donne au canal exactement ces sorties : une sortie libre lui est réservée (ou
 reprise, réservée à l'appli sans canal), une qui n'y est plus est libérée. Retirer une sortie dont
@@ -1521,7 +1519,7 @@ langue).
 ```
 
 Types : `switch`, `number` (`min`, `max`, `step`, `unit`), `select` (`options`), `text`, `secret`
-(`placeholder`), `sources` (une liste ordonnée de clés de sources du Core, en lecture dans le Core : le routage se fait dans Gestion des flux), `list` (des lignes de même
+(`placeholder`), `sources` (une liste ordonnée de clés de sources du Core, en lecture dans le Core : le routage se fait dans Flux › Routage), `list` (des lignes de même
 forme : `columns: [{key, label, type: "text"|"number"|"switch"|"select" (`options`), placeholder, width}]`, la valeur est un
 tableau d'objets), `sets` (des ensembles nommés qui cochent chacun leurs choix : `options: [{value,
 label, group}]`, la valeur est `[{"name": "Régie A", "items": ["graphics/pgm-a"]}]`). `profile` (`kind` :

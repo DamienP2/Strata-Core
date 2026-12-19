@@ -1,5 +1,5 @@
 // Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS, Profils,
-// Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires, Gestion des flux ; 2110, SDI et NDI ont leurs Réglages) ; Plugins (la Bibliothèque, puis une page par plugin installé) ;
+// Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires, Routage ; 2110, SDI et NDI ont leurs Réglages) ; Plugins (la Bibliothèque, puis une page par plugin installé) ;
 // Surveillance (Journal : direct, actions, alertes ; Envoi des alertes ; SNMP) ; Accès (Personnes, Annuaire) ; Système (Serveur,
 // Serveurs, Réseau, GPU, Synchro, Fonctions, IA, Tests, Mises à jour, Sauvegardes, Stockage). Les anciennes adresses (Cartes SDI,
 // Réseau › ST 2110 et NDI) mènent aux Réglages de leur flux.
@@ -23,7 +23,7 @@ import { StorageServersPage } from './Storage';
 import { Servers } from './Servers';
 import { FeaturesPage, featureOn, loadFeatures, useFeatures } from './Features';
 import { FLOW_ICON, FLOW_KINDS, FLOW_ORDER, flowLabel, flowPath, type FlowKind } from './FlowHead';
-import { FLOW_OF, resolveManage, type ManageKind } from './manage';
+import { ROUTING, legacyRouting } from './routing/model';
 // Le matériel (et three.js, pour ses cartes en 3D) n'est chargé qu'en ouvrant ses pages.
 const hw = () => import('./hardware/Hardware');
 const SdiPage = lazy(() => hw().then((m) => ({ default: m.SdiPage })));
@@ -44,7 +44,7 @@ const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: 
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
 const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
-const ManagePage = lazy(() => import('./Manage').then((m) => ({ default: m.ManagePage })));
+const RoutingPage = lazy(() => import('./routing/Routing').then((m) => ({ default: m.RoutingPage })));
 /** Les onglets de Production › Profils (/reglages/profils/<onglet>). */
 const PROFILE_SLUGS = ['video', 'image', 'son'];
 /** Les onglets de Surveillance › Journal (/reglages/journal/<onglet>). */
@@ -91,10 +91,9 @@ export function Settings({ path }: { path: string }) {
   useEffect(() => {
     if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
   }, [flowKind, flowTab]);
-  // /reglages/flux/gestion/<entrees|sorties>/<type> (et l'ancienne /reglages/flux/sorties) : les
-  // types dont la fonction est en marche.
-  const manageKinds: ManageKind[] = ['all', ...(Object.keys(FLOW_OF) as (keyof typeof FLOW_OF)[]).filter((k) => kinds.includes(FLOW_OF[k])), 'plugin'];
-  const managed = resolveManage(path, manageKinds, { side: recall('gestion', ''), in: recall('gestion.in', ''), out: recall('gestion.out', '') });
+  // Les anciennes adresses de Gestion des flux (/reglages/flux/gestion/…, /reglages/flux/sorties) :
+  // le Routage, le port de leur ancre sélectionné.
+  const legacy = legacyRouting(path, location.hash);
   // /reglages/journal/<onglet>
   const journalTab = JOURNAL_TABS.find((x) => path === `journal/${x}`) ?? null;
   useEffect(() => {
@@ -140,7 +139,7 @@ export function Settings({ path }: { path: string }) {
         {kinds.map((k) => (
           <NavItem key={k} icon={FLOW_ICON[k]} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} pending={P(`flux/${k}`)} />
         ))}
-        <NavItem icon={ArrowLeftRight} label={t('Flow management')} on={path === 'flux/gestion' || path.startsWith('flux/gestion/')} onClick={() => navigate('/reglages/flux/gestion')} pending={P('flux/gestion')} />
+        <NavItem icon={ArrowLeftRight} label={t('Routing')} on={path === 'flux/routage'} onClick={() => navigate(ROUTING)} />
       </div>
       <div>
         <NavSection title={t('Plugins')} />
@@ -190,9 +189,9 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'fonctions') page = <FeaturesPage />;
   else if (path === 'ia') page = <AiPage />;
   else if (path === 'tests') page = <TestsPage />;
-  // Gestion des flux : les entrées ou les sorties d'un type, et qui s'en sert.
-  else if (managed && 'redirect' in managed) redirect = managed.redirect;
-  else if (managed) page = <ManagePage side={managed.side} kind={managed.kind} allowed={manageKinds} />;
+  // Le routage : les sources, les plugins, les destinations et leurs liens.
+  else if (path === 'flux/routage') page = <RoutingPage />;
+  else if (legacy) redirect = legacy;
   // Les flux, par type : un onglet par sens (la mire : un seul générateur).
   else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
   else if (flowKind === 'st2110' && flowTab === 'reglages') page = <St2110Page only="settings" />;

@@ -11,7 +11,7 @@ export { NumberField, TextInput, evalExpr, installNumberWheel, type NumberFieldP
 export { Dropdown, type DropOption, type DropdownProps } from './components/Dropdown';
 export { ContextMenu, ContextMenuHost, openContextMenu, closeContextMenu, type MenuItem, type MenuNote, type MenuEntry } from './components/ContextMenu';
 export { confirmDialog, promptDialog, alertDialog, DialogHost, type ConfirmOptions, type PromptOptions, type AlertOptions } from './components/dialogs';
-export { toast, Toasts, type ToastKind } from './components/Toasts';
+export { toast, dropToast, Toasts, type ToastKind, type ToastAction } from './components/Toasts';
 /** Pastille du serveur dans la barre du haut : gardée pour les plugins qui l'importent (Sound). */
 export { StatusPill, type MachineLoad } from './components/StatusPill';
 export { SidePage, Page, NavSection, NavItem, NavToggle, useNavDrawer, PageHead, SubTabs, type NavItemProps, type SubTab, type PageFig } from './components/SidePage';

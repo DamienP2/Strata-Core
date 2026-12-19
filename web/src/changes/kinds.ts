@@ -8,7 +8,6 @@ import { friendly } from '../errors';
 import { refreshSources } from '../settings/SourceIdentity';
 import { loadHw } from '../settings/hardware/store';
 import { readRooms, writeRooms, type RoomsCtx, type RoomsDoc } from '../settings/rooms';
-import { readRoutes, routeLines, writeRoutes } from '../settings/Routing';
 import type { Line } from './describe';
 import type { Edit } from '../edits';
 
@@ -110,14 +109,6 @@ export const KINDS: Record<string, KindDef> = {
       await api('PUT', '/api/sources/meta', { key, label: '', logo: '' });
       sources();
     },
-  },
-  // Le routage : ce qui alimente chaque sortie et chaque entrée des plugins (Flux › Gestion des
-  // flux), après les flux (une sortie nouvelle existe alors).
-  routes: {
-    order: 15,
-    read: async () => ({ doc: (await readRoutes()) as unknown as Doc }),
-    write: (_k, d, r) => writeRoutes(r.doc as never, d as never),
-    lines: (edits, docs) => routeLines(edits, docs as never),
   },
   // Le libellé et le logo d'une source (après ses flux : une source nouvelle existe alors).
   'source.meta': {

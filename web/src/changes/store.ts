@@ -75,7 +75,8 @@ export async function loadPending() {
   try {
     const r = await api<{ changes: Change[] }>('GET', '/api/me/changes');
     if (usePendingStore.getState().dirty) return;
-    const list = (r.changes ?? []).filter((c) => c && typeof c.kind === 'string' && Array.isArray(c.edits));
+    // Le routage n'attend plus « Enregistrer » (Flux › Routage) : ses changements d'avant sont oubliés.
+    const list = (r.changes ?? []).filter((c) => c && typeof c.kind === 'string' && Array.isArray(c.edits) && c.kind !== 'routes');
     lastSync = JSON.stringify(list);
     if (JSON.stringify(usePendingStore.getState().list) !== lastSync) usePendingStore.setState({ list });
     usePendingStore.setState({ loaded: true });

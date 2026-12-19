@@ -455,10 +455,7 @@ type Doc = { inputs: Input[]; outputs: Output[]; youtube: YoutubeCfg };
 /** Un changement des flux, en attente (hors de leur page). */
 const editStreams = (fn: (d: Doc) => void) => editKind<Doc>('streams', '', fn, { page: '/reglages/flux/ip' });
 
-/** Supprime une destination IP (Flux › Gestion des flux › Sorties), en attente. */
-export const removeStreamOutput = (id: string) => editStreams((d) => void (d.outputs = d.outputs.filter((y) => y.id !== id)));
-
-/** Une nouvelle destination IP, son type choisi dans la fenêtre (Flux › Gestion des flux › Sorties). */
+/** Une nouvelle destination IP, son type choisi dans la fenêtre (« Nouveau flux » de Flux › Routage). */
 export function NewStreamOutput({ onClose }: { onClose: () => void }) {
   const res = useResource<StreamsView>('/api/streams', 'streams');
   const [type, setType] = useRememberedTab<Tab>('streams.destinations.type', 'srt', DST_TABS.map((x) => x[0]));

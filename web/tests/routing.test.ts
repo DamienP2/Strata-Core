@@ -1,0 +1,119 @@
+// Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
+import assert from 'node:assert';
+import {
+  chainOf, cutsOf, directPath, fits, indexGraph, lanesOf, legacyRouting, linkClass, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, type Graph,
+} from '../src/settings/routing/model.ts';
+
+const g: Graph = {
+  nodes: [
+    { id: 's:2110in/cam1', type: 'source', key: '2110in/cam1', kind: '2110', label: 'CAM 1', name: 'CAM 1', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: '2110/cam1' },
+    { id: 's:ndi-in/GFX', type: 'source', key: 'ndi-in/GFX', kind: 'ndi', label: 'GFX', name: 'GFX', state: 'standby', cause: 'non reliée', keepActive: false, always: false, nmos: false, feed: null },
+    { id: 's:aes67/a', type: 'source', key: 'aes67/a', kind: 'audio', label: 'Son', name: 'Son', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: '2110/a' },
+    {
+      id: 'p:gfx', type: 'plugin', plugin: 'gfx', label: 'Graphics', icon: 'layers', state: 'active', cause: '',
+      inputs: [{ port: 'i:gfx/cam', id: 'cam', name: 'Caméra', kinds: ['video'], busy: false, locked: false }, { port: 'i:gfx/lock', id: 'lock', name: 'Fixe', kinds: [], busy: false, locked: true }],
+      outputs: [{ port: 'o:gfx/ch:pgm', kind: 'channel', id: 'pgm', name: 'PGM', many: false }, { port: 'o:gfx/src:mxl/x', kind: 'flow', id: 'mxl/x', name: 'Fill', feed: 'uuid:x' }],
+    },
+    { id: 'p:mv', type: 'plugin', plugin: 'mv', label: 'Multiview', icon: 'grid', state: 'active', cause: '', inputs: [{ port: 'i:mv/1', id: '1', name: 'Entrée 1', kinds: [], busy: false, locked: false }], outputs: [] },
+    { id: 'd:yt', type: 'destination', dest: 'yt', kind: 'ip', label: 'YouTube', state: 'active', cause: '', enabled: true, audioOnly: false, keepActive: false, pinnable: false, nmos: false },
+    { id: 'd:sdi:c0/1', type: 'destination', dest: 'sdi:c0/1', kind: 'sdi', label: 'SDI 1', state: 'standby', cause: 'noir', enabled: true, audioOnly: false, keepActive: false, pinnable: false, nmos: false },
+  ],
+  links: [
+    { from: 's:2110in/cam1', to: 'i:gfx/cam', kind: 'input', state: 'active' },
+    { from: 'o:gfx/ch:pgm', to: 'd:yt', kind: 'plugin', state: 'active' },
+    { from: 'o:gfx/src:mxl/x', to: 'i:mv/1', kind: 'input', state: 'warming' },
+    { from: 's:ndi-in/GFX', to: 'p:mv', kind: 'reader', state: 'warming' },
+  ],
+};
+const ix = indexGraph(g);
+
+// Les ports et ce qui se relie.
+assert.equal(ix.get('i:gfx/cam')?.full, 'Graphics · Caméra');
+assert.equal(ix.get('o:gfx/ch:pgm')?.group, 'P:gfx');
+assert.ok(fits(ix, 's:2110in/cam1', 'd:yt') && fits(ix, 'd:yt', 's:2110in/cam1'), 'a source to a destination, either way');
+assert.ok(!fits(ix, 's:ndi-in/GFX', 'd:yt'), 'NDI does not go to a destination');
+assert.ok(fits(ix, 's:ndi-in/GFX', 'i:mv/1'), 'but to an input');
+assert.ok(fits(ix, 'o:gfx/ch:pgm', 'd:sdi:c0/1') && !fits(ix, 'o:gfx/ch:pgm', 'i:mv/1'), 'a channel goes to destinations only');
+assert.ok(!fits(ix, 'o:gfx/src:mxl/x', 'i:gfx/cam'), 'not into its own plugin');
+assert.ok(fits(ix, 'o:gfx/src:mxl/x', 'i:mv/1') && fits(ix, 'o:gfx/src:mxl/x', 'd:yt'));
+assert.ok(!fits(ix, 's:2110in/cam1', 'i:gfx/lock'), 'a locked input');
+assert.ok(!fits(ix, 's:aes67/a', 'i:gfx/cam'), 'a sound to a video input');
+assert.ok(!fits(ix, 's:2110in/cam1', 's:aes67/a') && !fits(ix, 'd:yt', 'i:mv/1'), 'two senders, two receivers');
+
+// Les routes, la chaîne d'un flux.
+const routes = routesOf(g);
+assert.deepEqual(routes, { 'i:gfx/cam': 's:2110in/cam1', 'd:yt': 'o:gfx/ch:pgm', 'i:mv/1': 'o:gfx/src:mxl/x' });
+assert.deepEqual(usersOf(routes, 's:2110in/cam1'), ['i:gfx/cam']);
+const readers = g.links.filter((l) => l.kind === 'reader');
+const c = chainOf(ix, routes, readers, 's:2110in/cam1')!;
+assert.deepEqual([...c.nodes].sort(), ['d:yt', 'p:gfx', 'p:mv', 's:2110in/cam1']);
+assert.ok(c.links.has('d:yt') && c.links.has('i:mv/1') && !c.links.has('s:ndi-in/GFX>p:mv'));
+const c2 = chainOf(ix, routes, readers, 'p:mv')!;
+assert.ok(c2.nodes.has('s:ndi-in/GFX') && c2.nodes.has('s:2110in/cam1') && !c2.nodes.has('d:yt'), 'upstream of Multiview: its reader and Graphics');
+
+// Couper tout ce qui touche un nœud ; le changement vu avant la relecture.
+assert.deepEqual(cutsOf(routes, ['o:gfx/ch:pgm', 'o:gfx/src:mxl/x', 'i:gfx/cam']).sort(), ['d:yt', 'i:gfx/cam', 'i:mv/1']);
+assert.deepEqual(overlay(routes, { 'd:yt': '', 'd:sdi:c0/1': 's:2110in/cam1' }), { 'i:gfx/cam': 's:2110in/cam1', 'i:mv/1': 'o:gfx/src:mxl/x', 'd:sdi:c0/1': 's:2110in/cam1' });
+
+// Annuler : les états d'avant, dans l'ordre inverse, forcés.
+assert.deepEqual(undoOf([{ to: 'd:yt', from: 'o:gfx/ch:pgm' }, { to: 'i:mv/1', from: '' }]), [
+  { to: 'i:mv/1', from: '', force: true },
+  { to: 'd:yt', from: 'o:gfx/ch:pgm', force: true },
+]);
+
+// Les couleurs des liens.
+assert.deepEqual((['active', 'warming', 'fault', 'off', 'standby'] as const).map(linkClass), ['ok', 'pre', 'bad', 'off', 'off']);
+
+// Les liens qui traversent la colonne des plugins passent entre les cartes, jamais dessus.
+const list = { top: 100, bottom: 700 };
+const cards = [
+  { top: 116, bottom: 300 },
+  { top: 316, bottom: 520 },
+  { top: 536, bottom: 900 }, // coupée par le bas de la liste
+];
+const lanes = lanesOf(list, cards);
+assert.deepEqual(lanes, [
+  { top: 100, bottom: 116 },
+  { top: 300, bottom: 316 },
+  { top: 520, bottom: 536 },
+]);
+const links = Array.from({ length: 40 }, (_, i) => ({ id: `l${i}`, y1: 100 + i * 15, y2: 700 - i * 13 }));
+const ys = placeInLanes(lanes, links);
+assert.equal(ys.size, links.length);
+for (const [id, y] of ys) {
+  assert.ok(!cards.some((r) => y > r.top && y < r.bottom), `${id} at ${y} crosses a card`);
+  assert.ok(lanes.some((b) => y >= b.top && y <= b.bottom), `${id} at ${y} is in a lane`);
+}
+// Côte à côte dans un couloir : jamais deux à la même hauteur.
+assert.equal(new Set([...ys.values()].map((y) => y.toFixed(3))).size, links.length);
+// Un lien va au couloir le plus proche de ses deux bouts.
+assert.ok(Math.abs(placeInLanes(lanes, [{ id: 'a', y1: 310, y2: 305 }]).get('a')! - 308) < 1);
+// Pas d'espace visible (une grande carte) : un couloir au ras du haut, hors de la carte.
+assert.deepEqual(lanesOf(list, [{ top: 90, bottom: 800 }]), [{ top: 98, bottom: 100 }]);
+// Une carte qui touche le haut : pas de couloir de 0 px.
+assert.deepEqual(lanesOf(list, [{ top: 100, bottom: 400 }]), [{ top: 400, bottom: 700 }]);
+// Le chemin direct traverse à plat, à la hauteur de son couloir, de bord à bord de la colonne.
+assert.ok(directPath(10, 50, 900, 60, 308, 300, 600).includes('300,308 L600,308'));
+assert.ok(loopPath(580, 200, 320, 400, 308, 300, 600).includes('600,308 L300,308'));
+
+// Les adresses : le Routage, et les anciennes de Gestion des flux, le port sélectionné.
+assert.equal(routingPath(), '/reglages/flux/routage');
+assert.equal(routingPath('d:sdi:c0/1'), '/reglages/flux/routage#d%3Asdi%3Ac0%2F1');
+assert.equal(portOfHash('#d%3Asdi%3Ac0%2F1'), 'd:sdi:c0/1');
+assert.equal(portOfHash('#i:air/r1'), 'i:air/r1');
+assert.equal(portOfHash('#%E0%A4%A'), null, 'a broken anchor');
+assert.equal(portOfHash('#row-3'), null);
+assert.equal(portOfDest('in:air/r1'), 'i:air/r1');
+assert.equal(portOfDest('2110:pgm'), 'd:2110:pgm');
+assert.equal(legacyRouting('flux/gestion/sorties/plugins', '#in%3Aair%2Fr1'), routingPath('i:air/r1'));
+assert.equal(legacyRouting('flux/gestion/sorties/plugins', '#in:air/r1'), routingPath('i:air/r1'));
+for (const k of ['2110', 'sdi', 'ndi', 'ip', 'tous']) assert.equal(legacyRouting(`flux/gestion/sorties/${k}`, '#yt'), routingPath('d:yt'));
+assert.equal(legacyRouting('flux/gestion/sorties/sdi', `#${encodeURIComponent('sdi:c0/1')}`), routingPath('d:sdi:c0/1'));
+assert.equal(legacyRouting('flux/gestion/entrees/sdi', `#${encodeURIComponent('sdi/c0/1')}`), routingPath('s:sdi/c0/1'));
+assert.equal(legacyRouting('flux/gestion', ''), '/reglages/flux/routage');
+assert.equal(legacyRouting('flux/gestion/entrees/tous', ''), '/reglages/flux/routage');
+assert.equal(legacyRouting('flux/sorties', '#yt'), routingPath('d:yt'));
+assert.equal(legacyRouting('flux/gestionnaire', ''), null);
+assert.equal(legacyRouting('flux/sdi/in', '#x'), null);
+
+console.log('routing: ok');

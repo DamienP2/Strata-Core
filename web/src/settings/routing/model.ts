@@ -1,0 +1,356 @@
+// Flux › Routage, sans React (testé par `npm test`) : le graphe de `GET /api/flows/graph`, ses ports,
+// ce qui peut se relier, la chaîne d'un flux, le placement des liens qui traversent la colonne des
+// plugins (entre les cartes, jamais par-dessus), l'annulation et les anciennes adresses de Gestion
+// des flux.
+
+/** L'état d'un nœud ou d'un lien. */
+export type St = 'active' | 'standby' | 'warming' | 'fault' | 'off';
+
+export interface SourceNode {
+  id: string;
+  type: 'source';
+  key: string;
+  kind: string;
+  label: string;
+  name: string;
+  logo?: string | null;
+  state: St;
+  cause: string;
+  keepActive: boolean;
+  always: boolean;
+  nmos: boolean;
+  preview?: string | null;
+  /** Ce qu'une destination envoie pour l'envoyer ; null : pas vers une destination. */
+  feed: string | null;
+}
+
+export interface PluginIn {
+  port: string;
+  id: string;
+  name: string;
+  kinds: string[];
+  busy: boolean;
+  locked: boolean;
+}
+
+export type PluginOut = { port: string; kind: 'channel'; id: string; name: string; many: boolean } | { port: string; kind: 'flow'; id: string; name: string; feed: string | null };
+
+export interface PluginNode {
+  id: string;
+  type: 'plugin';
+  plugin: string;
+  label: string;
+  icon: string;
+  state: St;
+  cause: string;
+  inputs: PluginIn[];
+  outputs: PluginOut[];
+}
+
+export interface DestNode {
+  id: string;
+  type: 'destination';
+  dest: string;
+  kind: string;
+  label: string;
+  state: St;
+  cause: string;
+  enabled: boolean;
+  audioOnly: boolean;
+  keepActive: boolean;
+  pinnable: boolean;
+  nmos: boolean;
+}
+
+export type GNode = SourceNode | PluginNode | DestNode;
+
+export interface GLink {
+  from: string;
+  to: string;
+  kind: 'route' | 'plugin' | 'input' | 'reader';
+  state: St;
+  cause?: string;
+  nmos?: boolean;
+}
+
+export interface Graph {
+  nodes: GNode[];
+  links: GLink[];
+}
+
+/** Les types de sources, dans l'ordre des groupes ; ceux des destinations. */
+export const SRC_KINDS = ['2110', 'sdi', 'ndi', 'ip', 'mire', 'audio', 'mxl'] as const;
+export const DST_KINDS = ['2110', 'sdi', 'ndi', 'ip'] as const;
+export const KIND_LABEL: Record<string, string> = { '2110': '2110', sdi: 'SDI', ndi: 'NDI', ip: 'IP', mire: 'Mires', audio: 'AES67', mxl: 'MXL' };
+
+// ---------- Les ports ----------
+
+/** Un port : `emits` (il envoie : une source, une sortie d'un plugin), sa colonne, son groupe. */
+export interface Port {
+  id: string;
+  emits: boolean;
+  col: 0 | 1 | 2;
+  name: string;
+  /** « Plugin · port » pour un port de plugin. */
+  full: string;
+  /** Le groupe repliable : `S:<type>`, `D:<type>`, `P:<plugin>`. */
+  group: string;
+  /** Le nœud (`p:<plugin>` pour les ports d'un plugin). */
+  node: string;
+  plugin?: string;
+  /** Le type d'une source ou d'une destination. */
+  kind?: string;
+  /** Vers une destination : ce qu'elle enverrait (null : pas vers une destination). */
+  feed?: string | null;
+  /** Un canal de sortie d'un plugin (vers les destinations seulement). */
+  channel?: boolean;
+  many?: boolean;
+  /** Une entrée d'un plugin : ce qu'elle prend, s'il s'en sert, si elle ne change pas. */
+  kinds?: string[];
+  busy?: boolean;
+  locked?: boolean;
+}
+
+export type Ix = Map<string, Port>;
+
+export function indexGraph(g: Graph): Ix {
+  const ix: Ix = new Map();
+  for (const n of g.nodes) {
+    if (n.type === 'source') ix.set(n.id, { id: n.id, emits: true, col: 0, name: n.label, full: n.label, group: `S:${n.kind}`, node: n.id, kind: n.kind, feed: n.feed });
+    else if (n.type === 'destination') ix.set(n.id, { id: n.id, emits: false, col: 2, name: n.label, full: n.label, group: `D:${n.kind}`, node: n.id, kind: n.kind });
+    else {
+      const base = { col: 1 as const, group: `P:${n.plugin}`, node: n.id, plugin: n.plugin };
+      for (const i of n.inputs) ix.set(i.port, { ...base, id: i.port, emits: false, name: i.name, full: `${n.label} · ${i.name}`, kinds: i.kinds, busy: i.busy, locked: i.locked });
+      for (const o of n.outputs)
+        ix.set(o.port, { ...base, id: o.port, emits: true, name: o.name, full: `${n.label} · ${o.name}`, ...(o.kind === 'channel' ? { channel: true, many: o.many } : { feed: o.feed }) });
+    }
+  }
+  return ix;
+}
+
+/** Le plugin d'un port `i:`, `o:` ou `p:`. */
+export function pluginOf(port: string): string | null {
+  const m = /^[iop]:([^/]+)/.exec(port);
+  return m ? m[1] : null;
+}
+
+/** Peut-on relier ces deux ports (dans un sens ou dans l'autre) ? Le serveur a le dernier mot. */
+export function fits(ix: Ix, a: string, b: string): boolean {
+  const A = ix.get(a);
+  const B = ix.get(b);
+  if (!A || !B || A.emits === B.emits) return false;
+  const [s, d] = A.emits ? [A, B] : [B, A];
+  if (s.plugin && s.plugin === d.plugin) return false;
+  if (d.locked) return false;
+  if (d.id.startsWith('d:')) return !!s.channel || !!s.feed;
+  if (s.channel) return false;
+  const k = (d.kinds ?? []).map((x) => x.trim().toLowerCase());
+  if (k.length && !k.includes('audio') && k.includes('video') && s.kind === 'audio') return false;
+  return true;
+}
+
+/** Ce qui arrive à chaque port (destination ou entrée) : `to` → `from`. Sans les lectures. */
+export type Routes = Record<string, string>;
+
+export function routesOf(g: Graph): Routes {
+  const r: Routes = {};
+  for (const l of g.links) if (l.kind !== 'reader') r[l.to] = l.from;
+  return r;
+}
+
+/** Les ports qui reçoivent ce port (ce qu'il alimente). */
+export function usersOf(routes: Routes, port: string): string[] {
+  return Object.keys(routes).filter((to) => routes[to] === port);
+}
+
+/** Les routes, avec les changements pas encore relus (`''` : coupé). */
+export function overlay(routes: Routes, pending: Routes): Routes {
+  const out = { ...routes };
+  for (const [to, from] of Object.entries(pending)) {
+    if (from) out[to] = from;
+    else delete out[to];
+  }
+  return out;
+}
+
+/** Couper tout ce qui touche ces ports : ce qui leur arrive et ce qu'ils alimentent. */
+export function cutsOf(routes: Routes, ports: string[]): string[] {
+  const out = new Set<string>();
+  for (const p of ports) {
+    if (routes[p]) out.add(p);
+    for (const u of usersOf(routes, p)) out.add(u);
+  }
+  return [...out];
+}
+
+// ---------- La chaîne d'un flux ----------
+
+/** Le nœud d'un port (un plugin est un nœud). */
+export function nodeOf(ix: Ix, port: string): string {
+  const p = ix.get(port);
+  if (p) return p.node;
+  const plug = pluginOf(port);
+  return plug ? `p:${plug}` : port;
+}
+
+/** La chaîne d'un nœud ou d'un port (amont et aval) : ses nœuds, ses liens (par `to`), ses ports. */
+export function chainOf(ix: Ix, routes: Routes, readers: { from: string; to: string }[], focus: string | null) {
+  if (!focus) return null;
+  const edges = [...Object.entries(routes).map(([to, from]) => ({ key: to, to, from })), ...readers.map((r) => ({ key: `${r.from}>${r.to}`, to: r.to, from: r.from }))].map((e) => ({ ...e, a: nodeOf(ix, e.from), b: nodeOf(ix, e.to) }));
+  const start = nodeOf(ix, focus);
+  const walk = (down: boolean) => {
+    const seen = new Set([start]);
+    const todo = [start];
+    while (todo.length) {
+      const n = todo.pop()!;
+      for (const e of edges) {
+        const [x, y] = down ? [e.a, e.b] : [e.b, e.a];
+        if (x === n && !seen.has(y)) (seen.add(y), todo.push(y));
+      }
+    }
+    return seen;
+  };
+  const down = walk(true);
+  const up = walk(false);
+  const links = new Set(edges.filter((e) => (down.has(e.a) && down.has(e.b)) || (up.has(e.a) && up.has(e.b))).map((e) => e.key));
+  const ports = new Set<string>();
+  for (const e of edges) if (links.has(e.key)) (ports.add(e.to), ports.add(e.from));
+  return { nodes: new Set([...down, ...up]), links, ports };
+}
+
+// ---------- Le placement des liens ----------
+
+export interface Band {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Les couloirs de la colonne des plugins : les espaces entre les cartes (et au-dessus de la
+ * première, sous la dernière), dans la partie visible `list`. Sans espace : un couloir mince au
+ * bord haut (au ras de l'en-tête de la colonne, jamais sur une carte).
+ */
+export function lanesOf(list: Band, cards: Band[], min = 4): Band[] {
+  const seen = cards.filter((r) => r.bottom > list.top && r.top < list.bottom).sort((p, q) => p.top - q.top);
+  const lanes: Band[] = [];
+  let prev = list.top;
+  for (const r of seen) {
+    if (r.top - prev >= min) lanes.push({ top: prev, bottom: r.top });
+    prev = Math.max(prev, r.bottom);
+  }
+  if (list.bottom - prev >= min) lanes.push({ top: prev, bottom: list.bottom });
+  if (!lanes.length) lanes.push({ top: list.top - 2, bottom: list.top });
+  return lanes;
+}
+
+/**
+ * La hauteur de chaque lien qui traverse : le couloir le plus court pour lui (de `y1` à `y2`), et
+ * dans un couloir les liens côte à côte (au plus `gap` px), dans l'ordre de leur hauteur, sans
+ * jamais en sortir.
+ */
+export function placeInLanes(lanes: Band[], links: { id: string; y1: number; y2: number }[], gap = 5): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!lanes.length) return out;
+  const lists = lanes.map(() => [] as { id: string; mid: number }[]);
+  for (const l of links) {
+    let best = 0;
+    let cost = Infinity;
+    lanes.forEach((b, i) => {
+      const c = (b.top + b.bottom) / 2;
+      const x = Math.abs(c - l.y1) + Math.abs(c - l.y2);
+      if (x < cost) (cost = x, (best = i));
+    });
+    lists[best].push({ id: l.id, mid: l.y1 + l.y2 });
+  }
+  lanes.forEach((b, i) => {
+    const list = lists[i].sort((p, q) => p.mid - q.mid);
+    const h = b.bottom - b.top;
+    const g = Math.min(gap, h / (list.length + 1));
+    const y0 = (b.top + b.bottom) / 2 - (g * (list.length - 1)) / 2;
+    list.forEach((x, j) => out.set(x.id, y0 + j * g));
+  });
+  return out;
+}
+
+/** Une courbe d'un point à un autre (de gauche à droite). */
+export function curve(x1: number, y1: number, x2: number, y2: number): string {
+  const c = Math.max(24, (x2 - x1) * 0.5);
+  return `M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}`;
+}
+
+/** Un lien direct (source → destination) : il rejoint le couloir `y` au bord gauche de la colonne du
+ * milieu (`xl`), la traverse à plat jusqu'à `xr`, puis rejoint la destination. */
+export function directPath(x1: number, y1: number, x2: number, y2: number, y: number, xl: number, xr: number): string {
+  const c0 = Math.max(14, (xl - x1) * 0.5);
+  const c1 = Math.max(14, (x2 - xr) * 0.5);
+  return `M${x1},${y1} C${x1 + c0},${y1} ${xl - c0},${y} ${xl},${y} L${xr},${y} C${xr + c1},${y} ${x2 - c1},${y2} ${x2},${y2}`;
+}
+
+/** D'une sortie de plugin à l'entrée d'un plugin : à droite, retour par le couloir, entrée à gauche. */
+export function loopPath(x1: number, y1: number, x2: number, y2: number, y: number, xl: number, xr: number, out = 30): string {
+  return `M${x1},${y1} C${xr + out},${y1} ${xr + out},${y} ${xr},${y} L${xl},${y} C${xl - out},${y} ${xl - out},${y2} ${x2},${y2}`;
+}
+
+// ---------- Les états ----------
+
+/** La classe d'un lien : vert actif, pointillé en préchauffe, rouge en défaut, gris coupé. */
+export function linkClass(s: St): 'ok' | 'pre' | 'bad' | 'off' {
+  return s === 'active' ? 'ok' : s === 'warming' ? 'pre' : s === 'fault' ? 'bad' : 'off';
+}
+
+/** Les filtres d'état. */
+export type StateFilter = 'all' | 'linked' | 'idle' | 'fault';
+
+// ---------- Annuler ----------
+
+export interface LinkBody {
+  to: string;
+  from: string;
+  force?: boolean;
+}
+
+/** Ce qu'il faut renvoyer pour annuler des liens faits (`previous` de chaque réponse, dans l'ordre) :
+ * dans l'ordre inverse, forcés (le geste a déjà été demandé une fois). */
+export function undoOf(previous: { to: string; from: string }[]): LinkBody[] {
+  return [...previous].reverse().map((p) => ({ to: p.to, from: p.from, force: true }));
+}
+
+// ---------- Les adresses ----------
+
+export const ROUTING = '/reglages/flux/routage';
+
+/** L'adresse du Routage, un port sélectionné. */
+export const routingPath = (port?: string | null) => (port ? `${ROUTING}#${encodeURIComponent(port)}` : ROUTING);
+
+/** Le port d'une destination d'avant (`in:<plugin>/<entrée>` : une entrée d'un plugin). */
+export const portOfDest = (id: string) => (id.startsWith('in:') ? `i:${id.slice(3)}` : `d:${id}`);
+
+/** Le port demandé par l'ancre de l'adresse (`#d%3Ayt`), ou rien. */
+export function portOfHash(hash: string): string | null {
+  const h = hash.replace(/^#/, '');
+  if (!h) return null;
+  try {
+    const p = decodeURIComponent(h);
+    return /^[sdiop?]:/.test(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Les anciennes adresses de Gestion des flux (`path` : ce qui suit /reglages/) : le Routage, le port
+ * de l'ancre sélectionné (`sorties/<type>#<destination>`, `sorties/plugins#in:<plugin>/<entrée>`) ;
+ * une autre page : null.
+ */
+export function legacyRouting(path: string, hash: string): string | null {
+  if (path !== 'flux/sorties' && !/^flux\/gestion(\/|$)/.test(path)) return null;
+  let id = '';
+  try {
+    id = decodeURIComponent(hash.replace(/^#/, ''));
+  } catch {
+    id = '';
+  }
+  if (!id) return ROUTING;
+  const side = /^flux\/gestion\/([a-z]+)/.exec(path)?.[1];
+  return routingPath(side === 'entrees' ? `s:${id}` : portOfDest(id));
+}

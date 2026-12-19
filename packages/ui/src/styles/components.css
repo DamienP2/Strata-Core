@@ -257,7 +257,12 @@
 .st-toast > svg { flex: none; color: var(--text-2); }
 .st-toast.ok > svg { color: var(--ok); }
 .st-toast.error > svg { color: var(--err); }
-.st-toast-text { flex: 1; min-width: 0; }
+.st-toast-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-toast:not(.act) .st-toast-text { white-space: normal; }
+/* Avec une action : le temps qui reste, un trait neutre sous le message. */
+.st-toast.act { position: relative; overflow: hidden; }
+.st-toast.act::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--text-3); transform-origin: left; animation: st-toast-left var(--toast-ms, 5s) linear forwards; }
+@keyframes st-toast-left { to { transform: scaleX(0); } }
 
 /* ---------- Liste déroulante (B : pleine) ---------- */
 .st-dd-btn { display: inline-flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; height: var(--h-sm); padding: 0 var(--sp-2) 0 10px; border: 0; border-radius: var(--r-md); background: var(--surface-3); color: var(--text); font: var(--fw-regular) var(--fs-sm) / 1 var(--font); text-align: left; cursor: pointer; transition: background var(--dur) var(--ease); }

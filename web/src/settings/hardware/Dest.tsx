@@ -1,7 +1,7 @@
 // Ce qui alimente une destination du Core (flux 2110 envoyé, sortie SDI, destination NDI ou IP) :
 // un canal d'un plugin, à qui elle est alors réservée (lui seul la lance et l'arrête), ou une source
-// du serveur, envoyée en continu. Il se choisit seulement dans Flux › Gestion des flux › Sorties
-// (Routing.tsx) ; la fenêtre du flux le montre en lecture, un lien vers sa ligne.
+// du serveur, envoyée en continu. Il se choisit dans Flux › Routage ; la fenêtre du flux le montre
+// en lecture, un lien vers lui dans le Routage.
 // Verrou : quand le plugin s'en sert, un cadenas ; l'interrupteur reste là (coupure d'urgence),
 // avec une confirmation.
 import type { ReactNode } from 'react';
@@ -12,9 +12,7 @@ import { api } from '../../api';
 import { appIcon, plainName } from '../../icons';
 import { useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
-import { destPath } from '../manage';
-import { outValue } from '../routes';
-import { goToDest, useRouteOf, useValueLabel } from '../Routing';
+import { destPath, goToDest, outValue, useValueLabel } from '../flowLinks';
 
 export interface SourceChoice {
   flow: string;
@@ -130,9 +128,6 @@ export const modeOf = (d?: DestInfo) => (d?.plugin ? 'plugin' : d?.source ? 'sou
 export function DestUse({ id, sources }: { id: string; sources: SourceChoice[] }) {
   const d = useDest(id);
   const p = usePlugins().find((x) => x.id === d?.plugin);
-  const server = d ? outValue(d) : '';
-  const v = useRouteOf(id, server);
-  const l = useValueLabel(v);
   if (!d) return null;
   const tag = (icon: ReactNode, name: string) => (
     <span className="core-fc-plugins">
@@ -142,19 +137,17 @@ export function DestUse({ id, sources }: { id: string; sources: SourceChoice[] }
       </span>
     </span>
   );
-  // Changée en attente (Gestion des flux) : la nouvelle.
-  if (v !== server) return v ? tag(l.icon, l.text) : <span className="fx-use free">—</span>;
   if (d.plugin) return tag(d.used ? <Lock size={12} /> : <PluginIcon icon={p?.icon} />, holderName(d, p ? [p] : []));
   if (d.source) return tag(<Tv size={12} />, sourceName(d.source, sources));
   return <span className="fx-use free">—</span>;
 }
 
 /** « Alimentée par », en lecture : la source ou le plugin et son canal (comme quand un plugin la
- * tient, `fx-lock fx-holder`), un lien vers sa ligne dans Flux › Gestion des flux › Sorties, où elle
- * se choisit. `sources`, `onSaved` : plus utilisés (la source ne se choisit plus ici). */
+ * tient, `fx-lock fx-holder`), un lien vers elle dans Flux › Routage, où elle se choisit. `sources`,
+ * `onSaved` : plus utilisés (la source ne se choisit plus ici). */
 export function FeedBlock({ id }: { id: string; sources?: SourceChoice[]; onSaved?: () => void }) {
   const d = useDest(id);
-  const v = useRouteOf(id, d ? outValue(d) : '');
+  const v = d ? outValue(d) : '';
   const l = useValueLabel(v);
   if (!d) return null;
   return (
@@ -163,7 +156,7 @@ export function FeedBlock({ id }: { id: string; sources?: SourceChoice[]; onSave
       <a className="fx-lock fx-holder" href={destPath(id)} onClick={(e) => (e.preventDefault(), goToDest(id))}>
         {v ? (
           <>
-            {d.plugin && d.used && v === outValue(d) ? <Lock size={14} /> : l.icon} {l.text}
+            {d.plugin && d.used ? <Lock size={14} /> : l.icon} {l.text}
             {d.sending && <Dot tone="ok" />}
           </>
         ) : (

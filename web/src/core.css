@@ -1353,70 +1353,20 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-sto-speed small { color: var(--text-3); font-size: var(--fs-xs); }
 .core-spaces .core-space-rows { grid-template-columns: 130px minmax(0, 560px); }
 
-/* ---------- Sorties : Flux › Sorties, Réglages › un plugin › Sorties ---------- */
-.core-so-scroll { overflow-x: auto; }
-.core-so-table .pic { width: 64px; padding-right: 0; }
-.core-so-table .st { width: 120px; }
-.core-so-table .use { width: 46%; }
-.core-so-table .act { width: 44px; padding-left: 0; text-align: right; }
-.core-so-table td.pic .core-input-pic { width: 64px; height: 36px; border-radius: var(--r-md); overflow: hidden; }
-.core-so-table td.pic .core-input-pic span { display: none; }
-.core-so-nopic { display: block; width: 64px; height: 36px; border-radius: var(--r-md); background: var(--media-bg); border: 1px solid var(--line); box-sizing: border-box; }
-.core-so-table tr.lock .core-so-name b { color: var(--text-2); }
-.core-so-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.core-so-name b { font-weight: var(--fw-semibold); display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
-.core-so-name small { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+/* ---------- Ce qui alimente une destination, en lien vers le Routage ; Réglages › un plugin › Flux ---------- */
 .core-so-tag { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); background: var(--surface-3); border-radius: var(--r-sm); padding: 1px var(--sp-1); }
-/* Flux › Gestion des flux › Entrées : qui s'en sert (plugins, leurs entrées, les sorties), « + » vers une sortie libre */
-.core-gf-in .use { width: 52%; }
-.core-gf-use { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.core-gf-chip { display: inline-flex; align-items: center; gap: var(--sp-2); height: var(--h-sm); padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-sm); color: var(--text); white-space: nowrap; text-decoration: none; }
-.core-gf-chip:hover { background: var(--surface-3); }
-.core-gf-chip > svg { flex: none; color: var(--text-3); }
-.core-gf-chip small { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
-.core-gf-chip .core-room-logo, .core-gf-chip .core-room-logo > :is(.core-logo, svg) { width: 14px; height: 14px; border-radius: var(--r-sm); }
-.core-gf-chip > a { display: inline-flex; align-items: center; gap: var(--sp-2); height: 100%; color: inherit; text-decoration: none; }
-.core-gf-chip > a > svg { flex: none; color: var(--text-3); }
-.core-gf-chip.x { padding-right: var(--sp-1); gap: var(--sp-half); }
 .core-gf-none { color: var(--text-3); }
-.core-so-route .st-dd-btn.core-gf-add, .st-dd-btn.core-gf-add { width: auto; height: var(--h-sm); padding: 0 var(--sp-2); gap: var(--sp-1); color: var(--text-3); }
-.st-dd-btn.core-gf-add .st-dd-label { flex: none; display: inline-grid; place-items: center; }
-.core-so-state { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; font-size: var(--fs-sm); }
-.core-so-state.off { color: var(--text-3); }
 .core-so-route { display: flex; align-items: center; gap: var(--sp-1); }
-.core-so-route .st-dd-btn { width: 260px; height: var(--h-md); font-size: var(--fs-sm); }
-.core-so-route .st-dd-btn.free .st-dd-label { color: var(--text-3); }
 .core-so-plug { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-2); white-space: nowrap; text-decoration: none; padding: var(--sp-1) var(--sp-2); margin-left: calc(-1 * var(--sp-2)); border-radius: var(--r-md); }
 .core-so-plug > svg { color: var(--text-3); opacity: 0; transition: opacity var(--dur); }
 .core-so-plug:hover { background: var(--surface-3); color: var(--text); }
 .core-so-plug:hover > svg { opacity: 1; }
-/* Le menu de source (Routing.tsx) : le logo, le nom et la pastille de chaque source. */
-.core-src-lbl { display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; vertical-align: middle; }
-.core-src-lbl > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.core-so-opts .st-dd-icon { width: auto; }
-.core-so-opts .st-dd-opt .st-dot { width: 6px; height: 6px; box-shadow: none; }
-.core-so-opts .st-dd-opt .st-dd-text { flex: 0 1 auto; }
-.core-so-opts .st-dd-opt .st-dd-note { margin-left: auto; padding-left: var(--sp-2); flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fx-holder .core-src-logo, .core-so-plug .core-src-logo { flex: none; }
-/* La ligne visée par un lien : un instant éclairée. */
-@keyframes core-flash { from { background: var(--surface-3); } to { background: transparent; } }
-tr.core-flash > td { animation: core-flash 1.6s ease-out; }
-.core-so-list { width: 300px; max-width: 300px; max-height: 380px; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
-.core-so-q { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); color: var(--text-3); }
-.core-so-q input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; min-height: 0; font: inherit; font-size: var(--fs-sm); color: var(--text); outline: none; }
-.core-so-opts { overflow-y: auto; padding: var(--sp-1); }
-.core-so-opts .st-dd-opt:not(.off):hover { background: var(--surface-3); color: var(--text); }
-.core-so-opts .st-dd-opt.off { opacity: .5; }
-.core-so-none { padding: var(--sp-2) var(--sp-3); color: var(--text-3); }
 .core-ao-table .core-ao-ch { width: 30%; font-weight: var(--fw-medium); white-space: nowrap; }
 .core-ao-many { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .core-ao-kind { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
 a.fx-holder { text-decoration: none; cursor: pointer; }
 a.fx-holder:hover { background: var(--surface-3); }
-@media (max-width: 720px) {
-  .core-so-route .st-dd-btn { width: 200px; }
-  .core-so-table .st { width: auto; }
-}
 
 /* Flux › 2110 : une adresse saisie à la main, hors de la convention multicast */
 .core-hand { display: inline-grid; place-items: center; margin-left: var(--sp-1); color: var(--text-3); vertical-align: middle; cursor: help; }
@@ -1453,4 +1403,3 @@ tr.core-dirty > td { background: var(--pending-soft); }
 .core-marked.core-dirty { padding: var(--sp-1) var(--sp-2); margin: calc(-1 * var(--sp-1)) calc(-1 * var(--sp-2)); border-radius: var(--r-md); }
 .core-marked.core-dirty .st-num-scrub::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: var(--sp-2); border-radius: var(--r-full); background: var(--pending); vertical-align: 1px; }
 .core-new { outline: 1px dashed var(--line); outline-offset: -1px; opacity: .85; }
-tr.core-gone > td { opacity: .5; text-decoration: line-through; text-decoration-color: var(--text-3); }

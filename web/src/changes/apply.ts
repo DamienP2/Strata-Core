@@ -68,7 +68,7 @@ export async function applyAll(): Promise<Record<string, string>> {
 }
 
 /**
- * Un changement en attente fait hors de sa page (Gestion des flux) : le document relu, les
+ * Un changement en attente fait hors de sa page (« Nouveau flux » du Routage) : le document relu, les
  * changements en attente par-dessus, puis `fn`.
  */
 export async function editKind<T>(kind: string, key: string, fn: (d: T) => void, meta: { page?: string; item?: string } = {}) {

@@ -201,7 +201,7 @@ export function useOwnSettings(id: string, declared: boolean) {
 
 type SourceRef = { key: string; label: string; kind: string };
 
-/** Des sources du Core, dans un ordre, en lecture : le routage se fait dans Flux › Gestion des flux. */
+/** Des sources du Core, dans un ordre, en lecture : le routage se fait dans Flux › Routage. */
 function SourcesField({ value, sources }: { value: string[]; sources: SourceRef[] }) {
   const label = (k: string) => sources.find((s) => s.key === k)?.label ?? k;
   return (

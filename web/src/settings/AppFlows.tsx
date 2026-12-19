@@ -1,13 +1,12 @@
 // Réglages › un plugin › Flux : ses entrées en haut (`[inputs]` : un recorder, une caméra… chacune
 // prend une source du Core, `/api/apps/<id>/inputs`), ses sorties dessous (`[outputs]`, voir
-// AppOutputs). En lecture : la source de chaque entrée se choisit dans Flux › Gestion des flux ›
-// Sorties (onglet Plugins), où mène son lien.
+// AppOutputs). En lecture : la source de chaque entrée se choisit dans Flux › Routage, où mène son
+// lien.
 import { Empty, t, Table } from '@strata/ui';
 import { plainName } from '../icons';
 import { useResource } from '../resource';
 import { OutputsTab } from './AppOutputs';
-import { RouteLink, useRouteOf } from './Routing';
-import { inputId, sourceValue } from './routes';
+import { RouteLink, sourceValue } from './flowLinks';
 import type { AppInfo } from './Library';
 
 interface Input {
@@ -25,10 +24,10 @@ interface View {
   inputs: Input[];
 }
 
-/** Une entrée : sa source en lecture (en attente comprise), un lien vers sa ligne dans Gestion des flux. */
+/** Une entrée : sa source en lecture, un lien vers elle dans le Routage. */
 function InputRow({ app, i }: { app: AppInfo; i: Input }) {
-  const id = inputId(app.id, i.id);
-  const v = useRouteOf(id, sourceValue(i.source));
+  const id = `in:${app.id}/${i.id}`;
+  const v = sourceValue(i.source);
   return (
     <tr>
       <td className="core-ao-ch">{i.name || i.id}</td>

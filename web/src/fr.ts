@@ -2588,7 +2588,7 @@ export const fr: Record<string, string> = {
   'strata-sysupdate: {why}': 'strata-sysupdate : {why}',
   'run the installer again (it sets up the service that updates the system)': 'Relancez l’installateur (il pose le service qui met à jour le système)',
   'a system update is already running': 'Une mise à jour du système est déjà en cours',
-  // Sorties des plugins (Réglages › un plugin › Flux, Flux › Gestion des flux › Sorties)
+  // Sorties des plugins (Réglages › un plugin › Flux, Flux › Routage)
   Routed: 'Routée',
   Use: 'Utilisation',
   'No channel': 'Aucun canal',
@@ -2607,7 +2607,7 @@ export const fr: Record<string, string> = {
   'Send to an output': 'Envoyer vers une sortie',
   'No input': 'Aucune entrée',
   'Taken now': 'En cours',
-  // Le routage (Flux › Gestion des flux)
+  // Le routage (Flux › Routage)
   '{dest} already receives {source}': '{dest} reçoit déjà {source}',
   'Replace with {source}?': 'Remplacer par {source} ?',
   'Change the source of {name}?': 'Changer la source de {name} ?',
@@ -2797,4 +2797,30 @@ export const fr: Record<string, string> = {
   'MTL follows no grandmaster yet.': 'MTL ne suit encore aucun grandmaster.',
   'yes (chrony follows the clock of MTL)': 'oui (chrony suit l’horloge de MTL)',
   'MTL is not open: the PTP of the media port starts with the ST 2110 flows': 'MTL n’est pas ouvert : le PTP du port média démarre avec les flux ST 2110',
+  // Flux › Routage
+  Routing: 'Routage',
+  Links: 'Liens',
+  'In standby': 'En veille',
+  'In fault': 'En défaut',
+  Linked: 'Reliés',
+  'All types': 'Tous types',
+  'All states': 'Tous états',
+  '{name} is in use': '{name} est utilisée',
+  'Take it anyway?': 'La prendre quand même ?',
+  'Take it': 'La prendre',
+  '{dest} is driven by NMOS': '{dest} est pilotée par NMOS',
+  'Link anyway?': 'Relier quand même ?',
+  'Link it': 'Relier',
+  'Undo it': 'Annuler',
+  'Keep active': 'Garder actif',
+  'Stop keeping active': 'Ne plus garder actif',
+  'Kept active': 'Gardée active',
+  'Follow the flow': 'Suivre le flux',
+  Collapse: 'Replier',
+  Clear: 'Effacer',
+  Column: 'Colonne',
+  '{name} cannot go to a destination': '{name} ne peut pas aller vers une destination',
+  'this port does not take a link': 'ce port ne prend pas de lien',
+  'this port does not send': 'ce port n’envoie rien',
+  'no such destination': 'destination inconnue',
 };

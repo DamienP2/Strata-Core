@@ -1,13 +1,11 @@
 // Réglages › un plugin › Flux › Sorties : chacun de ses canaux (un player, un canal d'habillage…) et
-// les sorties qu'il alimente, en lecture : un canal se choisit comme source d'une sortie dans Flux ›
-// Gestion des flux › Sorties (`/api/apps/<id>/outputs`), où mène le lien de chaque sortie. Un plugin
-// sans canaux déclarés : une seule ligne, ses sorties.
+// les sorties qu'il alimente, en lecture : un canal se relie à une sortie dans Flux › Routage, où
+// mène le lien de chaque sortie. Un plugin sans canaux déclarés : une seule ligne, ses sorties.
 import { Empty, t, Table } from '@strata/ui';
 import { plainName } from '../icons';
 import { useResource } from '../resource';
 import { KIND_LABEL, kindOrder } from './hardware/Dest';
-import { DestLink, useRouteEdits } from './Routing';
-import { channelValue } from './routes';
+import { DestLink } from './flowLinks';
 import type { AppInfo } from './Library';
 
 interface Holder {
@@ -48,12 +46,11 @@ interface View {
 
 export function OutputsTab({ app }: { app: AppInfo }) {
   const res = useResource<View>(`/api/apps/${encodeURIComponent(app.id)}/outputs`, ['outputs', 'apps', 'hardware', 'streams'], { ms: 3000 });
-  const edits = useRouteEdits();
   const v = res.data;
   if (!v) return null;
   const outputs = v.outputs.filter((o) => o.fits || o.plugin === app.id).sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind) || a.name.localeCompare(b.name));
-  // Les sorties de chaque canal, en attente comprise.
-  const mineIn = (c: string) => outputs.filter((o) => (o.id in edits ? edits[o.id] : o.plugin === app.id ? channelValue(app.id, o.channel) : '') === channelValue(app.id, c));
+  // Les sorties de chaque canal.
+  const mineIn = (c: string) => outputs.filter((o) => o.plugin === app.id && o.channel === c);
   const name = (c: Channel) => (c.id ? c.name || c.id : v.declared ? '—' : plainName(app.name));
   const rows = v.channels;
   return (
