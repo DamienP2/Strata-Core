@@ -1,0 +1,740 @@
+//! Flux › Routage : le graphe des flux (Sources | Plugins | Destinations), et les gestes immédiats.
+//!
+//! ```text
+//! GET  /api/flows/graph → {"nodes": [Node], "links": [Link]}
+//! POST /api/flows/link   {"to": "<port>", "from": "<port>" | "", "force": false}
+//!                      → {"ok": true, "previous": {"to": "<port>", "from": "<port>" | ""}}
+//! PUT  /api/flows/pin    {"node": "s:<clé>" | "d:<id>", "keepActive": true}
+//!                      → {"ok": true, "previous": {"node": "…", "keepActive": false}}
+//! ```
+//!
+//! Les ports : `s:<clé de source>` (une source du serveur), `d:<id de destination>`,
+//! `i:<plugin>/<entrée>` (une entrée de plugin), `o:<plugin>/ch:<canal>` (un canal de sortie d'un
+//! plugin, `ch:` seul : ses sorties sans canal), `o:<plugin>/src:<clé>` (un flux qu'il écrit) ; un
+//! plugin qui lit une source sans entrée déclarée est relié par son nœud, `p:<plugin>`.
+//!
+//! L'état d'un nœud et d'un lien : `active`, `standby` (en veille, ou une sortie SDI qui envoie du
+//! noir), `warming` (elle démarre, ou la sortie garde son ancienne source jusqu'à la première
+//! image de la nouvelle), `fault`, `off` (coupée, ou une destination non reliée) ; avec `cause`, une
+//! cause courte.
+//!
+//! Relier est immédiat : la destination (ou l'entrée) change tout de suite, la source en veille
+//! démarre et la sortie bascule à sa première image. `previous` permet de l'annuler (le renvoyer
+//! tel quel). Une destination ou une entrée dont un plugin se sert est refusée (409) sans `force`.
+use std::collections::HashMap;
+
+use axum::{extract::State, http::StatusCode, routing, Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::rule::{Decision, Why};
+use crate::{
+    access::Who,
+    api::{bad, blocking, require, ApiResult},
+    auth::CurrentUser,
+    dests::{Dest, Feed},
+    sources::Source,
+    state::{AppState, Shared},
+};
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/flows/graph", routing::get(get_graph))
+        .route("/api/flows/link", routing::post(post_link))
+        .route("/api/flows/pin", routing::put(put_pin))
+}
+
+/// L'état d'un nœud ou d'un lien.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum St {
+    Active,
+    Standby,
+    Warming,
+    Fault,
+    Off,
+}
+
+/// Épinglée (voir `rule` et `flows::pin_of`), sauf coupée ou écrite par un plugin.
+pub fn keep_active(rule: &super::Decisions, src: &Source) -> bool {
+    rule.pinned(&src.key) && !matches!(rule.get(&src.key), Some(Decision::Off(_)) | Some(Decision::Active(Why::Outside)))
+}
+
+/// Une source qui ne peut pas être mise en veille (une entrée SDI, une entrée en écoute) : allumée,
+/// elle tourne ; coupée, elle ne tourne pas.
+fn always(d: Option<&Decision>) -> bool {
+    matches!(d, Some(Decision::Active(Why::Sdi | Why::Listens)) | Some(Decision::Off("coupée")))
+}
+
+/// L'état d'une source : la règle, puis ce qu'en dit sa réception (`run` : `ok`, `on`, `waiting`,
+/// `error`, `nosignal`, `unplugged`, `off`, voir `manage::run_state`).
+pub fn source_state(d: Option<&Decision>, run: &str) -> (St, String) {
+    match d {
+        None | Some(Decision::Active(Why::Outside)) => (St::Active, String::new()),
+        Some(Decision::Off(c)) => (St::Off, c.to_string()),
+        Some(Decision::Standby) => (St::Standby, "non reliée".into()),
+        Some(Decision::Active(why)) => match run {
+            "ok" | "on" => (St::Active, why.cause()),
+            "error" => (St::Fault, "erreur".into()),
+            "nosignal" => (St::Fault, "pas de signal".into()),
+            "unplugged" => (St::Off, "débranchée par NMOS".into()),
+            _ => (St::Warming, "démarre".into()),
+        },
+    }
+}
+
+/// Ce qu'on sait d'une destination en marche.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DestRun {
+    /// Elle envoie (sa source, ou du noir pour un sender tenu par le Core).
+    pub sending: bool,
+    /// Son image arrive (pas du noir d'attente).
+    pub live: bool,
+    pub error: Option<String>,
+    /// La nouvelle source attendue (préchauffe).
+    pub pending: Option<String>,
+}
+
+/// L'état d'une destination. `black` : non reliée, elle envoie du noir (une sortie SDI, une
+/// épinglée).
+pub fn dest_state(d: &Dest, black: bool, run: &DestRun) -> (St, String) {
+    if !d.plugin.is_empty() && d.source.is_empty() && !run.sending {
+        return (St::Standby, "attend le plugin".into());
+    }
+    if d.plugin.is_empty() && d.source.is_empty() {
+        return if black { (St::Standby, "noir".into()) } else { (St::Off, "non reliée".into()) };
+    }
+    if !d.enabled {
+        return (St::Off, "coupée".into());
+    }
+    if let Some(e) = &run.error {
+        return (St::Fault, short(e));
+    }
+    if run.pending.is_some() {
+        return (St::Warming, "préchauffe".into());
+    }
+    match (run.sending, run.live) {
+        (true, true) => (St::Active, String::new()),
+        (true, false) => (St::Warming, "attend l'image".into()),
+        _ => (St::Warming, "démarre".into()),
+    }
+}
+
+/// Une erreur, courte (sa première proposition).
+fn short(e: &str) -> String {
+    let e = e.split([':', ';', '(']).next().unwrap_or(e).trim();
+    e.chars().take(60).collect()
+}
+
+/// L'état d'un lien : la destination coupée le coupe ; une source ou une destination en défaut
+/// le met en défaut ; une source qui démarre ou en veille (pas encore réveillée) le met en
+/// préchauffe.
+pub fn link_state(to: St, from: St) -> St {
+    match (to, from) {
+        (St::Off, _) | (_, St::Off) => St::Off,
+        (St::Fault, _) | (_, St::Fault) => St::Fault,
+        (St::Warming, _) | (_, St::Warming | St::Standby) => St::Warming,
+        (St::Standby, _) => St::Standby,
+        (St::Active, St::Active) => St::Active,
+    }
+}
+
+/// Le genre d'une source dans le graphe (comme les filtres de la page) : `2110`, `sdi`, `ndi`,
+/// `ip`, `mire`, `audio` (AES67), `mxl` (écrite par une appli que le Core ne connaît pas).
+fn source_kind(src: &Source) -> &'static str {
+    match src.key.split_once('/').map_or("", |x| x.0) {
+        "aes67" => "audio",
+        _ => match crate::manage::kind_of(src) {
+            Some(k) => k,
+            None => "mxl",
+        },
+    }
+}
+
+fn dest_kind(d: &Dest) -> &'static str {
+    if d.kind == "stream" {
+        "ip"
+    } else {
+        d.kind
+    }
+}
+
+/// Ce qu'une destination envoie pour envoyer cette source (aucun : elle ne va pas vers une
+/// destination, NDI ou AES67).
+fn feed_of(src: &Source) -> Option<String> {
+    match src.way {
+        "app" => src.video.clone(),
+        _ => crate::manage::feed_of(src).or_else(|| (src.kind == "audio").then(|| src.audio.iter().find(|a| a.starts_with("2110/")).cloned()).flatten()),
+    }
+}
+
+/// Le plugin (son id) qui écrit cette source, d'après son nom (`Source::app`).
+fn writer_of(src: &Source, plugins: &[PluginInfo]) -> Option<String> {
+    let app = src.app.as_deref().filter(|_| src.way == "app")?;
+    plugins.iter().find(|p| p.name == app).map(|p| p.id.clone())
+}
+
+/// Le port d'une source (par sa clé) : `o:<plugin>/src:<clé>` quand un plugin connu l'écrit.
+fn port_of_key(key: &str, sources: &[Source], plugins: &[PluginInfo]) -> String {
+    match sources.iter().find(|x| x.key == key).and_then(|x| writer_of(x, plugins)) {
+        Some(p) => format!("o:{p}/src:{key}"),
+        None => format!("s:{key}"),
+    }
+}
+
+/// D'où vient ce qu'envoie une destination : le canal du plugin qui la tient, la source, le flux
+/// qu'un plugin écrit pour une autre destination ; `?:<flux>` : un flux inconnu.
+pub fn from_of_dest(d: &Dest, all: &[Dest], sources: &[Source], plugins: &[PluginInfo]) -> String {
+    if !d.plugin.is_empty() {
+        return format!("o:{}/ch:{}", d.plugin, d.channel);
+    }
+    if d.source.is_empty() {
+        return String::new();
+    }
+    if let Some(x) = all.iter().find(|x| x.own == d.source && !x.plugin.is_empty()) {
+        return format!("o:{}/ch:{}", x.plugin, x.channel);
+    }
+    match super::source_of(&d.source, sources) {
+        Some(src) if src.way != "out" => port_of_key(&src.key, sources, plugins),
+        _ => format!("?:{}", d.source),
+    }
+}
+
+/// Un plugin, pour le graphe.
+#[derive(Clone, Debug, Default)]
+pub struct PluginInfo {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub running: bool,
+    /// Ses canaux de sortie (id, nom, plusieurs sorties) ; `None` : il n'a pas de `[outputs]`.
+    pub channels: Option<Vec<(String, String, bool)>>,
+}
+
+/// Ce qu'il faut pour dessiner le graphe, déjà lu.
+#[derive(Default)]
+pub struct World {
+    pub sources: Vec<Source>,
+    pub rule: super::Decisions,
+    /// Par clé : ce que dit sa réception.
+    pub runs: HashMap<String, &'static str>,
+    pub previews: HashMap<String, String>,
+    pub dests: Vec<Dest>,
+    pub dest_runs: HashMap<String, DestRun>,
+    /// Les destinations non reliées qui envoient du noir.
+    pub black: Vec<String>,
+    pub pins: std::collections::BTreeSet<String>,
+    /// Les destinations allumées par NMOS, et les sources branchées par lui.
+    pub nmos: Vec<String>,
+    pub plugins: Vec<PluginInfo>,
+    pub inputs: Vec<(String, crate::inputs::Input)>,
+    /// Par clé : les plugins (ids) qui la lisent.
+    pub readers: HashMap<String, Vec<String>>,
+}
+
+/// Le graphe.
+pub fn build(w: &World) -> Value {
+    let mut nodes = Vec::new();
+    let mut links = Vec::new();
+    let mut src_st: HashMap<String, St> = HashMap::new();
+    // Les sources : reçues, et écrites par une appli que le Core ne connaît pas (les flux qu'un
+    // plugin connu écrit sont ses sorties).
+    for src in w.sources.iter().filter(|x| x.way != "out") {
+        let d = w.rule.get(&src.key);
+        let (st, cause) = source_state(d, w.runs.get(&src.key).copied().unwrap_or("on"));
+        let port = port_of_key(&src.key, &w.sources, &w.plugins);
+        src_st.insert(port.clone(), st);
+        if port.starts_with("o:") {
+            continue;
+        }
+        nodes.push(json!({
+            "id": port, "type": "source", "key": src.key, "kind": source_kind(src), "label": src.label, "name": src.name,
+            "logo": src.logo, "state": st, "cause": cause, "keepActive": keep_active(&w.rule, src), "always": always(d),
+            "nmos": w.nmos.contains(&src.key), "preview": w.previews.get(&src.key), "feed": feed_of(src),
+        }));
+    }
+    let mut plug_st: HashMap<String, St> = HashMap::new();
+    for p in &w.plugins {
+        let st = if p.running { St::Active } else { St::Off };
+        plug_st.insert(p.id.clone(), st);
+        let inputs: Vec<Value> = w
+            .inputs
+            .iter()
+            .filter(|(pid, _)| *pid == p.id)
+            .map(|(_, i)| {
+                let name = if i.name.trim().is_empty() { &i.id } else { &i.name };
+                json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked })
+            })
+            .collect();
+        let mut outputs: Vec<Value> = Vec::new();
+        if let Some(ch) = &p.channels {
+            let mut ch = ch.clone();
+            if ch.is_empty() {
+                ch.push((String::new(), p.name.clone(), true));
+            }
+            // Un canal qui tient encore des sorties sans être listé (le plugin arrêté).
+            for d in w.dests.iter().filter(|d| d.plugin == p.id) {
+                if !ch.iter().any(|c| c.0 == d.channel) {
+                    ch.push((d.channel.clone(), if d.channel.is_empty() { p.name.clone() } else { d.channel.clone() }, true));
+                }
+            }
+            outputs.extend(
+                ch.iter().map(|(id, name, many)| json!({ "port": format!("o:{}/ch:{id}", p.id), "kind": "channel", "id": id, "name": name, "many": many })),
+            );
+        }
+        for src in w.sources.iter().filter(|x| writer_of(x, &w.plugins).as_deref() == Some(p.id.as_str())) {
+            let name = src.label.split_once(" · ").map_or(src.label.as_str(), |x| x.1);
+            outputs.push(json!({ "port": format!("o:{}/src:{}", p.id, src.key), "kind": "flow", "id": src.key, "name": name, "feed": feed_of(src) }));
+        }
+        if inputs.is_empty() && outputs.is_empty() && !w.readers.values().any(|r| r.contains(&p.id)) {
+            continue;
+        }
+        nodes.push(json!({
+            "id": format!("p:{}", p.id), "type": "plugin", "plugin": p.id, "label": p.name, "icon": p.icon,
+            "state": st, "cause": if p.running { "" } else { "arrêté" }, "inputs": inputs, "outputs": outputs,
+        }));
+    }
+    for d in &w.dests {
+        let black = w.black.contains(&d.id);
+        let run = w.dest_runs.get(&d.id).cloned().unwrap_or_default();
+        let (st, cause) = dest_state(d, black, &run);
+        let port = format!("d:{}", d.id);
+        nodes.push(json!({
+            "id": port, "type": "destination", "dest": d.id, "kind": dest_kind(d), "label": d.name, "state": st, "cause": cause,
+            "enabled": d.enabled, "audioOnly": d.audio_only, "keepActive": w.pins.contains(&d.id), "pinnable": super::pinnable(d),
+            "nmos": w.nmos.contains(&d.id),
+        }));
+        let from = from_of_dest(d, &w.dests, &w.sources, &w.plugins);
+        if from.is_empty() {
+            continue;
+        }
+        let from_st = if let Some(p) = from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")).map(|x| x.0) {
+            plug_st.get(p).copied().unwrap_or(St::Off)
+        } else if from.starts_with("?:") {
+            St::Fault
+        } else {
+            src_st.get(&from).copied().unwrap_or(St::Active)
+        };
+        let kind = if from.contains("/ch:") { "plugin" } else { "route" };
+        let state = if kind == "plugin" && st == St::Standby { St::Standby } else { link_state(st, from_st) };
+        links.push(json!({ "from": from, "to": port, "kind": kind, "state": state, "cause": cause, "nmos": w.nmos.contains(&d.id) }));
+    }
+    for (p, i) in w.inputs.iter().filter(|(_, i)| !i.source.is_empty()) {
+        let from = port_of_key(&i.source, &w.sources, &w.plugins);
+        let from_st = src_st.get(&from).copied().unwrap_or(St::Fault);
+        let to_st = plug_st.get(p).copied().unwrap_or(St::Off);
+        let state = if to_st == St::Off { St::Standby } else { link_state(St::Active, from_st) };
+        links.push(json!({ "from": from, "to": format!("i:{p}/{}", i.id), "kind": "input", "state": state }));
+    }
+    // Les plugins qui lisent une source sans qu'une de leurs entrées la nomme (Multiview, Probe).
+    let mut read: Vec<(&String, &String)> = w.readers.iter().flat_map(|(k, ps)| ps.iter().map(move |p| (k, p))).collect();
+    read.sort();
+    for (key, p) in read {
+        if !w.plugins.iter().any(|x| &x.id == p) || w.inputs.iter().any(|(pid, i)| pid == p && &i.source == key) {
+            continue;
+        }
+        let from = port_of_key(key, &w.sources, &w.plugins);
+        if from.starts_with(&format!("o:{p}/")) {
+            continue;
+        }
+        let state = link_state(St::Active, src_st.get(&from).copied().unwrap_or(St::Active));
+        links.push(json!({ "from": from, "to": format!("p:{p}"), "kind": "reader", "state": state }));
+    }
+    json!({ "nodes": nodes, "links": links })
+}
+
+// ---------- Ce qui est lu sur le serveur ----------
+
+fn plugins_of(s: &AppState) -> Vec<PluginInfo> {
+    s.apps
+        .all()
+        .iter()
+        .map(|a| {
+            let id = a.manifest.id.clone();
+            let running = a.active && (a.manifest.run.is_none() || s.supervisor.running().contains(&id));
+            let channels = a.manifest.outputs.as_ref().map(|_| match crate::dests::channels_of(s, &id, std::time::Duration::from_secs(10)) {
+                crate::dests::PluginChannels::Listed(l) => l.into_iter().map(|c| (c.id, c.name, c.many)).collect(),
+                _ => Vec::new(),
+            });
+            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), running, channels }
+        })
+        .collect()
+}
+
+fn world(s: &AppState, who: &Who) -> World {
+    let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
+    let streams = crate::streams::StreamsConfig::load(&s.data_dir);
+    let sources: Vec<Source> = crate::sources::recent(s).iter().cloned().collect();
+    let dests = crate::dests::all(s);
+    let inputs = crate::inputs::taken(s, who);
+    let rule = super::decide_all(s, &sources, &dests, &hw, &streams);
+    let mxl = crate::hardware::mxl_of(s);
+    let enc = |x: &str| {
+        x.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()
+    };
+    let mut w = World { pins: super::dest_pins(&s.data_dir), plugins: plugins_of(s), ..World::default() };
+    for src in &sources {
+        w.runs.insert(src.key.clone(), crate::manage::run_state(s, src).0);
+        if src.video.is_some() {
+            w.previews.insert(src.key.clone(), format!("/api/sources/preview.jpg?source={}", enc(&src.key)));
+        }
+        if src.key.starts_with("2110in/") && matches!(rule.get(&src.key), Some(Decision::Active(Why::Nmos)) | Some(Decision::Off("débranchée par NMOS"))) {
+            w.nmos.push(src.key.clone());
+        }
+    }
+    let writing = |n: &str| mxl.as_ref().is_some_and(|m| m.is_active(crate::sources::flow_of(n)));
+    for d in &dests {
+        let mut run = DestRun { sending: crate::dests::shown(s, d, &streams, &hw, mxl.as_deref()).3, ..DestRun::default() };
+        match d.kind {
+            "stream" => {
+                if let Some(st) = s.streams.output_status(&d.id) {
+                    run.live = st.live;
+                    run.error = st.error.filter(|_| st.state == crate::streams::engine::State::Error);
+                }
+            }
+            "ndi" => {
+                if let Some(st) = s.ndi_outputs.status_of(d.id.trim_start_matches("ndi:")) {
+                    run.live = st.state == crate::hardware::ndi_out::State::Live;
+                    run.error = st.error.filter(|_| st.state == crate::hardware::ndi_out::State::Error);
+                    run.pending = st.pending;
+                }
+            }
+            "sdi" => {
+                let (card, n) = d.id.trim_start_matches("sdi:").rsplit_once('/').unwrap_or_default();
+                if let Some(st) = s.playouts.status_of(card, n.parse().unwrap_or(0)) {
+                    run.sending = true;
+                    run.live = st.state == crate::hardware::playout::OutState::Playing;
+                    run.error = st.error.filter(|_| st.state == crate::hardware::playout::OutState::Error);
+                    run.pending = st.pending;
+                }
+            }
+            _ => {
+                if let Some(st) = s.st2110.status_of(d.own.trim_start_matches("2110/")) {
+                    use crate::hardware::st2110io::IoState;
+                    run.live = st.state == IoState::Running;
+                    run.error = st.error.filter(|_| st.state == IoState::Error);
+                    run.pending = st.pending;
+                }
+                let g = d.id.trim_start_matches("2110:");
+                if hw.flows.iter().any(|f| f.direction == crate::hardware::Direction::Output && f.group_key() == g && f.set_by == "nmos") {
+                    w.nmos.push(d.id.clone());
+                }
+            }
+        }
+        // Non reliée : une sortie SDI tenue (du noir), une épinglée.
+        let unlinked = d.plugin.is_empty() && d.source.is_empty() && !writing(&d.own);
+        if unlinked && (w.pins.contains(&d.id) || (d.kind == "sdi" && run.sending)) {
+            w.black.push(d.id.clone());
+        }
+        w.dest_runs.insert(d.id.clone(), run);
+    }
+    for (key, apps) in crate::sources::quota::readers() {
+        w.readers.insert(key, apps);
+    }
+    w.sources = sources;
+    w.rule = rule;
+    w.dests = dests;
+    w.inputs = inputs;
+    w
+}
+
+async fn get_graph(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let who = Who::of(&s, &me);
+    let s2 = s.clone();
+    blocking(move || Json(build(&world(&s2, &who)))).await
+}
+
+// ---------- Relier, couper ----------
+
+#[derive(Deserialize)]
+struct LinkBody {
+    to: String,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    force: bool,
+}
+
+/// D'où vient maintenant ce qui arrive à ce port (`""` : rien).
+fn current_from(s: &AppState, who: &Who, to: &str) -> Result<String, (StatusCode, String)> {
+    let sources: Vec<Source> = crate::sources::recent(s).iter().cloned().collect();
+    let plugins = plugins_of(s);
+    if let Some(id) = to.strip_prefix("d:") {
+        let all = crate::dests::all(s);
+        let d = all.iter().find(|d| d.id == id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
+        return Ok(from_of_dest(d, &all, &sources, &plugins));
+    }
+    if let Some((p, i)) = to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
+        let taken = crate::inputs::taken(s, who);
+        let i = taken.iter().find(|(pid, x)| pid == p && x.id == i).ok_or((StatusCode::NOT_FOUND, "no such input".to_string()))?;
+        return Ok(if i.1.source.is_empty() { String::new() } else { port_of_key(&i.1.source, &sources, &plugins) });
+    }
+    Err(bad("this port does not take a link"))
+}
+
+/// La clé de source d'un port qui envoie (`s:<clé>`, `o:<plugin>/src:<clé>`).
+fn key_of(from: &str) -> Option<&str> {
+    from.strip_prefix("s:").or_else(|| from.strip_prefix("o:").and_then(|x| x.split_once("/src:")).map(|x| x.1))
+}
+
+/// Relie `from` à `to` (vide : coupe), tout de suite ; rend d'où venait ce qui y arrivait.
+fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<String, (StatusCode, String)> {
+    let previous = current_from(s, who, &b.to)?;
+    if previous == b.from {
+        return Ok(previous);
+    }
+    if let Some(id) = b.to.strip_prefix("d:") {
+        let held = crate::dests::plugin_of(s, id).filter(|p| s.apps.get(p).is_some());
+        if let Some((p, ch)) = b.from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
+            // Donnée au canal d'un plugin (avec ses autres sorties).
+            let mut outs: Vec<String> = crate::dests::all(s).into_iter().filter(|d| d.plugin == p && d.channel == ch).map(|d| d.id).collect();
+            outs.push(id.to_string());
+            crate::dests::give_to_channel(s, p, ch, outs, b.force)?;
+            crate::appconf::notify(s, p);
+        } else {
+            let feed = if b.from.is_empty() {
+                Feed::None
+            } else {
+                let key = key_of(&b.from).ok_or_else(|| bad("this port does not send"))?;
+                let src = crate::sources::recent(s).iter().find(|x| x.key == key).cloned().ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
+                Feed::Source(feed_of(&src).ok_or_else(|| bad(format!("{} cannot go to a destination", src.label)))?)
+            };
+            if !b.force {
+                crate::dests::refuse_if_taken(s, id)?;
+            }
+            crate::dests::set_feed_with(s, id, feed, b.force)?;
+        }
+        // Reprise à son plugin : il est prévenu.
+        if let Some(p) = held {
+            crate::appconf::notify(s, &p);
+        }
+        s.revs.bump("outputs");
+    } else if let Some((p, i)) = b.to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
+        let key = if b.from.is_empty() { "" } else { key_of(&b.from).ok_or_else(|| bad("this port does not send"))? };
+        crate::inputs::set_input(s, p, i, who, key, b.force)?;
+    } else {
+        return Err(bad("this port does not take a link"));
+    }
+    crate::access::changed(s);
+    Ok(previous)
+}
+
+async fn post_link(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<LinkBody>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let who = Who::of(&s, &me);
+    let s2 = s.clone();
+    let (to, from) = (b.to.clone(), b.from.clone());
+    let previous = blocking(move || link(&s2, &who, &b)).await??;
+    tracing::info!("routing: {from:?} → {to} (was {previous:?}, set by {})", me.username);
+    Ok(Json(json!({ "ok": true, "previous": { "to": to, "from": previous } })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PinBody {
+    node: String,
+    keep_active: bool,
+}
+
+/// Épingle une source (son interrupteur) ou une destination (garder le noir) ; rend l'état d'avant.
+fn pin(s: &Shared, b: &PinBody, user: &str) -> Result<bool, (StatusCode, String)> {
+    if let Some(key) = b.node.strip_prefix("s:") {
+        let src = crate::sources::sources(s).into_iter().find(|x| x.key == key).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
+        let meta = crate::sources::meta::load(&s.data_dir);
+        let was = super::pin_of(&src, meta.get(key));
+        if was == b.keep_active {
+            return Ok(was);
+        }
+        if key.starts_with("2110in/") {
+            // Un receiver n'a pas d'interrupteur : son épingle est à part.
+            crate::sources::meta::update(&s.data_dir, key, |m| m.keep_active = b.keep_active).map_err(bad)?;
+            crate::hardware::reconcile_inputs(s);
+        } else {
+            crate::sources_api::set_switch(s, key, b.keep_active, true, user)?;
+        }
+        return Ok(was);
+    }
+    if let Some(id) = b.node.strip_prefix("d:") {
+        let d = crate::dests::find(s, id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
+        if !super::pinnable(&d) {
+            return Err(bad("only an ST 2110 sender or an NDI destination keeps sending black"));
+        }
+        let was = super::set_dest_pin(&s.data_dir, id, b.keep_active).map_err(bad)?;
+        crate::hardware::reconcile_inputs(s);
+        return Ok(was);
+    }
+    Err(bad("a source or a destination"))
+}
+
+async fn put_pin(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<PinBody>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let s2 = s.clone();
+    let user = me.username.clone();
+    let node = b.node.clone();
+    let on = b.keep_active;
+    let was = blocking(move || pin(&s2, &b, &user)).await??;
+    tracing::info!("routing: {node} {} (set by {})", if on { "pinned" } else { "unpinned" }, me.username);
+    Ok(Json(json!({ "ok": true, "previous": { "node": node, "keepActive": was } })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flows::rule::Decision;
+
+    fn src(key: &str, kind: &'static str, way: &'static str, video: &str) -> Source {
+        Source {
+            key: key.into(),
+            label: key.into(),
+            name: key.into(),
+            logo: None,
+            kind,
+            way,
+            video: Some(video.into()),
+            audio: vec![format!("{video}/audio")],
+            data: None,
+            enabled: false,
+            relay: None,
+            proxy: None,
+            raw: None,
+            settling: false,
+            sender: None,
+            disconnected: false,
+            app: None,
+        }
+    }
+
+    fn dest(id: &str, kind: &'static str, plugin: &str, channel: &str, source: &str) -> Dest {
+        Dest {
+            id: id.into(),
+            kind,
+            name: id.into(),
+            plugin: plugin.into(),
+            channel: channel.into(),
+            source: source.into(),
+            enabled: true,
+            audio_only: false,
+            own: format!("own/{id}"),
+        }
+    }
+
+    fn world() -> World {
+        let mut mv = src("mxl/abc", "mxl", "app", "uuid:abc");
+        mv.app = Some("Multiview".into());
+        mv.label = "Multiview · Mosaïque".into();
+        let mut w = World {
+            sources: vec![
+                src("2110in/cam1", "2110", "in", "2110/cam1"),
+                src("pattern/bars", "pattern", "in", "pattern/bars"),
+                src("ndi-in/GFX", "ndi", "in", "ndi-in/GFX"),
+                mv,
+            ],
+            dests: vec![
+                dest("2110:pgm", "2110", "graphics", "pgm", ""),
+                dest("yt", "stream", "", "", "pattern/bars"),
+                dest("sdi:c0/1", "sdi", "", "", ""),
+                dest("ndi:mv", "ndi", "", "", "uuid:abc"),
+                dest("fb", "stream", "", "", ""),
+            ],
+            plugins: vec![
+                PluginInfo {
+                    id: "graphics".into(),
+                    name: "Graphics".into(),
+                    running: true,
+                    channels: Some(vec![("pgm".into(), "PGM".into(), false)]),
+                    ..Default::default()
+                },
+                PluginInfo { id: "multiview".into(), name: "Multiview".into(), running: true, channels: None, ..Default::default() },
+            ],
+            inputs: vec![(
+                "graphics".into(),
+                crate::inputs::Input { id: "cam".into(), name: "Caméra".into(), source: "2110in/cam1".into(), ..Default::default() },
+            )],
+            readers: [("ndi-in/GFX".to_string(), vec!["multiview".to_string()]), ("2110in/cam1".to_string(), vec!["graphics".to_string()])].into(),
+            black: vec!["sdi:c0/1".into()],
+            ..World::default()
+        };
+        w.rule.map = [
+            ("2110in/cam1".to_string(), Decision::Active(Why::Input("Graphics".into()))),
+            ("pattern/bars".to_string(), Decision::Active(Why::Linked)),
+            ("ndi-in/GFX".to_string(), Decision::Active(Why::Read("Multiview".into()))),
+            ("mxl/abc".to_string(), Decision::Active(Why::Outside)),
+        ]
+        .into();
+        w.runs = [("2110in/cam1", "ok"), ("pattern/bars", "waiting"), ("ndi-in/GFX", "ok")].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        w.dest_runs = [
+            ("2110:pgm".to_string(), DestRun { sending: true, live: true, ..Default::default() }),
+            ("yt".to_string(), DestRun { sending: true, live: false, ..Default::default() }),
+            ("sdi:c0/1".to_string(), DestRun { sending: true, ..Default::default() }),
+            ("ndi:mv".to_string(), DestRun { sending: true, live: true, pending: Some("uuid:abc".into()), ..Default::default() }),
+        ]
+        .into();
+        w
+    }
+
+    fn find<'a>(v: &'a Value, list: &str, f: impl Fn(&Value) -> bool) -> &'a Value {
+        v[list].as_array().unwrap().iter().find(|x| f(x)).unwrap_or_else(|| panic!("not in {list}"))
+    }
+
+    #[test]
+    fn the_graph_shows_every_link_with_its_state() {
+        let g = build(&world());
+        let link = |to: &str| find(&g, "links", |l| l["to"] == to).clone();
+        // Graphics PGM → 2110 PGM : le canal du plugin.
+        assert_eq!((link("d:2110:pgm")["from"].as_str(), link("d:2110:pgm")["kind"].as_str()), (Some("o:graphics/ch:pgm"), Some("plugin")));
+        assert_eq!(link("d:2110:pgm")["state"], "active");
+        // La mire démarre : son lien est en préchauffe.
+        assert_eq!((link("d:yt")["from"].as_str(), link("d:yt")["state"].as_str()), (Some("s:pattern/bars"), Some("warming")));
+        // La mosaïque de Multiview, sa sortie, vers NDI : en préchauffe (la sortie attend son image).
+        assert_eq!((link("d:ndi:mv")["from"].as_str(), link("d:ndi:mv")["state"].as_str()), (Some("o:multiview/src:mxl/abc"), Some("warming")));
+        // CAM 1 → l'entrée de Graphics ; lue aussi par Graphics : pas de lien de lecteur en double.
+        assert_eq!(link("i:graphics/cam")["from"], "s:2110in/cam1");
+        assert_eq!(g["links"].as_array().unwrap().iter().filter(|l| l["from"] == "s:2110in/cam1").count(), 1);
+        // GFX lue par Multiview : un lien fin vers le plugin.
+        assert_eq!((link("p:multiview")["from"].as_str(), link("p:multiview")["kind"].as_str()), (Some("s:ndi-in/GFX"), Some("reader")));
+        // Rien vers SDI 1 (noir) ni Facebook (non reliée).
+        assert!(!g["links"].as_array().unwrap().iter().any(|l| l["to"] == "d:sdi:c0/1" || l["to"] == "d:fb"));
+    }
+
+    #[test]
+    fn the_nodes_and_their_ports() {
+        let g = build(&world());
+        let node = |id: &str| find(&g, "nodes", |n| n["id"] == id).clone();
+        assert_eq!((node("s:2110in/cam1")["state"].as_str(), node("s:2110in/cam1")["cause"].as_str()), (Some("active"), Some("entrée de Graphics")));
+        assert_eq!(node("s:pattern/bars")["state"], "warming");
+        assert_eq!(node("s:pattern/bars")["feed"], "pattern/bars");
+        assert_eq!(node("s:ndi-in/GFX")["feed"], Value::Null, "NDI does not go to a destination");
+        assert!(!g["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "s:mxl/abc"), "a known plugin's flow is one of its outputs");
+        let mv = node("p:multiview");
+        assert_eq!(mv["outputs"][0]["port"], "o:multiview/src:mxl/abc");
+        assert_eq!(mv["outputs"][0]["name"], "Mosaïque");
+        let gfx = node("p:graphics");
+        assert_eq!((gfx["inputs"][0]["port"].as_str(), gfx["outputs"][0]["port"].as_str()), (Some("i:graphics/cam"), Some("o:graphics/ch:pgm")));
+        assert_eq!((node("d:sdi:c0/1")["state"].as_str(), node("d:sdi:c0/1")["cause"].as_str()), (Some("standby"), Some("noir")));
+        assert_eq!((node("d:fb")["state"].as_str(), node("d:fb")["kind"].as_str()), (Some("off"), Some("ip")));
+        assert_eq!(node("d:ndi:mv")["state"], "warming");
+    }
+
+    #[test]
+    fn states() {
+        assert_eq!(source_state(Some(&Decision::Standby), "on"), (St::Standby, "non reliée".into()));
+        assert_eq!(source_state(Some(&Decision::Off("coupée")), "ok").0, St::Off);
+        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "error").0, St::Fault);
+        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "ok"), (St::Active, "épinglée".into()));
+        let mut d = dest("x", "ndi", "", "", "pattern/bars");
+        d.enabled = false;
+        assert_eq!(dest_state(&d, false, &DestRun::default()), (St::Off, "coupée".into()));
+        d.enabled = true;
+        let err = DestRun { error: Some("cannot open the card: busy".into()), ..Default::default() };
+        assert_eq!(dest_state(&d, false, &err), (St::Fault, "cannot open the card".into()));
+        assert_eq!(dest_state(&dest("p", "ndi", "air", "", ""), false, &DestRun::default()).1, "attend le plugin");
+        assert_eq!(link_state(St::Off, St::Active), St::Off);
+        assert_eq!(link_state(St::Active, St::Standby), St::Warming);
+        assert_eq!(link_state(St::Active, St::Fault), St::Fault);
+        assert_eq!(link_state(St::Active, St::Active), St::Active);
+        assert_eq!(key_of("o:mv/src:mxl/abc"), Some("mxl/abc"));
+        assert_eq!(key_of("s:pattern/bars"), Some("pattern/bars"));
+        assert_eq!(key_of("o:mv/ch:pgm"), None);
+    }
+}

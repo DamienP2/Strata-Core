@@ -26,11 +26,15 @@ pub struct Meta {
     /// Ses plafonds de ressources.
     #[serde(skip_serializing_if = "Limits::is_none")]
     pub limits: Limits,
+    /// Épinglée (Flux › Routage) : toujours active, même non reliée (`flows::rule`). Pour un
+    /// receiver ST 2110, qui n'a pas d'interrupteur ; les autres sources s'épinglent par le leur.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_active: bool,
 }
 
 impl Meta {
     fn is_empty(&self) -> bool {
-        self.label.is_empty() && self.logo.is_empty() && self.enabled.is_none() && self.sdp.is_empty() && self.limits.is_none()
+        self.label.is_empty() && self.logo.is_empty() && self.enabled.is_none() && self.sdp.is_empty() && self.limits.is_none() && !self.keep_active
     }
 }
 

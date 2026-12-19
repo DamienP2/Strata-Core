@@ -247,69 +247,70 @@ fn check_room(s: &crate::state::AppState, src: &sources::Source) -> Result<Value
     Ok(detail)
 }
 
-/// Active ou coupe une source (un administrateur). Une source active est écrite en MXL en
-/// permanence et offerte aux applis ; coupée, elle n'existe plus pour elles.
+/// Active ou coupe une source (un administrateur). Son interrupteur : allumée, elle est épinglée
+/// (toujours active) ; coupée, elle suit la règle d'activation (`flows::rule` : active si reliée,
+/// en veille sinon ; une entrée SDI ou en écoute coupée ne tourne pas).
 async fn set_enabled(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(e): Json<Enable>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
     let user = me.username.clone();
-    let v = blocking(move || {
-        let src = sources::sources(&s2).into_iter().find(|x| x.key == e.key).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
-        // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve de l'élément.
-        if let (true, false, Some(el)) = (e.enabled, src.enabled, crate::loadtest::plan::element_of_source(&src.key)) {
-            let n = crate::loadtest::plan::units_of(&sources::format_now(&s2, &src.key).unwrap_or_default()).ceil() as u32;
-            crate::loadtest::plan::check_core(&s2, None, None, &[(el, n.max(1))])?;
-        }
-        let detail = if e.enabled && !src.enabled && !e.force { check_room(&s2, &src)? } else { json!({}) };
-        let key = src.key.as_str();
-        if sources::state_in_meta(key) {
-            let sdp = if key.starts_with("aes67/") {
-                s2.sap.heard().into_iter().find(|h| format!("aes67/{}:{}", h.group, h.port) == key).map(|h| h.sdp)
-            } else {
-                None
-            };
-            sources::meta::update(&s2.data_dir, key, |m| {
-                m.enabled = (e.enabled != !sources::discovered(key)).then_some(e.enabled);
-                if let Some(sdp) = sdp {
-                    m.sdp = sdp;
-                }
-                if !e.enabled {
-                    m.sdp.clear();
-                }
-            })
-            .map_err(bad)?;
-            // Coupée alors qu'elle n'est plus vue : elle est retirée (son libellé, son logo, ses
-            // plafonds avec).
-            if !e.enabled && sources::discovered(key) && !sources::seen(&s2, key) {
-                sources::meta::update(&s2.data_dir, key, |m| *m = Default::default()).map_err(bad)?;
-            }
-            if key.starts_with("sdi/") {
-                crate::hardware::reconcile_inputs(&s2);
-            } else if e.enabled {
-                sources::keep_receiving(&s2, &sources::Source { enabled: true, ..src.clone() });
-            } else {
-                s2.ondemand.keep_only(|k| k != key);
-            }
-        } else if let Some(id) = key.strip_prefix("stream-in/") {
-            let mut cfg = crate::streams::StreamsConfig::load(&s2.data_dir);
-            let i = cfg.inputs.iter_mut().find(|i| i.id == id).ok_or(bad("no such network input"))?;
-            i.enabled = e.enabled;
-            cfg.save(&s2.data_dir).map_err(bad)?;
-            crate::streams::reconcile(&s2);
-        } else if let Some(id) = key.strip_prefix("pattern/") {
-            let mut cfg = crate::patterns::PatternsConfig::load(&s2.data_dir);
-            let g = cfg.generators.iter_mut().find(|g| g.id == id).ok_or(bad("no such test pattern"))?;
-            g.enabled = e.enabled;
-            cfg.save(&s2.data_dir).map_err(|e| bad(e.to_string()))?;
-            crate::patterns::reconcile(&s2);
-        } else {
-            return Err(bad("this source is turned on and off where it is set (ST 2110, destinations, apps)"));
-        }
-        tracing::info!("source {key} {} by {user}", if e.enabled { "on" } else { "off" });
-        Ok::<_, (StatusCode, String)>(json!({ "ok": true, "room": detail }))
-    })
-    .await??;
+    let v = blocking(move || set_switch(&s2, &e.key, e.enabled, e.force, &user)).await??;
     Ok(Json(v))
+}
+
+/// L'interrupteur d'une source (`force` : au-delà du garde-fou) ; aussi l'épingle de Flux ›
+/// Routage. Rend ce que coûtera la source (`room`).
+pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user: &str) -> Result<Value, (StatusCode, String)> {
+    let src = sources::sources(s).into_iter().find(|x| x.key == key).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
+    // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve de l'élément.
+    if let (true, false, Some(el)) = (enabled, src.enabled, crate::loadtest::plan::element_of_source(&src.key)) {
+        let n = crate::loadtest::plan::units_of(&sources::format_now(s, &src.key).unwrap_or_default()).ceil() as u32;
+        crate::loadtest::plan::check_core(s, None, None, &[(el, n.max(1))])?;
+    }
+    let detail = if enabled && !src.enabled && !force { check_room(s, &src)? } else { json!({}) };
+    let key = src.key.as_str();
+    if sources::state_in_meta(key) {
+        let sdp =
+            if key.starts_with("aes67/") { s.sap.heard().into_iter().find(|h| format!("aes67/{}:{}", h.group, h.port) == key).map(|h| h.sdp) } else { None };
+        sources::meta::update(&s.data_dir, key, |m| {
+            m.enabled = (enabled != !sources::discovered(key)).then_some(enabled);
+            if let Some(sdp) = sdp {
+                m.sdp = sdp;
+            }
+            if !enabled {
+                m.sdp.clear();
+            }
+        })
+        .map_err(bad)?;
+        // Coupée alors qu'elle n'est plus vue : elle est retirée (son libellé, son logo, ses
+        // plafonds avec).
+        if !enabled && sources::discovered(key) && !sources::seen(s, key) {
+            sources::meta::update(&s.data_dir, key, |m| *m = Default::default()).map_err(bad)?;
+        }
+        if key.starts_with("sdi/") {
+            crate::hardware::reconcile_inputs(s);
+        } else if enabled {
+            sources::keep_receiving(s, &sources::Source { enabled: true, ..src.clone() });
+        } else {
+            s.ondemand.keep_only(|k| k != key);
+        }
+    } else if let Some(id) = key.strip_prefix("stream-in/") {
+        let mut cfg = crate::streams::StreamsConfig::load(&s.data_dir);
+        let i = cfg.inputs.iter_mut().find(|i| i.id == id).ok_or(bad("no such network input"))?;
+        i.enabled = enabled;
+        cfg.save(&s.data_dir).map_err(bad)?;
+        crate::streams::reconcile(s);
+    } else if let Some(id) = key.strip_prefix("pattern/") {
+        let mut cfg = crate::patterns::PatternsConfig::load(&s.data_dir);
+        let g = cfg.generators.iter_mut().find(|g| g.id == id).ok_or(bad("no such test pattern"))?;
+        g.enabled = enabled;
+        cfg.save(&s.data_dir).map_err(|e| bad(e.to_string()))?;
+        crate::patterns::reconcile(s);
+    } else {
+        return Err(bad("this source is turned on and off where it is set (ST 2110, destinations, apps)"));
+    }
+    tracing::info!("source {key} {} by {user}", if enabled { "on" } else { "off" });
+    Ok(json!({ "ok": true, "room": detail }))
 }
 
 #[derive(Deserialize)]

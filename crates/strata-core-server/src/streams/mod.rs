@@ -553,6 +553,22 @@ pub fn reconcile(s: &crate::state::AppState) {
     s.streams.reconcile(&cfg, env);
 }
 
+/// Une entrée que le Core attend (l'émetteur se connecte à lui) : SRT en écoute (ou en
+/// rendez-vous), RTMP poussé, UDP / RTP / RIST sur une adresse qui n'est pas un groupe multicast.
+/// Le Core ne peut pas la mettre en veille : l'émetteur échouerait.
+pub fn listens(i: &InputCfg) -> bool {
+    let url = i.url.trim();
+    let host = url.split_once("://").map_or("", |x| x.1).trim_start_matches('@');
+    let host = host.split(['/', '?']).next().unwrap_or("");
+    let ip = host.rsplit_once(':').map_or(host, |x| x.0).trim_matches(['[', ']']);
+    match scheme(url) {
+        Some("srt") => srt::params_of(i).is_some_and(|p| p.mode != srt::Mode::Caller),
+        Some("rtmp" | "rtmps") => i.opts.rtmp_listen || ip.is_empty() || ip == "0.0.0.0",
+        Some("udp" | "rtp" | "rist") => !ip.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_multicast()),
+        _ => false,
+    }
+}
+
 /// Le protocole d'une adresse (`srt`, `rtmp`, `https`…), s'il est connu.
 pub fn scheme(url: &str) -> Option<&'static str> {
     let s = url.split_once("://")?.0.to_ascii_lowercase();
@@ -614,6 +630,28 @@ pub fn redacted(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_inputs_the_core_waits_for() {
+        let i = |url: &str| super::InputCfg { id: "a".into(), url: url.into(), ..Default::default() };
+        for url in [
+            "srt://:9000",
+            "srt://0.0.0.0:9000",
+            "srt://1.2.3.4:9000?mode=listener",
+            "rtmp://0.0.0.0:1935/live/a",
+            "rtmp://@:1935/live/a",
+            "udp://@:5000",
+            "rtp://0.0.0.0:5004",
+        ] {
+            assert!(super::listens(&i(url)), "{url}");
+        }
+        for url in ["srt://1.2.3.4:9000", "rtmp://a.rtmp.youtube.com/live2/x", "udp://@239.1.1.1:5000", "https://x/index.m3u8", "rtsp://cam/1"] {
+            assert!(!super::listens(&i(url)), "{url}");
+        }
+        let mut pushed = i("rtmp://10.0.0.1:1935/live/a");
+        pushed.opts.rtmp_listen = true;
+        assert!(super::listens(&pushed));
+    }
+
     #[test]
     fn settings_are_kept_until_the_file_changes_and_a_broken_file_stops_nothing() {
         let dir = std::env::temp_dir().join(format!("strata-streams-cache-{}", std::process::id()));

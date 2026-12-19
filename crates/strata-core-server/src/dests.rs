@@ -767,6 +767,12 @@ fn set_channel(s: &AppState, app: &str, b: ChannelBody) -> Result<(), (StatusCod
     save_given(&s.data_dir, &g)
 }
 
+/// Donne au canal `channel` du plugin `app` exactement ces sorties (`outputs`) ; `force` : en
+/// reprendre une à qui s'en sert (Flux › Routage).
+pub(crate) fn give_to_channel(s: &AppState, app: &str, channel: &str, outputs: Vec<String>, force: bool) -> Result<(), (StatusCode, String)> {
+    set_channel(s, app, ChannelBody { channel: channel.to_string(), outputs, force })
+}
+
 /// Ce qui se sert d'une destination, pour la montrer : le plugin et son canal, ou la source.
 fn user_of(s: &AppState, d: &Dest, sources: &[crate::sources::Source]) -> Value {
     if !d.plugin.is_empty() {
@@ -935,7 +941,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
 
 /// Ce que montre Flux › Gestion des flux › Sorties d'une destination : son aperçu, son format, son protocole (flux
 /// réseau), et si elle envoie.
-fn shown(s: &AppState, d: &Dest, streams: &StreamsConfig, hw: &HardwareConfig, mxl: Option<&strata_mxl::Mxl>) -> (String, String, String, bool) {
+pub(crate) fn shown(s: &AppState, d: &Dest, streams: &StreamsConfig, hw: &HardwareConfig, mxl: Option<&strata_mxl::Mxl>) -> (String, String, String, bool) {
     let enc = |x: &str| x.replace('%', "%25").replace('/', "%2F").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
     let writing = mxl.is_some_and(|m| m.is_active(crate::sources::flow_of(&d.own)));
     let fed = d.enabled && (!d.source.is_empty() || writing);

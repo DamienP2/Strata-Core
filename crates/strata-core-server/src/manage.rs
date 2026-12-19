@@ -163,12 +163,19 @@ pub fn entries(sources: &[Source], hw: &HardwareConfig) -> Vec<Source> {
 
 /// L'état d'une entrée et le format qu'elle reçoit.
 fn state_of(s: &AppState, src: &Source) -> (&'static str, Option<String>) {
+    if !src.enabled && !src.disconnected {
+        return ("off", None);
+    }
+    run_state(s, src)
+}
+
+/// Ce que dit la réception d'une source, son interrupteur mis à part (une source coupée mais
+/// active d'après la règle d'activation tourne) : `ok`, `on` (sans plus de détail), `waiting`,
+/// `error`, `nosignal`, `unplugged`, `off` (une entrée SDI coupée).
+pub(crate) fn run_state(s: &AppState, src: &Source) -> (&'static str, Option<String>) {
     use crate::hardware::{capture::CaptureState, st2110io::IoState};
     if src.disconnected {
         return ("unplugged", None);
-    }
-    if !src.enabled {
-        return ("off", None);
     }
     if let Some(rest) = src.key.strip_prefix("sdi/") {
         let Some(c) = s.captures.list().into_iter().find(|c| format!("{}/{}", c.card, c.connector) == rest) else { return ("waiting", None) };

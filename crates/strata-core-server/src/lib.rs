@@ -27,6 +27,7 @@ pub mod control;
 pub mod dests;
 pub mod disks;
 pub mod features;
+pub mod flows;
 pub mod fullness;
 pub mod groups;
 pub mod guard;
