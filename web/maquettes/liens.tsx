@@ -42,7 +42,8 @@ const OUT_KINDS: OutKind[] = ['2110', 'sdi', 'ndi', 'ip'];
 /** Une entrée du serveur (`always` : toujours active, entrée SDI ou SRT en écoute). */
 interface In { id: string; label: string; kind: Kind; detail?: string; fault?: boolean; always?: boolean; pic: string; logo?: string }
 /** Une sortie du serveur. */
-interface Out { id: string; label: string; kind: OutKind; detail?: string; fault?: boolean }
+/** `off` : coupée (le lien reste, rien n'est envoyé). */
+interface Out { id: string; label: string; kind: OutKind; detail?: string; fault?: boolean; off?: boolean }
 /** Un plugin : ses entrées (ports où l'on branche une source), ses sorties (ports A, B…). */
 interface Plug { id: string; name: string; icon: string; ins: string[]; outs: string[]; fault?: boolean }
 /** Les liens : port d'arrivée (`d:` sortie, `i:` entrée d'un plugin) → port de départ (`s:` entrée, `o:` sortie d'un plugin). */
@@ -77,7 +78,7 @@ function small(): World {
     ],
     outs: [
       { id: 'pgm', label: 'PGM 2110', kind: '2110', detail: '239.10.1.1' },
-      { id: 'ret', label: 'Retour plateau', kind: '2110', detail: '239.10.1.2' },
+      { id: 'ret', label: 'Retour plateau', kind: '2110', detail: '239.10.1.2', off: true },
       { id: 'o1', label: 'SDI Out 1', kind: 'sdi' },
       { id: 'o2', label: 'SDI Out 2', kind: 'sdi' },
       { id: 'o3', label: 'SDI Out 3', kind: 'sdi' },
@@ -126,7 +127,7 @@ function big(): World {
 
   const outs: Out[] = [];
   ['PGM 2110', 'PVW', 'Clean'].forEach((label, i) => outs.push({ id: `t${i}`, label, kind: '2110', detail: `239.10.1.${i + 1}` }));
-  for (let i = 1; i <= 12; i++) outs.push({ id: `aux${i}`, label: `Aux ${i}`, kind: '2110', detail: `239.10.2.${i}` });
+  for (let i = 1; i <= 12; i++) outs.push({ id: `aux${i}`, label: `Aux ${i}`, kind: '2110', detail: `239.10.2.${i}`, off: i === 4 });
   for (let i = 1; i <= 5; i++) outs.push({ id: `ret${i}`, label: `Retour ${i}`, kind: '2110', detail: `239.10.3.${i}` });
   for (let i = 1; i <= 8; i++) outs.push({ id: `dkb${i}`, label: `DeckLink B · ${i}`, kind: 'sdi' });
   ['Habillage', 'Retour', 'Multiview', 'Prompteur', 'Studio', 'Écran'].forEach((label, i) => outs.push({ id: `nd${i}`, label, kind: 'ndi', fault: i === 3 }));
@@ -222,11 +223,22 @@ function useModel(w0: World) {
   const portSt = (p: string): St => (p.startsWith('s:') ? inSt(inById.get(p.slice(2))!) : plugById.get(ix.get(p)?.plugin ?? '')?.fault ? 'fault' : 'on');
   const outSt = (d: Out): St => {
     if (d.fault) return 'fault';
+    if (d.off) return 'off';
     const f = routes[`d:${d.id}`];
     if (f) return portSt(f) === 'warm' ? 'warm' : 'on';
     return pins.has(`d:${d.id}`) || d.kind === 'sdi' ? 'black' : 'off';
   };
   const linked = (p: string) => !!routes[p] || used.has(p);
+  const outById = useMemo(() => new Map(w.outs.map((d) => [d.id, d])), [w]);
+  /** L'état d'un lien (sa couleur) : actif, préchauffe, en défaut, ou coupé. */
+  const linkSt = (to: string, from: string): 'ok' | 'warm' | 'bad' | 'off' => {
+    const d = to.startsWith('d:') ? outById.get(to.slice(2)) : undefined;
+    if (d?.off) return 'off';
+    const fs = portSt(from);
+    if (d?.fault || fs === 'fault' || plugById.get(ix.get(to)?.plugin ?? '')?.fault) return 'bad';
+    if (fs === 'warm' || fs === 'idle') return 'warm';
+    return 'ok';
+  };
   const full = (p: string) => (p ? (ix.get(p)?.full ?? p) : '—');
 
   const done = (icon: ReactNode, text: string, run: () => void) => setUndo({ id: ++seq.current, icon, text, run });
@@ -277,7 +289,7 @@ function useModel(w0: World) {
     set(!on);
     done(on ? <PinOff size={13} /> : <Pin size={13} />, full(node), () => set(on));
   };
-  return { w, ix, routes, pins, warm, undo, setUndo, usersOf, inSt, outSt, portSt, linked, full, link, connect, cut, cutAll, pin };
+  return { w, ix, routes, pins, warm, undo, setUndo, usersOf, inSt, outSt, portSt, linked, linkSt, full, link, connect, cut, cutAll, pin };
 }
 type Model = ReturnType<typeof useModel>;
 
@@ -360,11 +372,14 @@ const hit = (v: View, ...texts: string[]) => !!v.q.trim() && matches(v.q.trim().
 function PortBtn({ v, id }: { v: View; id: string }) {
   const on = v.m.linked(id);
   const ok = !!v.armed && v.armed !== id && fits(v.m.ix, v.armed, id);
+  const P = v.m.ix.get(id)!;
+  const to = P.emits ? v.m.usersOf(id) : v.m.routes[id] ? [v.m.routes[id]] : [];
   return (
     <button
       type="button"
       ref={v.reg(id)}
       data-port={id}
+      data-tip={to.length ? `${P.emits ? '→' : '←'} ${to.map((x) => v.m.full(x)).join(', ')}` : undefined}
       aria-label="Relier"
       className={cls('mq-port', on && 'on', v.armed === id && 'arm', ok && 'ok')}
       onPointerDown={(e) => v.onPortDown(id, e)}
@@ -394,7 +409,7 @@ function More({ onClick }: { onClick: (e: React.MouseEvent) => void }) {
   );
 }
 
-/** Ce qui alimente une destination, en clair : « ← CAM 1 ». */
+/** Ce qui alimente une destination (téléphone) : « ← CAM 1 ». */
 function From({ v, port }: { v: View; port: string }) {
   const f = v.m.routes[port];
   if (!f) return null;
@@ -405,21 +420,14 @@ function From({ v, port }: { v: View; port: string }) {
     </span>
   );
 }
-/** Où va une source : le nombre de destinations (téléphone : leurs noms). */
+/** Où va une source (téléphone, où les liens ne sont pas dessinés). */
 function Count({ v, port }: { v: View; port: string }) {
   const list = v.m.usersOf(port);
   if (!list.length) return null;
-  if (v.phone)
-    return (
-      <span className="mq-to">
-        <ArrowRight size={11} />
-        <span>{list.map((x) => v.m.full(x)).join(', ')}</span>
-      </span>
-    );
   return (
-    <span className="mq-n" data-tip={list.map((x) => v.m.full(x)).join(', ')}>
+    <span className="mq-to">
       <ArrowRight size={11} />
-      {list.length}
+      <span>{list.map((x) => v.m.full(x)).join(', ')}</span>
     </span>
   );
 }
@@ -494,7 +502,6 @@ function SrcRow({ v, port }: { v: View; port: string }) {
         {v.phone && <Count v={v} port={port} />}
       </div>
       {v.m.pins.has(port) && <Pin size={12} className="mq-pin" />}
-      {!v.phone && <Count v={v} port={port} />}
       {s && <Dot st={st} />}
       {s && <More onClick={(e) => nodeMenu(v, e, port, [port])} />}
       <PortBtn v={v} id={port} />
@@ -522,7 +529,7 @@ function DstRow({ v, port }: { v: View; port: string }) {
         ) : (
           <span className="mq-name plain">{P.name}</span>
         )}
-        <From v={v} port={port} />
+        {v.phone && <From v={v} port={port} />}
       </div>
       {v.m.pins.has(port) && <Pin size={12} className="mq-pin" />}
       {st === 'black' && <span className="mq-st">Noir</span>}
@@ -582,7 +589,7 @@ function PlugCards({ v }: { v: View }) {
         const closed = v.closed.has(`P:${p.id}`);
         const all = [...p.ins.map((_, i) => `i:${p.id}/${i}`), ...p.outs.map((_, i) => `o:${p.id}/${i}`)];
         return (
-          <div key={p.id} className="mq-pcard">
+          <div key={p.id} className="mq-pcard" data-card>
             <div className={cls('mq-plug-h', dimmed(v, null, node, p.name, ...p.ins, ...p.outs) && 'mq-dim', hit(v, p.name) && 'mq-hit')} ref={closed && !v.phone ? v.reg(`h:${p.id}`) : undefined}>
               <button type="button" className="mq-chev" onClick={() => v.toggle(`P:${p.id}`)} aria-expanded={!closed}>
                 {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
@@ -606,7 +613,7 @@ function PlugCards({ v }: { v: View }) {
                         <PortBtn v={v} id={port} />
                         <div className="mq-txt">
                           <span className="mq-pname">{P.name}</span>
-                          <From v={v} port={port} />
+                          {v.phone && <From v={v} port={port} />}
                         </div>
                       </div>
                     );
@@ -621,7 +628,6 @@ function PlugCards({ v }: { v: View }) {
                           <span className="mq-pname">{P.name}</span>
                           {v.phone && <Count v={v} port={port} />}
                         </div>
-                        {!v.phone && <Count v={v} port={port} />}
                         <PortBtn v={v} id={port} />
                       </div>
                     );
@@ -640,7 +646,7 @@ function PlugCards({ v }: { v: View }) {
 interface Geo {
   w: number;
   h: number;
-  links: { to: string; segs: { d: string; behind?: boolean }[]; hit: string; c: string; ends: [number, number][] }[];
+  links: { to: string; d: string; c: string; ends: [number, number][] }[];
   cnt: { col: number; dir: 'up' | 'down'; n: number; first: string }[];
   temp?: string;
 }
@@ -710,35 +716,73 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     const M = mid.current?.getBoundingClientRect();
     const xl = M ? M.left - b.left : 0;
     const xr = M ? M.right - b.left : 0;
-    const out: Geo['links'] = [];
+    // Les couloirs de la colonne du milieu : les espaces entre les cartes (et au-dessus de la première,
+    // sous la dernière). Un lien qui la traverse n'y passe que par là, jamais au-dessus d'une carte.
+    const L1 = lr[1];
+    const lanes: { top: number; bottom: number; list: { to: string; mid: number }[] }[] = [];
+    if (L1) {
+      const cards = [...(lists[1].current?.querySelectorAll<HTMLElement>('[data-card]') ?? [])]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.bottom > L1.top && r.top < L1.bottom)
+        .sort((p, q) => p.top - q.top);
+      let prev = L1.top;
+      for (const r of cards) {
+        if (r.top - prev >= 4) lanes.push({ top: prev - b.top, bottom: r.top - b.top, list: [] });
+        prev = Math.max(prev, r.bottom);
+      }
+      if (L1.bottom - prev >= 4) lanes.push({ top: prev - b.top, bottom: L1.bottom - b.top, list: [] });
+      if (!lanes.length) lanes.push({ top: L1.top - b.top - 2, bottom: L1.top - b.top + 2, list: [] });
+    }
+    const pts = new Map<string, { A: NonNullable<ReturnType<typeof pt>>; Z: NonNullable<ReturnType<typeof pt>>; lane?: (typeof lanes)[number] }>();
     for (const [to, from] of links) {
       const A = pt(from);
       const Z = pt(to);
       if (!A || !Z || (A.cut && Z.cut)) continue;
+      const cross = M && ((A.col === 0 && Z.col === 2) || (A.col === 1 && Z.col === 1));
+      let lane: (typeof lanes)[number] | undefined;
+      if (cross && lanes.length) {
+        // Le couloir qui demande le moins de chemin vertical.
+        const cost = (l: (typeof lanes)[number]) => {
+          const c = (l.top + l.bottom) / 2;
+          return Math.abs(c - A.y) + Math.abs(c - Z.y);
+        };
+        lane = lanes.reduce((p, q) => (cost(q) < cost(p) ? q : p));
+        lane.list.push({ to, mid: A.y + Z.y });
+      }
+      pts.set(to, { A, Z, lane });
+    }
+    // Dans un couloir, les liens se suivent sans se chevaucher (dans l'ordre de leur hauteur).
+    const laneY = new Map<string, number>();
+    for (const l of lanes) {
+      l.list.sort((p, q) => p.mid - q.mid);
+      const gap = Math.min(5, (l.bottom - l.top) / (l.list.length + 1));
+      const y0 = (l.top + l.bottom) / 2 - (gap * (l.list.length - 1)) / 2;
+      l.list.forEach((x, i) => laneY.set(x.to, y0 + i * gap));
+    }
+    const out: Geo['links'] = [];
+    for (const [to, from] of links) {
+      const e = pts.get(to);
+      if (!e) continue;
+      const { A, Z } = e;
       if (A.cut) count(A);
       if (Z.cut) count(Z);
       const ends: [number, number][] = [];
       if (A.cut) ends.push([A.x, A.y]);
       if (Z.cut) ends.push([Z.x, Z.y]);
-      let segs: { d: string; behind?: boolean }[];
-      let full: string;
-      if (M && A.col === 0 && Z.col === 2) {
-        // B, lien direct : droit, à la hauteur de la source, derrière la colonne du milieu.
-        const c = curve(xr, A.y, Z.x, Z.y);
-        segs = [{ d: `M${A.x},${A.y} L${xl},${A.y}` }, { d: `M${xl},${A.y} L${xr},${A.y}`, behind: true }, { d: c }];
-        full = `M${A.x},${A.y} L${xr},${A.y} ${c.replace(/^M[^C]*/, '')}`;
-      } else if (M && A.col === 1 && Z.col === 1) {
-        // B, d'un plugin à un autre : sort à droite, revient derrière la colonne jusqu'à l'entrée.
-        const loop = `M${A.x},${A.y} C${xr + 34},${A.y} ${xr + 34},${Z.y} ${xr},${Z.y}`;
-        segs = [{ d: loop }, { d: `M${xr},${Z.y} L${Z.x},${Z.y}`, behind: true }];
-        full = `${loop} L${Z.x},${Z.y}`;
-      } else {
-        full = curve(A.x, A.y, Z.x, Z.y);
-        segs = [{ d: full }];
-      }
+      let d: string;
+      const y = laneY.get(to);
+      if (y !== undefined && A.col === 0) {
+        // Lien direct : descend (ou monte) dans la gouttière, traverse par un couloir, redescend vers la destination.
+        const c0 = Math.max(14, (xl - A.x) * 0.5);
+        const c1 = Math.max(14, (Z.x - xr) * 0.5);
+        d = `M${A.x},${A.y} C${A.x + c0},${A.y} ${xl - c0},${y} ${xl},${y} L${xr},${y} C${xr + c1},${y} ${Z.x - c1},${Z.y} ${Z.x},${Z.y}`;
+      } else if (y !== undefined) {
+        // D'un plugin à un autre : sort à droite, revient par un couloir, entre à gauche.
+        d = `M${A.x},${A.y} C${xr + 30},${A.y} ${xr + 30},${y} ${xr},${y} L${xl},${y} C${xl - 30},${y} ${xl - 30},${Z.y} ${Z.x},${Z.y}`;
+      } else d = curve(A.x, A.y, Z.x, Z.y);
       const hi = v.chain ? v.chain.links.has(to) : v.armed ? to === v.armed || from === v.armed : false;
       const dim = (v.chain && !v.chain.links.has(to)) || (v.armed && !hi);
-      out.push({ to, segs, hit: full, ends, c: cls(m.warm.has(from) && 'warm', hi && 'hi', dim && 'dim') });
+      out.push({ to, d, ends, c: cls(m.linkSt(to, from), m.warm.has(from) && 'pre', hi && 'hi', dim && 'dim') });
     }
     // Le premier lien caché de chaque bord : le plus proche (pour y aller).
     for (const c of cnt.values()) {
@@ -874,10 +918,8 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       <svg className="mq-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} preserveAspectRatio="none">
         {geo.links.map((l) => (
           <g key={l.to} className={cls('mq-lk', l.c)}>
-            {l.segs.map((s, i) => (
-              <path key={i} className={cls('vis', s.behind && 'behind')} d={s.d} />
-            ))}
-            <path className="hit" d={l.hit} onClick={(e) => linkMenu(e, l.to)} />
+            <path className="vis" d={l.d} />
+            <path className="hit" d={l.d} onClick={(e) => linkMenu(e, l.to)} />
             {l.ends.map(([x, y], i) => (
               <circle key={i} className="mq-end" cx={x} cy={y} r={2.5} />
             ))}
@@ -972,7 +1014,7 @@ function GridView({ v, gclosed, gtoggle }: { v: View; gclosed: Set<string>; gtog
                       const tip = x ? undefined : c.port ? `${m.full(c.port)} → ${R.full}` : on ? `${m.full(f)} → ${R.full}` : c.group.label;
                       return (
                         <td key={i} data-r={r} data-c={i} className={cls(c.first && 'first', x && 'x')} data-tip={tip}>
-                          {on && <i className={cls(!c.port && 'agg', m.warm.has(f) && 'warm')} />}
+                          {on && <i className={cls(!c.port && 'agg', m.linkSt(r, f), m.warm.has(f) && 'pre')} />}
                         </td>
                       );
                     })}

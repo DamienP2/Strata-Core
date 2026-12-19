@@ -89,8 +89,11 @@
       .mq-port.agg::before { display: none; }
 
       /* Les plugins */
-      .mq-pcard { margin: 6px 8px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-      .mq-pcard .mq-plug-b { border-top: 1px solid var(--line); padding: 3px 0; }
+      .mq-pcard { margin: 16px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+      .mq-pcard .mq-plug-b { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; border-top: 1px solid var(--line); padding: 4px 0; }
+      .mq-pcard .mq-plug-b > div + div { border-left: 1px solid var(--line); align-self: stretch; }
+      .mq-pcard .mq-row.pi, .mq-pcard .mq-row.po { height: 30px; min-height: 30px; }
+      .mq-pcard .mq-row.po .mq-txt { align-items: flex-end; }
       .mq-pcard .mq-row.pi { padding-left: 0; margin-left: -1px; }
       .mq-pcard .mq-row.po { padding-right: 0; margin-right: -1px; }
       .mq-plug-h { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 3px 8px; font-size: 12.5px; }
@@ -110,13 +113,15 @@
 
       /* Les liens */
       .mq-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
-      .mq-lk .vis { fill: none; stroke: var(--text-3); stroke-width: 1.5; transition: opacity 0.15s; }
+      .mq-lk .vis { fill: none; stroke: var(--text-3); stroke-width: 1.5; opacity: 0.8; transition: opacity 0.15s; }
+      .mq-lk.ok .vis { stroke: var(--pvw); }
+      .mq-lk.warm .vis { stroke: var(--warn); }
+      .mq-lk.bad .vis { stroke: var(--live); }
       .mq-lk .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
-      .mq-lk:hover .vis, .mq-lk.hi .vis { stroke: var(--text); stroke-width: 2; }
-      .mq-lk .vis.behind { opacity: 0.28; }
+      .mq-lk:hover .vis, .mq-lk.hi .vis { stroke-width: 2.5; opacity: 1; }
       .mq-lk.dim .vis { opacity: 0.12; }
       .mq-lk.dim .hit { pointer-events: none; }
-      .mq-lk.warm .vis { stroke-dasharray: 5 4; animation: mq-dash 0.5s linear infinite; }
+      .mq-lk.pre .vis { stroke-dasharray: 5 4; animation: mq-dash 0.5s linear infinite; }
       @keyframes mq-dash { to { stroke-dashoffset: -9; } }
       .mq-temp { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 4; }
       .mq-end { fill: var(--text-3); }
@@ -178,7 +183,11 @@
       .mq-grid tbody tr:not(.g) > td:hover { background-color: var(--panel-3); }
       .mq-grid td i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--text); vertical-align: middle; }
       .mq-grid td i.agg { width: 7px; height: 7px; background: var(--text-3); }
-      .mq-grid td i.warm { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text); animation: mq-pulse 0.8s ease-in-out infinite alternate; }
+      .mq-grid td i.ok { background: var(--pvw); }
+      .mq-grid td i.warm { background: var(--warn); }
+      .mq-grid td i.bad { background: var(--live); }
+      .mq-grid td i.off { background: var(--text-3); }
+      .mq-grid td i.pre { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text); animation: mq-pulse 0.8s ease-in-out infinite alternate; }
     </style>
   </head>
   <body>
