@@ -7,7 +7,7 @@ import '@strata/ui/styles.css';
 import './core.css';
 import {
   Cockpit, ContextMenuHost, DialogHost, Launcher, Login, NavToggle, ServerClock, Toasts, TopBar, UserMenu,
-  addTranslations, formatTime, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang, useTheme,
+  addTranslations, formatNumber, formatTime, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang, useTheme,
   type CockpitData, type CockpitInstance, type Lang, type ThemePref,
 } from '@strata/ui';
 import { api, ApiError, expectRestart, movedUrl, useApp, type AuthState, type PublicUser, type Restart, type Unavailable } from './api';
@@ -189,7 +189,7 @@ function Gauges() {
     if (alive()) setG(v);
   });
   if (!g) return null;
-  const gb = (v: number) => (v / 1e9).toFixed(v < 1e10 ? 2 : 1);
+  const gb = (v: number) => formatNumber(v / 1e9, v < 1e10 ? 2 : 1);
   const bw = g.cap > 0 ? (Math.max(g.rx, g.tx) * 100) / g.cap : null;
   const one = (label: string, pct: number | null, text: string, title?: string) => {
     const p = Math.max(0, Math.min(100, pct ?? 0));
@@ -210,7 +210,7 @@ function Gauges() {
         {one('CPU', g.cpu, pct(g.cpu))}
         {one('RAM', g.mem, pct(g.mem))}
         {g.gpu != null && one('GPU', g.gpu, pct(g.gpu))}
-        {one(t('Network'), bw, `↓${gb(g.rx)} ↑${gb(g.tx)}`, `${t('Media throughput')} (Gb/s)`)}
+        {one(t('Network'), bw, `↓${gb(g.rx)} ↑${gb(g.tx)} Gb/s`, `${t('Media throughput')} (Gb/s)`)}
       </button>
       <AlertBell problems={g.problems} />
     </>

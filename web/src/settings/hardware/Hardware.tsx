@@ -3,7 +3,7 @@
 // (store.ts) et enregistrés d'un coup.
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Cable, Clock, EthernetPort, Gauge, ListChecks, MonitorPlay, MonitorUp, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
-import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Section, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption, Table } from '@strata/ui';
+import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Section, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption, Table, formatNumber } from '@strata/ui';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
 import { useHardware } from './common';
@@ -497,7 +497,7 @@ function rolesOf(cfg: HwConfig, name: string): string[] {
 
 function speed(mb?: number | null) {
   if (!mb) return '—';
-  return mb >= 1000 ? `${mb / 1000} Gb/s` : `${mb} Mb/s`;
+  return mb >= 1000 ? `${formatNumber(mb / 1000)} Gb/s` : `${mb} Mb/s`;
 }
 
 export function nicOptions(nics: Nic[]): DropOption<string>[] {
@@ -811,7 +811,7 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
 
 /** Un débit en Mb/s, lisible. */
 function rate(mbps: number): string {
-  return mbps >= 1000 ? `${(mbps / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} Gb/s` : `${Math.round(mbps)} Mb/s`;
+  return mbps >= 1000 ? `${formatNumber(mbps / 1000, undefined, 1)} Gb/s` : `${Math.round(mbps)} Mb/s`;
 }
 
 /** La charge d'un port média : reçu et envoyé (part du lien), la place restante au format maison. */

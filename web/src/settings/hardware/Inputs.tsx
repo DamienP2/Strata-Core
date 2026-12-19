@@ -4,7 +4,7 @@
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Cable, Loader2 } from 'lucide-react';
-import { Badge, t } from '@strata/ui';
+import { Badge, t, formatNumber } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
 import { FlowLine, Plugins } from '../FlowCard';
 import { NoFlow } from '../FlowHead';
@@ -228,7 +228,7 @@ function inState(i: InputStatus): { tone?: Tone; text: string; title?: string } 
   if (i.signal === false) return { tone: 'warn', text: t('No signal') };
   if (i.error && !i.frames) return { tone: 'bad', text: [t('Signal received, not shared'), i.format].filter(Boolean).join(' · '), title: i.error };
   if (i.state === 'opening' || i.signal == null) return { text: t('Waiting for a signal') };
-  return { tone: 'ok', text: [i.format, i.fps ? `${Math.round(i.fps * 100) / 100} ${t('fps')}` : ''].filter(Boolean).join(' · ') };
+  return { tone: 'ok', text: [i.format, i.fps ? `${formatNumber(i.fps)} ${t('fps')}` : ''].filter(Boolean).join(' · ') };
 }
 
 /** `fmt` : le format en surimpression (sa fenêtre). */

@@ -6,7 +6,7 @@
 // le dernier gardé). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, Folder, FolderSearch, Gauge, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
-import { Empty, Field, FieldGrid, Modal, Segmented, Switch, Tabs, confirmDialog, openContextMenu, formatDateTime, t, tc, tn, toast } from '@strata/ui';
+import { Empty, Field, FieldGrid, Modal, Segmented, Switch, Tabs, confirmDialog, openContextMenu, formatDateTime, t, tc, tn, toast, locale } from '@strata/ui';
 import { useRememberedTab } from '../remember';
 import { useRevs } from '../resource';
 import { api, revOf } from '../api';
@@ -499,5 +499,5 @@ function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () 
 
 /** Un débit en Mo/s (base 1000, comme les disques). */
 function mbps(v: number): string {
-  return `${v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 1 : 0 })} ${t('MB')}/s`;
+  return `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} ${t('MB')}/s`;
 }

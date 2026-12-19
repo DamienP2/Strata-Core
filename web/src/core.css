@@ -574,7 +574,8 @@ tr:hover .core-rg-x { opacity: 1; }
 
 /* Lot D : Surveillance (Alertes, SNMP, Journal) et Accès (Personnes, Annuaire), en bento. */
 .core-tile > header .st-switch { flex: none; }
-.core-tile.mon-off .core-tile-body { opacity: .55; }
+.mon-fs { border: 0; margin: 0; padding: 0; min-width: 0; }
+.mon-fs:not(.mon-mail, .mon-kinds, .core-fields) { display: contents; }
 .mon-state { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-3); white-space: nowrap; }
 .mon-lbl { display: block; margin-bottom: var(--sp-2); }
 .mon-none { padding: var(--sp-2) 0; color: var(--text-3); font-size: var(--fs-md); }
@@ -589,7 +590,8 @@ tr:hover .core-rg-x { opacity: 1; }
 .mon-mail .st-segmented, .core-tile-body > .st-field > .st-segmented, .dir-seg { align-self: flex-start; }
 .mon-mail .st-segmented button { padding: var(--sp-1) var(--sp-3); }
 .mon-traps { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-half); padding: 0; border: 0; background: none; color: var(--text); font-size: var(--fs-sm); line-height: 1.8; text-align: left; cursor: pointer; }
-.mon-traps:hover { color: var(--accent-strong); }
+.mon-traps:hover:not(:disabled) { color: var(--accent-strong); }
+.mon-traps:disabled { cursor: default; opacity: .45; }
 .mon-kinds { display: flex; flex-direction: column; gap: var(--sp-4); padding-top: var(--sp-1); }
 .mon-kinds .st-switch { color: var(--text); font-size: var(--fs-md); }
 .mon-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }

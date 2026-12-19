@@ -22,6 +22,12 @@ export function formatBytes(n: number | null | undefined): string {
   return `${num} ${t(UNITS[i])}`;
 }
 
+/** Un nombre dans la langue de l'interface (« 1,5 », « 25,01 ») : `digits` décimales fixes, sinon
+ *  jusqu'à `max`. */
+export function formatNumber(n: number, digits?: number, max = 2): string {
+  return n.toLocaleString(locale(), digits == null ? { maximumFractionDigits: max } : { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
 /** Un pourcentage arrondi : « 34 % ». */
 export function formatPercent(n: number | null | undefined): string {
   return t('{n}%', { n: Math.round(n ?? 0) });

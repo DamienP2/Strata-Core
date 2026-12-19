@@ -3,7 +3,7 @@
 // paquets d'un autre émetteur, Core qui ne suit pas, horloge).
 import { useRef } from 'react';
 import { Activity, CircleAlert, CircleCheck, TriangleAlert } from 'lucide-react';
-import { Modal, t, tn, Table } from '@strata/ui';
+import { Modal, t, tn, Table, locale } from '@strata/ui';
 import { friendly } from '../../errors';
 import type { Capacity, Flow } from './store';
 
@@ -160,7 +160,7 @@ export function RxDiag({ name, items, redundant, house, flows, clock, cap, onClo
     const fmt = cap?.formats.find((x) => x.name === name);
     return fmt ? fmt.mbps : videoMbps(name);
   };
-  const fmt1 = (x: number | null | undefined, d = 0) => (x == null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: d }));
+  const fmt1 = (x: number | null | undefined, d = 0) => (x == null ? '—' : x.toLocaleString(locale(), { maximumFractionDigits: d }));
   return (
     <Modal wide title={t('Reception of {name}', { name })} icon={<Activity size={16} />} onClose={onClose}>
       <div className="core-diag">

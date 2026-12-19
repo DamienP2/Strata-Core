@@ -4,7 +4,7 @@
 // d'une carte réseau est dans Système › Réseau, les REF des cartes SDI dans Système › Cartes vidéo.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
-import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, tc, tn, toast, Table } from '@strata/ui';
+import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, tc, tn, toast, Table, formatNumber } from '@strata/ui';
 import { PageHero } from '../PageHero';
 import { api } from '../../api';
 import { friendly, pollError } from '../../errors';
@@ -131,7 +131,7 @@ function checkText(c: Check): string {
   if (c.code === 'inputTcOff') p.frames = `${Number(c.params.frames) > 0 ? '+' : ''}${c.params.frames}`;
   if (c.code === 'ptpRejected') {
     const ms = Math.abs(Number(c.params.offsetMs));
-    p.offset = !Number.isFinite(ms) ? '—' : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms.toFixed(ms < 10 ? 2 : 0)} ms`;
+    p.offset = !Number.isFinite(ms) ? '—' : ms >= 1000 ? `${formatNumber(ms / 1000, 1)} s` : `${formatNumber(ms, ms < 10 ? 2 : 0)} ms`;
   }
   if (c.code === 'ptpMeasured' || c.code === 'ptpDrift') {
     p.offset = fmtNs(Number(c.params.offsetMs) * 1e6, true);
@@ -254,8 +254,8 @@ export function fmtNs(ns: number | null | undefined, signed = false): string {
   const a = Math.abs(ns);
   const s = signed && ns > 0 ? '+' : ns < 0 ? '−' : '';
   if (a < 1000) return `${s}${Math.round(a)} ns`;
-  if (a < 1e6) return `${s}${(a / 1000).toFixed(a < 1e4 ? 2 : 1)} µs`;
-  return `${s}${(a / 1e6).toFixed(a < 1e7 ? 2 : 1)} ms`;
+  if (a < 1e6) return `${s}${formatNumber(a / 1000, a < 1e4 ? 2 : 1)} µs`;
+  return `${s}${formatNumber(a / 1e6, a < 1e7 ? 2 : 1)} ms`;
 }
 
 /** Le haut d'une échelle : 1, 2 ou 5 × 10ⁿ. */
@@ -878,8 +878,8 @@ export function ClockPage() {
           <Tile icon={<Clock size={15} />} title={t('Server time')} span={2} right={ntp?.synced == null ? null : ntp.synced ? <State tone="ok">{t('Synchronised')}</State> : <State tone="warn">{t('Not synchronised')}</State>}>
             <div className="core-lines">
               <Kv label={t('Follows')}>{ntp?.source === 'PTP' ? (ptpNic?.phc ? t('PTP (network card clock)') : t('PTP (timestamped by the system)')) : ntp?.source}</Kv>
-              <Kv label={t('Offset')}>{ntp?.offsetMs != null ? (Math.abs(ntp.offsetMs) < 0.01 ? `${Math.round(ntp.offsetMs * 1e6)} ns` : `${ntp.offsetMs.toFixed(3)} ms`) : null}</Kv>
-              {ntp?.source === 'PTP' && ntp.ntpGapMs != null && <Kv label={t('Gap with the NTP servers')}>{`${ntp.ntpGapMs.toFixed(1)} ms`}</Kv>}
+              <Kv label={t('Offset')}>{ntp?.offsetMs != null ? (Math.abs(ntp.offsetMs) < 0.01 ? `${Math.round(ntp.offsetMs * 1e6)} ns` : `${formatNumber(ntp.offsetMs, 3)} ms`) : null}</Kv>
+              {ntp?.source === 'PTP' && ntp.ntpGapMs != null && <Kv label={t('Gap with the NTP servers')}>{`${formatNumber(ntp.ntpGapMs, 1)} ms`}</Kv>}
               <Kv label={t('Read with')}>{ntp?.tool}</Kv>
               <Kv label={t('Read at')}>{st ? formatDateTime(st.checkedAt) : null}</Kv>
             </div>

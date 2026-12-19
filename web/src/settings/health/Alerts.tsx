@@ -102,8 +102,8 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
     }
     setTesting(false);
   };
-  // Les canaux restent réglables, grisés tant que rien n'est envoyé.
-  const off = draft.enabled ? undefined : 'mon-off';
+  // Rien n'est envoyé : les canaux sont désactivés (pas seulement grisés).
+  const off = !draft.enabled;
 
   return (
     <>
@@ -132,13 +132,15 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
             />
           </Field>
         </Tile>
-        <Tile icon={<Webhook size={15} />} title="Webhook" className={off} right={<Switch checked={draft.webhookEnabled} onChange={(v) => edit({ webhookEnabled: v })} title="Webhook" />}>
-          <Field label={t('Address')} changed={mark('webhook')}>
-            <input className="st-mono" value={draft.webhook} placeholder="https://hooks.slack.com/services/…" onChange={(e) => edit({ webhook: e.target.value })} />
-          </Field>
+        <Tile icon={<Webhook size={15} />} title="Webhook" right={<Switch disabled={off} checked={draft.webhookEnabled} onChange={(v) => edit({ webhookEnabled: v })} title="Webhook" />}>
+          <fieldset className="mon-fs" disabled={off}>
+            <Field label={t('Address')} changed={mark('webhook')}>
+              <input className="st-mono" value={draft.webhook} placeholder="https://hooks.slack.com/services/…" onChange={(e) => edit({ webhook: e.target.value })} />
+            </Field>
+          </fieldset>
         </Tile>
-        <Tile icon={<Mail size={15} />} title={t('E-mail')} span={2} className={off} right={<Switch checked={draft.emailEnabled} onChange={(v) => edit({ emailEnabled: v })} title={t('E-mail')} />}>
-          <div className="mon-mail">
+        <Tile icon={<Mail size={15} />} title={t('E-mail')} span={2} right={<Switch disabled={off} checked={draft.emailEnabled} onChange={(v) => edit({ emailEnabled: v })} title={t('E-mail')} />}>
+          <fieldset className="mon-fs mon-mail" disabled={off}>
             <Field label={t('Recipients')} className="mon-all" changed={mark('emailTo')}>
               <input value={draft.emailTo} placeholder="regie@exemple.fr, technique@exemple.fr" onChange={(e) => edit({ emailTo: e.target.value })} />
             </Field>
@@ -168,23 +170,23 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
             <Field label={t('Sender')} changed={mark('smtpFrom')}>
               <input value={draft.smtpFrom} placeholder="strata@exemple.fr" onChange={(e) => edit({ smtpFrom: e.target.value })} />
             </Field>
-          </div>
+          </fieldset>
         </Tile>
-        <Tile icon={<Network size={15} />} title={t('SNMP traps')} className={off} right={<Switch checked={draft.snmpTraps} onChange={(v) => edit({ snmpTraps: v })} title={t('SNMP traps')} />}>
-          <div>
+        <Tile icon={<Network size={15} />} title={t('SNMP traps')} right={<Switch disabled={off} checked={draft.snmpTraps} onChange={(v) => edit({ snmpTraps: v })} title={t('SNMP traps')} />}>
+          <fieldset className="mon-fs" disabled={off}>
             <div className="st-field-label mon-lbl">{t('Destinations')}</div>
             <button type="button" className="mon-traps st-mono" onClick={() => navigate('/reglages/snmp')}>
               {traps === null ? null : traps.length ? traps.map((x) => <span key={x}>{x}</span>) : <span className="st-muted">{t('None')}</span>}
             </button>
-          </div>
+          </fieldset>
         </Tile>
         <RecentCard recent={st.recent} span={2} />
-        <Tile icon={<ListChecks size={15} />} title={t('What is sent')} className={off}>
-          <div className="mon-kinds">
+        <Tile icon={<ListChecks size={15} />} title={t('What is sent')}>
+          <fieldset className="mon-fs mon-kinds" disabled={off}>
             {KINDS.map((k) => (
               <Switch key={k.key} checked={draft[k.key]} onChange={(v) => edit({ [k.key]: v })} label={t(k.label)} />
             ))}
-          </div>
+          </fieldset>
         </Tile>
       </Bento>
 

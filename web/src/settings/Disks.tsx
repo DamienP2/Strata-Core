@@ -6,7 +6,7 @@
 // réglages des alertes, `/api/health/alerts`). Les serveurs de stockage sont dans l'onglet voisin.
 import { useState, type ReactNode } from 'react';
 import { ChevronRight, CircleStop, Database, FolderLock, Gauge, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
-import { Dropdown, Empty, Field, NumberField, Switch, Was, confirmDialog, formatBytes, t, tc, tn, toast, Table } from '@strata/ui';
+import { Dropdown, Empty, Field, NumberField, Switch, Was, confirmDialog, formatBytes, t, tc, tn, toast, Table, locale } from '@strata/ui';
 import { api } from '../api';
 import { putEntry } from '../draft';
 import { usePending } from '../changes/store';
@@ -85,7 +85,7 @@ interface DisksView {
 /** Les couleurs des espaces (dans l'ordre du tableau). */
 const TONES = ['var(--accent)', 'var(--t-green)', 'var(--t-orange)', 'var(--t-pink)', 'var(--t-violet)', 'var(--t-blue)', 'var(--t-yellow)'];
 
-const pctText = (v: number, of: number) => `${pct(v, of).toLocaleString(undefined, { maximumFractionDigits: pct(v, of) < 1 && v > 0 ? 1 : 0 })} %`;
+const pctText = (v: number, of: number) => `${pct(v, of).toLocaleString(locale(), { maximumFractionDigits: pct(v, of) < 1 && v > 0 ? 1 : 0 })} %`;
 
 /** Un chiffre clé : son libellé, la valeur et son unité, une ligne dessous. */
 function Kpi({ label, value, unit, detail, tone, span }: { label: string; value: string; unit?: string; detail: ReactNode; tone?: string; span?: number }) {
@@ -352,17 +352,16 @@ export function StoragePage() {
             icon={<CircleStop size={15} />}
             title={t('Stop the recordings')}
             span={2}
-            className={lim.view.stopRecordings ? undefined : 'mon-off'}
             right={<Switch checked={lim.view.stopRecordings} onChange={(v) => lim.set({ stopRecordings: v })} title={t('Stop the recordings')} />}
           >
-            <div className="core-fields">
+            <fieldset className="mon-fs core-fields" disabled={!lim.view.stopRecordings}>
               <Field label={t('At (%)')} group changed={lim.mark('diskStop').changed}>
                 <NumberField value={lim.view.diskStop} min={3} max={99} onChange={(v) => lim.set({ diskStop: Math.round(v) })} />
               </Field>
               <Field label={t('Or under (GB free)')} group changed={lim.mark('diskStopGb').changed}>
                 <NumberField value={lim.view.diskStopGb} min={0} max={100000} onChange={(v) => lim.set({ diskStopGb: Math.round(v) })} />
               </Field>
-            </div>
+            </fieldset>
           </Tile>
         )}
       </Bento>

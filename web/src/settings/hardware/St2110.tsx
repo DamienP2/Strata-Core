@@ -8,7 +8,7 @@
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileText, Pencil, Plus, Stethoscope, Waves, X } from 'lucide-react';
-import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tc, tn, toast, type FieldChange, Table } from '@strata/ui';
+import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tc, tn, toast, type FieldChange, Table, locale } from '@strata/ui';
 import { Marked, differs } from '../../changes/Marks';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
@@ -877,8 +877,8 @@ function SendCounters({ flows, ioOf }: { flows: Flow[]; ioOf: (id: string) => Fl
   const rows = flows.map((f) => ({ f, io: ioOf(f.id) })).filter((x) => x.io);
   if (!rows.length) return null;
   const mtl = rows.find((x) => x.f.essence === 'video')?.io?.mtlTx;
-  const n = (v?: number) => (v ?? 0).toLocaleString();
-  const us = (v: number) => `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })} µs`;
+  const n = (v?: number) => (v ?? 0).toLocaleString(locale());
+  const us = (v: number) => `${v.toLocaleString(locale(), { maximumFractionDigits: 1 })} µs`;
   return (
     <>
       <Table className="core-fm-t">

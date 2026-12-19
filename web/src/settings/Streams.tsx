@@ -6,7 +6,7 @@
 // dans sa fenêtre.
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpFromLine, Cast, Copy, ExternalLink, Globe, MonitorPlay, Plus, Settings2 } from 'lucide-react';
-import { Dropdown, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast, type FieldChange } from '@strata/ui';
+import { Dropdown, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast, type FieldChange, formatNumber } from '@strata/ui';
 import { CopyValue, NewFlowModal, Num, Row, Sep } from './NewFlow';
 import { useHardware } from './hardware/common';
 import { api } from '../api';
@@ -809,7 +809,7 @@ function outView(o: Output, on: boolean) {
   const state = !on ? { text: t('Cut') } : ds && ds.state !== 'running' ? stateOf(ds.state, '') : stateOf(st?.state, st?.live ? (ds && ds.kbps > 0 ? `${t('On air')} · ${Math.round(ds.kbps)} kb/s` : t('On air')) : t('Black on air'));
   const pic = <Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : on ? t('No picture') : t('Cut')} />;
   const addr = o.servedUrl ? full(o.servedUrl) : o.url;
-  const video = [st?.encoder?.toUpperCase(), o.format || st?.format, `${Math.round(o.videoKbps / 100) / 10} Mb/s`].filter(Boolean).join(' · ');
+  const video = [st?.encoder?.toUpperCase(), o.format || st?.format, `${formatNumber(o.videoKbps / 1000, undefined, 1)} Mb/s`].filter(Boolean).join(' · ');
   const audio = `${o.audioKbps} kb/s`;
   const error = on ? (ds?.error ? friendly(ds.error) : st?.error ? friendly(st.error) : null) : null;
   return { st, state, pic, addr, video, audio, error };
@@ -1005,7 +1005,7 @@ function HlsVariant({ url, value, onChange, changed }: { url: string; value: str
       clearTimeout(timer);
     };
   }, [url]);
-  const label = (x: HlsVariantInfo) => [x.name, x.resolution, x.frameRate ? `${Math.round(x.frameRate * 100) / 100} i/s` : null, x.bandwidth ? `${(x.bandwidth / 1e6).toFixed(1)} Mb/s` : null].filter(Boolean).join(' · ');
+  const label = (x: HlsVariantInfo) => [x.name, x.resolution, x.frameRate ? `${formatNumber(x.frameRate)} i/s` : null, x.bandwidth ? `${formatNumber(x.bandwidth / 1e6, 1)} Mb/s` : null].filter(Boolean).join(' · ');
   if (error) return <p className="st-muted core-note">{t('The HLS playlist cannot be read: {why}', { why: error })}</p>;
   if (!list) return <p className="st-muted core-note">{t('Reading the HLS playlist…')}</p>;
   if (list.length === 0) return <p className="st-muted core-note">{t('A single HLS stream (no variants).')}</p>;

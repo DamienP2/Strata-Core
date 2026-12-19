@@ -31,7 +31,7 @@
   /* ---------- États ---------- */
   --ok: #22c55e;
   --warn: #fb923c;
-  --err: #ff3b5c;
+  --err: #ff5470;
   /* Seulement le bouton de confirmation destructive. */
   --err-fill: #e11d48;
   --on-err: #ffffff;
@@ -256,7 +256,7 @@
   --accent-strong: #bfcaff;
   --ok: #22c55e;
   --warn: #fb923c;
-  --err: #ff3b5c;
+  --err: #ff5470;
   --pending: #f2b23a;
   color-scheme: dark;
 }

@@ -8,7 +8,7 @@
 // (Système › IA) ; le rôle « IA » réserve une carte aux modèles.
 import { useMemo, useState } from 'react';
 import { ArrowUp, Cast, Cpu, Download, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, Trash2, X, Zap } from 'lucide-react';
-import { ChangeTag, Dropdown, Empty, Segmented, Was, confirmDialog, formatBytes, locale, t, toast, type FieldChange, Table } from '@strata/ui';
+import { ChangeTag, Dropdown, Empty, Segmented, Was, confirmDialog, formatBytes, locale, t, toast, type FieldChange, Table, formatNumber } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
@@ -204,7 +204,7 @@ function GpuCard({ g, role, changed, jobs, onRole }: { g: GpuView; role: Role; c
   const h = g.history;
   const off = role === 'off';
   const used = g.consumers;
-  const mem = u ? (u.memoryUsedMb / 1024).toFixed(1) : '—';
+  const mem = u ? formatNumber(u.memoryUsedMb / 1024, 1) : '—';
   const sub = [VENDOR[g.vendor], g.driverVersion || g.driver, `PCI ${g.pci}`].filter(Boolean).join(' · ');
   const count = (w: Work) => used.filter((c) => c.work.includes(w)).length;
   const temp = u?.temperature;
@@ -287,7 +287,7 @@ function GpuCard({ g, role, changed, jobs, onRole }: { g: GpuView; role: Role; c
                             {t(WORK[w])}
                           </span>
                         ))}
-                        {[c.codec ? codec(c.codec) : null, c.format, c.kbps ? `${(c.kbps / 1000).toLocaleString()} Mb/s` : null].filter(Boolean).join(' · ')}
+                        {[c.codec ? codec(c.codec) : null, c.format, c.kbps ? `${(c.kbps / 1000).toLocaleString(locale())} Mb/s` : null].filter(Boolean).join(' · ')}
                       </span>
                     </td>
                     <td className="n">

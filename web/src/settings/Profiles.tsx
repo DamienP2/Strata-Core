@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Copy, FileCog, Plus, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Field, Segmented, t, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, Segmented, t, toast, formatNumber } from '@strata/ui';
 import { RowTag } from '../changes/Marks';
 import { api } from '../api';
 import { navigate } from '../router';
@@ -54,7 +54,7 @@ interface Options {
   images: string[];
 }
 
-const kbps = (v: number) => (v >= 1000 ? `${+(v / 1000).toFixed(2)} Mb/s` : `${v} kb/s`);
+const kbps = (v: number) => (v >= 1000 ? `${formatNumber(v / 1000)} Mb/s` : `${v} kb/s`);
 /** Le résumé d'un profil, tel qu'on le modifie. */
 const summary = (p: Profile) =>
   p.kind === 'video'
