@@ -17,8 +17,9 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     net::Ipv4Addr,
+    path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
         Arc, Mutex,
     },
     thread::JoinHandle,
@@ -27,7 +28,7 @@ use std::{
 use strata_mtl::{Leg, Mtl, Pmd, Port};
 use strata_mxl::Mxl;
 
-use super::{net, Direction, Essence, HardwareConfig, MediaIo, MediaMode};
+use super::{mtl_safe, net, Direction, Essence, HardwareConfig, MediaIo, MediaMode};
 
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -472,6 +473,11 @@ struct FlowRun {
     started: Instant,
 }
 
+/// La fin du problème quand MTL n'a pas démarré en DPDK et que le mode sûr est noté : le Core
+/// redémarre tout de suite, ou le prendra à son prochain redémarrage.
+const SAFE_RESTART: &str = ": restarting Strata Core in safe mode";
+const SAFE_NEXT: &str = ": safe mode at the next Strata Core restart";
+
 /// MTL a déjà été ouvert dans ce processus (DPDK ne se réinitialise pas).
 static OPENED: AtomicBool = AtomicBool::new(false);
 /// L'échec de la première ouverture de MTL : DPDK (son EAL) ne s'initialise qu'une fois par
@@ -492,6 +498,10 @@ pub struct Engine {
     /// À appeler quand un flux envoyé voit sa source changer de format : les réglages sont revus
     /// sans attendre (le flux suit sa source).
     kick: Mutex<Option<Kick>>,
+    /// Le plafond des files d'envoi que MTL prendra (0 : aucun) : mode sûr ou STRATA_MTL_TXQ.
+    txq_cap: AtomicU16,
+    /// MTL ouvert en mode sûr dans ce processus.
+    safe_open: AtomicBool,
 }
 
 /// Un flux en marche que le nouveau plan garde tel quel (même identité : sa source n'en fait pas
@@ -1022,8 +1032,29 @@ impl Engine {
     }
 
     /// Tient MTL en accord avec les réglages (bloquant ; rouvre tout quand ils changent).
-    /// `ipmx` : l'horloge de référence (`ts-refclk`) quand IPMX est actif.
-    pub fn apply(&self, cfg: &HardwareConfig, mtl_loaded: Result<(), String>, mxl: Option<Arc<Mxl>>, ipmx: Option<String>) {
+    /// `ipmx` : l'horloge de référence (`ts-refclk`) quand IPMX est actif. `data_dir` : où le mode
+    /// sûr est noté ; `uptime` : depuis quand le Core tourne. `true` : redémarrer le Core (MTL n'a
+    /// pas démarré, le mode sûr est noté pour le prochain lancement).
+    #[must_use]
+    pub fn apply(
+        &self,
+        cfg: &HardwareConfig,
+        mtl_loaded: Result<(), String>,
+        mxl: Option<Arc<Mxl>>,
+        ipmx: Option<String>,
+        data_dir: &Path,
+        uptime: Duration,
+    ) -> bool {
+        // Le mode sûr ne vaut qu'en DPDK, sur les ports où il a été noté.
+        let mut safe = mtl_safe::read(data_dir);
+        if safe.as_ref().is_some_and(|f| !mtl_safe::kept(f, cfg)) && mtl_safe::clear(data_dir) {
+            tracing::info!("MTL : mode sûr retiré (mode ou ports média changés)");
+            safe = None;
+        }
+        let dpdk = cfg.network.media_io == MediaIo::Dpdk;
+        let txq_env = std::env::var("STRATA_MTL_TXQ").ok();
+        let tx_cap = mtl_safe::tx_cap(txq_env.as_deref(), safe.is_some() && dpdk);
+        self.txq_cap.store(tx_cap.unwrap_or(0), Ordering::Relaxed);
         let planned = plan(cfg, ipmx.as_deref());
         self.wanted.store(!matches!(planned, Ok(None)), Ordering::Relaxed);
         let running_ports = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.ports.clone());
@@ -1051,15 +1082,15 @@ impl Engine {
             (Ok(None), _, _) => None,
             (Err(e), _, _) => {
                 self.stop(Some(e));
-                return;
+                return false;
             }
             (Ok(Some(_)), Err(e), _) => {
                 self.stop(Some(format!("ST 2110 by MTL is not available: {e}")));
-                return;
+                return false;
             }
             (Ok(Some(_)), _, None) => {
                 self.stop(Some("ST 2110 needs MXL (the flows are shared with the apps through it)".into()));
-                return;
+                return false;
             }
             (Ok(Some(p)), Ok(()), Some(_)) => Some(p),
         };
@@ -1070,7 +1101,7 @@ impl Engine {
         if let (Some(_), Err(e)) = (&want, &system) {
             if !opened {
                 self.stop(Some(e.clone()));
-                return;
+                return false;
             }
         }
         // AF_XDP : MTL passe par MTL Manager (root), démarré avant la première ouverture ; dans
@@ -1085,7 +1116,7 @@ impl Engine {
                 if p.ports.iter().any(|port| port.1 == Pmd::AfXdp) {
                     if let Err(e) = super::media::mtl_manager_up() {
                         self.stop(Some(e));
-                        return;
+                        return false;
                     }
                 } else {
                     super::media::mtl_manager_down();
@@ -1102,7 +1133,7 @@ impl Engine {
             }
             drop(run);
             self.set_problem(None);
-            return;
+            return false;
         };
         // Pas encore ouvert, aucun flux, et pas de PTP à tenir : rien à ouvrir (il s'ouvre au premier
         // flux actif). En DPDK avec le PTP sur un port média, il s'ouvre tout de suite : c'est lui
@@ -1111,12 +1142,12 @@ impl Engine {
             drop(run);
             self.set_problem(None);
             self.tell(Some("MTL pas encore ouvert : aucun flux ST 2110 actif (il s'ouvre au premier)".into()), false);
-            return;
+            return false;
         }
         let Some(mxl) = mxl else {
             drop(run);
             self.set_problem(Some("ST 2110 needs MXL (the flows are shared with the apps through it)".into()));
-            return;
+            return false;
         };
         let ports = (plan.ports.clone(), plan.tai_offset, plan.ptp);
         if run.is_none() {
@@ -1125,19 +1156,22 @@ impl Engine {
             if OPENED.load(Ordering::Relaxed) {
                 drop(run);
                 self.set_problem(Some("MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it".into()));
-                return;
+                return false;
             }
             let failed = OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some(e) = failed {
                 drop(run);
                 self.set_problem(Some(e));
-                return;
+                return false;
             }
             self.set_problem(None);
+            // Les files vraiment demandées (celles d'envoi plafonnées en mode sûr ou par
+            // STRATA_MTL_TXQ) : la capacité montrée est la vraie.
+            let queues = mtl_safe::capped(&plan.queues, tx_cap);
             let list: Vec<Port> = plan
                 .ports
                 .iter()
-                .zip(plan.queues.iter().copied().chain(std::iter::repeat(Queues::default())))
+                .zip(queues.iter().copied().chain(std::iter::repeat(Queues::default())))
                 .map(|((name, pmd, ip, mask), q)| Port {
                     name: name.clone(),
                     pmd: *pmd,
@@ -1161,26 +1195,51 @@ impl Engine {
             if quota > 0 {
                 tracing::info!("MTL : un fil d'envoi par {quota} Mb/s (cadencement logiciel)");
             }
+            let safe_now = safe.is_some() && !software;
+            Mtl::set_safe(safe_now, if safe_now { mtl_safe::TXQ } else { 0 });
+            if safe_now {
+                tracing::info!("MTL en mode sûr : cadencement par le processeur, {} files d'envoi", mtl_safe::TXQ);
+            }
             let before = set_thread_nice(MEDIA_NICE);
             let opened = Mtl::open_with(&list, plan.tai_offset, plan.ptp, lcores.as_deref());
             set_thread_nice(before);
             let mtl = match opened {
                 Ok(m) => Arc::new(m),
                 Err(e) => {
+                    // DPDK : le mode sûr noté pour le prochain lancement (une fois : déjà en mode
+                    // sûr, l'échec reste tel quel).
+                    let dpdk_ports = list.iter().any(|p| p.pmd == Pmd::Dpdk);
+                    let mut then = mtl_safe::on_failure(dpdk_ports, safe_now, uptime);
+                    if then != mtl_safe::OnFailure::Nothing {
+                        let flag = mtl_safe::Flag { reason: e.clone(), since: mtl_safe::now(), ports: mtl_safe::ports_of(cfg) };
+                        if let Err(w) = mtl_safe::write(data_dir, &flag) {
+                            tracing::warn!("MTL : mode sûr pas noté ({w})");
+                            then = mtl_safe::OnFailure::Nothing;
+                        }
+                    }
                     // AF_XDP : MTL Manager répondait ; son journal dit ce qu'il a refusé (le
                     // programme XDP, les files de la carte).
                     let xdp = list.iter().any(|p| p.pmd == Pmd::AfXdp);
-                    let e = format!(
-                        "{e}{}: fix it, then restart Strata Core (MTL starts once per Core run)",
-                        if xdp { "; AF_XDP: see journalctl -u strata-mtl-manager (or choose the kernel or DPDK mode)" } else { "" }
-                    );
+                    let e = match then {
+                        mtl_safe::OnFailure::Restart => format!("{e}{SAFE_RESTART}"),
+                        mtl_safe::OnFailure::NextRestart => format!("{e}{SAFE_NEXT}"),
+                        mtl_safe::OnFailure::Nothing => format!(
+                            "{e}{}: fix it, then restart Strata Core (MTL starts once per Core run)",
+                            if xdp { "; AF_XDP: see journalctl -u strata-mtl-manager (or choose the kernel or DPDK mode)" } else { "" }
+                        ),
+                    };
                     *OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
                     drop(run);
                     self.set_problem(Some(e));
-                    return;
+                    if then == mtl_safe::OnFailure::Restart {
+                        tracing::warn!("MTL n'a pas démarré : le Core redémarre en mode sûr (cadencement par le processeur, {} files d'envoi)", mtl_safe::TXQ);
+                        return true;
+                    }
+                    return false;
                 }
             };
             OPENED.store(true, Ordering::Relaxed);
+            self.safe_open.store(safe_now, Ordering::Relaxed);
             *self.told.lock().unwrap_or_else(|e| e.into_inner()) = None;
             if plan.ptp {
                 super::mtl_ptp::attach(&mtl);
@@ -1189,14 +1248,14 @@ impl Engine {
             tracing::info!(
                 "MTL sur {} (files de la carte {} ; cœurs {}, senders sur {})",
                 plan.ports.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "),
-                plan.queues.iter().map(|q| format!("{} tx / {} rx", q.tx, q.rx)).collect::<Vec<_>>().join(", "),
+                queues.iter().map(|q| format!("{} tx / {} rx", q.tx, q.rx)).collect::<Vec<_>>().join(", "),
                 cpus.mtl.as_deref().unwrap_or("auto"),
                 if cpus.senders.is_empty() { "any core".to_string() } else { cpus.senders.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",") }
             );
-            let card = vec![Queues::default(); plan.queues.len()];
-            *run = Some(Running { ports, queues: plan.queues.clone(), io: cfg.network.media_io, card, flows: HashMap::new(), mtl, cpus });
+            let card = vec![Queues::default(); queues.len()];
+            *run = Some(Running { ports, queues, io: cfg.network.media_io, card, flows: HashMap::new(), mtl, cpus });
         }
-        let Some(r) = run.as_mut() else { return };
+        let Some(r) = run.as_mut() else { return false };
         self.set_problem(system.err());
         // Les flux retirés ou changés s'arrêtent (ensemble, puis on attend leurs fils)…
         // Un flux dont le fil s'est arrêté sur une erreur (lien pas encore monté, file occupée) est
@@ -1269,6 +1328,7 @@ impl Engine {
                 r.flows.insert(f.id.clone(), FlowRun { plan: f.clone(), stop, thread, started: Instant::now() });
             }
         }
+        false
     }
 
     /// Arrête les flux sur une erreur. MTL ouvert le reste : DPDK ne se rouvre pas sans
@@ -1372,7 +1432,10 @@ impl Engine {
         let unlimited = cfg.network.media_io == MediaIo::Kernel;
         // MTL ouvert : ses files ; sinon celles qu'il ouvrira.
         let running = self.running.try_lock().ok().and_then(|r| r.as_ref().map(|r| (r.queues.clone(), r.card.clone())));
-        let (open, card) = running.unwrap_or_else(|| (queue_plan(cfg), Vec::new()));
+        let (open, card) = running.unwrap_or_else(|| {
+            let cap = Some(self.txq_cap.load(Ordering::Relaxed)).filter(|c| *c > 0);
+            (mtl_safe::capped(&queue_plan(cfg), cap), Vec::new())
+        });
         open.iter()
             .enumerate()
             .map(|(i, o)| {
@@ -1388,6 +1451,11 @@ impl Engine {
 
     pub fn problem(&self) -> Option<String> {
         self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// MTL ouvert en mode sûr dans ce processus.
+    pub fn safe_open(&self) -> bool {
+        self.safe_open.load(Ordering::Relaxed)
     }
 }
 
@@ -2019,7 +2087,14 @@ pub fn problem_fr(e: &str) -> String {
         return format!("impossible de décompresser le paquet DDP de la carte Intel E810 ({f})");
     }
     if e.starts_with("cannot start MTL on the media ports") {
-        return "MTL ne démarre pas sur les ports média : voir les lignes EAL et ICE_INIT du journal".into();
+        let why = "MTL ne démarre pas sur les ports média : voir les lignes EAL et ICE_INIT du journal";
+        return if e.ends_with(SAFE_RESTART) {
+            format!("{why} ; le Core redémarre en mode sûr")
+        } else if e.ends_with(SAFE_NEXT) {
+            format!("{why} ; mode sûr au prochain redémarrage du Core")
+        } else {
+            why.into()
+        };
     }
     if let Some(why) = e.strip_prefix("ST 2110 by MTL is not available: ") {
         return format!("MTL indisponible ({why})");

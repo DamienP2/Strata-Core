@@ -89,6 +89,9 @@ pub struct PortLoad {
     pub planned: Both,
     /// Le plus grand du mesuré et du prévu.
     pub used: Both,
+    /// Ce que montrent les jauges : `used`, ou en DPDK le mesuré par MTL seul (None : MTL pas
+    /// ouvert, le noyau n'a plus le port).
+    pub shown: Option<Both>,
     /// Ce qui reste sous la marge (None : vitesse inconnue).
     pub free: Option<Both>,
     /// Le plus chargé des deux sens, en % de la vitesse du lien.
@@ -217,6 +220,7 @@ pub fn evaluate(s: &AppState) -> Capacity {
         }
         let measured = rate.map(|r| r.0);
         let used = Both { rx: planned.rx.max(measured.map_or(0.0, |m| m.rx)), tx: planned.tx.max(measured.map_or(0.0, |m| m.tx)) };
+        let shown = shown(r.media_io, measured, used);
         let free = speed.map(|v| {
             let budget = v as f64 * HEADROOM;
             Both { rx: (budget - used.rx).max(0.0), tx: (budget - used.tx).max(0.0) }
@@ -231,6 +235,7 @@ pub fn evaluate(s: &AppState) -> Capacity {
             dropped: rate.map(|r| r.1),
             planned,
             used,
+            shown,
             free,
             percent,
             queues: queues.get(ports.len()).cloned(),
@@ -238,6 +243,16 @@ pub fn evaluate(s: &AppState) -> Capacity {
     }
     let formats = room(redundant, &ports);
     Capacity { redundant, headroom: HEADROOM, ports, formats }
+}
+
+/// Ce que montrent les jauges d'un port. En DPDK, le noyau n'a plus le port : seulement ce que
+/// MTL compte (rien tant qu'il n'est pas ouvert).
+fn shown(io: MediaIo, measured: Option<Both>, used: Both) -> Option<Both> {
+    if io == MediaIo::Dpdk {
+        measured
+    } else {
+        Some(used)
+    }
 }
 
 /// Combien de flux de chaque format tiennent encore.
@@ -289,6 +304,15 @@ mod tests {
         assert!((8850.0..8950.0).contains(&r("2160p50")), "{}", r("2160p50"));
         // Stéréo L24 en paquets de 1 ms : 2,9 Mb/s.
         assert!((2.8..3.0).contains(&audio_mbps(2, 24, 1000)));
+    }
+
+    #[test]
+    fn a_dpdk_port_shows_only_what_mtl_counts() {
+        let used = Both { rx: 3300.0, tx: 3400.0 };
+        assert_eq!(shown(MediaIo::Dpdk, None, used), None);
+        let m = Both { rx: 10.0, tx: 20.0 };
+        assert_eq!(shown(MediaIo::Dpdk, Some(m), used), Some(m));
+        assert_eq!(shown(MediaIo::Kernel, None, used), Some(used));
     }
 
     #[test]

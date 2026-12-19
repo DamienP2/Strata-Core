@@ -60,6 +60,8 @@ const SHAPED: [RegExp, string, string[]][] = [
   // ST 2110
   [/^(.+); AF_XDP: see journalctl -u strata-mtl-manager \(or choose the kernel or DPDK mode\): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}; AF_XDP: see journalctl -u strata-mtl-manager (or choose the kernel or DPDK mode): fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
   [/^(.+): fix it, then restart Strata Core \(MTL starts once per Core run\)$/, '{why}: fix it, then restart Strata Core (MTL starts once per Core run)', ['~why']],
+  [/^(.+): restarting Strata Core in safe mode$/, '{why}: restarting Strata Core in safe mode', ['~why']],
+  [/^(.+): safe mode at the next Strata Core restart$/, '{why}: safe mode at the next Strata Core restart', ['~why']],
   [/^ST 2110 by MTL is not available: (.+)$/, 'ST 2110 by MTL is not available: {why}', ['~why']],
   [/^libmtl has no (.+) \(another version\?\)$/, 'libmtl has no {what} (another version?)', ['what']],
   [/^(.+): its PCI address is unknown$/, '{port}: its PCI address is unknown', ['port']],

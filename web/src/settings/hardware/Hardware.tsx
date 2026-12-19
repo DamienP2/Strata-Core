@@ -832,12 +832,13 @@ function PortLoadTile({ p, cap, span = 1 }: { p: Capacity['ports'][number]; cap:
   const margin = Math.round(cap.headroom * 100);
   const house = cap.formats.find((f) => f.name === cap.house) ?? cap.formats[0];
   const gauge = (dir: 'rx' | 'tx') => {
-    const used = p.used[dir];
-    const pct = p.speed ? (used / p.speed) * 100 : null;
+    // En DPDK, rien tant que MTL n'est pas ouvert (le noyau n'a plus le port).
+    const used = p.shown === undefined ? p.used[dir] : (p.shown?.[dir] ?? null);
+    const pct = used != null && p.speed ? (used / p.speed) * 100 : null;
     return (
       <BigMeter
         label={dir === 'rx' ? t('Received') : t('Sent')}
-        value={rate(used)}
+        value={used != null ? rate(used) : '—'}
         right={pct != null ? `${Math.round(pct)} %` : undefined}
         pct={pct}
         tone={pct == null ? undefined : pct >= margin ? 'bad' : pct >= margin - 10 ? 'warn' : undefined}
@@ -952,8 +953,38 @@ function MediaPortsTile({ draft, nics, media, span = 2 }: { draft: HwConfig; nic
           ]}
         />
       </Field>
+      {io === 'dpdk' && (media?.safe || media?.safeOpen) && <SafeMode noted={!!media.safe} />}
       {media?.problem && !media.active && io !== 'off' && <p className="core-warn">{friendly(media.problem)}</p>}
     </Tile>
+  );
+}
+
+/** Le mode sûr de MTL (DPDK) : noté, on peut le quitter ; retiré, il reste jusqu'au redémarrage. */
+function SafeMode({ noted }: { noted: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const leave = async () => {
+    if (!(await confirmDialog({ title: t('Leave safe mode?'), confirm: t('Retry without') }))) return;
+    setBusy(true);
+    try {
+      await api('DELETE', '/api/hardware/mtl/safe');
+      await loadHw();
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="core-line">
+      <span>
+        {t('Safe mode')}
+        <span className="st-muted">{noted ? t('CPU pacing · {n} send queues', { n: '8' }) : t('Restart the Core')}</span>
+      </span>
+      {noted && (
+        <button type="button" className="st-btn" disabled={busy} onClick={() => void leave()}>
+          {t('Retry without')}
+        </button>
+      )}
+    </div>
   );
 }
 

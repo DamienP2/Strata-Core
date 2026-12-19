@@ -496,10 +496,17 @@ async fn stop(s: Shared) {
     };
     #[cfg(not(unix))]
     let term = std::future::pending::<()>();
-    tokio::select! {
-        _ = ctrl_c => {},
-        _ = term => {},
-        _ = s.restart_signal.notified() => {},
+    // Un redémarrage demandé avant que l'arrêt ne l'attende (MTL qui passe en mode sûr au
+    // premier tour) : pris tout de suite.
+    let restart = s.restart_signal.notified();
+    tokio::pin!(restart);
+    restart.as_mut().enable();
+    if !s.restart_asked() {
+        tokio::select! {
+            _ = ctrl_c => {},
+            _ = term => {},
+            _ = restart => {},
+        }
     }
     // Les flux d'événements ouverts par les pages : fermés, sinon l'arrêt les attendrait.
     s.revs.close();

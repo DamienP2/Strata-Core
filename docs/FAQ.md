@@ -278,6 +278,7 @@ La procédure complète est dans [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une
 | Aucune image 2110, journal : « MTL pas ouvert : adresse du port média … manquante » | Port média en DPDK sans adresse | *Système › Réseau* : adresse `adresse/masque` du port, Enregistrer, redémarrer le Core |
 | Journal : « ICE_INIT: … Failed to load the DDP package », puis « EAL: Failed to probe device » | Paquet DDP de la E810 absent ou seulement compressé (Core < 0.5.163) | `sudo mkdir -p /lib/firmware/updates/intel/ice/ddp && zstd -dc /lib/firmware/intel/ice/ddp/ice.pkg.zst \| sudo tee /lib/firmware/updates/intel/ice/ddp/ice.pkg >/dev/null`, puis redémarrer le Core |
 | « port média … introuvable », ou pas de ligne « MTL sur dpdk » | Le port n'est pas tenu par `vfio-pci`, nom changé, ou hugepages manquantes | `lspci -k -s <pci>` ; `grep Huge /proc/meminfo` ; `cat /run/strata-media.json` |
+| Journal : « Failed to add lan txq » / « fail to start Tx queue 8 », ou « ptp_init fail -5 » | La carte, vue par la VM, refuse les files d'envoi ou le cadencement que MTL prend d'habitude | Rien : le Core redémarre seul en **mode sûr** (cadencement processeur, 8 files d'envoi). Il est affiché dans *Système › Réseau › ST 2110* (« Mode sûr ») et noté au journal (« MTL en mode sûr »). « Réessayer sans » le quitte au prochain redémarrage du Core. À la main : `Environment=STRATA_MTL_PACING=tsc` et `Environment=STRATA_MTL_TXQ=8` dans un fichier `/etc/systemd/system/strata-core.service.d/*.conf` |
 
 ## Plugins : dépôt GitHub privé
 

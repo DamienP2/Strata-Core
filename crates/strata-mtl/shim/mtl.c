@@ -243,6 +243,16 @@ void smtl_set_sch_quota(uint32_t mbs) {
     sch_quota_mbs = mbs;
 }
 
+// Mode sûr (DPDK) : cadencement par le processeur (`tsc`) et files d'envoi plafonnées à
+// `txq_cap` (0 : pas de plafond). Posé avant `smtl_open` ; STRATA_MTL_PACING et STRATA_MTL_TXQ
+// l'emportent.
+static int safe_tsc;
+static uint16_t safe_txq_cap;
+void smtl_set_safe(int tsc, uint16_t txq_cap) {
+    safe_tsc = tsc;
+    safe_txq_cap = txq_cap;
+}
+
 typedef struct {
     mtl_handle mt;
     char ports[MTL_PORT_MAX][MTL_PORT_MAX_LEN];
@@ -275,10 +285,11 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, int ptp, con
         // Une file par patte de flux (DPDK, AF_XDP) : MTL les ouvre toutes au départ et ne
         // peut plus en ajouter ensuite ; en DPDK il s'arrête au maximum de la carte.
         p.tx_queues_cnt[i] = ports[i].tx_queues ? ports[i].tx_queues : 16;
-        // Essai sur le terrain : plafond des files d'envoi (STRATA_MTL_TXQ=8).
+        // Plafond des files d'envoi : STRATA_MTL_TXQ=8, sinon celui du mode sûr.
         const char *txq = getenv("STRATA_MTL_TXQ");
-        if (txq && atoi(txq) > 0 && (uint16_t)atoi(txq) < p.tx_queues_cnt[i]) {
-            p.tx_queues_cnt[i] = (uint16_t)atoi(txq);
+        uint16_t cap = (txq && atoi(txq) > 0) ? (uint16_t)atoi(txq) : safe_txq_cap;
+        if (cap > 0 && cap < p.tx_queues_cnt[i]) {
+            p.tx_queues_cnt[i] = cap;
         }
         p.rx_queues_cnt[i] = ports[i].rx_queues ? ports[i].rx_queues : 16;
     }
@@ -301,12 +312,14 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, int ptp, con
         p.data_quota_mbs_per_sch = sch_quota_mbs;
     }
     p.log_level = MTL_LOG_LEVEL_ERR;
-    // Essai sur le terrain : cadencement des envois (STRATA_MTL_PACING=tsc, rl ou auto).
+    // Cadencement des envois : STRATA_MTL_PACING=tsc, rl ou auto, sinon celui du mode sûr.
     const char *pacing = getenv("STRATA_MTL_PACING");
     if (pacing && strcmp(pacing, "tsc") == 0) {
         p.pacing = ST21_TX_PACING_WAY_TSC;
     } else if (pacing && strcmp(pacing, "rl") == 0) {
         p.pacing = ST21_TX_PACING_WAY_RL;
+    } else if (!(pacing && strcmp(pacing, "auto") == 0) && safe_tsc) {
+        p.pacing = ST21_TX_PACING_WAY_TSC;
     }
     if (ptp) {
         // Le PTP de MTL sur le port média, et son heure (celle de la carte) pour les flux. Pas

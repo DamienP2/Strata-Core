@@ -59,6 +59,7 @@ mod ffi {
         pub fn smtl_ptp_state(h: *mut c_void, syncs: *mut u64, delta: *mut i64, utc: *mut i32, age_ns: *mut u64) -> c_int;
         pub fn smtl_ptp_time(h: *mut c_void) -> u64;
         pub fn smtl_set_sch_quota(mbs: u32);
+        pub fn smtl_set_safe(tsc: c_int, txq_cap: u16);
         pub fn smtl_close(h: *mut c_void);
         pub fn smtl_port_stats(h: *mut c_void, port: c_int, rx_bytes: *mut u64, tx_bytes: *mut u64, rx_dropped: *mut u64) -> c_int;
         pub fn smtl_rx_open(
@@ -427,6 +428,19 @@ impl Mtl {
         };
         #[cfg(not(mtl_shim))]
         let _ = mbs;
+    }
+
+    /// Mode sûr (DPDK), pour les instances ouvertes ensuite : cadencement par le processeur
+    /// (`tsc`) et files d'envoi plafonnées à `txq_cap` (0 : pas de plafond). STRATA_MTL_PACING et
+    /// STRATA_MTL_TXQ l'emportent.
+    pub fn set_safe(tsc: bool, txq_cap: u16) {
+        #[cfg(mtl_shim)]
+        // SAFETY: plain stores read by the next `smtl_open`.
+        unsafe {
+            ffi::smtl_set_safe(c_int::from(tsc), txq_cap)
+        };
+        #[cfg(not(mtl_shim))]
+        let _ = (tsc, txq_cap);
     }
 
     /// Ouvre MTL sur les ports média (1, ou 2 en 2022-7) ; l'heure TAI vient de l'horloge du

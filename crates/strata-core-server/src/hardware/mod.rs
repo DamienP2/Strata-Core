@@ -33,6 +33,7 @@ pub mod ip;
 pub mod ipmx;
 pub mod media;
 pub mod mtl_ptp;
+pub mod mtl_safe;
 pub mod ndi;
 pub mod ndi_out;
 pub mod net;
@@ -1393,7 +1394,14 @@ fn snapshot(s: &Shared) -> Value {
         "nics": media::nics_with_dpdk(&cfg),
         // Les ports média tels que MTL les prend (leur adresse, ou ce qui manque), et pourquoi il
         // ne tourne pas.
-        "media": { "ports": st2110io::port_report(&cfg), "problem": s.st2110.problem(), "active": s.st2110.active() },
+        // Le mode sûr de MTL (DPDK) : noté (`safe`), et pris par ce lancement (`safeOpen`).
+        "media": {
+            "ports": st2110io::port_report(&cfg),
+            "problem": s.st2110.problem(),
+            "active": s.st2110.active(),
+            "safe": mtl_safe::read(&s.data_dir),
+            "safeOpen": s.st2110.safe_open(),
+        },
         "gpus": gpu::detect(),
         "ndi": ndi,
     })
@@ -1427,6 +1435,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/flows/levels", get(flow_levels))
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
+        .route("/api/hardware/mtl/safe", axum::routing::delete(leave_safe))
         .route("/api/hardware/gpus", get(gpu_tasks::list))
         .route("/api/hardware/gpus/accel", axum::routing::post(gpu_libs::act))
         .route("/api/hardware/gpus/settings", get(gpu_tasks::get_settings).put(gpu_tasks::put_settings))
@@ -1537,7 +1546,10 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
         std::borrow::Cow::Owned(c)
     };
     let refclk = ipmx.then(|| crate::nmos::refclk(s, &cfg, &cfg.network.media1));
-    s.st2110.apply(&st2110_cfg, mtl, mxl_of(s), refclk);
+    // MTL n'a pas démarré en DPDK au lancement : le Core redémarre en mode sûr.
+    if s.st2110.apply(&st2110_cfg, mtl, mxl_of(s), refclk, &s.data_dir, s.started_at.elapsed()) {
+        s.ask_restart();
+    }
     // NDI coupé (Réglages › Fonctions) : aucune destination.
     let ndi_wanted = if s.features.on(crate::features::NDI) { ndi_out::wanted(&cfg) } else { Vec::new() };
     s.ndi_outputs.reconcile(ndi_wanted, mxl_of(s));
@@ -2295,6 +2307,15 @@ async fn ports(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
     require(me.admin)?;
     let s2 = s.clone();
     Ok(Json(blocking(move || capacity::evaluate(&s2)).await?))
+}
+
+/// Quitte le mode sûr de MTL : pris au prochain redémarrage du Core.
+async fn leave_safe(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<StatusCode> {
+    require(me.admin)?;
+    if mtl_safe::clear(&s.data_dir) {
+        tracing::info!("MTL : mode sûr retiré par {} (pris au prochain redémarrage du Core)", me.username);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// NMOS : marche-t-il, où, et ce qui est branché.

@@ -220,7 +220,8 @@ export interface Snapshot {
   models: Model[];
   nics: Nic[];
   /** Les ports média (leur adresse, ou ce qui manque) et pourquoi MTL ne tourne pas. */
-  media?: { ports: MediaPort[]; problem?: string | null; active: boolean };
+  /** `safe` : le mode sûr de MTL noté (DPDK) ; `safeOpen` : MTL ouvert dans ce mode. */
+  media?: { ports: MediaPort[]; problem?: string | null; active: boolean; safe?: { reason: string; since: number } | null; safeOpen?: boolean };
   ndi: { path?: string; version?: string | null; error?: string };
 }
 
@@ -381,6 +382,8 @@ export interface PortLoad {
   dropped?: number | null;
   planned: Both;
   used: Both;
+  /** Ce que montrent les jauges (rien : en DPDK, MTL pas ouvert). */
+  shown?: Both | null;
   free?: Both | null;
   percent?: number | null;
   /** Les files de la carte ouvertes par MTL (une par patte de flux). */
