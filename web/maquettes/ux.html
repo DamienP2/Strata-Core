@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core · Audit UX</title>
+    <style>
+      /* Ce que la maquette ajoute au CSS du Core : la mise en place, bordures neutres seulement. */
+      .ux-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+      .ux-pills .core-chip { display: inline-flex; align-items: center; gap: 6px; }
+      .ux-pills .core-chip.on { border-color: var(--line-2); background: var(--panel-3); color: var(--text); }
+      .ux-pills .core-chip small { color: var(--text-3); font-weight: 600; font-size: 10.5px; }
+      .ux-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .ux-bar > .st-spacer { flex: 1; }
+      .ux-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .ux-name > svg, .ux-name > .ux-ico { flex: none; color: var(--text-2); }
+      .ux-name b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ux-name small { display: block; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ux-name > div { min-width: 0; }
+      .ux-ico { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); flex: none; }
+      .ux-ico .core-logo { width: 26px; height: 26px; border-radius: 7px; }
+      .ux-state { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .ux-state > span:first-child { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+      .ux-state small { font-size: 11.5px; color: var(--text-3); line-height: 1.35; }
+      .ux-state.big > span:first-child { font-size: 14px; font-weight: 600; }
+      .ux-state.big small { font-size: 12.5px; color: var(--text-2); }
+      .ux-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      .ux-table th { text-align: left; font-weight: 500; font-size: 11.5px; color: var(--text-3); padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+      .ux-table td { padding: 8px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+      .ux-table tr:last-child td { border-bottom: 0; }
+      .ux-table tr.click { cursor: pointer; }
+      .ux-table tr.click:hover td { background: var(--panel-2); }
+      .ux-table td.pic { width: 64px; padding-right: 0; }
+      .ux-table td.pic .core-input-pic, .ux-table td.pic .core-so-nopic { width: 64px; height: 36px; border-radius: 5px; aspect-ratio: auto; }
+      .ux-table td.act { width: 1%; white-space: nowrap; text-align: right; }
+      .ux-table td.act > * { vertical-align: middle; }
+      .ux-act { display: inline-flex; align-items: center; gap: 8px; }
+      .st-dd-icon:has(.ux-ico) { width: auto; }
+      .st-dd-icon .ux-ico { width: 18px; height: 18px; border: 0; background: none; }
+      .st-dd-icon .ux-ico .core-logo { width: 18px; height: 18px; border-radius: 4px; }
+      .ux-table th.sub { background: var(--panel-2); color: var(--text-2); font-weight: 600; }
+      .ux-table .mono, .ux-mono { font-family: var(--mono); font-size: 12px; }
+      .ux-scroll { overflow-x: auto; }
+      .ux-links { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+      .ux-link { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); font-size: 12px; text-decoration: none; cursor: pointer; white-space: nowrap; }
+      .ux-link:hover { color: var(--text); background: var(--panel-3); }
+      .ux-none { color: var(--text-3); }
+      .ux-src { width: min(260px, 100%); }
+      .st-field > .ux-src { width: 100%; }
+      .ux-show-m { display: none; }
+      .ux-place { min-width: 170px; }
+      .ux-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 12.5px; }
+      .ux-kv > span:nth-child(odd) { color: var(--text-3); }
+      .ux-kv > span:nth-child(even) { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+      .ux-kv > span:has(.ux-link) { font-family: inherit; }
+      .ux-line { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+      .ux-line > b { font-weight: 600; }
+      .ux-line > .st-spacer { flex: 1; }
+      .ux-f { min-width: 0; border-radius: 8px; }
+      .ux-f .st-field-label:empty { display: none; }
+      @keyframes ux-hl { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+      .ux-hl { animation: ux-hl 2.6s ease-out; }
+      .ux-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+      .ux-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+      .ux-meter { height: 6px; border-radius: 3px; background: var(--panel-3); overflow: hidden; min-width: 80px; }
+      .ux-meter > i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+      .ux-meter.warn > i { background: var(--warn-fill); }
+      .ux-meter.bad > i { background: var(--live); }
+      .ux-alert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+      .ux-alert:last-child { border-bottom: 0; }
+      .ux-alert b { display: block; font-weight: 600; }
+      .ux-alert small { display: block; font-size: 11.5px; color: var(--text-3); }
+      .ux-alert.click { cursor: pointer; }
+      .ux-alert.click:hover { background: var(--panel-2); }
+      .ux-bell { position: fixed; top: 52px; right: 12px; z-index: 60; width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-float); }
+      .ux-bell > header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 700; }
+      .ux-bell > header .st-spacer { flex: 1; }
+      .ux-clock b { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 500; }
+      .st-help.ux-burger { display: none; }
+      .ux-win { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 18px; align-items: start; }
+      .ux-win .core-input-pic { width: 100%; }
+      .ux-win-side { display: flex; flex-direction: column; gap: 12px; }
+      .ux-modal-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .ux-modal-head .st-switch { margin-left: 8px; }
+      .ux-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .ux-chips .core-chip.on { border-color: var(--line-2); background: var(--accent-soft); color: var(--accent-2); }
+      .ux-chips .core-chip:not(.on) { color: var(--text-3); }
+      .ux-chips span.core-chip { color: var(--text-2); cursor: default; display: inline-flex; align-items: center; }
+      .ux-chips .core-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; }
+      .ux-split { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+      .ux-list { display: flex; flex-direction: column; padding: 6px; gap: 2px; }
+      .ux-list > button { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+      .ux-list > button:hover { background: var(--panel-2); color: var(--text); }
+      .ux-list > button.on { background: var(--accent-soft); color: var(--text); }
+      .ux-list > button small { margin-left: auto; color: var(--text-3); font-size: 11px; }
+      .ux-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+      .ux-kpi { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
+      .ux-kpi > span { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+      .ux-kpi > b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .ux-kpi > b small { font-size: 12px; color: var(--text-3); font-weight: 500; margin-left: 4px; }
+      .ux-fold-n { margin-left: auto; font-weight: 500; font-size: 11.5px; color: var(--text-3); }
+      /* Routage simple : 3 colonnes et leurs liens. */
+      .ux-rt { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 56px; }
+      .ux-rt > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+      .ux-rt > svg.top { z-index: 2; }
+      .ux-rt path { fill: none; stroke: var(--text-3); stroke-width: 1.5; opacity: 0.55; }
+      .ux-rt path.on { stroke: var(--text); opacity: 1; stroke-width: 2; }
+      .ux-rt path.dim { opacity: 0.12; }
+      .ux-rt-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; position: relative; z-index: 1; }
+      .ux-rt-col > h3 { margin: 0 0 2px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); display: flex; gap: 6px; }
+      .ux-rt-node { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; min-width: 0; position: relative; }
+      .ux-rt-node:hover { background: var(--panel-2); }
+      .ux-rt-node.dim { opacity: 0.35; }
+      .ux-rt-node .core-input-pic, .ux-rt-node .core-so-nopic { width: 44px; height: 25px; border-radius: 4px; flex: none; aspect-ratio: auto; }
+      .ux-rt-node .ux-name { flex: 1; gap: 8px; }
+      .ux-rt-port { position: absolute; top: 50%; width: 9px; height: 9px; margin-top: -5px; border-radius: 50%; background: var(--panel); border: 1.5px solid var(--text-3); }
+      .ux-rt-port.r { right: -5px; }
+      .ux-rt-port.l { left: -5px; }
+      .ux-rt-plug { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+      .ux-rt-plug.dim { opacity: 0.35; }
+      .ux-rt-plug > header { display: flex; align-items: center; gap: 8px; font-weight: 600; padding: 2px 2px 4px; }
+      .ux-rt-plug .ux-rt-node { background: var(--panel-2); }
+      .ux-rt-plug .ux-rt-node .ux-rt-port.l { left: -14px; }
+      .ux-rt-plug .ux-rt-node .ux-rt-port.r { right: -14px; }
+      .ux-rt-to { display: none; font-size: 11.5px; color: var(--text-3); }
+      @media (max-width: 1100px) { .ux-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ux-cols { grid-template-columns: minmax(0, 1fr); } }
+      @media (max-width: 900px) {
+        .st-help.ux-burger { display: inline-grid; }
+        .st-side-page { grid-template-columns: minmax(0, 1fr) !important; }
+        .st-side-nav { display: none !important; }
+        .ux-nav-open .st-side-nav { display: flex !important; position: fixed; z-index: 70; top: 48px; bottom: 0; left: 0; width: min(280px, 86vw); box-shadow: var(--shadow-float); }
+        .ux-nav-back { position: fixed; inset: 48px 0 0 0; z-index: 69; background: rgba(5, 6, 10, 0.55); }
+        .ux-wide { display: none !important; }
+        .ux-rt { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+        .ux-rt > svg, .ux-rt-port { display: none; }
+        .ux-rt-to { display: block; }
+        .ux-win { grid-template-columns: minmax(0, 1fr); }
+        .ux-split { grid-template-columns: minmax(0, 1fr); }
+        .ux-table .ux-hide-m { display: none; }
+        .ux-show-m { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0 36px; }
+        .ux-table th, .ux-table td { padding-left: 10px; padding-right: 10px; }
+        .ux-table td.act { white-space: normal; }
+        .ux-place { min-width: 0; }
+        .core-apphead { flex-wrap: wrap; row-gap: 10px; }
+        .core-apphead h1 { font-size: 19px; }
+        .core-settings .st-page-inner, .core-settings .st-page-inner.wide { padding: 16px 16px 60px; }
+        .core-settings .core-ptabs, .core-settings .core-apphead + .core-ptabs { margin-left: -16px; margin-right: -16px; overflow-x: auto; flex-wrap: nowrap; }
+        .core-ptabs button { white-space: nowrap; }
+      }
+      @media (max-width: 640px) { .ux-kpis { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .st-topbar .st-brand-module { display: none; } }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./ux.tsx"></script>
+  </body>
+</html>
