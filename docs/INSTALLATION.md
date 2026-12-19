@@ -258,6 +258,13 @@ pas et ne touche pas à GRUB. À la main :
    Le journal doit dire « MTL sur dpdk:… » et, si le port PTP est le port média, « MTL tient le PTP
    sur le port média ». « MTL pas … » donne la raison d'un échec (adresse manquante, hugepages…).
 
+**Limites constatées dans une VM.** Avec une E810 en passthrough et le vIOMMU, le DPDK s'ouvre mais
+sans deux fonctions matérielles de la carte : la limitation de débit (cadencement par la carte : le
+Core passe seul en mode sûr, cadencement par le processeur et 8 files d'envoi) et l'horodatage des
+envois PTP (« no tx timestamp … PTP cannot sync » : MTL ne peut pas tenir le PTP). Dans une VM,
+préférez le mode **Noyau** (ptp4l, cadencement logiciel) ; le DPDK est fait pour un serveur
+physique.
+
 **Retour en arrière.** *Système › Réseau* : mode **Noyau**, Enregistrer, redémarrer le Core. Dans
 Proxmox, *Machine* : vIOMMU « None », Shutdown puis Start ; les cartes reprennent leurs anciens noms
 (refaire l'étape 3 dans l'autre sens).
