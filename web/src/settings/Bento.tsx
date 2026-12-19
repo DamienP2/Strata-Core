@@ -28,7 +28,9 @@ export function Bento({ children, className }: { children: ReactNode; className?
 }
 
 /** Une carte : l'icône et le titre, les éléments à droite (actions, interrupteur, pastille), le contenu. */
-export function Tile({ icon, title, right, span = 1, className, flush, children }: {
+export function Tile({ id, icon, title, right, span = 1, className, flush, children }: {
+  /** Une ancre (une alerte y mène : `#seuils`). */
+  id?: string;
   icon?: ReactNode;
   title: ReactNode;
   right?: ReactNode;
@@ -40,7 +42,7 @@ export function Tile({ icon, title, right, span = 1, className, flush, children 
   children?: ReactNode;
 }) {
   return (
-    <section className={`st-card core-tile${className ? ` ${className}` : ''}`} style={{ gridColumn: `span ${span}` }}>
+    <section id={id} className={`st-card core-tile${className ? ` ${className}` : ''}`} style={{ gridColumn: `span ${span}` }}>
       <header>
         {icon}
         <h2>{title}</h2>

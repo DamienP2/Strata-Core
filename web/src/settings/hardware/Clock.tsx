@@ -1,7 +1,7 @@
 // Système › Synchro : le timecode maison en direct, le bilan (l'heure suit-elle le PTP, le timecode
 // des entrées est-il celui de la maison), NTP, la recherche des grandmasters, les fichiers que le Core
-// écrit pour le système. Le PTP (suivi, état, réglages : PtpTiles) est dans Flux › 2110 › Réglages,
-// les REF des cartes dans Flux › SDI › Réglages.
+// écrit pour le système, le PTP (suivi, état, réglages : PtpTiles) et la cadence maison. Le rôle PTP
+// d'une carte réseau est dans Système › Réseau, les REF des cartes SDI dans Système › Cartes vidéo.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
 import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast, Table } from '@strata/ui';
@@ -16,7 +16,6 @@ import type { Path } from '../../edits';
 import { editHw, useHw, useHwMark, type ApplyStep, type PtpSettings, type TcRate } from './store';
 import { Bento, Tile } from '../Bento';
 import { KpiTile, Kv, State } from './bits';
-import { featureOn, useFeatures } from '../Features';
 
 export interface Check {
   code: string;
@@ -774,9 +773,6 @@ export function ClockPage() {
   const [st, setSt] = useState<ClockStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useRememberedTab<Tab>('synchro', 'ptp', ['ptp', 'ntp', 'timecode'] as const);
-  // Le PTP (suivi, état, réglages) est dans Flux › 2110 › Réglages ; ici, seulement le 2110 coupé.
-  const features = useFeatures((x) => x.list);
-  const ptpHere = !featureOn(features, 'st2110');
   const mounted = useMounted();
   const read = async (alive: () => boolean = mounted, polled = false) => {
     setBusy(true);
@@ -803,7 +799,6 @@ export function ClockPage() {
   const samples = hist?.samples ?? [];
   const last = samples.length ? samples[samples.length - 1] : null;
   const offset = last?.offsetNs ?? ptp?.offsetNs ?? null;
-  const internal = c.source === 'ntp' && !draft.cards.some((k) => k.genlock);
   const ptpNic = snap.nics.find((n) => n.name === draft.network.ptp);
   const usePtp = c.source === 'ptp';
   // L'heure suit le NTP, une carte a le rôle PTP : le grandmaster est mesuré contre elle.
@@ -814,7 +809,8 @@ export function ClockPage() {
   const offTone =
     offset == null ? undefined : measured ? (Math.abs(offset) <= half ? 'ok' : 'bad') : Math.abs(offset) <= 1000 ? 'ok' : Math.abs(offset) <= 10000 ? 'warn' : 'bad';
   const tcChecks = (st?.checks ?? []).filter((x) => x.code.startsWith('input'));
-  const mainChecks = (st?.checks ?? []).filter((x) => !x.code.startsWith('ref') && !x.code.startsWith('input'));
+  // Sans carte PTP, le bandeau le dit (avec son bouton) : pas une deuxième fois dans le bilan.
+  const mainChecks = (st?.checks ?? []).filter((x) => !x.code.startsWith('ref') && !x.code.startsWith('input') && !(x.code === 'ptpNoInterface' && usePtp && !draft.network.ptp));
   const offsetText =
     c.house.offset === 'utc' ? 'UTC' : c.house.offset === 'fixed' ? (st ? utcText(st.house.utcOffset) : '') : st ? t('local time ({zone}, {utc})', { zone: st.timezone, utc: utcText(st.house.utcOffset) }) : '';
   const firstTc = st?.house.rates?.[0] as HouseTc | undefined;
@@ -885,8 +881,8 @@ export function ClockPage() {
         <Banner
           tone="err"
           action={
-            <button type="button" className="st-btn small" onClick={() => navigate(ptpHere ? '/reglages/reseau' : '/reglages/flux/st2110/reglages')}>
-              {ptpHere ? t('Network') : `2110 › ${t('Settings')}`}
+            <button type="button" className="st-btn small" onClick={() => navigate('/reglages/reseau#roles')}>
+              {t('Network')}
             </button>
           }
         >
@@ -894,23 +890,11 @@ export function ClockPage() {
         </Banner>
       )}
 
-      {tab === 'ptp' && !ptpHere && !(usePtp && !draft.network.ptp) && (
-        <Banner
-          tone="info"
-          action={
-            <button type="button" className="st-btn small" onClick={() => navigate('/reglages/flux/st2110/reglages')}>
-              {`2110 › ${t('Settings')}`}
-            </button>
-          }
-        >
-          {t('Live follow-up, state and PTP settings')}
-        </Banner>
-      )}
 
       <Bento>
         {mainChecks.length > 0 && <Checks span={4} checks={mainChecks} />}
 
-        {tab === 'ptp' && ptpHere && <PtpTiles st={st} />}
+        {tab === 'ptp' && <PtpTiles st={st} />}
         {tab === 'ptp' && <PtpScan span={4} settings={draft.ptp} iface={draft.network.ptp} />}
 
         {tab === 'ntp' && (
@@ -967,11 +951,9 @@ export function ClockPage() {
         {tab === 'timecode' && (
           <Tile icon={<Settings2 size={15} />} title={t('Timecode settings')} span={2}>
             <div className="core-clock-form">
-              {internal && (
-                <Field label={t('Internal rate')} group changed={mk(['clock', 'house', 'rate'], (v) => String(RATES.find((r) => r.value === v)?.label ?? v))}>
-                  <Segmented<TcRate> className="core-seg-full" value={c.house.rate ?? '25'} options={RATES} onChange={(v) => editHw((x) => void (x.clock.house.rate = v))} />
-                </Field>
-              )}
+              <Field label={t('House rate')} group changed={mk(['clock', 'house', 'rate'], (v) => String(RATES.find((r) => r.value === v)?.label ?? v))}>
+                <Segmented<TcRate> className="core-seg-full" value={c.house.rate ?? '25'} options={RATES} onChange={(v) => editHw((x) => void (x.clock.house.rate = v))} />
+              </Field>
               <Field label={t('Timecode time')} group changed={mk(['clock', 'house', 'offset'], (v) => (v === 'utc' ? 'UTC' : v === 'fixed' ? t('Fixed offset') : t('Local time'))) ?? mk(['clock', 'house', 'fixedMinutes'])}>
                 <div className="core-service">
                   <Segmented<'local' | 'utc' | 'fixed'>

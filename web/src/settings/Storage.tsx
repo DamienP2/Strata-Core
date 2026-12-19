@@ -1,12 +1,12 @@
-// Réglages › Production › Serveurs de stockage : les serveurs où le Core range des fichiers (ses
+// Réglages › Système › Stockage › Serveurs de stockage : les serveurs où le Core range des fichiers (ses
 // sauvegardes, et ce que les plugins y déposent) — un partage d'un NAS (SMB, monté par le Core si on
 // le demande), un export NFS (monté par le Core), SFTP, FTP/FTPS, WebDAV, ou un dossier du serveur
-// (un NAS monté là). Un onglet par type ; « Nouveau » ajoute un serveur du
-// type ouvert. Chaque serveur a son essai de connexion et son essai de vitesse (écriture, lecture ;
+// (un NAS monté là). Une liste, filtrée par type en bas ; « Nouveau » ajoute un serveur du type
+// filtré (sans filtre : le type se choisit d'abord). Chaque serveur a son essai de connexion et son essai de vitesse (écriture, lecture ;
 // le dernier gardé). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, Folder, FolderSearch, Gauge, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
-import { Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, formatDateTime, t, tc, tn, toast } from '@strata/ui';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, Folder, FolderSearch, Gauge, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
+import { Empty, Field, FieldGrid, Modal, Segmented, Switch, Tabs, confirmDialog, openContextMenu, formatDateTime, t, tc, tn, toast } from '@strata/ui';
 import { useRememberedTab } from '../remember';
 import { useRevs } from '../resource';
 import { api, revOf } from '../api';
@@ -116,24 +116,29 @@ export function TestLine({ test }: { test: Test }) {
 export function StorageServersPage() {
   const [servers, reload] = useStorage();
   const [edit, setEdit] = useState<StorageTarget | null>(null);
-  const [kind, setKind] = useRememberedTab<StorageKind>('storage.kind', 'smb', KINDS);
-  const shown = (servers ?? []).filter((x) => x.kind === kind);
+  const [kind, setKind] = useRememberedTab<StorageKind | 'all'>('storage.kind.f', 'all', ['all', ...KINDS]);
+  const shown = (servers ?? []).filter((x) => kind === 'all' || x.kind === kind);
   return (
     <>
       <PageHero
         icon={<ServerCog size={26} />}
         title={t('Storage servers')}
         actions={
-          <button type="button" className="st-btn primary" onClick={() => setEdit(blank(kind))}>
-            <Plus size={14} /> {newLabel(kind)}
+          <button
+            type="button"
+            className="st-btn primary"
+            onClick={(e) => (kind === 'all' ? openContextMenu(e, KINDS.map((k) => ({ label: t(KIND_TAG[k]), onClick: () => setEdit(blank(k)) }))) : setEdit(blank(kind)))}
+          >
+            <Plus size={14} /> {kind === 'all' ? t('New storage server') : newLabel(kind)}
+            {kind === 'all' && <ChevronDown size={14} />}
           </button>
         }
-        tabs={KINDS.map((k) => ({ id: k, label: t(KIND_TAG[k]), count: servers ? servers.filter((x) => x.kind === k).length : undefined }))}
-        value={kind}
-        onTab={(v) => setKind(v as StorageKind)}
-        tabsLabel={t('Type')}
       />
-      {servers && shown.length === 0 && <Empty icon={Server} text={t('No storage server yet.')} />}
+      {servers && shown.length === 0 && (
+        <div className="core-empty">
+          <Empty icon={Server} text={t('No storage server')} />
+        </div>
+      )}
       {shown.length > 0 && (
         <Bento>
           {shown.map((x) => (
@@ -141,6 +146,14 @@ export function StorageServersPage() {
           ))}
         </Bento>
       )}
+      <Tabs<StorageKind | 'all'>
+        pos="bottom"
+        bar
+        label={t('Type')}
+        value={kind}
+        onChange={setKind}
+        items={[{ id: 'all', label: t('All'), count: servers?.length }, ...KINDS.map((k) => ({ id: k, label: t(KIND_TAG[k]), count: servers ? servers.filter((x) => x.kind === k).length : undefined }))]}
+      />
       {edit && (
         <StorageModal
           target={edit}

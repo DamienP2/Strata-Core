@@ -2,11 +2,11 @@
 // plugins, occupés et réservés par leur limite, le reste du système), le disque physique dessous et
 // la place qu'il garde sans s'en servir (un clic la donne au volume : LVM, ou la dernière partition et
 // son système de fichiers) ; les espaces des plugins, leur place et leur limite, réglés ici comme
-// dans la page de chaque plugin. Les serveurs de stockage ont leur page (Production › Serveurs de
-// stockage).
+// dans la page de chaque plugin ; les seuils de remplissage et l'arrêt des enregistrements (les
+// réglages des alertes, `/api/health/alerts`). Les serveurs de stockage sont dans l'onglet voisin.
 import { useState, type ReactNode } from 'react';
-import { ChevronRight, Database, FolderLock, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
-import { Dropdown, Empty, Was, confirmDialog, formatBytes, t, tc, tn, toast, Table } from '@strata/ui';
+import { ChevronRight, CircleStop, Database, FolderLock, Gauge, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
+import { Dropdown, Empty, Field, NumberField, Switch, Was, confirmDialog, formatBytes, t, tc, tn, toast, Table } from '@strata/ui';
 import { api } from '../api';
 import { putEntry } from '../draft';
 import { usePending } from '../changes/store';
@@ -19,6 +19,15 @@ import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { Row, State } from './Rows';
 import { GB, LimitControl, NO_SPACE, SpaceFault, SpaceUse, fillTone, pct, placeOptions, room, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
+
+/** Les réglages des alertes qui touchent au stockage (en %, en Go). */
+interface AlertLimits {
+  diskWarn: number;
+  diskCritical: number;
+  stopRecordings: boolean;
+  diskStop: number;
+  diskStopGb: number;
+}
 
 interface Physical {
   disk: string;
@@ -99,6 +108,9 @@ export function StoragePage() {
   // Les places et limites changées ici, enregistrées ensemble ; le reste suit le serveur.
   // Les places et limites changées ici attendent l'enregistrement ; le reste suit le serveur.
   const d = usePending<Storage>('disks', '', data?.storage ?? null);
+  // Les seuils : des réglages des alertes, réglés ici seulement.
+  const alerts = useResource<{ settings: AlertLimits }>('/api/health/alerts', 'alerts', { quiet: true });
+  const lim = usePending<AlertLimits>('alerts', '', alerts.data?.settings ?? null);
   const extend = async (disk: Disk) => {
     const p = disk.physical;
     if (!p) return;
@@ -323,6 +335,36 @@ export function StoragePage() {
             </div>
           )}
         </Tile>
+        {lim.view && (
+          <Tile id="seuils" icon={<Gauge size={15} />} title={t('Fill thresholds')} span={2}>
+            <div className="core-fields">
+              <Field label={t('Warning (%)')} group changed={lim.mark('diskWarn').changed}>
+                <NumberField value={lim.view.diskWarn} min={1} max={98} onChange={(v) => lim.set({ diskWarn: Math.round(v) })} />
+              </Field>
+              <Field label={t('Critical (%)')} group changed={lim.mark('diskCritical').changed}>
+                <NumberField value={lim.view.diskCritical} min={2} max={99} onChange={(v) => lim.set({ diskCritical: Math.round(v) })} />
+              </Field>
+            </div>
+          </Tile>
+        )}
+        {lim.view && (
+          <Tile
+            icon={<CircleStop size={15} />}
+            title={t('Stop the recordings')}
+            span={2}
+            className={lim.view.stopRecordings ? undefined : 'mon-off'}
+            right={<Switch checked={lim.view.stopRecordings} onChange={(v) => lim.set({ stopRecordings: v })} title={t('Stop the recordings')} />}
+          >
+            <div className="core-fields">
+              <Field label={t('At (%)')} group changed={lim.mark('diskStop').changed}>
+                <NumberField value={lim.view.diskStop} min={3} max={99} onChange={(v) => lim.set({ diskStop: Math.round(v) })} />
+              </Field>
+              <Field label={t('Or under (GB free)')} group changed={lim.mark('diskStopGb').changed}>
+                <NumberField value={lim.view.diskStopGb} min={0} max={100000} onChange={(v) => lim.set({ diskStopGb: Math.round(v) })} />
+              </Field>
+            </div>
+          </Tile>
+        )}
       </Bento>
     </>
   );

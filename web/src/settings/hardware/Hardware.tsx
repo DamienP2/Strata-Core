@@ -3,7 +3,7 @@
 // (store.ts) et enregistrés d'un coup.
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Cable, Clock, EthernetPort, Gauge, ListChecks, MonitorPlay, MonitorUp, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
-import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption, Table } from '@strata/ui';
+import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Section, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption, Table } from '@strata/ui';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
 import { useHardware } from './common';
@@ -311,9 +311,24 @@ function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwC
   const dl = snap.decklink;
   return (
     <>
-      <FlowHead kind="sdi" tab="reglages" counts={sdiCounts(snap.config, ids)}>
-        {cards.length === 0 && <Rescan />}
-      </FlowHead>
+      <PageHero
+        icon={<MonitorPlay size={26} />}
+        title={t('Video cards')}
+        actions={cards.length === 0 ? <Rescan /> : undefined}
+        tabs={
+          cards.length > 1 && d
+            ? cards.map((c) => {
+                const k = cardOf(draft, c);
+                // Une carte calée sur une REF qu'elle ne voit pas : sa pastille le dit.
+                const warn = k.genlock && c.hasReference && c.referenceLocked === false;
+                return { id: c.id, label: <>{warn && <span className="st-dot warn" />}{k.name || c.modelName}</>, count: c.connectors };
+              })
+            : undefined
+        }
+        value={d?.id}
+        onTab={(v) => setCur(v)}
+        tabsLabel={t('SDI cards')}
+      />
       {diag && <SdiDiagnosis diag={diag} />}
       {cards.length === 0
         ? !diag && (
@@ -366,29 +381,13 @@ function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwC
           </Tile>
         )}
       </Bento>
-      {cards.length > 0 && d && (
-        <nav className="st-ltabs bottom bar" aria-label={t('SDI cards')}>
-          {cards.map((c) => {
-            const k = cardOf(draft, c);
-            // Une carte calée sur une REF qu'elle ne voit pas : sa pastille le dit.
-            const warn = k.genlock && c.hasReference && c.referenceLocked === false;
-            return (
-              <button key={c.id} type="button" className={d.id === c.id ? 'on' : undefined} aria-pressed={d.id === c.id} onClick={() => setCur(c.id)}>
-                {warn && <span className="st-dot warn" />}
-                {k.name || c.modelName}
-                <small>{c.connectors}</small>
-              </button>
-            );
-          })}
-        </nav>
-      )}
     </>
   );
 }
 
 /** SDI : `only` montre une partie seule (les entrées, les sorties, ou les réglages : les cartes et
  *  leurs connecteurs, la référence). */
-export function SdiPage({ only }: { only?: 'settings' | 'inputs' | 'outputs' } = {}) {
+export function SdiPage({ only, bare }: { only?: 'settings' | 'inputs' | 'outputs'; bare?: boolean } = {}) {
   const hw = useHardware();
   if (!hw) return null;
   const [snap, draft] = hw;
@@ -396,6 +395,7 @@ export function SdiPage({ only }: { only?: 'settings' | 'inputs' | 'outputs' } =
   const absent = draft.cards.filter((c) => !dl.cards.some((d) => d.id === c.id));
   const diag = dl.built && !dl.fake && dl.diagnosis ? diagnosisOf(dl.diagnosis, dl.driver, dl.cards.length) : null;
   if (only === 'settings') return <SdiSettings snap={snap} draft={draft} absent={absent} diag={diag} />;
+  if (bare) return only === 'outputs' ? <OutputsCard cfg={draft} bare /> : <InputsCard cfg={draft} bare />;
   return (
     <>
       {only === 'inputs' || only === 'outputs' ? (
@@ -1006,23 +1006,39 @@ export function St2110Settings({ snap, draft, cap, nmos }: { snap: Snapshot; dra
   );
 }
 
-/** Système › Réseau : le port de gestion, puis les interfaces rangées par carte. Les ports du ST 2110
- *  et du PTP sont dans Flux › 2110 › Réglages, celui du NDI dans Flux › NDI › Réglages. */
+/** Système › Réseau : le rôle de chaque carte réseau (gestion, 2110 A et B, PTP, NDI : le seul endroit
+ *  où il se règle), les interfaces rangées par carte, puis le ST 2110 (usage des ports, MTL, charge,
+ *  NMOS, place par format) et le NDI (découverte, nom de machine) si leurs fonctions sont là. */
 export function NetworkPage() {
   const ip = usePoll<IpState>('/api/hardware/ip');
   const hw = useHardware();
-  // Les ports média et le PTP sont réglés dans Flux › 2110 › Réglages ; le PTP ici, le 2110 coupé.
   const features = useFeatures((x) => x.list);
+  const st2110 = featureOn(features, 'st2110');
+  const ndi = featureOn(features, 'ndi');
+  const cap = usePoll<Capacity>(st2110 ? '/api/hardware/ports' : null, 5000);
+  const nmos = usePoll<NmosStatus>(st2110 ? '/api/hardware/nmos' : null, 5000);
+  const clock = usePoll<{ ptp: { locked: boolean } }>('/api/hardware/clock', 5000);
   if (!hw) return null;
   const [snap, draft] = hw;
+  const keys: RoleKey[] = ['management', ...(st2110 ? (['media1', 'media2'] as const) : []), 'ptp', ...(ndi ? (['ndi'] as const) : [])];
   return (
     <>
       <PageHero icon={<EthernetPort size={26} />} title={t('Network')} actions={<Rescan />} />
       {ip && <PendingIp ip={ip} />}
-      <div className="core-bento">
-        <RolesCard nics={snap.nics} cfg={draft} keys={featureOn(features, 'st2110') ? ['management'] : ['management', 'ptp']} />
+      <div className="core-bento" id="roles">
+        <RolesCard nics={snap.nics} cfg={draft} keys={keys} ptpLocked={!!clock?.ptp.locked} />
         <InterfacesCard nics={snap.nics} cfg={draft} ip={ip} />
       </div>
+      {st2110 && (
+        <Section title="ST 2110">
+          <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />
+        </Section>
+      )}
+      {ndi && (
+        <Section title="NDI">
+          <NdiNetwork />
+        </Section>
+      )}
     </>
   );
 }
@@ -1032,4 +1048,5 @@ export function NetworkPage() {
 /** Les sources NDI du réseau, cherchées à l'ouverture puis toutes les 10 s, chacune avec son
  *  aperçu (reçu en basse qualité pendant qu'on regarde). */
 export { NdiPage } from './Ndi';
+import { NdiNetwork } from './Ndi';
 export { ClockPage } from './Clock';

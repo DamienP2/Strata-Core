@@ -1,8 +1,8 @@
-// Réglages › Surveillance › Envoi des alertes : où les envoyer (webhook, e-mail, traps SNMP), quoi
-// envoyer, et les derniers messages ; en bento, sous l'en-tête de la page. Les alertes elles-mêmes
-// (en cours et finies) sont dans Journal › Alertes.
+// Réglages › Surveillance › Notifications › Envoi : où envoyer les alertes (webhook, e-mail, traps
+// SNMP), quoi envoyer, et les derniers messages. Les alertes elles-mêmes sont dans Surveillance ›
+// Alertes ; les seuils de remplissage et l'arrêt des enregistrements dans Système › Stockage.
 import { useEffect, useState } from 'react';
-import { BellRing, CircleStop, HardDrive, ListChecks, Mail, Network, Send, Settings2, Webhook } from 'lucide-react';
+import { BellRing, ListChecks, Mail, Network, Send, Settings2, Webhook } from 'lucide-react';
 import { Dot, Field, NumberField, Segmented, Switch, t, timeAgo, toast } from '@strata/ui';
 import { api } from '../../api';
 import { navigate } from '../../router';
@@ -177,22 +177,6 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
               {traps === null ? null : traps.length ? traps.map((x) => <span key={x}>{x}</span>) : <span className="st-muted">{t('None')}</span>}
             </button>
           </div>
-        </Tile>
-        <Tile icon={<HardDrive size={15} />} title={t('Fill thresholds')}>
-          <Field label={t('Warning (%)')} group changed={mark('diskWarn')}>
-            <NumberField value={draft.diskWarn} min={1} max={98} onChange={(v) => edit({ diskWarn: Math.round(v) })} />
-          </Field>
-          <Field label={t('Critical (%)')} group changed={mark('diskCritical')}>
-            <NumberField value={draft.diskCritical} min={2} max={99} onChange={(v) => edit({ diskCritical: Math.round(v) })} />
-          </Field>
-        </Tile>
-        <Tile icon={<CircleStop size={15} />} title={t('Stop the recordings')} className={draft.stopRecordings ? undefined : 'mon-off'} right={<Switch checked={draft.stopRecordings} onChange={(v) => edit({ stopRecordings: v })} title={t('Stop the recordings')} />}>
-          <Field label={t('At (%)')} group changed={mark('diskStop')}>
-            <NumberField value={draft.diskStop} min={3} max={99} onChange={(v) => edit({ diskStop: Math.round(v) })} />
-          </Field>
-          <Field label={t('Or under (GB free)')} group changed={mark('diskStopGb')}>
-            <NumberField value={draft.diskStopGb} min={0} max={100000} onChange={(v) => edit({ diskStopGb: Math.round(v) })} />
-          </Field>
         </Tile>
         <RecentCard recent={st.recent} span={2} />
         <Tile icon={<ListChecks size={15} />} title={t('What is sent')} className={off}>
