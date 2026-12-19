@@ -1187,8 +1187,11 @@ Ce qui alimente une destination, une sortie du serveur ou une **entrée d'une ap
 chacun, ses entrées à gauche et ses sorties à droite ; les Destinations) et les liens entre leurs
 ports, colorés selon leur état (`GET /api/flows/graph`). Un clic sur un port le sélectionne, un clic
 sur la cible relie (ou glisser) ; remplacer une source est demandé d'abord ; c'est **immédiat**
-(`POST /api/flows/link`), « Annuler » 5 s après. Une grille Sources × Destinations fait la même
-chose. Ailleurs (la fenêtre d'un flux, Réglages › l'appli › Flux), la source se lit.
+(`POST /api/flows/link`), « Annuler » 5 s après. Une matrice Sources × Destinations fait la même
+chose (un clic sur une case). Chaque colonne a ses onglets de type ; seules les applis qui tournent
+sont montrées. Une source NDI ou AES67 va aussi vers une destination : le Core la reçoit dès qu'elle
+est reliée et l'écrit en MXL (AES67, sans image : seulement vers un flux ST 2110 son seul). Ailleurs
+(la fenêtre d'un flux, Réglages › l'appli › Flux), la source se lit.
 
 **L'appli ne propose plus de choix de source** (ni pour ses entrées, ni pour les sorties de ses
 canaux) : dans ses pages, elle montre la source de chaque entrée (son nom, son logo) et, à côté, un
@@ -1431,7 +1434,9 @@ sans canal.
 
 **Qui prend une sortie** se choisit seulement dans **Flux › Routage** : le canal est un port sur le
 bord droit de la carte de l'appli (« Player A »), relié aux sorties que l'appli sait alimenter (un
-canal `many: false` n'en prend qu'une). **Réglages › l'appli › Flux** montre les sorties de chaque
+canal `many: false` n'en prend qu'une). Une sortie que l'appli n'alimente pas elle-même (ou une de
+plus sur un canal `many: false`) reçoit le flux que le canal écrit déjà (la sortie NDI d'une appli
+vers une sortie SDI, par exemple) : elle n'est pas réservée à l'appli. **Réglages › l'appli › Flux** montre les sorties de chaque
 canal, en lecture (un lien vers leur port). La prendre la **réserve** à l'appli (une seule à la fois, elle seule la lance et
 l'arrête) ; « — » la libère (rien n'y part plus) ; choisir une source du serveur ou un autre canal la
 reprend (demandé d'abord). Le plugin et le canal sont portés par la sortie (`plugin` dans ses

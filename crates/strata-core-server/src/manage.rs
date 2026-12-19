@@ -51,11 +51,14 @@ pub fn kind_of(src: &Source) -> Option<&'static str> {
     }
 }
 
-/// Ce qu'une sortie envoie pour envoyer cette entrée (les mêmes que le menu de Flux › Gestion des flux › Sorties) ;
-/// aucun : elle ne peut pas aller vers une sortie (NDI, AES67, son seul).
+/// Ce qu'une sortie envoie pour envoyer cette entrée (les mêmes que le menu de Flux › Gestion des flux › Sorties) :
+/// le flux MXL que le Core écrit pour elle (une source NDI ou AES67 est reçue par le Core, écrite
+/// en MXL comme les autres, dès qu'elle est reliée). Aucun : un flux ST 2110 son seul (voir
+/// `flows::graph`).
 pub fn feed_of(src: &Source) -> Option<String> {
     match src.kind {
-        "sdi" | "stream" | "pattern" => Some(src.key.clone()),
+        "sdi" | "stream" | "pattern" | "ndi" => Some(src.key.clone()),
+        "audio" if crate::sources::discovered(&src.key) => Some(src.key.clone()),
         "2110" => src.video.clone(),
         _ => None,
     }
@@ -299,13 +302,15 @@ mod tests {
         let cam = src("2110in/cam", "2110", "in", Some("2110/cam-v"), &["2110/cam-a"]);
         assert_eq!((kind_of(&cam), feed_of(&cam).as_deref()), (Some("2110"), Some("2110/cam-v")));
         let aes = src("aes67/239.69.1.1:5004", "audio", "in", None, &["x"]);
-        assert_eq!((kind_of(&aes), feed_of(&aes)), (Some("2110"), None));
+        assert_eq!((kind_of(&aes), feed_of(&aes).as_deref()), (Some("2110"), Some("aes67/239.69.1.1:5004")), "AES67: its sound, written by the Core");
+        let sound = src("2110in/a", "audio", "in", None, &["2110/a1"]);
+        assert_eq!(feed_of(&sound), None, "a 2110 sound: see flows::graph");
         assert_eq!(kind_of(&src("sdi/c0/1", "sdi", "in", Some("v"), &[])), Some("sdi"));
         assert_eq!(feed_of(&src("sdi/c0/1", "sdi", "in", Some("v"), &[])).as_deref(), Some("sdi/c0/1"));
         assert_eq!(kind_of(&src("stream-in/lyon", "stream", "in", Some("v"), &[])), Some("ip"));
         assert_eq!(kind_of(&src("pattern/bars", "pattern", "in", Some("v"), &[])), Some("mire"));
         let ndi = src("ndi-in/GFX (1)", "ndi", "in", Some("v"), &[]);
-        assert_eq!((kind_of(&ndi), feed_of(&ndi)), (Some("ndi"), None));
+        assert_eq!((kind_of(&ndi), feed_of(&ndi).as_deref()), (Some("ndi"), Some("ndi-in/GFX (1)")), "NDI: received by the Core");
         assert_eq!(kind_of(&src("sdi-out/c0/2", "sdi", "out", Some("v"), &[])), None, "an output is not an input");
         assert_eq!(kind_of(&src("mxl/x", "mxl", "app", Some("v"), &[])), None);
     }

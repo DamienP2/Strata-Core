@@ -4,13 +4,14 @@
 // les 2 s et à chaque changement). Un lien direct passe entre les cartes des plugins, jamais dessus.
 // Relier : un clic sur un port le sélectionne, un clic sur la cible relie (ou glisser) ; remplacer
 // une source le demande d'abord. Tout est immédiat (`POST /api/flows/link`), « Annuler » 5 s après.
-// Aussi : couper (clic sur un lien), suivre la chaîne d'un flux (clic sur un nom), chercher,
-// filtrer, « Garder actif » (`PUT /api/flows/pin`), la grille Sources × Destinations, et sur
-// téléphone une colonne à la fois. Une ancienne adresse ou un lien d'une autre page ouvre la page,
-// le port sélectionné (`#<port>`).
+// Aussi : couper (clic sur un lien), suivre la chaîne d'un flux (clic sur un nom), filtrer (le type
+// en tête de chaque colonne, l'état en bas), « Garder actif » (`PUT /api/flows/pin`), la matrice
+// Sources × Destinations, et sur téléphone une colonne à la fois. Seuls les plugins qui tournent
+// sont montrés. Une ancienne adresse ou un lien d'une autre page ouvre la page, le port
+// sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Search, Spline, Undo2, Unlink, X } from 'lucide-react';
-import { Dropdown, IconButton, Tabs, confirmDialog, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Spline, Undo2, Unlink, X } from 'lucide-react';
+import { Dropdown, IconButton, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
 import { useResource } from '../../resource';
@@ -21,14 +22,13 @@ import { Preview } from '../hardware/Inputs';
 import { useRoutingTarget } from '../flowLinks';
 import { AddOutput } from './AddOutput';
 import {
-  DST_KINDS, KIND_LABEL, SRC_KINDS, chainOf, curve, cutsOf, directPath, fits, indexGraph, lanesOf, linkClass, loopPath, overlay, placeInLanes, portOfHash, routesOf, undoOf,
+  DST_KINDS, KIND_LABEL, SRC_KINDS, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfHash, routesOf, undoOf,
   type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Routes, type SourceNode, type St, type StateFilter,
 } from './model';
 import './routing.css';
 
 const EMPTY: Graph = { nodes: [], links: [] };
 const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
-const matches = (q: string, ...texts: string[]) => texts.some((x) => x.toLowerCase().includes(q));
 
 const DOT: Record<St, string> = { active: 'st-dot ok', standby: 'st-dot rt-idle', warming: 'st-dot rt-warm', fault: 'st-dot bad', off: 'st-dot' };
 const stLabel = (s: St) => ({ active: t('Active'), standby: t('In standby'), warming: t('Starting'), fault: t('In fault'), off: t('Stopped') })[s];
@@ -47,7 +47,7 @@ function useModel() {
   const readers = useMemo(() => g.links.filter((l) => l.kind === 'reader'), [g]);
   const linkBy = useMemo(() => new Map<string, GLink>(g.links.filter((l) => l.kind !== 'reader').map((l) => [l.to, l])), [g]);
   const sources = useMemo(() => g.nodes.filter((n): n is SourceNode => n.type === 'source'), [g]);
-  const plugins = useMemo(() => g.nodes.filter((n): n is PluginNode => n.type === 'plugin'), [g]);
+  const plugins = useMemo(() => livePlugins(g), [g]);
   const dests = useMemo(() => g.nodes.filter((n): n is DestNode => n.type === 'destination'), [g]);
   const used = useMemo(() => {
     const m = new Map<string, string[]>();
@@ -201,8 +201,10 @@ type Model = ReturnType<typeof useModel>;
 
 interface View {
   m: Model;
-  q: string;
-  type: string;
+  setType: (side: 'src' | 'dst', k: string) => void;
+  /** Le type montré de chaque côté (`all` : tous). */
+  srcType: string;
+  dstType: string;
   state: StateFilter;
   focus: string | null;
   setFocus: (n: string | null) => void;
@@ -223,23 +225,21 @@ interface View {
 function passState(f: StateFilter, st: St, linked: boolean) {
   return f === 'all' || (f === 'linked' ? linked : f === 'idle' ? st === 'standby' || st === 'off' : st === 'fault');
 }
-const showSrc = (v: View, s: SourceNode) => (v.type === 'all' || s.kind === v.type) && passState(v.state, s.state, v.m.linked(s.id));
-const showDst = (v: View, d: DestNode) => (v.type === 'all' || d.kind === v.type) && passState(v.state, d.state, !!v.m.routes[d.id]);
+const showSrc = (v: View, s: SourceNode, type = v.srcType) => (type === 'all' || s.kind === type) && passState(v.state, s.state, v.m.linked(s.id));
+const showDst = (v: View, d: DestNode, type = v.dstType) => (type === 'all' || d.kind === type) && passState(v.state, d.state, !!v.m.routes[d.id]);
 function showPort(v: View, p: PluginNode, port: string) {
-  if (v.type !== 'all') return false;
   return v.state === 'all' || (v.state === 'linked' ? v.m.linked(port) : v.state === 'idle' ? !v.m.linked(port) : p.state === 'fault' || v.m.linkSt(port) === 'fault');
 }
+/** Un plugin montré (il tourne). */
+const livePlug = (v: View, plugin?: string) => !!plugin && v.m.plugins.some((p) => p.plugin === plugin);
 const portsOf = (p: PluginNode) => [...p.inputs.map((x) => x.port), ...p.outputs.map((x) => x.port)];
 
-/** Estompé : hors recherche, hors de la chaîne suivie, ou pas reliable au port sélectionné. */
-function dimmed(v: View, port: string | null, node: string, ...texts: string[]) {
-  const q = v.q.trim().toLowerCase();
-  if (q && !matches(q, ...texts)) return true;
+/** Estompé : hors de la chaîne suivie, ou pas reliable au port sélectionné. */
+function dimmed(v: View, port: string | null, node: string) {
   if (v.chain && !(v.chain.nodes.has(node) && (!port || port.startsWith('s:') || port.startsWith('d:') || v.chain.ports.has(port) || v.focus === node))) return true;
   if (v.armed && port && v.armed !== port && !fits(v.m.ix, v.armed, port)) return true;
   return false;
 }
-const hit = (v: View, ...texts: string[]) => !!v.q.trim() && matches(v.q.trim().toLowerCase(), ...texts);
 
 // ---------- Les morceaux d'une colonne ----------
 
@@ -310,7 +310,7 @@ function nodeMenu(v: View, e: React.MouseEvent, node: string, ports: string[], n
 
 /** Un groupe repliable (un type de flux) ; replié, ses liens arrivent sur son en-tête. */
 function Group({ v, gkey, label, n, side, children }: { v: View; gkey: string; label: string; n: number; side: 'src' | 'dst'; children: ReactNode }) {
-  const closed = v.closed.has(gkey) && !v.q.trim();
+  const closed = v.closed.has(gkey);
   const agg = closed && !v.phone && <span className="rt-port agg" ref={v.reg(`g:${gkey}`)} />;
   return (
     <>
@@ -334,7 +334,7 @@ function Group({ v, gkey, label, n, side, children }: { v: View; gkey: string; l
 function SrcRow({ v, s }: { v: View; s: SourceNode }) {
   const port = s.id;
   return (
-    <div className={cls('rt-row', s.state === 'standby' && 'idle', dimmed(v, port, port, s.label, s.name) && 'rt-dim', (hit(v, s.label, s.name) || v.armed === port) && 'rt-hit')} data-row={port}>
+    <div className={cls('rt-row', s.state === 'standby' && 'idle', dimmed(v, port, port) && 'rt-dim', v.armed === port && 'rt-hit')} data-row={port}>
       <Thumb v={v} src={s.preview} peekId={port} live={s.state === 'active' || s.state === 'warming'} />
       <div className="rt-txt">
         <button type="button" className={cls('rt-name', v.focus === port && 'on')} data-tip={s.name !== s.label ? s.name : undefined} onClick={() => v.setFocus(v.focus === port ? null : port)}>
@@ -356,7 +356,7 @@ function DstRow({ v, d }: { v: View; d: DestNode }) {
   const f = v.m.routes[port];
   const from = f ? v.m.nodes.get(f) : undefined;
   return (
-    <div className={cls('rt-row', dimmed(v, port, port, d.label) && 'rt-dim', (hit(v, d.label) || v.armed === port) && 'rt-hit')} data-row={port}>
+    <div className={cls('rt-row', dimmed(v, port, port) && 'rt-dim', v.armed === port && 'rt-hit')} data-row={port}>
       <PortBtn v={v} id={port} />
       <Thumb v={v} src={from?.type === 'source' ? from.preview : undefined} live={d.state === 'active' && from?.type === 'source' && from.state === 'active'} />
       <div className="rt-txt">
@@ -375,7 +375,7 @@ function DstRow({ v, d }: { v: View; d: DestNode }) {
 }
 
 function SrcList({ v }: { v: View }) {
-  const kinds = [...SRC_KINDS, ...new Set(v.m.sources.map((s) => s.kind).filter((k) => !(SRC_KINDS as readonly string[]).includes(k)))];
+  const kinds = kindsOf(v.m.sources, SRC_KINDS);
   return (
     <>
       {kinds.map((k) => {
@@ -420,13 +420,12 @@ function PlugCards({ v }: { v: View }) {
         const ins = p.inputs.filter((x) => showPort(v, p, x.port));
         const outs = p.outputs.filter((x) => showPort(v, p, x.port));
         const reads = v.m.readers.some((r) => r.to === node);
-        if (!ins.length && !outs.length && !(reads && v.type === 'all' && v.state === 'all')) return null;
-        const closed = v.closed.has(`P:${p.plugin}`) && !v.q.trim();
-        const texts = [p.label, ...p.inputs.map((x) => x.name), ...p.outputs.map((x) => x.name)];
+        if (!ins.length && !outs.length && !(reads && v.state === 'all')) return null;
+        const closed = v.closed.has(`P:${p.plugin}`);
         return (
-          <div key={p.id} className={cls('rt-pcard', dimmed(v, null, node, ...texts) && 'rt-dim')} data-card>
+          <div key={p.id} className={cls('rt-pcard', dimmed(v, null, node) && 'rt-dim')} data-card>
             <div
-              className={cls('rt-plug-h', (v.focus === node || v.hov === node) && 'lit', hit(v, p.label) && 'rt-hit')}
+              className={cls('rt-plug-h', (v.focus === node || v.hov === node) && 'lit')}
               ref={v.reg(`h:${p.plugin}`)}
               onMouseEnter={() => v.setHov(node)}
               onMouseLeave={() => v.setHov(null)}
@@ -449,7 +448,7 @@ function PlugCards({ v }: { v: View }) {
               <div className="rt-plug-b">
                 <div>
                   {ins.map((x) => (
-                    <div key={x.port} className={cls('rt-row pi', dimmed(v, x.port, node, p.label, x.name) && 'rt-dim', (hit(v, x.name) || v.armed === x.port) && 'rt-hit')} data-row={x.port}>
+                    <div key={x.port} className={cls('rt-row pi', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
                       <PortBtn v={v} id={x.port} />
                       <div className="rt-txt">
                         <span className="rt-pname">{x.name}</span>
@@ -461,7 +460,7 @@ function PlugCards({ v }: { v: View }) {
                 </div>
                 <div>
                   {outs.map((x) => (
-                    <div key={x.port} className={cls('rt-row po', dimmed(v, x.port, node, p.label, x.name) && 'rt-dim', (hit(v, x.name) || v.armed === x.port) && 'rt-hit')} data-row={x.port}>
+                    <div key={x.port} className={cls('rt-row po', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
                       <div className="rt-txt">
                         <span className="rt-pname">{x.name}</span>
                         {v.phone && <Peers v={v} port={x.port} />}
@@ -515,9 +514,9 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     const n = m.nodes.get(p);
     if (n?.type === 'source') return showSrc(v, n);
     if (n?.type === 'destination') return showDst(v, n);
-    if (n?.type === 'plugin') return v.type === 'all';
+    if (n?.type === 'plugin') return livePlug(v, n.plugin);
     const P = m.ix.get(p);
-    const plug = P?.plugin ? (m.nodes.get(`p:${P.plugin}`) as PluginNode | undefined) : undefined;
+    const plug = P?.plugin && livePlug(v, P.plugin) ? (m.nodes.get(`p:${P.plugin}`) as PluginNode | undefined) : undefined;
     return !!plug && showPort(v, plug, p);
   };
   const all: { key: string; to: string; from: string; reader: boolean }[] = [
@@ -531,10 +530,10 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     if (!P) return [p, 'C'];
     if (P.col === 1) {
       if (band) return [`b:${P.plugin}`, P.emits ? 'R' : 'L'];
-      if (v.closed.has(P.group) && !v.q.trim()) return [`h:${P.plugin}`, P.emits ? 'R' : 'L'];
+      if (v.closed.has(P.group)) return [`h:${P.plugin}`, P.emits ? 'R' : 'L'];
       return [p, 'C'];
     }
-    if (v.closed.has(P.group) && !v.q.trim()) return [`g:${P.group}`, 'C'];
+    if (v.closed.has(P.group)) return [`g:${P.group}`, 'C'];
     return [p, 'C'];
   };
 
@@ -683,14 +682,10 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
           {c.n}
         </button>
       ));
-  const nSrc = m.sources.filter((s) => showSrc(v, s)).length;
-  const nDst = m.dests.filter((d) => showDst(v, d)).length;
-  const nPlugs = v.type === 'all' ? m.plugins.length : 0;
-  const col = (i: 0 | 2, title: string, n: number, body: ReactNode) => (
+  const col = (i: 0 | 2, body: ReactNode) => (
     <section className={cls('st-card rt-col', i === 0 ? 'rt-src' : 'rt-dst')} style={{ gridColumn: i * 2 + 1 }}>
-      <header>
-        <h2>{title}</h2>
-        <span className="st-count">{n}</span>
+      <header className="rt-colh">
+        <KindTabs v={v} side={i === 0 ? 'src' : 'dst'} />
       </header>
       <div className="rt-wrap">
         <div ref={lists[i]} className="rt-list">
@@ -704,7 +699,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
   const tipLink = shown && !shown.reader ? m.g.links.find((l) => l.to === shown.to) : shown ? m.readers.find((r) => `${r.from}>${r.to}` === shown.key) : undefined;
   return (
     <div ref={board} className={cls('rt-board rt-fill', band && 'band')}>
-      {col(0, t('Sources'), nSrc, <SrcList v={v} />)}
+      {col(0, <SrcList v={v} />)}
       {band ? (
         <section ref={mid} className="st-card rt-col rt-plg band" style={{ gridColumn: 3 }}>
           <header>
@@ -713,7 +708,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
           <div className="rt-wrap">
             <div ref={lists[1]} className="rt-list">
               {m.plugins.map((p) => (
-                <button key={p.id} type="button" ref={v.reg(`b:${p.plugin}`)} data-card className={cls('rt-bandico', dimmed(v, null, p.id, p.label) && 'rt-dim')} data-tip={p.label} onClick={() => setBand(false)}>
+                <button key={p.id} type="button" ref={v.reg(`b:${p.plugin}`)} data-card className={cls('rt-bandico', dimmed(v, null, p.id) && 'rt-dim')} data-tip={p.label} onClick={() => setBand(false)}>
                   <PluginIcon icon={p.icon} size={22} />
                 </button>
               ))}
@@ -725,7 +720,6 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
         <section ref={mid} className="st-card rt-col rt-plg" style={{ gridColumn: 3 }}>
           <header>
             <h2>{t('Plugins')}</h2>
-            <span className="st-count">{nPlugs}</span>
             <span className="rt-grow" />
             <IconButton ghost tip={t('Collapse')} icon={<ChevronsRightLeft size={15} />} onClick={() => setBand(true)} />
           </header>
@@ -737,7 +731,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
           </div>
         </section>
       )}
-      {col(2, t('Destinations'), nDst, <DstList v={v} />)}
+      {col(2, <DstList v={v} />)}
       <svg className="rt-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} preserveAspectRatio="none">
         {geo.links.map((l) => (
           <g key={l.key} className={`rt-lk ${l.c}`} data-to={l.to}>
@@ -786,137 +780,203 @@ function useReg(map: React.MutableRefObject<Map<string, HTMLElement>>, changed: 
   };
 }
 
-// ---------- La grille : Sources en colonnes, Destinations en lignes ----------
+// ---------- Les types, en tête de chaque colonne ----------
 
-function GridView({ v, gclosed, gtoggle }: { v: View; gclosed: Set<string>; gtoggle: (k: string) => void }) {
+const sideKinds = (v: View, side: 'src' | 'dst') => (side === 'src' ? kindsOf(v.m.sources, SRC_KINDS) : kindsOf(v.m.dests, DST_KINDS));
+
+/** En tête d'une colonne : son nom, puis ses types (seulement ceux qui sont là), en onglets à
+ * liseré ; le nom est l'onglet « tous ». Un seul type : le nom seul. */
+function KindTabs({ v, side }: { v: View; side: 'src' | 'dst' }) {
+  const kinds = sideKinds(v, side);
+  const title = side === 'src' ? t('Sources') : t('Destinations');
+  if (kinds.length < 2) return <h2>{title}</h2>;
+  return (
+    <Tabs
+      className="rt-kinds"
+      label={title}
+      value={side === 'src' ? v.srcType : v.dstType}
+      onChange={(k) => v.setType(side, k)}
+      items={[{ id: 'all', label: title }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
+    />
+  );
+}
+
+// ---------- La matrice : Sources en colonnes, Destinations en lignes ----------
+// Comme une grille de régie (X-Y) : une ligne par destination, qui reçoit une source (un point au
+// plus par ligne, lu à plat) ; une colonne par source, qui peut aller vers plusieurs. Les noms des
+// colonnes sont à la verticale, jamais coupés : la hauteur de l'en-tête suit le plus long. Au
+// survol, la ligne au-dessus dit « Source → Destination · reçoit … ». Les types se choisissent en
+// bas de la carte, côté Sources puis côté Destinations.
+
+type MxGroup = { key: string; label: string; plug?: PluginNode; ports: string[] };
+
+/** Les types d'un côté de la matrice, en onglets à liseré (seulement ceux qui sont là). */
+function MxKinds({ v, side }: { v: View; side: 'src' | 'dst' }) {
+  const kinds = sideKinds(v, side);
+  if (kinds.length < 2) return null;
+  const title = side === 'src' ? t('Sources') : t('Destinations');
+  return (
+    <div className="rt-fg">
+      <span className="rt-fglbl">{title}</span>
+      <Tabs
+        pos="bottom"
+        label={title}
+        value={side === 'src' ? v.srcType : v.dstType}
+        onChange={(k) => v.setType(side, k)}
+        items={[{ id: 'all', label: tc('fem', 'All') }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
+      />
+    </div>
+  );
+}
+
+function GridView({ v }: { v: View }) {
   const { m } = v;
-  const [hc, setHc] = useState(-1);
-  type G = { key: string; label: string; plug?: PluginNode; ports: string[] };
-  const srcKinds = [...SRC_KINDS, ...new Set(m.sources.map((s) => s.kind).filter((k) => !(SRC_KINDS as readonly string[]).includes(k)))];
-  const colGroups: G[] = [
-    ...srcKinds.map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k] ?? k, ports: m.sources.filter((s) => s.kind === k && showSrc(v, s)).map((s) => s.id) })),
-    ...m.plugins.map((p) => ({ key: `O:${p.plugin}`, label: p.label, plug: p, ports: p.outputs.map((x) => x.port).filter((x) => showPort(v, p, x)) })),
+  const [hov, setHov] = useState<{ r: string; c: number } | null>(null);
+  const [tall, setTall] = useState(0);
+  const heads = useRef<HTMLTableRowElement>(null);
+  const colGroups: MxGroup[] = [
+    ...kindsOf(m.sources, SRC_KINDS).map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k] ?? k, ports: m.sources.filter((s) => s.kind === k && showSrc(v, s)).map((s) => s.id) })),
+    ...(v.srcType === 'all' ? m.plugins.map((p) => ({ key: `O:${p.plugin}`, label: p.label, plug: p, ports: p.outputs.map((x) => x.port).filter((x) => showPort(v, p, x)) })) : []),
   ].filter((g) => g.ports.length);
-  const rowGroups: G[] = [
-    ...DST_KINDS.map((k) => ({ key: `D:${k}`, label: KIND_LABEL[k], ports: m.dests.filter((d) => d.kind === k && showDst(v, d)).map((d) => d.id) })),
-    ...m.plugins.map((p) => ({ key: `I:${p.plugin}`, label: p.label, plug: p, ports: p.inputs.map((x) => x.port).filter((x) => showPort(v, p, x)) })),
+  const rowGroups: MxGroup[] = [
+    ...kindsOf(m.dests, DST_KINDS).map((k) => ({ key: `D:${k}`, label: KIND_LABEL[k] ?? k, ports: m.dests.filter((d) => d.kind === k && showDst(v, d)).map((d) => d.id) })),
+    ...(v.dstType === 'all' ? m.plugins.map((p) => ({ key: `I:${p.plugin}`, label: p.label, plug: p, ports: p.inputs.map((x) => x.port).filter((x) => showPort(v, p, x)) })) : []),
   ].filter((g) => g.ports.length);
-  type C = { port?: string; group: G; first: boolean };
-  const cols: C[] = colGroups.flatMap((g): C[] => (gclosed.has(`c:${g.key}`) ? [{ group: g, first: true }] : g.ports.map((p, i) => ({ port: p, group: g, first: i === 0 }))));
-  const q = v.q.trim().toLowerCase();
-  const gLabel = (g: G) => (
+  const cols = colGroups.flatMap((g) => g.ports.map((port, i) => ({ port, group: g, first: i === 0 })));
+  const names = cols.map((c) => m.ix.get(c.port)?.name ?? c.port);
+  const nameKey = names.join('\n');
+  // Les noms à la verticale, entiers : l'en-tête a la hauteur du plus long.
+  useLayoutEffect(() => {
+    const spans = heads.current?.querySelectorAll<HTMLElement>('th.v > span') ?? [];
+    let h = 0;
+    spans.forEach((x) => (h = Math.max(h, x.offsetHeight)));
+    setTall(Math.ceil(h));
+  }, [nameKey]);
+  const gLabel = (g: MxGroup) => (
     <>
-      {g.plug && <PluginIcon icon={g.plug.icon} size={14} />}
-      {g.label}
+      {g.plug && <PluginIcon icon={g.plug.icon} size={13} />}
+      <span>{g.label}</span>
     </>
   );
-  const click = (e: React.MouseEvent) => {
+  const at = (e: React.MouseEvent) => {
     const td = (e.target as HTMLElement).closest('td');
-    if (!td || td.classList.contains('x') || !td.dataset.r) return;
-    const r = td.dataset.r;
-    const col = cols[Number(td.dataset.c)];
-    if (!col) return;
-    if (!col.port) return gtoggle(`c:${col.group.key}`);
-    if (m.routes[r] === col.port) void m.cut(r);
-    else void m.link(r, col.port);
+    const r = (td?.parentElement as HTMLElement | null)?.dataset.r;
+    const c = Number(td?.dataset.c ?? -1);
+    return r && c >= 0 && cols[c] ? { r, c, x: td!.classList.contains('x') } : null;
   };
-  // Le corps ne se refait pas au survol (la colonne éclairée passe par une feuille de style).
+  // Un clic : relier ; sur le lien en place, le couper ; à la place d'un autre, le remplacer
+  // (demandés d'abord). Immédiat, « Annuler » ensuite.
+  const click = async (e: React.MouseEvent) => {
+    const h = at(e);
+    if (!h || h.x) return;
+    const port = cols[h.c].port;
+    if (m.routes[h.r] !== port) return void m.link(h.r, port);
+    const ok = await confirmDialog({
+      title: t('Cut {dest}?', { dest: m.full(h.r) }),
+      message: t('{dest} will no longer receive {source}.', { dest: m.full(h.r), source: m.full(port) }),
+      confirm: t('Cut it'),
+      cancel: t('Cancel'),
+    });
+    if (ok) void m.cut(h.r);
+  };
+  const over = (e: React.MouseEvent) => {
+    const h = at(e);
+    if (h?.r !== hov?.r || h?.c !== hov?.c) setHov(h ? { r: h.r, c: h.c } : null);
+  };
+  // Le corps ne se refait pas au survol (la ligne et la colonne éclairées passent par une feuille
+  // de style).
   const body = useMemo(
     () =>
-      rowGroups.map((g) => {
-        const closed = gclosed.has(`r:${g.key}`);
-        return [
-          <tr key={g.key} className="g">
-            <th>
-              <button type="button" onClick={() => gtoggle(`r:${g.key}`)}>
-                {closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                {gLabel(g)}
-                <span className="st-count">{g.ports.length}</span>
-              </button>
-            </th>
-            <td colSpan={cols.length} />
-          </tr>,
-          ...(closed
-            ? []
-            : g.ports.map((r) => {
-                const R = m.ix.get(r)!;
-                const f = m.routes[r];
-                const n = m.nodes.get(r);
+      rowGroups.map((g) => [
+        <tr key={g.key} className="g">
+          <th>{gLabel(g)}</th>
+          <td colSpan={cols.length} />
+        </tr>,
+        ...g.ports.map((r) => {
+          const R = m.ix.get(r)!;
+          const f = m.routes[r];
+          const n = m.nodes.get(r);
+          const st = m.linkSt(r);
+          return (
+            <tr key={r} data-r={r}>
+              <th data-tip={R.full !== R.name ? R.full : undefined}>
+                <div className="rt-rh">
+                  {n && n.type !== 'plugin' && <Dot st={n.state} cause={n.cause} />}
+                  <span>{R.name}</span>
+                </div>
+              </th>
+              {cols.map((c, i) => {
+                const x = !fits(m.ix, c.port, r);
                 return (
-                  <tr key={r} className={cls(q && !matches(q, R.full) && 'rt-dim')}>
-                    <th data-tip={R.full}>
-                      <span>{R.name}</span>
-                      {n && n.type !== 'plugin' && <Dot st={n.state} cause={n.cause} />}
-                    </th>
-                    {cols.map((c, i) => {
-                      const x = !!c.port && !fits(m.ix, c.port, r);
-                      const on = c.port ? f === c.port : !!f && c.group.ports.includes(f);
-                      const tip = x ? undefined : c.port ? `${m.full(c.port)} → ${R.full}` : on ? `${m.full(f)} → ${R.full}` : c.group.label;
-                      return (
-                        <td key={i} data-r={r} data-c={i} className={cls(c.first && 'first', x && 'x')} data-tip={tip}>
-                          {on && <i className={cls(!c.port && 'agg', linkClass(m.linkSt(r)))} />}
-                        </td>
-                      );
-                    })}
-                  </tr>
+                  <td key={c.port} data-c={i} className={cls(c.first && 'first', x && 'x')}>
+                    {f === c.port && <i className={linkClass(st)} />}
+                  </td>
                 );
-              })),
-        ];
-      }),
-    [m.routes, m.g, gclosed, v.q, v.type, v.state], // eslint-disable-line react-hooks/exhaustive-deps
+              })}
+            </tr>
+          );
+        }),
+      ]),
+    [m.routes, m.g, v.srcType, v.dstType, v.state], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const hc = hov ? cols[hov.c] : undefined;
+  const now = hov ? m.routes[hov.r] : undefined;
   return (
-    <div className="st-card rt-gridwrap rt-fill" onMouseLeave={() => setHc(-1)}>
-      {hc >= 0 && <style>{`.rt-grid td[data-c="${hc}"], .rt-grid th[data-c="${hc}"] { background-color: var(--surface-2); }`}</style>}
-      <table className="rt-grid" onClick={click} onMouseOver={(e) => setHc(Number((e.target as HTMLElement).closest('td')?.dataset.c ?? -1))}>
-        <thead>
-          <tr>
-            <th className="corner" rowSpan={3}>
-              <span className="rt-ax-s">
-                {t('Sources')} <ArrowRight size={12} />
+    <div className="st-card rt-mx rt-fill">
+      <div className="rt-mxhint">
+        {hov && hc ? (
+          <>
+            <b>{m.full(hc.port)}</b>
+            <ArrowRight size={13} />
+            <b>{m.full(hov.r)}</b>
+            {now && now !== hc.port && (
+              <span>
+                · {t('receives')} {m.full(now)}
               </span>
-              <span className="rt-ax-d">
-                {t('Destinations')} <ArrowDown size={12} />
-              </span>
-            </th>
-            <th className="axis" colSpan={Math.max(1, cols.length)}>
-              <span>{t('Sources')}</span>
-            </th>
-          </tr>
-          <tr>
-            {colGroups.map((g) => {
-              const closed = gclosed.has(`c:${g.key}`);
-              return (
-                <th key={g.key} className="g" colSpan={closed ? 1 : g.ports.length} data-tip={g.label}>
-                  {/* Le titre tient dans la largeur de ses colonnes (24 px chacune). */}
-                  <div className="gw" style={{ width: (closed ? 1 : g.ports.length) * 24 - 5 }}>
-                    {closed || g.ports.length < 3 ? (
-                      <button type="button" onClick={() => gtoggle(`c:${g.key}`)}>
-                        {g.plug ? <PluginIcon icon={g.plug.icon} size={14} /> : <span className="gl">{closed ? g.label.slice(0, 1) : g.label}</span>}
-                      </button>
-                    ) : (
-                      <button type="button" onClick={() => gtoggle(`c:${g.key}`)}>
-                        <ChevronDown size={12} />
-                        {g.plug && <PluginIcon icon={g.plug.icon} size={14} />}
-                        <span className="gl">{g.label}</span>
-                        <span className="st-count">{g.ports.length}</span>
-                      </button>
-                    )}
+            )}
+          </>
+        ) : null}
+      </div>
+      <div className="rt-mxscroll" onMouseLeave={() => setHov(null)}>
+        {hov && (
+          <style>{`.rt-grid td[data-c="${hov.c}"], .rt-grid tr[data-r="${CSS.escape(hov.r)}"] > td { background-color: var(--rt-cross); } .rt-grid th.v[data-c="${hov.c}"], .rt-grid tr[data-r="${CSS.escape(hov.r)}"] > th { background-color: var(--accent-soft); color: var(--text); } .rt-grid tr[data-r="${CSS.escape(hov.r)}"] > td[data-c="${hov.c}"]:not(.x) { background-color: var(--accent-soft); }`}</style>
+        )}
+        {!cols.length || !rowGroups.length ? null : (
+          <table className="rt-grid" style={{ ['--tall' as string]: `${tall}px` }} onClick={(e) => void click(e)} onMouseOver={over}>
+            <thead>
+              <tr>
+                <th className="corner" rowSpan={2}>
+                  <div>
+                    {t('Sources')} <ArrowRight size={11} />
+                    <br />
+                    {t('Destinations')} <ArrowDown size={11} />
                   </div>
                 </th>
-              );
-            })}
-          </tr>
-          <tr>
-            {cols.map((c, i) => (
-              <th key={c.port ?? c.group.key} data-c={i} className={cls('v', c.first && 'first', q && c.port && !matches(q, m.full(c.port)) && 'rt-dim')} data-tip={c.port ? m.full(c.port) : undefined}>
-                <span>{c.port ? m.full(c.port) : c.group.label}</span>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>{body}</tbody>
-      </table>
+                {colGroups.map((g) => (
+                  <th key={g.key} className="g" colSpan={g.ports.length} data-tip={g.label}>
+                    <div>{gLabel(g)}</div>
+                  </th>
+                ))}
+              </tr>
+              <tr ref={heads}>
+                {cols.map((c, i) => {
+                  const n = m.nodes.get(c.port);
+                  return (
+                    <th key={c.port} data-c={i} className={cls('v', c.first && 'first', n?.state === 'standby' && 'sb')}>
+                      <span>{names[i]}</span>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>{body}</tbody>
+          </table>
+        )}
+      </div>
+      <div className="rt-mxfoot">
+        <MxKinds v={v} side="src" />
+        <MxKinds v={v} side="dst" />
+      </div>
     </div>
   );
 }
@@ -925,9 +985,12 @@ function GridView({ v, gclosed, gtoggle }: { v: View; gclosed: Set<string>; gtog
 
 function PhoneView({ v, col }: { v: View; col: number }) {
   const body = col === 0 ? <SrcList v={v} /> : col === 1 ? <PlugCards v={v} /> : <DstList v={v} />;
+  const side = col === 0 ? 'src' : 'dst';
+  const tabs = col !== 1 && sideKinds(v, side).length > 1 ? <KindTabs v={v} side={side} /> : null;
   return (
     <div className="rt-phone rt-fill">
       <section className={cls('st-card rt-col', col === 0 ? 'rt-src' : col === 1 ? 'rt-plg' : 'rt-dst')}>
+        {tabs && <header className="rt-colh">{tabs}</header>}
         <div className="rt-wrap">
           <div className="rt-list">{body}</div>
         </div>
@@ -957,14 +1020,15 @@ export function RoutingPage() {
   const m = useModel();
   const phone = useNarrow(600);
   const [mode, setMode] = useRememberedTab<'links' | 'grid'>('routage', 'links', ['links', 'grid']);
-  const grid = mode === 'grid' && !phone;
-  const [q, setQ] = useState('');
-  const [type, setType] = useState('all');
+  const grid = mode === 'grid';
+  const [srcPick, setSrcPick] = useRememberedTab<string>('routage.sources', 'all');
+  const [dstPick, setDstPick] = useRememberedTab<string>('routage.destinations', 'all');
+  const srcType = kindOr(srcPick, kindsOf(m.sources, SRC_KINDS));
+  const dstType = kindOr(dstPick, kindsOf(m.dests, DST_KINDS));
   const [state, setState] = useRememberedTab<StateFilter>('routage.etat', 'all', ['all', 'linked', 'idle', 'fault']);
   const [focus, setFocus] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [closed, setClosed] = useState<Set<string>>(() => readSet('routage.replies'));
-  const [gclosed, setGclosed] = useState<Set<string>>(() => readSet('routage.grille'));
   const [band, setBandState] = useState(() => recall('routage.bande', '') === '1');
   const [phoneCol, setPhoneCol] = useState(0);
   const [peek, setPeek] = useState<Record<string, boolean>>({});
@@ -980,12 +1044,6 @@ export function RoutingPage() {
     setClosed((s) => {
       const n = toggled(s, g);
       remember('routage.replies', [...n].join('|'));
-      return n;
-    });
-  const gtoggle = (g: string) =>
-    setGclosed((s) => {
-      const n = toggled(s, g);
-      remember('routage.grille', [...n].join('|'));
       return n;
     });
   const disarm = () => setArmed(null);
@@ -1004,7 +1062,8 @@ export function RoutingPage() {
     if (location.hash) history.replaceState(null, '', location.pathname);
     if (!P) return;
     setMode('links');
-    setType('all');
+    setSrcPick('all');
+    setDstPick('all');
     setState('all');
     setClosed((s) => new Set([...s].filter((g) => g !== P.group)));
     setPhoneCol(P.col);
@@ -1032,34 +1091,11 @@ export function RoutingPage() {
     };
   }, [armed]);
 
-  // La recherche : chaque colonne va à son premier résultat.
-  useEffect(() => {
-    if (!q.trim()) return;
-    requestAnimationFrame(() =>
-      document.querySelectorAll<HTMLElement>('.rt-list').forEach((l) => {
-        const h = l.querySelector<HTMLElement>('.rt-hit');
-        if (!h) return;
-        const r = h.getBoundingClientRect();
-        const lr = l.getBoundingClientRect();
-        if (r.top < lr.top || r.bottom > lr.bottom) l.scrollBy({ top: r.top - lr.top - 40 });
-      }),
-    );
-  }, [q]);
-  const firstHit = () => {
-    const w = q.trim().toLowerCase();
-    if (!w) return null;
-    return (
-      m.sources.find((x) => matches(w, x.label, x.name))?.id ??
-      m.plugins.find((x) => matches(w, x.label, ...x.inputs.map((i) => i.name), ...x.outputs.map((o) => o.name)))?.id ??
-      m.dests.find((x) => matches(w, x.label))?.id ??
-      null
-    );
-  };
-
   const v: View = {
     m,
-    q,
-    type,
+    setType: (side, k) => (side === 'src' ? setSrcPick(k) : setDstPick(k)),
+    srcType,
+    dstType,
     state,
     focus,
     setFocus,
@@ -1116,7 +1152,6 @@ export function RoutingPage() {
     reg: () => () => undefined,
   };
 
-  const kinds = [...new Set([...m.sources.map((s) => s.kind), ...m.dests.map((d) => d.kind)])].sort((a, b) => order(a) - order(b));
   const count = (f: StateFilter) => {
     const w: View = { ...v, state: f };
     return m.sources.filter((s) => showSrc(w, s)).length + m.dests.filter((d) => showDst(w, d)).length;
@@ -1132,45 +1167,35 @@ export function RoutingPage() {
     <>
       <PageHero
         title={t('Routing')}
-        tabs={phone ? undefined : [{ id: 'links', label: t('Links') }, { id: 'grid', label: t('Grid') }]}
+        tabs={[
+          { id: 'links', label: t('Links') },
+          { id: 'grid', label: t('Matrix') },
+        ]}
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
         actions={<span className="wide">{<AddOutput />}</span>}
         narrow={<AddOutput narrow />}
       />
-      <div className="rt-bar">
-        <label className="st-search">
-          <Search size={14} />
-          <input
-            value={q}
-            placeholder={t('Search')}
-            aria-label={t('Search')}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') setFocus(firstHit());
-              if (e.key === 'Escape') setQ('');
-            }}
-          />
-          {q && <IconButton ghost tip={t('Clear')} icon={<X size={12} />} onClick={() => setQ('')} />}
-        </label>
-        <Dropdown value={type} options={[{ value: 'all', label: t('All types') }, ...kinds.map((k) => ({ value: k, label: KIND_LABEL[k] ?? k }))]} onChange={setType} />
-        {phone && <Dropdown value={state} options={STATES.map((s) => ({ value: s.id, label: s.id === 'all' ? t('All states') : s.label }))} onChange={(x) => setState(x as StateFilter)} />}
-        {armed && !grid && (
-          <button type="button" className="st-btn sm rt-chip" onClick={disarm}>
-            <Spline size={13} />
-            <span>{m.full(armed)}</span>
-            <X size={12} />
-          </button>
-        )}
-        {focusName && !grid && (
-          <button type="button" className="st-btn sm rt-chip" onClick={() => setFocus(null)}>
-            <span>{focusName}</span>
-            <X size={12} />
-          </button>
-        )}
-      </div>
-      {phone ? <PhoneView v={v} col={phoneCol} /> : grid ? <GridView v={v} gclosed={gclosed} gtoggle={gtoggle} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
-      {phone ? (
+      {(phone || (!grid && (armed || focusName))) && (
+        <div className="rt-bar">
+          {phone && <Dropdown value={state} options={STATES.map((s) => ({ value: s.id, label: s.id === 'all' ? t('All states') : s.label }))} onChange={(x) => setState(x as StateFilter)} />}
+          {armed && !grid && (
+            <button type="button" className="st-btn sm rt-chip" onClick={disarm}>
+              <Spline size={13} />
+              <span>{m.full(armed)}</span>
+              <X size={12} />
+            </button>
+          )}
+          {focusName && !grid && (
+            <button type="button" className="st-btn sm rt-chip" onClick={() => setFocus(null)}>
+              <span>{focusName}</span>
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      )}
+      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
+      {phone && !grid ? (
         <Tabs
           pos="bottom"
           bar
@@ -1179,18 +1204,13 @@ export function RoutingPage() {
           onChange={(x) => setPhoneCol(Number(x))}
           items={[
             { id: '0', label: t('Sources'), count: m.sources.filter((s) => showSrc(v, s)).length },
-            { id: '1', label: t('Plugins'), count: type === 'all' ? m.plugins.length : 0 },
+            { id: '1', label: t('Plugins'), count: m.plugins.length },
             { id: '2', label: t('Destinations'), count: m.dests.filter((d) => showDst(v, d)).length },
           ]}
         />
-      ) : (
+      ) : phone ? null : (
         <Tabs pos="bottom" bar label={t('State')} value={state} onChange={setState} items={STATES.map((s) => ({ id: s.id, label: s.label, count: count(s.id) }))} />
       )}
     </>
   );
 }
-
-const order = (k: string) => {
-  const i = [...SRC_KINDS].indexOf(k as (typeof SRC_KINDS)[number]);
-  return i < 0 ? 99 : i;
-};

@@ -5,12 +5,10 @@
 .core-settings .st-page-inner:has(> .rt-fill) > .st-ltabs.bottom.bar { margin: 0 calc(-1 * var(--pad-x)); }
 .rt-fill { flex: 1; min-height: 340px; }
 .rt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.rt-bar .st-search { width: 260px; }
 .rt-bar .st-dd-btn { width: 140px; flex: none; }
 .rt-bar .rt-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; }
 .rt-bar .rt-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
-  .rt-bar .st-search { width: 100%; }
   .rt-bar > :is(.st-dd, div):has(.st-dd-btn) { flex: 1; }
   .rt-bar .st-dd-btn { flex: 1; width: 100%; }
 }
@@ -27,6 +25,14 @@
 .rt-col > header { min-height: 42px; padding: 0 var(--sp-3); gap: var(--sp-2); }
 .rt-col > header h2 { flex: 0 1 auto; font-size: var(--fs-md); }
 .rt-col > header .rt-grow { flex: 1; }
+/* En tête de colonne : son nom et ses types (des onglets à liseré, en petit), à la ligne s'il le faut. */
+header.rt-colh { flex-wrap: wrap; align-items: stretch; row-gap: 0; column-gap: var(--sp-3); padding-top: 0; padding-bottom: 0; }
+header.rt-colh > h2 { display: flex; align-items: center; min-height: 41px; margin: 0; white-space: nowrap; }
+/* Les types : le nom de la colonne (tous), puis chaque type ; à la ligne plutôt que cachés. */
+.st-ltabs.rt-kinds { height: auto; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; overflow: visible; margin: 0 calc(-1 * var(--sp-2)); }
+.st-ltabs.rt-kinds > button { height: 41px; padding: 0 var(--sp-2); font-size: var(--fs-sm); }
+.st-ltabs.rt-kinds > button:first-child { font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text); }
+.st-ltabs.rt-kinds > button:first-child.on { color: var(--accent-strong); }
 .rt-wrap { position: relative; flex: 1; min-height: 0; }
 .rt-list { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-1) 0 10px; }
 
@@ -129,46 +135,53 @@
 .rt-phone .rt-row.po { flex-direction: row-reverse; justify-content: flex-start; padding: 2px 0 0 0; margin: 0 0 0 -7px; }
 .rt-phone .rt-row.po .rt-txt { align-items: flex-start; }
 
-/* ---------- La grille : Sources en colonnes, Destinations en lignes ---------- */
-.rt-gridwrap { overflow: auto; }
+/* ---------- La matrice : Sources en colonnes, Destinations en lignes ---------- */
+.rt-mx { display: flex; flex-direction: column; min-width: 0; overflow: hidden; --rt-cross: color-mix(in srgb, var(--accent) 7%, transparent); }
+/* Au survol : « Source → Destination · reçoit … », sur une ligne fixe au-dessus de la matrice. */
+.rt-mxhint { flex: none; display: flex; align-items: center; gap: var(--sp-2); height: 36px; padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: var(--fs-md); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; }
+.rt-mxhint b { color: var(--text); font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; }
+.rt-mxhint svg { flex: none; color: var(--text-3); }
+.rt-mxhint > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rt-mxscroll { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; --cw: 30px; --rh: 220px; }
+@media (max-width: 600px) { .rt-mxscroll { --rh: 130px; } }
+/* Les types, en bas de la carte : Sources puis Destinations. */
+.rt-mxfoot { flex: none; display: flex; flex-wrap: wrap; column-gap: var(--sp-6, 32px); padding: 0 6px; border-top: 1px solid var(--line); }
+.rt-mxfoot:empty { display: none; }
+.rt-fg { display: flex; align-items: stretch; min-width: 0; }
+.rt-fglbl { align-self: center; margin: 0 var(--sp-2) 0 var(--sp-2); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+.rt-fg > .st-ltabs { height: 36px; margin-top: -1px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.rt-fg > .st-ltabs > button { padding: 0 10px; font-size: var(--fs-sm); }
 table.rt-grid { border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); }
-.rt-grid th, .rt-grid td { padding: 0; background-clip: padding-box; }
-.rt-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--surface); }
-.rt-grid thead tr:nth-child(2) th { top: 26px; }
-.rt-grid thead tr:nth-child(3) th { top: 56px; }
-.rt-grid th.corner { left: 0; z-index: 3; min-width: 200px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.rt-ax-s, .rt-ax-d, .rt-grid th.axis > span { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-2); }
-.rt-ax-s { position: absolute; top: 7px; right: 10px; }
-.rt-ax-d { position: absolute; bottom: var(--sp-2); left: 10px; }
-.rt-grid th.axis { height: 26px; text-align: left; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.rt-grid th.axis > span { position: sticky; left: 210px; padding: 0 var(--sp-2); }
-.rt-grid th .fx-plug-ico { vertical-align: middle; flex: none; }
-.rt-grid th.g .gw { overflow: hidden; }
-.rt-grid th.g .gw > button { max-width: 100%; }
-.rt-grid th.g .gl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.rt-grid tbody th > span { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-.rt-grid tbody tr:not(.g) td:not(.x):not(:has(i)):hover::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: var(--r-full); box-shadow: inset 0 0 0 1.5px var(--text-3); vertical-align: middle; }
-.rt-grid th.g { height: 30px; padding: 0 var(--sp-half) 0 3px; text-align: left; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
-.rt-grid th.g button, .rt-grid tr.g th > button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--text-3); font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
-.rt-grid th.v { width: 24px; min-width: 24px; height: 116px; vertical-align: bottom; border-bottom: 1px solid var(--line); font-weight: var(--fw-medium); color: var(--text-2); }
+.rt-grid th, .rt-grid td { padding: 0; }
+/* Les en-têtes collants, en haut et à gauche. */
+.rt-grid th.corner { position: sticky; left: 0; top: 0; z-index: 4; width: var(--rh); min-width: var(--rh); max-width: var(--rh); background: var(--surface); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); vertical-align: bottom; text-align: left; }
+.rt-grid th.corner > div { padding: var(--sp-2) 12px; color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-medium); line-height: 1.6; }
+.rt-grid th.corner svg { vertical-align: -1px; }
+.rt-grid th.g { position: sticky; top: 0; z-index: 3; height: 24px; padding: 0 var(--sp-2); background: var(--surface-2); text-align: left; white-space: nowrap; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.rt-grid th.g > div, .rt-grid tr.g th { display: flex; align-items: center; gap: 5px; color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.rt-grid th.g > div > span, .rt-grid tr.g th > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rt-grid th.v { position: sticky; top: 24px; z-index: 3; width: var(--cw); min-width: var(--cw); max-width: var(--cw); height: calc(var(--tall) + 12px); background: var(--surface); vertical-align: bottom; border-bottom: 1px solid var(--line); font-weight: var(--fw-medium); color: var(--text-2); }
 .rt-grid th.v.first { border-left: 1px solid var(--line); }
-.rt-grid th.v > span { display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg); max-height: 108px; padding: var(--sp-1) 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rt-grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--surface); height: 24px; min-width: 190px; max-width: 230px; padding: 0 10px; text-align: left; font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
-.rt-grid tbody th .st-dot { margin-left: 6px; vertical-align: middle; }
-.rt-grid tr.g th { height: 30px; border-bottom: 1px solid var(--line); }
-.rt-grid tr.g td { border-bottom: 1px solid var(--line); }
-.rt-grid td { width: 24px; height: 24px; text-align: center; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); cursor: pointer; }
+.rt-grid th.v > span { display: block; margin: 0 auto 6px; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; line-height: var(--cw); }
+.rt-grid th.v.sb > span { opacity: 0.55; }
+/* Les lignes : l'état et le nom (collés à gauche), puis une case par source. */
+.rt-grid tbody th { position: sticky; left: 0; z-index: 2; width: var(--rh); min-width: var(--rh); max-width: var(--rh); height: var(--cw); padding: 0 12px; box-sizing: border-box; background: var(--surface); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; font-weight: var(--fw-medium); white-space: nowrap; }
+.rt-rh { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.rt-rh > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rt-rh .st-dot { flex: none; }
+.rt-grid tr.g th { height: 24px; background: var(--surface-2); }
+.rt-grid tr.g td { height: 24px; background: var(--surface-2); border-bottom: 1px solid var(--line); cursor: default; }
+.rt-grid td { width: var(--cw); min-width: var(--cw); height: var(--cw); text-align: center; vertical-align: middle; border-bottom: 1px solid var(--line); cursor: pointer; }
 .rt-grid td.first { border-left: 1px solid var(--line); }
-.rt-grid td.x { cursor: default; background: repeating-linear-gradient(45deg, transparent 0 4px, var(--surface-2) 4px 5px); }
-/* La ligne et la colonne sous la souris s'éclairent. */
-.rt-grid tbody tr:not(.g):hover > * { background-color: var(--surface-2); }
-.rt-grid tbody tr:not(.g) > td:hover { background-color: var(--surface-3); }
-.rt-grid td i { display: inline-block; width: 9px; height: 9px; border-radius: var(--r-full); background: var(--text); vertical-align: middle; }
-.rt-grid td i.agg { width: 7px; height: 7px; background: var(--text-3); }
+/* Impossible (types incompatibles) : hachurée. */
+.rt-grid td.x { cursor: not-allowed; background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--surface-3) 5px 6px); }
+/* La case visée montre où le point irait. */
+.rt-grid tbody tr:not(.g) > td:not(.x):not(:has(i)):hover::before { content: ''; display: inline-block; width: 12px; height: 12px; box-sizing: border-box; border-radius: var(--r-full); border: 2px solid var(--accent); vertical-align: middle; }
+/* Un lien : un point plein de 12 px, de la couleur de son état ; la préchauffe : un anneau pointillé. */
+.rt-grid td i { display: inline-block; width: 12px; height: 12px; box-sizing: border-box; border-radius: var(--r-full); background: var(--text-3); vertical-align: middle; }
 .rt-grid td i.ok { background: var(--ok); }
 .rt-grid td i.bad { background: var(--err); }
-.rt-grid td i.off { background: var(--text-3); }
-.rt-grid td i.pre { background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); animation: rt-pulse 0.8s ease-in-out infinite alternate; }
+.rt-grid td i.pre { background: none; border: 2px dashed var(--accent); }
 
 /* Les messages (« Annuler ») au-dessus de la barre du bas. */
 body:has(.rt-fill) .st-toasts { bottom: calc(var(--h-tabs) + var(--sp-3)); }

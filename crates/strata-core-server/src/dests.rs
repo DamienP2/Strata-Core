@@ -230,9 +230,12 @@ pub enum Feed {
     None,
 }
 
-/// Une source du serveur acceptable (`pattern/<id>`, `sdi/<carte>/<n>`…).
+/// Une source du serveur acceptable (`pattern/<id>`, `sdi/<carte>/<n>`…) ; une source NDI garde
+/// son nom NDI (`ndi-in/MACHINE (Caméra 1)` : espaces, parenthèses, accents).
 fn valid_source(x: &str) -> bool {
-    !x.is_empty() && x.len() <= 200 && x.chars().all(|c| c.is_ascii_alphanumeric() || "-_/:.".contains(c))
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_/:.".contains(c);
+    let ndi = x.strip_prefix("ndi-in/").is_some_and(|n| !n.trim().is_empty() && !n.chars().any(char::is_control));
+    !x.is_empty() && x.len() <= 200 && (ndi || x.chars().all(plain))
 }
 
 /// Change ce qui alimente une destination. Refusé quand son plugin s'en sert.
@@ -1035,6 +1038,13 @@ mod tests {
     use super::*;
     use crate::hardware::{ndi_out::NdiOutput, Card, Connector, Flow};
     use crate::streams::OutputCfg;
+
+    #[test]
+    fn an_ndi_source_keeps_its_name() {
+        assert!(valid_source("pattern/bars") && valid_source("aes67/239.69.1.1:5004") && valid_source("2110/cam1-v"));
+        assert!(valid_source("ndi-in/STUDIO-PC (Caméra 1)"), "spaces, brackets, accents");
+        assert!(!valid_source("ndi-in/ ") && !valid_source("ndi-in/a\nb") && !valid_source("sdi/c0 1") && !valid_source(""));
+    }
 
     #[test]
     fn reservations_move_onto_the_destinations() {

@@ -160,7 +160,8 @@ fn dest_kind(d: &Dest) -> &'static str {
 }
 
 /// Ce qu'une destination envoie pour envoyer cette source (aucun : elle ne va pas vers une
-/// destination, NDI ou AES67).
+/// destination). Une source NDI ou AES67 y va comme les autres : le Core la reçoit dès qu'elle
+/// est reliée et l'écrit en MXL, la destination la lit (`flows::touch`, la règle).
 fn feed_of(src: &Source) -> Option<String> {
     match src.way {
         "app" => src.video.clone(),
@@ -209,6 +210,19 @@ pub struct PluginInfo {
     pub running: bool,
     /// Ses canaux de sortie (id, nom, plusieurs sorties) ; `None` : il n'a pas de `[outputs]`.
     pub channels: Option<Vec<(String, String, bool)>>,
+    /// Les types de destinations qu'il alimente lui-même (`[outputs]` : vide, tous) ; `audio` : du
+    /// son seulement.
+    pub kinds: Vec<String>,
+    pub audio: bool,
+}
+
+/// Le flux qu'écrit le canal d'un plugin, pour l'envoyer aussi vers une destination qu'il
+/// n'alimente pas lui-même (la sortie NDI d'un plugin vers une sortie SDI) : celui d'une des
+/// destinations du canal (d'abord une qui n'est pas ST 2110 : son son suit `<flux>/audio`).
+pub fn mirror_of(all: &[Dest], plugin: &str, channel: &str) -> Option<String> {
+    let mine = || all.iter().filter(|d| d.plugin == plugin && d.channel == channel);
+    let d = mine().find(|d| d.kind != "2110").or_else(|| mine().find(|d| !d.audio_only))?;
+    Some(if d.source.is_empty() { d.own.clone() } else { d.source.clone() }).filter(|x| !x.is_empty())
 }
 
 /// Ce qu'il faut pour dessiner le graphe, déjà lu.
@@ -250,7 +264,7 @@ pub fn build(w: &World) -> Value {
         nodes.push(json!({
             "id": port, "type": "source", "key": src.key, "kind": source_kind(src), "label": src.label, "name": src.name,
             "logo": src.logo, "state": st, "cause": cause, "keepActive": keep_active(&w.rule, src), "always": always(d),
-            "nmos": w.nmos.contains(&src.key), "preview": w.previews.get(&src.key), "feed": feed_of(src),
+            "nmos": w.nmos.contains(&src.key), "preview": w.previews.get(&src.key), "feed": feed_of(src), "audioOnly": src.video.is_none(),
         }));
     }
     let mut plug_st: HashMap<String, St> = HashMap::new();
@@ -278,9 +292,12 @@ pub fn build(w: &World) -> Value {
                     ch.push((d.channel.clone(), if d.channel.is_empty() { p.name.clone() } else { d.channel.clone() }, true));
                 }
             }
-            outputs.extend(
-                ch.iter().map(|(id, name, many)| json!({ "port": format!("o:{}/ch:{id}", p.id), "kind": "channel", "id": id, "name": name, "many": many })),
-            );
+            outputs.extend(ch.iter().map(|(id, name, many)| {
+                json!({
+                    "port": format!("o:{}/ch:{id}", p.id), "kind": "channel", "id": id, "name": name, "many": many,
+                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &p.id, id),
+                })
+            }));
         }
         for src in w.sources.iter().filter(|x| writer_of(x, &w.plugins).as_deref() == Some(p.id.as_str())) {
             let name = src.label.split_once(" · ").map_or(src.label.as_str(), |x| x.1);
@@ -356,7 +373,8 @@ fn plugins_of(s: &AppState) -> Vec<PluginInfo> {
                 crate::dests::PluginChannels::Listed(l) => l.into_iter().map(|c| (c.id, c.name, c.many)).collect(),
                 _ => Vec::new(),
             });
-            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), running, channels }
+            let (kinds, audio) = a.manifest.outputs.as_ref().map_or((Vec::new(), false), |o| (o.kinds.clone(), o.audio));
+            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), running, channels, kinds, audio }
         })
         .collect()
 }
@@ -487,6 +505,12 @@ fn current_from(s: &AppState, who: &Who, to: &str) -> Result<String, (StatusCode
     Err(bad("this port does not take a link"))
 }
 
+/// Une source va-t-elle vers cette destination ? Sans image (son seul, AES67) : seulement vers une
+/// destination sans image (un flux ST 2110 son seul).
+pub fn fits_dest(src: &Source, d: &Dest) -> bool {
+    src.video.is_some() || d.audio_only
+}
+
 /// La clé de source d'un port qui envoie (`s:<clé>`, `o:<plugin>/src:<clé>`).
 fn key_of(from: &str) -> Option<&str> {
     from.strip_prefix("s:").or_else(|| from.strip_prefix("o:").and_then(|x| x.split_once("/src:")).map(|x| x.1))
@@ -500,24 +524,54 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<String, (StatusCode, Stri
     }
     if let Some(id) = b.to.strip_prefix("d:") {
         let held = crate::dests::plugin_of(s, id).filter(|p| s.apps.get(p).is_some());
-        if let Some((p, ch)) = b.from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
-            // Donnée au canal d'un plugin (avec ses autres sorties).
-            let mut outs: Vec<String> = crate::dests::all(s).into_iter().filter(|d| d.plugin == p && d.channel == ch).map(|d| d.id).collect();
-            outs.push(id.to_string());
-            crate::dests::give_to_channel(s, p, ch, outs, b.force)?;
-            crate::appconf::notify(s, p);
-        } else {
-            let feed = if b.from.is_empty() {
-                Feed::None
+        let all = crate::dests::all(s);
+        let d = all.iter().find(|d| d.id == id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
+        let mut woken = None;
+        let feed = if let Some((p, ch)) = b.from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
+            // Donnée au canal d'un plugin (avec ses autres sorties) ; une destination qu'il
+            // n'alimente pas lui-même (ou un canal à une seule sortie) reçoit le flux du canal.
+            let mirror = mirror_of(&all, p, ch);
+            let direct = s.apps.get(p).is_some_and(|a| crate::dests::fits(&a.manifest, d));
+            let given = if direct {
+                let mut outs: Vec<String> = all.iter().filter(|d| d.plugin == p && d.channel == ch).map(|d| d.id.clone()).collect();
+                outs.push(id.to_string());
+                match crate::dests::give_to_channel(s, p, ch, outs, b.force) {
+                    Ok(()) => true,
+                    Err(e) if e.0 == StatusCode::BAD_REQUEST && mirror.is_some() => false,
+                    Err(e) => return Err(e),
+                }
             } else {
-                let key = key_of(&b.from).ok_or_else(|| bad("this port does not send"))?;
-                let src = crate::sources::recent(s).iter().find(|x| x.key == key).cloned().ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
-                Feed::Source(feed_of(&src).ok_or_else(|| bad(format!("{} cannot go to a destination", src.label)))?)
+                false
             };
+            if given {
+                crate::appconf::notify(s, p);
+                None
+            } else {
+                let name = s.apps.get(p).map_or(p.to_string(), |a| a.manifest.name);
+                Some(Feed::Source(mirror.ok_or_else(|| bad(format!("{name} cannot feed {}", d.name)))?))
+            }
+        } else if b.from.is_empty() {
+            Some(Feed::None)
+        } else {
+            let key = key_of(&b.from).ok_or_else(|| bad("this port does not send"))?;
+            let src = crate::sources::recent(s).iter().find(|x| x.key == key).cloned().ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
+            let feed = feed_of(&src).ok_or_else(|| bad(format!("{} cannot go to a destination", src.label)))?;
+            if !fits_dest(&src, d) {
+                return Err(bad(format!("{} has no picture", src.label)));
+            }
+            woken = Some(src);
+            Some(Feed::Source(feed))
+        };
+        if let Some(feed) = feed {
             if !b.force {
                 crate::dests::refuse_if_taken(s, id)?;
             }
             crate::dests::set_feed_with(s, id, feed, b.force)?;
+        }
+        // Une source NDI ou AES67 en veille démarre tout de suite (la destination garde ce
+        // qu'elle envoyait jusqu'à sa première image : la préchauffe).
+        if let Some(src) = woken.filter(|x| crate::sources::discovered(&x.key)) {
+            super::touch(s, &src);
         }
         // Reprise à son plugin : il est prévenu.
         if let Some(p) = held {
@@ -718,7 +772,8 @@ mod tests {
         assert_eq!((node("s:2110in/cam1")["state"].as_str(), node("s:2110in/cam1")["cause"].as_str()), (Some("active"), Some("entrée de Graphics")));
         assert_eq!(node("s:pattern/bars")["state"], "warming");
         assert_eq!(node("s:pattern/bars")["feed"], "pattern/bars");
-        assert_eq!(node("s:ndi-in/GFX")["feed"], Value::Null, "NDI does not go to a destination");
+        assert_eq!(node("s:ndi-in/GFX")["feed"], "ndi-in/GFX", "NDI goes to a destination: the flow the Core writes for it");
+        assert_eq!(node("s:ndi-in/GFX")["audioOnly"], false);
         assert!(!g["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "s:mxl/abc"), "a known plugin's flow is one of its outputs");
         let mv = node("p:multiview");
         assert_eq!(mv["outputs"][0]["port"], "o:multiview/src:mxl/abc");
@@ -728,6 +783,68 @@ mod tests {
         assert_eq!((node("d:sdi:c0/1")["state"].as_str(), node("d:sdi:c0/1")["cause"].as_str()), (Some("standby"), Some("noir")));
         assert_eq!((node("d:fb")["state"].as_str(), node("d:fb")["kind"].as_str()), (Some("off"), Some("ip")));
         assert_eq!(node("d:ndi:mv")["state"], "warming");
+    }
+
+    fn aes67() -> Source {
+        let mut a = src("aes67/239.69.1.1:5004", "audio", "in", "");
+        a.video = None;
+        a.audio = vec!["aes67/239.69.1.1:5004/audio".into()];
+        a
+    }
+
+    #[test]
+    fn an_ndi_or_aes67_source_goes_straight_to_a_destination() {
+        let mut w = world();
+        let cam = src("ndi-in/STUDIO (CAM 2)", "ndi", "in", "ndi-in/STUDIO (CAM 2)");
+        w.sources.extend([cam.clone(), aes67()]);
+        w.dests.push(dest("sdi:c0/2", "sdi", "", "", "ndi-in/STUDIO (CAM 2)"));
+        w.dests.push(Dest { audio_only: true, ..dest("2110:snd", "2110", "", "", "aes67/239.69.1.1:5004") });
+        w.rule.map.insert(cam.key.clone(), Decision::Active(Why::Linked));
+        w.runs.insert(cam.key.clone(), "waiting");
+        w.dest_runs.insert("sdi:c0/2".into(), DestRun { sending: true, pending: Some("ndi-in/STUDIO (CAM 2)".into()), ..Default::default() });
+        let g = build(&w);
+        let node = |id: &str| find(&g, "nodes", |n| n["id"] == id).clone();
+        let link = |to: &str| find(&g, "links", |l| l["to"] == to).clone();
+        assert_eq!(node("s:ndi-in/STUDIO (CAM 2)")["feed"], "ndi-in/STUDIO (CAM 2)");
+        assert_eq!(
+            (node("s:aes67/239.69.1.1:5004")["feed"].as_str(), node("s:aes67/239.69.1.1:5004")["audioOnly"].as_bool()),
+            (Some("aes67/239.69.1.1:5004"), Some(true))
+        );
+        // Reliée : la source démarre, la sortie garde l'ancienne image jusqu'à la première.
+        assert_eq!((link("d:sdi:c0/2")["from"].as_str(), link("d:sdi:c0/2")["kind"].as_str()), (Some("s:ndi-in/STUDIO (CAM 2)"), Some("route")));
+        assert_eq!(link("d:sdi:c0/2")["state"], "warming");
+        assert_eq!(link("d:2110:snd")["from"], "s:aes67/239.69.1.1:5004");
+        // Le son seul ne va que vers une destination sans image.
+        let snd = Dest { audio_only: true, ..dest("2110:snd", "2110", "", "", "") };
+        assert!(fits_dest(&aes67(), &snd) && !fits_dest(&aes67(), &dest("sdi:c0/2", "sdi", "", "", "")));
+        assert!(fits_dest(&cam, &dest("ndi:x", "ndi", "", "", "")) && fits_dest(&cam, &snd));
+        // La règle : reliée à une destination, une source NDI est active ; sinon en veille.
+        let uses = super::super::rule::Uses { linked: [cam.key.clone()].into(), ..Default::default() };
+        assert_eq!(super::super::rule::decide(super::super::rule::Kind::Network, false, &cam.key, &uses), Decision::Active(Why::Linked));
+        assert_eq!(super::super::rule::decide(super::super::rule::Kind::Network, false, "ndi-in/OTHER", &uses), Decision::Standby);
+        assert_eq!(super::super::source_of("ndi-in/STUDIO (CAM 2)", &w.sources).map(|x| x.key.as_str()), Some("ndi-in/STUDIO (CAM 2)"));
+    }
+
+    #[test]
+    fn the_ndi_output_of_a_plugin_goes_to_another_destination() {
+        // Graphics tient une destination NDI par son canal PGM : son flux va aussi vers une sortie
+        // SDI qu'il n'alimente pas lui-même.
+        let mut ndi = dest("ndi:gfx", "ndi", "graphics", "pgm", "");
+        ndi.own = "ndi-out/gfx".into();
+        let all = vec![dest("2110:pgm", "2110", "graphics", "pgm", ""), ndi.clone(), dest("sdi:c0/1", "sdi", "", "", "ndi-out/gfx")];
+        assert_eq!(mirror_of(&all, "graphics", "pgm").as_deref(), Some("ndi-out/gfx"), "not the 2110 one: its sound is elsewhere");
+        assert_eq!(mirror_of(&all[..1], "graphics", "pgm").as_deref(), Some("own/2110:pgm"));
+        assert_eq!(mirror_of(&all, "graphics", "clean"), None, "a channel without a destination writes nothing");
+        assert_eq!(mirror_of(&[dest("ndi:a", "ndi", "graphics", "pgm", "pattern/bars")], "graphics", "pgm").as_deref(), Some("pattern/bars"));
+        // Le lien est montré depuis le canal du plugin.
+        assert_eq!(from_of_dest(&all[2], &all, &[], &[]), "o:graphics/ch:pgm");
+        let mut w = world();
+        w.dests = all;
+        w.plugins[0].kinds = vec!["ndi".into(), "2110".into()];
+        let g = build(&w);
+        let out = &find(&g, "nodes", |n| n["id"] == "p:graphics")["outputs"][0];
+        assert_eq!((out["feed"].as_str(), out["kinds"][0].as_str(), out["audio"].as_bool()), (Some("ndi-out/gfx"), Some("ndi"), Some(false)));
+        assert_eq!(find(&g, "links", |l| l["to"] == "d:sdi:c0/1")["from"], "o:graphics/ch:pgm");
     }
 
     #[test]

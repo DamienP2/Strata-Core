@@ -24,6 +24,8 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^(.+) cannot take (.+)$/, '{name} cannot take {source}', ['name', 'source']],
   [/^no such input: (.+)$/, 'no such input: {id}', ['id']],
   [/^(.+) cannot go to a destination$/, '{name} cannot go to a destination', ['name']],
+  [/^(.+) has no picture$/, '{name} has no picture', ['name']],
+  [/^(.+) cannot feed (.+)$/, '{app} cannot feed {dest}', ['app', 'dest']],
   [/^the plugin (.+) does not answer$/, '{app} does not answer', ['app']],
   // Installer une appli
   [/^no release of (.+) accepts the Core (.+) \(the latest, (.+), needs (.+)\)$/, 'No release of {repo} accepts the Core {core} (the latest, {version}, needs {range})', ['repo', 'core', 'version', 'range']],

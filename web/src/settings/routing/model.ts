@@ -22,6 +22,8 @@ export interface SourceNode {
   preview?: string | null;
   /** Ce qu'une destination envoie pour l'envoyer ; null : pas vers une destination. */
   feed: string | null;
+  /** Sans image (AES67, un flux ST 2110 son seul) : seulement vers une destination sans image. */
+  audioOnly?: boolean;
 }
 
 export interface PluginIn {
@@ -33,7 +35,11 @@ export interface PluginIn {
   locked: boolean;
 }
 
-export type PluginOut = { port: string; kind: 'channel'; id: string; name: string; many: boolean } | { port: string; kind: 'flow'; id: string; name: string; feed: string | null };
+/** Un canal : les types de destinations que le plugin alimente (vide : tous), `audio` (du son
+ * seulement), `feed` (le flux qu'il écrit déjà, pour une destination qu'il n'alimente pas). */
+export type PluginOut =
+  | { port: string; kind: 'channel'; id: string; name: string; many: boolean; kinds?: string[]; audio?: boolean; feed?: string | null }
+  | { port: string; kind: 'flow'; id: string; name: string; feed: string | null };
 
 export interface PluginNode {
   id: string;
@@ -102,9 +108,14 @@ export interface Port {
   kind?: string;
   /** Vers une destination : ce qu'elle enverrait (null : pas vers une destination). */
   feed?: string | null;
-  /** Un canal de sortie d'un plugin (vers les destinations seulement). */
+  /** Un canal de sortie d'un plugin (vers les destinations seulement) : les types qu'il alimente
+   * (vide : tous), du son seulement. */
   channel?: boolean;
   many?: boolean;
+  feeds?: string[];
+  audio?: boolean;
+  /** Sans image (une source son seul, une destination son seul). */
+  audioOnly?: boolean;
   /** Une entrée d'un plugin : ce qu'elle prend, s'il s'en sert, si elle ne change pas. */
   kinds?: string[];
   busy?: boolean;
@@ -116,13 +127,20 @@ export type Ix = Map<string, Port>;
 export function indexGraph(g: Graph): Ix {
   const ix: Ix = new Map();
   for (const n of g.nodes) {
-    if (n.type === 'source') ix.set(n.id, { id: n.id, emits: true, col: 0, name: n.label, full: n.label, group: `S:${n.kind}`, node: n.id, kind: n.kind, feed: n.feed });
-    else if (n.type === 'destination') ix.set(n.id, { id: n.id, emits: false, col: 2, name: n.label, full: n.label, group: `D:${n.kind}`, node: n.id, kind: n.kind });
+    if (n.type === 'source') ix.set(n.id, { id: n.id, emits: true, col: 0, name: n.label, full: n.label, group: `S:${n.kind}`, node: n.id, kind: n.kind, feed: n.feed, audioOnly: !!n.audioOnly });
+    else if (n.type === 'destination') ix.set(n.id, { id: n.id, emits: false, col: 2, name: n.label, full: n.label, group: `D:${n.kind}`, node: n.id, kind: n.kind, audioOnly: n.audioOnly });
     else {
       const base = { col: 1 as const, group: `P:${n.plugin}`, node: n.id, plugin: n.plugin };
       for (const i of n.inputs) ix.set(i.port, { ...base, id: i.port, emits: false, name: i.name, full: `${n.label} · ${i.name}`, kinds: i.kinds, busy: i.busy, locked: i.locked });
       for (const o of n.outputs)
-        ix.set(o.port, { ...base, id: o.port, emits: true, name: o.name, full: `${n.label} · ${o.name}`, ...(o.kind === 'channel' ? { channel: true, many: o.many } : { feed: o.feed }) });
+        ix.set(o.port, {
+          ...base,
+          id: o.port,
+          emits: true,
+          name: o.name,
+          full: `${n.label} · ${o.name}`,
+          ...(o.kind === 'channel' ? { channel: true, many: o.many, feeds: o.kinds ?? [], audio: !!o.audio, feed: o.feed ?? null } : { feed: o.feed }),
+        });
     }
   }
   return ix;
@@ -142,12 +160,36 @@ export function fits(ix: Ix, a: string, b: string): boolean {
   const [s, d] = A.emits ? [A, B] : [B, A];
   if (s.plugin && s.plugin === d.plugin) return false;
   if (d.locked) return false;
-  if (d.id.startsWith('d:')) return !!s.channel || !!s.feed;
+  if (d.id.startsWith('d:')) {
+    // Un canal : une destination que le plugin alimente, sinon le flux qu'il écrit déjà.
+    if (s.channel) return (feedsKind(s.feeds ?? [], d.kind ?? '') && (!s.audio || !!d.audioOnly)) || !!s.feed;
+    return !!s.feed && (!s.audioOnly || !!d.audioOnly);
+  }
   if (s.channel) return false;
   const k = (d.kinds ?? []).map((x) => x.trim().toLowerCase());
   if (k.length && !k.includes('audio') && k.includes('video') && s.kind === 'audio') return false;
   return true;
 }
+
+/** Le plugin alimente-t-il ce type de destination (`[outputs].kinds`, vide : tous) ? */
+function feedsKind(kinds: string[], kind: string): boolean {
+  const k = kinds.map((x) => x.trim().toLowerCase()).map((x) => (x === 'stream' ? 'ip' : x));
+  return !k.length || k.includes(kind);
+}
+
+/** Les plugins montrés : ceux qui tournent (un plugin arrêté, coupé ou absent n'est pas montré). */
+export function livePlugins(g: Graph): PluginNode[] {
+  return g.nodes.filter((n): n is PluginNode => n.type === 'plugin' && n.state !== 'off');
+}
+
+/** Les types présents, dans l'ordre (`order`), puis les autres. */
+export function kindsOf(list: { kind: string }[], order: readonly string[]): string[] {
+  const seen = new Set(list.map((x) => x.kind));
+  return [...order.filter((k) => seen.has(k)), ...[...seen].filter((k) => !order.includes(k)).sort()];
+}
+
+/** Le type choisi s'il est encore là, sinon tous. */
+export const kindOr = (kind: string, present: string[]) => (present.includes(kind) ? kind : 'all');
 
 /** Ce qui arrive à chaque port (destination ou entrée) : `to` → `from`. Sans les lectures. */
 export type Routes = Record<string, string>;

@@ -1,22 +1,30 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  chainOf, cutsOf, directPath, fits, indexGraph, lanesOf, legacyRouting, linkClass, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, type Graph,
+  DST_KINDS, SRC_KINDS, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, type Graph,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
   nodes: [
     { id: 's:2110in/cam1', type: 'source', key: '2110in/cam1', kind: '2110', label: 'CAM 1', name: 'CAM 1', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: '2110/cam1' },
-    { id: 's:ndi-in/GFX', type: 'source', key: 'ndi-in/GFX', kind: 'ndi', label: 'GFX', name: 'GFX', state: 'standby', cause: 'non reliée', keepActive: false, always: false, nmos: false, feed: null },
-    { id: 's:aes67/a', type: 'source', key: 'aes67/a', kind: 'audio', label: 'Son', name: 'Son', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: '2110/a' },
+    { id: 's:ndi-in/GFX', type: 'source', key: 'ndi-in/GFX', kind: 'ndi', label: 'GFX', name: 'GFX', state: 'standby', cause: 'non reliée', keepActive: false, always: false, nmos: false, feed: 'ndi-in/GFX' },
+    { id: 's:aes67/a', type: 'source', key: 'aes67/a', kind: 'audio', label: 'Son', name: 'Son', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: 'aes67/a', audioOnly: true },
+    { id: 's:mxl/z', type: 'source', key: 'mxl/z', kind: 'mxl', label: 'Z', name: 'Z', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: null },
     {
       id: 'p:gfx', type: 'plugin', plugin: 'gfx', label: 'Graphics', icon: 'layers', state: 'active', cause: '',
       inputs: [{ port: 'i:gfx/cam', id: 'cam', name: 'Caméra', kinds: ['video'], busy: false, locked: false }, { port: 'i:gfx/lock', id: 'lock', name: 'Fixe', kinds: [], busy: false, locked: true }],
-      outputs: [{ port: 'o:gfx/ch:pgm', kind: 'channel', id: 'pgm', name: 'PGM', many: false }, { port: 'o:gfx/src:mxl/x', kind: 'flow', id: 'mxl/x', name: 'Fill', feed: 'uuid:x' }],
+      outputs: [
+        { port: 'o:gfx/ch:pgm', kind: 'channel', id: 'pgm', name: 'PGM', many: false },
+        { port: 'o:gfx/src:mxl/x', kind: 'flow', id: 'mxl/x', name: 'Fill', feed: 'uuid:x' },
+        { port: 'o:gfx/ch:ndi', kind: 'channel', id: 'ndi', name: 'NDI', many: false, kinds: ['ndi'], feed: 'ndi-out/gfx' },
+        { port: 'o:gfx/ch:key', kind: 'channel', id: 'key', name: 'Key', many: true, kinds: ['ndi'], feed: null },
+      ],
     },
+    { id: 'p:old', type: 'plugin', plugin: 'old', label: 'Ancien', icon: '', state: 'off', cause: 'arrêté', inputs: [], outputs: [{ port: 'o:old/ch:', kind: 'channel', id: '', name: 'Ancien', many: true }] },
     { id: 'p:mv', type: 'plugin', plugin: 'mv', label: 'Multiview', icon: 'grid', state: 'active', cause: '', inputs: [{ port: 'i:mv/1', id: '1', name: 'Entrée 1', kinds: [], busy: false, locked: false }], outputs: [] },
     { id: 'd:yt', type: 'destination', dest: 'yt', kind: 'ip', label: 'YouTube', state: 'active', cause: '', enabled: true, audioOnly: false, keepActive: false, pinnable: false, nmos: false },
     { id: 'd:sdi:c0/1', type: 'destination', dest: 'sdi:c0/1', kind: 'sdi', label: 'SDI 1', state: 'standby', cause: 'noir', enabled: true, audioOnly: false, keepActive: false, pinnable: false, nmos: false },
+    { id: 'd:2110:snd', type: 'destination', dest: '2110:snd', kind: '2110', label: 'Son 1', state: 'off', cause: 'non reliée', enabled: true, audioOnly: true, keepActive: false, pinnable: true, nmos: false },
   ],
   links: [
     { from: 's:2110in/cam1', to: 'i:gfx/cam', kind: 'input', state: 'active' },
@@ -31,14 +39,32 @@ const ix = indexGraph(g);
 assert.equal(ix.get('i:gfx/cam')?.full, 'Graphics · Caméra');
 assert.equal(ix.get('o:gfx/ch:pgm')?.group, 'P:gfx');
 assert.ok(fits(ix, 's:2110in/cam1', 'd:yt') && fits(ix, 'd:yt', 's:2110in/cam1'), 'a source to a destination, either way');
-assert.ok(!fits(ix, 's:ndi-in/GFX', 'd:yt'), 'NDI does not go to a destination');
-assert.ok(fits(ix, 's:ndi-in/GFX', 'i:mv/1'), 'but to an input');
+assert.ok(fits(ix, 's:ndi-in/GFX', 'd:yt') && fits(ix, 's:ndi-in/GFX', 'd:sdi:c0/1'), 'NDI goes straight to a destination');
+assert.ok(fits(ix, 's:ndi-in/GFX', 'i:mv/1'), 'and to an input');
+assert.ok(fits(ix, 's:aes67/a', 'd:2110:snd') && !fits(ix, 's:aes67/a', 'd:yt'), 'AES67: only to a destination without picture');
+assert.ok(fits(ix, 's:2110in/cam1', 'd:2110:snd'), 'a picture source to a sound destination: its sound');
+assert.ok(!fits(ix, 's:mxl/z', 'd:yt'), 'nothing to send');
+// La sortie NDI d'un plugin vers une destination qu'il n'alimente pas : son flux ; sans flux, non.
+assert.ok(fits(ix, 'o:gfx/ch:ndi', 'd:sdi:c0/1'), 'its flow');
+assert.ok(!fits(ix, 'o:gfx/ch:key', 'd:yt'), 'no flow yet: only what the plugin feeds itself');
 assert.ok(fits(ix, 'o:gfx/ch:pgm', 'd:sdi:c0/1') && !fits(ix, 'o:gfx/ch:pgm', 'i:mv/1'), 'a channel goes to destinations only');
 assert.ok(!fits(ix, 'o:gfx/src:mxl/x', 'i:gfx/cam'), 'not into its own plugin');
 assert.ok(fits(ix, 'o:gfx/src:mxl/x', 'i:mv/1') && fits(ix, 'o:gfx/src:mxl/x', 'd:yt'));
 assert.ok(!fits(ix, 's:2110in/cam1', 'i:gfx/lock'), 'a locked input');
 assert.ok(!fits(ix, 's:aes67/a', 'i:gfx/cam'), 'a sound to a video input');
 assert.ok(!fits(ix, 's:2110in/cam1', 's:aes67/a') && !fits(ix, 'd:yt', 'i:mv/1'), 'two senders, two receivers');
+
+// Seuls les plugins qui tournent sont montrés.
+assert.deepEqual(livePlugins(g).map((p) => p.plugin), ['gfx', 'mv']);
+assert.equal(ix.get('o:old/ch:')?.full, 'Ancien · Ancien', 'its ports keep their names (a link that still comes from it)');
+
+// Les types de chaque côté : ceux qui sont là, dans l'ordre ; un type parti : tous.
+const srcs = g.nodes.filter((n) => n.type === 'source');
+assert.deepEqual(kindsOf(srcs, SRC_KINDS), ['2110', 'ndi', 'audio', 'mxl']);
+assert.deepEqual(kindsOf(g.nodes.filter((n) => n.type === 'destination'), DST_KINDS), ['2110', 'sdi', 'ip']);
+assert.deepEqual(kindsOf([{ kind: 'zz' }, { kind: 'sdi' }, { kind: 'aa' }], SRC_KINDS), ['sdi', 'aa', 'zz']);
+assert.equal(kindOr('ndi', ['2110', 'ndi']), 'ndi');
+assert.equal(kindOr('sdi', ['2110', 'ndi']), 'all');
 
 // Les routes, la chaîne d'un flux.
 const routes = routesOf(g);
