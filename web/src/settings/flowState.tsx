@@ -3,7 +3,7 @@
 // le disent pareil : un point et un mot, puis la cause.
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { Status, t, type StatusTone } from '@strata/ui';
+import { Status, Tooltip, t, type StatusTone } from '@strata/ui';
 import { api } from '../api';
 import type { Graph, St } from './routing/model';
 
@@ -23,6 +23,17 @@ export function FlowState({ s, cause }: { s: St; cause: string }) {
       <Status tone={STATE_TONE[s]}>{word}</Status>
       {cause && same(cause) !== same(word) && <small title={cause}>{cause}</small>}
     </span>
+  );
+}
+
+/** L'état seul, en point, collé au nom : le mot et la cause en infobulle. */
+export function FlowDot({ s, cause }: { s: St; cause: string }) {
+  const word = stateWord(s);
+  const tip = cause && cause.toLowerCase() !== word.toLowerCase() ? `${word} · ${cause}` : word;
+  return (
+    <Tooltip tip={tip}>
+      <span className={`st-state ${STATE_TONE[s]} core-fl-dot`} role="img" aria-label={tip} />
+    </Tooltip>
   );
 }
 

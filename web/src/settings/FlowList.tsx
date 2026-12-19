@@ -1,6 +1,6 @@
 // Exploitation › Entrées et Sorties : une seule liste de tous les flux du serveur (2110, SDI, NDI, IP,
 // mires), filtrée par type (onglets du bas). Chaque ligne a un seul état, celui du graphe du Routage
-// (`GET /api/flows/graph`), avec sa cause ; ce qu'elle alimente (une entrée) ou sa source (une
+// (`GET /api/flows/graph`), en point collé au nom, sa cause en infobulle ; son type ; ce qu'elle alimente (une entrée) ou sa source (une
 // sortie), en lecture : un lien vers le Routage, seul endroit où l'on relie ; son interrupteur. Un clic ouvre la fenêtre
 // du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,7 +21,7 @@ import { useHardware } from './hardware/common';
 import { switchHw } from './hardware/store';
 import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
-import { FlowState, publishGraph, stateWord } from './flowState';
+import { FlowDot, publishGraph, stateWord } from './flowState';
 import { cleanStreams } from '../changes/kinds';
 import { IN_FILTERS, OUT_FILTERS, filterOfKind, listPath, targetOf, thumbOf, type FlowFilterId, type Side, type ThumbLogo } from './nav';
 import { indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode } from './routing/model';
@@ -41,7 +41,7 @@ const FILTER_LABEL = (f: FlowFilterId | 'all') => (f === 'all' ? tc('fem', 'All'
 const FEATURE: Partial<Record<FlowFilterId, string>> = { '2110': 'st2110', ndi: 'ndi', ip: 'streams' };
 
 /** Ce qu'on peut créer, par côté (les connecteurs SDI se règlent dans Système › Cartes vidéo). */
-const CREATE: Record<Side, FlowFilterId[]> = { in: ['2110', 'ndi', 'ip', 'mires'], out: ['2110', 'ndi', 'ip'] };
+const CREATE: Record<Side, FlowFilterId[]> = { in: ['2110', 'ip', 'mires'], out: ['2110', 'ndi', 'ip'] };
 
 export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterId | 'all' }) {
   const res = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns'], { ms: 2000 });
@@ -87,8 +87,8 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
     setWin(to.filter);
     askFlow(to);
   };
+  // La fenêtre de création du type, sans changer le filtre.
   const add = (f: FlowFilterId) => {
-    if (f !== filter) navigate(listPath(side, f));
     setWin(f);
     askFlow({ filter: f, side, add: true });
   };
@@ -164,7 +164,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
               <tr>
                 <th className="core-fl-pic" />
                 <th>{t('Name')}</th>
-                <th className="core-fl-wide">{t('State')}</th>
+                <th className="core-fl-wide">{t('Type')}</th>
                 <th className="core-fl-wide">{side === 'in' ? t('Destinations') : t('Source')}</th>
                 <th />
               </tr>
@@ -173,7 +173,13 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
               {shown.map((n) => {
                 const pic = thumbOf(n, g, routes, hwc?.flows);
                 const can = !!targetOf(n);
-                const state = <FlowState s={n.state} cause={n.cause} />;
+                const f = kindOf(n);
+                const TypeIcon = f ? ICON[f] : null;
+                const type = f && TypeIcon && (
+                  <span className="core-fl-type">
+                    <TypeIcon size={14} /> {FILTER_LABEL(f)}
+                  </span>
+                );
                 const link =
                   n.type === 'source' ? (
                     <Users port={n.id} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
@@ -185,17 +191,20 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
                     <td className="core-fl-pic">
                       <FlowThumb url={pic.url} icon={logoOf(pic.logo)} on={pic.on} />
                     </td>
-                    <td>
+                    <td className="core-fl-main">
                       <div className="core-fl-name">
-                        <b>{n.label}</b>
+                        <span className="core-fl-title">
+                          <FlowDot s={n.state} cause={n.cause} />
+                          <b>{n.label}</b>
+                        </span>
                         {n.type === 'source' && n.name && n.name !== n.label && <small>{n.name}</small>}
                       </div>
                       <div className="core-fl-narrow">
-                        {state}
+                        {type}
                         <div onClick={(e) => e.stopPropagation()}>{link}</div>
                       </div>
                     </td>
-                    <td className="core-fl-wide">{state}</td>
+                    <td className="core-fl-wide">{type}</td>
                     <td className="core-fl-wide" onClick={(e) => e.stopPropagation()}>
                       {link}
                     </td>

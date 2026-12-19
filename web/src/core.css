@@ -1430,9 +1430,15 @@ tr.core-dirty > td { background: var(--pending-soft); }
 .core-fl-thumb { display: block; }
 .core-fl-name { display: flex; flex-direction: column; min-width: 0; }
 .core-fl-name b { font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-fl-title { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.core-fl-title > .st-tip-anchor { flex: none; }
+.core-fl-title b { min-width: 0; }
+.core-fl-dot { gap: 0; }
+.core-fl-title + small { padding-left: calc(6px + var(--sp-2)); }
 .core-fl-name small { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-fl-state { display: flex; flex-direction: column; min-width: 0; }
 .core-fl-state small { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.core-fl-type { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-2); white-space: nowrap; }
 .core-fl-users { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
 .core-fl-users a { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text-2); text-decoration: none; }
 .core-fl-users a:hover { color: var(--text); text-decoration: underline; }
@@ -1441,6 +1447,7 @@ tr.core-dirty > td { background: var(--pending-soft); }
 .core-fl tr.click { cursor: pointer; }
 @media (max-width: 760px) {
   .core-fl .core-fl-wide { display: none; }
+  .core-fl td.core-fl-main { width: 100%; max-width: 0; }
   .core-fl :is(th, td).core-fl-pic { width: var(--w-preview-sm); }
   .core-fl td { padding-block: var(--sp-2); }
   .core-fl-narrow { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-1); }
