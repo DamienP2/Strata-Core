@@ -1,13 +1,14 @@
-// Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS, Profils,
-// Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires, Routage ; 2110, SDI et NDI ont leurs Réglages) ; Plugins (la Bibliothèque, puis une page par plugin installé) ;
-// Surveillance (Journal : direct, actions, alertes ; Envoi des alertes ; SNMP) ; Accès (Personnes, Annuaire) ; Système (Serveur,
-// Serveurs, Réseau, GPU, Synchro, Fonctions, IA, Tests, Mises à jour, Sauvegardes, Stockage). Les anciennes adresses (Cartes SDI,
-// Réseau › ST 2110 et NDI) mènent aux Réglages de leur flux.
-import { Archive, ArrowLeftRight, BellRing, BrainCircuit, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+// Les réglages du serveur (administrateurs), rangés par tâches : Vue d'ensemble ; Exploitation
+// (Routage, Entrées, Sorties, Régies, MOS) ; Plugins (la Bibliothèque, puis une page par plugin) ;
+// Surveillance (Alertes, Journal, Notifications : envoi et SNMP) ; Accès (Utilisateurs, Groupes,
+// Annuaire) ; Système (Serveur, Réseau, Synchro, Cartes vidéo, Stockage, GPU, Profils d'encodage,
+// Fonctions, IA, Capacités, Mises à jour, Sauvegardes, Cluster). Chaque réglage n'a qu'une page ; les
+// anciennes adresses (les pages par type de flux, Gestion des flux…) y mènent (nav.ts).
+import { Archive, BellRing, BrainCircuit, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LogIn, LogOut, Mail, Newspaper, Clapperboard, FileCog, ToggleRight, UserRound, Users as UsersIcon, Waves, Waypoints } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
-import { navigate } from '../router';
+import { navigate, useRoute } from '../router';
 import { Library, useApps, usePluginUpdates } from './Library';
 import { AppScope } from './AppScope';
 import { PageGuard } from './PageGuard';
@@ -21,20 +22,16 @@ import { Backups } from './Backups';
 import { StoragePage } from './Disks';
 import { StorageServersPage } from './Storage';
 import { Servers } from './Servers';
-import { FeaturesPage, featureOn, loadFeatures, useFeatures } from './Features';
-import { FLOW_ICON, FLOW_KINDS, FLOW_ORDER, flowLabel, flowPath, type FlowKind } from './FlowHead';
-import { ROUTING, legacyRouting } from './routing/model';
+import { FeaturesPage, loadFeatures } from './Features';
+import { FLOW_ICON } from './FlowHead';
+import { ROUTING } from './routing/model';
+import { IN_PATH, OUT_PATH, listPath, parseList, redirectOf } from './nav';
 // Le matériel (et three.js, pour ses cartes en 3D) n'est chargé qu'en ouvrant ses pages.
 const hw = () => import('./hardware/Hardware');
 const SdiPage = lazy(() => hw().then((m) => ({ default: m.SdiPage })));
-const NdiPage = lazy(() => hw().then((m) => ({ default: m.NdiPage })));
-// La page ST 2110 et celle de Dante (AES67) : à part.
-const st2110 = () => import('./hardware/St2110');
-const St2110Page = lazy(() => st2110().then((m) => ({ default: m.St2110Page })));
-const PatternsPage = lazy(() => import('./Patterns').then((m) => ({ default: m.PatternsPage })));
 const NetworkPage = lazy(() => hw().then((m) => ({ default: m.NetworkPage })));
 const ClockPage = lazy(() => hw().then((m) => ({ default: m.ClockPage })));
-const StreamsPage = lazy(() => import('./Streams').then((m) => ({ default: m.StreamsPage })));
+const FlowListPage = lazy(() => import('./FlowList').then((m) => ({ default: m.FlowListPage })));
 const GpuPage = lazy(() => import('./hardware/Gpu').then((m) => ({ default: m.GpuPage })));
 const AiPage = lazy(() => import('./Ai').then((m) => ({ default: m.AiPage })));
 const TestsPage = lazy(() => import('./Tests').then((m) => ({ default: m.TestsPage })));
@@ -45,9 +42,9 @@ const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.Sn
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
 const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
 const RoutingPage = lazy(() => import('./routing/Routing').then((m) => ({ default: m.RoutingPage })));
-/** Les onglets de Production › Profils (/reglages/profils/<onglet>). */
+/** Les onglets de Système › Profils d'encodage (/reglages/profils/<onglet>). */
 const PROFILE_SLUGS = ['video', 'image', 'son'];
-/** Les onglets de Surveillance › Journal (/reglages/journal/<onglet>). */
+/** Les onglets de Surveillance › Journal (/reglages/journal/<onglet>) ; `alertes` : la page Alertes. */
 const JOURNAL_TABS = ['direct', 'actions', 'alertes'] as const;
 const ProfilesPage = lazy(() => import('./Profiles').then((m) => ({ default: m.ProfilesPage })));
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
@@ -56,12 +53,12 @@ import { useRevs } from '../resource';
 import { recall, remember } from '../remember';
 import { usePendingAt } from '../changes/store';
 
-/** `path` : ce qui suit /reglages/ (« serveur », « adresses », « https », « bibliotheque », « applis/livecut », « utilisateurs »…). */
+/** `path` : ce qui suit /reglages/ (« serveur », « entrees/sdi », « bibliotheque », « applis/livecut »…). */
 export function Settings({ path }: { path: string }) {
   const { apps, core, jobs, reload, setActive, restart, dismiss } = useApps();
   // Le nombre de mises à jour qui attendent (dernière recherche), relu à chaque page.
   const [pending, setPending] = useState(0);
-  // Les alertes en cours (Journal › Alertes).
+  // Les alertes en cours.
   const [problems, setProblems] = useState(0);
   const pluginUpdates = usePluginUpdates(path);
   // Relus à chaque page, et dès que les mises à jour ou les alertes changent sur le serveur.
@@ -74,30 +71,34 @@ export function Settings({ path }: { path: string }) {
       .then((a) => setProblems(a.active.length))
       .catch(() => {});
   }, [path, counts]);
-  // Les fonctions coupées n'ont plus leur page.
-  const features = useFeatures((s) => s.list);
   useEffect(() => {
     void loadFeatures();
   }, []);
-  // `applis/<id>` et `applis/<id>/<section>` : les réglages d'une appli.
+  const hash = useRoute((s) => s.hash);
+  // Une ancre qui nomme un bloc de la page (une alerte y mène : `#seuils`) : il est montré, éclairé.
+  useEffect(() => {
+    const id = location.hash.slice(1);
+    if (!/^[a-z][a-z0-9-]*$/.test(id)) return;
+    let n = 0;
+    const timer = setInterval(() => {
+      const el = document.getElementById(id);
+      if (el || ++n > 20) clearInterval(timer);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.add('core-lit');
+      setTimeout(() => el.classList.remove('core-lit'), 2400);
+    }, 150);
+    return () => clearInterval(timer);
+  }, [path, hash]);
+  // `applis/<id>` et `applis/<id>/<section>` : les réglages d'un plugin.
   const [appId, appSection] = path.startsWith('applis/') ? [path.split('/')[1], path.split('/').slice(2).join('/')] : [null, ''];
   const app = appId ? apps?.find((a) => a.id === appId) : undefined;
-  // Les flux, par type (ceux dont la fonction est coupée n'y sont pas).
-  const kinds = FLOW_ORDER.filter((k) => !FLOW_KINDS[k].feature || featureOn(features, FLOW_KINDS[k].feature!));
-  // /reglages/flux/<type>/<onglet>
-  const fm = /^flux\/([a-z0-9]+)(?:\/([a-z]+))?$/.exec(path);
-  const flowKind = fm && (FLOW_ORDER as string[]).includes(fm[1]) ? (fm[1] as FlowKind) : null;
-  const flowTab = flowKind ? (fm![2] ?? null) : null;
-  useEffect(() => {
-    if (flowKind && flowTab) remember(`flux.${flowKind}`, flowTab);
-  }, [flowKind, flowTab]);
-  // Les anciennes adresses de Gestion des flux (/reglages/flux/gestion/…, /reglages/flux/sorties) :
-  // le Routage, le port de leur ancre sélectionné.
-  const legacy = legacyRouting(path, location.hash);
+  // Entrées et Sorties, filtrées par type (/reglages/entrees/<filtre>).
+  const list = parseList(path);
   // /reglages/journal/<onglet>
   const journalTab = JOURNAL_TABS.find((x) => path === `journal/${x}`) ?? null;
   useEffect(() => {
-    if (journalTab) remember('journal', journalTab);
+    if (journalTab && journalTab !== 'alertes') remember('journal', journalTab);
   }, [journalTab]);
   // /reglages/profils/<onglet>
   const profileTab = PROFILE_SLUGS.find((x) => path === `profils/${x}`) ?? null;
@@ -107,8 +108,9 @@ export function Settings({ path }: { path: string }) {
   const fixed = isFixed(path);
   // Les entrées à onglets : chaque onglet garde son adresse d'avant (les anciens liens y mènent).
   const groups: Record<string, { title: string; tabs: { path: string; label: string; count?: number }[] }> = {
-    people: { title: t('People'), tabs: [{ path: 'utilisateurs', label: t('Users') }, { path: 'groupes', label: t('Groups') }] },
     server: { title: t('Server'), tabs: [{ path: 'adresses', label: t('Name and addresses') }, { path: 'https', label: 'HTTPS' }] },
+    storage: { title: t('Storage'), tabs: [{ path: 'stockage', label: t('Volumes') }, { path: 'serveurs-stockage', label: t('Storage servers') }] },
+    notify: { title: t('Notifications'), tabs: [{ path: 'envoi-alertes', label: t('Sending') }, { path: 'snmp', label: 'SNMP' }] },
   };
   const group = Object.keys(groups).find((k) => groups[k].tabs.some((x) => x.path === path)) ?? null;
   useEffect(() => {
@@ -122,24 +124,20 @@ export function Settings({ path }: { path: string }) {
   const at = usePendingAt();
   const P = (...pages: string[]) => at(pages.map((x) => `/reglages/${x}`));
   const item = (k: string, icon: typeof Waves, label: string, count?: number) => <NavItem icon={icon} label={label} on={group === k} onClick={() => goGroup(k)} count={count || undefined} pending={P(...groups[k].tabs.map((x) => x.path))} />;
+  const page1 = (icon: typeof Waves, label: string, to: string, on: boolean, extra?: { count?: number; pending?: number }) => (
+    <NavItem icon={icon} label={label} on={on} onClick={() => navigate(to)} count={extra?.count || undefined} pending={extra?.pending} />
+  );
+  const lastList = (side: 'in' | 'out') => listPath(side, recall(side === 'in' ? 'list.in' : 'list.out', 'all'));
   const nav = (
     <>
+      <div>{page1(LayoutDashboard, t('Overview'), '/reglages/serveur', path === 'serveur')}</div>
       <div>
-        <NavItem icon={LayoutDashboard} label={t('Overview')} on={path === 'serveur'} onClick={() => navigate('/reglages/serveur')} />
-      </div>
-      <div>
-        <NavSection title={t('Production')} pending={P('regies', 'mos', 'profils', 'serveurs-stockage')} />
-        <NavItem icon={Clapperboard} label={t('Control rooms')} on={path === 'regies'} onClick={() => navigate('/reglages/regies')} pending={P('regies')} />
-        <NavItem icon={Newspaper} label="MOS" on={path === 'mos' || path.startsWith('mos/')} onClick={() => navigate('/reglages/mos')} pending={P('mos')} />
-        <NavItem icon={FileCog} label={t('Profiles')} on={path === 'profils' || path.startsWith('profils/')} onClick={() => navigate('/reglages/profils')} pending={P('profils')} />
-        <NavItem icon={ServerCog} label={t('Storage servers')} on={path === 'serveurs-stockage'} onClick={() => navigate('/reglages/serveurs-stockage')} pending={P('serveurs-stockage')} />
-      </div>
-      <div>
-        <NavSection title={t('Flows')} pending={P('flux')} />
-        {kinds.map((k) => (
-          <NavItem key={k} icon={FLOW_ICON[k]} label={k === 'mire' ? t('Test patterns') : flowLabel(k)} on={flowKind === k} onClick={() => navigate(flowPath(k))} pending={P(`flux/${k}`)} />
-        ))}
-        <NavItem icon={ArrowLeftRight} label={t('Routing')} on={path === 'flux/routage'} onClick={() => navigate(ROUTING)} />
+        <NavSection title={t('Operation')} pending={P('regies', 'mos', 'entrees', 'sorties')} />
+        {page1(Waypoints, t('Routing'), ROUTING, path === 'flux/routage')}
+        {page1(LogIn, t('Inputs'), lastList('in'), list?.side === 'in', { pending: P('entrees') })}
+        {page1(LogOut, t('Outputs'), lastList('out'), list?.side === 'out', { pending: P('sorties') })}
+        {page1(Clapperboard, t('Control rooms'), '/reglages/regies', path === 'regies', { pending: P('regies') })}
+        {page1(Newspaper, 'MOS', '/reglages/mos', path === 'mos', { pending: P('mos') })}
       </div>
       <div>
         <NavSection title={t('Plugins')} />
@@ -149,29 +147,32 @@ export function Settings({ path }: { path: string }) {
         ))}
       </div>
       <div>
-        <NavSection title={t('Monitoring')} pending={P('envoi-alertes', 'alertes', 'snmp')} />
-        <NavItem icon={ScrollText} label={t('Journal')} on={path === 'journal' || path.startsWith('journal/')} onClick={() => navigate('/reglages/journal')} count={problems || undefined} />
-        <NavItem icon={BellRing} label={t('Alert sending')} on={path === 'envoi-alertes'} onClick={() => navigate('/reglages/envoi-alertes')} pending={P('envoi-alertes', 'alertes')} />
-        <NavItem icon={NetworkIcon} label="SNMP" on={path === 'snmp'} onClick={() => navigate('/reglages/snmp')} pending={P('snmp')} />
+        <NavSection title={t('Monitoring')} pending={P('envoi-alertes', 'snmp')} />
+        {page1(BellRing, t('Alerts'), '/reglages/journal/alertes', journalTab === 'alertes', { count: problems })}
+        {page1(ScrollText, t('Journal'), `/reglages/journal/${recall('journal', 'direct') === 'actions' ? 'actions' : 'direct'}`, journalTab === 'direct' || journalTab === 'actions')}
+        {item('notify', Mail, t('Notifications'))}
       </div>
       <div>
         <NavSection title={t('Access')} pending={P('utilisateurs', 'groupes', 'annuaire')} />
-        {item('people', UsersIcon, t('People'))}
-        <NavItem icon={KeyRound} label={t('Directory')} on={path === 'annuaire'} onClick={() => navigate('/reglages/annuaire')} pending={P('annuaire')} />
+        {page1(UserRound, t('Users'), '/reglages/utilisateurs', path === 'utilisateurs', { pending: P('utilisateurs') })}
+        {page1(UsersIcon, t('Groups'), '/reglages/groupes', path === 'groupes', { pending: P('groupes') })}
+        {page1(KeyRound, t('Directory'), '/reglages/annuaire', path === 'annuaire', { pending: P('annuaire') })}
       </div>
       <div>
-        <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'reseau', 'gpu', 'horloge', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques')} />
+        <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'reseau', 'cartes', 'gpu', 'horloge', 'profils', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'serveurs-stockage')} />
         {item('server', Globe, t('Server'))}
-        <NavItem icon={ServersIcon} label={t('Servers')} on={path === 'serveurs'} onClick={() => navigate('/reglages/serveurs')} />
-        <NavItem icon={Ethernet} label={t('Network')} on={path === 'reseau'} onClick={() => navigate('/reglages/reseau')} pending={P('reseau')} />
-        <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} pending={P('gpu')} />
-        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} pending={P('horloge')} />
-        <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
-        <NavItem icon={BrainCircuit} label={t('AI')} on={path === 'ia'} onClick={() => navigate('/reglages/ia')} />
-        <NavItem icon={Gauge} label={t('Tests')} on={path === 'tests'} onClick={() => navigate('/reglages/tests')} />
-        <NavItem icon={CloudDownload} label={t('Updates')} on={path === 'mises-a-jour'} onClick={() => navigate('/reglages/mises-a-jour')} count={pending + pluginUpdates || undefined} pending={P('mises-a-jour')} />
-        <NavItem icon={Archive} label={t('Backups')} on={path === 'sauvegardes'} onClick={() => navigate('/reglages/sauvegardes')} pending={P('sauvegardes')} />
-        <NavItem icon={HardDrive} label={t('Storage')} on={path === 'stockage' || path === 'disques'} onClick={() => navigate('/reglages/stockage')} pending={P('stockage', 'disques')} />
+        {page1(Ethernet, t('Network'), '/reglages/reseau', path === 'reseau', { pending: P('reseau') })}
+        {page1(Clock, t('Synchro'), '/reglages/horloge', path === 'horloge', { pending: P('horloge') })}
+        {page1(FLOW_ICON.sdi, t('Video cards'), '/reglages/cartes', path === 'cartes', { pending: P('cartes') })}
+        {item('storage', HardDrive, t('Storage'))}
+        {page1(GpuIcon, 'GPU', '/reglages/gpu', path === 'gpu', { pending: P('gpu') })}
+        {page1(FileCog, t('Encoding profiles'), '/reglages/profils', path === 'profils' || path.startsWith('profils/'), { pending: P('profils') })}
+        {page1(ToggleRight, t('Features'), '/reglages/fonctions', path === 'fonctions')}
+        {page1(BrainCircuit, t('AI'), '/reglages/ia', path === 'ia')}
+        {page1(Gauge, t('Capacities'), '/reglages/tests', path === 'tests')}
+        {page1(CloudDownload, t('Updates'), '/reglages/mises-a-jour', path === 'mises-a-jour', { count: pending + pluginUpdates, pending: P('mises-a-jour') })}
+        {page1(Archive, t('Backups'), '/reglages/sauvegardes', path === 'sauvegardes', { pending: P('sauvegardes') })}
+        {page1(ServersIcon, t('Cluster'), '/reglages/serveurs', path === 'serveurs')}
       </div>
     </>
   );
@@ -180,9 +181,10 @@ export function Settings({ path }: { path: string }) {
   }
 
   let page: React.ReactNode = null;
-  let redirect: string | null = null;
-  if (path === 'serveur') page = <Overview apps={apps} jobs={jobs} reload={reload} body={(cards) => <ResourcesPage middle={cards} />} />;
-  else if (path === 'ressources') redirect = '/reglages/serveur';
+  // Une ancienne adresse : la page qui y répond maintenant.
+  let redirect: string | null = redirectOf(path, location.hash);
+  if (redirect) page = null;
+  else if (path === 'serveur') page = <Overview apps={apps} jobs={jobs} reload={reload} body={(cards) => <ResourcesPage middle={cards} />} />;
   else if (path === 'adresses') page = <Addresses />;
   else if (path === 'https') page = <Https />;
   else if (path === 'serveurs') page = <Servers />;
@@ -191,52 +193,35 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'tests') page = <TestsPage />;
   // Le routage : les sources, les plugins, les destinations et leurs liens.
   else if (path === 'flux/routage') page = <RoutingPage />;
-  else if (legacy) redirect = legacy;
-  // Les flux, par type : un onglet par sens (la mire : un seul générateur).
-  else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
-  else if (flowKind === 'st2110' && flowTab === 'reglages') page = <St2110Page only="settings" />;
-  else if (flowKind === 'sdi' && (flowTab === 'in' || flowTab === 'out')) page = <SdiPage only={flowTab === 'in' ? 'inputs' : 'outputs'} />;
-  else if (flowKind === 'sdi' && flowTab === 'reglages') page = <SdiPage only="settings" />;
-  else if (flowKind === 'ndi' && (flowTab === 'sources' || flowTab === 'destinations')) page = <NdiPage only={flowTab} />;
-  else if (flowKind === 'ndi' && flowTab === 'reglages') page = <NdiPage only="settings" />;
-  else if (flowKind === 'ip' && (flowTab === 'sources' || flowTab === 'destinations')) page = <StreamsPage only={flowTab} />;
-  else if (flowKind === 'mire' && !flowTab) page = <PatternsPage />;
-  // Un type sans onglet (ou un ancien lien) : son onglet laissé.
-  else if (path === 'flux' || flowKind || /^(sources|destinations|dante)(\/|$)/.test(path)) redirect = legacyFlow(path, kinds);
-  // Les anciennes pages (Matériel › Cartes SDI, Réseau › ST 2110 et NDI) : les Réglages de leur flux.
-  else if (path === 'sdi' || path === 'ndi' || path === 'st2110') redirect = `/reglages/flux/${path}/reglages`;
+  // Entrées et Sorties : une liste, filtrée par type.
+  else if (list) page = <FlowListPage key={list.side} side={list.side} filter={list.filter} />;
+  else if (path === 'entrees' || path.startsWith('entrees/')) redirect = IN_PATH;
+  else if (path === 'sorties' || path.startsWith('sorties/')) redirect = OUT_PATH;
   else if (path === 'reseau') page = <NetworkPage />;
   else if (path === 'horloge') page = <ClockPage />;
+  else if (path === 'cartes') page = <SdiPage only="settings" />;
   else if (path === 'gpu') page = <GpuPage />;
   // Le journal : un onglet par adresse (/reglages/journal/<onglet>), celui laissé par défaut.
   else if (journalTab) page = <JournalPage tab={journalTab} />;
-  else if (path === 'journal' || path.startsWith('journal/')) redirect = `/reglages/journal/${JOURNAL_TABS.find((x) => x === recall('journal', '')) ?? 'direct'}`;
+  else if (path === 'journal' || path.startsWith('journal/')) redirect = `/reglages/journal/${recall('journal', '') === 'actions' ? 'actions' : 'direct'}`;
   else if (path === 'envoi-alertes') page = <AlertsPage onCount={setProblems} />;
-  // L'ancienne page des alertes : leur envoi (la liste est dans Journal › Alertes).
-  else if (path === 'alertes') redirect = '/reglages/envoi-alertes';
   else if (path === 'snmp') page = <SnmpPage />;
   else if (path === 'mos') page = <MosPage />;
   else if (profileTab) page = <ProfilesPage tab={profileTab} />;
   else if (path === 'profils' || path.startsWith('profils/')) redirect = `/reglages/profils/${PROFILE_SLUGS.find((x) => x === recall('profils', '')) ?? 'video'}`;
   else if (path === 'serveurs-stockage') page = <StorageServersPage />;
-  else if (path === 'regies' || path === 'redaction/regies') {
-    if (path === 'regies') page = <RoomsPage />;
-    else redirect = '/reglages/regies';
-  }
-  // Un ancien lien (ses onglets, « Rédaction ») : la page MOS.
-  else if (path.startsWith('mos/') || path === 'redaction' || path.startsWith('redaction/')) redirect = '/reglages/mos';
+  else if (path === 'regies') page = <RoomsPage />;
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
-  else if (path === 'stockage' || path === 'disques') page = <StoragePage />;
+  else if (path === 'stockage') page = <StoragePage />;
   else if (path === 'utilisateurs') page = <Users />;
   else if (path === 'groupes') page = <Groups />;
   else if (path === 'annuaire') page = <Directory />;
   else if (apps) page = <Library apps={apps} jobs={jobs} setActive={setActive} reload={reload} dismiss={dismiss} />;
 
-
-  // Une entrée à onglets : ses onglets, que la page affiche sous son en-tête.
+  // Une entrée à onglets : ses onglets, que la page affiche sous son en-tête, et son titre.
   const tabs = group
-    ? { tabs: groups[group].tabs.map((x) => ({ id: x.path, label: x.label, count: x.count, pending: P(x.path) })), value: path, onTab: (v: string) => navigate(`/reglages/${v}`), label: groups[group].title }
+    ? { tabs: groups[group].tabs.map((x) => ({ id: x.path, label: x.label, count: x.count, pending: P(x.path) })), value: path, onTab: (v: string) => navigate(`/reglages/${v}`), label: groups[group].title, title: groups[group].title }
     : null;
   return (
     <SidePage nav={nav} className="core-settings">
@@ -250,31 +235,14 @@ export function Settings({ path }: { path: string }) {
   );
 }
 
-/** Une adresse de flux sans onglet, ou d'avant (Sources / Destinations par type) : la page qui y répond. */
-function legacyFlow(path: string, kinds: FlowKind[]): string {
-  const [side, k] = path.split('/');
-  const kind: FlowKind | undefined =
-    side === 'flux' && (FLOW_ORDER as string[]).includes(k) ? (k as FlowKind)
-    : side === 'dante' || k === 'dante' || k === 'st2110' ? 'st2110'
-    : k === 'sdi' ? 'sdi'
-    : k === 'ndi' ? 'ndi'
-    : k === 'flux' ? 'ip'
-    : k === 'mires' ? 'mire'
-    : undefined;
-  const to = kind && kinds.includes(kind) ? kind : kinds[0] ?? 'sdi';
-  if (side === 'sources' || side === 'dante') return flowPath(to, to === 'st2110' ? 'receivers' : to === 'sdi' ? 'in' : 'sources');
-  if (side === 'destinations') return flowPath(to, to === 'st2110' ? 'senders' : to === 'sdi' ? 'out' : 'destinations');
-  return flowPath(to);
-}
-
 /** Va à une autre page (une fois affichée). */
 function Redirect({ to }: { to: string }) {
   useEffect(() => navigate(to, true), [to]);
   return null;
 }
 
-/** Les pages qui ne sont pas celles d'une appli (le reste mène à la Bibliothèque). */
+/** Les pages qui ne sont pas celles d'un plugin (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(flux|sources|destinations|redaction|mos|profils|journal)(\/|$)/.test(path)) return true;
-  return ['regies', 'profils', 'sdi', 'ndi', 'dante', 'st2110', 'flux', 'reseau', 'gpu', 'horloge', 'ressources', 'journal', 'alertes', 'envoi-alertes', 'snmp', 'mos', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties)(\/|$)/.test(path)) return true;
+  return ['regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

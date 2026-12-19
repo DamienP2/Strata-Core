@@ -1,0 +1,164 @@
+// Le menu des réglages par tâches (Exploitation, Plugins, Surveillance, Accès, Système), sans React
+// (testé par `npm test`) : les filtres d'Entrées et de Sorties, les anciennes adresses et où elles
+// mènent maintenant, la fenêtre d'un flux d'après son nœud du graphe, et la page où se règle la
+// cause d'une alerte.
+import { legacyRouting } from './routing/model.ts';
+
+/** Les filtres (onglets du bas) d'Entrées et de Sorties. */
+export const IN_FILTERS = ['2110', 'sdi', 'ndi', 'ip', 'mires'] as const;
+export const OUT_FILTERS = ['2110', 'sdi', 'ndi', 'ip'] as const;
+export type FlowFilterId = (typeof IN_FILTERS)[number];
+export type Side = 'in' | 'out';
+
+export const IN_PATH = '/reglages/entrees';
+export const OUT_PATH = '/reglages/sorties';
+
+/** L'adresse d'Entrées ou de Sorties, filtrée (rien : tout). */
+export function listPath(side: Side, filter?: string | null): string {
+  const base = side === 'in' ? IN_PATH : OUT_PATH;
+  return filter && filter !== 'all' ? `${base}/${filter}` : base;
+}
+
+/** `entrees`, `entrees/<filtre>`, `sorties`… : le côté et le filtre ; une autre page : null. */
+export function parseList(path: string): { side: Side; filter: FlowFilterId | 'all' } | null {
+  const m = /^(entrees|sorties)(?:\/([a-z0-9]+))?$/.exec(path);
+  if (!m) return null;
+  const side: Side = m[1] === 'entrees' ? 'in' : 'out';
+  const list: readonly string[] = side === 'in' ? IN_FILTERS : OUT_FILTERS;
+  if (!m[2]) return { side, filter: 'all' };
+  return list.includes(m[2]) ? { side, filter: m[2] as FlowFilterId } : null;
+}
+
+/** Le filtre d'un type de flux d'avant (`st2110`, `mire`…) ou du graphe (`2110`, `audio`…). */
+export function filterOfKind(kind: string): FlowFilterId | null {
+  if (kind === 'st2110' || kind === '2110' || kind === 'audio' || kind === 'dante') return '2110';
+  if (kind === 'mire' || kind === 'mires' || kind === 'pattern') return 'mires';
+  if (kind === 'sdi' || kind === 'ndi' || kind === 'ip') return kind;
+  if (kind === 'flux' || kind === 'stream') return 'ip';
+  return null;
+}
+
+/** Les onglets de chaque type d'avant (/reglages/flux/<type>/<onglet>) : le côté, ou ses réglages. */
+const OLD_TABS: Record<string, Record<string, Side | 'settings'>> = {
+  st2110: { receivers: 'in', senders: 'out', reglages: 'settings' },
+  sdi: { in: 'in', out: 'out', reglages: 'settings' },
+  ndi: { sources: 'in', destinations: 'out', reglages: 'settings' },
+  ip: { sources: 'in', destinations: 'out' },
+  mire: {},
+};
+
+/** Les réglages d'un type, maintenant dans Système : la carte réseau, la synchro, les cartes SDI. */
+const SETTINGS_OF: Record<string, string> = { st2110: '/reglages/reseau', ndi: '/reglages/reseau', sdi: '/reglages/cartes' };
+
+/**
+ * Une ancienne adresse des réglages (`path` : ce qui suit /reglages/, `hash` : son ancre) : la page qui
+ * y répond maintenant ; une page d'aujourd'hui : null. L'ancre suit (un flux, un port à sélectionner).
+ */
+export function redirectOf(path: string, hash = ''): string | null {
+  const keep = (to: string) => (hash && hash !== '#' && !to.includes('#') ? `${to}${hash.startsWith('#') ? hash : `#${hash}`}` : to);
+  // Gestion des flux et ses sorties (les plugins y renvoient) : le Routage, le port sélectionné.
+  const routing = legacyRouting(path, hash);
+  if (routing) return routing;
+  if (path === 'flux' || path === 'flux/tous') return IN_PATH;
+  const fm = /^flux\/([a-z0-9]+)(?:\/([a-z]+))?\/?$/.exec(path);
+  if (fm && fm[1] in OLD_TABS) {
+    const [, kind, tab] = fm;
+    const to = tab ? OLD_TABS[kind][tab] : undefined;
+    if (to === 'settings') return SETTINGS_OF[kind];
+    return keep(listPath(to ?? 'in', filterOfKind(kind)));
+  }
+  // Les toutes premières adresses : Sources et Destinations par type, Dante.
+  const old = /^(sources|destinations|dante)(?:\/([a-z0-9]+))?/.exec(path);
+  if (old) {
+    const f = old[1] === 'dante' ? '2110' : filterOfKind(old[2] ?? '');
+    return keep(listPath(old[1] === 'destinations' ? 'out' : 'in', f));
+  }
+  // Les anciennes pages Matériel › Cartes SDI, Réseau › ST 2110 et NDI.
+  if (path === 'sdi' || path === 'ndi' || path === 'st2110') return SETTINGS_OF[path];
+  if (path === 'ressources') return '/reglages/serveur';
+  if (path === 'disques') return '/reglages/stockage';
+  if (path === 'alertes') return '/reglages/envoi-alertes';
+  if (path === 'redaction/regies') return '/reglages/regies';
+  if (path.startsWith('mos/') || path === 'redaction' || path.startsWith('redaction/')) return '/reglages/mos';
+  return null;
+}
+
+// ---------- La fenêtre d'un flux ----------
+
+/** Un nœud du graphe (`GET /api/flows/graph`), réduit à ce qu'il faut pour ouvrir sa fenêtre. */
+export interface FlowNodeRef {
+  type: 'source' | 'destination' | 'plugin';
+  key?: string;
+  dest?: string;
+  kind: string;
+}
+
+/** La page (son filtre) et l'objet à ouvrir pour un nœud : un groupe 2110, un connecteur, un id. */
+export function targetOf(n: FlowNodeRef): { filter: FlowFilterId; side: Side; id: string } | null {
+  if (n.type === 'source' && n.key) {
+    const [head, ...rest] = n.key.split('/');
+    const id = rest.join('/');
+    if (!id) return null;
+    if (head === '2110in') return { filter: '2110', side: 'in', id };
+    if (head === 'sdi') return { filter: 'sdi', side: 'in', id };
+    if (head === 'ndi-in') return { filter: 'ndi', side: 'in', id };
+    if (head === 'stream-in') return { filter: 'ip', side: 'in', id };
+    if (head === 'pattern') return { filter: 'mires', side: 'in', id };
+    return null;
+  }
+  if (n.type === 'destination' && n.dest) {
+    const d = n.dest;
+    if (n.kind === '2110' && d.startsWith('2110:')) return { filter: '2110', side: 'out', id: d.slice(5) };
+    if (n.kind === 'sdi') return { filter: 'sdi', side: 'out', id: d };
+    if (n.kind === 'ndi' && d.startsWith('ndi:')) return { filter: 'ndi', side: 'out', id: d.slice(4) };
+    if (n.kind === 'ip') return { filter: 'ip', side: 'out', id: d };
+  }
+  return null;
+}
+
+// ---------- Les alertes ----------
+
+/** La page où se règle la cause d'une alerte (sa clé : `disk:/`, `app:livecut`, `media-link:eno1`…). */
+export function alertLink(key: string): string | null {
+  const [head, ...rest] = key.split(':');
+  const a = rest[0] ?? '';
+  switch (head) {
+    case 'memory':
+    case 'cpu':
+      return '/reglages/serveur';
+    case 'full-warn':
+    case 'full-critical':
+    case 'rec-stop':
+      return '/reglages/stockage#seuils';
+    case 'disk':
+    case 'store':
+    case 'space':
+    case 'limit':
+      return '/reglages/stockage';
+    case 'app':
+    case 'declared':
+      return a ? `/reglages/applis/${a}` : '/reglages/bibliotheque';
+    case 'crash':
+      return rest[1] ? `/reglages/applis/${rest[1]}` : '/reglages/bibliotheque';
+    case 'card':
+    case 'ref':
+      return '/reglages/cartes';
+    case 'media-link':
+    case 'media-plan':
+    case 'media-load':
+      return '/reglages/reseau';
+    case 'input':
+    case 'input-sync':
+      return a ? `${listPath('in', 'sdi')}#${encodeURIComponent(`${a}/${rest[1] ?? ''}`)}` : listPath('in', 'sdi');
+    case 'stream-in':
+      return a ? `${listPath('in', 'ip')}#${encodeURIComponent(a)}` : listPath('in', 'ip');
+    case 'stream-out':
+      return a ? `${listPath('out', 'ip')}#${encodeURIComponent(a)}` : listPath('out', 'ip');
+    case 'ptp':
+    case 'ptp-offset':
+    case 'time':
+      return '/reglages/horloge';
+    default:
+      return null;
+  }
+}

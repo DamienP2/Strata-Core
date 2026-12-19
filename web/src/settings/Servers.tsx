@@ -147,7 +147,7 @@ export function Servers() {
       .then(setHere)
       .catch(() => {});
   }, []);
-  const hero = (actions?: ReactNode) => <PageHero icon={<ServerIcon size={26} />} title={t('Servers')} actions={actions} />;
+  const hero = (actions?: ReactNode) => <PageHero icon={<ServerIcon size={26} />} title={t('Cluster')} actions={actions} />;
   if (!st) return hero();
 
   const detachMember = async (m: Member) => {

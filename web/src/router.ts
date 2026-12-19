@@ -4,7 +4,7 @@
 import { create } from 'zustand';
 import { canLeave } from '@strata/ui';
 
-export const useRoute = create<{ path: string }>(() => ({ path: location.pathname }));
+export const useRoute = create<{ path: string; hash: string }>(() => ({ path: location.pathname, hash: location.hash }));
 
 /** L'adresse de la page affichée : celle qu'on remet si l'on refuse de quitter la page (retour arrière). */
 let shown = location.pathname + location.search + location.hash;
@@ -22,13 +22,13 @@ async function mayLeave(to: string): Promise<boolean> {
 }
 
 export function navigate(path: string, replace = false) {
-  if (path === location.pathname) return;
+  if (path === location.pathname + location.hash) return;
   void mayLeave(path).then((ok) => {
-    if (!ok || path === location.pathname) return;
+    if (!ok || path === location.pathname + location.hash) return;
     if (replace) history.replaceState(null, '', path);
     else history.pushState(null, '', path);
     shown = location.pathname + location.search + location.hash;
-    useRoute.setState({ path: location.pathname });
+    useRoute.setState({ path: location.pathname, hash: location.hash });
   });
 }
 
@@ -40,6 +40,6 @@ addEventListener('popstate', () => {
       return;
     }
     shown = location.pathname + location.search + location.hash;
-    useRoute.setState({ path: location.pathname });
+    useRoute.setState({ path: location.pathname, hash: location.hash });
   });
 });

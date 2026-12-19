@@ -339,11 +339,11 @@ export function portOfHash(hash: string): string | null {
 
 /**
  * Les anciennes adresses de Gestion des flux (`path` : ce qui suit /reglages/) : le Routage, le port
- * de l'ancre sélectionné (`sorties/<type>#<destination>`, `sorties/plugins#in:<plugin>/<entrée>`) ;
+ * de l'ancre sélectionné (`flux/sorties/<type>#<destination>`, `gestion/sorties/<type>#<destination>`, `sorties/plugins#in:<plugin>/<entrée>`) ;
  * une autre page : null.
  */
 export function legacyRouting(path: string, hash: string): string | null {
-  if (path !== 'flux/sorties' && !/^flux\/gestion(\/|$)/.test(path)) return null;
+  if (!/^flux\/(gestion|sorties)(\/|$)/.test(path)) return null;
   let id = '';
   try {
     id = decodeURIComponent(hash.replace(/^#/, ''));

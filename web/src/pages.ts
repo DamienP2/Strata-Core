@@ -3,6 +3,7 @@
 import { t } from '@strata/ui';
 
 const FLOWS: Record<string, () => string> = { st2110: () => 'ST 2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mire: () => t('Test patterns'), sorties: () => t('Outputs'), gestion: () => t('Flow management'), routage: () => t('Routing'), tous: () => t('All'), plugins: () => t('Plugins') };
+// Le Routage est dans Exploitation : « Routage », sans « Flux › ».
 const APP_SECTIONS: Record<string, string> = { droits: 'Rights', acces: 'Access', stockage: 'Storage', outputs: 'Flows', flux: 'Flows' };
 const JOURNAL_TABS: Record<string, string> = { direct: 'Live', actions: 'Actions', alertes: 'Alerts' };
 
@@ -11,30 +12,34 @@ const SETTINGS: Record<string, () => string[]> = {
   serveur: () => [t('Overview')],
   regies: () => [t('Control rooms')],
   mos: () => ['MOS'],
-  'serveurs-stockage': () => [t('Storage servers')],
+  'serveurs-stockage': () => [t('Storage'), t('Storage servers')],
   bibliotheque: () => [t('Plugins'), t('Library')],
-  sdi: () => [t('Flows'), 'SDI', t('Settings')],
+  sdi: () => [t('Video cards')],
+  cartes: () => [t('Video cards')],
   reseau: () => [t('Network')],
-  st2110: () => [t('Flows'), 'ST 2110', t('Settings')],
-  ndi: () => [t('Flows'), 'NDI', t('Settings')],
+  st2110: () => [t('Network')],
+  ndi: () => [t('Network')],
   gpu: () => ['GPU'],
   horloge: () => [t('Synchro')],
-  'envoi-alertes': () => [t('Alert sending')],
-  alertes: () => [t('Alert sending')],
-  snmp: () => ['SNMP'],
-  utilisateurs: () => [t('People'), t('Users')],
-  groupes: () => [t('People'), t('Groups')],
+  'envoi-alertes': () => [t('Notifications'), t('Sending')],
+  alertes: () => [t('Notifications'), t('Sending')],
+  snmp: () => [t('Notifications'), 'SNMP'],
+  utilisateurs: () => [t('Users')],
+  groupes: () => [t('Groups')],
   annuaire: () => [t('Directory')],
   adresses: () => [t('Server'), t('Name and addresses')],
   https: () => [t('Server'), 'HTTPS'],
-  serveurs: () => [t('Servers')],
+  serveurs: () => [t('Cluster')],
   fonctions: () => [t('Features')],
   ia: () => [t('AI')],
+  tests: () => [t('Capacities')],
   'mises-a-jour': () => [t('Updates')],
   sauvegardes: () => [t('Backups')],
   stockage: () => [t('Storage')],
   disques: () => [t('Storage')],
 };
+
+const LISTS: Record<string, () => string> = { '2110': () => '2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mires: () => t('Test patterns') };
 
 /** « Plugins › Air », « Flux › ST 2110 » ; `apps` : le nom de chaque plugin. Rien de connu : l'adresse. */
 export function pageLabel(path: string, apps: Record<string, string> = {}): string {
@@ -48,9 +53,11 @@ export function pageParts(path: string, apps: Record<string, string> = {}): stri
   if (rest === path) return [path];
   const [head, a, b, c] = rest.split('/');
   if (head === 'applis' && a) return [t('Plugins'), apps[a] ?? a, ...(b && APP_SECTIONS[b] ? [t(APP_SECTIONS[b])] : [])];
+  if (path === '/reglages/flux/routage') return [t('Routing')];
   if (head === 'flux') return [t('Flows'), ...(a ? [FLOWS[a]?.() ?? a] : []), ...(b ? [flowTab(b)] : []), ...(c ? [FLOWS[c === '2110' ? 'st2110' : c]?.() ?? c] : [])];
-  if (head === 'journal') return [t('Journal'), ...(a && JOURNAL_TABS[a] ? [t(JOURNAL_TABS[a])] : [])];
-  if (head === 'profils') return [t('Profiles')];
+  if (head === 'journal') return a === 'alertes' ? [t('Alerts')] : [t('Journal'), ...(a && JOURNAL_TABS[a] ? [t(JOURNAL_TABS[a])] : [])];
+  if (head === 'profils') return [t('Encoding profiles')];
+  if (head === 'entrees' || head === 'sorties') return [head === 'entrees' ? t('Inputs') : t('Outputs'), ...(a && LISTS[a] ? [LISTS[a]()] : [])];
   const known = SETTINGS[head];
   return known ? known() : [rest || t('Settings')];
 }

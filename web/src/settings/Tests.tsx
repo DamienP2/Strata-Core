@@ -110,7 +110,7 @@ export function TestsPage() {
     }, 500);
   };
 
-  const hero = (actions?: React.ReactNode) => <PageHero icon={<Gauge size={26} />} title={t('Tests')} actions={actions} />;
+  const hero = (actions?: React.ReactNode) => <PageHero icon={<Gauge size={26} />} title={t('Capacities')} actions={actions} />;
   if (!v) return hero();
 
   const reserved = (e: Elem) => (e.id in typed ? typed[e.id] : e.reserved);

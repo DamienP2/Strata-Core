@@ -146,7 +146,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
     <>
       <PageHero
         icon={<FileCog size={26} />}
-        title={t('Profiles')}
+        title={t('Encoding profiles')}
         actions={
           <button type="button" className="st-btn primary" disabled={busy || !all} onClick={() => void create(NEW[kind], t('New profile'))}>
             <Plus size={14} /> {t('New profile')}
