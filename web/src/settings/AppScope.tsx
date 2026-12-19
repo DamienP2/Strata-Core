@@ -49,7 +49,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   };
   // Les pages de l'appli, en onglets : les communes, puis les siennes.
   const tabs: { id: string; label: string }[] = [
-    { id: '', label: t('Overview') },
+    { id: '', label: t('General') },
     { id: 'droits', label: t('Rights') },
     ...(hasStorage ? [{ id: 'stockage', label: t('Storage') }] : []),
     ...(hasFlows ? [{ id: 'flux', label: t('Flows') }] : []),

@@ -2,7 +2,7 @@
 // et la page de chaque appli.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { ArrowRight, ArrowUpRight, Cloud, Download, LayoutGrid, Loader2, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Cloud, CloudOff, Download, LayoutGrid, Loader2, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, Upload, X } from 'lucide-react';
 import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast, Status } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
@@ -209,17 +209,24 @@ function useCatalog(jobs: Job[]) {
   const [list, setList] = useState<CatalogApp[] | null>(null);
   const [hasKey, setHasKey] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const mounted = useMounted();
   const load = useCallback(
     async (refresh = false) => {
       setBusy(true);
       try {
-        const r = await api<{ apps: CatalogApp[]; key: boolean }>('GET', `/api/apps/catalog${refresh ? '?refresh=true' : ''}`);
+        // Hors ligne, la réponse peut ne jamais venir : au-delà de 15 s, le catalogue est injoignable.
+        const r = await Promise.race([
+          api<{ apps: CatalogApp[]; key: boolean }>('GET', `/api/apps/catalog${refresh ? '?refresh=true' : ''}`),
+          new Promise<never>((_, no) => setTimeout(() => no(new Error('timeout')), 15000)),
+        ]);
         if (!mounted()) return;
         setList(r.apps);
         setHasKey(!!r.key);
-      } catch (e) {
-        toast(friendly(e), 'error');
+        setFailed(false);
+      } catch {
+        // Hors ligne : dit dans la carte « Disponibles », avec l'installation depuis une archive.
+        if (mounted()) setFailed(true);
       }
       if (mounted()) setBusy(false);
     },
@@ -229,7 +236,7 @@ function useCatalog(jobs: Job[]) {
   useEffect(() => {
     void load();
   }, [load, done]);
-  return { list, hasKey, busy, load };
+  return { list, hasKey, busy, failed, load };
 }
 
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -332,6 +339,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   const [removing, setRemoving] = useState<AppInfo | null>(null);
   const [logOf, setLogOf] = useState<AppInfo | null>(null);
   const [asked, setAsked] = useState(false);
+  const [archive, setArchive] = useState(false);
 
   // À l'ouverture : une recherche si la dernière date de plus de 10 minutes (sans attendre).
   useEffect(() => {
@@ -453,9 +461,13 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                 <Download size={14} /> {t('Update all ({n})', { n: outdated.length })}
               </button>
             )}
+            <button type="button" className="st-btn primary" onClick={() => setArchive(true)}>
+              <Upload size={14} /> {t('Install from an archive')}
+            </button>
           </>
         }
       />
+      {archive && <InstallModal from="file" onClose={() => setArchive(false)} onStarted={() => void reload()} />}
 
       {loose.length > 0 && (
         <div className="core-jobs">
@@ -584,6 +596,15 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
         >
           {avail.length > 0 ? (
             <div className="core-lib-avail">{avail.filter((c) => !lneedle || [c.name, c.repo, c.description].some((x) => x?.toLowerCase().includes(lneedle))).map(catalogCard)}</div>
+          ) : catalog.failed && !catalog.busy ? (
+            <Empty icon={CloudOff} text={t('Catalog out of reach')}>
+              <button type="button" className="st-btn" onClick={() => void catalog.load(true)}>
+                <RefreshCw size={14} /> {t('Try again')}
+              </button>
+              <button type="button" className="st-btn" onClick={() => setArchive(true)}>
+                <Upload size={14} /> {t('Install from an archive')}
+              </button>
+            </Empty>
           ) : catalog.list && !catalog.busy ? (
             <Empty icon={Download} text={t('Nothing to install')} />
           ) : (

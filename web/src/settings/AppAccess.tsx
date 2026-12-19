@@ -7,11 +7,12 @@
 //   voient toutes les sources ; un plugin prend ses sorties dans son onglet Sorties.
 import { useMemo, useState } from 'react';
 import { Copy, HardDrive, Users } from 'lucide-react';
-import { Card, Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
+import { Card, Checkbox, Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
-import type { AppConf, ConfView, RightDecl } from './AppSettings';
+import { useConf, type AppConf, type ConfView, type RightDecl } from './AppSettings';
+import { appIcon, plainName } from '../icons';
 import { Tile } from './Bento';
 
 type Reload = () => Promise<ConfView | void>;
@@ -42,16 +43,18 @@ function useConfApply(id: string, view: ConfView, reload: Reload) {
   return { conf, busy, apply };
 }
 
-/** Qui voit l'appli : tous les groupes (liste vide, sans `restricted`), ou ceux de `visible`. */
-function seesOf(conf: AppConf) {
-  return (g: string) => (!conf.restricted && conf.visible.length === 0) || conf.visible.includes(g);
+/** Qui voit l'appli : tous les groupes (liste vide, sans `restricted`) sauf ceux de `denied` (créés
+ * après coup), ou ceux de `visible`. */
+export function seesOf(conf: AppConf) {
+  return (g: string) => (!conf.restricted && conf.visible.length === 0 && !(conf.denied ?? []).includes(g)) || conf.visible.includes(g);
 }
-function withSees(c: AppConf, groups: string[], g: string, on: boolean): AppConf {
-  const cur = !c.restricted && c.visible.length === 0 ? groups : c.visible;
+export function withSees(c: AppConf, groups: string[], g: string, on: boolean): AppConf {
+  const sees = seesOf(c);
+  const cur = groups.filter(sees);
   const next = on ? [...new Set([...cur, g])] : cur.filter((x) => x !== g);
   // Tous les groupes : tout le monde (les comptes sans groupe aussi). Sinon l'accès est limité à
   // ceux cochés, même aucun : les administrateurs seuls.
-  const { restricted: _, ...rest } = c;
+  const { restricted: _, denied: _d, ...rest } = c;
   return next.length === groups.length ? { ...rest, visible: [] } : { ...rest, visible: next, restricted: true };
 }
 
@@ -278,5 +281,58 @@ export function SendsCard({ id, appName, view, reload }: { id: string; appName: 
         </div>
       )}
     </Tile>
+  );
+}
+
+// ---------- Les droits d'un groupe, depuis le groupe ----------
+
+/** Accès › Groupes : pour un groupe, chaque plugin (son accès, puis ses droits), réglés ici aussitôt
+ * comme dans l'onglet Droits du plugin. */
+export function GroupPlugins({ group, apps }: { group: string; apps: { id: string; name: string; icon?: string }[] }) {
+  if (!apps.length) return <div className="ppl-empty st-muted">{t('No plugin installed')}</div>;
+  return (
+    <div className="acc-gp">
+      {apps.map((a) => (
+        <GroupPlugin key={a.id} group={group} app={a} />
+      ))}
+    </div>
+  );
+}
+
+function GroupPlugin({ group, app }: { group: string; app: { id: string; name: string; icon?: string } }) {
+  const { view, reload } = useConf(app.id);
+  if (!view) return null;
+  return <GroupPluginBody group={group} app={app} view={view} reload={reload} />;
+}
+
+function GroupPluginBody({ group, app, view, reload }: { group: string; app: { id: string; name: string; icon?: string }; view: ConfView; reload: Reload }) {
+  const { conf, busy, apply } = useConfApply(app.id, view, reload);
+  const rights = view.manifest.rights ?? [];
+  const defaults = rights.filter((r) => r.default).map((r) => r.id);
+  const on = seesOf(conf)(group);
+  const mine = conf.rights[group] ?? defaults;
+  const rubrics = rubricsOf(rights);
+  const single = rubrics.length === 1;
+  const shown = single ? rubrics[0].list : rights;
+  const Icon = appIcon(app.icon ?? '');
+  const setGiven = (list: string[]) => void apply((c) => ({ ...c, rights: { ...c.rights, [group]: [...new Set(list)] } }));
+  return (
+    <div className={`acc-gp-app${on ? '' : ' off'}`}>
+      <div className="acc-gp-head">
+        <span className="core-app-icon">
+          <Icon size={16} />
+        </span>
+        <b>{plainName(app.name)}</b>
+        <span className="st-spacer" />
+        <Switch checked={on} disabled={busy} title={t('Access')} onChange={(v) => void apply((c) => withSees(c, view.groups.map((x) => x.id), group, v))} />
+      </div>
+      {on && shown.length > 0 && (
+        <div className="acc-gp-rights">
+          {shown.map((r) => (
+            <Checkbox key={r.id} checked={mine.includes(r.id)} disabled={busy} label={single || !r.group ? r.name : `${r.group} · ${r.name}`} onChange={(v) => setGiven(v ? [...mine, r.id] : mine.filter((x) => x !== r.id))} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

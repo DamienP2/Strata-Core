@@ -283,11 +283,11 @@ export function Users() {
       <UserPlus size={14} /> {t('New user')}
     </button>
   );
-  if (!users) return <PeopleHero groups={groups?.length} actions={newUser} />;
+  if (!users) return <PeopleHero which="users" groups={groups?.length} actions={newUser} />;
   const user = users.find((u) => u.id === sel) ?? shown[0] ?? users[0];
   return (
     <>
-      <PeopleHero users={users.length} groups={groups?.length} actions={newUser} />
+      <PeopleHero which="users" users={users.length} groups={groups?.length} actions={newUser} />
       <div className="acc">
         <nav className="acc-groups" aria-label={t('Users')}>
           <label className="st-search acc-search">

@@ -61,6 +61,8 @@ export interface AppConf {
   visible: string[];
   /** L'accès est limité à `visible`, même vide (aucun groupe : les administrateurs seuls). */
   restricted?: boolean;
+  /** Ouverte à tous sauf ces groupes (créés après coup : sans accès tant qu'on ne le leur donne pas). */
+  denied?: string[];
   rights: Record<string, string[]>;
   sources: Record<string, string[]>;
   storage: Record<string, Space>;

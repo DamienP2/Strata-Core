@@ -1,7 +1,8 @@
-// Réglages › Personnes › Groupes : les groupes du Core en liste à gauche ; à droite, en cartes, le
-// groupe choisi (son nom), les groupes de l'annuaire qui le remplissent et ses membres.
-import { useCallback, useContext, useMemo, useState } from 'react';
-import { Check, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, UsersRound, KeyRound } from 'lucide-react';
+// Réglages › Accès › Groupes : les groupes du Core en liste à gauche ; à droite, en cartes, le groupe
+// choisi (son nom), les groupes de l'annuaire qui le remplissent, ses membres, et ce qu'il peut faire
+// dans chaque plugin (accès et droits, appliqués aussitôt). Un nouveau groupe n'a accès à rien.
+import { useCallback, useMemo, useState } from 'react';
+import { Check, LayoutGrid, Plus, Search, Trash2, UserMinus, UserPlus, Users as UsersIcon, UsersRound, KeyRound } from 'lucide-react';
 import { Badge, ChangeTag, Dot, Empty, Field, Modal, Was, initial, t, tn, toast } from '@strata/ui';
 import { RowTag } from '../changes/Marks';
 import { api, type PublicUser } from '../api';
@@ -9,7 +10,8 @@ import { friendly } from '../errors';
 import { usePending, usePendingStore } from '../changes/store';
 import { useResource } from '../resource';
 import { TagInput } from './TagInput';
-import { HeroTabs, PageHero } from './PageHero';
+import { PageHero } from './PageHero';
+import { GroupPlugins } from './AppAccess';
 import { Tile } from './Bento';
 
 export interface GroupInfo {
@@ -26,21 +28,11 @@ export function useGroups() {
   return { groups: res.data?.groups ?? null, reload, res };
 }
 
-/** L'en-tête de Personnes : ses onglets (donnés par le menu) avec le nombre de comptes et de groupes. */
-export function PeopleHero({ users, groups, actions }: { users?: number; groups?: number; actions?: React.ReactNode }) {
-  const group = useContext(HeroTabs);
-  const count = (id: string) => (id === 'utilisateurs' ? users : id === 'groupes' ? groups : undefined);
-  return (
-    <PageHero
-      icon={<UsersIcon size={26} />}
-      title={t('People')}
-      actions={actions}
-      tabs={group?.tabs.map((x) => ({ ...x, count: count(x.id) ?? x.count }))}
-      value={group?.value}
-      onTab={group?.onTab}
-      tabsLabel={group?.label}
-    />
-  );
+/** L'en-tête d'Utilisateurs ou de Groupes, avec leur nombre. */
+export function PeopleHero({ which, users, groups, actions }: { which: 'users' | 'groups'; users?: number; groups?: number; actions?: React.ReactNode }) {
+  void users;
+  void groups;
+  return <PageHero icon={<UsersIcon size={26} />} title={which === 'users' ? t('Users') : t('Groups')} actions={actions} />;
 }
 
 function NewGroup({ onClose, onCreated }: { onClose: () => void; onCreated: (g: GroupInfo) => void }) {
@@ -150,7 +142,7 @@ function AddMembers({ group, users, members, onClose, onAdd }: { group: GroupInf
 type GroupForm = { name: string; directory: string[]; members: string[]; $delete?: boolean };
 
 /** Les cartes du groupe choisi : ses changements attendent l'enregistrement (en haut). */
-function GroupDetail({ group, users }: { group: GroupInfo; users: PublicUser[] }) {
+function GroupDetail({ group, users, apps }: { group: GroupInfo; users: PublicUser[]; apps: { id: string; name: string; icon?: string }[] }) {
   const [adding, setAdding] = useState(false);
   const base = useMemo<GroupForm>(
     () => ({ name: group.name, directory: group.directory, members: users.filter((u) => u.groups.includes(group.id)).map((u) => u.id).sort() }),
@@ -233,6 +225,9 @@ function GroupDetail({ group, users }: { group: GroupInfo; users: PublicUser[] }
           </div>
         )}
       </Tile>
+      <Tile icon={<LayoutGrid size={15} />} title={t('Plugins')} span={4}>
+        <GroupPlugins group={group.id} apps={apps} />
+      </Tile>
       {adding && (
         <AddMembers
           group={group}
@@ -253,6 +248,7 @@ export function Groups() {
   const { groups, reload: reloadGroups } = useGroups();
   const usersRes = useResource<{ users: PublicUser[] }>('/api/users', ['users', 'groups']);
   const users = usersRes.data?.users ?? null;
+  const appsRes = useResource<{ apps: { id: string; name: string; icon?: string }[] }>('/api/apps', 'apps', { quiet: true });
   const [sel, setSel] = useState('');
   // Les changements d'un groupe attendent l'enregistrement : on passe d'un groupe à l'autre sans les perdre.
   const pick = (id: string) => setSel(id);
@@ -272,11 +268,11 @@ export function Groups() {
       <Plus size={14} /> {t('New group')}
     </button>
   );
-  if (!groups || !users) return <PeopleHero />;
+  if (!groups || !users) return <PeopleHero which="groups" />;
   const group = groups.find((g) => g.id === sel) ?? shown[0] ?? groups[0];
   return (
     <>
-      <PeopleHero users={users.length} groups={groups.length} actions={newGroup} />
+      <PeopleHero which="groups" users={users.length} groups={groups.length} actions={newGroup} />
       {groups.length === 0 ? (
         <div className="core-empty">
           <Empty icon={UsersRound} text={t('No group yet')} />
@@ -312,6 +308,7 @@ export function Groups() {
               key={group.id}
               group={group}
               users={users}
+              apps={appsRes.data?.apps ?? []}
             />
           )}
         </div>
