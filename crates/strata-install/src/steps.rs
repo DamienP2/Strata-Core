@@ -433,7 +433,8 @@ net.core.wmem_max = 33554432\n\
 net.core.netdev_max_backlog = 16384\n";
 
 /// Ce dont MTL et DPDK (livrés avec le Core, ST 2110) ont besoin sur le système.
-const MTL_PKGS: [&str; 5] = ["libnuma1", "libjson-c5", "libxdp1", "libbpf1", "libelf1t64"];
+// zstd : décompresser le paquet DDP des Intel E810 pour DPDK (Ubuntu le livre compressé).
+const MTL_PKGS: [&str; 6] = ["libnuma1", "libjson-c5", "libxdp1", "libbpf1", "libelf1t64", "zstd"];
 
 /// Les paquets du système dont le Core a besoin : l'heure (chrony, ptp4l), ethtool, polkit,
 /// ffmpeg (les flux réseau) et ce qu'il faut à MTL (ST 2110).

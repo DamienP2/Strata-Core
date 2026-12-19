@@ -276,6 +276,7 @@ La procédure complète est dans [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une
 | `ice_init_hw failed: -5`, la E810 absente de `ip link` | `iommu=pt` dans la VM avec le vIOMMU | Retirer `iommu=pt` (garder `intel_iommu=on`), `update-grub`, redémarrer |
 | Plus de SSH, port média absent après le vIOMMU | Les cartes ont changé de nom | Mettre les nouveaux noms dans netplan, `/etc/strata/network.json`, `hardware.json` et le fichier `05-strata-*.network` |
 | Aucune image 2110, journal : « MTL pas ouvert : adresse du port média … manquante » | Port média en DPDK sans adresse | *Système › Réseau* : adresse `adresse/masque` du port, Enregistrer, redémarrer le Core |
+| Journal : « ICE_INIT: … Failed to load the DDP package », puis « EAL: Failed to probe device » | Paquet DDP de la E810 absent ou seulement compressé (Core < 0.5.163) | `sudo mkdir -p /lib/firmware/updates/intel/ice/ddp && zstd -dc /lib/firmware/intel/ice/ddp/ice.pkg.zst \| sudo tee /lib/firmware/updates/intel/ice/ddp/ice.pkg >/dev/null`, puis redémarrer le Core |
 | « port média … introuvable », ou pas de ligne « MTL sur dpdk » | Le port n'est pas tenu par `vfio-pci`, nom changé, ou hugepages manquantes | `lspci -k -s <pci>` ; `grep Huge /proc/meminfo` ; `cat /run/strata-media.json` |
 
 ## Plugins : dépôt GitHub privé

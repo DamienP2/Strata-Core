@@ -243,7 +243,8 @@ fn ask(want: &Wanted) -> Result<(), String> {
         return Ok(());
     }
     let current = read_wanted();
-    let applied = read_outcome().is_some_and(|o| o.ok && o.hugepages >= want.hugepages && o.dpdk.len() == want.dpdk.len());
+    let applied = read_outcome().is_some_and(|o| o.ok && o.hugepages >= want.hugepages && o.dpdk.len() == want.dpdk.len())
+        && ddp_in_place(&SysRoot::from_env(), &want.dpdk);
     if current == *want && applied {
         return Ok(());
     }
@@ -480,8 +481,9 @@ fn setup_in(sys: &SysRoot, want: &Wanted, user: &str) -> Result<(u64, Vec<String
     let mut bound = Vec::new();
     if !want.dpdk.is_empty() {
         if std::fs::read_dir(sys.p("/sys/kernel/iommu_groups")).map_or(true, |mut d| d.next().is_none()) {
-            return Err("the IOMMU is off: add intel_iommu=on iommu=pt to the kernel command line (GRUB_CMDLINE_LINUX in /etc/default/grub, then update-grub) and restart the server".into());
+            return Err("the IOMMU is off: add intel_iommu=on iommu=pt to the kernel command line (GRUB_CMDLINE_LINUX in /etc/default/grub, then update-grub; in a VM: the vIOMMU and intel_iommu=on without iommu=pt) and restart the server".into());
         }
+        ice_ddp(sys, &want.dpdk)?;
         let _ = super::clock::run("modprobe", &["vfio-pci"]);
         let main = default_route_iface(sys);
         for p in &want.dpdk {
@@ -491,6 +493,53 @@ fn setup_in(sys: &SysRoot, want: &Wanted, user: &str) -> Result<(u64, Vec<String
         }
     }
     Ok((got, bound))
+}
+
+/// Une Intel E8xx (pilote ice) : identifiants PCI des E810, E822/E823 et E830.
+fn is_ice(sys: &SysRoot, pci: &str) -> bool {
+    let id = |f: &str| sys.read(&format!("/sys/bus/pci/devices/{pci}/{f}")).and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok());
+    id("vendor") == Some(0x8086) && id("device").is_some_and(|d| matches!(d, 0x1591..=0x159b | 0x124c..=0x124f | 0x151d | 0x188a..=0x1899 | 0x579c..=0x579f))
+}
+
+const DDP: &str = "/lib/firmware/intel/ice/ddp";
+const DDP_UPDATES: &str = "/lib/firmware/updates/intel/ice/ddp";
+
+/// Le paquet DDP lisible par DPDK, ou rien à en faire (pas de E8xx en DPDK).
+fn ddp_in_place(sys: &SysRoot, ports: &[DpdkPort]) -> bool {
+    !ports.iter().any(|p| is_ice(sys, &p.pci))
+        || [format!("{DDP_UPDATES}/ice.pkg"), format!("{DDP}/ice.pkg")].iter().any(|p| std::fs::metadata(sys.p(p)).is_ok_and(|m| m.len() > 0))
+}
+
+/// Le paquet DDP d'une Intel E8xx, sans lequel le pilote DPDK refuse la carte. Ubuntu ne le livre
+/// que compressé (`ice.pkg.zst`, `.xz`) : DPDK ne le lit pas ainsi. Il est décompressé dans
+/// `/lib/firmware/updates` (une mise à jour de linux-firmware ne l'écrase pas).
+fn ice_ddp(sys: &SysRoot, ports: &[DpdkPort]) -> Result<(), String> {
+    if ddp_in_place(sys, ports) {
+        return Ok(());
+    }
+    let out = sys.p(&format!("{DDP_UPDATES}/ice.pkg"));
+    for (ext, tool) in [("zst", "zstd"), ("xz", "xz")] {
+        for dir in [DDP_UPDATES, DDP] {
+            let packed = sys.p(&format!("{dir}/ice.pkg.{ext}"));
+            if !packed.exists() {
+                continue;
+            }
+            let data = std::process::Command::new(tool)
+                .args(["-dc"])
+                .arg(&packed)
+                .output()
+                .map_err(|e| format!("Intel E810: cannot unpack its DDP package {} ({tool}: {e})", packed.display()))?;
+            if !data.status.success() || data.stdout.is_empty() {
+                return Err(format!("Intel E810: cannot unpack its DDP package {}", packed.display()));
+            }
+            if let Some(d) = out.parent() {
+                std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            }
+            std::fs::write(&out, &data.stdout).map_err(|e| format!("{}: {e}", out.display()))?;
+            return Ok(());
+        }
+    }
+    Err(format!("Intel E810: its DDP package is missing ({DDP}/ice.pkg): install linux-firmware"))
 }
 
 fn valid_pci(pci: &str) -> bool {
@@ -576,6 +625,27 @@ fn release_others(sys: &SysRoot, keep: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_e810_ddp_package_is_unpacked_for_dpdk() {
+        let dir = std::env::temp_dir().join(format!("strata-ddp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sys = SysRoot(dir.clone());
+        let dev = dir.join("sys/bus/pci/devices/0000:01:00.0");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(dev.join("vendor"), "0x8086\n").unwrap();
+        std::fs::write(dev.join("device"), "0x159b\n").unwrap();
+        let port = [DpdkPort { iface: "enp1s0f0np0".into(), pci: "0000:01:00.0".into() }];
+        assert!(ice_ddp(&sys, &port).unwrap_err().contains("DDP package is missing"));
+        let ddp = dir.join(DDP.trim_start_matches('/'));
+        std::fs::create_dir_all(&ddp).unwrap();
+        std::fs::write(ddp.join("ice.pkg"), b"pkg").unwrap();
+        assert!(ice_ddp(&sys, &port).is_ok());
+        std::fs::write(dev.join("device"), "0x1572\n").unwrap();
+        std::fs::remove_file(ddp.join("ice.pkg")).unwrap();
+        assert!(ice_ddp(&sys, &port).is_ok(), "not an E8xx: nothing to do");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_failed_setup_is_asked_again_less_and_less_often() {

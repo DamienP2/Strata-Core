@@ -163,6 +163,10 @@ mode « Flux reçus et envoyés par le Core » :
   - **VM** : voir [DPDK dans une VM Proxmox](#dpdk-dans-une-vm-proxmox) (là, **pas** de
     `iommu=pt`).
 
+  Le pilote DPDK de la E810 a besoin du **paquet DDP** de la carte (`ice.pkg`). Ubuntu ne le
+  livre que compressé (`/lib/firmware/intel/ice/ddp/ice.pkg.zst`) : le Core le décompresse dans
+  `/lib/firmware/updates/intel/ice/ddp/ice.pkg` en passant le port en DPDK.
+
   Le port qui porte la route par défaut (l'administration) n'est jamais passé en DPDK.
 
 Le Core réserve lui-même les hugepages (2 Go, plus 512 Mo par flux HD et 2 Go par flux UHD, au

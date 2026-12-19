@@ -2012,6 +2012,15 @@ pub fn problem_fr(e: &str) -> String {
     if let Some(iface) = e.strip_suffix(" has no IPv4 address") {
         return format!("le port média {iface} n'a pas d'adresse IPv4");
     }
+    if e.starts_with("Intel E810: its DDP package is missing") {
+        return "paquet DDP de la carte Intel E810 absent (/lib/firmware/intel/ice/ddp) : installez linux-firmware".into();
+    }
+    if let Some(f) = e.strip_prefix("Intel E810: cannot unpack its DDP package ") {
+        return format!("impossible de décompresser le paquet DDP de la carte Intel E810 ({f})");
+    }
+    if e.starts_with("cannot start MTL on the media ports") {
+        return "MTL ne démarre pas sur les ports média : voir les lignes EAL et ICE_INIT du journal".into();
+    }
     if let Some(why) = e.strip_prefix("ST 2110 by MTL is not available: ") {
         return format!("MTL indisponible ({why})");
     }
