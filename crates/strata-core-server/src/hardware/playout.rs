@@ -8,6 +8,9 @@
 //!   une seconde, du noir.
 //! - Cartes simulées : rien n'est ouvert, l'état dit seulement si un flux arrive.
 //! - Sans MXL, les sorties restent ouvertes par les applis elles-mêmes (comme avant).
+//! - Changer sa source ne rouvre pas la carte (genlock gardé) : la sortie garde l'image d'avant
+//!   jusqu'à la première de la nouvelle source, puis bascule à la frontière d'image (`handover`) ;
+//!   seul un autre format la fait rouvrir.
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -22,7 +25,8 @@ use strata_mxl::{Mxl, Video};
 
 use super::{decklink, Function, HardwareConfig};
 
-/// Une sortie à tenir.
+/// Une sortie à tenir : rouverte quand son identité change (la carte, le genlock, le noir, la
+/// paire) ; sa source (`flow`, `sounds` : [`Feed`]) change sans la rouvrir.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WantedOut {
     pub card: String,
@@ -42,9 +46,28 @@ pub struct WantedOut {
     pub sounds: Vec<String>,
 }
 
+/// Ce qu'envoie une sortie en marche : changé à chaud ([`super::handover`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Feed {
+    pub flow: String,
+    pub sounds: Vec<String>,
+}
+
+impl WantedOut {
+    pub fn feed(&self) -> Feed {
+        Feed { flow: self.flow.clone(), sounds: self.sounds.clone() }
+    }
+
+    /// La même sortie ouverte : seule sa source change (pas de réouverture).
+    pub fn same_session(&self, o: &WantedOut) -> bool {
+        (&self.card, self.connector, self.device, self.genlock, self.idle, &self.pair) == (&o.card, o.connector, o.device, o.genlock, o.idle, &o.pair)
+    }
+}
+
 /// Les sorties à tenir d'après les réglages et les cartes présentes : celles qui envoient
-/// (`writing` : un flux qu'une appli écrit). Une sortie coupée, ou que rien n'alimente, n'est pas
-/// tenue : le connecteur écoute (un signal qui arrive en fait une entrée).
+/// (`writing` : un flux qu'une appli écrit). Une sortie coupée n'est pas tenue. Une sortie que rien
+/// n'alimente envoie du noir calé sur le genlock (`flows::rule::sdi_black`), sauf sur un connecteur
+/// qui peut aussi recevoir : il écoute (un signal qui arrive en fait une entrée).
 pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulated: bool, writing: &dyn Fn(&str) -> bool) -> Vec<WantedOut> {
     // Le noir tenu tant qu'aucune appli n'envoie (cadence interne sans synchro externe, 1080i50
     // sinon) ; ensuite, le format du flux de l'appli.
@@ -62,7 +85,9 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
             .filter(|&i| i > 0 && usable(i) && usable(i - 1) && !c.connectors[i - 1].key.is_empty() && !c.connectors[i - 1].off)
             .collect();
         for (i, k) in c.connectors.iter().enumerate() {
-            if !usable(i) || !super::sending(c, i, writing) {
+            let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
+            let can_receive = port != decklink::Port::Out && !d.paired.get(i).copied().unwrap_or(false);
+            if !usable(i) || !(super::sending(c, i, writing) || crate::flows::rule::sdi_black(k.off, can_receive, false)) {
                 continue;
             }
             let device = d.devices[i];
@@ -118,6 +143,9 @@ pub struct OutStatus {
     /// Synchro d'image : images répétées, sautées.
     pub repeats: u64,
     pub drops: u64,
+    /// Préchauffe : la nouvelle source attendue (l'ancienne part encore jusqu'à sa première image).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
     /// Les mesures de fluidité de la sortie (synchro d'image par cause, gigue du fil, file et
     /// horloge de la carte), refaites chaque seconde.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +154,7 @@ pub struct OutStatus {
 
 struct Running {
     wanted: WantedOut,
+    feed: super::handover::Target<Feed>,
     stop: Arc<AtomicBool>,
     status: Arc<Mutex<OutStatus>>,
     thread: Option<JoinHandle<()>>,
@@ -163,8 +192,16 @@ impl Playouts {
             let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
             let keys: Vec<_> = run.keys().cloned().collect();
             for k in keys {
-                if !wanted.iter().any(|w| run[&k].wanted == *w) {
-                    stopped.push(run.remove(&k).unwrap());
+                match wanted.iter().find(|w| run[&k].wanted.same_session(w)) {
+                    None => stopped.push(run.remove(&k).unwrap()),
+                    // Gardée : une autre source passe à son fil, sans rouvrir la carte.
+                    Some(w) => {
+                        let r = run.get_mut(&k).unwrap();
+                        if r.feed.set(w.feed()) {
+                            tracing::info!("SDI {} of card {}: now plays out {}", w.connector, w.card, w.flow);
+                        }
+                        r.wanted = w.clone();
+                    }
                 }
             }
         }
@@ -233,8 +270,9 @@ fn black(v: &Video) -> Vec<u8> {
 fn start(w: WantedOut, mxl: Arc<Mxl>) -> Running {
     let status = Arc::new(Mutex::new(OutStatus { card: w.card.clone(), connector: w.connector, simulated: w.device.is_none(), ..OutStatus::default() }));
     let stop = Arc::new(AtomicBool::new(false));
+    let feed = super::handover::Target::new(w.feed());
     let thread = {
-        let (w, status, stop) = (w.clone(), status.clone(), stop.clone());
+        let (w, status, stop, feed) = (w.clone(), status.clone(), stop.clone(), feed.clone());
         std::thread::Builder::new()
             .name(format!("sdi-out-{}", w.connector))
             .spawn(move || {
@@ -242,11 +280,11 @@ fn start(w: WantedOut, mxl: Arc<Mxl>) -> Running {
                 // Un fil qui sert la carte à chaque image : en temps réel (il ne fait que copier
                 // une image par top, puis dort).
                 let realtime = super::rt::realtime(super::rt::CARD_PRIORITY);
-                run(&w, &mxl, &stop, &status, realtime)
+                run(&w, &feed, &mxl, &stop, &status, realtime)
             })
             .ok()
     };
-    Running { wanted: w, stop, status, thread }
+    Running { wanted: w, feed, stop, status, thread }
 }
 
 /// L'image choisie par une paire fill + key à cette image de la carte : la première des deux
@@ -279,13 +317,16 @@ fn queue_depth() -> u32 {
     set.unwrap_or(strata_decklink::QUEUE_DEPTH)
 }
 
-fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>, realtime: bool) {
-    let id = crate::sources::flow_of(&w.flow);
-    let mut follow = strata_mxl::Follow::new(id);
+fn run(w: &WantedOut, target: &super::handover::Target<Feed>, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>, realtime: bool) {
+    // La source à l'antenne, et celle qui la remplacera dès sa première image.
+    let mut hand = super::handover::Handover::new(target.get());
+    let mut next: Option<strata_mxl::Follow> = None;
+    let mut checked = Instant::now();
+    let mut follow = strata_mxl::Follow::new(crate::sources::flow_of(&hand.current().flow));
     // Son son (float32 48 kHz) : embarqué dans la sortie, image par image, calé sur elle ; un flux
     // ST 2110 reçu a ses sons à part (deux flux de deux canaux : les canaux 1-2 puis 3-4).
-    let aid: Vec<strata_mxl::Uuid> = w.sounds.iter().map(|s| crate::sources::flow_of(s)).collect();
-    let aid = &aid[..];
+    let sounds_of = |f: &Feed| f.sounds.iter().map(|s| crate::sources::flow_of(s)).collect::<Vec<strata_mxl::Uuid>>();
+    let mut aids = sounds_of(hand.current());
     let mut sound = Sound::default();
     let mut out: Option<(decklink_out::Out, Video)> = None;
     let mut last_new = Instant::now() - Duration::from_secs(10);
@@ -299,6 +340,32 @@ fn run(w: &WantedOut, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<OutStatus>, r
     let depth = queue_depth();
     let set = |f: &dyn Fn(&mut OutStatus)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     while !stop.load(Ordering::Relaxed) {
+        // Une autre source voulue (revu deux fois par seconde) : suivie à côté, prise à sa première
+        // image ; d'ici là l'ancienne part (ou le noir).
+        if checked.elapsed() >= Duration::from_millis(500) {
+            checked = Instant::now();
+            hand.want(&target.get(), Instant::now());
+            match hand.pending() {
+                Some(f) => {
+                    let id = crate::sources::flow_of(&f.flow);
+                    if next.as_ref().is_none_or(|n| n.id() != id) {
+                        next = Some(strata_mxl::Follow::new(id));
+                    }
+                }
+                None => next = None,
+            }
+            let ready = next.as_mut().and_then(|n| n.reader(mxl)).is_some_and(|r| r.with_latest(Duration::from_secs(1), |_, _| ()).is_some());
+            if hand.settle(ready, Instant::now()) {
+                follow = next.take().unwrap_or_else(|| strata_mxl::Follow::new(crate::sources::flow_of(&hand.current().flow)));
+                aids = sounds_of(hand.current());
+                sound = Sound::default();
+                sync = strata_mxl::FrameSync::new();
+                tracing::info!("SDI {} of card {}: switched to {}", w.connector, w.card, hand.current().flow);
+            }
+            let pending = hand.pending().map(|f| f.flow.clone());
+            set(&|s| s.pending = pending.clone());
+        }
+        let aid = &aids[..];
         // Le flux de l'appli : ouvert quand il apparaît, fermé quand il disparaît, rouvert quand
         // l'appli le recrée à un autre format.
         let reader = follow.reader(mxl);
@@ -729,6 +796,25 @@ mod decklink_out {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_source_does_not_reopen_the_card() {
+        let w = |flow: &str| WantedOut {
+            card: "c0".into(),
+            connector: 1,
+            device: Some(0),
+            genlock: Some(0),
+            idle: Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true },
+            flow: flow.into(),
+            pair: None,
+            sounds: vec![format!("{flow}/audio")],
+        };
+        let (a, b) = (w("sdi/c0/2"), w("pattern/bars"));
+        assert!(a.same_session(&b), "only its source changes: the card stays open, genlocked");
+        assert_ne!(a.feed(), b.feed());
+        assert!(!a.same_session(&WantedOut { genlock: None, ..b.clone() }));
+        assert!(!a.same_session(&WantedOut { connector: 2, ..b }));
+    }
 
     #[test]
     fn a_fill_and_its_key_send_the_same_picture() {

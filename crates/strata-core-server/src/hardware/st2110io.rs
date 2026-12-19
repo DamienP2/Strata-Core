@@ -92,6 +92,10 @@ pub struct IoStatus {
     pub resyncs: u64,
     /// Envoyé (vidéo) : les compteurs de MTL et le cadencement qu'il applique (ST 2110-21).
     pub mtl_tx: Option<TxIo>,
+    /// Envoyé : la nouvelle source attendue (préchauffe : l'ancienne part jusqu'à sa première
+    /// image).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
     pub error: Option<String>,
     /// La lecture précédente des compteurs (instant, octets, paquets, octets de chaque patte) :
     /// les débits.
@@ -329,8 +333,10 @@ struct Plan {
 struct FlowPlan {
     id: String,
     name: String,
-    /// Envoyé : le flux MXL lu (celui de l'appli, `2110/<id>`, ou un flux du serveur).
-    mxl: String,
+    /// Envoyé : le flux MXL lu (celui de l'appli, `2110/<id>`, ou un flux du serveur). Hors de
+    /// l'identité du flux : une autre source passe au fil en marche, sans relancer la session MTL
+    /// (voir `handover`).
+    mxl: super::handover::Target<String>,
     input: bool,
     legs: Vec<(usize, Ipv4Addr, u16, Option<Ipv4Addr>)>,
     payload_type: u8,
@@ -482,6 +488,30 @@ pub struct Engine {
     /// À appeler quand un flux envoyé voit sa source changer de format : les réglages sont revus
     /// sans attendre (le flux suit sa source).
     kick: Mutex<Option<Kick>>,
+}
+
+/// Un flux en marche que le nouveau plan garde tel quel (même identité : sa source n'en fait pas
+/// partie). Sinon il est arrêté (puis relancé s'il est encore voulu).
+fn kept(running: &FlowPlan, plan: &[FlowPlan]) -> bool {
+    plan.iter().any(|p| p.id == running.id && p == running)
+}
+
+/// Les flux envoyés gardés dont la source change : (id, la nouvelle source).
+fn retarget(running: &HashMap<String, FlowRun>, plan: &[FlowPlan]) -> Vec<(String, String)> {
+    retarget_plans(running.values().map(|f| &f.plan), plan)
+}
+
+fn retarget_plans<'a>(running: impl Iterator<Item = &'a FlowPlan>, plan: &[FlowPlan]) -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    for r in running.filter(|r| !r.input) {
+        if let Some(p) = plan.iter().find(|p| p.id == r.id && *p == r) {
+            let new = p.mxl.get();
+            if r.mxl.get() != new {
+                v.push((r.id.clone(), new));
+            }
+        }
+    }
+    v
 }
 
 /// Demande une révision des réglages (voir `Engine::kick`).
@@ -917,7 +947,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
         flows.push(FlowPlan {
             id: f.id.clone(),
             name: f.name.clone(),
-            mxl: sent.get(&f.id).cloned().unwrap_or_else(|| format!("2110/{}", f.id)),
+            mxl: super::handover::Target::new(sent.get(&f.id).cloned().unwrap_or_else(|| format!("2110/{}", f.id))),
             input: f.direction == Direction::Input,
             legs,
             payload_type: f.pt(),
@@ -1105,8 +1135,7 @@ impl Engine {
         // Un flux dont le fil s'est arrêté sur une erreur (lien pas encore monté, file occupée) est
         // relancé, 5 s au plus tôt après son départ.
         let dead = |f: &FlowRun| f.thread.is_finished() && f.started.elapsed() >= Duration::from_secs(5);
-        let gone: Vec<String> =
-            r.flows.iter().filter(|(id, f)| !plan.flows.iter().any(|p| &p.id == *id && *p == f.plan) || dead(f)).map(|(id, _)| id.clone()).collect();
+        let gone: Vec<String> = r.flows.iter().filter(|(_, f)| !kept(&f.plan, &plan.flows) || dead(f)).map(|(id, _)| id.clone()).collect();
         // Une ouverture refusée : peut-être la carte à court de files (dit avec l'erreur).
         for id in &gone {
             let Some(plan) = r.flows.get(id).filter(|f| dead(f)).map(|f| f.plan.clone()) else { continue };
@@ -1118,6 +1147,14 @@ impl Engine {
             }
         }
         let stopping: Vec<FlowRun> = gone.iter().filter_map(|id| r.flows.remove(id)).collect();
+        // Les flux gardés dont la source a changé : passée à leur fil, sans relance (il garde
+        // l'ancienne jusqu'à la première image de la nouvelle).
+        for (id, mxl) in retarget(&r.flows, &plan.flows) {
+            if let Some(f) = r.flows.get(&id) {
+                f.plan.mxl.set(mxl.clone());
+                tracing::info!("ST 2110 {}: now sends {mxl}", f.plan.name);
+            }
+        }
         // Les flux gardés dont le bloc IPMX a changé (la clock ref annoncée) : passé sans relance.
         for p in &plan.flows {
             if let (Some(new), Some(old)) = (p.ipmx.as_ref(), r.flows.get_mut(&p.id).and_then(|f| f.plan.ipmx.as_mut())) {
@@ -1520,7 +1557,10 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
     // IPMX : un rapport RTCP par bloc de 10 ms (TR-10-1 § 8.10.1).
     let period = a.frame_ms as u64 * 1_000_000;
     let mut clock = TxClock::open(f, mxl, period, 48_000);
-    let id = crate::sources::flow_of(&f.mxl);
+    // La source à l'antenne, et celle qui la remplacera dès que son son arrive.
+    let mut hand = super::handover::Handover::new(f.mxl.get());
+    let mut next: Option<strata_mxl::AudioReader> = None;
+    let mut id = crate::sources::flow_of(hand.current());
     set(&|s| s.format = Some(audio_name(a)));
     let n = tx.frame_samples();
     let ch = a.channels as usize;
@@ -1545,6 +1585,23 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
     while !stop.load(Ordering::Relaxed) {
         if checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             checked = Some(Instant::now());
+            hand.want(&f.mxl.get(), Instant::now());
+            match hand.pending().map(|x| crate::sources::flow_of(x)) {
+                Some(nid) if mxl.is_active(nid) => {
+                    if next.as_ref().is_none_or(|r| mxl.stale(nid, r.stamp)) {
+                        next = mxl.audio_reader(nid).ok();
+                    }
+                }
+                _ => next = None,
+            }
+            let ready = next.as_ref().is_some_and(|r| r.written().is_some());
+            if hand.settle(ready, Instant::now()) {
+                id = crate::sources::flow_of(hand.current());
+                reader = next.take();
+                extra = 0;
+            }
+            let pending = hand.pending().cloned();
+            set(&|s| s.pending = pending.clone());
             if mxl.is_active(id) {
                 if reader.as_ref().is_none_or(|r| mxl.stale(id, r.stamp)) {
                     drop(reader.take());
@@ -1693,7 +1750,8 @@ fn receive_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop:
 /// image (par trame en entrelacé), vide sans elle. MTL cadence l'envoi.
 fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let tx = mtl.dtx(&f.name, &legs(f), f.payload_type, v)?;
-    let id = crate::sources::flow_of(&f.mxl);
+    // L'ANC reste celui de l'appli (`send_flows`) : sa source ne change pas en marche.
+    let id = crate::sources::flow_of(&f.mxl.get());
     set(&|s| s.format = Some(format!("ANC · {}", format_name(v))));
     let mut reader: Option<strata_mxl::DataReader> = None;
     let (mut blocks, mut heard) = (0u64, 0u64);
@@ -2217,7 +2275,12 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
     let mut last: Option<u64> = None;
     let mut late = 0u64;
     let mut stats_at = Instant::now();
-    let id = crate::sources::flow_of(&f.mxl);
+    // La source à l'antenne, et celle qui la remplacera dès sa première image (suivie à côté,
+    // revue deux fois par seconde).
+    let mut hand = super::handover::Handover::new(f.mxl.get());
+    let mut next: Option<strata_mxl::Follow> = None;
+    let mut checked = Instant::now();
+    let id = crate::sources::flow_of(hand.current());
     let v = *video;
     set(&|s| s.format = Some(format_name(&v)));
     let stride = strata_mxl::v210_stride(v.width);
@@ -2253,6 +2316,26 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
     // Le format de la source que ce flux va suivre (les réglages sont revus, le flux se rouvre).
     let mut following: Option<strata_mxl::Video> = None;
     while !stop.load(Ordering::Relaxed) {
+        if checked.elapsed() >= Duration::from_millis(500) {
+            checked = Instant::now();
+            hand.want(&f.mxl.get(), Instant::now());
+            match hand.pending().map(|x| crate::sources::flow_of(x)) {
+                Some(nid) if next.as_ref().is_none_or(|n| n.id() != nid) => next = Some(strata_mxl::Follow::new(nid)),
+                Some(_) => {}
+                None => next = None,
+            }
+            let ready = next.as_mut().and_then(|n| n.reader(mxl)).is_some_and(|r| r.with_latest(Duration::from_secs(1), |_, _| ()).is_some());
+            // À la frontière d'image (jamais entre les deux trames d'une image).
+            if !second && hand.settle(ready, Instant::now()) {
+                follow = next.take().unwrap_or_else(|| strata_mxl::Follow::new(crate::sources::flow_of(hand.current())));
+                // Les grains de l'autre flux : rien d'« ancien » à éviter.
+                last = None;
+                following = None;
+                tracing::info!("ST 2110 {}: switched to {}", f.name, hand.current());
+            }
+            let pending = hand.pending().cloned();
+            set(&|s| s.pending = pending.clone());
+        }
         // La source à un autre format que le flux : le flux la suit (ses réglages changent, il se
         // rouvre à ce format). D'ici là, ou pour un format que le ST 2110 du Core n'envoie pas :
         // sa dernière image à la cadence du flux si la taille est la même, du noir sinon.
@@ -2668,6 +2751,42 @@ mod tests {
         // Repart de zéro.
         p.at -= Duration::from_millis(150);
         assert_eq!(p.add(&[0.0, 0.0]).unwrap(), vec![0.0, 0.0]);
+    }
+
+    fn sender(id: &str, source: &str) -> FlowPlan {
+        FlowPlan {
+            id: id.into(),
+            name: id.to_uppercase(),
+            mxl: super::super::handover::Target::new(source.to_string()),
+            input: false,
+            legs: vec![(0, Ipv4Addr::new(239, 1, 1, 1), 5004, None)],
+            payload_type: 96,
+            kind: Kind::Video(strata_mtl::Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true }),
+            pacing: strata_mtl::Pacing::Narrow,
+            jpegxs: None,
+            detect: false,
+            ipmx: None,
+            lead_ns: 0,
+            video_rate: None,
+            tai_offset: 37,
+        }
+    }
+
+    #[test]
+    fn a_new_source_does_not_restart_the_sender() {
+        let running = [sender("pgm", "2110/cam1"), sender("clean", "2110/clean")];
+        // PGM passe de CAM 1 à la mire : gardé (pas de relance), sa source passée au fil.
+        let plan = vec![sender("pgm", "pattern/bars"), sender("clean", "2110/clean")];
+        assert!(running.iter().all(|r| kept(r, &plan)), "the source is not part of the identity of a flow");
+        assert_eq!(retarget_plans(running.iter(), &plan), vec![("pgm".to_string(), "pattern/bars".to_string())]);
+        // Une autre adresse : relancé (et rien à passer au fil d'avant).
+        let mut moved = sender("pgm", "pattern/bars");
+        moved.legs[0].1 = Ipv4Addr::new(239, 1, 1, 2);
+        assert!(!kept(&running[0], &[moved.clone()]));
+        assert!(retarget_plans(running.iter(), &[moved]).is_empty());
+        // Un flux reçu n'a pas de source à changer.
+        let rx = FlowPlan { input: true, ..sender("cam", "2110/cam") };
+        assert!(retarget_plans([rx].iter(), &[FlowPlan { input: true, ..sender("cam", "x") }]).is_empty());
     }
 
     #[test]

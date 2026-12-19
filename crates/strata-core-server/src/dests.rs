@@ -10,6 +10,9 @@
 //! (`/api/apps/<id>/destinations`). Sinon elle envoie la source choisie dans sa fenêtre (Flux), en
 //! continu.
 //!
+//! Relier une sortie réseau ou NDI qui n'envoyait rien l'allume ; la vider l'arrête ; remplacer sa
+//! source garde son interrupteur (coupée, elle le reste).
+//!
 //! Verrou : quand le plugin réservé s'en sert (il tourne et l'a lancée, ou écrit son flux), on ne
 //! change plus ce qui l'alimente sans le confirmer ; on peut toujours la couper (son interrupteur).
 //!
@@ -284,11 +287,8 @@ fn write_feed(s: &AppState, d: &Dest, feed: Feed) -> Result<(), (StatusCode, Str
         let _w = crate::streams::write_lock();
         let mut cfg = StreamsConfig::load(&s.data_dir);
         let o = cfg.outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| bad("no such destination"))?;
+        o.enabled = enabled_after(&o.source, &source, o.enabled);
         o.source = source.clone();
-        // Réservée, ou libre : rien ne part (le plugin la lancera).
-        if source.is_empty() {
-            o.enabled = false;
-        }
         o.plugin = plugin.clone();
         cfg.save(&s.data_dir).map_err(bad)?;
         drop(_w);
@@ -307,6 +307,21 @@ fn write_feed(s: &AppState, d: &Dest, feed: Feed) -> Result<(), (StatusCode, Str
     Ok(())
 }
 
+/// L'interrupteur d'une sortie réseau ou NDI après avoir changé ce qui l'alimente (`was` : la
+/// source d'avant, `now` : la nouvelle) :
+/// - vidée (réservée à un plugin, ou libre) : arrêtée, rien ne part (le plugin la lancera) ;
+/// - reliée alors qu'elle ne l'était pas : démarrée (relier, c'est allumer) ;
+/// - une source remplacée par une autre : son interrupteur reste tel quel (coupée, elle le reste).
+fn enabled_after(was: &str, now: &str, enabled: bool) -> bool {
+    if now.trim().is_empty() {
+        false
+    } else if was.trim().is_empty() {
+        true
+    } else {
+        enabled
+    }
+}
+
 /// Un flux du même flux ST 2110 envoyé : il s'enverrait lui-même.
 fn is_own_2110(s: &AppState, d: &Dest, x: &str) -> bool {
     let g = d.id.trim_start_matches("2110:");
@@ -317,13 +332,10 @@ fn is_own_2110(s: &AppState, d: &Dest, x: &str) -> bool {
 fn apply(hw: &mut HardwareConfig, id: &str, plugin: &str, source: &str) -> Result<(), (StatusCode, String)> {
     if let Some(n) = id.strip_prefix("ndi:") {
         let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n).ok_or_else(|| bad("no such NDI destination"))?;
+        o.enabled = enabled_after(&o.source, source, o.enabled);
         o.plugin = plugin.to_string();
         o.source = source.to_string();
         o.key.clear();
-        // Réservée, ou libre : rien ne part (le plugin la lancera).
-        if source.is_empty() {
-            o.enabled = false;
-        }
     } else if let Some(rest) = id.strip_prefix("sdi:") {
         let (card, n) = rest.rsplit_once('/').ok_or_else(|| bad("no such SDI output"))?;
         let n: usize = n.parse().map_err(|_| bad("no such SDI output"))?;
@@ -755,6 +767,12 @@ fn set_channel(s: &AppState, app: &str, b: ChannelBody) -> Result<(), (StatusCod
     save_given(&s.data_dir, &g)
 }
 
+/// Donne au canal `channel` du plugin `app` exactement ces sorties (`outputs`) ; `force` : en
+/// reprendre une à qui s'en sert (Flux › Routage).
+pub(crate) fn give_to_channel(s: &AppState, app: &str, channel: &str, outputs: Vec<String>, force: bool) -> Result<(), (StatusCode, String)> {
+    set_channel(s, app, ChannelBody { channel: channel.to_string(), outputs, force })
+}
+
 /// Ce qui se sert d'une destination, pour la montrer : le plugin et son canal, ou la source.
 fn user_of(s: &AppState, d: &Dest, sources: &[crate::sources::Source]) -> Value {
     if !d.plugin.is_empty() {
@@ -923,7 +941,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
 
 /// Ce que montre Flux › Gestion des flux › Sorties d'une destination : son aperçu, son format, son protocole (flux
 /// réseau), et si elle envoie.
-fn shown(s: &AppState, d: &Dest, streams: &StreamsConfig, hw: &HardwareConfig, mxl: Option<&strata_mxl::Mxl>) -> (String, String, String, bool) {
+pub(crate) fn shown(s: &AppState, d: &Dest, streams: &StreamsConfig, hw: &HardwareConfig, mxl: Option<&strata_mxl::Mxl>) -> (String, String, String, bool) {
     let enc = |x: &str| x.replace('%', "%25").replace('/', "%2F").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
     let writing = mxl.is_some_and(|m| m.is_active(crate::sources::flow_of(&d.own)));
     let fed = d.enabled && (!d.source.is_empty() || writing);
@@ -1130,6 +1148,15 @@ mod tests {
     }
 
     #[test]
+    fn linking_turns_an_output_on_and_emptying_it_turns_it_off() {
+        assert!(enabled_after("", "pattern/bars", false), "linked: on");
+        assert!(!enabled_after("pattern/bars", "", true), "emptied: off");
+        assert!(enabled_after("pattern/bars", "sdi/c0/1", true));
+        assert!(!enabled_after("pattern/bars", "sdi/c0/1", false), "cut stays cut");
+        assert!(!enabled_after("", "", true));
+    }
+
+    #[test]
     fn a_plugin_or_a_source() {
         let mut hw = HardwareConfig {
             ndi_outputs: vec![NdiOutput { id: "n".into(), name: "N".into(), enabled: true, source: "pattern/bars".into(), ..Default::default() }],
@@ -1143,6 +1170,15 @@ mod tests {
         apply(&mut hw, "ndi:n", "air", "").unwrap();
         let o = &hw.ndi_outputs[0];
         assert_eq!((o.plugin.as_str(), o.source.as_str(), o.enabled), ("air", "", false), "reserved: waits for the plugin");
+        // Vidée puis reliée : elle repart d'elle-même.
+        apply(&mut hw, "ndi:n", "", "pattern/bars").unwrap();
+        assert!(hw.ndi_outputs[0].enabled, "linked again: it sends");
+        // Coupée à la main puis une autre source : toujours coupée.
+        hw.ndi_outputs[0].enabled = false;
+        apply(&mut hw, "ndi:n", "", "sdi/c0/1").unwrap();
+        assert!(!hw.ndi_outputs[0].enabled, "cut: it stays cut");
+        apply(&mut hw, "ndi:n", "", "").unwrap();
+        assert!(!hw.ndi_outputs[0].enabled);
         apply(&mut hw, "sdi:c0/1", "", "pattern/bars").unwrap();
         let k = &hw.cards[0].connectors[0];
         assert_eq!((k.plugin.as_str(), k.source.as_str(), k.key.as_str()), ("", "pattern/bars", ""));

@@ -31,6 +31,12 @@ pub struct Who {
 }
 
 impl Who {
+    /// Le Core lui-même (ses tâches de fond : relire les entrées des plugins pour la règle
+    /// d'activation), en administrateur.
+    pub fn core() -> Who {
+        Who { id: "strata-core".into(), username: "strata-core".into(), name: "Strata Core".into(), admin: true, ..Who::default() }
+    }
+
     pub fn of(s: &AppState, u: &User) -> Who {
         Who {
             id: u.id.clone(),

@@ -468,7 +468,7 @@ pub(crate) fn model(s: &AppState, cfg: &HardwareConfig, saved: &Saved, api: Sock
             "device_id": device_id,
             "manifest_href": format!("{base}/x-nmos/connection/v1.1/single/senders/{}/transportfile", e.id),
             "interface_bindings": bindings,
-            "subscription": { "receiver_id": link.peer, "active": f.enabled },
+            "subscription": { "receiver_id": link.peer, "active": crate::flows::sender_on(s, cfg, f) },
         }));
     }
     let device = json!({

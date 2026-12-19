@@ -12,6 +12,9 @@
 //!   canaux du flux, en float plan par plan ; sans son, rien (NDI n'en exige pas).
 //! - Sans bibliothèque NDI, ou une qui ne sait pas envoyer : la destination le dit et réessaie,
 //!   rien d'autre n'est bloqué.
+//! - Changer sa source ne recrée pas la source NDI (les récepteurs ne la perdent pas) : le fil
+//!   garde l'image d'avant jusqu'à la première de la nouvelle source, puis bascule à la frontière
+//!   d'image (`handover`).
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -134,6 +137,9 @@ pub struct Status {
     pub drops: u64,
     /// Créneaux d'envoi sautés : le fil en retard de plus de quelques images.
     pub late: u64,
+    /// Préchauffe : la nouvelle source attendue (l'ancienne part encore jusqu'à sa première image).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
     pub error: Option<String>,
     /// Les mesures de fluidité de l'envoi (synchro d'image par cause, retard du fil sur ses
     /// échéances), refaites chaque seconde.
@@ -141,7 +147,8 @@ pub struct Status {
     pub fluidity: Option<super::fluidity::Point>,
 }
 
-/// Ce que tient une destination en marche (relancée quand ça change).
+/// Ce que tient une destination en marche : relancée quand son identité change (son nom, ses
+/// groupes, le format du noir, une key ou non) ; sa source ([`Feed`]) change sans la relancer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
     pub out: NdiOutput,
@@ -152,14 +159,37 @@ pub struct Wanted {
     pub sound: String,
 }
 
+/// Ce qu'envoie une destination en marche : changé à chaud ([`super::handover`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Feed {
+    /// Le flux vidéo MXL.
+    pub flow: String,
+    /// La key (alpha), vide : aucune.
+    pub key: String,
+    /// Le son.
+    pub sound: String,
+}
+
+impl Wanted {
+    pub fn feed(&self) -> Feed {
+        Feed { flow: self.out.flow(), key: self.out.key.clone(), sound: self.sound.clone() }
+    }
+
+    /// La même source NDI en marche : seule sa source change (pas de relance).
+    pub fn same_session(&self, o: &Wanted) -> bool {
+        let id = |w: &Wanted| (w.out.id.clone(), w.out.name.clone(), w.out.groups.clone(), w.idle, w.out.key.is_empty());
+        id(self) == id(o)
+    }
+}
+
 /// Les destinations à tenir d'après les réglages.
 pub fn wanted(cfg: &super::HardwareConfig) -> Vec<Wanted> {
     let idle = cfg.idle_video();
-    // Une destination sans rien à envoyer attend que son plugin la lance (Restream : « Go live ») :
-    // elle n'envoie pas de noir en attendant.
+    // Allumée d'après la règle (`flows::effective_hw`) : une destination sans rien à envoyer attend
+    // que son plugin la lance (Restream : « Go live »), sans noir ; épinglée, elle envoie du noir.
     cfg.ndi_outputs
         .iter()
-        .filter(|o| o.enabled && !o.source.trim().is_empty())
+        .filter(|o| o.enabled)
         .map(|o| {
             let flow = o.flow();
             let sound = cfg.feed_sounds(&flow).into_iter().next().unwrap_or_else(|| crate::streams::audio_of(&flow));
@@ -170,6 +200,7 @@ pub fn wanted(cfg: &super::HardwareConfig) -> Vec<Wanted> {
 
 struct Running {
     wanted: Wanted,
+    feed: super::handover::Target<Feed>,
     stop: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
     thread: Option<JoinHandle<()>>,
@@ -197,8 +228,18 @@ impl NdiOutputs {
         }
         let stopped: Vec<Running> = {
             let mut run = self.running.lock().unwrap_or_else(|e| e.into_inner());
-            let gone: Vec<String> = run.iter().filter(|(_, r)| !wanted.contains(&r.wanted)).map(|(k, _)| k.clone()).collect();
-            gone.into_iter().filter_map(|k| run.remove(&k)).collect()
+            let gone: Vec<String> = run.iter().filter(|(_, r)| !wanted.iter().any(|w| w.same_session(&r.wanted))).map(|(k, _)| k.clone()).collect();
+            let stopped = gone.into_iter().filter_map(|k| run.remove(&k)).collect();
+            // Les gardées dont la source change : passée à leur fil, sans les relancer.
+            for w in &wanted {
+                if let Some(r) = run.get_mut(&w.out.id).filter(|r| r.wanted != *w) {
+                    if r.feed.set(w.feed()) {
+                        tracing::info!("NDI destination {}: now sends {}", w.out.name, w.out.flow());
+                    }
+                    r.wanted = w.clone();
+                }
+            }
+            stopped
         };
         // Arrêtées d'abord (hors du verrou) : un nom changé libère l'ancienne source NDI.
         for r in stopped {
@@ -239,8 +280,9 @@ impl Drop for NdiOutputs {
 fn start(w: Wanted, mxl: Arc<Mxl>) -> Running {
     let status = Arc::new(Mutex::new(Status { id: w.out.id.clone(), ..Status::default() }));
     let stop = Arc::new(AtomicBool::new(false));
+    let feed = super::handover::Target::new(w.feed());
     let thread = {
-        let (w, status, stop) = (w.clone(), status.clone(), stop.clone());
+        let (w, status, stop, feed) = (w.clone(), status.clone(), stop.clone(), feed.clone());
         std::thread::Builder::new()
             .name(format!("ndi-out-{}", w.out.id))
             .spawn(move || {
@@ -248,11 +290,11 @@ fn start(w: Wanted, mxl: Arc<Mxl>) -> Running {
                 // Avant les encodages et les applis quand le processeur manque ; les fils que NDI
                 // crée pour cette source (ouverte ici) en héritent.
                 super::st2110io::set_thread_nice(super::st2110io::MEDIA_NICE);
-                run(&w, &mxl, &stop, &status)
+                run(&w, &feed, &mxl, &stop, &status)
             })
             .ok()
     };
-    Running { wanted: w, stop, status, thread }
+    Running { wanted: w, feed, stop, status, thread }
 }
 
 /// Attend `d`, ou moins si on arrête.
@@ -263,7 +305,7 @@ fn pause(stop: &AtomicBool, d: Duration) {
     }
 }
 
-fn run(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<Status>) {
+fn run(w: &Wanted, feed: &super::handover::Target<Feed>, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<Status>) {
     let set = |f: &dyn Fn(&mut Status)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
     while !stop.load(Ordering::Relaxed) {
         let sender = match ndi::can_send().and_then(|_| ndi::Sender::open(&w.out.name, &w.out.groups)) {
@@ -279,7 +321,7 @@ fn run(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<Status>) {
             }
         };
         set(&|s| s.error = None);
-        send(w, mxl, &sender, stop, &set);
+        send(w, feed, mxl, &sender, stop, &set);
     }
 }
 
@@ -402,13 +444,16 @@ impl Pacer {
 }
 
 /// Envoie jusqu'à l'arrêt, en suivant le format de la source (le noir au format maison).
-fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Setter) {
-    let flow = w.out.flow();
-    let (vid, aid) = (strata_mxl::flow_id(&flow), strata_mxl::flow_id(&w.sound));
+fn send(w: &Wanted, target: &super::handover::Target<Feed>, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Setter) {
+    let ids = |f: &Feed| (strata_mxl::flow_id(&f.flow), strata_mxl::flow_id(&f.sound), (!f.key.is_empty()).then(|| strata_mxl::flow_id(&f.key)));
+    // La source à l'antenne, et celle qui la remplacera dès sa première image.
+    let mut hand = super::handover::Handover::new(target.get());
+    let mut next: Option<strata_mxl::VideoReader> = None;
+    let (mut vid, mut aid, mut kid) = ids(hand.current());
     let mut reader: Option<strata_mxl::VideoReader> = None;
     let mut areader: Option<strata_mxl::AudioReader> = None;
-    // La key (alpha) : lue au même grain que l'image.
-    let kid = (!w.out.key.is_empty()).then(|| strata_mxl::flow_id(&w.out.key));
+    // La key (alpha) : lue au même grain que l'image (une key ou non : fixé pour la session).
+    let alpha = kid.is_some();
     let mut kreader: Option<strata_mxl::VideoReader> = None;
     let mut kv210: Vec<u8> = Vec::new();
     let mut kuyvy: Vec<u8> = Vec::new();
@@ -433,6 +478,26 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
         // Les flux, revus deux fois par seconde (chaque vérification ouvre un fichier).
         if checked.elapsed() >= Duration::from_millis(500) {
             checked = Instant::now();
+            // Une autre source voulue : son lecteur ouvert à côté ; la bascule à sa première
+            // image (l'ancienne part jusque-là).
+            hand.want(&target.get(), Instant::now());
+            match hand.pending().map(|f| strata_mxl::flow_id(&f.flow)) {
+                Some(nid) if mxl.is_active(nid) => {
+                    if next.as_ref().is_none_or(|r| mxl.stale(nid, r.stamp)) {
+                        next = mxl.video_reader(nid).ok();
+                    }
+                }
+                _ => next = None,
+            }
+            let ready = next.as_ref().is_some_and(|r| r.with_latest(Duration::from_secs(1), |_, _| ()).is_some());
+            if hand.settle(ready, Instant::now()) {
+                (vid, aid, kid) = ids(hand.current());
+                kid = kid.filter(|_| alpha);
+                reader = next.take();
+                (areader, kreader, audio_at) = (None, None, None);
+                sync = strata_mxl::FrameSync::new();
+                tracing::info!("NDI destination {}: switched to {}", w.out.name, hand.current().flow);
+            }
             if mxl.is_active(vid) {
                 if reader.as_ref().is_none_or(|r| mxl.stale(vid, r.stamp)) {
                     drop(reader.take());
@@ -461,10 +526,10 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             }
             // Une autre forme : la source NDI suit (NDI accepte le changement en cours de route).
             let want = reader.as_ref().map(|r| r.video).unwrap_or(w.idle);
-            if want != fmt || uyvy.len() != frame_len(&fmt, kid.is_some()) {
+            if want != fmt || uyvy.len() != frame_len(&fmt, alpha) {
                 fmt = want;
                 uyvy = black_uyvy(&fmt);
-                if kid.is_some() {
+                if alpha {
                     uyvy.resize(frame_len(&fmt, true), 0);
                 }
                 is_black = true;
@@ -491,7 +556,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             for (src, dst) in v210.chunks_exact(stride).zip(uyvy.chunks_exact_mut(line)) {
                 strata_mxl::v210_to_uyvy(src, dst, fmt.width as usize);
             }
-            if kid.is_some() {
+            if alpha {
                 let at = reader.as_ref().and_then(|r| r.last_read_grain());
                 let k = kreader.as_ref().filter(|k| k.video == fmt);
                 // Écrite juste après l'image : on lui laisse quelques ms.
@@ -530,7 +595,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             }
         } else if !is_black && last_live.elapsed() > Duration::from_secs(1) {
             uyvy = black_uyvy(&fmt);
-            if kid.is_some() {
+            if alpha {
                 // Le noir d'attente : transparent.
                 uyvy.resize(frame_len(&fmt, true), 0);
             }
@@ -576,7 +641,7 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
         if channels > 0 {
             sender.audio(&mut pbuf, channels, samples, tc);
         }
-        sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced, kid.is_some(), tc);
+        sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced, alpha, tc);
         frames += 1;
         late += pace.sent(tai_now());
         if tick.elapsed() >= Duration::from_secs(1) {
@@ -587,7 +652,9 @@ fn send(w: &Wanted, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Set
             // Les créneaux sautés par le fil : des images que le récepteur n'a pas eues.
             let skipped = super::fluidity::InputTiming { lost: late, ..Default::default() };
             let point = rec.point(Some(read), None, Some(skipped));
+            let pending = hand.pending().map(|f| f.flow.clone());
             set(&|s| {
+                s.pending = pending.clone();
                 s.fluidity = Some(point.clone());
                 s.state = if live { State::Live } else { State::Black };
                 s.format = Some(format.clone());
@@ -691,6 +758,24 @@ mod tests {
             (strata_mxl::grain_at(q.due() - 1, (60000, 1001), false), strata_mxl::grain_at(q.due() + 1, (60000, 1001), false)),
             (q.k0 + q.n - 1, q.k0 + q.n)
         );
+    }
+
+    #[test]
+    fn a_new_source_does_not_recreate_the_ndi_source() {
+        let w = |source: &str| Wanted {
+            out: NdiOutput { source: source.into(), ..out("prog", "Prog") },
+            idle: Video { width: 1920, height: 1080, rate: (25, 1), interlaced: true },
+            sound: format!("{source}/audio"),
+        };
+        let (a, b) = (w("sdi/c0/1"), w("pattern/bars"));
+        assert!(a.same_session(&b), "only its source changes: kept");
+        assert_ne!(a.feed(), b.feed());
+        let mut renamed = b.clone();
+        renamed.out.name = "Programme".into();
+        assert!(!a.same_session(&renamed), "another NDI name: a new source");
+        let mut keyed = b.clone();
+        keyed.out.key = "air/key".into();
+        assert!(!a.same_session(&keyed), "with a key: another layout");
     }
 
     #[test]

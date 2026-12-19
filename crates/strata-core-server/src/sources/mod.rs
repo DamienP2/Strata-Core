@@ -491,8 +491,13 @@ pub(crate) fn keep_receiving(app: &Shared, src: &Source) {
     app.ondemand.touch(&src.key, want, limits, !src.enabled, mxl, &app.data_dir);
 }
 
-/// Les sources actives reçues à la demande (NDI, AES67) le sont en permanence ; les autres sont
-/// arrêtées. Toutes les 5 s, pour toute la vie du Core.
+/// Qui lit une source dont le relais encodé est lu (`quota::readers`).
+pub const RELAY: &str = "relais";
+
+/// Les sources reçues à la demande (NDI, AES67) que la règle d'activation garde actives
+/// (`flows::rule` : épinglées, reliées, prises par une entrée de plugin, lues) le sont en
+/// permanence ; les autres sont arrêtées. La règle est revue au même tour (une lecture qui
+/// commence ou cesse, une entrée de plugin qui change). Toutes les 5 s, pour toute la vie du Core.
 pub fn keep_active(app: &Shared) {
     let a = app.clone();
     let _ = std::thread::Builder::new().name("sources-on".into()).spawn(move || loop {
@@ -500,14 +505,23 @@ pub fn keep_active(app: &Shared) {
             break;
         }
         usage::sample();
+        // Les entrées des plugins relues (la règle s'en sert sans leur demander).
+        crate::inputs::taken(&a, &crate::access::Who::core());
         let all = sources(&a);
-        for src in all.iter().filter(|x| discovered(&x.key)) {
-            if src.enabled {
-                keep_receiving(&a, src);
+        // Un relais qu'une appli lit fait lire sa source (en veille, elle se réveille).
+        for src in all.iter().filter(|x| relay::eligible(x)) {
+            if a.relays.status(&src.key).is_some_and(|r| r.state != "idle") {
+                quota::note_read(RELAY, &src.key);
             }
         }
-        // Inactives : plus reçues (sauf un aperçu demandé dans le Core, qui s'arrête seul).
-        a.ondemand.keep_only(|k| all.iter().any(|x| x.key == k && x.enabled));
+        let rule = crate::flows::review(&a);
+        for src in all.iter().filter(|x| discovered(&x.key)) {
+            if rule.runs(&src.key, src.enabled) {
+                keep_receiving(&a, &Source { enabled: true, ..src.clone() });
+            }
+        }
+        // En veille : plus reçues (sauf un aperçu demandé dans le Core, qui s'arrête seul).
+        a.ondemand.keep_only(|k| all.iter().any(|x| x.key == k && rule.runs(k, x.enabled)));
         // Un relais à l'écoute pour chaque source qu'une appli peut vouloir encodée.
         let wanted: Vec<Source> = all.iter().filter(|x| relay::eligible(x)).cloned().collect();
         a.relays.keep(&a, &wanted);

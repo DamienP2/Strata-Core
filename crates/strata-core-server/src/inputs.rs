@@ -73,10 +73,16 @@ pub fn fits(i: &Input, s: &Source) -> bool {
     kind && (!i.relay || s.relay.is_some())
 }
 
-/// Les sources qu'un plugin peut prendre : les actives reçues (pas les sorties), sauf les siennes.
+/// Les sources qu'un plugin peut prendre : celles reçues (pas les sorties), actives ou en veille (la
+/// prendre la réveille, voir `flows::rule`), sauf les siennes et les coupées.
 fn offered(s: &AppState, app: &str) -> Vec<Source> {
     let own = format!("{app}/");
-    crate::sources::active(s).into_iter().filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own)).collect()
+    let rule = crate::flows::decisions(s);
+    crate::sources::sources(s)
+        .into_iter()
+        .filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own))
+        .filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_))) || x.disconnected)
+        .collect()
 }
 
 fn path_of(a: &Installed) -> Result<String, (StatusCode, String)> {
@@ -138,6 +144,8 @@ pub fn taken(s: &AppState, who: &Who) -> Vec<(String, Input)> {
             .collect()
     });
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), s.data_dir.clone(), v.clone()));
+    // La règle d'activation : une source prise par une entrée est active.
+    crate::flows::note_inputs(&v);
     v
 }
 
@@ -170,6 +178,17 @@ struct Put {
     source: String,
     #[serde(default)]
     force: bool,
+}
+
+/// Donne à l'entrée `input` du plugin la source `source` (vide : aucune), chez le plugin ; `force` :
+/// même quand elle s'en sert. Rend la source qu'elle avait. La source prise est réveillée (règle
+/// d'activation).
+pub(crate) fn set_input(s: &crate::state::Shared, app: &str, input: &str, who: &Who, source: &str, force: bool) -> Result<String, (StatusCode, String)> {
+    let before = taken(s, who).into_iter().find(|(p, i)| p == app && i.id == input).map(|(_, i)| i.source).unwrap_or_default();
+    set(s, app, input, who, Put { source: source.to_string(), force })?;
+    crate::flows::note_input(app, input, source.trim());
+    crate::hardware::reconcile_soon(s);
+    Ok(before)
 }
 
 /// Donne à l'entrée `input` du plugin la source `b.source` (vide : aucune), chez le plugin.
@@ -229,7 +248,7 @@ async fn put(
     let who = Who::of(&s, &me);
     let what = format!("{input:?} → {:?}", b.source);
     let (s2, a2) = (s.clone(), app.clone());
-    blocking(move || set(&s2, &a2, &input, &who, b)).await??;
+    blocking(move || set_input(&s2, &a2, &input, &who, &b.source, b.force)).await??;
     tracing::info!("{app}: source of its input {what} (set by {})", me.username);
     Ok(Json(json!({ "ok": true })))
 }
@@ -264,7 +283,13 @@ async fn all_inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Ap
     require(me.admin)?;
     let who = Who::of(&s, &me);
     let s2 = s.clone();
-    blocking(move || Json(view_of(&taken(&s2, &who), &crate::sources::active(&s2)))).await
+    blocking(move || {
+        let rule = crate::flows::decisions(&s2);
+        let sources: Vec<Source> =
+            crate::sources::sources(&s2).into_iter().filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_)))).collect();
+        Json(view_of(&taken(&s2, &who), &sources))
+    })
+    .await
 }
 
 pub fn routes() -> Router<Shared> {
