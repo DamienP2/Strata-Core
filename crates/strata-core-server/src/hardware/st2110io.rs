@@ -531,20 +531,18 @@ pub fn media_cidr(s: &str) -> Option<(Ipv4Addr, Ipv4Addr)> {
     (!ip.is_unspecified() && !ip.is_multicast()).then_some((ip, Ipv4Addr::from(mask)))
 }
 
-/// L'adresse d'un port média en DPDK (le noyau ne le voit plus) : une seule par port. Celle donnée
-/// dans les réglages du ST 2110 (`given`, d'avant), sinon l'adresse fixe de l'interface (Système ›
-/// Réseau › Interfaces, `fixed`), sinon celle que le noyau lui donne encore (`kernel`, avant son
+/// L'adresse d'un port média en DPDK (le noyau ne le voit plus) : une seule par port, son adresse
+/// fixe (Système › Réseau › Interfaces, `fixed`) ; sans elle, celle gardée dans les réglages du
+/// ST 2110 (`given`, d'avant), sinon celle que le noyau lui donne encore (`kernel`, avant son
 /// passage en DPDK).
 pub fn dpdk_address(iface: &str, given: &str, fixed: &super::ip::Wanted, kernel: Option<&str>) -> Option<String> {
-    let given = given.trim();
-    if !given.is_empty() {
-        return Some(given.to_string());
-    }
+    let given = Some(given.trim()).filter(|g| !g.is_empty()).map(str::to_string);
     fixed
         .interfaces
         .iter()
         .find(|i| i.name == iface && i.mode == super::ip::Mode::Static)
         .and_then(|i| i.addresses.first().cloned())
+        .or(given)
         .or_else(|| kernel.map(str::to_string))
         .filter(|a| media_cidr(a).is_some())
 }
@@ -2687,8 +2685,10 @@ mod tests {
         };
         // Rien de donné dans les réglages du ST 2110 : l'adresse fixe de l'interface.
         assert_eq!(dpdk_address("enp1s0f0np0", "", &fixed, None).as_deref(), Some("10.1.1.200/24"));
-        // Une adresse donnée (d'avant) reste.
-        assert_eq!(dpdk_address("enp1s0f0np0", "10.1.1.21/24", &fixed, None).as_deref(), Some("10.1.1.21/24"));
+        // L'adresse fixe d'abord (une seule adresse : celle d'avant, gardée, ne la contredit pas) ;
+        // sans adresse fixe, celle d'avant.
+        assert_eq!(dpdk_address("enp1s0f0np0", "10.1.1.21/24", &fixed, None).as_deref(), Some("10.1.1.200/24"));
+        assert_eq!(dpdk_address("enp1s0f1np1", "10.2.1.21/24", &fixed, Some("10.2.1.5/24")).as_deref(), Some("10.2.1.21/24"));
         // Sans adresse fixe : celle du noyau, tant qu'il la voit ; sinon aucune.
         assert_eq!(dpdk_address("enp1s0f1np1", "", &fixed, Some("10.2.1.5/24")).as_deref(), Some("10.2.1.5/24"));
         assert_eq!(dpdk_address("enp1s0f1np1", "", &fixed, None), None);

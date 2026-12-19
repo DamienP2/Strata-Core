@@ -78,6 +78,8 @@ assert.equal(alertLink('full-warn:disk:/'), '/reglages/stockage#seuils');
 assert.equal(alertLink('rec-stop:livecut:clips'), '/reglages/stockage#seuils');
 assert.equal(alertLink('space:livecut:clips'), '/reglages/stockage');
 assert.equal(alertLink('app:livecut'), '/reglages/applis/livecut');
+assert.equal(alertLink('media-mtl'), '/reglages/reseau');
+assert.equal(alertLink('net-role:enp6s16f0np0'), '/reglages/reseau');
 assert.equal(alertLink('declared:air:x'), '/reglages/applis/air');
 assert.equal(alertLink('crash:1700000000:air'), '/reglages/applis/air');
 assert.equal(alertLink('card:7b10a04e'), '/reglages/cartes');

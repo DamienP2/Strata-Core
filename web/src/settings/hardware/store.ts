@@ -78,6 +78,15 @@ export interface Nic {
   connector?: 'sfp' | 'rj45' | null;
   /** Son horloge matérielle PTP (`ptp0`). */
   phc?: string | null;
+  /** Passé en DPDK : le noyau ne le voit plus (pas de lien connu) ; son adresse est celle de MTL. */
+  dpdk?: boolean;
+}
+
+/** Un port média tel que MTL le prend : son adresse, ou ce qui manque. */
+export interface MediaPort {
+  iface: string;
+  address: string | null;
+  error: string | null;
 }
 
 export interface Flow {
@@ -210,6 +219,8 @@ export interface Snapshot {
   decklink: { built: boolean; driver: boolean; driverPath?: string | null; version?: string | null; fake: boolean; cards: DetectedCard[]; diagnosis?: Diagnosis };
   models: Model[];
   nics: Nic[];
+  /** Les ports média (leur adresse, ou ce qui manque) et pourquoi MTL ne tourne pas. */
+  media?: { ports: MediaPort[]; problem?: string | null; active: boolean };
   ndi: { path?: string; version?: string | null; error?: string };
 }
 

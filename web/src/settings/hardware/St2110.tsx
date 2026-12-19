@@ -247,7 +247,7 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settin
       {tab === 'settings' && (
         <>
           <div className="core-bento">
-            <RolesCard nics={snap.nics} cfg={draft} keys={['media1', 'media2', 'ptp']} ptpLocked={!!clock?.ptp.locked} />
+            <RolesCard nics={snap.nics} cfg={draft} keys={['media1', 'media2', 'ptp']} ptpLocked={!!clock?.ptp.locked} media={snap.media} />
           </div>
           <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />
           <Bento>
@@ -1112,7 +1112,8 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   const srcOf = (n: 1 | 2) => {
     const r = draft.network;
     const iface = n === 1 ? r.media1 : r.media2;
-    const ip = ((n === 1 ? r.media1Address : r.media2Address) ?? '').split('/')[0] || nics.find((x) => x.name === iface)?.ipv4[0]?.split('/')[0] || '';
+    // Son adresse (en DPDK, celle que MTL prend : donnée par le serveur avec les interfaces).
+    const ip = nics.find((x) => x.name === iface)?.ipv4[0]?.split('/')[0] || ((n === 1 ? r.media1Address : r.media2Address) ?? '').split('/')[0] || '';
     return [iface, ip].filter(Boolean).join(' · ');
   };
   // Nouveau récepteur : par un SDP (collé, fichier ou adresse) ou à la main.

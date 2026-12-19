@@ -187,6 +187,8 @@ export function alertLink(key: string): string | null {
     case 'ref':
       return '/reglages/cartes';
     case 'media-link':
+    case 'media-mtl':
+    case 'net-role':
     case 'media-plan':
     case 'media-load':
       return '/reglages/reseau';

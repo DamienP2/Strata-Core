@@ -2086,13 +2086,17 @@ fn settle_dpdk_addresses(cfg: &mut HardwareConfig, fixed: &ip::Wanted, kernel: &
         if iface.is_empty() {
             continue;
         }
+        // Son adresse fixe : la seule (celle gardée d'avant n'a plus lieu d'être).
+        if st2110io::dpdk_address(iface, "", fixed, None).is_some() {
+            address.clear();
+            continue;
+        }
         if !address.trim().is_empty() && st2110io::media_cidr(address).is_none() {
             return Err(format!("{iface}: not an address with its prefix: {address} (10.0.0.2/24)"));
         }
-        let from_fixed = st2110io::dpdk_address(iface, "", fixed, None).is_some();
         match st2110io::dpdk_address(iface, address, fixed, kernel(iface).as_deref()) {
             None => return Err(st2110io::no_address(iface)),
-            Some(a) if address.trim().is_empty() && !from_fixed => *address = a,
+            Some(a) if address.trim().is_empty() => *address = a,
             Some(_) => {}
         }
     }
@@ -3217,8 +3221,8 @@ mod tests {
             interfaces: vec![IfaceIp { name: "enp1s0f0np0".into(), mode: Mode::Static, addresses: vec!["10.1.1.200/24".into()], ..Default::default() }],
             ..Default::default()
         };
-        // Son adresse fixe suffit (une seule adresse : rien de recopié).
-        let mut c = dpdk("");
+        // Son adresse fixe suffit (une seule adresse : rien de recopié, celle d'avant oubliée).
+        let mut c = dpdk("10.1.1.21/24");
         assert!(settle_dpdk_addresses(&mut c, &fixed, &none).is_ok());
         assert_eq!(c.network.media1_address, "");
         assert_eq!(st2110io::dpdk_address("enp1s0f0np0", "", &fixed, None).as_deref(), Some("10.1.1.200/24"));
@@ -3231,7 +3235,7 @@ mod tests {
         settle_dpdk_addresses(&mut c, &Wanted::default(), &|_| Some("10.1.1.9/24".into())).unwrap();
         assert_eq!(c.network.media1_address, "10.1.1.9/24");
         // Une adresse donnée fausse : refusée ; hors DPDK : rien à dire.
-        assert!(settle_dpdk_addresses(&mut dpdk("10.1.1"), &fixed, &none).is_err());
+        assert!(settle_dpdk_addresses(&mut dpdk("10.1.1"), &Wanted::default(), &none).is_err());
         let mut k = dpdk("");
         k.network.media_io = MediaIo::Kernel;
         assert!(settle_dpdk_addresses(&mut k, &Wanted::default(), &none).is_ok());

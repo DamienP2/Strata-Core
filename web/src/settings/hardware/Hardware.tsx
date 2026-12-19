@@ -487,8 +487,8 @@ function rolesOf(cfg: HwConfig, name: string): string[] {
   const n = cfg.network;
   const redundant = n.mediaMode !== 'separate';
   const out: string[] = [];
-  if (n.media1 === name) out.push(redundant ? t('ST 2110 red') : t('Media 1'));
-  if (n.media2 === name) out.push(redundant ? t('ST 2110 blue') : t('Media 2'));
+  if (n.media1 === name) out.push(redundant ? t('ST 2110 red') : t('ST 2110 A'));
+  if (n.media2 === name) out.push(redundant ? t('ST 2110 blue') : t('ST 2110 B'));
   if (n.ptp === name) out.push('PTP');
   if (n.ndi === name) out.push('NDI');
   if (n.management === name) out.push(t('Management'));
@@ -509,14 +509,20 @@ export type RoleKey = 'management' | 'ndi' | 'ptp' | 'media1' | 'media2';
 /** Le nom d'un rôle. */
 function roleLabel(cfg: HwConfig, k: RoleKey): string {
   const redundant = cfg.network.mediaMode !== 'separate';
-  return { management: t('Management'), ptp: 'PTP', media1: redundant ? t('ST 2110 red') : t('Media 1'), media2: redundant ? t('ST 2110 blue') : t('Media 2'), ndi: 'NDI' }[k];
+  return { management: t('Management'), ptp: 'PTP', media1: redundant ? t('ST 2110 red') : t('ST 2110 A'), media2: redundant ? t('ST 2110 blue') : t('ST 2110 B'), ndi: 'NDI' }[k];
 }
 
-/** L'état d'un port : son lien et sa vitesse, son adresse dessous. */
-function NicState({ n }: { n: Nic }) {
+/** Le lien d'un port ; en DPDK, le noyau ne le voit plus : « DPDK », neutre (jamais « Pas de lien »). */
+export function LinkState({ n }: { n: Nic }) {
+  if (n.dpdk) return <State>DPDK</State>;
+  return <State tone={n.up ? 'ok' : n.up === false ? 'bad' : undefined}>{n.up === false ? t('No link') : speed(n.speed)}</State>;
+}
+
+/** L'état d'un port : son lien et sa vitesse, son adresse dessous ; ce qui manque à MTL, s'il manque. */
+function NicState({ n, error }: { n: Nic; error?: string | null }) {
   return (
     <span className="core-nic-state">
-      <State tone={n.up ? 'ok' : n.up === false ? 'bad' : undefined}>{n.up === false ? t('No link') : speed(n.speed)}</State>
+      {error ? <State tone="bad">{friendly(error)}</State> : <LinkState n={n} />}
       <span className="st-muted st-mono">{n.ipv4[0] ?? t('no address')}</span>
     </span>
   );
@@ -524,7 +530,7 @@ function NicState({ n }: { n: Nic }) {
 
 /** Les rôles des ports `keys` : une colonne par rôle, le port choisi dans une liste, son état
  *  dessous. Le PTP en DPDK sur un port média : tenu par MTL (`ptpLocked` : calé). */
-export function RolesCard({ nics, cfg, keys, ptpLocked }: { nics: Nic[]; cfg: HwConfig; keys: RoleKey[]; ptpLocked?: boolean }) {
+export function RolesCard({ nics, cfg, keys, ptpLocked, media: mediaPorts }: { nics: Nic[]; cfg: HwConfig; keys: RoleKey[]; ptpLocked?: boolean; media?: Snapshot['media'] }) {
   const n = cfg.network as Record<RoleKey, string>;
   const dpdk = cfg.network.mediaIo === 'dpdk';
   const media = [cfg.network.media1, cfg.network.media2].filter(Boolean);
@@ -561,6 +567,7 @@ export function RolesCard({ nics, cfg, keys, ptpLocked }: { nics: Nic[]; cfg: Hw
           const name = n[k] ?? '';
           const nic = nics.find((x) => x.name === name);
           const mtl = k === 'ptp' && dpdk && media.includes(name);
+          const port = dpdk && media.includes(name) ? mediaPorts?.ports.find((p) => p.iface === name) : undefined;
           return (
             <div key={k} className="core-role">
               <Field label={roleLabel(cfg, k)} changed={mk(['network', k])}>
@@ -570,11 +577,16 @@ export function RolesCard({ nics, cfg, keys, ptpLocked }: { nics: Nic[]; cfg: Hw
                 <State tone={k === 'management' ? 'warn' : undefined}>{t('Not given')}</State>
               ) : mtl ? (
                 <span className="core-nic-state">
-                  <State tone={ptpLocked ? 'ok' : 'warn'}>MTL (DPDK)</State>
-                  <span className="st-muted st-mono">{(name === cfg.network.media1 ? cfg.network.media1Address : cfg.network.media2Address) || t('no address')}</span>
+                  {port?.error ? <State tone="bad">{friendly(port.error)}</State> : <State tone={ptpLocked ? 'ok' : 'warn'}>MTL (DPDK)</State>}
+                  <span className="st-muted st-mono">{port?.address ?? nic?.ipv4[0] ?? t('no address')}</span>
                 </span>
               ) : nic ? (
-                <NicState n={nic} />
+                <NicState n={nic} error={port?.error} />
+              ) : port ? (
+                <span className="core-nic-state">
+                  {port.error ? <State tone="bad">{friendly(port.error)}</State> : <State>DPDK</State>}
+                  <span className="st-muted st-mono">{port.address ?? t('no address')}</span>
+                </span>
               ) : (
                 <State tone="bad">{t('Not on this server')}</State>
               )}
@@ -779,7 +791,7 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
                   })()}
                 </td>
                 <td>
-                  <State tone={x.up ? 'ok' : x.up === false ? 'bad' : undefined}>{x.up === false ? t('No link') : speed(x.speed)}</State>
+                  <LinkState n={x} />
                 </td>
                 <td className="st-mono st-muted">{x.mtu ?? '—'}</td>
                 <td>
@@ -892,18 +904,21 @@ function RoomTile({ cap, span = 2 }: { cap: Capacity; span?: number }) {
 }
 
 /** Les ports média du ST 2110 : lesquels, leur usage (2022-7 ou séparés), qui les tient (MTL). */
-function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[]; span?: number }) {
+function MediaPortsTile({ draft, nics, media, span = 2 }: { draft: HwConfig; nics: Nic[]; media?: Snapshot['media']; span?: number }) {
   const r = draft.network;
   const redundant = r.mediaMode !== 'separate';
   const set = (k: keyof HwConfig['network'], v: string) => editHw((x) => void ((x.network as Record<string, string>)[k] = v));
   const io = r.mediaIo ?? 'off';
   const mk = useHwMark();
+  // En DPDK, l'adresse est celle de l'interface (Interfaces) : montrée ici, pas réglée une seconde fois.
   const port = (name: string) => {
     const nic = nics.find((x) => x.name === name);
+    const mp = io === 'dpdk' ? media?.ports.find((p) => p.iface === name) : undefined;
     return (
       <span className="core-port-name">
         <strong className="st-mono">{name || '—'}</strong>
-        {nic && <State tone={nic.up ? 'ok' : nic.up === false ? 'bad' : undefined}>{nic.up === false ? t('No link') : speed(nic.speed)}</State>}
+        {mp?.error ? <State tone="bad">{friendly(mp.error)}</State> : nic && <LinkState n={nic} />}
+        {mp?.address && <span className="st-muted st-mono">{mp.address}</span>}
       </span>
     );
   };
@@ -928,18 +943,7 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
         <Segmented<'off' | 'kernel' | 'afXdp' | 'dpdk'>
           className="core-seg-full"
           value={io}
-          onChange={(v) =>
-            editHw((x) => {
-              const m = x.network;
-              m.mediaIo = v;
-              // En DPDK, le noyau ne voit plus les ports : une adresse vide prend celle qu'il leur donne.
-              if (v === 'dpdk') {
-                const ip = (name: string) => nics.find((y) => y.name === name)?.ipv4[0] ?? '';
-                if (!m.media1Address) m.media1Address = ip(m.media1);
-                if (!m.media2Address) m.media2Address = ip(m.media2);
-              }
-            })
-          }
+          onChange={(v) => editHw((x) => void (x.network.mediaIo = v))}
           options={[
             { value: 'off', label: t('No') },
             { value: 'kernel', label: t('Kernel') },
@@ -948,16 +952,7 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
           ]}
         />
       </Field>
-      {io === 'dpdk' && (
-        <div className="core-fields">
-          <Field label={t('Address of port 1')} changed={mk(['network', 'media1Address'])}>
-            <input className="st-mono" value={r.media1Address ?? ''} placeholder="10.10.1.21/24" onChange={(e) => set('media1Address', e.target.value)} />
-          </Field>
-          <Field label={t('Address of port 2')} changed={mk(['network', 'media2Address'])}>
-            <input className="st-mono" value={r.media2Address ?? ''} placeholder="10.20.1.21/24" onChange={(e) => set('media2Address', e.target.value)} />
-          </Field>
-        </div>
-      )}
+      {media?.problem && !media.active && io !== 'off' && <p className="core-warn">{friendly(media.problem)}</p>}
     </Tile>
   );
 }
@@ -1004,7 +999,7 @@ export function St2110Settings({ snap, draft, cap, nmos }: { snap: Snapshot; dra
   const ports = cap?.ports ?? [];
   return (
     <Bento>
-      <MediaPortsTile span={2} draft={draft} nics={snap.nics} />
+      <MediaPortsTile span={2} draft={draft} nics={snap.nics} media={snap.media} />
       {ports.map((p) => (
         <PortLoadTile key={p.iface} span={1} p={p} cap={cap!} />
       ))}
@@ -1034,7 +1029,7 @@ export function NetworkPage() {
       <PageHero icon={<EthernetPort size={26} />} title={t('Network')} actions={<Rescan />} />
       {ip && <PendingIp ip={ip} />}
       <div className="core-bento" id="roles">
-        <RolesCard nics={snap.nics} cfg={draft} keys={keys} ptpLocked={!!clock?.ptp.locked} />
+        <RolesCard nics={snap.nics} cfg={draft} keys={keys} ptpLocked={!!clock?.ptp.locked} media={snap.media} />
         <InterfacesCard nics={snap.nics} cfg={draft} ip={ip} />
       </div>
       {st2110 && (

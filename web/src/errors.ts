@@ -63,7 +63,7 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^ST 2110 by MTL is not available: (.+)$/, 'ST 2110 by MTL is not available: {why}', ['~why']],
   [/^libmtl has no (.+) \(another version\?\)$/, 'libmtl has no {what} (another version?)', ['what']],
   [/^(.+): its PCI address is unknown$/, '{port}: its PCI address is unknown', ['port']],
-  [/^(.+): give its address \(10\.10\.1\.21\/24\), the kernel no longer sees it in DPDK$/, '{port}: give its address (10.10.1.21/24), the kernel no longer sees it in DPDK', ['port']],
+  [/^(.+): give it a fixed address \(System › Network › Interfaces\), the kernel no longer sees it in DPDK$/, '{port}: give it a fixed address (System › Network › Interfaces), the kernel no longer sees it in DPDK', ['port']],
   [/^(\S+) has no IPv4 address$/, '{port} has no IPv4 address', ['port']],
   [/^unknown format (.*)$/, 'unknown format {format}', ['format']],
   [/^not an ST 2110 flow: (.+)$/, 'not an ST 2110 flow: {what}', ['what']],
