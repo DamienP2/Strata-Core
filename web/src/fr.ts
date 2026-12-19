@@ -2607,6 +2607,9 @@ export const fr: Record<string, string> = {
   'Send to an output': 'Envoyer vers une sortie',
   'No input': 'Aucune entrée',
   'Taken now': 'En cours',
+  // Le routage (Flux › Gestion des flux)
+  '{dest} already receives {source}': '{dest} reçoit déjà {source}',
+  'Replace with {source}?': 'Remplacer par {source} ?',
   'Change the source of {name}?': 'Changer la source de {name} ?',
   '{name} cannot take {source}': '{name} ne prend pas {source}',
   'no such input: {id}': 'Entrée inconnue : {id}',

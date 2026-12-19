@@ -826,7 +826,7 @@ fn server_place(
 }
 
 /// Dit à l'appli que ses réglages ont changé (`POST <port>/strata/changed`, sans attendre).
-pub fn notify(s: &Shared, id: &str) {
+pub fn notify(s: &crate::state::AppState, id: &str) {
     let Some(a) = s.apps.get(id) else { return };
     if !s.supervisor.running().contains(&id.to_string()) && a.manifest.run.is_some() {
         return;

@@ -83,7 +83,7 @@ async fn a_source_does_not_override_a_plugin_output() {
     std::fs::create_dir_all(&app).unwrap();
     std::fs::write(
         app.join("strata-app.toml"),
-        "id = \"graphics\"\nname = \"Graphics\"\nversion = \"0.7.1\"\nport = 8102\n\n[requires]\ncore = \">=0.1, <1\"\n",
+        "id = \"graphics\"\nname = \"Graphics\"\nversion = \"0.7.1\"\nport = 8102\n\n[requires]\ncore = \">=0.1, <1\"\n\n[outputs]\nname = \"Sorties\"\n",
     )
     .unwrap();
     let path = srv.dir.join("hardware.json");
@@ -109,6 +109,30 @@ async fn a_source_does_not_override_a_plugin_output() {
     let (_, v) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
     assert_eq!(v["config"]["cards"][0]["connectors"][1]["plugin"], "graphics", "the reservation stays");
     assert!(v["config"]["cards"][0]["connectors"][1]["source"].as_str().unwrap_or("").is_empty());
+
+    // Remplacée dans Flux › Gestion des flux (`force`) : reprise au plugin, la source y part.
+    let sdi2 = format!("sdi:{quad}/2");
+    let (st, v) = call(&srv.remote, "PUT", "/api/destinations/feed", host, c, Some(json!({"id": sdi2, "source": "pattern/bars", "force": true}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (_, v) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
+    let k = &v["config"]["cards"][0]["connectors"][1];
+    assert_eq!((k["plugin"].as_str().unwrap_or(""), k["source"].as_str().unwrap_or("")), ("", "pattern/bars"));
+    // Rendue au plugin : routée, refusée sans `force`, reprise avec.
+    let give = |force: bool| json!({"channel": "", "outputs": [sdi2.clone()], "force": force});
+    let (st, v) = call(&srv.remote, "PUT", "/api/apps/graphics/outputs", host, c, Some(give(false))).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{v}");
+    assert!(v.as_str().unwrap().contains("sends pattern/bars"), "{v}");
+    let (st, v) = call(&srv.remote, "PUT", "/api/apps/graphics/outputs", host, c, Some(give(true))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (_, v) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
+    let k = &v["config"]["cards"][0]["connectors"][1];
+    assert_eq!((k["plugin"].as_str().unwrap_or(""), k["source"].as_str().unwrap_or("")), ("graphics", ""));
+    // Les entrées de tous les plugins (aucun ne tourne ici) et les sources qu'elles peuvent prendre.
+    let (st, v) = call(&srv.remote, "GET", "/api/destinations/inputs", host, c, None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["inputs"].as_array().unwrap().is_empty() && v["sources"].is_array(), "{v}");
+    let (st, _) = call(&srv.remote, "GET", "/api/destinations/inputs", host, None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
 
     // Le plugin désinstallé : la sortie se route de nouveau.
     std::fs::remove_dir_all(&app).unwrap();

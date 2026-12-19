@@ -201,26 +201,19 @@ export function useOwnSettings(id: string, declared: boolean) {
 
 type SourceRef = { key: string; label: string; kind: string };
 
-/** Des sources du Core, dans un ordre : retirées d'un clic, ajoutées par la liste. */
-function SourcesField({ value, onChange, sources }: { value: string[]; onChange: (v: string[]) => void; sources: SourceRef[] }) {
+/** Des sources du Core, dans un ordre, en lecture : le routage se fait dans Flux › Gestion des flux. */
+function SourcesField({ value, sources }: { value: string[]; sources: SourceRef[] }) {
   const label = (k: string) => sources.find((s) => s.key === k)?.label ?? k;
-  const left = sources.filter((s) => !value.includes(s.key));
   return (
     <div className="core-sources-field">
       <div className="core-chips">
-        {value.length === 0 && <span className="st-muted">{t('None')}</span>}
+        {value.length === 0 && <span className="st-muted">—</span>}
         {value.map((k, i) => (
-          <span key={k} className="core-chip on core-chip-x">
+          <span key={k} className="core-chip on">
             <span className="st-muted">{i + 1}</span> {label(k)}
-            <button type="button" aria-label={t('Remove')} onClick={() => onChange(value.filter((x) => x !== k))}>
-              ×
-            </button>
           </span>
         ))}
       </div>
-      {left.length > 0 && (
-        <Dropdown value="" placeholder={t('+ Add a source')} options={left.map((s) => ({ value: s.key, label: s.label, note: s.kind }))} onChange={(k) => onChange([...value, k])} />
-      )}
     </div>
   );
 }
@@ -321,7 +314,7 @@ export function OwnField({ f, value, onChange, sources = [] }: { f: SettingField
     case 'sets':
       return <SetsField options={f.options ?? []} value={Array.isArray(value) ? (value as NamedSet[]) : []} onChange={onChange} placeholder={f.placeholder} />;
     case 'sources':
-      return <SourcesField value={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} sources={sources} />;
+      return <SourcesField value={Array.isArray(value) ? (value as string[]) : []} sources={sources} />;
     case 'switch':
       return <Switch checked={!!value} onChange={onChange} label={f.label} />;
     case 'number':

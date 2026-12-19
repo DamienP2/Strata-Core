@@ -234,8 +234,44 @@ async fn put(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Les entrées de tous les plugins et les sources actives reçues, pour Flux › Gestion des flux ›
+/// Sorties (onglet Plugins) : `flow`, l'image d'une source (une source écrite par un plugin commence
+/// par `<plugin>/` : elle ne va pas à ses propres entrées).
+fn view_of(taken: &[(String, Input)], sources: &[Source]) -> Value {
+    let inputs: Vec<Value> = taken
+        .iter()
+        .map(|(p, i)| {
+            json!({
+                "plugin": p, "id": i.id, "name": if i.name.trim().is_empty() { &i.id } else { &i.name }, "source": i.source,
+                "kinds": i.kinds, "relay": i.relay, "busy": i.busy, "locked": i.locked,
+            })
+        })
+        .collect();
+    let sources: Vec<Value> = sources
+        .iter()
+        .filter(|x| x.way != "out")
+        .map(|x| {
+            json!({
+                "key": x.key, "label": x.label, "kind": x.kind, "video": x.video.is_some(),
+                "audio": !x.audio.is_empty(), "relay": x.relay.is_some(), "flow": x.video,
+            })
+        })
+        .collect();
+    json!({ "inputs": inputs, "sources": sources })
+}
+
+async fn all_inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let who = Who::of(&s, &me);
+    let s2 = s.clone();
+    blocking(move || Json(view_of(&taken(&s2, &who), &crate::sources::active(&s2)))).await
+}
+
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/apps/{id}/inputs", routing::get(list)).route("/api/apps/{id}/inputs/{input}", routing::put(put))
+    Router::new()
+        .route("/api/apps/{id}/inputs", routing::get(list))
+        .route("/api/apps/{id}/inputs/{input}", routing::put(put))
+        .route("/api/destinations/inputs", routing::get(all_inputs))
 }
 
 #[cfg(test)]
@@ -279,5 +315,22 @@ mod tests {
         assert_eq!(refusal(br#"{"error": "busy"}"#), "busy");
         assert_eq!(refusal(b"stop the channel first\n"), "stop the channel first");
         assert_eq!(refusal(b""), "the plugin refused");
+    }
+
+    #[test]
+    fn the_inputs_of_all_plugins() {
+        let taken = vec![
+            ("air".to_string(), Input { id: "r1".into(), name: "Rec 1".into(), source: "sdi/c0/1".into(), busy: true, ..Default::default() }),
+            ("livecut".to_string(), Input { id: "c1".into(), kinds: vec!["video".into()], ..Default::default() }),
+        ];
+        let out = Source { way: "out", key: "sdi-out/c0/2".into(), ..src(true, false, false) };
+        let v = view_of(&taken, &[src(true, true, true), out]);
+        assert_eq!(
+            v["inputs"][0],
+            json!({"plugin": "air", "id": "r1", "name": "Rec 1", "source": "sdi/c0/1", "kinds": [], "relay": false, "busy": true, "locked": false})
+        );
+        assert_eq!(v["inputs"][1]["name"], "c1", "no name: its id");
+        assert_eq!(v["sources"].as_array().unwrap().len(), 1, "not an output");
+        assert_eq!(v["sources"][0], json!({"key": "k", "label": "K", "kind": "sdi", "video": true, "audio": true, "relay": true, "flow": "v"}));
     }
 }
