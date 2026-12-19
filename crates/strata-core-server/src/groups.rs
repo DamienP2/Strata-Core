@@ -218,6 +218,11 @@ struct Body {
 async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<Body>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let g = s.groups.add(b.name.as_deref().unwrap_or(""), b.directory.unwrap_or_default()).map_err(bad)?;
+    // Un nouveau groupe n'a accès à rien : on le lui donne ensuite, plugin par plugin.
+    let (s2, id) = (s.clone(), g.id.clone());
+    crate::api::blocking(move || crate::appconf::close_to_new_group(&s2, &id)).await?;
+    crate::access::changed(&s);
+    s.revs.bump("apps");
     tracing::info!("group {} created by {}", g.name, me.username);
     Ok(Json(group_json(&g, 0)))
 }

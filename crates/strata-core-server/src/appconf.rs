@@ -57,6 +57,11 @@ pub struct AppConf {
     /// rouvrirait l'appli à tous.)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// Les groupes qui ne la voient pas alors qu'elle est ouverte à tous (`visible` vide, sans
+    /// `restricted`) : un groupe créé après coup n'a accès à rien tant qu'on ne le lui donne pas
+    /// (`close_to_new_group`). Les comptes sans groupe et les autres groupes la voient toujours.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub denied: Vec<String>,
     /// Les droits donnés, par groupe ; un groupe absent a les droits `default` de la fiche.
     pub rights: BTreeMap<String, Vec<String>>,
     /// Ancien : les sources permises par groupe. Ignoré, vidé au démarrage (`migrate_sources`).
@@ -202,7 +207,36 @@ pub fn migrate_sources(s: &crate::state::AppState) {
 
 /// La personne voit-elle l'appli ? (Les administrateurs toujours.)
 pub fn visible_to(conf: &AppConf, admin: bool, groups: &[String]) -> bool {
-    admin || (!conf.restricted && conf.visible.is_empty()) || groups.iter().any(|g| conf.visible.contains(g))
+    let open = !conf.restricted && conf.visible.is_empty();
+    admin || (open && (groups.is_empty() || groups.iter().any(|g| !conf.denied.contains(g)))) || groups.iter().any(|g| conf.visible.contains(g))
+}
+
+/// Ce que devient le réglage d'une appli quand le groupe `group` est créé : ouverte à tous, elle
+/// ne lui est pas ouverte ; et il n'a aucun de ses droits par défaut (`default` de la fiche), même
+/// quand l'accès lui sera donné.
+pub fn closed_to(conf: &AppConf, m: &AppManifest, group: &str) -> AppConf {
+    let mut c = conf.clone();
+    if !c.restricted && c.visible.is_empty() && !c.denied.iter().any(|g| g == group) {
+        c.denied.push(group.to_string());
+    }
+    if !m.rights.is_empty() {
+        c.rights.entry(group.to_string()).or_default();
+    }
+    c
+}
+
+/// Un groupe vient d'être créé : il n'a accès à aucune appli (`closed_to`), jusqu'à ce qu'on le lui
+/// donne (Accès › Groupes, ou l'onglet Droits de l'appli).
+pub fn close_to_new_group(s: &crate::state::AppState, group: &str) {
+    for a in s.apps.list() {
+        let old = get(&s.data_dir, &a.manifest.id);
+        let next = closed_to(&old, &a.manifest, group);
+        if next != old {
+            if let Err(e) = save(&s.data_dir, &a.manifest.id, &next) {
+                tracing::warn!("{}: {e}", a.manifest.id);
+            }
+        }
+    }
 }
 
 /// Les en-têtes de droits pour l'appli (`X-Strata-Rights`, `X-Strata-Sources`), si elle en déclare.
@@ -572,6 +606,7 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
         "sends": sends,
         "visible": conf.visible,
         "restricted": conf.restricted,
+        "denied": conf.denied,
         "rights": m.rights.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
         "grants": s.groups.list().iter().map(|g| (g.id.clone(), json!(rights_of(m, &conf, false, std::slice::from_ref(&g.id))))).collect::<serde_json::Map<_, _>>(),
         // Vide : toutes les sources (plus de liste par appli).
@@ -743,6 +778,11 @@ async fn put_spaces(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(
 fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     let groups: Vec<String> = s.groups.list().into_iter().map(|g| g.id).collect();
     b.visible.retain(|g| groups.contains(g));
+    b.denied.retain(|g| groups.contains(g));
+    // Une liste de groupes (ou personne) : ceux qui n'y sont pas ne la voient pas, `denied` ne sert plus.
+    if b.restricted || !b.visible.is_empty() {
+        b.denied.clear();
+    }
     b.rights.retain(|g, _| groups.contains(g));
     for list in b.rights.values_mut() {
         list.retain(|r| m.rights.iter().any(|d| d.id == *r));
@@ -992,6 +1032,32 @@ mod tests {
         conf.rights.insert("g3".into(), vec![]);
         assert!(rights_of(&m, &conf, false, &["g3".into()]).is_empty());
         assert_eq!(rights_of(&m, &conf, true, &[]).len(), 6);
+    }
+
+    #[test]
+    fn a_new_group_has_no_access_and_no_right() {
+        let m = parse(&[("cut.access", "Extraction", "Accès", true), ("cut.make", "Extraction", "Créer des clips", true)]);
+        let open = AppConf::default();
+        let c = closed_to(&open, &m, "g9");
+        assert!(!visible_to(&c, false, &["g9".into()]), "not open to the new group");
+        assert!(visible_to(&c, false, &["g1".into()]), "still open to the other groups");
+        assert!(visible_to(&c, false, &[]), "and to the accounts without group");
+        assert!(visible_to(&c, false, &["g9".into(), "g1".into()]), "a member of another group too");
+        assert!(rights_of(&m, &c, false, &["g9".into()]).is_empty());
+        // Ouvert ensuite au groupe : l'accès seul, aucun autre droit par défaut.
+        let mut given = c.clone();
+        given.denied.clear();
+        assert_eq!(rights_of(&m, &given, false, &["g9".into()]), vec!["cut.access"]);
+        assert_eq!(rights_of(&m, &given, false, &["g1".into()]), vec!["cut.access", "cut.make"], "the others keep the defaults");
+        // Une appli réservée à des groupes : le nouveau n'y est pas, rien à retenir de plus.
+        let shut = AppConf { visible: vec!["g1".into()], restricted: true, ..AppConf::default() };
+        let c = closed_to(&shut, &m, "g9");
+        assert!(c.denied.is_empty() && !visible_to(&c, false, &["g9".into()]));
+        // Sans droits déclarés : rien d'écrit pour eux.
+        let bare = parse(&[]);
+        assert!(closed_to(&open, &bare, "g9").rights.is_empty());
+        // Deux fois : pareil.
+        assert_eq!(closed_to(&closed_to(&open, &m, "g9"), &m, "g9"), closed_to(&open, &m, "g9"));
     }
 
     #[test]
