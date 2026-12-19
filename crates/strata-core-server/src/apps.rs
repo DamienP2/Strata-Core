@@ -24,7 +24,7 @@ use crate::{
     auth::{host, CurrentUser},
     config::{hostname, ServerConfig},
     state::Shared,
-    supervisor::{answers, Launch},
+    supervisor::{answers, Launch, RunState},
 };
 
 /// Une appli installée sur ce serveur.
@@ -238,13 +238,52 @@ pub fn routes() -> Router<Shared> {
         .route("/api/apps/{id}/log", get(log))
 }
 
+/// Le service d'une appli, tel que la Bibliothèque, la Vue d'ensemble et le Routage le montrent.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Service {
+    /// Désactivée.
+    #[default]
+    Inactive,
+    /// Son port répond.
+    Running,
+    /// Lancée par le Core, son port ne répond pas encore.
+    Starting,
+    /// Arrêtée d'elle-même : le Core la relance.
+    Restarting,
+    /// Active, son port ne répond pas (lancée à part et arrêtée, ou bloquée).
+    Silent,
+}
+
+/// Le service d'une appli : active ou non, son port répond-il, lancée par le Core (`managed`) et
+/// où en est son lancement.
+pub fn service(active: bool, answers: bool, managed: bool, state: RunState) -> Service {
+    match (active, answers, managed, state) {
+        (false, ..) => Service::Inactive,
+        (true, true, ..) => Service::Running,
+        (true, false, true, RunState::Starting) => Service::Starting,
+        (true, false, true, RunState::Crashed) => Service::Restarting,
+        _ => Service::Silent,
+    }
+}
+
+/// Le service d'une appli maintenant (son port est essayé).
+pub async fn service_of(s: &Shared, a: &Installed) -> Service {
+    let up = a.active && answers(a.manifest.port).await;
+    service(a.active, up, a.manifest.run.is_some(), s.supervisor.status(&a.manifest.id).state)
+}
+
 /// Une appli telle que les réglages la montrent, avec son service : lancé par le Core
-/// (`managed`, son état) ou à part, et si son port répond.
+/// (`managed`, son état) ou à part, si son port répond, et ce qu'on en montre (`service`).
 pub async fn app_json(s: &Shared, a: &Installed, cfg: &ServerConfig, at: Option<&str>) -> Value {
     let m = &a.manifest;
-    let mut run = serde_json::to_value(s.supervisor.status(&m.id)).unwrap_or_default();
+    let status = s.supervisor.status(&m.id);
+    let state = status.state;
+    let up = a.active && answers(m.port).await;
+    let mut run = serde_json::to_value(status).unwrap_or_default();
     run["managed"] = json!(m.run.is_some());
-    run["answers"] = json!(a.active && answers(m.port).await);
+    run["answers"] = json!(up);
+    run["service"] = json!(service(a.active, up, m.run.is_some(), state));
     json!({
         "id": m.id,
         "name": m.name,
