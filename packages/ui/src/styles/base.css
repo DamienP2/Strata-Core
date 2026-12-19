@@ -1,37 +1,60 @@
-/* Base : une application, pas un document. Reprise de CG et LiveCut. */
+/* Base : une application, pas un document. */
 * { box-sizing: border-box; }
 input, textarea, [contenteditable]:not([contenteditable='false']), pre, code, .st-selectable { user-select: text; -webkit-user-select: text; }
 html, body, #root { height: 100%; margin: 0; }
-body { user-select: none; -webkit-user-select: none; background: var(--bg); color: var(--text); font: 13px/1.4 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
+body { user-select: none; -webkit-user-select: none; background: var(--bg); color: var(--text); font: var(--fw-regular) var(--fs-md) / 1.4 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
 button, input, select, textarea { font: inherit; color: inherit; }
-input, select, textarea { background: var(--panel-3); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; outline: none; transition: border-color 0.12s; }
-textarea { width: 100%; resize: vertical; }
+
+/* Champs (variante « soulignée ») : pas de fond, un trait dessous ; plus épais au focus. */
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']) {
+  min-width: 0; padding: 0 var(--sp-half); border: 0; border-radius: 0; background: transparent; outline: none;
+  box-shadow: inset 0 -1px 0 var(--line-input); transition: box-shadow var(--dur) var(--ease);
+}
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):hover:not(:disabled, :focus, [readonly]) { box-shadow: inset 0 -1px 0 var(--text-3); }
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):focus { box-shadow: inset 0 -2px 0 var(--text-2); }
+input[readonly] { color: var(--text-2); box-shadow: none; }
+input:disabled, select:disabled, textarea:disabled { opacity: 0.45; cursor: default; }
+input::placeholder, textarea::placeholder { color: var(--text-3); opacity: 1; }
+input[aria-invalid='true'] { box-shadow: inset 0 -1px 0 var(--line-input); }
+select { border: 0; outline: none; padding: 0 var(--sp-2); border-radius: var(--r-md); background: var(--surface-3); box-shadow: none; cursor: pointer; }
+select:hover:not(:disabled), select:focus { background: var(--line); box-shadow: none; }
+select option { background: var(--surface); color: var(--text); }
+textarea { width: 100%; min-width: 0; resize: vertical; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line-input); border-radius: var(--r-md); background: transparent; outline: none; transition: border-color var(--dur) var(--ease); }
+textarea:hover:not(:disabled) { border-color: var(--text-3); }
+textarea:focus { border-color: var(--text-2); }
 input[type='range'] { accent-color: var(--accent); }
-hr { border: none; border-top: 1px solid var(--line); margin: 6px 0; width: 100%; }
-kbd { font-family: var(--mono); font-size: 10px; background: var(--panel-3); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
-code { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+input[type='color'] { padding: 0; border: 0; background: none; }
+hr { border: none; border-top: 1px solid var(--line); margin: var(--sp-1) 0; width: 100%; }
+kbd { font-family: var(--mono); font-size: var(--fs-xs); background: var(--surface-3); border-radius: var(--r-sm); padding: 0 var(--sp-1); }
+code { font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-2); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: var(--r-full); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--line-input); }
 ::-webkit-scrollbar-corner { background: transparent; }
-/* Aucun cadre de focus, nulle part (ni à la souris ni au clavier) : les champs gardent leur bordure,
-   les éléments de menu leur fond au survol. */
-:focus, :focus-visible { outline: none; }
-/* Hauteur des champs dans les pages et les modales */
-:is(.st-page, .st-modal-back) :is(input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='range']), select) { min-height: var(--h-control); }
+* { scrollbar-color: var(--line) transparent; }
+
+/* Focus : rien à la souris ; au clavier, un anneau neutre (contour, pas bordure). Les champs ont leur trait. */
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea):focus-visible { outline: none; }
+
+/* Hauteur des champs dans les pages et les fenêtres */
+:is(.st-page, .st-modal-back) :is(input:not([type='checkbox'], [type='radio'], [type='color'], [type='range'], [type='file']), select) { height: var(--h-md); }
 
 /* Utilitaires */
 .st-spacer { flex: 1; }
-.st-muted { color: var(--text-3); font-size: 12px; }
-.st-hint { color: var(--text-3); font-size: 11.5px; margin: 2px 0; }
+.st-muted { color: var(--text-3); font-size: var(--fs-sm); }
+.st-hint { color: var(--text-3); font-size: var(--fs-sm); margin: var(--sp-half) 0; }
 .st-hint svg { vertical-align: -2px; }
-.st-small { font-size: 11.5px; }
-.st-mono { font-family: var(--mono); }
+.st-small { font-size: var(--fs-sm); }
+.st-mono { font-family: var(--mono); font-size: var(--fs-sm); }
 .st-num { font-variant-numeric: tabular-nums; }
 .st-dim { opacity: 0.45; }
-.st-row { display: flex; gap: 6px; align-items: center; }
+.st-row { display: flex; gap: var(--sp-2); align-items: center; }
 .st-row > input, .st-row > select { flex: 1; }
-.st-loading { color: var(--text-3); padding: 24px 16px; text-align: center; }
+.st-loading { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); color: var(--text-3); padding: var(--sp-5) var(--sp-4); }
 .st-spin { animation: st-spin 1s linear infinite; }
+.st-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @keyframes st-spin { to { transform: rotate(360deg); } }
 @keyframes st-blink { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) {

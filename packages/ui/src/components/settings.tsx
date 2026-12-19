@@ -4,17 +4,16 @@ import { RotateCcw, RotateCw, Save } from 'lucide-react';
 import { t } from '../i18n';
 import { confirmDialog } from './dialogs';
 
-/** Un bloc de réglages titré (icône en 16). */
-export function Card({ icon, title, children, actions, className }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; actions?: ReactNode; className?: string }) {
+/** Une carte (D : en-tête teinté de 44 px, icône en 16, titre, actions à droite). `flush` : le contenu sans marge (un tableau). */
+export function Card({ icon, title, children, actions, className, flush }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; actions?: ReactNode; className?: string; flush?: boolean }) {
   return (
     <section className={className ? `st-card ${className}` : 'st-card'}>
       <header>
         {icon}
         <h2>{title}</h2>
-        <div className="st-spacer" />
         {actions}
       </header>
-      {children ? <div className="st-card-body">{children}</div> : null}
+      {children ? <div className={flush ? 'st-card-body flush' : 'st-card-body'}>{children}</div> : null}
     </section>
   );
 }
@@ -23,12 +22,12 @@ export function Card({ icon, title, children, actions, className }: { icon?: Rea
  * Un champ avec son libellé. `group` : un <div> au lieu d'un <label> (plusieurs boutons dedans, comme
  * un Segmented, ou un interrupteur). `hint` : une ligne dessous.
  */
-export function Field({ label, children, hint, group, className, changed }: { label: ReactNode; children: ReactNode; hint?: ReactNode; group?: boolean; className?: string; changed?: FieldChange }) {
+export function Field({ label, children, hint, error, group, className, changed }: { label: ReactNode; children: ReactNode; hint?: ReactNode; error?: ReactNode; group?: boolean; className?: string; changed?: FieldChange }) {
   const body = (
     <>
       <span className="st-field-label">{label}</span>
       {children}
-      {hint && <span className="st-field-hint">{hint}</span>}
+      {error ? <span className="st-field-error">{error}</span> : hint && <span className="st-field-hint">{hint}</span>}
       {changed && <Was {...changed} />}
     </>
   );
@@ -158,7 +157,7 @@ export function SaveBar({
           <RotateCw size={14} /> {t('Reload')}
         </button>
       ) : (
-        <button type="button" className="st-btn primary" disabled={saving} onClick={onSave} tabIndex={show ? 0 : -1}>
+        <button type="button" className="st-btn save" disabled={saving} onClick={onSave} tabIndex={show ? 0 : -1}>
           <Save size={14} /> {saving ? t('Applying…') : t('Save and apply')}
         </button>
       )}

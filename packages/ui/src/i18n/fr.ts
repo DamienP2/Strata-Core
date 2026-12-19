@@ -2,6 +2,7 @@
 // avant ? ! : ; et à l'intérieur de « », apostrophe typographique ’.
 export const core: Record<string, string> = {
   Close: 'Fermer',
+  Menu: 'Menu',
   Cancel: 'Annuler',
   OK: 'OK',
   Confirm: 'Confirmer',

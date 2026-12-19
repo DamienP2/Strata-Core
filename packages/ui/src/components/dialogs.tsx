@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { AlertTriangle, Info, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { t } from '../i18n';
 
 export interface ConfirmOptions {
@@ -16,7 +16,10 @@ export interface ConfirmOptions {
   message?: ReactNode;
   confirm?: string;
   cancel?: string;
+  /** Une suppression : le bouton de confirmation en rouge plein. */
   danger?: boolean;
+  /** Un enregistrement : le bouton de confirmation en ambre, comme Enregistrer partout. */
+  save?: boolean;
 }
 
 export interface PromptOptions {
@@ -70,6 +73,7 @@ function Dialog({ req }: { req: Request }) {
   const input = useRef<HTMLInputElement>(null);
   const ok = useRef<HTMLButtonElement>(null);
   const danger = req.kind === 'confirm' && !!req.opts.danger;
+  const save = req.kind === 'confirm' && !!req.opts.save;
 
   useEffect(() => {
     if (input.current) {
@@ -101,12 +105,13 @@ function Dialog({ req }: { req: Request }) {
         }}
       >
         <header>
-          <span className="st-dialog-icon">{danger ? <AlertTriangle size={16} /> : <Info size={16} />}</span>
           <h2 id="st-dialog-title">{title}</h2>
-          <button type="button" className="st-icon-btn ghost" title={t('Close')} onClick={() => close(false)}>
+          <button type="button" className="st-icon-btn ghost" aria-label={t('Close')} data-tip={t('Close')} onClick={() => close(false)}>
             <X size={16} />
           </button>
         </header>
+        {(message || req.kind === 'prompt') && (
+          <div className="st-modal-body">
         {message && <div className="st-dialog-message">{message}</div>}
         {req.kind === 'prompt' && (
           <label className="st-field">
@@ -121,13 +126,15 @@ function Dialog({ req }: { req: Request }) {
             />
           </label>
         )}
+          </div>
+        )}
         <footer>
           {req.kind !== 'alert' && (
             <button type="button" className="st-btn" onClick={() => close(false)}>
               {(req.kind === 'confirm' && req.opts.cancel) || t('Cancel')}
             </button>
           )}
-          <button ref={ok} type="submit" className={`st-btn ${danger ? 'danger-solid' : 'primary'}`}>
+          <button ref={ok} type="submit" className={`st-btn ${danger ? 'danger-solid' : save ? 'save' : 'primary'}`}>
             {req.kind === 'alert' ? t('OK') : req.opts.confirm || t('Confirm')}
           </button>
         </footer>

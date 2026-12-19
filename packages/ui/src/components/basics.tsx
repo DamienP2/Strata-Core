@@ -2,13 +2,13 @@
 import type { ComponentType, ReactNode } from 'react';
 import { Info } from 'lucide-react';
 
-/** Une zone vide dans un panneau : icône, un texte court, un bouton facultatif. */
+/** Une zone vide, dans son conteneur (carte, tableau) : l'icône dans un rond, une phrase, l'action de création. */
 export function Empty({ icon: Icon, text, children }: { icon?: ComponentType<{ size?: number }>; text: string; children?: ReactNode }) {
   return (
     <div className="st-empty">
       {Icon && (
         <span className="st-empty-icon">
-          <Icon size={22} />
+          <Icon size={20} />
         </span>
       )}
       <span className="st-empty-text">{text}</span>
@@ -43,7 +43,7 @@ export interface SegOption<T extends string> {
   disabled?: boolean;
 }
 
-/** Quelques choix côte à côte (jamais de boutons radio). */
+/** La valeur d'un réglage, 4 options au plus (C : accent léger). Plus d'options : RadioGroup ou Dropdown. */
 export function Segmented<T extends string>({ value, options, onChange, className }: { value: T; options: SegOption<T>[]; onChange: (v: T) => void; className?: string }) {
   return (
     <div className={className ? `st-segmented ${className}` : 'st-segmented'} role="group">
@@ -71,7 +71,7 @@ export function Choice<T extends string>({ value, options, onChange }: { value: 
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'accent';
 
-/** Une étiquette courte, colorée selon l'état. */
+/** Une étiquette courte (A : carré gris) ; avec un état, un point coloré devant. Préférer Tag et Status. */
 export function Badge({ tone, children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return (
     <span className={tone ? `st-badge ${tone}` : 'st-badge'} title={title}>
@@ -80,7 +80,7 @@ export function Badge({ tone, children, title }: { tone?: Tone; children: ReactN
   );
 }
 
-/** Un point d'état : vert ok, orange attention, rouge perdu ; gris sans état. */
+/** Un point d'état seul : vert ok, orange attention, rouge perdu ; gris sans état. Avec un mot : Status. */
 export function Dot({ tone, title }: { tone?: Exclude<Tone, 'accent'>; title?: string }) {
   return <span className={tone ? `st-dot ${tone}` : 'st-dot'} title={title} />;
 }

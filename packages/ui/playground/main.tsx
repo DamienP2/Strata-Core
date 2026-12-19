@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { Bell, CircleHelp, Cloud, Copy, Inbox, Layers, LayoutGrid, LayoutList, ListTree, MousePointerClick, Palette, Pencil, Plus, Scissors, Search, Server, Settings as SettingsIcon, SlidersHorizontal, Trash2 } from 'lucide-react';
 import {
   Badge, Brand, Card, Cockpit, ContextMenuHost, Launcher, Page, TopBar, instanceKey, nameTab, openAppTab, t, type CockpitApp, type CockpitData, type CockpitInstance, type CockpitServer, DialogHost, Dot, Dropdown, Empty, Field, FieldGrid, InfoTip, Login, NavItem, NavSection, NumberField,
-  PageHead, SaveBar, Segmented, SidePage, StatusPill, SubTabs, Switch, TextInput, Toasts, UserMenu,
+  PageHead, SaveBar, Segmented, SidePage, SubTabs, Switch, TextInput, Toasts, UserMenu,
   alertDialog, confirmDialog, formatBytes, formatDuration, installEscape, installNumberWheel, installTooltips, openContextMenu, promptDialog, setLang, timeAgo, toast, useLang,
 } from '../src';
 import '../src/styles/fonts.css';
@@ -276,7 +276,6 @@ function App() {
       <label className="st-switch pg-ctl" title="Banc d’essai : charger la machine">
         <input type="checkbox" checked={load > 85} onChange={(e) => setLoad(e.target.checked ? 92 : 34)} /> Charge
       </label>
-      <StatusPill connected={connected} serverName="Régie A" machine={{ cpu: load, cores: 32, memUsed: 21 * 1024 ** 3, memTotal: 64 * 1024 ** 3, hostname: 'strata01' }} onClick={admin ? () => toast('Santé du serveur') : undefined} />
       <button className="st-help" title={t('Help')}>
         <CircleHelp size={17} />
       </button>

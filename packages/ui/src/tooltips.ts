@@ -1,8 +1,9 @@
 /*
- * Infobulles dessinées pour toute l'appli, au lieu de celles du navigateur : tout élément qui a un
- * `title` l'affiche dans une petite carte qui suit le pointeur. Le title passe dans `data-tip` au
- * premier survol (le navigateur n'affiche alors plus rien) ; un élément sans nom visible le garde
- * comme aria-label. Repris de CG.
+ * Infobulles dessinées pour toute l'appli (C : une flèche vers l'élément) : tout élément qui a un
+ * `title` ou un `data-tip` l'affiche au-dessus de lui (dessous s'il n'y a pas la place), au survol
+ * ou au focus clavier. Le title passe dans `data-tip` au premier survol (le navigateur n'affiche
+ * alors plus rien) ; un élément sans nom visible le garde comme aria-label. `data-keys` : un
+ * raccourci à droite du texte.
  */
 
 const DELAY = 380;
@@ -17,19 +18,24 @@ export function installTooltips() {
 
   let target: HTMLElement | null = null;
   let timer = 0;
-  let x = 0;
-  let y = 0;
   let shown = false;
 
   const place = () => {
+    if (!target) return;
     const pad = 8;
+    const r = target.getBoundingClientRect();
     const w = tip.offsetWidth;
     const h = tip.offsetHeight;
-    let left = x + 14;
-    let top = y + 18;
-    if (left + w > window.innerWidth - pad) left = Math.max(pad, x - w - 10);
-    if (top + h > window.innerHeight - pad) top = Math.max(pad, y - h - 12);
-    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    const cx = r.left + r.width / 2;
+    let left = Math.round(cx - w / 2);
+    left = Math.max(pad, Math.min(left, window.innerWidth - pad - w));
+    let top = r.top - h - 8;
+    const above = top >= pad;
+    if (!above) top = r.bottom + 8;
+    tip.classList.toggle('above', above);
+    tip.classList.toggle('below', !above);
+    tip.style.setProperty('--ax', `${Math.round(Math.max(10, Math.min(w - 10, cx - left)))}px`);
+    tip.style.transform = `translate(${left}px, ${Math.round(top)}px)`;
   };
   const hide = () => {
     window.clearTimeout(timer);
@@ -44,6 +50,13 @@ export function installTooltips() {
     const text = target.dataset.tip;
     if (!text) return;
     tip.textContent = text;
+    const keys = target.dataset.keys;
+    if (keys) {
+      const k = document.createElement('span');
+      k.className = 'st-keycap';
+      k.textContent = keys;
+      tip.appendChild(k);
+    }
     shown = true;
     tip.classList.add('on');
     place();
@@ -59,38 +72,50 @@ export function installTooltips() {
     }
     return el.dataset.tip;
   };
+  const owner = (start: EventTarget | null): HTMLElement | null => {
+    let el = start as HTMLElement | null;
+    // L'élément le plus proche qui a une infobulle (les title des SVG restent ceux du navigateur).
+    while (el && el !== document.body && !(el instanceof HTMLElement && (el.hasAttribute('title') || el.dataset.tip))) el = el.parentElement;
+    return el && el !== document.body ? el : null;
+  };
+  const arm = (el: HTMLElement, delay: number) => {
+    if (el === target) return;
+    hide();
+    if (!tipOf(el)) return;
+    target = el;
+    timer = window.setTimeout(show, delay);
+  };
 
   document.addEventListener(
     'pointerover',
     (e) => {
       if (e.pointerType === 'touch') return;
-      let el = e.target as HTMLElement | null;
-      // L'élément le plus proche qui a une infobulle (les title des SVG restent ceux du navigateur).
-      while (el && el !== document.body && !(el instanceof HTMLElement && (el.hasAttribute('title') || el.dataset.tip))) el = el.parentElement;
-      if (!el || el === document.body) return hide();
-      if (el === target) return;
-      hide();
-      if (!tipOf(el)) return;
-      target = el;
-      x = e.clientX;
-      y = e.clientY;
-      timer = window.setTimeout(show, DELAY);
+      const el = owner(e.target);
+      if (!el) return hide();
+      arm(el, DELAY);
     },
     true,
   );
   document.addEventListener(
-    'pointermove',
+    'pointerout',
     (e) => {
-      x = e.clientX;
-      y = e.clientY;
-      if (shown) {
-        // Suit le pointeur ; disparaît quand il quitte l'élément.
-        if (target && !target.contains(e.target as Node)) return hide();
-        place();
-      }
+      if (target && !target.contains(e.relatedTarget as Node)) hide();
     },
-    { capture: true, passive: true },
+    true,
   );
-  for (const ev of ['pointerdown', 'wheel', 'keydown', 'blur'] as const) window.addEventListener(ev, hide, { capture: true, passive: true });
+  // Au clavier : l'infobulle de l'élément qui prend le focus.
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      const el = e.target as HTMLElement;
+      if (!(el instanceof HTMLElement) || !el.matches(':focus-visible')) return;
+      const o = owner(el);
+      if (o) arm(o, 0);
+    },
+    true,
+  );
+  document.addEventListener('focusout', hide, true);
+  for (const ev of ['pointerdown', 'wheel', 'blur', 'scroll'] as const) window.addEventListener(ev, hide, { capture: true, passive: true });
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && hide(), { capture: true });
   document.addEventListener('pointerleave', hide);
 }

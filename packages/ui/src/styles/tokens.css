@@ -1,147 +1,257 @@
 /*
- * Jetons du design Strata. Sombre par défaut ; le clair ne fait que redéfinir
- * les jetons sous :root[data-theme='light'] (posé par theme.ts).
- * Valeurs reprises telles quelles de CG et de LiveCut (identiques dans les deux).
+ * Jetons du design Strata (audit UI, §7). Sombre par défaut ; le clair ne fait que redéfinir les
+ * couleurs sous :root[data-theme='light'] (posé par theme.ts).
+ *
+ * Règles : une couleur pour un sens (accent = action principale et sélection ; vert, orange, rouge =
+ * état ; ambre = pas encore enregistré). Bordures toujours neutres ; le seul trait de couleur est le
+ * liseré de 2 px des onglets. Aucune couleur, taille de texte, rayon ni ombre en dur hors de ce
+ * fichier (vérifié par web/tests/tokens.test.ts).
  */
 :root {
-  /* Fonds */
+  /* ---------- Fonds ---------- */
   --bg: #0b0c12;
-  --panel: #12141d;
-  --panel-2: #181b26;
-  --panel-3: #1f2331;
-  /* Traits */
+  --surface: #12141d;
+  --surface-2: #181b26;
+  --surface-3: #1f2331;
+  /* Un relief au-dessus de --surface-3 (l'option choisie d'un segmenté, l'infobulle). */
+  --raised: #2b3044;
+  /* ---------- Traits (neutres) ---------- */
   --line: #262a3a;
-  --line-2: #323750;
-  /* Texte */
+  /* Contour de champ, piste d'interrupteur éteint : 3:1 sur les fonds. */
+  --line-input: #646c90;
+  /* ---------- Texte ---------- */
   --text: #e6e8f2;
   --text-2: #a3a8bf;
   --text-3: #8a90ad;
-  /* Accent pervenche ; --on-accent : encre sur l'accent (sombre, l'accent est clair) */
+  /* ---------- Accent : action principale, onglet actif, interrupteur allumé ---------- */
   --accent: #8fa3ff;
-  --accent-2: #bfcaff;
+  --accent-strong: #bfcaff;
   --accent-soft: rgba(143, 163, 255, 0.16);
   --on-accent: #0b1236;
-  /* États : rouge (erreur, danger, perdu), vert (ok), orange (attention) */
-  --live: #ff3b5c;
-  --live-soft: rgba(255, 59, 92, 0.16);
-  --live-btn: #e11d48; /* boutons rouges pleins à texte blanc */
-  --pvw: #22c55e;
-  --warn: #f5a524;
+  /* ---------- États ---------- */
+  --ok: #22c55e;
+  --warn: #fb923c;
+  --err: #ff3b5c;
+  /* Seulement le bouton de confirmation destructive. */
+  --err-fill: #e11d48;
+  --on-err: #ffffff;
+  /* Pas encore enregistré (et rien d'autre) : l'ambre. */
+  --pending: #f2b23a;
+  --pending-fill: #f2b23a;
+  --pending-fill-hover: #f6c35e;
+  --on-pending: #1a1405;
+  /* ---------- Images et sons : toujours sombres, dans les deux thèmes ---------- */
+  --media-bg: #000000;
+  --media-ink: #ffffff;
+  --media-ink-2: #aeb3c2;
+  --media-ink-3: #8d93a5;
+  --media-scrim: rgba(0, 0, 0, 0.6);
+  --media-panel: #10131a;
+  --media-line: rgba(255, 255, 255, 0.08);
+  --vu-bg: #0d1014;
+  --vu-cover: rgba(8, 10, 13, 0.88);
+  --vu-amber: #ffb020;
+  --vu-red: #ff4458;
+  --vu-over-off: #2a1016;
+  --vu-hold: #f4f6fb;
+  --vu-ref: rgba(159, 176, 255, 0.55);
+  /* Le fond qui assombrit la page sous une fenêtre. */
+  --scrim: rgba(5, 6, 10, 0.65);
+
+  /* ---------- Texte ---------- */
+  --font: Inter, system-ui, sans-serif;
+  /* Adresses, identifiants, timecode, chemins. Jamais pour des mots ou des quantités. */
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;
+  --fs-xs: 11px; /* compteurs, étiquettes, légendes */
+  --fs-sm: 12px; /* secondaire, libellés, en-têtes de tableau, boutons de 28 px */
+  --fs-md: 13px; /* texte de base, champs, boutons de 32 px, onglets */
+  --fs-card: 14px; /* titre de carte */
+  --fs-lg: 15px; /* titre de fenêtre */
+  --fs-xl: 20px; /* titre de page, valeur d'un chiffre clé */
+  --fs-xl-sm: 17px; /* titre de page sur téléphone */
+  --fs-display: 28px; /* un chiffre seul en grand (code d'invitation, total) */
+  --fs-timecode: 44px; /* le timecode de la Synchro */
+  --lh-xs: 16px;
+  --lh-sm: 18px;
+  --lh-md: 20px;
+  --lh-lg: 22px;
+  --lh-xl: 28px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+
+  /* ---------- Espacements ---------- */
+  --sp-half: 2px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* ---------- Rayons ---------- */
+  --r-sm: 4px; /* étiquette, case */
+  --r-md: 6px; /* bouton, champ, segmenté */
+  --r-lg: 10px; /* carte, fenêtre, menu, toast */
+  --r-full: 999px; /* interrupteur, point, avatar */
+
+  /* ---------- Hauteurs ---------- */
+  --h-sm: 28px; /* dans un tableau ou un en-tête de carte */
+  --h-md: 32px; /* partout ailleurs */
+  --h-row: 40px;
+  --h-row-media: 56px;
+  --h-tabs: 40px;
+  --h-card-head: 44px;
+  --h-head: 56px;
+  --h-topbar: 46px;
+
+  /* ---------- Ombres : rien sur les cartes ---------- */
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.3);
+
+  /* ---------- Fenêtres ---------- */
+  --w-modal-s: 440px;
+  --w-modal-m: 640px;
+  --w-modal-l: 1040px;
+  /* Pages de réglages : largeur maximale. */
+  --w-page: 1200px;
+
+  /* ---------- Couches ---------- */
+  --z-sticky: 10;
+  --z-bar: 50;
+  --z-drawer: 90;
+  --z-modal: 100;
+  --z-dialog: 150;
+  --z-menu: 200;
+  --z-toast: 300;
+  --z-tip: 400;
+  --z-lock: 500;
+
+  /* ---------- Mouvement ---------- */
+  --dur: 120ms;
+  --ease: ease-out;
+
   --key: #f5c542;
   --mask: #2dd4bf;
-  /* Aplats vifs (identiques au sombre ; le clair fonce --pvw et --warn pour le texte) */
-  --pvw-fill: #22c55e;
-  --warn-fill: #f5a524;
-  /* Pas encore enregistré (et rien d'autre) : l'ambre. */
-  --unsaved: #f2b23a;
-  --unsaved-soft: rgba(242, 178, 58, 0.1);
-  --unsaved-fill: #f2b23a;
-  --on-unsaved: #1a1405;
-  /* Texte de couleur (le sombre prend des teintes pâles) */
-  --t-red: #ff8aa0;
-  --t-green: #4ade80;
-  --t-blue: #7dd3fc;
-  --t-yellow: #fde047;
-  --t-pink: #f9a8d4;
-  --t-violet: #c4b5fd;
-  --t-orange: #fdba74;
-  /* Fonds de l'Opérateur (CG), du plus profond au plus clair */
   --op-1: #151722;
   --op-2: #1c1f2c;
   --op-3: #252938;
   --op-4: #2f3446;
-  /* Formes */
-  --radius: 8px;
-  /* Typo : rien sous 11 px */
-  --fs-11: 11px;
-  --fs-12: 12px;
-  --fs-13: 13px;
-  --fs-15: 15px;
-  --fs-20: 20px;
-  --font: Inter, system-ui, sans-serif;
-  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace;
-  /* Contrôles : champs, listes, boutons ; dense ; boutons icône, interrupteurs */
-  --h-control: 32px;
-  --h-control-dense: 28px;
-  --hit-min: 28px;
-  /* Ombres de ce qui flotte */
-  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.5);
-  --shadow-modal: 0 30px 80px rgba(0, 0, 0, 0.5);
-  --shadow-toast: 0 8px 30px rgba(0, 0, 0, 0.4);
-  --shadow-tip: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --shadow-hover: 0 14px 34px rgba(0, 0, 0, 0.35);
-  /* Fonds de page */
-  --page-bg: radial-gradient(ellipse at top, #141725 0%, #0b0c12 60%);
-  --topbar-bg: linear-gradient(180deg, #141623, #10121a);
-  --brand-ink: #fff;
+  --brand-ink: #ffffff;
   color-scheme: dark;
 }
 
 :root[data-theme='light'] {
   --bg: #eef0f5;
-  --panel: #ffffff;
-  --panel-2: #f5f6fa;
-  --panel-3: #e9ecf3;
+  --surface: #ffffff;
+  --surface-2: #f5f6fa;
+  --surface-3: #e9ecf3;
+  --raised: #ffffff;
   --line: #dde1ea;
-  --line-2: #cfd4e0;
+  --line-input: #7a829a;
   --text: #161925;
   --text-2: #4f5670;
-  --text-3: #6b7290;
-  --accent: #4f63e6;
-  --accent-2: #3a4bc4;
-  --accent-soft: rgba(79, 99, 230, 0.12);
+  --text-3: #5c6380;
+  --accent: #4357d8;
+  --accent-strong: #3a4bc4;
+  --accent-soft: rgba(67, 87, 216, 0.12);
   --on-accent: #ffffff;
-  --live: #e11d48;
-  --live-soft: rgba(225, 29, 72, 0.12);
-  --live-btn: #e11d48;
-  --pvw: #15803d; /* vert et orange foncés pour le texte sur blanc */
-  --warn: #b45309;
+  /* Foncés pour le texte et les points sur blanc (AA). */
+  --ok: #137238;
+  --warn: #c2410c;
+  --err: #c8183f;
+  --err-fill: #e11d48;
+  --pending: #8c5806;
+  --scrim: rgba(22, 25, 37, 0.35);
+  --shadow-pop: 0 12px 32px rgba(22, 25, 37, 0.16);
+  --shadow-modal: 0 20px 48px rgba(22, 25, 37, 0.2);
+  --shadow-knob: 0 1px 2px rgba(22, 25, 37, 0.3);
+  --brand-ink: var(--text);
   --key: #a16207;
   --mask: #0d9488;
-  --pvw-fill: #22c55e;
-  --warn-fill: #f5a524;
-  --unsaved: #9a6208;
-  --unsaved-soft: rgba(242, 178, 58, 0.16);
-  --unsaved-fill: #f2b23a;
-  --on-unsaved: #1a1405;
-  --t-red: #c8183f;
-  --t-green: #15803d;
-  --t-blue: #0369a1;
-  --t-yellow: #a16207;
-  --t-pink: #be185d;
-  --t-violet: #6d28d9;
-  --t-orange: #c2410c;
   --op-1: #ffffff;
   --op-2: #f3f4f8;
   --op-3: #e6e9f0;
   --op-4: #d6dbe6;
-  --shadow-float: 0 12px 32px rgba(22, 25, 37, 0.16);
-  --shadow-modal: 0 12px 32px rgba(22, 25, 37, 0.16);
-  --shadow-toast: 0 12px 32px rgba(22, 25, 37, 0.16);
-  --shadow-tip: 0 12px 32px rgba(22, 25, 37, 0.16);
-  --shadow-hover: 0 6px 18px rgba(22, 25, 37, 0.1);
-  --page-bg: var(--bg);
-  --topbar-bg: var(--panel);
-  --brand-ink: var(--text);
   color-scheme: light;
 }
 
+/* Ce qui se calcule à partir des couleurs : redit dans .st-dark pour y suivre les jetons sombres. */
+:root,
+:root[data-theme='light'] .st-dark {
+  --ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+  --err-soft: color-mix(in srgb, var(--err) 14%, transparent);
+  --pending-soft: color-mix(in srgb, var(--pending-fill) 12%, transparent);
+  /* Focus clavier : un anneau neutre. */
+  --focus: var(--text-2);
+  /* ---------- Hérités (plugins) : les anciens noms, sur les nouveaux. Le Core ne s'en sert plus. ---------- */
+  --panel: var(--surface);
+  --panel-2: var(--surface-2);
+  --panel-3: var(--surface-3);
+  --line-2: var(--line);
+  --accent-2: var(--accent-strong);
+  --live: var(--err);
+  --live-soft: var(--err-soft);
+  --live-btn: var(--err-fill);
+  --pvw: var(--ok);
+  --pvw-fill: var(--ok);
+  --warn-fill: var(--warn);
+  --unsaved: var(--pending);
+  --unsaved-soft: var(--pending-soft);
+  --unsaved-fill: var(--pending-fill);
+  --on-unsaved: var(--on-pending);
+  --t-red: var(--err);
+  --t-green: var(--ok);
+  --t-orange: var(--warn);
+  --t-blue: var(--text-2);
+  --t-yellow: var(--pending);
+  --t-pink: var(--text-2);
+  --t-violet: var(--text-2);
+  --radius: var(--r-lg);
+  --fs-11: var(--fs-xs);
+  --fs-12: var(--fs-sm);
+  --fs-13: var(--fs-md);
+  --fs-15: var(--fs-lg);
+  --fs-20: var(--fs-xl);
+  --h-control: var(--h-md);
+  --h-control-dense: var(--h-sm);
+  --hit-min: var(--h-sm);
+  --shadow-float: var(--shadow-pop);
+  --shadow-toast: var(--shadow-pop);
+  --shadow-tip: var(--shadow-pop);
+  --shadow-hover: var(--shadow-pop);
+  --page-bg: var(--bg);
+  --topbar-bg: var(--surface);
+}
+:root[data-theme='light'] {
+  --ok-soft: color-mix(in srgb, var(--ok) 12%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 12%, transparent);
+  --err-soft: color-mix(in srgb, var(--err) 12%, transparent);
+  --pending-soft: color-mix(in srgb, var(--pending-fill) 18%, transparent);
+}
+
 /*
- * Les images (aperçus, vignettes, consoles de journal) restent sombres dans les
- * deux thèmes : la classe .st-dark remet les jetons sombres sur son conteneur.
+ * Les images (aperçus, vignettes, consoles de journal) restent sombres dans les deux thèmes : la
+ * classe .st-dark remet les jetons sombres sur son conteneur.
  */
 :root[data-theme='light'] .st-dark {
   --bg: #0b0c12;
-  --panel: #12141d;
-  --panel-2: #181b26;
-  --panel-3: #1f2331;
+  --surface: #12141d;
+  --surface-2: #181b26;
+  --surface-3: #1f2331;
+  --raised: #2b3044;
   --line: #262a3a;
-  --line-2: #323750;
+  --line-input: #646c90;
   --text: #e6e8f2;
   --text-2: #a3a8bf;
   --text-3: #8a90ad;
-  --accent-2: #bfcaff;
-  --pvw: #22c55e;
-  --warn: #f5a524;
+  --accent: #8fa3ff;
+  --accent-strong: #bfcaff;
+  --ok: #22c55e;
+  --warn: #fb923c;
+  --err: #ff3b5c;
+  --pending: #f2b23a;
   color-scheme: dark;
 }
