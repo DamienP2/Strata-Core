@@ -11,7 +11,7 @@ import { BigMeter, State } from './bits';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
 import { TagInput } from '../TagInput';
-import { InputsCard, OutputsCard, Preview, sdiCounts, type InputStatus, type OutputStatus } from './Inputs';
+import { InputsCard, OutputsCard, Preview, sdiCounts, sdiName, type InputStatus, type OutputStatus } from './Inputs';
 import { DestUse, useDestsPoll, type SourceChoice } from './Dest';
 import { askFlow } from '../flowAsk';
 import { Band, Bands, Lane, LaneAddr } from '../FlowBand';
@@ -314,7 +314,7 @@ function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwC
   const slipped = (outs?.outputs ?? []).filter((o) => o.playout?.repeats || o.playout?.drops);
   const nameOf = (o: OutputStatus) => {
     const c = draft.cards.find((x) => x.id === o.card);
-    return [c?.connectors[o.connector - 1]?.name || `SDI ${o.connector}`, c?.name || c?.modelName].filter(Boolean).join(' · ');
+    return c?.connectors[o.connector - 1]?.name || sdiName(c?.name || c?.modelName, o.connector);
   };
   const dl = snap.decklink;
   return (

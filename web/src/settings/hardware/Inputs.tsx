@@ -214,6 +214,9 @@ const enc = encodeURIComponent;
 
 // ---------- SDI ----------
 
+/** Le nom d'un connecteur, partout le même (celui du Routage) : « DeckLink Quad 2 · SDI 5 ». */
+export const sdiName = (card: string | undefined, n: number) => [card, `SDI ${n}`].filter(Boolean).join(' · ');
+
 function wireOf(cfg: HwConfig, card: string, n: number) {
   const c = cfg.cards.find((x) => x.id === card);
   return { wire: c?.connectors[n - 1]?.name, card: c?.name || c?.modelName || '', off: !!c?.connectors[n - 1]?.off };
@@ -279,14 +282,14 @@ function InputWindow({ i, cfg, onClose }: { i: InputStatus; cfg: HwConfig; onClo
   return (
     <SourceWindow
       k={`sdi/${i.card}/${i.connector}`}
-      name={wire || `SDI ${i.connector}`}
+      name={wire || sdiName(card, i.connector)}
       tag="SDI"
       tone={st.tone}
       state={st.text}
       media={inPic(i, true)}
       info={
         <>
-          <FlowLine label={t('Connector')}>{[`SDI ${i.connector}`, card].filter(Boolean).join(' · ')}</FlowLine>
+          <FlowLine label={t('Connector')}>{sdiName(card, i.connector)}</FlowLine>
           <FlowLine label={t('Format')}>{i.format || '—'}</FlowLine>
           <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
           <FluidityLine p={i.fluidity} />
@@ -393,7 +396,7 @@ export function OutputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
   const o = r.outputs.find((x) => idOf(x) === opened);
   const view = (o: OutputStatus) => {
     const { wire, card } = wireOf(cfg, o.card, o.connector);
-    const name = wire || `SDI ${o.connector}`;
+    const name = wire || sdiName(card, o.connector);
     const st = outState(o, on(o));
     const sw = <DestSwitch id={idOf(o)} name={name} on={on(o)} onChange={(v) => switchOut(o, v)} />;
     return { name, card, st, sw };
@@ -439,7 +442,7 @@ export function OutputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
               <FeedBlock id={idOf(o)} />
               {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
               <FluidityLine p={o.playout?.fluidity} />
-              <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: o.format ?? undefined, cells: [{ tone: st.tone, text: [`SDI ${o.connector}`, card].filter(Boolean).join(' · ') }] }]} />
+              <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: o.format ?? undefined, cells: [{ tone: st.tone, text: sdiName(card, o.connector) }] }]} />
               {o.playout?.error && <p className="core-warn core-fm-err">{friendly(o.playout.error)}</p>}
             </BandModal>
           );
