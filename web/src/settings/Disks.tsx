@@ -1,8 +1,8 @@
 // Système › Stockage : les volumes de données du serveur et ce qui prend leur place (les espaces des
 // plugins, occupés et réservés par leur limite, le reste du système), le disque physique dessous et
 // la place qu'il garde sans s'en servir (un clic la donne au volume : LVM, ou la dernière partition et
-// son système de fichiers) ; les espaces des plugins, leur place et leur limite, réglés ici comme
-// dans la page de chaque plugin ; les seuils de remplissage et l'arrêt des enregistrements (les
+// son système de fichiers) ; les espaces des plugins, leur place et leur limite, réglés ici seulement
+// (la page de chaque plugin les montre en lecture) ; les seuils de remplissage et l'arrêt des enregistrements (les
 // réglages des alertes, `/api/health/alerts`). Les serveurs de stockage sont dans l'onglet voisin.
 import { useState, type ReactNode } from 'react';
 import { ChevronRight, CircleStop, Database, FolderLock, Gauge, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';

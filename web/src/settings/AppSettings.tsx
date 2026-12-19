@@ -2,7 +2,7 @@
 // et ses réglages propres, qu'il décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
 // Le contrat : docs/APPLIS.md (« Les réglages d'une appli »).
 import { plainName } from '../icons';
-import { Fragment, useCallback, useEffect, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import {
   Activity,
   Cast,
@@ -10,6 +10,7 @@ import {
   Film,
   FolderLock,
   Gauge,
+  HardDrive,
   KeyRound,
   MonitorPlay,
   Radio,
@@ -18,15 +19,16 @@ import {
   SlidersHorizontal,
   Upload,
 } from 'lucide-react';
-import { Dropdown, Field, NumberField, SaveBar, Switch, formatBytes, t, toast, type FieldChange } from '@strata/ui';
-import { api, revOf } from '../api';
-import { putEntry, setValue, useDraft } from '../draft';
+import { Dropdown, Field, NumberField, SaveBar, Switch, formatBytes, KeyValue, t, type FieldChange } from '@strata/ui';
+import { api } from '../api';
+import { navigate } from '../router';
+import { setValue } from '../draft';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import type { ApiDecl, ControlDecl } from './AppControl';
 import { SendsCard } from './AppAccess';
 import { Tile } from './Bento';
-import { GB, LimitControl, NO_SPACE, SpaceFault, confirmMove, fillTone, pct, placeOptions, room, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
+import { GB, NO_SPACE, SpaceFault, fillTone, pct, placeOptions, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
 
 // ---------- Ce que le Core sait de l'appli ----------
 
@@ -430,48 +432,29 @@ export function SettingsTab({ id, doc, setDoc, sources }: { id: string; doc: Set
 // ---------- Stockage ----------
 
 export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
-  // Seuls les champs changés ici sont gardés : une relecture n'efface pas une saisie en cours.
-  const d = useDraft<AppConf>(view.conf, {
-    read: async () => {
-      const v = await reload();
-      return v ? v.conf : view.conf;
-    },
-    write: async (body) => {
-      const r = await api<{ restarted: boolean }>('PUT', `/api/apps/${id}/conf`, body, { rev: revOf(`/api/apps/${id}/conf`) });
-      if (r.restarted) toast(t('{app} restarted with its new folders', { app: appName }));
-    },
-  });
-  const conf = d.view ?? view.conf;
+  // La place et la limite de chaque espace se règlent dans Système › Stockage, seul endroit : ici,
+  // en lecture. Les champs du plugin rangés avec un espace restent ici, enregistrés par le plugin.
+  const conf = view.conf;
   const e = useEdits(id, doc, setDoc);
   const spaceFields = (space: string) => (doc?.sections ?? []).flatMap((s) => s.cards.flatMap((c) => c.fields.filter((f) => f.space === space)));
   const spaceOf = (sid: string): Space => conf.storage[sid] ?? NO_SPACE;
-  // Revenu à ce qu'a le serveur (absent : place du Core, sans limite), plus un changement.
-  const setSpace = (sid: string, patch: Partial<Space>) => d.edit((c) => void (c.storage = putEntry(c.storage, sid, { ...(c.storage[sid] ?? NO_SPACE), ...patch }, view.conf.storage, NO_SPACE)));
-  const save = async () => {
-    const moved = view.spaces.some((sv) => spaceOf(sv.decl.id).place !== (view.conf.storage[sv.decl.id]?.place ?? ''));
-    if (moved && !(await confirmMove())) return;
-    if (d.dirty && !(await d.save())) return;
-    if (e.dirty) await e.save();
-  };
+  const toStorage = (
+    <button type="button" className="st-btn small" onClick={() => navigate('/reglages/stockage')}>
+      <HardDrive size={14} /> {t('Storage')}
+    </button>
+  );
   return (
     <>
       <div className="core-spaces">
         {view.spaces.map((sv) => {
           const decl = sv.decl;
           const sp = spaceOf(decl.id);
-          const was = view.conf.storage[decl.id]?.place ?? '';
-          const moved = sp.place !== was;
           const limit = sp.limitGb * GB;
           const bytes = sv.bytes ?? 0;
           const fields = spaceFields(decl.id);
-          const here = room(sp.place, { place: was, free: sv.free, bytes }, view.volumes, view.servers);
+          const place = placeOptions(view.volumes, view.servers, decl.local).find((o) => o.value === sp.place)?.label ?? (sp.place || '—');
           return (
-            <Tile
-              key={decl.id}
-              icon={<FolderLock size={15} />}
-              title={<span title={decl.description || undefined}>{decl.name}</span>}
-              right={decl.local ? <span className="st-badge">{t('Writes without a pause')}</span> : undefined}
-            >
+            <Tile key={decl.id} icon={<FolderLock size={15} />} title={<span title={decl.description || undefined}>{decl.name}</span>} right={toStorage}>
               <div className="core-space-big">
                 <b>{sv.fault ? '—' : sv.bytes === null ? '…' : formatBytes(bytes)}</b>
                 <span>{limit > 0 ? t('of {total}', { total: formatBytes(limit) }) : t('without limit')}</span>
@@ -488,39 +471,23 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
                   ))}
                 </div>
               )}
-              <div className="core-space-rows">
-                <span>{t('Place')}</span>
-                <div>
-                  <Dropdown value={sp.place} options={placeOptions(view.volumes, view.servers, decl.local)} onChange={(v) => setSpace(decl.id, { place: v })} />
-                  {moved && <small className="core-sto-moved">{t('{app} restarts on save', { app: appName })}</small>}
-                  {!moved && <SpaceFault fault={sv.fault} />}
-                </div>
-                <span>{t('Space limit')}</span>
-                <LimitControl limitGb={sp.limitGb} room={here} bytes={bytes} free={moved ? here : sv.free} onChange={(gb) => setSpace(decl.id, { limitGb: gb })} />
-                {fields.map((f) => (
-                  <Fragment key={f.key}>
-                    <span title={f.hint}>{f.label}</span>
-                    <OwnField f={f.type === 'switch' ? { ...f, label: '' } : f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} />
-                  </Fragment>
-                ))}
+              <div className="st-kvs">
+                <KeyValue k={t('Place')}>{place}</KeyValue>
               </div>
+              <SpaceFault fault={sv.fault} />
+              {fields.map((f) => (
+                <div key={f.key} title={f.hint}>
+                  <Field label={f.label}>
+                    <OwnField f={f.type === 'switch' ? { ...f, label: '' } : f} value={e.valueOf(f)} onChange={(v) => e.set(f, v)} />
+                  </Field>
+                </div>
+              ))}
             </Tile>
           );
         })}
       </div>
       {view.manifest.sends && <SendsCard id={id} appName={appName} view={view} reload={reload} />}
-      <SaveBar
-        dirty={d.dirty || e.dirty}
-        saving={d.saving || e.saving}
-        error={d.error ?? e.error}
-        conflict={d.conflict}
-        onSave={() => void save()}
-        onDiscard={() => {
-          d.discard();
-          e.discard();
-        }}
-        onReload={d.bar.onReload}
-      />
+      <SaveBar dirty={e.dirty} saving={e.saving} error={e.error} onSave={() => void e.save()} onDiscard={e.discard} />
     </>
   );
 }
