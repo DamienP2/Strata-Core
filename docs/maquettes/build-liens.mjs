@@ -1,5 +1,5 @@
 // Construit docs/maquettes/liens.html (un seul fichier, sans rien à charger) depuis web/maquettes/ :
-// Exploitation › Routage en liens (Entrées | Plugins | Sorties) ; faite avec les vrais composants et leur vrai CSS.
+// Exploitation › Routage en liens (Sources | Destinations ; variantes A à 2 colonnes et B à 3 colonnes, grille) ; faite avec les vrais composants et leur vrai CSS.
 // Usage : node docs/maquettes/build-liens.mjs
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';

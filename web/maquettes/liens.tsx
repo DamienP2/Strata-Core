@@ -1,12 +1,15 @@
-// Maquette : Exploitation › Routage, en liens (remplace Flux › Gestion des flux). Trois colonnes fixes,
-// Entrées | Plugins | Sorties, des liens fins et neutres entre ports. Une entrée peut aller directement à
-// une sortie, sans plugin : le lien traverse la colonne Plugins par le couloir « Direct » (en haut de
-// la colonne), ou au-dessus de la bande quand la colonne est repliée.
+// Maquette : Exploitation › Routage, en liens (remplace Flux › Gestion des flux). À gauche les Sources
+// (ce qui peut alimenter : entrées du serveur, sorties des plugins), à droite les Destinations (ce qui
+// peut être alimenté : sorties du serveur, entrées des plugins). Deux variantes à comparer :
+// A, deux colonnes (un plugin est « déplié » : ses sorties dans Sources, ses entrées dans Destinations,
+// tous les liens vont de gauche à droite, un lien direct est un lien comme un autre) ;
+// B, trois colonnes (un plugin est une carte au milieu, entrées à gauche, sorties à droite ; un lien
+// direct passe en ligne droite derrière la colonne du milieu).
 // Le routage touche l'antenne : chaque action s'applique tout de suite (pas d'« Enregistrer ») ; la
 // confirmation de remplacement reste, et « Annuler » est offert 5 s après chaque action. Une source
 // en veille qu'on relie démarre (préchauffe) : son lien est en pointillé un court instant.
 // Relier (toucher un port, puis la cible ou le menu ; glisser sur ordinateur), couper (cliquer un
-// lien), focus (cliquer un nom), recherche, filtres, liens hors écran, « Garder actif », grille X-Y,
+// lien), focus (cliquer un nom), recherche, filtres, liens hors écran, « Garder actif », grille Sources × Destinations,
 // téléphone (une colonne à la fois). Vrais composants et vrai CSS du Core ; données fausses, sans
 // serveur. Construite par docs/maquettes/build-liens.mjs : docs/maquettes/liens.html.
 import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -73,9 +76,9 @@ function small(): World {
       { id: 'black', label: 'Noir', kind: 'mire', pic: '#000' },
     ],
     plugs: [
-      { id: 'graphics', name: 'Graphics', icon: 'layers', ins: ['Caméra 1', 'Caméra 2'], outs: ['A', 'B'] },
-      { id: 'livecut', name: 'LiveCut', icon: 'scissors', ins: ['Cam 1', 'Cam 2', 'Cam 3', 'Cam 4'], outs: ['A'] },
-      { id: 'air', name: 'Air', icon: 'recplay', ins: ['Rec 1'], outs: ['A', 'B'] },
+      { id: 'graphics', name: 'Graphics', icon: 'layers', ins: ['Caméra 1', 'Caméra 2'], outs: ['PGM', 'Fill'] },
+      { id: 'livecut', name: 'LiveCut', icon: 'scissors', ins: ['Cam 1', 'Cam 2', 'Cam 3', 'Cam 4'], outs: ['PGM'] },
+      { id: 'air', name: 'Air', icon: 'recplay', ins: ['Rec 1'], outs: ['Player 1', 'Player 2'] },
     ],
     outs: [
       { id: 'pgm', label: 'PGM 2110', kind: '2110', detail: '239.10.1.1' },
@@ -135,11 +138,11 @@ function big(): World {
   ['YouTube', 'Facebook', 'Twitch', 'Diffusion SRT', 'CDN 1', 'CDN 2', 'Archive SRT', 'LinkedIn'].forEach((label, i) => outs.push({ id: `io${i}`, label, kind: 'ip' }));
 
   const plugs: Plug[] = [
-    { id: 'graphics', name: 'Graphics', icon: 'layers', ins: ['Caméra 1', 'Caméra 2', 'Caméra 3', 'Caméra 4'], outs: ['A', 'B', 'C'] },
-    { id: 'livecut', name: 'LiveCut', icon: 'scissors', ins: Array.from({ length: 8 }, (_, i) => `Cam ${i + 1}`), outs: ['A', 'B'] },
-    { id: 'air', name: 'Air', icon: 'recplay', ins: ['Rec 1', 'Rec 2', 'Rec 3', 'Rec 4'], outs: ['A', 'B', 'C', 'D'] },
-    { id: 'call', name: 'Call', icon: 'phone', ins: ['Retour 1', 'Retour 2', 'Retour 3', 'Retour 4'], outs: ['A', 'B', 'C', 'D'], fault: true },
-    { id: 'multiview', name: 'Multiview', icon: 'layout-grid', ins: Array.from({ length: 16 }, (_, i) => `${i + 1}`), outs: ['A', 'B'] },
+    { id: 'graphics', name: 'Graphics', icon: 'layers', ins: ['Caméra 1', 'Caméra 2', 'Caméra 3', 'Caméra 4'], outs: ['PGM', 'Fill', 'Key'] },
+    { id: 'livecut', name: 'LiveCut', icon: 'scissors', ins: Array.from({ length: 8 }, (_, i) => `Cam ${i + 1}`), outs: ['PGM', 'PVW'] },
+    { id: 'air', name: 'Air', icon: 'recplay', ins: ['Rec 1', 'Rec 2', 'Rec 3', 'Rec 4'], outs: ['Player 1', 'Player 2', 'Player 3', 'Player 4'] },
+    { id: 'call', name: 'Call', icon: 'phone', ins: ['Retour 1', 'Retour 2', 'Retour 3', 'Retour 4'], outs: ['Call 1', 'Call 2', 'Call 3', 'Call 4'], fault: true },
+    { id: 'multiview', name: 'Multiview', icon: 'layout-grid', ins: Array.from({ length: 16 }, (_, i) => `Entrée ${i + 1}`), outs: ['Mosaïque 1', 'Mosaïque 2'] },
   ];
   const r: Routes = {
     'd:t0': 's:cam2',
@@ -168,7 +171,7 @@ function big(): World {
   for (let i = 1; i <= 4; i++) r[`d:aux${i}`] = `s:cam${i + 2}`;
   for (let i = 0; i < 3; i++) r[`d:ret${i + 1}`] = `o:call/${i}`;
   for (let i = 0; i < 4; i++) r[`i:call/${i}`] = 'o:livecut/0';
-  return { ins, outs, plugs, routes: r, pins: ['s:cam16', 's:ip1'], closed: ['S:ndi', 'P:multiview'], gclosed: ['c:S:ndi', 'r:P:multiview'] };
+  return { ins, outs, plugs, routes: r, pins: ['s:cam16', 's:ip1'], closed: ['S:ndi', 'P:multiview', 'I:multiview'], gclosed: ['c:S:ndi', 'r:I:multiview'] };
 }
 
 // ---------- Les ports ----------
@@ -311,8 +314,12 @@ function chainOf(m: Model, focus: string | null) {
 }
 
 // ---------- Ce que montre la page (filtres, recherche, focus, port armé) ----------
+/** A : deux colonnes (un plugin est déplié : ses sorties dans Sources, ses entrées dans Destinations) ; B : trois colonnes. */
+type Variant = 'a' | 'b';
+
 interface View {
   m: Model;
+  variant: Variant;
   q: string;
   type: 'all' | Kind;
   state: Filter;
@@ -322,6 +329,8 @@ interface View {
   armed: string | null;
   closed: Set<string>;
   toggle: (g: string) => void;
+  hov: string | null;
+  setHov: (p: string | null) => void;
   phone: boolean;
   peek: Record<string, 'wait' | 'on'>;
   doPeek: (id: string) => void;
@@ -343,8 +352,14 @@ function showOut(v: View, d: Out) {
   return v.state === 'all' || (v.state === 'linked' ? !!v.m.routes[`d:${d.id}`] : v.state === 'idle' ? st === 'off' || st === 'black' : st === 'fault');
 }
 function showPort(v: View, p: Plug, port: string) {
+  if (v.type !== 'all') return false;
   return v.state === 'all' || (v.state === 'linked' ? v.m.linked(port) : v.state === 'idle' ? !v.m.linked(port) : !!p.fault);
 }
+/** Le groupe d'un port (A : les deux moitiés d'un plugin se replient séparément). */
+const groupOf = (v: View, p: string) => {
+  const P = v.m.ix.get(p)!;
+  return P.plugin && v.variant === 'a' ? `${P.emits ? 'O' : 'I'}:${P.plugin}` : P.group;
+};
 /** Estompé : hors recherche, hors focus, ou incompatible avec le port armé. */
 function dimmed(v: View, port: string | null, node: string, ...texts: string[]) {
   const q = v.q.trim().toLowerCase();
@@ -393,15 +408,32 @@ function More({ onClick }: { onClick: (e: React.MouseEvent) => void }) {
   );
 }
 
-/** Où va une ligne (téléphone) : « → PGM 2110, YouTube » ou « ← CAM 1 ». */
-function Goes({ v, port }: { v: View; port: string }) {
-  const P = v.m.ix.get(port)!;
-  const list = P.emits ? v.m.usersOf(port) : v.m.routes[port] ? [v.m.routes[port]] : [];
-  if (!list.length) return null;
+/** Ce qui alimente une destination, en clair : « ← CAM 1 ». */
+function From({ v, port }: { v: View; port: string }) {
+  const f = v.m.routes[port];
+  if (!f) return null;
   return (
     <span className="mq-to">
-      {P.emits ? <ArrowRight size={11} /> : <ArrowLeft size={11} />}
-      <span>{list.map((x) => v.m.full(x)).join(', ')}</span>
+      <ArrowLeft size={11} />
+      <span>{v.m.full(f)}</span>
+    </span>
+  );
+}
+/** Où va une source : le nombre de destinations (téléphone : leurs noms). */
+function Count({ v, port }: { v: View; port: string }) {
+  const list = v.m.usersOf(port);
+  if (!list.length) return null;
+  if (v.phone)
+    return (
+      <span className="mq-to">
+        <ArrowRight size={11} />
+        <span>{list.map((x) => v.m.full(x)).join(', ')}</span>
+      </span>
+    );
+  return (
+    <span className="mq-n" data-tip={list.map((x) => v.m.full(x)).join(', ')}>
+      <ArrowRight size={11} />
+      {list.length}
     </span>
   );
 }
@@ -416,24 +448,106 @@ function nodeMenu(v: View, e: React.MouseEvent, node: string, ports: string[]) {
   if (items.length) openContextMenu(e, items);
 }
 
-function Group({ v, gkey, label, n, side, children }: { v: View; gkey: string; label: string; n: number; side: 'src' | 'dst'; children: ReactNode }) {
+/** Un groupe repliable ; replié, ses liens arrivent sur son en-tête. `plug` : le groupe d'un plugin (A). */
+function Group({ v, gkey, label, n, side, plug, children }: { v: View; gkey: string; label: string; n: number; side: 'src' | 'dst'; plug?: Plug; children: ReactNode }) {
   const closed = v.closed.has(gkey);
+  const node = plug ? `p:${plug.id}` : '';
+  const agg = closed && !v.phone && <span className="mq-port agg" ref={v.reg(`g:${gkey}`)} />;
+  const lit = plug && (v.focus === node || v.hov === plug.id);
   return (
     <>
-      <div className="mq-group">
-        <button type="button" onClick={() => v.toggle(gkey)} aria-expanded={!closed}>
+      <div
+        className={cls('mq-group', plug && 'plug', lit && 'lit', plug && dimmed(v, null, node, plug.name, ...plug.ins, ...plug.outs) && 'mq-dim')}
+        onMouseEnter={plug ? () => v.setHov(plug.id) : undefined}
+        onMouseLeave={plug ? () => v.setHov(null) : undefined}
+      >
+        {side === 'dst' && agg}
+        <button type="button" className="mq-chev" onClick={() => v.toggle(gkey)} aria-expanded={!closed}>
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-          {label}
-          <span className="st-count">{n}</span>
         </button>
-        {closed && !v.phone && <span className="mq-port agg" ref={v.reg(`g:${gkey}`)} data-side={side} />}
+        {plug ? (
+          <>
+            <PluginIcon icon={plug.icon} size={16} />
+            <button type="button" className={cls('mq-gname', v.focus === node && 'on')} onClick={() => v.setFocus(v.focus === node ? null : node)}>
+              {plug.name}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="mq-glabel" onClick={() => v.toggle(gkey)}>
+            {label}
+          </button>
+        )}
+        <span className="st-count">{n}</span>
+        <span className="st-spacer" />
+        {plug && side === 'src' && <Dot st={plug.fault ? 'fault' : 'on'} />}
+        {plug && <More onClick={(e) => nodeMenu(v, e, node, [...plug.ins.map((_, i) => `i:${plug.id}/${i}`), ...plug.outs.map((_, i) => `o:${plug.id}/${i}`)])} />}
+        {side === 'src' && agg}
       </div>
       {!closed && children}
     </>
   );
 }
 
-function InsList({ v }: { v: View }) {
+/** Une source : une entrée du serveur, ou (A) une sortie d'un plugin. */
+function SrcRow({ v, port }: { v: View; port: string }) {
+  const P = v.m.ix.get(port)!;
+  const s = port.startsWith('s:') ? v.m.w.ins.find((x) => `s:${x.id}` === port) : undefined;
+  const st = v.m.portSt(port);
+  const texts = P.plugin ? [P.full] : [P.name];
+  return (
+    <div className={cls('mq-row', dimmed(v, port, P.node, ...texts) && 'mq-dim', hit(v, ...texts) && 'mq-hit')}>
+      <Thumb v={v} pic={s ? s.pic : scene(hash(port))} id={s?.id} live={st === 'on'} />
+      <div className="mq-txt">
+        {s ? (
+          <button type="button" className={cls('mq-name', v.focus === port && 'on')} data-tip={s.detail} onClick={() => v.setFocus(v.focus === port ? null : port)}>
+            {P.name}
+          </button>
+        ) : (
+          <span className="mq-name plain">{P.name}</span>
+        )}
+        {v.phone && <Count v={v} port={port} />}
+      </div>
+      {v.m.pins.has(port) && <Pin size={12} className="mq-pin" />}
+      {!v.phone && <Count v={v} port={port} />}
+      {s && <Dot st={st} />}
+      {s && <More onClick={(e) => nodeMenu(v, e, port, [port])} />}
+      <PortBtn v={v} id={port} />
+    </div>
+  );
+}
+
+/** Une destination : une sortie du serveur, ou (A) une entrée d'un plugin. */
+function DstRow({ v, port }: { v: View; port: string }) {
+  const P = v.m.ix.get(port)!;
+  const d = port.startsWith('d:') ? v.m.w.outs.find((x) => `d:${x.id}` === port) : undefined;
+  const f = v.m.routes[port];
+  const st = d ? v.m.outSt(d) : f ? 'on' : 'off';
+  const pic = f ? (f.startsWith('s:') ? v.m.w.ins.find((s) => `s:${s.id}` === f)?.pic : scene(hash(f))) : undefined;
+  const texts = P.plugin ? [P.full] : [P.name];
+  return (
+    <div className={cls('mq-row', dimmed(v, port, P.node, ...texts) && 'mq-dim', hit(v, ...texts) && 'mq-hit')}>
+      <PortBtn v={v} id={port} />
+      {d && <Thumb v={v} pic={pic} live={!!f && v.m.portSt(f) === 'on'} />}
+      <div className={cls('mq-txt', !v.phone && 'inline')}>
+        {d ? (
+          <button type="button" className={cls('mq-name', v.focus === port && 'on')} data-tip={d.detail} onClick={() => v.setFocus(v.focus === port ? null : port)}>
+            {P.name}
+          </button>
+        ) : (
+          <span className="mq-name plain">{P.name}</span>
+        )}
+        <From v={v} port={port} />
+      </div>
+      {v.m.pins.has(port) && <Pin size={12} className="mq-pin" />}
+      {st === 'black' && <span className="mq-st">Noir</span>}
+      {d && <Dot st={st} />}
+      {d && <More onClick={(e) => nodeMenu(v, e, port, [port])} />}
+    </div>
+  );
+}
+
+/** Sources : les entrées du serveur par type ; en A, puis les sorties de chaque plugin. */
+function SrcList({ v }: { v: View }) {
   return (
     <>
       {KINDS.map((k) => {
@@ -441,33 +555,30 @@ function InsList({ v }: { v: View }) {
         if (!rows.length) return null;
         return (
           <Group key={k} v={v} gkey={`S:${k}`} label={KIND_LABEL[k]} n={rows.length} side="src">
-            {rows.map((s) => {
-              const port = `s:${s.id}`;
-              const st = v.m.inSt(s);
-              return (
-                <div key={s.id} className={cls('mq-row', dimmed(v, port, port, s.label) && 'mq-dim', hit(v, s.label) && 'mq-hit')}>
-                  <Thumb v={v} pic={s.pic} id={s.id} live={st === 'on'} />
-                  <div className="mq-txt">
-                    <button type="button" className={cls('mq-name', v.focus === port && 'on')} data-tip={s.detail} onClick={() => v.setFocus(v.focus === port ? null : port)}>
-                      {s.label}
-                    </button>
-                    {v.phone && <Goes v={v} port={port} />}
-                  </div>
-                  {v.m.pins.has(port) && <Pin size={12} className="mq-pin" />}
-                  <Dot st={st} />
-                  <More onClick={(e) => nodeMenu(v, e, port, [port])} />
-                  <PortBtn v={v} id={port} />
-                </div>
-              );
-            })}
+            {rows.map((s) => (
+              <SrcRow key={s.id} v={v} port={`s:${s.id}`} />
+            ))}
           </Group>
         );
       })}
+      {v.variant === 'a' &&
+        v.m.w.plugs.map((p) => {
+          const rows = p.outs.map((_, i) => `o:${p.id}/${i}`).filter((x) => showPort(v, p, x));
+          if (!rows.length) return null;
+          return (
+            <Group key={p.id} v={v} gkey={`O:${p.id}`} label={p.name} n={rows.length} side="src" plug={p}>
+              {rows.map((x) => (
+                <SrcRow key={x} v={v} port={x} />
+              ))}
+            </Group>
+          );
+        })}
     </>
   );
 }
 
-function OutsList({ v }: { v: View }) {
+/** Destinations : les sorties du serveur par type ; en A, puis les entrées de chaque plugin. */
+function DstList({ v }: { v: View }) {
   return (
     <>
       {OUT_KINDS.map((k) => {
@@ -475,36 +586,30 @@ function OutsList({ v }: { v: View }) {
         if (!rows.length) return null;
         return (
           <Group key={k} v={v} gkey={`D:${k}`} label={KIND_LABEL[k]} n={rows.length} side="dst">
-            {rows.map((d) => {
-              const port = `d:${d.id}`;
-              const st = v.m.outSt(d);
-              const f = v.m.routes[port];
-              const fs = f ? v.m.portSt(f) : 'off';
-              return (
-                <div key={d.id} className={cls('mq-row', dimmed(v, port, port, d.label) && 'mq-dim', hit(v, d.label) && 'mq-hit')}>
-                  <PortBtn v={v} id={port} />
-                  <Thumb v={v} pic={f ? (f.startsWith('s:') ? v.m.w.ins.find((s) => `s:${s.id}` === f)?.pic : scene(hash(f))) : undefined} live={!!f && fs === 'on'} />
-                  <div className="mq-txt">
-                    <button type="button" className={cls('mq-name', v.focus === port && 'on')} data-tip={d.detail} onClick={() => v.setFocus(v.focus === port ? null : port)}>
-                      {d.label}
-                    </button>
-                    {v.phone && <Goes v={v} port={port} />}
-                  </div>
-                  {v.m.pins.has(port) && <Pin size={12} className="mq-pin" />}
-                  {st === 'black' && <span className="mq-st">Noir</span>}
-                  <Dot st={st} />
-                  <More onClick={(e) => nodeMenu(v, e, port, [port])} />
-                </div>
-              );
-            })}
+            {rows.map((d) => (
+              <DstRow key={d.id} v={v} port={`d:${d.id}`} />
+            ))}
           </Group>
         );
       })}
+      {v.variant === 'a' &&
+        v.m.w.plugs.map((p) => {
+          const rows = p.ins.map((_, i) => `i:${p.id}/${i}`).filter((x) => showPort(v, p, x));
+          if (!rows.length) return null;
+          return (
+            <Group key={p.id} v={v} gkey={`I:${p.id}`} label={p.name} n={rows.length} side="dst" plug={p}>
+              {rows.map((x) => (
+                <DstRow key={x} v={v} port={x} />
+              ))}
+            </Group>
+          );
+        })}
     </>
   );
 }
 
-function PlugsList({ v }: { v: View }) {
+/** B : un plugin est une carte, ses entrées sur son bord gauche, ses sorties sur son bord droit. */
+function PlugCards({ v }: { v: View }) {
   return (
     <>
       {v.m.w.plugs.map((p) => {
@@ -515,7 +620,7 @@ function PlugsList({ v }: { v: View }) {
         const closed = v.closed.has(`P:${p.id}`);
         const all = [...p.ins.map((_, i) => `i:${p.id}/${i}`), ...p.outs.map((_, i) => `o:${p.id}/${i}`)];
         return (
-          <div key={p.id} className="mq-plug">
+          <div key={p.id} className="mq-pcard">
             <div className={cls('mq-plug-h', dimmed(v, null, node, p.name, ...p.ins, ...p.outs) && 'mq-dim', hit(v, p.name) && 'mq-hit')} ref={closed && !v.phone ? v.reg(`h:${p.id}`) : undefined}>
               <button type="button" className="mq-chev" onClick={() => v.toggle(`P:${p.id}`)} aria-expanded={!closed}>
                 {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
@@ -532,32 +637,33 @@ function PlugsList({ v }: { v: View }) {
             {!closed && (
               <div className="mq-plug-b">
                 <div>
-                {ins.map((port) => {
-                  const P = v.m.ix.get(port)!;
-                  return (
-                    <div key={port} className={cls('mq-row pi', dimmed(v, port, node, p.name, P.name) && 'mq-dim', hit(v, P.name) && 'mq-hit')}>
-                      <PortBtn v={v} id={port} />
-                      <div className="mq-txt">
-                        <span className="mq-pname">{P.name}</span>
-                        {v.phone && <Goes v={v} port={port} />}
+                  {ins.map((port) => {
+                    const P = v.m.ix.get(port)!;
+                    return (
+                      <div key={port} className={cls('mq-row pi', dimmed(v, port, node, p.name, P.name) && 'mq-dim', hit(v, P.name) && 'mq-hit')}>
+                        <PortBtn v={v} id={port} />
+                        <div className="mq-txt">
+                          <span className="mq-pname">{P.name}</span>
+                          <From v={v} port={port} />
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
                 </div>
                 <div>
-                {outs.map((port) => {
-                  const P = v.m.ix.get(port)!;
-                  return (
-                    <div key={port} className={cls('mq-row po', dimmed(v, port, node, p.name, P.name) && 'mq-dim', hit(v, P.name) && 'mq-hit')}>
-                      <div className="mq-txt">
-                        <span className="mq-pname">{P.name}</span>
-                        {v.phone && <Goes v={v} port={port} />}
+                  {outs.map((port) => {
+                    const P = v.m.ix.get(port)!;
+                    return (
+                      <div key={port} className={cls('mq-row po', dimmed(v, port, node, p.name, P.name) && 'mq-dim', hit(v, P.name) && 'mq-hit')}>
+                        <div className="mq-txt">
+                          <span className="mq-pname">{P.name}</span>
+                          {v.phone && <Count v={v} port={port} />}
+                        </div>
+                        {!v.phone && <Count v={v} port={port} />}
+                        <PortBtn v={v} id={port} />
                       </div>
-                      <PortBtn v={v} id={port} />
-                    </div>
-                  );
-                })}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -572,57 +678,44 @@ function PlugsList({ v }: { v: View }) {
 interface Geo {
   w: number;
   h: number;
-  links: { to: string; d: string; c: string; ends: [number, number][] }[];
+  links: { to: string; segs: { d: string; behind?: boolean }[]; hit: string; c: string; ends: [number, number][] }[];
   cnt: { col: number; dir: 'up' | 'down'; n: number; first: string }[];
   temp?: string;
 }
 const NO_GEO: Geo = { w: 0, h: 0, links: [], cnt: [] };
-
-/** Le couloir « Direct » : la hauteur pour `n` liens directs, et l'écart entre eux. */
-const corridor = (n: number) => {
-  const step = n > 12 ? Math.max(3, 96 / (n - 1)) : 8;
-  return { step, h: n ? 24 + (n - 1) * step + 10 : 0 };
+const curve = (x1: number, y1: number, x2: number, y2: number) => {
+  const c = Math.max(24, (x2 - x1) * 0.5);
+  return `M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}`;
 };
-
-const COL_TITLE = ['Entrées', 'Plugins', 'Sorties'];
 
 function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b: boolean) => void; drag: { id: string; x: number; y: number } | null }) {
   const board = useRef<HTMLDivElement>(null);
   const lists = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
-  const lane = useRef<HTMLDivElement>(null);
+  const mid = useRef<HTMLElement>(null);
   const [geo, setGeo] = useState<Geo>(NO_GEO);
   const anchors = useRef(new Map<string, HTMLElement>());
   const key = useRef('');
   const frame = useRef(0);
   const { m } = v;
+  const a = v.variant === 'a';
 
-  // Les liens montrés : ceux dont les deux bouts sont dans une ligne affichée (ou son groupe replié).
   const vis = (p: string) => {
     if (p.startsWith('s:')) return showIn(v, m.w.ins.find((x) => `s:${x.id}` === p)!);
     if (p.startsWith('d:')) return showOut(v, m.w.outs.find((x) => `d:${x.id}` === p)!);
     return showPort(v, m.w.plugs.find((x) => x.id === m.ix.get(p)!.plugin)!, p);
   };
   const links = Object.entries(m.routes).filter(([to, f]) => f && vis(to) && vis(f));
-  const nPlugs = m.w.plugs.filter((p) => [...p.ins.map((_, i) => `i:${p.id}/${i}`), ...p.outs.map((_, i) => `o:${p.id}/${i}`)].some(vis)).length;
-  // Le couloir : les liens directs (entrée → sortie), puis les retours d'un plugin vers un autre.
-  const direct = links.filter(([to, from]) => m.ix.get(from)?.col === 0 && m.ix.get(to)?.col === 2);
-  const back = links.filter(([to, from]) => m.ix.get(from)?.col === 1 && m.ix.get(to)?.col === 1);
-  const sig = [...direct, ...back].map((x) => x.join()).join();
-  const order = useMemo(() => {
-    const pos = new Map([...m.ix.keys()].map((k, i) => [k, i]));
-    const sort = (l: [string, string][]) => l.map(([to, from]) => ({ to, from })).sort((a, b) => pos.get(a.from)! - pos.get(b.from)! || pos.get(a.to)! - pos.get(b.to)!).map((x) => x.to);
-    return [...sort(direct), ...sort(back)];
-  }, [sig]);
-  const lanes = band ? { step: 0, h: 0 } : corridor(order.length);
-
+  /** La colonne d'un port : en A, une source à gauche, une destination à droite. */
+  const colOf = (p: string) => (a ? (m.ix.get(p)!.emits ? 0 : 2) : m.ix.get(p)!.col);
   const anchorOf = (p: string): [string, 'L' | 'R' | 'C'] => {
     const P = m.ix.get(p)!;
-    if (P.col === 1) {
+    if (!a && P.col === 1) {
       if (band) return [`b:${P.plugin}`, P.emits ? 'R' : 'L'];
       if (v.closed.has(P.group)) return [`h:${P.plugin}`, P.emits ? 'R' : 'L'];
       return [p, 'C'];
     }
-    if (v.closed.has(P.group)) return [`g:${P.group}`, 'C'];
+    const g = groupOf(v, p);
+    if (v.closed.has(g)) return [`g:${g}`, 'C'];
     return [p, 'C'];
   };
 
@@ -633,9 +726,9 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     const lr = lists.map((l) => l.current?.getBoundingClientRect());
     const els = anchors.current;
     const pt = (p: string) => {
-      const [a, edge] = anchorOf(p);
-      const el = els.get(a);
-      const col = m.ix.get(p)!.col;
+      const [an, edge] = anchorOf(p);
+      const el = els.get(an);
+      const col = colOf(p);
       const L = lr[col];
       if (!el || !L) return null;
       const r = el.getBoundingClientRect();
@@ -644,18 +737,20 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       if (y < L.top + 2) (y = L.top, (cut = -1));
       else if (y > L.bottom - 2) (y = L.bottom, (cut = 1));
       const x = edge === 'L' ? r.left : edge === 'R' ? r.right : r.left + r.width / 2;
-      return { x: x - b.left, y: y - b.top, col, cut, a };
+      return { x: x - b.left, y: y - b.top, col, cut, a: an };
     };
-    const cnt = new Map<string, { col: number; dir: 'up' | 'down'; n: number; first: string; best: number }>();
-    const count = (P: { col: number; cut: number; a: string; y: number }) => {
+    const cnt = new Map<string, { col: number; dir: 'up' | 'down'; n: number; first: string }>();
+    const count = (P: { col: number; cut: number; a: string }) => {
       const dir = P.cut < 0 ? 'up' : 'down';
       const k = `${P.col}${dir}`;
-      const c = cnt.get(k) ?? { col: P.col, dir, n: 0, first: P.a, best: Infinity };
+      const c = cnt.get(k) ?? { col: P.col, dir, n: 0, first: P.a };
       c.n++;
       cnt.set(k, c);
     };
+    const M = mid.current?.getBoundingClientRect();
+    const xl = M ? M.left - b.left : 0;
+    const xr = M ? M.right - b.left : 0;
     const out: Geo['links'] = [];
-    const ln = lane.current?.getBoundingClientRect();
     for (const [to, from] of links) {
       const A = pt(from);
       const Z = pt(to);
@@ -665,43 +760,40 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       const ends: [number, number][] = [];
       if (A.cut) ends.push([A.x, A.y]);
       if (Z.cut) ends.push([Z.x, Z.y]);
-      let d: string;
-      const i = order.indexOf(to);
-      if (i >= 0 && ln && !band) {
-        const y = ln.top - b.top + 24 + i * lanes.step;
-        const x0 = ln.left - b.left;
-        const x1 = ln.right - b.left;
-        if (A.col === 0) {
-          const c0 = Math.max(16, (x0 - A.x) * 0.55);
-          const c1 = Math.max(16, (Z.x - x1) * 0.55);
-          d = `M${A.x},${A.y} C${A.x + c0},${A.y} ${x0 - c0},${y} ${x0},${y} L${x1},${y} C${x1 + c1},${y} ${Z.x - c1},${Z.y} ${Z.x},${Z.y}`;
-        } else {
-          // D'un plugin à un autre : sort à droite, revient par le couloir, entre à gauche.
-          const c = 26;
-          d = `M${A.x},${A.y} C${A.x + c},${A.y} ${x1 + c},${y} ${x1},${y} L${x0},${y} C${x0 - c},${y} ${Z.x - c},${Z.y} ${Z.x},${Z.y}`;
-        }
+      let segs: { d: string; behind?: boolean }[];
+      let full: string;
+      if (!a && M && A.col === 0 && Z.col === 2) {
+        // B, lien direct : droit, à la hauteur de la source, derrière la colonne du milieu.
+        const c = curve(xr, A.y, Z.x, Z.y);
+        segs = [{ d: `M${A.x},${A.y} L${xl},${A.y}` }, { d: `M${xl},${A.y} L${xr},${A.y}`, behind: true }, { d: c }];
+        full = `M${A.x},${A.y} L${xr},${A.y} ${c.replace(/^M[^C]*/, '')}`;
+      } else if (!a && M && A.col === 1 && Z.col === 1) {
+        // B, d'un plugin à un autre : sort à droite, revient derrière la colonne jusqu'à l'entrée.
+        const loop = `M${A.x},${A.y} C${xr + 34},${A.y} ${xr + 34},${Z.y} ${xr},${Z.y}`;
+        segs = [{ d: loop }, { d: `M${xr},${Z.y} L${Z.x},${Z.y}`, behind: true }];
+        full = `${loop} L${Z.x},${Z.y}`;
       } else {
-        const c = Math.max(24, (Z.x - A.x) * 0.5);
-        d = `M${A.x},${A.y} C${A.x + c},${A.y} ${Z.x - c},${Z.y} ${Z.x},${Z.y}`;
+        full = curve(A.x, A.y, Z.x, Z.y);
+        segs = [{ d: full }];
       }
       const hi = v.chain ? v.chain.links.has(to) : v.armed ? to === v.armed || from === v.armed : false;
       const dim = (v.chain && !v.chain.links.has(to)) || (v.armed && !hi);
-      out.push({ to, d, ends, c: cls(m.warm.has(from) && 'warm', hi && 'hi', dim && 'dim') });
+      out.push({ to, segs, hit: full, ends, c: cls(m.warm.has(from) && 'warm', hi && 'hi', dim && 'dim') });
     }
-    // Le premier lien caché de chaque bord : celui qui est le plus près (pour y aller).
+    // Le premier lien caché de chaque bord : le plus proche (pour y aller).
     for (const c of cnt.values()) {
       const L = lr[c.col]!;
       let best = Infinity;
-      for (const [to, from] of links) {
+      for (const [to, from] of links)
         for (const p of [to, from]) {
-          if (m.ix.get(p)!.col !== c.col) continue;
-          const el = els.get(anchorOf(p)[0]);
+          if (colOf(p) !== c.col) continue;
+          const an = anchorOf(p)[0];
+          const el = els.get(an);
           if (!el) continue;
           const y = el.getBoundingClientRect().top;
           const dist = c.dir === 'up' ? L.top - y : y - L.bottom;
-          if (dist > 0 && dist < best) (best = dist, (c.first = anchorOf(p)[0]));
+          if (dist > 0 && dist < best) (best = dist, (c.first = an));
         }
-      }
     }
     let temp: string | undefined;
     if (drag) {
@@ -709,11 +801,10 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       if (A) {
         const x = drag.x - b.left;
         const y = drag.y - b.top;
-        const c = Math.max(24, Math.abs(x - A.x) * 0.5) * (m.ix.get(drag.id)!.emits ? 1 : -1);
-        temp = `M${A.x},${A.y} C${A.x + c},${A.y} ${x - c},${y} ${x},${y}`;
+        temp = m.ix.get(drag.id)!.emits ? curve(A.x, A.y, x, y) : curve(x, y, A.x, A.y);
       }
     }
-    const g: Geo = { w: b.width, h: b.height, links: out, cnt: [...cnt.values()].map(({ col, dir, n, first }) => ({ col, dir, n, first })), temp };
+    const g: Geo = { w: b.width, h: b.height, links: out, cnt: [...cnt.values()], temp };
     const k = JSON.stringify(g);
     if (k !== key.current) {
       key.current = k;
@@ -741,10 +832,10 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       ls.forEach((l) => l.removeEventListener('scroll', schedule));
       removeEventListener('resize', schedule);
     };
-  }, [band]);
+  }, [band, v.variant]);
 
-  const goTo = (col: number, a: string) => {
-    const el = anchors.current.get(a);
+  const goTo = (col: number, an: string) => {
+    const el = anchors.current.get(an);
     const L = lists[col].current;
     if (!el || !L) return;
     const r = el.getBoundingClientRect();
@@ -753,7 +844,6 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
   };
   const linkMenu = (e: React.MouseEvent, to: string) =>
     openContextMenu(e, [{ note: `${m.full(m.routes[to])} → ${m.full(to)}` }, { label: 'Couper', icon: <Unlink size={14} />, onClick: () => m.cut(to) }]);
-
   const counters = (col: number) =>
     geo.cnt
       .filter((c) => c.col === col)
@@ -764,82 +854,71 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
         </button>
       ));
 
-  const nIns = m.w.ins.filter((s) => showIn(v, s)).length;
-  const nOuts = m.w.outs.filter((d) => showOut(v, d)).length;
+  const nSrc = m.w.ins.filter((s) => showIn(v, s)).length + (a ? m.w.plugs.reduce((n, p) => n + p.outs.filter((_, i) => showPort(v, p, `o:${p.id}/${i}`)).length, 0) : 0);
+  const nDst = m.w.outs.filter((d) => showOut(v, d)).length + (a ? m.w.plugs.reduce((n, p) => n + p.ins.filter((_, i) => showPort(v, p, `i:${p.id}/${i}`)).length, 0) : 0);
+  const nPlugs = m.w.plugs.filter((p) => [...p.ins.map((_, i) => `i:${p.id}/${i}`), ...p.outs.map((_, i) => `o:${p.id}/${i}`)].some(vis)).length;
+  const col = (i: 0 | 2, title: string, n: number, body: ReactNode) => (
+    <section className={cls('st-card mq-col', i === 0 ? 'mq-src' : 'mq-dst')} style={{ gridColumn: a ? i + 1 : i * 2 + 1 }}>
+      <header>
+        <h2>{title}</h2>
+        <span className="st-count">{n}</span>
+      </header>
+      <div className="mq-wrap">
+        <div ref={lists[i]} className="mq-list">
+          {body}
+        </div>
+        {counters(i)}
+      </div>
+    </section>
+  );
   return (
-    <div ref={board} className={cls('mq-board mq-fill', band && 'band')}>
-      <section className="st-card mq-col mq-src" style={{ gridColumn: 1 }}>
-        <header>
-          <h2>{COL_TITLE[0]}</h2>
-          <span className="st-count">{nIns}</span>
-        </header>
-        <div className="mq-wrap">
-          <div ref={lists[0]} className="mq-list">
-            <InsList v={v} />
-          </div>
-          {counters(0)}
-        </div>
-      </section>
-      {band ? (
-        <section className="st-card mq-col mq-plg band" style={{ gridColumn: 3 }}>
-          <header>
-            <button type="button" className="mq-chev" data-tip={COL_TITLE[1]} aria-label={COL_TITLE[1]} onClick={() => setBand(false)}>
-              <ChevronsLeftRight size={15} />
-            </button>
-          </header>
-          <div className="mq-wrap">
-            <div ref={lists[1]} className="mq-list">
-              {m.w.plugs.map((p) => (
-                <button key={p.id} type="button" ref={v.reg(`b:${p.id}`)} className={cls('mq-bandico', dimmed(v, null, `p:${p.id}`, p.name) && 'mq-dim')} data-tip={p.name} onClick={() => setBand(false)}>
-                  <PluginIcon icon={p.icon} size={22} />
-                </button>
-              ))}
+    <div ref={board} className={cls('mq-board mq-fill', a ? 'a' : 'b', band && 'band')}>
+      {col(0, 'Sources', nSrc, <SrcList v={v} />)}
+      {!a &&
+        (band ? (
+          <section ref={mid} className="st-card mq-col mq-plg band" style={{ gridColumn: 3 }}>
+            <header>
+              <button type="button" className="mq-chev" data-tip="Plugins" aria-label="Plugins" onClick={() => setBand(false)}>
+                <ChevronsLeftRight size={15} />
+              </button>
+            </header>
+            <div className="mq-wrap">
+              <div ref={lists[1]} className="mq-list">
+                {m.w.plugs.map((p) => (
+                  <button key={p.id} type="button" ref={v.reg(`b:${p.id}`)} className={cls('mq-bandico', dimmed(v, null, `p:${p.id}`, p.name) && 'mq-dim')} data-tip={p.name} onClick={() => setBand(false)}>
+                    <PluginIcon icon={p.icon} size={22} />
+                  </button>
+                ))}
+              </div>
+              {counters(1)}
             </div>
-            {counters(1)}
-          </div>
-        </section>
-      ) : (
-        <section className="st-card mq-col mq-plg" style={{ gridColumn: 3 }}>
-          <header>
-            <h2>{COL_TITLE[1]}</h2>
-            <span className="st-count">{nPlugs}</span>
-            <span className="st-spacer" />
-            <button type="button" className="mq-chev" data-tip="Replier" aria-label="Replier" onClick={() => setBand(true)}>
-              <ChevronsRightLeft size={15} />
-            </button>
-          </header>
-          {order.length > 0 && (
-            <div ref={lane} className="mq-direct" style={{ height: lanes.h }}>
-              <span>
-                Direct <span className="st-count">{direct.length}</span>
-              </span>
+          </section>
+        ) : (
+          <section ref={mid} className="st-card mq-col mq-plg" style={{ gridColumn: 3 }}>
+            <header>
+              <h2>Plugins</h2>
+              <span className="st-count">{nPlugs}</span>
+              <span className="st-spacer" />
+              <button type="button" className="mq-chev" data-tip="Replier" aria-label="Replier" onClick={() => setBand(true)}>
+                <ChevronsRightLeft size={15} />
+              </button>
+            </header>
+            <div className="mq-wrap">
+              <div ref={lists[1]} className="mq-list">
+                <PlugCards v={v} />
+              </div>
+              {counters(1)}
             </div>
-          )}
-          <div className="mq-wrap">
-            <div ref={lists[1]} className="mq-list">
-              <PlugsList v={v} />
-            </div>
-            {counters(1)}
-          </div>
-        </section>
-      )}
-      <section className="st-card mq-col mq-dst" style={{ gridColumn: 5 }}>
-        <header>
-          <h2>{COL_TITLE[2]}</h2>
-          <span className="st-count">{nOuts}</span>
-        </header>
-        <div className="mq-wrap">
-          <div ref={lists[2]} className="mq-list">
-            <OutsList v={v} />
-          </div>
-          {counters(2)}
-        </div>
-      </section>
+          </section>
+        ))}
+      {col(2, 'Destinations', nDst, <DstList v={v} />)}
       <svg className="mq-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} preserveAspectRatio="none">
         {geo.links.map((l) => (
           <g key={l.to} className={cls('mq-lk', l.c)}>
-            <path className="vis" d={l.d} />
-            <path className="hit" d={l.d} onClick={(e) => linkMenu(e, l.to)} />
+            {l.segs.map((s, i) => (
+              <path key={i} className={cls('vis', s.behind && 'behind')} d={s.d} />
+            ))}
+            <path className="hit" d={l.hit} onClick={(e) => linkMenu(e, l.to)} />
             {l.ends.map(([x, y], i) => (
               <circle key={i} className="mq-end" cx={x} cy={y} r={2.5} />
             ))}
@@ -878,7 +957,7 @@ function PortMenu({ m, menu, onClose }: { m: Model; menu: Menu; onClose: () => v
   const P = m.ix.get(menu.port)!;
   const opts: Opt[] = [];
   if (!P.emits) {
-    // Une sortie (ou l'entrée d'un plugin) : sa source.
+    // Une destination : sa source.
     opts.push({ key: '', label: '—', group: '', on: !m.routes[menu.port] });
     for (const k of KINDS)
       for (const s of m.w.ins.filter((x) => x.kind === k)) {
@@ -895,7 +974,7 @@ function PortMenu({ m, menu, onClose }: { m: Model; menu: Menu; onClose: () => v
       });
     }
   } else {
-    // Une source : les sorties et les entrées des plugins (leur source actuelle en note).
+    // Une source : les destinations (leur source actuelle en note).
     for (const k of OUT_KINDS) {
       const Icon = KIND_ICON[k];
       for (const d of m.w.outs.filter((x) => x.kind === k)) {
@@ -939,7 +1018,7 @@ function PortMenu({ m, menu, onClose }: { m: Model; menu: Menu; onClose: () => v
         <Search size={14} />
         <input
           autoFocus={!menu.full}
-          placeholder={P.emits ? 'Sortie' : t('Source')}
+          placeholder={P.emits ? 'Destination' : t('Source')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
@@ -979,104 +1058,135 @@ function PortMenu({ m, menu, onClose }: { m: Model; menu: Menu; onClose: () => v
   );
 }
 
-// ---------- La grille X-Y ----------
+// ---------- La grille X-Y : Sources en colonnes, Destinations en lignes ----------
 function GridView({ v, gclosed, gtoggle }: { v: View; gclosed: Set<string>; gtoggle: (k: string) => void }) {
   const { m } = v;
   const [hc, setHc] = useState(-1);
-  type G = { key: string; label: ReactNode; ports: string[] };
+  type G = { key: string; label: string; plug?: Plug; ports: string[] };
   const colGroups: G[] = [
     ...KINDS.map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k], ports: m.w.ins.filter((s) => s.kind === k && showIn(v, s)).map((s) => `s:${s.id}`) })),
-    ...m.w.plugs.map((p) => ({ key: `P:${p.id}`, label: p.name, ports: p.outs.map((_, i) => `o:${p.id}/${i}`).filter((x) => showPort(v, p, x)) })),
+    ...m.w.plugs.map((p) => ({ key: `O:${p.id}`, label: p.name, plug: p, ports: p.outs.map((_, i) => `o:${p.id}/${i}`).filter((x) => showPort(v, p, x)) })),
   ].filter((g) => g.ports.length);
   const rowGroups: G[] = [
     ...OUT_KINDS.map((k) => ({ key: `D:${k}`, label: KIND_LABEL[k], ports: m.w.outs.filter((d) => d.kind === k && showOut(v, d)).map((d) => `d:${d.id}`) })),
-    ...m.w.plugs.map((p) => ({ key: `P:${p.id}`, label: p.name, ports: p.ins.map((_, i) => `i:${p.id}/${i}`).filter((x) => showPort(v, p, x)) })),
+    ...m.w.plugs.map((p) => ({ key: `I:${p.id}`, label: p.name, plug: p, ports: p.ins.map((_, i) => `i:${p.id}/${i}`).filter((x) => showPort(v, p, x)) })),
   ].filter((g) => g.ports.length);
-  // Les colonnes : une par source, ou une seule pour un groupe replié.
   type C = { port?: string; group: G; first: boolean };
   const cols: C[] = colGroups.flatMap((g): C[] => (gclosed.has(`c:${g.key}`) ? [{ group: g, first: true }] : g.ports.map((p, i) => ({ port: p, group: g, first: i === 0 }))));
   const q = v.q.trim().toLowerCase();
-  const label = (p: string) => m.ix.get(p)!.name;
-  const stOf = (p: string): St => (p.startsWith('d:') ? m.outSt(m.w.outs.find((d) => `d:${d.id}` === p)!) : p.startsWith('s:') || p.startsWith('o:') ? m.portSt(p) : m.routes[p] ? 'on' : 'off');
-
+  const stOf = (p: string): St => (p.startsWith('d:') ? m.outSt(m.w.outs.find((d) => `d:${d.id}` === p)!) : m.routes[p] ? 'on' : 'off');
+  const gLabel = (g: G) => (
+    <>
+      {g.plug && <PluginIcon icon={g.plug.icon} size={14} />}
+      {g.label}
+    </>
+  );
   const click = (e: React.MouseEvent) => {
     const td = (e.target as HTMLElement).closest('td');
-    if (!td || td.classList.contains('x')) return;
-    const r = td.dataset.r!;
-    const c = Number(td.dataset.c);
-    const col = cols[c];
+    if (!td || td.classList.contains('x') || !td.dataset.r) return;
+    const r = td.dataset.r;
+    const col = cols[Number(td.dataset.c)];
     if (!col) return;
     if (!col.port) return gtoggle(`c:${col.group.key}`);
     if (m.routes[r] === col.port) m.cut(r);
     else void m.link(r, col.port);
   };
+  // Le corps ne se refait pas au survol (la colonne surlignée passe par une feuille de style).
+  const body = useMemo(
+    () =>
+      rowGroups.map((g) => {
+        const closed = gclosed.has(`r:${g.key}`);
+        return [
+          <tr key={g.key} className="g">
+            <th>
+              <button type="button" onClick={() => gtoggle(`r:${g.key}`)}>
+                {closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                {gLabel(g)}
+                <span className="st-count">{g.ports.length}</span>
+              </button>
+            </th>
+            <td colSpan={cols.length} />
+          </tr>,
+          ...(closed
+            ? []
+            : g.ports.map((r) => {
+                const R = m.ix.get(r)!;
+                const f = m.routes[r];
+                return (
+                  <tr key={r} className={cls(q && !matches(q, R.full) && 'mq-dim')}>
+                    <th data-tip={R.full}>
+                      <span>{R.name}</span>
+                      <Dot st={stOf(r)} />
+                    </th>
+                    {cols.map((c, i) => {
+                      const x = !!c.port && !!R.plugin && m.ix.get(c.port)!.plugin === R.plugin;
+                      const on = c.port ? f === c.port : !!f && c.group.ports.includes(f);
+                      const tip = x ? undefined : c.port ? `${m.full(c.port)} → ${R.full}` : on ? `${m.full(f)} → ${R.full}` : c.group.label;
+                      return (
+                        <td key={i} data-r={r} data-c={i} className={cls(c.first && 'first', x && 'x')} data-tip={tip}>
+                          {on && <i className={cls(!c.port && 'agg', m.warm.has(f) && 'warm')} />}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })),
+        ];
+      }),
+    [m.routes, m.warm, gclosed, v.q, v.type, v.state, m.pins],
+  );
   return (
     <div className="st-card mq-gridwrap mq-fill" onMouseLeave={() => setHc(-1)}>
+      {hc >= 0 && <style>{`.mq-grid td[data-c="${hc}"], .mq-grid th[data-c="${hc}"] { background-color: var(--panel-2); }`}</style>}
       <table className="mq-grid" onClick={click} onMouseOver={(e) => setHc(Number((e.target as HTMLElement).closest('td')?.dataset.c ?? -1))}>
         <thead>
           <tr>
-            <th className="corner" rowSpan={2} />
+            <th className="corner" rowSpan={3}>
+              <span className="mq-ax-s">
+                Sources <ArrowRight size={12} />
+              </span>
+              <span className="mq-ax-d">
+                Destinations <ArrowDown size={12} />
+              </span>
+            </th>
+            <th className="axis" colSpan={cols.length}>
+              <span>Sources</span>
+            </th>
+          </tr>
+          <tr>
             {colGroups.map((g) => {
               const closed = gclosed.has(`c:${g.key}`);
               return (
-                <th key={g.key} className="g" colSpan={closed ? 1 : g.ports.length}>
-                  <button type="button" onClick={() => gtoggle(`c:${g.key}`)}>
-                    {closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                    {!closed && g.label}
-                    <span className="st-count">{g.ports.length}</span>
-                  </button>
+                <th key={g.key} className="g" colSpan={closed ? 1 : g.ports.length} data-tip={g.label}>
+                  {/* Le titre tient dans la largeur de ses colonnes (24 px chacune) : il ne les élargit pas. */}
+                  <div className="gw" style={{ width: (closed ? 1 : g.ports.length) * 24 - 5 }}>
+                    {closed || g.ports.length < 3 ? (
+                      // Étroit : le logo du plugin, ou le nom seul.
+                      <button type="button" onClick={() => gtoggle(`c:${g.key}`)}>
+                        {g.plug ? <PluginIcon icon={g.plug.icon} size={14} /> : <span className="gl">{closed ? g.label.slice(0, 1) : g.label}</span>}
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => gtoggle(`c:${g.key}`)}>
+                        <ChevronDown size={12} />
+                        {g.plug && <PluginIcon icon={g.plug.icon} size={14} />}
+                        <span className="gl">{g.label}</span>
+                        <span className="st-count">{g.ports.length}</span>
+                      </button>
+                    )}
+                  </div>
                 </th>
               );
             })}
           </tr>
           <tr>
             {cols.map((c, i) => (
-              <th key={c.port ?? c.group.key} className={cls('v', c.first && 'first', i === hc && 'hc', q && c.port && !matches(q, m.full(c.port)) && 'mq-dim')} data-tip={c.port ? m.full(c.port) : undefined}>
-                <span>{c.port ? label(c.port) : c.group.label}</span>
+              <th key={c.port ?? c.group.key} data-c={i} className={cls('v', c.first && 'first', q && c.port && !matches(q, m.full(c.port)) && 'mq-dim')} data-tip={c.port ? m.full(c.port) : undefined}>
+                <span>{c.port ? m.full(c.port) : c.group.label}</span>
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>
-          {rowGroups.map((g) => {
-            const closed = gclosed.has(`r:${g.key}`);
-            return [
-              <tr key={g.key} className="g">
-                <th>
-                  <button type="button" onClick={() => gtoggle(`r:${g.key}`)}>
-                    {closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                    {g.label}
-                    <span className="st-count">{g.ports.length}</span>
-                  </button>
-                </th>
-                <td colSpan={cols.length} />
-              </tr>,
-              ...(closed
-                ? []
-                : g.ports.map((r) => {
-                    const R = m.ix.get(r)!;
-                    const f = m.routes[r];
-                    return (
-                      <tr key={r} className={cls(q && !matches(q, R.full) && 'mq-dim')}>
-                        <th data-tip={R.full}>
-                          {R.name}
-                          <Dot st={stOf(r)} />
-                        </th>
-                        {cols.map((c, i) => {
-                          const x = !!c.port && !!R.plugin && m.ix.get(c.port)!.plugin === R.plugin;
-                          const on = c.port ? f === c.port : !!f && c.group.ports.includes(f);
-                          return (
-                            <td key={i} data-r={r} data-c={i} className={cls(c.first && 'first', x && 'x', i === hc && 'hc')} data-tip={!c.port && on ? m.full(f) : undefined}>
-                              {on && <i className={cls(!c.port && 'agg', m.warm.has(f) && 'warm')} />}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })),
-            ];
-          })}
-        </tbody>
+        <tbody>{body}</tbody>
       </table>
     </div>
   );
@@ -1086,21 +1196,34 @@ function GridView({ v, gclosed, gtoggle }: { v: View; gclosed: Set<string>; gtog
 function PhoneView({ v }: { v: View }) {
   const [col, setCol] = useState(0);
   const m = v.m;
-  const n = [m.w.ins.filter((s) => showIn(v, s)).length, m.w.plugs.length, m.w.outs.filter((d) => showOut(v, d)).length];
+  const a = v.variant === 'a';
+  const nPlugOut = m.w.plugs.reduce((n, p) => n + p.outs.length, 0);
+  const nPlugIn = m.w.plugs.reduce((n, p) => n + p.ins.length, 0);
+  const tabs = a
+    ? [
+        { t: 'Sources', n: m.w.ins.filter((s) => showIn(v, s)).length + nPlugOut, body: <SrcList v={v} /> },
+        { t: 'Destinations', n: m.w.outs.filter((d) => showOut(v, d)).length + nPlugIn, body: <DstList v={v} /> },
+      ]
+    : [
+        { t: 'Sources', n: m.w.ins.filter((s) => showIn(v, s)).length, body: <SrcList v={v} /> },
+        { t: 'Plugins', n: m.w.plugs.length, body: <PlugCards v={v} /> },
+        { t: 'Destinations', n: m.w.outs.filter((d) => showOut(v, d)).length, body: <DstList v={v} /> },
+      ];
+  const cur = tabs[Math.min(col, tabs.length - 1)];
   return (
     <>
       <div className="mq-phone mq-fill">
-        <section className={cls('st-card mq-col', ['mq-src', 'mq-plg', 'mq-dst'][col])}>
+        <section className={cls('st-card mq-col', cur.t === 'Sources' ? 'mq-src' : cur.t === 'Plugins' ? 'mq-plg' : 'mq-dst')}>
           <div className="mq-wrap">
-            <div className="mq-list">{col === 0 ? <InsList v={v} /> : col === 1 ? <PlugsList v={v} /> : <OutsList v={v} />}</div>
+            <div className="mq-list">{cur.body}</div>
           </div>
         </section>
       </div>
       <nav className="core-bottom-tabs">
-        {COL_TITLE.map((x, i) => (
-          <button key={x} type="button" className={col === i ? 'on' : undefined} aria-pressed={col === i} onClick={() => setCol(i)}>
-            {x}
-            <small>{n[i]}</small>
+        {tabs.map((x, i) => (
+          <button key={x.t} type="button" className={cur === x ? 'on' : undefined} aria-pressed={cur === x} onClick={() => setCol(i)}>
+            {x.t}
+            <small>{x.n}</small>
           </button>
         ))}
       </nav>
@@ -1121,7 +1244,7 @@ function useNarrow(px: number) {
   return on;
 }
 
-function RoutingPage({ m, grid, setGrid, initBand }: { m: Model; grid: boolean; setGrid: (g: boolean) => void; initBand: boolean }) {
+function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; variant: Variant; grid: boolean; setGrid: (g: boolean) => void; initBand: boolean }) {
   const phone = useNarrow(600);
   const [q, setQ] = useState('');
   const [type, setType] = useState<'all' | Kind>('all');
@@ -1134,6 +1257,7 @@ function RoutingPage({ m, grid, setGrid, initBand }: { m: Model; grid: boolean; 
   const [band, setBand] = useState(initBand);
   const [peek, setPeek] = useState<Record<string, 'wait' | 'on'>>({});
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [hov, setHov] = useState<string | null>(null);
   const dragged = useRef(0);
   const chain = useMemo(() => chainOf(m, focus), [m.routes, focus]);
 
@@ -1171,7 +1295,11 @@ function RoutingPage({ m, grid, setGrid, initBand }: { m: Model; grid: boolean; 
     const open = new Set<string>();
     for (const s of m.w.ins) if (matches(w, s.label)) open.add(`S:${s.kind}`);
     for (const d of m.w.outs) if (matches(w, d.label)) open.add(`D:${d.kind}`);
-    for (const p of m.w.plugs) if (matches(w, ...p.ins, ...p.outs)) open.add(`P:${p.id}`);
+    for (const p of m.w.plugs) {
+      if (matches(w, p.name, ...p.ins, ...p.outs)) open.add(`P:${p.id}`);
+      if (matches(w, p.name, ...p.ins)) open.add(`I:${p.id}`);
+      if (matches(w, p.name, ...p.outs)) open.add(`O:${p.id}`);
+    }
     setClosed((s) => new Set([...s].filter((x) => !open.has(x))));
     requestAnimationFrame(() =>
       document.querySelectorAll<HTMLElement>('.mq-list').forEach((l) => {
@@ -1196,6 +1324,9 @@ function RoutingPage({ m, grid, setGrid, initBand }: { m: Model; grid: boolean; 
 
   const v: View = {
     m,
+    variant,
+    hov,
+    setHov,
     q,
     type,
     state,
@@ -1410,6 +1541,10 @@ function UndoBar({ m }: { m: Model }) {
 
 // ---------- L'appli ----------
 const HASH = new Set(location.hash.slice(1).split(','));
+const VARIANTS = [
+  { value: 'a', label: 'A · 2 colonnes' },
+  { value: 'b', label: 'B · 3 colonnes' },
+];
 const DATASETS = [
   { value: '20', label: '20 flux' },
   { value: '150', label: '150 flux' },
@@ -1419,10 +1554,11 @@ function Main({ ds, setDs }: { ds: string; setDs: (d: string) => void }) {
   const world = useMemo(() => (ds === '150' ? big() : small()), [ds]);
   const m = useModel(world);
   const [grid, setGrid] = useState(HASH.has('grille'));
+  const [variant, setVariant] = useState<Variant>(HASH.has('b') ? 'b' : 'a');
   const [dark, setDark] = useState(true);
   useEffect(() => {
-    history.replaceState(null, '', `#${[ds === '150' && '150', grid && 'grille'].filter(Boolean).join(',')}`);
-  }, [ds, grid]);
+    history.replaceState(null, '', `#${[ds === '150' && '150', variant === 'b' && 'b', grid && 'grille'].filter(Boolean).join(',')}`);
+  }, [ds, grid, variant]);
   return (
     <div className="st-app">
       <TopBar
@@ -1431,6 +1567,7 @@ function Main({ ds, setDs }: { ds: string; setDs: (d: string) => void }) {
           <>
             <span className="mq-sc" data-tip="Maquette">
               <FlaskConical size={13} />
+              <Dropdown value={variant} options={VARIANTS} onChange={(x) => setVariant(x as Variant)} />
               <Dropdown value={ds} options={DATASETS} onChange={setDs} />
             </span>
             <span className="mq-wide">
@@ -1458,7 +1595,7 @@ function Main({ ds, setDs }: { ds: string; setDs: (d: string) => void }) {
       />
       <div className="st-content">
         <SidePage className="core-settings" nav={<Nav plugs={world.plugs} />}>
-          <RoutingPage m={m} grid={grid} setGrid={setGrid} initBand={HASH.has('bande')} />
+          <RoutingPage key={variant} m={m} variant={variant} grid={grid} setGrid={setGrid} initBand={HASH.has('bande')} />
         </SidePage>
       </div>
       <UndoBar m={m} />
