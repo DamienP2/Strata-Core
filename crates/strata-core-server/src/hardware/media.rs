@@ -485,9 +485,9 @@ fn setup_in(sys: &SysRoot, want: &Wanted, user: &str) -> Result<(u64, Vec<String
         }
         ice_ddp(sys, &want.dpdk)?;
         let _ = super::clock::run("modprobe", &["vfio-pci"]);
-        let main = default_route_iface(sys);
+        let main = default_route_ifaces(sys);
         for p in &want.dpdk {
-            bind_vfio(sys, p, main.as_deref())?;
+            bind_vfio(sys, p, &main)?;
             give_group(sys, &p.pci, user)?;
             bound.push(format!("{} ({})", p.iface, p.pci));
         }
@@ -554,27 +554,34 @@ fn is_ethernet(sys: &SysRoot, pci: &str) -> bool {
     sys.read(&format!("/sys/bus/pci/devices/{pci}/class")).is_some_and(|c| c.starts_with("0x02"))
 }
 
-/// Le port qui porte la route par défaut : jamais en DPDK (le serveur ne répondrait plus).
-fn default_route_iface(sys: &SysRoot) -> Option<String> {
-    sys.read("/proc/net/route")?.lines().skip(1).find_map(|l| {
+/// Les ports qui portent une route par défaut. Le seul qui la porte n'est jamais passé en DPDK (le
+/// serveur ne répondrait plus) ; une passerelle donnée aussi au port média ne compte pas tant que
+/// l'administration en a une.
+fn default_route_ifaces(sys: &SysRoot) -> Vec<String> {
+    let Some(table) = sys.read("/proc/net/route") else { return Vec::new() };
+    let mut out: Vec<String> = Vec::new();
+    for l in table.lines().skip(1) {
         let mut f = l.split_whitespace();
-        let iface = f.next()?;
-        (f.next()? == "00000000").then(|| iface.to_string())
-    })
+        if let (Some(iface), Some("00000000")) = (f.next(), f.next()) {
+            if !out.iter().any(|o| o == iface) {
+                out.push(iface.to_string());
+            }
+        }
+    }
+    out
 }
 
-fn bind_vfio(sys: &SysRoot, p: &DpdkPort, main: Option<&str>) -> Result<(), String> {
+fn bind_vfio(sys: &SysRoot, p: &DpdkPort, main: &[String]) -> Result<(), String> {
     if !valid_pci(&p.pci) || !is_ethernet(sys, &p.pci) {
         return Err(format!("{}: not a network port", p.pci));
     }
     if sys.driver(&p.pci).as_deref() == Some("vfio-pci") {
         return Ok(());
     }
-    // Le port tient-il la route par défaut ?
-    if let Some(m) = main {
-        if sys.p(&format!("/sys/bus/pci/devices/{}/net/{m}", p.pci)).exists() {
-            return Err(format!("{} carries the server's default route: it cannot go to DPDK", p.iface));
-        }
+    // Le port tient-il seul la route par défaut ?
+    let mine = |m: &String| sys.p(&format!("/sys/bus/pci/devices/{}/net/{m}", p.pci)).exists();
+    if !main.is_empty() && main.iter().all(mine) {
+        return Err(format!("{} carries the server's default route: it cannot go to DPDK", p.iface));
     }
     let dev = format!("/sys/bus/pci/devices/{}", p.pci);
     sys.write(&format!("{dev}/driver_override"), "vfio-pci")?;
