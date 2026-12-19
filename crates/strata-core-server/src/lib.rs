@@ -375,6 +375,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     supervisor::reap_orphans(&s.data_dir).await;
     // Les réservations des destinations, reportées une fois sur les destinations elles-mêmes.
     dests::migrate(&s);
+    flows::migrate(&s);
     apps::reconcile(&s).await;
     appports::reconcile(&s).await;
     open_mxl(&s).await;

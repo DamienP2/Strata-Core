@@ -1492,6 +1492,10 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
             .collect(),
     );
     s.playouts.reconcile(playout::wanted(&cfg, &detected, simulated, &writing));
+    // La règle d'activation (`flows::rule`) : ce qui tourne, d'après les réglages et les liens du
+    // moment (les réglages ne sont pas réécrits).
+    let rule = crate::flows::applying(s);
+    crate::flows::effective_hw(&mut cfg, &rule, &crate::flows::dest_pins(&s.data_dir), &writing);
     let mtl = match s.mtl.get() {
         Some(Ok(_)) => Ok(()),
         Some(Err(e)) => Err(e.clone()),
@@ -2072,8 +2076,14 @@ fn flow_jpeg(s: &Shared, id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let key = flow_key(&cfg, f);
     // Ce qu'il lit : son flux MXL (reçu, ou écrit par l'appli), ou le flux du serveur envoyé.
     let read = crate::sources::flow_of(cfg.send_flows().get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
-    // Le Core tient le flux (MTL) : ce flux MXL.
+    // Le Core tient le flux (MTL) : ce flux MXL. Un receiver en veille (règle d'activation) est
+    // reçu le temps qu'on le regarde.
     if let (true, Some(mxl)) = (s.st2110.active(), mxl_of(s)) {
+        if f.direction == Direction::Input {
+            let src = format!("2110in/{}", f.group_key());
+            crate::sources::quota::note_read(crate::sources_api::PREVIEW, &src);
+            crate::flows::wake(s, &src);
+        }
         let key = format!("{key}/mxl/{read}");
         return s.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: read, reader: None, last: None });
     }

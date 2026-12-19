@@ -338,10 +338,13 @@ fn clock_of(s: &AppState) -> (strata_core::timecode::HouseClock, String, u32, Vi
 pub fn reconcile(s: &AppState) {
     let cfg = PatternsConfig::load(&s.data_dir);
     let (house, timezone, tai_offset, idle) = clock_of(s);
+    // La règle d'activation (`flows::rule`) : une mire tourne épinglée (allumée), reliée ou lue ;
+    // en veille sinon.
+    let rule = crate::flows::applying(s);
     let wanted = cfg
         .generators
         .iter()
-        .filter(|g| g.enabled)
+        .filter(|g| rule.runs(&format!("pattern/{}", g.id), g.enabled))
         .map(|g| Wanted { gen: g.clone(), video: video_of(&g.format).unwrap_or(idle), house: house.clone(), timezone: timezone.clone(), tai_offset })
         .collect();
     s.patterns.apply(wanted, crate::hardware::mxl_of(s));

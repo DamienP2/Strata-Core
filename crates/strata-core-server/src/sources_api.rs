@@ -3,10 +3,12 @@
 //! AES67 du réseau, flux écrits par les autres applis), et l'état d'une source (réception IP,
 //! PTP, flux réseau, timecode).
 //!
-//! Depuis la machine (les applis) ou un administrateur. Les applis ne voient que les sources
-//! actives (écrites en MXL en permanence), toutes ; elles se nomment avec l'en-tête
-//! `X-Strata-App`. Un administrateur voit tout (`?all=1`), active ou coupe une source (le
-//! garde-fou estime d'abord ce qu'elle coûtera), règle ses plafonds et suit ce que prend chacune.
+//! Depuis la machine (les applis) ou un administrateur. Les applis voient les sources actives et
+//! celles en veille (`flows::rule` : non reliées ; `standby` et `onDemand` à vrai), pas les
+//! coupées ; elles se nomment avec l'en-tête `X-Strata-App`. Lire une source en veille (son état,
+//! son aperçu) la réveille (le Core la reçoit tant qu'on la lit). Un administrateur voit tout
+//! (`?all=1`), active ou coupe une source (le garde-fou estime d'abord ce qu'elle coûtera), règle
+//! ses plafonds et suit ce que prend chacune.
 use axum::{
     extract::{ConnectInfo, Query, State},
     http::{HeaderMap, StatusCode},
@@ -44,6 +46,9 @@ fn allowed(peer: SocketAddr, headers: &HeaderMap, admin: bool) -> ApiResult<()> 
     }
 }
 
+/// Qui lit une source dont on regarde l'aperçu dans le Core (`quota::readers`).
+pub const PREVIEW: &str = "aperçu";
+
 /// Une source reçue à la demande : le Core la reçoit (NDI, AES67) quand on la regarde.
 fn on_demand(key: &str) -> bool {
     key.starts_with("ndi-in/") || key.starts_with("aes67/")
@@ -55,13 +60,19 @@ struct ListQ {
     all: Option<String>,
 }
 
-/// Les sources que voit celui qui demande : toutes pour un administrateur qui le demande
-/// (`?all=1`), sinon les actives (les mêmes pour toutes les applis).
-fn visible(s: &crate::state::AppState, admin: bool, all: bool) -> Vec<sources::Source> {
-    if admin && all {
-        return sources::sources(s);
-    }
-    sources::active(s)
+/// Les sources que voit celui qui demande, avec ce qu'en dit la règle d'activation : toutes pour
+/// un administrateur qui le demande (`?all=1`), sinon les actives et celles en veille (les mêmes
+/// pour toutes les applis ; une source en veille y est montrée active, à la demande).
+fn visible(s: &crate::state::AppState, admin: bool, all: bool) -> (Vec<sources::Source>, crate::flows::Decisions) {
+    let rule = crate::flows::decisions(s);
+    let list = sources::sources(s).into_iter().filter(|x| (admin && all) || offered(&rule, x)).collect();
+    (list, rule)
+}
+
+/// Une source que voient les applis : pas coupée (un récepteur débranché par NMOS reste, montré
+/// « Non connecté »).
+fn offered(rule: &crate::flows::Decisions, x: &sources::Source) -> bool {
+    x.disconnected || !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_)))
 }
 
 async fn list(
@@ -78,11 +89,19 @@ async fn list(
     let v = blocking(move || {
         // Les plugins qui la lisent : pour les pages Flux (un administrateur).
         let readers = if admin { sources::quota::readers() } else { Default::default() };
-        let list: Vec<Value> = visible(&s2, admin, all)
+        let (visible, decisions) = visible(&s2, admin, all);
+        let list: Vec<Value> = visible
             .into_iter()
             .map(|src| {
+                let standby = decisions.get(&src.key) == Some(&crate::flows::rule::Decision::Standby);
                 let mut v = json!(src);
-                v["onDemand"] = json!(on_demand(&src.key));
+                // En veille : offerte comme active, reçue à la demande (la lire la réveille).
+                if standby && !(admin && all) {
+                    v["enabled"] = json!(true);
+                }
+                v["onDemand"] = json!(on_demand(&src.key) || standby);
+                v["standby"] = json!(standby);
+                v["keepActive"] = json!(crate::flows::graph::keep_active(&decisions, &src));
                 if let Some(r) = readers.get(&src.key) {
                     v["usedBy"] = json!(r);
                 }
@@ -104,12 +123,13 @@ struct Pick {
 /// La source demandée, si celui qui demande la voit ; une appli qui se nomme est comptée comme
 /// la lisant.
 fn pick(s: &crate::state::AppState, headers: &HeaderMap, admin: bool, key: &str) -> Result<sources::Source, (StatusCode, String)> {
-    // Comme `visible` (un administrateur voit tout, les autres les sources actives), sur la liste
-    // gardée une seconde.
+    // Comme `visible` (un administrateur voit tout, les autres celles qui ne sont pas coupées), sur
+    // la liste gardée une seconde.
     let app = sources::app_of(headers);
+    let rule = crate::flows::decisions(s);
     let src = sources::recent(s)
         .iter()
-        .find(|x| x.key == key && (admin || x.enabled))
+        .find(|x| x.key == key && (admin || offered(&rule, x)))
         .cloned()
         .ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
     if let Some(app) = app {
@@ -131,6 +151,8 @@ async fn status(
     let v = blocking(move || {
         let src = pick(&s2, &headers, admin, &q.source)?;
         sources::keep_receiving(&s2, &src);
+        // Lue : en veille, elle se réveille.
+        crate::flows::touch(&s2, &src);
         let mut v = json!({ "source": src, "ptp": s2.clock.read().ptp, "settling": false });
         if src.kind == "2110" || src.kind == "audio" {
             v["ip"] = sources::ip_view(&s2, &src);
@@ -208,6 +230,12 @@ async fn preview(
         if on_demand(&src.key) {
             sources::keep_receiving(&s, &src);
         }
+        // Regardée dans le Core (sans appli qui se nomme) : l'aperçu la réveille le temps qu'on la
+        // regarde (30 s après la dernière image demandée).
+        if sources::app_of(&headers).is_none() && !on_demand(&src.key) {
+            sources::quota::note_read(PREVIEW, &src.key);
+        }
+        crate::flows::touch(&s, &src);
         let mxl = crate::hardware::mxl_of(&s).ok_or("no MXL")?;
         s.previews.jpeg(&format!("source/{}", src.key), || crate::hardware::preview::Feed::Mxl { mxl, id: sources::flow_of(&video), reader: None, last: None })
     })
@@ -291,7 +319,8 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
             crate::hardware::reconcile_inputs(s);
         } else if enabled {
             sources::keep_receiving(s, &sources::Source { enabled: true, ..src.clone() });
-        } else {
+        } else if !crate::flows::decisions(s).runs(key, false) {
+            // Coupée et plus utilisée : plus reçue (reliée ou lue, elle reste : la règle).
             s.ondemand.keep_only(|k| k != key);
         }
     } else if let Some(id) = key.strip_prefix("stream-in/") {

@@ -73,10 +73,16 @@ pub fn fits(i: &Input, s: &Source) -> bool {
     kind && (!i.relay || s.relay.is_some())
 }
 
-/// Les sources qu'un plugin peut prendre : les actives reçues (pas les sorties), sauf les siennes.
+/// Les sources qu'un plugin peut prendre : celles reçues (pas les sorties), actives ou en veille (la
+/// prendre la réveille, voir `flows::rule`), sauf les siennes et les coupées.
 fn offered(s: &AppState, app: &str) -> Vec<Source> {
     let own = format!("{app}/");
-    crate::sources::active(s).into_iter().filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own)).collect()
+    let rule = crate::flows::decisions(s);
+    crate::sources::sources(s)
+        .into_iter()
+        .filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own))
+        .filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_))) || x.disconnected)
+        .collect()
 }
 
 fn path_of(a: &Installed) -> Result<String, (StatusCode, String)> {
@@ -277,7 +283,13 @@ async fn all_inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Ap
     require(me.admin)?;
     let who = Who::of(&s, &me);
     let s2 = s.clone();
-    blocking(move || Json(view_of(&taken(&s2, &who), &crate::sources::active(&s2)))).await
+    blocking(move || {
+        let rule = crate::flows::decisions(&s2);
+        let sources: Vec<Source> =
+            crate::sources::sources(&s2).into_iter().filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_)))).collect();
+        Json(view_of(&taken(&s2, &who), &sources))
+    })
+    .await
 }
 
 pub fn routes() -> Router<Shared> {

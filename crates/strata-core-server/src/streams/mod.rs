@@ -504,6 +504,12 @@ pub fn reconcile(s: &crate::state::AppState) {
     } else {
         StreamsConfig::default()
     };
+    // La règle d'activation (`flows::rule`) : une entrée en tirage non reliée est en veille, une
+    // reliée, épinglée (allumée) ou lue démarre ; une entrée en écoute suit son interrupteur.
+    let rule = crate::flows::applying(s);
+    for i in &mut cfg.inputs {
+        i.enabled = rule.runs(&format!("stream-in/{}", i.id), i.enabled);
+    }
     let given = crate::sources::meta::load(&s.data_dir);
     for i in &mut cfg.inputs {
         i.limits = given.get(&format!("stream-in/{}", i.id)).map(|m| m.limits.clone()).unwrap_or_default();

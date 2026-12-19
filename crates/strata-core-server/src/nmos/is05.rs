@@ -43,6 +43,8 @@ fn leg_addr(e: &End, i: usize) -> Option<std::net::SocketAddrV4> {
 
 fn active(s: &AppState, e: &End, saved: &Saved) -> Value {
     let f = &e.flow;
+    // Un sender non relié ne part pas (règle d'activation) : annoncé coupé.
+    let on = crate::flows::sender_on(s, &HardwareConfig::load(&s.data_dir), f);
     let link = saved.links.get(&f.id).cloned().unwrap_or_default();
     let legs: Vec<Value> = (0..e.ifaces.len())
         .map(|i| {
@@ -50,7 +52,7 @@ fn active(s: &AppState, e: &End, saved: &Saved) -> Value {
             let port = a.map_or(f.red.port(), |a| a.port());
             let iface_ip = e.ifaces[i].1.unwrap_or(Ipv4Addr::UNSPECIFIED).to_string();
             if e.sender {
-                json!({ "source_ip": iface_ip, "destination_ip": a.map(|a| a.ip().to_string()), "source_port": port, "destination_port": port, "rtp_enabled": f.enabled })
+                json!({ "source_ip": iface_ip, "destination_ip": a.map(|a| a.ip().to_string()), "source_port": port, "destination_port": port, "rtp_enabled": on })
             } else {
                 json!({
                     "source_ip": link.sources.get(i).copied().flatten().map(|ip| ip.to_string()),
@@ -64,7 +66,7 @@ fn active(s: &AppState, e: &End, saved: &Saved) -> Value {
         .collect();
     let activation = s.nmos.lock().activations.get(&e.id).cloned().unwrap_or_else(nulls);
     if e.sender {
-        json!({ "receiver_id": link.peer, "master_enable": f.enabled, "activation": activation, "transport_params": legs })
+        json!({ "receiver_id": link.peer, "master_enable": on, "activation": activation, "transport_params": legs })
     } else {
         json!({
             "sender_id": link.peer,
@@ -476,6 +478,10 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
     let flow = cfg.flows.iter_mut().find(|f| f.id == e.flow.id).ok_or("this flow is gone")?;
     if e.sender {
         flow.enabled = master && tps.iter().any(|t| t["rtp_enabled"].as_bool() == Some(true));
+        // Réglé par le contrôleur : la règle d'activation ne le contredit pas (allumé, il envoie,
+        // du noir sans source).
+        flow.set_by = "nmos".into();
+        flow.set_at = crate::logs::now_ms();
         link.peer = st["receiver_id"].as_str().and_then(|x| x.parse().ok());
         // Les adresses choisies par le contrôleur, quand le flux le lui permet.
         if flow.nmos_addresses {

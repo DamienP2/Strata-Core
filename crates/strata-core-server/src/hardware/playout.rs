@@ -65,8 +65,9 @@ impl WantedOut {
 }
 
 /// Les sorties à tenir d'après les réglages et les cartes présentes : celles qui envoient
-/// (`writing` : un flux qu'une appli écrit). Une sortie coupée, ou que rien n'alimente, n'est pas
-/// tenue : le connecteur écoute (un signal qui arrive en fait une entrée).
+/// (`writing` : un flux qu'une appli écrit). Une sortie coupée n'est pas tenue. Une sortie que rien
+/// n'alimente envoie du noir calé sur le genlock (`flows::rule::sdi_black`), sauf sur un connecteur
+/// qui peut aussi recevoir : il écoute (un signal qui arrive en fait une entrée).
 pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulated: bool, writing: &dyn Fn(&str) -> bool) -> Vec<WantedOut> {
     // Le noir tenu tant qu'aucune appli n'envoie (cadence interne sans synchro externe, 1080i50
     // sinon) ; ensuite, le format du flux de l'appli.
@@ -84,7 +85,9 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
             .filter(|&i| i > 0 && usable(i) && usable(i - 1) && !c.connectors[i - 1].key.is_empty() && !c.connectors[i - 1].off)
             .collect();
         for (i, k) in c.connectors.iter().enumerate() {
-            if !usable(i) || !super::sending(c, i, writing) {
+            let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
+            let can_receive = port != decklink::Port::Out && !d.paired.get(i).copied().unwrap_or(false);
+            if !usable(i) || !(super::sending(c, i, writing) || crate::flows::rule::sdi_black(k.off, can_receive, false)) {
                 continue;
             }
             let device = d.devices[i];

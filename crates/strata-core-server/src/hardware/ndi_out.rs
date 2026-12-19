@@ -185,11 +185,11 @@ impl Wanted {
 /// Les destinations à tenir d'après les réglages.
 pub fn wanted(cfg: &super::HardwareConfig) -> Vec<Wanted> {
     let idle = cfg.idle_video();
-    // Une destination sans rien à envoyer attend que son plugin la lance (Restream : « Go live ») :
-    // elle n'envoie pas de noir en attendant.
+    // Allumée d'après la règle (`flows::effective_hw`) : une destination sans rien à envoyer attend
+    // que son plugin la lance (Restream : « Go live »), sans noir ; épinglée, elle envoie du noir.
     cfg.ndi_outputs
         .iter()
-        .filter(|o| o.enabled && !o.source.trim().is_empty())
+        .filter(|o| o.enabled)
         .map(|o| {
             let flow = o.flow();
             let sound = cfg.feed_sounds(&flow).into_iter().next().unwrap_or_else(|| crate::streams::audio_of(&flow));
