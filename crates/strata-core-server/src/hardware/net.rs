@@ -30,6 +30,9 @@ pub struct Nic {
     pub connector: Option<&'static str>,
     /// Son horloge matérielle PTP (`ptp0`) : horodatage matériel possible.
     pub phc: Option<String>,
+    /// Passé en DPDK (vfio-pci) : le noyau ne le voit plus, son lien n'est pas connu ici ; son
+    /// adresse est celle que MTL prend.
+    pub dpdk: bool,
 }
 
 /// Les familles de cartes à cages SFP (10, 25, 100 Gb/s).
@@ -44,6 +47,22 @@ fn pci_slot(address: &str) -> Option<(String, u32)> {
         return None;
     }
     Some((slot.to_string(), func.parse().ok()?))
+}
+
+/// La famille d'une carte d'après son identité PCI (un port passé en DPDK n'a plus son pilote).
+pub fn pci_model(vendor: &str, device: &str) -> Option<&'static str> {
+    let d = u32::from_str_radix(device.trim().trim_start_matches("0x"), 16).ok()?;
+    Some(match vendor.trim() {
+        "0x8086" => match d {
+            0x1591..=0x1593 | 0x1599 | 0x159b | 0x188a..=0x188e => "Intel E810",
+            0x1572 | 0x1583..=0x1589 | 0x158a | 0x158b | 0x37d0..=0x37d3 => "Intel X710",
+            0x10fb | 0x1528 | 0x1563 => "Intel X520",
+            _ => return None,
+        },
+        "0x15b3" => "Mellanox ConnectX",
+        "0x14e4" => "Broadcom NetXtreme-E",
+        _ => return None,
+    })
 }
 
 /// La famille d'une carte d'après son pilote Linux.
@@ -96,6 +115,7 @@ fn fake_nics() -> Option<Vec<Nic>> {
         onboard: true,
         connector: Some("rj45"),
         phc: Some("ptp0".into()),
+        dpdk: false,
     }];
     for (slot, m) in v.split(',').map(str::trim).enumerate() {
         let (model, ports, speed, sfp, mtu): (&str, u32, u32, bool, u32) = match m {
@@ -120,6 +140,7 @@ fn fake_nics() -> Option<Vec<Nic>> {
                 onboard: false,
                 connector: Some(if sfp { "sfp" } else { "rj45" }),
                 phc: Some(format!("ptp{}", out.len())),
+                dpdk: false,
             });
         }
     }

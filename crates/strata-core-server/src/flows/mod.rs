@@ -85,7 +85,19 @@ pub fn set_dest_pin(dir: &Path, id: &str, on: bool) -> Result<bool, String> {
 /// - les receivers ST 2110 étaient tous reçus : épinglés (`keepActive`), ils le restent. Un
 ///   receiver créé ensuite ne l'est pas, une épingle retirée ne revient pas.
 pub fn migrate(s: &AppState) {
+    // Des réglages du matériel illisibles ne disent pas « aucun receiver » : la migration attend
+    // qu'ils se lisent (sinon le marqueur serait posé sans avoir épinglé personne).
+    let path = HardwareConfig::path(&s.data_dir);
+    if !readable(&path) {
+        tracing::warn!("flux : {} illisible, l'épingle des receivers ST 2110 attendra", path.display());
+        return;
+    }
     migrate_in(&s.data_dir, &HardwareConfig::load(&s.data_dir));
+}
+
+/// Absent (un serveur neuf), ou lisible.
+fn readable(path: &Path) -> bool {
+    !path.exists() || strata_core::files::read_json::<HardwareConfig>(path).is_some()
 }
 
 fn migrate_in(dir: &Path, hw: &HardwareConfig) {
@@ -195,12 +207,7 @@ pub fn kind_of(src: &Source, hw: &HardwareConfig, streams: &StreamsConfig) -> ru
 /// Qui se sert des sources : les destinations reliées, les entrées des plugins, les plugins qui
 /// les lisent (par leur nom).
 pub fn uses_of(s: &AppState, sources: &[Source], dests: &[Dest]) -> rule::Uses {
-    let mut u = rule::Uses::default();
-    for d in dests {
-        if let Some(src) = source_of(&d.source, sources) {
-            u.linked.insert(src.key.clone());
-        }
-    }
+    let mut u = rule::Uses { linked: linked_of(sources, dests), ..rule::Uses::default() };
     let name = |app: &str| s.apps.get(app).map_or(app.to_string(), |a| a.manifest.name);
     for (p, _, source) in inputs_seen() {
         if !source.is_empty() {
@@ -213,6 +220,12 @@ pub fn uses_of(s: &AppState, sources: &[Source], dests: &[Dest]) -> rule::Uses {
         }
     }
     u
+}
+
+/// Les sources reliées à une destination, allumée ou non : relier la réveille (la sortie
+/// désactivée n'envoie rien, mais la source se tient prête), couper le lien la remet en veille.
+pub fn linked_of(sources: &[Source], dests: &[Dest]) -> HashSet<String> {
+    dests.iter().filter_map(|d| source_of(&d.source, sources)).map(|src| src.key.clone()).collect()
 }
 
 /// Ce que la règle décide pour chaque source du serveur, par clé.
@@ -490,6 +503,60 @@ mod tests {
         assert!(!pinned("2110in/cam1"), "an unpinned receiver stays unpinned");
         assert!(!pinned("2110in/cam2"), "a new receiver is not pinned");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_hardware_settings_do_not_end_the_migration() {
+        let dir = std::env::temp_dir().join(format!("strata-flows-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = HardwareConfig::path(&dir);
+        assert!(readable(&path), "a new server: nothing to wait for");
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(!readable(&path));
+        std::fs::write(&path, b"{}").unwrap();
+        assert!(readable(&path));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_source_linked_to_a_disabled_destination_stays_linked() {
+        let src = |key: &str, video: &str| Source {
+            key: key.into(),
+            label: key.into(),
+            name: key.into(),
+            logo: None,
+            kind: "2110",
+            way: "in",
+            video: Some(video.into()),
+            audio: vec![],
+            data: None,
+            enabled: true,
+            relay: None,
+            proxy: None,
+            raw: None,
+            settling: false,
+            sender: None,
+            disconnected: false,
+            app: None,
+        };
+        let sources = [src("2110in/cam1", "2110/cam1"), src("2110in/cam2", "2110/cam2")];
+        let dest = |id: &str, source: &str, enabled: bool| Dest {
+            id: id.into(),
+            kind: "2110",
+            name: id.into(),
+            plugin: String::new(),
+            channel: String::new(),
+            source: source.into(),
+            enabled,
+            audio_only: false,
+            own: String::new(),
+        };
+        let linked = linked_of(&sources, &[dest("2110:pgm", "2110/cam1", false), dest("2110:clean", "", true)]);
+        assert_eq!(linked, HashSet::from(["2110in/cam1".to_string()]));
+        let uses = rule::Uses { linked, ..Default::default() };
+        assert_eq!(rule::decide(rule::Kind::Rx2110 { nmos: None }, false, "2110in/cam1", &uses), rule::Decision::Active(rule::Why::Linked));
+        assert_eq!(rule::decide(rule::Kind::Rx2110 { nmos: None }, false, "2110in/cam2", &uses), rule::Decision::Standby);
     }
 
     #[test]

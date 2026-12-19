@@ -485,6 +485,10 @@ pub struct Engine {
     status: Arc<Mutex<HashMap<String, IoStatus>>>,
     /// Pourquoi rien ne tourne (bibliothèque absente, ports mal réglés…).
     problem: Mutex<Option<String>>,
+    /// Ce qui a été dit au journal en dernier (une ligne par changement, pas en boucle).
+    told: Mutex<Option<String>>,
+    /// Les réglages veulent MTL (un mode autre que « Non », ST 2110 en marche).
+    wanted: AtomicBool,
     /// À appeler quand un flux envoyé voit sa source changer de format : les réglages sont revus
     /// sans attendre (le flux suit sa source).
     kick: Mutex<Option<Kick>>,
@@ -518,31 +522,79 @@ fn retarget_plans<'a>(running: impl Iterator<Item = &'a FlowPlan>, plan: &[FlowP
 pub type Kick = Arc<dyn Fn() + Send + Sync>;
 
 /// Le nom d'un port pour MTL, son adresse et son masque.
+/// « 10.10.1.21/24 » (sans préfixe : /24) : l'adresse et son masque.
+pub fn media_cidr(s: &str) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    let (ip, bits) = s.split_once('/').unwrap_or((s, "24"));
+    let bits: u32 = bits.trim().parse().ok().filter(|b| *b <= 32)?;
+    let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+    let ip: Ipv4Addr = ip.trim().parse().ok()?;
+    (!ip.is_unspecified() && !ip.is_multicast()).then_some((ip, Ipv4Addr::from(mask)))
+}
+
+/// L'adresse d'un port média en DPDK (le noyau ne le voit plus) : une seule par port. Celle donnée
+/// dans les réglages du ST 2110 (`given`, d'avant), sinon l'adresse fixe de l'interface (Système ›
+/// Réseau › Interfaces, `fixed`), sinon celle que le noyau lui donne encore (`kernel`, avant son
+/// passage en DPDK).
+pub fn dpdk_address(iface: &str, given: &str, fixed: &super::ip::Wanted, kernel: Option<&str>) -> Option<String> {
+    let given = given.trim();
+    if !given.is_empty() {
+        return Some(given.to_string());
+    }
+    fixed
+        .interfaces
+        .iter()
+        .find(|i| i.name == iface && i.mode == super::ip::Mode::Static)
+        .and_then(|i| i.addresses.first().cloned())
+        .or_else(|| kernel.map(str::to_string))
+        .filter(|a| media_cidr(a).is_some())
+}
+
+/// L'adresse d'un port média DPDK d'après ce que le serveur sait maintenant.
+pub fn dpdk_address_now(iface: &str, given: &str) -> Option<String> {
+    let kernel = net::nics().into_iter().find(|n| n.name == iface).and_then(|n| n.ipv4.first().cloned());
+    dpdk_address(iface, given, &super::ip::read_wanted(), kernel.as_deref())
+}
+
+/// Le message d'un port média DPDK sans adresse.
+pub fn no_address(iface: &str) -> String {
+    format!("{iface}: give it a fixed address (System › Network › Interfaces), the kernel no longer sees it in DPDK")
+}
+
 fn port_of(io: MediaIo, iface: &str, address: &str) -> Result<(String, Pmd, Ipv4Addr, Ipv4Addr), String> {
     if iface.is_empty() {
         return Err("choose the media ports in Flows › 2110 › Settings".into());
     }
-    let cidr = |s: &str| -> Option<(Ipv4Addr, Ipv4Addr)> {
-        let (ip, bits) = s.split_once('/').unwrap_or((s, "24"));
-        let bits: u32 = bits.parse().ok().filter(|b| *b <= 32)?;
-        let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
-        Some((ip.trim().parse().ok()?, Ipv4Addr::from(mask)))
-    };
-    let nic = net::nics().into_iter().find(|n| n.name == iface);
     match io {
         MediaIo::Dpdk => {
             // Déjà en DPDK, le noyau ne le voit plus : son adresse PCI est gardée.
             let pci = super::media::pci_of(iface, &super::media::read_wanted()).ok_or(format!("{iface}: its PCI address is unknown"))?;
-            let (ip, mask) = cidr(address).ok_or(format!("{iface}: give its address (10.10.1.21/24), the kernel no longer sees it in DPDK"))?;
+            let (ip, mask) = dpdk_address_now(iface, address).as_deref().and_then(media_cidr).ok_or_else(|| no_address(iface))?;
             Ok((pci, Pmd::Dpdk, ip, mask))
         }
         MediaIo::Kernel | MediaIo::AfXdp => {
-            let (ip, mask) = nic.as_ref().and_then(|n| n.ipv4.first().and_then(|c| cidr(c))).ok_or(format!("{iface} has no IPv4 address"))?;
+            let nic = net::nics().into_iter().find(|n| n.name == iface);
+            let (ip, mask) = nic.as_ref().and_then(|n| n.ipv4.first().and_then(|c| media_cidr(c))).ok_or(format!("{iface} has no IPv4 address"))?;
             let (prefix, pmd) = if io == MediaIo::Kernel { ("kernel", Pmd::Kernel) } else { ("native_af_xdp", Pmd::AfXdp) };
             Ok((format!("{prefix}:{iface}"), pmd, ip, mask))
         }
         MediaIo::Off => Err("off".into()),
     }
+}
+
+/// Chaque port média réglé, tel que MTL le prendrait : son adresse, ou pourquoi il ne le peut pas
+/// (Système › Réseau, à côté du port).
+pub fn port_report(cfg: &HardwareConfig) -> Vec<serde_json::Value> {
+    let r = &cfg.network;
+    [(&r.media1, &r.media1_address), (&r.media2, &r.media2_address)]
+        .into_iter()
+        .filter(|(iface, _)| !iface.is_empty() && r.media_io != MediaIo::Off)
+        .map(|(iface, address)| match port_of(r.media_io, iface, address) {
+            Ok((_, _, ip, mask)) => {
+                serde_json::json!({ "iface": iface, "address": format!("{ip}/{}", u32::from(mask).count_ones()), "error": null })
+            }
+            Err(e) => serde_json::json!({ "iface": iface, "address": null, "error": e }),
+        })
+        .collect()
 }
 
 /// L'horloge des flux envoyés (ST 2110-10/-21). L'envoi suit l'heure de MTL (TAI, tenue par PTP),
@@ -975,6 +1027,7 @@ impl Engine {
     /// `ipmx` : l'horloge de référence (`ts-refclk`) quand IPMX est actif.
     pub fn apply(&self, cfg: &HardwareConfig, mtl_loaded: Result<(), String>, mxl: Option<Arc<Mxl>>, ipmx: Option<String>) {
         let planned = plan(cfg, ipmx.as_deref());
+        self.wanted.store(!matches!(planned, Ok(None)), Ordering::Relaxed);
         let running_ports = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.ports.clone());
         // MTL ouvert reste ouvert tant que ST 2110 est en marche (même sans flux : DPDK ne se
         // rouvre pas dans le même processus). Ses ports changés, ou ST 2110 coupé : il est fermé,
@@ -1012,10 +1065,10 @@ impl Engine {
             }
             (Ok(Some(p)), Ok(()), Some(_)) => Some(p),
         };
+        let opened = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         // Les hugepages ou les ports refusés pendant que MTL tourne (un flux ajouté en demande
         // plus) : MTL garde ce qu'il a, les flux en place continuent ; un nouveau flux dira s'il
         // manque de mémoire.
-        let opened = self.running.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         if let (Some(_), Err(e)) = (&want, &system) {
             if !opened {
                 self.stop(Some(e.clone()));
@@ -1026,7 +1079,11 @@ impl Engine {
         // les autres modes (ou ST 2110 coupé), il est arrêté. Hors du verrou : son démarrage peut
         // prendre quelques secondes.
         match &want {
-            Some(p) if !opened && !p.flows.is_empty() && !OPENED.load(Ordering::Relaxed) && OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).is_none() => {
+            Some(p)
+                if should_open(opened, p.flows.len(), p.ptp)
+                    && !OPENED.load(Ordering::Relaxed)
+                    && OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).is_none() =>
+            {
                 if p.ports.iter().any(|port| port.1 == Pmd::AfXdp) {
                     if let Err(e) = super::media::mtl_manager_up() {
                         self.stop(Some(e));
@@ -1045,29 +1102,40 @@ impl Engine {
                 halt(r);
                 self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
             }
-            *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            drop(run);
+            self.set_problem(None);
             return;
         };
-        // Pas encore ouvert et aucun flux : rien à ouvrir.
-        if run.is_none() && plan.flows.is_empty() {
-            *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // Pas encore ouvert, aucun flux, et pas de PTP à tenir : rien à ouvrir (il s'ouvre au premier
+        // flux actif). En DPDK avec le PTP sur un port média, il s'ouvre tout de suite : c'est lui
+        // qui tient le PTP.
+        if run.is_none() && !should_open(false, plan.flows.len(), plan.ptp) {
+            drop(run);
+            self.set_problem(None);
+            self.tell(Some("MTL pas encore ouvert : aucun flux ST 2110 actif (il s'ouvre au premier)".into()), false);
             return;
         }
-        let Some(mxl) = mxl else { return };
+        let Some(mxl) = mxl else {
+            drop(run);
+            self.set_problem(Some("ST 2110 needs MXL (the flows are shared with the apps through it)".into()));
+            return;
+        };
         let ports = (plan.ports.clone(), plan.tai_offset, plan.ptp);
         if run.is_none() {
             // DPDK s'initialise une fois par processus : déjà ouvert puis fermé, MTL ne repart
             // qu'avec un Core relancé.
             if OPENED.load(Ordering::Relaxed) {
-                *self.problem.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some("MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it".into());
+                drop(run);
+                self.set_problem(Some("MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it".into()));
                 return;
             }
-            if let Some(e) = OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-                *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+            let failed = OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(e) = failed {
+                drop(run);
+                self.set_problem(Some(e));
                 return;
             }
-            *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            self.set_problem(None);
             let list: Vec<Port> = plan
                 .ports
                 .iter()
@@ -1108,13 +1176,14 @@ impl Engine {
                         "{e}{}: fix it, then restart Strata Core (MTL starts once per Core run)",
                         if xdp { "; AF_XDP: see journalctl -u strata-mtl-manager (or choose the kernel or DPDK mode)" } else { "" }
                     );
-                    tracing::warn!("MTL : {e}");
                     *OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
-                    *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+                    drop(run);
+                    self.set_problem(Some(e));
                     return;
                 }
             };
             OPENED.store(true, Ordering::Relaxed);
+            *self.told.lock().unwrap_or_else(|e| e.into_inner()) = None;
             if plan.ptp {
                 super::mtl_ptp::attach(&mtl);
                 tracing::info!("MTL tient le PTP sur le port média (ptp4l n'est pas utilisé)");
@@ -1130,7 +1199,7 @@ impl Engine {
             *run = Some(Running { ports, queues: plan.queues.clone(), io: cfg.network.media_io, card, flows: HashMap::new(), mtl, cpus });
         }
         let Some(r) = run.as_mut() else { return };
-        *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = system.err();
+        self.set_problem(system.err());
         // Les flux retirés ou changés s'arrêtent (ensemble, puis on attend leurs fils)…
         // Un flux dont le fil s'est arrêté sur une erreur (lien pas encore monté, file occupée) est
         // relancé, 5 s au plus tôt après son départ.
@@ -1216,7 +1285,46 @@ impl Engine {
             }
         }
         self.status.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = problem;
+        self.set_problem(problem);
+    }
+
+    /// Pourquoi rien ne tourne (ou ce qui manque) : gardé pour l'interface (Système › Réseau, les
+    /// flux, le Routage) et dit au journal une fois par changement.
+    fn set_problem(&self, problem: Option<String>) {
+        let mut p = self.problem.lock().unwrap_or_else(|e| e.into_inner());
+        if *p == problem {
+            return;
+        }
+        *p = problem.clone();
+        drop(p);
+        match problem {
+            Some(e) => self.tell(Some(format!("MTL pas ouvert : {}", problem_fr(&e))), true),
+            None => *self.told.lock().unwrap_or_else(|e| e.into_inner()) = None,
+        }
+    }
+
+    /// Une ligne au journal, seulement si elle change.
+    fn tell(&self, line: Option<String>, warn: bool) {
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        if *told == line {
+            return;
+        }
+        *told = line.clone();
+        match line {
+            Some(l) if warn => tracing::warn!("{l}"),
+            Some(l) => tracing::info!("{l}"),
+            None => {}
+        }
+    }
+
+    /// Les réglages veulent-ils que le Core tienne les flux ST 2110 par MTL (dernier passage) ?
+    pub fn wanted(&self) -> bool {
+        self.wanted.load(Ordering::Relaxed)
+    }
+
+    /// MTL peut-il encore s'ouvrir dans ce processus (ni déjà fermé, ni en échec) ?
+    pub fn may_open(&self) -> bool {
+        self.active() || (!OPENED.load(Ordering::Relaxed) && OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()).is_none())
     }
 
     /// Ferme tout, MTL compris (arrêt du Core).
@@ -1887,6 +1995,53 @@ fn set_sender_thread(cpus: &[usize]) {
 }
 
 /// MTL a été ouvert dans ce processus (il le reste, ou ne se rouvrira qu'au redémarrage du Core).
+/// Ouvrir MTL maintenant ? `opened` : il l'est déjà ; `flows` : les flux à faire tourner ; `ptp` :
+/// il tient le PTP du port média (DPDK, le port PTP est un port média : ptp4l ne peut pas y
+/// tourner). Sans flux ni PTP à tenir, il attend le premier flux actif ; une fois ouvert, il le
+/// reste (DPDK ne s'initialise qu'une fois par processus).
+pub fn should_open(opened: bool, flows: usize, ptp: bool) -> bool {
+    !opened && (flows > 0 || ptp)
+}
+
+/// Un problème de MTL (texte de l'interface, en anglais) dit en français pour le journal.
+pub fn problem_fr(e: &str) -> String {
+    if let Some(iface) = e.strip_suffix(": give it a fixed address (System › Network › Interfaces), the kernel no longer sees it in DPDK") {
+        return format!("adresse du port média {iface} manquante (DPDK) : donnez-lui une adresse fixe dans Système › Réseau › Interfaces");
+    }
+    if let Some(iface) = e.strip_suffix(": its PCI address is unknown") {
+        return format!("port média {iface} introuvable (DPDK : adresse PCI inconnue) ; vérifiez son nom dans Système › Réseau");
+    }
+    if let Some(iface) = e.strip_suffix(" has no IPv4 address") {
+        return format!("le port média {iface} n'a pas d'adresse IPv4");
+    }
+    if let Some(why) = e.strip_prefix("ST 2110 by MTL is not available: ") {
+        return format!("MTL indisponible ({why})");
+    }
+    match e {
+        "choose the media ports in Flows › 2110 › Settings" => "aucun port média choisi (Système › Réseau)".into(),
+        "ST 2110 needs MXL (the flows are shared with the apps through it)" => "MXL manque (les flux passent par lui)".into(),
+        "MTL was closed (ST 2110 turned off or its media ports changed): restart Strata Core to reopen it" => {
+            "MTL fermé (ST 2110 coupé ou ports média changés) : redémarrez Strata Core".into()
+        }
+        _ => e.to_string(),
+    }
+}
+
+/// Un problème de MTL en cause courte (le Routage, les états des flux).
+pub fn problem_cause(e: &str) -> String {
+    if e.ends_with("the kernel no longer sees it in DPDK") {
+        "adresse du port média manquante (DPDK)".into()
+    } else if e.ends_with(": its PCI address is unknown") {
+        "port média introuvable (DPDK)".into()
+    } else if e.ends_with(" has no IPv4 address") {
+        "port média sans adresse".into()
+    } else if e.starts_with("choose the media ports") {
+        "aucun port média".into()
+    } else {
+        "MTL pas ouvert".into()
+    }
+}
+
 pub fn mtl_opened() -> bool {
     OPENED.load(Ordering::Relaxed)
 }
@@ -2502,6 +2657,57 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mtl_opens_without_flows_only_to_hold_the_ptp_in_dpdk() {
+        use super::super::NetworkRoles;
+        let cfg = |io: MediaIo, ptp: &str| HardwareConfig {
+            network: NetworkRoles { media_io: io, media1: "enp1s0f0np0".into(), media2: "enp1s0f1np1".into(), ptp: ptp.into(), ..Default::default() },
+            ..Default::default()
+        };
+        let opens = |c: &HardwareConfig, flows: usize| should_open(false, flows, super::super::mtl_ptp::by_mtl(c));
+        // DPDK, le PTP sur un port média (l'un ou l'autre) : ouvert au démarrage, sans flux.
+        assert!(opens(&cfg(MediaIo::Dpdk, "enp1s0f0np0"), 0));
+        assert!(opens(&cfg(MediaIo::Dpdk, "enp1s0f1np1"), 0));
+        // Le PTP ailleurs, ou par ptp4l (Noyau, AF_XDP) : au premier flux seulement.
+        for c in [cfg(MediaIo::Dpdk, "eno1"), cfg(MediaIo::Dpdk, ""), cfg(MediaIo::Kernel, "enp1s0f0np0"), cfg(MediaIo::AfXdp, "enp1s0f0np0")] {
+            assert!(!opens(&c, 0), "{:?}", c.network.media_io);
+            assert!(opens(&c, 1));
+        }
+        // Déjà ouvert : jamais rouvert (et pas fermé faute de flux).
+        assert!(!should_open(true, 0, true) && !should_open(true, 3, false));
+    }
+
+    #[test]
+    fn a_dpdk_port_has_one_address() {
+        use super::super::ip::{IfaceIp, Mode, Wanted};
+        let fixed = Wanted {
+            interfaces: vec![IfaceIp { name: "enp1s0f0np0".into(), mode: Mode::Static, addresses: vec!["10.1.1.200/24".into()], ..Default::default() }],
+            ..Default::default()
+        };
+        // Rien de donné dans les réglages du ST 2110 : l'adresse fixe de l'interface.
+        assert_eq!(dpdk_address("enp1s0f0np0", "", &fixed, None).as_deref(), Some("10.1.1.200/24"));
+        // Une adresse donnée (d'avant) reste.
+        assert_eq!(dpdk_address("enp1s0f0np0", "10.1.1.21/24", &fixed, None).as_deref(), Some("10.1.1.21/24"));
+        // Sans adresse fixe : celle du noyau, tant qu'il la voit ; sinon aucune.
+        assert_eq!(dpdk_address("enp1s0f1np1", "", &fixed, Some("10.2.1.5/24")).as_deref(), Some("10.2.1.5/24"));
+        assert_eq!(dpdk_address("enp1s0f1np1", "", &fixed, None), None);
+        let dhcp = Wanted { interfaces: vec![IfaceIp { name: "enp1s0f1np1".into(), mode: Mode::Dhcp, ..Default::default() }], ..Default::default() };
+        assert_eq!(dpdk_address("enp1s0f1np1", "", &dhcp, None), None);
+        assert_eq!(media_cidr("10.1.1.200/24"), Some(("10.1.1.200".parse().unwrap(), "255.255.255.0".parse().unwrap())));
+        assert_eq!(media_cidr("10.1.1.200"), Some(("10.1.1.200".parse().unwrap(), "255.255.255.0".parse().unwrap())));
+        assert_eq!(media_cidr(""), None);
+        assert_eq!(media_cidr("0.0.0.0/24"), None);
+    }
+
+    #[test]
+    fn a_problem_of_mtl_is_said_in_french() {
+        let e = no_address("enp1s0f0np0");
+        assert!(problem_fr(&e).starts_with("adresse du port média enp1s0f0np0 manquante (DPDK)"));
+        assert_eq!(problem_cause(&e), "adresse du port média manquante (DPDK)");
+        assert!(problem_fr("enp1s0f0np0: its PCI address is unknown").contains("introuvable"));
+        assert_eq!(problem_cause("whatever"), "MTL pas ouvert");
+    }
 
     #[test]
     fn each_leg_has_its_bit_rate() {

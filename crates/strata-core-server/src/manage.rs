@@ -192,7 +192,13 @@ pub(crate) fn run_state(s: &AppState, src: &Source) -> (&'static str, Option<Str
     }
     if src.key.starts_with("2110in/") {
         if !s.st2110.active() {
-            return ("on", None);
+            // ST 2110 hors du Core (les applis reçoivent elles-mêmes) ; MTL voulu mais pas ouvert :
+            // en défaut s'il ne le peut pas (sa cause dans le Routage), sinon il démarre.
+            return match (s.st2110.wanted(), s.st2110.problem()) {
+                (false, _) => ("on", None),
+                (true, Some(_)) => ("nomtl", None),
+                (true, None) => ("waiting", None),
+            };
         }
         let main = src.video.as_ref().or(src.audio.first()).map(|x| x.trim_start_matches("2110/").to_string()).unwrap_or_default();
         return match s.st2110.status_of(&main) {

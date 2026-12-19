@@ -75,13 +75,16 @@ fn outcome_path() -> PathBuf {
 /// vfio pendant que MTL le tient.
 pub fn wanted(cfg: &HardwareConfig) -> Wanted {
     let r = &cfg.network;
-    if r.media_io == MediaIo::Off || cfg.flows.is_empty() {
+    // DPDK avec le PTP sur un port média : MTL tient le PTP, ouvert même sans flux (son port et sa
+    // mémoire avec).
+    let ptp = super::mtl_ptp::by_mtl(cfg);
+    if r.media_io == MediaIo::Off || (cfg.flows.is_empty() && !ptp) {
         return Wanted::default();
     }
     let on: Vec<_> = cfg.flows.iter().filter(|f| f.enabled).collect();
     // 2 Go de base (le son et les données y tiennent), et par flux vidéo : 512 Mo en HD, 2 Go en
-    // UHD ; rien sans flux en marche.
-    let mut pages = if on.is_empty() { 0 } else { 1024 };
+    // UHD ; rien sans flux en marche (sauf MTL ouvert pour le PTP).
+    let mut pages = if on.is_empty() && !ptp { 0 } else { 1024 };
     for f in on.iter().filter(|f| f.essence == Essence::Video) {
         let h = parse_format(&f.format).map_or(1080, |v| v.1);
         pages += if h > 1080 { 1024 } else { 256 };
@@ -108,12 +111,77 @@ pub fn wanted(cfg: &HardwareConfig) -> Wanted {
 }
 
 /// L'adresse PCI d'un port, même déjà passé en DPDK (le noyau ne le voit plus : on la garde).
+/// Par le noyau (son nom), puis ce qui est gardé (le nom qu'il avait en passant en DPDK), puis son
+/// nom lui-même : un nom de chemin PCI (`enp1s0f0np0` : bus 1, emplacement 0, fonction 0) donne
+/// son adresse, si elle existe sur ce serveur (une carte renommée, déjà passée en DPDK).
 pub fn pci_of(iface: &str, known: &Wanted) -> Option<String> {
     net::nics()
         .into_iter()
         .find(|n| n.name == iface)
         .and_then(|n| n.pci.map(|p| format!("{p}.{}", n.port.unwrap_or(0))))
         .or_else(|| known.dpdk.iter().find(|p| p.iface == iface).map(|p| p.pci.clone()))
+        .or_else(|| pci_of_name(iface).filter(|p| Path::new("/sys/bus/pci/devices").join(p).exists()))
+}
+
+/// Les cartes réseau, avec les ports média passés en DPDK que le noyau ne voit plus (retrouvés par
+/// leur adresse PCI, gardée dans `media.json` ou dite par leur nom) : sous leur carte, « DPDK » à
+/// la place du lien, avec l'adresse que MTL prend.
+pub fn nics_with_dpdk(cfg: &HardwareConfig) -> Vec<net::Nic> {
+    let mut list = net::nics();
+    let r = &cfg.network;
+    if r.media_io != MediaIo::Dpdk {
+        return list;
+    }
+    let known = read_wanted();
+    for (iface, address) in [(&r.media1, &r.media1_address), (&r.media2, &r.media2_address)] {
+        if iface.is_empty() || list.iter().any(|n| &n.name == iface) {
+            continue;
+        }
+        let Some(pci) = pci_of(iface, &known) else { continue };
+        let dev = Path::new("/sys/bus/pci/devices").join(&pci);
+        let read = |f: &str| std::fs::read_to_string(dev.join(f)).unwrap_or_default();
+        let (slot, func) = pci.rsplit_once('.').map_or((pci.clone(), 0), |(a, b)| (a.to_string(), b.parse().unwrap_or(0)));
+        let model = net::pci_model(&read("vendor"), &read("device"));
+        list.push(dpdk_nic(iface, slot, func, model, super::st2110io::dpdk_address_now(iface, address)));
+    }
+    list
+}
+
+fn dpdk_nic(iface: &str, slot: String, func: u32, model: Option<&'static str>, address: Option<String>) -> net::Nic {
+    net::Nic {
+        name: iface.to_string(),
+        ipv4: address.into_iter().collect(),
+        kind: Some("ethernet"),
+        model: model.map(str::to_string),
+        pci: Some(slot),
+        port: Some(func),
+        connector: model.is_some().then_some("sfp"),
+        dpdk: true,
+        ..net::Nic::default()
+    }
+}
+
+/// L'adresse PCI que dit un nom d'interface de chemin PCI de systemd (`en[P<domaine>]p<bus>s<emplacement>[f<fonction>]…`).
+pub fn pci_of_name(iface: &str) -> Option<String> {
+    let rest = iface.strip_prefix("en")?;
+    let (domain, rest) = match rest.strip_prefix('P') {
+        Some(r) => {
+            let end = r.find(|c: char| !c.is_ascii_digit())?;
+            (r[..end].parse::<u32>().ok()?, &r[end..])
+        }
+        None => (0, rest),
+    };
+    let num = |s: &str, tag: char| -> Option<(u32, usize)> {
+        let s = s.strip_prefix(tag)?;
+        let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+        Some((s[..end].parse().ok()?, end + 1))
+    };
+    let (bus, n) = num(rest, 'p')?;
+    let rest = &rest[n..];
+    let (slot, n) = num(rest, 's')?;
+    let rest = &rest[n..];
+    let func = num(rest, 'f').map_or(0, |(f, _)| f);
+    (bus <= 0xff && slot <= 0x1f && func <= 7).then(|| format!("{domain:04x}:{bus:02x}:{slot:02x}.{func}"))
 }
 
 pub fn read_wanted() -> Wanted {
@@ -560,6 +628,42 @@ mod tests {
         assert!(u.contains("Group=strata\n") && u.contains("RuntimeDirectory=imtl\n") && u.contains("RuntimeDirectoryMode=0750\n"));
         assert!(u.contains("LIBXDP_OBJECT_PATH=/usr/lib/strata/mtl-manager/bpf\n"));
         assert!(u.contains("CAP_BPF") && u.contains("CAP_NET_ADMIN"));
+    }
+
+    #[test]
+    fn a_pci_path_name_gives_its_address() {
+        assert_eq!(pci_of_name("enp1s0f0np0").as_deref(), Some("0000:01:00.0"));
+        assert_eq!(pci_of_name("enp1s0f1np1").as_deref(), Some("0000:01:00.1"));
+        assert_eq!(pci_of_name("enp6s16f0np0").as_deref(), Some("0000:06:10.0"));
+        assert_eq!(pci_of_name("enp175s0f1").as_deref(), Some("0000:af:00.1"));
+        assert_eq!(pci_of_name("enp6s18").as_deref(), Some("0000:06:12.0"));
+        assert_eq!(pci_of_name("enP2p3s0").as_deref(), Some("0002:03:00.0"));
+        for other in ["eno1", "ens1f0", "eth0", "enx3cecef100001", "wlp2s0", "enp", "enps0"] {
+            assert_eq!(pci_of_name(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn mtl_keeps_its_port_and_memory_for_the_ptp_in_dpdk() {
+        use super::super::{MediaIo, NetworkRoles};
+        let cfg = |io: MediaIo, ptp: &str| HardwareConfig {
+            network: NetworkRoles { media_io: io, media1: "enp1s0f0np0".into(), ptp: ptp.into(), ..Default::default() },
+            ..Default::default()
+        };
+        // DPDK, PTP sur le port média, aucun flux : sa mémoire de base reste (MTL ouvert pour le PTP).
+        assert!(wanted(&cfg(MediaIo::Dpdk, "enp1s0f0np0")).hugepages >= 1024);
+        // Le PTP ailleurs, ou un autre mode : rien sans flux.
+        assert_eq!(wanted(&cfg(MediaIo::Dpdk, "eno1")), Wanted::default());
+        assert_eq!(wanted(&cfg(MediaIo::Kernel, "enp1s0f0np0")), Wanted::default());
+        assert_eq!(wanted(&cfg(MediaIo::AfXdp, "enp1s0f0np0")), Wanted::default());
+    }
+
+    #[test]
+    fn a_dpdk_port_stays_under_its_card() {
+        let n = dpdk_nic("enp1s0f0np0", "0000:01:00".into(), 0, net::pci_model("0x8086", "0x159b"), Some("10.1.1.200/24".into()));
+        assert!(n.dpdk && n.up.is_none(), "no link said: the kernel no longer sees it");
+        assert_eq!((n.model.as_deref(), n.pci.as_deref(), n.port), (Some("Intel E810"), Some("0000:01:00"), Some(0)));
+        assert_eq!(n.ipv4, ["10.1.1.200/24"]);
     }
 
     #[test]

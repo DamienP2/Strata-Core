@@ -74,7 +74,7 @@ pub fn locked(r: &PtpState) -> bool {
 pub fn status(domain: u8, reading: Option<Option<PtpState>>) -> PtpStatus {
     let base = PtpStatus { domain, by: Some("mtl"), ..PtpStatus::default() };
     let Some(r) = reading else {
-        return PtpStatus { message: Some("MTL is not open: the PTP of the media port starts with the ST 2110 flows".into()), ..base };
+        return PtpStatus { message: Some("MTL is not open: see the ST 2110 settings (System › Network)".into()), ..base };
     };
     let Some(r) = r.filter(|r| r.age_ns < 3_000_000_000) else {
         return PtpStatus { running: true, port_state: Some("LISTENING".into()), ..base };

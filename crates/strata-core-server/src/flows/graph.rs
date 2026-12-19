@@ -83,6 +83,7 @@ pub fn source_state(d: Option<&Decision>, run: &str) -> (St, String) {
             "ok" | "on" => (St::Active, why.cause()),
             "error" => (St::Fault, "erreur".into()),
             "nosignal" => (St::Fault, "pas de signal".into()),
+            "nomtl" => (St::Fault, "MTL pas ouvert".into()),
             "unplugged" => (St::Off, "débranchée par NMOS".into()),
             _ => (St::Warming, "démarre".into()),
         },
@@ -252,6 +253,8 @@ pub struct World {
     pub inputs: Vec<(String, crate::inputs::Input)>,
     /// Par clé : les plugins (ids) qui la lisent.
     pub readers: HashMap<String, Vec<String>>,
+    /// Pourquoi MTL ne s'ouvre pas, quand le Core doit tenir les flux ST 2110.
+    pub mtl_problem: Option<String>,
 }
 
 /// Le graphe.
@@ -263,7 +266,12 @@ pub fn build(w: &World) -> Value {
     // plugin connu écrit sont ses sorties).
     for src in w.sources.iter().filter(|x| x.way != "out") {
         let d = w.rule.get(&src.key);
-        let (st, cause) = source_state(d, w.runs.get(&src.key).copied().unwrap_or("on"));
+        let run = w.runs.get(&src.key).copied().unwrap_or("on");
+        let (st, mut cause) = source_state(d, run);
+        // MTL ne s'ouvre pas : sa cause (l'adresse du port média manque…).
+        if let (St::Fault, "nomtl", Some(p)) = (st, run, w.mtl_problem.as_deref()) {
+            cause = crate::hardware::st2110io::problem_cause(p);
+        }
         let port = port_of_key(&src.key, &w.sources, &w.plugins);
         src_st.insert(port.clone(), st);
         if port.starts_with("o:") {
@@ -425,7 +433,8 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
     let enc = |x: &str| {
         x.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()
     };
-    let mut w = World { pins: super::dest_pins(&s.data_dir), plugins: plugins_of(s, services), ..World::default() };
+    let mtl_problem = (s.st2110.wanted() && !s.st2110.active()).then(|| s.st2110.problem()).flatten();
+    let mut w = World { pins: super::dest_pins(&s.data_dir), plugins: plugins_of(s, services), mtl_problem: mtl_problem.clone(), ..World::default() };
     for src in &sources {
         let run = crate::manage::run_state(s, src).0;
         w.runs.insert(src.key.clone(), run);
@@ -463,6 +472,10 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
                 }
             }
             _ => {
+                // MTL ne s'ouvre pas : un sender qui devrait envoyer est en défaut, avec sa cause.
+                if let Some(p) = mtl_problem.as_deref().filter(|_| d.enabled && run.sending) {
+                    run.error = Some(crate::hardware::st2110io::problem_cause(p));
+                }
                 if let Some(st) = s.st2110.status_of(d.own.trim_start_matches("2110/")) {
                     use crate::hardware::st2110io::IoState;
                     run.live = st.state == IoState::Running;
@@ -810,6 +823,23 @@ mod tests {
 
     fn find<'a>(v: &'a Value, list: &str, f: impl Fn(&Value) -> bool) -> &'a Value {
         v[list].as_array().unwrap().iter().find(|x| f(x)).unwrap_or_else(|| panic!("not in {list}"))
+    }
+
+    #[test]
+    fn a_2110_source_is_at_fault_when_mtl_cannot_open() {
+        let mut w = world();
+        w.runs.insert("2110in/cam1".into(), "nomtl");
+        w.mtl_problem = Some(crate::hardware::st2110io::no_address("enp1s0f0np0"));
+        let g = build(&w);
+        let cam = find(&g, "nodes", |n| n["id"] == "s:2110in/cam1");
+        assert_eq!((cam["state"].as_str(), cam["cause"].as_str()), (Some("fault"), Some("adresse du port média manquante (DPDK)")));
+        // Pas en veille ni « démarre » : la cause, telle quelle, sans MTL voulu.
+        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "nomtl").0, St::Fault);
+        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "on").0, St::Active);
+        // Une destination en défaut : sa cause courte.
+        let err =
+            DestRun { sending: true, error: Some(crate::hardware::st2110io::problem_cause("enp1s0f0np0: its PCI address is unknown")), ..Default::default() };
+        assert_eq!(dest_state(&dest("2110:pgm", "2110", "", "", "pattern/bars"), false, &err), (St::Fault, "port média introuvable".into()));
     }
 
     #[test]

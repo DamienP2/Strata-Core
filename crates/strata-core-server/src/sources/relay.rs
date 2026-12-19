@@ -246,6 +246,8 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
         }
     };
     let mut failures = 0u32;
+    // La dernière erreur dite au journal : la même n'y revient pas à chaque essai.
+    let mut told: Option<String> = None;
     // Le temps des flux du relais continue d'un encodage au suivant (une source recréée, un autre
     // format, une appli revenue) : une appli qui recopie le flux (`-copyts`) ne voit jamais ses
     // horodatages revenir en arrière, ce qui la bloquerait jusqu'à ce qu'ils aient rattrapé les
@@ -277,6 +279,7 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
         next_ts = ts_offset + started.elapsed().as_secs_f64() * 1.01 + 0.5;
         if started.elapsed() >= GOOD_RUN {
             failures = 0;
+            told = None;
         }
         match end {
             End::Stopped => break,
@@ -297,7 +300,10 @@ fn serve(app: &crate::state::Shared, key: &str, ports: (u16, u16), stop: &Atomic
                     continue;
                 }
                 failures += 1;
-                tracing::warn!("relais de {key} : {e}");
+                if told.as_ref() != Some(&e) {
+                    tracing::warn!("relais de {key} : {e}");
+                    told = Some(e.clone());
+                }
                 set(&|s| {
                     s.state = "error";
                     s.error = Some(e.clone());
@@ -353,7 +359,7 @@ fn open(app: &crate::state::Shared, key: &str) -> Result<Open, String> {
             }
         }
         if start.elapsed() > Duration::from_secs(8) {
-            return Err("nothing received from this source".into());
+            return Err("rien reçu de cette source".into());
         }
         std::thread::sleep(Duration::from_millis(200));
     };

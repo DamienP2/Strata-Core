@@ -834,12 +834,15 @@ impl HardwareConfig {
         strata_mxl::Video { width: 1920, height: 1080, rate: (n as u32, d as u32), interlaced }
     }
 
-    /// Les adresses des deux ports média (en DPDK, celles réglées : le noyau ne les voit plus).
+    /// Les adresses des deux ports média (en DPDK, leur adresse fixe : le noyau ne les voit plus).
     pub fn media_ips(&self) -> [Option<Ipv4Addr>; 2] {
         let r = &self.network;
         let one = |iface: &str, address: &str| -> Option<Ipv4Addr> {
             if r.media_io == MediaIo::Dpdk {
-                address.split('/').next().and_then(|a| a.trim().parse().ok())
+                if iface.is_empty() {
+                    return None;
+                }
+                st2110io::dpdk_address_now(iface, address).and_then(|a| st2110io::media_cidr(&a)).map(|x| x.0)
             } else if iface.is_empty() {
                 None
             } else {
@@ -1387,7 +1390,10 @@ fn snapshot(s: &Shared) -> Value {
             "diagnosis": decklink::diagnose(),
         },
         "models": decklink::MODELS,
-        "nics": net::nics(),
+        "nics": media::nics_with_dpdk(&cfg),
+        // Les ports média tels que MTL les prend (leur adresse, ou ce qui manque), et pourquoi il
+        // ne tourne pas.
+        "media": { "ports": st2110io::port_report(&cfg), "problem": s.st2110.problem(), "active": s.st2110.active() },
         "gpus": gpu::detect(),
         "ndi": ndi,
     })
@@ -1498,6 +1504,7 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     s.playouts.reconcile(playout::wanted(&cfg, &detected, simulated, &writing));
     // La règle d'activation (`flows::rule`) : ce qui tourne, d'après les réglages et les liens du
     // moment (les réglages ne sont pas réécrits).
+    tell_missing_roles(&cfg);
     let rule = crate::flows::applying(s);
     crate::flows::effective_hw(&mut cfg, &rule, &crate::flows::dest_pins(&s.data_dir), &writing);
     let mtl = match s.mtl.get() {
@@ -2038,6 +2045,60 @@ async fn flows(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
     Ok(Json(v))
 }
 
+/// Les rôles des cartes réseau (gestion, ports média, PTP, NDI, NMOS) donnés à une interface que le
+/// serveur n'a pas (renommée, retirée) : (rôle, interface). `present` : le noyau la voit ;
+/// `dpdk` : un port média passé en DPDK, retrouvé par son adresse PCI.
+pub fn missing_roles(cfg: &HardwareConfig, present: &dyn Fn(&str) -> bool, dpdk: &dyn Fn(&str) -> bool) -> Vec<(&'static str, String)> {
+    let r = &cfg.network;
+    let media = |i: &str| r.media_io == MediaIo::Dpdk && (i == r.media1 || i == r.media2);
+    [("gestion", &r.management), ("média 1", &r.media1), ("média 2", &r.media2), ("PTP", &r.ptp), ("NDI", &r.ndi), ("NMOS", &cfg.nmos.interface)]
+        .into_iter()
+        .filter(|(_, i)| !i.trim().is_empty() && !present(i) && !(media(i) && dpdk(i)))
+        .map(|(role, i)| (role, i.clone()))
+        .collect()
+}
+
+/// Les rôles sans carte, dits au journal une fois (à chaque changement).
+fn tell_missing_roles(cfg: &HardwareConfig) {
+    static TOLD: std::sync::Mutex<Vec<(&'static str, String)>> = std::sync::Mutex::new(Vec::new());
+    let nics = net::nics();
+    let known = media::read_wanted();
+    let missing = missing_roles(cfg, &|i| nics.iter().any(|n| n.name == i), &|i| media::pci_of(i, &known).is_some());
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if *told == missing {
+        return;
+    }
+    for (role, iface) in missing.iter().filter(|m| !told.contains(m)) {
+        tracing::warn!("réseau : le rôle {role} est donné à {iface}, qui n'existe pas sur ce serveur (carte renommée ?) : choisissez-la dans Système › Réseau");
+    }
+    *told = missing;
+}
+
+/// DPDK : chaque port média a une adresse (une seule : son adresse fixe, Système › Réseau ›
+/// Interfaces). Sans adresse fixe, celle que le noyau lui voit encore est gardée dans les réglages
+/// (il ne la verra plus) ; aucune : refusé, MTL ne pourrait pas s'ouvrir.
+fn settle_dpdk_addresses(cfg: &mut HardwareConfig, fixed: &ip::Wanted, kernel: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+    let r = &mut cfg.network;
+    if r.media_io != MediaIo::Dpdk {
+        return Ok(());
+    }
+    for (iface, address) in [(&r.media1, &mut r.media1_address), (&r.media2, &mut r.media2_address)] {
+        if iface.is_empty() {
+            continue;
+        }
+        if !address.trim().is_empty() && st2110io::media_cidr(address).is_none() {
+            return Err(format!("{iface}: not an address with its prefix: {address} (10.0.0.2/24)"));
+        }
+        let from_fixed = st2110io::dpdk_address(iface, "", fixed, None).is_some();
+        match st2110io::dpdk_address(iface, address, fixed, kernel(iface).as_deref()) {
+            None => return Err(st2110io::no_address(iface)),
+            Some(a) if address.trim().is_empty() && !from_fixed => *address = a,
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
 /// Les flux reçus sans image (son seul) : le premier son de chacun.
 fn audio_only_inputs(cfg: &HardwareConfig) -> impl Iterator<Item = &Flow> {
     let input = |f: &&Flow| f.direction == Direction::Input && !f.unset();
@@ -2070,6 +2131,12 @@ async fn flow_preview(
     preview::answer(q.on(), move || flow_jpeg(&s, &id)).await
 }
 
+/// Le Core tient (ou va tenir) les flux ST 2110 par MTL : MTL ouvert, ou voulu par les réglages,
+/// chargé, et encore ouvrable dans ce processus.
+fn by_core(s: &Shared) -> bool {
+    s.st2110.active() || (s.st2110.wanted() && matches!(s.mtl.get(), Some(Ok(_))) && s.st2110.may_open())
+}
+
 /// L'aperçu d'un flux ST 2110 vidéo (bloquant).
 fn flow_jpeg(s: &Shared, id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let cfg = HardwareConfig::load(&s.data_dir);
@@ -2081,8 +2148,9 @@ fn flow_jpeg(s: &Shared, id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     // Ce qu'il lit : son flux MXL (reçu, ou écrit par l'appli), ou le flux du serveur envoyé.
     let read = crate::sources::flow_of(cfg.send_flows().get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
     // Le Core tient le flux (MTL) : ce flux MXL. Un receiver en veille (règle d'activation) est
-    // reçu le temps qu'on le regarde.
-    if let (true, Some(mxl)) = (s.st2110.active(), mxl_of(s)) {
+    // reçu le temps qu'on le regarde : réveillé, et MTL ouvert s'il ne l'est pas encore (en DPDK,
+    // le noyau ne voit plus le port : seul MTL peut le recevoir).
+    if let (true, Some(mxl)) = (by_core(s), mxl_of(s)) {
         if f.direction == Direction::Input {
             let src = format!("2110in/{}", f.group_key());
             crate::sources::quota::note_read(crate::sources_api::PREVIEW, &src);
@@ -2351,6 +2419,8 @@ async fn write(
     let saved = blocking(move || {
         let (cards, _, _) = decklink::detect();
         cfg.check(&cards).map_err(bad)?;
+        settle_dpdk_addresses(&mut cfg, &ip::read_wanted(), &|iface| net::nics().into_iter().find(|n| n.name == iface).and_then(|n| n.ipv4.first().cloned()))
+            .map_err(bad)?;
         let before = {
             let _w = write_lock();
             if q.rev.as_deref().is_some_and(|r| r != revision(&s2.data_dir)) {
@@ -3105,6 +3175,66 @@ mod tests {
         assert_eq!(parse_format("720p50"), Some((1280, 720, (50, 1), false)));
         assert_eq!(parse_format("1080p23.98"), Some((1920, 1080, (24000, 1001), false)));
         assert_eq!(parse_format("abc"), None);
+    }
+
+    #[test]
+    fn a_role_on_a_missing_card_is_seen() {
+        let mut cfg = HardwareConfig {
+            network: NetworkRoles {
+                management: "enp6s18".into(),
+                media1: "enp1s0f0np0".into(),
+                ptp: "enp6s16f0np0".into(),
+                media_io: MediaIo::Dpdk,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let present = |i: &str| i == "enp6s18";
+        // Le port média en DPDK : le noyau ne le voit plus, mais son adresse PCI est connue.
+        let dpdk = |i: &str| i == "enp1s0f0np0";
+        assert_eq!(missing_roles(&cfg, &present, &dpdk), [("PTP", "enp6s16f0np0".to_string())]);
+        // Hors DPDK, un port média que le noyau ne voit pas manque aussi.
+        cfg.network.media_io = MediaIo::Kernel;
+        cfg.network.ptp = "enp1s0f0np0".into();
+        assert_eq!(missing_roles(&cfg, &present, &dpdk), [("média 1", "enp1s0f0np0".to_string()), ("PTP", "enp1s0f0np0".to_string())]);
+    }
+
+    #[test]
+    fn a_dpdk_media_port_needs_an_address() {
+        use ip::{IfaceIp, Mode, Wanted};
+        let dpdk = |a1: &str| HardwareConfig {
+            network: NetworkRoles {
+                media_io: MediaIo::Dpdk,
+                media1: "enp1s0f0np0".into(),
+                media1_address: a1.into(),
+                ptp: "enp1s0f0np0".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let none = |_: &str| None;
+        let fixed = Wanted {
+            interfaces: vec![IfaceIp { name: "enp1s0f0np0".into(), mode: Mode::Static, addresses: vec!["10.1.1.200/24".into()], ..Default::default() }],
+            ..Default::default()
+        };
+        // Son adresse fixe suffit (une seule adresse : rien de recopié).
+        let mut c = dpdk("");
+        assert!(settle_dpdk_addresses(&mut c, &fixed, &none).is_ok());
+        assert_eq!(c.network.media1_address, "");
+        assert_eq!(st2110io::dpdk_address("enp1s0f0np0", "", &fixed, None).as_deref(), Some("10.1.1.200/24"));
+        // Ni adresse fixe, ni donnée, ni vue par le noyau : refusé, avec la marche à suivre.
+        let mut c = dpdk("");
+        let e = settle_dpdk_addresses(&mut c, &Wanted::default(), &none).unwrap_err();
+        assert!(e.starts_with("enp1s0f0np0: give it a fixed address"), "{e}");
+        // Celle que le noyau voit encore : gardée (il ne la verra plus en DPDK).
+        let mut c = dpdk("");
+        settle_dpdk_addresses(&mut c, &Wanted::default(), &|_| Some("10.1.1.9/24".into())).unwrap();
+        assert_eq!(c.network.media1_address, "10.1.1.9/24");
+        // Une adresse donnée fausse : refusée ; hors DPDK : rien à dire.
+        assert!(settle_dpdk_addresses(&mut dpdk("10.1.1"), &fixed, &none).is_err());
+        let mut k = dpdk("");
+        k.network.media_io = MediaIo::Kernel;
+        assert!(settle_dpdk_addresses(&mut k, &Wanted::default(), &none).is_ok());
     }
 
     #[test]

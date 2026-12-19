@@ -283,7 +283,8 @@ fn level_of(key: &str, event: &str) -> &'static str {
     let kind = key.split(':').next().unwrap_or("");
     match (event, kind) {
         ("apps" | "restart", _) => "error",
-        ("hardware", "card" | "media-link" | "input" | "stream-in" | "stream-out") | ("system", "space" | "full-critical" | "rec-stop") => "error",
+        ("hardware", "card" | "media-link" | "media-mtl" | "net-role" | "input" | "stream-in" | "stream-out")
+        | ("system", "space" | "full-critical" | "rec-stop") => "error",
         _ => "warn",
     }
 }
@@ -497,6 +498,33 @@ fn look(s: &AppState) -> Vec<Problem> {
                     say(format!("{name} : REF de nouveau verrouillée"), format!("{name}: REF locked again")),
                 ),
                 _ => {}
+            }
+        }
+        // MTL voulu mais pas ouvert (l'adresse d'un port média manque…) : les flux ST 2110 ne
+        // tournent pas.
+        if let Some(p) = s.st2110.problem().filter(|_| s.st2110.wanted() && !s.st2110.active()) {
+            push(
+                "media-mtl".into(),
+                "hardware",
+                now,
+                false,
+                say(format!("ST 2110 : {}", hardware::st2110io::problem_fr(&p)), format!("ST 2110: {p}")),
+                say("ST 2110 : MTL ouvert".into(), "ST 2110: MTL open".into()),
+            );
+        }
+        // Un rôle donné à une carte que le serveur n'a pas (renommée, retirée).
+        {
+            let nics = hardware::net::nics();
+            let known = hardware::media::read_wanted();
+            for (role, iface) in hardware::missing_roles(&cfg, &|i| nics.iter().any(|n| n.name == i), &|i| hardware::media::pci_of(i, &known).is_some()) {
+                push(
+                    format!("net-role:{iface}"),
+                    "hardware",
+                    now,
+                    false,
+                    say(format!("Rôle {role} : la carte {iface} n'existe pas sur ce serveur"), format!("Role {role}: the card {iface} is not on this server")),
+                    say(format!("{iface} de nouveau présente"), format!("{iface} present again")),
+                );
             }
         }
         // Les ports média ST 2110 : lien tombé, trop chargés, ou des réglages qui demandent plus.
