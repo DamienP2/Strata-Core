@@ -26,12 +26,13 @@ export function InfoTip({ text }: { text: string }) {
   );
 }
 
-/** Un interrupteur marche / arrêt (jamais de case à cocher visible). */
+/** Un interrupteur marche / arrêt (jamais de case à cocher visible) : son libellé à gauche, la piste
+ * à droite, sans texte d'état. */
 export function Switch({ checked, onChange, label, disabled, title }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode; disabled?: boolean; title?: string }) {
   return (
-    <label className="st-switch" title={title}>
+    <label className={label ? 'st-switch labelled' : 'st-switch'} title={title}>
+      {label && <span className="st-switch-l">{label}</span>}
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      {label}
     </label>
   );
 }

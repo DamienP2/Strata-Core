@@ -131,7 +131,7 @@ function PortBand({ d, i, k, ins, outs, sources, onSel }: { d: DetectedCard; i: 
   let state: string;
   if (input) {
     if (st?.state === 'error') [tone, state] = ['bad', t('Error')];
-    else if (st?.state === 'off') state = t('Off');
+    else if (st?.state === 'off') state = t('Cut');
     else if (st?.signal === false) [tone, state] = ['warn', t('No signal')];
     else if (live || d.signals?.[i]) [tone, state] = ['ok', t('Signal')];
     else state = t('Waiting for a signal');

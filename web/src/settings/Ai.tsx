@@ -486,7 +486,7 @@ function AddProvider({ onClose, reload }: { onClose: () => void; reload: () => P
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={!ok || busy}>
-            {t('Add')}
+            {t('Create')}
           </button>
         </>
       }
@@ -547,7 +547,7 @@ function AddConnector({ onClose, reload }: { onClose: () => void; reload: () => 
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={!ok || busy}>
-            {t('Add')}
+            {t('Create')}
           </button>
         </>
       }
@@ -589,7 +589,7 @@ function Services() {
     void confirmDialog({ title: t('Remove {name}?', { name }), confirm: t('Remove'), danger: true }).then((ok) => ok && act('DELETE', `/api/ai/${kind}/${encodeURIComponent(id)}`, undefined, reload));
   const addBtn = (k: 'provider' | 'connector') => (
     <button type="button" className="st-btn small" onClick={() => setAdd(k)}>
-      <Plus size={14} /> {t('Add')}
+      <Plus size={14} /> {t('Create')}
     </button>
   );
   return (

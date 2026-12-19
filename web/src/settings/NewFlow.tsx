@@ -1,4 +1,4 @@
-// Les fenêtres « Nouveau flux » des pages Flux : un libellé à gauche, le champ à droite, une ligne
+// Les fenêtres « Nouvelle entrée » et « Nouvelle sortie » des pages Flux : un libellé à gauche, le champ à droite, une ligne
 // par réglage ; ce que le Core donne (une adresse, une clé, un lien) se copie.
 import type { ReactNode } from 'react';
 import { Copy } from 'lucide-react';
@@ -6,7 +6,7 @@ import { Modal, t, toast } from '@strata/ui';
 
 export function NewFlowModal({ title, sub, icon, valid, busy, onClose, onCreate, children }: {
   title: string;
-  /** Le sens (Source, Destination, Sender, Receiver). */
+  /** Le type (2110, NDI, SRT…). */
   sub: string;
   icon: ReactNode;
   valid: boolean;

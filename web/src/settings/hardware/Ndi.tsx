@@ -84,7 +84,7 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
   };
   const saved = (o: NdiOutput) => !!snap.config.ndiOutputs?.some((y) => y.id === o.id);
   const sw = (o: NdiOutput) => <OutSwitch o={o} saved={saved(o)} onDraft={(on) => editHw((x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o.id && (y.enabled = on)))} />;
-  const pic = (o: NdiOutput, st: OutStatus | null | undefined) => <Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : t('Off')} />;
+  const pic = (o: NdiOutput, st: OutStatus | null | undefined) => <Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : t('Cut')} />;
   const lane = (o: NdiOutput, st: OutStatus | null | undefined) => {
     const meta = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
     return { meta, groups: o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group') };
@@ -312,7 +312,7 @@ function NdiSources({ seen, bare }: { seen: ReturnType<typeof useNdiSources>; ba
   const view = (r: { full: string; gone: boolean }) => {
     const s = info(r.full);
     const { name, machine } = split(r.full);
-    const st: { tone?: Tone; text: string } = r.gone ? { tone: 'warn', text: t('Gone') } : s?.enabled ? { tone: 'ok', text: t('Received') } : { text: t('Off') };
+    const st: { tone?: Tone; text: string } = r.gone ? { tone: 'warn', text: t('Gone') } : s?.enabled ? { tone: 'ok', text: t('Received') } : { text: t('Cut') };
     const pic = r.gone ? (
       <div className="core-input-pic">
         <span>{t('Source gone')}</span>
@@ -507,7 +507,7 @@ function NewNdiSource({ seen, onClose }: { seen: string[]; onClose: () => void }
     }
   };
   return (
-    <NewFlowModal title={t('New NDI flow')} sub={t('Source')} icon={<Radio size={16} />} valid={!!full} busy={busy} onClose={onClose} onCreate={() => void create()}>
+    <NewFlowModal title={t('New input')} sub="NDI" icon={<Radio size={16} />} valid={!!full} busy={busy} onClose={onClose} onCreate={() => void create()}>
       <Row label={t('Source')}>
         <Dropdown value={full} placeholder={free.length ? t('Choose…') : t('No source seen')} options={free.map((x) => ({ value: x, label: x }))} onChange={setFull} />
       </Row>
@@ -532,7 +532,7 @@ export function NewNdiOutput({ taken, onClose }: { taken: string[]; onClose: () 
     onClose();
   };
   return (
-    <NewFlowModal title={t('New NDI flow')} sub={t('Destination')} icon={<Radio size={16} />} valid={!!n && !/[()]/.test(n)} onClose={onClose} onCreate={create}>
+    <NewFlowModal title={t('New output')} sub="NDI" icon={<Radio size={16} />} valid={!!n && !/[()]/.test(n)} onClose={onClose} onCreate={create}>
       <Row label={t('NDI name')}>
         <input value={name} placeholder={t('Programme, Clean feed…')} onChange={(e) => setName(e.target.value)} />
       </Row>

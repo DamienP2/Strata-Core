@@ -8,7 +8,7 @@
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileText, Pencil, Plus, Stethoscope, Waves, X } from 'lucide-react';
-import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tn, toast, type FieldChange, Table } from '@strata/ui';
+import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tc, tn, toast, type FieldChange, Table } from '@strata/ui';
 import { Marked, differs } from '../../changes/Marks';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
@@ -416,7 +416,7 @@ function groupState(flows: Flow[], states: (FlowIo | null)[], input: boolean, re
   const unplugged = input && !on && !waiting && flows.some((f) => f.setBy === 'nmos' && !unset(f));
   const base = { on, waiting, unplugged };
   if (waiting || unplugged || (input && !on)) return { ...base, tone: 'warn', text: t('Not connected') };
-  if (!on) return { ...base, text: t('Off') };
+  if (!on) return { ...base, text: t('Cut') };
   const running = states.filter((s) => s?.state === 'running').length;
   const lostForGood = states.map((s, i) => rising(`${flows[i].id}/unrecovered`, s?.unrecovered ?? 0)).some(Boolean);
   const oneLeg = redundant && flows.some((f, i) => f.blue && states[i]?.state === 'running' && (states[i]?.legs ?? []).some((l) => l.packets === 0));
@@ -556,7 +556,7 @@ function FlowBand({
   // Reçu : l'émetteur branché (son SDP) et le format lu dans les paquets.
   const from = input ? [flows.find((f) => f.sender)?.sender, vio?.state === 'running' ? vio.format : null].filter(Boolean).join(' · ') : '';
   const dest = `2110:${groupOf(head)}`;
-  const title = on ? t('Sent') : t('Off');
+  const title = on ? t('Sent') : t('Cut');
   return (
     <Band
       dirty={dirty}
@@ -566,7 +566,7 @@ function FlowBand({
       onRestore={onRestore}
       pic={
         video ? (
-          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')} />
+          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Cut')} />
         ) : (
           <SoundThumb flow={flows.find((f) => f.essence === 'audio')} levels={levels} on={on} />
         )
@@ -625,7 +625,7 @@ function useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house }: { 
     media: (
       <>
         {video ? (
-          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Off')}>
+          <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Cut')}>
             <span className="core-fm-fmt">{vio?.format || formatOf(video, house)}</span>
           </Preview>
         ) : (
@@ -763,7 +763,7 @@ function ReceiverWindow({
       info={
         <>
           {below}
-          {sender && <FlowLine label={t('Sender')}>{sender}</FlowLine>}
+          {sender && <FlowLine label={tc('flux', 'Sender')}>{sender}</FlowLine>}
           <FlowLine label={t('Connection')}>{connection}</FlowLine>
           <FlowLine label={t('Media port')}>{redundant ? t('Ports A and B · 2022-7') : t('Port {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
           <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
@@ -1213,7 +1213,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
     if (w.channels !== e.channels && e.essence === 'audio') parts.push(t('{n} ch', { n: w.channels }));
     if ((w.bits !== e.bits || w.ptimeUs !== e.ptimeUs) && e.essence === 'audio') parts.push(`L${w.bits} · ${w.ptimeUs === 125 ? '125 µs' : '1 ms'}`);
     if (w.label !== e.label) parts.push(w.label || '—');
-    if (w.on !== e.on) parts.push(w.on ? t('Sent') : t('Off'));
+    if (w.on !== e.on) parts.push(w.on ? t('Sent') : t('Cut'));
     if (!parts.length) return undefined;
     return { old: parts.join(' · '), revert: () => setEss(i, { red: w.red, blue: w.blue, channels: w.channels, bits: w.bits, ptimeUs: w.ptimeUs, label: w.label, on: w.on }) };
   };
@@ -1538,7 +1538,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
                 <X size={14} />
               </button>
             ) : e.essence === 'data' ? (
-              <Switch checked={e.on} title={e.on ? t('Sent') : t('Off')} onChange={(on) => setEss(i, { on })} />
+              <Switch checked={e.on} title={e.on ? t('Sent') : t('Cut')} onChange={(on) => setEss(i, { on })} />
             ) : (
               <span />
             )}
@@ -1712,7 +1712,7 @@ export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; on
     onClose();
   };
   return (
-    <NewFlowModal title={t('New 2110 flow')} sub={input ? 'Receiver' : 'Sender'} icon={<Waves size={16} />} valid={valid} onClose={onClose} onCreate={create}>
+    <NewFlowModal title={input ? t('New input') : t('New output')} sub="2110" icon={<Waves size={16} />} valid={valid} onClose={onClose} onCreate={create}>
       <Row label={t('Name')}>
         <input value={name} placeholder={t('Name of the flow')} onChange={(e) => setName(e.target.value)} autoFocus />
       </Row>

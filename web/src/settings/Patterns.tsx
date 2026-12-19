@@ -232,13 +232,13 @@ type Gen = Generator & { status?: GenStatus | null };
 function genView(g: Gen, on: boolean) {
   const st = g.status;
   const state: { tone?: 'ok' | 'warn' | 'bad'; text: string } = !on
-    ? { text: t('Off') }
+    ? { text: t('Cut') }
     : st?.state === 'running'
       ? { tone: 'ok', text: t('Running') }
       : st?.state === 'error'
         ? { tone: 'bad', text: t('Error') }
         : { text: t('Starting…') };
-  const pic = <Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={on ? t('No picture') : t('Off')} />;
+  const pic = <Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={on ? t('No picture') : t('Cut')} />;
   const video = [patternName(g.pattern), g.ident ? `« ${g.ident} »` : null].filter(Boolean).join(' · ');
   const audio = [tn(g.channels, '{n} audio channel', '{n} audio channels'), g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} · ${g.level} dBFS`].join(' · ');
   return { st, state, pic, video, audio, error: on && st?.error ? friendly(st.error) : null };
@@ -379,7 +379,7 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={busy || !valid}>
-            {t('OK')}
+            {value.name ? t('Save') : t('Create')}
           </button>
         </>
       }

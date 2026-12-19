@@ -708,7 +708,7 @@ function inPic(x: Input, fmt?: string | null) {
   const st = x.status;
   const wait = x.enabled && settling(st);
   return (
-    <Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Off')} wait={wait ? t('Reception in progress') : null}>
+    <Preview src={`/api/streams/inputs/${enc(x.id)}/preview.jpg`} on={st?.state === 'running'} empty={x.enabled ? t('No picture') : t('Cut')} wait={wait ? t('Reception in progress') : null}>
       {fmt && <span className="core-fm-fmt">{fmt}</span>}
     </Preview>
   );
@@ -718,7 +718,7 @@ function inView(x: Input) {
   const st = x.status;
   const wait = x.enabled && settling(st);
   const reserve = st?.state === 'running' && st.reserveMs != null ? t('{n} s ahead', { n: (st.reserveMs / 1000).toFixed(0) }) : null;
-  const state = !x.enabled ? { text: t('Off') } : wait ? { text: t('Reception in progress') } : stateOf(st?.state, t('Receiving'));
+  const state = !x.enabled ? { text: t('Cut') } : wait ? { text: t('Reception in progress') } : stateOf(st?.state, t('Receiving'));
   const from = [proto(x.url), st?.format, st?.state === 'running' ? `${st.fps} ${t('fps')}` : null, reserve].filter(Boolean).join(' · ');
   const pic = inPic(x);
   // Ses essences : ce qui est reçu (vidéo, son), sinon la vidéo attendue.
@@ -807,7 +807,7 @@ function outView(o: Output, on: boolean) {
   const st = o.status;
   const ds = st?.destinations[0];
   const state = !on ? { text: t('Cut') } : ds && ds.state !== 'running' ? stateOf(ds.state, '') : stateOf(st?.state, st?.live ? (ds && ds.kbps > 0 ? `${t('On air')} · ${Math.round(ds.kbps)} kb/s` : t('On air')) : t('Black on air'));
-  const pic = <Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : on ? t('No picture') : t('Off')} />;
+  const pic = <Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : on ? t('No picture') : t('Cut')} />;
   const addr = o.servedUrl ? full(o.servedUrl) : o.url;
   const video = [st?.encoder?.toUpperCase(), o.format || st?.format, `${Math.round(o.videoKbps / 100) / 10} Mb/s`].filter(Boolean).join(' · ');
   const audio = `${o.audioKbps} kb/s`;
@@ -930,7 +930,7 @@ function YoutubeEditor({ value, base, ytdlp, busy, onClose, onSave }: { value: Y
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={busy}>
-            {t('OK')}
+            {t('Save')}
           </button>
         </>
       }
@@ -1342,8 +1342,8 @@ function NewStream({ out, type, label, data, busy, onClose, onInput, onOutput, o
   };
   return (
     <NewFlowModal
-      title={t('New {type} flow', { type: label })}
-      sub={out ? t('Destination') : t('Source')}
+      title={out ? t('New output') : t('New input')}
+      sub={label}
       icon={<Globe size={16} />}
       valid={!!name.trim() && ok && !!url && (!out || mbps > 0)}
       busy={busy}

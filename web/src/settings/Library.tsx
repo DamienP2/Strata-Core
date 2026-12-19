@@ -52,14 +52,15 @@ interface LogLine {
   text: string;
 }
 
-/** L'état du service en un mot, pour la pastille de la liste de gauche. */
 /** L'activation d'un plugin, dans l'en-tête de ses pages : aussitôt appliquée, bloquée pendant l'envoi ;
- * la pastille dit où en est son service (démarrage, arrêt). */
+ * un point et un mot disent où en est son service (démarrage, arrêt), quand il ne tourne pas bien. */
 export function ActiveSwitch({ app: a, setActive }: { app: AppInfo; setActive: (a: AppInfo, on: boolean) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const tone = serviceTone(a);
   return (
     <span className="core-active-sw">
+      {(busy || (a.active && tone !== 'ok')) && <Status tone={busy ? 'warn' : (tone ?? undefined)}>{busy ? t('Applying…') : serviceText(a)}</Status>}
+      {!a.compatible && <StateBadge a={a} />}
       <Switch
         checked={a.active}
         disabled={busy || !a.compatible}
@@ -70,8 +71,6 @@ export function ActiveSwitch({ app: a, setActive }: { app: AppInfo; setActive: (
           setBusy(false);
         }}
       />
-      {(busy || (a.active && tone !== 'ok')) && <Dot tone={busy ? 'warn' : (tone ?? undefined)} title={busy ? t('Applying…') : serviceText(a)} />}
-      {!a.compatible && <StateBadge a={a} />}
     </span>
   );
 }

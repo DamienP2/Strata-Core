@@ -54,12 +54,7 @@ export function SnmpPage() {
       <Dot tone="ok" />
       UDP {st.listening.split(':').pop() ?? ''}
     </span>
-  ) : (
-    <span className="mon-state">
-      <Dot />
-      {t('Off')}
-    </span>
-  );
+  ) : null;
   return (
     <>
       <PageHero icon={icon} title={t('Alerts')} actions={mib} />

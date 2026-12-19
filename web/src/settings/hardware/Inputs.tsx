@@ -223,7 +223,7 @@ type Tone = 'ok' | 'warn' | 'bad';
 
 /** L'état d'une entrée : sa pastille et ce qu'elle dit. */
 function inState(i: InputStatus): { tone?: Tone; text: string; title?: string } {
-  if (i.state === 'off') return { text: t('Off') };
+  if (i.state === 'off') return { text: t('Cut') };
   if (i.state === 'error') return { tone: 'bad', text: t('Error') };
   if (i.signal === false) return { tone: 'warn', text: t('No signal') };
   if (i.error && !i.frames) return { tone: 'bad', text: [t('Signal received, not shared'), i.format].filter(Boolean).join(' · '), title: i.error };
@@ -235,7 +235,7 @@ function inState(i: InputStatus): { tone?: Tone; text: string; title?: string } 
 function inPic(i: InputStatus, fmt?: boolean) {
   const live = i.state === 'capturing' && i.signal !== false && i.frames > 0;
   return (
-    <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Off') : t('No picture')}>
+    <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Cut') : t('No picture')}>
       {fmt && i.format && <span className="core-fm-fmt">{i.format}</span>}
       <Tc tc={i.timecode} />
       {i.simulated && <span className="core-input-sim">{t('test pattern')}</span>}

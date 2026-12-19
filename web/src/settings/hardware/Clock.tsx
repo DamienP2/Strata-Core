@@ -4,7 +4,7 @@
 // d'une carte réseau est dans Système › Réseau, les REF des cartes SDI dans Système › Cartes vidéo.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
-import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast, Table } from '@strata/ui';
+import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, tc, toast, Table } from '@strata/ui';
 import { PageHero } from '../PageHero';
 import { api } from '../../api';
 import { friendly, pollError } from '../../errors';
@@ -452,6 +452,9 @@ interface ScanResult {
   seconds: number;
 }
 
+/** L'état du port PTP (ptp4l, MTL), en mots : « Suiveur », « Maître »… */
+const portWord = (s?: string | null) => (s ? tc('ptp', s) : null);
+
 const CLASS_TEXT: Record<number, string> = {
   6: 'locked to a primary source (GPS)',
   7: 'holdover (lost its primary source)',
@@ -712,7 +715,7 @@ export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
     ptp.locked ? (
       <State tone="ok">{t('Locked')}</State>
     ) : ptp.running ? (
-      <State tone="warn">{ptp.portState ?? t('Not locked')}</State>
+      <State tone="warn">{portWord(ptp.portState) ?? t('Not locked')}</State>
     ) : (
       <State>{t('Not running')}</State>
     )
@@ -733,7 +736,7 @@ export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
                   ? friendly(ptp.message)
                   : t('MTL follows no grandmaster yet.')
                 : ptp?.running
-                  ? t('ptp4l runs but follows no master yet ({state}): look for the grandmaster on the network below, and check its domain and intervals.', { state: ptp.portState ?? '—' })
+                  ? t('ptp4l runs but follows no master yet ({state}): look for the grandmaster on the network below, and check its domain and intervals.', { state: portWord(ptp.portState) ?? '—' })
                   : t('ptp4l does not answer (is linuxptp installed and running?)')}
           </p>
         )}
@@ -743,7 +746,7 @@ export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
           <Kv label={t('Interface')}>{iface}</Kv>
           <Kv label="PTP">{by}</Kv>
           <Kv label={t('PTP version')}>{draft.ptp.minorVersion === 1 ? '2.1 (IEEE 1588-2019)' : '2.0 (IEEE 1588-2008)'}</Kv>
-          <Kv label={t('Port state')}>{ptp?.portState}</Kv>
+          <Kv label={t('Port state')}>{portWord(ptp?.portState)}</Kv>
           <Kv label={t('Grandmaster')}>{ptp?.grandmaster}</Kv>
           <Kv label={t('Offset')}>{fmtNs(offset, true)}</Kv>
           <Kv label={t('Jitter')}>{ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : null}</Kv>
@@ -843,14 +846,14 @@ export function ClockPage() {
               ? measuring
                 ? t('Measured')
                 : ptp?.running
-                  ? (ptp.portState ?? t('Not locked'))
+                  ? (portWord(ptp.portState) ?? t('Not locked'))
                   : t('Not running')
               : !usePtp
                 ? t('Not used')
                 : ptp?.locked
                   ? t('Locked')
                   : ptp?.running
-                    ? (ptp.portState ?? t('Not locked'))
+                    ? (portWord(ptp.portState) ?? t('Not locked'))
                     : t('Not running')
           }
           tone={measured ? (measuring ? 'ok' : 'warn') : !usePtp ? undefined : ptp?.locked ? 'ok' : 'warn'}

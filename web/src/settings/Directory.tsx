@@ -2,7 +2,7 @@
 // elle laisse entrer : administrateurs, domaines, groupes, comptes locaux ; en bento.
 import { useState } from 'react';
 import { AtSign, Copy, KeyRound, LockKeyhole, Send, ShieldCheck, Users as UsersIcon } from 'lucide-react';
-import { Dot, Dropdown, Field, Segmented, Switch, t, tn, toast } from '@strata/ui';
+import { Dropdown, Field, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
 import { usePending } from '../changes/store';
 import { hidden } from '../changes/Marks';
@@ -89,10 +89,6 @@ export function Directory() {
           span={4}
           right={
             <>
-              <span className="mon-state">
-                <Dot tone={saved.sso.enabled ? 'ok' : undefined} />
-                {saved.sso.enabled ? t('Enabled') : t('Off')}
-              </span>
               <Switch checked={sso.enabled} onChange={(v) => set('enabled', v)} title={t('Sign in with the directory')} />
             </>
           }

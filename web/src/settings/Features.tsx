@@ -4,7 +4,7 @@
 import { Fragment, useRef } from 'react';
 import { create } from 'zustand';
 import { FileKey, Radio, ToggleRight, Trash2, Upload, Waves } from 'lucide-react';
-import { Switch, confirmDialog, formatBytes, t, tc, toast } from '@strata/ui';
+import { Switch, confirmDialog, formatBytes, t, toast } from '@strata/ui';
 import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
 import { PageHero } from './PageHero';
@@ -75,18 +75,13 @@ export function FeaturesPage() {
     }
   };
   const nameOf = (id: string) => t(list.find((f) => f.id === id)?.name ?? id);
+  // Ce que l'interrupteur ne dit pas : pas disponible, ou en attente d'une autre fonction.
   const state = (f: Feature) =>
     f.on ? (
-      f.available ? (
-        <State tone="ok">{t('Active')}</State>
-      ) : (
-        <State tone="warn">{t('Not available')}</State>
-      )
+      !f.available && <State tone="warn">{t('Not available')}</State>
     ) : f.chosen ? (
       <State>{t('Waiting for {name}', { name: f.needs.filter((n) => !featureOn(list, n)).map(nameOf).join(', ') })}</State>
-    ) : (
-      <State>{tc('feature', 'Off')}</State>
-    );
+    ) : null;
   const licensed = list.filter((f) => f.license);
   // La première carte tient deux rangées, les autres à côté.
   const [first, ...rest] = GROUPS;
@@ -97,8 +92,9 @@ export function FeaturesPage() {
           .filter((f) => g.ids.includes(f.id))
           .map((f) => (
             <Fragment key={f.id}>
-              <Row label={<Switch checked={f.chosen} disabled={busy.includes(f.id)} onChange={(on) => void set(f, on)} label={t(f.name)} />} className={f.needs.length ? 'sub' : undefined}>
+              <Row label={t(f.name)} className={f.needs.length ? 'sub' : undefined}>
                 {state(f)}
+                <Switch checked={f.chosen} disabled={busy.includes(f.id)} onChange={(on) => void set(f, on)} title={t(f.name)} />
               </Row>
               {f.chosen && !f.available && f.why && <p className="core-sys-why">{friendly(f.why)}</p>}
             </Fragment>

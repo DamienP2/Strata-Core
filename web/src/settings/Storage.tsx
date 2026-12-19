@@ -211,7 +211,7 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={busy || !ready}>
-            {x.id ? t('Save') : t('Add')}
+            {x.id ? t('Save') : t('Create')}
           </button>
         </>
       }
