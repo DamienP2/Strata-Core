@@ -204,13 +204,17 @@ function UserDetail({ user, self, groups }: { user: PublicUser; self: boolean; g
             <UserX size={13} /> {t('Disable')}
           </button>
         )}
-        <button type="button" className={`st-btn small${gone ? ' on' : ''}`} disabled={self} onClick={remove}>
+        <button type="button" className={`st-btn small${gone ? ' on' : ' danger'}`} disabled={self} onClick={remove}>
           <Trash2 size={13} /> {gone ? t('Keep') : t('Delete')}
         </button>
       </header>
       <div className="acc-rubrics">
         {rubric(t('Account'), [
-          line(t('Display name'), <input value={displayName} aria-label={t('Display name')} onChange={(e) => d.set({ displayName: e.target.value })} />, undefined, was('displayName')),
+          <div key="name" className="acc-fld">
+            <Field label={t('Display name')} changed={was('displayName')}>
+              <input value={displayName} onChange={(e) => d.set({ displayName: e.target.value })} />
+            </Field>
+          </div>,
           line(t('User name'), <span className="st-mono st-muted">{user.username}</span>),
           line(t('Sign-in'), <span className="core-prof-pill">{user.sso ? t('Directory') : t('Local')}</span>),
         ])}

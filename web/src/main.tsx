@@ -257,7 +257,7 @@ function AlertBell({ problems }: { problems: number }) {
   };
   return (
     <>
-      <button type="button" className={`st-help core-bell${open ? ' on' : ''}`} title={t('Ongoing alerts')} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className={`st-help core-bell${open ? ' on' : ''}`} data-tip={t('Ongoing alerts')} aria-label={t('Ongoing alerts')} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Bell size={17} />
         {problems > 0 && <span className="core-bell-dot" />}
       </button>
@@ -557,7 +557,8 @@ function App() {
             <button
               type="button"
               className="st-help core-hide-sm"
-              title={t('Theme')}
+              data-tip={t('Theme')}
+              aria-label={t('Theme')}
               onClick={() => {
                 const next = dark ? 'light' : 'dark';
                 setTheme(next);
@@ -568,7 +569,7 @@ function App() {
             </button>
             <Presence path={path} apps={Object.fromEntries((data?.apps ?? []).map((a) => [a.id, a.name]))} />
             {user.admin && (
-              <button type="button" className={`st-help ${inSettings ? 'on' : ''}`} title={t('Server settings')} onClick={() => navigate(inSettings ? '/' : '/reglages/serveur')}>
+              <button type="button" className={`st-help ${inSettings ? 'on' : ''}`} data-tip={t('Server settings')} aria-label={t('Server settings')} onClick={() => navigate(inSettings ? '/' : '/reglages/serveur')}>
                 <SettingsIcon size={17} />
               </button>
             )}

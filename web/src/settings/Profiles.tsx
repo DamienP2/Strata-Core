@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Copy, FileCog, Plus, Trash2 } from 'lucide-react';
-import { Dropdown, Empty, Segmented, t, toast } from '@strata/ui';
-import { ChLabel, RowTag } from '../changes/Marks';
+import { Dropdown, Empty, Field, Segmented, t, toast } from '@strata/ui';
+import { RowTag } from '../changes/Marks';
 import { api } from '../api';
 import { navigate } from '../router';
 import { friendly } from '../errors';
@@ -125,12 +125,20 @@ export function ProfilesPage({ tab }: { tab: string }) {
 
   const used = cur?.usedBy ?? [];
   /** Une ligne d'une rubrique : le libellé, le réglage à droite (comme les droits). */
+  // Un réglage (`key`) : son libellé au-dessus ; une valeur en lecture : clé / valeur.
   const line = (label: string, control: ReactNode, key?: string) => {
-    const m = key ? d.mark(key).changed : undefined;
+    if (!key)
+      return (
+        <div key={label} className="acc-line acc-ctl">
+          <span>{label}</span>
+          <div>{control}</div>
+        </div>
+      );
     return (
-      <div key={label} className={`acc-line acc-ctl${m ? ' core-dirty' : ''}`}>
-        <ChLabel label={label} changed={m} />
-        <div>{control}</div>
+      <div key={label} className="acc-fld">
+        <Field label={label} group changed={d.mark(key).changed}>
+          {control}
+        </Field>
       </div>
     );
   };

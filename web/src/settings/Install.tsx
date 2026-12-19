@@ -241,7 +241,7 @@ export function SourceCard({ app, job, reload, onUpload }: { app: AppInfo; job?:
           ) : (
             <div className="core-service">
               <button type="button" className="st-btn" disabled={checking} onClick={() => void look()}>
-                <RefreshCw size={14} /> {t('Look for an update')}
+                <RefreshCw size={14} /> {t('Refresh')}
               </button>
               {check &&
                 (check.newer ? (

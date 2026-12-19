@@ -177,7 +177,7 @@ function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { a
       right={
         <>
           <span className="st-muted">{checking ? t('Checking…') : c?.at ? t('Checked at {time}', { time: hhmm(c.at) }) : null}</span>
-          <button type="button" className="st-icon-btn ghost" title={t('Check now')} aria-label={t('Check now')} disabled={checking} onClick={() => void check()}>
+          <button type="button" className="st-icon-btn ghost" data-tip={t('Check now')} aria-label={t('Check now')} disabled={checking} onClick={() => void check()}>
             <RefreshCw size={14} className={checking ? 'st-spin' : undefined} />
           </button>
           {all.n > 0 && (
@@ -250,7 +250,7 @@ export function Overview({ apps, jobs, reload, body }: { apps: AppInfo[] | null;
       title={t('Overview')}
       actions={
         <button type="button" className="st-btn" disabled={restarting} onClick={() => void restart()}>
-          <RotateCw size={14} /> {restarting ? t('Restarting…') : t('Restart the Core')}
+          <RotateCw size={14} /> {restarting ? t('Restarting…') : t('Restart')}
         </button>
       }
     />
@@ -331,7 +331,7 @@ function DnsCheck({ dnsName, span }: { dnsName: string; span?: number }) {
       title={t('Name resolution')}
       span={span}
       right={
-        <button type="button" className="st-btn small ghost core-sys-hb" title={t('Check again')} disabled={busy} onClick={() => void check()}>
+        <button type="button" className="st-btn small ghost core-sys-hb" data-tip={t('Check again')} aria-label={t('Check again')} disabled={busy} onClick={() => void check()}>
           <RefreshCw size={14} className={busy ? 'st-spin' : undefined} />
         </button>
       }
@@ -437,10 +437,10 @@ export function Addresses() {
                       </td>
                       <td className="r">
                         <span className="core-sys-acts">
-                          <button type="button" className="st-btn small ghost" title={t('Copy')} onClick={() => copy(a.url)}>
+                          <button type="button" className="st-btn small ghost" data-tip={t('Copy')} aria-label={t('Copy')} onClick={() => copy(a.url)}>
                             <Copy size={14} />
                           </button>
-                          <a className="st-btn small ghost" href={a.url} target="_blank" rel="noreferrer noopener" title={t('Open')}>
+                          <a className="st-btn small ghost" href={a.url} target="_blank" rel="noreferrer noopener" data-tip={t('Open')} aria-label={t('Open')}>
                             <ExternalLink size={14} />
                           </a>
                         </span>

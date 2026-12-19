@@ -221,7 +221,7 @@ export function Launcher({ data, current, onOpen, onCockpit }: {
 
   return (
     <div className="st-launcher">
-      <button ref={btn} type="button" className={`st-launcher-btn ${open ? 'on' : ''}`} title={t('Apps')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button ref={btn} type="button" className={`st-launcher-btn ${open ? 'on' : ''}`} data-tip={t('Apps')} aria-label={t('Apps')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <Grid3x3 size={17} />
       </button>
       {open && (

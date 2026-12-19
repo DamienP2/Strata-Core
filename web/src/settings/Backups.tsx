@@ -166,13 +166,13 @@ export function Backups() {
                       <td className="r st-num">{formatBytes(b.size)}</td>
                       <td className="r">
                         <span className="core-sys-acts">
-                          <a className="st-btn small ghost" href={`/api/backups/${encodeURIComponent(b.name)}`} download title={t('Download')}>
+                          <a className="st-btn small ghost" href={`/api/backups/${encodeURIComponent(b.name)}`} download data-tip={t('Download')} aria-label={t('Download')}>
                             <Download size={14} />
                           </a>
                           <button type="button" className="st-btn small" disabled={restarting} onClick={() => setRestoring(b)}>
                             <History size={13} /> {t('Restore')}
                           </button>
-                          <button type="button" className="st-btn small ghost" title={t('Delete')} onClick={() => void remove(b)}>
+                          <button type="button" className="st-btn small ghost" data-tip={t('Delete')} aria-label={t('Delete')} onClick={() => void remove(b)}>
                             <Trash2 size={14} />
                           </button>
                         </span>

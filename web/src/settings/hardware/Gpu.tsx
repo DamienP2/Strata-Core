@@ -675,8 +675,8 @@ function Queue({ data, reload, d }: { data: GpusData; reload: () => Promise<unkn
             {wait.map((j, i) => row(j, i + 1))}
             {jobs.length === 0 && (
               <tr>
-                <td colSpan={7} className="core-gpu-empty">
-                  {t('Empty')}
+                <td colSpan={7}>
+                  <Empty text={t('No job')} />
                 </td>
               </tr>
             )}

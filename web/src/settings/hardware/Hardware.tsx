@@ -793,7 +793,7 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
                 </td>
                 <td className="r">
                   {x.kind !== 'virtual' && (
-                    <button type="button" className="st-icon-btn ghost" title={t('Addresses')} onClick={() => setEditing(x)}>
+                    <button type="button" className="st-icon-btn ghost" data-tip={t('Addresses')} aria-label={t('Addresses')} onClick={() => setEditing(x)}>
                       <Pencil size={14} />
                     </button>
                   )}

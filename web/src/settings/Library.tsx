@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { ArrowRight, ArrowUpRight, Cloud, CloudOff, Download, LayoutGrid, Loader2, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, Upload, X } from 'lucide-react';
-import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast, Status } from '@strata/ui';
+import { Badge, Card, Dot, Empty, KeyValue, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast, Status } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { useRevs } from '../resource';
@@ -551,16 +551,16 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                     </span>
                     <Switch checked={a.active} disabled={!a.compatible} onChange={(on) => setActive(a, on)} title={t('Active')} />
                     <span className="core-libl-tools">
-                      <button type="button" className="st-icon-btn ghost" title={t('Settings')} aria-label={t('Settings')} onClick={() => navigate(`/reglages/applis/${a.id}`)}>
+                      <button type="button" className="st-icon-btn ghost" data-tip={t('Settings')} aria-label={t('Settings')} onClick={() => navigate(`/reglages/applis/${a.id}`)}>
                         <Settings2 size={15} />
                       </button>
-                      <button type="button" className="st-icon-btn ghost" title={t('Restart')} aria-label={t('Restart')} disabled={!a.active || !a.run.managed} onClick={() => void restart(a)}>
+                      <button type="button" className="st-icon-btn ghost" data-tip={t('Restart')} aria-label={t('Restart')} disabled={!a.active || !a.run.managed} onClick={() => void restart(a)}>
                         <RotateCw size={15} />
                       </button>
-                      <button type="button" className="st-icon-btn ghost" title={t('Log')} aria-label={t('Log')} disabled={!a.run.managed} onClick={() => setLogOf(a)}>
+                      <button type="button" className="st-icon-btn ghost" data-tip={t('Log')} aria-label={t('Log')} disabled={!a.run.managed} onClick={() => setLogOf(a)}>
                         <ScrollText size={15} />
                       </button>
-                      <button type="button" className="st-icon-btn ghost danger" title={t('Uninstall')} aria-label={t('Uninstall')} disabled={a.active} onClick={() => setRemoving(a)}>
+                      <button type="button" className="st-icon-btn ghost danger" data-tip={t('Uninstall')} aria-label={t('Uninstall')} disabled={a.active} onClick={() => setRemoving(a)}>
                         <Trash2 size={15} />
                       </button>
                     </span>
@@ -691,25 +691,19 @@ export function AppPage({ app: a, core, job, restart, reload }: {
           )}
         </div>
         {!r.managed && <p className="st-muted core-note">{t('This app is started apart from the Core (no [run] in its manifest): the Core only relays it.')}</p>}
-        <FieldGrid two>
-          <Field label={t('Address')}>
-            <input value={a.url} readOnly />
-          </Field>
-          <Field label={t('Internal port')}>
-            <input value={String(a.port)} readOnly />
-          </Field>
-        </FieldGrid>
-        {a.public.length > 0 && (
-          <Field label={t('Open without signing in')} group>
-            <div className="core-chips">
-              {a.public.map((p) => (
-                <span key={p} className="core-tag st-mono">
-                  {p}
-                </span>
-              ))}
-            </div>
-          </Field>
-        )}
+        <div className="st-kvs">
+          <KeyValue k={t('Address')} mono>
+            {a.url}
+          </KeyValue>
+          <KeyValue k={t('Internal port')} mono>
+            {a.port}
+          </KeyValue>
+          {a.public.length > 0 && (
+            <KeyValue k={t('Open without signing in')} mono>
+              {a.public.join(' · ')}
+            </KeyValue>
+          )}
+        </div>
       </Card>
       {r.managed && (
         <Card icon={<ScrollText size={16} />} title={t('Log')}>
@@ -717,17 +711,11 @@ export function AppPage({ app: a, core, job, restart, reload }: {
         </Card>
       )}
       <Card icon={<Cloud size={16} />} title={t('Version')}>
-        <FieldGrid>
-          <Field label={t('Installed version')}>
-            <input value={a.version} readOnly />
-          </Field>
-          <Field label={t('Accepted Core versions')}>
-            <input value={a.requires} readOnly />
-          </Field>
-          <Field label={t('This Core')}>
-            <input value={core} readOnly />
-          </Field>
-        </FieldGrid>
+        <div className="st-kvs">
+          <KeyValue k={t('Installed version')}>{a.version}</KeyValue>
+          <KeyValue k={t('Accepted Core versions')}>{a.requires}</KeyValue>
+          <KeyValue k={t('This Core')}>{core}</KeyValue>
+        </div>
       </Card>
       <SourceCard app={a} job={job} reload={reload} onUpload={() => setSending(true)} />
       <RemoveCard app={a} reload={reload} />

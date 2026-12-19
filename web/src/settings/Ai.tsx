@@ -6,7 +6,7 @@
 // LLM, connecteurs MCP, et ce que chaque plugin peut utiliser. Validé avec docs/maquettes/ia.html.
 import { createContext, useContext, useState } from 'react';
 import { BrainCircuit, ChevronRight, Download, Gpu as GpuIcon, Info, KeyRound, LayoutGrid, Play, Plug, Plus, Trash2, X } from 'lucide-react';
-import { Badge, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, formatBytes, locale, t, tc, toast, Table } from '@strata/ui';
+import { Badge, Empty, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, formatBytes, locale, t, tc, toast, Table } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -369,7 +369,7 @@ function LocalModels() {
   const cur = open && plugins.find((p) => p.id === open.p);
   const curNeed = cur && cur.needs.find((n) => n.id === open!.n);
   const curModel = curNeed && curNeed.models.find((m) => m.id === open!.m);
-  if (data && plugins.length === 0) return <div className="core-gpu-empty">{t('Empty')}</div>;
+  if (data && plugins.length === 0) return <Empty text={t('No local model')} />;
   return (
     <Bento>
       {plugins.map((p) => {
@@ -596,7 +596,7 @@ function Services() {
     <Bento>
       <Tile icon={<BrainCircuit size={15} />} title={t('Providers')} span={2} right={addBtn('provider')}>
         <div className="core-sys-rows">
-          {data.providers.length === 0 && <div className="core-gpu-empty">{t('Empty')}</div>}
+          {data.providers.length === 0 && <Empty text={t('No provider')} />}
           {data.providers.map((p) => {
             const on = sent[`p:${p.id}`] ?? p.on;
             return (
@@ -625,7 +625,7 @@ function Services() {
       </Tile>
       <Tile icon={<Plug size={15} />} title={t('MCP connectors')} span={2} right={addBtn('connector')}>
         <div className="core-sys-rows">
-          {data.connectors.length === 0 && <div className="core-gpu-empty">{t('Empty')}</div>}
+          {data.connectors.length === 0 && <Empty text={t('No connector')} />}
           {data.connectors.map((c) => (
             <Row key={c.id} label={<b>{c.name}</b>}>
               <span className="st-mono">{c.url}</span>

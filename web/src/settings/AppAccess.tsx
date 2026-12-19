@@ -7,7 +7,7 @@
 //   voient toutes les sources ; un plugin prend ses sorties dans son onglet Sorties.
 import { useMemo, useState } from 'react';
 import { Copy, HardDrive, Users } from 'lucide-react';
-import { Card, Checkbox, Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
+import { Checkbox, Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
@@ -106,11 +106,13 @@ function GroupList({ groups, sel, onSel, note, sees, setSees, busy }: {
 
 function NoGroups() {
   return (
-    <Card title={t('No group yet')}>
-      <button type="button" className="st-btn small" onClick={() => navigate('/reglages/groupes')}>
-        <Users size={13} /> {t('Groups')}
-      </button>
-    </Card>
+    <section className="st-card">
+      <Empty icon={Users} text={t('No group yet')}>
+        <button type="button" className="st-btn small" onClick={() => navigate('/reglages/groupes')}>
+          {t('Groups')}
+        </button>
+      </Empty>
+    </section>
   );
 }
 
