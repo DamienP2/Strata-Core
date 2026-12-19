@@ -185,7 +185,7 @@ morcelée pour les réserver, redémarrez le serveur.
 le port PTP est l'un des ports média (il est alors proposé comme « MTL (DPDK) »), c'est MTL qui
 tient le PTP (son PTP intégré) et l'horloge de la carte, sur laquelle les flux sont cadencés ; ptp4l
 et phc2sys sont arrêtés. L'heure du serveur suit toujours chrony : le Core lui donne l'heure de MTL
-(en UTC) par la mémoire partagée 2 (`refclock SHM 2 perm 0666 … refid PTP`), une fois le PTP calé.
+(en UTC) par la mémoire partagée 2 (`refclock SHM 2:perm=0666 … refid PTP`), une fois le PTP calé.
 MTL suit le premier grandmaster qu'il entend, quel que soit son domaine : sur un réseau à plusieurs
 domaines, donnez au port PTP un VLAN où n'est que le bon. Le PTP sur une autre carte (que le noyau
 voit) reste tenu par ptp4l. En Noyau et AF_XDP, rien ne change : ptp4l et phc2sys. En DPDK, MTL s'ouvre au

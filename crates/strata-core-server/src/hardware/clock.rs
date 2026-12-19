@@ -242,7 +242,7 @@ fn files_with(cfg: &HardwareConfig, host: Host, phc_of: fn(&str) -> Option<Strin
     let mtl = super::mtl_ptp::by_mtl(cfg);
     match (&iface, &phc) {
         (Some(i), _) if mtl && leads => chrony.push_str(&format!(
-            "\n# PTP d'abord, tant qu'il répond : tenu par MTL sur {i} (DPDK), l'heure de la carte (− {} s pour\n# l'UTC) donnée par le Core une fois le PTP calé, par la mémoire partagée 2. « trust » : le NTP ne\n# peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2 perm 0666 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP\n",
+            "\n# PTP d'abord, tant qu'il répond : tenu par MTL sur {i} (DPDK), l'heure de la carte (− {} s pour\n# l'UTC) donnée par le Core une fois le PTP calé, par la mémoire partagée 2. « trust » : le NTP ne\n# peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2:perm=0666 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP\n",
             p.tai_offset
         )),
         (Some(i), _) if mtl => {
@@ -866,7 +866,7 @@ mod tests {
         let card = |_: &str| Some("ptp1".to_string());
         let f = files_with(&cfg, host(true), card);
         assert!(f.ptp4l.is_none() && f.phc2sys.is_none());
-        assert!(f.chrony.contains("refclock SHM 2 perm 0666 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP"), "{}", f.chrony);
+        assert!(f.chrony.contains("refclock SHM 2:perm=0666 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP"), "{}", f.chrony);
         // Mesuré seulement : chrony ne le suit pas.
         cfg.clock.source = TimeSource::Ntp;
         let f = files_with(&cfg, host(true), card);
@@ -875,7 +875,7 @@ mod tests {
         cfg.clock.source = TimeSource::Ptp;
         cfg.network.media_io = super::super::MediaIo::Kernel;
         let f = files_with(&cfg, host(true), card);
-        assert!(f.ptp4l.is_some() && f.phc2sys.is_some() && !f.chrony.contains("perm 0666"));
+        assert!(f.ptp4l.is_some() && f.phc2sys.is_some() && !f.chrony.contains("perm=0666"));
         // DPDK, mais le PTP sur une autre carte (que le noyau voit) : ptp4l.
         cfg.network.media_io = super::super::MediaIo::Dpdk;
         cfg.network.ptp = "eno1".into();
