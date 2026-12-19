@@ -414,6 +414,66 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_or_pinned_2110_receiver_keeps_its_sound() {
+        use crate::hardware::Essence;
+        let rx = |id: &str, essence: Essence| Flow { group: "cam1".into(), essence, ..flow(id, Direction::Input, true) };
+        let base = HardwareConfig {
+            flows: vec![rx("cam1", Essence::Video), rx("cam1-audio", Essence::Audio), rx("cam1-audio2", Essence::Audio)],
+            ..Default::default()
+        };
+        let cases = [
+            (rule::Decision::Active(rule::Why::Linked), true),
+            (rule::Decision::Active(rule::Why::Pinned), true),
+            (rule::Decision::Active(rule::Why::Nmos), true),
+            (rule::Decision::Standby, false),
+        ];
+        for (d, on) in cases {
+            let mut cfg = base.clone();
+            let rule = Decisions { map: [("2110in/cam1".to_string(), d.clone())].into(), ..Decisions::default() };
+            effective_hw(&mut cfg, &rule, &BTreeSet::new(), &|_| false);
+            assert!(cfg.flows.iter().all(|f| f.enabled == on), "{d:?}: its picture and its sounds together");
+        }
+        // Une destination qui envoie son image la relie (ses sons avec) ; épinglé, il reste reçu.
+        let cam = Source {
+            key: "2110in/cam1".into(),
+            label: "CAM 1".into(),
+            name: "CAM 1".into(),
+            logo: None,
+            kind: "2110",
+            way: "in",
+            video: Some("2110/cam1".into()),
+            audio: vec!["2110/cam1-audio".into(), "2110/cam1-audio2".into()],
+            data: None,
+            enabled: true,
+            relay: None,
+            proxy: None,
+            raw: None,
+            settling: false,
+            sender: None,
+            disconnected: false,
+            app: None,
+        };
+        let sources = [cam];
+        let mut uses = rule::Uses::default();
+        for feed in ["2110/cam1", "2110/cam1-audio2"] {
+            uses.linked.insert(source_of(feed, &sources).unwrap().key.clone());
+        }
+        assert_eq!(uses.linked.len(), 1);
+        assert!(rule::decide(rule::Kind::Rx2110 { nmos: None }, false, "2110in/cam1", &uses).active());
+        assert_eq!(rule::decide(rule::Kind::Rx2110 { nmos: None }, true, "2110in/cam1", &rule::Uses::default()), rule::Decision::Active(rule::Why::Pinned));
+        // Ce que les sorties en lisent : ses deux sons, dans l'ordre ; un sender relié à lui aussi.
+        assert_eq!(base.feed_sounds("2110/cam1"), ["2110/cam1-audio", "2110/cam1-audio2"]);
+        let mut hw = base.clone();
+        for (id, e) in [("pgm", Essence::Video), ("pgm-a1", Essence::Audio), ("pgm-a2", Essence::Audio)] {
+            hw.flows.push(Flow { group: "pgm".into(), essence: e, feed: "2110/cam1".into(), ..flow(id, Direction::Output, true) });
+        }
+        let sent = hw.send_flows();
+        assert_eq!((sent["pgm"].as_str(), sent["pgm-a1"].as_str(), sent["pgm-a2"].as_str()), ("2110/cam1", "2110/cam1-audio", "2110/cam1-audio2"));
+        effective_hw(&mut hw, &Decisions::default(), &BTreeSet::new(), &|_| false);
+        assert!(hw.flows.iter().filter(|f| f.direction == Direction::Output).all(|f| f.enabled), "the linked sender sends its sounds too");
+    }
+
+    #[test]
     fn existing_receivers_are_pinned_once() {
         let dir = std::env::temp_dir().join(format!("strata-flows-pins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

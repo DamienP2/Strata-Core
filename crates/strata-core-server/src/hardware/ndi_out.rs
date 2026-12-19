@@ -445,7 +445,9 @@ impl Pacer {
 
 /// Envoie jusqu'à l'arrêt, en suivant le format de la source (le noir au format maison).
 fn send(w: &Wanted, target: &super::handover::Target<Feed>, mxl: &Mxl, sender: &ndi::Sender, stop: &AtomicBool, set: Setter) {
-    let ids = |f: &Feed| (strata_mxl::flow_id(&f.flow), strata_mxl::flow_id(&f.sound), (!f.key.is_empty()).then(|| strata_mxl::flow_id(&f.key)));
+    // Par `sources::flow_of` : un flux d'appli (`uuid:<id>`) est lu par son identifiant.
+    let of = crate::sources::flow_of;
+    let ids = |f: &Feed| (of(&f.flow), of(&f.sound), (!f.key.is_empty()).then(|| of(&f.key)));
     // La source à l'antenne, et celle qui la remplacera dès sa première image.
     let mut hand = super::handover::Handover::new(target.get());
     let mut next: Option<strata_mxl::VideoReader> = None;
@@ -481,7 +483,7 @@ fn send(w: &Wanted, target: &super::handover::Target<Feed>, mxl: &Mxl, sender: &
             // Une autre source voulue : son lecteur ouvert à côté ; la bascule à sa première
             // image (l'ancienne part jusque-là).
             hand.want(&target.get(), Instant::now());
-            match hand.pending().map(|f| strata_mxl::flow_id(&f.flow)) {
+            match hand.pending().map(|f| of(&f.flow)) {
                 Some(nid) if mxl.is_active(nid) => {
                     if next.as_ref().is_none_or(|r| mxl.stale(nid, r.stamp)) {
                         next = mxl.video_reader(nid).ok();
@@ -702,6 +704,38 @@ mod tests {
         assert_eq!(o.flow(), "ndi-out/prog");
         o.source = "sdi/card/1".into();
         assert_eq!(o.flow(), "sdi/card/1");
+    }
+
+    #[test]
+    fn a_new_source_brings_its_sound() {
+        use crate::hardware::{Direction, Essence, Flow, HardwareConfig};
+        let rx =
+            |id: &str, essence: Essence| Flow { id: id.into(), group: "cam1".into(), direction: Direction::Input, essence, enabled: true, ..Flow::default() };
+        let mut cfg = HardwareConfig {
+            flows: vec![rx("cam1", Essence::Video), rx("cam1-audio", Essence::Audio)],
+            ndi_outputs: vec![NdiOutput { source: "pattern/bars".into(), ..out("prog", "Prog") }],
+            ..HardwareConfig::default()
+        };
+        let before = wanted(&cfg).remove(0);
+        assert_eq!(before.sound, "pattern/bars/audio");
+        // Reliée à un receiver ST 2110 : son son est celui du receiver, passé au fil avec l'image
+        // (la même source NDI, sans relance).
+        cfg.ndi_outputs[0].source = "2110/cam1".into();
+        let after = wanted(&cfg).remove(0);
+        assert!(before.same_session(&after));
+        assert_eq!(after.feed(), Feed { flow: "2110/cam1".into(), key: String::new(), sound: "2110/cam1-audio".into() });
+        // Le fil bascule sur la nouvelle image et son son ensemble ; un son seul qui change aussi.
+        let t0 = std::time::Instant::now();
+        let mut h = crate::hardware::handover::Handover::new(before.feed());
+        h.want(&after.feed(), t0);
+        assert!(h.settle(true, t0));
+        assert_eq!(h.current().sound, "2110/cam1-audio");
+        let resound = Feed { sound: "2110/cam1-audio2".into(), ..after.feed() };
+        h.want(&resound, t0);
+        assert_eq!(h.pending(), Some(&resound), "only the sound changed: still taken over");
+        // Un flux d'appli : lu par son identifiant (pas son nom haché).
+        let id = "uuid:6f1c2a2e-1111-4a4a-9b9b-0123456789ab";
+        assert_eq!(crate::sources::flow_of(id).to_string(), id.trim_start_matches("uuid:"));
     }
 
     #[test]

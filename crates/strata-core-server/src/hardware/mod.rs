@@ -606,6 +606,10 @@ impl HardwareConfig {
                     .collect();
             }
         }
+        // Un flux d'appli (`uuid:<image>`) : ses sons, à part (`uuid:<son>`).
+        if let Some(v) = crate::sources::app_sounds(feed) {
+            return v;
+        }
         vec![crate::streams::audio_of(feed)]
     }
 

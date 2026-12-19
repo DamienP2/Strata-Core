@@ -371,6 +371,23 @@ fn sdp_name(sdp: &str) -> Option<String> {
     sdp.lines().find_map(|l| l.strip_prefix("s=")).map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && x != "-")
 }
 
+/// Les sons des flux d'image écrits par les applis (`uuid:<image>` → `uuid:<son>`…), vus à la
+/// dernière lecture des sources : une sortie qui envoie l'image d'une appli prend ses sons (ils
+/// ne s'appellent pas `<image>/audio`).
+static APP_SOUNDS: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>> = std::sync::Mutex::new(None);
+
+fn note_app_sounds(v: impl Iterator<Item = (String, Vec<String>)>) {
+    *APP_SOUNDS.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.filter(|(_, a)| !a.is_empty()).collect());
+}
+
+/// Les sons de l'image d'une appli (`uuid:<image>`), si on les connaît.
+pub fn app_sounds(video: &str) -> Option<Vec<String>> {
+    if !video.starts_with("uuid:") {
+        return None;
+    }
+    APP_SOUNDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(video).cloned()
+}
+
 /// L'identifiant MXL d'un flux de source : son nom Strata, ou `uuid:<id>` (un flux d'appli).
 pub fn flow_of(name: &str) -> strata_mxl::Uuid {
     name.strip_prefix("uuid:").and_then(|u| u.parse().ok()).unwrap_or_else(|| strata_mxl::flow_id(name))
@@ -407,6 +424,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
         }
     }
     let names: Vec<String> = s.apps.all().iter().map(|a| a.manifest.name.clone()).collect();
+    note_app_sounds(groups.values().filter_map(|(_, v, a)| v.clone().map(|v| (v, a.clone()))));
     groups
         .into_values()
         .filter(|(_, v, a)| v.is_some() || !a.is_empty())
@@ -583,6 +601,16 @@ mod app_flow_tests {
         assert_eq!(s("Airport"), None);
         assert_eq!(s("Air"), None);
         assert_eq!(s("Programme"), None);
+    }
+
+    #[test]
+    fn an_output_sending_an_app_picture_takes_its_sounds() {
+        let (v, a) = ("uuid:11111111-2222-4333-8444-555555555555", "uuid:66666666-7777-4888-8999-aaaaaaaaaaaa");
+        note_app_sounds([(v.to_string(), vec![a.to_string()])].into_iter());
+        assert_eq!(app_sounds(v), Some(vec![a.to_string()]));
+        assert_eq!(HardwareConfig::default().feed_sounds(v), [a], "not <image>/audio: its own sound flow");
+        assert_eq!(app_sounds("pattern/bars"), None);
+        assert_eq!(HardwareConfig::default().feed_sounds("pattern/bars"), ["pattern/bars/audio"]);
     }
 }
 

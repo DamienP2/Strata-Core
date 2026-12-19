@@ -182,7 +182,7 @@ pub struct Env {
 impl Env {
     /// Les flux son MXL d'une source, dans l'ordre (leurs canaux mis bout à bout).
     fn sounds_of(&self, src: &str) -> Vec<String> {
-        self.sounds.get(src).cloned().unwrap_or_else(|| vec![audio_of(src)])
+        self.sounds.get(src).cloned().or_else(|| crate::sources::app_sounds(src)).unwrap_or_else(|| vec![audio_of(src)])
     }
 }
 
@@ -1892,8 +1892,9 @@ fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
     let _busy = crate::hardware::MediaBusy::hold();
     let set = |f: &dyn Fn(&mut HubInfo)| f(&mut hub.info.lock().unwrap_or_else(|e| e.into_inner()));
     let src = source_of(c);
-    let vid = strata_mxl::flow_id(&src);
-    let aids: Vec<strata_mxl::Uuid> = env.sounds_of(&src).iter().map(|a| strata_mxl::flow_id(a)).collect();
+    // Par `sources::flow_of` : un flux d'appli (`uuid:<id>`) est lu par son identifiant.
+    let vid = crate::sources::flow_of(&src);
+    let aids: Vec<strata_mxl::Uuid> = env.sounds_of(&src).iter().map(|a| crate::sources::flow_of(a)).collect();
     // Le GPU a refusé (en `auto`) : x264 pour la vie de cet encodeur.
     let mut cpu = false;
     let mut failures = 0u32;
