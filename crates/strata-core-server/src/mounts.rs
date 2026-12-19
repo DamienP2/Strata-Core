@@ -173,7 +173,7 @@ pub fn sync_later(s: &crate::state::Shared) {
     let s = s.clone();
     tokio::task::spawn_blocking(move || {
         if let Err(e) = sync(&data) {
-            tracing::warn!("mounts: {e}");
+            tracing::warn!("montages : {e}");
         }
         s.revs.bump("storage");
     });

@@ -321,7 +321,7 @@ pub fn append(dir: &Path, e: &Entry) {
             let _ = writeln!(f, "{line}");
         }
         Err(err) => {
-            tracing::warn!("cannot keep an action: {err}");
+            tracing::warn!("impossible de garder une action : {err}");
             return;
         }
     }

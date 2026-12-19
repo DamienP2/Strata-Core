@@ -509,8 +509,8 @@ fn tick(s: &AppState) {
     // Un Core plus récent que ses fichiers du système : il les demande (une fois par version).
     if crate::sysfiles::due(&s.updates.exe()).is_some() {
         match crate::sysfiles::ask() {
-            Ok(()) => tracing::info!("system files of the Core {} asked to strata-sysupdate", strata_core::VERSION),
-            Err(e) => tracing::warn!("system files not asked: {e}"),
+            Ok(()) => tracing::info!("fichiers système du Core {} demandés à strata-sysupdate", strata_core::VERSION),
+            Err(e) => tracing::warn!("fichiers système non demandés : {e}"),
         }
         return;
     }
@@ -520,8 +520,8 @@ fn tick(s: &AppState) {
     if old && with(|i| i.refresh_asked.is_none_or(|t| t.elapsed() > Duration::from_secs(12 * 3600))) {
         with(|i| i.refresh_asked = Some(Instant::now()));
         match ask(Action::Refresh, true) {
-            Ok(()) => tracing::info!("apt lists older than 36 h: refreshed by strata-sysupdate"),
-            Err(e) => tracing::warn!("apt lists not refreshed: {e}"),
+            Ok(()) => tracing::info!("listes apt de plus de 36 h : relues par strata-sysupdate"),
+            Err(e) => tracing::warn!("listes apt non relues : {e}"),
         }
         return;
     }
@@ -549,13 +549,13 @@ fn auto(s: &AppState, st: &Status) {
     with(|i| i.auto_tried = Some(Instant::now()));
     let on_air = crate::loadtest::plan::on_air(s);
     if on_air > 0 {
-        tracing::warn!("system update of the slot not applied: {on_air} outputs are on air");
+        tracing::warn!("mise à jour du système du créneau non appliquée : {on_air} sorties à l'antenne");
         return;
     }
     let action = if st.packages.is_empty() { Action::Reboot } else { Action::Upgrade };
     match ask(action, true) {
-        Ok(()) => tracing::warn!("system update of the slot started ({action:?})"),
-        Err(e) => tracing::warn!("system update of the slot not started: {e}"),
+        Ok(()) => tracing::warn!("mise à jour du système du créneau lancée ({action:?})"),
+        Err(e) => tracing::warn!("mise à jour du système du créneau non lancée : {e}"),
     }
 }
 
@@ -628,7 +628,7 @@ async fn check(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
             let st = rescan(true);
             if available() && !running() && st.lists_at.is_none_or(|t| unix_now().saturating_sub(t) > 3600) {
                 if let Err(e) = ask(Action::Refresh, false) {
-                    tracing::warn!("apt lists not refreshed: {e}");
+                    tracing::warn!("listes apt non relues : {e}");
                 }
             }
             view(&s)
@@ -654,7 +654,7 @@ async fn apply(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): J
     if b.action == Action::SystemFiles {
         return blocking(move || {
             crate::sysfiles::ask().map_err(bad)?;
-            tracing::info!("system files asked by {who}");
+            tracing::info!("fichiers système demandés par {who}");
             Ok(Json(view(&s)))
         })
         .await?;
@@ -665,7 +665,7 @@ async fn apply(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): J
             return Err((StatusCode::CONFLICT, format!("{on_air} outputs are on air: the server restarts")));
         }
         ask(b.action, false).map_err(bad)?;
-        tracing::warn!("system {:?} asked by {who}{}", b.action, if on_air > 0 { format!(" ({on_air} outputs on air)") } else { String::new() });
+        tracing::warn!("système {:?} demandé par {who}{}", b.action, if on_air > 0 { format!(" ({on_air} sorties à l'antenne)") } else { String::new() });
         Ok(Json(view(&s)))
     })
     .await?

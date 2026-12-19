@@ -431,7 +431,7 @@ async fn patch(s: &Shared, sender: bool, id: &str, body: Value) -> Reply {
                 let s3 = s2.clone();
                 let r = tokio::task::spawn_blocking(move || finish(&s3, uid, activation)).await;
                 if let Ok(Err(e)) = r {
-                    tracing::warn!("NMOS: scheduled activation of {uid} failed: {e}");
+                    tracing::warn!("NMOS : activation programmée de {uid} échouée : {e}");
                 }
                 s2.nmos.lock().pending.remove(&uid);
             });
@@ -566,10 +566,10 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
     saved.save(&s.data_dir);
     let now = cfg.flows.iter().find(|f| f.id == e.flow.id);
     tracing::info!(
-        "NMOS: {} {} activated ({}, {} → {})",
+        "NMOS : {} {} activé ({}, {} → {})",
         if e.sender { "sender" } else { "receiver" },
         e.flow.name,
-        if now.is_some_and(|f| f.enabled) { "on" } else { "off" },
+        if now.is_some_and(|f| f.enabled) { "allumé" } else { "coupé" },
         now.map_or(String::new(), |f| f.format.clone()),
         now.map_or(String::new(), |f| f.red.to_string())
     );

@@ -157,12 +157,12 @@ fn lib() -> Option<&'static Lib> {
     *tried = Some(Instant::now());
     match load() {
         Ok(l) => {
-            tracing::info!("NVML loaded: GPU load read without nvidia-smi");
+            tracing::info!("NVML chargé : charge des GPU lue sans nvidia-smi");
             Some(LIB.get_or_init(|| l))
         }
         Err(e) => {
             if first {
-                tracing::info!("NVML not available ({e}): nvidia-smi, spaced out");
+                tracing::info!("NVML absent ({e}) : nvidia-smi, espacé");
             }
             None
         }

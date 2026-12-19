@@ -194,7 +194,7 @@ async fn post_run(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
     require(me.admin)?;
     let s2 = s.clone();
     blocking(move || run::start(&s2, &b.mode, b.force)).await??;
-    tracing::info!("test started by {}", me.username);
+    tracing::info!("essai lancé par {}", me.username);
     Ok(Json(blocking(move || view(&s)).await?))
 }
 
@@ -234,7 +234,7 @@ async fn put_plan(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
     })
     .await??;
     s.revs.bump("tests");
-    tracing::info!("test plan changed by {}", me.username);
+    tracing::info!("plan d'essai changé par {}", me.username);
     Ok(Json(v))
 }
 

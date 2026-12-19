@@ -108,7 +108,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: H
         Ok(renamed)
     })
     .await?;
-    tracing::info!("server settings changed by {}", me.username);
+    tracing::info!("réglages du serveur changés par {}", me.username);
     if renamed {
         // Le certificat fait par Strata suit le nouveau nom.
         tls::apply(&s).await;
@@ -154,7 +154,7 @@ async fn dns(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult
 /// Redémarre le Core (les applis qu'il lance redémarrent avec lui).
 async fn restart(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<StatusCode> {
     require(me.admin)?;
-    tracing::info!("restart asked by {}", me.username);
+    tracing::info!("redémarrage demandé par {}", me.username);
     let s2 = s.clone();
     tokio::spawn(async move {
         // Le temps de répondre.
@@ -208,7 +208,7 @@ async fn set_https(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b
         Ok(())
     })
     .await?;
-    tracing::info!("HTTPS set to {:?} on port {} by {}", b.mode, b.port, me.username);
+    tracing::info!("HTTPS réglé sur {:?} au port {} par {}", b.mode, b.port, me.username);
     tls::apply(&s).await;
     Ok(Json(https_state(&s).await))
 }
@@ -227,7 +227,7 @@ async fn import(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
     let dns = s.config.load().dns_name.clone();
     let dir = s.data_dir.join("tls");
     blocking(move || tls::import(&dir, &b.cert, &b.key, &dns)).await?.map_err(bad)?;
-    tracing::info!("company certificate imported by {}", me.username);
+    tracing::info!("certificat de l'entreprise importé par {}", me.username);
     if s.config.load().https.mode == HttpsMode::Company {
         tls::apply(&s).await;
     }

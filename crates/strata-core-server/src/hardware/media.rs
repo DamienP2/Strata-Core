@@ -160,7 +160,7 @@ pub fn prepare(cfg: &HardwareConfig) -> Result<(), String> {
     }
     let r = ask(&want);
     if let Err(e) = &r {
-        tracing::warn!("media setup: {e}");
+        tracing::warn!("préparation média : {e}");
         fails += 1;
     } else {
         fails = 0;
@@ -259,7 +259,7 @@ impl Manager {
             return Err(MANAGER_MISSING.into());
         }
         if let Some(e) = start() {
-            tracing::warn!("strata-mtl-manager: {e}");
+            tracing::warn!("strata-mtl-manager : {e}");
             return Err(MANAGER_NO_START.into());
         }
         let until = std::time::Instant::now() + wait;
@@ -294,8 +294,8 @@ pub fn mtl_manager_up() -> Result<(), String> {
     let start = || super::clock::run_for("systemctl", &["start", "strata-mtl-manager"], std::time::Duration::from_secs(20));
     let r = Manager::system().up(start, std::time::Duration::from_secs(5));
     match &r {
-        Ok(()) => tracing::info!("MTL Manager answers (AF_XDP)"),
-        Err(e) => tracing::warn!("MTL: {e}"),
+        Ok(()) => tracing::info!("MTL Manager répond (AF_XDP)"),
+        Err(e) => tracing::warn!("MTL : {e}"),
     }
     *failed = r.as_ref().err().map(|e| (std::time::Instant::now(), e.clone()));
     r
@@ -315,8 +315,8 @@ pub fn mtl_manager_down() {
     *last = Some(std::time::Instant::now());
     *MANAGER_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     match super::clock::run_for("systemctl", &["stop", "strata-mtl-manager"], std::time::Duration::from_secs(20)) {
-        None => tracing::info!("MTL Manager stopped (not AF_XDP)"),
-        Some(e) => tracing::warn!("strata-mtl-manager: {e}"),
+        None => tracing::info!("MTL Manager arrêté (pas d'AF_XDP)"),
+        Some(e) => tracing::warn!("strata-mtl-manager : {e}"),
     }
 }
 

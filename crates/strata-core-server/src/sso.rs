@@ -293,7 +293,7 @@ fn first_header<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// Retour à la page de connexion, avec la raison (`?sso_error=…`).
 fn fail(code: &str, detail: &str) -> Response {
     if !detail.is_empty() {
-        tracing::warn!("SSO sign-in failed ({code}): {detail}");
+        tracing::warn!("connexion SSO échouée ({code}) : {detail}");
     }
     Redirect::to(&format!("/?sso_error={code}&sso_detail={}", enc(detail))).into_response()
 }
@@ -521,13 +521,13 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
         Err(e) => return fail("failed", &e.to_string()),
     };
     if !cfg.domain_allowed(&id) {
-        tracing::warn!("sign-in refused with {}: {} is not in an allowed domain", cfg.button_name(), id.login);
+        tracing::warn!("connexion refusée avec {} : {} n'est pas dans un domaine permis", cfg.button_name(), id.login);
         return fail("domain", "");
     }
     let admin = cfg.is_admin(&id.groups);
     let groups = s.groups.from_directory(&id.groups);
     if !admin && groups.is_empty() && !cfg.allow_any {
-        tracing::warn!("sign-in refused with {}: {} is in no known group", cfg.button_name(), id.login);
+        tracing::warn!("connexion refusée avec {} : {} n'est dans aucun groupe connu", cfg.button_name(), id.login);
         return fail("noGroup", "");
     }
     let auth = s.auth.clone();
@@ -537,7 +537,7 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
         Ok(Err(e)) => return fail("failed", &e),
         Err((_, e)) => return fail("failed", &e),
     };
-    tracing::info!("{} signed in with {}", user.username, cfg.button_name());
+    tracing::info!("{} connecté avec {}", user.username, cfg.button_name());
     crate::audit::sign(&s, Some(&user), "", "", "Signed in", cfg.button_name());
     // Ses groupes ou son rôle ont pu changer à cette connexion : ses autres pages ouvertes suivent.
     crate::access::changed(&s);
@@ -637,7 +637,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut b
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("SSO settings changed by {}", me.username);
+    tracing::info!("réglages SSO changés par {}", me.username);
     read(State(s), CurrentUser(me)).await
 }
 

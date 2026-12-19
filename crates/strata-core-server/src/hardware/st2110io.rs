@@ -603,7 +603,7 @@ impl TxClock {
         // La même horloge à des secondes entières près : sinon, les horodatages restent calés
         // entre eux mais partent en retard ou en avance (le dire).
         if (d - c.offset).abs() > 1_000_000 {
-            tracing::warn!("{}: the MTL and MXL clocks differ by {} ms more than whole seconds", f.name, (d - c.offset) / 1_000_000);
+            tracing::warn!("{} : les horloges MTL et MXL diffèrent de {} ms au-delà des secondes entières", f.name, (d - c.offset) / 1_000_000);
         }
         c
     }
@@ -624,7 +624,7 @@ impl TxClock {
         if offset == self.offset {
             return false;
         }
-        tracing::warn!("{name}: the MXL clock moved by {} s against the MTL clock; following it", (self.offset - offset) / 1_000_000_000);
+        tracing::warn!("{name} : l'horloge MXL a bougé de {} s par rapport à l'horloge MTL ; suivie", (self.offset - offset) / 1_000_000_000);
         self.offset = offset;
         true
     }
@@ -1093,7 +1093,7 @@ impl Engine {
             Mtl::set_sch_quota(quota);
             let lcores = if software && std::env::var("STRATA_MTL_LCORES").is_err() { None } else { cpus.mtl.clone() };
             if quota > 0 {
-                tracing::info!("MTL: one send thread per {quota} Mb/s (software pacing)");
+                tracing::info!("MTL : un fil d'envoi par {quota} Mb/s (cadencement logiciel)");
             }
             let before = set_thread_nice(MEDIA_NICE);
             let opened = Mtl::open_with(&list, plan.tai_offset, plan.ptp, lcores.as_deref());
@@ -1108,7 +1108,7 @@ impl Engine {
                         "{e}{}: fix it, then restart Strata Core (MTL starts once per Core run)",
                         if xdp { "; AF_XDP: see journalctl -u strata-mtl-manager (or choose the kernel or DPDK mode)" } else { "" }
                     );
-                    tracing::warn!("MTL: {e}");
+                    tracing::warn!("MTL : {e}");
                     *OPEN_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
                     *self.problem.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
                     return;
@@ -1117,10 +1117,10 @@ impl Engine {
             OPENED.store(true, Ordering::Relaxed);
             if plan.ptp {
                 super::mtl_ptp::attach(&mtl);
-                tracing::info!("MTL keeps PTP on the media port (ptp4l is not used)");
+                tracing::info!("MTL tient le PTP sur le port média (ptp4l n'est pas utilisé)");
             }
             tracing::info!(
-                "MTL on {} (card queues {}; cores {}, senders on {})",
+                "MTL sur {} (files de la carte {} ; cœurs {}, senders sur {})",
                 plan.ports.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "),
                 plan.queues.iter().map(|q| format!("{} tx / {} rx", q.tx, q.rx)).collect::<Vec<_>>().join(", "),
                 cpus.mtl.as_deref().unwrap_or("auto"),
@@ -1152,7 +1152,7 @@ impl Engine {
         for (id, mxl) in retarget(&r.flows, &plan.flows) {
             if let Some(f) = r.flows.get(&id) {
                 f.plan.mxl.set(mxl.clone());
-                tracing::info!("ST 2110 {}: now sends {mxl}", f.plan.name);
+                tracing::info!("ST 2110 {} : envoie maintenant {mxl}", f.plan.name);
             }
         }
         // Les flux gardés dont le bloc IPMX a changé (la clock ref annoncée) : passé sans relance.
@@ -1167,7 +1167,7 @@ impl Engine {
         for f in &stopping {
             f.stop.store(true, Ordering::Relaxed);
             if plan.flows.iter().any(|p| p.id == f.plan.id && *p != f.plan) {
-                tracing::info!("ST 2110 {}: settings changed, restarting it", f.plan.name);
+                tracing::info!("ST 2110 {} : réglages changés, relancé", f.plan.name);
             }
         }
         for f in stopping {
@@ -1881,7 +1881,7 @@ fn set_sender_thread(cpus: &[usize]) {
     if !ok {
         set_thread_nice(MEDIA_NICE);
         if !SAID.swap(true, Ordering::Relaxed) {
-            tracing::info!("ST 2110 senders: real-time priority not permitted, running at nice {MEDIA_NICE}");
+            tracing::info!("senders ST 2110 : priorité temps réel non permise, nice {MEDIA_NICE}");
         }
     }
 }
@@ -1933,7 +1933,7 @@ fn spawn_flow(
                 (Kind::Data(v), false) => send_data(&f, v, &mtl, &mxl, &stop, &set),
             };
             if let Err(e) = r {
-                tracing::warn!("ST 2110 flow {}: {e}", f.name);
+                tracing::warn!("flux ST 2110 {} : {e}", f.name);
                 set(&|s| {
                     s.state = IoState::Error;
                     s.error = Some(e.clone());
@@ -2034,7 +2034,7 @@ fn detect(f: &FlowPlan, mtl: &Mtl, stop: &AtomicBool, set: Setter) -> Result<Opt
         let mut seen = 0u64;
         while !stop.load(Ordering::Relaxed) {
             if let Some(v) = det.found() {
-                tracing::info!("ST 2110 {}: {} found in its packets", f.name, format_name(&v));
+                tracing::info!("ST 2110 {} : {} trouvé dans ses paquets", f.name, format_name(&v));
                 return Ok(Some(v));
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -2054,7 +2054,7 @@ fn detect(f: &FlowPlan, mtl: &Mtl, stop: &AtomicBool, set: Setter) -> Result<Opt
             let late = first.is_some_and(|t| t.elapsed() >= DETECT_AGAIN);
             if late && !unknown {
                 unknown = true;
-                tracing::warn!("ST 2110 {}: packets arrive but their format is not recognised ({} received)", f.name, st.received);
+                tracing::warn!("ST 2110 {} : des paquets arrivent mais leur format n'est pas reconnu ({} reçus)", f.name, st.received);
             }
             let n = f.legs.len();
             set(&|s| {
@@ -2097,7 +2097,7 @@ fn receive(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: 
         let ended = receive_as(f, &v, mtl, mxl, stop, set, &mut kept, watch_rate || !same)?;
         if ended != Ended::Stopped {
             tracing::info!(
-                "ST 2110 {}: {}, looking for its format again",
+                "ST 2110 {} : {}, recherche de son format",
                 f.name,
                 if ended == Ended::OtherRate { "the pictures come at another rate" } else { "packets arrive but no whole picture" }
             );
@@ -2136,7 +2136,7 @@ fn receive_as(
         }
     };
     set(&|s| s.format = Some(format_name(video)));
-    tracing::info!("ST 2110 {}: receiving {} (PT {}) from {}", f.name, format_name(video), f.payload_type, legs_text(f));
+    tracing::info!("ST 2110 {} : reçoit {} (PT {}) de {}", f.name, format_name(video), f.payload_type, legs_text(f));
     let started = Instant::now();
     let mut told = false;
     let mut last = Instant::now();
@@ -2185,7 +2185,7 @@ fn receive_as(
             if !told && frames == 0 && started.elapsed() >= Duration::from_secs(10) {
                 told = true;
                 tracing::warn!(
-                    "ST 2110 {}: no picture after 10 s: {} packets received, {} lost, {} of another size, {} interlaced/progressive mixed up, {} of another sender or payload type, {} incomplete pictures",
+                    "ST 2110 {} : pas d'image après 10 s : {} paquets reçus, {} perdus, {} d'une autre taille, {} entrelacé/progressif confondus, {} d'un autre sender ou payload type, {} images incomplètes",
                     f.name,
                     st.received,
                     st.lost,
@@ -2331,7 +2331,7 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
                 // Les grains de l'autre flux : rien d'« ancien » à éviter.
                 last = None;
                 following = None;
-                tracing::info!("ST 2110 {}: switched to {}", f.name, hand.current());
+                tracing::info!("ST 2110 {} : passé sur {}", f.name, hand.current());
             }
             let pending = hand.pending().cloned();
             set(&|s| s.pending = pending.clone());

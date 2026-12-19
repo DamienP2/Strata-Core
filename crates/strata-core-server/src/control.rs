@@ -503,7 +503,7 @@ async fn put_conf(
     let out = blocking(move || -> Result<Value, String> {
         clean(&s2, &a.manifest, &mut b, &detect_here())?;
         save(&s2.data_dir, &a.manifest.id, &b)?;
-        tracing::info!("{}: control settings changed by {who}", a.manifest.id);
+        tracing::info!("{} : réglages de contrôle changés par {who}", a.manifest.id);
         view(&s2, &a)
     })
     .await?
@@ -527,7 +527,7 @@ async fn post_key(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     let a = app_of(&s, &id)?;
     let s2 = s.clone();
     let k = blocking(move || renew_key(&s2.data_dir, &a.manifest.id)).await?.map_err(bad)?;
-    tracing::info!("{id}: new API key made by {}", me.username);
+    tracing::info!("{id} : nouvelle clé d'API faite par {}", me.username);
     crate::appconf::notify(&s, &id);
     Ok(Json(json!({ "key": k })))
 }

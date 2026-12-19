@@ -279,7 +279,7 @@ pub fn auto_roles(
                         k.auto_since = None;
                         quiet.remove(&key);
                         changed = true;
-                        tracing::info!("{name} · SDI {n}: no signal any more, now an output");
+                        tracing::info!("{name} · SDI {n} : plus de signal, devient une sortie");
                     }
                 }
                 Function::Input => {
@@ -295,7 +295,7 @@ pub fn auto_roles(
                         k.key.clear();
                         appeared.push(key);
                         changed = true;
-                        tracing::info!("{name} · SDI {n}: a signal arrived, now an input");
+                        tracing::info!("{name} · SDI {n} : un signal arrive, devient une entrée");
                     } else if k.function != free_fn && !busy {
                         k.function = free_fn;
                         changed = true;
@@ -1463,14 +1463,14 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
                 Ok(()) => {
                     for (flow, before, now) in &followed {
                         tracing::info!(
-                            "ST 2110 {flow}: its source is in {now}, the flow follows it (was {})",
+                            "ST 2110 {flow} : sa source est en {now}, le flux la suit (avant {})",
                             if before.is_empty() { "the default format" } else { before }
                         );
                     }
                 }
                 // Pas enregistré : les réglages d'avant restent (le flux envoie du noir, et le dit).
                 Err(e) => {
-                    tracing::warn!("ST 2110: cannot save the format of the flows that follow their source: {e}");
+                    tracing::warn!("ST 2110 : impossible d'enregistrer le format des flux qui suivent leur source : {e}");
                     cfg = HardwareConfig::load(&s.data_dir);
                 }
             }
@@ -1582,7 +1582,7 @@ fn keep_roles_now(s: &crate::state::AppState, detected: &[decklink::DetectedCard
         return None;
     }
     if let Err(e) = strata_core::files::write_json(&HardwareConfig::path(&s.data_dir), &cfg, false) {
-        tracing::warn!("hardware.json: {e}");
+        tracing::warn!("hardware.json : {e}");
         return None;
     }
     for key in &appeared {
@@ -1591,7 +1591,7 @@ fn keep_roles_now(s: &crate::state::AppState, detected: &[decklink::DetectedCard
                 m.enabled = None;
             }
         }) {
-            tracing::warn!("{key}: {e}");
+            tracing::warn!("{key} : {e}");
         }
     }
     s.revs.bump("hardware");
@@ -1684,7 +1684,7 @@ struct ProfileBody {
 async fn decklink_profile(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<ProfileBody>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
-    let what = format!("{} switched to {}", b.card, b.profile);
+    let what = format!("{} passée en {}", b.card, b.profile);
     let v = blocking(move || {
         let (cards, _, simulated) = decklink::detect();
         let card = cards.iter().find(|c| c.id == b.card).ok_or("no such card")?;
@@ -1709,7 +1709,7 @@ async fn decklink_profile(State(s): State<Shared>, CurrentUser(me): CurrentUser,
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("DeckLink card {what} by {}", me.username);
+    tracing::info!("carte DeckLink {what} par {}", me.username);
     Ok(Json(v))
 }
 
@@ -1792,7 +1792,7 @@ async fn set_output_source(
         crate::dests::set_feed(&s2, &id, crate::dests::Feed::Source(source.clone()))
     })
     .await??;
-    tracing::info!("SDI output {card}/{n} sends {} (set by {})", o.source.trim(), me.username);
+    tracing::info!("sortie SDI {card}/{n} envoie {} (par {})", o.source.trim(), me.username);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -1823,7 +1823,7 @@ async fn set_flow_feed(
         crate::dests::set_feed(&s2, &dest, crate::dests::Feed::Source(source))
     })
     .await??;
-    tracing::info!("ST 2110 flow sends {what} (set by {})", me.username);
+    tracing::info!("flux ST 2110 envoie {what} (par {})", me.username);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -2187,7 +2187,7 @@ async fn ip_set(
     let cfg = HardwareConfig::load(&s.data_dir);
     w.guard = via_host || ip::default_route_iface().as_deref() == Some(name.as_str()) || cfg.network.management == name;
     let moved_to = if via_host { new_ip.filter(|n| Some(*n) != host_ip).map(|n| n.to_string()) } else { None };
-    tracing::info!("IP settings of {name} changed by {} ({})", me.username, b.mode);
+    tracing::info!("réglages IP de {name} changés par {} ({})", me.username, b.mode);
     if w.guard {
         // Répondre d'abord : la page qui l'a demandé peut perdre la liaison.
         tokio::spawn(async move {
@@ -2195,7 +2195,7 @@ async fn ip_set(
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             let r = tokio::task::spawn_blocking(move || ip::apply(&w)).await;
             if let Ok(Err(e)) = r {
-                tracing::warn!("IP settings: {e}");
+                tracing::warn!("réglages IP : {e}");
             }
         });
         return Ok(Json(json!({ "guard": true, "movedTo": moved_to, "seconds": ip::REVERT_SECS })));
@@ -2207,14 +2207,14 @@ async fn ip_set(
 async fn ip_confirm(CurrentUser(me): CurrentUser) -> ApiResult<StatusCode> {
     require(me.admin)?;
     blocking(ip::confirm).await?.map_err(bad)?;
-    tracing::info!("IP settings kept by {}", me.username);
+    tracing::info!("réglages IP gardés par {}", me.username);
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn ip_revert(CurrentUser(me): CurrentUser) -> ApiResult<StatusCode> {
     require(me.admin)?;
     blocking(ip::revert_now).await?.map_err(bad)?;
-    tracing::info!("IP settings reverted by {}", me.username);
+    tracing::info!("réglages IP annulés par {}", me.username);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2378,7 +2378,7 @@ async fn write(
     })
     .await??;
     crate::nmos::apply(&s).await;
-    tracing::info!("hardware settings changed by {}", me.username);
+    tracing::info!("réglages du matériel changés par {}", me.username);
     let (mut v, ndi_changed, applied) = saved;
     // NDI se lit au lancement : les applis en marche qui lisent les sources le reprendront en
     // redémarrant (le bandeau le dit jusque-là).
@@ -2461,7 +2461,7 @@ async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
     })
     .await?;
     crate::nmos::apply(&s).await;
-    tracing::info!("hardware {} {} {} by {}", b.kind, b.id, if b.on { "on" } else { "off" }, me.username);
+    tracing::info!("matériel {} {} {} par {}", b.kind, b.id, if b.on { "allumé" } else { "coupé" }, me.username);
     Ok(Json(json!({ "on": b.on })))
 }
 
@@ -2544,7 +2544,7 @@ pub fn start_ptp_sampler(s: &Shared) {
     let s = s.clone();
     let _ = std::thread::Builder::new().name("ptp-sampler".into()).spawn(move || {
         if let Some(steps) = clock::catch_up(&s.data_dir, &HardwareConfig::load(&s.data_dir)) {
-            tracing::info!("clock settings brought up to date at start: {steps:?}");
+            tracing::info!("réglages de l'horloge mis à jour au démarrage : {steps:?}");
         }
         // La dernière fois que chrony a été relancé pour faire sauter l'heure sur le PTP.
         let mut stepped: Option<std::time::Instant> = None;
@@ -2566,8 +2566,8 @@ pub fn start_ptp_sampler(s: &Shared) {
                     if let Some(gap) = clock::far_from_ptp(&s.clock.read()) {
                         stepped = Some(std::time::Instant::now());
                         match clock::step_to_ptp() {
-                            None => tracing::warn!("system clock {:.0} ms away from PTP: chrony restarted to step it at once", gap),
-                            Some(e) => tracing::warn!("system clock {:.0} ms away from PTP, chrony not restarted: {e}", gap),
+                            None => tracing::warn!("horloge du système à {:.0} ms du PTP : chrony relancé pour la recaler d'un coup", gap),
+                            Some(e) => tracing::warn!("horloge du système à {:.0} ms du PTP, chrony non relancé : {e}", gap),
                         }
                     }
                 }
@@ -2584,7 +2584,7 @@ async fn clock_apply(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> A
     require(me.admin)?;
     let s2 = s.clone();
     let steps = blocking(move || clock::apply(&s2.data_dir, &clock::files(&HardwareConfig::load(&s2.data_dir)), true)).await?;
-    tracing::info!("clock settings applied by {}", me.username);
+    tracing::info!("réglages de l'horloge appliqués par {}", me.username);
     Ok(Json(json!({ "steps": steps })))
 }
 
@@ -2764,7 +2764,7 @@ async fn convention_put(
         let s3 = s.clone();
         blocking(move || reconcile_inputs(&s3)).await?;
         crate::nmos::apply(&s).await;
-        tracing::info!("multicast convention changed by {}", me.username);
+        tracing::info!("convention multicast changée par {}", me.username);
     }
     let total: usize = moved.iter().map(|m| m.moved + if keep { 0 } else { m.manual }).sum();
     Ok(Json(json!({ "moved": total, "emitters": moved })))

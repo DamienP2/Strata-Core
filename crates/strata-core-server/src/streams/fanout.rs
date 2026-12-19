@@ -73,7 +73,7 @@ impl Fanout {
                     clients.lock().unwrap_or_else(|e| e.into_inner()).retain(|tx| match tx.try_send(packet.clone()) {
                         Ok(()) => true,
                         Err(mpsc::TrySendError::Full(_)) => {
-                            tracing::warn!("network input {name}: an app reads its relay too slowly, disconnected");
+                            tracing::warn!("entrée réseau {name} : une appli lit son relais trop lentement, déconnectée");
                             false
                         }
                         Err(mpsc::TrySendError::Disconnected(_)) => false,

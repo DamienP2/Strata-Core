@@ -14,9 +14,9 @@
 //! plugin qui lit une source sans entrée déclarée est relié par son nœud, `p:<plugin>`.
 //!
 //! L'état d'un nœud et d'un lien : `active`, `standby` (en veille, ou une sortie SDI qui envoie du
-//! noir), `warming` (elle démarre, ou la sortie garde son ancienne source jusqu'à la première
-//! image de la nouvelle), `fault`, `off` (coupée, ou une destination non reliée) ; avec `cause`, une
-//! cause courte.
+//! noir, ou une destination allumée non reliée), `warming` (elle démarre, ou la sortie garde son
+//! ancienne source jusqu'à la première image de la nouvelle), `fault`, `off` (coupée) ; avec
+//! `cause`, une cause courte.
 //!
 //! Relier est immédiat : la destination (ou l'entrée) change tout de suite, la source en veille
 //! démarre et la sortie bascule à sa première image. `previous` permet de l'annuler (le renvoyer
@@ -96,19 +96,20 @@ pub struct DestRun {
 }
 
 /// L'état d'une destination. `black` : non reliée, elle envoie du noir (une sortie SDI, une
-/// épinglée).
+/// épinglée). Coupée d'abord (son interrupteur), puis en défaut ; allumée sans rien à envoyer : en
+/// veille.
 pub fn dest_state(d: &Dest, black: bool, run: &DestRun) -> (St, String) {
-    if !d.plugin.is_empty() && d.source.is_empty() && !run.sending {
-        return (St::Standby, "attend le plugin".into());
-    }
-    if d.plugin.is_empty() && d.source.is_empty() {
-        return if black { (St::Standby, "noir".into()) } else { (St::Off, "non reliée".into()) };
-    }
     if !d.enabled {
         return (St::Off, "coupée".into());
     }
     if let Some(e) = &run.error {
         return (St::Fault, short(e));
+    }
+    if !d.plugin.is_empty() && d.source.is_empty() && !run.sending {
+        return (St::Standby, "attend le plugin".into());
+    }
+    if d.plugin.is_empty() && d.source.is_empty() && (black || !run.live) {
+        return (St::Standby, if black { "noir" } else { "non reliée" }.into());
     }
     if run.pending.is_some() {
         return (St::Warming, "préchauffe".into());
@@ -207,7 +208,8 @@ pub struct PluginInfo {
     pub id: String,
     pub name: String,
     pub icon: String,
-    pub running: bool,
+    /// Son service, celui que montrent la Bibliothèque et la Vue d'ensemble.
+    pub service: crate::apps::Service,
     /// Ses canaux de sortie (id, nom, plusieurs sorties) ; `None` : il n'a pas de `[outputs]`.
     pub channels: Option<Vec<(String, String, bool)>>,
     /// Les types de destinations qu'il alimente lui-même (`[outputs]` : vide, tous) ; `audio` : du
@@ -269,7 +271,7 @@ pub fn build(w: &World) -> Value {
     }
     let mut plug_st: HashMap<String, St> = HashMap::new();
     for p in &w.plugins {
-        let st = if p.running { St::Active } else { St::Off };
+        let (st, cause) = plugin_state(p.service);
         plug_st.insert(p.id.clone(), st);
         let inputs: Vec<Value> = w
             .inputs
@@ -308,7 +310,7 @@ pub fn build(w: &World) -> Value {
         }
         nodes.push(json!({
             "id": format!("p:{}", p.id), "type": "plugin", "plugin": p.id, "label": p.name, "icon": p.icon,
-            "state": st, "cause": if p.running { "" } else { "arrêté" }, "inputs": inputs, "outputs": outputs,
+            "state": st, "cause": cause, "inputs": inputs, "outputs": outputs,
         }));
     }
     for d in &w.dests {
@@ -340,7 +342,7 @@ pub fn build(w: &World) -> Value {
         let from = port_of_key(&i.source, &w.sources, &w.plugins);
         let from_st = src_st.get(&from).copied().unwrap_or(St::Fault);
         let to_st = plug_st.get(p).copied().unwrap_or(St::Off);
-        let state = if to_st == St::Off { St::Standby } else { link_state(St::Active, from_st) };
+        let state = if to_st == St::Off { St::Standby } else { link_state(to_st, from_st) };
         links.push(json!({ "from": from, "to": format!("i:{p}/{}", i.id), "kind": "input", "state": state }));
     }
     // Les plugins qui lisent une source sans qu'une de leurs entrées la nomme (Multiview, Probe).
@@ -354,27 +356,41 @@ pub fn build(w: &World) -> Value {
         if from.starts_with(&format!("o:{p}/")) {
             continue;
         }
-        let state = link_state(St::Active, src_st.get(&from).copied().unwrap_or(St::Active));
+        let to_st = plug_st.get(p.as_str()).copied().unwrap_or(St::Off);
+        let state = if to_st == St::Off { St::Standby } else { link_state(to_st, src_st.get(&from).copied().unwrap_or(St::Active)) };
         links.push(json!({ "from": from, "to": format!("p:{p}"), "kind": "reader", "state": state }));
     }
     json!({ "nodes": nodes, "links": links })
 }
 
+/// L'état d'un plugin dans le graphe : son service (`apps::service`), comme dans la Bibliothèque.
+pub fn plugin_state(sv: crate::apps::Service) -> (St, &'static str) {
+    use crate::apps::Service;
+    match sv {
+        Service::Running => (St::Active, ""),
+        Service::Starting => (St::Warming, "démarre"),
+        Service::Restarting => (St::Fault, "arrêté de lui-même, relance"),
+        Service::Silent => (St::Fault, "ne répond pas"),
+        Service::Inactive => (St::Off, "désactivé"),
+    }
+}
+
 // ---------- Ce qui est lu sur le serveur ----------
 
-fn plugins_of(s: &AppState) -> Vec<PluginInfo> {
+/// Les plugins, avec leur service (`services`, par id ; absent : désactivé).
+fn plugins_of(s: &AppState, services: &HashMap<String, crate::apps::Service>) -> Vec<PluginInfo> {
     s.apps
         .all()
         .iter()
         .map(|a| {
             let id = a.manifest.id.clone();
-            let running = a.active && (a.manifest.run.is_none() || s.supervisor.running().contains(&id));
+            let service = services.get(&id).copied().unwrap_or_default();
             let channels = a.manifest.outputs.as_ref().map(|_| match crate::dests::channels_of(s, &id, std::time::Duration::from_secs(10)) {
                 crate::dests::PluginChannels::Listed(l) => l.into_iter().map(|c| (c.id, c.name, c.many)).collect(),
                 _ => Vec::new(),
             });
             let (kinds, audio) = a.manifest.outputs.as_ref().map_or((Vec::new(), false), |o| (o.kinds.clone(), o.audio));
-            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), running, channels, kinds, audio }
+            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, kinds, audio }
         })
         .collect()
 }
@@ -392,7 +408,7 @@ fn preview_for(src: &Source, d: Option<&Decision>, run: &str, mxl: bool, enc: &d
     }
 }
 
-fn world(s: &AppState, who: &Who) -> World {
+fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Service>) -> World {
     let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
     let streams = crate::streams::StreamsConfig::load(&s.data_dir);
     let sources: Vec<Source> = crate::sources::recent(s).iter().cloned().collect();
@@ -403,7 +419,7 @@ fn world(s: &AppState, who: &Who) -> World {
     let enc = |x: &str| {
         x.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()
     };
-    let mut w = World { pins: super::dest_pins(&s.data_dir), plugins: plugins_of(s), ..World::default() };
+    let mut w = World { pins: super::dest_pins(&s.data_dir), plugins: plugins_of(s, services), ..World::default() };
     for src in &sources {
         let run = crate::manage::run_state(s, src).0;
         w.runs.insert(src.key.clone(), run);
@@ -473,8 +489,15 @@ fn world(s: &AppState, who: &Who) -> World {
 async fn get_graph(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let who = Who::of(&s, &me);
+    // Le service de chaque plugin : le même que dans la Bibliothèque (son port essayé).
+    let list = s.apps.all();
+    let services: HashMap<String, crate::apps::Service> =
+        futures_util::future::join_all(list.iter().map(|a| async { (a.manifest.id.clone(), crate::apps::service_of(&s, a).await) }))
+            .await
+            .into_iter()
+            .collect();
     let s2 = s.clone();
-    blocking(move || Json(build(&world(&s2, &who)))).await
+    blocking(move || Json(build(&world(&s2, &who, &services)))).await
 }
 
 // ---------- Relier, couper ----------
@@ -491,7 +514,7 @@ struct LinkBody {
 /// D'où vient maintenant ce qui arrive à ce port (`""` : rien).
 fn current_from(s: &AppState, who: &Who, to: &str) -> Result<String, (StatusCode, String)> {
     let sources: Vec<Source> = crate::sources::recent(s).iter().cloned().collect();
-    let plugins = plugins_of(s);
+    let plugins = plugins_of(s, &HashMap::new());
     if let Some(id) = to.strip_prefix("d:") {
         let all = crate::dests::all(s);
         let d = all.iter().find(|d| d.id == id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
@@ -594,7 +617,7 @@ async fn post_link(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b
     let s2 = s.clone();
     let (to, from) = (b.to.clone(), b.from.clone());
     let previous = blocking(move || link(&s2, &who, &b)).await??;
-    tracing::info!("routing: {from:?} → {to} (was {previous:?}, set by {})", me.username);
+    tracing::info!("routage : {from:?} → {to} (avant {previous:?}, par {})", me.username);
     Ok(Json(json!({ "ok": true, "previous": { "to": to, "from": previous } })))
 }
 
@@ -642,7 +665,7 @@ async fn put_pin(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b):
     let node = b.node.clone();
     let on = b.keep_active;
     let was = blocking(move || pin(&s2, &b, &user)).await??;
-    tracing::info!("routing: {node} {} (set by {})", if on { "pinned" } else { "unpinned" }, me.username);
+    tracing::info!("routage : {node} {} (par {})", if on { "épinglé" } else { "désépinglé" }, me.username);
     Ok(Json(json!({ "ok": true, "previous": { "node": node, "keepActive": was } })))
 }
 
@@ -709,11 +732,11 @@ mod tests {
                 PluginInfo {
                     id: "graphics".into(),
                     name: "Graphics".into(),
-                    running: true,
+                    service: crate::apps::Service::Running,
                     channels: Some(vec![("pgm".into(), "PGM".into(), false)]),
                     ..Default::default()
                 },
-                PluginInfo { id: "multiview".into(), name: "Multiview".into(), running: true, channels: None, ..Default::default() },
+                PluginInfo { id: "multiview".into(), name: "Multiview".into(), service: crate::apps::Service::Running, channels: None, ..Default::default() },
             ],
             inputs: vec![(
                 "graphics".into(),
@@ -781,7 +804,7 @@ mod tests {
         let gfx = node("p:graphics");
         assert_eq!((gfx["inputs"][0]["port"].as_str(), gfx["outputs"][0]["port"].as_str()), (Some("i:graphics/cam"), Some("o:graphics/ch:pgm")));
         assert_eq!((node("d:sdi:c0/1")["state"].as_str(), node("d:sdi:c0/1")["cause"].as_str()), (Some("standby"), Some("noir")));
-        assert_eq!((node("d:fb")["state"].as_str(), node("d:fb")["kind"].as_str()), (Some("off"), Some("ip")));
+        assert_eq!((node("d:fb")["state"].as_str(), node("d:fb")["kind"].as_str()), (Some("standby"), Some("ip")));
         assert_eq!(node("d:ndi:mv")["state"], "warming");
     }
 
@@ -885,6 +908,8 @@ mod tests {
         let err = DestRun { error: Some("cannot open the card: busy".into()), ..Default::default() };
         assert_eq!(dest_state(&d, false, &err), (St::Fault, "cannot open the card".into()));
         assert_eq!(dest_state(&dest("p", "ndi", "air", "", ""), false, &DestRun::default()).1, "attend le plugin");
+        // Allumée, rien à envoyer : en veille, jamais « arrêtée ».
+        assert_eq!(dest_state(&dest("fb", "stream", "", "", ""), false, &DestRun::default()), (St::Standby, "non reliée".into()));
         assert_eq!(link_state(St::Off, St::Active), St::Off);
         assert_eq!(link_state(St::Active, St::Standby), St::Warming);
         assert_eq!(link_state(St::Active, St::Fault), St::Fault);
@@ -892,5 +917,59 @@ mod tests {
         assert_eq!(key_of("o:mv/src:mxl/abc"), Some("mxl/abc"));
         assert_eq!(key_of("s:pattern/bars"), Some("pattern/bars"));
         assert_eq!(key_of("o:mv/ch:pgm"), None);
+    }
+
+    #[test]
+    fn a_switched_off_output_is_off_whatever_it_holds() {
+        let off = |mut d: Dest, black: bool, run: DestRun| {
+            d.enabled = false;
+            dest_state(&d, black, &run)
+        };
+        let sending = DestRun { sending: true, ..Default::default() };
+        let coupee = (St::Off, "coupée".to_string());
+        // 2110 tenue par un plugin, épinglée (du noir) ; NDI tenue par un plugin ; SDI qui ne fait que
+        // sortir (du noir) ; IP reliée.
+        assert_eq!(off(dest("2110:pgm", "2110", "air", "pgm", ""), true, sending.clone()), coupee);
+        assert_eq!(off(dest("ndi:prog", "ndi", "air", "pgm", ""), false, DestRun::default()), coupee);
+        assert_eq!(off(dest("sdi:c0/4", "sdi", "", "", ""), true, sending.clone()), coupee);
+        assert_eq!(off(dest("yt", "stream", "", "", "pattern/bars"), false, sending.clone()), coupee);
+        // Allumées : chacune son état vrai.
+        assert_eq!(dest_state(&dest("sdi:c0/4", "sdi", "", "", ""), true, &sending), (St::Standby, "noir".into()));
+        assert_eq!(dest_state(&dest("sdi:c0/7", "sdi", "", "", ""), false, &DestRun::default()), (St::Standby, "non reliée".into()));
+        assert_eq!(dest_state(&dest("2110:pgm", "2110", "", "", ""), true, &sending), (St::Standby, "noir".into()));
+        assert_eq!(dest_state(&dest("ndi:prog", "ndi", "air", "pgm", ""), false, &DestRun::default()), (St::Standby, "attend le plugin".into()));
+        // Le noir qui ne part pas : en défaut, avec sa cause.
+        let broken = DestRun { sending: true, error: Some("cannot open the card: busy".into()), ..Default::default() };
+        assert_eq!(dest_state(&dest("sdi:c0/4", "sdi", "", "", ""), true, &broken), (St::Fault, "cannot open the card".into()));
+        // Une appli qui écrit le flux d'une sortie non reliée : son image part.
+        let live = DestRun { sending: true, live: true, ..Default::default() };
+        assert_eq!(dest_state(&dest("sdi:c0/8", "sdi", "", "", ""), false, &live), (St::Active, String::new()));
+        assert_eq!(dest_state(&dest("ndi:prog", "ndi", "air", "pgm", ""), false, &live), (St::Active, String::new()));
+        assert_eq!(dest_state(&dest("yt", "stream", "", "", "pattern/bars"), false, &live), (St::Active, String::new()));
+    }
+
+    #[test]
+    fn a_plugin_has_the_state_the_library_shows() {
+        use crate::apps::{service, Service};
+        use crate::supervisor::RunState;
+        // Lancé à part du Core, son port ne répond pas : « Ne répond pas », pas « en marche ».
+        assert_eq!(service(true, false, false, RunState::Stopped), Service::Silent);
+        assert_eq!(service(true, true, false, RunState::Stopped), Service::Running);
+        assert_eq!(service(true, false, true, RunState::Starting), Service::Starting);
+        assert_eq!(service(true, false, true, RunState::Crashed), Service::Restarting);
+        assert_eq!(service(true, false, true, RunState::Running), Service::Silent);
+        assert_eq!(service(false, true, true, RunState::Running), Service::Inactive);
+        let mut w = world();
+        w.plugins[0].service = Service::Silent;
+        let g = build(&w);
+        let gfx = find(&g, "nodes", |n| n["id"] == "p:graphics");
+        assert_eq!((gfx["state"].as_str(), gfx["cause"].as_str()), (Some("fault"), Some("ne répond pas")));
+        // Ce qu'il envoie, ce qu'il reçoit : en défaut avec lui.
+        assert_eq!(find(&g, "links", |l| l["to"] == "d:2110:pgm")["state"], "fault");
+        assert_eq!(find(&g, "links", |l| l["to"] == "i:graphics/cam")["state"], "fault");
+        w.plugins[0].service = Service::Inactive;
+        let g = build(&w);
+        assert_eq!(find(&g, "nodes", |n| n["id"] == "p:graphics")["state"], "off");
+        assert_eq!(find(&g, "links", |l| l["to"] == "i:graphics/cam")["state"], "standby");
     }
 }

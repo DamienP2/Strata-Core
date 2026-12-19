@@ -284,7 +284,7 @@ impl Engine {
             if run.contains_key(&w.gen.id) {
                 continue;
             }
-            tracing::info!("test pattern {} started", w.gen.name);
+            tracing::info!("mire {} lancée", w.gen.name);
             let status = Arc::new(Mutex::new(GenStatus::default()));
             let stop = Arc::new(AtomicBool::new(false));
             let thread = {
@@ -601,7 +601,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
     })
     .await?
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    tracing::info!("test patterns changed by {}", me.username);
+    tracing::info!("mires changées par {}", me.username);
     Ok(Json(v))
 }
 

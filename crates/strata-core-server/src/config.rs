@@ -118,7 +118,7 @@ impl ServerConfig {
         let c = ServerConfig::default();
         if !path.exists() {
             if let Err(e) = c.save(data_dir) {
-                tracing::warn!("cannot write {}: {e}", path.display());
+                tracing::warn!("impossible d'écrire {} : {e}", path.display());
             }
         }
         c

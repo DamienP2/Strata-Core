@@ -248,7 +248,7 @@ async fn declare(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
         let _ = s.stations.remove(&old.id);
     }
     let (st, secret) = s.stations.declare(b.name.as_deref().unwrap_or(""), b.rooms.unwrap_or_default()).map_err(bad)?;
-    tracing::info!("station {} declared by {}", st.name, me.username);
+    tracing::info!("poste {} déclaré par {}", st.name, me.username);
     let mut res = Json(s.stations.view(&st)).into_response();
     res.headers_mut().insert(header::SET_COOKIE, station_cookie(&s, &headers, &secret));
     Ok(res)
@@ -264,7 +264,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     require(me.admin)?;
     let here = s.stations.of(&headers).is_some_and(|st| st.id == id);
     s.stations.remove(&id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    tracing::info!("station {id} removed by {}", me.username);
+    tracing::info!("poste {id} retiré par {}", me.username);
     let mut res = StatusCode::NO_CONTENT.into_response();
     if here {
         res.headers_mut().insert(header::SET_COOKIE, station_cookie(&s, &headers, ""));

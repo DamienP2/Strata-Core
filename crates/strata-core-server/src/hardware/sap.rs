@@ -263,7 +263,7 @@ pub fn apply(s: &crate::state::Shared) {
         let (stop, state, ifaces) = (stop.clone(), s.clone(), want.ifaces.clone());
         threads.push(std::thread::Builder::new().name("sap-announce".into()).spawn(move || announce_loop(&state, &ifaces, &stop)).expect("thread"));
     }
-    tracing::info!("SAP: listening on {}", want.ifaces.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", "));
+    tracing::info!("SAP : écoute sur {}", want.ifaces.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", "));
     *run = Some(Run { want, stop, threads });
 }
 

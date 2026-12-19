@@ -198,7 +198,7 @@ impl Cluster {
             let pk8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).expect("a server key");
             let _ = std::fs::create_dir_all(data_dir);
             if let Err(e) = strata_core::files::write_atomic(&key_path, pk8.as_ref(), true) {
-                tracing::warn!("cannot keep the server key: {e}");
+                tracing::warn!("impossible de garder la clé du serveur : {e}");
             }
             Ed25519KeyPair::from_pkcs8(pk8.as_ref()).expect("a server key")
         });
@@ -523,7 +523,7 @@ pub fn start(s: &Shared) {
                         .filter_map(|g| Some((g["id"].as_str()?.to_string(), g["name"].as_str()?.to_string())))
                         .collect();
                     if s.groups.mirror(groups) {
-                        tracing::info!("groups of the master copied");
+                        tracing::info!("groupes du maître copiés");
                     }
                     // Le MOS des autres serveurs ; le maître, joint par l'adresse où on l'a rattaché.
                     let master_host = s.cluster.master().map(|m| host_of(&m.url)).unwrap_or_default();
@@ -551,7 +551,7 @@ pub fn start(s: &Shared) {
                 }
                 Ok(Ok((410, _))) => {
                     // Le maître ne nous connaît plus : détaché de là-bas.
-                    tracing::warn!("detached by the master");
+                    tracing::warn!("détaché par le maître");
                     forget_master(&s);
                 }
                 Ok(Ok((code, v))) => {
@@ -622,7 +622,7 @@ async fn invite(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRes
     let mut inv = s.cluster.invites.lock().unwrap_or_else(|e| e.into_inner());
     inv.retain(|(_, t)| t.elapsed() < INVITE_TTL);
     inv.push((code.clone(), Instant::now()));
-    tracing::info!("invitation made by {}", me.username);
+    tracing::info!("invitation faite par {}", me.username);
     Ok(Json(json!({"code": code, "expiresAt": now_ms() + INVITE_TTL.as_millis() as i64})))
 }
 
@@ -673,7 +673,7 @@ async fn enrol(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAdd
             return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
         }
     }
-    tracing::info!("{} ({}) joined this cockpit", member.name, member.url);
+    tracing::info!("{} ({}) a rejoint ce cockpit", member.name, member.url);
     let cfg = s.config.load();
     let ca = (cfg.https.mode == crate::config::HttpsMode::Strata).then(|| s.tls.ca_pem()).flatten();
     let answer = json!({"id": s.cluster.id, "name": cfg.name, "key": s.cluster.public_key(), "ca": ca}).to_string();
@@ -749,7 +749,7 @@ async fn leave(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Resp
     match s.cluster.check_member("POST", "/api/cluster/leave", &headers, &body) {
         Ok(m) => {
             drop_member(&s, &m.id);
-            tracing::info!("{} left this cockpit", m.name);
+            tracing::info!("{} a quitté ce cockpit", m.name);
             s.cluster.signed(StatusCode::OK, json!({"ok": true}))
         }
         Err((code, e)) => s.cluster.signed(code, json!(e)),
@@ -760,7 +760,7 @@ async fn leave(State(s): State<Shared>, headers: HeaderMap, body: Bytes) -> Resp
 async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let m = drop_member(&s, &id).ok_or_else(|| bad("no such server"))?;
-    tracing::info!("{} detached by {}", m.name, me.username);
+    tracing::info!("{} détaché par {}", m.name, me.username);
     Ok(Json(json!({"ok": true})))
 }
 
@@ -836,7 +836,7 @@ async fn join(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("joined the cockpit of {} ({}) by {}", m.name, m.url, me.username);
+    tracing::info!("cockpit de {} ({}) rejoint par {}", m.name, m.url, me.username);
     Ok(Json(json!({"ok": true, "master": {"name": m.name, "url": m.url}})))
 }
 
@@ -847,7 +847,7 @@ async fn detach(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRes
     let s2 = s.clone();
     let told = blocking(move || call_master(&s2.cluster, &m, "/api/cluster/leave", &json!({})).is_ok()).await?;
     forget_master(&s);
-    tracing::info!("detached from its master by {}", me.username);
+    tracing::info!("détaché de son maître par {}", me.username);
     Ok(Json(json!({"ok": true, "told": told})))
 }
 
@@ -952,7 +952,7 @@ struct CallbackQuery {
 /// Côté membre : le maître revient avec le jeton ; la session s'ouvre ici.
 async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<CallbackQuery>) -> Response {
     let fail = |why: &str| {
-        tracing::warn!("sign-in through the master refused: {why}");
+        tracing::warn!("connexion par le maître refusée : {why}");
         (StatusCode::FORBIDDEN, format!("sign-in through the master refused: {why}")).into_response()
     };
     let Some(m) = s.cluster.master() else { return fail("not a member") };
@@ -1002,7 +1002,7 @@ async fn callback(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<C
         Err(e) if e == "disabled" => return fail("this account is disabled on this server"),
         Err(e) => return fail(&e),
     };
-    tracing::info!("{} signed in through {}", user.username, m.name);
+    tracing::info!("{} connecté par {}", user.username, m.name);
     crate::audit::sign(&s, Some(&user), "", "", "Signed in", &m.name);
     let token = s.auth.open_session(&user.id);
     let cfg = s.config.load();

@@ -427,7 +427,7 @@ impl Auth {
             return;
         }
         if let Err(e) = strata_core::files::write_json(&self.sessions_path, &list.map, true) {
-            tracing::warn!("cannot save the sessions: {e}");
+            tracing::warn!("impossible d'enregistrer les sessions : {e}");
             return;
         }
         list.saved = Instant::now();
@@ -656,7 +656,7 @@ async fn login(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAdd
         return Err((StatusCode::UNAUTHORIZED, "wrong user name or password".into()));
     };
     s.auth.logins.succeeded(ip, &name);
-    tracing::info!("{} signed in from {ip}", user.username);
+    tracing::info!("{} connecté depuis {ip}", user.username);
     crate::audit::sign(&s, Some(&user), "", &ip.to_string(), "Signed in", "");
     Ok(signed_in(&s, &user, &headers))
 }
@@ -705,7 +705,7 @@ async fn setup(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAdd
         auth.add(NewUser { username: b.username, display_name: b.display_name, admin: true, password: Some(b.password) }).map_err(bad)
     })
     .await??;
-    tracing::info!("admin account {} created", user.username);
+    tracing::info!("compte administrateur {} créé", user.username);
     Ok(signed_in(&s, &user, &headers))
 }
 

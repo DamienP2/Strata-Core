@@ -172,7 +172,7 @@ async fn member_settings(
         let msg = v["error"].as_str().unwrap_or("the server refused these settings").to_string();
         return Err((StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY), msg));
     }
-    tracing::info!("{app} on {id}: its own settings changed by {}", me.username);
+    tracing::info!("{app} sur {id} : ses propres réglages changés par {}", me.username);
     Ok(Json(v))
 }
 

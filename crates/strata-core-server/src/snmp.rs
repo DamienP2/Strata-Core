@@ -530,7 +530,7 @@ pub fn send_trap(s: &AppState, level: &str, key: &str, text: &str) -> bool {
     if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
         for t in set.traps.iter().filter_map(|t| trap_addr(t)) {
             if let Err(e) = sock.send_to(&bytes, t) {
-                tracing::warn!("SNMP trap to {t}: {e}");
+                tracing::warn!("trap SNMP vers {t} : {e}");
             }
         }
     }
@@ -570,13 +570,13 @@ pub async fn apply(s: &Shared) {
         Ok(sock) => sock,
         Err(e) => {
             let why = format!("cannot listen on UDP port {}: {e}", set.port);
-            tracing::warn!("SNMP: {why}");
+            tracing::warn!("SNMP : {why}");
             *s.snmp.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
             return;
         }
     };
     let addr = sock.local_addr().unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], set.port)));
-    tracing::info!("SNMP agent on UDP {addr}");
+    tracing::info!("agent SNMP sur UDP {addr}");
     let weak: Weak<AppState> = Arc::downgrade(s);
     let task = tokio::spawn(async move {
         let mut buf = vec![0u8; 4096];
@@ -626,7 +626,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut b
     strata_core::files::write_json(&SnmpSettings::path(&s.data_dir), &b, true).map_err(|e| bad(format!("cannot save the SNMP settings: {e}")))?;
     *s.snmp_settings.lock().unwrap_or_else(|e| e.into_inner()) = b.clone();
     apply(&s).await;
-    tracing::info!("SNMP settings changed by {}", me.username);
+    tracing::info!("réglages SNMP changés par {}", me.username);
     let error = s.snmp.error.lock().unwrap_or_else(|e| e.into_inner()).clone();
     Ok(Json(json!({ "settings": b.masked(), "listening": s.snmp.listening(), "error": error })))
 }

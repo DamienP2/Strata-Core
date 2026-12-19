@@ -151,10 +151,10 @@ pub async fn serve(bind: Option<SocketAddr>, data_dir: PathBuf, web_dir: Option<
     }
     let bind = bind.or(s.config.load().bind).unwrap_or(DEFAULT_BIND.parse()?);
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    tracing::info!("Strata Core {} on http://{bind} (data: {})", strata_core::VERSION, data_dir.display());
+    tracing::info!("Strata Core {} sur http://{bind} (données : {})", strata_core::VERSION, data_dir.display());
     if s.auth.needs_setup() {
         tracing::warn!(
-            "no user yet: open http://localhost:{}/ on this machine to create the administrator account, or run `strata-core user add admin`",
+            "aucun utilisateur : ouvrir http://localhost:{}/ sur cette machine pour créer le compte administrateur, ou lancer `strata-core user add admin`",
             bind.port()
         );
     }
@@ -192,7 +192,7 @@ fn boot_guard(data_dir: &std::path::Path) {
     let _ = strata_core::files::write_atomic(&path, quick.to_string().as_bytes(), false);
     if quick > 3 {
         SAFE_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
-        tracing::error!("the Core stopped {} times in a row at start: safe mode, MXL and MTL are not loaded", quick - 1);
+        tracing::error!("le Core s'est arrêté {} fois de suite au démarrage : mode sans échec, MXL et MTL ne sont pas chargés", quick - 1);
     }
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -257,13 +257,13 @@ fn open_mxl_domain() -> Result<strata_mxl::Mxl, String> {
     let domain = strata_mxl::domain();
     let prepared = strata_mxl::prepare_domain(&domain);
     if let Err(e) = &prepared {
-        tracing::warn!("MXL: {e}; the flows keep the history already set for this domain");
+        tracing::warn!("MXL : {e} ; les flux gardent l'historique déjà réglé pour ce domaine");
     }
     let mxl = strata_mxl::Mxl::open()?;
     if prepared.is_ok_and(|p| p.changed) {
         mxl.collect();
         tracing::info!(
-            "MXL: flow history set to {} ms in {}/options.json; the flows left without a writer were removed",
+            "MXL : historique des flux réglé à {} ms dans {}/options.json ; les flux laissés sans écrivain sont retirés",
             mxl.history_ns() / 1_000_000,
             domain.display()
         );
@@ -271,14 +271,14 @@ fn open_mxl_domain() -> Result<strata_mxl::Mxl, String> {
     let ms = mxl.history_ns() / 1_000_000;
     if ms < strata_mxl::HISTORY_MS {
         tracing::warn!(
-            "MXL: the flows of {} keep {ms} ms only; the outputs at 25 and 30 pictures a second need {} ms to stay fluid",
+            "MXL : les flux de {} ne gardent que {ms} ms ; les sorties à 25 et 30 images par seconde en demandent {} pour rester fluides",
             domain.display(),
             strata_mxl::HISTORY_MS
         );
     }
     if let Some((total, free)) = space_of(&domain) {
         if let Some(w) = shm_warning(total, free, mxl.history_ns()) {
-            tracing::warn!("MXL: {} ({}): {w}", domain.display(), "shared memory");
+            tracing::warn!("MXL : {} ({}) : {w}", domain.display(), "shared memory");
         }
     }
     Ok(mxl)
@@ -332,8 +332,8 @@ async fn open_mxl(s: &Shared) {
         Err(e) => Err(e),
     };
     match &r {
-        Ok(m) => tracing::info!("MXL {} on {} ({})", m.version, m.domain().display(), m.library.display()),
-        Err(e) => tracing::info!("no MXL ({e}): the inputs are shared with strata-share"),
+        Ok(m) => tracing::info!("MXL {} sur {} ({})", m.version, m.domain().display(), m.library.display()),
+        Err(e) => tracing::info!("pas de MXL ({e}) : les entrées sont partagées par strata-share"),
     }
     let r = r.map(std::sync::Arc::new);
     // La mémoire du Core verrouillée (les fils de cadence n'attendent pas une page partie sur le
@@ -348,13 +348,13 @@ async fn open_mxl(s: &Shared) {
     };
     match &mtl {
         Ok(p) => {
-            tracing::info!("MTL loaded ({})", p.display());
+            tracing::info!("MTL chargé ({})", p.display());
             // Le greffon JPEG XS (ST 2110-22), s'il est posé avec MTL : inscrit avant son ouverture.
             if let Some(plugin) = strata_mtl::register_plugins(p, &s.data_dir) {
-                tracing::info!("JPEG XS plugin: {}", plugin.display());
+                tracing::info!("module JPEG XS : {}", plugin.display());
             }
         }
-        Err(e) => tracing::info!("no MTL ({e}): the ST 2110 flows are only set, not received or sent by the Core"),
+        Err(e) => tracing::info!("pas de MTL ({e}) : les flux ST 2110 sont seulement réglés, ni reçus ni envoyés par le Core"),
     }
     let _ = s.mtl.set(mtl);
     s.captures.set_mxl(r.as_ref().ok().cloned());
@@ -465,7 +465,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     clean_stop();
     s.auth.flush_sessions();
     let ending = if s.restart_asked() { Ending::Restart } else { Ending::Stop };
-    tracing::info!("{}", if ending == Ending::Restart { "stopped, restarting" } else { "stopped" });
+    tracing::info!("{}", if ending == Ending::Restart { "arrêté, redémarrage" } else { "arrêté" });
     Ok(ending)
 }
 
@@ -473,7 +473,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
 async fn step(name: &str, f: impl std::future::Future<Output = ()> + Send + 'static) {
     if let Err(e) = tokio::spawn(f).await {
         if e.is_panic() {
-            tracing::error!("the {name} keeper task panicked: {e}");
+            tracing::error!("la tâche de garde {name} a paniqué : {e}");
         }
     }
 }

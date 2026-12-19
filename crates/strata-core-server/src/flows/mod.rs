@@ -96,7 +96,7 @@ fn migrate_in(dir: &Path, hw: &HardwareConfig) {
     } else {
         let p = Pins { pins: first_pins(hw), receivers_pinned: false };
         if !p.pins.is_empty() {
-            tracing::info!("flows: {} unlinked ST 2110 senders pinned (they keep sending black)", p.pins.len());
+            tracing::info!("flux : {} senders ST 2110 non reliés épinglés (ils gardent le noir)", p.pins.len());
         }
         p
     };
@@ -104,17 +104,17 @@ fn migrate_in(dir: &Path, hw: &HardwareConfig) {
         let receivers = first_receivers(hw);
         for key in &receivers {
             if let Err(e) = crate::sources::meta::update(dir, key, |m| m.keep_active = true) {
-                tracing::warn!("flows: cannot pin {key}: {e}");
+                tracing::warn!("flux : impossible d'épingler {key} : {e}");
                 return;
             }
         }
         if !receivers.is_empty() {
-            tracing::info!("flows: {} ST 2110 receivers pinned (they keep being received)", receivers.len());
+            tracing::info!("flux : {} receivers ST 2110 épinglés (ils restent reçus)", receivers.len());
         }
         pins.receivers_pinned = true;
     }
     if let Err(e) = strata_core::files::write_json(&path, &pins, false) {
-        tracing::warn!("flows: cannot save the pins: {e}");
+        tracing::warn!("flux : impossible d'enregistrer les épingles : {e}");
     }
 }
 

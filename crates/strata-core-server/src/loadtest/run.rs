@@ -171,7 +171,7 @@ pub fn start(s: &Shared, mode: &str, force: bool) -> Result<(), (StatusCode, Str
     }
     STOP.store(false, Ordering::SeqCst);
     let s2 = s.clone();
-    tracing::info!("{mode} test started");
+    tracing::info!("essai {mode} lancé");
     let mode = mode.to_string();
     std::thread::Builder::new()
         .name("tests".into())
@@ -224,15 +224,15 @@ fn finish(s: &Shared, mode: &str, secs: u64, mut res: Results, r: Result<(), Str
             }
             past.outcome = if past.delta.is_some_and(|d| d.abs() >= GAP) { "gap" } else { "ok" }.into();
             if let Err(e) = strata_core::files::write_json(&dir.join(RESULTS), &res, false) {
-                tracing::warn!("cannot save the test results: {e}");
+                tracing::warn!("impossible d'enregistrer les résultats de l'essai : {e}");
             }
         }
         Err(e) if STOP.load(Ordering::SeqCst) => {
             past.outcome = "stopped".into();
-            tracing::info!("test stopped: {e}");
+            tracing::info!("essai arrêté : {e}");
         }
         Err(e) => {
-            tracing::warn!("test failed: {e}");
+            tracing::warn!("essai échoué : {e}");
             past.outcome = "failed".into();
             past.error = Some(e);
         }
@@ -484,7 +484,7 @@ impl Ctx<'_> {
             match mxl_copy(&mxl, self.secs) {
                 Ok(c) => self.res.machine.mxl_cores = Some(round(c, 1000.0)),
                 Err(e) if e == "stopped" => return Err(e),
-                Err(e) => tracing::info!("test: MXL copy not measured: {e}"),
+                Err(e) => tracing::info!("essai : copie MXL non mesurée : {e}"),
             }
         }
         Ok(())
@@ -766,7 +766,7 @@ impl Ctx<'_> {
         *PLUGIN.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let (done, load) = answered;
         if let Err(e) = done {
-            tracing::info!("test of {} · {unit}: {e}", a.manifest.id);
+            tracing::info!("essai de {} · {unit} : {e}", a.manifest.id);
             return Ok(Measure::none());
         }
         let per = |now: f64, before: f64| ((now - before) / count as f64).max(0.0);

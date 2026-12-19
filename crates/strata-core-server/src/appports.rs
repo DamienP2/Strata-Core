@@ -72,14 +72,14 @@ pub async fn reconcile(s: &Shared) {
         match tokio::net::TcpListener::bind(SocketAddr::new(ip, port)).await {
             Ok(l) => {
                 let handle = tokio::spawn(crate::tls::accept(l, router.clone(), certs.clone(), Some(id.clone())));
-                tracing::info!("app {id} reachable by IP address on port {port}{}", if secure { " (HTTPS)" } else { "" });
+                tracing::info!("appli {id} joignable par adresse IP sur le port {port}{}", if secure { " (HTTPS)" } else { "" });
                 s.app_ports.errors.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                 s.app_ports.open.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Open { port, secure, handle });
             }
             Err(e) => {
                 let why = format!("cannot listen on port {port}: {e}");
                 if s.app_ports.errors.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), why.clone()).as_deref() != Some(why.as_str()) {
-                    tracing::warn!("app {id}: {why}");
+                    tracing::warn!("appli {id} : {why}");
                 }
             }
         }

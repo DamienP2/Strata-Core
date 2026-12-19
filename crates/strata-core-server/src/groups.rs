@@ -223,7 +223,7 @@ async fn create(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
     crate::api::blocking(move || crate::appconf::close_to_new_group(&s2, &id)).await?;
     crate::access::changed(&s);
     s.revs.bump("apps");
-    tracing::info!("group {} created by {}", g.name, me.username);
+    tracing::info!("groupe {} créé par {}", g.name, me.username);
     Ok(Json(group_json(&g, 0)))
 }
 
@@ -273,7 +273,7 @@ async fn members(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("group {}: members changed by {}", g.name, me.username);
+    tracing::info!("groupe {} : membres changés par {}", g.name, me.username);
     crate::access::changed(&s);
     Ok(Json(group_json(&g, count)))
 }
@@ -293,7 +293,7 @@ async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
     })
     .await?
     .map_err(bad)?;
-    tracing::info!("group {id} deleted by {}", me.username);
+    tracing::info!("groupe {id} supprimé par {}", me.username);
     crate::access::changed(&s);
     Ok(StatusCode::NO_CONTENT)
 }

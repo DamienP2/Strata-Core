@@ -338,7 +338,7 @@ impl StreamsConfig {
             c
         });
         if let Err(e) = &c {
-            tracing::error!("network streams settings unreadable, nothing changed: {e}");
+            tracing::error!("réglages des flux réseau illisibles, rien n'est changé : {e}");
         }
         // Gardé sous le tampon lu avant (un fichier réécrit entre-temps sera relu).
         CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(path, (stamp, c.clone()));

@@ -284,14 +284,14 @@ impl Engine {
         let stopped = take_stale(&mut self.inputs.lock().unwrap_or_else(|e| e.into_inner()), &wanted_in, |c| &c.id);
         let stopped_out = take_stale(&mut self.outputs.lock().unwrap_or_else(|e| e.into_inner()), &wanted_out, |c| &c.id);
         for r in stopped {
-            tracing::info!("network input {} stopped", r.key.0.name);
+            tracing::info!("entrée réseau {} arrêtée", r.key.0.name);
             let id = r.key.0.id.clone();
             r.halt();
             // Après l'arrêt du fil : il ne peut plus remettre son état.
             self.in_status.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         }
         for r in stopped_out {
-            tracing::info!("network output {} stopped", r.key.0.name);
+            tracing::info!("sortie réseau {} arrêtée", r.key.0.name);
             let id = r.key.0.id.clone();
             r.halt();
             self.out_status.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
@@ -306,7 +306,7 @@ impl Engine {
                 let stop = Arc::new(AtomicBool::new(false));
                 let status = self.in_status.clone();
                 let (c, s) = (w.0.clone(), stop.clone());
-                tracing::info!("network input {} ({})", c.name, super::redacted(&c.url));
+                tracing::info!("entrée réseau {} ({})", c.name, super::redacted(&c.url));
                 let thread = std::thread::Builder::new().name(format!("in-{}", c.id)).spawn(move || run_input(&c, &env, &s, &status)).ok();
                 run.insert(w.0.id.clone(), Running { key: w, stop, thread });
             }
@@ -321,7 +321,7 @@ impl Engine {
                 let stop = Arc::new(AtomicBool::new(false));
                 let status = self.out_status.clone();
                 let (c, s) = (w.0.clone(), stop.clone());
-                tracing::info!("network output {} ({})", c.name, super::redacted(&c.url));
+                tracing::info!("sortie réseau {} ({})", c.name, super::redacted(&c.url));
                 let thread = std::thread::Builder::new().name(format!("out-{}", c.id)).spawn(move || run_output(&c, &env, &s, &status)).ok();
                 run.insert(w.0.id.clone(), Running { key: w, stop, thread });
             }
@@ -813,7 +813,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         match super::fanout::Fanout::start(c.relay_port, &c.name) {
             Ok(f) => Some(f),
             Err(e) => {
-                tracing::warn!("network input {}: no relay of the original stream ({e})", c.name);
+                tracing::warn!("entrée réseau {} : pas de relais du flux d'origine ({e})", c.name);
                 None
             }
         }
@@ -822,7 +822,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     };
     // Son aperçu, servi de même (seulement avec le relais : il se recopie à côté de lui).
     let proxy_fanout = match (&fanout, c.proxy_port) {
-        (Some(_), p) if p != 0 => super::fanout::Fanout::start(p, &c.name).map_err(|e| tracing::warn!("network input {}: no preview relay ({e})", c.name)).ok(),
+        (Some(_), p) if p != 0 => {
+            super::fanout::Fanout::start(p, &c.name).map_err(|e| tracing::warn!("entrée réseau {} : pas de relais d'aperçu ({e})", c.name)).ok()
+        }
         _ => None,
     };
     let relayed = {
@@ -897,7 +899,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             match super::hls::variants(&c.url) {
                 Ok(list) => super::hls::pick(&list, &c.opts.hls_variant),
                 Err(e) => {
-                    tracing::info!("network input {}: cannot read the HLS playlist ({e}): first variant", c.name);
+                    tracing::info!("entrée réseau {} : impossible de lire la playlist HLS ({e}) : première variante", c.name);
                     None
                 }
             }
@@ -1300,7 +1302,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     };
                     if let Some(want) = video.and_then(source_video).map(|w| c.limits.apply(w)) {
                         if want != v {
-                            tracing::info!("network input {}: the source is {}, written as such", c.name, format_name(&want));
+                            tracing::info!("entrée réseau {} : la source est en {}, écrite telle quelle", c.name, format_name(&want));
                             v = want;
                             reformat = true;
                             break;
@@ -1319,7 +1321,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     };
                     if pick != ts_program {
                         tracing::info!(
-                            "network input {}: several programmes, programme {} read (its picture and its sound)",
+                            "entrée réseau {} : plusieurs programmes, programme {} lu (son image et son son)",
                             c.name,
                             pick.map_or("-".into(), |p| p.to_string())
                         );
@@ -1333,7 +1335,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // aussi regardée de nouveau de temps en temps (un son ajouté en cours de route).
                 let look_again = frames > 0 && begun.elapsed() > Duration::from_secs(60) && healed.is_none_or(|t| t.elapsed() >= heal_every);
                 if !audio && (log.has_audio(ts_program) || look_again) {
-                    tracing::info!("network input {}: looking for the sound of the source again", c.name);
+                    tracing::info!("entrée réseau {} : recherche du son de la source", c.name);
                     if look_again {
                         if healed.is_some() {
                             heal_every = (heal_every * 2).min(Duration::from_secs(600));
@@ -1369,9 +1371,9 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     }
                     if (mute || split) && healed.is_none_or(|t| t.elapsed() >= heal_every) {
                         if mute {
-                            tracing::warn!("network input {}: no sound from the decoder for 10 s although the source has some: read again", c.name);
+                            tracing::warn!("entrée réseau {} : pas de son du décodeur depuis 10 s alors que la source en a : relue", c.name);
                         } else {
-                            tracing::warn!("network input {}: sound and picture {:.1} s apart in the decoder: read again", c.name, drift as f64 / 1000.0);
+                            tracing::warn!("entrée réseau {} : son et image à {:.1} s d'écart dans le décodeur : relue", c.name, drift as f64 / 1000.0);
                         }
                         if healed.is_some() {
                             heal_every = (heal_every * 2).min(Duration::from_secs(600));
@@ -1383,7 +1385,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 }
                 // Son GPU ne décode plus (son rôle a changé) : la lecture repart sur un autre.
                 if lease.as_ref().is_some_and(|l| l.stale()) {
-                    tracing::info!("network input {}: its GPU no longer decodes, read again", c.name);
+                    tracing::info!("entrée réseau {} : son GPU ne décode plus, relue", c.name);
                     restart = true;
                     break;
                 }
@@ -1391,7 +1393,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     l.detail(video_codec(&log.streams).as_deref(), Some(&format_name(&v)), None);
                 }
                 if log.epg && !want_epg {
-                    tracing::info!("network input {}: EPG (EIT) found, read too", c.name);
+                    tracing::info!("entrée réseau {} : EPG (EIT) trouvé, lu aussi", c.name);
                     want_epg = true;
                     remember_epg(&formats, &c.id);
                     restart = true;
@@ -1402,7 +1404,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // (jusqu'à plusieurs secondes, pour de bon). On relance la lecture : elle repart
                 // calée. Une coupure d'une ou deux secondes plutôt qu'un décalage permanent.
                 if log.discontinuities > 0 && frames > 0 && resynced.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
-                    tracing::warn!("network input {}: timestamp jump in the source, read again to keep sound and picture together", c.name);
+                    tracing::warn!("entrée réseau {} : saut d'horodatage dans la source, relue pour garder son et image ensemble", c.name);
                     resynced = Some(Instant::now());
                     restart = true;
                     break;
@@ -1415,12 +1417,12 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 if dry > dry_said {
                     dry_said = dry;
                     tracing::warn!(
-                        "network input {}: the segments of the source came later than its reserve holds (the network, or the broadcaster): the picture waits",
+                        "entrée réseau {} : les segments de la source arrivent plus tard que sa réserve ne tient (le réseau, ou le diffuseur) : l'image attend",
                         c.name
                     );
                     let again = dry_at.replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
                     if again && rereserved.is_none_or(|t| t.elapsed() >= Duration::from_secs(300)) {
-                        tracing::warn!("network input {}: its reserve keeps running empty: read again from further behind the live", c.name);
+                        tracing::warn!("entrée réseau {} : sa réserve se vide sans cesse : relue plus loin derrière le direct", c.name);
                         rereserved = Some(Instant::now());
                         restart = true;
                         break;
@@ -1486,7 +1488,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 // Dit dans l'état (sinon l'entrée resterait « en attente », sans image ni erreur),
                 // puis repris en noir d'attente.
                 Err(e) => {
-                    tracing::warn!("network input {}: {e}", c.name);
+                    tracing::warn!("entrée réseau {} : {e}", c.name);
                     set(&|s| {
                         set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
                         s.error = Some(format!("MXL refuses the format of this source ({e})"));
@@ -1503,7 +1505,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // Une source sans son : relancée sans sortie audio (du silence à la place).
         // Le GPU ne décode pas ce flux (pilote, codec) : décodé par le processeur.
         if hw.is_some() && (errors.contains("Hardware device setup failed") || errors.contains("Device creation failed") || errors.contains("hwaccel")) {
-            tracing::info!("network input {}: GPU decoding unavailable, decoding on the CPU", c.name);
+            tracing::info!("entrée réseau {} : décodage GPU indisponible, décodage sur le processeur", c.name);
             gpu_ok = false;
             if let Some(l) = &lease {
                 l.fallback();
@@ -1517,7 +1519,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
             && ts_program.is_some()
             && (errors.contains("matches no streams") || errors.contains("Error opening output") || errors.contains("Invalid argument"))
         {
-            tracing::info!("network input {}: programme {} no longer in the source, the first one read", c.name, ts_program.unwrap_or(0));
+            tracing::info!("entrée réseau {} : programme {} absent de la source, le premier est lu", c.name, ts_program.unwrap_or(0));
             ts_program = None;
             remember_program(&formats, &c.id, None);
             audio = true;
@@ -1526,7 +1528,7 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
         // Pas de son dans la source (ou pas encore vu) : la lecture repart sans, et le reprend
         // dès que la source en montre un (voir plus haut).
         if audio && (errors.contains("does not contain any stream") || errors.contains("matches no streams")) {
-            tracing::info!("network input {}: no sound in the source for now", c.name);
+            tracing::info!("entrée réseau {} : pas de son dans la source pour l'instant", c.name);
             audio = false;
             continue;
         }
@@ -1808,7 +1810,7 @@ fn join_hub(c: &OutputCfg, env: &Env, tx: TsSender) -> Arc<Hub> {
     if let Some(h) = hubs.iter().find(|h| h.key == key && h.alive.load(Ordering::Relaxed)) {
         h.subs.lock().unwrap_or_else(|e| e.into_inner()).push((c.id.clone(), tx));
         tracing::info!(
-            "network output {}: shares the encoder of {}",
+            "sortie réseau {} : partage l'encodeur de {}",
             c.name,
             h.subs.lock().unwrap_or_else(|e| e.into_inner()).first().map(|s| s.0.clone()).unwrap_or_default()
         );
@@ -1936,7 +1938,7 @@ fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
             Err(e) => {
                 // Le GPU n'encode pas (pilote, session refusée) : x264 en `auto`.
                 if c.encoder == "auto" && encoder != "x264" && started.elapsed() < Duration::from_secs(5) {
-                    tracing::warn!("network output {}: {encoder} failed ({e}), using x264", c.name);
+                    tracing::warn!("sortie réseau {} : {encoder} en échec ({e}), x264", c.name);
                     if let Some(l) = &lease {
                         l.fallback();
                     }
@@ -2050,7 +2052,7 @@ fn feed_encoder(
             }
             // Son GPU n'encode plus (son rôle a changé) : l'encodeur repart sur un autre.
             if lease.is_some_and(|l| l.stale()) {
-                tracing::info!("network output {}: its GPU no longer encodes, started again", c.name);
+                tracing::info!("sortie réseau {} : son GPU n'encode plus, relancée", c.name);
                 break;
             }
             if env.mxl.is_active(vid) {

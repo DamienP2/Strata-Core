@@ -97,7 +97,7 @@ fn keep(data_dir: &Path, id: &str, v: Option<Speed>) {
         None => m.remove(id),
     };
     if let Err(e) = strata_core::files::write_json(&path_of(data_dir), &m, true) {
-        tracing::warn!("storage speed: {e}");
+        tracing::warn!("débit du stockage : {e}");
     }
 }
 
@@ -336,7 +336,7 @@ async fn api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id):
         return Err((StatusCode::NOT_FOUND, "no such storage server".into()));
     }
     let speed = run(&s, &id).await.map_err(bad)?;
-    tracing::info!("{} tests the speed of the storage server {id}: {} MB/s written, {} MB/s read", me.username, speed.write, speed.read);
+    tracing::info!("{} mesure le débit du serveur de stockage {id} : {} Mo/s en écriture, {} Mo/s en lecture", me.username, speed.write, speed.read);
     Ok(Json(json!(speed)))
 }
 

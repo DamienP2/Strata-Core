@@ -294,7 +294,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
         match cmd.spawn() {
             Err(e) => {
                 let why = format!("cannot start {}: {e}", l.program.display());
-                tracing::warn!("{id}: {why}");
+                tracing::warn!("{id} : {why}");
                 w.line("core", &why);
                 w.set(RunState::Crashed, None);
                 w.status.lock().unwrap_or_else(|e| e.into_inner()).exit = Some(why);
@@ -303,7 +303,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 let pid = child.id();
                 w.set(RunState::Starting, pid);
                 w.line("core", &format!("started (pid {})", pid.unwrap_or(0)));
-                tracing::info!("{id} started (pid {})", pid.unwrap_or(0));
+                tracing::info!("{id} lancé (pid {})", pid.unwrap_or(0));
                 if let Some(out) = child.stdout.take() {
                     tokio::spawn(pipe(id.clone(), w.clone(), out, "out"));
                 }
@@ -330,7 +330,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                         sweep(&mark, Duration::from_secs(2)).await;
                     }
                     w.line("core", "stopped");
-                    tracing::info!("{id} stopped");
+                    tracing::info!("{id} arrêté");
                     w.set(RunState::Stopped, None);
                     return;
                 };
@@ -361,7 +361,7 @@ async fn keep(id: String, w: Arc<Watch>, l: Launch, mut stop: watch::Receiver<bo
                 };
                 let version = l.env.iter().find(|(k, _)| k == "STRATA_APP_VERSION").map(|(_, v)| v.clone()).unwrap_or_default();
                 crate::health::app_crash(&id, &version, &how, started.elapsed().as_secs() as i64, tail);
-                let msg = format!("exited ({how}); restarting in {} s", delay.as_secs());
+                let msg = format!("arrêté ({how}) ; relancé dans {} s", delay.as_secs());
                 tracing::warn!("{id} {msg}");
                 w.line("core", &msg);
                 w.set(RunState::Crashed, None);
@@ -489,7 +489,7 @@ pub async fn reap_orphans(data_dir: &std::path::Path) {
     let prefix = format!("STRATA_APP_DATA={}/", data_dir.join("app-data").display());
     let n = sweep(&prefix, Duration::from_secs(3)).await;
     if n > 0 {
-        tracing::warn!("{n} app process(es) left by the previous run stopped");
+        tracing::warn!("{n} processus d'applis laissés par le lancement précédent arrêtés");
     }
 }
 
@@ -566,7 +566,7 @@ mod tests {
         until(|| s.status("crash").restarts >= 1).await;
         let st = s.status("crash");
         assert_eq!(st.exit.as_deref(), Some("code 3"));
-        assert!(s.log("crash").iter().any(|l| l.text.starts_with("exited (code 3)")));
+        assert!(s.log("crash").iter().any(|l| l.text.starts_with("arrêté (code 3)")));
         s.stop("crash").await;
         assert_eq!(s.status("crash").state, RunState::Stopped);
     }

@@ -243,7 +243,7 @@ fn reload(touched: &[String]) -> Result<(), String> {
     for n in touched {
         // Une interface absente (retirée, passée en DPDK) n'empêche pas les autres.
         if let Some(e) = super::clock::run_for("networkctl", &["reconfigure", n], Duration::from_secs(20)) {
-            tracing::warn!("networkctl reconfigure {n}: {e}");
+            tracing::warn!("networkctl reconfigure {n} : {e}");
         }
     }
     Ok(())
@@ -311,7 +311,7 @@ pub fn revert() -> Result<(), String> {
     }
     let r = reload(&touched);
     save(&Outcome { ok: r.is_ok(), error: r.as_ref().err().cloned(), revert_at: None, reverted: true });
-    tracing::warn!("network settings reverted ({})", touched.join(", "));
+    tracing::warn!("réglages réseau annulés ({})", touched.join(", "));
     r
 }
 

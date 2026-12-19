@@ -83,9 +83,15 @@ pub struct Checked {
 }
 
 impl Checked {
-    /// Combien de mises à jour attendent.
+    /// Combien de mises à jour du Core et des plugins attendent.
     pub fn count(&self) -> usize {
         usize::from(self.core.as_ref().is_some_and(|c| c.newer)) + self.apps.values().filter(|a| a.newer).count()
+    }
+
+    /// Tout ce qui est à mettre à jour : le Core, les plugins, et le système (`system`, 1 si le
+    /// pilote NVIDIA ou le noyau attendent) ; le seul compte que montrent les pages.
+    pub fn total(&self, system: usize) -> usize {
+        self.count() + system
     }
 }
 
@@ -207,7 +213,7 @@ pub fn check(s: &Shared) -> Checked {
     }
     let checked = Checked { at: Some(unix_now()), core: Some(core), apps: out };
     *s.updates.checked.lock().unwrap_or_else(|e| e.into_inner()) = checked.clone();
-    tracing::info!("updates checked: {} available", checked.count());
+    tracing::info!("mises à jour cherchées : {} disponible(s)", checked.count());
     checked
 }
 
@@ -316,11 +322,11 @@ pub fn replace_binary(exe: &Path, archive: &Path, expected: Option<&Version>) ->
     let _ = std::fs::write(pending_path(exe), "0");
     // Les bibliothèques livrées avec lui (MXL, MTL), à côté : `<bin>/../lib`.
     match put_libs(archive, &dir.join("../lib")) {
-        Ok(n) if n > 0 => tracing::info!("{n} library files put in {}", dir.join("../lib").display()),
+        Ok(n) if n > 0 => tracing::info!("{n} fichiers de bibliothèques posés dans {}", dir.join("../lib").display()),
         Ok(_) => {}
-        Err(e) => tracing::warn!("libraries of the new Core not put in place: {e}"),
+        Err(e) => tracing::warn!("bibliothèques du nouveau Core non mises en place : {e}"),
     }
-    tracing::info!("Core {version} put in place of {} (previous kept)", strata_core::VERSION);
+    tracing::info!("Core {version} mis à la place de {} (le précédent gardé)", strata_core::VERSION);
     Ok(version)
 }
 
@@ -423,7 +429,7 @@ pub fn start_core(s: &Shared) -> Result<Job, String> {
                 restart_soon(&s);
             }
             Err(e) => {
-                tracing::warn!("Core update failed: {e}");
+                tracing::warn!("mise à jour du Core échouée : {e}");
                 s.updates.set_job(|j| {
                     j.error = Some(e);
                     j.finish(Step::Failed);
@@ -510,6 +516,7 @@ fn live(s: &Shared) -> Checked {
 fn state(s: &Shared) -> Value {
     let cfg = s.config.load();
     let checked = live(s);
+    let system = crate::sysupdate::badge();
     json!({
         "core": {
             "version": strata_core::VERSION,
@@ -518,9 +525,10 @@ fn state(s: &Shared) -> Value {
             "key": !s.installer.core_key().is_empty(),
         },
         "daily": cfg.updates.daily,
-        "count": checked.count(),
+        // Tout ce qui est à mettre à jour : le Core, les plugins et le système.
+        "count": checked.total(system),
         // Le pilote NVIDIA et le noyau (Réglages › Mises à jour › Système) : 1 si quelque chose attend.
-        "system": crate::sysupdate::badge(),
+        "system": system,
         // Les fichiers du système de cette version (posés en root après une mise à jour).
         "systemFiles": crate::sysfiles::view(),
         "checked": checked,
@@ -590,7 +598,7 @@ async fn settings(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
 async fn update_core(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<(StatusCode, Json<Value>)> {
     require(me.admin)?;
     start_core(&s).map_err(bad)?;
-    tracing::info!("Core update asked by {}", me.username);
+    tracing::info!("mise à jour du Core demandée par {}", me.username);
     Ok((StatusCode::ACCEPTED, Json(state(&s))))
 }
 
@@ -639,7 +647,7 @@ async fn upload_core(State(s): State<Shared>, CurrentUser(me): CurrentUser, mut 
                     j.version = Some(v.to_string());
                     j.finish(Step::Done);
                 });
-                tracing::info!("Core {v} installed from an archive by {who}");
+                tracing::info!("Core {v} installé depuis une archive par {who}");
                 restart_soon(&s2);
             }
             Err(e) => s2.updates.set_job(|j| {
@@ -662,6 +670,22 @@ async fn core_key(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
     require(me.admin)?;
     s.installer.set_core_key(&b.key).map_err(crate::api::internal)?;
     crate::catalog::forget();
-    tracing::info!("key of the Core's repository changed by {}", me.username);
+    tracing::info!("clé du dépôt du Core changée par {}", me.username);
     Ok(Json(state(&s)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_count_for_the_core_the_plugins_and_the_system() {
+        let mut c = Checked { core: Some(CoreCheck { newer: true, ..Default::default() }), ..Default::default() };
+        c.apps.insert("air".into(), AppCheck { newer: true, ..Default::default() });
+        c.apps.insert("livecut".into(), AppCheck::default());
+        assert_eq!(c.count(), 2);
+        assert_eq!(c.total(1), 3, "the Core, Air and the system");
+        assert_eq!(Checked::default().total(1), 1);
+        assert_eq!(Checked::default().total(0), 0);
+    }
 }

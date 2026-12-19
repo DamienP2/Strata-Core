@@ -199,7 +199,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id
         if id == ST2110 {
             s2.revs.need_core_restart(ST2110, b.on && !s2.st2110_at_boot);
         }
-        tracing::info!("feature {id} {} by {}", if b.on { "on" } else { "off" }, me.username);
+        tracing::info!("fonction {id} {} par {}", if b.on { "activée" } else { "désactivée" }, me.username);
         Ok::<_, (axum::http::StatusCode, String)>(view(&s2))
     })
     .await??;
@@ -231,7 +231,7 @@ async fn add_license(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlP
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
         strata_core::files::write_atomic(&p, &body, true).map_err(|e| bad(e.to_string()))?;
-        tracing::info!("license for {id} added by {}", me.username);
+        tracing::info!("licence de {id} ajoutée par {}", me.username);
         Ok(Json(view(&s2)))
     })
     .await?
@@ -245,7 +245,7 @@ async fn remove_license(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
     let s2 = s.clone();
     blocking(move || {
         let _ = std::fs::remove_file(license_path(&s2.data_dir, &id));
-        tracing::info!("license for {id} removed by {}", me.username);
+        tracing::info!("licence de {id} retirée par {}", me.username);
         Json(view(&s2))
     })
     .await

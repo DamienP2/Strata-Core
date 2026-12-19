@@ -108,7 +108,7 @@ fn feeder() {
                 Ok(s) => shm = Some(s),
                 Err(e) => {
                     if !warned {
-                        tracing::warn!("PTP of MTL: cannot give the time to chrony ({e})");
+                        tracing::warn!("PTP de MTL : impossible de donner l'heure à chrony ({e})");
                         warned = true;
                     }
                     continue;

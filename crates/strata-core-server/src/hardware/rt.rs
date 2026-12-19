@@ -41,7 +41,7 @@ pub fn realtime(priority: i32) -> bool {
     super::st2110io::set_thread_nice(super::st2110io::MEDIA_NICE);
     if !SAID.swap(true, Ordering::Relaxed) {
         tracing::warn!(
-            "media threads: real-time priority not permitted (CAP_SYS_NICE and LimitRTPRIO missing, or STRATA_NO_REALTIME set); running at nice {}",
+            "fils média : priorité temps réel non permise (CAP_SYS_NICE et LimitRTPRIO absents, ou STRATA_NO_REALTIME réglé) ; nice {}",
             super::st2110io::MEDIA_NICE
         );
     }
@@ -116,15 +116,15 @@ pub fn lock_memory() {
     // SAFETY : `lim` est rempli par getrlimit.
     let unlimited = unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut lim) } == 0 && lim.rlim_cur == libc::RLIM_INFINITY;
     if !unlimited {
-        tracing::info!("memory not locked: the locked-memory limit is set (LimitMEMLOCK=infinity in the service lifts it)");
+        tracing::info!("mémoire non verrouillée : la limite de mémoire verrouillée est réglée (LimitMEMLOCK=infinity dans le service la lève)");
         return;
     }
     // SAFETY : appel système sans argument à tenir.
     if unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE | libc::MCL_ONFAULT) } == 0 {
         LOCKED.store(true, Ordering::Relaxed);
-        tracing::info!("memory locked (mlockall, on fault): the media threads no longer wait for swapped pages");
+        tracing::info!("mémoire verrouillée (mlockall, on fault) : les fils média n'attendent plus de pages en swap");
     } else {
-        tracing::info!("memory not locked: {}", std::io::Error::last_os_error());
+        tracing::info!("mémoire non verrouillée : {}", std::io::Error::last_os_error());
     }
 }
 

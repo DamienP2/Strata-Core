@@ -50,7 +50,7 @@ pub fn write_settings(data_dir: &Path, s: &NdiSettings, interface: &str) -> bool
     }
     // D'un coup : une appli qui charge NDI à ce moment ne lit jamais un fichier à moitié écrit.
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| strata_core::files::write_atomic(&file, text.as_bytes(), false)) {
-        tracing::warn!("cannot write the NDI settings ({}): {e}", file.display());
+        tracing::warn!("impossible d'écrire les réglages NDI ({}) : {e}", file.display());
         return false;
     }
     true
@@ -252,7 +252,7 @@ fn load() -> Result<Lib, String> {
                 version,
                 _lib: lib,
             };
-            tracing::info!(path, "NDI library loaded");
+            tracing::info!(path, "bibliothèque NDI chargée");
             return Ok(l);
         }
     }
