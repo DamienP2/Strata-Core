@@ -13,12 +13,12 @@ import { Bento, Tile } from '../Bento';
 import { TagInput } from '../TagInput';
 import { InputsCard, OutputsCard, Preview, sdiCounts, type InputStatus, type OutputStatus } from './Inputs';
 import { DestUse, useDestsPoll, type SourceChoice } from './Dest';
+import { askFlow } from '../flowAsk';
 import { Band, Bands, Lane, LaneAddr } from '../FlowBand';
 import { Plugins } from '../FlowCard';
 import { usePoll } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
-import { printedOf } from './decklink';
 import { CheckList, type Check } from './Clock';
 import { featureOn, useFeatures } from '../Features';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
@@ -117,7 +117,7 @@ function linkOf(fmt?: string | null): string {
 
 /** Un connecteur en bandeau : son image, son état, qui s'en sert, son rôle (donné par son signal)
  *  et son format. */
-function PortBand({ d, i, k, printed, ins, outs, sources, onSel }: { d: DetectedCard; i: number; k: { function: Fn; off?: boolean }; printed: number | null; ins?: InputStatus[]; outs?: OutputStatus[]; sources: SourceChoice[]; onSel: () => void }) {
+function PortBand({ d, i, k, ins, outs, sources, onSel }: { d: DetectedCard; i: number; k: { function: Fn; off?: boolean }; ins?: InputStatus[]; outs?: OutputStatus[]; sources: SourceChoice[]; onSel: () => void }) {
   const enc = encodeURIComponent;
   const n = i + 1;
   const input = k.function === 'input';
@@ -152,7 +152,7 @@ function PortBand({ d, i, k, printed, ins, outs, sources, onSel }: { d: Detected
       dest={input ? undefined : `sdi:${d.id}/${n}`}
       pic={pic}
       name={`SDI ${n}`}
-      from={printed !== null && printed !== n ? t('n° {n}', { n: printed }) : undefined}
+      from={d.modelName}
       tone={tone}
       state={state}
       use={input ? <Plugins list={readers} none="—" /> : <DestUse id={`sdi:${d.id}/${n}`} sources={sources} />}
@@ -171,6 +171,10 @@ function PortBand({ d, i, k, printed, ins, outs, sources, onSel }: { d: Detected
         </Lane>
       }
       onOpen={onSel}
+      onEdit={() => {
+        onSel();
+        askFlow(input ? { filter: 'sdi', side: 'in', id: `${d.id}/${n}` } : { filter: 'sdi', side: 'out', id: `sdi:${d.id}/${n}` });
+      }}
     />
   );
 }
@@ -286,9 +290,11 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
       </section>
       <Bands>
         {c.connectors.map((k, i) => (
-          <PortBand key={i} d={d} i={i} k={k} printed={printedOf(d.modelName, order, i + 1)} ins={ins?.inputs} outs={outs?.outputs} sources={outs?.sources ?? []} onSel={() => setSel(i)} />
+          <PortBand key={i} d={d} i={i} k={k} ins={ins?.inputs} outs={outs?.outputs} sources={outs?.sources ?? []} onSel={() => setSel(i)} />
         ))}
       </Bands>
+      <InputsCard cfg={draft} bare />
+      <OutputsCard cfg={draft} bare />
     </>
   );
 }
@@ -830,7 +836,7 @@ function PortLoadTile({ p, cap, span = 1 }: { p: Capacity['ports'][number]; cap:
   return (
     <Tile
       icon={<Gauge size={15} />}
-      title={cap.redundant ? (p.n === 1 ? t('Port 1 · red') : t('Port 2 · blue')) : t('Port {n}', { n: p.n })}
+      title={t('Port {n}', { n: p.n === 2 ? 'B' : 'A' })}
       span={span}
       right={p.up === false ? <State tone="bad">{t('Down')}</State> : <span className="st-mono st-muted">{p.iface}</span>}
     >
@@ -904,8 +910,8 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
   return (
     <Tile icon={<Waves size={15} />} title={t('Media ports')} span={span}>
       <div className="core-fields">
-        <Field label={redundant ? t('Port 1 · red') : t('Port {n}', { n: 1 })}>{port(r.media1)}</Field>
-        <Field label={redundant ? t('Port 2 · blue') : t('Port {n}', { n: 2 })}>{port(r.media2)}</Field>
+        <Field label={t('Port {n}', { n: 'A' })}>{port(r.media1)}</Field>
+        <Field label={t('Port {n}', { n: 'B' })}>{port(r.media2)}</Field>
       </div>
       <Field label={t('Use of the two ports')} group changed={mk(['network', 'mediaMode'], (v) => (v === 'separate' ? t('Two separate ports') : t('SMPTE 2022-7 (red + blue)')))}>
         <Segmented<'redundant' | 'separate'>

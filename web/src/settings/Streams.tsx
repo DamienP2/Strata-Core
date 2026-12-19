@@ -5,7 +5,7 @@
 // qui alimente une destination (un plugin, à qui elle est alors réservée, ou une source) se choisit
 // dans sa fenêtre.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpFromLine, Cast, ExternalLink, Globe, MonitorPlay, Plus, Settings2 } from 'lucide-react';
+import { ArrowUpFromLine, Cast, Copy, ExternalLink, Globe, MonitorPlay, Plus, Settings2 } from 'lucide-react';
 import { Dropdown, Field, FieldGrid, Modal, NumberField, PageHead, Segmented, SubTabs, Switch, t, toast, type FieldChange } from '@strata/ui';
 import { CopyValue, NewFlowModal, Num, Row, Sep } from './NewFlow';
 import { useHardware } from './hardware/common';
@@ -657,32 +657,28 @@ export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations';
           }}
         />
       )}
-      {openOut && !editOut && (
+      {openOut && (
         <OutModal
+          key={openOut.id}
           o={openOut}
+          base={(server?.outputs as Output[] | undefined)?.find((y) => y.id === openOut.id)}
           on={onOf(openOut)}
           busy={openOut.id in pending}
-          sources={data.sources.filter((x) => x.output !== openOut.id)}
           onToggle={(on) => void toggle(openOut.id, on)}
-          onSaved={() => void res.reload().catch(() => {})}
+          onSave={(v) => void save((cur) => ({ ...cur, outputs: cur.outputs.map((y) => (y.id === v.id ? v : y)) }))}
           onClose={() => setOpened(null)}
-          onEdit={() => setEditOut(openOut)}
           onDelete={() => remove('outputs', openOut.id)}
         />
       )}
       {editOut && (
         <OutputEditor
           value={editOut}
-          base={editOut.id ? (server?.outputs as Output[] | undefined)?.find((y) => y.id === editOut.id) : undefined}
           busy={saving}
           onClose={() => setEditOut(null)}
           onSave={async (v) => {
             const ok = await save((cur) => {
               const outputs = [...cur.outputs];
-              const item = { ...v, id: v.id || slug(v.name, idsOf(cur)) };
-              const k = editOut.id ? outputs.findIndex((y) => y.id === editOut.id) : -1;
-              if (k < 0) outputs.push(item);
-              else outputs[k] = item;
+              outputs.push({ ...v, id: slug(v.name, idsOf(cur)) });
               return { ...cur, outputs };
             });
             if (ok) setEditOut(null);
@@ -789,11 +785,7 @@ function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { x: Inpu
       }
       limits="stream"
       valid={!!d.url.trim()}
-      actions={
-        <button type="button" className="st-btn ghost" onClick={onDuplicate}>
-          {t('Duplicate')}
-        </button>
-      }
+      more={[{ label: t('Duplicate'), icon: <Copy size={14} />, onClick: onDuplicate }]}
       onSave={() => onSave(d)}
       onDelete={onDelete}
       onClose={onClose}
@@ -853,9 +845,10 @@ function OutBand({ o, dirty, fresh, gone, on, busy, sources, onToggle, onOpen, o
   );
 }
 
-function OutModal({ o, on, busy, sources, onToggle, onSaved, onClose, onEdit, onDelete }: { o: Output; on: boolean; busy: boolean; sources: StreamsView['sources']; onToggle: (on: boolean) => void; onSaved: () => void; onClose: () => void; onEdit: () => void; onDelete: () => void }) {
+function OutModal({ o, base, on, busy, onToggle, onSave, onClose, onDelete }: { o: Output; base?: Output; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onSave: (v: Output) => void; onClose: () => void; onDelete: () => void }) {
   const v = outView(o, on);
   const st = v.st;
+  const [d, setD] = useState<Output>(o);
   return (
     <BandModal
       name={o.name}
@@ -866,39 +859,41 @@ function OutModal({ o, on, busy, sources, onToggle, onSaved, onClose, onEdit, on
       media={v.pic}
       onClose={onClose}
       onDelete={onDelete}
-      actions={
-        <button type="button" className="st-btn primary" onClick={onEdit}>
-          {t('Edit')}
-        </button>
+      onSave={() => onSave(d)}
+      valid={outValid(d)}
+      below={
+        <>
+          {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
+          <FluidityLine p={st?.fluidity} />
+          <EssenceTable
+            heads={[t('Address')]}
+            rows={[
+              {
+                key: 'v',
+                name: t('Video'),
+                what: v.video,
+                cells: [
+                  {
+                    tone: v.state.tone,
+                    text: o.servedUrl ? (
+                      <a href={o.servedUrl} target="_blank" rel="noreferrer">
+                        {v.addr} <ExternalLink size={11} />
+                      </a>
+                    ) : (
+                      v.addr
+                    ),
+                  },
+                ],
+              },
+              { key: 'a', name: t('Audio'), what: v.audio, cells: [{ tone: v.state.tone, text: '—' }] },
+            ]}
+          />
+          {v.error && <p className="core-warn core-fm-err">{v.error}</p>}
+        </>
       }
     >
-      <FeedBlock id={o.id} sources={sources} onSaved={onSaved} />
-      {st?.repeats || st?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${st.repeats ?? 0} / ${st.drops ?? 0}`}</FlowLine> : null}
-      <FluidityLine p={st?.fluidity} />
-      <EssenceTable
-        heads={[t('Address')]}
-        rows={[
-          {
-            key: 'v',
-            name: t('Video'),
-            what: v.video,
-            cells: [
-              {
-                tone: v.state.tone,
-                text: o.servedUrl ? (
-                  <a href={o.servedUrl} target="_blank" rel="noreferrer">
-                    {v.addr} <ExternalLink size={11} />
-                  </a>
-                ) : (
-                  v.addr
-                ),
-              },
-            ],
-          },
-          { key: 'a', name: t('Audio'), what: v.audio, cells: [{ tone: v.state.tone, text: '—' }] },
-        ]}
-      />
-      {v.error && <p className="core-warn core-fm-err">{v.error}</p>}
+      <FeedBlock id={o.id} />
+      <OutFields v={d} setV={setD} value={o} base={base} />
     </BandModal>
   );
 }
@@ -1028,95 +1023,107 @@ function HlsVariant({ url, value, onChange, changed }: { url: string; value: str
   );
 }
 
-/** Déclare une destination (nom, protocole, adresse, format) ; ce qui l'alimente se choisit dans sa
- * fenêtre. */
-function OutputEditor({ value, base, busy, onClose, onSave }: { value: Output; base?: Output; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
+/** Une nouvelle sortie IP (nom, protocole, adresse, format) ; sa source se relie dans le Routage. */
+function OutputEditor({ value, busy, onClose, onSave }: { value: Output; busy: boolean; onClose: () => void; onSave: (v: Output) => void }) {
   const [v, setV] = useState<Output>(value);
-  const set = <K extends keyof Output>(k: K, x: Output[K]) => setV((cur) => ({ ...cur, [k]: x }));
-  const ch = windowMarks<Output>(v, base, set);
-  const kind = kindOf(v.url);
-  const valid = v.name.trim() && kind && (SERVED.includes(kind) || v.url.split('://')[1]?.trim());
+  const valid = outValid(v);
   return (
     <Modal
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New flow')}
+      title={t('New output')}
       icon={<ArrowUpFromLine size={16} />}
       wide
       onClose={onClose}
-      onSubmit={() => onSave(v)}
+      onSubmit={() => valid && onSave(v)}
       footer={
         <>
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={busy || !valid}>
-            {t('OK')}
+            {t('Create')}
           </button>
         </>
       }
     >
-      <Field label={t('Name')} changed={ch('name')}>
-        <input value={v.name} placeholder={t('YouTube, CDN…')} onChange={(e) => set('name', e.target.value)} />
-      </Field>
-      <ProtoFields
-        url={v.url}
-        opts={v.opts ?? {}}
-        output
-        kinds={OUT_KINDS}
-        served={value.url === v.url ? value.servedUrl : null}
-        base={base && { url: base.url, opts: base.opts ?? {} }}
-        onUrl={(u) => set('url', u)}
-        onOpts={(o) => set('opts', o)}
-        extra={
-          v.url === 'html5' ? (
-            <FieldGrid two>
-              <Field label={t('Web address')} changed={ch('path')}>
-                <div className="core-path">
-                  <span className="st-mono st-muted">/output/</span>
-                  <input className="st-mono" value={v.path ?? ''} placeholder={value.id || slugOf(v.name) || 'programme'} onChange={(e) => set('path', e.target.value.replace(/[^A-Za-z0-9_\-/]/g, ''))} />
-                </div>
-              </Field>
-              <Field label={t('Background')} group changed={ch('background', (b) => b || t('Transparent'))}>
-                <div className="core-bg">
-                  <Switch checked={!v.background} onChange={(x) => set('background', x ? '' : '#000000')} label={t('Transparent')} />
-                  {!!v.background && <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(v.background) ? v.background : '#000000'} onChange={(e) => set('background', e.target.value)} aria-label={t('Background')} />}
-                </div>
-              </Field>
-            </FieldGrid>
-          ) : (
-            (v.url.startsWith('rtmp') || v.key) && (
-              <Field label={t('Stream key')} changed={ch('key', hidden)}>
-                <input className="st-mono" type="password" autoComplete="off" value={v.key} onFocus={(e) => v.key === MASK && e.target.select()} onChange={(e) => set('key', e.target.value)} />
-              </Field>
-            )
-          )
-        }
-      />
-      <FieldGrid two>
-        <Field label={t('Video sent')} group changed={ch('format', (f) => f || t('As the source'))}>
-          <Dropdown value={v.format} options={[{ value: '', label: t('As the source') }, ...OUT_FORMATS.map((x) => ({ value: x, label: x }))]} onChange={(x) => set('format', x)} />
-        </Field>
-        <Field label={t('Encoder')} group changed={ch('encoder', (e) => (e === 'auto' ? t('Auto (GPU)') : e === 'nvenc' ? 'NVENC' : e === 'vaapi' ? 'VA-API' : String(e)))}>
-          <Segmented<Output['encoder']>
-            value={v.encoder}
-            onChange={(x) => set('encoder', x)}
-            options={[
-              { value: 'auto', label: t('Auto (GPU)') },
-              { value: 'nvenc', label: 'NVENC' },
-              { value: 'vaapi', label: 'VA-API' },
-              { value: 'x264', label: 'x264' },
-            ]}
-          />
-        </Field>
-      </FieldGrid>
-      <FieldGrid two>
-        <Marked changed={ch('videoKbps', (n) => `${n} kb/s`)}>
-          <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
-        </Marked>
-        <Marked changed={ch('audioKbps', (n) => `${n} kb/s`)}>
-          <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
-        </Marked>
-      </FieldGrid>
+      <OutFields v={v} setV={setV} value={value} />
     </Modal>
+  );
+}
+
+const outValid = (v: Output) => {
+  const kind = kindOf(v.url);
+  return !!(v.name.trim() && kind && (SERVED.includes(kind) || v.url.split('://')[1]?.trim()));
+};
+
+/** Les réglages d'une sortie IP : à sa création, et dans sa fenêtre. */
+function OutFields({ v, setV, value, base }: { v: Output; setV: React.Dispatch<React.SetStateAction<Output>>; value: Output; base?: Output }) {
+  const set = <K extends keyof Output>(k: K, x: Output[K]) => setV((cur) => ({ ...cur, [k]: x }));
+  const ch = windowMarks<Output>(v, base, set);
+  return (
+    <>
+        <Field label={t('Name')} changed={ch('name')}>
+          <input value={v.name} placeholder={t('YouTube, CDN…')} onChange={(e) => set('name', e.target.value)} />
+        </Field>
+        <ProtoFields
+          url={v.url}
+          opts={v.opts ?? {}}
+          output
+          kinds={OUT_KINDS}
+          served={value.url === v.url ? value.servedUrl : null}
+          base={base && { url: base.url, opts: base.opts ?? {} }}
+          onUrl={(u) => set('url', u)}
+          onOpts={(o) => set('opts', o)}
+          extra={
+            v.url === 'html5' ? (
+              <FieldGrid two>
+                <Field label={t('Web address')} changed={ch('path')}>
+                  <div className="core-path">
+                    <span className="st-mono st-muted">/output/</span>
+                    <input className="st-mono" value={v.path ?? ''} placeholder={value.id || slugOf(v.name) || 'programme'} onChange={(e) => set('path', e.target.value.replace(/[^A-Za-z0-9_\-/]/g, ''))} />
+                  </div>
+                </Field>
+                <Field label={t('Background')} group changed={ch('background', (b) => b || t('Transparent'))}>
+                  <div className="core-bg">
+                    <Switch checked={!v.background} onChange={(x) => set('background', x ? '' : '#000000')} label={t('Transparent')} />
+                    {!!v.background && <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(v.background) ? v.background : '#000000'} onChange={(e) => set('background', e.target.value)} aria-label={t('Background')} />}
+                  </div>
+                </Field>
+              </FieldGrid>
+            ) : (
+              (v.url.startsWith('rtmp') || v.key) && (
+                <Field label={t('Stream key')} changed={ch('key', hidden)}>
+                  <input className="st-mono" type="password" autoComplete="off" value={v.key} onFocus={(e) => v.key === MASK && e.target.select()} onChange={(e) => set('key', e.target.value)} />
+                </Field>
+              )
+            )
+          }
+        />
+        <FieldGrid two>
+          <Field label={t('Video sent')} group changed={ch('format', (f) => f || t('As the source'))}>
+            <Dropdown value={v.format} options={[{ value: '', label: t('As the source') }, ...OUT_FORMATS.map((x) => ({ value: x, label: x }))]} onChange={(x) => set('format', x)} />
+          </Field>
+          <Field label={t('Encoder')} group changed={ch('encoder', (e) => (e === 'auto' ? t('Auto (GPU)') : e === 'nvenc' ? 'NVENC' : e === 'vaapi' ? 'VA-API' : String(e)))}>
+            <Segmented<Output['encoder']>
+              value={v.encoder}
+              onChange={(x) => set('encoder', x)}
+              options={[
+                { value: 'auto', label: t('Auto (GPU)') },
+                { value: 'nvenc', label: 'NVENC' },
+                { value: 'vaapi', label: 'VA-API' },
+                { value: 'x264', label: 'x264' },
+              ]}
+            />
+          </Field>
+        </FieldGrid>
+        <FieldGrid two>
+          <Marked changed={ch('videoKbps', (n) => `${n} kb/s`)}>
+            <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
+          </Marked>
+          <Marked changed={ch('audioKbps', (n) => `${n} kb/s`)}>
+            <NumberField label={t('Audio bitrate')} value={v.audioKbps} onChange={(x) => set('audioKbps', x)} step={32} min={32} max={512} suffix="kb/s" />
+          </Marked>
+        </FieldGrid>
+    </>
   );
 }
 

@@ -436,7 +436,7 @@ export function OutputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
           const { name, card, st, sw } = view(o);
           return (
             <BandModal name={name} dest={idOf(o)} tone={st.tone} state={st.text} sw={sw} media={outPic(o)} onClose={() => setOpened(null)}>
-              <FeedBlock id={idOf(o)} sources={sources} />
+              <FeedBlock id={idOf(o)} />
               {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
               <FluidityLine p={o.playout?.fluidity} />
               <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: o.format ?? undefined, cells: [{ tone: st.tone, text: [`SDI ${o.connector}`, card].filter(Boolean).join(' · ') }] }]} />

@@ -22,11 +22,3 @@ const DECKLINK: Record<string, DeckLinkLook> = {
 export function decklinkLook(model: string, connectors: number): DeckLinkLook {
   return DECKLINK[model.trim().toLowerCase()] ?? { length: connectors > 2 ? 160 : 120, low: connectors <= 1, fans: connectors > 4 ? 1 : 0, sink: connectors > 1, lanes: 4, silk: model };
 }
-
-/** Le numéro imprimé d'un connecteur (SDI n), quand il diffère. */
-export function printedOf(model: string, order: number[], n: number): number | null {
-  const look = decklinkLook(model, order.length);
-  const i = order.indexOf(n);
-  const p = look.printed && look.printed.length === order.length && i >= 0 ? look.printed[i] : n;
-  return p === n ? null : p;
-}

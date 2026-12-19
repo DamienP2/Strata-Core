@@ -2,6 +2,7 @@
 // permanence et offerte aux applis), son libellé et son logo (repris par les applis), ses limites.
 // Sa fenêtre : SourceWindow.tsx.
 import { useEffect, useState } from 'react';
+import { Cable, Globe, Radio, Rainbow, Tv, Waves } from 'lucide-react';
 import { Switch, confirmDialog, t, toast } from '@strata/ui';
 import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
@@ -150,15 +151,17 @@ export function useSources(): SourceInfo[] | null {
 }
 
 /** Le logo d'une source, ou ses initiales. */
-export function SourceLogo({ s, size = 32 }: { s?: Pick<SourceInfo, 'label' | 'logo'>; size?: number }) {
+/** Le logo du type d'une source, d'après le début de sa clé. */
+const TYPE_ICON: Record<string, typeof Tv> = { '2110in': Waves, sdi: Cable, 'ndi-in': Radio, 'stream-in': Globe, pattern: Rainbow };
+
+export function SourceLogo({ s, k, size = 32 }: { s?: Pick<SourceInfo, 'label' | 'logo'>; k?: string; size?: number }) {
   const style = { width: size, height: size };
   if (s?.logo) return <img className="core-src-logo" style={style} src={s.logo} alt="" />;
-  // Deux mots : leurs initiales (« Caméra 1 » : C1) ; un seul : ses deux premières lettres.
-  const words = (s?.label ?? '').split(/[\s·/:()-]+/).filter(Boolean);
-  const letters = (words.length > 1 ? words.slice(0, 2).map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 2)).toUpperCase();
+  // Sans logo : celui de son type (2110, SDI, NDI, IP, mire), comme dans les listes.
+  const Icon = TYPE_ICON[(k ?? '').split('/')[0]] ?? Tv;
   return (
     <span className="core-src-logo empty" style={style} aria-hidden>
-      {letters || '·'}
+      <Icon size={Math.round(size * 0.5)} />
     </span>
   );
 }

@@ -7,12 +7,12 @@
 import type { ReactNode } from 'react';
 import { create } from 'zustand';
 import { Lock, Tv } from 'lucide-react';
-import { Dot, Switch, confirmDialog, t, tc } from '@strata/ui';
+import { KeyValue, Switch, confirmDialog, t, tc } from '@strata/ui';
 import { api } from '../../api';
 import { appIcon, plainName } from '../../icons';
 import { useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
-import { destPath, goToDest, outValue, useValueLabel } from '../flowLinks';
+import { RouteLink, outValue } from '../flowLinks';
 
 export interface SourceChoice {
   flow: string;
@@ -142,28 +142,15 @@ export function DestUse({ id, sources }: { id: string; sources: SourceChoice[] }
   return <span className="fx-use free">—</span>;
 }
 
-/** « Alimentée par », en lecture : la source ou le plugin et son canal (comme quand un plugin la
- * tient, `fx-lock fx-holder`), un lien vers elle dans Flux › Routage, où elle se choisit. `sources`,
- * `onSaved` : plus utilisés (la source ne se choisit plus ici). */
-export function FeedBlock({ id }: { id: string; sources?: SourceChoice[]; onSaved?: () => void }) {
+/** Sa source, en lecture : la source ou le plugin et son canal, un lien vers elle dans le Routage,
+ * seul endroit où elle se choisit. */
+export function FeedBlock({ id }: { id: string }) {
   const d = useDest(id);
-  const v = d ? outValue(d) : '';
-  const l = useValueLabel(v);
   if (!d) return null;
   return (
-    <div className="fx-feed">
-      <span className="k">{t('Fed by')}</span>
-      <a className="fx-lock fx-holder" href={destPath(id)} onClick={(e) => (e.preventDefault(), goToDest(id))}>
-        {v ? (
-          <>
-            {d.plugin && d.used ? <Lock size={14} /> : l.icon} {l.text}
-            {d.sending && <Dot tone="ok" />}
-          </>
-        ) : (
-          '—'
-        )}
-      </a>
-    </div>
+    <KeyValue k={t('Source')}>
+      <RouteLink dest={id} v={outValue(d)} extra={d.plugin && d.used ? <Lock size={13} /> : undefined} />
+    </KeyValue>
   );
 }
 

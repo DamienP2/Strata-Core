@@ -6,8 +6,8 @@
 // (SourceWindow.tsx), ou celle d'une destination (`BandModal`). Les sources ont leur interrupteur
 // (`SourceSw`).
 import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Pencil, Trash2, Undo2 } from 'lucide-react';
-import { ChangeTag, Dot, Modal, confirmDialog, t, Table } from '@strata/ui';
+import { Ellipsis, Pencil, Trash2, Undo2 } from 'lucide-react';
+import { ChangeTag, Dot, IconButton, Modal, confirmDialog, openContextMenu, t, Table, type MenuEntry } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
 import { LivePreview } from './live';
 import { usePendingStore } from '../changes/store';
@@ -64,7 +64,7 @@ export const askDelete = (name: string) => confirmDialog({ title: t('Delete {nam
 
 const stop = { onClick: (e: MouseEvent) => e.stopPropagation(), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
 
-export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, fresh, src, dest, onOpen, onDelete, gone, onRestore }: {
+export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, fresh, src, dest, onOpen, onEdit, onDelete, gone, onRestore }: {
   pic: ReactNode;
   name: ReactNode;
   /** Une ligne discrète à côté du nom (format reçu, machine). */
@@ -86,6 +86,8 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
   /** Une destination (`sdi:<carte>/<n>`…) : son état est celui du graphe. */
   dest?: string;
   onOpen: () => void;
+  /** Le crayon : sa fenêtre d'édition (sinon `onOpen`). */
+  onEdit?: () => void;
   /** Le supprimer (en attente) ; rien : il ne se supprime pas (une entrée SDI). */
   onDelete?: () => void;
   /** Supprimé, en attente de l'enregistrement : barré, avec Rétablir. */
@@ -126,7 +128,7 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
           </button>
         ) : (
           <>
-            <button type="button" className="st-icon-btn ghost" data-tip={t('Edit')} aria-label={t('Edit')} onClick={onOpen}>
+            <button type="button" className="st-icon-btn ghost" data-tip={t('Edit')} aria-label={t('Edit')} onClick={onEdit ?? onOpen}>
               <Pencil size={15} />
             </button>
             {onDelete ? (
@@ -174,9 +176,40 @@ export function LaneAddr({ tone, letter, title, children }: { tone?: Tone; lette
   );
 }
 
-/** La fenêtre d'un flux : son nom, son état et son interrupteur en tête ; l'aperçu à gauche, le reste
- * à droite ; en bas, Supprimer à gauche et les autres actions à droite. */
-export function BandModal({ name, dest, tone, state, sw, media, below, children, onClose, onDelete, actions }: {
+/** Le pied d'une fenêtre de flux, le même pour les entrées et les sorties : Supprimer (en texte
+ * rouge) et les actions rares (⋯) à gauche ; Annuler et Enregistrer à droite (Fermer quand rien ne
+ * s'y règle). */
+export function FlowFooter({ onDelete, more, onCancel, save, valid = true, busy }: { onDelete?: () => void; more?: MenuEntry[]; onCancel: () => void; save: boolean; valid?: boolean; busy?: boolean }) {
+  return (
+    <>
+      {onDelete && (
+        <button type="button" className="st-btn danger" onClick={onDelete}>
+          {t('Delete')}
+        </button>
+      )}
+      {!!more?.length && <IconButton ghost size="md" tip={t('More')} icon={<Ellipsis size={16} />} onClick={(e) => openContextMenu(e, more)} />}
+      <span className="core-grow" />
+      {save ? (
+        <>
+          <button type="button" className="st-btn" onClick={onCancel}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={busy || !valid}>
+            {t('Save')}
+          </button>
+        </>
+      ) : (
+        <button type="button" className="st-btn" onClick={onCancel}>
+          {t('Close')}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** La fenêtre d'une sortie : son nom, son état et son interrupteur en tête ; l'aperçu à gauche, ses
+ * réglages à droite ; le pied de toutes les fenêtres de flux (`FlowFooter`). */
+export function BandModal({ name, dest, tone, state, sw, media, below, children, onClose, onCancel, onDelete, more, onSave, valid = true }: {
   name: ReactNode;
   /** La destination (`2110:<groupe>`, `ndi:<id>`…) : son état est celui du graphe. */
   dest?: string;
@@ -184,13 +217,24 @@ export function BandModal({ name, dest, tone, state, sw, media, below, children,
   state: ReactNode;
   sw?: ReactNode;
   media: ReactNode;
-  /** Sous l'aperçu (le choix du son montré). */
+  /** Sous l'aperçu : ce qu'on en lit. */
   below?: ReactNode;
   children: ReactNode;
   onClose: () => void;
+  /** Fermée sans enregistrer (sinon `onClose`). */
+  onCancel?: () => void;
   onDelete?: () => void;
-  actions?: ReactNode;
+  /** Les actions rares, dans le menu ⋯ du pied. */
+  more?: MenuEntry[];
+  /** Garde les réglages en attente (faux : rien n'est gardé, la fenêtre reste) ; rien : rien ne s'y règle. */
+  onSave?: () => boolean | void;
+  valid?: boolean;
 }) {
+  const cancel = onCancel ?? onClose;
+  const save = () => {
+    if (!valid || !onSave) return;
+    if (onSave() !== false) onClose();
+  };
   return (
     <Modal
       wide
@@ -204,20 +248,9 @@ export function BandModal({ name, dest, tone, state, sw, media, below, children,
           {sw}
         </span>
       }
-      onClose={onClose}
-      footer={
-        onDelete || actions ? (
-          <>
-            {onDelete && (
-              <button type="button" className="st-btn danger" onClick={() => void askDelete(typeof name === 'string' ? name : t('this flow')).then((ok) => ok && onDelete())}>
-                {t('Delete')}
-              </button>
-            )}
-            <span className="core-grow" />
-            {actions}
-          </>
-        ) : undefined
-      }
+      onClose={cancel}
+      onSubmit={onSave ? save : undefined}
+      footer={<FlowFooter onDelete={onDelete && (() => void askDelete(typeof name === 'string' ? name : t('this flow')).then((ok) => ok && onDelete()))} more={more} onCancel={cancel} save={!!onSave} valid={valid} />}
     >
       <div className="core-fm">
         <div className="core-fm-left">
@@ -226,7 +259,7 @@ export function BandModal({ name, dest, tone, state, sw, media, below, children,
           </div>
           {below}
         </div>
-        <div className="core-fm-right">{children}</div>
+        <div className="core-fm-right core-fm-set">{children}</div>
       </div>
     </Modal>
   );

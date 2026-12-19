@@ -1176,6 +1176,13 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-band-name { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; vertical-align: middle; }
 .core-band-name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 860px) { .core-fm, .core-fm:has(.core-fm-set .core-ess) { grid-template-columns: 1fr; } }
+@media (max-width: 600px) {
+  .core-fm-set .core-ess-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; grid-template-areas: "k k k" "r b x" "s s s"; }
+  .core-fm-set .core-ess-row.one { grid-template-columns: minmax(0, 1fr) 30px; grid-template-areas: "k k" "r x" "s s"; }
+  .core-fm-set .core-ess-row.head { grid-template-areas: "k k k" "r b x"; }
+  .core-fm-set .core-ess-row.head.one { grid-template-areas: "k k" "r x"; }
+  .core-fm-set .core-ess-ipp { grid-template-columns: minmax(0, 1fr) 52px; }
+}
 /* Ce qui alimente une destination (Dest.tsx) : dans son bandeau, et « Alimentée par » dans sa fenêtre. */
 .core-lane-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .core-lane-ip, .core-fm-ip { max-width: 100%; }
@@ -1183,13 +1190,6 @@ tr:hover .core-rg-x { opacity: 1; }
 .fx-use.free { color: var(--text-3); }
 .fx-use svg { flex: none; }
 .fx-plug-ico, .fx-plug-ico > :is(.core-logo, svg) { flex: none; width: 14px; height: 14px; border-radius: var(--r-sm); }
-.fx-feed { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.fx-feed .k { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
-.fx-feed .st-dd-btn { height: var(--h-md); font-size: var(--fs-md); }
-.fx-feed .st-dd-btn:disabled { opacity: 1; }
-.fx-lock { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-sm); color: var(--text); }
-.fx-lock svg { color: var(--text-3); }
-.fx-lock .st-dot { margin-left: auto; }
 
 /* ---------- Droits et accès d'une appli : l'accès à côté du nom du groupe, des tableaux ---------- */
 .acc-group .st-switch { flex: none; }
@@ -1367,12 +1367,10 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-so-plug > svg { color: var(--text-3); opacity: 0; transition: opacity var(--dur); }
 .core-so-plug:hover { background: var(--surface-3); color: var(--text); }
 .core-so-plug:hover > svg { opacity: 1; }
-.fx-holder .core-src-logo, .core-so-plug .core-src-logo { flex: none; }
+.core-so-plug .core-src-logo { flex: none; }
 .core-ao-table .core-ao-ch { width: 30%; font-weight: var(--fw-medium); white-space: nowrap; }
 .core-ao-many { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .core-ao-kind { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
-a.fx-holder { text-decoration: none; cursor: pointer; }
-a.fx-holder:hover { background: var(--surface-3); }
 
 /* Flux › 2110 : une adresse saisie à la main, hors de la convention multicast */
 .core-hand { display: inline-grid; place-items: center; margin-left: var(--sp-1); color: var(--text-3); vertical-align: middle; cursor: help; }
@@ -1460,3 +1458,4 @@ tr.core-dirty > td { background: var(--pending-soft); }
 .acc-gp-app.off .acc-gp-head b { color: var(--text-3); }
 .acc-gp-rights { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); padding: var(--sp-2) 0 var(--sp-1) calc(28px + var(--sp-2)); }
 .acc-gp .core-app-icon { width: 28px; height: 28px; border-radius: var(--r-md); }
+.core-fm-head .core-fl-state { flex-direction: row; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-sm); font-weight: var(--fw-regular); }

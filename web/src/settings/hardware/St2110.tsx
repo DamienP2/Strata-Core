@@ -7,7 +7,7 @@
 // Les flux en bandeaux (FlowBand.tsx) ; un flux envoyé est une destination : « Alimentée par » un
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Download, FileText, Pencil, Plus, Waves, X } from 'lucide-react';
+import { Copy, Download, FileText, Pencil, Plus, Stethoscope, Waves, X } from 'lucide-react';
 import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tn, toast, type FieldChange, Table } from '@strata/ui';
 import { Marked, differs } from '../../changes/Marks';
 import { ApiError } from '../../api';
@@ -153,7 +153,6 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settin
   const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
   const tab: Dir | 'settings' = only ?? tab0;
   useDestsPoll();
-  const [editing, setEditing] = useState<{ dir: Dir; group: string | null; add?: Flow['essence'] } | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [adding, setAdding] = useState<Dir | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
@@ -306,35 +305,24 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settin
           onClose={() => setOpened(null)}
         />
       )}
-      {openGroup && tab === 'output' && !editing && !sdpOf && (
+      {openGroup && tab === 'output' && !sdpOf && (
         <FlowModal
+          key={openGroup.id}
           flows={openGroup.flows}
+          draft={draft}
+          nics={snap.nics}
           conv={draft.convention}
           redundant={redundant}
           house={house}
           status={statusOf(openGroup, tab)}
           ioOf={ioOf}
-          sources={io?.sources ?? []}
           levels={levels}
           clock={clock}
           softPacing={snap.config.network.mediaIo === 'kernel' || snap.config.network.mediaIo === 'afXdp'}
           onClose={() => setOpened(null)}
           onToggle={(on) => toggle(openGroup.id, on)}
-          onEdit={() => setEditing({ dir: tab, group: openGroup.id })}
           onDelete={() => remove(openGroup.id)}
           onSdp={() => setSdpOf(openGroup.flows)}
-        />
-      )}
-      {editing && (
-        <FlowEditor
-          dir={editing.dir}
-          draft={draft}
-          nics={snap.nics}
-          group={editing.group}
-          add={editing.add}
-          redundant={redundant}
-          house={house}
-          onClose={() => setEditing(null)}
         />
       )}
       {adding && <New2110 dir={adding} draft={draft} onClose={() => setAdding(null)} />}
@@ -777,20 +765,14 @@ function ReceiverWindow({
           {below}
           {sender && <FlowLine label={t('Sender')}>{sender}</FlowLine>}
           <FlowLine label={t('Connection')}>{connection}</FlowLine>
-          <FlowLine label={t('Media port')}>{redundant ? t('Port 1 and 2 · 2022-7') : t('Port {n}', { n: head.port ?? 1 })}</FlowLine>
+          <FlowLine label={t('Media port')}>{redundant ? t('Ports A and B · 2022-7') : t('Port {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
           <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
           <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input house={house} />
           <FlowErrors flows={flows} ioOf={ioOf} />
         </>
       }
       valid={!!form.valid}
-      actions={
-        !waiting && (
-          <button type="button" className="st-btn ghost" onClick={onDiag}>
-            {t('Diagnostic')}
-          </button>
-        )
-      }
+      more={waiting ? undefined : [{ label: t('Diagnostic'), icon: <Stethoscope size={14} />, onClick: onDiag }]}
       onSave={() => form.save()}
       onDelete={onDelete}
       onCancel={() => {
@@ -808,49 +790,48 @@ function ReceiverWindow({
 
 function FlowModal({
   flows,
+  draft,
+  nics,
   conv,
   redundant,
   house,
   status,
   ioOf,
-  sources,
   levels,
   clock,
   softPacing,
   onClose,
   onToggle,
-  onEdit,
   onDelete,
   onSdp,
 }: {
   flows: Flow[];
+  draft: HwConfig;
+  nics: Nic[];
   conv?: Convention;
   redundant: boolean;
   house: string;
   status: GroupStatus;
   ioOf: (id: string) => FlowIo | null;
-  sources: SourceChoice[];
   levels: Levels;
   clock: ClockState | null;
   /** Envoyé en Noyau ou AF_XDP : cadencé par le logiciel. */
   softPacing: boolean;
   onClose: () => void;
   onToggle: (on: boolean) => void;
-  onEdit: () => void;
   onDelete: () => void;
   onSdp: () => void;
 }) {
   const head = flows[0];
-  const video = flows.find((f) => f.essence === 'video');
-  // Deux colonnes, rouge et bleue : en 2022-7, ou un flux envoyé sur les deux réseaux.
+  const group = groupOf(head);
+  const form = useFlowForm({ dir: 'output', draft, nics, group, redundant, house });
+  // Deux colonnes, A et B : en 2022-7, ou un flux envoyé sur les deux réseaux.
   const two = redundant || flows.some((f) => !!f.blue);
   const { on, waiting, unplugged } = status;
-  const busy = useSwitching(`flow:${groupOf(flows[0])}`);
+  const busy = useSwitching(`flow:${group}`);
   const ptp = clock?.ptp;
-  const dest = `2110:${groupOf(head)}`;
-  const title = on ? t('Sent') : t('Off');
-  // Un son seul envoie aussi un son seul reçu ; une image, jamais.
-  const choices = sources.filter((x) => (video ? x.kind !== 'audio' : true) && !flows.some((f) => x.flow === `2110/${f.id}`));
+  const dest = `2110:${group}`;
+  const title = on ? t('Sent') : t('Cut');
   const { media, below } = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
   return (
     <BandModal
@@ -860,31 +841,33 @@ function FlowModal({
       state={status.text}
       sw={<DestSwitch id={dest} name={head.name} on={on} title={title} onChange={onToggle} disabled={waiting || busy} />}
       onClose={onClose}
+      onCancel={() => {
+        form.cancel();
+        onClose();
+      }}
       onDelete={onDelete}
-      actions={
+      more={[{ label: 'SDP', icon: <FileText size={14} />, onClick: onSdp }]}
+      onSave={() => form.save()}
+      valid={!!form.valid}
+      media={media}
+      below={
         <>
-          <button type="button" className="st-btn" onClick={onSdp}>
-            SDP
-          </button>
-          <button type="button" className="st-btn primary" onClick={onEdit}>
-            {t('Edit')}
-          </button>
+          {below}
+          <FlowLine label={t('Media port')}>{head.blue ? t('Ports A and B · 2022-7') : t('Port {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
+          {softPacing && (
+            <FlowLine label={t('Pacing')}>
+              <span className="st-muted">{t('Software, less precise · DPDK recommended')}</span>
+            </FlowLine>
+          )}
+          <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
+          <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input={false} house={house} />
+          {on && <SendCounters flows={flows} ioOf={ioOf} />}
+          <FlowErrors flows={flows} ioOf={ioOf} />
         </>
       }
-      media={media}
-      below={below}
     >
-      <FeedBlock id={dest} sources={choices} />
-      <FlowLine label={t('Media port')}>{head.blue ? t('Networks A and B · 2022-7') : t('Network {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
-      {softPacing && (
-        <FlowLine label={t('Pacing')}>
-          <span className="st-muted">{t('Software, less precise · DPDK recommended')}</span>
-        </FlowLine>
-      )}
-      <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
-      <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input={false} house={house} />
-      {on && <SendCounters flows={flows} ioOf={ioOf} />}
-      <FlowErrors flows={flows} ioOf={ioOf} />
+      <FeedBlock id={dest} />
+      {form.fields(true)}
     </BandModal>
   );
 }
@@ -1209,7 +1192,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   const contentWas = mark(content, wasContent, (c) => changeContent(c), (c) => (c === 'audio' ? t('Audio only') : t('Video and audio')));
   const netWas = mark(net, wasNet, (n) => changeNet(n), (n) => (n === 'ab' ? 'A + B' : n.toUpperCase()));
   const formatWas = mark(format, wasVideo?.format ?? wasHead?.format ?? '', setFormat, (f) => f || (codec === 'jpegxs' ? t('Default format') : t('Automatic')));
-  const portWas = mark(port, wasHead?.port ?? 1, setPort, (n) => t('Port {n}', { n }));
+  const portWas = mark(port, wasHead?.port ?? 1, setPort, (n) => t('Port {n}', { n: n === 2 ? 'B' : 'A' }));
   const codecWas = mark<string>(codec, wasVideo?.codec ?? '', (c) => changeCodec(c as '' | 'jpegxs'), (c) => (c === 'jpegxs' ? 'JPEG XS (2110-22)' : t('Uncompressed (2110-20)')));
   const bppWas = mark(bpp, wasVideo?.bpp || 4, setBpp, (b) => bppLabel(b, format || house));
   const nmosWas = mark(nmosAddresses, wasHead?.nmosAddresses ?? false, setNmosAddresses);
@@ -1618,40 +1601,6 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
     </>
   );
   return { head, input, valid, save, cancel, fields };
-}
-
-/** La fenêtre qui règle un flux envoyé (son nom compris). */
-function FlowEditor({ onClose, ...args }: FormArgs & { onClose: () => void }) {
-  const f = useFlowForm(args);
-  const { head, input } = f;
-  return (
-    <Modal
-      wide
-      title={head ? t('Edit {name}', { name: head.name }) : input ? t('New received flow') : t('New sent flow')}
-      icon={<Waves size={16} />}
-      onClose={onClose}
-      onSubmit={() => f.save() && onClose()}
-      footer={
-        <>
-          <button
-            type="button"
-            className="st-btn"
-            onClick={() => {
-              f.cancel();
-              onClose();
-            }}
-          >
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={!f.valid}>
-            {head ? t('OK') : t('Add the flow')}
-          </button>
-        </>
-      }
-    >
-      {f.fields(true)}
-    </Modal>
-  );
 }
 
 // ---------- Nouveau flux (sender, receiver) ----------

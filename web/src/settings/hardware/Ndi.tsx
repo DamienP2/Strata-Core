@@ -1,9 +1,9 @@
 // Flux › NDI : les sources vues et les destinations (ce que le Core envoie en NDI), en bandeaux ;
 // une destination est alimentée par un plugin (à qui elle est réservée) ou une source du serveur.
 // Réglages : la bibliothèque et le réseau NDI.
-import { useState } from 'react';
-import { Network as NetIcon, Plus, Radio, RefreshCw, Send } from 'lucide-react';
-import { Dropdown, Field, Modal, PageHead, Segmented, SubTabs, t, tn, toast } from '@strata/ui';
+import { useEffect, useRef, useState } from 'react';
+import { Network as NetIcon, Plus, Radio, RefreshCw } from 'lucide-react';
+import { Dropdown, Field, PageHead, Segmented, SubTabs, t, tn, toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { FlowHead, NoFlow } from '../FlowHead';
@@ -57,7 +57,8 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('ndi', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
   const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
-  const [editing, setEditing] = useState<NdiOutput | null>(null);
+  const form = useRef<NdiOutput | null>(null);
+  const [formValid, setFormValid] = useState(true);
   const [adding, setAdding] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   const [filter, setFilter] = useFlowFilter('ndi.out', true);
@@ -70,9 +71,8 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
   if (!hw) return null;
   const [snap, draft] = hw;
   const outs = draft.ndiOutputs ?? [];
-  const newOutput: NdiOutput = { id: '', name: '', enabled: false, source: '', groups: '' };
   const addOut = (
-    <button type="button" className="st-btn primary" onClick={() => (only ? setAdding(true) : setEditing(newOutput))}>
+    <button type="button" className="st-btn primary" onClick={() => setAdding(true)}>
       <Plus size={14} /> {t('New flow')}
     </button>
   );
@@ -199,7 +199,6 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
             </>
           )}
           {openOut &&
-            !editing &&
             (() => {
               const o = openOut;
               const st = statusOf(o);
@@ -215,41 +214,30 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
                   media={pic(o, st)}
                   onClose={() => setOpened(null)}
                   onDelete={() => removeOut(o.id)}
-                  actions={
-                    <button type="button" className="st-btn primary" onClick={() => setEditing(o)}>
-                      {t('Edit')}
-                    </button>
+                  onSave={() => {
+                    const v = form.current;
+                    if (!v) return false;
+                    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? { ...y, name: v.name, groups: v.groups } : y))));
+                  }}
+                  valid={formValid}
+                  below={
+                    <>
+                      {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
+                      {st?.frames ? <FlowLine label={t('Sent / repeated / dropped')}>{`${st.frames} / ${st.repeats ?? 0} / ${(st.drops ?? 0) + (st.late ?? 0)}`}</FlowLine> : null}
+                      <FluidityLine p={st?.fluidity} />
+                      <EssenceTable heads={[t('NDI groups')]} rows={[{ key: 'n', name: 'NDI', what: l.meta || undefined, cells: [{ tone: b.tone, text: l.groups }] }]} />
+                      {o.enabled && st?.error && <p className="core-warn core-fm-err">{friendly(st.error)}</p>}
+                    </>
                   }
                 >
-                  <FeedBlock id={`ndi:${o.id}`} sources={(view?.sources ?? []).filter((x) => x.output !== o.id)} />
-                  {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
-                  {st?.frames ? <FlowLine label={t('Sent / repeated / dropped')}>{`${st.frames} / ${st.repeats ?? 0} / ${(st.drops ?? 0) + (st.late ?? 0)}`}</FlowLine> : null}
-                  <FluidityLine p={st?.fluidity} />
-                  <EssenceTable heads={[t('NDI groups')]} rows={[{ key: 'n', name: 'NDI', what: l.meta || undefined, cells: [{ tone: b.tone, text: l.groups }] }]} />
-                  {o.enabled && st?.error && <p className="core-warn core-fm-err">{friendly(st.error)}</p>}
+                  <FeedBlock id={`ndi:${o.id}`} />
+                  <OutFields key={o.id} value={o} onChange={(v, ok) => ((form.current = v), setFormValid(ok))} />
                 </BandModal>
               );
             })()}
         </>
       )}
 
-      {editing && (
-        <OutputEditor
-          value={editing}
-          taken={outs.filter((o) => o.id !== editing.id).map((o) => o.id)}
-          onClose={() => setEditing(null)}
-          onSave={(v) => {
-            editHw((x) => {
-              const list = [...(x.ndiOutputs ?? [])];
-              const k = editing.id ? list.findIndex((y) => y.id === editing.id) : -1;
-              if (k < 0) list.push(v);
-              else list[k] = v;
-              x.ndiOutputs = list;
-            });
-            setEditing(null);
-          }}
-        />
-      )}
       {adding && tab === 'sources' && <NewNdiSource seen={seen.sources ?? []} onClose={() => setAdding(false)} />}
       {adding && tab === 'destinations' && <NewNdiOutput taken={outs.map((o) => o.id)} onClose={() => setAdding(false)} />}
     </>
@@ -422,43 +410,26 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
-/** Déclare une destination NDI (son nom, ses groupes) ; ce qui l'alimente se choisit dans sa fenêtre. */
-function OutputEditor({ value, taken, onClose, onSave }: { value: NdiOutput; taken: string[]; onClose: () => void; onSave: (v: NdiOutput) => void }) {
+/** Le nom et les groupes d'une sortie NDI, dans sa fenêtre ; sa source se relie dans le Routage. */
+function OutFields({ value, onChange }: { value: NdiOutput; onChange: (v: NdiOutput, valid: boolean) => void }) {
   const [v, setV] = useState<NdiOutput>(value);
   const set = <K extends keyof NdiOutput>(k: K, x: NdiOutput[K]) => setV((cur) => ({ ...cur, [k]: x }));
   // Enregistrée : ses champs changés le montrent.
-  const base = useHw((x) => (value.id ? x.snap?.config.ndiOutputs?.find((y) => y.id === value.id) : undefined));
+  const base = useHw((x) => x.snap?.config.ndiOutputs?.find((y) => y.id === value.id));
   const ch = windowMarks<NdiOutput>(v, base, set);
-  const name = v.name.trim();
-  const valid = name && !/[()]/.test(name);
-  const save = () => {
-    if (!valid) return;
-    onSave({ ...v, name, id: v.id || slug(name, taken) });
-  };
+  useEffect(() => {
+    const name = v.name.trim();
+    onChange({ ...v, name }, !!name && !/[()]/.test(name));
+  }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Modal
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New flow')}
-      icon={<Send size={16} />}
-      onClose={onClose}
-      onSubmit={save}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={!valid}>
-            {value.name ? t('OK') : t('Create')}
-          </button>
-        </>
-      }
-    >
+    <>
       <Field label={t('NDI name')} changed={ch('name')} hint={t('Receivers see “MACHINE (name)”. No brackets.')}>
-        <input value={v.name} autoFocus placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
+        <input value={v.name} placeholder={t('Programme, Clean feed…')} onChange={(e) => set('name', e.target.value)} />
       </Field>
       <Field label={t('NDI groups')} changed={ch('groups', (g) => g || 'public')} hint={t('Separated by commas. Empty: the public group.')}>
         <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
       </Field>
-    </Modal>
+    </>
   );
 }
 

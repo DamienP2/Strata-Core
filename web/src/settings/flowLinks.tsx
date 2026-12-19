@@ -57,7 +57,7 @@ export function useValueLabel(v: string): { text: string; icon: ReactNode } {
   const known = logos?.find((s) => s.key === x || (s as SourceInfo & { video?: string | null }).video === x);
   const text = known?.label ?? sources.find((s) => s.flow === x)?.label ?? x;
   const by = plugins.find((p) => x.startsWith(`${p.id}/`));
-  return { text, icon: by ? <PluginIcon icon={by.icon} size={14} /> : <SourceLogo s={{ label: text, logo: known?.logo }} size={16} /> };
+  return { text, icon: by ? <PluginIcon icon={by.icon} size={14} /> : <SourceLogo s={{ label: text, logo: known?.logo }} k={x} size={16} /> };
 }
 
 /** Ce qui alimente une destination, en lien vers elle dans le Routage. */

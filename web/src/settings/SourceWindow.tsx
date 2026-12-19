@@ -5,12 +5,12 @@
 // avant « Enregistrer » en haut. Chaque page donne l'aperçu, les infos et les champs de son type.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ImagePlus, X } from 'lucide-react';
-import { Dropdown, Field, FieldGrid, Modal, Segmented, t, toast } from '@strata/ui';
+import { Dropdown, Field, FieldGrid, Modal, Segmented, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from '../api';
 import { usePending } from '../changes/store';
 import { differs } from '../changes/Marks';
 import { friendly } from '../errors';
-import { GraphState, SourceSw, askDelete } from './FlowBand';
+import { FlowFooter, GraphState, SourceSw, askDelete } from './FlowBand';
 import { NO_LIMITS, SourceLogo, shrink, sourcesKnown, useSource, type Limits } from './SourceIdentity';
 import { LivePreview } from './live';
 
@@ -22,7 +22,7 @@ export function SourceName({ k, name }: { k: string; name: string }) {
   const label = s && s.label && s.label !== s.name ? s.label : name;
   return (
     <span className="core-band-name">
-      <SourceLogo s={{ label, logo: s?.logo }} size={18} />
+      <SourceLogo s={{ label, logo: s?.logo }} k={k} size={18} />
       <span>{label}</span>
     </span>
   );
@@ -44,7 +44,7 @@ export function SourceWindow({
   limits: capped,
   valid = true,
   children,
-  actions,
+  more,
   onSave,
   onDelete,
   onCancel,
@@ -69,8 +69,8 @@ export function SourceWindow({
   valid?: boolean;
   /** Les réglages de son type. */
   children?: ReactNode;
-  /** Des actions rares, discrètes, à côté de Supprimer. */
-  actions?: ReactNode;
+  /** Les actions rares, dans le menu ⋯ du pied. */
+  more?: MenuEntry[];
   /** Garde en attente les réglages du type (avant le libellé et le logo) ; `false` : rien de plus. */
   onSave?: () => Promise<boolean | void> | boolean | void;
   /** Supprime la source (en attente). */
@@ -153,7 +153,7 @@ export function SourceWindow({
       wide
       title={
         <span className="core-fm-head">
-          <SourceLogo s={{ label: shown, logo: logo ?? '' }} size={30} />
+          <SourceLogo s={{ label: shown, logo: logo ?? '' }} k={k} size={30} />
           <span className="core-fm-name">{shown}</span>
           <span className="core-so-tag">{tag}</span>
           <GraphState of={{ key: k }} tone={tone}>
@@ -165,23 +165,7 @@ export function SourceWindow({
       }
       onClose={cancel}
       onSubmit={() => void save()}
-      footer={
-        <>
-          {onDelete && (
-            <button type="button" className="st-btn danger" onClick={() => void remove()}>
-              {t('Delete')}
-            </button>
-          )}
-          {actions}
-          <span className="core-grow" />
-          <button type="button" className="st-btn" onClick={cancel}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={busy || !valid}>
-            {t('OK')}
-          </button>
-        </>
-      }
+      footer={<FlowFooter onDelete={onDelete && (() => void remove())} more={more} onCancel={cancel} save valid={valid} busy={busy} />}
     >
       <div className="core-fm">
         <div className="core-fm-left">
@@ -197,7 +181,7 @@ export function SourceWindow({
             </Field>
             <Field group label={t('Logo')} changed={differs(logo ?? '', saved?.logo, setLogo)}>
               <div className="st-row core-src-logo-pick">
-                <SourceLogo s={{ label: shown, logo: logo ?? '' }} size={32} />
+                <SourceLogo s={{ label: shown, logo: logo ?? '' }} k={k} size={32} />
                 <label className="st-btn small">
                   <ImagePlus size={14} /> {logo ? t('Change…') : t('Choose…')}
                   <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => void pick(e.target.files?.[0])} />
