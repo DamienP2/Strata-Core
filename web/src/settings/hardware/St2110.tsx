@@ -766,7 +766,7 @@ function ReceiverWindow({
           {sender && <FlowLine label={tc('flux', 'Sender')}>{sender}</FlowLine>}
           <FlowLine label={t('Connection')}>{connection}</FlowLine>
           <FlowLine label={t('Media port')}>{redundant ? t('Ports A and B · 2022-7') : t('Port {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
-          <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
+          <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Not running')}</FlowLine>
           <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input house={house} />
           <FlowErrors flows={flows} ioOf={ioOf} />
         </>
@@ -859,7 +859,7 @@ function FlowModal({
               <span className="st-muted">{t('Software, less precise · DPDK recommended')}</span>
             </FlowLine>
           )}
-          <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Stopped')}</FlowLine>
+          <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Not running')}</FlowLine>
           <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input={false} house={house} />
           {on && <SendCounters flows={flows} ioOf={ioOf} />}
           <FlowErrors flows={flows} ioOf={ioOf} />

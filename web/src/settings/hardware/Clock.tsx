@@ -4,13 +4,12 @@
 // d'une carte réseau est dans Système › Réseau, les REF des cartes SDI dans Système › Cartes vidéo.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
-import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, tc, toast, Table } from '@strata/ui';
+import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, tc, tn, toast, Table } from '@strata/ui';
 import { PageHero } from '../PageHero';
 import { api } from '../../api';
 import { friendly, pollError } from '../../errors';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
-import { navigate } from '../../router';
 import { useHardware } from './common';
 import type { Path } from '../../edits';
 import { editHw, useHw, useHwMark, type ApplyStep, type PtpSettings, type TcRate } from './store';
@@ -455,6 +454,19 @@ interface ScanResult {
 /** L'état du port PTP (ptp4l, MTL), en mots : « Suiveur », « Maître »… */
 const portWord = (s?: string | null) => (s ? tc('ptp', s) : null);
 
+/** L'état du PTP, un seul calcul : la tuile du haut, le suivi en direct, le bandeau et le bilan le
+ *  lisent ici. Sans carte au rôle PTP, rien d'autre ne compte. */
+export type PtpCond = { id: 'unused' | 'noRole' | 'near' | 'far' | 'locked' | 'notLocked' | 'notRunning'; tone?: 'ok' | 'warn' | 'bad'; word: string };
+export function ptpCondition(o: { usePtp: boolean; role: string | null | undefined; ptp?: ClockStatus['ptp'] | null; offset: number | null; half: number }): PtpCond {
+  const { usePtp, role, ptp, offset, half } = o;
+  if (!role) return usePtp ? { id: 'noRole', tone: 'bad', word: t('No PTP card') } : { id: 'unused', word: t('Not used') };
+  const measuring = !!ptp?.grandmaster && (ptp.portState === 'SLAVE' || ptp.portState === 'UNCALIBRATED') && offset != null;
+  if (!usePtp && measuring) return Math.abs(offset!) <= half ? { id: 'near', tone: 'ok', word: t('Within half a frame') } : { id: 'far', tone: 'bad', word: t('More than half a frame') };
+  if (usePtp && ptp?.locked) return { id: 'locked', tone: 'ok', word: t('Locked') };
+  if (ptp?.running) return { id: 'notLocked', tone: 'warn', word: portWord(ptp.portState) ?? t('Not locked') };
+  return { id: 'notRunning', tone: 'warn', word: t('Not running') };
+}
+
 const CLASS_TEXT: Record<number, string> = {
   6: 'locked to a primary source (GPS)',
   7: 'holdover (lost its primary source)',
@@ -505,12 +517,12 @@ function PtpScan({ settings, iface, span = 4 }: { settings: PtpSettings; iface: 
           {res.errors.length > 0 && <p className="core-note bad">{res.errors.join(' · ')}</p>}
           {res.v1Messages > 0 && (
             <Banner>
-              {t('{n} PTP version 1 message(s) heard (IEEE 1588-2002): an old grandmaster that ptp4l cannot follow (it speaks version 2).', { n: String(res.v1Messages) })}
+              {tn(res.v1Messages, '{n} PTP version 1 message heard (IEEE 1588-2002): an old grandmaster that ptp4l cannot follow (it speaks version 2).', '{n} PTP version 1 messages heard (IEEE 1588-2002): an old grandmaster that ptp4l cannot follow (it speaks version 2).')}
             </Banner>
           )}
           {!busy && res.found.length === 0 && (
             <div className="core-note">
-              <p>{t('No PTP announce heard in {s} s ({n} PTP message(s) seen).', { s: String(res.seconds), n: String(res.messages) })}</p>
+              <p>{tn(res.messages, 'No PTP announce heard in {s} s ({n} PTP message seen).', 'No PTP announce heard in {s} s ({n} PTP messages seen).', { s: String(res.seconds) })}</p>
               <ul className="st-muted core-ptp-hints">
                 <li>{t('The PTP role is on the network card that is cabled to the PTP network (Flows › 2110 › Settings)?')}</li>
                 <li>{t('The switch lets the multicast 224.0.1.129 through (IGMP snooping, VLAN)?')}</li>
@@ -548,7 +560,7 @@ function PtpScan({ settings, iface, span = 4 }: { settings: PtpSettings; iface: 
                         <span className="st-mono">{g.grandmaster}</span>{' '}
                         <span className="st-muted core-ctbl-sub">
                           {g.announcers.map((a) => a.address).join(', ')}
-                          {g.stepsRemoved > 0 && ` · ${t('{n} switch(es) away', { n: String(g.stepsRemoved) })}`}
+                          {g.stepsRemoved > 0 && ` · ${tn(g.stepsRemoved, '{n} switch away', '{n} switches away')}`}
                         </span>
                       </td>
                       <td>
@@ -704,22 +716,8 @@ export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
   const measured = !usePtp && !!draft.network.ptp;
   const half = halfFrameNs(c.house.rate);
   const mtl = ptp?.by === 'mtl' || ptpByMtl(snap.config.network);
-  const measuring = !!ptp?.grandmaster && (ptp.portState === 'SLAVE' || ptp.portState === 'UNCALIBRATED') && offset != null;
-  const follow = measured && measuring ? (
-    Math.abs(offset ?? 0) <= half ? (
-      <State tone="ok">{t('Within half a frame')}</State>
-    ) : (
-      <State tone="bad">{t('More than half a frame')}</State>
-    )
-  ) : ptp ? (
-    ptp.locked ? (
-      <State tone="ok">{t('Locked')}</State>
-    ) : ptp.running ? (
-      <State tone="warn">{portWord(ptp.portState) ?? t('Not locked')}</State>
-    ) : (
-      <State>{t('Not running')}</State>
-    )
-  ) : null;
+  const cond = ptpCondition({ usePtp, role: draft.network.ptp, ptp, offset, half });
+  const follow = cond.id === 'unused' ? null : <State tone={cond.tone}>{cond.word}</State>;
   const iface = draft.network.ptp ? (mtl ? `${draft.network.ptp} · DPDK` : `${draft.network.ptp}${ptpNic?.phc ? ` · /dev/${ptpNic.phc}` : ` · ${t('no hardware clock')}`}`) : null;
   const by = !st ? null : mtl ? 'MTL (DPDK)' : `${t('ptp4l (kernel)')} · ${st.linuxptp ?? t('not installed')}`;
   return (
@@ -807,13 +805,15 @@ export function ClockPage() {
   // L'heure suit le NTP, une carte a le rôle PTP : le grandmaster est mesuré contre elle.
   const measured = !usePtp && !!draft.network.ptp;
   const half = halfFrameNs(c.house.rate);
-  const measuring = !!ptp?.grandmaster && (ptp.portState === 'SLAVE' || ptp.portState === 'UNCALIBRATED') && offset != null;
+  const cond = ptpCondition({ usePtp, role: draft.network.ptp, ptp, offset, half });
   const from = ntp?.source === 'PTP' ? t('PTP') : ntp?.synced ? t('NTP') : t('Not synchronised');
   const offTone =
     offset == null ? undefined : measured ? (Math.abs(offset) <= half ? 'ok' : 'bad') : Math.abs(offset) <= 1000 ? 'ok' : Math.abs(offset) <= 10000 ? 'warn' : 'bad';
   const tcChecks = (st?.checks ?? []).filter((x) => x.code.startsWith('input'));
-  // Sans carte PTP, le bandeau le dit (avec son bouton) : pas une deuxième fois dans le bilan.
-  const mainChecks = (st?.checks ?? []).filter((x) => !x.code.startsWith('ref') && !x.code.startsWith('input') && !(x.code === 'ptpNoInterface' && usePtp && !draft.network.ptp));
+  // Le bilan dit le même état que le reste : sans carte PTP (même pas encore enregistré), ses
+  // constats sur un PTP verrouillé ne tiennent plus.
+  const mainChecks = (st?.checks ?? []).filter((x) => !x.code.startsWith('ref') && !x.code.startsWith('input') && !(cond.id === 'noRole' && /^ptp|^timeFromPtp/.test(x.code)));
+  if (cond.id === 'noRole') mainChecks.unshift({ level: 'bad', code: 'ptpNoInterface', params: {} } as Check);
   const offsetText =
     c.house.offset === 'utc' ? 'UTC' : c.house.offset === 'fixed' ? (st ? utcText(st.house.utcOffset) : '') : st ? t('local time ({zone}, {utc})', { zone: st.timezone, utc: utcText(st.house.utcOffset) }) : '';
   const firstTc = st?.house.rates?.[0] as HouseTc | undefined;
@@ -841,34 +841,20 @@ export function ClockPage() {
         <KpiTile label={t('Server time')} value={from} tone={ntp?.source === 'PTP' || ntp?.synced ? 'ok' : 'bad'} detail={ntp?.source && ntp.source !== 'PTP' ? ntp.source : (ntp?.tool ?? undefined)} />
         <KpiTile
           label="PTP"
-          value={
-            measured
-              ? measuring
-                ? t('Measured')
-                : ptp?.running
-                  ? (portWord(ptp.portState) ?? t('Not locked'))
-                  : t('Not running')
-              : !usePtp
-                ? t('Not used')
-                : ptp?.locked
-                  ? t('Locked')
-                  : ptp?.running
-                    ? (portWord(ptp.portState) ?? t('Not locked'))
-                    : t('Not running')
-          }
-          tone={measured ? (measuring ? 'ok' : 'warn') : !usePtp ? undefined : ptp?.locked ? 'ok' : 'warn'}
+          value={cond.word}
+          tone={cond.tone}
           detail={usePtp || measured ? `${t('Domain')} ${draft.ptp.domain}${ptp?.grandmaster ? ` · ${ptp.grandmaster}` : ''}` : undefined}
         />
         <KpiTile
           label={measured ? t('Grandmaster vs server') : t('PTP offset')}
-          value={usePtp || measured ? fmtNs(offset, true) : '—'}
-          tone={usePtp || measured ? offTone : undefined}
+          value={cond.id !== 'noRole' && (usePtp || measured) ? fmtNs(offset, true) : '—'}
+          tone={cond.id !== 'noRole' && (usePtp || measured) ? offTone : undefined}
           detail={measured ? t('alert beyond {v}', { v: `±${fmtNs(half)}` }) : ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : undefined}
         />
         <KpiTile label={t('House timecode')} mono value={firstTc && 'frame' in firstTc ? <LiveTc house={firstTc} className="" /> : '--:--:--:--'} detail={offsetText} />
       </div>
 
-      {tab === 'ptp' && !usePtp && (
+      {tab === 'ptp' && (cond.id === 'unused' || measured) && (
         <Banner
           tone="info"
           action={
@@ -878,18 +864,6 @@ export function ClockPage() {
           }
         >
           {measured ? t('The server time follows NTP: PTP is only measured.') : t('The server time follows NTP only: PTP is not used.')}
-        </Banner>
-      )}
-      {tab === 'ptp' && usePtp && !draft.network.ptp && (
-        <Banner
-          tone="err"
-          action={
-            <button type="button" className="st-btn small" onClick={() => navigate('/reglages/reseau#roles')}>
-              {t('Network')}
-            </button>
-          }
-        >
-          {t('No network card has the PTP role: give it to the card cabled to the PTP network.')}
         </Banner>
       )}
 
