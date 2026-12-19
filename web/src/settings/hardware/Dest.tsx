@@ -1,21 +1,20 @@
 // Ce qui alimente une destination du Core (flux 2110 envoyé, sortie SDI, destination NDI ou IP) :
-// un plugin, à qui elle est alors réservée (lui seul la lance et l'arrête), ou une source du
-// serveur, envoyée en continu. Un plugin la prend dans ses réglages (Réglages › le plugin ›
-// Flux) ou dans Flux › Gestion des flux › Sorties : la fenêtre du flux le montre (son logo, son canal), en lecture
-// seule ; elle n'y choisit que la source (`/api/destinations`).
+// un canal d'un plugin, à qui elle est alors réservée (lui seul la lance et l'arrête), ou une source
+// du serveur, envoyée en continu. Il se choisit seulement dans Flux › Gestion des flux › Sorties
+// (Routing.tsx) ; la fenêtre du flux le montre en lecture, un lien vers sa ligne.
 // Verrou : quand le plugin s'en sert, un cadenas ; l'interrupteur reste là (coupure d'urgence),
 // avec une confirmation.
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { create } from 'zustand';
 import { Lock, Tv } from 'lucide-react';
-import { Dot, Dropdown, Switch, confirmDialog, t, tc, toast } from '@strata/ui';
+import { Dot, Switch, confirmDialog, t, tc } from '@strata/ui';
 import { api } from '../../api';
-import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
 import { useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
-import { navigate } from '../../router';
-import { loadHw } from './store';
+import { destPath } from '../manage';
+import { outValue } from '../routes';
+import { goToDest, useRouteOf, useValueLabel } from '../Routing';
 
 export interface SourceChoice {
   flow: string;
@@ -104,10 +103,6 @@ export function holderName(d: Pick<DestInfo, 'plugin' | 'channel' | 'channelName
   return ch ? `${app} · ${ch}` : app;
 }
 
-export function sourceOptions(sources: SourceChoice[]) {
-  return sources.map((x) => ({ value: x.flow, label: x.kind === 'pattern' ? `${t('Test pattern')} · ${x.label}` : x.kind === 'app' || x.kind === 'ndi' ? t('Same stream as {name}', { name: x.label }) : x.label }));
-}
-
 export function sourceName(flow: string, sources: SourceChoice[]) {
   return sources.find((x) => x.flow === flow)?.label ?? flow;
 }
@@ -135,6 +130,9 @@ export const modeOf = (d?: DestInfo) => (d?.plugin ? 'plugin' : d?.source ? 'sou
 export function DestUse({ id, sources }: { id: string; sources: SourceChoice[] }) {
   const d = useDest(id);
   const p = usePlugins().find((x) => x.id === d?.plugin);
+  const server = d ? outValue(d) : '';
+  const v = useRouteOf(id, server);
+  const l = useValueLabel(v);
   if (!d) return null;
   const tag = (icon: ReactNode, name: string) => (
     <span className="core-fc-plugins">
@@ -144,52 +142,34 @@ export function DestUse({ id, sources }: { id: string; sources: SourceChoice[] }
       </span>
     </span>
   );
+  // Changée en attente (Gestion des flux) : la nouvelle.
+  if (v !== server) return v ? tag(l.icon, l.text) : <span className="fx-use free">—</span>;
   if (d.plugin) return tag(d.used ? <Lock size={12} /> : <PluginIcon icon={p?.icon} />, holderName(d, p ? [p] : []));
   if (d.source) return tag(<Tv size={12} />, sourceName(d.source, sources));
   return <span className="fx-use free">—</span>;
 }
 
-/** « Alimentée par » : le plugin et son canal (lecture seule, pris dans ses réglages ou Flux ›
- * Sorties), sinon la source choisie ici (« — » : rien). */
-export function FeedBlock({ id, sources, onSaved }: { id: string; sources: SourceChoice[]; onSaved?: () => void }) {
+/** « Alimentée par », en lecture : la source ou le plugin et son canal (comme quand un plugin la
+ * tient, `fx-lock fx-holder`), un lien vers sa ligne dans Flux › Gestion des flux › Sorties, où elle
+ * se choisit. `sources`, `onSaved` : plus utilisés (la source ne se choisit plus ici). */
+export function FeedBlock({ id }: { id: string; sources?: SourceChoice[]; onSaved?: () => void }) {
   const d = useDest(id);
-  const plugins = usePlugins();
-  // Le choix envoyé : montré aussitôt, jusqu'à ce que le serveur le dise (ou le refuse).
-  const [pend, setPend] = useState<string | null>(null);
-  const saved = d?.plugin ? '' : (d?.source ?? '');
-  useEffect(() => {
-    if (pend !== null && saved === pend) setPend(null);
-  }, [pend, saved]);
+  const v = useRouteOf(id, d ? outValue(d) : '');
+  const l = useValueLabel(v);
   if (!d) return null;
-  const p = plugins.find((x) => x.id === d.plugin);
-  if (d.plugin && p)
-    return (
-      <div className="fx-feed">
-        <span className="k">{t('Fed by')}</span>
-        <a className="fx-lock fx-holder" href={`/reglages/applis/${encodeURIComponent(d.plugin)}/flux`} onClick={(e) => (e.preventDefault(), navigate(`/reglages/applis/${encodeURIComponent(d.plugin)}/flux`))}>
-          {d.used ? <Lock size={14} /> : <PluginIcon icon={p.icon} />} {holderName(d, plugins)}
-          {d.used && <Dot tone="ok" />}
-        </a>
-      </div>
-    );
-  const source = pend ?? saved;
-  const set = async (v: string) => {
-    setPend(v);
-    try {
-      await api('PUT', '/api/destinations/feed', { id, source: v });
-    } catch (e) {
-      setPend(null);
-      toast(friendly(e), 'error');
-    }
-    await loadDests();
-    // Écrit dans les réglages : la page les relit.
-    if (d.kind === 'stream') onSaved?.();
-    else await loadHw();
-  };
   return (
     <div className="fx-feed">
       <span className="k">{t('Fed by')}</span>
-      <Dropdown value={source} placeholder={t('Choose…')} options={[{ value: '', label: '—' }, ...sourceOptions(sources)]} onChange={(v) => void set(v)} />
+      <a className="fx-lock fx-holder" href={destPath(id)} onClick={(e) => (e.preventDefault(), goToDest(id))}>
+        {v ? (
+          <>
+            {d.plugin && d.used && v === outValue(d) ? <Lock size={14} /> : l.icon} {l.text}
+            {d.sending && <Dot tone="ok" />}
+          </>
+        ) : (
+          '—'
+        )}
+      </a>
     </div>
   );
 }

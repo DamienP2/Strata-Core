@@ -234,6 +234,11 @@ fn valid_source(x: &str) -> bool {
 
 /// Change ce qui alimente une destination. Refusé quand son plugin s'en sert.
 pub fn set_feed(s: &AppState, id: &str, feed: Feed) -> Result<(), (StatusCode, String)> {
+    set_feed_with(s, id, feed, false)
+}
+
+/// Comme [`set_feed`] ; `force` : même quand son plugin s'en sert (on la lui reprend).
+pub fn set_feed_with(s: &AppState, id: &str, feed: Feed, force: bool) -> Result<(), (StatusCode, String)> {
     let d = find(s, id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
     let same = match &feed {
         Feed::Plugin(p) => d.plugin == *p,
@@ -243,7 +248,7 @@ pub fn set_feed(s: &AppState, id: &str, feed: Feed) -> Result<(), (StatusCode, S
     if same {
         return Ok(());
     }
-    if used(s, &d, crate::hardware::mxl_of(s).as_deref()) {
+    if !force && used(s, &d, crate::hardware::mxl_of(s).as_deref()) {
         let name = s.apps.get(&d.plugin).map_or(d.plugin.clone(), |a| a.manifest.name);
         return Err((StatusCode::CONFLICT, format!("this destination is used by {name}")));
     }
@@ -637,6 +642,31 @@ struct ChannelBody {
     force: bool,
 }
 
+/// Une sortie qu'un canal veut prendre.
+#[derive(Debug, PartialEq)]
+enum Admit {
+    /// Libre, ou déjà au plugin sans canal.
+    Free,
+    /// Prise ailleurs (un autre plugin, un autre canal) ou routée : reprise (`force`).
+    Replaces,
+    /// Prise par un autre plugin ou un autre canal (sans `force`).
+    Held,
+    /// Une source du serveur y part (sans `force`).
+    Sends,
+}
+
+/// Le canal du plugin `app` peut-il prendre `d` ? `force` : la reprendre à qui s'en sert.
+fn admit(app: &str, d: &Dest, force: bool) -> Admit {
+    let held = !d.plugin.is_empty() && (d.plugin != app || !d.channel.is_empty());
+    let sends = d.plugin.is_empty() && !d.source.is_empty();
+    match (held || sends, force) {
+        (false, _) => Admit::Free,
+        (true, true) => Admit::Replaces,
+        (true, false) if held => Admit::Held,
+        _ => Admit::Sends,
+    }
+}
+
 /// Donne au canal `channel` du plugin exactement ces sorties : celles ajoutées lui sont réservées
 /// (libres, ou déjà au plugin sans canal), celles retirées sont libérées (à l'antenne : `force`).
 fn set_channel(s: &AppState, app: &str, b: ChannelBody) -> Result<(), (StatusCode, String)> {
@@ -678,17 +708,24 @@ fn set_channel(s: &AppState, app: &str, b: ChannelBody) -> Result<(), (StatusCod
     if !b.force && removing.iter().any(|d| used(s, d, mxl.as_deref())) {
         return Err((StatusCode::CONFLICT, "on air".into()));
     }
+    let mut others: Vec<String> = Vec::new();
     for id in &adding {
         let d = dests.iter().find(|d| d.id == **id).ok_or((StatusCode::NOT_FOUND, format!("no such destination: {id}")))?;
         if !fits(&a.manifest, d) {
             return Err(bad(format!("{} cannot feed {}", a.manifest.name, d.name)));
         }
-        if !d.plugin.is_empty() && (d.plugin != app || !d.channel.is_empty()) {
-            let name = s.apps.get(&d.plugin).map_or(d.plugin.clone(), |x| x.manifest.name);
-            return Err((StatusCode::CONFLICT, format!("output {} is used by {name}", d.name)));
-        }
-        if d.plugin.is_empty() && !d.source.is_empty() {
-            return Err((StatusCode::CONFLICT, format!("output {} sends {}", d.name, d.source)));
+        match admit(app, d, b.force) {
+            Admit::Free => {}
+            Admit::Replaces => {
+                if !d.plugin.is_empty() && d.plugin != app && !others.contains(&d.plugin) {
+                    others.push(d.plugin.clone());
+                }
+            }
+            Admit::Held => {
+                let name = s.apps.get(&d.plugin).map_or(d.plugin.clone(), |x| x.manifest.name);
+                return Err((StatusCode::CONFLICT, format!("output {} is used by {name}", d.name)));
+            }
+            Admit::Sends => return Err((StatusCode::CONFLICT, format!("output {} sends {}", d.name, d.source))),
         }
     }
     for d in &removing {
@@ -697,10 +734,14 @@ fn set_channel(s: &AppState, app: &str, b: ChannelBody) -> Result<(), (StatusCod
     }
     for id in &adding {
         let d = dests.iter().find(|d| d.id == **id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
-        if d.plugin.is_empty() {
+        if d.plugin != app {
             write_feed(s, d, Feed::Plugin(app.to_string()))?;
         }
         tracing::info!("{app}: {} taken by its channel {channel:?}", d.id);
+    }
+    // Ceux à qui on en a repris une : prévenus.
+    for p in &others {
+        crate::appconf::notify(s, p);
     }
     let _g = GIVEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut g = given(&s.data_dir);
@@ -935,6 +976,9 @@ struct FeedBody {
     plugin: String,
     #[serde(default)]
     source: String,
+    /// La reprendre au plugin qui la tient (même s'il s'en sert).
+    #[serde(default)]
+    force: bool,
 }
 
 /// Fait envoyer une source à la destination (vide : rien). Un plugin la prend dans ses réglages
@@ -949,13 +993,21 @@ async fn put_feed(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b)
     let feed = if source.is_empty() { Feed::None } else { Feed::Source(source) };
     let s2 = s.clone();
     let what = format!("{feed:?}");
-    let id = b.id.clone();
-    blocking(move || {
-        refuse_if_taken(&s2, &id)?;
-        set_feed(&s2, &id, feed)
+    let (id, force) = (b.id.clone(), b.force);
+    let held = blocking(move || {
+        let held = plugin_of(&s2, &id).filter(|p| s2.apps.get(p).is_some());
+        if !force {
+            refuse_if_taken(&s2, &id)?;
+        }
+        set_feed_with(&s2, &id, feed, force).map(|_| held)
     })
     .await??;
     tracing::info!("destination {}: {what} (set by {})", b.id, me.username);
+    // Reprise à son plugin : il est prévenu.
+    if let Some(p) = held {
+        crate::appconf::notify(&s, &p);
+        s.revs.bump("outputs");
+    }
     crate::access::changed(&s);
     Ok(Json(json!({ "ok": true })))
 }
@@ -1052,6 +1104,29 @@ mod tests {
         // Une fois repris, plus rien : un canal qui la dit aussi ne la prend pas.
         assert!(!adopt_in(&d, &mut g, "air", &[ch("c", &["sdi:c0/1"])]));
         assert_eq!(g["sdi:c0/1"].channel, "a");
+    }
+
+    #[test]
+    fn a_channel_takes_an_output_over_only_with_force() {
+        let d = |plugin: &str, channel: &str, source: &str| Dest {
+            id: "sdi:c0/1".into(),
+            kind: "sdi",
+            name: "SDI 1".into(),
+            plugin: plugin.into(),
+            channel: channel.into(),
+            source: source.into(),
+            enabled: true,
+            audio_only: false,
+            own: String::new(),
+        };
+        assert_eq!(admit("air", &d("", "", ""), false), Admit::Free);
+        assert_eq!(admit("air", &d("air", "", ""), false), Admit::Free, "Air's, without a channel");
+        assert_eq!(admit("air", &d("air", "a", ""), false), Admit::Held, "another channel of Air");
+        assert_eq!(admit("air", &d("graphics", "", ""), false), Admit::Held);
+        assert_eq!(admit("air", &d("", "", "pattern/bars"), false), Admit::Sends);
+        for x in [d("air", "a", ""), d("graphics", "x", "graphics/pgm"), d("", "", "pattern/bars")] {
+            assert_eq!(admit("air", &x, true), Admit::Replaces);
+        }
     }
 
     #[test]

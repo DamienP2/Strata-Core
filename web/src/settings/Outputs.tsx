@@ -1,23 +1,19 @@
 // Flux › Gestion des flux › Sorties : les sorties du serveur d'un type (2110, SDI, NDI, IP ; l'onglet
-// du bas, Manage.tsx), avec ce qui sort (aperçu), si elle envoie, et qui s'en sert :
-// - prise par un plugin : son logo et son canal (« Air · Player 1 »), qui mène à ses réglages ;
-//   × la libère (confirmé quand elle envoie) ;
-// - routée : la source qu'elle envoie, à changer dans le menu ; × la coupe (confirmé) ;
-// - libre : le menu y route une source, ou la donne à un canal d'un plugin (la même affectation
-//   que Réglages › le plugin › Flux : `/api/apps/<id>/outputs`).
-// Chaque choix s'applique aussitôt ; les autres pages le voient par les révisions (`outputs`).
+// du bas, Manage.tsx) et les entrées des plugins (onglet « Plugins »), avec ce qui sort (aperçu), si
+// elle envoie, et ce qui l'alimente : le menu de source (Routing.tsx), le seul endroit où il se
+// choisit (une source du serveur, ou un canal d'un plugin pour une sortie) ; « — » le retire. En
+// attente jusqu'à « Enregistrer ».
 // « Nouveau flux » (`AddOutput`, en haut de la page) ouvre la fenêtre de création du type (celle de
 // sa page) ; la corbeille supprime une sortie créée (2110, NDI, IP ; pas une sortie SDI).
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { ArrowLeftRight, ArrowUpRight, Check, ChevronDown, Plus, Search, Trash2, X } from 'lucide-react';
-import { ChangeTag, confirmDialog, openContextMenu, t, toast } from '@strata/ui';
-import { api } from '../api';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { ArrowLeftRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ChangeTag, openContextMenu, t, toast } from '@strata/ui';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
 import { useRevs } from '../resource';
-import { navigate } from '../router';
-import { KIND_LABEL, PluginIcon, holderName, loadDests, useDestSources, useDests, useDestsLoaded, useDestsPoll, usePluginChannels, usePlugins, type DestInfo, type PluginChannel, type SourceChoice } from './hardware/Dest';
+import { KIND_LABEL, loadDests, useDests, useDestsLoaded, useDestsPoll, usePlugins, type DestInfo } from './hardware/Dest';
+import { SourcePick, srcOf, useFlashRow, usePluginInputs, type Routes, type Src } from './Routing';
+import { inputId } from './routes';
 import { Preview } from './hardware/Inputs';
 import { useHardware } from './hardware/common';
 import { editHw, loadHw, useHw, type HwConfig } from './hardware/store';
@@ -138,123 +134,9 @@ export function AddOutput({ kind: tab }: { kind: DestInfo['kind'] | 'all' }) {
   );
 }
 
-/** Le groupe d'une source dans le menu. */
-const GROUP: Record<string, () => string> = { sdi: () => 'SDI', '2110': () => '2110', stream: () => 'IP', pattern: () => t('Test patterns') };
-const GROUP_ORDER = ['sdi', '2110', 'stream', 'pattern'];
-
-/** Un choix du menu : une source, ou un canal d'un plugin. */
-export interface Pick {
-  key: string;
-  label: string;
-  group: string;
-  note?: string;
-  disabled?: boolean;
-  on?: boolean;
-  run: () => void;
-}
-
-/** Le bouton et sa liste (avec une recherche : `placeholder`, une source par défaut). */
-export function SourceMenu({ label, free, picks, disabled, placeholder, className, title }: {
-  label: ReactNode;
-  free: boolean;
-  picks: Pick[];
-  disabled?: boolean;
-  placeholder?: string;
-  className?: string;
-  title?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
-  const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
-  const btn = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const show = () => {
-    const r = btn.current?.getBoundingClientRect();
-    if (!r) return;
-    const up = innerHeight - r.bottom < 390 && r.top > innerHeight - r.bottom;
-    setPlace(up ? { left: r.left, bottom: innerHeight - r.top + 4 } : { left: r.left, top: r.bottom + 4 });
-    setQ('');
-    setOpen(true);
-  };
-  useLayoutEffect(() => {
-    if (!open || !list.current || !place) return;
-    const r = list.current.getBoundingClientRect();
-    if (r.right > innerWidth - 8) setPlace({ ...place, left: Math.max(8, innerWidth - 8 - r.width) });
-  }, [open, place]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => {
-      const n = e.target as Node;
-      if (!list.current?.contains(n) && !btn.current?.contains(n)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', key);
-    addEventListener('resize', () => setOpen(false), { once: true });
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      document.removeEventListener('keydown', key);
-    };
-  }, [open]);
-  const words = q.trim().toLowerCase();
-  const shown = picks.filter((p) => !words || `${p.label} ${p.note ?? ''}`.toLowerCase().includes(words));
-  let last = '';
-  return (
-    <>
-      <button ref={btn} type="button" disabled={disabled} title={title} aria-label={title} className={`st-dd-btn${free ? ' free' : ''}${open ? ' open' : ''}${className ? ` ${className}` : ''}`} aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? setOpen(false) : show())}>
-        <span className="st-dd-label">{label}</span>
-        <ChevronDown size={12} />
-      </button>
-      {open &&
-        place &&
-        createPortal(
-          <div ref={list} className="st-dd-list core-so-list" role="listbox" style={place}>
-            <label className="core-so-q">
-              <Search size={14} />
-              <input autoFocus placeholder={placeholder ?? t('Source')} value={q} onChange={(e) => setQ(e.target.value)} />
-            </label>
-            <div className="core-so-opts">
-              {shown.length ? (
-                shown.map((p) => {
-                  const head = p.group !== last;
-                  last = p.group;
-                  return [
-                    head && (
-                      <div key={`g-${p.group}`} className="st-dd-group">
-                        {p.group}
-                      </div>
-                    ),
-                    <div
-                      key={p.key}
-                      role="option"
-                      aria-selected={!!p.on}
-                      aria-disabled={p.disabled}
-                      className={`st-dd-opt${p.on ? ' on' : ''}${p.disabled ? ' off' : ''}`}
-                      onClick={() => {
-                        if (p.disabled) return;
-                        setOpen(false);
-                        if (!p.on) p.run();
-                      }}
-                    >
-                      <span className="st-dd-check">{p.on && <Check size={13} />}</span>
-                      <span className="st-dd-text">{p.label}</span>
-                      {p.note && <span className="st-dd-note">{p.note}</span>}
-                    </div>,
-                  ];
-                })
-              ) : (
-                <div className="core-so-none">—</div>
-              )}
-            </div>
-          </div>,
-          document.body,
-        )}
-    </>
-  );
-}
-
-/** Les sorties d'un type (`kind` : celui de `/api/destinations`). */
-export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
+/** Les sorties d'un type (`kind` : celui de `/api/destinations` ; `plugin` : les entrées des
+ * plugins ; `all` : tout), chacune avec son menu de source (`r` : le routage, `cat` : les sources). */
+export function OutputsList({ kind, r, cat }: { kind: DestInfo['kind'] | 'all' | 'plugin'; r: Routes; cat: Src[] }) {
   useDestsPoll();
   const revs = useRevs(['outputs', 'apps', 'hardware', 'streams']);
   useEffect(() => {
@@ -263,11 +145,11 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
   const loaded = useDestsLoaded();
   const { list: dests, fresh } = useAllDests();
   const plugins = usePlugins();
-  const channels = usePluginChannels();
-  const sources = useDestSources();
-  const rows = dests.filter((d) => kind === 'all' || d.kind === kind);
-  const nameOf = (id: string) => dests.find((d) => d.id === id)?.name ?? id;
-
+  const inputs = usePluginInputs();
+  const rows = kind === 'plugin' ? [] : dests.filter((d) => kind === 'all' || d.kind === kind);
+  const ins = kind === 'all' || kind === 'plugin' ? inputs : [];
+  const flash = useFlashRow(loaded && r.ready);
+  const pluginName = (id: string) => plainName(plugins.find((p) => p.id === id)?.name ?? id);
   const after = async (p: Promise<unknown>) => {
     try {
       await p;
@@ -276,10 +158,6 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
     }
     await loadDests();
   };
-  const route = (d: DestInfo, source: string) => after(api('PUT', '/api/destinations/feed', { id: d.id, source }));
-  /** Les sorties d'un canal d'un plugin deviennent `ids`. */
-  const give = (plugin: string, channel: string, ids: string[], force = false) => after(api('PUT', `/api/apps/${encodeURIComponent(plugin)}/outputs`, { channel, outputs: ids, force }));
-  const outsOf = (plugin: string, channel: string) => channels.find((c) => c.plugin === plugin && c.id === channel)?.outputs ?? dests.filter((x) => x.plugin === plugin && x.channel === channel).map((x) => x.id);
 
   /** Supprimée en attente (le récapitulatif le confirme). */
   const remove = (d: DestInfo) => after(removeDest(d));
@@ -306,78 +184,19 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
     const group = d.id.replace(/^2110:/, '');
     return ed('hardware').some((e) => at(e, 'flows', (x) => x === group || x.startsWith(`${group}-`)));
   };
-  const cut = async (d: DestInfo) => {
-    if (!(await confirmDialog({ title: t('Cut {name}?', { name: d.name }), confirm: t('Cut it'), danger: true }))) return;
-    await route(d, '');
-  };
-  const release = async (d: DestInfo) => {
-    const onAir = d.sending || d.used;
-    if (onAir && !(await confirmDialog({ title: t('Remove {name}?', { name: d.name }), message: holderName(d, plugins), confirm: t('Remove'), danger: true }))) return;
-    await give(
-      d.plugin,
-      d.channel,
-      outsOf(d.plugin, d.channel).filter((x) => x !== d.id),
-      onAir,
-    );
-  };
-
-  const picks = (d: DestInfo): Pick[] => {
-    const list: Pick[] = sources
-      .filter((s: SourceChoice) => GROUP[s.kind] && s.output !== d.id)
-      .sort((a, b) => GROUP_ORDER.indexOf(a.kind) - GROUP_ORDER.indexOf(b.kind) || a.label.localeCompare(b.label))
-      .map((s) => ({ key: `s:${s.flow}`, label: s.label, group: GROUP[s.kind](), on: !d.plugin && d.source === s.flow, run: () => void route(d, s.flow) }));
-    // Libre : aussi les canaux des plugins qui peuvent sortir ici.
-    if (!d.plugin && !d.source) {
-      const chs = channels.filter((c: PluginChannel) => d.fit.includes(c.plugin) && plugins.some((p) => p.id === c.plugin));
-      for (const c of chs) {
-        const app = plainName(plugins.find((p) => p.id === c.plugin)?.name ?? c.plugin);
-        const has = !c.many && c.outputs.length > 0;
-        list.push({
-          key: `p:${c.plugin}:${c.id}`,
-          label: c.id ? `${app} · ${c.name || c.id}` : app,
-          group: t('Plugins'),
-          note: has ? c.outputs.map(nameOf).join(', ') : undefined,
-          disabled: has,
-          run: () => void give(c.plugin, c.id, c.many ? [...c.outputs, d.id] : [d.id]),
-        });
-      }
-    }
-    return list;
-  };
-
-  const use = (d: DestInfo) => {
-    // Pas encore enregistrée : rien à y router avant.
-    if (fresh.has(d.id)) return <span className="core-gf-none">—</span>;
-    const p = plugins.find((x) => x.id === d.plugin);
-    if (d.plugin && p) {
-      const to = `/reglages/applis/${encodeURIComponent(d.plugin)}/flux`;
-      return (
-        <div className="core-so-route">
-          <a className="core-so-plug" href={to} title={plainName(p.name)} onClick={(e) => (e.preventDefault(), navigate(to))}>
-            <PluginIcon icon={p.icon} />
-            {holderName(d, plugins)}
-            <ArrowUpRight size={13} />
-          </a>
-          <button type="button" className="st-icon-btn ghost small" title={t('Remove')} aria-label={t('Remove')} onClick={() => void release(d)}>
-            <X size={14} />
-          </button>
-        </div>
-      );
-    }
-    const label = d.source ? (sources.find((s) => s.flow === d.source)?.label ?? d.source) : t('Free');
-    return (
+  /** Son menu de source ; une sortie pas encore enregistrée : rien à y router avant. */
+  const use = (d: DestInfo) =>
+    fresh.has(d.id) ? (
+      <span className="core-gf-none">—</span>
+    ) : (
       <div className="core-so-route">
-        <SourceMenu label={label} free={!d.source} picks={picks(d)} />
-        {d.source && (
-          <button type="button" className="st-icon-btn ghost small" title={t('Cut')} aria-label={t('Cut')} onClick={() => void cut(d)}>
-            <X size={14} />
-          </button>
-        )}
+        <SourcePick r={r} cat={cat} id={d.id} out={d} />
       </div>
     );
-  };
+  const changed = (id: string) => r.ready && (r.to[id] ?? '') !== (r.saved[id] ?? '');
+  const cls = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ') || undefined;
 
-  if (loaded && !rows.length) return <NoFlow icon={ArrowLeftRight} />;
+  if (loaded && !rows.length && !ins.length) return <NoFlow icon={ArrowLeftRight} />;
   return (
     <>
       {loaded && (
@@ -395,7 +214,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
               </thead>
               <tbody>
                 {rows.map((d) => (
-                  <tr key={d.id} className={[d.plugin ? 'lock' : '', gone(d) ? 'core-gone' : fresh.has(d.id) ? 'core-new' : ''].filter(Boolean).join(' ') || undefined}>
+                  <tr key={d.id} id={`row-${d.id}`} className={cls(gone(d) ? 'core-gone' : fresh.has(d.id) && 'core-new', flash === d.id && 'core-flash')}>
                     <td className="pic">{d.preview ? <Preview src={d.preview} on={d.sending} empty="" /> : <span className="core-so-nopic" />}</td>
                     <td>
                       <div className="core-so-name">
@@ -403,7 +222,7 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
                           {d.name}
                           {kind === 'all' && <span className="core-so-tag">{KIND_LABEL[d.kind] ?? d.kind}</span>}
                           {d.tag && <span className="core-so-tag">{d.tag}</span>}
-                          {!gone(d) && (fresh.has(d.id) ? <ChangeTag kind="new" /> : touched(d) && <ChangeTag kind="changed" />)}
+                          {!gone(d) && (fresh.has(d.id) ? <ChangeTag kind="new" /> : (touched(d) || changed(d.id)) && <ChangeTag kind="changed" />)}
                         </b>
                         {d.detail && <small>{d.detail}</small>}
                       </div>
@@ -424,6 +243,38 @@ export function OutputsList({ kind }: { kind: DestInfo['kind'] | 'all' }) {
                     </td>
                   </tr>
                 ))}
+                {ins.map((i) => {
+                  const id = inputId(i.plugin, i.id);
+                  const v = r.of(id);
+                  const src = srcOf(cat, id, v);
+                  return (
+                    <tr key={id} id={`row-${id}`} className={cls(flash === id && 'core-flash')}>
+                      <td className="pic">{src?.preview && src.on ? <Preview src={src.preview} on empty="" /> : <span className="core-so-nopic" />}</td>
+                      <td>
+                        <div className="core-so-name">
+                          <b>
+                            {i.name || i.id}
+                            {kind === 'all' && <span className="core-so-tag">{t('Plugins')}</span>}
+                            {changed(id) && <ChangeTag kind="changed" />}
+                          </b>
+                          <small>{pluginName(i.plugin)}</small>
+                        </div>
+                      </td>
+                      <td className="st">
+                        <span className={`core-so-state${i.busy ? '' : ' off'}`}>
+                          <span className={`st-dot${i.busy ? ' ok' : ''}`} />
+                          {i.busy ? t('Taken now') : v ? '—' : t('Free')}
+                        </span>
+                      </td>
+                      <td className="use">
+                        <div className="core-so-route">
+                          <SourcePick r={r} cat={cat} id={id} inp={i} disabled={i.locked} />
+                        </div>
+                      </td>
+                      <td className="act" />
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -89,7 +89,7 @@ function Recap({ apps, onClose }: { apps?: Record<string, string>; onClose: () =
       const server = ck?.read?.doc;
       const docs = server ? [applyEdits(server, c.edits), server] : [];
       const head = [...pageParts(c.page, apps), ...(c.item ? [c.item] : [])];
-      return linesOf(c.edits, docs, t).map((l) => {
+      return (KINDS[c.kind]?.lines ?? linesOf)(c.edits, docs, t).map((l) => {
         const where = l.where.length ? l.where : [];
         return {
           id: `${idOf(c)}#${l.index}`,

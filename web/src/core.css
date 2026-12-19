@@ -2038,6 +2038,17 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-so-plug > svg { color: var(--text-3); opacity: 0; transition: opacity .12s; }
 .core-so-plug:hover { background: var(--panel-3); color: var(--text); }
 .core-so-plug:hover > svg { opacity: 1; }
+/* Le menu de source (Routing.tsx) : le logo, le nom et la pastille de chaque source. */
+.core-src-lbl { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: middle; }
+.core-src-lbl > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.core-so-opts .st-dd-icon { width: auto; }
+.core-so-opts .st-dd-opt .st-dot { width: 6px; height: 6px; box-shadow: none; }
+.core-so-opts .st-dd-opt .st-dd-text { flex: 0 1 auto; }
+.core-so-opts .st-dd-opt .st-dd-note { margin-left: auto; padding-left: 8px; flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-holder .core-src-logo, .core-so-plug .core-src-logo { flex: none; }
+/* La ligne visée par un lien : un instant éclairée. */
+@keyframes core-flash { from { background: var(--panel-3); } to { background: transparent; } }
+tr.core-flash > td { animation: core-flash 1.6s ease-out; }
 .core-so-list { width: 300px; max-width: 300px; max-height: 380px; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .core-so-q { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--text-3); }
 .core-so-q input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; min-height: 0; font: inherit; font-size: 12.5px; color: var(--text); outline: none; }

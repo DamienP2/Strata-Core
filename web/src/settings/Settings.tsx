@@ -92,7 +92,7 @@ export function Settings({ path }: { path: string }) {
   }, [flowKind, flowTab]);
   // /reglages/flux/gestion/<entrees|sorties>/<type> (et l'ancienne /reglages/flux/sorties) : les
   // types dont la fonction est en marche.
-  const manageKinds: ManageKind[] = ['all', ...(Object.keys(FLOW_OF) as (keyof typeof FLOW_OF)[]).filter((k) => kinds.includes(FLOW_OF[k]))];
+  const manageKinds: ManageKind[] = ['all', ...(Object.keys(FLOW_OF) as (keyof typeof FLOW_OF)[]).filter((k) => kinds.includes(FLOW_OF[k])), 'plugin'];
   const managed = resolveManage(path, manageKinds, { side: recall('gestion', ''), in: recall('gestion.in', ''), out: recall('gestion.out', '') });
   // /reglages/journal/<onglet>
   const journalTab = JOURNAL_TABS.find((x) => path === `journal/${x}`) ?? null;
