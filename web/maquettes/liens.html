@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core · Routage en liens</title>
+    <style>
+      /* Ce que la maquette ajoute au CSS du Core : seulement ce qu'exige la vue en liens. */
+      .mq-sc { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; color: var(--text-3); }
+      .mq-sc .st-dd-btn { min-height: 28px; padding: 3px 10px; font-size: 12.5px; color: var(--text-2); }
+      @media (max-width: 760px) {
+        .st-side-page { grid-template-columns: minmax(0, 1fr) !important; }
+        .st-side-nav { display: none !important; }
+        .mq-wide { display: none !important; }
+      }
+      .st-page-inner:has(.mq-fill) { height: 100%; padding-bottom: 14px; gap: 14px; }
+      .mq-fill { flex: 1; min-height: 340px; }
+      .mq-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .mq-bar .st-search { width: 260px; }
+      .mq-bar .st-dd-btn { width: 140px; flex: none; height: 32px; font-size: 12.5px; }
+      .mq-plug-b { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+      .mq-bar .mq-focus { display: inline-flex; align-items: center; gap: 6px; }
+      .core-apphead .st-segmented button { display: inline-flex; gap: 6px; padding: 5px 10px; font-size: 12.5px; }
+
+      /* Les trois colonnes */
+      .mq-board { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 0.9fr) 64px minmax(0, 1fr); }
+      .mq-board.band { grid-template-columns: minmax(0, 1fr) 72px 48px 72px minmax(0, 1fr); }
+      @media (max-width: 900px) {
+        .mq-board { grid-template-columns: minmax(0, 1fr) 40px minmax(0, 0.8fr) 40px minmax(0, 1fr); }
+        .mq-board .mq-row .core-input-pic { display: none; }
+        .mq-board.band { grid-template-columns: minmax(0, 1fr) 48px 44px 48px minmax(0, 1fr); }
+      }
+      .mq-col { grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+      .mq-col > header { min-height: 42px; padding: 9px 12px; gap: 8px; }
+      .mq-col > header h2 { font-size: 13px; }
+      .mq-col > header .st-spacer { flex: 1; }
+      .mq-wrap { position: relative; flex: 1; min-height: 0; }
+      .mq-list { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0 10px; }
+      .mq-group { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; }
+      .mq-dst .mq-group { flex-direction: row-reverse; justify-content: flex-end; padding: 0 12px 0 8px; }
+      .mq-src .mq-group { padding: 0 8px 0 12px; }
+      .mq-group > button:not(.mq-port) { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; color: var(--text-3); font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
+      .mq-group > button:not(.mq-port):hover { color: var(--text-2); }
+      .mq-row { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 8px 3px 12px; font-size: 12.5px; transition: opacity 0.15s; }
+      .mq-dst .mq-row { padding: 3px 12px 3px 8px; }
+      .mq-row .core-input-pic { width: 36px; flex: none; border-radius: 4px; cursor: pointer; }
+      .mq-row .core-input-pic svg { width: 12px; height: 12px; }
+      .mq-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+      .mq-name { min-width: 0; max-width: 100%; text-align: left; border: 0; background: none; padding: 0; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .mq-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+      .mq-name.on { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+      .mq-to { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-3); overflow: hidden; white-space: nowrap; }
+      .mq-to > span { overflow: hidden; text-overflow: ellipsis; }
+      .mq-to svg { flex: none; }
+      .mq-st { flex: none; font-size: 11px; color: var(--text-3); }
+      .mq-pin { flex: none; color: var(--text-3); }
+      .mq-more { width: 22px !important; height: 22px !important; opacity: 0; }
+      .mq-row:hover .mq-more, .mq-plug-h:hover .mq-more, .mq-more:focus-visible, .mq-phone .mq-more { opacity: 1; }
+      .mq-dim { opacity: 0.26; }
+      .mq-hit { background: var(--panel-3); }
+      .st-dot.mq-idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+      .core-so-opts .st-dd-opt .st-dot.mq-idle { box-shadow: inset 0 0 0 1.5px var(--text-3); }
+      .st-dot.mq-warm { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-2); animation: mq-pulse 0.8s ease-in-out infinite alternate; }
+      @keyframes mq-pulse { to { opacity: 0.3; } }
+      @keyframes mq-spin { to { transform: rotate(360deg); } }
+      .mq-spin { animation: mq-spin 0.9s linear infinite; }
+
+      /* Les ports */
+      .mq-port { position: relative; z-index: 3; flex: none; width: 12px; height: 12px; padding: 0; border-radius: 50%; border: 1.5px solid var(--text-3); background: var(--panel); cursor: crosshair; touch-action: none; }
+      .mq-port::before { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
+      .mq-port.on { background: var(--text-3); }
+      .mq-port.ok { border-color: var(--text); box-shadow: 0 0 0 4px var(--panel-3); }
+      .mq-port.arm { background: var(--text); border-color: var(--text); box-shadow: 0 0 0 4px var(--line-2); }
+      .mq-port.agg { width: 8px; height: 8px; border: 0; background: var(--text-3); cursor: default; }
+      .mq-port.agg::before { display: none; }
+
+      /* Les plugins */
+      .mq-plug { padding: 2px 0 6px; }
+      .mq-plug-h { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 3px 8px; font-size: 12.5px; }
+      .mq-plug-h .mq-anchor { width: 1px; height: 12px; flex: none; }
+      .mq-chev { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; background: none; padding: 0; color: var(--text-3); cursor: pointer; }
+      .mq-chev:hover { color: var(--text); }
+      .mq-row.pi { min-height: 28px; padding: 2px 10px 2px 8px; }
+      .mq-row.po { min-height: 28px; padding: 2px 8px 2px 10px; justify-content: flex-end; }
+      .mq-pname { min-width: 0; font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .mq-row.po .mq-txt { align-items: flex-end; }
+      .mq-col.band > header { justify-content: center; padding: 9px 0; }
+      .mq-col.band .mq-list { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; }
+      .mq-bandico { border: 0; background: none; padding: 4px; border-radius: 7px; cursor: pointer; }
+      .mq-bandico:hover { background: var(--panel-3); }
+      .mq-bandico .fx-plug-ico, .mq-bandico .fx-plug-ico > :is(.core-logo, svg) { width: 22px; height: 22px; border-radius: 6px; }
+
+      /* Le couloir des liens directs (en haut de la colonne Plugins) */
+      .mq-direct { flex: none; position: relative; border-bottom: 1px solid var(--line); }
+      .mq-direct > span { position: absolute; left: 12px; top: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+
+      /* Les liens */
+      .mq-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+      .mq-lk .vis { fill: none; stroke: var(--text-3); stroke-width: 1.5; transition: opacity 0.15s; }
+      .mq-lk .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+      .mq-lk:hover .vis, .mq-lk.hi .vis { stroke: var(--text); stroke-width: 2; }
+      .mq-lk.dim .vis { opacity: 0.12; }
+      .mq-lk.dim .hit { pointer-events: none; }
+      .mq-lk.warm .vis { stroke-dasharray: 5 4; animation: mq-dash 0.5s linear infinite; }
+      @keyframes mq-dash { to { stroke-dashoffset: -9; } }
+      .mq-temp { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .mq-end { fill: var(--text-3); }
+
+      /* Liens hors écran */
+      .mq-cnt { position: absolute; z-index: 4; display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 7px 0 5px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel-3); color: var(--text-2); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+      .mq-cnt:hover { color: var(--text); }
+      .mq-cnt.up { top: 4px; }
+      .mq-cnt.down { bottom: 4px; }
+      .mq-cnt { left: 50%; transform: translateX(-50%); }
+
+      /* Le menu d'un port */
+      .mq-menu { position: fixed; z-index: 2000; }
+      .mq-menu.full { inset: 0 !important; width: 100%; max-width: none; max-height: none; border-radius: 0; border: 0; }
+      .mq-menu.full .core-so-q { padding: 12px 14px; }
+      .mq-menu.full .core-so-q input { font-size: 15px; }
+      .mq-menu.full .core-so-opts { flex: 1; }
+      .mq-menu.full .st-dd-opt { min-height: 42px; font-size: 14px; }
+      .mq-menu .mq-x { display: none; }
+      .mq-menu.full .mq-x { display: inline-grid; }
+
+      /* Annuler, quelques secondes après une action */
+      .mq-undo { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 1700; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 6px 6px 6px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel-3); box-shadow: var(--shadow-toast); font-size: 12.5px; overflow: hidden; }
+      .mq-undo > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mq-undo > span svg { flex: none; color: var(--text-3); }
+      .mq-undo::after { content: ''; position: absolute; left: 0; bottom: 0; height: 2px; background: var(--text-3); animation: mq-undo 5s linear forwards; }
+      @keyframes mq-undo { from { width: 100%; } to { width: 0; } }
+      @media (max-width: 600px) { .mq-bar .st-search { width: 100%; } .mq-bar .st-dd-btn { flex: 1; width: auto; } .mq-bar > span:has(.st-dd-btn), .mq-bar > div:has(.st-dd-btn) { flex: 1; } }
+      .mq-phone ~ .mq-undo, body:has(.mq-phone) .mq-undo { bottom: 54px; }
+
+      /* Téléphone */
+      .mq-phone { display: flex; flex-direction: column; }
+      .mq-phone > .mq-col { flex: 1; }
+      .mq-phone .mq-row { min-height: 44px; }
+      .mq-phone .mq-port { width: 16px; height: 16px; }
+
+      /* La grille */
+      .mq-gridwrap { overflow: auto; }
+      table.mq-grid { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+      .mq-grid th, .mq-grid td { padding: 0; background-clip: padding-box; }
+      .mq-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+      .mq-grid thead tr + tr th { top: 30px; }
+      .mq-grid th.corner { left: 0; z-index: 3; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+      .mq-grid th.g { height: 30px; padding: 0 6px; text-align: left; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
+      .mq-grid th.g > button, .mq-grid tr.g th > button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--text-3); font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
+      .mq-grid th.v { width: 24px; min-width: 24px; height: 116px; vertical-align: bottom; border-bottom: 1px solid var(--line); font-weight: 500; color: var(--text-2); }
+      .mq-grid th.v.first { border-left: 1px solid var(--line); }
+      .mq-grid th.v > span { display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg); max-height: 108px; padding: 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .mq-grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--panel); height: 24px; min-width: 190px; max-width: 230px; padding: 0 10px; text-align: left; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-right: 1px solid var(--line); }
+      .mq-grid tbody th .st-dot { margin-left: 6px; vertical-align: middle; }
+      .mq-grid tr.g th { height: 30px; border-bottom: 1px solid var(--line); }
+      .mq-grid tr.g td { border-bottom: 1px solid var(--line); }
+      .mq-grid td { width: 24px; height: 24px; text-align: center; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); cursor: pointer; }
+      .mq-grid td.first { border-left: 1px solid var(--line); }
+      .mq-grid td.x { cursor: default; background: repeating-linear-gradient(45deg, transparent 0 4px, var(--panel-2) 4px 5px); }
+      .mq-grid tbody tr:not(.g):hover > * { background-color: var(--panel-2); }
+      .mq-grid tbody tr:not(.g) > td:hover { background-color: var(--panel-3); }
+      .mq-grid td.hc, .mq-grid th.hc { background-color: var(--panel-2); }
+      .mq-grid td i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--text); vertical-align: middle; }
+      .mq-grid td i.agg { width: 7px; height: 7px; background: var(--text-3); }
+      .mq-grid td i.warm { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text); animation: mq-pulse 0.8s ease-in-out infinite alternate; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./liens.tsx"></script>
+  </body>
+</html>
