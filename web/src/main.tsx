@@ -2,18 +2,19 @@
 import { PendingButtons } from './changes/Pending';
 import { StrictMode, Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Bell, CircleHelp, CloudDownload, LoaderCircle, Moon, RotateCw, Settings as SettingsIcon, Sun, Unplug } from 'lucide-react';
+import { ArrowRight, Bell, CloudDownload, LoaderCircle, Moon, RotateCw, Settings as SettingsIcon, Sun, Unplug } from 'lucide-react';
 import '@strata/ui/styles.css';
 import './core.css';
 import {
   Cockpit, ContextMenuHost, DialogHost, Launcher, Login, NavToggle, ServerClock, Toasts, TopBar, UserMenu,
-  addTranslations, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang, useTheme,
+  addTranslations, formatTime, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang, useTheme,
   type CockpitData, type CockpitInstance, type Lang, type ThemePref,
 } from '@strata/ui';
 import { api, ApiError, expectRestart, movedUrl, useApp, type AuthState, type PublicUser, type Restart, type Unavailable } from './api';
 import { fr } from './fr';
 import { appIcon, plainName } from './icons';
 import { navigate, useRoute } from './router';
+import { alertLink } from './settings/nav';
 import { useRepeat } from './poll';
 import { Presence, TAB, usePresenceBeat } from './presence';
 // Les réglages (administrateurs seulement) : chargés à part, en les ouvrant.
@@ -209,12 +210,87 @@ function Gauges() {
         {one('CPU', g.cpu, pct(g.cpu))}
         {one('RAM', g.mem, pct(g.mem))}
         {g.gpu != null && one('GPU', g.gpu, pct(g.gpu))}
-        {one('BP', bw, `↓${gb(g.rx)} ↑${gb(g.tx)}`, `${t('Media throughput')} (Gb/s)`)}
+        {one(t('Network'), bw, `↓${gb(g.rx)} ↑${gb(g.tx)}`, `${t('Media throughput')} (Gb/s)`)}
       </button>
-      <button type="button" className="st-help core-bell" title={t('Alerts')} onClick={() => navigate('/reglages/journal/alertes')}>
+      <AlertBell problems={g.problems} />
+    </>
+  );
+}
+
+interface ActiveAlert {
+  key: string;
+  level: 'error' | 'warn';
+  since: number;
+  text: string;
+}
+
+/** La cloche : les alertes en cours, chacune menant au réglage en cause ; « Tout voir » : Alertes. */
+function AlertBell({ problems }: { problems: number }) {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<ActiveAlert[] | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const read = () =>
+      api<{ active: ActiveAlert[] }>('GET', '/api/health/alerts')
+        .then((r) => alive && setList(r.active))
+        .catch(() => {});
+    void read();
+    const id = setInterval(read, 5000);
+    const away = (e: Event) => {
+      const el = e.target as HTMLElement;
+      if (!el.closest('.core-bellp') && !el.closest('.core-bell')) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', esc);
+    return () => {
+      alive = false;
+      clearInterval(id);
+      document.removeEventListener('pointerdown', away, true);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const go = (to: string) => {
+    setOpen(false);
+    navigate(to);
+  };
+  return (
+    <>
+      <button type="button" className={`st-help core-bell${open ? ' on' : ''}`} title={t('Ongoing alerts')} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Bell size={17} />
-        {g.problems > 0 && <span className="core-bell-dot" />}
+        {problems > 0 && <span className="core-bell-dot" />}
       </button>
+      {open && (
+        <div className="core-bellp" role="dialog" aria-label={t('Ongoing alerts')}>
+          <header>
+            <span>{t('Ongoing alerts')}</span>
+            {list && list.length > 0 && <span className="st-badge">{list.length}</span>}
+            <span className="st-spacer" />
+            <button type="button" className="st-btn ghost small" onClick={() => go('/reglages/journal/alertes')}>
+              {t('See all')}
+            </button>
+          </header>
+          {list && list.length === 0 && <div className="core-bellp-none">{t('Nothing to report')}</div>}
+          {list?.map((a) => {
+            const to = alertLink(a.key);
+            return (
+              <div key={a.key} className={`core-bellp-a${to ? ' click' : ''}`} role={to ? 'link' : undefined} tabIndex={to ? 0 : undefined} onClick={() => to && go(to)} onKeyDown={(e) => e.key === 'Enter' && to && go(to)}>
+                <span className={`st-dot ${a.level === 'error' ? 'bad' : 'warn'}`} />
+                <span className="core-bellp-t">
+                  <b>{a.text}</b>
+                  <small>{formatTime(a.since)}</small>
+                </span>
+                {to && (
+                  <span className="st-btn small">
+                    {t('Adjust')} <ArrowRight size={13} />
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }
@@ -491,9 +567,6 @@ function App() {
               {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
             <Presence path={path} apps={Object.fromEntries((data?.apps ?? []).map((a) => [a.id, a.name]))} />
-            <button type="button" className="st-help core-hide-sm" title={t('Help')}>
-              <CircleHelp size={17} />
-            </button>
             {user.admin && (
               <button type="button" className={`st-help ${inSettings ? 'on' : ''}`} title={t('Server settings')} onClick={() => navigate(inSettings ? '/' : '/reglages/serveur')}>
                 <SettingsIcon size={17} />

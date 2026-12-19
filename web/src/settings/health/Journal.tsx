@@ -1,12 +1,13 @@
-// Réglages › Surveillance › Journal, trois onglets :
+// Réglages › Surveillance › Journal (deux onglets) et Alertes (une page à part, même adresse) :
 // - Direct : le journal du Core et des plugins en temps réel (chaque ligne poussée par le serveur,
 //   /api/health/live), en pause si besoin, filtré, et les lignes plus anciennes (30 jours) ;
 // - Actions : qui a fait quoi, d'où, avec l'avant → après d'un réglage (audit.rs) ;
-// - Alertes : en cours et finies, avec les arrêts inattendus du Core et des plugins (alerts.rs).
+// - Alertes : en cours et finies, avec les arrêts inattendus du Core et des plugins (alerts.rs) ;
+//   un clic mène au réglage en cause (nav.ts, `alertLink`).
 // Purger (administrateurs, confirmé) et Exporter dans l'en-tête.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, Download, Info, Pause, Play, ScrollText, Search, Trash2, TriangleAlert, X } from 'lucide-react';
-import { Badge, Dot, Dropdown, Segmented, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table } from '@strata/ui';
+import { ArrowRight, CircleAlert, Download, Info, Pause, Play, ScrollText, Search, Trash2, TriangleAlert, X } from 'lucide-react';
+import { Badge, Dot, Dropdown, Segmented, Tabs, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { plainName } from '../../icons';
@@ -15,6 +16,7 @@ import { useRevs, useResource } from '../../resource';
 import { Avatar } from '../../presence';
 import { pageLabel } from '../../pages';
 import { PageHero } from '../PageHero';
+import { alertLink } from '../nav';
 
 export type JournalTab = 'direct' | 'actions' | 'alertes';
 
@@ -141,7 +143,7 @@ export function JournalPage({ tab }: { tab: JournalTab }) {
     <div className="mon-jpage">
       <PageHero
         icon={<ScrollText size={26} />}
-        title={t('Journal')}
+        title={tab === 'alertes' ? t('Alerts') : t('Journal')}
         actions={
           <>
             <button type="button" className="st-btn danger" onClick={() => setPurging(true)}>
@@ -152,11 +154,15 @@ export function JournalPage({ tab }: { tab: JournalTab }) {
             </a>
           </>
         }
-        tabs={[
-          { id: 'direct', label: t('Live') },
-          { id: 'actions', label: t('Actions') },
-          { id: 'alertes', label: t('Alerts'), count: ongoing || undefined },
-        ]}
+        figs={tab === 'alertes' && ongoing ? [{ value: ongoing, label: t('Ongoing') }] : undefined}
+        tabs={
+          tab === 'alertes'
+            ? undefined
+            : [
+                { id: 'direct', label: t('Live') },
+                { id: 'actions', label: t('Actions') },
+              ]
+        }
         value={tab}
         onTab={(id) => navigate(`/reglages/journal/${id}`)}
       />
@@ -575,7 +581,7 @@ function alertWhere(i: AlertItem, names: Record<string, string>): string {
   if (i.event === 'app' || i.event === 'apps') return names[id] ?? id ?? t('Plugins');
   if (i.event === 'restart') return 'Core';
   if (i.event === 'clock') return t('Synchro');
-  if (i.event === 'system') return kind === 'disk' ? t('Storage') : t('Server');
+  if (i.event === 'system') return /^(disk|store|space|limit|full-|rec-stop)/.test(kind) ? t('Storage') : t('Server');
   if (kind.startsWith('media')) return t('Network');
   if (kind.startsWith('stream')) return t('Flows');
   return 'SDI';
@@ -603,17 +609,6 @@ function Alerts({ names, items }: { names: Record<string, string>; items: AlertI
   };
   return (
     <>
-      <div className="mon-jbar">
-        <Segmented<'all' | 'on' | 'off'>
-          value={state}
-          options={[
-            { value: 'all', label: tc('fem', 'All') },
-            { value: 'on', label: t('Ongoing') },
-            { value: 'off', label: t('Ended') },
-          ]}
-          onChange={setState}
-        />
-      </div>
       <div className="mon-jwrap">
         <Table flat className="mon-jr">
           <thead>
@@ -625,11 +620,14 @@ function Alerts({ names, items }: { names: Record<string, string>; items: AlertI
               <th>{t('Start')}</th>
               <th>{t('End')}</th>
               <th>{t('Duration')}</th>
+              <th />
             </tr>
           </thead>
           <tbody>
-            {list.map((i) => (
-              <tr key={`${i.key}|${i.since}`}>
+            {list.map((i) => {
+              const to = alertLink(i.key);
+              return (
+              <tr key={`${i.key}|${i.since}`} className={to ? 'click' : undefined} onClick={() => to && navigate(to)}>
                 <td className="mon-lv">
                   <Dot tone={i.end == null ? (i.level === 'error' ? 'bad' : 'warn') : undefined} />
                 </td>
@@ -641,12 +639,32 @@ function Alerts({ names, items }: { names: Record<string, string>; items: AlertI
                 <td className="mon-tm">{stamp(i.since)}</td>
                 <td className="mon-tm">{i.end == null ? t('Ongoing') : stamp(i.end)}</td>
                 <td className="mon-dur">{duration(i)}</td>
+                <td className="act">
+                  {to && i.end == null && (
+                    <button type="button" className="st-btn small" onClick={(e) => (e.stopPropagation(), navigate(to))}>
+                      {t('Adjust')} <ArrowRight size={13} />
+                    </button>
+                  )}
+                </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </Table>
         {items && list.length === 0 && <div className="mon-none mon-pad">{t('Nothing to report')}</div>}
       </div>
+      <Tabs<'all' | 'on' | 'off'>
+        pos="bottom"
+        bar
+        label={t('Filter')}
+        value={state}
+        items={[
+          { id: 'all', label: tc('fem', 'All'), count: items?.length },
+          { id: 'on', label: t('Ongoing'), count: items?.filter((i) => i.end == null).length },
+          { id: 'off', label: t('Ended'), count: items?.filter((i) => i.end != null).length },
+        ]}
+        onChange={setState}
+      />
     </>
   );
 }
