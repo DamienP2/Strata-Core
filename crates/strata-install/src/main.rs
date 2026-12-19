@@ -63,6 +63,9 @@ pub struct Args {
     /// Installe ce qu'il faut aux GPU présents : le pilote NVIDIA, VA-API pour Intel et AMD.
     #[arg(long)]
     gpu_drivers: bool,
+    /// Prépare le ST 2110 en DPDK (Intel E810) : IOMMU dans GRUB, paquet DDP.
+    #[arg(long)]
+    dpdk: bool,
     /// N'ouvre pas les ports du cockpit dans le pare-feu.
     #[arg(long)]
     no_firewall: bool,
@@ -100,6 +103,8 @@ fn plan_of(a: &Args) -> Plan {
         timezone: a.timezone.clone(),
         apps: a.apps.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
         firewall: !a.no_firewall,
+        e810: !checks::e8xx_ports(std::path::Path::new("/")).is_empty(),
+        dpdk: a.dpdk,
         package: a.package.clone(),
         version: a.version_core.clone(),
         ..Plan::default()
@@ -193,6 +198,11 @@ fn headless(a: &Args) {
     }
     if plan.action == Action::Install {
         println!("\nStrata est installé. Le cockpit : http://{}/", plan.dns_name);
+    }
+    if !matches!(plan.action, Action::Uninstall { .. })
+        && checks::st2110_facts(std::path::Path::new("/"), &root, checks::virt().is_some()).is_some_and(|f| checks::reboot_needed(&f))
+    {
+        eprintln!("! redémarrage nécessaire (IOMMU pour le DPDK)");
     }
     for (i, model) in checks::blackmagic_firmware() {
         eprintln!("! {model}: its firmware needs an update before the driver shows it: sudo BlackmagicFirmwareUpdater update {i}, then power the server off completely and back on");

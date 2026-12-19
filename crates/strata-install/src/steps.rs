@@ -46,6 +46,9 @@ pub struct Plan {
     pub vaapi: Vec<String>,
     /// Ouvrir les ports du cockpit dans le pare-feu (ufw actif).
     pub firewall: bool,
+    /// Une Intel E8xx est là ; « Préparer le DPDK » choisi (IOMMU dans GRUB, paquet DDP).
+    pub e810: bool,
+    pub dpdk: bool,
     /// Le compte administrateur : nom, mot de passe.
     pub admin: Option<(String, String)>,
     /// L'archive du Core (serveur sans internet) ; sinon la release (`version`, la dernière sinon).
@@ -67,6 +70,8 @@ impl Default for Plan {
             nvidia: false,
             vaapi: Vec::new(),
             firewall: true,
+            e810: false,
+            dpdk: false,
             admin: None,
             package: None,
             version: None,
@@ -853,6 +858,119 @@ fn release_system_files(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<
     r.map(|m| format!("{version} : {m}"))
 }
 
+/// `/etc/default/grub` (ou un fichier de grub.d) avec `add` dans GRUB_CMDLINE_LINUX (si `put`),
+/// sans `remove` ni une autre valeur d'une option de `add` dans GRUB_CMDLINE_LINUX et
+/// GRUB_CMDLINE_LINUX_DEFAULT. Les autres options restent. Rien si c'est déjà ainsi.
+pub fn grub_rewrite(text: &str, add: &[&str], remove: &[&str], put: bool) -> Option<String> {
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    // Les lignes à réécrire : (indice, retrait, variable, guillemet, arguments gardés).
+    let mut assigns: Vec<(usize, String, String, String, Vec<String>)> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if let Some((indent, var, q, val)) = crate::checks::grub_assign(l) {
+            let kept = val.split_whitespace().filter(|t| !crate::checks::unwanted(t, add, remove)).map(String::from).collect();
+            assigns.push((i, indent.into(), var.into(), q.into(), kept));
+        }
+    }
+    let have: Vec<String> = assigns.iter().flat_map(|a| a.4.clone()).collect();
+    let missing: Vec<String> = add.iter().filter(|a| !have.iter().any(|h| h == *a)).map(|a| a.to_string()).collect();
+    if put && !missing.is_empty() {
+        match assigns.iter_mut().rev().find(|a| a.2 == "GRUB_CMDLINE_LINUX") {
+            Some(a) => a.4.extend(missing),
+            None => lines.push(format!("GRUB_CMDLINE_LINUX=\"{}\"", missing.join(" "))),
+        }
+    }
+    for (i, indent, var, q, kept) in assigns {
+        let val = kept.join(" ");
+        if crate::checks::grub_assign(&lines[i]).is_some_and(|(_, _, _, v)| v.split_whitespace().collect::<Vec<_>>().join(" ") == val) {
+            continue;
+        }
+        let q = if q.is_empty() && kept.len() > 1 { "\"".to_string() } else { q };
+        lines[i] = format!("{indent}{var}={q}{val}{q}");
+    }
+    let mut out = lines.join("\n");
+    if text.ends_with('\n') || text.is_empty() {
+        out.push('\n');
+    }
+    (out != text).then_some(out)
+}
+
+/// Le paquet DDP de la E810 décompressé dans /lib/firmware/updates (une mise à jour de
+/// linux-firmware ne l'écrase pas) : le pilote DPDK ne lit pas le `.zst` d'Ubuntu.
+fn ice_ddp(ctx: &Ctx) -> Result<&'static str, String> {
+    let (packed, tool) = match crate::checks::ddp(&ctx.root) {
+        crate::checks::Ddp::Ready => return Ok("paquet DDP en place"),
+        crate::checks::Ddp::Missing => return Err("paquet DDP absent : installez linux-firmware".into()),
+        crate::checks::Ddp::Packed(f, t) => (ctx.p(&f), t),
+    };
+    let data = Command::new(tool).arg("-dc").arg(&packed).output().map_err(|e| format!("{tool}: {e}"))?;
+    if !data.status.success() || data.stdout.is_empty() {
+        return Err(format!("{} : décompression impossible", packed.display()));
+    }
+    let out = ctx.p(&format!("{}/ice.pkg", crate::checks::DDP_UPDATES));
+    if let Some(d) = out.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
+    }
+    put_file(&out, 0o644, |f| f.write_all(&data.stdout))?;
+    ctx.log(&format!("wrote {} (from {})", out.display(), packed.display()));
+    Ok("paquet DDP décompressé")
+}
+
+/// Le serveur est déjà réglé pour le DPDK : des ports dans /etc/strata/media.json.
+fn dpdk_in_use(ctx: &Ctx) -> bool {
+    std::fs::read_to_string(ctx.p("/etc/strata/media.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .is_some_and(|v| v["dpdk"].as_array().is_some_and(|a| !a.is_empty()))
+}
+
+/// La ligne de démarrage de GRUB réglée pour le DPDK (voir [`checks::iommu_args`]), puis
+/// update-grub ; seulement si elle change.
+fn iommu_grub(ctx: &Ctx, f: &crate::checks::St2110) -> Result<String, String> {
+    let Some((add, remove)) = crate::checks::iommu_args(f.vm, f.viommu) else {
+        return Ok("! pas de vIOMMU : DPDK impossible (Proxmox : Machine › vIOMMU Intel)".into());
+    };
+    let grub = crate::checks::GRUB;
+    let Ok(text) = std::fs::read_to_string(ctx.p(grub)) else {
+        return Ok(format!("! pas de {grub} : {} à mettre à la main", add.join(" ")));
+    };
+    let mut changed = false;
+    if let Some(new) = grub_rewrite(&text, add, remove, true) {
+        ctx.log(&format!("{grub}: {} -> {}", crate::checks::grub_args(&text), crate::checks::grub_args(&new)));
+        ctx.write(grub, &new, 0o644)?;
+        changed = true;
+    }
+    // Un iommu=pt posé dans grub.d (lu après /etc/default/grub) est retiré aussi.
+    let mut extra: Vec<PathBuf> = std::fs::read_dir(ctx.p("/etc/default/grub.d")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    extra.sort();
+    for p in extra.into_iter().filter(|p| p.extension().is_some_and(|x| x == "cfg")) {
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        if let Some(new) = grub_rewrite(&text, add, remove, false) {
+            put_file(&p, 0o644, |f| f.write_all(new.as_bytes()))?;
+            ctx.log(&format!("wrote {}", p.display()));
+            changed = true;
+        }
+    }
+    if changed {
+        ctx.run("update-grub", &[])?;
+    }
+    Ok(if changed { format!("GRUB : {}", add.join(" ")) } else { "GRUB déjà réglé".into() })
+}
+
+/// Le ST 2110 en DPDK sur une Intel E8xx : le paquet DDP, et la ligne de démarrage (IOMMU) si
+/// `grub` ou si le serveur tient déjà des ports en DPDK. Les hugepages et le passage des ports en
+/// DPDK sont faits par le Core (strata-media). `sys` : où lire /sys et /proc.
+fn st2110(ctx: &Ctx, sys: &Path, vm: bool, grub: bool) -> Result<String, String> {
+    let Some(f) = crate::checks::st2110_facts(sys, &ctx.root, vm) else { return Ok("pas de carte Intel E810".into()) };
+    let mut out = vec![ice_ddp(ctx).map_or_else(|e| format!("! {e}"), String::from)];
+    if grub || dpdk_in_use(ctx) {
+        out.push(iommu_grub(ctx, &f)?);
+        if crate::checks::st2110_facts(sys, &ctx.root, vm).is_some_and(|f| crate::checks::reboot_needed(&f)) {
+            out.push("redémarrage nécessaire".into());
+        }
+    }
+    Ok(out.join(" ; "))
+}
+
 /// Le RDMA d'Intel (`irdma`, chargé avec les pilotes ice et i40e) : Strata ne s'en sert pas, et il
 /// réserve à son chargement plusieurs Go de mémoire par port (jamais rendus). Écarté au démarrage
 /// (aussi dans l'initramfs, qui charge les pilotes réseau), et déchargé tout de suite s'il ne sert
@@ -1152,6 +1270,12 @@ fn start(ctx: &Ctx, restart: bool) -> Result<String, String> {
     Err("the cockpit does not answer: journalctl -u strata-core".into())
 }
 
+/// Le ST 2110 en DPDK (voir [`st2110`]) : `grub` quand « Préparer le DPDK » est choisi ; sinon
+/// (mise à jour, réparation) GRUB n'est touché que si le serveur tient déjà des ports en DPDK.
+fn st2110_step(grub: bool) -> Step {
+    step("ST 2110 (DPDK)", true, move |ctx, _| st2110(ctx, Path::new("/"), crate::checks::virt().is_some(), grub))
+}
+
 /// Les étapes d'un plan.
 pub fn steps(plan: &Plan) -> Vec<Step> {
     let mut v: Vec<Step> = Vec::new();
@@ -1168,6 +1292,9 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 Ok(out.trim().to_string())
             }));
             v.push(step("Fichiers du système", false, |ctx, _| system_files(ctx)));
+            if plan.dpdk {
+                v.push(st2110_step(true));
+            }
             if let Some(dv) = plan.desktop_video.clone() {
                 v.push(step("Pilote Blackmagic Desktop Video", true, move |ctx, say| desktop_video(ctx, &dv, say)));
             }
@@ -1203,6 +1330,9 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             let p = plan.clone();
             v.push(step("Strata Core", false, move |ctx, say| put_core(ctx, &p, say)));
             v.push(step("Fichiers du système", false, |ctx, _| system_files(ctx)));
+            if plan.e810 || plan.dpdk {
+                v.push(st2110_step(plan.dpdk));
+            }
             for app in plan.apps.clone() {
                 v.push(step(app_label(&app), true, move |ctx, _| {
                     ctx.core(&["app", "install", &app, "--activate"], None).map(|o| o.lines().next().unwrap_or_default().to_string())
@@ -1236,6 +1366,9 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                 v.push(step("Strata Core", false, move |ctx, say| put_core(ctx, &p, say)));
             }
             v.push(step("Fichiers du système", false, |ctx, _| system_files(ctx)));
+            if plan.e810 || plan.dpdk {
+                v.push(st2110_step(plan.dpdk));
+            }
             v.push(step("Droits", false, |ctx, _| {
                 ctx.chown(paths::BIN_DIR, true)?;
                 ctx.chown(paths::DATA, true)?;
@@ -1634,6 +1767,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grub_gets_the_iommu() {
+        let bare: (&[&str], &[&str]) = (&["intel_iommu=on", "iommu=pt"], &[]);
+        let vm: (&[&str], &[&str]) = (&["intel_iommu=on"], &["iommu=pt"]);
+        // Ajoutés, les autres options gardées.
+        let g = "GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\nGRUB_CMDLINE_LINUX=\"console=ttyS0\"\n";
+        assert_eq!(
+            grub_rewrite(g, bare.0, bare.1, true).unwrap(),
+            "GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\nGRUB_CMDLINE_LINUX=\"console=ttyS0 intel_iommu=on iommu=pt\"\n"
+        );
+        // Déjà là (dans l'une ou l'autre variable) : rien.
+        assert_eq!(grub_rewrite("GRUB_CMDLINE_LINUX_DEFAULT=\"quiet intel_iommu=on\"\nGRUB_CMDLINE_LINUX=\"iommu=pt\"\n", bare.0, bare.1, true), None);
+        // VM : iommu=pt retiré partout, intel_iommu=off remplacé.
+        let g =
+            "# GRUB_CMDLINE_LINUX=\"iommu=pt\"\nGRUB_CMDLINE_LINUX_DEFAULT='quiet iommu=pt'\nGRUB_CMDLINE_LINUX=\"intel_iommu=off iommu=pt net.ifnames=0\"\n";
+        assert_eq!(
+            grub_rewrite(g, vm.0, vm.1, true).unwrap(),
+            "# GRUB_CMDLINE_LINUX=\"iommu=pt\"\nGRUB_CMDLINE_LINUX_DEFAULT='quiet'\nGRUB_CMDLINE_LINUX=\"net.ifnames=0 intel_iommu=on\"\n"
+        );
+        assert_eq!(grub_rewrite("GRUB_CMDLINE_LINUX=\"intel_iommu=on\"\n", vm.0, vm.1, true), None);
+        // Pas de GRUB_CMDLINE_LINUX : la ligne est ajoutée ; vide sans guillemets.
+        assert_eq!(grub_rewrite("GRUB_TIMEOUT=5\n", vm.0, vm.1, true).unwrap(), "GRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX=\"intel_iommu=on\"\n");
+        assert_eq!(grub_rewrite("GRUB_CMDLINE_LINUX=\n", bare.0, bare.1, true).unwrap(), "GRUB_CMDLINE_LINUX=\"intel_iommu=on iommu=pt\"\n");
+        // grub.d : seulement retirer.
+        assert_eq!(
+            grub_rewrite("GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT iommu=pt\"\n", vm.0, vm.1, false).unwrap(),
+            "GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT\"\n"
+        );
+        assert_eq!(grub_rewrite("GRUB_TIMEOUT=5\n", vm.0, vm.1, false), None);
+    }
+
+    #[test]
+    fn st2110_prepares_grub_and_ddp() {
+        let pkg = b"ice package";
+        let xz = |root: &Path| {
+            let d = root.join("lib/firmware/intel/ice/ddp");
+            let _ = std::fs::remove_file(d.join("ice.pkg.zst"));
+            std::fs::write(d.join("ice.pkg"), pkg).unwrap();
+            assert!(Command::new("xz").arg(d.join("ice.pkg")).status().unwrap().success());
+        };
+        // Serveur physique : GRUB réglé, paquet DDP décompressé.
+        let root = crate::checks::fake_server("st-step", true, None, "ro", Some("GRUB_CMDLINE_LINUX=\"quiet\"\n"));
+        xz(&root);
+        let ctx = Ctx::with_log(&root, None);
+        let out = st2110(&ctx, &root, false, true).unwrap();
+        assert_eq!(out, "paquet DDP décompressé ; GRUB : intel_iommu=on iommu=pt ; redémarrage nécessaire");
+        assert_eq!(std::fs::read(root.join("lib/firmware/updates/intel/ice/ddp/ice.pkg")).unwrap(), pkg);
+        assert_eq!(std::fs::read_to_string(ctx.p("/etc/default/grub")).unwrap(), "GRUB_CMDLINE_LINUX=\"quiet intel_iommu=on iommu=pt\"\n");
+        // Une deuxième fois : rien ne change.
+        assert_eq!(st2110(&ctx, &root, false, true).unwrap(), "paquet DDP en place ; GRUB déjà réglé ; redémarrage nécessaire");
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Mise à jour d'un serveur sans DPDK : le paquet DDP seulement, GRUB pas touché.
+        let root = crate::checks::fake_server("st-upd", true, Some(true), "ro iommu=pt", Some("GRUB_CMDLINE_LINUX=\"iommu=pt\"\n"));
+        xz(&root);
+        let ctx = Ctx::with_log(&root, None);
+        assert_eq!(st2110(&ctx, &root, true, false).unwrap(), "paquet DDP décompressé");
+        assert_eq!(std::fs::read_to_string(ctx.p("/etc/default/grub")).unwrap(), "GRUB_CMDLINE_LINUX=\"iommu=pt\"\n");
+        // Ports déjà en DPDK : GRUB corrigé (VM : iommu=pt retiré, aussi dans grub.d).
+        ctx.write("/etc/strata/media.json", "{\"hugepages\": 2048, \"dpdk\": [{\"pci\": \"0000:01:00.0\"}]}\n", 0o644).unwrap();
+        ctx.write("/etc/default/grub.d/50-cloudimg-settings.cfg", "GRUB_CMDLINE_LINUX_DEFAULT=\"console=tty1 iommu=pt\"\n", 0o644).unwrap();
+        assert_eq!(st2110(&ctx, &root, true, false).unwrap(), "paquet DDP en place ; GRUB : intel_iommu=on ; redémarrage nécessaire");
+        assert_eq!(std::fs::read_to_string(ctx.p("/etc/default/grub")).unwrap(), "GRUB_CMDLINE_LINUX=\"intel_iommu=on\"\n");
+        assert_eq!(std::fs::read_to_string(ctx.p("/etc/default/grub.d/50-cloudimg-settings.cfg")).unwrap(), "GRUB_CMDLINE_LINUX_DEFAULT=\"console=tty1\"\n");
+        let _ = std::fs::remove_dir_all(&root);
+
+        // VM sans vIOMMU : GRUB jamais touché ; pas de carte : rien.
+        let root = crate::checks::fake_server("st-novi-step", true, Some(false), "ro", Some("GRUB_CMDLINE_LINUX=\"\"\n"));
+        let ctx = Ctx::with_log(&root, None);
+        assert!(st2110(&ctx, &root, true, true).unwrap().contains("pas de vIOMMU"));
+        assert_eq!(std::fs::read_to_string(ctx.p("/etc/default/grub")).unwrap(), "GRUB_CMDLINE_LINUX=\"\"\n");
+        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::checks::fake_server("st-none-step", false, None, "ro", None);
+        assert_eq!(st2110(&Ctx::with_log(&root, None), &root, false, true).unwrap(), "pas de carte Intel E810");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn plans_have_their_steps() {
         let mut p = Plan {
             name: "Régie A".into(),
@@ -1648,6 +1858,15 @@ mod tests {
         assert!(labels.contains(&"Appli strata-cut".to_string()));
         assert_eq!(app_label("/tmp/demo-1.0.0-linux-x86_64.tar.gz"), "Appli demo-1.0.0");
         assert_eq!(labels.last().map(String::as_str), Some("Démarrage du service"));
+        assert!(!labels.contains(&"ST 2110 (DPDK)".to_string()));
+        p.dpdk = true;
+        assert!(steps(&p).iter().any(|s| s.label == "ST 2110 (DPDK)"));
+        p.dpdk = false;
+        p.action = Action::Repair;
+        assert!(!steps(&p).iter().any(|s| s.label == "ST 2110 (DPDK)"));
+        p.e810 = true;
+        assert!(steps(&p).iter().any(|s| s.label == "ST 2110 (DPDK)"));
+        p.action = Action::Install;
         p.action = Action::Uninstall { purge: false };
         assert_eq!(steps(&p).last().map(|s| s.label.clone()).as_deref(), Some("Données"));
         assert!(core_unit().contains("ExecStart=/opt/strata/bin/strata-core run --bind 0.0.0.0:80 --data-dir /var/lib/strata-core"));

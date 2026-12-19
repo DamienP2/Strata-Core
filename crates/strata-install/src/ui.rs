@@ -3,7 +3,7 @@
 //! épais et un curseur ; les touches utiles sont rappelées en bas.
 //!
 //! Installation : système, nom DNS, nom d'usage, fuseau, applis, pilote Blackmagic, NDI, GPU,
-//! pare-feu, compte administrateur, mot de passe, récapitulatif, installation, fin. Les étapes
+//! ST 2110 en DPDK (Intel E810), pare-feu, compte administrateur, mot de passe, récapitulatif, installation, fin. Les étapes
 //! sans objet (pas de carte Blackmagic, NDI déjà là…) sont sautées. Sur un serveur déjà installé :
 //! mettre à jour, ajouter des applis, matériel, réparer, désinstaller, tout effacer.
 use std::{
@@ -60,6 +60,7 @@ enum Screen {
     Ndi,
     License,
     Gpu,
+    St2110,
     Firewall,
     AdminUser,
     AdminPassword,
@@ -150,6 +151,11 @@ struct App {
     gpu_vaapi: Vec<String>,
     gpu_names: Vec<String>,
     secure_boot: bool,
+    /// Le ST 2110 en DPDK : ce qu'on sait du serveur (rien sans Intel E8xx), dans une VM.
+    st2110: Option<checks::St2110>,
+    vm: bool,
+    /// À la fin : la ligne de démarrage a changé, redémarrer.
+    reboot: bool,
     license_scroll: u16,
     admin_user: Input,
     admin_pw: Input,
@@ -194,12 +200,15 @@ fn new_app(args: Args) -> App {
     }
     let gpus = checks::gpus();
     let (gpu_nvidia, gpu_vaapi) = checks::gpu_needs(&gpus);
+    let vm = checks::virt().is_some();
+    let st2110 = checks::st2110_facts(std::path::Path::new("/"), &root, vm);
     App {
         plan: Plan {
             package: args.package.clone(),
             version: args.version_core.clone(),
             firewall: !args.no_firewall,
             timezone: tz_choices[0].clone(),
+            e810: st2110.is_some(),
             ..Plan::default()
         },
         args,
@@ -231,6 +240,9 @@ fn new_app(args: Args) -> App {
         gpu_nvidia,
         gpu_vaapi,
         secure_boot: checks::secure_boot(),
+        st2110,
+        vm,
+        reboot: false,
         license_scroll: 0,
         admin_user: Input::text("admin"),
         admin_pw: Input::secret(),
@@ -285,6 +297,9 @@ impl App {
         if self.gpu_nvidia || !self.gpu_vaapi.is_empty() {
             v.push(Screen::Gpu);
         }
+        if self.st2110.is_some() {
+            v.push(Screen::St2110);
+        }
         v.extend([Screen::Firewall, Screen::AdminUser, Screen::AdminPassword, Screen::Summary]);
         v
     }
@@ -308,9 +323,18 @@ impl App {
                 let _ = tx.send(Msg::Checks(checks::system(offline)));
             });
         }
+        // « Préparer » d'abord s'il y a quelque chose à préparer.
+        if s == Screen::St2110 && self.dpdk_offered() && !self.st2110.as_ref().is_some_and(checks::st2110_to_prepare) {
+            self.sel = 1;
+        }
         if s == Screen::Name && self.name.value.is_empty() {
             self.name.value = self.plan.dns_name.split('.').next().unwrap_or_default().to_string();
         }
+    }
+
+    /// « Préparer le DPDK » : pas dans une VM sans vIOMMU.
+    fn dpdk_offered(&self) -> bool {
+        self.st2110.as_ref().is_some_and(|f| checks::iommu_args(f.vm, f.viommu).is_some())
     }
 
     /// L'écran qui suit `s` dans le parcours.
@@ -364,6 +388,7 @@ impl App {
                 Event::End(ok) => {
                     self.result = Some(ok);
                     self.firmware = checks::blackmagic_firmware();
+                    self.reboot = checks::st2110_facts(std::path::Path::new("/"), &self.root(), self.vm).is_some_and(|f| checks::reboot_needed(&f));
                 }
             },
         }
@@ -438,6 +463,9 @@ impl App {
                             let mut v = vec![Screen::Blackmagic, Screen::Ndi];
                             if self.gpu_nvidia || !self.gpu_vaapi.is_empty() {
                                 v.push(Screen::Gpu);
+                            }
+                            if self.st2110.is_some() {
+                                v.push(Screen::St2110);
                             }
                             v.push(Screen::Summary);
                             self.start(v);
@@ -582,6 +610,14 @@ impl App {
                     let yes = self.sel == 0;
                     self.plan.nvidia = yes && self.gpu_nvidia;
                     self.plan.vaapi = if yes { self.gpu_vaapi.clone() } else { Vec::new() };
+                    self.next();
+                }
+            }
+            Screen::St2110 => {
+                let offered = self.dpdk_offered();
+                self.pick(k, if offered { 2 } else { 1 });
+                if enter {
+                    self.plan.dpdk = offered && self.sel == 0;
                     self.next();
                 }
             }
@@ -730,7 +766,9 @@ fn keys(app: &App) -> Vec<(&'static str, &'static str)> {
     let back = ("Échap", "Retour");
     match app.screen {
         Screen::Welcome => vec![("Entrée", "Commencer"), ("Échap", "Quitter")],
-        Screen::Menu | Screen::Timezone | Screen::Blackmagic | Screen::Gpu | Screen::Firewall => vec![("↑ ↓", "Choisir"), ("Entrée", "Valider"), back],
+        Screen::Menu | Screen::Timezone | Screen::Blackmagic | Screen::Gpu | Screen::St2110 | Screen::Firewall => {
+            vec![("↑ ↓", "Choisir"), ("Entrée", "Valider"), back]
+        }
         Screen::Ndi if app.ndi_fetching => vec![],
         Screen::Ndi => vec![("↑ ↓", "Choisir"), ("Entrée", "Valider"), back],
         Screen::Summary => vec![("↑ ↓", "Choisir"), ("Entrée", "Valider"), back],
@@ -976,6 +1014,7 @@ fn draw(f: &mut Frame, app: &App) {
                 app.sel,
             );
         }
+        Screen::St2110 => draw_st2110(f, body, app),
         Screen::Firewall => {
             let r = heading(
                 f,
@@ -1058,6 +1097,27 @@ fn draw_checks(f: &mut Frame, body: Rect, app: &App) {
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), r);
 }
 
+fn draw_st2110(f: &mut Frame, body: Rect, app: &App) {
+    let r = heading(f, body, "ST 2110 en DPDK", "");
+    let mut lines = Vec::new();
+    if let Some(st) = &app.st2110 {
+        for (l, t) in checks::st2110_items(st) {
+            lines.push(Line::from(vec![Span::raw(" "), mark(l), Span::styled(format!("  {t}"), s(if l == Level::Ok { DIM } else { FG }))]));
+        }
+    }
+    let offered = app.dpdk_offered();
+    if !offered {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled("Proxmox : Machine › vIOMMU Intel, puis Shutdown / Start", bold(FG))));
+    }
+    let n = lines.len() as u16;
+    let [l, _, c] = Layout::vertical([Constraint::Length(n), Constraint::Length(1), Constraint::Min(4)]).areas(r);
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), l);
+    let keep = ("Ne rien changer".to_string(), "Noyau ou AF_XDP".to_string());
+    let opts = if offered { vec![("Préparer le DPDK".into(), "IOMMU et paquet DDP".into()), keep] } else { vec![keep] };
+    choices(f, c, &opts, app.sel);
+}
+
 /// La marche à suivre pour le pilote Blackmagic, en attendant le fichier. Sans cadre : les
 /// commandes se copient à la souris telles quelles, chacune sur une ligne.
 fn draw_wait(f: &mut Frame, body: Rect, app: &App) {
@@ -1109,6 +1169,9 @@ fn draw_summary(f: &mut Frame, body: Rect, app: &App) {
                 .flatten()
                 .collect::<Vec<_>>();
             lines.push(row("GPU", if gpu.is_empty() { "—".into() } else { gpu.join(", ") }));
+            if app.st2110.is_some() {
+                lines.push(row("ST 2110", if p.dpdk { "DPDK préparé (IOMMU, paquet DDP)".into() } else { "—".into() }));
+            }
             lines.push(row("Pare-feu", if p.firewall { "80, 443, 3212, 5353, 161 et 10540-10541 ouverts (ufw)".into() } else { "inchangé".into() }));
             lines.push(row("Administrateur", p.admin.as_ref().map_or("—".into(), |a| a.0.clone())));
             ("Tout est prêt", "Installer Strata")
@@ -1123,6 +1186,7 @@ fn draw_summary(f: &mut Frame, body: Rect, app: &App) {
                 p.ndi.as_ref().map(|_| "NDI"),
                 p.nvidia.then_some("pilote NVIDIA"),
                 (!p.vaapi.is_empty()).then_some("VA-API"),
+                p.dpdk.then_some("DPDK (IOMMU, paquet DDP)"),
             ]
             .into_iter()
             .flatten()
@@ -1208,6 +1272,8 @@ fn draw_end(f: &mut Frame, body: Rect, app: &App) {
             lines.push(Line::from(Span::styled(format!("http://{ip}/"), s(FG))));
         }
         lines.push(Line::from(""));
+    }
+    if ok && !matches!(app.plan.action, Action::Uninstall { .. }) {
         let mut todo = Vec::new();
         if let Some(c) = app.dns_check.as_ref().filter(|c| c.level != Level::Ok) {
             todo.push(c.detail.clone());
@@ -1225,6 +1291,9 @@ fn draw_end(f: &mut Frame, body: Rect, app: &App) {
         }
         if app.secure_boot && (app.plan.desktop_video.is_some() || app.plan.nvidia) {
             todo.push("Secure Boot : au redémarrage, enrôler la clé MOK (écran « Perform MOK management »).".into());
+        }
+        if app.reboot {
+            todo.push("Redémarrage nécessaire (IOMMU pour le DPDK).".into());
         }
         if !todo.is_empty() {
             lines.push(Line::from(Span::styled("Reste à faire", bold(FG))));
@@ -1270,7 +1339,9 @@ mod tests {
     fn every_screen_has_a_dark_background() {
         let mut app = new_app(Args::default());
         app.flow = app.install_flow();
-        for screen in [Screen::Welcome, Screen::Dns, Screen::Timezone, Screen::Blackmagic, Screen::BlackmagicWait, Screen::Firewall, Screen::Summary] {
+        for screen in
+            [Screen::Welcome, Screen::Dns, Screen::Timezone, Screen::Blackmagic, Screen::BlackmagicWait, Screen::St2110, Screen::Firewall, Screen::Summary]
+        {
             app.screen = screen;
             let (_, buf) = render(&app, 110, 36);
             assert!(buf.content().iter().all(|c| c.bg != Color::Reset), "{screen:?}");
@@ -1299,6 +1370,7 @@ mod tests {
         app.ndi_present = Some("/usr/local/lib/libndi.so".into());
         app.gpu_nvidia = false;
         app.gpu_vaapi = Vec::new();
+        app.st2110 = None;
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.screen, Screen::Checks);
         app.checks = Some(Vec::new());
@@ -1337,6 +1409,54 @@ mod tests {
         // Échap revient en arrière, écran par écran.
         key(&mut app, KeyCode::Esc);
         assert_eq!(app.screen, Screen::AdminPassword);
+    }
+
+    #[test]
+    fn st2110_screen_only_with_an_e810() {
+        let facts = |vm: bool, viommu: bool, cmdline: &str| checks::St2110 {
+            devices: vec![0x159b, 0x159b],
+            vm,
+            viommu,
+            groups: 0,
+            cmdline: cmdline.into(),
+            grub: Some(String::new()),
+            ddp: checks::Ddp::Packed("/lib/firmware/intel/ice/ddp/ice.pkg.zst".into(), "zstd"),
+            balloon: vm,
+        };
+        let mut app = new_app(Args { root: Some("/tmp/strata-ui-test".into()), ..Args::default() });
+        app.st2110 = None;
+        assert!(!app.install_flow().contains(&Screen::St2110));
+        // Serveur physique : « Préparer » d'abord, il y a à faire.
+        app.st2110 = Some(facts(false, true, "ro"));
+        app.flow = app.install_flow();
+        assert_eq!(app.flow[app.flow.iter().position(|s| *s == Screen::St2110).unwrap() + 1], Screen::Firewall);
+        app.go(Screen::St2110);
+        assert_eq!(app.sel, 0);
+        let (rows, _) = render(&app, 110, 36);
+        let text = rows.join("\n");
+        if std::env::var("SHOW").is_ok() {
+            println!("{text}");
+        }
+        assert!(text.contains("Intel E810, 2 ports") && text.contains("intel_iommu=on iommu=pt absent") && text.contains("paquet DDP compressé"));
+        assert!(text.contains("▶  Préparer le DPDK") && text.contains("Ne rien changer"));
+        key(&mut app, KeyCode::Enter);
+        assert!(app.plan.dpdk);
+        assert_eq!(app.screen, Screen::Firewall);
+        // VM sans vIOMMU : pas de « Préparer », ce qu'il faut régler dans Proxmox.
+        app.st2110 = Some(facts(true, false, "ro"));
+        app.go(Screen::St2110);
+        let (rows, _) = render(&app, 110, 36);
+        let text = rows.join("\n");
+        assert!(text.contains("pas de vIOMMU") && text.contains("ballooning à désactiver") && text.contains("Machine › vIOMMU Intel"));
+        assert!(!text.contains("Préparer le DPDK"));
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert!(!app.plan.dpdk);
+        // Le récapitulatif dit le choix.
+        app.plan.dpdk = true;
+        app.screen = Screen::Summary;
+        let (rows, _) = render(&app, 110, 36);
+        assert!(rows.iter().any(|r| r.contains("ST 2110") && r.contains("DPDK préparé")));
     }
 
     #[test]

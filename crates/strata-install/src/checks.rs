@@ -1,6 +1,6 @@
 //! Ce que l'installateur regarde avant d'installer : le système (Ubuntu 24.04, processeur, mémoire,
 //! disque, internet), le nom du serveur, les cartes Blackmagic et leur pilote, la bibliothèque NDI,
-//! et une installation déjà là.
+//! le ST 2110 en DPDK (Intel E810), et une installation déjà là.
 use std::{
     net::{IpAddr, ToSocketAddrs},
     path::{Path, PathBuf},
@@ -97,7 +97,9 @@ pub fn system(offline: bool) -> Vec<Check> {
         out.last_mut().unwrap().level = Level::Warn;
         out.last_mut().unwrap().detail = format!("{} cœurs : 4 au moins conseillés", cores());
     }
-    out.push(cpu_features(&std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default(), virt().as_deref()));
+    let vm = virt();
+    out.push(cpu_features(&std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default(), vm.as_deref()));
+    out.push(st2110(st2110_facts(Path::new("/"), Path::new("/"), vm.is_some()).as_ref()));
     out.push(match Command::new("systemctl").args(["is-active", "--quiet", "systemd-networkd"]).status() {
         Ok(s) if s.success() => check("Réseau", Level::Ok, "systemd-networkd (adresses réglables depuis le cockpit)"),
         _ => check("Réseau", Level::Warn, "systemd-networkd inactif : les adresses IP ne se règlent pas depuis le cockpit"),
@@ -130,7 +132,7 @@ pub fn system(offline: bool) -> Vec<Check> {
 }
 
 /// La machine virtuelle, s'il y en a une (`systemd-detect-virt` : kvm, vmware, microsoft…).
-fn virt() -> Option<String> {
+pub fn virt() -> Option<String> {
     let o = Command::new("systemd-detect-virt").arg("--vm").output().ok()?;
     let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !v.is_empty() && v != "none").then_some(v)
@@ -372,6 +374,217 @@ pub fn ndi() -> Option<PathBuf> {
     ["/usr/local/lib/libndi.so", "/usr/lib/libndi.so", "/usr/lib/x86_64-linux-gnu/libndi.so"].iter().map(PathBuf::from).find(|p| p.exists())
 }
 
+// ---------- ST 2110 en DPDK (Intel E810) ----------
+
+pub const DDP: &str = "/lib/firmware/intel/ice/ddp";
+pub const DDP_UPDATES: &str = "/lib/firmware/updates/intel/ice/ddp";
+pub const GRUB: &str = "/etc/default/grub";
+
+fn hex(p: &Path) -> Option<u32> {
+    u32::from_str_radix(std::fs::read_to_string(p).ok()?.trim().trim_start_matches("0x"), 16).ok()
+}
+
+/// Une Intel E8xx (pilote ice) : identifiants PCI des E810, E822/E823 et E830.
+pub fn is_e8xx(vendor: u32, device: u32) -> bool {
+    vendor == 0x8086 && matches!(device, 0x1591..=0x159b | 0x124c..=0x124f | 0x151d | 0x188a..=0x1899 | 0x579c..=0x579f)
+}
+
+/// Les ports Intel E8xx sur le bus PCI (une fonction par port) : leurs identifiants de carte.
+pub fn e8xx_ports(sys: &Path) -> Vec<u32> {
+    let mut v: Vec<(String, u32)> = std::fs::read_dir(sys.join("sys/bus/pci/devices"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let d = e.path();
+            let device = hex(&d.join("device"))?;
+            is_e8xx(hex(&d.join("vendor"))?, device).then(|| (e.file_name().to_string_lossy().into_owned(), device))
+        })
+        .collect();
+    v.sort();
+    v.into_iter().map(|(_, d)| d).collect()
+}
+
+/// Le paquet DDP de la carte, que le pilote DPDK veut tel quel (`ice.pkg`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ddp {
+    Ready,
+    /// Seulement compressé (Ubuntu) : (fichier, outil qui le décompresse).
+    Packed(String, &'static str),
+    Missing,
+}
+
+pub fn ddp(root: &Path) -> Ddp {
+    if [DDP_UPDATES, DDP].iter().any(|d| std::fs::metadata(paths::under(root, &format!("{d}/ice.pkg"))).is_ok_and(|m| m.len() > 0)) {
+        return Ddp::Ready;
+    }
+    for (ext, tool) in [("zst", "zstd"), ("xz", "xz")] {
+        for d in [DDP_UPDATES, DDP] {
+            let f = format!("{d}/ice.pkg.{ext}");
+            if paths::under(root, &f).exists() {
+                return Ddp::Packed(f, tool);
+            }
+        }
+    }
+    Ddp::Missing
+}
+
+/// Ce qu'on sait du serveur pour le ST 2110 en DPDK (`sys` : où lire /sys et /proc ; `root` :
+/// /etc et /lib).
+#[derive(Clone, Debug)]
+pub struct St2110 {
+    pub devices: Vec<u32>,
+    pub vm: bool,
+    /// Un IOMMU décrit au système (ACPI : DMAR, IVRS, VIOT) : dans une VM, le vIOMMU.
+    pub viommu: bool,
+    pub groups: usize,
+    pub cmdline: String,
+    /// GRUB_CMDLINE_LINUX et GRUB_CMDLINE_LINUX_DEFAULT (rien sans /etc/default/grub).
+    pub grub: Option<String>,
+    pub ddp: Ddp,
+    pub balloon: bool,
+}
+
+/// Rien sans carte Intel E8xx.
+pub fn st2110_facts(sys: &Path, root: &Path, vm: bool) -> Option<St2110> {
+    let devices = e8xx_ports(sys);
+    if devices.is_empty() {
+        return None;
+    }
+    let count = |d: &str| std::fs::read_dir(sys.join(d)).map_or(0, |d| d.count());
+    Some(St2110 {
+        devices,
+        vm,
+        viommu: ["DMAR", "IVRS", "VIOT"].iter().any(|t| sys.join("sys/firmware/acpi/tables").join(t).exists()) || count("sys/kernel/iommu_groups") > 0,
+        groups: count("sys/kernel/iommu_groups"),
+        cmdline: std::fs::read_to_string(sys.join("proc/cmdline")).unwrap_or_default(),
+        grub: std::fs::read_to_string(paths::under(root, GRUB)).ok().map(|t| grub_args(&t)),
+        ddp: ddp(root),
+        // Le ballon de mémoire virtio (périphérique 5).
+        balloon: std::fs::read_dir(sys.join("sys/bus/virtio/devices")).into_iter().flatten().flatten().any(|e| hex(&e.path().join("device")) == Some(5)),
+    })
+}
+
+/// La ligne de démarrage voulue pour le DPDK : (à mettre, à retirer). Serveur physique :
+/// intel_iommu=on iommu=pt. VM avec vIOMMU : intel_iommu=on sans iommu=pt (avec, le pilote ice ne
+/// démarre pas). VM sans vIOMMU : rien, le DPDK y est impossible.
+pub fn iommu_args(vm: bool, viommu: bool) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    match (vm, viommu) {
+        (false, _) => Some((&["intel_iommu=on", "iommu=pt"], &[])),
+        (true, true) => Some((&["intel_iommu=on"], &["iommu=pt"])),
+        (true, false) => None,
+    }
+}
+
+fn arg_key(t: &str) -> &str {
+    t.split_once('=').map_or(t, |(k, _)| k)
+}
+
+/// Un argument à retirer : dans `remove`, ou une autre valeur d'une option de `add`
+/// (intel_iommu=off).
+pub fn unwanted(t: &str, add: &[&str], remove: &[&str]) -> bool {
+    remove.contains(&t) || add.iter().any(|a| *a != t && arg_key(a) == arg_key(t))
+}
+
+/// Ce qui manque et ce qui est en trop dans une ligne de démarrage.
+pub fn cmdline_diff(cmdline: &str, add: &[&str], remove: &[&str]) -> (Vec<String>, Vec<String>) {
+    let have: Vec<&str> = cmdline.split_whitespace().collect();
+    (
+        add.iter().filter(|a| !have.contains(a)).map(|a| a.to_string()).collect(),
+        have.iter().filter(|t| unwanted(t, add, remove)).map(|t| t.to_string()).collect(),
+    )
+}
+
+/// Une ligne `GRUB_CMDLINE_LINUX[_DEFAULT]=…` hors commentaire : (retrait, variable, guillemet,
+/// valeur).
+pub fn grub_assign(line: &str) -> Option<(&str, &str, &str, &str)> {
+    let t = line.trim_start();
+    let indent = &line[..line.len() - t.len()];
+    let (var, rest) = t.split_once('=')?;
+    if var != "GRUB_CMDLINE_LINUX" && var != "GRUB_CMDLINE_LINUX_DEFAULT" {
+        return None;
+    }
+    let rest = rest.trim_end();
+    for q in ["\"", "'"] {
+        if rest.len() >= 2 && rest.starts_with(q) && rest.ends_with(q) {
+            return Some((indent, var, q, &rest[1..rest.len() - 1]));
+        }
+    }
+    Some((indent, var, "", rest))
+}
+
+/// Les arguments du noyau donnés par GRUB (les deux variables).
+pub fn grub_args(text: &str) -> String {
+    text.lines().filter_map(grub_assign).map(|(_, _, _, v)| v).collect::<Vec<_>>().join(" ")
+}
+
+/// Ce que changerait « Préparer le DPDK » sur la ligne de démarrage qui tourne. Dans une VM dont
+/// l'IOMMU marche déjà, intel_iommu=on est écrit mais ne demande pas de redémarrer.
+pub fn iommu_pending(f: &St2110) -> Option<(Vec<String>, Vec<String>)> {
+    let (add, remove) = iommu_args(f.vm, f.viommu)?;
+    let (mut a, r) = cmdline_diff(&f.cmdline, add, remove);
+    if f.vm && f.groups > 0 {
+        a.clear();
+    }
+    Some((a, r))
+}
+
+/// IOMMU déjà réglé dans GRUB, pas encore au démarrage : redémarrer.
+pub fn reboot_needed(f: &St2110) -> bool {
+    let Some((add, remove)) = iommu_args(f.vm, f.viommu) else { return false };
+    let pending = iommu_pending(f).is_some_and(|(a, r)| !a.is_empty() || !r.is_empty());
+    pending && f.grub.as_deref().is_some_and(|g| cmdline_diff(g, add, remove) == (Vec::new(), Vec::new()))
+}
+
+/// « Préparer le DPDK » changerait quelque chose (ligne de démarrage, paquet DDP).
+pub fn st2110_to_prepare(f: &St2110) -> bool {
+    let grub =
+        iommu_args(f.vm, f.viommu).is_some_and(|(add, remove)| f.grub.as_deref().is_some_and(|g| cmdline_diff(g, add, remove) != (Vec::new(), Vec::new())));
+    grub || matches!(f.ddp, Ddp::Packed(..))
+}
+
+/// L'état, point par point.
+pub fn st2110_items(f: &St2110) -> Vec<(Level, String)> {
+    let mut v = Vec::new();
+    let model = if f.devices.iter().all(|d| (0x1591..=0x159b).contains(d)) { "Intel E810" } else { "Intel E8xx" };
+    let n = f.devices.len();
+    v.push((Level::Ok, format!("{model}, {n} port{}", if n > 1 { "s" } else { "" })));
+    match iommu_pending(f) {
+        None => v.push((Level::Warn, "pas de vIOMMU : DPDK impossible (Proxmox : Machine › vIOMMU Intel)".into())),
+        Some((a, r)) if a.is_empty() && r.is_empty() => v.push(match f.groups {
+            0 if f.vm => (Level::Warn, "IOMMU inactif".into()),
+            0 => (Level::Warn, "IOMMU inactif : VT-d à activer dans le BIOS".into()),
+            g => (Level::Ok, format!("IOMMU actif ({g} groupe{})", if g > 1 { "s" } else { "" })),
+        }),
+        Some(_) if reboot_needed(f) => v.push((Level::Warn, "IOMMU réglé : redémarrage en attente".into())),
+        Some((a, r)) => {
+            if !a.is_empty() {
+                v.push((Level::Warn, format!("{} absent", a.join(" "))));
+            }
+            if !r.is_empty() {
+                v.push((Level::Warn, format!("{} en trop", r.join(" "))));
+            }
+        }
+    }
+    v.push(match &f.ddp {
+        Ddp::Ready => (Level::Ok, "paquet DDP en place".into()),
+        Ddp::Packed(..) => (Level::Warn, "paquet DDP compressé".into()),
+        Ddp::Missing => (Level::Warn, "paquet DDP absent (linux-firmware)".into()),
+    });
+    if f.vm && f.balloon {
+        v.push((Level::Warn, "ballooning à désactiver".into()));
+    }
+    v
+}
+
+/// La ligne « ST 2110 » des vérifications : jamais bloquante (le DPDK est un choix).
+pub fn st2110(f: Option<&St2110>) -> Check {
+    let Some(f) = f else { return check("ST 2110", Level::Ok, "pas de carte Intel E810 : sans DPDK") };
+    let items = st2110_items(f);
+    let level = if items.iter().any(|(l, _)| *l != Level::Ok) { Level::Warn } else { Level::Ok };
+    check("ST 2110", level, items.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join(" ; "))
+}
+
 /// La version du Core installé (`strata-core 0.3.0`), s'il l'est.
 pub fn installed_core(root: &Path) -> Option<String> {
     // Une installation interrompue avant les réglages (pas de config.json) est reprise du début.
@@ -406,8 +619,93 @@ pub fn private_dir(parent: &Path, prefix: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Un faux serveur pour les essais : /sys, /proc et /etc sous un dossier.
+#[cfg(test)]
+pub fn fake_server(name: &str, e810: bool, vm_viommu: Option<bool>, cmdline: &str, grub: Option<&str>) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("strata-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let put = |p: &str, v: &str| {
+        let f = root.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, v).unwrap();
+    };
+    if e810 {
+        for f in ["0000:01:00.0", "0000:01:00.1"] {
+            put(&format!("sys/bus/pci/devices/{f}/vendor"), "0x8086\n");
+            put(&format!("sys/bus/pci/devices/{f}/device"), "0x159b\n");
+        }
+    }
+    put("sys/bus/pci/devices/0000:00:1f.0/vendor", "0x8086\n");
+    put("sys/bus/pci/devices/0000:00:1f.0/device", "0x2918\n");
+    put("proc/cmdline", cmdline);
+    std::fs::create_dir_all(root.join("sys/kernel/iommu_groups")).unwrap();
+    match vm_viommu {
+        None | Some(true) => put("sys/firmware/acpi/tables/DMAR", "x"),
+        Some(false) => put("sys/bus/virtio/devices/virtio0/device", "0x0005\n"),
+    }
+    if cmdline.contains("intel_iommu=on") && vm_viommu != Some(false) {
+        std::fs::create_dir_all(root.join("sys/kernel/iommu_groups/0")).unwrap();
+    }
+    if let Some(g) = grub {
+        put("etc/default/grub", g);
+    }
+    put("lib/firmware/intel/ice/ddp/ice.pkg.zst", "zst");
+    root
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn st2110_line() {
+        use super::*;
+        // Pas de carte : une ligne neutre.
+        let none = fake_server("st-none", false, None, "", None);
+        assert!(st2110_facts(&none, &none, false).is_none());
+        assert_eq!(st2110(None).level, Level::Ok);
+
+        // Serveur physique, rien de réglé.
+        let bare = fake_server("st-bare", true, None, "BOOT_IMAGE=/vmlinuz ro quiet", Some("GRUB_CMDLINE_LINUX=\"\"\n"));
+        let f = st2110_facts(&bare, &bare, false).unwrap();
+        assert_eq!((f.devices.len(), f.viommu, f.groups), (2, true, 0));
+        assert_eq!(f.ddp, Ddp::Packed("/lib/firmware/intel/ice/ddp/ice.pkg.zst".into(), "zstd"));
+        let c = st2110(Some(&f));
+        assert_eq!(c.level, Level::Warn);
+        assert!(c.detail.starts_with("Intel E810, 2 ports ; intel_iommu=on iommu=pt absent ; paquet DDP compressé"), "{}", c.detail);
+        assert!(st2110_to_prepare(&f) && !reboot_needed(&f));
+
+        // Serveur physique réglé, DDP en place.
+        let ok = fake_server("st-ok", true, None, "ro intel_iommu=on iommu=pt", Some("GRUB_CMDLINE_LINUX=\"intel_iommu=on iommu=pt\"\n"));
+        std::fs::write(ok.join("lib/firmware/intel/ice/ddp/ice.pkg"), "pkg").unwrap();
+        let f = st2110_facts(&ok, &ok, false).unwrap();
+        let c = st2110(Some(&f));
+        assert_eq!((c.level, c.detail.as_str()), (Level::Ok, "Intel E810, 2 ports ; IOMMU actif (1 groupe) ; paquet DDP en place"));
+        assert!(!st2110_to_prepare(&f));
+
+        // GRUB réglé, pas encore redémarré.
+        let wait = fake_server("st-wait", true, None, "ro", Some("GRUB_CMDLINE_LINUX_DEFAULT=\"quiet intel_iommu=on\"\nGRUB_CMDLINE_LINUX=\"iommu=pt\"\n"));
+        let f = st2110_facts(&wait, &wait, false).unwrap();
+        assert!(reboot_needed(&f));
+        assert!(st2110(Some(&f)).detail.contains("redémarrage en attente"));
+
+        // VM avec vIOMMU et iommu=pt : le pilote ice ne démarre pas.
+        let vm = fake_server("st-vm", true, Some(true), "ro intel_iommu=on iommu=pt", Some("GRUB_CMDLINE_LINUX=\"intel_iommu=on iommu=pt\"\n"));
+        let f = st2110_facts(&vm, &vm, true).unwrap();
+        let c = st2110(Some(&f));
+        assert!(c.detail.contains("iommu=pt en trop") && !c.detail.contains("absent"), "{}", c.detail);
+        assert!(st2110_to_prepare(&f));
+
+        // VM sans vIOMMU, avec le ballon de mémoire.
+        let novi = fake_server("st-novi", true, Some(false), "ro", None);
+        let f = st2110_facts(&novi, &novi, true).unwrap();
+        assert!(!f.viommu && f.balloon && iommu_args(f.vm, f.viommu).is_none());
+        let c = st2110(Some(&f));
+        assert_eq!(c.level, Level::Warn);
+        assert!(c.detail.contains("pas de vIOMMU") && c.detail.contains("ballooning à désactiver"), "{}", c.detail);
+        for d in [none, bare, ok, wait, vm, novi] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     #[test]
     fn firmware_to_update() {
         assert_eq!(outdated_firmware("0:\t/dev/blackmagic/io0 [DeckLink 8K Pro]\t0x65\tPLEASE_UPDATE"), Some((0, "DeckLink 8K Pro".into())));

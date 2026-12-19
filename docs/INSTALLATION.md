@@ -157,15 +157,23 @@ mode « Flux reçus et envoyés par le Core » :
 - **DPDK** : le plus rapide (UHD, nombreux flux), cadencement fait par la carte. Le port média
   quitte le noyau (`ip link` ne le montre plus, il est tenu par `vfio-pci`) : c'est le Core qui
   porte son adresse. **Chaque port média en DPDK doit avoir une adresse fixe** (`adresse/masque`)
-  dans *Système › Réseau* ; sans elle, MTL ne s'ouvre pas et la page le dit. Il faut l'IOMMU :
+  dans *Système › Réseau* ; sans elle, MTL ne s'ouvre pas et la page le dit.
+
+  **L'installateur le prépare** quand il voit une E8xx : sa vérification (ligne « ST 2110 ») dit
+  l'état (IOMMU, vIOMMU, `iommu=pt`, paquet DDP, ballooning), puis l'écran **ST 2110 en DPDK**
+  propose « Préparer le DPDK » : il règle `GRUB_CMDLINE_LINUX` (`/etc/default/grub`, puis
+  `update-grub`) et décompresse le paquet DDP ; la fin dit « Redémarrage nécessaire » si la ligne
+  de démarrage a changé. Sur un serveur déjà installé : menu *Installer un pilote ou NDI*. La mise
+  à jour et *Réparer* décompressent le paquet DDP, et ne corrigent GRUB que si des ports sont déjà
+  en DPDK. Sans écran : `--dpdk`. À la main, si besoin :
   - **serveur physique** : `intel_iommu=on iommu=pt` dans `GRUB_CMDLINE_LINUX`
     (`/etc/default/grub`), puis `sudo update-grub` et redémarrage ;
   - **VM** : voir [DPDK dans une VM Proxmox](#dpdk-dans-une-vm-proxmox) (là, **pas** de
     `iommu=pt`).
 
   Le pilote DPDK de la E810 a besoin du **paquet DDP** de la carte (`ice.pkg`). Ubuntu ne le
-  livre que compressé (`/lib/firmware/intel/ice/ddp/ice.pkg.zst`) : le Core le décompresse dans
-  `/lib/firmware/updates/intel/ice/ddp/ice.pkg` en passant le port en DPDK.
+  livre que compressé (`/lib/firmware/intel/ice/ddp/ice.pkg.zst`) : l'installateur, et le Core en
+  passant le port en DPDK, le décompressent dans `/lib/firmware/updates/intel/ice/ddp/ice.pkg`.
 
   Le port qui porte la route par défaut (l'administration) n'est jamais passé en DPDK.
 
@@ -213,7 +221,9 @@ toute la mémoire de la VM au démarrage, et la console ouverte trop tôt échou
 'set_password' failed … timeout »). `qm status <id> --verbose | grep -E "qmpstatus|uptime"` montre
 quand la VM tourne.
 
-**Dans la VM.**
+**Dans la VM.** L'installateur voit le vIOMMU et le ballooning (ligne « ST 2110 » de sa
+vérification) ; « Préparer le DPDK » fait l'étape 1 et le paquet DDP. Sans vIOMMU, il ne le propose
+pas et ne touche pas à GRUB. À la main :
 
 1. Ligne de démarrage : `intel_iommu=on` **sans** `iommu=pt`. Avec le vIOMMU, `iommu=pt` empêche le
    pilote de la carte de démarrer (`ice_init_hw failed: -5`, la carte disparaît de `ip link`).
