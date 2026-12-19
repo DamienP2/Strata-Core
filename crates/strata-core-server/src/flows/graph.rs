@@ -2,8 +2,10 @@
 //!
 //! ```text
 //! GET  /api/flows/graph → {"nodes": [Node], "links": [Link]}
-//! POST /api/flows/link   {"to": "<port>", "from": "<port>" | "", "force": false}
-//!                      → {"ok": true, "previous": {"to": "<port>", "from": "<port>" | ""}}
+//! POST /api/flows/link   {"to": "<port>", "from": "<port>" | "", "force": false, "enabled": bool?}
+//!                      → {"ok": true, "previous": {"to": "<port>", "from": "<port>" | "", "enabled": bool | null}}
+//! PUT  /api/flows/enable {"node": "d:<id>", "enabled": true}
+//!                      → {"ok": true, "previous": {"node": "d:<id>", "enabled": false}}
 //! PUT  /api/flows/pin    {"node": "s:<clé>" | "d:<id>", "keepActive": true}
 //!                      → {"ok": true, "previous": {"node": "…", "keepActive": false}}
 //! ```
@@ -18,9 +20,12 @@
 //! ancienne source jusqu'à la première image de la nouvelle), `fault`, `off` (coupée) ; avec
 //! `cause`, une cause courte.
 //!
-//! Relier est immédiat : la destination (ou l'entrée) change tout de suite, la source en veille
-//! démarre et la sortie bascule à sa première image. `previous` permet de l'annuler (le renvoyer
-//! tel quel). Une destination ou une entrée dont un plugin se sert est refusée (409) sans `force`.
+//! Relier est immédiat : la destination (ou l'entrée) change tout de suite et la source en veille
+//! démarre. Une destination libre reliée reste désactivée (rien ne part) jusqu'à ce qu'on l'active
+//! (`/api/flows/enable`) ; une destination active dont on remplace la source le reste, et bascule
+//! à la première image de la nouvelle. `previous` permet de l'annuler (le renvoyer tel quel, son
+//! interrupteur avec : `enabled`). Une destination ou une entrée dont un plugin se sert est refusée
+//! (409) sans `force`.
 use std::collections::HashMap;
 
 use axum::{extract::State, http::StatusCode, routing, Json, Router};
@@ -41,6 +46,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/flows/graph", routing::get(get_graph))
         .route("/api/flows/link", routing::post(post_link))
+        .route("/api/flows/enable", routing::put(put_enable))
         .route("/api/flows/pin", routing::put(put_pin))
 }
 
@@ -320,7 +326,7 @@ pub fn build(w: &World) -> Value {
         let port = format!("d:{}", d.id);
         nodes.push(json!({
             "id": port, "type": "destination", "dest": d.id, "kind": dest_kind(d), "label": d.name, "state": st, "cause": cause,
-            "enabled": d.enabled, "audioOnly": d.audio_only, "keepActive": w.pins.contains(&d.id), "pinnable": super::pinnable(d),
+            "enabled": d.enabled, "held": !d.plugin.is_empty(), "audioOnly": d.audio_only, "keepActive": w.pins.contains(&d.id), "pinnable": super::pinnable(d),
             "nmos": w.nmos.contains(&d.id),
         }));
         let from = from_of_dest(d, &w.dests, &w.sources, &w.plugins);
@@ -509,6 +515,9 @@ struct LinkBody {
     from: String,
     #[serde(default)]
     force: bool,
+    /// L'interrupteur de la destination, une fois reliée (pour annuler : celui d'avant).
+    #[serde(default)]
+    enabled: Option<bool>,
 }
 
 /// D'où vient maintenant ce qui arrive à ce port (`""` : rien).
@@ -539,11 +548,17 @@ fn key_of(from: &str) -> Option<&str> {
     from.strip_prefix("s:").or_else(|| from.strip_prefix("o:").and_then(|x| x.split_once("/src:")).map(|x| x.1))
 }
 
-/// Relie `from` à `to` (vide : coupe), tout de suite ; rend d'où venait ce qui y arrivait.
-fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<String, (StatusCode, String)> {
+/// Relie `from` à `to` (vide : coupe), tout de suite ; rend d'où venait ce qui y arrivait et, pour
+/// une destination, son interrupteur d'avant.
+fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<(String, Option<bool>), (StatusCode, String)> {
     let previous = current_from(s, who, &b.to)?;
+    let was_on = b.to.strip_prefix("d:").and_then(|id| crate::dests::find(s, id)).map(|d| d.enabled);
     if previous == b.from {
-        return Ok(previous);
+        if let (Some(id), Some(on)) = (b.to.strip_prefix("d:"), b.enabled) {
+            crate::dests::set_enabled(s, id, on)?;
+            s.revs.bump("outputs");
+        }
+        return Ok((previous, was_on));
     }
     if let Some(id) = b.to.strip_prefix("d:") {
         let held = crate::dests::plugin_of(s, id).filter(|p| s.apps.get(p).is_some());
@@ -591,6 +606,9 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<String, (StatusCode, Stri
             }
             crate::dests::set_feed_with(s, id, feed, b.force)?;
         }
+        if let Some(on) = b.enabled {
+            crate::dests::set_enabled(s, id, on)?;
+        }
         // Une source NDI ou AES67 en veille démarre tout de suite (la destination garde ce
         // qu'elle envoyait jusqu'à sa première image : la préchauffe).
         if let Some(src) = woken.filter(|x| crate::sources::discovered(&x.key)) {
@@ -608,7 +626,7 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<String, (StatusCode, Stri
         return Err(bad("this port does not take a link"));
     }
     crate::access::changed(s);
-    Ok(previous)
+    Ok((previous, was_on))
 }
 
 async fn post_link(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<LinkBody>) -> ApiResult<Json<Value>> {
@@ -616,9 +634,35 @@ async fn post_link(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b
     let who = Who::of(&s, &me);
     let s2 = s.clone();
     let (to, from) = (b.to.clone(), b.from.clone());
-    let previous = blocking(move || link(&s2, &who, &b)).await??;
+    let (previous, was_on) = blocking(move || link(&s2, &who, &b)).await??;
+    if to.starts_with("d:") {
+        crate::nmos::apply(&s).await;
+    }
     tracing::info!("routage : {from:?} → {to} (avant {previous:?}, par {})", me.username);
-    Ok(Json(json!({ "ok": true, "previous": { "to": to, "from": previous } })))
+    Ok(Json(json!({ "ok": true, "previous": { "to": to, "from": previous, "enabled": was_on } })))
+}
+
+#[derive(Deserialize)]
+struct EnableBody {
+    node: String,
+    enabled: bool,
+}
+
+/// Active ou désactive une destination (`d:<id>`), le lien gardé ; rend l'état d'avant.
+async fn put_enable(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<EnableBody>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let id = b.node.strip_prefix("d:").ok_or_else(|| bad("a destination"))?.to_string();
+    let s2 = s.clone();
+    let on = b.enabled;
+    let was = blocking(move || {
+        let was = crate::dests::set_enabled(&s2, &id, on)?;
+        s2.revs.bump("outputs");
+        Ok::<_, (StatusCode, String)>(was)
+    })
+    .await??;
+    crate::nmos::apply(&s).await;
+    tracing::info!("routage : {} {} (par {})", b.node, if on { "activée" } else { "désactivée" }, me.username);
+    Ok(Json(json!({ "ok": true, "previous": { "node": b.node, "enabled": was } })))
 }
 
 #[derive(Deserialize)]

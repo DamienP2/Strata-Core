@@ -1187,7 +1187,9 @@ Ce qui alimente une destination, une sortie du serveur ou une **entrée d'une ap
 chacun, ses entrées à gauche et ses sorties à droite ; les Destinations) et les liens entre leurs
 ports, colorés selon leur état (`GET /api/flows/graph`). Un clic sur un port le sélectionne, un clic
 sur la cible relie (ou glisser) ; remplacer une source est demandé d'abord ; c'est **immédiat**
-(`POST /api/flows/link`), « Annuler » 5 s après. Une matrice Sources × Destinations fait la même
+(`POST /api/flows/link`), « Annuler » 5 s après. Une destination libre reliée reste désactivée :
+rien ne part tant qu'on ne l'active pas (un clic sur le lien, ou son interrupteur :
+`PUT /api/flows/enable`) ; remplacer la source d'une destination active la garde active. Une matrice Sources × Destinations fait la même
 chose (un clic sur une case). Chaque colonne a ses onglets de type ; seules les applis qui tournent
 sont montrées. Une source NDI ou AES67 va aussi vers une destination : le Core la reçoit dès qu'elle
 est reliée et l'écrit en MXL (AES67, sans image : seulement vers un flux ST 2110 son seul). Ailleurs
