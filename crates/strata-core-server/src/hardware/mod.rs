@@ -28,6 +28,7 @@ pub mod gpu;
 pub mod gpu_libs;
 pub mod gpu_queue;
 pub mod gpu_tasks;
+pub mod handover;
 pub mod ip;
 pub mod ipmx;
 pub mod media;
