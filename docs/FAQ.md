@@ -5,7 +5,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 
 - [Cartes DeckLink](#cartes-decklink)
   - [Quelles cartes sont prises en charge ?](#quelles-cartes-sont-prises-en-charge-)
-  - [Ma carte n'apparaît pas dans Cartes SDI](#ma-carte-napparaît-pas-dans-cartes-sdi)
+  - [Ma carte n'apparaît pas dans Flux › SDI › Réglages](#ma-carte-napparaît-pas-dans-flux--sdi--réglages)
   - [Firmware à mettre à jour (PLEASE_UPDATE)](#firmware-à-mettre-à-jour-please_update)
   - [Le pilote est installé mais le Core ne voit rien](#le-pilote-est-installé-mais-le-core-ne-voit-rien)
   - [Le module blackmagic_io ne se charge pas](#le-module-blackmagic_io-ne-se-charge-pas)
@@ -25,7 +25,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 ### Quelles cartes sont prises en charge ?
 
 Toutes les DeckLink que le pilote Blackmagic Desktop Video voit : le Core passe par la bibliothèque
-de Blackmagic (SDK 12), il ne parle pas à la carte lui-même. Pour huit modèles, la page Cartes SDI
+de Blackmagic (SDK 12), il ne parle pas à la carte lui-même. Pour huit modèles, Flux › SDI › Réglages
 dessine la plaque arrière avec ses vrais connecteurs : DeckLink Quad 2, 8K Pro, Duo 2, SDI 4K, Mini
 Monitor, Mini Monitor 4K, Mini Recorder et Mini Recorder 4K. Les autres s'affichent avec une plaque
 générique, un connecteur par entrée ou sortie que le pilote annonce, et fonctionnent de la même
@@ -34,9 +34,9 @@ façon.
 En capture, le Core prend les formats jusqu'à l'UHD 2160p. Le DCI 4K et le 8K ne sont pas pris en
 charge, même sur une 8K Pro.
 
-### Ma carte n'apparaît pas dans Cartes SDI
+### Ma carte n'apparaît pas dans Flux › SDI › Réglages
 
-La page Cartes SDI fait le diagnostic toute seule : quand une carte est là mais invisible, un encadré
+Flux › SDI › Réglages (un onglet en bas par carte, avec sa référence et le bilan des REF) fait le diagnostic toute seule : quand une carte est là mais invisible, un encadré
 dit pourquoi et donne les commandes. Les causes, dans l'ordre où le Core les cherche :
 
 | Ce que le Core voit | Cause | Voir |
@@ -132,8 +132,10 @@ de quelques pour cent. Pendant une à deux minutes, les flux perdaient des paque
 
 Depuis 0.5.88, un service `strata-phc2sys` attend que ptp4l soit synchronisé avant de donner l'heure
 PTP à chrony. **Relancez l'installateur** (mise à jour) pour qu'il pose ce service ; sans lui, le
-Core garde l'ancien réglage. La page Horloge montre le fichier `/etc/strata/phc2sys.env` quand il est
-en place.
+Core garde l'ancien réglage. La page Système › Synchro montre le fichier `/etc/strata/phc2sys.env`
+quand il est en place. En DPDK, quand le port PTP est un port média, ni ptp4l ni phc2sys : MTL tient
+le PTP et le Core donne son heure à chrony (même ligne SHM2) une fois calé ; voir
+[INSTALLATION.md](INSTALLATION.md#st-2110-avec-une-intel-e810).
 
 Si les pertes continuent, en SSH :
 
@@ -233,7 +235,7 @@ CMAX), passez la capture dans EBU LIST.
 Chaque patte d'un flux prend une file de la carte réseau : un flux reçu complet (vidéo, deux sons,
 ANC) en 2022-7 prend 4 files par port. En DPDK, MTL ouvre ses files au démarrage, selon les flux
 réglés (jusqu'à 64 par port, moins si la carte en a moins) ; en AF_XDP, autant que la carte a de
-canaux (`ethtool -l <port>`). *Réseau › ST 2110* montre, par port, les files prises et ouvertes et
+canaux (`ethtool -l <port>`). *Flux › 2110 › Réglages* montre, par port, les files prises et ouvertes et
 combien de flux complets tiennent encore. Un flux ajouté au-delà le dit (redémarrer le Core pour
 ouvrir plus de files) ; si c'est la carte qui n'en donne pas plus, la page le dit aussi.
 

@@ -295,7 +295,7 @@ convention = "/strata/convention"
 Un plugin ne choisit pas son GPU lui-même : il le **demande au Core**, qui le choisit avec les
 mêmes règles que pour ses propres tâches (le rôle de chaque carte, ce qu'elle sait encoder ou
 décoder, sa charge, la répartition *Équilibrée* ou *Première carte*) et le montre dans *Utilisé par*
-de *Réglages › Matériel › GPU*. Deux sortes de demandes :
+de *Réglages › Système › GPU*. Deux sortes de demandes :
 
 - **temps réel** (un direct, un relais, une sortie à l'antenne) : servi **tout de suite** et
   **jamais mis en pause** ; une carte, ou le processeur si aucune n'a de place ;
@@ -388,7 +388,7 @@ son avancement à chaque battement.
 ## L'accélération GPU (ONNX Runtime, CUDA, TensorRT)
 
 Un plugin n'embarque ni ONNX Runtime ni CUDA : le **Core** les installe une fois pour tout le serveur,
-depuis *Réglages › Matériel › GPU* (bouton « Installer », visible avec une carte NVIDIA, Linux x86_64).
+depuis *Réglages › Système › GPU* (bouton « Installer », visible avec une carte NVIDIA, Linux x86_64).
 Ce sont les wheels officielles de PyPI, vérifiées (empreinte SHA-256 de PyPI), dont seules les
 bibliothèques utiles sont gardées, à plat, dans `<données du Core>/gpu-libs/<version>/` :
 
@@ -421,7 +421,7 @@ Le contrat, pour chaque plugin lancé par le Core quand c'est installé :
 - `STRATA_TENSORRT` : le chemin de `libnvinfer.so.10`, si TensorRT est installé (son dossier est
   aussi dans `LD_LIBRARY_PATH`) : le fournisseur TensorRT d'ONNX Runtime le trouve ainsi ;
 - sans installation, aucune n'est donnée (`LD_LIBRARY_PATH` reste celui du Core) : le plugin
-  calcule sur le processeur, et dit pourquoi en renvoyant vers *Core › Matériel › GPU*.
+  calcule sur le processeur, et dit pourquoi en renvoyant vers *Core › Système › GPU*.
 
 Ces variables sont lues au **lancement** : après une installation ou une suppression, les plugins
 déjà en marche ne sont **pas** relancés d'office (l'un d'eux peut être à l'antenne). Le bandeau
@@ -572,7 +572,7 @@ les flux sans format.
 - Aux cadences entières (25, 30, 24), c'est l'heure du jour comptée en images.
 - En 29,97 et 23,98, le timecode compte les images depuis le **recalage quotidien** (SMPTE ST
   2059-1), en drop frame si réglé ; leurs instants sont alignés sur l'époque PTP.
-- *Réglages › Matériel › Synchro* compare le timecode de chaque entrée SDI à celui de la maison,
+- *Réglages › Système › Synchro* compare le timecode de chaque entrée SDI à celui de la maison,
   compté à la cadence de l'entrée.
 
 ## Les flux vidéo : MXL
@@ -601,7 +601,7 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
   en 25 i/s ; 1601 ou 1602 en 29,97). Un son écrit au fil du temps (`write_interleaved`) passe
   aussi, une image et demie plus tard. `audio` de `playout` dans `/api/hardware/outputs` dit si
   le son arrive. Exemple : `crates/strata-mxl/examples/tone.rs`.
-- **ST 2110** : quand *Réglages › Matériel › Réseau* confie les flux au Core (noyau, AF_XDP ou
+- **ST 2110** : quand *Réglages › Flux › 2110 › Réglages* confie les flux au Core (noyau, AF_XDP ou
   DPDK, avec Intel Media Transport Library), le Core reçoit les flux entrants (2022-7 compris) et
   envoie les sortants : l'appli ne touche jamais le réseau, elle lit et écrit `mxlFlow` du flux
   comme pour le SDI. Vidéo (2110-20) : v210, cadencée ST 2110-21, du noir quand l'appli n'écrit
@@ -866,7 +866,7 @@ loop {
 - **Toujours la plus récente** : le Core garde un anneau de 3 images ; un lecteur en retard saute
   aux plus récentes plutôt que de prendre du retard. Une image lue est toujours entière.
 - **Sans attente active** : `next` dort jusqu'à l'image suivante (réveil par futex).
-- **L'appli s'inscrit** avec son nom (`STRATA_APP_ID`) : *Réglages › Matériel › Cartes SDI* montre
+- **L'appli s'inscrit** avec son nom (`STRATA_APP_ID`) : *Réglages › Flux › SDI › Réglages* montre
   qui lit chaque entrée. `latest_with` lit l'image sur place, sans copie, pour l'envoyer au GPU.
 - **Quand le Core redémarre** ou que l'entrée est retirée des réglages, `next` rend `Gone` : rouvrir
   le fichier, toutes les secondes, jusqu'à ce qu'il revienne.

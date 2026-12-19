@@ -556,7 +556,7 @@ export const fr: Record<string, string> = {
   'ptp4l does not run: the server time comes from NTP ({server})': 'ptp4l ne tourne pas : l’heure du serveur vient du NTP ({server})',
   'The server time is not synchronised': 'L’heure du serveur n’est pas synchronisée',
   'The server time follows NTP ({server})': 'L’heure du serveur suit le NTP ({server})',
-  'No network card has the PTP role (Hardware › Network)': 'Aucune carte réseau n’a le rôle PTP (Matériel › Réseau)',
+  'No network card has the PTP role (Flows › 2110 › Settings)': 'Aucune carte réseau n’a le rôle PTP (Flux › 2110 › Réglages)',
   '{interface} has no hardware clock: PTP cannot keep the time': '{interface} n’a pas d’horloge matérielle : le PTP ne peut pas tenir l’heure',
   'phc2sys and chrony both set the clock: stop phc2sys': 'phc2sys et chrony règlent tous deux l’horloge : arrêtez phc2sys',
   '{card}: REF locked ({format}), outputs genlocked': '{card} : REF verrouillée ({format}), sorties calées dessus',
@@ -1158,7 +1158,7 @@ export const fr: Record<string, string> = {
   'No release yet': 'Pas encore de release',
   'Unavailable': 'Indisponible',
   // Erreurs du serveur (suite)
-  'choose the media ports in Network': 'Choisissez les ports média dans Réseau',
+  'choose the media ports in Flows › 2110 › Settings': 'Choisissez les ports média dans Flux › 2110 › Réglages',
   'each card is set once': 'Chaque carte n’est réglée qu’une fois',
   'not a Strata backup': 'Ce n’est pas une sauvegarde Strata',
   'this backup comes from a newer Core': 'Cette sauvegarde vient d’un Core plus récent',
@@ -1948,7 +1948,7 @@ export const fr: Record<string, string> = {
   "The switch lets the multicast 224.0.1.129 through (IGMP snooping, VLAN)?": "Le switch laisse-t-il passer le multicast 224.0.1.129 (IGMP snooping, VLAN) ?",
   "Reference (REF)": "Référence (REF)",
   "NTP · server time": "NTP · heure du serveur",
-  "The PTP role is on the network card that is cabled to the PTP network (Hardware › Network)?": "Le rôle PTP est-il sur la carte réseau câblée sur le réseau PTP (Matériel › Réseau) ?",
+  "The PTP role is on the network card that is cabled to the PTP network (Flows › 2110 › Settings)?": "Le rôle PTP est-il sur la carte réseau câblée sur le réseau PTP (Flux › 2110 › Réglages) ?",
   "Quality": "Qualité",
   "Announce": "Annonces",
   "Timecode settings": "Réglages du timecode",
@@ -2788,4 +2788,10 @@ export const fr: Record<string, string> = {
   // Les bandeaux des flux : Supprimer, en attente.
   'Undo': 'Rétablir',
   'this flow': 'ce flux',
+  // Flux › 2110 › Réglages : le PTP (ptp4l, ou celui de MTL en DPDK).
+  'Live follow-up, state and PTP settings': 'Suivi en direct, état et réglages du PTP',
+  'ptp4l (kernel)': 'ptp4l (Noyau)',
+  'MTL follows no grandmaster yet.': 'MTL ne suit encore aucun grandmaster.',
+  'yes (chrony follows the clock of MTL)': 'oui (chrony suit l’horloge de MTL)',
+  'MTL is not open: the PTP of the media port starts with the ST 2110 flows': 'MTL n’est pas ouvert : le PTP du port média démarre avec les flux ST 2110',
 };

@@ -18,7 +18,7 @@ sudo -u strata strata-core test timecode 2110/<flux>              # timecode ATC
 sudo -u strata strata-core test data 2110/<flux>                  # paquets ANC d'un flux de données reçu
 ```
 
-`<carte>` est l'identifiant de la carte (*Matériel › Cartes SDI*, ou `cards[].id` de
+`<carte>` est l'identifiant de la carte (*Flux › SDI › Réglages*, ou `cards[].id` de
 `/api/hardware/shared`), `<flux>` celui du flux 2110 (`flow-1`…). Le bip est un 1 kHz à
 -18 dBFS crête : un afficheur RMS lit -21. La mire fait un éclair blanc chaque seconde, et le bip
 se tait pendant cette image : sur un afficheur, l'éclair et le trou du son doivent tomber
@@ -38,7 +38,7 @@ ensemble.
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 2.1 | *Matériel › Cartes SDI* | Chaque carte avec son modèle, ses connecteurs ; version de Desktop Video |
+| 2.1 | *Flux › SDI › Réglages* | Chaque carte avec son modèle, ses connecteurs ; version de Desktop Video |
 | 2.2 | Connecteurs en entrée ; brancher une source 1080i50 puis 1080p50, 720p50, 2160p50 (carte 12G) | Le signal et son format suivis d'eux-mêmes, aperçu juste, timecode de la source |
 | 2.3 | Débrancher, rebrancher une entrée | « Pas de signal », puis l'image revient seule ; charge du processeur basse sans signal |
 | 2.4 | Source avec son embarqué (8 ou 16 canaux) ; `test level sdi/<carte>/<n>` | Le niveau des canaux de la source, le bon nombre de canaux |
@@ -52,7 +52,7 @@ ensemble.
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 3.1 | *Matériel › Horloge* : source PTP, domaine du grand maître, interface PTP | ptp4l verrouillé (écart < 1 µs), chrony le suit |
+| 3.1 | *Flux › 2110 › Réglages* : interface PTP, domaine du grand maître ; source PTP dans *Système › Synchro* | ptp4l verrouillé (écart < 1 µs), chrony le suit |
 | 3.2 | PTP coupé | Repli NTP, une alerte |
 | 3.3 | Timecode maison | Égal à celui d'un appareil verrouillé sur le même PTP (ST 2059) |
 
@@ -60,7 +60,7 @@ ensemble.
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 4.1 | *Matériel › Réseau* : rôles des ports (média 1, média 2, PTP, gestion) | Les ports E810 avec leur vitesse (25/100G) et leur lien |
+| 4.1 | *Flux › 2110 › Réglages* : rôles des ports (média 1, média 2, PTP) ; gestion dans *Système › Réseau* | Les ports E810 avec leur vitesse (25/100G) et leur lien |
 | 4.2 | Flux reçus et envoyés par le Core : **Noyau** | Un flux reçu (2110-20 1080i50 d'un appareil de la régie) : image dans l'aperçu, 0 paquet perdu |
 | 4.3 | Même chose en **AF_XDP**, puis **DPDK** (IOMMU actif, adresses des ports données, redémarrage du Core demandé) | Idem ; en AF_XDP, `systemctl status strata-mtl-manager` actif et `journalctl -u strata-mtl-manager` dit « Loaded xdp prog succ » par port ; de retour en Noyau ou DPDK (Core redémarré), le service est arrêté ; en DPDK, les ports média quittent le noyau (`ip link` ne les montre plus), le port de gestion jamais |
 | 4.4 | Flux en 2022-7 (rouge + bleu) ; débrancher le câble rouge, puis le rebrancher et débrancher le bleu | Aucune image perdue ; l'état montre la patte coupée |
@@ -74,14 +74,14 @@ ensemble.
 | 4.10 | Flux vidéo envoyé (DPDK) reçu par un récepteur 2110 (mélangeur, moniteur) ; l'appli source arrêtée puis relancée | Image stable, sans saut ; source arrêtée : dernière image répétée à la même cadence ; `sourceLate` monte, `missedSlots` et `mtlTx.dropped` restent à 0 |
 | 4.11 | Flux envoyé : réseau A seul, B seul, puis A + B ; lire le SDP | Le flux sort sur le ou les ports choisis ; SDP à une patte, ou deux avec `a=group:DUP` |
 | 4.12 | Créer un flux envoyé | Une vidéo, deux sons, une ANC (coupée au départ, activable) |
-| 4.13 | Créer 6 flux reçus complets en 2022-7 (DPDK), redémarrer le Core si demandé | Tous reçus ; *Réseau › ST 2110* montre les files prises et la place restante ; au-delà de la carte, la page le dit |
+| 4.13 | Créer 6 flux reçus complets en 2022-7 (DPDK), redémarrer le Core si demandé | Tous reçus ; *Flux › 2110 › Réglages* montre les files prises et la place restante ; au-delà de la carte, la page le dit |
 | 4.14 | Sortie SDI dont la source est un flux 2110 reçu (vidéo + deux sons) | Le son des deux essences sur la sortie SDI (canaux 1-2 puis 3-4) |
 
 ## 5. NMOS avec Bitfocus Buttons
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 5.1 | *Matériel › Réseau › NMOS* activé ; Buttons sur le même réseau | Buttons voit le serveur (découverte mDNS, sans registre) |
+| 5.1 | *Flux › 2110 › Réglages › NMOS* activé ; Buttons sur le même réseau | Buttons voit le serveur (découverte mDNS, sans registre) |
 | 5.2 | Si Buttons ne le voit pas | **À me signaler** : s'il ne sait lire qu'un registre (IS-04 Query API), j'ajoute l'inscription à un registre, en option |
 | 5.3 | Brancher un récepteur du Core sur un émetteur depuis Buttons | Le flux reçu change ; badge « NMOS » dans *ST 2110* ; les autres flux ne bougent pas |
 | 5.4 | Couper / rallumer un émetteur du Core depuis Buttons | Le flux s'arrête puis repart |
@@ -91,7 +91,7 @@ ensemble.
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 6.1 | *Matériel › GPU* | Modèle, pilote, encodage et décodage (NVENC/NVDEC ou VA-API) |
+| 6.1 | *Système › GPU* | Modèle, pilote, encodage et décodage (NVENC/NVDEC ou VA-API) |
 | 6.2 | Une sortie réseau encodée (H.264, encodeur automatique) | L'encodeur matériel est choisi ; charge du GPU dans *Santé* |
 
 ## 7. Flux réseau et NDI
@@ -121,7 +121,7 @@ ensemble.
 | 9.1 | *Bibliothèque* : installer une appli depuis GitHub | Installée, activée, ouverte depuis le cockpit |
 | 9.2 | L'appli lit une entrée SDI et écrit une sortie (MXL) | Image et son de bout en bout |
 | 9.3 | *Mises à jour* : mettre à jour le Core | Redémarrage, nouvelle version ; entrées et sorties reviennent |
-| 9.3 bis | *Mises à jour › Système* (serveur mis à jour par l'installateur) : pilote NVIDIA et noyau en attente ; « Mettre à jour et redémarrer » | Avertissement si une sortie est à l'antenne ; le serveur redémarre ; ensuite « À jour », *Matériel › GPU* sans « mismatch », dernière opération réussie et son journal ; les paquets retenus le restent (`apt-mark showhold`) |
+| 9.3 bis | *Mises à jour › Système* (serveur mis à jour par l'installateur) : pilote NVIDIA et noyau en attente ; « Mettre à jour et redémarrer » | Avertissement si une sortie est à l'antenne ; le serveur redémarre ; ensuite « À jour », *Système › GPU* sans « mismatch », dernière opération réussie et son journal ; les paquets retenus le restent (`apt-mark showhold`) |
 | 9.4 | Couper le courant pendant 30 s, rallumer | Tout revient sans intervention |
 
 ## Ce qu'il me faut en retour

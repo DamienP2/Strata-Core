@@ -18,9 +18,9 @@ interface KindDef {
 }
 
 export const FLOW_KINDS: Record<FlowKind, KindDef> = {
-  st2110: { label: '2110', feature: 'st2110', tabs: [{ id: 'receivers', label: () => 'Receivers' }, { id: 'senders', label: () => 'Senders' }] },
-  sdi: { label: 'SDI', tabs: [{ id: 'in', label: () => 'In' }, { id: 'out', label: () => 'Out' }] },
-  ndi: { label: 'NDI', feature: 'ndi', tabs: [{ id: 'sources', label: () => t('Sources') }, { id: 'destinations', label: () => t('Destinations') }] },
+  st2110: { label: '2110', feature: 'st2110', tabs: [{ id: 'receivers', label: () => 'Receivers' }, { id: 'senders', label: () => 'Senders' }, { id: 'reglages', label: () => t('Settings') }] },
+  sdi: { label: 'SDI', tabs: [{ id: 'in', label: () => 'In' }, { id: 'out', label: () => 'Out' }, { id: 'reglages', label: () => t('Settings') }] },
+  ndi: { label: 'NDI', feature: 'ndi', tabs: [{ id: 'sources', label: () => t('Sources') }, { id: 'destinations', label: () => t('Destinations') }, { id: 'reglages', label: () => t('Settings') }] },
   ip: { label: 'IP', feature: 'streams', tabs: [{ id: 'sources', label: () => t('Sources') }, { id: 'destinations', label: () => t('Destinations') }] },
   mire: { label: 'Mire', tabs: [] },
 };

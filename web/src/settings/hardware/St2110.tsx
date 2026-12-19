@@ -1,7 +1,7 @@
 // Flux › 2110 : les flux reçus (Receivers) et envoyés (Senders), chacun avec sa vidéo (2110-20),
 // ses audios (2110-30, compatibles AES67 : leur annonce SAP est automatique, sans rien à montrer)
 // et ses données ANC (2110-40).
-// Matériel › Réseau média ST 2110 : les ports (SMPTE 2022-7) et NMOS.
+// Réglages : les rôles des ports (rouge, bleu, PTP), les ports média et leur charge, NMOS, le PTP.
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 // Les flux en bandeaux (FlowBand.tsx) ; un flux envoyé est une destination : « Alimentée par » un
@@ -15,9 +15,9 @@ import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
 import { useHardware } from './common';
 import { Preview } from './Inputs';
-import { St2110Settings } from './Hardware';
-import { PageHero } from '../PageHero';
-import { EthernetPort } from 'lucide-react';
+import { RolesCard, St2110Settings } from './Hardware';
+import { PtpTiles } from './Clock';
+import { Bento } from '../Bento';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
 import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
 import { useRememberedTab } from '../../remember';
@@ -145,7 +145,8 @@ type Tone = 'ok' | 'warn' | 'bad';
 /** Les crêtes du son des flux audio tenus par le Core (dBFS par canal, par flux). */
 type Levels = Record<string, number[]>;
 
-/** ST 2110 : `only` montre une partie seule (flux reçus, flux envoyés, ou Matériel : ports média, NMOS). */
+/** ST 2110 : `only` montre une partie seule (flux reçus, flux envoyés, ou les réglages : rôles des
+ *  ports, ports média, NMOS, PTP). */
 export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } = {}) {
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
@@ -159,7 +160,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
   const io = usePoll<FlowsState>('/api/hardware/flows');
   const nmos = usePoll<NmosStatus>('/api/hardware/nmos', 5000);
   // La fenêtre de diagnostic les lit d'ici : plus souvent tant qu'elle est ouverte.
-  const clock = usePoll<ClockState>('/api/hardware/clock', diagOf ? 2000 : 5000);
+  const clock = usePoll<ClockState>('/api/hardware/clock', diagOf || tab === 'settings' ? 2000 : 5000);
   const cap = usePoll<Capacity>('/api/hardware/ports', tab === 'settings' || diagOf ? 1000 : 5000);
   // Le débit de chaque essence, d'une lecture à l'autre.
   const live = io?.io?.active ? io : null;
@@ -216,7 +217,7 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           {newButton(only)}
         </FlowHead>
       ) : only === 'settings' ? (
-        <PageHero icon={<EthernetPort size={26} />} title={t('Network')} />
+        <FlowHead kind="st2110" tab="reglages" counts={{ receivers: ins.length, senders: outs.length }} />
       ) : (
         <PageHead title="ST 2110" />
       )}
@@ -240,7 +241,17 @@ export function St2110Page({ only }: { only?: 'input' | 'output' | 'settings' } 
           )}
         </SubTabs>
       )}
-      {tab === 'settings' && <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />}
+      {tab === 'settings' && (
+        <>
+          <div className="core-bento">
+            <RolesCard nics={snap.nics} cfg={draft} keys={['media1', 'media2', 'ptp']} ptpLocked={!!clock?.ptp.locked} />
+          </div>
+          <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />
+          <Bento>
+            <PtpTiles />
+          </Bento>
+        </>
+      )}
       {(tab === 'input' || tab === 'output') &&
         (rows.length === 0 ? (
           <NoFlow icon={Waves} />

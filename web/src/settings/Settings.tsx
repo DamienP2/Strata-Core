@@ -1,8 +1,9 @@
 // Les réglages du serveur (administrateurs) : Vue d'ensemble ; Production (Régies, MOS, Profils,
-// Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires, Gestion des flux) ; Plugins (la Bibliothèque, puis une page par plugin installé) ; Matériel (Cartes SDI, Réseau,
-// GPU, Synchro) ; Surveillance (Journal : direct, actions, alertes ; Envoi des alertes ; SNMP) ; Accès (Personnes, Annuaire) ; Système (Serveur,
-// Serveurs, Fonctions, IA, Tests, Mises à jour, Sauvegardes, Stockage). Les entrées à onglets gardent les adresses d'avant.
-import { Archive, ArrowLeftRight, BellRing, BrainCircuit, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
+// Serveurs de stockage) ; Flux (2110, SDI, NDI, IP, Mires, Gestion des flux ; 2110, SDI et NDI ont leurs Réglages) ; Plugins (la Bibliothèque, puis une page par plugin installé) ;
+// Surveillance (Journal : direct, actions, alertes ; Envoi des alertes ; SNMP) ; Accès (Personnes, Annuaire) ; Système (Serveur,
+// Serveurs, Réseau, GPU, Synchro, Fonctions, IA, Tests, Mises à jour, Sauvegardes, Stockage). Les anciennes adresses (Cartes SDI,
+// Réseau › ST 2110 et NDI) mènent aux Réglages de leur flux.
+import { Archive, ArrowLeftRight, BellRing, BrainCircuit, Network as NetworkIcon, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, ServerCog, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Newspaper, Clapperboard, FileCog, ToggleRight, Users as UsersIcon, Waves } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
@@ -107,14 +108,6 @@ export function Settings({ path }: { path: string }) {
   const fixed = isFixed(path);
   // Les entrées à onglets : chaque onglet garde son adresse d'avant (les anciens liens y mènent).
   const groups: Record<string, { title: string; tabs: { path: string; label: string; count?: number }[] }> = {
-    network: {
-      title: t('Network'),
-      tabs: [
-        { path: 'reseau', label: t('Interfaces') },
-        ...(featureOn(features, 'st2110') ? [{ path: 'st2110', label: 'ST 2110' }] : []),
-        ...(featureOn(features, 'ndi') ? [{ path: 'ndi', label: 'NDI' }] : []),
-      ],
-    },
     people: { title: t('People'), tabs: [{ path: 'utilisateurs', label: t('Users') }, { path: 'groupes', label: t('Groups') }] },
     server: { title: t('Server'), tabs: [{ path: 'adresses', label: t('Name and addresses') }, { path: 'https', label: 'HTTPS' }] },
   };
@@ -157,13 +150,6 @@ export function Settings({ path }: { path: string }) {
         ))}
       </div>
       <div>
-        <NavSection title={t('Hardware')} pending={P('sdi', 'reseau', 'st2110', 'ndi', 'gpu', 'horloge')} />
-        <NavItem icon={MonitorPlay} label={t('SDI cards')} on={path === 'sdi'} onClick={() => navigate('/reglages/sdi')} pending={P('sdi')} />
-        {item('network', Ethernet, t('Network'))}
-        <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} pending={P('gpu')} />
-        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} pending={P('horloge')} />
-      </div>
-      <div>
         <NavSection title={t('Monitoring')} pending={P('envoi-alertes', 'alertes', 'snmp')} />
         <NavItem icon={ScrollText} label={t('Journal')} on={path === 'journal' || path.startsWith('journal/')} onClick={() => navigate('/reglages/journal')} count={problems || undefined} />
         <NavItem icon={BellRing} label={t('Alert sending')} on={path === 'envoi-alertes'} onClick={() => navigate('/reglages/envoi-alertes')} pending={P('envoi-alertes', 'alertes')} />
@@ -175,9 +161,12 @@ export function Settings({ path }: { path: string }) {
         <NavItem icon={KeyRound} label={t('Directory')} on={path === 'annuaire'} onClick={() => navigate('/reglages/annuaire')} pending={P('annuaire')} />
       </div>
       <div>
-        <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques')} />
+        <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'reseau', 'gpu', 'horloge', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques')} />
         {item('server', Globe, t('Server'))}
         <NavItem icon={ServersIcon} label={t('Servers')} on={path === 'serveurs'} onClick={() => navigate('/reglages/serveurs')} />
+        <NavItem icon={Ethernet} label={t('Network')} on={path === 'reseau'} onClick={() => navigate('/reglages/reseau')} pending={P('reseau')} />
+        <NavItem icon={GpuIcon} label="GPU" on={path === 'gpu'} onClick={() => navigate('/reglages/gpu')} pending={P('gpu')} />
+        <NavItem icon={Clock} label={t('Synchro')} on={path === 'horloge'} onClick={() => navigate('/reglages/horloge')} pending={P('horloge')} />
         <NavItem icon={ToggleRight} label={t('Features')} on={path === 'fonctions'} onClick={() => navigate('/reglages/fonctions')} />
         <NavItem icon={BrainCircuit} label={t('AI')} on={path === 'ia'} onClick={() => navigate('/reglages/ia')} />
         <NavItem icon={Gauge} label={t('Tests')} on={path === 'tests'} onClick={() => navigate('/reglages/tests')} />
@@ -206,15 +195,17 @@ export function Settings({ path }: { path: string }) {
   else if (managed) page = <ManagePage side={managed.side} kind={managed.kind} allowed={manageKinds} />;
   // Les flux, par type : un onglet par sens (la mire : un seul générateur).
   else if (flowKind === 'st2110' && (flowTab === 'senders' || flowTab === 'receivers')) page = <St2110Page only={flowTab === 'senders' ? 'output' : 'input'} />;
+  else if (flowKind === 'st2110' && flowTab === 'reglages') page = <St2110Page only="settings" />;
   else if (flowKind === 'sdi' && (flowTab === 'in' || flowTab === 'out')) page = <SdiPage only={flowTab === 'in' ? 'inputs' : 'outputs'} />;
+  else if (flowKind === 'sdi' && flowTab === 'reglages') page = <SdiPage only="settings" />;
   else if (flowKind === 'ndi' && (flowTab === 'sources' || flowTab === 'destinations')) page = <NdiPage only={flowTab} />;
+  else if (flowKind === 'ndi' && flowTab === 'reglages') page = <NdiPage only="settings" />;
   else if (flowKind === 'ip' && (flowTab === 'sources' || flowTab === 'destinations')) page = <StreamsPage only={flowTab} />;
   else if (flowKind === 'mire' && !flowTab) page = <PatternsPage />;
   // Un type sans onglet (ou un ancien lien) : son onglet laissé.
   else if (path === 'flux' || flowKind || /^(sources|destinations|dante)(\/|$)/.test(path)) redirect = legacyFlow(path, kinds);
-  else if (path === 'sdi') page = <SdiPage only="cards" />;
-  else if (path === 'ndi') page = <NdiPage only="settings" />;
-  else if (path === 'st2110') page = <St2110Page only="settings" />;
+  // Les anciennes pages (Matériel › Cartes SDI, Réseau › ST 2110 et NDI) : les Réglages de leur flux.
+  else if (path === 'sdi' || path === 'ndi' || path === 'st2110') redirect = `/reglages/flux/${path}/reglages`;
   else if (path === 'reseau') page = <NetworkPage />;
   else if (path === 'horloge') page = <ClockPage />;
   else if (path === 'gpu') page = <GpuPage />;

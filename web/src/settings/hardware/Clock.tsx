@@ -1,6 +1,7 @@
-// Réglages › Matériel › Horloge : le timecode maison en direct, le bilan (l'heure suit-elle le PTP,
-// les REF sont-elles verrouillées, le timecode des entrées est-il celui de la maison), l'état de PTP
-// et NTP, les réglages, et les fichiers que le Core écrit pour le système.
+// Système › Synchro : le timecode maison en direct, le bilan (l'heure suit-elle le PTP, le timecode
+// des entrées est-il celui de la maison), NTP, la recherche des grandmasters, les fichiers que le Core
+// écrit pour le système. Le PTP (suivi, état, réglages : PtpTiles) est dans Flux › 2110 › Réglages,
+// les REF des cartes dans Flux › SDI › Réglages.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
 import { Badge, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast } from '@strata/ui';
@@ -15,8 +16,9 @@ import type { Path } from '../../edits';
 import { editHw, useHw, useHwMark, type ApplyStep, type PtpSettings, type TcRate } from './store';
 import { Bento, Tile } from '../Bento';
 import { KpiTile, Kv, State } from './bits';
+import { featureOn, useFeatures } from '../Features';
 
-interface Check {
+export interface Check {
   code: string;
   level: 'ok' | 'info' | 'warn' | 'bad';
   params: Record<string, string | number | boolean | null>;
@@ -24,7 +26,7 @@ interface Check {
 
 interface ClockStatus {
   ntp: { tool?: string | null; synced?: boolean | null; enabled?: boolean | null; source?: string | null; offsetMs?: number | null; ntpGapMs?: number | null };
-  ptp: { running: boolean; message?: string | null; domain: number; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; pathDelayNs?: number | null; locked: boolean; setsClock: boolean };
+  ptp: { running: boolean; message?: string | null; domain: number; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; pathDelayNs?: number | null; locked: boolean; setsClock: boolean; by?: 'ptp4l' | 'mtl' | null };
   checkedAt: number;
   house: { unixMs: number; utcOffset: number; internal: boolean; rates: HouseTc[] };
   timezone: string;
@@ -111,7 +113,7 @@ const CHECK_TEXT: Record<string, string> = {
   ntpSystemServers: "Ubuntu's NTP servers can still set the time while PTP does not answer (at start, PTP lost): run the installer again (update) so that only PTP sets it",
   noTime: 'The server time is not synchronised',
   timeFromNtp: 'The server time follows NTP ({server})',
-  ptpNoInterface: 'No network card has the PTP role (Hardware › Network)',
+  ptpNoInterface: 'No network card has the PTP role (Flows › 2110 › Settings)',
   ptpMeasured: 'PTP measured against the server time: the grandmaster {grandmaster} is {offset} away (less than half a frame, {halfFrame})',
   ptpDrift: 'The grandmaster {grandmaster} is {offset} away from the NTP time, more than half a frame ({halfFrame}): set its time again',
   ptpNoPhc: '{interface} has no hardware clock: PTP is timestamped by the system and keeps the server time to within tens of µs',
@@ -143,7 +145,7 @@ function checkText(c: Check): string {
 
 const LEVEL_ICON = { ok: CheckCircle2, info: Info, warn: TriangleAlert, bad: XCircle };
 
-function CheckList({ checks }: { checks: Check[] }) {
+export function CheckList({ checks }: { checks: Check[] }) {
   return (
     <div className="core-checks">
       {checks.map((c, i) => {
@@ -507,7 +509,7 @@ function PtpScan({ settings, iface, span = 4 }: { settings: PtpSettings; iface: 
         <div className="core-note">
           <p>{t('No PTP announce heard in {s} s ({n} PTP message(s) seen).', { s: String(res.seconds), n: String(res.messages) })}</p>
           <ul className="st-muted core-ptp-hints">
-            <li>{t('The PTP role is on the network card that is cabled to the PTP network (Hardware › Network)?')}</li>
+            <li>{t('The PTP role is on the network card that is cabled to the PTP network (Flows › 2110 › Settings)?')}</li>
             <li>{t('The switch lets the multicast 224.0.1.129 through (IGMP snooping, VLAN)?')}</li>
             <li>{t('A grandmaster in Ethernet (L2) transport is not heard by this search: set the transport by hand.')}</li>
           </ul>
@@ -670,9 +672,95 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
   );
 }
 
+// ---------- Le PTP : suivi, état, réglages ----------
+
+/** Le PTP tenu par MTL (DPDK, le port PTP est un port média), d'après les réglages enregistrés. */
+function ptpByMtl(n: { mediaIo?: string | null; media1: string; media2: string; ptp: string }): boolean {
+  return n.mediaIo === 'dpdk' && !!n.ptp && (n.ptp === n.media1 || n.ptp === n.media2);
+}
+
+/** Le suivi en direct, l'état et les réglages du PTP (Flux › 2110 › Réglages ; dans la Synchro
+ *  quand le 2110 est coupé). `st` : l'état lu par la page (sinon, lu ici). */
+export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
+  const hw = useHardware();
+  const polled = usePoll<ClockStatus>(given === undefined ? '/api/hardware/clock' : null, 2000);
+  const st = given === undefined ? polled : given;
+  const hist = usePoll<{ samples: PtpSample[] }>('/api/hardware/ptp/history', 1000);
+  if (!hw) return null;
+  const [snap, draft] = hw;
+  const ptp = st?.ptp;
+  const ntp = st?.ntp;
+  const c = draft.clock;
+  const samples = hist?.samples ?? [];
+  const last = samples.length ? samples[samples.length - 1] : null;
+  const offset = last?.offsetNs ?? ptp?.offsetNs ?? null;
+  const ptpNic = snap.nics.find((n) => n.name === draft.network.ptp);
+  const usePtp = c.source === 'ptp';
+  const measured = !usePtp && !!draft.network.ptp;
+  const half = halfFrameNs(c.house.rate);
+  const mtl = ptp?.by === 'mtl' || ptpByMtl(snap.config.network);
+  const measuring = !!ptp?.grandmaster && (ptp.portState === 'SLAVE' || ptp.portState === 'UNCALIBRATED') && offset != null;
+  const follow = measured && measuring ? (
+    Math.abs(offset ?? 0) <= half ? (
+      <State tone="ok">{t('Within half a frame')}</State>
+    ) : (
+      <State tone="bad">{t('More than half a frame')}</State>
+    )
+  ) : ptp ? (
+    ptp.locked ? (
+      <State tone="ok">{t('Locked')}</State>
+    ) : ptp.running ? (
+      <State tone="warn">{ptp.portState ?? t('Not locked')}</State>
+    ) : (
+      <State>{t('Not running')}</State>
+    )
+  ) : null;
+  const iface = draft.network.ptp ? (mtl ? `${draft.network.ptp} · DPDK` : `${draft.network.ptp}${ptpNic?.phc ? ` · /dev/${ptpNic.phc}` : ` · ${t('no hardware clock')}`}`) : null;
+  const by = !st ? null : mtl ? 'MTL (DPDK)' : `${t('ptp4l (kernel)')} · ${st.linuxptp ?? t('not installed')}`;
+  return (
+    <>
+      <Tile icon={<Activity size={15} />} title={t('Live follow-up')} span={4} right={follow}>
+        {samples.some((s) => s.offsetNs != null) ? (
+          <PtpChart samples={samples} halfFrame={measured ? half : undefined} />
+        ) : (
+          <p className="st-muted core-note">
+            {!draft.network.ptp
+              ? t('The graph starts once PTP is set up.')
+              : mtl
+                ? ptp?.message
+                  ? friendly(ptp.message)
+                  : t('MTL follows no grandmaster yet.')
+                : ptp?.running
+                  ? t('ptp4l runs but follows no master yet ({state}): look for the grandmaster on the network below, and check its domain and intervals.', { state: ptp.portState ?? '—' })
+                  : t('ptp4l does not answer (is linuxptp installed and running?)')}
+          </p>
+        )}
+      </Tile>
+      <Tile icon={<Network size={15} />} title={t('State')} span={2}>
+        <div className="core-lines">
+          <Kv label={t('Interface')}>{iface}</Kv>
+          <Kv label="PTP">{by}</Kv>
+          <Kv label={t('PTP version')}>{draft.ptp.minorVersion === 1 ? '2.1 (IEEE 1588-2019)' : '2.0 (IEEE 1588-2008)'}</Kv>
+          <Kv label={t('Port state')}>{ptp?.portState}</Kv>
+          <Kv label={t('Grandmaster')}>{ptp?.grandmaster}</Kv>
+          <Kv label={t('Offset')}>{fmtNs(offset, true)}</Kv>
+          <Kv label={t('Jitter')}>{ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : null}</Kv>
+          <Kv label={t('Path delay')}>{fmtNs(ptp?.pathDelayNs)}</Kv>
+          <Kv label={t('Sets the server time')}>
+            {ntp?.source === 'PTP' ? (mtl ? t('yes (chrony follows the clock of MTL)') : ptpNic?.phc ? t('yes (chrony follows the card clock)') : t('yes (chrony follows the measures of ptp4l)')) : t('no')}
+          </Kv>
+        </div>
+      </Tile>
+      <Tile icon={<Settings2 size={15} />} title={t('PTP settings')} span={2}>
+        <PtpForm p={draft.ptp} phc={mtl || !!ptpNic?.phc} linuxptp={mtl ? null : st?.linuxptp} />
+      </Tile>
+    </>
+  );
+}
+
 // ---------- La page ----------
 
-type Tab = 'ptp' | 'ntp' | 'ref' | 'timecode';
+type Tab = 'ptp' | 'ntp' | 'timecode';
 
 export function ClockPage() {
   const hw = useHardware();
@@ -682,7 +770,10 @@ export function ClockPage() {
   const pend = (f: (p: Path) => boolean) => hwEdits.filter((e) => f(e.path)).length;
   const [st, setSt] = useState<ClockStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useRememberedTab<Tab>('synchro', 'ptp', ['ptp', 'ntp', 'ref', 'timecode'] as const);
+  const [tab, setTab] = useRememberedTab<Tab>('synchro', 'ptp', ['ptp', 'ntp', 'timecode'] as const);
+  // Le PTP (suivi, état, réglages) est dans Flux › 2110 › Réglages ; ici, seulement le 2110 coupé.
+  const features = useFeatures((x) => x.list);
+  const ptpHere = !featureOn(features, 'st2110');
   const mounted = useMounted();
   const read = async (alive: () => boolean = mounted, polled = false) => {
     setBusy(true);
@@ -717,24 +808,8 @@ export function ClockPage() {
   const half = halfFrameNs(c.house.rate);
   const measuring = !!ptp?.grandmaster && (ptp.portState === 'SLAVE' || ptp.portState === 'UNCALIBRATED') && offset != null;
   const from = ntp?.source === 'PTP' ? t('PTP') : ntp?.synced ? t('NTP') : t('Not synchronised');
-  const follow = measured && measuring ? (
-    Math.abs(offset ?? 0) <= half ? (
-      <State tone="ok">{t('Within half a frame')}</State>
-    ) : (
-      <State tone="bad">{t('More than half a frame')}</State>
-    )
-  ) : ptp ? (
-    ptp.locked ? (
-      <State tone="ok">{t('Locked')}</State>
-    ) : ptp.running ? (
-      <State tone="warn">{ptp.portState ?? t('Not locked')}</State>
-    ) : (
-      <State>{t('Not running')}</State>
-    )
-  ) : null;
   const offTone =
     offset == null ? undefined : measured ? (Math.abs(offset) <= half ? 'ok' : 'bad') : Math.abs(offset) <= 1000 ? 'ok' : Math.abs(offset) <= 10000 ? 'warn' : 'bad';
-  const refChecks = (st?.checks ?? []).filter((x) => x.code.startsWith('ref'));
   const tcChecks = (st?.checks ?? []).filter((x) => x.code.startsWith('input'));
   const mainChecks = (st?.checks ?? []).filter((x) => !x.code.startsWith('ref') && !x.code.startsWith('input'));
   const offsetText =
@@ -753,7 +828,6 @@ export function ClockPage() {
         tabs={[
           { id: 'ptp', label: 'PTP', pending: pend((p) => p[0] === 'ptp') },
           { id: 'ntp', label: t('NTP · server time'), pending: pend((p) => p[0] === 'clock' && p[1] !== 'house') },
-          { id: 'ref', label: t('Reference (REF)'), count: refChecks.length || undefined },
           { id: 'timecode', label: t('Timecode'), pending: pend((p) => p[0] === 'clock' && p[1] === 'house') },
         ]}
         value={tab}
@@ -805,8 +879,18 @@ export function ClockPage() {
         <div className="core-note core-banner bad">
           <TriangleAlert size={15} />
           <span>{t('No network card has the PTP role: give it to the card cabled to the PTP network.')}</span>
-          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/reseau')}>
-            {t('Network')}
+          <button type="button" className="st-btn small" onClick={() => navigate(ptpHere ? '/reglages/reseau' : '/reglages/flux/st2110/reglages')}>
+            {ptpHere ? t('Network') : `2110 › ${t('Settings')}`}
+          </button>
+        </div>
+      )}
+
+      {tab === 'ptp' && !ptpHere && !(usePtp && !draft.network.ptp) && (
+        <div className="core-note core-banner">
+          <Info size={15} />
+          <span>{t('Live follow-up, state and PTP settings')}</span>
+          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/flux/st2110/reglages')}>
+            {`2110 › ${t('Settings')}`}
           </button>
         </div>
       )}
@@ -814,41 +898,7 @@ export function ClockPage() {
       <Bento>
         {mainChecks.length > 0 && <Checks span={4} checks={mainChecks} />}
 
-        {tab === 'ptp' && (
-          <Tile icon={<Activity size={15} />} title={t('Live follow-up')} span={4} right={follow}>
-            {samples.some((s) => s.offsetNs != null) ? (
-              <PtpChart samples={samples} halfFrame={measured ? half : undefined} />
-            ) : (
-              <p className="st-muted core-note">
-                {!draft.network.ptp
-                  ? t('The graph starts once PTP is set up.')
-                  : ptp?.running
-                    ? t('ptp4l runs but follows no master yet ({state}): look for the grandmaster on the network below, and check its domain and intervals.', { state: ptp.portState ?? '—' })
-                    : t('ptp4l does not answer (is linuxptp installed and running?)')}
-              </p>
-            )}
-          </Tile>
-        )}
-        {tab === 'ptp' && (
-          <Tile icon={<Network size={15} />} title={t('State')} span={2}>
-            <div className="core-lines">
-              <Kv label={t('Interface')}>{draft.network.ptp ? `${draft.network.ptp}${ptpNic?.phc ? ` · /dev/${ptpNic.phc}` : ` · ${t('no hardware clock')}`}` : null}</Kv>
-              <Kv label="linuxptp">{st ? (st.linuxptp ?? t('not installed')) : null}</Kv>
-              <Kv label={t('PTP version')}>{draft.ptp.minorVersion === 1 ? '2.1 (IEEE 1588-2019)' : '2.0 (IEEE 1588-2008)'}</Kv>
-              <Kv label={t('Port state')}>{ptp?.portState}</Kv>
-              <Kv label={t('Grandmaster')}>{ptp?.grandmaster}</Kv>
-              <Kv label={t('Offset')}>{fmtNs(offset, true)}</Kv>
-              <Kv label={t('Jitter')}>{ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : null}</Kv>
-              <Kv label={t('Path delay')}>{fmtNs(ptp?.pathDelayNs)}</Kv>
-              <Kv label={t('Sets the server time')}>{ntp?.source === 'PTP' ? (ptpNic?.phc ? t('yes (chrony follows the card clock)') : t('yes (chrony follows the measures of ptp4l)')) : t('no')}</Kv>
-            </div>
-          </Tile>
-        )}
-        {tab === 'ptp' && (
-          <Tile icon={<Settings2 size={15} />} title={t('PTP settings')} span={2}>
-            <PtpForm p={draft.ptp} phc={!!ptpNic?.phc} linuxptp={st?.linuxptp} />
-          </Tile>
-        )}
+        {tab === 'ptp' && ptpHere && <PtpTiles st={st} />}
         {tab === 'ptp' && <PtpScan span={4} settings={draft.ptp} iface={draft.network.ptp} />}
 
         {tab === 'ntp' && (
@@ -880,21 +930,6 @@ export function ClockPage() {
                 <textarea rows={4} className="st-mono" value={c.ntpServers.join('\n')} placeholder="10.0.0.1" onChange={(e) => editHw((x) => void (x.clock.ntpServers = e.target.value.split('\n')))} />
               </Field>
             </div>
-          </Tile>
-        )}
-
-        {tab === 'ref' && (
-          <Tile
-            icon={<Activity size={15} />}
-            title={t('Reference (REF) of the SDI cards')}
-            span={4}
-            right={
-              <button type="button" className="st-btn small" onClick={() => navigate('/reglages/sdi')}>
-                {t('SDI cards')}
-              </button>
-            }
-          >
-            {refChecks.length ? <CheckList checks={refChecks} /> : <p className="st-muted core-note">{t('No SDI card with a REF input.')}</p>}
           </Tile>
         )}
 

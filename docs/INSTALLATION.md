@@ -66,7 +66,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `/opt/strata/bin/strata-core` | le Core (au compte du service : il se met à jour lui-même) ; `strata-core` dans le PATH |
 | `/var/lib/strata-core` | ses données |
 | `strata-core.service` | le service, sous le compte `strata` (groupes `video` et `render` : cartes et GPU), port 80 (et 443, 161, 10540-10541) |
-| `strata-ptp4l.service` | ptp4l, démarré seulement si le PTP est réglé (Matériel › Horloge) |
+| `strata-ptp4l.service` | ptp4l, démarré seulement si le PTP est réglé (Flux › 2110 › Réglages) et tenu par le noyau (pas en DPDK sur un port média : MTL le tient) |
 | `strata-phc2sys.service` | phc2sys, démarré avec ptp4l : donne l'heure PTP à chrony une fois ptp4l synchronisé (carte avec horloge matérielle) |
 | `/etc/strata/`, `/etc/chrony/conf.d/strata.conf` | ce que le Core écrit pour l'heure |
 | `/etc/chrony/strata-main.conf` | le fichier principal de chrony de Strata, sans les serveurs NTP d'Ubuntu (lu avec `-f`, ajouté à `DAEMON_OPTS` dans `/etc/default/chrony`) : l'heure vient du PTP ou du NTP, jamais des deux |
@@ -142,7 +142,8 @@ l'état passe en échec, et l'installateur se relance avec la même archive (`--
 
 ## ST 2110 avec une Intel E810
 
-*Réglages › Matériel › Réseau*, « Flux reçus et envoyés par le Core » :
+*Réglages › Flux › 2110 › Réglages* : les rôles des ports (ST 2110 rouge, bleu, PTP), puis « Flux
+reçus et envoyés par le Core » :
 
 - **Noyau** : rien à préparer. Pour quelques flux HD.
 - **AF_XDP** : rien à préparer non plus, bien plus rapide ; le port reste au noyau (son adresse
@@ -152,14 +153,24 @@ l'état passe en échec, et l'installateur se relance avec la même archive (`--
   (paquet `xdp-tools`) montre `mtl_dp_filter` et `xsk_def_prog` sur les ports média. Un serveur
   installé avant ce service le reçoit à la mise à jour suivante du Core ; changer de mode demande
   de redémarrer le Core.
-- **DPDK** : le plus rapide (UHD, nombreux flux). Les ports média quittent le noyau : donnez leur
-  adresse dans la page. Il faut l'IOMMU : ajoutez `intel_iommu=on iommu=pt` à
+- **DPDK** : le plus rapide (UHD, nombreux flux). Les ports média quittent le noyau : leur adresse
+  est reprise dans la page (celle que Linux leur donnait, à vérifier avant d'enregistrer). Il faut l'IOMMU : ajoutez `intel_iommu=on iommu=pt` à
   `GRUB_CMDLINE_LINUX` dans `/etc/default/grub`, puis `sudo update-grub` et redémarrez. Le port qui
   porte la route par défaut (l'administration) n'est jamais passé en DPDK.
 
 Le Core réserve lui-même les hugepages (2 Go, plus 512 Mo par flux HD et 2 Go par flux UHD, au
 plus la moitié de la mémoire) et les rend quand on repasse à « Non ». Si la mémoire est trop
 morcelée pour les réserver, redémarrez le serveur.
+
+**PTP en DPDK.** Le noyau ne voit plus un port passé en DPDK : ptp4l ne peut plus y tourner. Quand
+le port PTP est l'un des ports média (il est alors proposé comme « MTL (DPDK) »), c'est MTL qui
+tient le PTP (son PTP intégré) et l'horloge de la carte, sur laquelle les flux sont cadencés ; ptp4l
+et phc2sys sont arrêtés. L'heure du serveur suit toujours chrony : le Core lui donne l'heure de MTL
+(en UTC) par la mémoire partagée 2 (`refclock SHM 2 perm 0666 … refid PTP`), une fois le PTP calé.
+MTL suit le premier grandmaster qu'il entend, quel que soit son domaine : sur un réseau à plusieurs
+domaines, donnez au port PTP un VLAN où n'est que le bon. Le PTP sur une autre carte (que le noyau
+voit) reste tenu par ptp4l. En Noyau et AF_XDP, rien ne change : ptp4l et phc2sys. Le suivi en direct
+(écart, délai), l'état et les réglages du PTP sont dans la même page.
 
 La carte **Charge des ports média** (même page) suit chaque port en direct : débit reçu et envoyé
 mesuré (compteurs du noyau, ou de MTL en DPDK), ce que demandent les flux réglés, la vitesse du
@@ -169,7 +180,7 @@ réglés demandent plus que le lien.
 
 ## NMOS (Bitfocus Buttons, sans registre)
 
-*Réglages › Matériel › Réseau*, carte **NMOS** : le Core s'annonce en mDNS
+*Réglages › Flux › 2110 › Réglages*, carte **NMOS** : le Core s'annonce en mDNS
 (`_nmos-node._tcp`, IS-04 en pair-à-pair) sur l'interface de gestion (ou celle choisie), et
 répond sur le port 3212 (IS-04 Node API v1.2/v1.3, IS-05 Connection API v1.1). Le contrôleur doit
 être sur le même réseau (mDNS ne traverse pas les routeurs).

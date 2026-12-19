@@ -13,10 +13,10 @@ const SETTINGS: Record<string, () => string[]> = {
   mos: () => ['MOS'],
   'serveurs-stockage': () => [t('Storage servers')],
   bibliotheque: () => [t('Plugins'), t('Library')],
-  sdi: () => [t('SDI cards')],
+  sdi: () => [t('Flows'), 'SDI', t('Settings')],
   reseau: () => [t('Network')],
-  st2110: () => [t('Network'), 'ST 2110'],
-  ndi: () => [t('Network'), 'NDI'],
+  st2110: () => [t('Flows'), 'ST 2110', t('Settings')],
+  ndi: () => [t('Flows'), 'NDI', t('Settings')],
   gpu: () => ['GPU'],
   horloge: () => [t('Synchro')],
   'envoi-alertes': () => [t('Alert sending')],
@@ -56,6 +56,6 @@ export function pageParts(path: string, apps: Record<string, string> = {}): stri
 }
 
 function flowTab(id: string): string {
-  const names: Record<string, string> = { senders: 'Senders', receivers: 'Receivers', in: 'In', out: 'Out', sources: t('Sources'), destinations: t('Destinations'), entrees: t('Inputs'), sorties: t('Outputs') };
+  const names: Record<string, string> = { senders: 'Senders', receivers: 'Receivers', in: 'In', out: 'Out', sources: t('Sources'), destinations: t('Destinations'), entrees: t('Inputs'), sorties: t('Outputs'), reglages: t('Settings') };
   return names[id] ?? id;
 }

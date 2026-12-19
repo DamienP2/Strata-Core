@@ -1,9 +1,9 @@
-// Réglages › Matériel : Cartes SDI, NDI, ST 2110, Réseau, Horloge. Les réglages sont partagés par
-// les cinq pages (store.ts) et enregistrés d'un coup.
+// Le matériel : Flux › SDI (In, Out, Réglages : les cartes), Flux › 2110 › Réglages (rôles des ports,
+// ports média, NMOS), Système › Réseau, la Synchro. Les réglages sont partagés par toutes ces pages
+// (store.ts) et enregistrés d'un coup.
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, Cable, Clock, EthernetPort, Gauge, ListChecks, MonitorPlay, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Cable, Clock, EthernetPort, Gauge, ListChecks, MonitorPlay, MonitorUp, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
 import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
-import { navigate } from '../../router';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
 import { useHardware } from './common';
@@ -19,6 +19,8 @@ import { usePoll } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { FlowHead } from '../FlowHead';
 import { printedOf } from './decklink';
+import { CheckList, type Check } from './Clock';
+import { featureOn, useFeatures } from '../Features';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
 import { cardOf, editCard, useConnDirty, useHwMark, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Snapshot, type Card } from './store';
@@ -289,68 +291,38 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
   );
 }
 
-/** Les cartes : un onglet par carte (gardé par utilisateur), dans l'en-tête de la page. */
-function SdiTabs({ cards, snap, draft }: { cards: DetectedCard[]; snap: Snapshot; draft: HwConfig }) {
+/** Flux › SDI › Réglages : la carte choisie (un onglet du bas par carte, gardé par utilisateur),
+ *  les cartes qui ne sont plus vues, le bilan des REF, et les images répétées ou sautées des
+ *  sorties (s'il y en a). */
+function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwConfig; absent: Card[]; diag: ReturnType<typeof diagnosisOf> }) {
+  const cards = snap.decklink.cards;
   const ids = cards.map((c) => c.id);
-  const [cur, setCur] = useRememberedTab<string>('sdi.card', ids[0], ids);
+  const [cur, setCur] = useRememberedTab<string>('sdi.card', ids[0] ?? '', ids);
+  const clock = usePoll<{ checks: Check[] }>('/api/hardware/clock', 2000);
+  const outs = usePoll<{ outputs: OutputStatus[] }>('/api/hardware/outputs', 2000);
   const d = cards.find((c) => c.id === cur) ?? cards[0];
-  return (
-    <>
-      <PageHero
-        icon={<MonitorPlay size={26} />}
-        title={t('SDI cards')}
-        tabs={cards.map((c) => {
-          const k = cardOf(draft, c);
-          // Une carte calée sur une REF qu'elle ne voit pas : sa pastille le dit.
-          const warn = k.genlock && c.hasReference && c.referenceLocked === false;
-          return {
-            id: c.id,
-            label: (
-              <>
-                {warn && <span className="st-dot warn" />}
-                {k.name || c.modelName}
-              </>
-            ),
-            count: c.connectors,
-          };
-        })}
-        value={d.id}
-        onTab={setCur}
-        tabsLabel={t('SDI cards')}
-      />
-      <SdiCard key={d.id} d={d} snap={snap} draft={draft} />
-    </>
-  );
-}
-
-/** SDI : `only` montre une partie seule (les cartes et leurs connecteurs, les entrées, les sorties). */
-export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}) {
-  const hw = useHardware();
-  if (!hw) return null;
-  const [snap, draft] = hw;
+  const refChecks = (clock?.checks ?? []).filter((x) => x.code.startsWith('ref'));
+  const worst = refChecks.some((c) => c.level === 'bad') ? 'bad' : refChecks.some((c) => c.level === 'warn') ? 'warn' : 'ok';
+  const slipped = (outs?.outputs ?? []).filter((o) => o.playout?.repeats || o.playout?.drops);
+  const nameOf = (o: OutputStatus) => {
+    const c = draft.cards.find((x) => x.id === o.card);
+    return [c?.connectors[o.connector - 1]?.name || `SDI ${o.connector}`, c?.name || c?.modelName].filter(Boolean).join(' · ');
+  };
   const dl = snap.decklink;
-  const absent = draft.cards.filter((c) => !dl.cards.some((d) => d.id === c.id));
-  const diag = dl.built && !dl.fake && dl.diagnosis ? diagnosisOf(dl.diagnosis, dl.driver, dl.cards.length) : null;
   return (
     <>
-      {only === 'inputs' || only === 'outputs' ? (
-        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config, dl.cards.map((c) => c.id))} />
-      ) : (
-        dl.cards.length === 0 && <PageHero icon={<MonitorPlay size={26} />} title={t('SDI cards')} actions={<Rescan />} />
-      )}
-      {only !== 'inputs' && only !== 'outputs' && diag && <SdiDiagnosis diag={diag} />}
-      {only !== 'inputs' && only !== 'outputs' && (dl.cards.length === 0 ? (
-        !diag && (
-        <div className="core-empty">
-          <Empty icon={MonitorPlay} text={!dl.built ? t('DeckLink support is not built into this Core') : dl.driver ? t('No DeckLink card') : t('No DeckLink card: Blackmagic Desktop Video is not installed (the installer can set it up).')} />
-        </div>
-        )
-      ) : (
-        <SdiTabs cards={dl.cards} snap={snap} draft={draft} />
-      ))}
-      {(!only || only === 'inputs') && <InputsCard cfg={draft} />}
-      {(!only || only === 'outputs') && <OutputsCard cfg={draft} />}
-      {only !== 'inputs' && only !== 'outputs' && absent.map((c) => (
+      <FlowHead kind="sdi" tab="reglages" counts={sdiCounts(snap.config, ids)}>
+        {cards.length === 0 && <Rescan />}
+      </FlowHead>
+      {diag && <SdiDiagnosis diag={diag} />}
+      {cards.length === 0
+        ? !diag && (
+            <div className="core-empty">
+              <Empty icon={MonitorPlay} text={!dl.built ? t('DeckLink support is not built into this Core') : dl.driver ? t('No DeckLink card') : t('No DeckLink card: Blackmagic Desktop Video is not installed (the installer can set it up).')} />
+            </div>
+          )
+        : d && <SdiCard key={d.id} d={d} snap={snap} draft={draft} />}
+      {absent.map((c) => (
         <Tile
           key={c.id}
           icon={<MonitorPlay size={15} />}
@@ -364,6 +336,75 @@ export function SdiPage({ only }: { only?: 'cards' | 'inputs' | 'outputs' } = {}
           <State tone="warn">{t('Not seen any more')}</State>
         </Tile>
       ))}
+      <Bento>
+        <Tile
+          icon={<Activity size={15} />}
+          title={t('Reference (REF) of the SDI cards')}
+          span={slipped.length ? 2 : 4}
+          right={refChecks.length ? <State tone={worst}>{worst === 'ok' ? t('All good') : worst === 'warn' ? t('To look at') : t('To fix')}</State> : undefined}
+        >
+          {refChecks.length ? <CheckList checks={refChecks} /> : <p className="st-muted core-note">{t('No SDI card with a REF input.')}</p>}
+        </Tile>
+        {slipped.length > 0 && (
+          <Tile icon={<MonitorUp size={15} />} title={t('Outputs')} span={2}>
+            <table className="core-ctbl dense">
+              <thead>
+                <tr>
+                  <th>{t('Output')}</th>
+                  <th className="r">{t('Repeated / dropped')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {slipped.map((o) => (
+                  <tr key={`${o.card}/${o.connector}`}>
+                    <td>{nameOf(o)}</td>
+                    <td className="r st-mono">{`${o.playout?.repeats ?? 0} / ${o.playout?.drops ?? 0}`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Tile>
+        )}
+      </Bento>
+      {cards.length > 0 && d && (
+        <nav className="core-bottom-tabs" aria-label={t('SDI cards')}>
+          {cards.map((c) => {
+            const k = cardOf(draft, c);
+            // Une carte calée sur une REF qu'elle ne voit pas : sa pastille le dit.
+            const warn = k.genlock && c.hasReference && c.referenceLocked === false;
+            return (
+              <button key={c.id} type="button" className={d.id === c.id ? 'on' : undefined} aria-pressed={d.id === c.id} onClick={() => setCur(c.id)}>
+                {warn && <span className="st-dot warn" />}
+                {k.name || c.modelName}
+                <small>{c.connectors}</small>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+    </>
+  );
+}
+
+/** SDI : `only` montre une partie seule (les entrées, les sorties, ou les réglages : les cartes et
+ *  leurs connecteurs, la référence). */
+export function SdiPage({ only }: { only?: 'settings' | 'inputs' | 'outputs' } = {}) {
+  const hw = useHardware();
+  if (!hw) return null;
+  const [snap, draft] = hw;
+  const dl = snap.decklink;
+  const absent = draft.cards.filter((c) => !dl.cards.some((d) => d.id === c.id));
+  const diag = dl.built && !dl.fake && dl.diagnosis ? diagnosisOf(dl.diagnosis, dl.driver, dl.cards.length) : null;
+  if (only === 'settings') return <SdiSettings snap={snap} draft={draft} absent={absent} diag={diag} />;
+  return (
+    <>
+      {only === 'inputs' || only === 'outputs' ? (
+        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config, dl.cards.map((c) => c.id))} />
+      ) : (
+        <PageHero icon={<MonitorPlay size={26} />} title="SDI" />
+      )}
+      {(!only || only === 'inputs') && <InputsCard cfg={draft} />}
+      {(!only || only === 'outputs') && <OutputsCard cfg={draft} />}
     </>
   );
 }
@@ -455,18 +496,12 @@ export function nicOptions(nics: Nic[]): DropOption<string>[] {
   return [{ value: '', label: t('None') }, ...nics.map((n) => ({ value: n.name, label: n.name, note: n.ipv4[0] ?? '' }))];
 }
 
-type RoleKey = 'management' | 'ndi' | 'ptp' | 'media1' | 'media2';
+export type RoleKey = 'management' | 'ndi' | 'ptp' | 'media1' | 'media2';
 
-/** Les rôles, dans l'ordre où on les règle. */
-function roleRows(cfg: HwConfig): { k: RoleKey; label: string }[] {
+/** Le nom d'un rôle. */
+function roleLabel(cfg: HwConfig, k: RoleKey): string {
   const redundant = cfg.network.mediaMode !== 'separate';
-  return [
-    { k: 'management', label: t('Management') },
-    { k: 'ptp', label: 'PTP' },
-    { k: 'media1', label: redundant ? t('ST 2110 red') : t('Media 1') },
-    { k: 'media2', label: redundant ? t('ST 2110 blue') : t('Media 2') },
-    { k: 'ndi', label: 'NDI' },
-  ];
+  return { management: t('Management'), ptp: 'PTP', media1: redundant ? t('ST 2110 red') : t('Media 1'), media2: redundant ? t('ST 2110 blue') : t('Media 2'), ndi: 'NDI' }[k];
 }
 
 /** L'état d'un port : son lien et sa vitesse, son adresse dessous. */
@@ -479,15 +514,27 @@ function NicState({ n }: { n: Nic }) {
   );
 }
 
-/** Les rôles des ports : une colonne par rôle, le port choisi dans une liste, son état dessous. */
-function RolesCard({ nics, cfg }: { nics: Nic[]; cfg: HwConfig }) {
+/** Les rôles des ports `keys` : une colonne par rôle, le port choisi dans une liste, son état
+ *  dessous. Le PTP en DPDK sur un port média : tenu par MTL (`ptpLocked` : calé). */
+export function RolesCard({ nics, cfg, keys, ptpLocked }: { nics: Nic[]; cfg: HwConfig; keys: RoleKey[]; ptpLocked?: boolean }) {
   const n = cfg.network as Record<RoleKey, string>;
+  const dpdk = cfg.network.mediaIo === 'dpdk';
+  const media = [cfg.network.media1, cfg.network.media2].filter(Boolean);
   const usable = nics.filter((x) => x.kind !== 'virtual' || x.ipv4.length > 0);
-  const options = (current: string): DropOption<string>[] => {
+  const options = (k: RoleKey, current: string): DropOption<string>[] => {
     const list = usable.some((x) => x.name === current) || !current ? usable : [...usable, { name: current, ipv4: [], onboard: false } as Nic];
     return [
       { value: '', label: t('None') },
-      ...list.map((x) => ({ value: x.name, label: x.name, note: [x.model ?? (x.onboard ? t('motherboard') : x.kind === 'virtual' ? t('virtual') : ''), x.ipv4[0], x.speed ? speed(x.speed) : ''].filter(Boolean).join(' · ') })),
+      ...list.map((x) => ({
+        value: x.name,
+        label: x.name,
+        note:
+          k === 'ptp'
+            ? dpdk && media.includes(x.name)
+              ? 'MTL (DPDK)'
+              : [x.model ?? '', x.phc ? `/dev/${x.phc}` : t('no hardware clock: less precise')].filter(Boolean).join(' · ')
+            : [x.model ?? (x.onboard ? t('motherboard') : x.kind === 'virtual' ? t('virtual') : ''), x.ipv4[0], x.speed ? speed(x.speed) : ''].filter(Boolean).join(' · '),
+      })),
     ];
   };
   const set = (k: RoleKey, v: string) =>
@@ -502,21 +549,28 @@ function RolesCard({ nics, cfg }: { nics: Nic[]; cfg: HwConfig }) {
   return (
     <Tile icon={<NetIcon size={15} />} title={t('Roles of the ports')} span={4}>
       <div className="core-roles">
-        {roleRows(cfg).map((r) => {
-          const nic = nics.find((x) => x.name === n[r.k]);
+        {keys.map((k) => {
+          const name = n[k] ?? '';
+          const nic = nics.find((x) => x.name === name);
+          const mtl = k === 'ptp' && dpdk && media.includes(name);
           return (
-            <div key={r.k} className="core-role">
-              <Field label={r.label} changed={mk(['network', r.k])}>
-                <Dropdown value={n[r.k] ?? ''} options={options(n[r.k] ?? '')} onChange={(v) => set(r.k, v)} />
+            <div key={k} className="core-role">
+              <Field label={roleLabel(cfg, k)} changed={mk(['network', k])}>
+                <Dropdown value={name} options={options(k, name)} onChange={(v) => set(k, v)} />
               </Field>
-              {!n[r.k] ? (
-                <State tone={r.k === 'management' ? 'warn' : undefined}>{t('Not given')}</State>
+              {!name ? (
+                <State tone={k === 'management' ? 'warn' : undefined}>{t('Not given')}</State>
+              ) : mtl ? (
+                <span className="core-nic-state">
+                  <State tone={ptpLocked ? 'ok' : 'warn'}>MTL (DPDK)</State>
+                  <span className="st-muted st-mono">{(name === cfg.network.media1 ? cfg.network.media1Address : cfg.network.media2Address) || t('no address')}</span>
+                </span>
               ) : nic ? (
                 <NicState n={nic} />
               ) : (
                 <State tone="bad">{t('Not on this server')}</State>
               )}
-              {r.k === 'ptp' && nic && !nic.phc && <span className="st-muted core-role-note">{t('no hardware clock: less precise')}</span>}
+              {k === 'ptp' && !mtl && nic && !nic.phc && <span className="st-muted core-role-note">{t('no hardware clock: less precise')}</span>}
             </div>
           );
         })}
@@ -846,16 +900,7 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
     );
   };
   return (
-    <Tile
-      icon={<Waves size={15} />}
-      title={t('Media ports')}
-      span={span}
-      right={
-        <button type="button" className="st-btn small" onClick={() => navigate('/reglages/reseau')}>
-          <NetIcon size={13} /> {t('Choose the ports')}
-        </button>
-      }
-    >
+    <Tile icon={<Waves size={15} />} title={t('Media ports')} span={span}>
       <div className="core-fields">
         <Field label={redundant ? t('Port 1 · red') : t('Port {n}', { n: 1 })}>{port(r.media1)}</Field>
         <Field label={redundant ? t('Port 2 · blue') : t('Port {n}', { n: 2 })}>{port(r.media2)}</Field>
@@ -875,7 +920,18 @@ function MediaPortsTile({ draft, nics, span = 2 }: { draft: HwConfig; nics: Nic[
         <Segmented<'off' | 'kernel' | 'afXdp' | 'dpdk'>
           className="core-seg-full"
           value={io}
-          onChange={(v) => set('mediaIo', v)}
+          onChange={(v) =>
+            editHw((x) => {
+              const m = x.network;
+              m.mediaIo = v;
+              // En DPDK, le noyau ne voit plus les ports : une adresse vide prend celle qu'il leur donne.
+              if (v === 'dpdk') {
+                const ip = (name: string) => nics.find((y) => y.name === name)?.ipv4[0] ?? '';
+                if (!m.media1Address) m.media1Address = ip(m.media1);
+                if (!m.media2Address) m.media2Address = ip(m.media2);
+              }
+            })
+          }
           options={[
             { value: 'off', label: t('No') },
             { value: 'kernel', label: t('Kernel') },
@@ -950,11 +1006,13 @@ export function St2110Settings({ snap, draft, cap, nmos }: { snap: Snapshot; dra
   );
 }
 
-/** Réseau › Interfaces : les rôles des ports, puis les interfaces rangées par carte. Le ST 2110
- *  (usage des ports, charge, NMOS) et le NDI ont leur onglet. */
+/** Système › Réseau : le port de gestion, puis les interfaces rangées par carte. Les ports du ST 2110
+ *  et du PTP sont dans Flux › 2110 › Réglages, celui du NDI dans Flux › NDI › Réglages. */
 export function NetworkPage() {
   const ip = usePoll<IpState>('/api/hardware/ip');
   const hw = useHardware();
+  // Les ports média et le PTP sont réglés dans Flux › 2110 › Réglages ; le PTP ici, le 2110 coupé.
+  const features = useFeatures((x) => x.list);
   if (!hw) return null;
   const [snap, draft] = hw;
   return (
@@ -962,7 +1020,7 @@ export function NetworkPage() {
       <PageHero icon={<EthernetPort size={26} />} title={t('Network')} actions={<Rescan />} />
       {ip && <PendingIp ip={ip} />}
       <div className="core-bento">
-        <RolesCard nics={snap.nics} cfg={draft} />
+        <RolesCard nics={snap.nics} cfg={draft} keys={featureOn(features, 'st2110') ? ['management'] : ['management', 'ptp']} />
         <InterfacesCard nics={snap.nics} cfg={draft} ip={ip} />
       </div>
     </>

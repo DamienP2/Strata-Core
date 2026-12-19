@@ -1,6 +1,6 @@
 // Flux › NDI : les sources vues et les destinations (ce que le Core envoie en NDI), en bandeaux ;
 // une destination est alimentée par un plugin (à qui elle est réservée) ou une source du serveur.
-// Matériel › NDI : la bibliothèque et le réseau NDI.
+// Réglages : la bibliothèque et le réseau NDI.
 import { useState } from 'react';
 import { Network as NetIcon, Plus, Radio, RefreshCw, Send } from 'lucide-react';
 import { Dropdown, Field, Modal, PageHead, Segmented, SubTabs, t, tn, toast } from '@strata/ui';
@@ -21,8 +21,6 @@ import { changedIn, editHw, freshIn, useHwMark, switchHw, useHw, useSwitching, t
 import { useRememberedTab } from '../../remember';
 import { refreshSources, setEnabled, useSources } from '../SourceIdentity';
 import { NewFlowModal, Row } from '../NewFlow';
-import { EthernetPort } from 'lucide-react';
-import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
 import { State } from './bits';
 import type { HwConfig, Snapshot } from './store';
@@ -119,7 +117,7 @@ export function NdiPage({ only }: { only?: 'sources' | 'destinations' | 'setting
           )}
         </FlowHead>
       ) : only === 'settings' ? (
-        <PageHero icon={<EthernetPort size={26} />} title={t('Network')} />
+        <FlowHead kind="ndi" tab="reglages" counts={{ destinations: outs.length }} />
       ) : (
         <PageHead title="NDI" sub={snap.ndi.version ? `NDI ${snap.ndi.version}` : undefined} />
       )}
