@@ -859,6 +859,7 @@ function OutModal({ o, on, busy, sources, onToggle, onSaved, onClose, onEdit, on
   return (
     <BandModal
       name={o.name}
+      dest={o.id}
       tone={v.state.tone}
       state={v.state.text}
       sw={<DestSwitch id={o.id} name={o.name} on={on} disabled={busy} onChange={onToggle} />}

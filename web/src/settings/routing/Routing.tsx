@@ -30,7 +30,7 @@ const EMPTY: Graph = { nodes: [], links: [] };
 const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
 const DOT: Record<St, string> = { active: 'st-dot ok', standby: 'st-dot rt-idle', warming: 'st-dot rt-warm', fault: 'st-dot bad', off: 'st-dot' };
-const stLabel = (s: St) => ({ active: t('Active'), standby: t('In standby'), warming: t('Starting'), fault: t('In fault'), off: t('Stopped') })[s];
+const stLabel = (s: St) => ({ active: t('Active'), standby: t('In standby'), warming: t('Starting'), fault: t('In fault'), off: t('Cut') })[s];
 const Dot = ({ st, cause }: { st: St; cause?: string }) => <span className={DOT[st]} data-tip={cause || stLabel(st)} />;
 
 // ---------- Le graphe et les gestes ----------

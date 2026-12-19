@@ -5,7 +5,7 @@
 // du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, ChevronDown, Ellipsis, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Undo2, Waypoints } from 'lucide-react';
-import { Empty, Status, Switch, Table, TableActions, Tabs, Thumb, openContextMenu, t, tc, toast, type MenuEntry, type StatusTone } from '@strata/ui';
+import { Empty, Switch, Table, TableActions, Tabs, Thumb, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
@@ -21,9 +21,10 @@ import { useHardware } from './hardware/common';
 import { switchHw } from './hardware/store';
 import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
+import { FlowState, publishGraph } from './flowState';
 import { cleanStreams } from '../changes/kinds';
 import { IN_FILTERS, OUT_FILTERS, filterOfKind, listPath, targetOf, thumbOf, type FlowFilterId, type Side, type ThumbLogo } from './nav';
-import { indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode, type St } from './routing/model';
+import { indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode } from './routing/model';
 
 const St2110Page = lazy(() => import('./hardware/St2110').then((m) => ({ default: m.St2110Page })));
 const hw = () => import('./hardware/Hardware');
@@ -39,30 +40,13 @@ const FILTER_LABEL = (f: FlowFilterId | 'all') => (f === 'all' ? tc('fem', 'All'
 /** La fonction (Système › Fonctions) qui montre un type. */
 const FEATURE: Partial<Record<FlowFilterId, string>> = { '2110': 'st2110', ndi: 'ndi', ip: 'streams' };
 
-/** Un seul mot par état : une entrée coupée, une sortie arrêtée. */
-export function stateWord(s: St, side: Side): string {
-  return { active: t('Active'), standby: t('In standby'), warming: t('Starting'), fault: t('In fault'), off: side === 'in' ? t('Cut') : t('Stopped') }[s];
-}
-const TONE: Record<St, StatusTone> = { active: 'ok', standby: 'off', warming: 'wait', fault: 'err', off: 'off' };
-
-function FlowState({ s, cause, side }: { s: St; cause: string; side: Side }) {
-  const word = stateWord(s, side);
-  // La cause, sauf quand elle redit l'état (« démarre »).
-  const same = (a: string) => a.toLowerCase().replace(/[.…]/g, '').trim();
-  return (
-    <span className="core-fl-state">
-      <Status tone={TONE[s]}>{word}</Status>
-      {cause && same(cause) !== same(word) && <small title={cause}>{cause}</small>}
-    </span>
-  );
-}
-
 /** Ce qu'on peut créer, par côté (les connecteurs SDI se règlent dans Système › Cartes vidéo). */
 const CREATE: Record<Side, FlowFilterId[]> = { in: ['2110', 'ndi', 'ip', 'mires'], out: ['2110', 'ndi', 'ip'] };
 
 export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterId | 'all' }) {
   const res = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns'], { ms: 2000 });
   const g = res.data ?? EMPTY;
+  useEffect(() => publishGraph(res.data), [res.data]);
   const features = useFeatures((s) => s.list);
   // Les interrupteurs des sorties 2110, SDI et NDI passent par les réglages du matériel.
   const hwc = useHardware()?.[0].config;
@@ -189,7 +173,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
               {shown.map((n) => {
                 const pic = thumbOf(n, g, routes, hwc?.flows);
                 const can = !!targetOf(n);
-                const state = <FlowState s={n.state} cause={n.cause} side={side} />;
+                const state = <FlowState s={n.state} cause={n.cause} />;
                 const link =
                   n.type === 'source' ? (
                     <Users port={n.id} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
@@ -363,7 +347,7 @@ function DestSw({ d, reload }: { d: DestNode; reload: () => void }) {
     setOver(null);
     setBusy(false);
   };
-  return <Switch checked={on} disabled={busy} onChange={(v) => void set(v)} title={on ? t('On air') : t('Stopped')} />;
+  return <Switch checked={on} disabled={busy} onChange={(v) => void set(v)} title={on ? t('On air') : t('Cut')} />;
 }
 
 /** Allume ou arrête une sortie : le matériel (2110, SDI, NDI) ou les flux réseau (IP). */

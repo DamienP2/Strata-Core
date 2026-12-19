@@ -208,6 +208,7 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
               return (
                 <BandModal
                   name={o.name}
+                  dest={`ndi:${o.id}`}
                   tone={b.tone}
                   state={b.text}
                   sw={sw(o)}

@@ -10,7 +10,7 @@ import { api } from '../api';
 import { usePending } from '../changes/store';
 import { differs } from '../changes/Marks';
 import { friendly } from '../errors';
-import { BandState, SourceSw, askDelete } from './FlowBand';
+import { GraphState, SourceSw, askDelete } from './FlowBand';
 import { NO_LIMITS, SourceLogo, shrink, sourcesKnown, useSource, type Limits } from './SourceIdentity';
 import { LivePreview } from './live';
 
@@ -156,7 +156,9 @@ export function SourceWindow({
           <SourceLogo s={{ label: shown, logo: logo ?? '' }} size={30} />
           <span className="core-fm-name">{shown}</span>
           <span className="core-so-tag">{tag}</span>
-          <BandState tone={tone}>{state}</BandState>
+          <GraphState of={{ key: k }} tone={tone}>
+            {state}
+          </GraphState>
           <span className="core-grow" />
           {sw ?? <SourceSw k={k} />}
         </span>

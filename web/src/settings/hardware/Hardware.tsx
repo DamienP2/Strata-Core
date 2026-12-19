@@ -148,6 +148,8 @@ function PortBand({ d, i, k, printed, ins, outs, sources, onSel }: { d: Detected
   return (
     <Band
       dirty={dirty}
+      src={input ? `sdi/${d.id}/${n}` : undefined}
+      dest={input ? undefined : `sdi:${d.id}/${n}`}
       pic={pic}
       name={`SDI ${n}`}
       from={printed !== null && printed !== n ? t('n° {n}', { n: printed }) : undefined}

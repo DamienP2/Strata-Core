@@ -11,6 +11,7 @@ import { ChangeTag, Dot, Modal, confirmDialog, t, Table } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
 import { LivePreview } from './live';
 import { usePendingStore } from '../changes/store';
+import { FlowState, useFlowNode, type FlowRef } from './flowState';
 
 type Tone = 'ok' | 'warn' | 'bad';
 
@@ -43,6 +44,13 @@ export function BandState({ tone, children }: { tone?: Tone; children: ReactNode
   );
 }
 
+/** L'état d'un flux du graphe (`of`), le même que dans la liste et le Routage ; pas (encore) dans le
+ * graphe (un nouveau flux) : celui de la page. */
+export function GraphState({ of, tone, children }: { of?: FlowRef | null; tone?: Tone; children: ReactNode }) {
+  const n = useFlowNode(of);
+  return n ? <FlowState s={n.state} cause={n.cause} /> : <BandState tone={tone}>{children}</BandState>;
+}
+
 /** Les objets montrés (`view` : le serveur et les changements en attente), et ceux que ces
  * changements suppriment (encore sur le serveur : `gone`), chacun à sa place. */
 export function withGone<T>(server: T[], view: T[], id: (x: T) => string): { x: T; gone: boolean }[] {
@@ -56,7 +64,7 @@ export const askDelete = (name: string) => confirmDialog({ title: t('Delete {nam
 
 const stop = { onClick: (e: MouseEvent) => e.stopPropagation(), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
 
-export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, fresh, src, onOpen, onDelete, gone, onRestore }: {
+export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, fresh, src, dest, onOpen, onDelete, gone, onRestore }: {
   pic: ReactNode;
   name: ReactNode;
   /** Une ligne discrète à côté du nom (format reçu, machine). */
@@ -75,6 +83,8 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
   fresh?: boolean;
   /** Sa source (`stream-in/<id>`…) : son libellé, son logo ou ses limites changés la disent « Modifié ». */
   src?: string;
+  /** Une destination (`sdi:<carte>/<n>`…) : son état est celui du graphe. */
+  dest?: string;
   onOpen: () => void;
   /** Le supprimer (en attente) ; rien : il ne se supprime pas (une entrée SDI). */
   onDelete?: () => void;
@@ -99,7 +109,13 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
           {!gone && (fresh || dirty) && <ChangeTag kind={fresh ? 'new' : 'changed'} />}
           {from && <span className="core-band-from">{from}</span>}
         </div>
-        {gone ? <BandState>{t('Deleted')}</BandState> : <BandState tone={tone}>{state}</BandState>}
+        {gone ? (
+          <BandState>{t('Deleted')}</BandState>
+        ) : (
+          <GraphState of={src ? { key: src } : dest ? { dest } : null} tone={tone}>
+            {state}
+          </GraphState>
+        )}
         {use && <span className="core-band-use">{use}</span>}
       </div>
       <div className="core-lanes">{lanes}</div>
@@ -160,8 +176,10 @@ export function LaneAddr({ tone, letter, title, children }: { tone?: Tone; lette
 
 /** La fenêtre d'un flux : son nom, son état et son interrupteur en tête ; l'aperçu à gauche, le reste
  * à droite ; en bas, Supprimer à gauche et les autres actions à droite. */
-export function BandModal({ name, tone, state, sw, media, below, children, onClose, onDelete, actions }: {
+export function BandModal({ name, dest, tone, state, sw, media, below, children, onClose, onDelete, actions }: {
   name: ReactNode;
+  /** La destination (`2110:<groupe>`, `ndi:<id>`…) : son état est celui du graphe. */
+  dest?: string;
   tone?: Tone;
   state: ReactNode;
   sw?: ReactNode;
@@ -179,7 +197,9 @@ export function BandModal({ name, tone, state, sw, media, below, children, onClo
       title={
         <span className="core-fm-head">
           <span className="core-fm-name">{name}</span>
-          <BandState tone={tone}>{state}</BandState>
+          <GraphState of={dest ? { dest } : null} tone={tone}>
+            {state}
+          </GraphState>
           <span className="core-grow" />
           {sw}
         </span>

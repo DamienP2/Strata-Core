@@ -855,6 +855,7 @@ function FlowModal({
   return (
     <BandModal
       name={head.name}
+      dest={dest}
       tone={status.tone}
       state={status.text}
       sw={<DestSwitch id={dest} name={head.name} on={on} title={title} onChange={onToggle} disabled={waiting || busy} />}
