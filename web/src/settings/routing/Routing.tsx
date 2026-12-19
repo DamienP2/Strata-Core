@@ -11,7 +11,7 @@
 // sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Spline, Undo2, Unlink, X } from 'lucide-react';
-import { Dropdown, Empty, IconButton, Tabs, confirmDialog, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
+import { Empty, IconButton, Tabs, confirmDialog, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
 import { useResource } from '../../resource';
@@ -22,7 +22,7 @@ import { Preview } from '../hardware/Inputs';
 import { useRoutingTarget } from '../flowLinks';
 import {
   DST_KINDS, KIND_LABEL, SRC_KINDS, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfHash, routesOf, undoOf,
-  type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Routes, type SourceNode, type St, type StateFilter,
+  type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Routes, type SourceNode, type St,
 } from './model';
 import './routing.css';
 
@@ -204,7 +204,6 @@ interface View {
   /** Le type montré de chaque côté (`all` : tous). */
   srcType: string;
   dstType: string;
-  state: StateFilter;
   focus: string | null;
   setFocus: (n: string | null) => void;
   chain: ReturnType<typeof chainOf>;
@@ -221,14 +220,8 @@ interface View {
   reg: (id: string) => (el: HTMLElement | null) => void;
 }
 
-function passState(f: StateFilter, st: St, linked: boolean) {
-  return f === 'all' || (f === 'linked' ? linked : f === 'idle' ? st === 'standby' || st === 'off' : st === 'fault');
-}
-const showSrc = (v: View, s: SourceNode, type = v.srcType) => (type === 'all' || s.kind === type) && passState(v.state, s.state, v.m.linked(s.id));
-const showDst = (v: View, d: DestNode, type = v.dstType) => (type === 'all' || d.kind === type) && passState(v.state, d.state, !!v.m.routes[d.id]);
-function showPort(v: View, p: PluginNode, port: string) {
-  return v.state === 'all' || (v.state === 'linked' ? v.m.linked(port) : v.state === 'idle' ? !v.m.linked(port) : p.state === 'fault' || v.m.linkSt(port) === 'fault');
-}
+const showSrc = (v: View, s: SourceNode, type = v.srcType) => type === 'all' || s.kind === type;
+const showDst = (v: View, d: DestNode, type = v.dstType) => type === 'all' || d.kind === type;
 /** Un plugin montré (il tourne). */
 const livePlug = (v: View, plugin?: string) => !!plugin && v.m.plugins.some((p) => p.plugin === plugin);
 const portsOf = (p: PluginNode) => [...p.inputs.map((x) => x.port), ...p.outputs.map((x) => x.port)];
@@ -416,10 +409,10 @@ function PlugCards({ v }: { v: View }) {
     <>
       {v.m.plugins.map((p) => {
         const node = p.id;
-        const ins = p.inputs.filter((x) => showPort(v, p, x.port));
-        const outs = p.outputs.filter((x) => showPort(v, p, x.port));
+        const ins = p.inputs;
+        const outs = p.outputs;
         const reads = v.m.readers.some((r) => r.to === node);
-        if (!ins.length && !outs.length && !(reads && v.state === 'all')) return null;
+        if (!ins.length && !outs.length && !reads) return null;
         const closed = v.closed.has(`P:${p.plugin}`);
         return (
           <div key={p.id} className={cls('rt-pcard', dimmed(v, null, node) && 'rt-dim')} data-card>
@@ -516,7 +509,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     if (n?.type === 'plugin') return livePlug(v, n.plugin);
     const P = m.ix.get(p);
     const plug = P?.plugin && livePlug(v, P.plugin) ? (m.nodes.get(`p:${P.plugin}`) as PluginNode | undefined) : undefined;
-    return !!plug && showPort(v, plug, p);
+    return !!plug;
   };
   const all: { key: string; to: string; from: string; reader: boolean }[] = [
     ...Object.entries(m.routes).map(([to, from]) => ({ key: to, to, from, reader: false })),
@@ -684,7 +677,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
   const col = (i: 0 | 2, body: ReactNode) => (
     <section className={cls('st-card rt-col', i === 0 ? 'rt-src' : 'rt-dst')} style={{ gridColumn: i * 2 + 1 }}>
       <header className="rt-colh">
-        <KindTabs v={v} side={i === 0 ? 'src' : 'dst'} />
+        <h2 className="rt-ax">{i === 0 ? t('Sources') : t('Destinations')}</h2>
       </header>
       <div className="rt-wrap">
         <div ref={lists[i]} className="rt-list">
@@ -718,7 +711,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       ) : (
         <section ref={mid} className="st-card rt-col rt-plg" style={{ gridColumn: 3 }}>
           <header>
-            <h2>{t('Plugins')}</h2>
+            <h2 className="rt-ax">{t('Plugins')}</h2>
             <span className="rt-grow" />
             <IconButton ghost tip={t('Collapse')} icon={<ChevronsRightLeft size={15} />} onClick={() => setBand(true)} />
           </header>
@@ -783,23 +776,22 @@ function useReg(map: React.MutableRefObject<Map<string, HTMLElement>>, changed: 
 
 const sideKinds = (v: View, side: 'src' | 'dst') => (side === 'src' ? kindsOf(v.m.sources, SRC_KINDS) : kindsOf(v.m.dests, DST_KINDS));
 
-/** En tête d'une colonne : son nom, puis ses types (seulement ceux qui sont là), en onglets à
- * liseré, « Tous » d'abord. Un seul type : le nom seul. */
-function KindTabs({ v, side }: { v: View; side: 'src' | 'dst' }) {
+/** En bas de page, les types de chaque côté (seulement ceux qui sont là), en onglets à liseré,
+ * « Tous » d'abord : les mêmes pour Liens et Matrice. */
+function TypeTabs({ v, side }: { v: View; side: 'src' | 'dst' }) {
   const kinds = sideKinds(v, side);
   const title = side === 'src' ? t('Sources') : t('Destinations');
-  if (kinds.length < 2) return <h2>{title}</h2>;
   return (
-    <>
-      <h2>{title}</h2>
+    <div className="rt-fg">
+      <span className="rt-ax">{title}</span>
       <Tabs
-        className="rt-kinds"
+        pos="bottom"
         label={title}
         value={side === 'src' ? v.srcType : v.dstType}
         onChange={(k) => v.setType(side, k)}
         items={[{ id: 'all', label: t('All') }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
       />
-    </>
+    </div>
   );
 }
 
@@ -812,25 +804,6 @@ function KindTabs({ v, side }: { v: View; side: 'src' | 'dst' }) {
 
 type MxGroup = { key: string; label: string; plug?: PluginNode; ports: string[] };
 
-/** Les types d'un côté de la matrice, en onglets à liseré (seulement ceux qui sont là). */
-function MxKinds({ v, side }: { v: View; side: 'src' | 'dst' }) {
-  const kinds = sideKinds(v, side);
-  if (kinds.length < 2) return null;
-  const title = side === 'src' ? t('Sources') : t('Destinations');
-  return (
-    <div className="rt-fg">
-      <span className="rt-fglbl">{title}</span>
-      <Tabs
-        pos="bottom"
-        label={title}
-        value={side === 'src' ? v.srcType : v.dstType}
-        onChange={(k) => v.setType(side, k)}
-        items={[{ id: 'all', label: t('All') }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
-      />
-    </div>
-  );
-}
-
 function GridView({ v }: { v: View }) {
   const { m } = v;
   const [hov, setHov] = useState<{ r: string; c: number } | null>(null);
@@ -838,11 +811,11 @@ function GridView({ v }: { v: View }) {
   const heads = useRef<HTMLTableRowElement>(null);
   const colGroups: MxGroup[] = [
     ...kindsOf(m.sources, SRC_KINDS).map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k] ?? k, ports: m.sources.filter((s) => s.kind === k && showSrc(v, s)).map((s) => s.id) })),
-    ...(v.srcType === 'all' ? m.plugins.map((p) => ({ key: `O:${p.plugin}`, label: p.label, plug: p, ports: p.outputs.map((x) => x.port).filter((x) => showPort(v, p, x)) })) : []),
+    ...(v.srcType === 'all' ? m.plugins.map((p) => ({ key: `O:${p.plugin}`, label: p.label, plug: p, ports: p.outputs.map((x) => x.port) })) : []),
   ].filter((g) => g.ports.length);
   const rowGroups: MxGroup[] = [
     ...kindsOf(m.dests, DST_KINDS).map((k) => ({ key: `D:${k}`, label: KIND_LABEL[k] ?? k, ports: m.dests.filter((d) => d.kind === k && showDst(v, d)).map((d) => d.id) })),
-    ...(v.dstType === 'all' ? m.plugins.map((p) => ({ key: `I:${p.plugin}`, label: p.label, plug: p, ports: p.inputs.map((x) => x.port).filter((x) => showPort(v, p, x)) })) : []),
+    ...(v.dstType === 'all' ? m.plugins.map((p) => ({ key: `I:${p.plugin}`, label: p.label, plug: p, ports: p.inputs.map((x) => x.port) })) : []),
   ].filter((g) => g.ports.length);
   const cols = colGroups.flatMap((g) => g.ports.map((port, i) => ({ port, group: g, first: i === 0 })));
   const names = cols.map((c) => m.ix.get(c.port)?.name ?? c.port);
@@ -919,7 +892,7 @@ function GridView({ v }: { v: View }) {
           );
         }),
       ]),
-    [m.routes, m.g, v.srcType, v.dstType, v.state], // eslint-disable-line react-hooks/exhaustive-deps
+    [m.routes, m.g, v.srcType, v.dstType], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const hc = hov ? cols[hov.c] : undefined;
   const now = hov ? m.routes[hov.r] : undefined;
@@ -950,11 +923,8 @@ function GridView({ v }: { v: View }) {
             <thead>
               <tr>
                 <th className="corner" rowSpan={2}>
-                  <div>
-                    {t('Sources')} <ArrowRight size={11} />
-                    <br />
-                    {t('Destinations')} <ArrowDown size={11} />
-                  </div>
+                  <span className="rt-ax rt-ax-src">{t('Sources')}</span>
+                  <span className="rt-ax rt-ax-dst">{t('Destinations')}</span>
                 </th>
                 {colGroups.map((g) => (
                   <th key={g.key} className="g" colSpan={g.ports.length} data-tip={g.label}>
@@ -977,24 +947,30 @@ function GridView({ v }: { v: View }) {
           </table>
         )}
       </div>
-      <div className="rt-mxfoot">
-        <MxKinds v={v} side="src" />
-        <MxKinds v={v} side="dst" />
-      </div>
     </div>
   );
 }
 
 // ---------- Téléphone : une colonne à la fois ----------
 
-function PhoneView({ v, col }: { v: View; col: number }) {
+function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: number) => void }) {
   const body = col === 0 ? <SrcList v={v} /> : col === 1 ? <PlugCards v={v} /> : <DstList v={v} />;
-  const side = col === 0 ? 'src' : 'dst';
-  const tabs = col !== 1 && sideKinds(v, side).length > 1 ? <KindTabs v={v} side={side} /> : null;
   return (
     <div className="rt-phone rt-fill">
       <section className={cls('st-card rt-col', col === 0 ? 'rt-src' : col === 1 ? 'rt-plg' : 'rt-dst')}>
-        {tabs && <header className="rt-colh">{tabs}</header>}
+        <header className="rt-colh">
+          <Tabs
+            className="rt-cols"
+            label={t('Column')}
+            value={String(col)}
+            onChange={(x) => setCol(Number(x))}
+            items={[
+              { id: '0', label: t('Sources'), count: v.m.sources.filter((s) => showSrc(v, s)).length },
+              { id: '1', label: t('Plugins'), count: v.m.plugins.length },
+              { id: '2', label: t('Destinations'), count: v.m.dests.filter((d) => showDst(v, d)).length },
+            ]}
+          />
+        </header>
         <div className="rt-wrap">
           <div className="rt-list">{body}</div>
         </div>
@@ -1029,7 +1005,6 @@ export function RoutingPage() {
   const [dstPick, setDstPick] = useRememberedTab<string>('routage.destinations', 'all');
   const srcType = kindOr(srcPick, kindsOf(m.sources, SRC_KINDS));
   const dstType = kindOr(dstPick, kindsOf(m.dests, DST_KINDS));
-  const [state, setState] = useRememberedTab<StateFilter>('routage.etat', 'all', ['all', 'linked', 'idle', 'fault']);
   const [focus, setFocus] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [closed, setClosed] = useState<Set<string>>(() => readSet('routage.replies'));
@@ -1068,7 +1043,6 @@ export function RoutingPage() {
     setMode('links');
     setSrcPick('all');
     setDstPick('all');
-    setState('all');
     setClosed((s) => new Set([...s].filter((g) => g !== P.group)));
     setPhoneCol(P.col);
     setArmed(P.id);
@@ -1100,7 +1074,6 @@ export function RoutingPage() {
     setType: (side, k) => (side === 'src' ? setSrcPick(k) : setDstPick(k)),
     srcType,
     dstType,
-    state,
     focus,
     setFocus,
     chain,
@@ -1156,16 +1129,6 @@ export function RoutingPage() {
     reg: () => () => undefined,
   };
 
-  const count = (f: StateFilter) => {
-    const w: View = { ...v, state: f };
-    return m.sources.filter((s) => showSrc(w, s)).length + m.dests.filter((d) => showDst(w, d)).length;
-  };
-  const STATES: { id: StateFilter; label: string }[] = [
-    { id: 'all', label: t('All') },
-    { id: 'linked', label: t('Linked') },
-    { id: 'idle', label: t('In standby') },
-    { id: 'fault', label: t('In fault') },
-  ];
   const focusName = focus ? m.full(focus) : null;
   return (
     <>
@@ -1178,9 +1141,8 @@ export function RoutingPage() {
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
       />
-      {(phone || (!grid && (armed || focusName))) && (
+      {!grid && (armed || focusName) && (
         <div className="rt-bar">
-          {phone && <Dropdown value={state} options={STATES.map((s) => ({ value: s.id, label: s.id === 'all' ? t('All states') : s.label }))} onChange={(x) => setState(x as StateFilter)} />}
           {armed && !grid && (
             <button type="button" className="st-btn sm rt-chip" onClick={disarm}>
               <Spline size={13} />
@@ -1196,23 +1158,11 @@ export function RoutingPage() {
           )}
         </div>
       )}
-      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
-      {phone && !grid ? (
-        <Tabs
-          pos="bottom"
-          bar
-          label={t('Column')}
-          value={String(phoneCol)}
-          onChange={(x) => setPhoneCol(Number(x))}
-          items={[
-            { id: '0', label: t('Sources'), count: m.sources.filter((s) => showSrc(v, s)).length },
-            { id: '1', label: t('Plugins'), count: m.plugins.length },
-            { id: '2', label: t('Destinations'), count: m.dests.filter((d) => showDst(v, d)).length },
-          ]}
-        />
-      ) : phone ? null : (
-        <Tabs pos="bottom" bar label={t('State')} value={state} onChange={setState} items={STATES.map((s) => ({ id: s.id, label: s.label, count: count(s.id) }))} />
-      )}
+      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
+      <div className="rt-foot">
+        <TypeTabs v={v} side="src" />
+        <TypeTabs v={v} side="dst" />
+      </div>
     </>
   );
 }

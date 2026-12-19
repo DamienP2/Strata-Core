@@ -340,9 +340,6 @@ export function linkClass(s: St): 'ok' | 'pre' | 'bad' | 'off' {
   return s === 'active' ? 'ok' : s === 'warming' ? 'pre' : s === 'fault' ? 'bad' : 'off';
 }
 
-/** Les filtres d'état. */
-export type StateFilter = 'all' | 'linked' | 'idle' | 'fault';
-
 // ---------- Annuler ----------
 
 export interface LinkBody {

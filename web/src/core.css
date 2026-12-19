@@ -1175,7 +1175,7 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-fm-media > .core-gen-still { flex: 1; min-width: 0; }
 .core-band-name { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; vertical-align: middle; }
 .core-band-name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 860px) { .core-fm { grid-template-columns: 1fr; } }
+@media (max-width: 860px) { .core-fm, .core-fm:has(.core-fm-set .core-ess) { grid-template-columns: 1fr; } }
 /* Ce qui alimente une destination (Dest.tsx) : dans son bandeau, et « Alimentée par » dans sa fenêtre. */
 .core-lane-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .core-lane-ip, .core-fm-ip { max-width: 100%; }
