@@ -166,7 +166,7 @@ export function SourceWindow({
       footer={
         <>
           {onDelete && (
-            <button type="button" className="st-btn" onClick={() => void remove()}>
+            <button type="button" className="st-btn danger" onClick={() => void remove()}>
               {t('Delete')}
             </button>
           )}

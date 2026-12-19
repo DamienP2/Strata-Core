@@ -148,7 +148,7 @@ function ModelWindow({ plugin, need, m, onClose, onDownload, onDelete }: {
       footer={
         <>
           {ready && !active && (
-            <button type="button" className="st-btn" onClick={onDelete}>
+            <button type="button" className="st-btn danger" onClick={onDelete}>
               <Trash2 size={14} /> {t('Delete')}
             </button>
           )}

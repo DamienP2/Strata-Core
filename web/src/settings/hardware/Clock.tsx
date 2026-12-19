@@ -4,7 +4,7 @@
 // les REF des cartes dans Flux › SDI › Réglages.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
-import { Badge, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast, Table } from '@strata/ui';
+import { Badge, Banner, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast, Table } from '@strata/ui';
 import { PageHero } from '../PageHero';
 import { api } from '../../api';
 import { friendly, pollError } from '../../errors';
@@ -498,88 +498,91 @@ function PtpScan({ settings, iface, span = 4 }: { settings: PtpSettings; iface: 
         </button>
       }
     >
-      {res && res.errors.length > 0 && <p className="core-note bad">{res.errors.join(' · ')}</p>}
-      {res && res.v1Messages > 0 && (
-        <p className="core-note core-banner">
-          <TriangleAlert size={15} />
-          <span>{t('{n} PTP version 1 message(s) heard (IEEE 1588-2002): an old grandmaster that ptp4l cannot follow (it speaks version 2).', { n: String(res.v1Messages) })}</span>
-        </p>
-      )}
-      {res && !busy && res.found.length === 0 && (
-        <div className="core-note">
-          <p>{t('No PTP announce heard in {s} s ({n} PTP message(s) seen).', { s: String(res.seconds), n: String(res.messages) })}</p>
-          <ul className="st-muted core-ptp-hints">
-            <li>{t('The PTP role is on the network card that is cabled to the PTP network (Flows › 2110 › Settings)?')}</li>
-            <li>{t('The switch lets the multicast 224.0.1.129 through (IGMP snooping, VLAN)?')}</li>
-            <li>{t('A grandmaster in Ethernet (L2) transport is not heard by this search: set the transport by hand.')}</li>
-          </ul>
-        </div>
-      )}
-      {res && res.found.length > 0 && (
-        <Table className="core-ctbl core-ptp-found">
-          <thead>
-            <tr>
-              <th>{t('Domain')}</th>
-              <th>{t('Version')}</th>
-              <th>{t('Grandmaster')}</th>
-              <th>{t('Quality')}</th>
-              <th>{t('Announce')}</th>
-              <th>{t('Sync')}</th>
-              <th>{t('Delay')}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {res.found.map((g) => {
-              const gv = g.version === '2.1' ? 1 : 0;
-              const same = g.domain === settings.domain && gv === settings.minorVersion && (g.logAnnounce == null || g.logAnnounce === settings.logAnnounce) && (!g.delay || g.delay === settings.delay);
-              return (
-                <tr key={`${g.domain}-${g.grandmaster}`}>
-                  <td className="st-mono">
-                    {g.domain} {g.domain !== settings.domain && <Badge tone="warn">{t('not ours')}</Badge>}
-                  </td>
-                  <td className="st-mono">
-                    {g.version || '2.0'} {gv !== settings.minorVersion && <Badge tone="warn">{t('differs')}</Badge>}
-                  </td>
-                  <td>
-                    <span className="st-mono">{g.grandmaster}</span>{' '}
-                    <span className="st-muted core-ctbl-sub">
-                      {g.announcers.map((a) => a.address).join(', ')}
-                      {g.stepsRemoved > 0 && ` · ${t('{n} switch(es) away', { n: String(g.stepsRemoved) })}`}
-                    </span>
-                  </td>
-                  <td>
-                    <span>
-                      P1 {g.priority1} · P2 {g.priority2} · {t('class')} {g.clockClass}
-                    </span>{' '}
-                    <span className="st-muted core-ctbl-sub">
-                      {t(CLASS_TEXT[g.clockClass] ?? 'class {c}', { c: String(g.clockClass) })}
-                      {SOURCE_TEXT[g.timeSource] && ` · ${t(SOURCE_TEXT[g.timeSource])}`}
-                    </span>
-                  </td>
-                  <td className="st-mono">
-                    {intervalText(g.logAnnounce)} {g.logAnnounce != null && g.logAnnounce !== settings.logAnnounce && <Badge tone="warn">{t('differs')}</Badge>}
-                  </td>
-                  <td className="st-mono">
-                    {intervalText(g.logSync)}
-                    {g.twoStep != null && <span className="st-muted"> · {g.twoStep ? t('two-step') : t('one-step')}</span>}
-                  </td>
-                  <td className="st-mono">{g.delay ? g.delay.toUpperCase() : '—'}</td>
-                  <td className="r">
-                    {same ? (
-                      <span className="st-badge">{t('Our settings')}</span>
-                    ) : (
-                      <button type="button" className="st-btn small" onClick={() => use(g)}>
-                        {t('Use these settings')}
-                      </button>
-                    )}
-                  </td>
+      {res ? (
+        <>
+          {res.errors.length > 0 && <p className="core-note bad">{res.errors.join(' · ')}</p>}
+          {res.v1Messages > 0 && (
+            <Banner>
+              {t('{n} PTP version 1 message(s) heard (IEEE 1588-2002): an old grandmaster that ptp4l cannot follow (it speaks version 2).', { n: String(res.v1Messages) })}
+            </Banner>
+          )}
+          {!busy && res.found.length === 0 && (
+            <div className="core-note">
+              <p>{t('No PTP announce heard in {s} s ({n} PTP message(s) seen).', { s: String(res.seconds), n: String(res.messages) })}</p>
+              <ul className="st-muted core-ptp-hints">
+                <li>{t('The PTP role is on the network card that is cabled to the PTP network (Flows › 2110 › Settings)?')}</li>
+                <li>{t('The switch lets the multicast 224.0.1.129 through (IGMP snooping, VLAN)?')}</li>
+                <li>{t('A grandmaster in Ethernet (L2) transport is not heard by this search: set the transport by hand.')}</li>
+              </ul>
+            </div>
+          )}
+          {res.found.length > 0 && (
+            <Table className="core-ctbl core-ptp-found">
+              <thead>
+                <tr>
+                  <th>{t('Domain')}</th>
+                  <th>{t('Version')}</th>
+                  <th>{t('Grandmaster')}</th>
+                  <th>{t('Quality')}</th>
+                  <th>{t('Announce')}</th>
+                  <th>{t('Sync')}</th>
+                  <th>{t('Delay')}</th>
+                  <th />
                 </tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      )}
+              </thead>
+              <tbody>
+                {res.found.map((g) => {
+                  const gv = g.version === '2.1' ? 1 : 0;
+                  const same = g.domain === settings.domain && gv === settings.minorVersion && (g.logAnnounce == null || g.logAnnounce === settings.logAnnounce) && (!g.delay || g.delay === settings.delay);
+                  return (
+                    <tr key={`${g.domain}-${g.grandmaster}`}>
+                      <td className="st-mono">
+                        {g.domain} {g.domain !== settings.domain && <Badge tone="warn">{t('not ours')}</Badge>}
+                      </td>
+                      <td className="st-mono">
+                        {g.version || '2.0'} {gv !== settings.minorVersion && <Badge tone="warn">{t('differs')}</Badge>}
+                      </td>
+                      <td>
+                        <span className="st-mono">{g.grandmaster}</span>{' '}
+                        <span className="st-muted core-ctbl-sub">
+                          {g.announcers.map((a) => a.address).join(', ')}
+                          {g.stepsRemoved > 0 && ` · ${t('{n} switch(es) away', { n: String(g.stepsRemoved) })}`}
+                        </span>
+                      </td>
+                      <td>
+                        <span>
+                          P1 {g.priority1} · P2 {g.priority2} · {t('class')} {g.clockClass}
+                        </span>{' '}
+                        <span className="st-muted core-ctbl-sub">
+                          {t(CLASS_TEXT[g.clockClass] ?? 'class {c}', { c: String(g.clockClass) })}
+                          {SOURCE_TEXT[g.timeSource] && ` · ${t(SOURCE_TEXT[g.timeSource])}`}
+                        </span>
+                      </td>
+                      <td className="st-mono">
+                        {intervalText(g.logAnnounce)} {g.logAnnounce != null && g.logAnnounce !== settings.logAnnounce && <Badge tone="warn">{t('differs')}</Badge>}
+                      </td>
+                      <td className="st-mono">
+                        {intervalText(g.logSync)}
+                        {g.twoStep != null && <span className="st-muted"> · {g.twoStep ? t('two-step') : t('one-step')}</span>}
+                      </td>
+                      <td className="st-mono">{g.delay ? g.delay.toUpperCase() : '—'}</td>
+                      <td className="r">
+                        {same ? (
+                          <span className="st-badge">{t('Our settings')}</span>
+                        ) : (
+                          <button type="button" className="st-btn small" onClick={() => use(g)}>
+                            {t('Use these settings')}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+        </>
+      ) : undefined}
     </Tile>
   );
 }
@@ -867,32 +870,41 @@ export function ClockPage() {
       </div>
 
       {tab === 'ptp' && !usePtp && (
-        <div className="core-note core-banner">
-          <Info size={15} />
-          <span>{measured ? t('The server time follows NTP: PTP is only measured.') : t('The server time follows NTP only: PTP is not used.')}</span>
-          <button type="button" className="st-btn small" onClick={() => editHw((x) => void (x.clock.source = 'ptp'))}>
-            {t('Use PTP')}
-          </button>
-        </div>
+        <Banner
+          tone="info"
+          action={
+            <button type="button" className="st-btn small" onClick={() => editHw((x) => void (x.clock.source = 'ptp'))}>
+              {t('Use PTP')}
+            </button>
+          }
+        >
+          {measured ? t('The server time follows NTP: PTP is only measured.') : t('The server time follows NTP only: PTP is not used.')}
+        </Banner>
       )}
       {tab === 'ptp' && usePtp && !draft.network.ptp && (
-        <div className="core-note core-banner bad">
-          <TriangleAlert size={15} />
-          <span>{t('No network card has the PTP role: give it to the card cabled to the PTP network.')}</span>
-          <button type="button" className="st-btn small" onClick={() => navigate(ptpHere ? '/reglages/reseau' : '/reglages/flux/st2110/reglages')}>
-            {ptpHere ? t('Network') : `2110 › ${t('Settings')}`}
-          </button>
-        </div>
+        <Banner
+          tone="err"
+          action={
+            <button type="button" className="st-btn small" onClick={() => navigate(ptpHere ? '/reglages/reseau' : '/reglages/flux/st2110/reglages')}>
+              {ptpHere ? t('Network') : `2110 › ${t('Settings')}`}
+            </button>
+          }
+        >
+          {t('No network card has the PTP role: give it to the card cabled to the PTP network.')}
+        </Banner>
       )}
 
       {tab === 'ptp' && !ptpHere && !(usePtp && !draft.network.ptp) && (
-        <div className="core-note core-banner">
-          <Info size={15} />
-          <span>{t('Live follow-up, state and PTP settings')}</span>
-          <button type="button" className="st-btn small" onClick={() => navigate('/reglages/flux/st2110/reglages')}>
-            {`2110 › ${t('Settings')}`}
-          </button>
-        </div>
+        <Banner
+          tone="info"
+          action={
+            <button type="button" className="st-btn small" onClick={() => navigate('/reglages/flux/st2110/reglages')}>
+              {`2110 › ${t('Settings')}`}
+            </button>
+          }
+        >
+          {t('Live follow-up, state and PTP settings')}
+        </Banner>
       )}
 
       <Bento>

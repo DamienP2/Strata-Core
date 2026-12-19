@@ -189,7 +189,7 @@ export function BandModal({ name, tone, state, sw, media, below, children, onClo
         onDelete || actions ? (
           <>
             {onDelete && (
-              <button type="button" className="st-btn" onClick={() => void askDelete(typeof name === 'string' ? name : t('this flow')).then((ok) => ok && onDelete())}>
+              <button type="button" className="st-btn danger" onClick={() => void askDelete(typeof name === 'string' ? name : t('this flow')).then((ok) => ok && onDelete())}>
                 {t('Delete')}
               </button>
             )}

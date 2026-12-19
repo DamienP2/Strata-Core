@@ -144,7 +144,7 @@ export function JournalPage({ tab }: { tab: JournalTab }) {
         title={t('Journal')}
         actions={
           <>
-            <button type="button" className="st-btn" onClick={() => setPurging(true)}>
+            <button type="button" className="st-btn danger" onClick={() => setPurging(true)}>
               <Trash2 size={14} /> {t('Purge…')}
             </button>
             <a className="st-btn primary" href={exportHref} download>
@@ -687,15 +687,12 @@ function PurgeDialog({ tab, onClose }: { tab: JournalTab; onClose: () => void })
         }}
       >
         <header>
-          <span className="st-dialog-icon">
-            <Trash2 size={15} />
-          </span>
           <h2 id="mon-purge-title">{t('Purge')}</h2>
           <button type="button" className="st-icon-btn ghost" title={t('Close')} onClick={onClose}>
             <X size={16} />
           </button>
         </header>
-        <div className="mon-purge">
+        <div className="st-modal-body mon-purge">
           <div className="st-segmented" role="group">
             {opt('journal', t('Journal'))}
             {opt('actions', t('Actions'))}
@@ -710,13 +707,13 @@ function PurgeDialog({ tab, onClose }: { tab: JournalTab; onClose: () => void })
             ]}
             onChange={setAge}
           />
+          <div className="st-dialog-message">{t('Permanent.')}</div>
         </div>
-        <div className="st-dialog-message">{t('Permanent.')}</div>
         <footer>
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
-          <button type="submit" className="st-btn danger" disabled={!what.length || busy}>
+          <button type="submit" className="st-btn confirm" disabled={!what.length || busy}>
             {t('Purge')}
           </button>
         </footer>

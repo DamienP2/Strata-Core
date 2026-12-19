@@ -8,7 +8,7 @@
 // (Système › IA) ; le rôle « IA » réserve une carte aux modèles.
 import { useMemo, useState } from 'react';
 import { ArrowUp, Cast, Cpu, Download, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, Trash2, X, Zap } from 'lucide-react';
-import { ChangeTag, Empty, Segmented, Was, confirmDialog, formatBytes, locale, t, toast, type FieldChange, Table } from '@strata/ui';
+import { ChangeTag, Dropdown, Empty, Segmented, Was, confirmDialog, formatBytes, locale, t, toast, type FieldChange, Table } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
@@ -227,13 +227,19 @@ function GpuCard({ g, role, changed, jobs, onRole }: { g: GpuView; role: Role; c
           {changed && <Was {...changed} />}
         </div>
         <span className="st-spacer" />
-        <select className={`st-input core-gpu-role${changed ? ' core-dirty' : ''}`} value={role} aria-label={g.name} onChange={(e) => onRole(e.target.value as Role)}>
-          <option value="all">{t('All work')}</option>
-          <option value="encode">{t('Encoding')}</option>
-          <option value="decode">{t('Decoding')}</option>
-          <option value="ai">{t('AI')}</option>
-          <option value="off">{t('Turned off')}</option>
-        </select>
+        <Dropdown<Role>
+          className={`core-gpu-role${changed ? ' core-dirty' : ''}`}
+          title={g.name}
+          value={role}
+          options={[
+            { value: 'all', label: t('All work') },
+            { value: 'encode', label: t('Encoding') },
+            { value: 'decode', label: t('Decoding') },
+            { value: 'ai', label: t('AI') },
+            { value: 'off', label: t('Turned off') },
+          ]}
+          onChange={onRole}
+        />
       </div>
       {g.note && <p className="core-warn core-gpu-note">{friendly(g.note)}</p>}
       <div className="core-gpu-meters">
@@ -408,7 +414,7 @@ function RuntimeRow({ name, version, installed, job, download, update, onAct, bu
         ) : installed != null ? (
           <>
             {update && install(t('Update'))}
-            <button type="button" className="st-btn small" disabled={busy} onClick={() => onAct('remove')}>
+            <button type="button" className="st-btn small danger" disabled={busy} onClick={() => onAct('remove')}>
               <Trash2 size={14} /> {t('Delete')}
             </button>
           </>

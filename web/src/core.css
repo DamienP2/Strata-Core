@@ -373,9 +373,6 @@
 .core-ptp-hints { margin: var(--sp-2) 0 0; padding-left: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-sm); }
 .core-ptp-found td { vertical-align: top; }
 .core-ptp-found td .st-badge { margin-left: var(--sp-2); }
-.core-banner { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); margin-bottom: var(--sp-3); }
-.core-banner > span { flex: 1; }
-.core-banner.bad svg { color: var(--err); }
 
 /* Ce serveur › Stockage. */
 .core-sto-bar { display: flex; height: 18px; border-radius: var(--r-md); background: var(--surface-3); overflow: hidden; gap: var(--sp-half); }
@@ -451,6 +448,7 @@
 .core-bento { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-4); }
 .core-bento > .st-card { display: flex; flex-direction: column; min-width: 0; }
 .core-bento > .st-card.wide { grid-column: 1 / -1; }
+.core-bento > .st-card.core-tile-top { align-self: start; }
 @media (max-width: 1100px) { .core-bento > .st-card { grid-column: 1 / -1 !important; } }
 .core-room-logo { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; }
 .core-room-logo > .core-logo { width: 20px; height: 20px; border-radius: var(--r-md); }
@@ -568,6 +566,7 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-tile > header .st-btn { height: var(--h-sm); }
 .core-tile-body { flex: 1; padding: var(--sp-3) var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .core-tile-body.flush { padding: 0; gap: 0; }
+.st-page-inner > .st-banner { margin-bottom: var(--sp-3); }
 .core-tile-body > .st-table-wrap { border: 0; border-radius: 0; padding: 0; background: none; }
 .core-field { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .core-field > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -629,7 +628,7 @@ tr:hover .core-rg-x { opacity: 1; }
 @keyframes mon-pulse { 50% { opacity: .35; } }
 .mon-kpis { display: flex; gap: var(--sp-4); margin-left: auto; color: var(--text-3); font-size: var(--fs-sm); }
 .mon-kpis b { margin-right: var(--sp-1); color: var(--text); font-size: var(--fs-md); }
-.mon-purge { display: flex; flex-direction: column; gap: var(--sp-3); margin: var(--sp-2) 0 var(--sp-1); }
+.mon-purge { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
 .mon-purge .st-segmented button { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); }
 @media (max-width: 760px) {
   .mon-jr td.mon-wh, .mon-jr th:nth-child(3) { display: none; }
@@ -961,7 +960,7 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-gpu-head .ic { width: 34px; height: 34px; border-radius: var(--r-md); display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); flex: none; }
 .core-gpu-head h3 { margin: 0; font-size: var(--fs-lg); }
 .core-gpu-head small { color: var(--text-3); font-size: var(--fs-sm); }
-.core-gpu-role { width: auto; flex: none; }
+.core-gpu-role { width: 160px; flex: none; }
 .core-gpu-note { margin: var(--sp-3) var(--sp-4); }
 .core-gpu-acc .core-gpu-head { border-bottom: 0; }
 .core-gpu-acc .core-gpu-head .st-btn small { color: inherit; opacity: .7; font-size: var(--fs-xs); }
@@ -1007,7 +1006,6 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-ai-link:hover .core-sys-state { color: var(--text); text-decoration: underline; }
 .core-ai-free { gap: var(--sp-2); }
 .core-ai-full { grid-column: 1 / -1; }
-.st-modal .st-field input { box-sizing: border-box; width: 100%; }
 .core-ai-access .st-switch { gap: 0; }
 .core-gpu-meters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
 .core-gpu-m { padding: var(--sp-3) var(--sp-4); border-right: 1px solid var(--line); min-width: 0; }
@@ -1055,7 +1053,6 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-gpq-grp td { background: var(--surface-2); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); padding: var(--sp-2) var(--sp-3); }
 .core-clock-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-4); }
 .core-clock-form textarea { max-width: none; }
-.core-banner.bad svg { color: var(--err); }
 .core-ptp-chart svg { background: none; }
 @media (max-width: 1100px) {
   .core-gpu-meters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1072,7 +1069,6 @@ tr:hover .core-rg-x { opacity: 1; }
   .core-gpu-hero { flex-wrap: wrap; justify-content: flex-end; }
 }
 .core-sdi-3d .core-hw-num { font: var(--fw-medium) var(--fs-xs) var(--mono); }
-.core-ckpis + .core-banner { margin-bottom: 0; }
 
 /* ---------- Flux › 2110 : un bandeau par flux, ses essences en cartes ---------- */
 .core-2110-badges { display: inline-flex; align-items: center; gap: var(--sp-2); }
@@ -1090,8 +1086,6 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-band-from { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-lane-ip { display: flex; align-items: center; gap: var(--sp-2); font: var(--fs-xs) var(--mono); color: var(--text-2); white-space: nowrap; }
 .core-lane-ip em { width: 8px; font: var(--fw-semibold) var(--fs-xs) var(--font); font-style: normal; color: var(--text-3); }
-.core-lane-ip em.core-net-r { color: var(--err); }
-.core-lane-ip em.core-net-b { color: var(--text-2); }
 .core-band { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto auto; gap: var(--sp-4); align-items: center; padding: var(--sp-3); border-bottom: 1px solid var(--line); cursor: pointer; outline: none; }
 .core-band:last-child { border-bottom: 0; }
 .core-band:hover, .core-band:focus-visible { background: var(--surface-2); }

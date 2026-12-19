@@ -966,7 +966,7 @@ function NmosTile({ draft, opts, status, span = 2 }: { draft: HwConfig; opts: Dr
   const mk = useHwMark();
   const state = !n.enabled ? undefined : status?.error ? <State tone="bad">{t('Error')}</State> : status?.running ? <State tone="ok">{t('Announced')}</State> : undefined;
   return (
-    <Tile icon={<Cable size={15} />} title="NMOS (IS-04 · IS-05)" span={span} right={state}>
+    <Tile icon={<Cable size={15} />} title="NMOS (IS-04 · IS-05)" span={span} className="core-tile-top" right={state}>
       <Switch checked={n.enabled} disabled={busy} onChange={(v) => void switchHw('nmos', '', v, (x) => void (x.nmos = { ...(x.nmos ?? { port: 3212, interface: '' }), enabled: v }))} label={t('Announce the ST 2110 flows to an NMOS controller')} />
       {n.enabled && (
         <>

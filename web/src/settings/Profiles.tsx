@@ -191,7 +191,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
                 <button type="button" className="st-btn small" disabled={busy || dirty} onClick={() => void create({ ...draft, usedBy: undefined, $delete: undefined }, `${draft.name} 2`)}>
                   <Copy size={13} /> {t('Duplicate')}
                 </button>
-                <button type="button" className="st-btn small" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={remove}>
+                <button type="button" className="st-btn small danger" disabled={busy || used.length > 0} title={used.length ? t('In use') : undefined} onClick={remove}>
                   <Trash2 size={13} /> {gone ? t('Keep') : t('Delete')}
                 </button>
               </header>

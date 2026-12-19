@@ -165,7 +165,7 @@ function License({ f, onList }: { f: Feature; onList: (l: Feature[]) => void }) 
           <Upload size={13} /> {l.present ? t('Replace') : t('Add the license')}
         </button>
         {l.present && (
-          <button type="button" className="st-btn small" onClick={() => void remove()}>
+          <button type="button" className="st-btn small danger" onClick={() => void remove()}>
             <Trash2 size={13} /> {t('Remove')}
           </button>
         )}

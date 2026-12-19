@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --no-warnings tests/edits.test.ts && node --experimental-strip-types --no-warnings tests/multicast.test.ts && node --experimental-strip-types --no-warnings tests/manage.test.ts && node --experimental-strip-types --no-warnings tests/ai.test.ts && node --experimental-strip-types --no-warnings tests/changes.test.ts && node --experimental-strip-types --no-warnings tests/fluidity.test.ts && node --experimental-strip-types --no-warnings tests/routes.test.ts"
+    "test": "node --experimental-strip-types --no-warnings tests/edits.test.ts && node --experimental-strip-types --no-warnings tests/multicast.test.ts && node --experimental-strip-types --no-warnings tests/manage.test.ts && node --experimental-strip-types --no-warnings tests/ai.test.ts && node --experimental-strip-types --no-warnings tests/changes.test.ts && node --experimental-strip-types --no-warnings tests/fluidity.test.ts && node --experimental-strip-types --no-warnings tests/routes.test.ts && node --experimental-strip-types --no-warnings tests/colors.test.ts"
   },
   "dependencies": {
     "@strata/ui": "file:../packages/ui",
