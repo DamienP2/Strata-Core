@@ -1,24 +1,21 @@
-// Maquette : Exploitation › Routage, en liens (remplace Flux › Gestion des flux). À gauche les Sources
-// (ce qui peut alimenter : entrées du serveur, sorties des plugins), à droite les Destinations (ce qui
-// peut être alimenté : sorties du serveur, entrées des plugins). Deux variantes à comparer :
-// A, deux colonnes (un plugin est « déplié » : ses sorties dans Sources, ses entrées dans Destinations,
-// tous les liens vont de gauche à droite, un lien direct est un lien comme un autre) ;
-// B, trois colonnes (un plugin est une carte au milieu, entrées à gauche, sorties à droite ; un lien
-// direct passe en ligne droite derrière la colonne du milieu).
+// Maquette : Exploitation › Routage, en liens (remplace Flux › Gestion des flux). Trois colonnes : à gauche
+// les Sources (entrées du serveur), au milieu les Plugins (une carte chacun, ses entrées sur son bord gauche,
+// ses sorties sur son bord droit), à droite les Destinations (sorties du serveur). Un lien direct
+// Source → Destination passe en ligne droite derrière la colonne du milieu.
 // Le routage touche l'antenne : chaque action s'applique tout de suite (pas d'« Enregistrer ») ; la
 // confirmation de remplacement reste, et « Annuler » est offert 5 s après chaque action. Une source
 // en veille qu'on relie démarre (préchauffe) : son lien est en pointillé un court instant.
-// Relier (toucher un port, puis la cible ou le menu ; glisser sur ordinateur), couper (cliquer un
-// lien), focus (cliquer un nom), recherche, filtres, liens hors écran, « Garder actif », grille Sources × Destinations,
-// téléphone (une colonne à la fois). Vrais composants et vrai CSS du Core ; données fausses, sans
-// serveur. Construite par docs/maquettes/build-liens.mjs : docs/maquettes/liens.html.
+// Relier : toucher un port le sélectionne (les ports compatibles restent nets), toucher la cible relie ;
+// sur ordinateur, glisser aussi ; Échap ou un clic dans le vide annule. Pas de menu sur les ports.
+// Couper (cliquer un lien), focus (cliquer un nom), recherche, filtres, liens hors écran, « Garder
+// actif », grille Sources × Destinations, téléphone (une colonne à la fois). Vrais composants et vrai
+// CSS du Core ; données fausses, sans serveur. Construite par docs/maquettes/build-liens.mjs : docs/maquettes/liens.html.
 import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
-  Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, BrainCircuit, Check, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, CircleHelp, Clapperboard,
+  Archive, ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, BellRing, BrainCircuit, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, CircleHelp, Clapperboard,
   Clock, CloudDownload, Ellipsis, EthernetPort, FileCog, FlaskConical, Gauge, Globe, Gpu as GpuIcon, Grid3x3, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LoaderCircle, Moon, Network,
-  Newspaper, Pin, PinOff, Plus, ScrollText, Search, Server as ServersIcon, ServerCog, Settings as SettingsIcon, Sun, ToggleRight, Undo2, Unlink, Users, Workflow, X,
+  Newspaper, Pin, PinOff, Plus, ScrollText, Search, Server as ServersIcon, ServerCog, Settings as SettingsIcon, Sun, Spline, ToggleRight, Undo2, Unlink, Users, Workflow, X,
 } from 'lucide-react';
 import '@strata/ui/styles.css';
 import '../src/core.css';
@@ -28,7 +25,6 @@ import { appIcon } from '../src/icons';
 import { PluginIcon } from '../src/settings/hardware/Dest';
 import { FLOW_ICON, FLOW_ORDER, flowLabel } from '../src/settings/FlowHead';
 import { PageHero } from '../src/settings/PageHero';
-import { SourceLogo } from '../src/settings/SourceIdentity';
 
 addTranslations('fr', fr);
 setLang('fr');
@@ -42,7 +38,6 @@ type OutKind = Exclude<Kind, 'mire'>;
 const KIND_LABEL: Record<Kind, string> = { '2110': '2110', sdi: 'SDI', ndi: 'NDI', ip: 'IP', mire: 'Mires' };
 const KINDS: Kind[] = ['2110', 'sdi', 'ndi', 'ip', 'mire'];
 const OUT_KINDS: OutKind[] = ['2110', 'sdi', 'ndi', 'ip'];
-const KIND_ICON: Record<Kind, (typeof FLOW_ICON)['sdi']> = { '2110': FLOW_ICON.st2110, sdi: FLOW_ICON.sdi, ndi: FLOW_ICON.ndi, ip: FLOW_ICON.ip, mire: FLOW_ICON.mire };
 
 /** Une entrée du serveur (`always` : toujours active, entrée SDI ou SRT en écoute). */
 interface In { id: string; label: string; kind: Kind; detail?: string; fault?: boolean; always?: boolean; pic: string; logo?: string }
@@ -206,7 +201,6 @@ const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).j
 // ---------- L'état de la page ----------
 type Filter = 'all' | 'linked' | 'idle' | 'fault';
 interface Undo { id: number; icon: ReactNode; text: string; run: () => void }
-interface Menu { port: string; rect: DOMRect; full: boolean }
 
 function useModel(w0: World) {
   const w = w0;
@@ -314,12 +308,8 @@ function chainOf(m: Model, focus: string | null) {
 }
 
 // ---------- Ce que montre la page (filtres, recherche, focus, port armé) ----------
-/** A : deux colonnes (un plugin est déplié : ses sorties dans Sources, ses entrées dans Destinations) ; B : trois colonnes. */
-type Variant = 'a' | 'b';
-
 interface View {
   m: Model;
-  variant: Variant;
   q: string;
   type: 'all' | Kind;
   state: Filter;
@@ -355,11 +345,7 @@ function showPort(v: View, p: Plug, port: string) {
   if (v.type !== 'all') return false;
   return v.state === 'all' || (v.state === 'linked' ? v.m.linked(port) : v.state === 'idle' ? !v.m.linked(port) : !!p.fault);
 }
-/** Le groupe d'un port (A : les deux moitiés d'un plugin se replient séparément). */
-const groupOf = (v: View, p: string) => {
-  const P = v.m.ix.get(p)!;
-  return P.plugin && v.variant === 'a' ? `${P.emits ? 'O' : 'I'}:${P.plugin}` : P.group;
-};
+const groupOf = (v: View, p: string) => v.m.ix.get(p)!.group;
 /** Estompé : hors recherche, hors focus, ou incompatible avec le port armé. */
 function dimmed(v: View, port: string | null, node: string, ...texts: string[]) {
   const q = v.q.trim().toLowerCase();
@@ -546,7 +532,7 @@ function DstRow({ v, port }: { v: View; port: string }) {
   );
 }
 
-/** Sources : les entrées du serveur par type ; en A, puis les sorties de chaque plugin. */
+/** Sources : les entrées du serveur, par type. */
 function SrcList({ v }: { v: View }) {
   return (
     <>
@@ -561,23 +547,11 @@ function SrcList({ v }: { v: View }) {
           </Group>
         );
       })}
-      {v.variant === 'a' &&
-        v.m.w.plugs.map((p) => {
-          const rows = p.outs.map((_, i) => `o:${p.id}/${i}`).filter((x) => showPort(v, p, x));
-          if (!rows.length) return null;
-          return (
-            <Group key={p.id} v={v} gkey={`O:${p.id}`} label={p.name} n={rows.length} side="src" plug={p}>
-              {rows.map((x) => (
-                <SrcRow key={x} v={v} port={x} />
-              ))}
-            </Group>
-          );
-        })}
     </>
   );
 }
 
-/** Destinations : les sorties du serveur par type ; en A, puis les entrées de chaque plugin. */
+/** Destinations : les sorties du serveur, par type. */
 function DstList({ v }: { v: View }) {
   return (
     <>
@@ -592,18 +566,6 @@ function DstList({ v }: { v: View }) {
           </Group>
         );
       })}
-      {v.variant === 'a' &&
-        v.m.w.plugs.map((p) => {
-          const rows = p.ins.map((_, i) => `i:${p.id}/${i}`).filter((x) => showPort(v, p, x));
-          if (!rows.length) return null;
-          return (
-            <Group key={p.id} v={v} gkey={`I:${p.id}`} label={p.name} n={rows.length} side="dst" plug={p}>
-              {rows.map((x) => (
-                <DstRow key={x} v={v} port={x} />
-              ))}
-            </Group>
-          );
-        })}
     </>
   );
 }
@@ -697,7 +659,6 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
   const key = useRef('');
   const frame = useRef(0);
   const { m } = v;
-  const a = v.variant === 'a';
 
   const vis = (p: string) => {
     if (p.startsWith('s:')) return showIn(v, m.w.ins.find((x) => `s:${x.id}` === p)!);
@@ -705,11 +666,10 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     return showPort(v, m.w.plugs.find((x) => x.id === m.ix.get(p)!.plugin)!, p);
   };
   const links = Object.entries(m.routes).filter(([to, f]) => f && vis(to) && vis(f));
-  /** La colonne d'un port : en A, une source à gauche, une destination à droite. */
-  const colOf = (p: string) => (a ? (m.ix.get(p)!.emits ? 0 : 2) : m.ix.get(p)!.col);
+  const colOf = (p: string) => m.ix.get(p)!.col;
   const anchorOf = (p: string): [string, 'L' | 'R' | 'C'] => {
     const P = m.ix.get(p)!;
-    if (!a && P.col === 1) {
+    if (P.col === 1) {
       if (band) return [`b:${P.plugin}`, P.emits ? 'R' : 'L'];
       if (v.closed.has(P.group)) return [`h:${P.plugin}`, P.emits ? 'R' : 'L'];
       return [p, 'C'];
@@ -762,12 +722,12 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       if (Z.cut) ends.push([Z.x, Z.y]);
       let segs: { d: string; behind?: boolean }[];
       let full: string;
-      if (!a && M && A.col === 0 && Z.col === 2) {
+      if (M && A.col === 0 && Z.col === 2) {
         // B, lien direct : droit, à la hauteur de la source, derrière la colonne du milieu.
         const c = curve(xr, A.y, Z.x, Z.y);
         segs = [{ d: `M${A.x},${A.y} L${xl},${A.y}` }, { d: `M${xl},${A.y} L${xr},${A.y}`, behind: true }, { d: c }];
         full = `M${A.x},${A.y} L${xr},${A.y} ${c.replace(/^M[^C]*/, '')}`;
-      } else if (!a && M && A.col === 1 && Z.col === 1) {
+      } else if (M && A.col === 1 && Z.col === 1) {
         // B, d'un plugin à un autre : sort à droite, revient derrière la colonne jusqu'à l'entrée.
         const loop = `M${A.x},${A.y} C${xr + 34},${A.y} ${xr + 34},${Z.y} ${xr},${Z.y}`;
         segs = [{ d: loop }, { d: `M${xr},${Z.y} L${Z.x},${Z.y}`, behind: true }];
@@ -832,7 +792,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
       ls.forEach((l) => l.removeEventListener('scroll', schedule));
       removeEventListener('resize', schedule);
     };
-  }, [band, v.variant]);
+  }, [band]);
 
   const goTo = (col: number, an: string) => {
     const el = anchors.current.get(an);
@@ -854,11 +814,11 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
         </button>
       ));
 
-  const nSrc = m.w.ins.filter((s) => showIn(v, s)).length + (a ? m.w.plugs.reduce((n, p) => n + p.outs.filter((_, i) => showPort(v, p, `o:${p.id}/${i}`)).length, 0) : 0);
-  const nDst = m.w.outs.filter((d) => showOut(v, d)).length + (a ? m.w.plugs.reduce((n, p) => n + p.ins.filter((_, i) => showPort(v, p, `i:${p.id}/${i}`)).length, 0) : 0);
+  const nSrc = m.w.ins.filter((s) => showIn(v, s)).length;
+  const nDst = m.w.outs.filter((d) => showOut(v, d)).length;
   const nPlugs = m.w.plugs.filter((p) => [...p.ins.map((_, i) => `i:${p.id}/${i}`), ...p.outs.map((_, i) => `o:${p.id}/${i}`)].some(vis)).length;
   const col = (i: 0 | 2, title: string, n: number, body: ReactNode) => (
-    <section className={cls('st-card mq-col', i === 0 ? 'mq-src' : 'mq-dst')} style={{ gridColumn: a ? i + 1 : i * 2 + 1 }}>
+    <section className={cls('st-card mq-col', i === 0 ? 'mq-src' : 'mq-dst')} style={{ gridColumn: i * 2 + 1 }}>
       <header>
         <h2>{title}</h2>
         <span className="st-count">{n}</span>
@@ -872,10 +832,9 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     </section>
   );
   return (
-    <div ref={board} className={cls('mq-board mq-fill', a ? 'a' : 'b', band && 'band')}>
+    <div ref={board} className={cls('mq-board mq-fill', band && 'band')}>
       {col(0, 'Sources', nSrc, <SrcList v={v} />)}
-      {!a &&
-        (band ? (
+      {band ? (
           <section ref={mid} className="st-card mq-col mq-plg band" style={{ gridColumn: 3 }}>
             <header>
               <button type="button" className="mq-chev" data-tip="Plugins" aria-label="Plugins" onClick={() => setBand(false)}>
@@ -910,7 +869,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
               {counters(1)}
             </div>
           </section>
-        ))}
+        )}
       {col(2, 'Destinations', nDst, <DstList v={v} />)}
       <svg className="mq-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} preserveAspectRatio="none">
         {geo.links.map((l) => (
@@ -945,117 +904,6 @@ function useReg(map: React.MutableRefObject<Map<string, HTMLElement>>, changed: 
     }
     return f;
   };
-}
-
-// ---------- Le menu d'un port (celui de la source, pré-filtré) ----------
-interface Opt { key: string; label: string; group: string; icon?: ReactNode; st?: St; note?: string; on?: boolean }
-
-function PortMenu({ m, menu, onClose }: { m: Model; menu: Menu; onClose: () => void }) {
-  const [q, setQ] = useState('');
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-  const P = m.ix.get(menu.port)!;
-  const opts: Opt[] = [];
-  if (!P.emits) {
-    // Une destination : sa source.
-    opts.push({ key: '', label: '—', group: '', on: !m.routes[menu.port] });
-    for (const k of KINDS)
-      for (const s of m.w.ins.filter((x) => x.kind === k)) {
-        const id = `s:${s.id}`;
-        const n = m.usersOf(id).filter((u) => u !== menu.port).length;
-        opts.push({ key: id, label: s.label, group: KIND_LABEL[k], icon: <SourceLogo s={s} size={16} />, st: m.inSt(s), note: n ? String(n) : undefined, on: m.routes[menu.port] === id });
-      }
-    for (const p of m.w.plugs) {
-      if (p.id === P.plugin) continue;
-      p.outs.forEach((n, i) => {
-        const id = `o:${p.id}/${i}`;
-        const u = m.usersOf(id).filter((x) => x !== menu.port).length;
-        opts.push({ key: id, label: `${p.name} · ${n}`, group: p.name, icon: <PluginIcon icon={p.icon} size={14} />, st: m.portSt(id), note: u ? String(u) : undefined, on: m.routes[menu.port] === id });
-      });
-    }
-  } else {
-    // Une source : les destinations (leur source actuelle en note).
-    for (const k of OUT_KINDS) {
-      const Icon = KIND_ICON[k];
-      for (const d of m.w.outs.filter((x) => x.kind === k)) {
-        const id = `d:${d.id}`;
-        const f = m.routes[id];
-        opts.push({ key: id, label: d.label, group: KIND_LABEL[k], icon: <Icon size={14} />, note: f && f !== menu.port ? m.full(f) : undefined, on: f === menu.port });
-      }
-    }
-    for (const p of m.w.plugs) {
-      if (p.id === P.plugin) continue;
-      p.ins.forEach((n, i) => {
-        const id = `i:${p.id}/${i}`;
-        const f = m.routes[id];
-        opts.push({ key: id, label: `${p.name} · ${n}`, group: p.name, icon: <PluginIcon icon={p.icon} size={14} />, note: f && f !== menu.port ? m.full(f) : undefined, on: f === menu.port });
-      });
-    }
-  }
-  const words = q.trim().toLowerCase();
-  const shown = opts.filter((o) => !words || `${o.label} ${o.group} ${o.note ?? ''}`.toLowerCase().includes(words));
-  const pick = (o: Opt) => {
-    onClose();
-    if (!P.emits) {
-      if (!o.key) m.cut(menu.port);
-      else if (!o.on) void m.link(menu.port, o.key);
-    } else if (o.on) m.cut(o.key);
-    else void m.link(o.key, menu.port);
-  };
-  // Au-dessus de sa propre colonne : les cibles restent visibles.
-  useLayoutEffect(() => {
-    if (menu.full || !ref.current) return;
-    const w = ref.current.offsetWidth;
-    const h = ref.current.offsetHeight;
-    const r = menu.rect;
-    const left = P.emits ? r.left - w - 12 : r.right + 12;
-    setPos({ left: Math.max(8, Math.min(left, innerWidth - 8 - w)), top: Math.max(8, Math.min(r.top - 40, innerHeight - 8 - h)) });
-  }, [menu]);
-  let last = '';
-  return createPortal(
-    <div ref={ref} className={cls('st-dd-list core-so-list mq-menu', menu.full && 'full')} role="listbox" style={menu.full ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? 0 }}>
-      <label className="core-so-q">
-        <Search size={14} />
-        <input
-          autoFocus={!menu.full}
-          placeholder={P.emits ? 'Destination' : t('Source')}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && shown[0]) pick(shown[0]);
-          }}
-        />
-        <button type="button" className="st-icon-btn ghost mq-x" aria-label="Fermer" onClick={onClose}>
-          <X size={16} />
-        </button>
-      </label>
-      <div className="core-so-opts">
-        {shown.length ? (
-          shown.map((o) => {
-            const head = o.group !== last;
-            last = o.group;
-            return [
-              head && o.group && (
-                <div key={`g-${o.group}`} className="st-dd-group">
-                  {o.group}
-                </div>
-              ),
-              <div key={o.key || '-'} role="option" aria-selected={!!o.on} className={cls('st-dd-opt', o.on && 'on')} onClick={() => pick(o)}>
-                <span className="st-dd-check">{o.on && <Check size={13} />}</span>
-                {o.icon && <span className="st-dd-icon">{o.icon}</span>}
-                <span className="st-dd-text">{o.label}</span>
-                {o.st && <span className={DOT[o.st]} />}
-                {o.note && <span className="st-dd-note">{o.note}</span>}
-              </div>,
-            ];
-          })
-        ) : (
-          <div className="core-so-none">—</div>
-        )}
-      </div>
-    </div>,
-    document.body,
-  );
 }
 
 // ---------- La grille X-Y : Sources en colonnes, Destinations en lignes ----------
@@ -1196,19 +1044,11 @@ function GridView({ v, gclosed, gtoggle }: { v: View; gclosed: Set<string>; gtog
 function PhoneView({ v }: { v: View }) {
   const [col, setCol] = useState(0);
   const m = v.m;
-  const a = v.variant === 'a';
-  const nPlugOut = m.w.plugs.reduce((n, p) => n + p.outs.length, 0);
-  const nPlugIn = m.w.plugs.reduce((n, p) => n + p.ins.length, 0);
-  const tabs = a
-    ? [
-        { t: 'Sources', n: m.w.ins.filter((s) => showIn(v, s)).length + nPlugOut, body: <SrcList v={v} /> },
-        { t: 'Destinations', n: m.w.outs.filter((d) => showOut(v, d)).length + nPlugIn, body: <DstList v={v} /> },
-      ]
-    : [
-        { t: 'Sources', n: m.w.ins.filter((s) => showIn(v, s)).length, body: <SrcList v={v} /> },
-        { t: 'Plugins', n: m.w.plugs.length, body: <PlugCards v={v} /> },
-        { t: 'Destinations', n: m.w.outs.filter((d) => showOut(v, d)).length, body: <DstList v={v} /> },
-      ];
+  const tabs = [
+    { t: 'Sources', n: m.w.ins.filter((s) => showIn(v, s)).length, body: <SrcList v={v} /> },
+    { t: 'Plugins', n: m.w.plugs.length, body: <PlugCards v={v} /> },
+    { t: 'Destinations', n: m.w.outs.filter((d) => showOut(v, d)).length, body: <DstList v={v} /> },
+  ];
   const cur = tabs[Math.min(col, tabs.length - 1)];
   return (
     <>
@@ -1244,14 +1084,13 @@ function useNarrow(px: number) {
   return on;
 }
 
-function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; variant: Variant; grid: boolean; setGrid: (g: boolean) => void; initBand: boolean }) {
+function RoutingPage({ m, grid, setGrid, initBand }: { m: Model; grid: boolean; setGrid: (g: boolean) => void; initBand: boolean }) {
   const phone = useNarrow(600);
   const [q, setQ] = useState('');
   const [type, setType] = useState<'all' | Kind>('all');
   const [state, setState] = useState<Filter>('all');
   const [focus, setFocus] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
-  const [menu, setMenu] = useState<Menu | null>(null);
   const [closed, setClosed] = useState<Set<string>>(() => new Set(m.w.closed));
   const [gclosed, setGclosed] = useState<Set<string>>(() => new Set(m.w.gclosed));
   const [band, setBand] = useState(initBand);
@@ -1261,18 +1100,15 @@ function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; varian
   const dragged = useRef(0);
   const chain = useMemo(() => chainOf(m, focus), [m.routes, focus]);
 
-  const disarm = () => {
-    setArmed(null);
-    setMenu(null);
-  };
+  const disarm = () => setArmed(null);
   const toggle = (g: string) => setClosed((s) => (s.has(g) ? new Set([...s].filter((x) => x !== g)) : new Set([...s, g])));
   const gtoggle = (g: string) => setGclosed((s) => (s.has(g) ? new Set([...s].filter((x) => x !== g)) : new Set([...s, g])));
 
-  // Hors d'un port et du menu : on désarme. Échap aussi (et le focus s'en va).
+  // Hors d'un port (et hors des onglets du téléphone, pour aller à la cible) : on désarme. Échap aussi (et le focus s'en va).
   useEffect(() => {
     const away = (e: PointerEvent) => {
       const el = e.target as HTMLElement;
-      if (el.closest('.mq-menu, [data-port], .st-ctx-menu, .st-modal, .st-dialog')) return;
+      if (el.closest('[data-port], .core-bottom-tabs, .mq-bar, .st-ctx-menu, .st-modal, .st-dialog')) return;
       if (armed) disarm();
     };
     const key = (e: KeyboardEvent) => {
@@ -1324,7 +1160,6 @@ function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; varian
 
   const v: View = {
     m,
-    variant,
     hov,
     setHov,
     q,
@@ -1343,13 +1178,9 @@ function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; varian
       setTimeout(() => setPeek((p) => ({ ...p, [id]: 'on' })), 900);
       setTimeout(() => setPeek((p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== id))), 20000);
     },
-    onPort: (id, el) => {
+    // Toucher un port le sélectionne ; toucher ensuite une cible compatible relie (sur téléphone, dans un autre onglet).
+    onPort: (id) => {
       if (Date.now() - dragged.current < 300) return;
-      if (phone) {
-        setArmed(id);
-        setMenu({ port: id, rect: el.getBoundingClientRect(), full: true });
-        return;
-      }
       if (armed && armed !== id && fits(m.ix, armed, id)) {
         disarm();
         m.connect(armed, id);
@@ -1357,7 +1188,6 @@ function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; varian
       }
       if (armed === id) return disarm();
       setArmed(id);
-      setMenu({ port: id, rect: el.getBoundingClientRect(), full: false });
     },
     onPortDown: (id, e) => {
       if (phone || e.pointerType !== 'mouse' || e.button !== 0) return;
@@ -1368,7 +1198,6 @@ function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; varian
         if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
         if (!on) {
           on = true;
-          setMenu(null);
           setArmed(id);
         }
         setDrag({ id, x: ev.clientX, y: ev.clientY });
@@ -1443,6 +1272,11 @@ function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; varian
           ]}
           onChange={(x) => setState(x as Filter)}
         />
+        {armed && !grid && (
+          <button type="button" className="st-btn small mq-focus" onClick={disarm}>
+            <Spline size={13} /> {m.full(armed)} <X size={12} />
+          </button>
+        )}
         {focusName && !grid && (
           <button type="button" className="st-btn small mq-focus" onClick={() => setFocus(null)}>
             {focusName} <X size={12} />
@@ -1450,7 +1284,6 @@ function RoutingPage({ m, variant, grid, setGrid, initBand }: { m: Model; varian
         )}
       </div>
       {phone ? <PhoneView v={v} /> : grid ? <GridView v={v} gclosed={gclosed} gtoggle={gtoggle} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
-      {menu && <PortMenu m={m} menu={menu} onClose={disarm} />}
     </>
   );
 }
@@ -1541,10 +1374,6 @@ function UndoBar({ m }: { m: Model }) {
 
 // ---------- L'appli ----------
 const HASH = new Set(location.hash.slice(1).split(','));
-const VARIANTS = [
-  { value: 'a', label: 'A · 2 colonnes' },
-  { value: 'b', label: 'B · 3 colonnes' },
-];
 const DATASETS = [
   { value: '20', label: '20 flux' },
   { value: '150', label: '150 flux' },
@@ -1554,11 +1383,10 @@ function Main({ ds, setDs }: { ds: string; setDs: (d: string) => void }) {
   const world = useMemo(() => (ds === '150' ? big() : small()), [ds]);
   const m = useModel(world);
   const [grid, setGrid] = useState(HASH.has('grille'));
-  const [variant, setVariant] = useState<Variant>(HASH.has('b') ? 'b' : 'a');
   const [dark, setDark] = useState(true);
   useEffect(() => {
-    history.replaceState(null, '', `#${[ds === '150' && '150', variant === 'b' && 'b', grid && 'grille'].filter(Boolean).join(',')}`);
-  }, [ds, grid, variant]);
+    history.replaceState(null, '', `#${[ds === '150' && '150', grid && 'grille'].filter(Boolean).join(',')}`);
+  }, [ds, grid]);
   return (
     <div className="st-app">
       <TopBar
@@ -1567,7 +1395,6 @@ function Main({ ds, setDs }: { ds: string; setDs: (d: string) => void }) {
           <>
             <span className="mq-sc" data-tip="Maquette">
               <FlaskConical size={13} />
-              <Dropdown value={variant} options={VARIANTS} onChange={(x) => setVariant(x as Variant)} />
               <Dropdown value={ds} options={DATASETS} onChange={setDs} />
             </span>
             <span className="mq-wide">
@@ -1595,7 +1422,7 @@ function Main({ ds, setDs }: { ds: string; setDs: (d: string) => void }) {
       />
       <div className="st-content">
         <SidePage className="core-settings" nav={<Nav plugs={world.plugs} />}>
-          <RoutingPage key={variant} m={m} variant={variant} grid={grid} setGrid={setGrid} initBand={HASH.has('bande')} />
+          <RoutingPage m={m} grid={grid} setGrid={setGrid} initBand={HASH.has('bande')} />
         </SidePage>
       </div>
       <UndoBar m={m} />

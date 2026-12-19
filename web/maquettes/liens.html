@@ -25,13 +25,11 @@
       /* Les trois colonnes */
       .mq-board { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 0.9fr) 64px minmax(0, 1fr); }
       .mq-board.band { grid-template-columns: minmax(0, 1fr) 72px 48px 72px minmax(0, 1fr); }
-      .mq-board.a { grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1fr); }
       @media (max-width: 900px) {
         .mq-board { grid-template-columns: minmax(0, 1fr) 40px minmax(0, 0.8fr) 40px minmax(0, 1fr); }
         .mq-board .mq-row .core-input-pic { display: none; }
         .mq-pcard .mq-n, .mq-pcard .mq-to { display: none; }
         .mq-board.band { grid-template-columns: minmax(0, 1fr) 48px 44px 48px minmax(0, 1fr); }
-        .mq-board.a { grid-template-columns: minmax(0, 1fr) 80px minmax(0, 1fr); }
       }
       .mq-col { grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
       .mq-col > header { min-height: 42px; padding: 9px 12px; gap: 8px; }
@@ -129,16 +127,6 @@
       .mq-cnt.up { top: 4px; }
       .mq-cnt.down { bottom: 4px; }
       .mq-cnt { left: 50%; transform: translateX(-50%); }
-
-      /* Le menu d'un port */
-      .mq-menu { position: fixed; z-index: 2000; }
-      .mq-menu.full { inset: 0 !important; width: 100%; max-width: none; max-height: none; border-radius: 0; border: 0; }
-      .mq-menu.full .core-so-q { padding: 12px 14px; }
-      .mq-menu.full .core-so-q input { font-size: 15px; }
-      .mq-menu.full .core-so-opts { flex: 1; }
-      .mq-menu.full .st-dd-opt { min-height: 42px; font-size: 14px; }
-      .mq-menu .mq-x { display: none; }
-      .mq-menu.full .mq-x { display: inline-grid; }
 
       /* Annuler, quelques secondes après une action */
       .mq-undo { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 1700; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 6px 6px 6px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel-3); box-shadow: var(--shadow-toast); font-size: 12.5px; overflow: hidden; }
