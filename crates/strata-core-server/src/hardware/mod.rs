@@ -31,6 +31,7 @@ pub mod gpu_tasks;
 pub mod ip;
 pub mod ipmx;
 pub mod media;
+pub mod mtl_ptp;
 pub mod ndi;
 pub mod ndi_out;
 pub mod net;
@@ -2535,6 +2536,7 @@ pub fn start_ptp_sampler(s: &Shared) {
         let mut tick = 0u32;
         loop {
             let cfg = HardwareConfig::load(&s.data_dir);
+            mtl_ptp::configure(&cfg);
             // PTP source de l'heure, ou seulement mesuré contre elle : dès qu'une carte a le rôle PTP.
             if !cfg.network.ptp.trim().is_empty() {
                 s.clock.sample(cfg.ptp.domain);

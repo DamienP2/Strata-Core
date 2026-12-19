@@ -308,6 +308,9 @@ fn port_capacity(open: Option<Queues>, needed: Queues, card: Option<Queues>) -> 
     }
 }
 
+/// Un port média pour MTL : son nom, son mode, son adresse et son masque.
+type MediaPort = (String, Pmd, Ipv4Addr, Ipv4Addr);
+
 /// Ce qui fait ouvrir MTL : les ports et les flux. Un changement rouvre tout.
 #[derive(Debug, Clone, PartialEq)]
 struct Plan {
@@ -316,6 +319,8 @@ struct Plan {
     queues: Vec<Queues>,
     flows: Vec<FlowPlan>,
     tai_offset: u32,
+    /// Le PTP intégré de MTL tient son heure (DPDK, le port PTP est un port média).
+    ptp: bool,
     /// Les flux mal réglés (format inconnu) : leur erreur, sans toucher aux autres.
     bad: Vec<(String, String)>,
 }
@@ -380,8 +385,8 @@ enum Kind {
 }
 
 struct Running {
-    /// Les ports et le décalage TAI avec lesquels MTL est ouvert.
-    ports: (Vec<(String, Pmd, Ipv4Addr, Ipv4Addr)>, u32),
+    /// Les ports, le décalage TAI et le PTP (le sien ou non) avec lesquels MTL est ouvert.
+    ports: (Vec<MediaPort>, u32, bool),
     /// Les files ouvertes sur chaque port, et le mode des ports.
     queues: Vec<Queues>,
     io: MediaIo,
@@ -485,7 +490,7 @@ pub type Kick = Arc<dyn Fn() + Send + Sync>;
 /// Le nom d'un port pour MTL, son adresse et son masque.
 fn port_of(io: MediaIo, iface: &str, address: &str) -> Result<(String, Pmd, Ipv4Addr, Ipv4Addr), String> {
     if iface.is_empty() {
-        return Err("choose the media ports in Network".into());
+        return Err("choose the media ports in Flows › 2110 › Settings".into());
     }
     let cidr = |s: &str| -> Option<(Ipv4Addr, Ipv4Addr)> {
         let (ip, bits) = s.split_once('/').unwrap_or((s, "24"));
@@ -594,8 +599,11 @@ impl TxClock {
         true
     }
 
-    /// L'heure de MTL (TAI), en ns.
+    /// L'heure de MTL (TAI), en ns : celle de son PTP quand il le tient, sinon celle du système.
     fn now(&self) -> u64 {
+        if let Some(t) = super::mtl_ptp::time_ns() {
+            return t;
+        }
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64) + self.tai_offset_ns
     }
 
@@ -925,7 +933,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     }
     let mut queues = queue_plan(cfg);
     queues.truncate(ports.len());
-    Ok(Some(Plan { ports, queues, flows, tai_offset: cfg.ptp.tai_offset, bad }))
+    Ok(Some(Plan { ports, queues, flows, tai_offset: cfg.ptp.tai_offset, ptp: super::mtl_ptp::by_mtl(cfg), bad }))
 }
 
 impl Engine {
@@ -944,7 +952,7 @@ impl Engine {
         // Une erreur passagère (réglage en cours, port pas encore là) ne le ferme pas : ses flux
         // s'arrêtent, il reste ouvert pour repartir dès qu'elle est passée.
         let ports_change = match (&running_ports, &planned) {
-            (Some(rp), Ok(Some(p))) => *rp != (p.ports.clone(), p.tai_offset),
+            (Some(rp), Ok(Some(p))) => *rp != (p.ports.clone(), p.tai_offset, p.ptp),
             (Some(_), Ok(None)) => true,
             _ => false,
         };
@@ -1016,7 +1024,7 @@ impl Engine {
             return;
         }
         let Some(mxl) = mxl else { return };
-        let ports = (plan.ports.clone(), plan.tai_offset);
+        let ports = (plan.ports.clone(), plan.tai_offset, plan.ptp);
         if run.is_none() {
             // DPDK s'initialise une fois par processus : déjà ouvert puis fermé, MTL ne repart
             // qu'avec un Core relancé.
@@ -1058,7 +1066,7 @@ impl Engine {
                 tracing::info!("MTL: one send thread per {quota} Mb/s (software pacing)");
             }
             let before = set_thread_nice(MEDIA_NICE);
-            let opened = Mtl::open(&list, plan.tai_offset, lcores.as_deref());
+            let opened = Mtl::open_with(&list, plan.tai_offset, plan.ptp, lcores.as_deref());
             set_thread_nice(before);
             let mtl = match opened {
                 Ok(m) => Arc::new(m),
@@ -1077,6 +1085,10 @@ impl Engine {
                 }
             };
             OPENED.store(true, Ordering::Relaxed);
+            if plan.ptp {
+                super::mtl_ptp::attach(&mtl);
+                tracing::info!("MTL keeps PTP on the media port (ptp4l is not used)");
+            }
             tracing::info!(
                 "MTL on {} (card queues {}; cores {}, senders on {})",
                 plan.ports.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "),

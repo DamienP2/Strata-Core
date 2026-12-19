@@ -55,7 +55,9 @@ mod ffi {
 
     extern "C" {
         pub fn smtl_load(path: *const c_char, err: *mut c_char, errlen: c_int) -> c_int;
-        pub fn smtl_open(ports: *const Port, n: c_int, tai_offset: u32, lcores: *const c_char, err: *mut c_char, errlen: c_int) -> *mut c_void;
+        pub fn smtl_open(ports: *const Port, n: c_int, tai_offset: u32, ptp: c_int, lcores: *const c_char, err: *mut c_char, errlen: c_int) -> *mut c_void;
+        pub fn smtl_ptp_state(h: *mut c_void, syncs: *mut u64, delta: *mut i64, utc: *mut i32, age_ns: *mut u64) -> c_int;
+        pub fn smtl_ptp_time(h: *mut c_void) -> u64;
         pub fn smtl_set_sch_quota(mbs: u32);
         pub fn smtl_close(h: *mut c_void);
         pub fn smtl_port_stats(h: *mut c_void, port: c_int, rx_bytes: *mut u64, tx_bytes: *mut u64, rx_dropped: *mut u64) -> c_int;
@@ -430,6 +432,12 @@ impl Mtl {
     /// Ouvre MTL sur les ports média (1, ou 2 en 2022-7) ; l'heure TAI vient de l'horloge du
     /// système (tenue par PTP) plus `tai_offset` secondes.
     pub fn open(ports: &[Port], tai_offset: u32, lcores: Option<&str>) -> Result<Mtl, String> {
+        Mtl::open_with(ports, tai_offset, false, lcores)
+    }
+
+    /// Comme [`Mtl::open`] ; `ptp` : le PTP intégré de MTL (DPDK) tient son heure, celle de
+    /// l'horloge de la carte (TAI), au lieu de celle du système. Ses mesures : [`Mtl::ptp`].
+    pub fn open_with(ports: &[Port], tai_offset: u32, ptp: bool, lcores: Option<&str>) -> Result<Mtl, String> {
         #[cfg(mtl_shim)]
         {
             let raw: Vec<ffi::Port> = ports
@@ -458,6 +466,7 @@ impl Mtl {
                     raw.as_ptr(),
                     raw.len() as c_int,
                     tai_offset,
+                    c_int::from(ptp),
                     lc.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
                     err.as_mut_ptr(),
                     err.len() as c_int,
@@ -471,7 +480,7 @@ impl Mtl {
         }
         #[cfg(not(mtl_shim))]
         {
-            let _ = (ports, tai_offset, lcores);
+            let _ = (ports, tai_offset, ptp, lcores);
             Err(NOT_BUILT.into())
         }
     }
@@ -617,7 +626,45 @@ pub struct PortStats {
     pub rx_dropped: u64,
 }
 
+/// Le PTP intégré de MTL : ses mesures du grandmaster depuis l'ouverture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PtpState {
+    /// Mesures reçues (une par Delay_Resp du grandmaster, port primaire).
+    pub syncs: u64,
+    /// L'écart de la dernière au grandmaster, en ns.
+    pub offset_ns: i64,
+    /// TAI − UTC annoncé par le grandmaster, en s.
+    pub utc_offset: i32,
+    /// Il y a combien de temps (ns).
+    pub age_ns: u64,
+}
+
 impl Mtl {
+    /// Les mesures du PTP intégré (ouvert avec `ptp`) ; None : aucune encore.
+    pub fn ptp(&self) -> Option<PtpState> {
+        #[cfg(mtl_shim)]
+        {
+            let mut p = PtpState::default();
+            // SAFETY: `h` is open; the out-pointers are valid for the call.
+            let r = unsafe { ffi::smtl_ptp_state(self.h, &mut p.syncs, &mut p.offset_ns, &mut p.utc_offset, &mut p.age_ns) };
+            (r == 0).then_some(p)
+        }
+        #[cfg(not(mtl_shim))]
+        None
+    }
+
+    /// L'heure de MTL (PTP intégré : l'horloge de la carte, en TAI), en ns ; None : inconnue.
+    pub fn ptp_time_ns(&self) -> Option<u64> {
+        #[cfg(mtl_shim)]
+        {
+            // SAFETY: `h` is open.
+            let t = unsafe { ffi::smtl_ptp_time(self.h) };
+            (t > 0).then_some(t)
+        }
+        #[cfg(not(mtl_shim))]
+        None
+    }
+
     /// Les compteurs du port `port` (0 : port 1), si cette version de MTL les donne.
     pub fn port_stats(&self, port: usize) -> Option<PortStats> {
         #[cfg(mtl_shim)]

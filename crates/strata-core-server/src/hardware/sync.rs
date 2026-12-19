@@ -66,6 +66,8 @@ pub struct PtpStatus {
     pub locked: bool,
     /// phc2sys runs: PTP sets the system clock (NTP must not).
     pub sets_clock: bool,
+    /// Who keeps PTP: `ptp4l` (linuxptp, kernel), `mtl` (MTL's own PTP on a DPDK media port).
+    pub by: Option<&'static str>,
 }
 
 impl PtpStatus {
@@ -121,10 +123,7 @@ fn spread(samples: &std::collections::VecDeque<f64>) -> Option<f64> {
 impl Watch {
     /// Reads PTP once (`domain`) for the graph: once a second while PTP is set up.
     pub fn sample(&self, domain: u8) {
-        let p = match fake() {
-            Some(f) => fake_ptp(&f, domain),
-            None => ptp(domain),
-        };
+        let p = read_ptp(domain);
         let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let mut h = self.history.lock().unwrap_or_else(|e| e.into_inner());
         h.push_back(PtpSample { t, offset_ns: p.offset_ns, path_delay_ns: p.path_delay_ns, state: p.port_state });
@@ -167,10 +166,7 @@ impl Watch {
 
     fn check(&self) {
         let domain = self.domain.load(Ordering::Relaxed);
-        let mut ptp = match fake() {
-            Some(f) => fake_ptp(&f, domain),
-            None => ptp(domain),
-        };
+        let mut ptp = read_ptp(domain);
         {
             let mut offsets = self.offsets.lock().unwrap_or_else(|e| e.into_inner());
             match ptp.offset_ns {
@@ -191,6 +187,19 @@ impl Watch {
         let status = SyncStatus { ntp, ptp, checked_at: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) };
         *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
     }
+}
+
+/// PTP as it is kept: by MTL (DPDK media port), or by ptp4l.
+fn read_ptp(domain: u8) -> PtpStatus {
+    if super::mtl_ptp::wanted() {
+        return super::mtl_ptp::status(domain, super::mtl_ptp::reading());
+    }
+    let mut p = match fake() {
+        Some(f) => fake_ptp(&f, domain),
+        None => ptp(domain),
+    };
+    p.by = Some("ptp4l");
+    p
 }
 
 /// A made-up clock (`STRATA_FAKE_CLOCK=ptp`, `ntp`, `drift` or `none`), to work without one.
@@ -231,6 +240,7 @@ fn fake_ptp(mode: &str, domain: u8) -> PtpStatus {
         path_delay_ns: Some((1850.0 + wobble(15.0)).round()),
         locked: true,
         sets_clock: false,
+        by: None,
     }
 }
 
@@ -440,6 +450,7 @@ fn pmc(t: &str) -> PtpStatus {
         path_delay_ns: value("meanPathDelay").and_then(|v| v.parse().ok()),
         locked,
         sets_clock: false,
+        by: None,
     }
 }
 

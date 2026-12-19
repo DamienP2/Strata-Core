@@ -73,6 +73,8 @@ static int has_st40p;
 static int has_st22p;
 // Facultative : les compteurs d'un port (le débit mesuré, surtout en DPDK).
 static __typeof__(&mtl_get_port_stats) p_mtl_get_port_stats;
+// Facultative : l'heure du PTP intégré de MTL (DPDK).
+static __typeof__(&mtl_ptp_read_time) p_mtl_ptp_read_time;
 // Facultatives : les compteurs et le cadencement (ST 2110-21) d'un émetteur vidéo.
 static __typeof__(&st20p_tx_get_session_stats) p_st20p_tx_get_session_stats;
 static __typeof__(&st20p_tx_get_pacing_params) p_st20p_tx_get_pacing_params;
@@ -130,6 +132,7 @@ int smtl_load(const char *path, char *err, int errlen) {
     SYM(st30p_tx_set_block_timeout);
     SYM(st30_calculate_framebuff_size);
     p_mtl_get_port_stats = (__typeof__(p_mtl_get_port_stats))dlsym(lib, "mtl_get_port_stats");
+    p_mtl_ptp_read_time = (__typeof__(p_mtl_ptp_read_time))dlsym(lib, "mtl_ptp_read_time");
     p_st20p_tx_get_session_stats = (__typeof__(p_st20p_tx_get_session_stats))dlsym(lib, "st20p_tx_get_session_stats");
     p_st20p_tx_get_pacing_params = (__typeof__(p_st20p_tx_get_pacing_params))dlsym(lib, "st20p_tx_get_pacing_params");
 #define OPT(name) p_##name = (__typeof__(p_##name))dlsym(lib, #name)
@@ -168,6 +171,7 @@ fail:
     dlclose(l);
     lib = NULL;
     p_mtl_get_port_stats = NULL;
+    p_mtl_ptp_read_time = NULL;
     p_st20p_tx_get_session_stats = NULL;
     p_st20p_tx_get_pacing_params = NULL;
     return -1;
@@ -212,6 +216,26 @@ static uint64_t system_tai(void *priv) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + tai_offset_ns;
 }
 
+// Le PTP intégré de MTL (DPDK, le port PTP est un port média) : chaque mesure du grandmaster
+// (réponse Delay_Resp, port primaire) laisse son écart, le décalage UTC annoncé, leur nombre et
+// l'heure (CLOCK_MONOTONIC) de la dernière.
+static int64_t ptp_delta;
+static int32_t ptp_utc;
+static uint64_t ptp_syncs;
+static uint64_t ptp_last_ns;
+static uint64_t mono_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+static void ptp_notify(void *priv, struct mtl_ptp_sync_notify_meta *meta) {
+    (void)priv;
+    __atomic_store_n(&ptp_delta, meta->delta, __ATOMIC_RELAXED);
+    __atomic_store_n(&ptp_utc, (int32_t)meta->master_utc_offset, __ATOMIC_RELAXED);
+    __atomic_store_n(&ptp_last_ns, mono_ns(), __ATOMIC_RELAXED);
+    __atomic_add_fetch(&ptp_syncs, 1, __ATOMIC_RELEASE);
+}
+
 // Le débit (Mb/s) que chaque fil d'envoi de MTL prend au plus (0 : celui de MTL). Posé avant
 // `smtl_open` : par les sockets du noyau, un seul fil ne suit pas plusieurs flux HD.
 static uint32_t sch_quota_mbs;
@@ -226,8 +250,9 @@ typedef struct {
 } smtl;
 
 // Ouvre MTL sur `n` ports (1, ou 2 : rouge et bleu en 2022-7). `lcores` :
-// les cœurs de ses fils (« 2,3 »), ou NULL.
-void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, const char *lcores, char *err, int errlen) {
+// les cœurs de ses fils (« 2,3 »), ou NULL. `ptp` : le PTP intégré de MTL (DPDK) tient son heure
+// (l'horloge de la carte, en TAI) ; sinon, l'heure du système plus `tai_offset` secondes.
+void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, int ptp, const char *lcores, char *err, int errlen) {
     if (!lib) {
         set_err(err, errlen, "libmtl is not loaded");
         return NULL;
@@ -271,7 +296,17 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, const char *
         p.data_quota_mbs_per_sch = sch_quota_mbs;
     }
     p.log_level = MTL_LOG_LEVEL_ERR;
-    p.ptp_get_time_fn = system_tai;
+    if (ptp) {
+        // Le PTP de MTL sur le port média, et son heure (celle de la carte) pour les flux. Pas
+        // son PHC2SYS : il mettrait l'heure du système en TAI (sans le décalage UTC) ; c'est le
+        // Core qui la donne à chrony (mémoire partagée), en UTC.
+        p.flags |= MTL_FLAG_PTP_ENABLE;
+        p.ptp_get_time_fn = NULL;
+        p.ptp_sync_notify = ptp_notify;
+        __atomic_store_n(&ptp_syncs, 0, __ATOMIC_RELAXED);
+    } else {
+        p.ptp_get_time_fn = system_tai;
+    }
     p.lcores = (char *)lcores;
     s->mt = p_mtl_init(&p);
     if (!s->mt) {
@@ -300,6 +335,32 @@ int smtl_port_stats(void *h, int port, uint64_t *rx_bytes, uint64_t *tx_bytes, u
     *tx_bytes = st.tx_bytes;
     *rx_dropped = st.rx_hw_dropped_packets;
     return 0;
+}
+
+// Le PTP intégré : le nombre de mesures, la dernière (écart en ns, décalage UTC en s) et son âge
+// (ns). 0, ou -1 sans aucune mesure.
+int smtl_ptp_state(void *h, uint64_t *syncs, int64_t *delta, int32_t *utc, uint64_t *age_ns) {
+    (void)h;
+    uint64_t n = __atomic_load_n(&ptp_syncs, __ATOMIC_ACQUIRE);
+    *syncs = n;
+    if (!n) {
+        return -1;
+    }
+    *delta = __atomic_load_n(&ptp_delta, __ATOMIC_RELAXED);
+    *utc = __atomic_load_n(&ptp_utc, __ATOMIC_RELAXED);
+    uint64_t last = __atomic_load_n(&ptp_last_ns, __ATOMIC_RELAXED);
+    uint64_t now = mono_ns();
+    *age_ns = now > last ? now - last : 0;
+    return 0;
+}
+
+// L'heure de MTL (PTP intégré : celle de la carte, en TAI), en ns ; 0 : inconnue.
+uint64_t smtl_ptp_time(void *h) {
+    smtl *s = (smtl *)h;
+    if (!s || !p_mtl_ptp_read_time) {
+        return 0;
+    }
+    return p_mtl_ptp_read_time(s->mt);
 }
 
 void smtl_close(void *h) {

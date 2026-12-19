@@ -237,7 +237,18 @@ fn files_with(cfg: &HardwareConfig, host: Host, phc_of: fn(&str) -> Option<Strin
     let mut phc2sys_env = None;
     // chrony a le PTP pour source (une ligne refclock).
     let mut ptp_ref = true;
+    // DPDK, le port PTP est un port média : MTL tient le PTP (le noyau ne voit plus le port), le
+    // Core donne son heure à chrony par la mémoire partagée 2 (ouverte au compte du Core : 0666).
+    let mtl = super::mtl_ptp::by_mtl(cfg);
     match (&iface, &phc) {
+        (Some(i), _) if mtl && leads => chrony.push_str(&format!(
+            "\n# PTP d'abord, tant qu'il répond : tenu par MTL sur {i} (DPDK), l'heure de la carte (− {} s pour\n# l'UTC) donnée par le Core une fois le PTP calé, par la mémoire partagée 2. « trust » : le NTP ne\n# peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2 perm 0666 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP\n",
+            p.tai_offset
+        )),
+        (Some(i), _) if mtl => {
+            ptp_ref = false;
+            chrony.push_str(&format!("\n# PTP : tenu par MTL sur {i} (DPDK) et mesuré, il ne tient pas l'heure.\n"));
+        }
         (Some(i), Some(_)) if hardware && phc2sys => {
             chrony.push_str(&format!(
                 "\n# PTP d'abord, tant qu'il répond : l'horloge de {i}, tenue par ptp4l (domaine {}), mesurée par\n# phc2sys une fois ptp4l synchronisé (− {} s pour l'UTC), par la mémoire partagée 2. « trust » : le\n# NTP ne peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP\n",
@@ -289,7 +300,8 @@ fn files_with(cfg: &HardwareConfig, host: Host, phc_of: fn(&str) -> Option<Strin
     } else {
         chrony.push_str("\n# NTP : aucun serveur réglé ; ceux du système restent utilisés.\n");
     }
-    let ptp4l = iface.as_ref().filter(|_| !hardware || phc.is_some()).map(|i| ptp4l_conf(p, i, hardware, leads));
+    // MTL tient le PTP : pas de ptp4l (ni de phc2sys) sur ce port.
+    let ptp4l = iface.as_ref().filter(|_| !mtl && (!hardware || phc.is_some())).map(|i| ptp4l_conf(p, i, hardware, leads));
     let unit = Some(PTP4L_UNIT.to_string());
     SystemFiles { chrony, ptp4l, ptp4l_unit: unit, ptp_interface: iface, phc, phc2sys: phc2sys_env }
 }
@@ -618,7 +630,8 @@ pub fn checks(
         TimeSource::Ptp => {
             if ptp_iface.is_empty() {
                 out.push(check("ptpNoInterface", Bad, json!({})));
-            } else if net::phc_of(ptp_iface).is_none() {
+            } else if !super::mtl_ptp::by_mtl(cfg) && net::phc_of(ptp_iface).is_none() {
+                // (MTL tient le PTP en DPDK : l'horloge de la carte, que le noyau ne voit plus.)
                 // Sans horloge sur la carte : horodaté par le système, il tient l'heure à quelques
                 // dizaines de µs (à moins de l'avoir voulu par la carte : impossible).
                 let level = if cfg.ptp.timestamping == super::PtpStamping::Hardware { Bad } else { Info };
@@ -839,6 +852,34 @@ mod tests {
         cfg.ptp.timestamping = super::super::PtpStamping::Auto;
         cfg.clock.source = TimeSource::Ntp;
         assert!(files_with(&cfg, host(true), card).phc2sys.is_none());
+    }
+
+    #[test]
+    fn mtl_keeps_ptp_on_a_dpdk_media_port() {
+        // DPDK, le port PTP est le port média : ni ptp4l ni phc2sys, chrony lit la mémoire
+        // partagée 2 que le Core remplit avec l'heure de MTL.
+        let mut cfg = HardwareConfig::default();
+        cfg.clock.source = TimeSource::Ptp;
+        cfg.network.media_io = super::super::MediaIo::Dpdk;
+        cfg.network.media1 = "ens2f0".into();
+        cfg.network.ptp = "ens2f0".into();
+        let card = |_: &str| Some("ptp1".to_string());
+        let f = files_with(&cfg, host(true), card);
+        assert!(f.ptp4l.is_none() && f.phc2sys.is_none());
+        assert!(f.chrony.contains("refclock SHM 2 perm 0666 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP"), "{}", f.chrony);
+        // Mesuré seulement : chrony ne le suit pas.
+        cfg.clock.source = TimeSource::Ntp;
+        let f = files_with(&cfg, host(true), card);
+        assert!(f.ptp4l.is_none() && !f.chrony.contains("refclock"));
+        // En noyau : ptp4l et phc2sys, comme avant.
+        cfg.clock.source = TimeSource::Ptp;
+        cfg.network.media_io = super::super::MediaIo::Kernel;
+        let f = files_with(&cfg, host(true), card);
+        assert!(f.ptp4l.is_some() && f.phc2sys.is_some() && !f.chrony.contains("perm 0666"));
+        // DPDK, mais le PTP sur une autre carte (que le noyau voit) : ptp4l.
+        cfg.network.media_io = super::super::MediaIo::Dpdk;
+        cfg.network.ptp = "eno1".into();
+        assert!(files_with(&cfg, host(true), card).ptp4l.is_some());
     }
 
     #[test]
