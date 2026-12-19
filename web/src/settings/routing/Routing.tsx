@@ -4,14 +4,16 @@
 // les 2 s et à chaque changement). Un lien direct passe entre les cartes des plugins, jamais dessus.
 // Relier : un clic sur un port le sélectionne, un clic sur la cible relie (ou glisser) ; remplacer
 // une source le demande d'abord. Tout est immédiat (`POST /api/flows/link`), « Annuler » 5 s après.
-// Aussi : couper (clic sur un lien), suivre la chaîne d'un flux (clic sur un nom), filtrer (le type
-// en tête de chaque colonne, l'état en bas), « Garder actif » (`PUT /api/flows/pin`), la matrice
+// Relier une destination libre ne la lance pas : le lien est gris tant qu'on ne l'active pas (un
+// clic sur le lien, ou son interrupteur : `PUT /api/flows/enable`). Aussi : couper (clic sur un
+// lien), suivre la chaîne d'un flux (clic sur un nom ; un clic à côté ou Échap la quitte), filtrer
+// (les types en bas de page), « Garder actif » (`PUT /api/flows/pin`), la matrice
 // Sources × Destinations, et sur téléphone une colonne à la fois. Seuls les plugins qui tournent
 // sont montrés. Une ancienne adresse ou un lien d'une autre page ouvre la page, le port
 // sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Spline, Undo2, Unlink, X } from 'lucide-react';
-import { Empty, IconButton, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Power, PowerOff, Spline, Undo2, Unlink, X } from 'lucide-react';
+import { Empty, IconButton, Switch, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
 import { useResource } from '../../resource';
@@ -21,8 +23,8 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { useRoutingTarget } from '../flowLinks';
 import {
-  DST_KINDS, KIND_LABEL, SRC_KINDS, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfHash, routesOf, undoOf,
-  type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Routes, type SourceNode, type St,
+  DST_KINDS, KIND_LABEL, SRC_KINDS, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, pendingSt, placeInLanes, portOfHash, routesOf, undoOf,
+  type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Previous, type Routes, type SourceNode, type St,
 } from './model';
 import './routing.css';
 
@@ -71,8 +73,9 @@ function useModel() {
     const n = nodes.get(ix.get(p)?.node ?? p);
     return n ? n.state : 'fault';
   };
-  /** L'état d'un lien : le serveur ; pas encore relu, en préchauffe. */
-  const linkSt = (to: string): St => (to in pending ? 'warming' : (linkBy.get(to)?.state ?? 'active'));
+  /** L'état d'un lien : le serveur ; pas encore relu, en préchauffe (une destination libre reliée :
+   * grise, elle reste désactivée). */
+  const linkSt = (to: string): St => (to in pending ? pendingSt(to, pending[to], server[to]) : (linkBy.get(to)?.state ?? 'active'));
 
   const refresh = async (keys: string[]) => {
     try {
@@ -84,9 +87,9 @@ function useModel() {
   };
 
   /** Un lien ; 409 (un plugin s'en sert) : forcer, demandé d'abord. Rend l'état d'avant (null : abandonné). */
-  const post = async (b: LinkBody): Promise<{ to: string; from: string } | null> => {
+  const post = async (b: LinkBody): Promise<Previous | null> => {
     try {
-      const r = await api<{ ok: boolean; previous: { to: string; from: string } }>('POST', '/api/flows/link', { to: b.to, from: b.from, force: !!b.force });
+      const r = await api<{ ok: boolean; previous: Previous }>('POST', '/api/flows/link', { to: b.to, from: b.from, force: !!b.force, ...(b.enabled !== undefined ? { enabled: b.enabled } : {}) });
       return r.previous;
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && !b.force) {
@@ -102,7 +105,7 @@ function useModel() {
   const apply = async (bodies: LinkBody[], text: string, icon: ReactNode) => {
     const keys = bodies.map((b) => b.to);
     setPending((p) => ({ ...p, ...Object.fromEntries(bodies.map((b) => [b.to, b.from])) }));
-    const done: { to: string; from: string }[] = [];
+    const done: Previous[] = [];
     try {
       for (const b of bodies) {
         const prev = await post(b);
@@ -115,7 +118,7 @@ function useModel() {
     if (done.length) toast(text, 'info', { icon, action: { label: t('Undo it'), icon: <Undo2 size={13} />, run: () => void undo(done) } });
   };
 
-  const undo = async (done: { to: string; from: string }[]) => {
+  const undo = async (done: Previous[]) => {
     const bodies = undoOf(done);
     setPending((p) => ({ ...p, ...Object.fromEntries(bodies.map((b) => [b.to, b.from])) }));
     try {
@@ -171,6 +174,38 @@ function useModel() {
     const force = await takeUsed(tos);
     if (force !== null) await apply(tos.map((to) => ({ to, from: '', force })), name, <Unlink size={14} />);
   };
+  /** Une destination qu'on active ou désactive ici : reliée par le Core (pas réservée à un plugin,
+   * qui la lance lui-même). */
+  const switchable = (to: string) => {
+    const d = nodes.get(to);
+    return d?.type === 'destination' && !d.held && !!routes[to];
+  };
+  /** Active ou désactive une destination, le lien gardé ; « Annuler » aussi. */
+  const enable = async (to: string, on: boolean) => {
+    const put = (enabled: boolean) => api<{ previous: { node: string; enabled: boolean } }>('PUT', '/api/flows/enable', { node: to, enabled });
+    try {
+      const r = await put(on);
+      await refresh([]);
+      if (r.previous.enabled !== on)
+        toast(full(to), 'info', {
+          icon: on ? <Power size={14} /> : <PowerOff size={14} />,
+          action: { label: t('Undo it'), icon: <Undo2 size={13} />, run: () => void put(r.previous.enabled).then(() => refresh([]), (e) => toast(friendly(e), 'error')) },
+        });
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  /** Le petit menu d'un lien vers une destination : l'activer ou la désactiver, le couper. */
+  const linkMenu = (e: Parameters<typeof openContextMenu>[0], to: string) => {
+    const from = routes[to];
+    if (!from) return;
+    const d = nodes.get(to);
+    const items: MenuEntry[] = [{ note: `${full(from)} → ${full(to)}` }];
+    if (switchable(to) && d?.type === 'destination')
+      items.push(d.enabled ? { label: t('Turn off'), icon: <PowerOff size={14} />, onClick: () => void enable(to, false) } : { label: t('Turn on'), icon: <Power size={14} />, onClick: () => void enable(to, true) });
+    items.push({ label: t('Cut it'), icon: <Unlink size={14} />, onClick: () => void cut(to) });
+    openContextMenu(e, items);
+  };
   /** Garder actif (une source) ou garder le noir (une destination) ; « Annuler » aussi. */
   const pin = async (node: string, on: boolean) => {
     try {
@@ -193,7 +228,7 @@ function useModel() {
       toast(friendly(e), 'error');
     }
   };
-  return { loaded: !!res.data, g, ix, nodes, routes, readers, sources, plugins, dests, usersOf, linked, full, stOf, linkSt, link, connect, cut, cutAll, pin };
+  return { loaded: !!res.data, g, ix, nodes, routes, readers, sources, plugins, dests, usersOf, linked, full, stOf, linkSt, link, connect, cut, cutAll, pin, switchable, enable, linkMenu };
 }
 type Model = ReturnType<typeof useModel>;
 
@@ -362,6 +397,11 @@ function DstRow({ v, d }: { v: View; d: DestNode }) {
       {d.keepActive && <Pin size={12} className="rt-ico" data-tip={t('Kept active')} />}
       {d.state === 'standby' && d.cause === 'noir' && <span className="rt-note">{t('Black')}</span>}
       <Dot st={d.state} cause={d.cause} />
+      {v.m.switchable(port) && (
+        <span className="rt-sw">
+          <Switch checked={d.enabled} title={d.enabled ? t('Turn off') : t('Turn on')} onChange={(on) => void v.m.enable(port, on)} />
+        </span>
+      )}
       <More onClick={(e) => nodeMenu(v, e, port, [port], d.label)} />
     </div>
   );
@@ -663,8 +703,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     L.scrollBy({ top: r.top - lr.top - lr.height / 2, behavior: 'smooth' });
   };
   const linkMenu = (e: React.MouseEvent, l: DrawnLink) => {
-    if (l.reader) return;
-    openContextMenu(e, [{ note: `${m.full(l.from)} → ${m.full(l.to)}` }, { label: t('Cut it'), icon: <Unlink size={14} />, onClick: () => void m.cut(l.to) }]);
+    if (!l.reader) m.linkMenu(e, l.to);
   };
   const counters = (col: number) =>
     geo.cnt
@@ -809,6 +848,22 @@ function GridView({ v }: { v: View }) {
   const { m } = v;
   const [hov, setHov] = useState<{ r: string; c: number } | null>(null);
   const [tall, setTall] = useState(0);
+  // La case visée (sur écran tactile, elle reste) : un clic hors des cases ou Échap la quitte.
+  useEffect(() => {
+    if (!hov) return;
+    const away = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('.rt-grid td, .rt-grid th, .st-menu, .st-modal-back')) setHov(null);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('.st-modal-back, .st-menu')) setHov(null);
+    };
+    document.addEventListener('pointerdown', away, true);
+    addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', away, true);
+      removeEventListener('keydown', key);
+    };
+  }, [hov]);
   const heads = useRef<HTMLTableRowElement>(null);
   const colGroups: MxGroup[] = [
     ...kindsOf(m.sources, SRC_KINDS).map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k] ?? k, ports: m.sources.filter((s) => s.kind === k && showSrc(v, s)).map((s) => s.id) })),
@@ -840,20 +895,17 @@ function GridView({ v }: { v: View }) {
     const c = Number(td?.dataset.c ?? -1);
     return r && c >= 0 && cols[c] ? { r, c, x: td!.classList.contains('x') } : null;
   };
-  // Un clic : relier ; sur le lien en place, le couper ; à la place d'un autre, le remplacer
-  // (demandés d'abord). Immédiat, « Annuler » ensuite.
-  const click = async (e: React.MouseEvent) => {
+  // Un clic : relier ; à la place d'un autre, le remplacer (demandé d'abord) ; sur le lien en place,
+  // le même petit menu que sur un lien (l'activer ou le désactiver, le couper). Immédiat,
+  // « Annuler » ensuite.
+  const click = (e: React.MouseEvent) => {
     const h = at(e);
     if (!h || h.x) return;
     const port = cols[h.c].port;
     if (m.routes[h.r] !== port) return void m.link(h.r, port);
-    const ok = await confirmDialog({
-      title: t('Cut {dest}?', { dest: m.full(h.r) }),
-      message: t('{dest} will no longer receive {source}.', { dest: m.full(h.r), source: m.full(port) }),
-      confirm: t('Cut it'),
-      cancel: t('Cancel'),
-    });
-    if (ok) void m.cut(h.r);
+    // Sous la case (pas sous la table).
+    const td = (e.target as HTMLElement).closest('td');
+    m.linkMenu({ clientX: e.clientX, clientY: e.clientY, type: 'click', currentTarget: td, preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation() }, h.r);
   };
   const over = (e: React.MouseEvent) => {
     const h = at(e);
@@ -920,7 +972,7 @@ function GridView({ v }: { v: View }) {
         {!cols.length || !rowGroups.length ? (
           <Empty text={t('No flow')} />
         ) : (
-          <table className="rt-grid" style={{ ['--tall' as string]: `${tall}px` }} onClick={(e) => void click(e)} onMouseOver={over}>
+          <table className="rt-grid" style={{ ['--tall' as string]: `${tall}px` }} onClick={click} onMouseOver={over}>
             <thead>
               <tr>
                 <th className="corner" rowSpan={2}>
@@ -994,6 +1046,9 @@ function useNarrow(px: number) {
   return on;
 }
 
+/** Ce qui n'est pas « à côté » : un contrôle, un port, un lien, une vignette. */
+const AWAY_SKIP = 'button, a, input, label, select, textarea, [role="tab"], [data-port], .rt-lk, .core-input-pic';
+
 const toggled = (s: Set<string>, g: string) => (s.has(g) ? new Set([...s].filter((x) => x !== g)) : new Set([...s, g]));
 const readSet = (k: string) => new Set(recall(k, '').split('|').filter(Boolean));
 
@@ -1050,11 +1105,15 @@ export function RoutingPage() {
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(`[data-row="${CSS.escape(P.id)}"]`)?.scrollIntoView({ block: 'center' })));
   }, [want, m.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Hors d'un port (et hors des onglets du téléphone, pour aller à la cible) : on désélectionne. Échap aussi.
+  // Hors d'un port (et hors des onglets du téléphone, pour aller à la cible) : le port sélectionné
+  // l'est plus. Un clic à côté (hors d'un bouton, d'un lien, d'un menu) quitte aussi le flux suivi.
+  // Échap aussi.
   useEffect(() => {
     const away = (e: PointerEvent) => {
-      const el = e.target as HTMLElement;
-      if (el.closest('[data-port], .st-ltabs, .rt-bar, .st-menu, .st-modal-back, .st-toasts')) return;
+      const el = e.target as Element;
+      if (el.closest('.st-menu, .st-modal-back, .st-toasts')) return;
+      if (!el.closest(AWAY_SKIP)) setFocus(null);
+      if (el.closest('[data-port], .st-ltabs, .rt-bar')) return;
       if (armed) disarm();
     };
     const key = (e: KeyboardEvent) => {

@@ -62,6 +62,8 @@ export interface DestNode {
   state: St;
   cause: string;
   enabled: boolean;
+  /** Réservée à un plugin : lui seul la lance et l'arrête. */
+  held?: boolean;
   audioOnly: boolean;
   keepActive: boolean;
   pinnable: boolean;
@@ -346,13 +348,28 @@ export interface LinkBody {
   to: string;
   from: string;
   force?: boolean;
+  /** L'interrupteur de la destination, une fois reliée (pour annuler : celui d'avant). */
+  enabled?: boolean;
+}
+
+/** Ce que rend le serveur d'un lien fait : d'où venait ce qui arrivait, et l'interrupteur d'une
+ * destination. */
+export interface Previous {
+  to: string;
+  from: string;
+  enabled?: boolean | null;
 }
 
 /** Ce qu'il faut renvoyer pour annuler des liens faits (`previous` de chaque réponse, dans l'ordre) :
- * dans l'ordre inverse, forcés (le geste a déjà été demandé une fois). */
-export function undoOf(previous: { to: string; from: string }[]): LinkBody[] {
-  return [...previous].reverse().map((p) => ({ to: p.to, from: p.from, force: true }));
+ * dans l'ordre inverse, forcés (le geste a déjà été demandé une fois), l'interrupteur d'avant
+ * remis. */
+export function undoOf(previous: Previous[]): LinkBody[] {
+  return [...previous].reverse().map((p) => ({ to: p.to, from: p.from, force: true, ...(typeof p.enabled === 'boolean' ? { enabled: p.enabled } : {}) }));
 }
+
+/** Un lien pas encore relu : une destination libre reliée reste désactivée (grise) ; sinon, en
+ * préchauffe. */
+export const pendingSt = (to: string, from: string, was: string | undefined): St => (to.startsWith('d:') && from && !was ? 'off' : 'warming');
 
 // ---------- Les adresses ----------
 

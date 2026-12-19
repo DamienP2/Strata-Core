@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, type Graph,
+  DST_KINDS, SRC_KINDS, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, pendingSt, type Graph,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -82,10 +82,15 @@ assert.deepEqual(cutsOf(routes, ['o:gfx/ch:pgm', 'o:gfx/src:mxl/x', 'i:gfx/cam']
 assert.deepEqual(overlay(routes, { 'd:yt': '', 'd:sdi:c0/1': 's:2110in/cam1' }), { 'i:gfx/cam': 's:2110in/cam1', 'i:mv/1': 'o:gfx/src:mxl/x', 'd:sdi:c0/1': 's:2110in/cam1' });
 
 // Annuler : les états d'avant, dans l'ordre inverse, forcés.
-assert.deepEqual(undoOf([{ to: 'd:yt', from: 'o:gfx/ch:pgm' }, { to: 'i:mv/1', from: '' }]), [
+assert.deepEqual(undoOf([{ to: 'd:yt', from: 'o:gfx/ch:pgm', enabled: true }, { to: 'i:mv/1', from: '', enabled: null }]), [
   { to: 'i:mv/1', from: '', force: true },
-  { to: 'd:yt', from: 'o:gfx/ch:pgm', force: true },
+  { to: 'd:yt', from: 'o:gfx/ch:pgm', force: true, enabled: true },
 ]);
+// Un lien pas encore relu : une destination libre reliée reste grise (désactivée) ; un remplacement
+// ou une entrée, en préchauffe.
+assert.equal(pendingSt('d:yt', 's:pattern/bars', undefined), 'off');
+assert.equal(pendingSt('d:yt', 's:pattern/bars', 's:sdi/c0/1'), 'warming');
+assert.equal(pendingSt('i:mv/1', 's:pattern/bars', undefined), 'warming');
 
 // Les couleurs des liens.
 assert.deepEqual((['active', 'warming', 'fault', 'off', 'standby'] as const).map(linkClass), ['ok', 'pre', 'bad', 'off', 'off']);
