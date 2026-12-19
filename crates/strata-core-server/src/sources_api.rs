@@ -32,6 +32,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/sources/status", get(status))
         .route("/api/sources/meta", put(set_meta))
         .route("/api/sources/preview.jpg", get(preview))
+        .route("/api/sources/thumb.jpg", get(thumb))
         .route("/api/sources/enabled", put(set_enabled))
         .route("/api/sources/limits", put(set_limits))
         .route("/api/sources/usage", get(usage))
@@ -242,6 +243,91 @@ async fn preview(
     .await
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ThumbQ {
+    /// Une source (sa clé).
+    source: String,
+    /// Une destination (son id) : l'image qu'elle envoie.
+    dest: String,
+}
+
+/// Le flux vidéo que montre la vignette d'une source : le sien, si la règle la tient active ;
+/// en veille, coupée ou sans image : aucun (une vignette ne réveille jamais une source).
+fn thumb_flow<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> Option<&'a str> {
+    rule.runs(&src.key, src.enabled).then_some(src.video.as_deref()).flatten()
+}
+
+/// Une vignette : l'image, ou pourquoi il n'y en a pas.
+type Thumb = Result<std::sync::Arc<Vec<u8>>, String>;
+
+/// Ce que montre la vignette d'une destination.
+#[derive(Debug, PartialEq)]
+enum Shown<'a> {
+    /// L'image de la source qu'elle envoie (active).
+    Source(&'a sources::Source),
+    /// Le flux qu'un plugin écrit pour elle.
+    Own(String),
+}
+
+/// La vignette d'une destination : le flux qu'un plugin écrit pour elle s'il l'écrit, sinon la
+/// source qu'elle envoie quand celle-ci est active ; son seul, sans source ou source inactive : rien.
+fn dest_thumb<'a>(d: &crate::dests::Dest, list: &'a [sources::Source], rule: &crate::flows::Decisions, writing: &dyn Fn(&str) -> bool) -> Option<Shown<'a>> {
+    if d.audio_only {
+        return None;
+    }
+    if !d.plugin.is_empty() && !d.own.is_empty() && writing(&d.own) {
+        return Some(Shown::Own(d.own.clone()));
+    }
+    crate::flows::source_of(&d.source, list).filter(|src| thumb_flow(src, rule).is_some()).map(Shown::Source)
+}
+
+/// La vignette d'une source ou d'une destination dans les listes du Core (Entrées, Sorties) :
+/// une image de ce qui tourne déjà, lue sans compter comme une lecture (la règle d'activation ne
+/// la voit pas). Rien à montrer (en veille, coupée, pas d'image) : 204 ; inconnue : 404.
+async fn thumb(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<ThumbQ>) -> ApiResult<axum::response::Response> {
+    use crate::hardware::preview::Feed;
+    require(me.admin)?;
+    if q.source.is_empty() == q.dest.is_empty() {
+        return Err(bad("a source or a destination"));
+    }
+    use axum::{http::header, response::IntoResponse};
+    // Inconnue : Err(404) ; rien à montrer : Ok(Err).
+    let unknown = |what: &str| (StatusCode::NOT_FOUND, what.to_string());
+    let got = blocking(move || -> Result<Thumb, (StatusCode, String)> {
+        let rule = crate::flows::decisions(&s);
+        let list = sources::recent(&s);
+        let mxl = crate::hardware::mxl_of(&s);
+        let shown = if q.dest.is_empty() {
+            Shown::Source(list.iter().find(|x| x.key == q.source).ok_or_else(|| unknown("no such source"))?)
+        } else {
+            let d = crate::dests::all(&s).into_iter().find(|d| d.id == q.dest).ok_or_else(|| unknown("no such destination"))?;
+            let writing = |n: &str| mxl.as_ref().is_some_and(|m| m.is_active(sources::flow_of(n)));
+            let Some(shown) = dest_thumb(&d, &list, &rule, &writing) else { return Ok(Err("nothing to show".into())) };
+            shown
+        };
+        let (key, flow) = match shown {
+            Shown::Own(flow) => (format!("dest/{}", q.dest), flow),
+            Shown::Source(src) => {
+                let Some(flow) = thumb_flow(src, &rule) else { return Ok(Err("nothing to show".into())) };
+                // Une entrée SDI captée sans MXL : son partage.
+                if let (None, Some((card, n))) = (&mxl, src.key.strip_prefix("sdi/").and_then(|x| x.rsplit_once('/'))) {
+                    let Some(path) = s.captures.share_of(card, n.parse().unwrap_or(0)) else { return Ok(Err("not captured".into())) };
+                    return Ok(s.previews.jpeg(&format!("in/{card}/{n}"), || Feed::share(path)));
+                }
+                (format!("source/{}", src.key), flow.to_string())
+            }
+        };
+        let Some(mxl) = mxl else { return Ok(Err("no MXL".into())) };
+        Ok(s.previews.jpeg(&key, || Feed::Mxl { mxl, id: sources::flow_of(&flow), reader: None, last: None }))
+    })
+    .await??;
+    Ok(match got {
+        Ok(j) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], (*j).clone()).into_response(),
+        Err(_) => StatusCode::NO_CONTENT.into_response(),
+    })
+}
+
 #[derive(Deserialize)]
 struct Enable {
     key: String,
@@ -424,4 +510,72 @@ async fn get_quotas(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Ap
     let cores: std::collections::BTreeMap<String, f32> =
         s.resources.now().map(|n| n.uses.into_iter().map(|u| (u.id, (u.cores * 100.0).round() / 100.0)).collect()).unwrap_or_default();
     Ok(Json(json!({ "reading": reading, "cores": cores })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flows::rule::{Decision, Why};
+
+    fn src(key: &str, video: Option<&str>) -> sources::Source {
+        sources::Source {
+            key: key.into(),
+            label: key.into(),
+            name: key.into(),
+            logo: None,
+            kind: "2110",
+            way: "in",
+            video: video.map(Into::into),
+            audio: vec![format!("{key}/audio")],
+            data: None,
+            enabled: true,
+            relay: None,
+            proxy: None,
+            raw: None,
+            settling: false,
+            sender: None,
+            disconnected: false,
+            app: None,
+        }
+    }
+
+    fn dest(source: &str, plugin: &str) -> crate::dests::Dest {
+        crate::dests::Dest {
+            id: "sdi:c0/2".into(),
+            kind: "sdi",
+            name: "SDI 2".into(),
+            plugin: plugin.into(),
+            channel: String::new(),
+            source: source.into(),
+            enabled: true,
+            audio_only: false,
+            own: "sdi-out/c0/2".into(),
+        }
+    }
+
+    #[test]
+    fn a_thumbnail_shows_only_what_already_runs() {
+        let list =
+            vec![src("2110in/cam1", Some("2110/cam1")), src("2110in/cam2", Some("2110/cam2")), src("2110in/snd", None), src("2110in/cut", Some("2110/cut"))];
+        let mut rule = crate::flows::Decisions::default();
+        rule.map.insert("2110in/cam1".into(), Decision::Active(Why::Linked));
+        rule.map.insert("2110in/cam2".into(), Decision::Standby);
+        rule.map.insert("2110in/snd".into(), Decision::Active(Why::Linked));
+        rule.map.insert("2110in/cut".into(), Decision::Off("coupée"));
+        let flow = |k: &str| thumb_flow(list.iter().find(|x| x.key == k).unwrap(), &rule);
+        assert_eq!(flow("2110in/cam1"), Some("2110/cam1"), "active: its picture");
+        assert_eq!(flow("2110in/cam2"), None, "in standby: never woken for a thumbnail");
+        assert_eq!(flow("2110in/snd"), None, "no picture");
+        assert_eq!(flow("2110in/cut"), None, "cut");
+
+        // Une sortie : l'image de sa source active, celle qu'un plugin écrit pour elle.
+        let none = |_: &str| false;
+        assert_eq!(dest_thumb(&dest("2110/cam1", ""), &list, &rule, &none), Some(Shown::Source(&list[0])));
+        assert_eq!(dest_thumb(&dest("2110in/cam2", ""), &list, &rule, &none), None, "its source in standby");
+        assert_eq!(dest_thumb(&dest("", ""), &list, &rule, &none), None, "no source");
+        let writes = |n: &str| n == "sdi-out/c0/2";
+        assert_eq!(dest_thumb(&dest("", "livecut"), &list, &rule, &writes), Some(Shown::Own("sdi-out/c0/2".into())));
+        assert_eq!(dest_thumb(&dest("", "livecut"), &list, &rule, &none), None, "the plugin does not write it");
+        assert_eq!(dest_thumb(&crate::dests::Dest { audio_only: true, ..dest("2110/cam1", "") }, &list, &rule, &none), None, "sound only");
+    }
 }
