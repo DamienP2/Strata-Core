@@ -1,12 +1,12 @@
 // Exploitation › Entrées et Sorties : une seule liste de tous les flux du serveur (2110, SDI, NDI, IP,
 // mires), filtrée par type (onglets du bas). Chaque ligne a un seul état, celui du graphe du Routage
 // (`GET /api/flows/graph`), avec sa cause ; ce qu'elle alimente (une entrée) ou sa source (une
-// sortie, choisie ici, tout de suite, « Annuler » 5 s) ; son interrupteur. Un clic ouvre la fenêtre
+// sortie), en lecture : un lien vers le Routage, seul endroit où l'on relie ; son interrupteur. Un clic ouvre la fenêtre
 // du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, ChevronDown, Ellipsis, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Undo2, Waypoints } from 'lucide-react';
-import { Dropdown, Empty, Status, Switch, Table, TableActions, Tabs, Thumb, confirmDialog, openContextMenu, t, tc, toast, type DropOption, type MenuEntry, type StatusTone } from '@strata/ui';
-import { ApiError, api } from '../api';
+import { Empty, Status, Switch, Table, TableActions, Tabs, Thumb, openContextMenu, t, tc, toast, type MenuEntry, type StatusTone } from '@strata/ui';
+import { api } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
 import { usePageVisible } from '../poll';
@@ -23,7 +23,7 @@ import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
 import { cleanStreams } from '../changes/kinds';
 import { IN_FILTERS, OUT_FILTERS, filterOfKind, listPath, targetOf, thumbOf, type FlowFilterId, type Side, type ThumbLogo } from './nav';
-import { fits, indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode, type St } from './routing/model';
+import { indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode, type St } from './routing/model';
 
 const St2110Page = lazy(() => import('./hardware/St2110').then((m) => ({ default: m.St2110Page })));
 const hw = () => import('./hardware/Hardware');
@@ -194,7 +194,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
                   n.type === 'source' ? (
                     <Users port={n.id} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
                   ) : (
-                    <SourcePick d={n} g={g} ix={ix} routes={routes} reload={() => void res.reload()} />
+                    <SourceOf d={n} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
                   );
                 return (
                   <tr key={n.id} className={can ? 'click' : undefined} onClick={() => can && open(n)}>
@@ -331,55 +331,17 @@ function Users({ port, routes, name, plugin, go }: { port: string; routes: Recor
   );
 }
 
-/** La source d'une sortie : choisie ici, appliquée tout de suite (comme dans le Routage). */
-function SourcePick({ d, g, ix, routes, reload }: { d: DestNode; g: Graph; ix: ReturnType<typeof indexGraph>; routes: Record<string, string>; reload: () => void }) {
-  const [over, setOver] = useState<string | null>(null);
-  const cur = over ?? routes[d.id] ?? '';
-  const options: DropOption[] = [{ value: '', label: '—' }];
-  for (const n of g.nodes) {
-    if (n.type === 'source' && n.id.startsWith('s:') && fits(ix, n.id, d.id)) options.push({ value: n.id, label: n.label, group: FILTER_LABEL(filterOfKind(n.kind) ?? 'all') });
-    if (n.type === 'plugin')
-      for (const o of n.outputs)
-        if (fits(ix, o.port, d.id)) options.push({ value: o.port, label: `${n.label} · ${o.name}`, group: t('Plugins'), icon: <PluginIcon icon={n.icon} size={13} /> });
-  }
-  if (cur && !options.some((o) => o.value === cur)) options.push({ value: cur, label: ix.get(cur)?.full ?? cur });
-  const name = (p: string) => ix.get(p)?.full ?? p;
-  const post = async (from: string, force = false): Promise<{ to: string; from: string } | null> => {
-    try {
-      const r = await api<{ previous: { to: string; from: string } }>('POST', '/api/flows/link', { to: d.id, from, force });
-      return r.previous;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && !force) {
-        const ok = await confirmDialog({ title: t('{name} is in use', { name: d.label }), message: t('Take it anyway?'), confirm: t('Take it'), danger: true });
-        return ok ? post(from, true) : null;
-      }
-      throw e;
-    }
-  };
-  const pick = async (from: string) => {
-    const was = routes[d.id] ?? '';
-    if (from === was) return;
-    if (was && from && d.state === 'active') {
-      const ok = await confirmDialog({ title: t('{name} sends {source}', { name: d.label, source: name(was) }), message: t('Replace it with {source}?', { source: name(from) }), confirm: t('Replace') });
-      if (!ok) return;
-    }
-    setOver(from);
-    try {
-      const prev = await post(from);
-      if (prev && prev.from !== from)
-        toast(from ? `${d.label} ← ${name(from)}` : t('{name}: no source', { name: d.label }), 'info', {
-          icon: <Waypoints size={14} />,
-          action: { label: t('Undo it'), icon: <Undo2 size={13} />, run: () => void api('POST', '/api/flows/link', { ...prev, force: true }).then(reload, (e) => toast(friendly(e), 'error')) },
-        });
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    reload();
-    setOver(null);
-  };
+/** La source d'une sortie, en lecture : un lien vers le Routage, la sortie sélectionnée (elle ne
+ * se choisit que là). */
+function SourceOf({ d, routes, name, plugin, go }: { d: DestNode; routes: Record<string, string>; name: (p: string) => string; plugin: (p: string) => PluginNode | undefined; go: (p: string) => void }) {
+  const from = routes[d.id] ?? '';
+  const p = from ? plugin(from) : undefined;
   return (
-    <span className="core-fl-src">
-      <Dropdown value={cur} options={options} onChange={(v) => void pick(v)} />
+    <span className="core-fl-users">
+      <a href={routingPath(d.id)} onClick={(e) => (e.preventDefault(), go(d.id))}>
+        {p && <PluginIcon icon={p.icon} size={13} />}
+        {from ? name(from) : '—'}
+      </a>
     </span>
   );
 }

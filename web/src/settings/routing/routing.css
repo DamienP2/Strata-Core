@@ -28,11 +28,9 @@
 /* En tête de colonne : son nom et ses types (des onglets à liseré, en petit), à la ligne s'il le faut. */
 header.rt-colh { flex-wrap: wrap; align-items: stretch; row-gap: 0; column-gap: var(--sp-3); padding-top: 0; padding-bottom: 0; }
 header.rt-colh > h2 { display: flex; align-items: center; min-height: 41px; margin: 0; white-space: nowrap; }
-/* Les types : le nom de la colonne (tous), puis chaque type ; à la ligne plutôt que cachés. */
+/* Les types : « Tous », puis chaque type ; à la ligne plutôt que cachés. */
 .st-ltabs.rt-kinds { height: auto; flex: 0 1 auto; flex-wrap: wrap; min-width: 0; overflow: visible; margin: 0 calc(-1 * var(--sp-2)); }
 .st-ltabs.rt-kinds > button { height: 41px; padding: 0 var(--sp-2); font-size: var(--fs-sm); }
-.st-ltabs.rt-kinds > button:first-child { font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text); }
-.st-ltabs.rt-kinds > button:first-child.on { color: var(--accent-strong); }
 .rt-wrap { position: relative; flex: 1; min-height: 0; }
 .rt-list { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-1) 0 10px; }
 
@@ -144,6 +142,7 @@ header.rt-colh > h2 { display: flex; align-items: center; min-height: 41px; marg
 .rt-mxhint > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rt-mxscroll { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; --cw: 30px; --rh: 220px; }
 @media (max-width: 600px) { .rt-mxscroll { --rh: 130px; } }
+.rt-mxscroll:has(> .st-empty) { display: flex; }
 /* Les types, en bas de la carte : Sources puis Destinations. */
 .rt-mxfoot { flex: none; display: flex; flex-wrap: wrap; column-gap: var(--sp-6, 32px); padding: 0 6px; border-top: 1px solid var(--line); }
 .rt-mxfoot:empty { display: none; }

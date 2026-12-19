@@ -11,7 +11,7 @@
 // sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Spline, Undo2, Unlink, X } from 'lucide-react';
-import { Dropdown, IconButton, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
+import { Dropdown, Empty, IconButton, Tabs, confirmDialog, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
 import { useResource } from '../../resource';
@@ -20,7 +20,6 @@ import { PageHero } from '../PageHero';
 import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { useRoutingTarget } from '../flowLinks';
-import { AddOutput } from './AddOutput';
 import {
   DST_KINDS, KIND_LABEL, SRC_KINDS, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfHash, routesOf, undoOf,
   type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Routes, type SourceNode, type St, type StateFilter,
@@ -785,19 +784,22 @@ function useReg(map: React.MutableRefObject<Map<string, HTMLElement>>, changed: 
 const sideKinds = (v: View, side: 'src' | 'dst') => (side === 'src' ? kindsOf(v.m.sources, SRC_KINDS) : kindsOf(v.m.dests, DST_KINDS));
 
 /** En tête d'une colonne : son nom, puis ses types (seulement ceux qui sont là), en onglets à
- * liseré ; le nom est l'onglet « tous ». Un seul type : le nom seul. */
+ * liseré, « Tous » d'abord. Un seul type : le nom seul. */
 function KindTabs({ v, side }: { v: View; side: 'src' | 'dst' }) {
   const kinds = sideKinds(v, side);
   const title = side === 'src' ? t('Sources') : t('Destinations');
   if (kinds.length < 2) return <h2>{title}</h2>;
   return (
-    <Tabs
-      className="rt-kinds"
-      label={title}
-      value={side === 'src' ? v.srcType : v.dstType}
-      onChange={(k) => v.setType(side, k)}
-      items={[{ id: 'all', label: title }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
-    />
+    <>
+      <h2>{title}</h2>
+      <Tabs
+        className="rt-kinds"
+        label={title}
+        value={side === 'src' ? v.srcType : v.dstType}
+        onChange={(k) => v.setType(side, k)}
+        items={[{ id: 'all', label: t('All') }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
+      />
+    </>
   );
 }
 
@@ -823,7 +825,7 @@ function MxKinds({ v, side }: { v: View; side: 'src' | 'dst' }) {
         label={title}
         value={side === 'src' ? v.srcType : v.dstType}
         onChange={(k) => v.setType(side, k)}
-        items={[{ id: 'all', label: tc('fem', 'All') }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
+        items={[{ id: 'all', label: t('All') }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
       />
     </div>
   );
@@ -941,7 +943,9 @@ function GridView({ v }: { v: View }) {
         {hov && (
           <style>{`.rt-grid td[data-c="${hov.c}"], .rt-grid tr[data-r="${CSS.escape(hov.r)}"] > td { background-color: var(--rt-cross); } .rt-grid th.v[data-c="${hov.c}"], .rt-grid tr[data-r="${CSS.escape(hov.r)}"] > th { background-color: var(--accent-soft); color: var(--text); } .rt-grid tr[data-r="${CSS.escape(hov.r)}"] > td[data-c="${hov.c}"]:not(.x) { background-color: var(--accent-soft); }`}</style>
         )}
-        {!cols.length || !rowGroups.length ? null : (
+        {!cols.length || !rowGroups.length ? (
+          <Empty text={t('No flow')} />
+        ) : (
           <table className="rt-grid" style={{ ['--tall' as string]: `${tall}px` }} onClick={(e) => void click(e)} onMouseOver={over}>
             <thead>
               <tr>
@@ -1173,8 +1177,6 @@ export function RoutingPage() {
         ]}
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
-        actions={<span className="wide">{<AddOutput />}</span>}
-        narrow={<AddOutput narrow />}
       />
       {(phone || (!grid && (armed || focusName))) && (
         <div className="rt-bar">

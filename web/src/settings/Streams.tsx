@@ -20,7 +20,6 @@ import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
 import { freshIds, touchedIds, usePending } from '../changes/store';
 import { Marked, differs, hidden, windowMarks } from '../changes/Marks';
-import { editKind } from '../changes/apply';
 import { cleanStreams } from '../changes/kinds';
 import { FlowHead, NoFlow } from './FlowHead';
 import { useAsked } from './flowAsk';
@@ -452,30 +451,6 @@ function proto(url: string): string {
 }
 
 type Doc = { inputs: Input[]; outputs: Output[]; youtube: YoutubeCfg };
-
-/** Un changement des flux, en attente (hors de leur page). */
-const editStreams = (fn: (d: Doc) => void) => editKind<Doc>('streams', '', fn, { page: '/reglages/flux/ip' });
-
-/** Une nouvelle destination IP, son type choisi dans la fenêtre (« Nouveau flux » de Flux › Routage). */
-export function NewStreamOutput({ onClose }: { onClose: () => void }) {
-  const res = useResource<StreamsView>('/api/streams', 'streams');
-  const [type, setType] = useRememberedTab<Tab>('streams.destinations.type', 'srt', DST_TABS.map((x) => x[0]));
-  const [busy, setBusy] = useState(false);
-  if (!res.data) return null;
-  const add = async (v: Output) => {
-    setBusy(true);
-    try {
-      await editStreams((cur) => void cur.outputs.push({ ...v, id: slug(v.name, [...cur.inputs.map((x) => x.id), ...cur.outputs.map((x) => x.id)]) }));
-      onClose();
-    } catch (e) {
-      toast(friendly(e), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  const label = DST_TABS.find((x) => x[0] === type)?.[1] ?? '';
-  return <NewStream out type={type} onType={setType} label={label} data={res.data} busy={busy} onClose={onClose} onInput={() => undefined} onOutput={(v) => void add(v)} />;
-}
 
 /** Flux réseau : `only` montre les sources ou les destinations seules. */
 export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations'; bare?: boolean } = {}) {
