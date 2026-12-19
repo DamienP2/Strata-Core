@@ -92,7 +92,7 @@ function NewUser({ groups, onClose, onCreated }: { groups: GroupInfo[]; onClose:
   const empty = !username.trim() || !password || !repeat;
   return (
     <Modal
-      wide
+      size="m"
       title={t('New user')}
       icon={<UserPlus size={16} />}
       onClose={onClose}

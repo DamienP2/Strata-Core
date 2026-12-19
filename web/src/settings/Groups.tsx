@@ -58,7 +58,7 @@ function NewGroup({ onClose, onCreated }: { onClose: () => void; onCreated: (g: 
   };
   return (
     <Modal
-      wide
+      size="s"
       title={t('New group')}
       icon={<Plus size={16} />}
       onClose={onClose}
@@ -93,7 +93,7 @@ function AddMembers({ group, users, members, onClose, onAdd }: { group: GroupInf
   const shown = outside.filter((u) => !words || `${u.displayName} ${u.username}`.toLowerCase().includes(words));
   return (
     <Modal
-      wide
+      size="m"
       title={t('Add members to {name}', { name: group.name })}
       icon={<UserPlus size={16} />}
       onClose={onClose}
