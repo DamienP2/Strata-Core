@@ -3,7 +3,7 @@
 // télécharger, ou à envoyer depuis un autre serveur. Une restauration redémarre le Core.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, Download, FileArchive, History, HardDrive, Plus, Trash2, Upload } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatBytes, formatDateTime, t, timeAgo, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatBytes, formatDateTime, t, timeAgo, toast, Table } from '@strata/ui';
 import { navigate } from '../router';
 import { KIND_TAG, useStorage } from './Storage';
 import { usePending } from '../changes/store';
@@ -139,7 +139,7 @@ export function Backups() {
             <Empty icon={Archive} text={t('No backup yet')} />
           ) : (
             <div className="core-sys-scroll">
-              <table className="core-sys-table">
+              <Table className="core-sys-table">
                 <thead>
                   <tr>
                     <th>{t('Made')}</th>
@@ -161,9 +161,9 @@ export function Backups() {
                         <span className="st-badge">{kindLabel(b.manifest.kind)}</span>
                       </td>
                       <td>{b.manifest.serverName || '—'}</td>
-                      <td className="st-mono st-muted">{b.manifest.coreVersion}</td>
+                      <td className="st-num st-muted">{b.manifest.coreVersion}</td>
                       <td>{b.manifest.apps ? t('Settings and plugins') : t('Settings')}</td>
-                      <td className="r st-mono">{formatBytes(b.size)}</td>
+                      <td className="r st-num">{formatBytes(b.size)}</td>
                       <td className="r">
                         <span className="core-sys-acts">
                           <a className="st-btn small ghost" href={`/api/backups/${encodeURIComponent(b.name)}`} download title={t('Download')}>
@@ -180,7 +180,7 @@ export function Backups() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </Table>
             </div>
           )}
         </Tile>

@@ -8,7 +8,7 @@
 // (Système › IA) ; le rôle « IA » réserve une carte aux modèles.
 import { useMemo, useState } from 'react';
 import { ArrowUp, Cast, Cpu, Download, Gpu as GpuIcon, GripVertical, Pause, Play, RefreshCw, Trash2, X, Zap } from 'lucide-react';
-import { ChangeTag, Empty, Segmented, Was, confirmDialog, formatBytes, locale, t, toast, type FieldChange } from '@strata/ui';
+import { ChangeTag, Empty, Segmented, Was, confirmDialog, formatBytes, locale, t, toast, type FieldChange, Table } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { appIcon, plainName } from '../../icons';
@@ -257,7 +257,7 @@ function GpuCard({ g, role, changed, jobs, onRole }: { g: GpuView; role: Role; c
       <div className="core-gpu-body">
         <div className="core-gpu-use">
           {used.length ? (
-            <table className="core-gpu-t">
+            <Table className="core-gpu-t">
               <thead>
                 <tr>
                   <th>{t('In use by')}</th>
@@ -298,7 +298,7 @@ function GpuCard({ g, role, changed, jobs, onRole }: { g: GpuView; role: Role; c
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           ) : (
             <div className="core-gpu-empty">{off ? t('Turned off') : t('Unused')}</div>
           )}
@@ -638,7 +638,7 @@ function Queue({ data, reload, d }: { data: GpusData; reload: () => Promise<unkn
         </label>
       </div>
       <div className="core-gpq">
-        <table className="core-gpu-t core-gpq-t">
+        <Table className="core-gpu-t core-gpq-t">
           <thead>
             <tr>
               <th />
@@ -675,7 +675,7 @@ function Queue({ data, reload, d }: { data: GpusData; reload: () => Promise<unkn
               </tr>
             )}
           </tbody>
-        </table>
+        </Table>
       </div>
     </>
   );
@@ -744,7 +744,7 @@ export function GpuPage() {
         ))}
       {tab === 'queue' && data && <Queue data={data} reload={res.reload} d={d} />}
       {gpus && gpus.length > 0 && (
-        <nav className="core-bottom-tabs" aria-label="GPU">
+        <nav className="st-ltabs bottom bar" aria-label="GPU">
           {(
             [
               ['cards', t('Cards'), gpus.length],

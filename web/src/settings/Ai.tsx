@@ -6,7 +6,7 @@
 // LLM, connecteurs MCP, et ce que chaque plugin peut utiliser. Validé avec docs/maquettes/ia.html.
 import { createContext, useContext, useState } from 'react';
 import { BrainCircuit, ChevronRight, Download, Gpu as GpuIcon, Info, KeyRound, LayoutGrid, Play, Plug, Plus, Trash2, X } from 'lucide-react';
-import { Badge, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, formatBytes, locale, t, tc, toast } from '@strata/ui';
+import { Badge, Field, FieldGrid, Modal, Segmented, Switch, confirmDialog, formatBytes, locale, t, tc, toast, Table } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -265,7 +265,7 @@ function NeedTable({ plugin, need, onOpen }: { plugin: Plugin; need: Need; onOpe
     <div className="core-ai-need">
       <h3 className="core-ai-need-h">{need.name}</h3>
       <div className="core-sys-scroll">
-        <table className="core-sys-table core-ai-models">
+        <Table className="core-sys-table core-ai-models">
           <thead>
             <tr>
               <th style={{ width: '30%' }}>{t('Model')}</th>
@@ -356,7 +356,7 @@ function NeedTable({ plugin, need, onOpen }: { plugin: Plugin; need: Need; onOpe
               );
             })}
           </tbody>
-        </table>
+        </Table>
       </div>
     </div>
   );
@@ -640,7 +640,7 @@ function Services() {
       {services.length > 0 && data.apps.length > 0 && (
         <Tile icon={<LayoutGrid size={15} />} title={t('Plugins')} span={4} flush>
           <div className="core-sys-scroll core-ai-need">
-            <table className="core-sys-table core-ai-access">
+            <Table className="core-sys-table core-ai-access">
               <thead>
                 <tr>
                   <th />
@@ -675,7 +675,7 @@ function Services() {
                   );
                 })}
               </tbody>
-            </table>
+            </Table>
           </div>
         </Tile>
       )}

@@ -3,7 +3,7 @@
 // (store.ts) et enregistrés d'un coup.
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Cable, Clock, EthernetPort, Gauge, ListChecks, MonitorPlay, MonitorUp, Network as NetIcon, Pencil, RefreshCw, Trash2, Waves } from 'lucide-react';
-import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption } from '@strata/ui';
+import { Dot, Dropdown, Empty, Field, FieldGrid, Modal, NumberField, Segmented, Switch, Was, confirmDialog, t, tn, toast, type DropOption, Table } from '@strata/ui';
 import { api, movedTo } from '../../api';
 import { friendly } from '../../errors';
 import { useHardware } from './common';
@@ -217,9 +217,9 @@ function RefText({ d, c, reference }: { d: DetectedCard; c: Card; reference: boo
             <span>{t('State')}</span>
             <span>{r ? (present ? t('Locked') : t('Absent')) : '—'}</span>
             <span>{t('Since')}</span>
-            <span className="st-mono">{since(r?.since)}</span>
+            <span className="st-num">{since(r?.since)}</span>
             <span>{t('Losses of lock')}</span>
-            <span className="st-mono">{r ? t('{n} in 24 h', { n: r.losses }) : '—'}</span>
+            <span className="st-num">{r ? t('{n} in 24 h', { n: r.losses }) : '—'}</span>
           </>
         )}
         <span>{t('Outputs')}</span>
@@ -347,7 +347,7 @@ function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwC
         </Tile>
         {slipped.length > 0 && (
           <Tile icon={<MonitorUp size={15} />} title={t('Outputs')} span={2}>
-            <table className="core-ctbl dense">
+            <Table className="core-ctbl dense">
               <thead>
                 <tr>
                   <th>{t('Output')}</th>
@@ -358,16 +358,16 @@ function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwC
                 {slipped.map((o) => (
                   <tr key={`${o.card}/${o.connector}`}>
                     <td>{nameOf(o)}</td>
-                    <td className="r st-mono">{`${o.playout?.repeats ?? 0} / ${o.playout?.drops ?? 0}`}</td>
+                    <td className="r st-num">{`${o.playout?.repeats ?? 0} / ${o.playout?.drops ?? 0}`}</td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </Tile>
         )}
       </Bento>
       {cards.length > 0 && d && (
-        <nav className="core-bottom-tabs" aria-label={t('SDI cards')}>
+        <nav className="st-ltabs bottom bar" aria-label={t('SDI cards')}>
           {cards.map((c) => {
             const k = cardOf(draft, c);
             // Une carte calée sur une REF qu'elle ne voit pas : sa pastille le dit.
@@ -739,7 +739,7 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
   const count = groups.reduce((k, g) => k + g.list.length, 0);
   return (
     <Tile icon={<EthernetPort size={15} />} title={t('Interfaces')} span={4} right={<span className="st-badge">{count}</span>}>
-      <table className="core-ctbl">
+      <Table className="core-ctbl">
         <thead>
           <tr>
             <th>{t('Interface')}</th>
@@ -794,7 +794,7 @@ function InterfacesCard({ nics, cfg, ip }: { nics: Nic[]; cfg: HwConfig; ip: IpS
             )),
           ])}
         </tbody>
-      </table>
+      </Table>
       {ip?.error && <p className="core-warn">{friendly(ip.error)}</p>}
       {editing && <IpModal nic={editing} current={ip?.interfaces.find((i) => i.name === editing.name)} onClose={() => setEditing(null)} />}
     </Tile>
@@ -838,13 +838,13 @@ function PortLoadTile({ p, cap, span = 1 }: { p: Capacity['ports'][number]; cap:
       {house && house.rx != null && house.tx != null && (
         <div className="core-port-foot">
           <span className="st-muted">{house.name}</span>
-          <span className="st-mono">{t('{rx} received · {tx} sent', { rx: String(house.rx), tx: String(house.tx) })}</span>
+          <span className="st-num">{t('{rx} received · {tx} sent', { rx: String(house.rx), tx: String(house.tx) })}</span>
         </div>
       )}
       {q?.open && (
         <div className="core-port-foot" title={q.card ? t('The card gives at most {rx} receive and {tx} send queues', { rx: String(q.card.rx), tx: String(q.card.tx) }) : undefined}>
           <span className="st-muted">{t('Card queues')}</span>
-          <span className="core-port-queues st-mono">
+          <span className="core-port-queues st-num">
             <span>{t('{used}/{open} received · {left} more receivers', { used: String(q.needed.rx), open: String(q.open.rx), left: String(q.receiversLeft ?? 0) })}</span>
             <span>{t('{used}/{open} sent · {left} more senders', { used: String(q.needed.tx), open: String(q.open.tx), left: String(q.sendersLeft ?? 0) })}</span>
           </span>
@@ -859,7 +859,7 @@ function PortLoadTile({ p, cap, span = 1 }: { p: Capacity['ports'][number]; cap:
 function RoomTile({ cap, span = 2 }: { cap: Capacity; span?: number }) {
   return (
     <Tile icon={<ListChecks size={15} />} title={t('Room by format')} span={span}>
-      <table className="core-ctbl dense">
+      <Table className="core-ctbl dense">
         <thead>
           <tr>
             <th>{t('Format')}</th>
@@ -872,13 +872,13 @@ function RoomTile({ cap, span = 2 }: { cap: Capacity; span?: number }) {
           {cap.formats.map((f) => (
             <tr key={f.name}>
               <td>{f.name}</td>
-              <td className="st-mono st-muted">{rate(f.mbps)}</td>
-              <td className="r st-mono">{f.rx ?? '—'}</td>
-              <td className="r st-mono">{f.tx ?? '—'}</td>
+              <td className="st-num st-muted">{rate(f.mbps)}</td>
+              <td className="r st-num">{f.rx ?? '—'}</td>
+              <td className="r st-num">{f.tx ?? '—'}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </Tile>
   );
 }

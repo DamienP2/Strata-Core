@@ -633,7 +633,7 @@ export function StreamsPage({ only }: { only?: 'sources' | 'destinations' } = {}
           </Bands>
         ))}
 
-      <nav className="core-bottom-tabs" aria-label={t('Type')}>
+      <nav className="st-ltabs bottom bar" aria-label={t('Type')}>
         {([['all', t('All')], ...(out ? DST_TABS : SRC_TABS)] as [View, string][]).map(([k, label]) => (
           <button key={k} type="button" className={view === k ? 'on' : undefined} aria-pressed={view === k} onClick={() => (out ? setOutType(k) : setInType(k))}>
             {label}

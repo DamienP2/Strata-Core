@@ -3,7 +3,7 @@
 // chaque programme, processus par processus. Relu toutes les 2 s.
 import { Fragment, useState, type ReactElement, type ReactNode } from 'react';
 import { Activity, ChevronDown, ChevronRight, Cpu, Database, Gpu as GpuIcon, MemoryStick, Network } from 'lucide-react';
-import { formatBytes, locale, t } from '@strata/ui';
+import { formatBytes, locale, t, Table } from '@strata/ui';
 import { usePoll } from '../../poll';
 import { plainName } from '../../icons';
 import type { Gpu } from '../hardware/Gpu';
@@ -64,7 +64,8 @@ interface Res {
 }
 
 /** Série 1 et 2 de la palette catégorielle (sombre). */
-const SERIES = ['#338ced', '#e76624'];
+/** Reçu, envoyé : des courbes neutres (la couleur ne dit qu'un état). */
+const SERIES = ['var(--text-2)', 'var(--line-input)'];
 const ACCENT = 'var(--accent)';
 
 /** Un nombre à `d` décimales au plus (`fixed` : exactement), dans la langue de l'interface (3,8). */
@@ -281,7 +282,7 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
       />
       {middle}
       <Tile icon={<Activity size={15} />} title={t('Usage')} span={4}>
-        <table className="core-table core-ov-use">
+        <Table className="core-table core-ov-use">
           <thead>
             <tr>
               <th>{t('Program')}</th>
@@ -307,35 +308,35 @@ export function ResourcesPage({ middle = [] }: { middle?: ReactElement[] }) {
                     <td className="num">
                       <span className="core-use">
                         <Meter mini value={(u.cores / machine.cores) * 100} warn={101} bad={101} />
-                        <span className="st-mono">{cores(u.cores)}</span>
+                        <span className="st-num">{cores(u.cores)}</span>
                       </span>
                     </td>
                     <td className="num">
                       <span className="core-use">
                         <Meter mini value={now.memTotal ? (u.memory / now.memTotal) * 100 : 0} warn={101} bad={101} />
-                        <span className="st-mono">{formatBytes(u.memory)}</span>
+                        <span className="st-num">{formatBytes(u.memory)}</span>
                       </span>
                     </td>
-                    <td className="num st-mono">{gpuText(u.gpu)}</td>
-                    <td className="num st-mono">{codecText(u.gpu)}</td>
-                    <td className="num st-mono">{io(u.read, u.write)}</td>
+                    <td className="num st-num">{gpuText(u.gpu)}</td>
+                    <td className="num st-num">{codecText(u.gpu)}</td>
+                    <td className="num st-num">{io(u.read, u.write)}</td>
                   </tr>
                   {on &&
                     u.procs.map((p) => (
                       <tr key={`${p.task}${p.name}`} className="core-ov-proc">
                         <td>{!p.task && p.count > 1 ? `${p.name} × ${p.count}` : p.name}</td>
-                        <td className="num st-mono">{cores(p.cores)}</td>
-                        <td className="num st-mono">{formatBytes(p.memory)}</td>
-                        <td className="num st-mono">{gpuText(p.gpu)}</td>
-                        <td className="num st-mono">{codecText(p.gpu)}</td>
-                        <td className="num st-mono">{io(p.read, p.write)}</td>
+                        <td className="num st-num">{cores(p.cores)}</td>
+                        <td className="num st-num">{formatBytes(p.memory)}</td>
+                        <td className="num st-num">{gpuText(p.gpu)}</td>
+                        <td className="num st-num">{codecText(p.gpu)}</td>
+                        <td className="num st-num">{io(p.read, p.write)}</td>
                       </tr>
                     ))}
                 </Fragment>
               );
             })}
           </tbody>
-        </table>
+        </Table>
       </Tile>
     </Bento>
   );

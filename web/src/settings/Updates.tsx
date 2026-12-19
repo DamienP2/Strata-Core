@@ -4,7 +4,7 @@
 // `/api/updates`).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CircleArrowUp, CloudDownload, Copy, Cpu, Download, FileArchive, KeyRound, Package, RefreshCw, RotateCw, ScrollText, Upload } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast } from '@strata/ui';
+import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast, Table } from '@strata/ui';
 import { api, expectRestart, upload } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -413,7 +413,7 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
             <Empty text={t('No app installed')} />
           ) : (
             <div className="core-sys-scroll">
-              <table className="core-sys-table">
+              <Table className="core-sys-table">
                 <thead>
                   <tr>
                     <th style={{ width: 260 }}>{t('Plugin')}</th>
@@ -476,7 +476,7 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
                     );
                   })}
                 </tbody>
-              </table>
+              </Table>
             </div>
           )}
         </Tile>
@@ -638,7 +638,7 @@ function SystemTile() {
   return (
     <Tile icon={<Cpu size={15} />} title={t('System')} span={4} right={action}>
       <div className="core-sys-scroll">
-        <table className="core-sys-table">
+        <Table className="core-sys-table">
           <tbody>
             {rows.map((r) => (
               <tr key={r.name}>
@@ -658,7 +658,7 @@ function SystemTile() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
       <div className="core-sys-rows">
         <Row label={t('Automatic slot')} changed={d.dirty && info?.schedule ? { old: slotText(info.schedule), revert: d.discard } : undefined}>

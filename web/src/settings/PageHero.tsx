@@ -1,8 +1,9 @@
-// L'en-tête d'une page des réglages, celui des plugins : la tuile de l'icône, le titre, les actions à
-// droite, puis les onglets soulignés sur leur bande. Sans sous-titre : le titre suffit.
-// Une entrée du menu à onglets (Réseau, Alertes, Personnes, Serveur) donne les siens par `HeroTabs` :
-// la page les affiche sous son en-tête sans avoir à les connaître.
+// L'en-tête d'une page des réglages (et des plugins) : le PageHead de @strata/ui (C), le titre et les
+// onglets sur la même ligne, les chiffres puis les actions à droite. Pas d'icône : le menu la montre.
+// Une entrée du menu à onglets (Personnes, Serveur) donne les siens par `HeroTabs` : la page les
+// affiche sans avoir à les connaître.
 import { createContext, useContext, type ReactNode } from 'react';
+import { PageHead, type PageFig } from '@strata/ui';
 
 export interface HeroTab {
   id: string;
@@ -16,16 +17,22 @@ export interface HeroTab {
 /** Les onglets d'une entrée du menu, donnés à la page qu'elle affiche. */
 export const HeroTabs = createContext<{ tabs: HeroTab[]; value: string; onTab: (id: string) => void; label?: string } | null>(null);
 
-export function PageHero({ icon, app, off, title, side, sub, actions, tabs, value, onTab, tabsLabel }: {
-  /** L'icône de la page (celle du menu), ou le logo d'un plugin (`app`). */
-  icon: ReactNode;
+export function PageHero({ title, crumb, side, sub, actions, narrow, figs, tabs, value, onTab, tabsLabel }: {
+  /** Gardés pour les appels existants : l'en-tête n'a plus d'icône. */
+  icon?: ReactNode;
   app?: boolean;
   off?: boolean;
   title: ReactNode;
-  /** Juste à droite du titre (l'activation d'un plugin). */
+  /** La section du menu, avant le titre. */
+  crumb?: ReactNode;
+  /** Juste à droite du titre (l'activation d'un plugin, un état). */
   side?: ReactNode;
+  /** Un fait court (une version), gris, avant les actions. */
   sub?: ReactNode;
   actions?: ReactNode;
+  /** Sur téléphone, à la place des boutons marqués `wide`. */
+  narrow?: ReactNode;
+  figs?: PageFig[];
   tabs?: HeroTab[];
   value?: string;
   onTab?: (id: string) => void;
@@ -39,34 +46,8 @@ export function PageHero({ icon, app, off, title, side, sub, actions, tabs, valu
     tabsLabel = group.label;
   }
   return (
-    <>
-      <div className="core-apphead">
-        <span className={`core-app-icon big${app ? '' : ' page'}${off ? ' off' : ''}`}>{icon}</span>
-        <div>
-          {side ? (
-            <div className="core-apphead-title">
-              <h1>{title}</h1>
-              {side}
-            </div>
-          ) : (
-            <h1>{title}</h1>
-          )}
-          {sub && <p className="st-muted st-mono">{sub}</p>}
-        </div>
-        <div className="st-spacer" />
-        {actions}
-      </div>
-      {tabs && (
-        <div className="core-ptabs" role="tablist" aria-label={tabsLabel}>
-          {tabs.map((x) => (
-            <button key={x.id || '-'} type="button" role="tab" aria-selected={value === x.id} className={value === x.id ? 'on' : ''} onClick={() => onTab?.(x.id)}>
-              {x.label}
-              {x.count !== undefined && <small>{x.count}</small>}
-              {!!x.pending && <span className="st-pending">{x.pending}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-    </>
+    <PageHead title={title} crumb={crumb} side={side} sub={sub} figs={figs} tabs={tabs} value={value} onTab={onTab} tabsLabel={tabsLabel} narrow={narrow}>
+      {actions}
+    </PageHead>
   );
 }

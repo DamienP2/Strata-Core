@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { ArrowRight, ArrowUpRight, Cloud, Download, LayoutGrid, Loader2, RefreshCw, RotateCw, ScrollText, Search, Server, Settings2, Trash2, X } from 'lucide-react';
-import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast } from '@strata/ui';
+import { Badge, Card, Dot, Empty, Field, FieldGrid, Modal, Switch, formatDuration, formatTime, openAppTab, openContextMenu, t, tc, tn, toast, Status } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { Bento, Tile } from './Bento';
 import { useRevs } from '../resource';
@@ -164,12 +164,12 @@ function serviceText(a: AppInfo): string {
 /** Ce que fait son service, en une pastille. */
 function ServiceBadge({ a }: { a: AppInfo }) {
   const tone = serviceTone(a);
-  return <Badge tone={tone ?? undefined}>{serviceText(a)}</Badge>;
+  return <Status tone={tone ?? undefined}>{serviceText(a)}</Status>;
 }
 
 function StateBadge({ a }: { a: AppInfo }) {
-  if (!a.compatible) return <Badge tone="warn">{t('Needs the Core {range}', { range: a.requires })}</Badge>;
-  return a.active ? <Badge tone="ok">{t('Active')}</Badge> : <Badge>{t('Inactive')}</Badge>;
+  if (!a.compatible) return <Status tone="warn">{t('Needs the Core {range}', { range: a.requires })}</Status>;
+  return a.active ? <Status tone="ok">{t('Active')}</Status> : <Status>{t('Inactive')}</Status>;
 }
 
 /** Les mises à jour d'applis qui attendent (dernière recherche) ; tenu à jour par la Bibliothèque. */

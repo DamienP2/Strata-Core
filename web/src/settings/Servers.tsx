@@ -3,7 +3,7 @@
 // serveur, s'en détacher. Un serveur seul peut se rattacher à un maître.
 import { useEffect, useState, type ReactNode } from 'react';
 import { ExternalLink, Link2, Plus, Server as ServerIcon, Unlink } from 'lucide-react';
-import { Empty, Field, Modal, confirmDialog, t, timeAgo, toast } from '@strata/ui';
+import { Empty, Field, Modal, confirmDialog, t, timeAgo, toast, Table } from '@strata/ui';
 import { api } from '../api';
 import { friendly, pollError } from '../errors';
 import { useJsonState, useMounted, useRepeat } from '../poll';
@@ -123,7 +123,7 @@ function HereCard({ here, role, span, plugins }: { here: Here | null; role: stri
           <span className="st-mono">{url || '—'}</span>
         </Row>
         <Row label={t('Version')}>
-          <span className="st-mono">{here?.version ?? '—'}</span>
+          <span className="st-num">{here?.version ?? '—'}</span>
         </Row>
         {plugins && <Row label={t('Plugins')}>{here?.apps.installed ?? '—'}</Row>}
       </div>
@@ -220,7 +220,7 @@ export function Servers() {
             <Empty text={t('No other server yet')} />
           ) : (
             <div className="core-sys-scroll">
-              <table className="core-sys-table">
+              <Table className="core-sys-table">
                 <thead>
                   <tr>
                     <th>{t('Name')}</th>
@@ -237,7 +237,7 @@ export function Servers() {
                     <tr key={m.id}>
                       <td>
                         {m.name}
-                        {m.version && <span className="sub st-mono">{m.version}</span>}
+                        {m.version && <span className="sub st-num">{m.version}</span>}
                       </td>
                       <td>
                         <a className="core-sys-url" href={m.url} target="_blank" rel="noreferrer">
@@ -262,7 +262,7 @@ export function Servers() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </Table>
             </div>
           )}
         </Tile>

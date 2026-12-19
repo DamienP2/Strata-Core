@@ -2,7 +2,7 @@
 // prend une source du Core, `/api/apps/<id>/inputs`), ses sorties dessous (`[outputs]`, voir
 // AppOutputs). En lecture : la source de chaque entrée se choisit dans Flux › Gestion des flux ›
 // Sorties (onglet Plugins), où mène son lien.
-import { Empty, t } from '@strata/ui';
+import { Empty, t, Table } from '@strata/ui';
 import { plainName } from '../icons';
 import { useResource } from '../resource';
 import { OutputsTab } from './AppOutputs';
@@ -49,7 +49,7 @@ function InputsCard({ app }: { app: AppInfo }) {
   return (
     <section className="st-card">
       {v.inputs.length ? (
-        <table className="core-ao-table">
+        <Table className="core-ao-table">
           <thead>
             <tr>
               <th>{t('Input')}</th>
@@ -61,7 +61,7 @@ function InputsCard({ app }: { app: AppInfo }) {
               <InputRow key={i.id} app={app} i={i} />
             ))}
           </tbody>
-        </table>
+        </Table>
       ) : (
         <Empty text={v.answers ? t('No input') : t('{app} does not answer', { app: plainName(app.name) })} />
       )}

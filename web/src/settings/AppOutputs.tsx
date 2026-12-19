@@ -2,7 +2,7 @@
 // les sorties qu'il alimente, en lecture : un canal se choisit comme source d'une sortie dans Flux ›
 // Gestion des flux › Sorties (`/api/apps/<id>/outputs`), où mène le lien de chaque sortie. Un plugin
 // sans canaux déclarés : une seule ligne, ses sorties.
-import { Empty, t } from '@strata/ui';
+import { Empty, t, Table } from '@strata/ui';
 import { plainName } from '../icons';
 import { useResource } from '../resource';
 import { KIND_LABEL, kindOrder } from './hardware/Dest';
@@ -59,7 +59,7 @@ export function OutputsTab({ app }: { app: AppInfo }) {
   return (
     <section className="st-card">
       {rows.length ? (
-        <table className="core-ao-table">
+        <Table className="core-ao-table">
           <thead>
             <tr>
               <th>{t('Channel')}</th>
@@ -84,7 +84,7 @@ export function OutputsTab({ app }: { app: AppInfo }) {
               );
             })}
           </tbody>
-        </table>
+        </Table>
       ) : (
         <Empty text={v.answers ? t('No channel') : t('{app} does not answer', { app: plainName(app.name) })} />
       )}

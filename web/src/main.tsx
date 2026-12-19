@@ -6,7 +6,7 @@ import { Bell, CircleHelp, CloudDownload, LoaderCircle, Moon, RotateCw, Settings
 import '@strata/ui/styles.css';
 import './core.css';
 import {
-  Cockpit, ContextMenuHost, DialogHost, Launcher, Login, ServerClock, Toasts, TopBar, UserMenu,
+  Cockpit, ContextMenuHost, DialogHost, Launcher, Login, NavToggle, ServerClock, Toasts, TopBar, UserMenu,
   addTranslations, installEscape, installTooltips, instanceKey, nameTab, openAppTab, setLang, setTheme, setTimezone, t, toast, useLang, useTheme,
   type CockpitData, type CockpitInstance, type Lang, type ThemePref,
 } from '@strata/ui';
@@ -467,7 +467,12 @@ function App() {
     <div className="st-app">
       <TopBar
         module="Core"
-        start={<Launcher data={data ?? empty} onOpen={open} onCockpit={() => navigate('/')} />}
+        start={
+          <>
+            <NavToggle />
+            <Launcher data={data ?? empty} onOpen={open} onCockpit={() => navigate('/')} />
+          </>
+        }
         end={
           <>
             {user.admin && <PendingButtons apps={Object.fromEntries((data?.apps ?? []).map((a) => [a.id, a.name]))} />}
@@ -475,7 +480,7 @@ function App() {
             <ServerClock name={auth.serverName} now={serverNow} tz={auth.timezone} title={t('Server time')} />
             <button
               type="button"
-              className="st-help"
+              className="st-help core-hide-sm"
               title={t('Theme')}
               onClick={() => {
                 const next = dark ? 'light' : 'dark';
@@ -486,7 +491,7 @@ function App() {
               {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
             <Presence path={path} apps={Object.fromEntries((data?.apps ?? []).map((a) => [a.id, a.name]))} />
-            <button type="button" className="st-help" title={t('Help')}>
+            <button type="button" className="st-help core-hide-sm" title={t('Help')}>
               <CircleHelp size={17} />
             </button>
             {user.admin && (

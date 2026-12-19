@@ -36,11 +36,11 @@ export function PendingButtons({ apps }: { apps?: Record<string, string> }) {
     <>
       {n > 0 && (
         <span className="core-save">
-          <button type="button" className="st-btn" onClick={() => void discard()}>
-            <RotateCcw size={14} /> {t('Cancel')}
+          <button type="button" className="st-btn" aria-label={t('Cancel')} onClick={() => void discard()}>
+            <RotateCcw size={14} /> <span className="core-save-l">{t('Cancel')}</span>
           </button>
-          <button type="button" className="st-btn core-save-go" onClick={() => setOpen(true)}>
-            <Save size={14} /> {t('Save')} ({n})
+          <button type="button" className="st-btn save" onClick={() => setOpen(true)}>
+            <Save size={14} /> <span className="core-save-l">{t('Save')}</span> ({n})
           </button>
         </span>
       )}
@@ -129,9 +129,14 @@ function Recap({ apps, onClose }: { apps?: Record<string, string>; onClose: () =
       onClose={() => !busy && onClose()}
       onSubmit={() => !busy && checks && void save()}
       footer={
-        <button type="submit" className="st-btn primary" disabled={busy || !n || !checks}>
-          <Save size={14} /> {tn(n, 'Save {n} change', 'Save {n} changes')}
-        </button>
+        <>
+          <button type="button" className="st-btn" disabled={busy} onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn save" disabled={busy || !n || !checks}>
+            <Save size={14} /> {tn(n, 'Save {n} change', 'Save {n} changes')}
+          </button>
+        </>
       }
     >
       <div className="core-recap">

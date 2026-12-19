@@ -51,6 +51,7 @@ export function FlowHead({ kind, tab, counts, children }: { kind: FlowKind; tab?
   return (
     <PageHero
       icon={<Icon size={26} />}
+      crumb={t('Flows')}
       title={kind === 'mire' ? t('Test patterns') : flowLabel(kind)}
       actions={children}
       tabs={tabs.length && tab ? tabs.map((x) => ({ id: x.id, label: x.label(), count: counts?.[x.id], pending: at(`/reglages/flux/${kind}/${x.id}`) })) : undefined}

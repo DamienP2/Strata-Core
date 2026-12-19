@@ -153,7 +153,7 @@ function License({ f, onList }: { f: Feature; onList: (l: Feature[]) => void }) 
       {l.present && (
         <div className="core-sys-rows">
           <Row label={t('Key file')}>
-            <span className="st-mono">{formatBytes(l.bytes ?? 0)}</span>
+            <span className="st-num">{formatBytes(l.bytes ?? 0)}</span>
           </Row>
           <Row label="SHA-256" title={sha}>
             <span className="st-mono">{sha.length > 16 ? `${sha.slice(0, 8)}…${sha.slice(-4)}` : sha}</span>

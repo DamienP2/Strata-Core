@@ -11,7 +11,7 @@
 // par les révisions (`rooms`, `apps`, `servers`, `mos`).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Circle, Clapperboard, Laptop, Layers, Play, Plus, Radio, Trash2, X } from 'lucide-react';
-import { ChangeTag, Empty, Modal, Was, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
+import { ChangeTag, Empty, Modal, Was, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry, Table, Button, IconButton } from '@strata/ui';
 import { useRevs } from '../resource';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -282,15 +282,22 @@ export function RoomsPage() {
   };
 
   const head = (
-    <>
-      <div className="core-apphead">
-        <span className="core-app-icon big page">
-          <Clapperboard size={26} />
-        </span>
-        <div>
-          <h1>{t('Control rooms')}</h1>
+    <div className="st-head">
+      <div className="st-head-t">
+        <h1>{t('Control rooms')}</h1>
+      </div>
+      {list.length > 0 && (
+        <div className="st-ltabs top" role="tablist" aria-label={t('Control rooms')}>
+          {list.map((r) => (
+            <button key={r.id} type="button" role="tab" aria-selected={r === cur} className={r === cur ? 'on' : ''} onClick={() => setSel(r.id)}>
+              {(r === cur && draft !== null ? draft : r.name) || '—'}
+              {!!roomChanges(r) && <span className="st-pending">{roomChanges(r)}</span>}
+            </button>
+          ))}
         </div>
-        <div className="st-spacer" />
+      )}
+      <div className="st-head-fill" />
+      <div className="st-head-acts">
         {cur && (
           <div className="core-rg-act">
             <input
@@ -318,24 +325,17 @@ export function RoomsPage() {
                 }}
               />
             )}
-            <button type="button" className="st-icon-btn" title={t('Delete')} aria-label={t('Delete')} onClick={() => void remove()}>
-              <Trash2 size={15} />
-            </button>
+            <IconButton tip={t('Delete')} icon={<Trash2 size={14} />} className="danger" onClick={() => void remove()} />
           </div>
         )}
+        <Button variant="primary" className="wide" icon={<Plus size={14} />} onClick={() => setCreating({ name: nextName(), items: [], seats: [] })}>
+          {t('New control room')}
+        </Button>
+        <span className="narrow">
+          <IconButton tip={t('New control room')} primary size="md" icon={<Plus size={16} />} onClick={() => setCreating({ name: nextName(), items: [], seats: [] })} />
+        </span>
       </div>
-      <div className="core-ptabs" role="tablist" aria-label={t('Control rooms')}>
-        {list.map((r) => (
-          <button key={r.id} type="button" role="tab" aria-selected={r === cur} className={r === cur ? 'on' : ''} onClick={() => setSel(r.id)}>
-            {(r === cur && draft !== null ? draft : r.name) || '—'}
-            {!!roomChanges(r) && <span className="st-pending">{roomChanges(r)}</span>}
-          </button>
-        ))}
-        <button type="button" className="core-rg-add" title={t('New control room')} aria-label={t('New control room')} onClick={() => setCreating({ name: nextName(), items: [], seats: [] })}>
-          <Plus size={15} />
-        </button>
-      </div>
-    </>
+    </div>
   );
 
   const modal = creating && (
@@ -477,7 +477,7 @@ export function RoomsPage() {
   const stations = (
     <section className="st-card">
       <div className="core-rg-scroll">
-        <table className="core-rg-table core-rg-seats">
+        <Table className="core-rg-table core-rg-seats">
           <thead>
             <tr>
               <th>{t('Station')}</th>
@@ -537,7 +537,7 @@ export function RoomsPage() {
               </tr>
             )}
           </tbody>
-        </table>
+        </Table>
       </div>
       <div className="core-rg-foot">
         <button type="button" className="st-btn small ghost" onClick={pickStation}>

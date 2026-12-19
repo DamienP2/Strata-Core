@@ -3,9 +3,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { appIcon, plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CloudDownload, Download, FileKey, Globe, LayoutDashboard, Lock, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
-import {
-  Field, Segmented, Was, confirmDialog, formatDate, formatDuration, formatTime, t, tc, tn, toast,
-} from '@strata/ui';
+import { Field, Segmented, Was, confirmDialog, formatDate, formatDuration, formatTime, t, tc, tn, toast, Table } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { api, expectRestart } from '../api';
 import { usePending } from '../changes/store';
@@ -137,7 +135,7 @@ function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { a
         {t('Cannot check')}
       </span>
     ) : x.newer && x.latest ? (
-      <span className="core-maj-to st-mono">
+      <span className="core-maj-to st-num">
         <ArrowRight size={12} className="st-muted" />
         {x.latest}
       </span>
@@ -165,7 +163,7 @@ function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { a
         {logo}
         <span className="core-maj-n">{name}</span>
       </span>
-      <span className="core-maj-ver st-mono st-muted">{version}</span>
+      <span className="core-maj-ver st-num st-muted">{version}</span>
       <span>{st}</span>
       <span className="core-maj-act">{act}</span>
     </div>
@@ -413,7 +411,7 @@ export function Addresses() {
         <DnsCheck dnsName={info.dnsName} span={2} />
         <Tile icon={<Link size={15} />} title={t('Addresses')} span={4}>
           <div className="core-sys-scroll">
-            <table className="core-sys-table">
+            <Table className="core-sys-table">
               <thead>
                 <tr>
                   <th style={{ width: 260 }}>{t('Page')}</th>
@@ -451,7 +449,7 @@ export function Addresses() {
                   );
                 })}
               </tbody>
-            </table>
+            </Table>
           </div>
         </Tile>
       </Bento>

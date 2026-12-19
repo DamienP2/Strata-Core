@@ -92,19 +92,15 @@ interface Person {
   pages: Spot[];
 }
 
-const COLORS = ['#6d74f5', '#d9822b', '#2f9e7a', '#c04f8a', '#3b8fd9', '#9a6ad6', '#c9a227', '#d8574a'];
-
-/** La couleur d'une personne (toujours la même). */
-export function personColor(id: string): string {
-  let h = 0;
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return COLORS[h % COLORS.length];
+/** Le fond du rond d'une personne : neutre (une couleur ne sert qu'à dire un état). */
+export function personColor(_id: string): string {
+  return 'var(--surface-3)';
 }
 
 /** Le rond d'une personne : son initiale sur sa couleur. */
 export function Avatar({ id, name, size, children }: { id: string; name: string; size?: number; children?: React.ReactNode }) {
   return (
-    <span className="core-av" style={{ background: id ? personColor(id) : 'var(--panel-3)', width: size, height: size }}>
+    <span className="core-av" style={{ background: id ? personColor(id) : 'var(--surface-3)', width: size, height: size }}>
       {(name.trim()[0] ?? '?').toUpperCase()}
       {children}
     </span>

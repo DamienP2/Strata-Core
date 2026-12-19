@@ -499,12 +499,14 @@ function Still({ g, overlays, sel, setSel, onChange, children }: { g: Generator;
 
 const SAMPLE: Record<Overlay['kind'], string> = { text: '', timecode: '00:00:00:00', clock: '00:00:00' };
 let measurer: CanvasRenderingContext2D | null = null;
-/** La largeur d'un texte (px) dans la police que le Core utilise, pour la boîte de l'aperçu. */
+/** La largeur d'un texte (px) dans la police du générateur, pour la boîte de l'aperçu. Le timecode et
+ *  l'heure sont en JetBrains Mono (chasse fixe : 0,6 em par signe), dessinée par le serveur. */
 function textWidth(o: Overlay, px: number): number {
+  if (o.kind !== 'text') return SAMPLE[o.kind].length * px * 0.6;
   measurer ??= document.createElement('canvas').getContext('2d');
   if (!measurer) return px * 6;
-  measurer.font = o.kind === 'text' ? `600 ${px}px Inter, system-ui, sans-serif` : `700 ${px}px "JetBrains Mono", monospace`;
-  return measurer.measureText(o.kind === 'text' ? o.text || ' ' : SAMPLE[o.kind]).width;
+  measurer.font = `600 ${px}px Inter, system-ui, sans-serif`;
+  return measurer.measureText(o.text || ' ').width;
 }
 
 /** Les incrustations sur l'aperçu : on les déplace en les tirant, on les agrandit par leur coin. */

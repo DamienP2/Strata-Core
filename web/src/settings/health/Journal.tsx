@@ -6,7 +6,7 @@
 // Purger (administrateurs, confirmé) et Exporter dans l'en-tête.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, Download, Info, Pause, Play, ScrollText, Search, Trash2, TriangleAlert, X } from 'lucide-react';
-import { Badge, Dot, Dropdown, Segmented, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption } from '@strata/ui';
+import { Badge, Dot, Dropdown, Segmented, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { plainName } from '../../icons';
@@ -364,7 +364,7 @@ function Live({ names }: { names: Record<string, string> }) {
         )}
       </div>
       <div className="mon-jwrap">
-        <table className="mon-jr">
+        <Table flat className="mon-jr">
           <thead>
             <tr>
               <th>{t('Time')}</th>
@@ -388,7 +388,7 @@ function Live({ names }: { names: Record<string, string> }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
         {lines.length === 0 && <div className="mon-none mon-pad">{t('No line')}</div>}
         {more && (
           <div className="mon-pad">
@@ -511,7 +511,7 @@ function Actions({ names, who, setWho, q, setQ }: { names: Record<string, string
         </label>
       </div>
       <div className="mon-jwrap">
-        <table className="mon-jr">
+        <Table flat className="mon-jr">
           <thead>
             <tr>
               <th>{t('Time')}</th>
@@ -552,7 +552,7 @@ function Actions({ names, who, setWho, q, setQ }: { names: Record<string, string
               );
             })}
           </tbody>
-        </table>
+        </Table>
         {res.data && all.length === 0 && <div className="mon-none mon-pad">{t('No action')}</div>}
         {more && (
           <div className="mon-pad">
@@ -615,7 +615,7 @@ function Alerts({ names, items }: { names: Record<string, string>; items: AlertI
         />
       </div>
       <div className="mon-jwrap">
-        <table className="mon-jr">
+        <Table flat className="mon-jr">
           <thead>
             <tr>
               <th />
@@ -644,7 +644,7 @@ function Alerts({ names, items }: { names: Record<string, string>; items: AlertI
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
         {items && list.length === 0 && <div className="mon-none mon-pad">{t('Nothing to report')}</div>}
       </div>
     </>

@@ -5,7 +5,7 @@
 // Le contrat : docs/APPLIS.md (« Le contrôle et l'API »).
 import { useState, type ReactNode } from 'react';
 import { Activity, Cable, Code, Copy, Download, Globe, KeyRound, Keyboard, Lightbulb, Piano, RefreshCw, RotateCw, Settings as Cog, SlidersHorizontal, Usb, Wifi } from 'lucide-react';
-import { Dropdown, Modal, Segmented, Switch, confirmDialog, t, tc, toast } from '@strata/ui';
+import { Dropdown, Modal, Segmented, Switch, confirmDialog, t, tc, toast, Table, Status } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
@@ -166,7 +166,7 @@ const fullKey = (id: string) => api<{ key: string }>('GET', `/api/control/${id}/
 
 function BottomTabs({ items, value, onChange, label }: { items: { id: string; label: string; n?: number }[]; value: string; onChange: (v: string) => void; label: string }) {
   return (
-    <nav className="core-bottom-tabs" aria-label={label}>
+    <nav className="st-ltabs bottom bar" aria-label={label}>
       {items.map((x) => (
         <button key={x.id} type="button" className={value === x.id ? 'on' : undefined} aria-pressed={value === x.id} onClick={() => onChange(x.id)}>
           {x.label}
@@ -178,12 +178,7 @@ function BottomTabs({ items, value, onChange, label }: { items: { id: string; la
 }
 
 function State({ dot, text }: { dot: '' | 'ok' | 'bad'; text: string }) {
-  return (
-    <span className="ctl-state">
-      <span className={`st-dot ${dot}`} />
-      {text}
-    </span>
-  );
+  return <Status tone={dot || 'off'}>{text}</Status>;
 }
 
 const PROTO_ICON: Record<string, ReactNode> = { http: <Globe size={15} />, ws: <Activity size={15} />, osc: <Wifi size={15} />, tcp: <Cable size={15} />, tsl: <Lightbulb size={15} /> };
@@ -381,7 +376,7 @@ export function ControlTab({ app, view, apply, reload, embedded }: { app: AppInf
         </div>
       )}
       <div className="acc-wrap ctl-fill">
-        <table className="acc-tbl ctl-tbl">
+        <Table className="acc-tbl ctl-tbl">
           <thead>
             <tr>
               <th>{t('Interface')}</th>
@@ -430,7 +425,7 @@ export function ControlTab({ app, view, apply, reload, embedded }: { app: AppInf
                   )),
               ])}
           </tbody>
-        </table>
+        </Table>
       </div>
       {!embedded && <BottomTabs
         label={t('Control')}
@@ -613,7 +608,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
         </div>
         {list.length > 0 && (
           <div className="acc-wrap">
-            <table className="acc-tbl ctl-tbl">
+            <Table className="acc-tbl ctl-tbl">
               <thead>
                 <tr>
                   <th>{t('Protocol')}</th>
@@ -663,7 +658,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
                   );
                 })}
               </tbody>
-            </table>
+            </Table>
           </div>
         )}
         <ButtonsCard app={app} view={view} base={base} />
@@ -678,7 +673,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
       k === 'http' ? `HTTP · ${webPort(app.url)}` : k === 'osc' ? `OSC · UDP ${view.protocols.osc?.port ?? ''}` : `TCP · ${view.protocols.tcp?.port ?? ''}`;
     cmds = (
       <div className="acc-wrap ctl-fill">
-        <table className="acc-tbl ctl-tbl">
+        <Table className="acc-tbl ctl-tbl">
           <thead>
             <tr>
               <th>{t('Command')}</th>
@@ -718,7 +713,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
                 }),
             ])}
           </tbody>
-        </table>
+        </Table>
       </div>
     );
   }
@@ -726,7 +721,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
   if (!stacked || vars.length) {
     varsT = (
       <div className="acc-wrap ctl-fill">
-        <table className="acc-tbl ctl-tbl">
+        <Table className="acc-tbl ctl-tbl">
           <thead>
             <tr>
               <th>{t('Variable')}</th>
@@ -755,7 +750,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
               );
             })}
           </tbody>
-        </table>
+        </Table>
       </div>
     );
   }
@@ -898,7 +893,7 @@ function CommandModal({ view, c, base, onClose }: { view: ControlView; c: Comman
         {c.description && <p className="st-muted ctl-desc">{c.description}</p>}
         {params.length > 0 && (
           <div className="acc-wrap">
-            <table className="acc-tbl ctl-tbl ctl-ptbl">
+            <Table className="acc-tbl ctl-tbl ctl-ptbl">
               <thead>
                 <tr>
                   <th>{t('Parameter')}</th>
@@ -915,7 +910,7 @@ function CommandModal({ view, c, base, onClose }: { view: ControlView; c: Comman
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           </div>
         )}
         {examples.map(([label, text]) => (

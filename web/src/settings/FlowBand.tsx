@@ -7,7 +7,7 @@
 // (`SourceSw`).
 import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Pencil, Trash2, Undo2 } from 'lucide-react';
-import { ChangeTag, Dot, Modal, confirmDialog, t } from '@strata/ui';
+import { ChangeTag, Dot, Modal, confirmDialog, t, Table } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
 import { LivePreview } from './live';
 import { usePendingStore } from '../changes/store';
@@ -216,7 +216,7 @@ export function BandModal({ name, tone, state, sw, media, below, children, onClo
  * adresses. */
 export function EssenceTable({ heads, rows }: { heads: string[]; rows: { key: string; name: ReactNode; what?: ReactNode; cells: { tone?: Tone; text: ReactNode; note?: ReactNode }[] }[] }) {
   return (
-    <table className="core-fm-t">
+    <Table className="core-fm-t">
       <thead>
         <tr>
           <th>{t('Essence')}</th>
@@ -244,7 +244,7 @@ export function EssenceTable({ heads, rows }: { heads: string[]; rows: { key: st
           </tr>
         ))}
       </tbody>
-    </table>
+    </Table>
   );
 }
 

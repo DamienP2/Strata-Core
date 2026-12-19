@@ -3,7 +3,7 @@
 // élément, appliquée ou non), les capacités du serveur et les tests passés.
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Cast, Cpu, EthernetPort, Gauge, Globe, HardDrive, MemoryStick, MonitorPlay, Play, Radio, Square } from 'lucide-react';
-import { Dot, Segmented, Switch, confirmDialog, formatDateTime, t, tc, toast } from '@strata/ui';
+import { Dot, Segmented, Switch, confirmDialog, formatDateTime, t, tc, toast, Table } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -198,7 +198,7 @@ export function TestsPage() {
         })}
       </div>
       <div className="ts-wrap">
-        <table className="ts-t">
+        <Table className="ts-t">
           <thead>
             <tr>
               <th>{t('Element')}</th>
@@ -253,7 +253,7 @@ export function TestsPage() {
               })}
             </tr>
           </tbody>
-        </table>
+        </Table>
       </div>
     </>
   );
@@ -290,7 +290,7 @@ export function TestsPage() {
         ))}
       </div>
       <div className="ts-wrap">
-        <table className="ts-t">
+        <Table className="ts-t">
           <thead>
             <tr>
               <th>{t('Cost of one unit')}</th>
@@ -317,7 +317,7 @@ export function TestsPage() {
               ),
             )}
           </tbody>
-        </table>
+        </Table>
       </div>
     </>
   );
@@ -329,7 +329,7 @@ export function TestsPage() {
     : <span title={p.error ? friendly(p.error) : undefined} className="ts-st"><Dot tone="bad" />{tc('tests', 'Failed')}</span>;
   const hist = (
     <div className="ts-wrap">
-      <table className="ts-t">
+      <Table className="ts-t">
         <thead>
           <tr>
             <th>{t('Date')}</th>
@@ -352,7 +352,7 @@ export function TestsPage() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 
@@ -397,7 +397,7 @@ export function TestsPage() {
       )}
       {tab === 'caps' ? caps : tab === 'hist' ? hist : plan}
       <div style={{ flex: 1 }} />
-      <nav className="core-bottom-tabs" aria-label={t('Tests')}>
+      <nav className="st-ltabs bottom bar" aria-label={t('Tests')}>
         {[
           ['plan', t('Allocation')],
           ['caps', t('Capacities')],

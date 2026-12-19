@@ -7,7 +7,7 @@
 //   voient toutes les sources ; un plugin prend ses sorties dans son onglet Sorties.
 import { useMemo, useState } from 'react';
 import { Copy, HardDrive, Users } from 'lucide-react';
-import { Card, Dropdown, Empty, Switch, t, toast } from '@strata/ui';
+import { Card, Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
@@ -242,7 +242,7 @@ export function SendsCard({ id, appName, view, reload }: { id: string; appName: 
         <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />
       ) : (
         <div className="acc-wrap">
-          <table className="acc-tbl">
+          <Table className="acc-tbl">
             <thead>
               <tr>
                 <th>{t('Server')}</th>
@@ -274,7 +274,7 @@ export function SendsCard({ id, appName, view, reload }: { id: string; appName: 
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </Tile>

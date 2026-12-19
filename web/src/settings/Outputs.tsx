@@ -7,7 +7,7 @@
 // sa page) ; la corbeille supprime une sortie créée (2110, NDI, IP ; pas une sortie SDI).
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
-import { ChangeTag, openContextMenu, t, toast } from '@strata/ui';
+import { ChangeTag, openContextMenu, t, toast, Table } from '@strata/ui';
 import { friendly } from '../errors';
 import { plainName } from '../icons';
 import { useRevs } from '../resource';
@@ -202,7 +202,7 @@ export function OutputsList({ kind, r, cat }: { kind: DestInfo['kind'] | 'all' |
       {loaded && (
         <section className="st-card">
           <div className="core-so-scroll">
-            <table className="core-so-table">
+            <Table className="core-so-table" media>
               <thead>
                 <tr>
                   <th className="pic" />
@@ -276,7 +276,7 @@ export function OutputsList({ kind, r, cat }: { kind: DestInfo['kind'] | 'all' |
                   );
                 })}
               </tbody>
-            </table>
+            </Table>
           </div>
         </section>
       )}

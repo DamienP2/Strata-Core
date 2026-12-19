@@ -4,7 +4,7 @@
 // `app/mos`, docs/APPLIS.md) suit, en cartes.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Newspaper, Package, Radio } from 'lucide-react';
-import { ChangeTag, Dot, Dropdown, Field, FieldGrid, Segmented, t, tc, toast, type DropOption, type Tone } from '@strata/ui';
+import { ChangeTag, Dropdown, Field, FieldGrid, Segmented, t, tc, toast, type DropOption, type Tone, Status } from '@strata/ui';
 import { api } from '../api';
 import { pruneEdits, recordEdits, applyEdits } from '../edits';
 import { editsOf, markOf, setEdits, usePending, usePendingStore } from '../changes/store';
@@ -69,9 +69,9 @@ type AppDraft = { mode: Mode; settings: MosSettings };
 /** Un état : un point et un mot. */
 function StateOf({ tone, text, title }: { tone?: Exclude<Tone, 'accent'>; text: string; title?: string }) {
   return (
-    <span className="core-mos-state" title={title}>
-      <Dot tone={tone} /> {text}
-    </span>
+    <Status tone={tone} title={title}>
+      {text}
+    </Status>
   );
 }
 

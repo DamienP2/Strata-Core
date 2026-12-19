@@ -231,7 +231,7 @@ const LABEL: Record<FlowFilter, () => string> = {
 /** Les filtres en bas de page, chacun avec son nombre. */
 export function BottomFilters({ out, value, onChange, count }: { out: boolean; value: FlowFilter; onChange: (f: FlowFilter) => void; count: (f: FlowFilter) => number }) {
   return (
-    <nav className="core-bottom-tabs" aria-label={t('Filter')}>
+    <nav className="st-ltabs bottom bar" aria-label={t('Filter')}>
       {(out ? DEST_FILTERS : SRC_FILTERS).map((x) => (
         <button key={x} type="button" className={value === x ? 'on' : undefined} aria-pressed={value === x} onClick={() => onChange(x)}>
           {LABEL[x]()}

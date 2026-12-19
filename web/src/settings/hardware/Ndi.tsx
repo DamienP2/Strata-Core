@@ -465,7 +465,7 @@ function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
       <Tile icon={<Radio size={15} />} title={t('NDI library')} span={1}>
         <div className="core-ndi-lib">
           {snap.ndi.path ? <State tone="ok">{t('Installed')}</State> : <State tone="warn">{t('Not installed')}</State>}
-          {snap.ndi.version && <span className="st-mono st-muted">{snap.ndi.version}</span>}
+          {snap.ndi.version && <span className="st-num st-muted">{snap.ndi.version}</span>}
         </div>
       </Tile>
       <Tile icon={<NetIcon size={15} />} title={t('NDI network')} span={3}>

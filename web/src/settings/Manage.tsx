@@ -9,7 +9,7 @@
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeftRight, MonitorUp, Plus } from 'lucide-react';
-import { t, tc } from '@strata/ui';
+import { t, tc, Table } from '@strata/ui';
 import { plainName } from '../icons';
 import { remember } from '../remember';
 import { usePendingAt } from '../changes/store';
@@ -98,7 +98,7 @@ export function ManagePage({ side, kind, allowed }: { side: Side; kind: ManageKi
       ) : (
         res.data && <InputsTable all={kind === 'all'} rows={inputs.filter((x) => kind === 'all' || x.kind === kind)} view={res.data} dests={dests} r={r} cat={cat} />
       )}
-      <nav className="core-bottom-tabs" aria-label={t('Type')}>
+      <nav className="st-ltabs bottom bar" aria-label={t('Type')}>
         {kinds(side).map((k) => (
           <button key={k} type="button" className={kind === k ? 'on' : undefined} aria-pressed={kind === k} onClick={() => navigate(managePath(side, k))}>
             {LABEL[k]()}
@@ -169,7 +169,7 @@ function InputsTable({ all, rows, view, dests, r, cat }: { all: boolean; rows: I
   return (
     <section className="st-card">
       <div className="core-so-scroll">
-        <table className="core-so-table core-gf-in">
+        <Table className="core-so-table core-gf-in" media>
           <thead>
             <tr>
               <th className="pic" />
@@ -229,7 +229,7 @@ function InputsTable({ all, rows, view, dests, r, cat }: { all: boolean; rows: I
               );
             })}
           </tbody>
-        </table>
+        </Table>
       </div>
     </section>
   );

@@ -254,7 +254,7 @@ export function ProfilesPage({ tab }: { tab: string }) {
                       t('Quality'),
                       <span className="core-prof-rng">
                         <input type="range" min={10} max={100} step={5} value={draft.quality} disabled={draft.format === 'PNG'} onChange={(e) => set({ quality: Number(e.target.value) })} />
-                        <span className="st-mono">{draft.quality} %</span>
+                        <span className="st-num">{draft.quality} %</span>
                       </span>,
                       'quality',
                     ),

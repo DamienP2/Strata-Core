@@ -4,7 +4,7 @@
 // les REF des cartes dans Flux › SDI › Réglages.
 import { useEffect, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Clock, FileCode2, Info, ListChecks, Network, Radar, RefreshCw, Settings2, Timer, TriangleAlert, XCircle } from 'lucide-react';
-import { Badge, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast } from '@strata/ui';
+import { Badge, Dropdown, Field, NumberField, Segmented, Switch, formatDateTime, formatTime, t, toast, Table } from '@strata/ui';
 import { PageHero } from '../PageHero';
 import { api } from '../../api';
 import { friendly, pollError } from '../../errors';
@@ -516,7 +516,7 @@ function PtpScan({ settings, iface, span = 4 }: { settings: PtpSettings; iface: 
         </div>
       )}
       {res && res.found.length > 0 && (
-        <table className="core-ctbl core-ptp-found">
+        <Table className="core-ctbl core-ptp-found">
           <thead>
             <tr>
               <th>{t('Domain')}</th>
@@ -578,7 +578,7 @@ function PtpScan({ settings, iface, span = 4 }: { settings: PtpSettings; iface: 
               );
             })}
           </tbody>
-        </table>
+        </Table>
       )}
     </Tile>
   );

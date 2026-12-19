@@ -6,7 +6,7 @@
 // stockage).
 import { useState, type ReactNode } from 'react';
 import { ChevronRight, Database, FolderLock, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
-import { Dropdown, Empty, Was, confirmDialog, formatBytes, t, tc, tn, toast } from '@strata/ui';
+import { Dropdown, Empty, Was, confirmDialog, formatBytes, t, tc, tn, toast, Table } from '@strata/ui';
 import { api } from '../api';
 import { putEntry } from '../draft';
 import { usePending } from '../changes/store';
@@ -253,7 +253,7 @@ export function StoragePage() {
             <Empty icon={FolderLock} text={t('No app has a space on this server yet.')} />
           ) : (
             <div className="core-sys-scroll">
-              <table className="core-sys-table core-sto-spaces">
+              <Table className="core-sys-table core-sto-spaces">
                 <thead>
                   <tr>
                     <th style={{ width: 230 }}>{t('Space')}</th>
@@ -319,7 +319,7 @@ export function StoragePage() {
                     );
                   })}
                 </tbody>
-              </table>
+              </Table>
             </div>
           )}
         </Tile>

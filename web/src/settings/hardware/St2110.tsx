@@ -8,7 +8,7 @@
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, FileText, Pencil, Plus, Waves, X } from 'lucide-react';
-import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tn, toast, type FieldChange } from '@strata/ui';
+import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tn, toast, type FieldChange, Table } from '@strata/ui';
 import { Marked, differs } from '../../changes/Marks';
 import { ApiError } from '../../api';
 import { friendly } from '../../errors';
@@ -659,7 +659,7 @@ function useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house }: { 
 /** Les adresses d'un flux et l'état de chacune (paquets perdus en réception). */
 function LegsTable({ flows, ioOf, conv, two, input, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; conv?: Convention; two: boolean; input: boolean; house: string }) {
   return (
-    <table className="core-fm-t">
+    <Table className="core-fm-t">
       <thead>
         <tr>
           <th>{t('Essence')}</th>
@@ -701,7 +701,7 @@ function LegsTable({ flows, ioOf, conv, two, input, house }: { flows: Flow[]; io
           );
         })}
       </tbody>
-    </table>
+    </Table>
   );
 }
 
@@ -893,7 +893,7 @@ function SendCounters({ flows, ioOf }: { flows: Flow[]; ioOf: (id: string) => Fl
   const us = (v: number) => `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })} µs`;
   return (
     <>
-      <table className="core-fm-t">
+      <Table className="core-fm-t">
         <thead>
           <tr>
             <th>{t('Essence')}</th>
@@ -909,16 +909,16 @@ function SendCounters({ flows, ioOf }: { flows: Flow[]; ioOf: (id: string) => Fl
               <td>
                 <b>{shortName(f, flows)}</b>
               </td>
-              <td className="st-mono">{n(f.essence === 'video' && io?.mtlTx ? io.mtlTx.sent : io?.frames)}</td>
-              <td className="st-mono">{n(io?.sourceLate)}</td>
-              <td className="st-mono">{n(io?.missedSlots)}</td>
-              <td className="st-mono">{n(io?.resyncs)}</td>
+              <td className="st-num">{n(f.essence === 'video' && io?.mtlTx ? io.mtlTx.sent : io?.frames)}</td>
+              <td className="st-num">{n(io?.sourceLate)}</td>
+              <td className="st-num">{n(io?.missedSlots)}</td>
+              <td className="st-num">{n(io?.resyncs)}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       {mtl && (
-        <table className="core-fm-t tight">
+        <Table className="core-fm-t tight">
           <thead>
             <tr>
               <th>TRoffset</th>
@@ -931,15 +931,15 @@ function SendCounters({ flows, ioOf }: { flows: Flow[]; ioOf: (id: string) => Fl
           </thead>
           <tbody>
             <tr>
-              <td className="st-mono">{us(mtl.troffsetUs)}</td>
-              <td className="st-mono">{us(mtl.trsUs)}</td>
-              <td className="st-mono">{n(mtl.vrx)}</td>
-              <td className="st-mono">{n(mtl.dropped)}</td>
-              <td className="st-mono">{n(mtl.epochDrop + mtl.epochOnward)}</td>
-              <td className="st-mono">{n(mtl.badTimestamp + mtl.troffsetMismatch)}</td>
+              <td className="st-num">{us(mtl.troffsetUs)}</td>
+              <td className="st-num">{us(mtl.trsUs)}</td>
+              <td className="st-num">{n(mtl.vrx)}</td>
+              <td className="st-num">{n(mtl.dropped)}</td>
+              <td className="st-num">{n(mtl.epochDrop + mtl.epochOnward)}</td>
+              <td className="st-num">{n(mtl.badTimestamp + mtl.troffsetMismatch)}</td>
             </tr>
           </tbody>
-        </table>
+        </Table>
       )}
     </>
   );
@@ -1676,7 +1676,7 @@ const okAddr = (a: string) => /^\d+\.\d+\.\d+\.\d+:\d{1,5}$/.test(a.trim()) && N
 function AddrTable({ rows, net, value, onChange, placeholder }: { rows: AddrRow[]; net: Net; value: Record<string, string>; onChange: (k: string, v: string) => void; placeholder?: (r: AddrRow, n: 1 | 2) => string }) {
   const cols = ([1, 2] as const).filter((n) => (n === 1 ? net !== 'b' : net !== 'a'));
   return (
-    <table className="fx-addr">
+    <Table className="fx-addr">
       <thead>
         <tr>
           <th />
@@ -1699,7 +1699,7 @@ function AddrTable({ rows, net, value, onChange, placeholder }: { rows: AddrRow[
           </tr>
         ))}
       </tbody>
-    </table>
+    </Table>
   );
 }
 

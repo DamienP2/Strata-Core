@@ -1,6 +1,6 @@
 // Petites pièces des pages Système en bento : une ligne libellé / valeur, un état (pastille et texte).
 import type { ReactNode } from 'react';
-import type { FieldChange } from '@strata/ui';
+import { Status, type FieldChange } from '@strata/ui';
 import { ChLabel } from '../changes/Marks';
 
 /** Une ligne d'une carte : le libellé à gauche, la valeur à droite. */
@@ -15,12 +15,11 @@ export function Row({ label, children, className, title, changed }: { label: Rea
   );
 }
 
-/** Un état : la pastille (gris sans `tone`) et son texte. */
+/** Un état : le point (gris sans `tone`) et son mot (le Status de @strata/ui). */
 export function State({ tone, children, title }: { tone?: 'ok' | 'warn' | 'bad' | 'accent'; children: ReactNode; title?: string }) {
   return (
-    <span className="core-sys-state" title={title}>
-      <span className={tone ? `st-dot ${tone}` : 'st-dot'} />
+    <Status tone={tone === 'accent' ? 'ok' : tone} title={title}>
       {children}
-    </span>
+    </Status>
   );
 }

@@ -3,7 +3,7 @@
 // paquets d'un autre émetteur, Core qui ne suit pas, horloge).
 import { useRef } from 'react';
 import { Activity, CircleAlert, CircleCheck, TriangleAlert } from 'lucide-react';
-import { Modal, t, tn } from '@strata/ui';
+import { Modal, t, tn, Table } from '@strata/ui';
 import { friendly } from '../../errors';
 import type { Capacity, Flow } from './store';
 
@@ -186,7 +186,7 @@ export function RxDiag({ name, items, redundant, house, flows, clock, cap, onClo
           ))}
         </ul>
         <div className="core-diag-scroll">
-        <table className="st-table core-diag-table">
+        <Table className="core-diag-table">
           <thead>
             <tr>
               <th>{t('Essence')}</th>
@@ -219,20 +219,20 @@ export function RxDiag({ name, items, redundant, house, flows, clock, cap, onClo
                     {fmt1(io?.mbps, 1)} Mb/s{exp ? <span className="st-muted"> / {fmt1(exp * nLegs)}</span> : null}
                   </td>
                   {Array.from({ length: nLegs }, (_, i) => (
-                    <td key={i} className="st-mono">
+                    <td key={i} className="st-num">
                       {fmt1(rate(flow.id, (x) => num(x.legs[i]?.packets)))}
                     </td>
                   ))}
-                  <td className="st-mono">{Array.from({ length: nLegs }, (_, i) => delta(flow.id, (x) => num(x.legs[i]?.lost))).join(' / ')}{delta(flow.id, (x) => x.unrecovered) ? ` · ${delta(flow.id, (x) => x.unrecovered)} ${t('for good')}` : ''}</td>
-                  <td className="st-mono">{flow.essence === 'audio' ? '—' : fmt1(rate(flow.id, (x) => x.frames), 1)}</td>
-                  <td className="st-mono">{flow.essence === 'audio' ? '—' : delta(flow.id, (x) => num(x.incomplete))}</td>
-                  <td className="st-mono">{delta(flow.id, (x) => num(x.wrongSsrc) + num(x.wrongPt) + num(x.wrongLen) + num(x.wrongInterlace))}</td>
-                  <td className="st-mono">{io?.rtpLateUs == null ? '—' : `${fmt1(io.rtpLateUs)} µs (${fmt1(io.rtpLateMinUs)} … ${fmt1(io.rtpLateMaxUs)})`}</td>
+                  <td className="st-num">{Array.from({ length: nLegs }, (_, i) => delta(flow.id, (x) => num(x.legs[i]?.lost))).join(' / ')}{delta(flow.id, (x) => x.unrecovered) ? ` · ${delta(flow.id, (x) => x.unrecovered)} ${t('for good')}` : ''}</td>
+                  <td className="st-num">{flow.essence === 'audio' ? '—' : fmt1(rate(flow.id, (x) => x.frames), 1)}</td>
+                  <td className="st-num">{flow.essence === 'audio' ? '—' : delta(flow.id, (x) => num(x.incomplete))}</td>
+                  <td className="st-num">{delta(flow.id, (x) => num(x.wrongSsrc) + num(x.wrongPt) + num(x.wrongLen) + num(x.wrongInterlace))}</td>
+                  <td className="st-num">{io?.rtpLateUs == null ? '—' : `${fmt1(io.rtpLateUs)} µs (${fmt1(io.rtpLateMinUs)} … ${fmt1(io.rtpLateMaxUs)})`}</td>
                 </tr>
               );
             })}
           </tbody>
-        </table>
+        </Table>
         </div>
       </div>
     </Modal>

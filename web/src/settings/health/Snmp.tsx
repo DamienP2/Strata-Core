@@ -1,7 +1,7 @@
 // Réglages › Surveillance › SNMP : l'agent (lecture seule, v2c) que la supervision interroge, les
 // machines autorisées, les destinations des traps, la MIB, et ce que l'agent répond maintenant.
 import { BellRing, Download, ListTree, Network, Send, ShieldCheck } from 'lucide-react';
-import { Dot, Field, Was, NumberField, Switch, t, tn } from '@strata/ui';
+import { Dot, Field, Was, NumberField, Switch, t, tn, Table } from '@strata/ui';
 import { usePending } from '../../changes/store';
 import { hidden } from '../../changes/Marks';
 import { useResource } from '../../resource';
@@ -109,7 +109,7 @@ export function SnmpPage() {
             </span>
           }
         >
-          <table className="mon-walk">
+          <Table className="mon-walk">
             <tbody>
               {st.walk.map((w) => (
                 <tr key={w.oid}>
@@ -119,7 +119,7 @@ export function SnmpPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </Tile>
       </Bento>
     </>
