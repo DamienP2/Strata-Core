@@ -275,6 +275,11 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, int ptp, con
         // Une file par patte de flux (DPDK, AF_XDP) : MTL les ouvre toutes au départ et ne
         // peut plus en ajouter ensuite ; en DPDK il s'arrête au maximum de la carte.
         p.tx_queues_cnt[i] = ports[i].tx_queues ? ports[i].tx_queues : 16;
+        // Essai sur le terrain : plafond des files d'envoi (STRATA_MTL_TXQ=8).
+        const char *txq = getenv("STRATA_MTL_TXQ");
+        if (txq && atoi(txq) > 0 && (uint16_t)atoi(txq) < p.tx_queues_cnt[i]) {
+            p.tx_queues_cnt[i] = (uint16_t)atoi(txq);
+        }
         p.rx_queues_cnt[i] = ports[i].rx_queues ? ports[i].rx_queues : 16;
     }
     p.num_ports = (uint8_t)n;
@@ -296,6 +301,13 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, int ptp, con
         p.data_quota_mbs_per_sch = sch_quota_mbs;
     }
     p.log_level = MTL_LOG_LEVEL_ERR;
+    // Essai sur le terrain : cadencement des envois (STRATA_MTL_PACING=tsc, rl ou auto).
+    const char *pacing = getenv("STRATA_MTL_PACING");
+    if (pacing && strcmp(pacing, "tsc") == 0) {
+        p.pacing = ST21_TX_PACING_WAY_TSC;
+    } else if (pacing && strcmp(pacing, "rl") == 0) {
+        p.pacing = ST21_TX_PACING_WAY_RL;
+    }
     if (ptp) {
         // Le PTP de MTL sur le port média, et son heure (celle de la carte) pour les flux. Pas
         // son PHC2SYS : il mettrait l'heure du système en TAI (sans le décalage UTC) ; c'est le
