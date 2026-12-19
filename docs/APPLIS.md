@@ -719,10 +719,24 @@ Une appli qui regarde « n'importe quelle source » (Strata Probe, Multiview) n'
 liste : le Core la donne, avec les flux MXL de chacune. Depuis la machine, sans session (ou un
 administrateur) :
 
-**Sources actives.** Seules les sources *actives* dans le Core sont listées : une source active est
-écrite en MXL en permanence (les sources NDI et AES67 découvertes sont coupées tant qu'un
-administrateur ne les active pas). Une appli se nomme avec l'en-tête `X-Strata-App: $STRATA_APP_ID`
-sur ses appels au Core. Toutes les applis voient toutes les sources actives.
+**Sources actives et en veille.** Le Core applique la règle « non relié = non activé » : une
+source qui ne va nulle part est **en veille** (rien ne tourne : un receiver ST 2110 a quitté son
+groupe, une mire ou un flux réseau en tirage sont arrêtés, une source NDI ou AES67 n'est pas
+reçue). Elle est **active** quand elle va vers une destination, qu'une entrée de plugin l'a prise,
+qu'**une appli la lit**, que le contrôleur NMOS l'a branchée, ou qu'elle est épinglée (son
+interrupteur, ou l'épingle de Flux › Routage). Une entrée SDI et une entrée réseau en écoute (SRT
+listener, RTMP poussé) sont toujours actives, sauf coupées à la main.
+
+Les sources en veille sont listées comme les autres, avec `standby` et `onDemand` à vrai : une
+appli peut les proposer. **Lire une source la réveille** : demander son état
+(`/api/sources/status`) ou son image (`/api/sources/preview.jpg`) avec l'en-tête `X-Strata-App`
+la fait recevoir dans les secondes qui suivent (`settling`, puis l'image), et elle reste active
+tant que l'appli la lit (au moins toutes les 20 s), plus 30 s ; lire son relais aussi (au plus
+5 s après la connexion). Une appli qui lit le MXL d'une source sans jamais appeler le Core la
+voit noire tant que rien d'autre ne l'active : **une appli lectrice (Multiview, Probe…) demande
+l'état de chaque source qu'elle montre**. Les sources coupées (une entrée SDI ou en écoute
+coupée à la main) ne sont pas listées. Une appli se nomme avec l'en-tête
+`X-Strata-App: $STRATA_APP_ID` sur ses appels au Core ; toutes les applis voient les mêmes sources.
 
 ```
 GET $STRATA_CORE_URL/api/sources
@@ -739,7 +753,10 @@ GET $STRATA_CORE_URL/api/sources
   « <appli> <flux> » qui commence par le nom d'une appli installée.
 - `video`, `audio`, `data` : les noms des flux MXL ; l'identifiant MXL est `strata_mxl::flow_id(nom)`,
   ou l'UUID après `uuid:` (un flux d'appli).
-- `onDemand` : une source NDI ou AES67 du réseau, que le Core ne reçoit que si on la regarde.
+- `onDemand` : une source reçue seulement quand on la lit : une source NDI ou AES67 du réseau, ou
+  une source en veille (`standby`).
+- `standby` : en veille (non reliée) ; la lire la réveille. `keepActive` : épinglée, toujours
+  active.
 - `relay` (si la source en a un) : son flux encodé, servi par le Core à toutes les applis
   (`tcp://127.0.0.1:<port>`, MPEG-TS ; chaque appli qui se connecte en reçoit une copie). Pour un
   flux réseau, c'est le flux d'origine sans réencodage, remultiplexé par le ffmpeg qui le reçoit
