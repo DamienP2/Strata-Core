@@ -222,10 +222,10 @@ export function Section({ title, children, className }: { title?: ReactNode; chi
  * Un tableau : en-tête teinté, lignes de 40 px (56 px avec `media`, pour une vignette), actions dans la
  * dernière colonne (`<td className="act">`). Il défile en largeur dans son cadre.
  */
-export function Table({ children, media, className, flat, style }: { children: ReactNode; media?: boolean; className?: string; flat?: boolean; style?: CSSProperties }) {
+export function Table({ children, media, className, flat, style }: { children: ReactNode; media?: boolean | 'preview'; className?: string; flat?: boolean; style?: CSSProperties }) {
   return (
     <div className={flat ? 'st-table-wrap flat' : 'st-table-wrap'}>
-      <table className={['st-table', media && 'media', className].filter(Boolean).join(' ')} style={style}>
+      <table className={['st-table', media === 'preview' ? 'preview' : media && 'media', className].filter(Boolean).join(' ')} style={style}>
         {children}
       </table>
     </div>
@@ -237,11 +237,14 @@ export function TableActions({ children }: { children: ReactNode }) {
   return <span className="st-acts">{children}</span>;
 }
 
-/** Une vignette 16:9 de 64 × 36 ; sans image, l'icône du type. */
-export function Thumb({ src, icon: Icon, label, className }: { src?: string; icon?: ComponentType<{ size?: number }>; label?: string; className?: string }) {
+/**
+ * Une vignette 16:9 de 64 × 36 ; sans image, l'icône du type. `big` : 128 × 72 (88 × 50 sur
+ * téléphone), toujours sombre, pour une ligne `Table media="preview"` ; `on` : l'icône pleine.
+ */
+export function Thumb({ src, icon: Icon, label, className, big, on }: { src?: string | null; icon?: ComponentType<{ size?: number }>; label?: string; className?: string; big?: boolean; on?: boolean }) {
   return (
-    <span className={className ? `st-thumb ${className}` : 'st-thumb'}>
-      {src ? <img src={src} alt="" /> : Icon ? <Icon size={14} /> : label}
+    <span className={['st-thumb', big && 'big', on && 'on', className].filter(Boolean).join(' ')}>
+      {src ? <img src={src} alt="" /> : Icon ? <Icon size={big ? 22 : 14} /> : label}
     </span>
   );
 }

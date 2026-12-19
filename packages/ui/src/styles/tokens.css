@@ -100,6 +100,11 @@
   --h-md: 32px; /* partout ailleurs */
   --h-row: 40px;
   --h-row-media: 56px;
+  /* Une ligne à grande vignette 16:9 (Entrées, Sorties) ; plus petite sur téléphone. */
+  --h-row-preview: 88px;
+  --w-preview: 128px;
+  --h-row-preview-sm: 64px;
+  --w-preview-sm: 88px;
   --h-tabs: 40px;
   --h-card-head: 44px;
   --h-head: 56px;
