@@ -1,10 +1,10 @@
 // Les réglages du serveur (administrateurs), rangés par tâches : Vue d'ensemble ; Exploitation
-// (Routage, Entrées, Sorties, Régies, MOS) ; Plugins (la Bibliothèque, puis une page par plugin) ;
+// (Routage, Entrées, Générateur de signaux, Sorties, Régies, MOS) ; Plugins (la Bibliothèque, puis une page par plugin) ;
 // Surveillance (Alertes, Journal, Notifications : envoi et SNMP) ; Accès (Utilisateurs, Groupes,
 // Annuaire) ; Système (Serveur, Réseau, Synchro, Cartes vidéo, Stockage, GPU, Profils d'encodage,
 // Fonctions, IA, Capacités, Mises à jour, Sauvegardes, Cluster). Chaque réglage n'a qu'une page ; les
 // anciennes adresses (les pages par type de flux, Gestion des flux…) y mènent (nav.ts).
-import { Archive, BellRing, BrainCircuit, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LogIn, LogOut, Mail, Newspaper, Clapperboard, FileCog, ToggleRight, UserRound, Users as UsersIcon, Waves, Waypoints } from 'lucide-react';
+import { Archive, AudioWaveform, BellRing, BrainCircuit, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LogIn, LogOut, Mail, Newspaper, Clapperboard, FileCog, ToggleRight, UserRound, Users as UsersIcon, Waves, Waypoints } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
@@ -25,7 +25,7 @@ import { Servers } from './Servers';
 import { FeaturesPage, loadFeatures } from './Features';
 import { FLOW_ICON } from './FlowHead';
 import { ROUTING } from './routing/model';
-import { IN_PATH, OUT_PATH, listPath, netTabOf, parseList, redirectOf } from './nav';
+import { GEN_PATH, IN_PATH, OUT_PATH, filtersOf, listPath, netTabOf, parseList, redirectOf, type ListId } from './nav';
 // Le matériel (et three.js, pour ses cartes en 3D) n'est chargé qu'en ouvrant ses pages.
 const hw = () => import('./hardware/Hardware');
 const SdiPage = lazy(() => hw().then((m) => ({ default: m.SdiPage })));
@@ -129,14 +129,19 @@ export function Settings({ path }: { path: string }) {
   const page1 = (icon: typeof Waves, label: string, to: string, on: boolean, extra?: { count?: number; pending?: number }) => (
     <NavItem icon={icon} label={label} on={on} onClick={() => navigate(to)} count={extra?.count || undefined} pending={extra?.pending} />
   );
-  const lastList = (side: 'in' | 'out') => listPath(side, recall(side === 'in' ? 'list.in' : 'list.out', 'all'));
+  // Le dernier filtre de chaque liste, s'il en est encore un.
+  const lastList = (side: ListId) => {
+    const f = recall(`list.${side}`, 'all');
+    return listPath(side, (filtersOf(side) as readonly string[]).includes(f) ? f : 'all');
+  };
   const nav = (
     <>
       <div>{page1(LayoutDashboard, t('Overview'), '/reglages/serveur', path === 'serveur')}</div>
       <div>
-        <NavSection title={t('Operation')} pending={P('regies', 'mos', 'entrees', 'sorties')} />
+        <NavSection title={t('Operation')} pending={P('regies', 'mos', 'entrees', 'generateur', 'sorties')} />
         {page1(Waypoints, t('Routing'), ROUTING, path === 'flux/routage')}
         {page1(LogIn, t('Inputs'), lastList('in'), list?.side === 'in', { pending: P('entrees') })}
+        {page1(AudioWaveform, t('Signal generator'), lastList('gen'), list?.side === 'gen', { pending: P('generateur') })}
         {page1(LogOut, t('Outputs'), lastList('out'), list?.side === 'out', { pending: P('sorties') })}
         {page1(Clapperboard, t('Control rooms'), '/reglages/regies', path === 'regies', { pending: P('regies') })}
         {page1(Newspaper, 'MOS', '/reglages/mos', path === 'mos', { pending: P('mos') })}
@@ -195,10 +200,11 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'tests') page = <TestsPage />;
   // Le routage : les sources, les plugins, les destinations et leurs liens.
   else if (path === 'flux/routage') page = <RoutingPage />;
-  // Entrées et Sorties : une liste, filtrée par type.
+  // Entrées, Sorties et le Générateur de signaux : une liste, filtrée par type.
   else if (list) page = <FlowListPage key={list.side} side={list.side} filter={list.filter} />;
   else if (path === 'entrees' || path.startsWith('entrees/')) redirect = IN_PATH;
   else if (path === 'sorties' || path.startsWith('sorties/')) redirect = OUT_PATH;
+  else if (path.startsWith('generateur/')) redirect = GEN_PATH;
   else if (netTab) page = <NetworkPage tab={netTab} />;
   else if (path.startsWith('reseau/')) redirect = '/reglages/reseau';
   else if (path === 'horloge') page = <ClockPage />;
@@ -246,6 +252,6 @@ function Redirect({ to }: { to: string }) {
 
 /** Les pages qui ne sont pas celles d'un plugin (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties|reseau)(\/|$)/.test(path)) return true;
+  if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties|generateur|reseau)(\/|$)/.test(path)) return true;
   return ['regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

@@ -1,5 +1,5 @@
-// Réglages › Flux › Mire : les mires (image, son, timecode) faites par le Core, des sources comme
-// les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
+// Exploitation › Générateur de signaux › Mires : les mires (image, son, timecode) faites par le Core,
+// des sources comme les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
 // ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu en direct suivant les réglages.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Plus, Rainbow, Trash2, TvMinimal } from 'lucide-react';
@@ -125,7 +125,7 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
-/** Sources › Mires. */
+/** Générateur de signaux › Mires. */
 export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état).
   const res = useResource<View>('/api/patterns', 'patterns', { ms: 2000 });
@@ -181,7 +181,7 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   const [opened, setOpened] = useState<string | null>(null);
   const open = gens.find((x) => x.id === opened);
   const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
-  // Entrées : une mire à ouvrir, ou une nouvelle, demandée par la liste.
+  // Le Générateur de signaux : une mire à ouvrir, ou une nouvelle, demandée par la liste.
   useAsked('mires', 'in', (a) => (a.add ? setEditing({ ...fresh, name: '' }) : a.id && setOpened(a.id)));
 
   return (

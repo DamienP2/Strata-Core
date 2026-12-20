@@ -1,10 +1,10 @@
-// Exploitation › Entrées et Sorties : une seule liste de tous les flux du serveur (2110, SDI, NDI, IP,
-// mires), filtrée par type (onglets du bas). Chaque ligne a un seul état, celui du graphe du Routage
+// Exploitation › Entrées, Sorties et Générateur de signaux : une seule liste des flux du serveur
+// (2110, SDI, NDI, IP ; les mires dans le Générateur), filtrée par type (onglets du bas). Chaque ligne a un seul état, celui du graphe du Routage
 // (`GET /api/flows/graph`), en point collé au nom, sa cause en infobulle ; son type ; ce qu'elle alimente (une entrée) ou sa source (une
 // sortie), en lecture : un lien vers le Routage, seul endroit où l'on relie ; son interrupteur. Un clic ouvre la fenêtre
 // du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, ChevronDown, Ellipsis, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Undo2, Waypoints } from 'lucide-react';
+import { AudioLines, AudioWaveform, ChevronDown, Ellipsis, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Undo2, Waypoints } from 'lucide-react';
 import { Empty, Switch, Table, TableActions, Tabs, Thumb, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -23,7 +23,7 @@ import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
 import { FlowDot, publishGraph, stateWord } from './flowState';
 import { cleanStreams } from '../changes/kinds';
-import { IN_FILTERS, OUT_FILTERS, filterOfKind, listPath, targetOf, thumbOf, type FlowFilterId, type Side, type ThumbLogo } from './nav';
+import { filterOfKind, filtersOf, isGen, listPath, targetOf, thumbOf, type FlowFilterId, type ListId, type Side, type ThumbLogo } from './nav';
 import { indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode } from './routing/model';
 
 const St2110Page = lazy(() => import('./hardware/St2110').then((m) => ({ default: m.St2110Page })));
@@ -40,28 +40,37 @@ const FILTER_LABEL = (f: FlowFilterId | 'all') => (f === 'all' ? tc('fem', 'All'
 /** La fonction (Système › Fonctions) qui montre un type. */
 const FEATURE: Partial<Record<FlowFilterId, string>> = { '2110': 'st2110', ndi: 'ndi', ip: 'streams' };
 
-/** Ce qu'on peut créer, par côté (les connecteurs SDI se règlent dans Système › Cartes vidéo). */
-const CREATE: Record<Side, FlowFilterId[]> = { in: ['2110', 'ip', 'mires'], out: ['2110', 'ndi', 'ip'] };
+/** Ce qu'on peut créer, par liste (les connecteurs SDI se règlent dans Système › Cartes vidéo). */
+const CREATE: Record<ListId, FlowFilterId[]> = { in: ['2110', 'ip'], out: ['2110', 'ndi', 'ip'], gen: ['mires'] };
 
 /** Le bouton de création, filtré : « Nouvelle sortie NDI », « Nouvelle mire »… */
-const newLabel = (side: Side, f: FlowFilterId) =>
+const newLabel = (side: ListId, f: FlowFilterId) =>
   f === 'mires' ? t('New test pattern') : side === 'in' ? t('New {type} input', { type: FILTER_LABEL(f) }) : t('New {type} output', { type: FILTER_LABEL(f) });
 
-export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterId | 'all' }) {
+/** Rien dans la liste. */
+const noneLabel = (side: ListId, f: FlowFilterId | 'all') =>
+  side === 'in' ? t('No input') : side === 'out' ? t('No output') : f === 'mires' ? t('No test pattern') : t('No signal');
+
+export function FlowListPage({ side, filter: asked }: { side: ListId; filter: FlowFilterId | 'all' }) {
   const res = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns'], { ms: 2000 });
   const g = res.data ?? EMPTY;
   useEffect(() => publishGraph(res.data), [res.data]);
   const features = useFeatures((s) => s.list);
   // Les interrupteurs des sorties 2110, SDI et NDI passent par les réglages du matériel.
   const hwc = useHardware()?.[0].config;
-  const filters = (side === 'in' ? IN_FILTERS : OUT_FILTERS).filter((f) => !FEATURE[f] || featureOn(features, FEATURE[f]!));
+  const filters = filtersOf(side).filter((f) => !FEATURE[f] || featureOn(features, FEATURE[f]!));
+  // Le Générateur d'un seul type : ni onglets ni colonne Type, ce type tout de suite.
+  const single = side === 'gen' && filters.length === 1;
+  const filter = single ? filters[0] : asked;
+  // Les fenêtres des flux sont celles des pages des types : une source du Générateur est une entrée.
+  const way: Side = side === 'out' ? 'out' : 'in';
   const ix = useMemo(() => indexGraph(g), [g]);
   const routes = useMemo(() => routesOf(g), [g]);
   const rows = useMemo(
     () =>
-      side === 'in'
-        ? g.nodes.filter((n): n is SourceNode => n.type === 'source' && n.id.startsWith('s:'))
-        : g.nodes.filter((n): n is DestNode => n.type === 'destination'),
+      side === 'out'
+        ? g.nodes.filter((n): n is DestNode => n.type === 'destination')
+        : g.nodes.filter((n): n is SourceNode => n.type === 'source' && n.id.startsWith('s:') && isGen(filterOfKind(n.kind)) === (side === 'gen')),
     [g, side],
   );
   const kindOf = (n: SourceNode | DestNode) => filterOfKind(n.kind);
@@ -70,8 +79,8 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
   const [win, setWin] = useState<FlowFilterId | null>(null);
   const bare = filter !== 'all' ? filter : win;
   useEffect(() => {
-    remember(side === 'in' ? 'list.in' : 'list.out', filter);
-  }, [side, filter]);
+    remember(`list.${side}`, asked);
+  }, [side, asked]);
   // Une adresse `…#<flux>` (une alerte, un ancien lien) : sa fenêtre.
   useEffect(() => {
     const h = location.hash.slice(1);
@@ -82,8 +91,8 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
     } catch {
       /* gardée telle quelle */
     }
-    askFlow({ filter, side, id });
-  }, [filter, side]);
+    askFlow({ filter, side: way, id });
+  }, [filter, way]);
 
   const open = (n: SourceNode | DestNode) => {
     const to = targetOf(n);
@@ -94,7 +103,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
   // La fenêtre de création du type, sans changer le filtre.
   const add = (f: FlowFilterId) => {
     setWin(f);
-    askFlow({ filter: f, side, add: true });
+    askFlow({ filter: f, side: way, add: true });
   };
   const addMenu = (e: React.MouseEvent) =>
     openContextMenu(
@@ -131,8 +140,8 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
     openContextMenu(e, items);
   };
 
-  const title = side === 'in' ? t('Inputs') : t('Outputs');
-  const Icon = side === 'in' ? LogIn : LogOut;
+  const title = side === 'in' ? t('Inputs') : side === 'out' ? t('Outputs') : t('Signal generator');
+  const Icon = side === 'in' ? LogIn : side === 'out' ? LogOut : AudioWaveform;
   return (
     <>
       <PageHero
@@ -151,7 +160,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
               </button>
             ) : filter === 'all' ? (
               <button type="button" className="st-btn primary" onClick={addMenu}>
-                <Plus size={14} /> {side === 'in' ? t('New input') : t('New output')} <ChevronDown size={14} />
+                <Plus size={14} /> {side === 'in' ? t('New input') : side === 'out' ? t('New output') : t('New signal')} <ChevronDown size={14} />
               </button>
             ) : null}
           </>
@@ -159,7 +168,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
       />
       {res.data && !shown.length ? (
         <div className="core-empty">
-          <Empty icon={filter === 'all' ? Icon : ICON[filter]} text={side === 'in' ? t('No input') : t('No output')} />
+          <Empty icon={filter === 'all' ? Icon : ICON[filter]} text={noneLabel(side, filter)} />
         </div>
       ) : (
         shown.length > 0 && (
@@ -168,8 +177,8 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
               <tr>
                 <th className="core-fl-pic" />
                 <th>{t('Name')}</th>
-                <th className="core-fl-wide">{t('Type')}</th>
-                <th className="core-fl-wide">{side === 'in' ? t('Destinations') : t('Source')}</th>
+                {!single && <th className="core-fl-wide">{t('Type')}</th>}
+                <th className="core-fl-wide">{side === 'out' ? t('Source') : t('Destinations')}</th>
                 <th />
               </tr>
             </thead>
@@ -179,7 +188,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
                 const can = !!targetOf(n);
                 const f = kindOf(n);
                 const TypeIcon = f ? ICON[f] : null;
-                const type = f && TypeIcon && (
+                const type = !single && f && TypeIcon && (
                   <span className="core-fl-type">
                     <TypeIcon size={14} /> {FILTER_LABEL(f)}
                   </span>
@@ -208,7 +217,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
                         <div onClick={(e) => e.stopPropagation()}>{link}</div>
                       </div>
                     </td>
-                    <td className="core-fl-wide">{type}</td>
+                    {!single && <td className="core-fl-wide">{type}</td>}
                     <td className="core-fl-wide" onClick={(e) => e.stopPropagation()}>
                       {link}
                     </td>
@@ -227,17 +236,19 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
           </Table>
         )
       )}
-      <Tabs
-        pos="bottom"
-        bar
-        label={t('Type')}
-        items={[{ id: 'all' as const, label: tc('fem', 'All'), count: rows.length }, ...filters.map((f) => ({ id: f, label: FILTER_LABEL(f), count: rows.filter((n) => kindOf(n) === f).length }))]}
-        value={filter}
-        onChange={(v) => navigate(listPath(side, v))}
-      />
+      {!single && (
+        <Tabs
+          pos="bottom"
+          bar
+          label={t('Type')}
+          items={[{ id: 'all' as const, label: tc('fem', 'All'), count: rows.length }, ...filters.map((f) => ({ id: f, label: FILTER_LABEL(f), count: rows.filter((n) => kindOf(n) === f).length }))]}
+          value={filter}
+          onChange={(v) => navigate(listPath(side, v))}
+        />
+      )}
       {bare && (
         <Suspense fallback={null}>
-          <Bare filter={bare} side={side} />
+          <Bare filter={bare} side={way} />
         </Suspense>
       )}
     </>

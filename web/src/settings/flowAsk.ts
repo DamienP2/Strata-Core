@@ -1,4 +1,4 @@
-// Entrées et Sorties demandent à la page d'un type (2110, SDI, NDI, IP, Mires), montée sans sa liste
+// Entrées, Sorties et le Générateur demandent à la page d'un type (2110, SDI, NDI, IP, Mires), montée sans sa liste
 // (`bare`), d'ouvrir la fenêtre d'un flux, sa fenêtre de création ou ses réglages YouTube : la fenêtre
 // d'édition reste celle du type, la liste est la même pour tous.
 import { useEffect } from 'react';

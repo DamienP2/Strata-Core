@@ -2631,6 +2631,9 @@ export const fr: Record<string, string> = {
   'Flow management': 'Gestion des flux',
   'Send to an output': 'Envoyer vers une sortie',
   'No input': 'Aucune entrée',
+  // Exploitation › Générateur de signaux
+  'Signal generator': 'Générateur de signaux',
+  'New signal': 'Nouveau signal',
   'Taken now': 'En cours',
   // Le routage (Flux › Routage)
   '{dest} already receives {source}': '{dest} reçoit déjà {source}',

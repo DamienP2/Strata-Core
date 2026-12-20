@@ -1,12 +1,12 @@
 // Le menu par tâches (src/settings/nav.ts) : les anciennes adresses, les filtres d'Entrées et de
 // Sorties, la fenêtre d'un flux, le lien d'une alerte. `npm test`.
 import assert from 'node:assert';
-import { alertLink, filterOfKind, listPath, netPath, netTabOf, parseList, redirectOf, targetOf, thumbOf } from '../src/settings/nav.ts';
+import { alertLink, filterOfKind, flowPath, listPath, netPath, netTabOf, parseList, redirectOf, targetOf, thumbOf } from '../src/settings/nav.ts';
 import { routingPath } from '../src/settings/routing/model.ts';
 
 // Entrées et Sorties, et leurs filtres.
 assert.deepEqual(parseList('entrees'), { side: 'in', filter: 'all' });
-assert.deepEqual(parseList('entrees/mires'), { side: 'in', filter: 'mires' });
+assert.equal(parseList('entrees/mires'), null, 'the test patterns are in the Signal generator');
 assert.deepEqual(parseList('sorties/2110'), { side: 'out', filter: '2110' });
 assert.equal(parseList('sorties/mires'), null, 'no test pattern among the outputs');
 assert.equal(parseList('entrees/x'), null);
@@ -14,6 +14,13 @@ assert.equal(parseList('flux/routage'), null);
 assert.equal(listPath('in'), '/reglages/entrees');
 assert.equal(listPath('out', 'all'), '/reglages/sorties');
 assert.equal(listPath('out', 'ndi'), '/reglages/sorties/ndi');
+// Le Générateur de signaux : un seul type, pas de filtre dans l'adresse.
+assert.deepEqual(parseList('generateur'), { side: 'gen', filter: 'all' });
+assert.equal(parseList('generateur/mires'), null);
+assert.equal(listPath('gen'), '/reglages/generateur');
+assert.equal(listPath('gen', 'mires'), '/reglages/generateur');
+assert.equal(flowPath('in', 'mires'), '/reglages/generateur');
+assert.equal(flowPath('in', 'sdi'), '/reglages/entrees/sdi');
 assert.equal(filterOfKind('audio'), '2110');
 assert.equal(filterOfKind('mire'), 'mires');
 assert.equal(filterOfKind('mxl'), null);
@@ -33,7 +40,10 @@ assert.equal(R('flux/ndi/destinations'), '/reglages/sorties/ndi');
 assert.equal(R('flux/ndi/reglages'), '/reglages/reseau/ndi');
 assert.equal(R('flux/ip/sources'), '/reglages/entrees/ip');
 assert.equal(R('flux/ip/destinations'), '/reglages/sorties/ip');
-assert.equal(R('flux/mire'), '/reglages/entrees/mires');
+assert.equal(R('flux/mire'), '/reglages/generateur');
+assert.equal(R('entrees/mires'), '/reglages/generateur');
+assert.equal(R('entrees/mires', '#bars'), '/reglages/generateur#bars', 'the anchor follows');
+assert.equal(R('sources/mire'), '/reglages/generateur');
 assert.equal(R('flux/sdi/out', '#x'), '/reglages/sorties/sdi#x', 'the anchor follows');
 // Gestion des flux et ses sorties (les liens des plugins) : le Routage, le port sélectionné.
 assert.equal(R('flux/routage'), null, 'today’s page');
@@ -58,7 +68,7 @@ assert.equal(R('alertes'), '/reglages/envoi-alertes');
 assert.equal(R('redaction/regies'), '/reglages/regies');
 assert.equal(R('mos/appareil'), '/reglages/mos');
 // Les pages d'aujourd'hui ne bougent pas.
-for (const p of ['serveur', 'entrees', 'sorties/sdi', 'reseau', 'reseau/st2110', 'reseau/nmos', 'horloge', 'cartes', 'stockage', 'serveurs-stockage', 'journal/alertes', 'envoi-alertes', 'snmp', 'profils/video', 'tests', 'serveurs', 'applis/air', 'groupes'])
+for (const p of ['serveur', 'entrees', 'entrees/ndi', 'generateur', 'sorties/sdi', 'reseau', 'reseau/st2110', 'reseau/nmos', 'horloge', 'cartes', 'stockage', 'serveurs-stockage', 'journal/alertes', 'envoi-alertes', 'snmp', 'profils/video', 'tests', 'serveurs', 'applis/air', 'groupes'])
   assert.equal(R(p), null, p);
 
 // Les onglets de Système › Réseau.

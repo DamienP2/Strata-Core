@@ -1,32 +1,50 @@
 // Le menu des réglages par tâches (Exploitation, Plugins, Surveillance, Accès, Système), sans React
-// (testé par `npm test`) : les filtres d'Entrées et de Sorties, les anciennes adresses et où elles
+// (testé par `npm test`) : les filtres d'Entrées, de Sorties et du Générateur de signaux, les anciennes adresses et où elles
 // mènent maintenant, la fenêtre d'un flux d'après son nœud du graphe, et la page où se règle la
 // cause d'une alerte.
 import { legacyRouting, type DestNode, type Graph, type SourceNode } from './routing/model.ts';
 
 /** Les filtres (onglets du bas) d'Entrées et de Sorties. */
-export const IN_FILTERS = ['2110', 'sdi', 'ndi', 'ip', 'mires'] as const;
+export const IN_FILTERS = ['2110', 'sdi', 'ndi', 'ip'] as const;
 export const OUT_FILTERS = ['2110', 'sdi', 'ndi', 'ip'] as const;
-export type FlowFilterId = (typeof IN_FILTERS)[number];
+/** Les types du Générateur de signaux (des sources faites par le Core). */
+export const GEN_FILTERS = ['mires'] as const;
+export type FlowFilterId = (typeof IN_FILTERS)[number] | (typeof GEN_FILTERS)[number];
 export type Side = 'in' | 'out';
+/** Une liste de flux : Entrées, Sorties ou le Générateur de signaux. */
+export type ListId = Side | 'gen';
 
 export const IN_PATH = '/reglages/entrees';
 export const OUT_PATH = '/reglages/sorties';
+export const GEN_PATH = '/reglages/generateur';
 
-/** L'adresse d'Entrées ou de Sorties, filtrée (rien : tout). */
-export function listPath(side: Side, filter?: string | null): string {
-  const base = side === 'in' ? IN_PATH : OUT_PATH;
-  return filter && filter !== 'all' ? `${base}/${filter}` : base;
+const BASE: Record<ListId, string> = { in: IN_PATH, out: OUT_PATH, gen: GEN_PATH };
+const SLUG: Record<string, ListId> = { entrees: 'in', sorties: 'out', generateur: 'gen' };
+const FILTERS: Record<ListId, readonly FlowFilterId[]> = { in: IN_FILTERS, out: OUT_FILTERS, gen: GEN_FILTERS };
+
+/** Les filtres d'une liste. */
+export const filtersOf = (list: ListId): readonly FlowFilterId[] => FILTERS[list];
+
+/** Un type du Générateur de signaux. */
+export const isGen = (f?: string | null) => !!f && (GEN_FILTERS as readonly string[]).includes(f);
+
+/** L'adresse d'une liste, filtrée (rien : tout ; une liste d'un seul type : jamais de filtre). */
+export function listPath(list: ListId, filter?: string | null): string {
+  const base = BASE[list];
+  return filter && filter !== 'all' && FILTERS[list].length > 1 ? `${base}/${filter}` : base;
 }
 
-/** `entrees`, `entrees/<filtre>`, `sorties`… : le côté et le filtre ; une autre page : null. */
-export function parseList(path: string): { side: Side; filter: FlowFilterId | 'all' } | null {
-  const m = /^(entrees|sorties)(?:\/([a-z0-9]+))?$/.exec(path);
+/** L'adresse des flux d'un côté et d'un type : un type du Générateur y mène. */
+export const flowPath = (side: Side, filter?: string | null) => listPath(isGen(filter) ? 'gen' : side, filter);
+
+/** `entrees`, `entrees/<filtre>`, `generateur`… : la liste et le filtre ; une autre page : null. */
+export function parseList(path: string): { side: ListId; filter: FlowFilterId | 'all' } | null {
+  const m = /^(entrees|sorties|generateur)(?:\/([a-z0-9]+))?$/.exec(path);
   if (!m) return null;
-  const side: Side = m[1] === 'entrees' ? 'in' : 'out';
-  const list: readonly string[] = side === 'in' ? IN_FILTERS : OUT_FILTERS;
+  const side = SLUG[m[1]];
+  const list = FILTERS[side];
   if (!m[2]) return { side, filter: 'all' };
-  return list.includes(m[2]) ? { side, filter: m[2] as FlowFilterId } : null;
+  return list.length > 1 && list.includes(m[2] as FlowFilterId) ? { side, filter: m[2] as FlowFilterId } : null;
 }
 
 /** Le filtre d'un type de flux d'avant (`st2110`, `mire`…) ou du graphe (`2110`, `audio`…). */
@@ -80,14 +98,17 @@ export function redirectOf(path: string, hash = ''): string | null {
     const [, kind, tab] = fm;
     const to = tab ? OLD_TABS[kind][tab] : undefined;
     if (to === 'settings') return SETTINGS_OF[kind];
-    return keep(listPath(to ?? 'in', filterOfKind(kind)));
+    return keep(flowPath(to ?? 'in', filterOfKind(kind)));
   }
   // Les toutes premières adresses : Sources et Destinations par type, Dante.
   const old = /^(sources|destinations|dante)(?:\/([a-z0-9]+))?/.exec(path);
   if (old) {
     const f = old[1] === 'dante' ? '2110' : filterOfKind(old[2] ?? '');
-    return keep(listPath(old[1] === 'destinations' ? 'out' : 'in', f));
+    return keep(flowPath(old[1] === 'destinations' ? 'out' : 'in', f));
   }
+  // Les mires, autrefois un filtre d'Entrées : le Générateur de signaux.
+  const gm = /^entrees\/([a-z0-9]+)$/.exec(path);
+  if (gm && isGen(gm[1])) return keep(listPath('gen', gm[1]));
   // Les anciennes pages Matériel › Cartes SDI, Réseau › ST 2110 et NDI.
   if (path === 'sdi' || path === 'ndi' || path === 'st2110') return SETTINGS_OF[path];
   if (path === 'ressources') return '/reglages/serveur';

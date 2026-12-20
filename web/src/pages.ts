@@ -62,6 +62,7 @@ export function pageParts(path: string, apps: Record<string, string> = {}): stri
   if (head === 'profils') return [t('Encoding profiles')];
   if (head === 'reseau') return [t('Network'), ...(a && NET_TABS[a] ? [NET_TABS[a]()] : [])];
   if (head === 'entrees' || head === 'sorties') return [head === 'entrees' ? t('Inputs') : t('Outputs'), ...(a && LISTS[a] ? [LISTS[a]()] : [])];
+  if (head === 'generateur') return [t('Signal generator'), ...(a && LISTS[a] ? [LISTS[a]()] : [])];
   const known = SETTINGS[head];
   return known ? known() : [rest || t('Settings')];
 }
