@@ -169,7 +169,9 @@ const fn fourcc(s: &[u8; 4]) -> u32 {
 const FOURCC_UYVY: u32 = fourcc(b"UYVY");
 /// UYVY puis un plan alpha (8 bits, `xres` octets par ligne).
 const FOURCC_UYVA: u32 = fourcc(b"UYVA");
-const FOURCC_FLTP: u32 = fourcc(b"FLTP");
+/// Le son en float, un plan par canal : `FLTp` (p minuscule, `NDIlib_FourCC_audio_type_FLTP`).
+/// Avec `FLTP`, NDI ne reconnaît pas le format et le son n'est pas envoyé.
+const FOURCC_FLTP: u32 = fourcc(b"FLTp");
 
 /// La réception (aperçus) : facultative, une bibliothèque sans elle garde la recherche.
 struct RecvFns {
@@ -441,6 +443,17 @@ pub enum Capture {
     Nothing,
 }
 
+/// Du son en plans (`ch` plans de `n` échantillons, `stride` d'un plan au suivant) entrelacé.
+fn interleave(planes: &[f32], ch: usize, n: usize, stride: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(ch * n);
+    for k in 0..n {
+        for c in 0..ch {
+            out.push(planes[c * stride + k]);
+        }
+    }
+    out
+}
+
 /// Un récepteur NDI pleine qualité (la sonde) : l'image en UYVY (BGRA converti pour une source
 /// avec transparence), images entières, à la cadence de la source, et le son.
 pub struct FullReceiver {
@@ -528,16 +541,14 @@ impl FullReceiver {
             }
             2 => {
                 let (ch, n) = (a.no_channels.max(0) as usize, a.no_samples.max(0) as usize);
-                let mut pcm = Vec::with_capacity(ch * n);
+                let mut pcm = Vec::new();
                 if ch > 0 && n > 0 && !a.p_data.is_null() {
-                    let stride = (a.channel_stride_in_bytes.max(0) as usize) / 4;
-                    // SAFETY : `ch` canaux de `stride` floats, valides jusqu'à free_audio.
-                    let data = unsafe { std::slice::from_raw_parts(a.p_data, stride * ch) };
-                    for k in 0..n {
-                        for c in 0..ch {
-                            pcm.push(data[c * stride + k]);
-                        }
-                    }
+                    // Un pas de canal absent ou trop court : les plans sont collés.
+                    let stride = ((a.channel_stride_in_bytes.max(0) as usize) / 4).max(n);
+                    // SAFETY : `ch` canaux de `stride` floats (le dernier : `n` au moins), valides
+                    // jusqu'à free_audio.
+                    let data = unsafe { std::slice::from_raw_parts(a.p_data, stride * (ch - 1) + n) };
+                    pcm = interleave(data, ch, n, stride);
                 }
                 if let Some(free) = f.free_audio {
                     unsafe { free(self.inst, &a) };
@@ -630,7 +641,13 @@ impl Sender {
     /// Du son 48 kHz, un plan par canal (`channels` plans de `samples` float) ; `timecode` : celui
     /// de l'image qu'il accompagne.
     pub fn audio(&self, planar: &mut [f32], channels: usize, samples: usize, timecode: i64) {
-        let Some(send) = lib().ok().and_then(|r| r.send.as_ref()).and_then(|f| f.audio) else { return };
+        let Some(send) = lib().ok().and_then(|r| r.send.as_ref()).and_then(|f| f.audio) else {
+            static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!("bibliothèque NDI sans NDIlib_send_send_audio_v3 (NDI 5 ou plus requis) : les destinations NDI partent sans son");
+            }
+            return;
+        };
         if channels == 0 || samples == 0 || planar.len() < channels * samples {
             return;
         }
@@ -705,6 +722,15 @@ mod tests {
     #[test]
     fn four_cc_codes() {
         assert_eq!(FOURCC_UYVY, 0x5956_5955);
-        assert_eq!(FOURCC_FLTP, 0x5054_4c46);
+        // `NDI_LIB_FOURCC('F', 'L', 'T', 'p')` du SDK.
+        assert_eq!(FOURCC_FLTP, 0x7054_4c46);
+    }
+
+    #[test]
+    fn planar_audio_is_interleaved() {
+        // 2 canaux de 3 échantillons, plans espacés de 4.
+        let planes = [1.0, 2.0, 3.0, 0.0, 10.0, 20.0, 30.0];
+        assert_eq!(interleave(&planes, 2, 3, 4), [1.0, 10.0, 2.0, 20.0, 3.0, 30.0]);
+        assert_eq!(interleave(&[1.0, 2.0, 3.0], 1, 3, 3), [1.0, 2.0, 3.0]);
     }
 }

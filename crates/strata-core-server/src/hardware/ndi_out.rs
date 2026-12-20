@@ -476,6 +476,10 @@ fn send(w: &Wanted, target: &super::handover::Target<Feed>, mxl: &Mxl, sender: &
     let mut rec = super::fluidity::Recorder::default();
     // Le fil de cadence, à la priorité des fils média (`rt::paced`).
     rec.wake.realtime = super::rt::paced();
+    // Ce que le journal a dit du son envoyé : les canaux annoncés, l'image partie sans son depuis.
+    let mut told_sound: Option<usize> = None;
+    let mut mute_since: Option<Instant> = None;
+    let mut told_mute = false;
     while !stop.load(Ordering::Relaxed) {
         // Les flux, revus deux fois par seconde (chaque vérification ouvre un fichier).
         if checked.elapsed() >= Duration::from_millis(500) {
@@ -642,6 +646,23 @@ fn send(w: &Wanted, target: &super::handover::Target<Feed>, mxl: &Mxl, sender: &
         let tc = pace.timecode();
         if channels > 0 {
             sender.audio(&mut pbuf, channels, samples, tc);
+        }
+        // Le journal : le son qui part (une fois, et à chaque changement de canaux), ou l'image
+        // qui part sans son depuis 10 s (une fois, jusqu'à ce qu'il revienne).
+        if channels > 0 {
+            mute_since = None;
+            if told_sound != Some(channels) {
+                told_sound = Some(channels);
+                told_mute = false;
+                tracing::info!("destination NDI {} : son {} canaux 48 kHz envoyé ({})", w.out.name, channels, hand.current().sound);
+            }
+        } else if live {
+            let since = *mute_since.get_or_insert_with(Instant::now);
+            if !told_mute && since.elapsed() > Duration::from_secs(10) {
+                told_mute = true;
+                told_sound = None;
+                tracing::warn!("destination NDI {} : image envoyée sans son depuis 10 s (aucun son dans {})", w.out.name, hand.current().sound);
+            }
         }
         sender.video(&uyvy, fmt.width, fmt.height, fmt.width as usize * 2, fmt.rate, fmt.interlaced, alpha, tc);
         frames += 1;
