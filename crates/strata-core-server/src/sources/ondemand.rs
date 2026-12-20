@@ -169,6 +169,60 @@ const NDI_DEPTH: usize = 2;
 /// (la source va plus vite que l'heure du serveur, ou une rafale a laissé de la latence).
 const NDI_SETTLE: Duration = Duration::from_secs(10);
 
+/// Du son d'une autre fréquence ramené à 48 kHz (celle de MXL), par interpolation linéaire,
+/// continue d'un paquet à l'autre (une source NDI à 44,1 kHz, 96 kHz…).
+#[derive(Default)]
+struct To48k {
+    rate: u32,
+    ch: usize,
+    /// La position du prochain échantillon rendu, en échantillons de la source, comptée depuis le
+    /// premier du paquet suivant (−1 : le dernier du paquet d'avant, gardé dans `last`).
+    pos: f64,
+    last: Vec<f32>,
+}
+
+impl To48k {
+    /// Les échantillons entrelacés `pcm` (`ch` canaux à `rate` Hz), à 48 kHz, ajoutés à `out`.
+    fn push(&mut self, rate: u32, ch: usize, pcm: &[f32], out: &mut VecDeque<f32>) {
+        if ch == 0 || rate == 0 {
+            return;
+        }
+        if rate == 48_000 {
+            out.extend(pcm);
+            return;
+        }
+        if rate != self.rate || ch != self.ch {
+            *self = To48k { rate, ch, pos: 0.0, last: Vec::new() };
+        }
+        let n = pcm.len() / ch;
+        if n == 0 {
+            return;
+        }
+        let step = rate as f64 / 48_000.0;
+        let frame = |i: i64| -> &[f32] {
+            if i < 0 {
+                &self.last
+            } else {
+                &pcm[i as usize * ch..(i as usize + 1) * ch]
+            }
+        };
+        let mut pos = self.pos;
+        // Sans paquet d'avant, on part du premier échantillon de celui-ci.
+        if self.last.is_empty() && pos < 0.0 {
+            pos = 0.0;
+        }
+        while pos <= (n - 1) as f64 {
+            let i = pos.floor() as i64;
+            let t = (pos - i as f64) as f32;
+            let (a, b) = (frame(i), if i + 1 < n as i64 { frame(i + 1) } else { frame(i) });
+            out.extend(a.iter().zip(b).map(|(a, b)| a + (b - a) * t));
+            pos += step;
+        }
+        self.pos = pos - n as f64;
+        self.last = pcm[(n - 1) * ch..n * ch].to_vec();
+    }
+}
+
 fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
     let vid = strata_mxl::flow_id(key);
     let aid = strata_mxl::flow_id(&crate::streams::audio_of(key));
@@ -203,6 +257,10 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
         let (mut low, mut settle) = (usize::MAX, Instant::now());
         let mut acc = 0u64;
         let mut heard = Instant::now();
+        // Ce que le journal a déjà dit du son de cette source (une fois par réception).
+        let opened = Instant::now();
+        let (mut told_audio, mut told_silence, mut told_writer) = (false, false, false);
+        let mut resample = To48k::default();
         // Les mesures de fluidité : le retard du fil sur ses échéances, la file, ce qui en tombe.
         let mut rec = crate::hardware::fluidity::Recorder::default();
         let mut depth = crate::hardware::fluidity::Extreme::max();
@@ -251,14 +309,33 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
                 }
                 ndi::Capture::Audio { rate, channels, pcm } => {
                     heard = Instant::now();
-                    if rate == 48_000 && channels > 0 {
+                    if !told_audio {
+                        told_audio = true;
+                        let again = if told_silence { " (après une absence)" } else { "" };
+                        if rate == 48_000 {
+                            tracing::info!("NDI {name} : audio {channels} canaux 48 kHz reçu{again}");
+                        } else {
+                            tracing::info!("NDI {name} : audio {channels} canaux {rate} Hz reçu, ramené à 48 kHz{again}");
+                        }
+                    }
+                    if (8_000..=192_000).contains(&rate) && channels > 0 {
                         if aw.as_ref().is_none_or(|(_, c)| *c != channels) {
                             drop(aw.take());
-                            aw = mxl.audio_writer(aid, &label, channels as u32).ok().map(|w| (w, channels));
+                            aw = match mxl.audio_writer(aid, &label, channels as u32) {
+                                Ok(w) => Some((w, channels)),
+                                Err(e) => {
+                                    if !told_writer {
+                                        told_writer = true;
+                                        tracing::warn!("NDI {name} : son reçu mais pas écrit en MXL ({e})");
+                                    }
+                                    None
+                                }
+                            };
                             audio.clear();
+                            resample = To48k::default();
                             rx.set(|s| s.channels = channels as u32);
                         }
-                        audio.extend(pcm);
+                        resample.push(rate, channels, &pcm, &mut audio);
                         let max = 48_000 * channels;
                         while audio.len() > max {
                             audio.pop_front();
@@ -269,6 +346,11 @@ fn run_ndi(rx: &Rx, key: &str, name: &str, mxl: &Mxl) {
             }
             if heard.elapsed() > Duration::from_secs(5) {
                 rx.set(|s| s.state = "waiting".into());
+            }
+            // L'image arrive, le son jamais : dit une fois.
+            if !told_audio && !told_silence && vw.is_some() && opened.elapsed() > Duration::from_secs(10) {
+                told_silence = true;
+                tracing::warn!("NDI {name} : image reçue, aucun audio reçu depuis 10 s");
             }
             let Some((w, v)) = vw.as_mut() else { continue };
             if !primed {
@@ -472,4 +554,41 @@ fn run_aes67(rx: &Rx, key: &str, sdp: &str, channels: u16, mxl: &Mxl, data_dir: 
     }
     let _ = std::fs::remove_file(&file);
     rx.set(|s| s.state = "stopped".into());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_at_48k_passes_through() {
+        let mut r = To48k::default();
+        let mut out = VecDeque::new();
+        r.push(48_000, 2, &[0.1, 0.2, 0.3, 0.4], &mut out);
+        assert_eq!(out, [0.1, 0.2, 0.3, 0.4]);
+    }
+
+    #[test]
+    fn audio_at_44k1_is_brought_to_48k_without_seams() {
+        // Une rampe (un canal, puis le même en négatif) : une seconde à 44,1 kHz.
+        let src: Vec<f32> = (0..44_100).flat_map(|k| [k as f32, -(k as f32)]).collect();
+        let mut whole = VecDeque::new();
+        To48k::default().push(44_100, 2, &src, &mut whole);
+        // Par paquets de tailles quelconques : le même son.
+        let mut cut = VecDeque::new();
+        let mut r = To48k::default();
+        for part in src.chunks(2 * 1000).flat_map(|c| c.chunks(2 * 333)) {
+            r.push(44_100, 2, part, &mut cut);
+        }
+        assert_eq!(whole.len(), cut.len());
+        assert!(whole.iter().zip(&cut).all(|(a, b)| (a - b).abs() < 1e-3));
+        // 48 000 échantillons à 1 près, la rampe tenue (pas de saut entre paquets).
+        let n = cut.len() / 2;
+        assert!(n.abs_diff(48_000) <= 1, "{n}");
+        let left: Vec<f32> = cut.iter().step_by(2).copied().collect();
+        let right: Vec<f32> = cut.iter().skip(1).step_by(2).copied().collect();
+        let slope = 44_100.0 / 48_000.0;
+        assert!(left.windows(2).all(|w| (w[1] - w[0] - slope).abs() < 1e-2));
+        assert!(left.iter().zip(&right).all(|(l, r)| (l + r).abs() < 1e-3));
+    }
 }
