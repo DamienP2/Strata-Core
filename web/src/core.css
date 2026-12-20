@@ -711,7 +711,7 @@ tr:hover .core-rg-x { opacity: 1; }
   .mon-mail > *, .dir-oidc > * { grid-column: auto !important; }
 }
 
-/* Lot A : Vue d'ensemble, MOS, Profils, Serveurs de stockage */
+/* Lot A : Vue d'ensemble, MOS, Profils, Serveurs de fichiers */
 .core-hero-n { opacity: .7; font-weight: var(--fw-medium); }
 .core-state { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 .core-ov-block .core-tile-body { gap: var(--sp-2); }
@@ -778,7 +778,7 @@ tr:hover .core-rg-x { opacity: 1; }
 .acc-ctl .st-segmented, .acc-ctl .st-dd-btn { height: var(--h-md); }
 .acc-ctl .st-segmented button { padding: 0 var(--sp-3); font-size: var(--fs-sm); }
 .acc-group > .st-badge { flex: none; }
-/* Serveurs de stockage : une carte par serveur, deux par rangée. */
+/* Serveurs de fichiers : une carte par serveur, deux par rangée. */
 .core-sto-addr { display: block; font-size: var(--fs-sm); line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .core-sto-used { display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
 .core-sto-used span { height: 24px; display: inline-flex; align-items: center; padding: 0 var(--sp-2); border-radius: var(--r-md); background: var(--surface-3); white-space: nowrap; }
@@ -1167,8 +1167,7 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-fm-set .core-src-logo-pick { flex-wrap: nowrap; gap: var(--sp-2); }
 .core-fm-sws { display: flex; gap: var(--sp-4); flex-wrap: wrap; min-height: var(--h-md); align-items: center; }
 .core-fm-set .core-ess { margin-top: var(--sp-3); }
-/* Un flux 2110 reçu : la fenêtre plus large, ses adresses à droite. */
-.st-modal.wide:has(.core-fm-set .core-ess) { width: min(1200px, 96vw); max-width: 96vw; }
+/* Un flux 2110 reçu : ses adresses à droite. */
 .core-fm:has(.core-fm-set .core-ess) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
 .core-fm-set .core-ess-row, .core-fm-set .core-ess-row.one { column-gap: var(--sp-2); }
 .core-fm-set .core-ess-ipp { grid-template-columns: minmax(0, 1fr) 62px; }
@@ -1350,10 +1349,10 @@ tr:hover .core-rg-x { opacity: 1; }
 @media (max-width: 600px) { .sd-kv { grid-template-columns: 1fr; gap: var(--sp-1); } .sd-kv > span:nth-child(even) { margin-bottom: var(--sp-2); } }
 .core-lane-t > svg { flex: none; color: var(--text-3); }
 @media (max-width: 1000px) { .sd-top { grid-template-columns: minmax(0, 1fr); } .sd-top .core-sdi-3d { width: 50%; } }
-/* Un espace de plugin en défaut (son serveur de stockage pas monté, injoignable). */
+/* Un espace de plugin en défaut (son serveur de fichiers pas monté, injoignable). */
 .core-space-fault { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--err); }
 .core-space-fault svg { flex: none; }
-/* Serveurs de stockage : le dernier essai de vitesse. */
+/* Serveurs de fichiers : le dernier essai de vitesse. */
 .core-sto-speed { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); color: var(--text-2); }
 .core-sto-speed b { color: var(--text); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 .core-sto-speed small { color: var(--text-3); font-size: var(--fs-xs); }

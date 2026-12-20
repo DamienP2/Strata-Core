@@ -3,7 +3,7 @@
 // la place qu'il garde sans s'en servir (un clic la donne au volume : LVM, ou la dernière partition et
 // son système de fichiers) ; les espaces des plugins, leur place et leur limite, réglés ici seulement
 // (la page de chaque plugin les montre en lecture) ; les seuils de remplissage et l'arrêt des enregistrements (les
-// réglages des alertes, `/api/health/alerts`). Les serveurs de stockage sont dans l'onglet voisin.
+// réglages des alertes, `/api/health/alerts`). Les serveurs de fichiers sont dans l'onglet voisin.
 import { useState, type ReactNode } from 'react';
 import { ChevronRight, CircleStop, Database, FolderLock, Gauge, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
 import { Dropdown, Empty, Field, NumberField, Switch, Was, confirmDialog, formatBytes, t, tc, tn, toast, Table, locale } from '@strata/ui';
@@ -54,7 +54,7 @@ interface AppSpace {
   local: boolean;
   total: number;
   free: number;
-  /** En défaut : son serveur de stockage pas monté, injoignable. */
+  /** En défaut : son serveur de fichiers pas monté, injoignable. */
   fault?: string | null;
 }
 

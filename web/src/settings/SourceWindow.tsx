@@ -150,7 +150,7 @@ export function SourceWindow({
   const limChanged = (key: keyof Limits) => lim && lim0 ? differs<unknown>(lim[key], lim0[key], (v) => setL(key, v as string | number), LIM_TEXT[key]) : undefined;
   return (
     <Modal
-      wide
+      size="xl"
       title={
         <span className="core-fm-head">
           <SourceLogo s={{ label: shown, logo: logo ?? '' }} k={k} size={30} />

@@ -112,7 +112,7 @@ ensemble.
 | 8.2 | SNMP activé ; `snmpwalk -v2c -c <communauté> <serveur>` | État du serveur, des applis, alertes |
 | 8.3 | *Envoi des alertes › Seuils de remplissage* : attention à 1 % de moins que le remplissage du disque système | Alerte d'attention après le délai, jauge orange dans *Stockage* ; seuil remonté : l'alerte retombe |
 | 8.4 | Un plugin qui enregistre (avec `full` dans sa fiche), *Arrêt des enregistrements* à 1 % de moins que le remplissage de son disque | Ses enregistrements s'arrêtent proprement (fichiers lisibles), l'alerte « enregistrements arrêtés : disque plein » part ; seuil remonté : il peut de nouveau enregistrer |
-| 8.5 | *Serveurs de stockage* : un export NFS, et un partage SMB avec *Monter sur ce serveur* ; Vitesse ; un espace d'un plugin sur chacun | « Monté » sur la carte (`findmnt /mnt/strata/<id>`) ; un espace qui écrit sans pause refusé tant que la vitesse n'est pas mesurée ou trop faible ; NAS débranché : espace en défaut et alerte, rien n'est écrit sur le disque local ; rebranché : remonté seul dans la minute ; après un redémarrage du serveur, remonté |
+| 8.5 | *Serveurs de fichiers* : un export NFS, et un partage SMB avec *Monter sur ce serveur* ; Vitesse ; un espace d'un plugin sur chacun | « Monté » sur la carte (`findmnt /mnt/strata/<id>`) ; un espace qui écrit sans pause refusé tant que la vitesse n'est pas mesurée ou trop faible ; NAS débranché : espace en défaut et alerte, rien n'est écrit sur le disque local ; rebranché : remonté seul dans la minute ; après un redémarrage du serveur, remonté |
 
 ## 9. Applis et mises à jour
 

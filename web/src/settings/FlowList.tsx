@@ -43,6 +43,10 @@ const FEATURE: Partial<Record<FlowFilterId, string>> = { '2110': 'st2110', ndi: 
 /** Ce qu'on peut créer, par côté (les connecteurs SDI se règlent dans Système › Cartes vidéo). */
 const CREATE: Record<Side, FlowFilterId[]> = { in: ['2110', 'ip', 'mires'], out: ['2110', 'ndi', 'ip'] };
 
+/** Le bouton de création, filtré : « Nouvelle sortie NDI », « Nouvelle mire »… */
+const newLabel = (side: Side, f: FlowFilterId) =>
+  f === 'mires' ? t('New test pattern') : side === 'in' ? t('New {type} input', { type: FILTER_LABEL(f) }) : t('New {type} output', { type: FILTER_LABEL(f) });
+
 export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterId | 'all' }) {
   const res = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns'], { ms: 2000 });
   const g = res.data ?? EMPTY;
@@ -143,7 +147,7 @@ export function FlowListPage({ side, filter }: { side: Side; filter: FlowFilterI
             )}
             {filter !== 'all' && CREATE[side].includes(filter) ? (
               <button type="button" className="st-btn primary" onClick={() => add(filter)}>
-                <Plus size={14} /> {side === 'in' ? t('New input') : t('New output')}
+                <Plus size={14} /> {newLabel(side, filter)}
               </button>
             ) : filter === 'all' ? (
               <button type="button" className="st-btn primary" onClick={addMenu}>

@@ -12,7 +12,7 @@ const SETTINGS: Record<string, () => string[]> = {
   serveur: () => [t('Overview')],
   regies: () => [t('Control rooms')],
   mos: () => ['MOS'],
-  'serveurs-stockage': () => [t('Storage'), t('Storage servers')],
+  'serveurs-stockage': () => [t('Storage'), t('File servers')],
   bibliotheque: () => [t('Plugins'), t('Library')],
   sdi: () => [t('Video cards')],
   cartes: () => [t('Video cards')],

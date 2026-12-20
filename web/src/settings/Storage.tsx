@@ -1,4 +1,4 @@
-// Réglages › Système › Stockage › Serveurs de stockage : les serveurs où le Core range des fichiers (ses
+// Réglages › Système › Stockage › Serveurs de fichiers : les serveurs où le Core range des fichiers (ses
 // sauvegardes, et ce que les plugins y déposent) — un partage d'un NAS (SMB, monté par le Core si on
 // le demande), un export NFS (monté par le Core), SFTP, FTP/FTPS, WebDAV, ou un dossier du serveur
 // (un NAS monté là). Une liste, filtrée par type en bas ; « Nouveau » ajoute un serveur du type
@@ -72,7 +72,7 @@ function defaultPort(x: StorageTarget) {
   return 0;
 }
 
-/** Les serveurs de stockage (administrateurs). */
+/** Les serveurs de fichiers (administrateurs). */
 export function useStorage() {
   const [list, setList] = useState<StorageTarget[] | null>(null);
   const reload = useCallback(async () => {
@@ -82,7 +82,7 @@ export function useStorage() {
       toast(friendly(e), 'error');
     }
   }, []);
-  // Au chargement, et dès qu'un serveur de stockage change ailleurs.
+  // Au chargement, et dès qu'un serveur de fichiers change ailleurs.
   const rev = useRevs('storage');
   useEffect(() => {
     void reload();
@@ -122,21 +122,21 @@ export function StorageServersPage() {
     <>
       <PageHero
         icon={<ServerCog size={26} />}
-        title={t('Storage servers')}
+        title={t('File servers')}
         actions={
           <button
             type="button"
             className="st-btn primary"
             onClick={(e) => (kind === 'all' ? openContextMenu(e, KINDS.map((k) => ({ label: t(KIND_TAG[k]), onClick: () => setEdit(blank(k)) }))) : setEdit(blank(kind)))}
           >
-            <Plus size={14} /> {kind === 'all' ? t('New storage server') : newLabel(kind)}
+            <Plus size={14} /> {kind === 'all' ? t('New file server') : newLabel(kind)}
             {kind === 'all' && <ChevronDown size={14} />}
           </button>
         }
       />
       {servers && shown.length === 0 && (
         <div className="core-empty">
-          <Empty icon={Server} text={t('No storage server')} />
+          <Empty icon={Server} text={t('No file server')} />
         </div>
       )}
       {shown.length > 0 && (
@@ -415,7 +415,7 @@ function ServerCard({ x, onEdit, reload, span }: { x: StorageTarget; onEdit: () 
     }
   };
   const remove = async () => {
-    if (!(await confirmDialog({ title: t('Delete the storage server “{name}”?', { name: x.name }), message: t('The files already there stay.'), confirm: t('Delete'), danger: true }))) return;
+    if (!(await confirmDialog({ title: t('Delete the file server “{name}”?', { name: x.name }), message: t('The files already there stay.'), confirm: t('Delete'), danger: true }))) return;
     try {
       await api('DELETE', `/api/storage/${x.id}`);
       await reload();

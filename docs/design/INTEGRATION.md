@@ -18,7 +18,7 @@ l'affiche, le règle et le lui transmet.
 | Disques, volumes, extension | page Stockage de LiveCut | **Core › Disques** seulement |
 | Dossiers où l'appli écrit | choisis dans l'appli (aide root de LiveCut) | **donnés par le Core** : un dossier par espace déclaré, créé par le Core, à l'appli seule |
 | Limites d'espace, conservation | page Stockage de l'appli | **Core › réglages de l'appli › Stockage** |
-| Serveurs de fichiers (envois de clips) | liste propre à LiveCut | **serveurs de stockage du Core** ; l'appli confie le fichier au Core, qui fait la copie |
+| Serveurs de fichiers (envois de clips) | liste propre à LiveCut | **serveurs de fichiers du Core** ; l'appli confie le fichier au Core, qui fait la copie |
 | Réglages propres (délai, garde-fou…) | pages de l'appli | **déclarés** par l'appli, **affichés** par le Core avec ses composants |
 | Lien « Réglages » dans l'appli | ouvre ses pages | admin seulement, **redirige** vers `/reglages/applis/<id>` du Core |
 
@@ -51,7 +51,7 @@ id = "clips"
 name = "Clips"
 local = true
 
-[sends]                     # elle envoie des fichiers vers les serveurs de stockage du Core
+[sends]                     # elle envoie des fichiers vers les serveurs de fichiers du Core
 name = "Envois de clips"
 
 [[rights]]                  # ses droits, par groupe
@@ -65,7 +65,7 @@ sources = true              # ses droits peuvent être limités par source du Co
 
 Ses réglages propres : `GET /strata/settings` renvoie les sections et leurs champs (interrupteur,
 nombre avec unité, liste, durée, texte, secret, et des choix pris dans le Core : source, destination,
-serveur de stockage, groupe), avec leurs valeurs ; `PUT /strata/settings` reçoit les valeurs
+serveur de fichiers, groupe), avec leurs valeurs ; `PUT /strata/settings` reçoit les valeurs
 modifiées et répond par les erreurs champ par champ. Le Core n'enregistre rien à la place de l'appli.
 
 ## Ce que le Core donne à l'appli
@@ -75,7 +75,7 @@ modifiées et répond par les erreurs champ par champ. Le Core n'enregistre rien
 - `GET $STRATA_CORE_URL/api/apps/self` : ses espaces (dossier, limite), ses serveurs d'envoi permis,
   la grille des droits. Relu quand le Core signale un changement.
 - `X-Strata-Rights` sur chaque requête relayée : les droits de la personne connectée dans cette appli.
-- `POST $STRATA_CORE_URL/api/storage/send` : envoyer un fichier vers un serveur de stockage permis
+- `POST $STRATA_CORE_URL/api/storage/send` : envoyer un fichier vers un serveur de fichiers permis
   (file d'attente, progression, reprise, comme les sauvegardes).
 
 L'appli applique elle-même la limite de chaque espace (elle sait quoi supprimer en premier) ; le Core
@@ -85,6 +85,6 @@ mesure l'occupation et alerte si elle est dépassée.
 
 1. Core : réglages en deux niveaux (rail ou sélecteur), sections communes d'une appli.
 2. Core : espaces de stockage (dossiers créés, limites, `STRATA_STORAGE_*`), page Disques › Dossiers
-   des applis, envois via les serveurs de stockage.
+   des applis, envois via les serveurs de fichiers.
 3. Core : droits déclarés (grille, `X-Strata-Rights`) et réglages déclarés (`/strata/settings`).
 4. LiveCut, Restream, Probe : retirer leurs pages de réglages, déclarer ; l'engrenage redirige.

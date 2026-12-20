@@ -1,9 +1,9 @@
-// Les droits d'un plugin, et les serveurs de stockage où il envoie. Tout s'applique aussitôt (montré
+// Les droits d'un plugin, et les serveurs de fichiers où il envoie. Tout s'applique aussitôt (montré
 // tout de suite, remis comme avant si refusé) et suit les changements faits ailleurs.
 // - Droits : les groupes du Core à gauche, avec l'accès à l'appli à côté de leur nom ; les droits du
 //   groupe choisi à droite (ceux que l'appli déclare, par rubrique ; l'accès d'une rubrique est son
 //   interrupteur, ou implicite quand il n'y en a qu'une).
-// - Envois (dans son onglet Stockage) : les serveurs de stockage où il envoie. Toutes les applis
+// - Envois (dans son onglet Stockage) : les serveurs de fichiers où il envoie. Toutes les applis
 //   voient toutes les sources ; un plugin prend ses sorties dans son onglet Sorties.
 import { useMemo, useState } from 'react';
 import { Copy, HardDrive, Users } from 'lucide-react';
@@ -238,13 +238,13 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
 
 // ---------- Envois (onglet Stockage) ----------
 
-/** Les serveurs de stockage où elle peut envoyer (l'onglet Stockage, quand elle en déclare). */
+/** Les serveurs de fichiers où elle peut envoyer (l'onglet Stockage, quand elle en déclare). */
 export function SendsCard({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
   const { conf, busy, apply } = useConfApply(id, view, reload);
   return (
-    <Tile icon={<HardDrive size={15} />} title={view.manifest.sends?.name ?? t('Storage servers')} flush>
+    <Tile icon={<HardDrive size={15} />} title={view.manifest.sends?.name ?? t('File servers')} flush>
       {view.servers.length === 0 ? (
-        <Empty icon={HardDrive} text={t('No storage server yet: add one in Storage servers.')} />
+        <Empty icon={HardDrive} text={t('No file server yet: add one in File servers.')} />
       ) : (
         <div className="acc-wrap">
           <Table className="acc-tbl">

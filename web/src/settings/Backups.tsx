@@ -78,7 +78,7 @@ export function Backups() {
       await api('POST', '/api/backups', { apps: withApps });
       toast(t('Backup made'));
       await reload();
-      // Sa copie vers le serveur de stockage se fait derrière : son résultat, relu un peu après.
+      // Sa copie vers le serveur de fichiers se fait derrière : son résultat, relu un peu après.
       if (copy?.target) window.setTimeout(() => void reload(), 4000);
     } catch (e) {
       toast(friendly(e), 'error');
@@ -246,7 +246,7 @@ function RestoreModal({ backup, onClose, onDone }: { backup: Backup; onClose: ()
   );
 }
 
-/** La copie des sauvegardes vers un serveur de stockage (Ce serveur › Stockage). */
+/** La copie des sauvegardes vers un serveur de fichiers (Ce serveur › Stockage). */
 function CopyCard({ saved, last, defaultFolder, reload, span }: { saved: CopySettings; last: LastCopy | null; defaultFolder: string; reload: () => Promise<void>; span?: number }) {
   const [storage] = useStorage();
   const d = usePending<CopySettings>('backups.copy', '', saved);
@@ -258,7 +258,7 @@ function CopyCard({ saved, last, defaultFolder, reload, span }: { saved: CopySet
     setCopying(true);
     try {
       const r = await api<{ name: string }>('POST', '/api/backups/copy', {});
-      toast(t('{name} copied to the storage server', { name: r.name }));
+      toast(t('{name} copied to the file server', { name: r.name }));
     } catch (e) {
       toast(friendly(e), 'error');
     }
@@ -270,7 +270,7 @@ function CopyCard({ saved, last, defaultFolder, reload, span }: { saved: CopySet
   return (
     <Tile
       icon={<HardDrive size={15} />}
-      title={t('Copy to a storage server')}
+      title={t('Copy to a file server')}
       span={span}
       right={
         saved.target ? (
@@ -282,14 +282,14 @@ function CopyCard({ saved, last, defaultFolder, reload, span }: { saved: CopySet
     >
       {storage && storage.length === 0 ? (
         <div className="core-sys-foot">
-          <span className="st-muted">{t('No storage server yet.')}</span>
+          <span className="st-muted">{t('No file server yet.')}</span>
           <button type="button" className="st-btn small" onClick={() => navigate('/reglages/serveurs-stockage')}>
             <Plus size={13} /> {t('Add one')}
           </button>
         </div>
       ) : (
         <div className="core-sys-form core-sys-copy">
-          <Field label={t('Storage server')} group changed={mark('target')}>
+          <Field label={t('File server')} group changed={mark('target')}>
             <Dropdown
               value={c.target}
               options={[{ value: '', label: t('No copy') }, ...(storage ?? []).map((s) => ({ value: s.id, label: `${s.name} · ${t(KIND_TAG[s.kind])}` }))]}

@@ -109,7 +109,7 @@ export function Settings({ path }: { path: string }) {
   // Les entrées à onglets : chaque onglet garde son adresse d'avant (les anciens liens y mènent).
   const groups: Record<string, { title: string; tabs: { path: string; label: string; count?: number }[] }> = {
     server: { title: t('Server'), tabs: [{ path: 'adresses', label: t('Name and addresses') }, { path: 'https', label: 'HTTPS' }] },
-    storage: { title: t('Storage'), tabs: [{ path: 'stockage', label: t('Volumes') }, { path: 'serveurs-stockage', label: t('Storage servers') }] },
+    storage: { title: t('Storage'), tabs: [{ path: 'stockage', label: t('Volumes') }, { path: 'serveurs-stockage', label: t('File servers') }] },
     notify: { title: t('Notifications'), tabs: [{ path: 'envoi-alertes', label: t('Sending') }, { path: 'snmp', label: 'SNMP' }] },
   };
   const group = Object.keys(groups).find((k) => groups[k].tabs.some((x) => x.path === path)) ?? null;

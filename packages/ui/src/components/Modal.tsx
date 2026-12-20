@@ -1,7 +1,7 @@
 /*
- * Une fenêtre au-dessus de la page (C : en-tête et pied teintés). Trois largeurs : S 440 (1 à 3
- * champs, confirmation), M 640 (formulaire), L 1 040 (un objet avec son aperçu) ; plein écran sur
- * téléphone. En-tête : le titre, `side` (un état, un interrupteur), ✕. Pied : `start` à gauche
+ * Une fenêtre au-dessus de la page (C : en-tête et pied teintés). Quatre largeurs : S 440 (1 à 3
+ * champs, confirmation), M 640 (formulaire), L 1 040 (un objet avec son aperçu), XL 1 320 et haute
+ * (un flux et son grand aperçu) ; plein écran sur téléphone. En-tête : le titre, `side` (un état, un interrupteur), ✕. Pied : `start` à gauche
  * (Supprimer, actions secondaires), `footer` à droite (Annuler puis le verbe de l'action).
  * Se ferme par la croix, un clic sur le fond ou Échap (installEscape). Avec `onSubmit`, c'est un
  * formulaire : Entrée l'envoie.
@@ -10,7 +10,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { t } from '../i18n';
 
-export type ModalSize = 's' | 'm' | 'l';
+export type ModalSize = 's' | 'm' | 'l' | 'xl';
 
 export function Modal({ title, children, footer, start, side, onClose, onSubmit, wide, size, className }: {
   title: ReactNode;

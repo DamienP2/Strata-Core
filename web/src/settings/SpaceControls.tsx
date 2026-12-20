@@ -55,7 +55,7 @@ export function fillTone(used: number, total: number, th: Thresholds | undefined
 
 export const pct = (v: number, of: number) => (of > 0 ? Math.max(0, Math.min(100, (v / of) * 100)) : 0);
 
-/** Les places d'un espace : les disques du serveur, puis les serveurs de stockage qui ont un dossier
+/** Les places d'un espace : les disques du serveur, puis les serveurs de fichiers qui ont un dossier
  *  sur ce serveur (un dossier, un partage SMB ou un export NFS monté par le Core : un sous-dossier par
  *  plugin et espace) ; ceux en défaut sont grisés. Pour un espace `local` (qui écrit sans pause), le
  *  débit d'écriture mesuré : le Core refuse un serveur pas mesuré ou trop lent. */
@@ -73,7 +73,7 @@ export function placeOptions(volumes: Volume[], servers: StorageServer[], local:
     ...servers.filter((s) => s.place).map((s) => ({
       value: `server:${s.id}`,
       label: s.name,
-      group: t('Storage servers'),
+      group: t('File servers'),
       note: !s.fault && s.free ? t('{free} free', { free: formatBytes(s.free) }) : undefined,
       icon: <HardDrive size={14} />,
       sub: s.fault ? `${s.address} · ${t('Not mounted')}` : local ? `${s.address} · ${s.write ? t('Write {speed}', { speed: `${Math.round(s.write)} ${t('MB')}/s` }) : t('Speed not measured')}` : s.address,
@@ -87,7 +87,7 @@ export function confirmMove(): Promise<boolean> {
   return confirmDialog({ title: t('Change the place?'), message: t('Files already there stay where they are.'), confirm: t('Save') });
 }
 
-/** L'espace en défaut (son serveur de stockage pas monté, injoignable) : dit à sa place. */
+/** L'espace en défaut (son serveur de fichiers pas monté, injoignable) : dit à sa place. */
 export function SpaceFault({ fault }: { fault?: string | null }) {
   if (!fault) return null;
   return (

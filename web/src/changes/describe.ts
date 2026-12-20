@@ -84,7 +84,7 @@ export const FIELDS: Record<string, string> = {
   settings: 'Settings',
   apps: 'Plugins',
   storage: 'Storage',
-  target: 'Storage server',
+  target: 'File server',
   folder: 'Folder',
   keep: 'Keep',
   issuer: 'Issuer',

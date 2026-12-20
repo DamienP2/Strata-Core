@@ -1168,11 +1168,11 @@ Une appli installée sur un Core n'est pas un logiciel autonome : **elle n'a pas
 réglages à elle**. Tout se règle dans le Core (Réglages, sélecteur en tête du menu › l'appli) ; dans
 l'appli, le lien « Réglages » (administrateurs seulement) renvoie à `<Core>/reglages/applis/<id>`
 (l'adresse du Core est dans `X-Strata-Cockpit`). Ce que le Core sait déjà faire (comptes, groupes,
-sources, destinations, disques, serveurs de stockage, garde-fou des ressources), l'appli ne le refait
+sources, destinations, disques, serveurs de fichiers, garde-fou des ressources), l'appli ne le refait
 pas : elle le **déclare** dans sa fiche, le Core le règle et le lui transmet.
 
 Le menu d'une appli dans le Core : **Aperçu**, **Droits**, **Stockage** (si elle déclare des espaces
-ou des envois : ses dossiers, et les serveurs de stockage où elle peut envoyer), **Réglages** (les
+ou des envois : ses dossiers, et les serveurs de fichiers où elle peut envoyer), **Réglages** (les
 cartes de ses sections faites de champs, une seule barre d'enregistrement), un onglet par section qui
 est un éditeur (`page`), puis **Contrôle** (si elle déclare `[control]` ou `[api]`, voir plus bas).
 Avec `[inputs]` ou `[outputs]`, l'onglet **Flux** (`/reglages/applis/<id>/flux` ; l'ancienne adresse
@@ -1257,15 +1257,15 @@ rate = 120              # facultatif (local) : le débit d'écriture demandé à
 usage = "/strata/storage/loops" # facultatif : le détail de l'occupation par type de fichier
 full = "/strata/storage/full"   # facultatif : où le Core dit « plein, arrête d'écrire ici »
 
-[sends]                 # elle envoie des fichiers vers les serveurs de stockage du Core
+[sends]                 # elle envoie des fichiers vers les serveurs de fichiers du Core
 name = "Envois de clips"
 ```
 
-Pour chaque espace, le Core choisit la place (un volume de ce serveur, ou un serveur de stockage qui a
+Pour chaque espace, le Core choisit la place (un volume de ce serveur, ou un serveur de fichiers qui a
 un dossier sur ce serveur : un « dossier du serveur », un partage SMB ou un export NFS monté par le
 Core), **crée le dossier** (au compte du service, par `strata-folders` quand le volume n'est pas à
-lui) et donne une **limite**. Un espace `local` (écriture continue) ne va sur un serveur de stockage
-que si son débit d'écriture, mesuré par son dossier sur ce serveur (*Serveurs de stockage ›
+lui) et donne une **limite**. Un espace `local` (écriture continue) ne va sur un serveur de fichiers
+que si son débit d'écriture, mesuré par son dossier sur ce serveur (*Serveurs de fichiers ›
 Vitesse*), atteint `rate` (100 Mo/s sans `rate`) ; pas mesuré ou trop lent, le choix est refusé.
 SFTP, FTP et WebDAV ne servent qu'aux envois.
 
@@ -1283,14 +1283,14 @@ SFTP, FTP et WebDAV ne servent qu'aux envois.
 Un dossier qui change de place : le Core relance l'appli, qui reçoit le nouveau ; les fichiers déjà
 écrits restent dans l'ancien.
 
-Un espace sur un serveur de stockage (`place` : `server:<id>`, un sous-dossier
+Un espace sur un serveur de fichiers (`place` : `server:<id>`, un sous-dossier
 `strata/<appli>/<espace>` du dossier du serveur, ou de `/mnt/strata/<id>` pour un partage monté par
 le Core) dont le volume n'est pas monté (prévu dans `/etc/fstab` sans y être, ou le montage du Core
 absent : NAS éteint, identifiants refusés), injoignable ou effacé est **en défaut** : `fault` le dit
 (sinon `null`), le Core ne crée pas son dossier (il le serait sur le disque local) et lève une
 alerte ; le chemin donné reste celui du serveur, jamais un dossier local de secours.
 
-**Disque plein** (facultatif, `full`) : quand le disque ou le serveur de stockage d'un espace atteint
+**Disque plein** (facultatif, `full`) : quand le disque ou le serveur de fichiers d'un espace atteint
 le seuil d'arrêt (*Envoi des alertes* : 97 % par défaut, ou moins de 3 Go libres), le Core le dit à
 l'appli, puis le redit chaque minute tant que c'est plein ; quand il redescend (3 points plus bas),
 il dit que ce ne l'est plus :
@@ -1329,7 +1329,7 @@ GET <port><usage>
 `name` est le libellé montré (dans la langue de la personne, `X-Strata-Lang`), `bytes` en octets ;
 12 parts au plus. L'appli répond vite (une mesure gardée quelques secondes) : la page attend 3 s au plus.
 
-Envoyer un fichier vers un serveur de stockage permis (Réglages › l'appli › Stockage) :
+Envoyer un fichier vers un serveur de fichiers permis (Réglages › l'appli › Stockage) :
 
 ```
 POST $STRATA_CORE_URL/api/apps/<id>/sends  {"server": "<id>", "file": "/chemin/absolu", "dir": "clips/2026", "name": "a.mp4"}

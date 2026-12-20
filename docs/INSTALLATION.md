@@ -74,7 +74,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `yt-dlp` (dans le dossier de données, tenu à jour chaque jour) et `nodejs` | les directs YouTube reçus par le Core |
 | `cloud-guest-utils` (growpart) et `lvm2` | agrandir un volume de données depuis Ce serveur › Disques (service `strata-disks`, en root, autorisé par polkit) |
 | (rien de plus) | créer le dossier d'une appli sur un volume de données qui n'est pas au compte du service (Réglages › une appli › Stockage ; service `strata-folders`, en root, autorisé par polkit) |
-| `cifs-utils`, `nfs-common` | monter les serveurs de stockage SMB et NFS (service `strata-mounts`, en root, autorisé par polkit ; voir *Serveurs de stockage*) |
+| `cifs-utils`, `nfs-common` | monter les serveurs de fichiers SMB et NFS (service `strata-mounts`, en root, autorisé par polkit ; voir *Serveurs de fichiers*) |
 | `/opt/strata/lib` | MXL (`libmxl.so`), et sous `mtl/` Intel Media Transport Library avec DPDK (ST 2110) |
 | `strata-media.service` | en root, au démarrage et quand le Core le demande : réserve les hugepages et passe les ports média en DPDK (`/etc/strata/media.json`), seulement si le Core tient le ST 2110 |
 | `strata-sysupdate.service` | en root, quand le Core le demande (Réglages › Mises à jour › Système) : rafraîchit les listes d'apt, ou met à jour ensemble le pilote NVIDIA, ses modules et le noyau (même retenus par `apt-mark hold`, retenus de nouveau ensuite), vérifie que le pilote a son module pour le noyau qui démarrera, puis redémarre le serveur ; ou le redémarre seulement ; ou repose les fichiers du système d'une nouvelle version du Core (voir plus bas). Le Core ne dépose que l'une de ces demandes (`/etc/strata/sysupdate.json`) ; bilan et journal dans `/var/log/strata-sysupdate.json` et `.log` (`/var/log/strata-sysfiles.json` et `.log` pour les fichiers du système) |
@@ -493,13 +493,13 @@ demande (avec les applis et leurs données si on le veut), et une juste avant ch
 - L'identité du serveur (sa clé, son rattachement au cockpit) n'est restaurée que si on le
   demande : seulement pour le même serveur, réinstallé.
 - Les archives contiennent des secrets (empreintes des mots de passe, clés, mots de passe du SSO,
-  de l'e-mail et des serveurs de stockage) : à garder en lieu sûr.
-- **Copie vers un serveur de stockage** : chaque sauvegarde (la quotidienne et celles faites à la
+  de l'e-mail et des serveurs de fichiers) : à garder en lieu sûr.
+- **Copie vers un serveur de fichiers** : chaque sauvegarde (la quotidienne et celles faites à la
   main) est copiée sur le serveur choisi, dans un dossier au nom du serveur (ou celui qu'on
   donne) ; seules les N dernières y sont gardées (30 par défaut). Une copie ratée est retentée
   toutes les heures ; la dernière copie (réussie ou non, et pourquoi) est montrée sur la page.
 
-## Serveurs de stockage
+## Serveurs de fichiers
 
 *Ce serveur › Stockage* : les serveurs où le Core range des fichiers (aujourd'hui ses
 sauvegardes) :
@@ -546,18 +546,18 @@ Un export NFS, et un partage SMB avec *Monter sur ce serveur*, sont montés par 
 
 Le Core et les plugins (ses processus enfants) voient ces montages : rien à régler pour eux.
 
-Un plugin qui écrit sans pause (des enregistrements) ne va sur un serveur de stockage que si
+Un plugin qui écrit sans pause (des enregistrements) ne va sur un serveur de fichiers que si
 **Vitesse** (sur sa carte) a mesuré, par le montage, un débit d'écriture suffisant (ce que le plugin
 demande, 100 Mo/s sinon).
 
 ## Remplissage des disques
 
 *Réglages › Envoi des alertes › Seuils de remplissage* : pour chaque disque du serveur, chaque
-serveur de stockage dont la place est connue, et chaque espace de plugin qui a une limite (en % de sa
+serveur de fichiers dont la place est connue, et chaque espace de plugin qui a une limite (en % de sa
 limite), une alerte au seuil d'attention (80 %) et une au seuil critique (90 %). Chacune retombe
 3 points plus bas. Les jauges de *Stockage* passent à l'orange, puis au rouge.
 
-*Arrêt des enregistrements* (activé par défaut) : un disque ou un serveur de stockage rempli à 97 %,
+*Arrêt des enregistrements* (activé par défaut) : un disque ou un serveur de fichiers rempli à 97 %,
 ou qui n'a plus que 3 Go libres (le premier atteint), et le Core demande aux plugins qui y
 enregistrent d'arrêter proprement (ceux qui le prévoient : `full` de leurs espaces, voir
 [APPLIS.md](APPLIS.md)) ; l'alerte « enregistrements arrêtés : disque plein » part aussitôt. Rien

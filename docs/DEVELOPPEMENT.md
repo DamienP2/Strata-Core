@@ -139,7 +139,7 @@ Une règle pour toutes les pages des réglages du Core (pas celles des plugins, 
   (interrupteurs des flux, sources, destinations, mires), prendre une source à l'antenne
   (`/api/destinations/feed`, sorties des plugins), installer, mettre à jour, retirer, télécharger,
   tester, sauvegarder et restaurer, firmware et profil des cartes, adresse IP (avec son retour
-  automatique), heure appliquée, grappe (inviter, rejoindre), serveurs de stockage (secrets, montage),
+  automatique), heure appliquée, grappe (inviter, rejoindre), serveurs de fichiers (secrets, montage),
   fonctions, comptes, groupes, profils et postes créés (le serveur donne leur id), mots de passe.
   Montré tout de suite,
   commande désactivée pendant l'envoi, remis comme avant avec l'erreur si le serveur refuse, aucun

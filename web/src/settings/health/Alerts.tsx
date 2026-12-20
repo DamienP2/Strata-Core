@@ -33,7 +33,7 @@ interface Settings {
   hardware: boolean;
   clock: boolean;
   restart: boolean;
-  /** Le remplissage des disques, serveurs de stockage et espaces (de leur limite), en %. */
+  /** Le remplissage des disques, serveurs de fichiers et espaces (de leur limite), en %. */
   diskWarn: number;
   diskCritical: number;
   /** Les enregistrements des plugins arrêtés à `diskStop` %, ou sous `diskStopGb` Go libres. */

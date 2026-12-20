@@ -119,6 +119,9 @@
   --w-modal-s: 440px;
   --w-modal-m: 640px;
   --w-modal-l: 1040px;
+  /* XL : un flux, son grand aperçu ; haute. */
+  --w-modal-xl: 1320px;
+  --h-modal-xl: 880px;
   /* Pages de réglages : largeur maximale. */
   --w-page: 1200px;
 

@@ -80,7 +80,7 @@ interface SpaceView {
   free: number;
   /** Le détail par type de fichier, donné par le plugin (`usage` de l'espace) ; null : aucun. */
   parts?: { name: string; bytes: number }[] | null;
-  /** En défaut : son serveur de stockage pas monté, injoignable. */
+  /** En défaut : son serveur de fichiers pas monté, injoignable. */
   fault?: string | null;
 }
 export interface ConfView {
