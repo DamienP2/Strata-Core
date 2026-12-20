@@ -854,7 +854,7 @@ fn fill(s: &AppState, a: &AlertSettings) -> (Vec<(Gauge, Level)>, Vec<Stopped>) 
     for t in &targets {
         let h = crate::storehealth::of(&t.id);
         if let (Some(total), Some(free), Some(true)) = (h.total, h.free, h.reachable) {
-            let name = if fr { format!("Serveur de stockage {}", t.name) } else { format!("Storage server {}", t.name) };
+            let name = if fr { format!("Serveur de fichiers {}", t.name) } else { format!("File server {}", t.name) };
             gauges.push((Gauge { scope: format!("store:{}", t.id), name, used: total.saturating_sub(free), total }, true));
         }
     }

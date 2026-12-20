@@ -1399,7 +1399,7 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
             let p = plan.clone();
             v.push(step("Fichiers du système", false, move |ctx, say| release_system_files(ctx, &p, say)));
             // Un Core plus récent monte lui-même les serveurs de stockage SMB et NFS.
-            v.push(step("Montage des serveurs de stockage", true, |ctx, say| mount_packages(ctx, say)));
+            v.push(step("Montage des serveurs de fichiers", true, |ctx, say| mount_packages(ctx, say)));
         }
         Action::Uninstall { purge } => {
             v.push(step("Arrêt du service", false, |ctx, _| {
@@ -1692,7 +1692,7 @@ mod tests {
             let plan = Plan { action: Action::SystemFiles, version: Some(version.into()), package: Some(package.to_path_buf()), ..Plan::default() };
             let list = steps(&plan);
             assert_eq!(list.len(), 2);
-            assert_eq!(list[1].label, "Montage des serveurs de stockage");
+            assert_eq!(list[1].label, "Montage des serveurs de fichiers");
             (list[0].run)(&ctx, &|_| {})
         };
         run("9.9.9", &archive).unwrap();
