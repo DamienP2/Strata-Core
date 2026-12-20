@@ -266,7 +266,7 @@ const portsOf = (p: PluginNode) => [...p.inputs.map((x) => x.port), ...p.outputs
 /** Estompé : hors de la chaîne suivie, ou pas reliable au port sélectionné. */
 function dimmed(v: View, port: string | null, node: string) {
   if (v.chain && !(v.chain.nodes.has(node) && (!port || port.startsWith('s:') || port.startsWith('d:') || v.chain.ports.has(port) || v.focus === node))) return true;
-  if (v.armed && port && v.armed !== port && !fits(v.m.ix, v.armed, port)) return true;
+  if (v.armed && port && v.armed !== port && !fits(v.m.ix, v.armed, port, v.m.routes)) return true;
   return false;
 }
 
@@ -277,7 +277,7 @@ function PortBtn({ v, id }: { v: View; id: string }) {
   const P = m.ix.get(id);
   if (!P) return null;
   const on = m.linked(id);
-  const ok = !!v.armed && v.armed !== id && fits(m.ix, v.armed, id);
+  const ok = !!v.armed && v.armed !== id && fits(m.ix, v.armed, id, m.routes);
   const to = P.emits ? m.usersOf(id) : m.routes[id] ? [m.routes[id]] : [];
   const cause = !P.emits && m.routes[id] ? m.g.links.find((l) => l.to === id)?.cause : undefined;
   const tip = to.length ? `${P.emits ? '→' : '←'} ${to.map((x) => m.full(x)).join(', ')}${cause ? ` · ${cause}` : ''}` : P.locked ? t('Locked') : undefined;
@@ -935,7 +935,7 @@ function GridView({ v }: { v: View }) {
                 </div>
               </th>
               {cols.map((c, i) => {
-                const x = !fits(m.ix, c.port, r) || alreadyIn(m.ix, m.routes, r, c.port);
+                const x = !fits(m.ix, c.port, r, m.routes) || alreadyIn(m.ix, m.routes, r, c.port);
                 return (
                   <td key={c.port} data-c={i} className={cls(c.first && 'first', x && 'x')}>
                     {f === c.port && <i className={linkClass(st)} />}
@@ -1152,7 +1152,7 @@ export function RoutingPage() {
     // Un clic sur un port le sélectionne ; un clic ensuite sur une cible compatible relie.
     onPort: (id) => {
       if (Date.now() - dragged.current < 300) return;
-      if (armed && armed !== id && fits(m.ix, armed, id)) {
+      if (armed && armed !== id && fits(m.ix, armed, id, m.routes)) {
         disarm();
         m.connect(armed, id);
         return;
@@ -1182,7 +1182,7 @@ export function RoutingPage() {
         setDrag(null);
         setArmed(null);
         const to = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-port]')?.dataset.port;
-        if (to && fits(m.ix, id, to)) m.connect(id, to);
+        if (to && fits(m.ix, id, to, m.routes)) m.connect(id, to);
       };
       addEventListener('pointermove', move);
       addEventListener('pointerup', up);

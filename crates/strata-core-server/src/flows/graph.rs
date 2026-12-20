@@ -13,7 +13,10 @@
 //! Les ports : `s:<clé de source>` (une source du serveur), `d:<id de destination>`,
 //! `i:<plugin>/<entrée>` (une entrée de plugin), `o:<plugin>/ch:<canal>` (un canal de sortie d'un
 //! plugin, `ch:` seul : ses sorties sans canal), `o:<plugin>/src:<clé>` (un flux qu'il écrit) ; un
-//! plugin qui lit une source sans entrée déclarée est relié par son nœud, `p:<plugin>`.
+//! plugin qui lit une source sans entrée déclarée est relié par son nœud, `p:<plugin>`. Un canal
+//! relié à l'entrée d'un autre plugin lui donne la source `plugin/<plugin>/<canal>` (le flux qu'il
+//! écrit, voir `sources::plugin_outputs`) ; jamais au plugin lui-même ni en boucle
+//! (`inputs::loops`).
 //!
 //! L'état d'un nœud et d'un lien : `active`, `standby` (en veille, ou une sortie SDI qui envoie du
 //! noir, ou une destination allumée non reliée), `warming` (elle démarre, ou la sortie garde son
@@ -179,14 +182,27 @@ fn feed_of(src: &Source) -> Option<String> {
     }
 }
 
-/// Le plugin (son id) qui écrit cette source, d'après son nom (`Source::app`).
+/// Le plugin (son id) qui écrit cette source, d'après son nom (`Source::app`) ; pas une sortie de
+/// plugin (un canal : son port est `o:<plugin>/ch:<canal>`).
 fn writer_of(src: &Source, plugins: &[PluginInfo]) -> Option<String> {
+    if crate::sources::output_of_key(&src.key).is_some() {
+        return None;
+    }
     let app = src.app.as_deref().filter(|_| src.way == "app")?;
     plugins.iter().find(|p| p.name == app).map(|p| p.id.clone())
 }
 
-/// Le port d'une source (par sa clé) : `o:<plugin>/src:<clé>` quand un plugin connu l'écrit.
+/// Le plugin d'un port de canal (`o:<plugin>/ch:<canal>`).
+fn channel_plugin(port: &str) -> Option<&str> {
+    port.strip_prefix("o:").and_then(|x| x.split_once("/ch:")).map(|x| x.0)
+}
+
+/// Le port d'une source (par sa clé) : `o:<plugin>/ch:<canal>` pour la sortie d'un plugin,
+/// `o:<plugin>/src:<clé>` quand un plugin connu l'écrit.
 fn port_of_key(key: &str, sources: &[Source], plugins: &[PluginInfo]) -> String {
+    if let Some((p, ch)) = crate::sources::output_of_key(key).filter(|(p, _)| plugins.iter().any(|x| x.id == *p)) {
+        return format!("o:{p}/ch:{ch}");
+    }
     match sources.iter().find(|x| x.key == key).and_then(|x| writer_of(x, plugins)) {
         Some(p) => format!("o:{p}/src:{key}"),
         None => format!("s:{key}"),
@@ -350,7 +366,7 @@ pub fn build(w: &World) -> Value {
         if from.is_empty() {
             continue;
         }
-        let from_st = if let Some(p) = from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")).map(|x| x.0) {
+        let from_st = if let Some(p) = channel_plugin(&from) {
             plug_st.get(p).copied().unwrap_or(St::Off)
         } else if from.starts_with("?:") {
             St::Fault
@@ -363,7 +379,13 @@ pub fn build(w: &World) -> Value {
     }
     for (p, i) in w.inputs.iter().filter(|(_, i)| !i.source.is_empty()) {
         let from = port_of_key(&i.source, &w.sources, &w.plugins);
-        let from_st = src_st.get(&from).copied().unwrap_or(St::Fault);
+        // La sortie d'un plugin : l'état du plugin ; une source qui n'est plus là (un canal sans
+        // destination n'écrit plus rien) : en défaut.
+        let from_st = match channel_plugin(&from) {
+            _ if !w.sources.iter().any(|x| x.key == i.source) => St::Fault,
+            Some(q) => plug_st.get(q).copied().unwrap_or(St::Off),
+            None => src_st.get(&from).copied().unwrap_or(St::Fault),
+        };
         let to_st = plug_st.get(p).copied().unwrap_or(St::Off);
         let state = if to_st == St::Off { St::Standby } else { link_state(to_st, from_st) };
         links.push(json!({ "from": from, "to": format!("i:{p}/{}", i.id), "kind": "input", "state": state }));
@@ -578,6 +600,15 @@ fn key_of(from: &str) -> Option<&str> {
     from.strip_prefix("s:").or_else(|| from.strip_prefix("o:").and_then(|x| x.split_once("/src:")).map(|x| x.1))
 }
 
+/// La clé de source que prend une entrée de plugin reliée à ce port : une source, un flux d'un
+/// plugin, la sortie d'un plugin (son canal : `plugin/<plugin>/<canal>`).
+fn input_key(from: &str) -> Option<String> {
+    if let Some((p, ch)) = from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
+        return (!p.is_empty()).then(|| crate::sources::output_key(p, ch));
+    }
+    key_of(from).map(str::to_string)
+}
+
 /// Ce qu'un lien fait a changé : le port relié (pour le « + » d'un plugin à entrées multiples,
 /// l'entrée créée), d'où venait ce qui y arrivait et, pour une destination, son interrupteur d'avant.
 struct Done {
@@ -658,7 +689,15 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
         }
         s.revs.bump("outputs");
     } else if let Some((p, i)) = b.to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
-        let key = if b.from.is_empty() { "" } else { key_of(&b.from).ok_or_else(|| bad("this port does not send"))? };
+        let key = if b.from.is_empty() { String::new() } else { input_key(&b.from).ok_or_else(|| bad("this port does not send"))? };
+        let key = key.as_str();
+        // La sortie d'un plugin : seulement quand son canal écrit un flux (il a une destination).
+        if let Some((q, ch)) = crate::sources::output_of_key(key) {
+            if !crate::sources::recent(s).iter().any(|x| x.key == key) {
+                let name = s.apps.get(q).map_or(q.to_string(), |a| a.manifest.name);
+                return Err(bad(format!("{name} · {ch} writes no flow yet: give it a destination first")));
+            }
+        }
         // Entrées multiples : relier au « + » (ou à une entrée retirée entre-temps) en crée une.
         let multiple = s.apps.get(p).is_some_and(|a| crate::inputs::multiple(&a));
         let fresh = multiple && (i == crate::inputs::ADD || !crate::inputs::taken(s, who).iter().any(|(pid, x)| pid == p && x.id == i));
@@ -918,6 +957,55 @@ mod tests {
         assert_eq!(find(&g, "nodes", |n| n["id"] == "p:probe")["inputs"].as_array().unwrap().len(), 1);
         // Un plugin à entrées fixes n'en a pas.
         assert!(find(&g, "nodes", |n| n["id"] == "p:graphics")["inputs"].as_array().unwrap().iter().all(|i| i["add"].is_null()));
+    }
+
+    #[test]
+    fn the_output_of_a_plugin_goes_to_the_input_of_another() {
+        let mut w = world();
+        w.plugins.push(PluginInfo {
+            id: "air".into(),
+            name: "Air".into(),
+            service: crate::apps::Service::Running,
+            channels: Some(vec![("A".into(), "Player A".into(), true), ("B".into(), "Player B".into(), true)]),
+            ..Default::default()
+        });
+        w.plugins.push(PluginInfo { id: "probe".into(), name: "Probe".into(), service: crate::apps::Service::Running, multiple: true, ..Default::default() });
+        w.dests.push(dest("ndi:air", "ndi", "air", "A", "air/A"));
+        let mut a = src("plugin/air/A", "mxl", "app", "air/A");
+        a.app = Some("Air".into());
+        a.label = "Air · Player A".into();
+        w.sources.push(a);
+        w.inputs.push((
+            "probe".into(),
+            crate::inputs::Input { id: "1".into(), name: "Air · Player A".into(), source: "plugin/air/A".into(), ..Default::default() },
+        ));
+        w.inputs.push((
+            "probe".into(),
+            crate::inputs::Input { id: "2".into(), name: "Air · Player B".into(), source: "plugin/air/B".into(), ..Default::default() },
+        ));
+        w.readers.insert("plugin/air/A".into(), vec!["probe".into()]);
+        let g = build(&w);
+        // Ni un nœud source, ni un flux de plus : le canal du plugin.
+        assert!(!g["nodes"].as_array().unwrap().iter().any(|n| n["key"] == "plugin/air/A"));
+        let air = find(&g, "nodes", |n| n["id"] == "p:air");
+        let ports: Vec<&str> = air["outputs"].as_array().unwrap().iter().map(|o| o["port"].as_str().unwrap()).collect();
+        assert_eq!(ports, ["o:air/ch:A", "o:air/ch:B"]);
+        let l = find(&g, "links", |l| l["to"] == "i:probe/1");
+        assert_eq!((l["from"].as_str(), l["kind"].as_str(), l["state"].as_str()), (Some("o:air/ch:A"), Some("input"), Some("active")));
+        // Player B n'écrit plus rien (plus de destination) : en défaut.
+        assert_eq!(find(&g, "links", |l| l["to"] == "i:probe/2")["state"], "fault");
+        assert!(!g["links"].as_array().unwrap().iter().any(|l| l["to"] == "p:probe"), "read by its input: no reader link");
+        // Air arrêté : le lien est en défaut avec lui.
+        w.plugins.iter_mut().find(|p| p.id == "air").unwrap().service = crate::apps::Service::Silent;
+        assert_eq!(find(&build(&w), "links", |l| l["to"] == "i:probe/1")["state"], "fault");
+        // Ce que prend l'entrée reliée au canal.
+        assert_eq!(input_key("o:air/ch:A").as_deref(), Some("plugin/air/A"));
+        assert_eq!(input_key("o:air/ch:").as_deref(), Some("plugin/air/"));
+        assert_eq!(input_key("o:mv/src:mxl/abc").as_deref(), Some("mxl/abc"));
+        assert_eq!(input_key("s:pattern/bars").as_deref(), Some("pattern/bars"));
+        assert_eq!(input_key("d:yt"), None);
+        assert_eq!(port_of_key("plugin/air/A", &w.sources, &w.plugins), "o:air/ch:A");
+        assert_eq!(port_of_key("plugin/gone/A", &w.sources, &w.plugins), "s:plugin/gone/A", "an unknown plugin");
     }
 
     #[test]

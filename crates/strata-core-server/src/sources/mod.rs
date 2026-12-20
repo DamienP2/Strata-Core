@@ -330,6 +330,11 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     }
     // Les flux MXL écrits par les applis (que le Core ne connaît pas autrement).
     v.extend(app_flows(s, &v));
+    // Les sorties des plugins : le flux de chacun de leurs canaux (« Air · Player A »), à la place
+    // du flux d'appli qui est le même.
+    let apps: Vec<(String, String, String)> = s.apps.all().iter().map(|a| (a.manifest.id.clone(), a.manifest.name.clone(), a.manifest.icon.clone())).collect();
+    let outs = plugin_outputs(&crate::dests::all(s), &v, &apps, &crate::dests::channel_name_known);
+    with_outputs(&mut v, outs);
     // Ce qu'on a donné dans le Core : libellé, logo, état.
     for src in &mut v {
         if state_in_meta(&src.key) {
@@ -364,6 +369,79 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     // Ce qui est reçu d'abord (ce qu'on vérifie le plus souvent).
     v.sort_by_key(|s| s.way != "in");
     v
+}
+
+/// La clé de la sortie d'un plugin (un de ses canaux) : `plugin/<plugin>/<canal>`.
+pub fn output_key(plugin: &str, channel: &str) -> String {
+    format!("plugin/{plugin}/{channel}")
+}
+
+/// Le plugin et le canal d'une clé de sortie de plugin.
+pub fn output_of_key(key: &str) -> Option<(&str, &str)> {
+    key.strip_prefix("plugin/")?.split_once('/').filter(|(p, _)| !p.is_empty())
+}
+
+/// Les sorties des plugins, des sources comme les autres pour les entrées des autres plugins : le
+/// flux qu'écrit chaque canal qui a une destination (`flows::graph::mirror_of`), sous le nom
+/// « <plugin> · <canal> », le type de son flux, le logo du plugin (une icône `data:`). `apps` :
+/// (id, nom, icône) ; `channel_name` : le nom d'un canal, s'il est connu.
+pub fn plugin_outputs(
+    dests: &[crate::dests::Dest],
+    known: &[Source],
+    apps: &[(String, String, String)],
+    channel_name: &dyn Fn(&str, &str) -> Option<String>,
+) -> Vec<Source> {
+    let mut seen = std::collections::HashSet::new();
+    let mut v = Vec::new();
+    for d in dests.iter().filter(|d| !d.plugin.is_empty()) {
+        if !seen.insert((d.plugin.as_str(), d.channel.as_str())) {
+            continue;
+        }
+        let Some((id, name, icon)) = apps.iter().find(|a| a.0 == d.plugin) else { continue };
+        let Some(flow) = crate::flows::graph::mirror_of(dests, &d.plugin, &d.channel) else { continue };
+        // Un flux que le Core connaît (la sortie NDI du plugin, son flux ST 2110, le flux MXL qu'il
+        // écrit en ce moment) : ses essences ; sinon son nom, son son à côté (`<flux>/audio`).
+        let (video, audio) = match crate::flows::source_of(&flow, known) {
+            Some(x) => (x.video.clone(), x.audio.clone()),
+            None => (Some(flow.clone()), vec![crate::streams::audio_of(&flow)]),
+        };
+        let label = match d.channel.as_str() {
+            "" => name.clone(),
+            ch => format!("{name} · {}", channel_name(id, ch).unwrap_or_else(|| ch.to_string())),
+        };
+        v.push(Source {
+            key: output_key(id, &d.channel),
+            name: label.clone(),
+            label,
+            logo: icon.starts_with("data:image/").then(|| icon.clone()),
+            kind: if video.is_some() { "mxl" } else { "audio" },
+            way: "app",
+            video,
+            audio,
+            data: None,
+            enabled: true,
+            relay: None,
+            raw: None,
+            proxy: None,
+            settling: false,
+            sender: None,
+            disconnected: false,
+            app: Some(name.clone()),
+        });
+    }
+    v
+}
+
+/// Ajoute les sorties des plugins aux sources, sans les flux d'appli qu'elles sont déjà (les mêmes
+/// flux MXL, écrits par le même plugin ou sans nom d'appli : une seule source).
+pub fn with_outputs(v: &mut Vec<Source>, outs: Vec<Source>) {
+    let flows = |x: &Source| x.video.iter().chain(x.audio.iter()).map(|n| flow_of(n)).collect::<Vec<_>>();
+    let same = |x: &Source| {
+        let mine = flows(x);
+        outs.iter().any(|o| (x.app.is_none() || x.app == o.app) && flows(o).iter().any(|f| mine.contains(f)))
+    };
+    v.retain(|x| x.way != "app" || !same(x));
+    v.extend(outs);
 }
 
 /// Le nom d'un flux d'après son SDP (`s=`).
@@ -601,6 +679,92 @@ mod app_flow_tests {
         assert_eq!(s("Airport"), None);
         assert_eq!(s("Air"), None);
         assert_eq!(s("Programme"), None);
+    }
+
+    fn dest(id: &str, kind: &'static str, plugin: &str, channel: &str, source: &str, own: &str) -> crate::dests::Dest {
+        crate::dests::Dest {
+            id: id.into(),
+            kind,
+            name: id.into(),
+            plugin: plugin.into(),
+            channel: channel.into(),
+            source: source.into(),
+            enabled: true,
+            audio_only: false,
+            own: own.into(),
+        }
+    }
+
+    fn app_flow(label: &str, app: Option<&str>, flow: &str) -> Source {
+        let id = flow_of(flow);
+        Source {
+            key: format!("mxl/{id}"),
+            label: label.into(),
+            name: label.into(),
+            logo: None,
+            kind: "mxl",
+            way: "app",
+            video: Some(format!("uuid:{id}")),
+            audio: vec![format!("uuid:{}", flow_of(&format!("{flow}/audio")))],
+            data: None,
+            enabled: true,
+            relay: None,
+            raw: None,
+            proxy: None,
+            settling: false,
+            sender: None,
+            disconnected: false,
+            app: app.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_output_of_a_plugin_is_a_source() {
+        let apps = [
+            ("air".to_string(), "Air".to_string(), "data:image/svg+xml;base64,PHN2Zy8+".to_string()),
+            ("gfx".to_string(), "Graphics".to_string(), "layers".to_string()),
+        ];
+        let names = |p: &str, c: &str| (p == "air").then(|| format!("Player {c}"));
+        let dests = vec![
+            // Player A : la sortie NDI qu'il a lancée avec son flux ; Player B : rien encore.
+            dest("ndi:pgm", "ndi", "air", "A", "air/A", "ndi-out/pgm"),
+            dest("sdi:c0/1", "sdi", "air", "A", "air/A", "sdi-out/c0/1"),
+            dest("ndi:b", "ndi", "air", "B", "", "ndi-out/b"),
+            // Graphics : sa sortie ST 2110 seule, son flux est celui du sender.
+            dest("2110:pgm", "2110", "gfx", "pgm", "", "2110/v1"),
+            dest("yt", "stream", "", "", "pattern/bars", "stream-out/yt"),
+        ];
+        let sender = Source {
+            key: "2110out/pgm".into(),
+            kind: "2110",
+            way: "out",
+            video: Some("2110/v1".into()),
+            audio: vec!["2110/a1".into()],
+            ..app_flow("PGM", None, "x")
+        };
+        let mut v = vec![app_flow("Air A", None, "air/A"), app_flow("Multiview · Mosaïque", Some("Multiview"), "mv/1"), sender];
+        let outs = plugin_outputs(&dests, &v, &apps, &names);
+        let keys: Vec<&str> = outs.iter().map(|x| x.key.as_str()).collect();
+        assert_eq!(keys, ["plugin/air/A", "plugin/air/B", "plugin/gfx/pgm"], "one per channel with a destination");
+        let a = &outs[0];
+        assert_eq!((a.label.as_str(), a.app.as_deref(), a.way, a.kind), ("Air · Player A", Some("Air"), "app", "mxl"));
+        assert_eq!(a.logo.as_deref(), Some(apps[0].2.as_str()), "the plugin's logo");
+        // Le flux qu'Air écrit : celui que le Core voit (par son flux MXL), avec son son.
+        assert_eq!((a.video.clone(), a.audio.clone()), (v[0].video.clone(), v[0].audio.clone()));
+        // Player B envoie le flux de sa sortie NDI ; Graphics, celui de son sender (ses sons).
+        assert_eq!((outs[1].video.as_deref(), outs[1].audio.clone()), (Some("ndi-out/b"), vec!["ndi-out/b/audio".to_string()]));
+        assert_eq!((outs[2].video.as_deref(), outs[2].audio.clone(), outs[2].logo.clone()), (Some("2110/v1"), vec!["2110/a1".to_string()], None));
+        assert_eq!(outs[2].label, "Graphics · pgm", "a channel not read yet: its id");
+        assert_eq!(output_of_key("plugin/air/A"), Some(("air", "A")));
+        assert_eq!(output_of_key("plugin/air/"), Some(("air", "")));
+        assert_eq!(output_of_key("mxl/x"), None);
+        // « Air A » est Player A : une seule source ; la mosaïque reste.
+        with_outputs(&mut v, outs);
+        let keys: Vec<&str> = v.iter().map(|x| x.key.as_str()).collect();
+        assert!(!keys.contains(&format!("mxl/{}", flow_of("air/A")).as_str()));
+        assert!(keys.contains(&format!("mxl/{}", flow_of("mv/1")).as_str()) && keys.contains(&"plugin/air/A"));
+        // Une destination qui envoie le flux d'Air (par son nom) : Player A.
+        assert_eq!(crate::flows::source_of("air/A", &v).map(|x| x.key.as_str()), Some("plugin/air/A"));
     }
 
     #[test]

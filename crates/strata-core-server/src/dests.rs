@@ -692,6 +692,15 @@ fn channel_name(s: &AppState, app: &str, channel: &str) -> String {
     }
 }
 
+/// Le nom d'un canal d'un plugin d'après sa dernière lecture, sans le lui demander ; inconnu : rien.
+pub fn channel_name_known(app: &str, channel: &str) -> Option<String> {
+    let g = CHANNELS.lock().unwrap_or_else(|e| e.into_inner());
+    match g.as_ref()?.get(app)? {
+        (_, PluginChannels::Listed(l)) => l.iter().find(|c| c.id == channel).map(|c| c.name.clone()).filter(|n| !n.trim().is_empty()),
+        _ => None,
+    }
+}
+
 /// Reprend ce que les canaux envoient déjà, sur les destinations réservées au plugin sans canal.
 fn adopt(s: &AppState, app: &str, channels: &[Channel]) {
     let _g = GIVEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());

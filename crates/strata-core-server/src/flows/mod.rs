@@ -167,7 +167,7 @@ pub fn note_input(plugin: &str, input: &str, source: &str) {
     }
 }
 
-fn inputs_seen() -> Vec<(String, String, String)> {
+pub(crate) fn inputs_seen() -> Vec<(String, String, String)> {
     INPUTS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
@@ -179,12 +179,16 @@ pub fn listens(i: &crate::streams::InputCfg) -> bool {
 }
 
 /// La source d'une destination ou d'une entrée de plugin : celle dont c'est la clé, l'image ou un
-/// son.
+/// son (par son nom, puis par son flux MXL : `air/A` et `uuid:<id>` sont le même).
 pub fn source_of<'a>(feed: &str, sources: &'a [Source]) -> Option<&'a Source> {
     if feed.is_empty() {
         return None;
     }
-    sources.iter().find(|x| x.key == feed).or_else(|| sources.iter().find(|x| x.video.as_deref() == Some(feed) || x.audio.iter().any(|a| a == feed)))
+    let named = |x: &&Source| x.video.as_deref() == Some(feed) || x.audio.iter().any(|a| a == feed);
+    sources.iter().find(|x| x.key == feed).or_else(|| sources.iter().find(named)).or_else(|| {
+        let id = crate::sources::flow_of(feed);
+        sources.iter().find(|x| x.video.iter().chain(x.audio.iter()).any(|n| crate::sources::flow_of(n) == id))
+    })
 }
 
 /// Ce qu'est une source pour la règle.

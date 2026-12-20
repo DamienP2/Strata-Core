@@ -90,15 +90,80 @@ pub fn fits(i: &Input, s: &Source) -> bool {
     kind && (!i.relay || s.relay.is_some())
 }
 
-/// Les sources qu'un plugin peut prendre : celles reçues (pas les sorties), actives ou en veille (la
-/// prendre la réveille, voir `flows::rule`), sauf les siennes et les coupées.
+/// Le plugin (son id) qui écrit cette source : la sortie d'un plugin (`plugin/<plugin>/<canal>`),
+/// un flux MXL écrit par une appli installée (son nom, `Source::app`). `apps` : (id, nom).
+pub fn writer(src: &Source, apps: &[(String, String)]) -> Option<String> {
+    if let Some((p, _)) = crate::sources::output_of_key(&src.key) {
+        return Some(p.to_string());
+    }
+    let name = src.app.as_deref().filter(|_| src.way == "app")?;
+    apps.iter().find(|a| a.1 == name).map(|a| a.0.clone())
+}
+
+/// Ce que les plugins se passent : (celui qui écrit, celui qui lit) pour chaque entrée reliée à la
+/// sortie d'un plugin. `inputs` : (plugin, entrée, clé de source).
+pub fn edges(inputs: &[(String, String, String)], sources: &[Source], apps: &[(String, String)]) -> Vec<(String, String)> {
+    inputs
+        .iter()
+        .filter_map(|(q, _, key)| sources.iter().find(|x| !key.is_empty() && &x.key == key).and_then(|x| writer(x, apps)).map(|p| (p, q.clone())))
+        .collect()
+}
+
+/// Donner à `reader` ce qu'écrit `writer` ferait-il une boucle ? Lui-même, ou un plugin qu'il
+/// alimente déjà (directement ou en chaîne).
+pub fn loops(edges: &[(String, String)], writer: &str, reader: &str) -> bool {
+    let mut seen = std::collections::HashSet::from([reader]);
+    let mut todo = vec![reader];
+    while let Some(n) = todo.pop() {
+        if n == writer {
+            return true;
+        }
+        for (a, b) in edges {
+            if a == n && seen.insert(b.as_str()) {
+                todo.push(b.as_str());
+            }
+        }
+    }
+    false
+}
+
+/// Les plugins installés : (id, nom).
+fn apps_of(s: &AppState) -> Vec<(String, String)> {
+    s.apps.all().iter().map(|a| (a.manifest.id.clone(), a.manifest.name.clone())).collect()
+}
+
+/// Ce que `app` ne peut pas prendre parmi `sources` : ce qu'il écrit, ce qui vient de lui.
+fn looping(s: &AppState, app: &str, sources: &[Source]) -> impl Fn(&Source) -> bool {
+    let apps = apps_of(s);
+    let e = edges(&crate::flows::inputs_seen(), sources, &apps);
+    let app = app.to_string();
+    move |x: &Source| writer(x, &apps).is_some_and(|w| loops(&e, &w, &app))
+}
+
+/// Une source qui ferait une boucle : refusée, avec ce qu'elle est.
+fn refuse_loop(s: &AppState, app: &str, key: &str) -> Result<(), (StatusCode, String)> {
+    let all = crate::sources::sources(s);
+    match all.iter().find(|x| x.key == key) {
+        Some(x) if looping(s, app, &all)(x) => {
+            let name = s.apps.get(app).map_or(app.to_string(), |a| a.manifest.name);
+            Err(bad(format!("{} comes from {name}: a plugin does not feed itself", x.label)))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Les sources qu'un plugin peut prendre : celles reçues et les sorties des autres plugins (pas les
+/// destinations), actives ou en veille (la prendre la réveille, voir `flows::rule`), sauf les
+/// siennes, celles qui viennent de lui (une boucle) et les coupées.
 fn offered(s: &AppState, app: &str) -> Vec<Source> {
     let own = format!("{app}/");
     let rule = crate::flows::decisions(s);
-    crate::sources::sources(s)
-        .into_iter()
-        .filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own))
+    let all = crate::sources::sources(s);
+    let looping = looping(s, app, &all);
+    all.iter()
+        .filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own) && !looping(x))
         .filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_))) || x.disconnected)
+        .cloned()
         .collect()
 }
 
@@ -222,6 +287,7 @@ fn set(s: &AppState, app: &str, input: &str, who: &Who, b: Put) -> Result<(), (S
     let i = list.iter().find(|x| x.id == input).ok_or((StatusCode::NOT_FOUND, format!("no such input: {input}")))?;
     let source = b.source.trim().to_string();
     if !source.is_empty() && source != i.source {
+        refuse_loop(s, app, &source)?;
         let src = offered(s, app)
             .into_iter()
             .find(|x| x.key == source)
@@ -274,6 +340,7 @@ pub(crate) fn add_input(s: &crate::state::Shared, app: &str, who: &Who, source: 
     if let Some(i) = list.iter().find(|i| i.source == source) {
         return Ok((i.id.clone(), false));
     }
+    refuse_loop(s, app, source)?;
     let src =
         offered(s, app).into_iter().find(|x| x.key == source).ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
     let mut req = agent().post(&format!("http://127.0.0.1:{}{path}", a.manifest.port)).header("content-type", "application/json");
@@ -451,6 +518,31 @@ mod tests {
         assert_eq!(refusal(br#"{"error": "busy"}"#), "busy");
         assert_eq!(refusal(b"stop the channel first\n"), "stop the channel first");
         assert_eq!(refusal(b""), "the plugin refused");
+    }
+
+    #[test]
+    fn a_plugin_takes_another_plugins_output_but_never_its_own() {
+        let apps = [("air".to_string(), "Air".to_string()), ("probe".to_string(), "Probe".to_string()), ("gfx".to_string(), "Graphics".to_string())];
+        let out = |key: &str| Source { key: key.into(), way: "app", kind: "mxl", ..src(true, true, false) };
+        let fill = Source { app: Some("Graphics".into()), ..out("mxl/fill") };
+        let sources = [out("plugin/air/A"), out("plugin/gfx/pgm"), fill.clone(), src(true, true, false)];
+        assert_eq!(writer(&sources[0], &apps).as_deref(), Some("air"));
+        assert_eq!(writer(&fill, &apps).as_deref(), Some("gfx"), "an app flow: by its app's name");
+        assert_eq!(writer(&sources[3], &apps), None, "received by the Core");
+        // Graphics prend Player A ; Probe prend le PGM de Graphics.
+        let inputs = [
+            ("gfx".to_string(), "bg".to_string(), "plugin/air/A".to_string()),
+            ("probe".to_string(), "1".to_string(), "plugin/gfx/pgm".to_string()),
+            ("probe".to_string(), "2".to_string(), "k".to_string()),
+        ];
+        let e = edges(&inputs, &sources, &apps);
+        assert_eq!(e, [("air".to_string(), "gfx".to_string()), ("gfx".to_string(), "probe".to_string())]);
+        assert!(!loops(&e, "air", "probe"), "Player A to Probe");
+        assert!(loops(&e, "air", "air"), "its own output");
+        assert!(loops(&e, "gfx", "air"), "Graphics already takes Player A");
+        assert!(loops(&e, "probe", "air"), "in a chain: Air → Graphics → Probe → Air");
+        assert!(!loops(&e, "air", "gfx"), "linked again: no loop");
+        assert!(!loops(&[], "air", "probe"));
     }
 
     #[test]

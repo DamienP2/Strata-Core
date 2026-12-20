@@ -1403,7 +1403,7 @@ changer est demandé d'abord, puis envoyé avec `force: true` (sans `force`, l'a
 409) ; `locked` (facultatif) : elle ne peut pas changer maintenant (grisée).
 
 La source d'une entrée se choisit dans **Flux › Routage** : un port sur le bord gauche de la carte
-de l'appli (les sources du Core et les flux des autres applis s'y relient, celles qu'elle prend :
+de l'appli (les sources du Core, les flux et les canaux des autres applis s'y relient, celles qu'elle prend :
 `kinds` ; pas celles qu'elle écrit elle-même) ; grisé quand elle est `locked`. Elle `busy`, la
 prendre est demandé d'abord, puis envoyé avec `force: true`. Dans **Réglages › l'appli › Flux**, la
 source de chaque entrée se lit (relue toutes les 2 s), un lien vers son port.
@@ -1423,6 +1423,25 @@ sources actives reçues (`flow` : leur image ; `<appli>/…` : écrite par cette
 
 Le Core vérifie que la source existe et va à l'entrée (`kinds`, `relay`), puis relaie à l'appli
 sa réponse (409, 400…).
+
+**La sortie d'une autre appli.** Un canal d'une appli (« Player A » d'Air) se relie aussi à
+l'entrée d'une autre (Core ≥ 0.5.173) : dans le Routage, de son port de sortie à un port d'entrée
+(ou au **+** de Probe), et dans la matrice (les canaux sont des colonnes pour les lignes des
+entrées). L'entrée reçoit une source comme les autres, de clé `plugin/<appli>/<canal>` : dans
+`/api/sources`, `way: "app"`, `app` (le nom de l'appli), `label` « <appli> · <canal> », `kind`
+`mxl` (`audio` sans image), `video` et `audio` (les flux MXL que le canal écrit : celui que l'appli
+a donné à ses sorties, ou celui d'une de ses sorties), `logo` (le logo de l'appli quand son icône
+est une image `data:`). Elle n'existe que si le canal a une sortie (sinon le Core ne sait pas ce
+qu'il écrit : refusé, 400). Elle remplace le flux d'appli qui est le même (`mxl/<id>`). Refusé
+(400) : la sortie de l'appli elle-même, et toute boucle (une appli qu'elle alimente déjà,
+directement ou en chaîne). Le lien est montré depuis le port du canal (`o:<appli>/ch:<canal>`), à
+l'état de l'appli qui écrit (en défaut quand le canal n'écrit plus rien).
+
+```
+POST /api/flows/link   {"to": "i:probe/+", "from": "o:air/ch:A"}
+→ {"ok": true, "previous": {"to": "i:probe/3", "from": ""}}
+POST /api/apps/probe/inputs   {"source": "plugin/air/A"}
+```
 
 #### Autant d'entrées que de sources reliées : `multiple`
 
@@ -1489,7 +1508,8 @@ GET <port><channels>
 prend plusieurs sorties (sinon une seule) ; `outputs` (facultatif) : ce qu'il envoie déjà, repris
 par le Core quand cette sortie est déjà réservée à l'appli sans canal (les réservations d'avant
 les canaux : rien ne change à l'antenne). Sans `channels`, l'appli a une seule ligne : ses sorties,
-sans canal.
+sans canal. Un canal qui a une sortie est aussi une source pour les entrées des autres applis
+(`plugin/<appli>/<canal>`, voir « La sortie d'une autre appli »).
 
 **Qui prend une sortie** se choisit seulement dans **Flux › Routage** : le canal est un port sur le
 bord droit de la carte de l'appli (« Player A »), relié aux sorties que l'appli sait alimenter (un

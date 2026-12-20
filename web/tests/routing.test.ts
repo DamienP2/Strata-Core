@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, alreadyIn, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, pendingSt, type Graph,
+  DST_KINDS, SRC_KINDS, alreadyIn, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, pendingSt, type Graph,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -47,7 +47,9 @@ assert.ok(!fits(ix, 's:mxl/z', 'd:yt'), 'nothing to send');
 // La sortie NDI d'un plugin vers une destination qu'il n'alimente pas : son flux ; sans flux, non.
 assert.ok(fits(ix, 'o:gfx/ch:ndi', 'd:sdi:c0/1'), 'its flow');
 assert.ok(!fits(ix, 'o:gfx/ch:key', 'd:yt'), 'no flow yet: only what the plugin feeds itself');
-assert.ok(fits(ix, 'o:gfx/ch:pgm', 'd:sdi:c0/1') && !fits(ix, 'o:gfx/ch:pgm', 'i:mv/1'), 'a channel goes to destinations only');
+assert.ok(fits(ix, 'o:gfx/ch:pgm', 'd:sdi:c0/1') && !fits(ix, 'o:gfx/ch:pgm', 'i:mv/1'), 'a channel that writes nothing yet: destinations only');
+assert.ok(fits(ix, 'o:gfx/ch:ndi', 'i:mv/1') && fits(ix, 'i:mv/1', 'o:gfx/ch:ndi'), 'a channel that writes a flow: to the input of another plugin');
+assert.ok(!fits(ix, 'o:gfx/ch:ndi', 'i:gfx/cam'), 'never into its own plugin');
 assert.ok(!fits(ix, 'o:gfx/src:mxl/x', 'i:gfx/cam'), 'not into its own plugin');
 assert.ok(fits(ix, 'o:gfx/src:mxl/x', 'i:mv/1') && fits(ix, 'o:gfx/src:mxl/x', 'd:yt'));
 assert.ok(!fits(ix, 's:2110in/cam1', 'i:gfx/lock'), 'a locked input');
@@ -71,7 +73,15 @@ assert.ok(!fits(ix, 's:2110in/cam1', 's:aes67/a') && !fits(ix, 'd:yt', 'i:mv/1')
   assert.equal(ip.get('i:probe/+')?.add, true);
   assert.equal(ip.get('i:probe/+')?.full, 'Probe');
   assert.ok(fits(ip, 's:ndi-in/GFX', 'i:probe/+') && fits(ip, 's:aes67/a', 'i:probe/+') && fits(ip, 'o:gfx/src:mxl/x', 'i:probe/+'));
-  assert.ok(!fits(ip, 'o:gfx/ch:pgm', 'i:probe/+'), 'not a channel');
+  assert.ok(!fits(ip, 'o:gfx/ch:pgm', 'i:probe/+'), 'a channel without a flow');
+  assert.ok(fits(ip, 'o:gfx/ch:ndi', 'i:probe/+', r), 'the output of a plugin to the + of Probe');
+  // Pas de boucle : un plugin que la sortie alimente déjà (directement ou en chaîne) ne la renvoie pas.
+  const chain = { ...r, 'i:mv/1': 'o:gfx/ch:ndi', 'i:probe/1': 'o:mv/src:m' };
+  assert.ok(loops(chain, 'o:mv/src:m', 'i:gfx/cam') && loops(chain, 'o:probe/ch:a', 'i:gfx/cam'), 'Graphics → Multiview → Probe → Graphics');
+  assert.ok(loops(chain, 'o:gfx/ch:ndi', 'i:gfx/cam'), 'itself');
+  assert.ok(!loops(chain, 'o:gfx/ch:ndi', 'i:probe/+') && !loops(chain, 's:2110in/cam1', 'i:gfx/cam'), 'downstream, or a source');
+  assert.ok(!fits(ip, 'o:gfx/src:mxl/x', 'i:mv/1', { 'i:gfx/cam': 'o:mv/src:m' }), 'Multiview feeds Graphics: Graphics does not feed it back');
+  assert.ok(fits(ip, 'o:gfx/src:mxl/x', 'i:mv/1', r));
   assert.ok(alreadyIn(ip, r, 'i:probe/+', 's:2110in/cam1') && !alreadyIn(ip, r, 'i:probe/+', 's:ndi-in/GFX'));
   assert.ok(!alreadyIn(ip, r, 'i:mv/1', 's:2110in/cam1'), 'only the + port');
   assert.ok(!('i:probe/+' in r), 'the + port is always free');

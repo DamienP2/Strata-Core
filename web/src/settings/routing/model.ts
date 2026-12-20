@@ -160,8 +160,9 @@ export function pluginOf(port: string): string | null {
   return m ? m[1] : null;
 }
 
-/** Peut-on relier ces deux ports (dans un sens ou dans l'autre) ? Le serveur a le dernier mot. */
-export function fits(ix: Ix, a: string, b: string): boolean {
+/** Peut-on relier ces deux ports (dans un sens ou dans l'autre) ? `routes` : les liens en place (pas
+ * de boucle entre plugins). Le serveur a le dernier mot. */
+export function fits(ix: Ix, a: string, b: string, routes?: Routes): boolean {
   const A = ix.get(a);
   const B = ix.get(b);
   if (!A || !B || A.emits === B.emits) return false;
@@ -173,10 +174,30 @@ export function fits(ix: Ix, a: string, b: string): boolean {
     if (s.channel) return (feedsKind(s.feeds ?? [], d.kind ?? '') && (!s.audio || !!d.audioOnly)) || !!s.feed;
     return !!s.feed && (!s.audioOnly || !!d.audioOnly);
   }
-  if (s.channel) return false;
+  // Un canal vers l'entrée d'un plugin : le flux qu'il écrit (il a une destination).
+  if (s.channel && !s.feed) return false;
   const k = (d.kinds ?? []).map((x) => x.trim().toLowerCase());
-  if (k.length && !k.includes('audio') && k.includes('video') && s.kind === 'audio') return false;
-  return true;
+  if (k.length && !k.includes('audio') && k.includes('video') && (s.kind === 'audio' || s.audio || s.audioOnly)) return false;
+  return !(routes && loops(routes, s.id, d.id));
+}
+
+/** Relier la sortie d'un plugin (`from`) à l'entrée d'un autre (`to`) ferait-il une boucle : l'autre
+ * l'alimente déjà, directement ou en chaîne ? */
+export function loops(routes: Routes, from: string, to: string): boolean {
+  const w = from.startsWith('o:') ? pluginOf(from) : null;
+  const r = to.startsWith('i:') ? pluginOf(to) : null;
+  if (!w || !r) return false;
+  const edges = Object.entries(routes)
+    .filter(([t, f]) => t.startsWith('i:') && f.startsWith('o:'))
+    .map(([t, f]) => [pluginOf(f), pluginOf(t)] as const);
+  const seen = new Set([r]);
+  const todo = [r];
+  while (todo.length) {
+    const n = todo.pop()!;
+    if (n === w) return true;
+    for (const [a, b] of edges) if (a === n && b && !seen.has(b)) (seen.add(b), todo.push(b));
+  }
+  return false;
 }
 
 /** Le plugin alimente-t-il ce type de destination (`[outputs].kinds`, vide : tous) ? */
