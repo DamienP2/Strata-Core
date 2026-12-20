@@ -24,7 +24,9 @@
 //! démarre. Une destination libre reliée reste désactivée (rien ne part) jusqu'à ce qu'on l'active
 //! (`/api/flows/enable`) ; une destination active dont on remplace la source le reste, et bascule
 //! à la première image de la nouvelle. `previous` permet de l'annuler (le renvoyer tel quel, son
-//! interrupteur avec : `enabled`). Une destination ou une entrée dont un plugin se sert est refusée
+//! interrupteur avec : `enabled`). Un plugin à entrées multiples (`[inputs] multiple`) a un port
+//! de plus, `i:<plugin>/+` : y relier une source lui crée une entrée (`previous.to` la nomme),
+//! couper une de ses entrées la retire. Une destination ou une entrée dont un plugin se sert est refusée
 //! (409) sans `force`.
 use std::collections::HashMap;
 
@@ -223,6 +225,8 @@ pub struct PluginInfo {
     /// son seulement.
     pub kinds: Vec<String>,
     pub audio: bool,
+    /// Autant d'entrées qu'on relie de sources (`[inputs] multiple`) : un port « + » en plus.
+    pub multiple: bool,
 }
 
 /// Le flux qu'écrit le canal d'un plugin, pour l'envoyer aussi vers une destination qu'il
@@ -287,7 +291,7 @@ pub fn build(w: &World) -> Value {
     for p in &w.plugins {
         let (st, cause) = plugin_state(p.service);
         plug_st.insert(p.id.clone(), st);
-        let inputs: Vec<Value> = w
+        let mut inputs: Vec<Value> = w
             .inputs
             .iter()
             .filter(|(pid, _)| *pid == p.id)
@@ -296,6 +300,11 @@ pub fn build(w: &World) -> Value {
                 json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked })
             })
             .collect();
+        // Entrées multiples : le port « + », toujours libre ; y relier une source crée une entrée.
+        if p.multiple && p.service != crate::apps::Service::Inactive {
+            let add = crate::inputs::ADD;
+            inputs.push(json!({ "port": format!("i:{}/{add}", p.id), "id": add, "name": add, "kinds": [], "busy": false, "locked": false, "add": true }));
+        }
         let mut outputs: Vec<Value> = Vec::new();
         if let Some(ch) = &p.channels {
             let mut ch = ch.clone();
@@ -324,7 +333,7 @@ pub fn build(w: &World) -> Value {
         }
         nodes.push(json!({
             "id": format!("p:{}", p.id), "type": "plugin", "plugin": p.id, "label": p.name, "icon": p.icon,
-            "state": st, "cause": cause, "inputs": inputs, "outputs": outputs,
+            "state": st, "cause": cause, "inputs": inputs, "outputs": outputs, "multiple": p.multiple,
         }));
     }
     for d in &w.dests {
@@ -404,7 +413,8 @@ fn plugins_of(s: &AppState, services: &HashMap<String, crate::apps::Service>) ->
                 _ => Vec::new(),
             });
             let (kinds, audio) = a.manifest.outputs.as_ref().map_or((Vec::new(), false), |o| (o.kinds.clone(), o.audio));
-            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, kinds, audio }
+            let multiple = crate::inputs::multiple(a);
+            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, kinds, audio, multiple }
         })
         .collect()
 }
@@ -543,8 +553,15 @@ fn current_from(s: &AppState, who: &Who, to: &str) -> Result<String, (StatusCode
         return Ok(from_of_dest(d, &all, &sources, &plugins));
     }
     if let Some((p, i)) = to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
+        let multiple = plugins.iter().any(|x| x.id == p && x.multiple);
+        if multiple && i == crate::inputs::ADD {
+            return Ok(String::new());
+        }
         let taken = crate::inputs::taken(s, who);
-        let i = taken.iter().find(|(pid, x)| pid == p && x.id == i).ok_or((StatusCode::NOT_FOUND, "no such input".to_string()))?;
+        let Some(i) = taken.iter().find(|(pid, x)| pid == p && x.id == i) else {
+            // Une entrée retirée d'un plugin à entrées multiples (annuler) : la relier la recrée.
+            return if multiple { Ok(String::new()) } else { Err((StatusCode::NOT_FOUND, "no such input".to_string())) };
+        };
         return Ok(if i.1.source.is_empty() { String::new() } else { port_of_key(&i.1.source, &sources, &plugins) });
     }
     Err(bad("this port does not take a link"))
@@ -561,17 +578,25 @@ fn key_of(from: &str) -> Option<&str> {
     from.strip_prefix("s:").or_else(|| from.strip_prefix("o:").and_then(|x| x.split_once("/src:")).map(|x| x.1))
 }
 
-/// Relie `from` à `to` (vide : coupe), tout de suite ; rend d'où venait ce qui y arrivait et, pour
-/// une destination, son interrupteur d'avant.
-fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<(String, Option<bool>), (StatusCode, String)> {
+/// Ce qu'un lien fait a changé : le port relié (pour le « + » d'un plugin à entrées multiples,
+/// l'entrée créée), d'où venait ce qui y arrivait et, pour une destination, son interrupteur d'avant.
+struct Done {
+    to: String,
+    previous: String,
+    was_on: Option<bool>,
+}
+
+/// Relie `from` à `to` (vide : coupe), tout de suite.
+fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String)> {
     let previous = current_from(s, who, &b.to)?;
     let was_on = b.to.strip_prefix("d:").and_then(|id| crate::dests::find(s, id)).map(|d| d.enabled);
+    let mut to = b.to.clone();
     if previous == b.from {
         if let (Some(id), Some(on)) = (b.to.strip_prefix("d:"), b.enabled) {
             crate::dests::set_enabled(s, id, on)?;
             s.revs.bump("outputs");
         }
-        return Ok((previous, was_on));
+        return Ok(Done { to, previous, was_on });
     }
     if let Some(id) = b.to.strip_prefix("d:") {
         let held = crate::dests::plugin_of(s, id).filter(|p| s.apps.get(p).is_some());
@@ -634,20 +659,32 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<(String, Option<bool>), (
         s.revs.bump("outputs");
     } else if let Some((p, i)) = b.to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
         let key = if b.from.is_empty() { "" } else { key_of(&b.from).ok_or_else(|| bad("this port does not send"))? };
-        crate::inputs::set_input(s, p, i, who, key, b.force)?;
+        // Entrées multiples : relier au « + » (ou à une entrée retirée entre-temps) en crée une.
+        let multiple = s.apps.get(p).is_some_and(|a| crate::inputs::multiple(&a));
+        let fresh = multiple && (i == crate::inputs::ADD || !crate::inputs::taken(s, who).iter().any(|(pid, x)| pid == p && x.id == i));
+        if fresh && !key.is_empty() {
+            let (id, made) = crate::inputs::add_input(s, p, who, key)?;
+            to = format!("i:{p}/{id}");
+            if !made {
+                // Déjà reliée : rien à annuler.
+                return Ok(Done { to, previous: b.from.clone(), was_on });
+            }
+        } else if !fresh {
+            crate::inputs::set_input(s, p, i, who, key, b.force)?;
+        }
     } else {
         return Err(bad("this port does not take a link"));
     }
     crate::access::changed(s);
-    Ok((previous, was_on))
+    Ok(Done { to, previous, was_on })
 }
 
 async fn post_link(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<LinkBody>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let who = Who::of(&s, &me);
     let s2 = s.clone();
-    let (to, from) = (b.to.clone(), b.from.clone());
-    let (previous, was_on) = blocking(move || link(&s2, &who, &b)).await??;
+    let from = b.from.clone();
+    let Done { to, previous, was_on } = blocking(move || link(&s2, &who, &b)).await??;
     if to.starts_with("d:") {
         crate::nmos::apply(&s).await;
     }
@@ -860,6 +897,27 @@ mod tests {
         assert_eq!((link("p:multiview")["from"].as_str(), link("p:multiview")["kind"].as_str()), (Some("s:ndi-in/GFX"), Some("reader")));
         // Rien vers SDI 1 (noir) ni Facebook (non reliée).
         assert!(!g["links"].as_array().unwrap().iter().any(|l| l["to"] == "d:sdi:c0/1" || l["to"] == "d:fb"));
+    }
+
+    #[test]
+    fn a_plugin_with_many_inputs_has_a_plus_port() {
+        let mut w = world();
+        w.plugins.push(PluginInfo { id: "probe".into(), name: "Probe".into(), service: crate::apps::Service::Running, multiple: true, ..Default::default() });
+        w.inputs.push(("probe".into(), crate::inputs::Input { id: "1".into(), name: "GFX".into(), source: "ndi-in/GFX".into(), ..Default::default() }));
+        let g = build(&w);
+        let probe = find(&g, "nodes", |n| n["id"] == "p:probe").clone();
+        assert_eq!(probe["multiple"], true);
+        let ports: Vec<&str> = probe["inputs"].as_array().unwrap().iter().map(|i| i["port"].as_str().unwrap()).collect();
+        assert_eq!(ports, ["i:probe/1", "i:probe/+"], "its inputs, then the + port");
+        assert_eq!(probe["inputs"][1]["add"], true);
+        assert_eq!(find(&g, "links", |l| l["to"] == "i:probe/1")["from"], "s:ndi-in/GFX");
+        assert!(!g["links"].as_array().unwrap().iter().any(|l| l["to"] == "i:probe/+"), "the + port is always free");
+        // Sans entrée, le plugin est montré pour son « + ».
+        w.inputs.retain(|(p, _)| p != "probe");
+        let g = build(&w);
+        assert_eq!(find(&g, "nodes", |n| n["id"] == "p:probe")["inputs"].as_array().unwrap().len(), 1);
+        // Un plugin à entrées fixes n'en a pas.
+        assert!(find(&g, "nodes", |n| n["id"] == "p:graphics")["inputs"].as_array().unwrap().iter().all(|i| i["add"].is_null()));
     }
 
     #[test]

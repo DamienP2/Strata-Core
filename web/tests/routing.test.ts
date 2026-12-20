@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, pendingSt, type Graph,
+  DST_KINDS, SRC_KINDS, alreadyIn, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, pendingSt, type Graph,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -53,6 +53,29 @@ assert.ok(fits(ix, 'o:gfx/src:mxl/x', 'i:mv/1') && fits(ix, 'o:gfx/src:mxl/x', '
 assert.ok(!fits(ix, 's:2110in/cam1', 'i:gfx/lock'), 'a locked input');
 assert.ok(!fits(ix, 's:aes67/a', 'i:gfx/cam'), 'a sound to a video input');
 assert.ok(!fits(ix, 's:2110in/cam1', 's:aes67/a') && !fits(ix, 'd:yt', 'i:mv/1'), 'two senders, two receivers');
+
+// Un plugin à entrées multiples : son « + » prend toute source, sauf une qu'il prend déjà.
+{
+  const gp: Graph = {
+    nodes: [
+      ...g.nodes,
+      {
+        id: 'p:probe', type: 'plugin', plugin: 'probe', label: 'Probe', icon: 'activity', state: 'active', cause: '', multiple: true, outputs: [],
+        inputs: [{ port: 'i:probe/1', id: '1', name: 'CAM 1', kinds: [], busy: false, locked: false }, { port: 'i:probe/+', id: '+', name: '+', kinds: [], busy: false, locked: false, add: true }],
+      },
+    ],
+    links: [...g.links, { from: 's:2110in/cam1', to: 'i:probe/1', kind: 'input', state: 'active' }],
+  };
+  const ip = indexGraph(gp);
+  const r = routesOf(gp);
+  assert.equal(ip.get('i:probe/+')?.add, true);
+  assert.equal(ip.get('i:probe/+')?.full, 'Probe');
+  assert.ok(fits(ip, 's:ndi-in/GFX', 'i:probe/+') && fits(ip, 's:aes67/a', 'i:probe/+') && fits(ip, 'o:gfx/src:mxl/x', 'i:probe/+'));
+  assert.ok(!fits(ip, 'o:gfx/ch:pgm', 'i:probe/+'), 'not a channel');
+  assert.ok(alreadyIn(ip, r, 'i:probe/+', 's:2110in/cam1') && !alreadyIn(ip, r, 'i:probe/+', 's:ndi-in/GFX'));
+  assert.ok(!alreadyIn(ip, r, 'i:mv/1', 's:2110in/cam1'), 'only the + port');
+  assert.ok(!('i:probe/+' in r), 'the + port is always free');
+}
 
 // Seuls les plugins qui tournent sont montrés.
 assert.deepEqual(livePlugins(g).map((p) => p.plugin), ['gfx', 'mv']);

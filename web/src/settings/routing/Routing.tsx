@@ -9,10 +9,11 @@
 // lien), suivre la chaîne d'un flux (clic sur un nom ; un clic à côté ou Échap la quitte), filtrer
 // (les types en bas de page), « Garder actif » (`PUT /api/flows/pin`), la matrice
 // Sources × Destinations, et sur téléphone une colonne à la fois. Seuls les plugins qui tournent
-// sont montrés. Une ancienne adresse ou un lien d'une autre page ouvre la page, le port
+// sont montrés. Un plugin à entrées multiples (Probe) a toujours un port « + » : y relier une source
+// lui crée une entrée, couper une entrée la retire. Une ancienne adresse ou un lien d'une autre page ouvre la page, le port
 // sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Power, PowerOff, Spline, Undo2, Unlink, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Plus, Power, PowerOff, Spline, Undo2, Unlink, X } from 'lucide-react';
 import { Empty, IconButton, Switch, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
@@ -23,7 +24,7 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { useRoutingTarget } from '../flowLinks';
 import {
-  DST_KINDS, KIND_LABEL, SRC_KINDS, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, pendingSt, placeInLanes, portOfHash, routesOf, undoOf,
+  DST_KINDS, KIND_LABEL, SRC_KINDS, alreadyIn, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, pendingSt, placeInLanes, portOfHash, routesOf, undoOf,
   type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Previous, type Routes, type SourceNode, type St,
 } from './model';
 import './routing.css';
@@ -142,7 +143,7 @@ function useModel() {
   /** Relie `to` à `from` ; déjà alimenté : remplacer, demandé d'abord ; piloté par NMOS : aussi. */
   const link = async (to: string, from: string) => {
     const was = routes[to];
-    if (was === from) return;
+    if (was === from || alreadyIn(ix, routes, to, from)) return;
     const d = nodes.get(to);
     if (was) {
       const ok = await confirmDialog({
@@ -484,7 +485,7 @@ function PlugCards({ v }: { v: View }) {
                     <div key={x.port} className={cls('rt-row pi', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
                       <PortBtn v={v} id={x.port} />
                       <div className="rt-txt">
-                        <span className="rt-pname">{x.name}</span>
+                        {x.add ? <Plus size={12} className="rt-pname rt-add" aria-label="+" /> : <span className="rt-pname">{x.name}</span>}
                         {v.phone && <Peers v={v} port={x.port} />}
                       </div>
                       {x.locked && <Lock size={11} className="rt-ico" />}
@@ -930,11 +931,11 @@ function GridView({ v }: { v: View }) {
               <th data-tip={R.full !== R.name ? R.full : undefined}>
                 <div className="rt-rh">
                   {n && n.type !== 'plugin' && <Dot st={n.state} cause={n.cause} />}
-                  <span>{R.name}</span>
+                  {R.add ? <Plus size={12} className="rt-add" aria-label="+" /> : <span>{R.name}</span>}
                 </div>
               </th>
               {cols.map((c, i) => {
-                const x = !fits(m.ix, c.port, r);
+                const x = !fits(m.ix, c.port, r) || alreadyIn(m.ix, m.routes, r, c.port);
                 return (
                   <td key={c.port} data-c={i} className={cls(c.first && 'first', x && 'x')}>
                     {f === c.port && <i className={linkClass(st)} />}

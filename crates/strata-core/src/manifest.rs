@@ -37,6 +37,7 @@
 //!
 //! [inputs]            # facultatif : ses entrées, à qui le Core donne leur source
 //! path = "/strata/inputs"   # GET : ses entrées ; PUT <path>/<id> : la source d'une entrée
+//! multiple = true     # facultatif : autant d'entrées qu'on relie de sources (POST, DELETE)
 //!
 //! [[rights]]          # facultatif : ses droits, donnés aux groupes du Core dans ses réglages
 //! id = "clips.create"
@@ -449,6 +450,10 @@ pub struct InputsDecl {
     /// `GET` : `{"inputs": [{"id", "name", "source", "kinds", "relay", "busy", "locked"}]}` ;
     /// `PUT <path>/<id>` `{"source", "force"}` : sa source.
     pub path: String,
+    /// Autant d'entrées qu'on veut : relier une source en crée une (`POST <path>` `{"source"}` →
+    /// `{"id"}`), la délier la retire (`DELETE <path>/<id>`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
 }
 
 /// Un droit de l'appli (`[[rights]]`).
@@ -846,6 +851,9 @@ core = ">=0.1, <1"
     fn inputs_path() {
         let i = AppManifest::parse(&format!("{LIVECUT}[inputs]\npath = \"/strata/inputs\"\n"), "t").unwrap().inputs.unwrap();
         assert_eq!(i.path, "/strata/inputs");
+        assert!(!i.multiple);
+        let m = AppManifest::parse(&format!("{LIVECUT}[inputs]\npath = \"/strata/inputs\"\nmultiple = true\n"), "t").unwrap().inputs.unwrap();
+        assert!(m.multiple);
         assert!(AppManifest::parse(&format!("{LIVECUT}[inputs]\npath = \"inputs\"\n"), "t").is_err());
         assert!(AppManifest::parse(LIVECUT, "t").unwrap().inputs.is_none());
     }

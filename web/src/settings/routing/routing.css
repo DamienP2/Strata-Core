@@ -100,6 +100,7 @@ header.rt-colh > h2 { display: flex; align-items: center; min-height: 41px; marg
 .rt-row.po { padding: 2px 0 0 10px; margin-right: -7px; justify-content: flex-end; }
 .rt-row.po .rt-txt { align-items: flex-end; }
 .rt-pname { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-add { flex: none; color: var(--text-3); }
 .rt-col.band > header { justify-content: center; padding: 0; }
 .rt-col.band .rt-list { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; }
 .rt-bandico { border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); cursor: pointer; }

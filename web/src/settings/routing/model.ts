@@ -33,6 +33,8 @@ export interface PluginIn {
   kinds: string[];
   busy: boolean;
   locked: boolean;
+  /** Le port « + » d'un plugin à entrées multiples : y relier une source lui crée une entrée. */
+  add?: boolean;
 }
 
 /** Un canal : les types de destinations que le plugin alimente (vide : tous), `audio` (du son
@@ -51,6 +53,8 @@ export interface PluginNode {
   cause: string;
   inputs: PluginIn[];
   outputs: PluginOut[];
+  /** Autant d'entrées qu'on relie de sources (un port « + » en plus). */
+  multiple?: boolean;
 }
 
 export interface DestNode {
@@ -122,6 +126,8 @@ export interface Port {
   kinds?: string[];
   busy?: boolean;
   locked?: boolean;
+  /** Le port « + » d'un plugin à entrées multiples. */
+  add?: boolean;
 }
 
 export type Ix = Map<string, Port>;
@@ -133,7 +139,7 @@ export function indexGraph(g: Graph): Ix {
     else if (n.type === 'destination') ix.set(n.id, { id: n.id, emits: false, col: 2, name: n.label, full: n.label, group: `D:${n.kind}`, node: n.id, kind: n.kind, audioOnly: n.audioOnly });
     else {
       const base = { col: 1 as const, group: `P:${n.plugin}`, node: n.id, plugin: n.plugin };
-      for (const i of n.inputs) ix.set(i.port, { ...base, id: i.port, emits: false, name: i.name, full: `${n.label} · ${i.name}`, kinds: i.kinds, busy: i.busy, locked: i.locked });
+      for (const i of n.inputs) ix.set(i.port, { ...base, id: i.port, emits: false, name: i.name, full: i.add ? n.label : `${n.label} · ${i.name}`, kinds: i.kinds, busy: i.busy, locked: i.locked, ...(i.add ? { add: true } : {}) });
       for (const o of n.outputs)
         ix.set(o.port, {
           ...base,
@@ -200,6 +206,12 @@ export function routesOf(g: Graph): Routes {
   const r: Routes = {};
   for (const l of g.links) if (l.kind !== 'reader') r[l.to] = l.from;
   return r;
+}
+
+/** Relier `from` au « + » d'un plugin (`to`) ne ferait rien : il prend déjà cette source. */
+export function alreadyIn(ix: Ix, routes: Routes, to: string, from: string): boolean {
+  const T = ix.get(to);
+  return !!T?.add && Object.entries(routes).some(([k, f]) => f === from && k !== to && pluginOf(k) === T.plugin);
 }
 
 /** Les ports qui reçoivent ce port (ce qu'il alimente). */

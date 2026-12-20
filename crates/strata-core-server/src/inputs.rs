@@ -8,6 +8,14 @@
 //! PUT <path>/<id>       {"source": "<clé de /api/sources>" | "", "force": false}
 //! ```
 //!
+//! Avec `multiple = true`, autant d'entrées qu'on relie de sources : relier en crée une, délier la
+//! retire.
+//!
+//! ```text
+//! POST   <path>         {"source": "<clé>"} → {"id": "<id>"}
+//! DELETE <path>/<id>
+//! ```
+//!
 //! Les deux avec l'identité de l'administrateur (`X-Strata-*`, comme `settings`). `kinds` : ce
 //! qu'elle prend (`video`, `audio` ; vide : tout) ; `relay` : une source encodée par le Core
 //! (son relais) ; `busy` : elle s'en sert (elle enregistre, elle est à l'antenne) : la changer est
@@ -55,9 +63,18 @@ struct Inputs {
     inputs: Vec<Input>,
 }
 
+/// Le port « + » d'un plugin à entrées multiples (`i:<plugin>/+`) : y relier une source lui crée
+/// une entrée. Jamais l'identifiant d'une entrée.
+pub const ADD: &str = "+";
+
 /// Un identifiant d'entrée : court, sans caractère de contrôle.
 fn valid_id(id: &str) -> bool {
-    !id.trim().is_empty() && id.len() <= 64 && !id.chars().any(char::is_control)
+    !id.trim().is_empty() && id != ADD && id.len() <= 64 && !id.chars().any(char::is_control)
+}
+
+/// Un plugin qui prend autant d'entrées qu'on relie de sources (`[inputs] multiple = true`).
+pub fn multiple(a: &Installed) -> bool {
+    a.manifest.inputs.as_ref().is_some_and(|i| i.multiple)
 }
 
 /// Une source va-t-elle à cette entrée ?
@@ -182,8 +199,11 @@ struct Put {
 
 /// Donne à l'entrée `input` du plugin la source `source` (vide : aucune), chez le plugin ; `force` :
 /// même quand elle s'en sert. Rend la source qu'elle avait. La source prise est réveillée (règle
-/// d'activation).
+/// d'activation). Un plugin à entrées multiples : sans source, l'entrée est retirée.
 pub(crate) fn set_input(s: &crate::state::Shared, app: &str, input: &str, who: &Who, source: &str, force: bool) -> Result<String, (StatusCode, String)> {
+    if source.trim().is_empty() && s.apps.get(app).is_some_and(|a| multiple(&a)) {
+        return remove_input(s, app, input, who);
+    }
     let before = taken(s, who).into_iter().find(|(p, i)| p == app && i.id == input).map(|(_, i)| i.source).unwrap_or_default();
     set(s, app, input, who, Put { source: source.to_string(), force })?;
     crate::flows::note_input(app, input, source.trim());
@@ -216,15 +236,79 @@ fn set(s: &AppState, app: &str, input: &str, who: &Who, b: Put) -> Result<(), (S
     }
     let body = serde_json::to_vec(&json!({ "source": source, "force": b.force })).unwrap_or_default();
     let mut res = req.send(body.as_slice()).map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name)))?;
-    let status = res.status().as_u16();
-    if status >= 400 {
-        return Err((
-            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
-            refusal(&res.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default()),
-        ));
-    }
+    answer(&mut res)?;
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(())
+}
+
+/// La réponse d'un plugin : en erreur, son refus.
+fn answer(res: &mut ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, (StatusCode, String)> {
+    let status = res.status().as_u16();
+    let body = res.body_mut().with_config().limit(64 * 1024).read_to_vec().unwrap_or_default();
+    if status >= 400 {
+        return Err((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), refusal(&body)));
+    }
+    Ok(body)
+}
+
+/// Un plugin à entrées multiples, qui tourne : lui et l'adresse de ses entrées.
+fn many(s: &AppState, app: &str) -> Result<(Installed, String), (StatusCode, String)> {
+    let a = s.apps.get(app).ok_or((StatusCode::NOT_FOUND, "no such plugin".to_string()))?;
+    let path = path_of(&a)?;
+    if !multiple(&a) {
+        return Err(bad(format!("{} has a fixed list of inputs", a.manifest.name)));
+    }
+    if !running(s, &a) {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name)));
+    }
+    Ok((a, path))
+}
+
+/// Relie la source `source` à un plugin à entrées multiples : il lui crée une entrée (`POST`), rendue
+/// avec `true` (déjà reliée : son entrée et `false`, rien de créé). La source est réveillée (règle
+/// d'activation).
+pub(crate) fn add_input(s: &crate::state::Shared, app: &str, who: &Who, source: &str) -> Result<(String, bool), (StatusCode, String)> {
+    let (a, path) = many(s, app)?;
+    let source = source.trim();
+    let list = fetch(&a, &path, who).ok_or_else(|| (StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name)))?;
+    if let Some(i) = list.iter().find(|i| i.source == source) {
+        return Ok((i.id.clone(), false));
+    }
+    let src =
+        offered(s, app).into_iter().find(|x| x.key == source).ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
+    let mut req = agent().post(&format!("http://127.0.0.1:{}{path}", a.manifest.port)).header("content-type", "application/json");
+    for (k, v) in who.headers() {
+        req = req.header(k, v);
+    }
+    let body = serde_json::to_vec(&json!({ "source": src.key })).unwrap_or_default();
+    let mut res = req.send(body.as_slice()).map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name)))?;
+    let body = answer(&mut res)?;
+    let id = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["id"].as_str().map(str::to_string)).filter(|x| valid_id(x));
+    let id = id.ok_or_else(|| (StatusCode::BAD_GATEWAY, format!("the plugin {} did not name its new input", a.manifest.name)))?;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::flows::note_input(app, &id, &src.key);
+    crate::hardware::reconcile_soon(s);
+    Ok((id, true))
+}
+
+/// Retire l'entrée `input` d'un plugin à entrées multiples (`DELETE`) ; rend la source qu'elle avait.
+pub(crate) fn remove_input(s: &crate::state::Shared, app: &str, input: &str, who: &Who) -> Result<String, (StatusCode, String)> {
+    let (a, path) = many(s, app)?;
+    let before = taken(s, who).into_iter().find(|(p, i)| p == app && i.id == input).map(|(_, i)| i.source).unwrap_or_default();
+    let mut req = agent().delete(&format!("http://127.0.0.1:{}{path}/{}", a.manifest.port, segment(input)));
+    for (k, v) in who.headers() {
+        req = req.header(k, v);
+    }
+    let mut res = req.call().map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name)))?;
+    match answer(&mut res) {
+        Ok(_) => {}
+        Err((StatusCode::NOT_FOUND, _)) => {}
+        Err(e) => return Err(e),
+    }
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::flows::note_input(app, input, "");
+    crate::hardware::reconcile_soon(s);
+    Ok(before)
 }
 
 /// Ce que le plugin a répondu en refusant : `{"error": "…"}`, ou son texte.
@@ -292,10 +376,37 @@ async fn all_inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Ap
     .await
 }
 
+#[derive(Deserialize)]
+struct Add {
+    source: String,
+}
+
+/// Un plugin à entrées multiples : une entrée de plus, sur cette source.
+async fn post(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app): UrlPath<String>, Json(b): Json<Add>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let who = Who::of(&s, &me);
+    let (s2, a2, src) = (s.clone(), app.clone(), b.source.clone());
+    let (id, _) = blocking(move || add_input(&s2, &a2, &who, &src)).await??;
+    crate::access::changed(&s);
+    tracing::info!("{app} : entrée {id:?} ← {:?} (par {})", b.source, me.username);
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+/// Un plugin à entrées multiples : une entrée de moins.
+async fn delete(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath((app, input)): UrlPath<(String, String)>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let who = Who::of(&s, &me);
+    let (s2, a2, i2) = (s.clone(), app.clone(), input.clone());
+    blocking(move || remove_input(&s2, &a2, &i2, &who)).await??;
+    crate::access::changed(&s);
+    tracing::info!("{app} : entrée {input:?} retirée (par {})", me.username);
+    Ok(Json(json!({ "ok": true })))
+}
+
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/apps/{id}/inputs", routing::get(list))
-        .route("/api/apps/{id}/inputs/{input}", routing::put(put))
+        .route("/api/apps/{id}/inputs", routing::get(list).post(post))
+        .route("/api/apps/{id}/inputs/{input}", routing::put(put).delete(delete))
         .route("/api/destinations/inputs", routing::get(all_inputs))
 }
 
@@ -336,7 +447,7 @@ mod tests {
         let rec = Input { relay: true, ..Default::default() };
         assert!(!fits(&rec, &src(true, true, false)) && fits(&rec, &src(true, true, true)));
         assert_eq!(segment("rec 1/é"), "rec%201%2F%C3%A9");
-        assert!(valid_id("E") && !valid_id(" ") && !valid_id(&"x".repeat(65)));
+        assert!(valid_id("E") && !valid_id(" ") && !valid_id(&"x".repeat(65)) && !valid_id(ADD));
         assert_eq!(refusal(br#"{"error": "busy"}"#), "busy");
         assert_eq!(refusal(b"stop the channel first\n"), "stop the channel first");
         assert_eq!(refusal(b""), "the plugin refused");

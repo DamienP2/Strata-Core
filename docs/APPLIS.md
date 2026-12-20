@@ -1357,6 +1357,7 @@ est dans `runtime` (`sends[].health`), au moment de la lecture.
 ```toml
 [inputs]                # elle prend des sources du Core sur ses entrées (un recorder, une caméra…)
 path = "/strata/inputs" # GET : ses entrées ; PUT <path>/<id> : la source d'une entrée
+multiple = true         # facultatif : une entrée par source reliée (POST, DELETE ; voir plus bas)
 ```
 
 Une entrée est ce que l'appli reçoit d'une source du Core, choisie par une personne : un recorder,
@@ -1402,6 +1403,42 @@ sources actives reçues (`flow` : leur image ; `<appli>/…` : écrite par cette
 
 Le Core vérifie que la source existe et va à l'entrée (`kinds`, `relay`), puis relaie à l'appli
 sa réponse (409, 400…).
+
+#### Autant d'entrées que de sources reliées : `multiple`
+
+```toml
+[inputs]
+path = "/strata/inputs"
+multiple = true         # une entrée par source reliée (Probe) ; Core ≥ 0.5.171
+```
+
+Une appli qui suit autant de sources qu'on veut (Probe) n'a pas de liste fixe : chaque source
+reliée est une entrée. Dans **Flux › Routage**, sa carte a toujours un port **+** de plus sur son
+bord gauche (et une ligne **+** dans la matrice) : y relier une source lui crée une entrée, couper
+une entrée la retire ; « Annuler » fait l'inverse. Une source qu'elle prend déjà ne se relie pas
+une deuxième fois. Comme pour toute entrée, la source reliée est réveillée (règle d'activation).
+L'appli ne montre que ses entrées : les sources qu'on lui a reliées.
+
+L'appli répond en plus à :
+
+```
+POST   <port><path>        {"source": "sdi/c0/1"}   → {"id": "<id>"}   (la nouvelle entrée)
+DELETE <port><path>/<id>                            → 2xx (404 : déjà retirée)
+```
+
+`GET` rend ses entrées comme d'habitude (`name` : le nom de la source), `PUT <path>/<id>` change
+la source de l'une d'elles. `+` n'est jamais l'identifiant d'une entrée (c'est le port du
+Routage : `i:<appli>/+`). Le Core les relaie aussi :
+
+```
+POST   /api/apps/<id>/inputs           {"source": "<clé>"}  → {"ok": true, "id": "<id>"}
+DELETE /api/apps/<id>/inputs/<entrée>
+POST   /api/flows/link                 {"to": "i:<id>/+", "from": "s:<clé>"}
+→ {"ok": true, "previous": {"to": "i:<id>/<entrée créée>", "from": ""}}
+```
+
+Sans `multiple`, rien ne change : pas de port **+**, `POST` refusé (400), couper une entrée la
+garde, sans source.
 
 ### Ses sorties : `[outputs]`
 
