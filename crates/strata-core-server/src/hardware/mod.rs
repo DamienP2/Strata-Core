@@ -40,6 +40,7 @@ pub mod net;
 pub mod nvml;
 pub mod playout;
 pub mod preview;
+pub mod ptp_kvm;
 pub mod ptpscan;
 pub mod rt;
 pub mod sap;
@@ -1392,6 +1393,8 @@ fn snapshot(s: &Shared) -> Value {
         },
         "models": decklink::MODELS,
         "nics": media::nics_with_dpdk(&cfg),
+        // L'horloge de l'hôte (ptp_kvm, dans une VM) : le PTP peut venir de lui.
+        "ptpKvm": ptp_kvm::device(),
         // Les ports média tels que MTL les prend (leur adresse, ou ce qui manque), et pourquoi il
         // ne tourne pas.
         // Le mode sûr de MTL (DPDK) : noté (`safe`), et pris par ce lancement (`safeOpen`).
@@ -2065,7 +2068,7 @@ pub fn missing_roles(cfg: &HardwareConfig, present: &dyn Fn(&str) -> bool, dpdk:
     let media = |i: &str| r.media_io == MediaIo::Dpdk && (i == r.media1 || i == r.media2);
     [("gestion", &r.management), ("média 1", &r.media1), ("média 2", &r.media2), ("PTP", &r.ptp), ("NDI", &r.ndi), ("NMOS", &cfg.nmos.interface)]
         .into_iter()
-        .filter(|(_, i)| !i.trim().is_empty() && !present(i) && !(media(i) && dpdk(i)))
+        .filter(|(role, i)| !i.trim().is_empty() && !present(i) && !(media(i) && dpdk(i)) && !(*role == "PTP" && i.trim() == ptp_kvm::KVM))
         .map(|(role, i)| (role, i.clone()))
         .collect()
 }
@@ -2647,6 +2650,7 @@ pub fn start_ptp_sampler(s: &Shared) {
         loop {
             let cfg = HardwareConfig::load(&s.data_dir);
             mtl_ptp::configure(&cfg);
+            ptp_kvm::configure(&cfg);
             // PTP source de l'heure, ou seulement mesuré contre elle : dès qu'une carte a le rôle PTP.
             if !cfg.network.ptp.trim().is_empty() {
                 s.clock.sample(cfg.ptp.domain);
@@ -3222,6 +3226,9 @@ mod tests {
         cfg.network.media_io = MediaIo::Kernel;
         cfg.network.ptp = "enp1s0f0np0".into();
         assert_eq!(missing_roles(&cfg, &present, &dpdk), [("média 1", "enp1s0f0np0".to_string()), ("PTP", "enp1s0f0np0".to_string())]);
+        // Le PTP de l'hôte (ptp_kvm) n'est pas une interface.
+        cfg.network.ptp = ptp_kvm::KVM.into();
+        assert_eq!(missing_roles(&cfg, &present, &dpdk), [("média 1", "enp1s0f0np0".to_string())]);
     }
 
     #[test]

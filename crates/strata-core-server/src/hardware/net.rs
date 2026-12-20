@@ -33,11 +33,13 @@ pub struct Nic {
     /// Passé en DPDK (vfio-pci) : le noyau ne le voit plus, son lien n'est pas connu ici ; son
     /// adresse est celle que MTL prend.
     pub dpdk: bool,
+    /// Une fonction virtuelle (SR-IOV, dans une VM) : pas de PTP sur ce port.
+    pub vf: bool,
 }
 
 /// Les familles de cartes à cages SFP (10, 25, 100 Gb/s).
 fn sfp_driver(driver: &str) -> bool {
-    matches!(driver, "mlx5_core" | "mlx4_en" | "mlx4_core" | "ice" | "i40e" | "ixgbe" | "bnxt_en" | "sfc")
+    matches!(driver, "mlx5_core" | "mlx4_en" | "mlx4_core" | "ice" | "iavf" | "i40e" | "ixgbe" | "bnxt_en" | "sfc")
 }
 
 /// `0000:3b:00.1` → (`0000:3b:00`, 1).
@@ -49,11 +51,23 @@ fn pci_slot(address: &str) -> Option<(String, u32)> {
     Some((slot.to_string(), func.parse().ok()?))
 }
 
+fn hex_id(v: &str) -> Option<u32> {
+    u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()
+}
+
+/// Une fonction virtuelle Intel (pilote iavf) : E810 (0x1889, « Adaptive Virtual Function »),
+/// X710 (0x154c, 0x1571, 0x37cd).
+pub fn pci_is_vf(vendor: &str, device: &str) -> bool {
+    vendor.trim() == "0x8086" && hex_id(device).is_some_and(|d| matches!(d, 0x1889 | 0x154c | 0x1571 | 0x37cd))
+}
+
 /// La famille d'une carte d'après son identité PCI (un port passé en DPDK n'a plus son pilote).
 pub fn pci_model(vendor: &str, device: &str) -> Option<&'static str> {
-    let d = u32::from_str_radix(device.trim().trim_start_matches("0x"), 16).ok()?;
+    let d = hex_id(device)?;
     Some(match vendor.trim() {
         "0x8086" => match d {
+            0x1889 => "Intel E810 (VF)",
+            0x154c | 0x1571 | 0x37cd => "Intel X710 (VF)",
             0x1591..=0x1593 | 0x1599 | 0x159b | 0x188a..=0x188e => "Intel E810",
             0x1572 | 0x1583..=0x1589 | 0x158a | 0x158b | 0x37d0..=0x37d3 => "Intel X710",
             0x10fb | 0x1528 | 0x1563 => "Intel X520",
@@ -116,12 +130,14 @@ fn fake_nics() -> Option<Vec<Nic>> {
         connector: Some("rj45"),
         phc: Some("ptp0".into()),
         dpdk: false,
+        vf: false,
     }];
     for (slot, m) in v.split(',').map(str::trim).enumerate() {
         let (model, ports, speed, sfp, mtu): (&str, u32, u32, bool, u32) = match m {
             "connectx" => ("Mellanox ConnectX", 2, 25000, true, 9000),
             "e810" => ("Intel E810", 2, 100000, true, 9000),
             "i350" => ("Intel I350", 4, 1000, false, 1500),
+            "e810vf" => ("Intel E810 (VF)", 1, 25000, true, 9000),
             _ => continue,
         };
         let bus = 0x3b + slot as u32 * 0x20;
@@ -139,8 +155,9 @@ fn fake_nics() -> Option<Vec<Nic>> {
                 port: Some(f),
                 onboard: false,
                 connector: Some(if sfp { "sfp" } else { "rj45" }),
-                phc: Some(format!("ptp{}", out.len())),
+                phc: (m != "e810vf").then(|| format!("ptp{}", out.len())),
                 dpdk: false,
+                vf: m == "e810vf",
             });
         }
     }
@@ -270,6 +287,12 @@ fn nics_now() -> Vec<Nic> {
                 "virtual"
             });
             n.model = driver.as_deref().and_then(driver_model).map(str::to_string);
+            // Une fonction virtuelle : la famille d'après son identité PCI.
+            let id = |f: &str| read(&format!("device/{f}")).unwrap_or_default();
+            if pci_is_vf(&id("vendor"), &id("device")) {
+                n.vf = true;
+                n.model = pci_model(&id("vendor"), &id("device")).map(str::to_string);
+            }
             let address = std::fs::read_link(dir.join("device")).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()));
             if let Some((slot, func)) = address.as_deref().and_then(pci_slot) {
                 n.pci = Some(slot);
@@ -296,7 +319,16 @@ mod tests {
         assert_eq!(pci_slot("0000:3b:00.1"), Some(("0000:3b:00".into(), 1)));
         assert_eq!(pci_slot("0000:00:1f.6"), Some(("0000:00:1f".into(), 6)));
         assert_eq!(pci_slot("virtio0"), None);
-        assert!(sfp_driver("mlx5_core") && !sfp_driver("igb"));
+        assert!(sfp_driver("mlx5_core") && sfp_driver("iavf") && !sfp_driver("igb"));
+    }
+
+    #[test]
+    fn an_e810_vf_is_named_as_such() {
+        assert!(pci_is_vf("0x8086", "0x1889\n"));
+        assert_eq!(pci_model("0x8086", "0x1889"), Some("Intel E810 (VF)"));
+        assert!(!pci_is_vf("0x8086", "0x159b"));
+        assert_eq!(pci_model("0x8086", "0x159b"), Some("Intel E810"));
+        assert!(!pci_is_vf("0x15b3", "0x1889"));
     }
 
     #[test]

@@ -103,7 +103,7 @@ fn plan_of(a: &Args) -> Plan {
         timezone: a.timezone.clone(),
         apps: a.apps.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
         firewall: !a.no_firewall,
-        e810: !checks::e8xx_ports(std::path::Path::new("/")).is_empty(),
+        e810: !checks::e8xx_ports(std::path::Path::new("/")).is_empty() || checks::e810_vfs(std::path::Path::new("/")) > 0,
         dpdk: a.dpdk,
         package: a.package.clone(),
         version: a.version_core.clone(),

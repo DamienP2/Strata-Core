@@ -791,13 +791,15 @@ fn system_files(ctx: &Ctx) -> Result<String, String> {
     ctx.write(paths::SYSCTL, SYSCTL_CONF, 0o644)?;
     let _ = ctx.run("sysctl", &["-q", "-p", &ctx.p(paths::SYSCTL).display().to_string()]);
     no_irdma(ctx)?;
+    // Dans une VM KVM (Proxmox) : l'horloge de l'hôte, pour le PTP tenu par lui.
+    let kvm = if !ctx.dry() && crate::checks::virt().as_deref() == Some("kvm") { format!(", {}", ptp_kvm(ctx)?) } else { String::new() };
     ctx.run("systemctl", &["daemon-reload"])?;
     // La version de ces fichiers (un Core posé ou vérifié) : la suivante ne revient jamais en
     // arrière, et le Core sait s'il doit demander les siens.
     if let Some(v) = ctx.version.lock().unwrap().clone() {
         ctx.write(paths::SYSFILES_VERSION, &format!("{v}\n"), 0o644)?;
     }
-    Ok(format!("service, ptp4l, ST 2110, mises à jour du système, polkit, tampons réseau, sans RDMA{warn}"))
+    Ok(format!("service, ptp4l, ST 2110, mises à jour du système, polkit, tampons réseau, sans RDMA{kvm}{warn}"))
 }
 
 /// Une version « x.y.z » stricte (chiffres seulement, sans zéro en tête).
@@ -963,7 +965,8 @@ fn iommu_grub(ctx: &Ctx, f: &crate::checks::St2110) -> Result<String, String> {
 /// DPDK sont faits par le Core (strata-media). `sys` : où lire /sys et /proc.
 fn st2110(ctx: &Ctx, sys: &Path, vm: bool, grub: bool) -> Result<String, String> {
     let Some(f) = crate::checks::st2110_facts(sys, &ctx.root, vm) else { return Ok("pas de carte Intel E810".into()) };
-    let mut out = vec![ice_ddp(ctx).map_or_else(|e| format!("! {e}"), String::from)];
+    // Une VF (iavf) n'a pas besoin du paquet DDP.
+    let mut out = if f.devices.is_empty() { vec!["Intel E810 (VF)".to_string()] } else { vec![ice_ddp(ctx).map_or_else(|e| format!("! {e}"), String::from)] };
     if grub || dpdk_in_use(ctx) {
         out.push(iommu_grub(ctx, &f)?);
         if crate::checks::st2110_facts(sys, &ctx.root, vm).is_some_and(|f| crate::checks::reboot_needed(&f)) {
@@ -990,6 +993,20 @@ fn no_irdma(ctx: &Ctx) -> Result<(), String> {
     let _ = ctx.run("modprobe", &["-r", "irdma"]);
     Ok(())
 }
+
+/// Dans une VM KVM : l'horloge de l'hôte (`ptp_kvm`) chargée au démarrage et tout de suite. Le PTP
+/// sur une VF (SR-IOV) est tenu par l'hôte ; chrony lit son heure par elle.
+fn ptp_kvm(ctx: &Ctx) -> Result<String, String> {
+    if std::fs::read_to_string(ctx.p(paths::PTP_KVM)).ok().as_deref() != Some(PTP_KVM_CONF) {
+        ctx.write(paths::PTP_KVM, PTP_KVM_CONF, 0o644)?;
+    }
+    Ok(match ctx.run("modprobe", &["ptp_kvm"]) {
+        Ok(_) => "ptp_kvm".into(),
+        Err(e) => format!("! ptp_kvm : {e}"),
+    })
+}
+
+const PTP_KVM_CONF: &str = "# Strata : l'horloge de l'hôte (PTP tenu par l'hôte), lue par chrony.\nptp_kvm\n";
 
 const NO_IRDMA_CONF: &str = "# Strata : le RDMA d'Intel n'est pas utilisé, et réserve plusieurs Go de mémoire par port.\n\
 blacklist irdma\n";
@@ -1797,6 +1814,37 @@ mod tests {
             "GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT\"\n"
         );
         assert_eq!(grub_rewrite("GRUB_TIMEOUT=5\n", vm.0, vm.1, false), None);
+    }
+
+    #[test]
+    fn ptp_kvm_is_loaded_at_boot() {
+        let root = std::env::temp_dir().join(format!("strata-ptpkvm-inst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let ctx = Ctx::with_log(&root, None);
+        assert_eq!(ptp_kvm(&ctx).unwrap(), "ptp_kvm");
+        assert_eq!(std::fs::read_to_string(ctx.p("/etc/modules-load.d/strata-ptp-kvm.conf")).unwrap(), PTP_KVM_CONF);
+        assert!(PTP_KVM_CONF.lines().any(|l| l == "ptp_kvm"));
+        // Une seconde fois : rien ne change.
+        let before = std::fs::metadata(ctx.p(paths::PTP_KVM)).unwrap().modified().unwrap();
+        assert_eq!(ptp_kvm(&ctx).unwrap(), "ptp_kvm");
+        assert_eq!(std::fs::metadata(ctx.p(paths::PTP_KVM)).unwrap().modified().unwrap(), before);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn st2110_with_a_vf_needs_no_ddp() {
+        let root = std::env::temp_dir().join(format!("strata-st-vf-inst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dev = root.join("sys/bus/pci/devices/0000:06:10.0");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(dev.join("vendor"), "0x8086\n").unwrap();
+        std::fs::write(dev.join("device"), "0x1889\n").unwrap();
+        let ctx = Ctx::with_log(&root, None);
+        // Sans paquet DDP sur le système : pas d'erreur pour une VF.
+        assert_eq!(st2110(&ctx, &root, true, false).unwrap(), "Intel E810 (VF)");
+        assert!(!root.join("lib/firmware/updates/intel/ice/ddp/ice.pkg").exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

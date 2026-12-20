@@ -66,7 +66,8 @@ pub struct PtpStatus {
     pub locked: bool,
     /// phc2sys runs: PTP sets the system clock (NTP must not).
     pub sets_clock: bool,
-    /// Who keeps PTP: `ptp4l` (linuxptp, kernel), `mtl` (MTL's own PTP on a DPDK media port).
+    /// Who keeps PTP: `ptp4l` (linuxptp, kernel), `mtl` (MTL's own PTP on a DPDK media port),
+    /// `kvm` (the host, read through ptp_kvm in a VM).
     pub by: Option<&'static str>,
 }
 
@@ -193,6 +194,14 @@ impl Watch {
 fn read_ptp(domain: u8) -> PtpStatus {
     if super::mtl_ptp::wanted() {
         return super::mtl_ptp::status(domain, super::mtl_ptp::reading());
+    }
+    if super::ptp_kvm::wanted() {
+        let sources = if fake().is_some() {
+            Some("#,*,PTP,0,0,377,1,0.000000012,0.000000014,0.000000100\n".to_string())
+        } else {
+            output("chronyc", &["-c", "-n", "sources"])
+        };
+        return kvm_status(domain, sources.as_deref());
     }
     let mut p = match fake() {
         Some(f) => fake_ptp(&f, domain),
@@ -340,6 +349,25 @@ fn chrony_ptp_source(t: &str) -> Option<(&'static str, f64)> {
         };
         Some((state, f[7].parse::<f64>().ok()? * 1000.0))
     })
+}
+
+/// PTP kept by the host (ptp_kvm): what chrony makes of the host clock (`refclock PHC … refid
+/// PTP`). `sources`: `chronyc -c sources` (None: chrony does not answer).
+fn kvm_status(domain: u8, sources: Option<&str>) -> PtpStatus {
+    let base = PtpStatus { domain, by: Some("kvm"), ..PtpStatus::default() };
+    let Some(t) = sources else {
+        return PtpStatus { message: Some("chrony does not answer".into()), ..base };
+    };
+    let Some((state, offset_ms)) = chrony_ptp_source(t) else {
+        return PtpStatus { message: Some("chrony does not read the host clock (ptp_kvm): apply the clock settings".into()), ..base };
+    };
+    let locked = matches!(state, "selected" | "combined");
+    let port_state = match state {
+        "selected" | "combined" => "SLAVE",
+        "rejected" => "UNCALIBRATED",
+        _ => "LISTENING",
+    };
+    PtpStatus { running: true, port_state: Some(port_state.into()), offset_ns: Some(offset_ms * 1e6), locked, ..base }
 }
 
 /// The NTP servers in `chronyc -c sources` (`^,-,10.0.0.1,2,6,377,12,0.000245,…`) that answer
@@ -518,6 +546,21 @@ mod tests {
         assert_eq!(chrony_ptp_source("#,?,PTP,0,0,0,4294967295,0.0,0.0,0.0\n").map(|s| s.0), Some("unusable"));
         // No PTP clock given to chrony.
         assert_eq!(chrony_ptp_source("^,*,10.0.0.1,2,6,377,12,0.000120000,0.000130000,0.002000000\n"), None);
+    }
+
+    #[test]
+    fn the_host_clock_is_read_from_chrony() {
+        let s = kvm_status(127, Some("#,*,PTP,0,0,377,1,0.000000012,0.000000014,0.000000100\n^,-,10.0.0.1,2,6,377,12,0.000120000,0.000130000,0.002000000\n"));
+        assert!(s.running && s.locked && s.by == Some("kvm") && s.port_state.as_deref() == Some("SLAVE"));
+        assert!((s.offset_ns.unwrap() - 12.0).abs() < 1e-6);
+        let s = kvm_status(127, Some("#,x,PTP,0,0,377,1,-0.002000000,-0.002000000,0.000000100\n"));
+        assert!(s.running && !s.locked && s.port_state.as_deref() == Some("UNCALIBRATED"));
+        let s = kvm_status(127, Some("#,?,PTP,0,0,0,4294967295,0.0,0.0,0.0\n"));
+        assert!(s.running && !s.locked && s.port_state.as_deref() == Some("LISTENING"));
+        // chrony sans l'horloge de l'hôte, ou muet.
+        let s = kvm_status(127, Some("^,*,10.0.0.1,2,6,377,12,0.000120000,0.000130000,0.002000000\n"));
+        assert!(!s.running && !s.locked && s.message.is_some());
+        assert!(!kvm_status(127, None).running);
     }
 
     #[test]

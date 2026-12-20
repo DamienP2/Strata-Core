@@ -153,16 +153,18 @@ fn chrony_main_installed() -> bool {
             .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("DAEMON_OPTS") && l.contains("strata-main.conf")))
 }
 
-/// Ce que la machine a de posé : le service phc2sys, le fichier principal de chrony de Strata.
-#[derive(Clone, Copy, Debug)]
+/// Ce que la machine a de posé : le service phc2sys, le fichier principal de chrony de Strata,
+/// l'horloge de l'hôte (ptp_kvm, dans une VM).
+#[derive(Clone, Debug)]
 pub(crate) struct Host {
     pub phc2sys: bool,
     pub main: bool,
+    pub kvm: Option<String>,
 }
 
 impl Host {
     fn now() -> Host {
-        Host { phc2sys: phc2sys_installed(), main: chrony_main_installed() }
+        Host { phc2sys: phc2sys_installed(), main: chrony_main_installed(), kvm: super::ptp_kvm::device() }
     }
 }
 const PHC2SYS_UNIT_PATH: &str = "etc/systemd/system/strata-phc2sys.service";
@@ -220,7 +222,9 @@ fn files_with(cfg: &HardwareConfig, host: Host, phc_of: fn(&str) -> Option<Strin
     let p = &cfg.ptp;
     // Dès qu'une carte a le rôle PTP, le PTP est écouté : il tient l'heure (source PTP), ou il est
     // seulement mesuré contre l'heure du serveur (source NTP), pour voir un grandmaster qui dérive.
-    let iface = Some(cfg.network.ptp.trim()).filter(|i| !i.is_empty()).map(str::to_string);
+    // L'hôte tient le PTP (ptp_kvm) : pas de carte PTP ici.
+    let kvm = super::ptp_kvm::chosen(cfg);
+    let iface = Some(cfg.network.ptp.trim()).filter(|i| !i.is_empty() && !kvm).map(str::to_string);
     let phc = iface.as_deref().and_then(phc_of);
     let leads = c.source == TimeSource::Ptp;
     // L'horodatage : par la carte (sa propre horloge) quand elle en a une, sinon par le système.
@@ -240,7 +244,16 @@ fn files_with(cfg: &HardwareConfig, host: Host, phc_of: fn(&str) -> Option<Strin
     // DPDK, le port PTP est un port média : MTL tient le PTP (le noyau ne voit plus le port), le
     // Core donne son heure à chrony par la mémoire partagée 2 (ouverte au compte du Core : 0666).
     let mtl = super::mtl_ptp::by_mtl(cfg);
+    let kvm_dev = host.kvm.clone().unwrap_or_else(|| super::ptp_kvm::LINK.to_string());
     match (&iface, &phc) {
+        // L'hôte tient le PTP (ptp4l et phc2sys sur sa carte) : son heure (UTC), lue par ptp_kvm.
+        _ if kvm && leads => chrony.push_str(&format!(
+            "\n# PTP d'abord, tant qu'il répond : tenu par l'hôte, son heure (UTC) lue par ptp_kvm. « trust » : le\n# NTP ne peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock PHC {kvm_dev} poll 0 dpoll -2 trust prefer refid PTP\n"
+        )),
+        _ if kvm => {
+            ptp_ref = false;
+            chrony.push_str("\n# PTP : tenu par l'hôte (ptp_kvm), il ne tient pas l'heure.\n");
+        }
         (Some(i), _) if mtl && leads => chrony.push_str(&format!(
             "\n# PTP d'abord, tant qu'il répond : tenu par MTL sur {i} (DPDK), l'heure de la carte (− {} s pour\n# l'UTC) donnée par le Core une fois le PTP calé, par la mémoire partagée 2. « trust » : le NTP ne\n# peut pas l'écarter, même s'il ne donne pas la même heure.\nrefclock SHM 2:perm=0666 poll 0 dpoll -2 precision 1e-7 trust prefer refid PTP\n",
             p.tai_offset
@@ -303,6 +316,7 @@ fn files_with(cfg: &HardwareConfig, host: Host, phc_of: fn(&str) -> Option<Strin
     // MTL tient le PTP : pas de ptp4l (ni de phc2sys) sur ce port.
     let ptp4l = iface.as_ref().filter(|_| !mtl && (!hardware || phc.is_some())).map(|i| ptp4l_conf(p, i, hardware, leads));
     let unit = Some(PTP4L_UNIT.to_string());
+    let phc = if kvm { Some(kvm_dev.trim_start_matches("/dev/").to_string()) } else { phc };
     SystemFiles { chrony, ptp4l, ptp4l_unit: unit, ptp_interface: iface, phc, phc2sys: phc2sys_env }
 }
 
@@ -628,8 +642,16 @@ pub fn checks(
     // D'où vient l'heure.
     match cfg.clock.source {
         TimeSource::Ptp => {
+            let kvm = super::ptp_kvm::chosen(cfg);
             if ptp_iface.is_empty() {
                 out.push(check("ptpNoInterface", Bad, json!({})));
+            } else if kvm {
+                if super::ptp_kvm::device().is_none() {
+                    out.push(check("ptpKvmMissing", Bad, json!({})));
+                }
+            } else if super::media::is_vf(ptp_iface) && !super::mtl_ptp::by_mtl(cfg) && net::phc_of(ptp_iface).is_none() {
+                // Une VF (SR-IOV) : le PTP vient de l'hôte.
+                out.push(check("ptpOnVf", Bad, json!({"interface": ptp_iface})));
             } else if !super::mtl_ptp::by_mtl(cfg) && net::phc_of(ptp_iface).is_none() {
                 // (MTL tient le PTP en DPDK : l'horloge de la carte, que le noyau ne voit plus.)
                 // Sans horloge sur la carte : horodaté par le système, il tient l'heure à quelques
@@ -644,7 +666,9 @@ pub fn checks(
                     out.push(check("ptpDrift", Warn, json!({"grandmaster": st.ptp.grandmaster, "offsetMs": gap, "halfFrameMs": half})));
                 }
             }
-            if st.ptp.locked && from_ptp {
+            if st.ptp.locked && from_ptp && kvm {
+                out.push(check("timeFromHost", Ok, json!({"offsetNs": st.ptp.offset_ns})));
+            } else if st.ptp.locked && from_ptp {
                 out.push(check("timeFromPtp", Ok, json!({"grandmaster": st.ptp.grandmaster, "offsetNs": st.ptp.offset_ns})));
             } else if st.ptp.locked && st.ntp.ptp_ref == Some("rejected") {
                 // PTP et NTP ne donnent pas la même heure : chrony écarte le PTP, et les flux
@@ -774,7 +798,7 @@ mod tests {
     }
 
     fn host(phc2sys: bool) -> Host {
-        Host { phc2sys, main: false }
+        Host { phc2sys, main: false, kvm: None }
     }
 
     #[test]
@@ -784,16 +808,16 @@ mod tests {
         cfg.network.ptp = "enp1s0".into();
         cfg.clock.ntp_servers = vec!["10.0.0.1".into()];
         let card = |_: &str| Some("ptp1".to_string());
-        let main = Host { phc2sys: true, main: true };
+        let main = Host { phc2sys: true, main: true, kvm: None };
         // Le PTP règle l'heure, le NTP est seulement mesuré.
-        let f = files_with(&cfg, main, card).chrony;
+        let f = files_with(&cfg, main.clone(), card).chrony;
         assert!(f.contains("refclock SHM 2") && f.contains("server 10.0.0.1 iburst noselect\n"), "{f}");
         // Sans serveur réglé, le fichier principal de Strata n'en a pas : ceux d'Ubuntu, mesurés.
         cfg.clock.ntp_servers.clear();
-        let f = files_with(&cfg, main, card).chrony;
+        let f = files_with(&cfg, main.clone(), card).chrony;
         assert!(f.contains("pool ntp.ubuntu.com iburst maxsources 4 noselect\n"), "{f}");
         // Fichier principal d'Ubuntu : ses serveurs restent, rien à ajouter.
-        assert!(files_with(&cfg, Host { main: false, ..main }, card).chrony.contains("ceux du système restent utilisés"));
+        assert!(files_with(&cfg, Host { main: false, ..main.clone() }, card).chrony.contains("ceux du système restent utilisés"));
         // L'heure sur le NTP : il la règle, le PTP est seulement mesuré.
         cfg.clock.source = TimeSource::Ntp;
         cfg.clock.ntp_servers = vec!["10.0.0.1".into()];
@@ -880,6 +904,33 @@ mod tests {
         cfg.network.media_io = super::super::MediaIo::Dpdk;
         cfg.network.ptp = "eno1".into();
         assert!(files_with(&cfg, host(true), card).ptp4l.is_some());
+    }
+
+    #[test]
+    fn the_host_keeps_ptp_through_ptp_kvm() {
+        // SR-IOV dans une VM : l'hôte tient le PTP, chrony lit son heure par ptp_kvm ; ni ptp4l ni
+        // phc2sys ici, pas de décalage TAI (l'heure du système de l'hôte, en UTC).
+        let mut cfg = HardwareConfig::default();
+        cfg.clock.source = TimeSource::Ptp;
+        cfg.network.media_io = super::super::MediaIo::Dpdk;
+        cfg.network.media1 = "enp6s16".into();
+        cfg.network.ptp = "kvm".into();
+        cfg.clock.ntp_servers = vec!["10.0.0.1".into()];
+        let card = |_: &str| Some("ptp1".to_string());
+        let vm = Host { phc2sys: true, main: true, kvm: Some("/dev/ptp_kvm".into()) };
+        let f = files_with(&cfg, vm.clone(), card);
+        assert!(f.ptp4l.is_none() && f.phc2sys.is_none() && f.ptp_interface.is_none(), "{f:?}");
+        assert!(f.chrony.contains("\nrefclock PHC /dev/ptp_kvm poll 0 dpoll -2 trust prefer refid PTP\n"), "{}", f.chrony);
+        assert!(!f.chrony.contains("offset") && !f.chrony.contains("SHM"), "{}", f.chrony);
+        assert!(f.chrony.contains("server 10.0.0.1 iburst noselect\n"));
+        assert_eq!(f.phc.as_deref(), Some("ptp_kvm"));
+        // Sans le lien de udev : le /dev/ptpN de l'hôte.
+        let f = files_with(&cfg, Host { kvm: Some("/dev/ptp2".into()), ..vm.clone() }, card);
+        assert!(f.chrony.contains("refclock PHC /dev/ptp2 poll 0 dpoll -2 trust prefer refid PTP\n"), "{}", f.chrony);
+        // L'heure sur le NTP : chrony ne suit pas l'hôte.
+        cfg.clock.source = TimeSource::Ntp;
+        let f = files_with(&cfg, vm, card);
+        assert!(f.ptp4l.is_none() && !f.chrony.contains("refclock") && f.chrony.contains("server 10.0.0.1 iburst\n"), "{}", f.chrony);
     }
 
     #[test]

@@ -247,7 +247,7 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settin
       {tab === 'settings' && (
         <>
           <div className="core-bento">
-            <RolesCard nics={snap.nics} cfg={draft} keys={['media1', 'media2', 'ptp']} ptpLocked={!!clock?.ptp.locked} media={snap.media} />
+            <RolesCard nics={snap.nics} cfg={draft} keys={['media1', 'media2', 'ptp']} ptpLocked={!!clock?.ptp.locked} media={snap.media} kvm={snap.ptpKvm} />
           </div>
           <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />
           <Bento>

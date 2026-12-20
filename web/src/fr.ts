@@ -2820,6 +2820,14 @@ export const fr: Record<string, string> = {
   'MTL follows no grandmaster yet.': 'MTL ne suit encore aucun grandmaster.',
   'yes (chrony follows the clock of MTL)': 'oui (chrony suit l’horloge de MTL)',
   'MTL is not open: see the ST 2110 settings (System › Network)': 'MTL n’est pas ouvert : voir le ST 2110 (Système › Réseau)',
+  // PTP tenu par l'hôte (SR-IOV dans une VM, ptp_kvm).
+  'Host (ptp_kvm)': 'Hôte (ptp_kvm)',
+  'ptp_kvm missing': 'ptp_kvm absent',
+  'chrony does not follow the host yet.': 'chrony ne suit pas encore l’hôte.',
+  'yes (chrony follows the host)': 'oui (chrony suit l’hôte)',
+  'ptp_kvm is missing: run the installer again (update), or modprobe ptp_kvm': 'ptp_kvm absent : relancez l’installateur (mise à jour), ou modprobe ptp_kvm',
+  '{interface} is a virtual function: PTP comes from the host (System › Network › PTP: Host (ptp_kvm))': '{interface} est une fonction virtuelle : le PTP vient de l’hôte (Système › Réseau › PTP : Hôte (ptp_kvm))',
+  'The server time follows the host (ptp_kvm)': 'L’heure du serveur suit l’hôte (ptp_kvm)',
   // Flux › Routage
   Routing: 'Routage',
   Links: 'Liens',

@@ -1114,7 +1114,9 @@ fn draw_st2110(f: &mut Frame, body: Rect, app: &App) {
     let [l, _, c] = Layout::vertical([Constraint::Length(n), Constraint::Length(1), Constraint::Min(4)]).areas(r);
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), l);
     let keep = ("Ne rien changer".to_string(), "Noyau ou AF_XDP".to_string());
-    let opts = if offered { vec![("Préparer le DPDK".into(), "IOMMU et paquet DDP".into()), keep] } else { vec![keep] };
+    // Une VF seule : pas de paquet DDP.
+    let what = if app.st2110.as_ref().is_some_and(|f| f.devices.is_empty()) { "IOMMU" } else { "IOMMU et paquet DDP" };
+    let opts = if offered { vec![("Préparer le DPDK".into(), what.into()), keep] } else { vec![keep] };
     choices(f, c, &opts, app.sel);
 }
 
@@ -1415,7 +1417,9 @@ mod tests {
     fn st2110_screen_only_with_an_e810() {
         let facts = |vm: bool, viommu: bool, cmdline: &str| checks::St2110 {
             devices: vec![0x159b, 0x159b],
+            vfs: 0,
             vm,
+            ptp_kvm: false,
             viommu,
             groups: 0,
             cmdline: cmdline.into(),
@@ -1452,6 +1456,12 @@ mod tests {
         key(&mut app, KeyCode::Down);
         key(&mut app, KeyCode::Enter);
         assert!(!app.plan.dpdk);
+        // Une VM avec une VF de E810 : ni paquet DDP, ptp_kvm dit.
+        app.st2110 = Some(checks::St2110 { devices: vec![], vfs: 1, groups: 1, ..facts(true, true, "ro intel_iommu=on") });
+        app.go(Screen::St2110);
+        let (rows, _) = render(&app, 110, 36);
+        let text = rows.join("\n");
+        assert!(text.contains("Intel E810 (VF), 1 port") && text.contains("ptp_kvm absent") && !text.contains("DDP"), "{text}");
         // Le récapitulatif dit le choix.
         app.plan.dpdk = true;
         app.screen = Screen::Summary;

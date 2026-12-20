@@ -23,7 +23,7 @@ import { CheckList, type Check } from './Clock';
 import { featureOn, useFeatures } from '../Features';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
-import { cardOf, editCard, useConnDirty, useHwMark, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Snapshot, type Card } from './store';
+import { PTP_KVM, cardOf, editCard, useConnDirty, useHwMark, editHw, loadHw, switchHw, useSwitching, type DetectedCard, type Diagnosis, type Fn, type Capacity, type HwConfig, type Nic, type NmosStatus, type Snapshot, type Card } from './store';
 
 function Rescan() {
   const [busy, setBusy] = useState(false);
@@ -529,16 +529,36 @@ function NicState({ n, error }: { n: Nic; error?: string | null }) {
 }
 
 /** Les rôles des ports `keys` : une colonne par rôle, le port choisi dans une liste, son état
- *  dessous. Le PTP en DPDK sur un port média : tenu par MTL (`ptpLocked` : calé). */
-export function RolesCard({ nics, cfg, keys, ptpLocked, media: mediaPorts }: { nics: Nic[]; cfg: HwConfig; keys: RoleKey[]; ptpLocked?: boolean; media?: Snapshot['media'] }) {
+ *  dessous. Le PTP en DPDK sur un port média : tenu par MTL (`ptpLocked` : calé), sauf sur une VF ;
+ *  dans une VM, il peut venir de l'hôte (`kvm` : son horloge, ptp_kvm). */
+export function RolesCard({
+  nics,
+  cfg,
+  keys,
+  ptpLocked,
+  media: mediaPorts,
+  kvm,
+}: {
+  nics: Nic[];
+  cfg: HwConfig;
+  keys: RoleKey[];
+  ptpLocked?: boolean;
+  media?: Snapshot['media'];
+  kvm?: string | null;
+}) {
   const n = cfg.network as Record<RoleKey, string>;
   const dpdk = cfg.network.mediaIo === 'dpdk';
   const media = [cfg.network.media1, cfg.network.media2].filter(Boolean);
   const usable = nics.filter((x) => x.kind !== 'virtual' || x.ipv4.length > 0);
   const options = (k: RoleKey, current: string): DropOption<string>[] => {
-    const list = usable.some((x) => x.name === current) || !current ? usable : [...usable, { name: current, ipv4: [], onboard: false } as Nic];
+    const real = current === PTP_KVM ? '' : current;
+    let list = usable.some((x) => x.name === real) || !real ? usable : [...usable, { name: real, ipv4: [], onboard: false } as Nic];
+    // Une VF en DPDK ne tient pas le PTP.
+    if (k === 'ptp') list = list.filter((x) => x.name === real || !(x.vf && dpdk && media.includes(x.name)));
+    const host = k === 'ptp' && (kvm || current === PTP_KVM) ? [{ value: PTP_KVM, label: t('Host (ptp_kvm)'), note: kvm ?? '' }] : [];
     return [
       { value: '', label: t('None') },
+      ...host,
       ...list.map((x) => ({
         value: x.name,
         label: x.name,
@@ -566,7 +586,8 @@ export function RolesCard({ nics, cfg, keys, ptpLocked, media: mediaPorts }: { n
         {keys.map((k) => {
           const name = n[k] ?? '';
           const nic = nics.find((x) => x.name === name);
-          const mtl = k === 'ptp' && dpdk && media.includes(name);
+          const host = k === 'ptp' && name === PTP_KVM;
+          const mtl = k === 'ptp' && dpdk && media.includes(name) && !nic?.vf;
           const port = dpdk && media.includes(name) ? mediaPorts?.ports.find((p) => p.iface === name) : undefined;
           return (
             <div key={k} className="core-role">
@@ -575,6 +596,11 @@ export function RolesCard({ nics, cfg, keys, ptpLocked, media: mediaPorts }: { n
               </Field>
               {!name ? (
                 <State tone={k === 'management' ? 'warn' : undefined}>{t('Not given')}</State>
+              ) : host ? (
+                <span className="core-nic-state">
+                  {kvm ? <State tone={ptpLocked ? 'ok' : 'warn'}>{t('Host (ptp_kvm)')}</State> : <State tone="bad">{t('ptp_kvm missing')}</State>}
+                  <span className="st-muted st-mono">{kvm ?? '—'}</span>
+                </span>
               ) : mtl ? (
                 <span className="core-nic-state">
                   {port?.error ? <State tone="bad">{friendly(port.error)}</State> : <State tone={ptpLocked ? 'ok' : 'warn'}>MTL (DPDK)</State>}
@@ -1060,7 +1086,7 @@ export function NetworkPage() {
       <PageHero icon={<EthernetPort size={26} />} title={t('Network')} actions={<Rescan />} />
       {ip && <PendingIp ip={ip} />}
       <div className="core-bento" id="roles">
-        <RolesCard nics={snap.nics} cfg={draft} keys={keys} ptpLocked={!!clock?.ptp.locked} media={snap.media} />
+        <RolesCard nics={snap.nics} cfg={draft} keys={keys} ptpLocked={!!clock?.ptp.locked} media={snap.media} kvm={snap.ptpKvm} />
         <InterfacesCard nics={snap.nics} cfg={draft} ip={ip} />
       </div>
       {st2110 && (

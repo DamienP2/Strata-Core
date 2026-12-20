@@ -80,6 +80,8 @@ export interface Nic {
   phc?: string | null;
   /** Passé en DPDK : le noyau ne le voit plus (pas de lien connu) ; son adresse est celle de MTL. */
   dpdk?: boolean;
+  /** Une fonction virtuelle (SR-IOV) : pas de PTP sur ce port. */
+  vf?: boolean;
 }
 
 /** Un port média tel que MTL le prend : son adresse, ou ce qui manque. */
@@ -212,6 +214,9 @@ export interface Diagnosis {
   firmware: { index: number; device: string; model: string; version: string; status: string }[];
 }
 
+/** Le rôle PTP donné à l'hôte (ptp_kvm, dans une VM). */
+export const PTP_KVM = 'kvm';
+
 export interface Snapshot {
   config: HwConfig;
   /** La révision de hardware.json lue : renvoyée en enregistrant (409 si un autre a écrit). */
@@ -219,6 +224,8 @@ export interface Snapshot {
   decklink: { built: boolean; driver: boolean; driverPath?: string | null; version?: string | null; fake: boolean; cards: DetectedCard[]; diagnosis?: Diagnosis };
   models: Model[];
   nics: Nic[];
+  /** L'horloge de l'hôte (ptp_kvm, dans une VM) : `/dev/ptp_kvm`. */
+  ptpKvm?: string | null;
   /** Les ports média (leur adresse, ou ce qui manque) et pourquoi MTL ne tourne pas. */
   /** `safe` : le mode sûr de MTL noté (DPDK) ; `safeOpen` : MTL ouvert dans ce mode. */
   media?: { ports: MediaPort[]; problem?: string | null; active: boolean; safe?: { reason: string; since: number } | null; safeOpen?: boolean };

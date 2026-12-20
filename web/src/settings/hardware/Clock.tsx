@@ -12,7 +12,7 @@ import { useMounted, usePoll, useRepeat } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { useHardware } from './common';
 import type { Path } from '../../edits';
-import { editHw, useHw, useHwMark, type ApplyStep, type PtpSettings, type TcRate } from './store';
+import { PTP_KVM, editHw, useHw, useHwMark, type ApplyStep, type PtpSettings, type TcRate } from './store';
 import { Bento, Tile } from '../Bento';
 import { KpiTile, Kv, State } from './bits';
 
@@ -24,7 +24,7 @@ export interface Check {
 
 interface ClockStatus {
   ntp: { tool?: string | null; synced?: boolean | null; enabled?: boolean | null; source?: string | null; offsetMs?: number | null; ntpGapMs?: number | null };
-  ptp: { running: boolean; message?: string | null; domain: number; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; pathDelayNs?: number | null; locked: boolean; setsClock: boolean; by?: 'ptp4l' | 'mtl' | null };
+  ptp: { running: boolean; message?: string | null; domain: number; portState?: string | null; grandmaster?: string | null; offsetNs?: number | null; jitterNs?: number | null; pathDelayNs?: number | null; locked: boolean; setsClock: boolean; by?: 'ptp4l' | 'mtl' | 'kvm' | null };
   checkedAt: number;
   house: { unixMs: number; utcOffset: number; internal: boolean; rates: HouseTc[] };
   timezone: string;
@@ -115,6 +115,9 @@ const CHECK_TEXT: Record<string, string> = {
   ptpMeasured: 'PTP measured against the server time: the grandmaster {grandmaster} is {offset} away (less than half a frame, {halfFrame})',
   ptpDrift: 'The grandmaster {grandmaster} is {offset} away from the NTP time, more than half a frame ({halfFrame}): set its time again',
   ptpNoPhc: '{interface} has no hardware clock: PTP is timestamped by the system and keeps the server time to within tens of µs',
+  ptpKvmMissing: 'ptp_kvm is missing: run the installer again (update), or modprobe ptp_kvm',
+  ptpOnVf: '{interface} is a virtual function: PTP comes from the host (System › Network › PTP: Host (ptp_kvm))',
+  timeFromHost: 'The server time follows the host (ptp_kvm)',
   twoClockSetters: 'phc2sys and chrony both set the clock: stop phc2sys',
   refLocked: '{card}: REF locked ({format}), outputs genlocked',
   refLockedNoGenlock: '{card}: REF locked ({format}), genlock off',
@@ -715,11 +718,18 @@ export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
   const usePtp = c.source === 'ptp';
   const measured = !usePtp && !!draft.network.ptp;
   const half = halfFrameNs(c.house.rate);
-  const mtl = ptp?.by === 'mtl' || ptpByMtl(snap.config.network);
+  const kvm = draft.network.ptp === PTP_KVM;
+  const mtl = !kvm && (ptp?.by === 'mtl' || ptpByMtl(snap.config.network));
   const cond = ptpCondition({ usePtp, role: draft.network.ptp, ptp, offset, half });
   const follow = cond.id === 'unused' ? null : <State tone={cond.tone}>{cond.word}</State>;
-  const iface = draft.network.ptp ? (mtl ? `${draft.network.ptp} · DPDK` : `${draft.network.ptp}${ptpNic?.phc ? ` · /dev/${ptpNic.phc}` : ` · ${t('no hardware clock')}`}`) : null;
-  const by = !st ? null : mtl ? 'MTL (DPDK)' : `${t('ptp4l (kernel)')} · ${st.linuxptp ?? t('not installed')}`;
+  const iface = !draft.network.ptp
+    ? null
+    : kvm
+      ? (snap.ptpKvm ?? t('ptp_kvm missing'))
+      : mtl
+        ? `${draft.network.ptp} · DPDK`
+        : `${draft.network.ptp}${ptpNic?.phc ? ` · /dev/${ptpNic.phc}` : ` · ${t('no hardware clock')}`}`;
+  const by = !st ? null : kvm ? t('Host (ptp_kvm)') : mtl ? 'MTL (DPDK)' : `${t('ptp4l (kernel)')} · ${st.linuxptp ?? t('not installed')}`;
   return (
     <>
       <Tile icon={<Activity size={15} />} title={t('Live follow-up')} span={4} right={follow}>
@@ -729,7 +739,9 @@ export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
           <p className="st-muted core-note">
             {!draft.network.ptp
               ? t('The graph starts once PTP is set up.')
-              : mtl
+              : kvm
+                ? t('chrony does not follow the host yet.')
+                : mtl
                 ? ptp?.message
                   ? friendly(ptp.message)
                   : t('MTL follows no grandmaster yet.')
@@ -750,13 +762,15 @@ export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
           <Kv label={t('Jitter')}>{ptp?.jitterNs != null ? `± ${fmtNs(ptp.jitterNs)}` : null}</Kv>
           <Kv label={t('Path delay')}>{fmtNs(ptp?.pathDelayNs)}</Kv>
           <Kv label={t('Sets the server time')}>
-            {ntp?.source === 'PTP' ? (mtl ? t('yes (chrony follows the clock of MTL)') : ptpNic?.phc ? t('yes (chrony follows the card clock)') : t('yes (chrony follows the measures of ptp4l)')) : t('no')}
+            {ntp?.source === 'PTP' ? (kvm ? t('yes (chrony follows the host)') : mtl ? t('yes (chrony follows the clock of MTL)') : ptpNic?.phc ? t('yes (chrony follows the card clock)') : t('yes (chrony follows the measures of ptp4l)')) : t('no')}
           </Kv>
         </div>
       </Tile>
-      <Tile icon={<Settings2 size={15} />} title={t('PTP settings')} span={2}>
-        <PtpForm p={draft.ptp} phc={mtl || !!ptpNic?.phc} linuxptp={mtl ? null : st?.linuxptp} />
-      </Tile>
+      {!kvm && (
+        <Tile icon={<Settings2 size={15} />} title={t('PTP settings')} span={2}>
+          <PtpForm p={draft.ptp} phc={mtl || !!ptpNic?.phc} linuxptp={mtl ? null : st?.linuxptp} />
+        </Tile>
+      )}
     </>
   );
 }
@@ -877,7 +891,7 @@ export function ClockPage() {
         {tab === 'ntp' && (
           <Tile icon={<Clock size={15} />} title={t('Server time')} span={2} right={ntp?.synced == null ? null : ntp.synced ? <State tone="ok">{t('Synchronised')}</State> : <State tone="warn">{t('Not synchronised')}</State>}>
             <div className="core-lines">
-              <Kv label={t('Follows')}>{ntp?.source === 'PTP' ? (ptpNic?.phc ? t('PTP (network card clock)') : t('PTP (timestamped by the system)')) : ntp?.source}</Kv>
+              <Kv label={t('Follows')}>{ntp?.source === 'PTP' ? (draft.network.ptp === PTP_KVM ? t('Host (ptp_kvm)') : ptpNic?.phc ? t('PTP (network card clock)') : t('PTP (timestamped by the system)')) : ntp?.source}</Kv>
               <Kv label={t('Offset')}>{ntp?.offsetMs != null ? (Math.abs(ntp.offsetMs) < 0.01 ? `${Math.round(ntp.offsetMs * 1e6)} ns` : `${formatNumber(ntp.offsetMs, 3)} ms`) : null}</Kv>
               {ntp?.source === 'PTP' && ntp.ntpGapMs != null && <Kv label={t('Gap with the NTP servers')}>{`${formatNumber(ntp.ntpGapMs, 1)} ms`}</Kv>}
               <Kv label={t('Read with')}>{ntp?.tool}</Kv>

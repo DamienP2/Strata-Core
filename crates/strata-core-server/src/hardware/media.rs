@@ -142,9 +142,29 @@ pub fn nics_with_dpdk(cfg: &HardwareConfig) -> Vec<net::Nic> {
         let read = |f: &str| std::fs::read_to_string(dev.join(f)).unwrap_or_default();
         let (slot, func) = pci.rsplit_once('.').map_or((pci.clone(), 0), |(a, b)| (a.to_string(), b.parse().unwrap_or(0)));
         let model = net::pci_model(&read("vendor"), &read("device"));
-        list.push(dpdk_nic(iface, slot, func, model, super::st2110io::dpdk_address_now(iface, address)));
+        let mut n = dpdk_nic(iface, slot, func, model, super::st2110io::dpdk_address_now(iface, address));
+        n.vf = net::pci_is_vf(&read("vendor"), &read("device"));
+        list.push(n);
     }
     list
+}
+
+/// Un port est une fonction virtuelle (SR-IOV) : vu par le noyau, ou passé en DPDK (retrouvé par
+/// son adresse PCI). Une VF ne tient pas le PTP.
+pub fn is_vf(iface: &str) -> bool {
+    if iface.trim().is_empty() {
+        return false;
+    }
+    if let Some(n) = net::nics().into_iter().find(|n| n.name == iface) {
+        return n.vf;
+    }
+    pci_of(iface, &read_wanted()).is_some_and(|pci| pci_vf(&SysRoot::from_env(), &pci))
+}
+
+/// L'adresse PCI est celle d'une fonction virtuelle (son identité PCI, ou `physfn` côté hôte).
+fn pci_vf(sys: &SysRoot, pci: &str) -> bool {
+    let id = |f: &str| sys.read(&format!("/sys/bus/pci/devices/{pci}/{f}")).unwrap_or_default();
+    net::pci_is_vf(&id("vendor"), &id("device")) || sys.p(&format!("/sys/bus/pci/devices/{pci}/physfn")).exists()
 }
 
 fn dpdk_nic(iface: &str, slot: String, func: u32, model: Option<&'static str>, address: Option<String>) -> net::Nic {
@@ -653,6 +673,30 @@ mod tests {
         std::fs::write(dev.join("device"), "0x1572\n").unwrap();
         std::fs::remove_file(ddp.join("ice.pkg")).unwrap();
         assert!(ice_ddp(&sys, &port).is_ok(), "not an E8xx: nothing to do");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_e810_vf_needs_no_ddp_package() {
+        let dir = std::env::temp_dir().join(format!("strata-vf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sys = SysRoot(dir.clone());
+        let dev = dir.join("sys/bus/pci/devices/0000:06:10.0");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(dev.join("vendor"), "0x8086\n").unwrap();
+        std::fs::write(dev.join("device"), "0x1889\n").unwrap();
+        // Une VF (iavf) : pas le pilote ice, pas de paquet DDP.
+        assert!(pci_vf(&sys, "0000:06:10.0"));
+        assert!(!is_ice(&sys, "0000:06:10.0"));
+        let port = [DpdkPort { iface: "enp6s16".into(), pci: "0000:06:10.0".into() }];
+        assert!(ddp_in_place(&sys, &port) && ice_ddp(&sys, &port).is_ok());
+        let n = dpdk_nic("enp6s16", "0000:06:10".into(), 0, net::pci_model("0x8086", "0x1889"), None);
+        assert_eq!(n.model.as_deref(), Some("Intel E810 (VF)"));
+        // La carte elle-même (PF) : pas une VF ; côté hôte, une VF a son `physfn`.
+        std::fs::write(dev.join("device"), "0x159b\n").unwrap();
+        assert!(!pci_vf(&sys, "0000:06:10.0") && is_ice(&sys, "0000:06:10.0"));
+        std::fs::create_dir_all(dev.join("physfn")).unwrap();
+        assert!(pci_vf(&sys, "0000:06:10.0"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

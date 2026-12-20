@@ -45,8 +45,8 @@ Le Core tourne dans une machine virtuelle, à ces conditions :
 | **Mémoire** | 16 Go au moins pour du ST 2110 (8 Go sinon), **sans ballooning** (Proxmox : *Ballooning Device* décoché) | Les hugepages réservées par le Core ne doivent pas être reprises par l'hôte |
 | **Disque** | 40 Go, VirtIO SCSI | Le Core, les applis, les journaux, les sauvegardes |
 | **Réseau de gestion** | Une carte VirtIO, ponts de l'hôte | Le cockpit, SSH, les mises à jour |
-| **ST 2110 (Intel E810)** | La carte passée à la VM en **PCI passthrough** (Proxmox : *Hardware › Add › PCI Device*, « All Functions », « PCI-Express »), machine `q35`. Pour DPDK, en plus : **vIOMMU** dans la VM, voir [DPDK dans une VM Proxmox](#dpdk-dans-une-vm-proxmox) | Une carte réseau virtuelle (VirtIO) ne tient pas le débit ni le cadencement ST 2110 ; DPDK et AF_XDP veulent la vraie carte |
-| **PTP** | Le port PTP passé en passthrough comme la E810 (horloge matérielle) | Une carte virtuelle n'a pas d'horloge PTP matérielle : l'heure serait trop imprécise pour le ST 2110 |
+| **ST 2110 (Intel E810)** | Pour DPDK : une **VF** de la carte (SR-IOV), voir [DPDK dans une VM Proxmox : SR-IOV](#dpdk-dans-une-vm-proxmox--sr-iov-recommandé) ; sinon la carte passée à la VM en **PCI passthrough** (Proxmox : *Hardware › Add › PCI Device*, « All Functions », « PCI-Express »), machine `q35`, et pour DPDK le **vIOMMU** ([DPDK dans une VM Proxmox](#dpdk-dans-une-vm-proxmox)) | Une carte réseau virtuelle (VirtIO) ne tient pas le débit ni le cadencement ST 2110 ; DPDK et AF_XDP veulent la vraie carte |
+| **PTP** | Avec une VF : tenu par l'hôte, lu par la VM avec `ptp_kvm` (« Hôte (ptp_kvm) »). Avec la carte en passthrough : le port PTP passé comme la E810 (horloge matérielle) | Une carte virtuelle n'a pas d'horloge PTP matérielle : l'heure serait trop imprécise pour le ST 2110 |
 | **Cartes DeckLink** | Passées en **PCI passthrough** (PCI-Express, « All Functions ») ; le pilote Desktop Video s'installe dans la VM | Le pilote Blackmagic parle directement à la carte |
 | **GPU** | En passthrough s'il encode ou décode (NVENC, VA-API) | Un GPU virtuel n'a pas les encodeurs matériels |
 | **Secure Boot** | Désactivé dans l'UEFI de la VM, ou les modules (Blackmagic, NVIDIA) signés avec MOK | Sinon les pilotes ne se chargent pas |
@@ -168,7 +168,7 @@ mode « Flux reçus et envoyés par le Core » :
   en DPDK. Sans écran : `--dpdk`. À la main, si besoin :
   - **serveur physique** : `intel_iommu=on iommu=pt` dans `GRUB_CMDLINE_LINUX`
     (`/etc/default/grub`), puis `sudo update-grub` et redémarrage ;
-  - **VM** : voir [DPDK dans une VM Proxmox](#dpdk-dans-une-vm-proxmox) (là, **pas** de
+  - **VM** : voir [DPDK dans une VM Proxmox : SR-IOV](#dpdk-dans-une-vm-proxmox--sr-iov-recommandé) (là, **pas** de
     `iommu=pt`).
 
   Le pilote DPDK de la E810 a besoin du **paquet DDP** de la carte (`ice.pkg`). Ubuntu ne le
@@ -188,7 +188,8 @@ et phc2sys sont arrêtés. L'heure du serveur suit toujours chrony : le Core lui
 (en UTC) par la mémoire partagée 2 (`refclock SHM 2:perm=0666 … refid PTP`), une fois le PTP calé.
 MTL suit le premier grandmaster qu'il entend, quel que soit son domaine : sur un réseau à plusieurs
 domaines, donnez au port PTP un VLAN où n'est que le bon. Le PTP sur une autre carte (que le noyau
-voit) reste tenu par ptp4l. En Noyau et AF_XDP, rien ne change : ptp4l et phc2sys. En DPDK, MTL s'ouvre au
+voit) reste tenu par ptp4l. Une VF (SR-IOV, dans une VM) ne tient pas le PTP : il vient de
+l'hôte (« Hôte (ptp_kvm) »). En Noyau et AF_XDP, rien ne change : ptp4l et phc2sys. En DPDK, MTL s'ouvre au
 démarrage du Core même sans flux, pour tenir le PTP. Le suivi en direct (écart, délai), l'état et
 les réglages du PTP sont dans *Système › Synchro*.
 
@@ -198,9 +199,167 @@ lien, et combien de flux de chaque format y tiennent encore (marge de 10 % ; en 
 plus chargé décide). Une alerte part si un port dépasse 90 %, si son lien tombe, ou si les flux
 réglés demandent plus que le lien.
 
+### DPDK dans une VM Proxmox : SR-IOV (recommandé)
+
+L'hôte garde la E810 (pilote `ice`) et en crée des fonctions virtuelles (VF) ; la VM en reçoit une,
+que DPDK tient (pilote `iavf`). Le PTP ne tourne pas sur une VF : l'hôte le tient (ptp4l et phc2sys
+sur la carte) et la VM lit son heure par `ptp_kvm`. À faire hors antenne.
+
+Dans les exemples : la carte `enp65s0f0np0` sur l'hôte, la VM `100`, le domaine PTP `127`.
+
+**1. BIOS de l'hôte.** VT-d et SR-IOV activés (et SR-IOV dans les réglages de la carte, s'il y en
+a). Contrôle, dans le shell de l'hôte :
+
+```bash
+ls /sys/kernel/iommu_groups | wc -l                         # > 0
+cat /sys/class/net/enp65s0f0np0/device/sriov_totalvfs       # > 0
+```
+
+**2. Les VF, à chaque démarrage de l'hôte** (avant les VM) : une VF, son adresse MAC fixe,
+`trust on` (le multicast du ST 2110) et `spoofchk off`. Le fichier
+`/etc/systemd/system/strata-sriov.service` :
+
+```ini
+[Unit]
+Description=E810 : VF pour la VM Strata
+After=sys-subsystem-net-devices-enp65s0f0np0.device
+Before=network.target pve-guests.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 0 > /sys/class/net/enp65s0f0np0/device/sriov_numvfs; echo 1 > /sys/class/net/enp65s0f0np0/device/sriov_numvfs'
+ExecStart=/usr/sbin/ip link set enp65s0f0np0 up
+ExecStart=/usr/sbin/ip link set enp65s0f0np0 vf 0 mac 02:00:00:21:10:01 trust on spoofchk off
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now strata-sriov
+ip link show enp65s0f0np0                   # « vf 0 … spoof checking off … trust on »
+lspci -nn | grep -i "virtual function"      # l'adresse PCI de la VF (ex. 0000:41:01.0)
+```
+
+Un réseau média en VLAN marqué : ajoutez `vlan <id>` à la dernière ligne `ExecStart`.
+
+**3. Le PTP sur l'hôte.** La carte (ou son interface VLAN) a une adresse sur le réseau PTP
+(`/etc/network/interfaces`). `apt install linuxptp`, puis ptp4l en horodatage matériel, et
+phc2sys de l'horloge de la carte vers celle de l'hôte. `/etc/linuxptp/strata-ptp4l.conf` :
+
+```ini
+[global]
+domainNumber            127
+slaveOnly               1
+time_stamping           hardware
+network_transport       UDPv4
+delay_mechanism         E2E
+logAnnounceInterval     -2
+logSyncInterval         -3
+logMinDelayReqInterval  -3
+announceReceiptTimeout  3
+tx_timestamp_timeout    50
+dscp_event              46
+dscp_general            46
+
+[enp65s0f0np0]
+```
+
+`/etc/systemd/system/strata-host-ptp4l.service` :
+
+```ini
+[Unit]
+Description=PTP de l'hôte (ptp4l)
+After=network-online.target strata-sriov.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/sbin/ptp4l -f /etc/linuxptp/strata-ptp4l.conf
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/systemd/system/strata-host-phc2sys.service` :
+
+```ini
+[Unit]
+Description=PTP vers l'heure de l'hôte (phc2sys)
+After=strata-host-ptp4l.service
+Requires=strata-host-ptp4l.service
+
+[Service]
+ExecStart=/usr/sbin/phc2sys -s enp65s0f0np0 -c CLOCK_REALTIME -w -n 127 -R 8
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl disable --now chrony systemd-timesyncd     # phc2sys seul règle l'heure de l'hôte
+systemctl daemon-reload && systemctl enable --now strata-host-ptp4l strata-host-phc2sys
+pmc -u -b 0 -d 127 'GET TIME_STATUS_NP' | grep -E "master_offset|gmPresent"   # quelques dizaines de ns ; true
+journalctl -u strata-host-phc2sys -n 5               # « CLOCK_REALTIME phc offset … s2 »
+```
+
+`-w` : phc2sys attend que ptp4l soit calé et prend le décalage UTC annoncé par le grandmaster
+(sinon : `-O -37`). L'heure de l'hôte est en UTC, calée sur le PTP. Ni chrony ni un autre NTP ne
+doit la régler en même temps que phc2sys.
+
+**4. La VM (interface de Proxmox › VM › Hardware).**
+
+| Ligne | Réglage |
+| --- | --- |
+| **PCI Device** (la E810 entière) | *Remove* |
+| **PCI Device** (la VF) | *Add › PCI Device › Raw Device* : la VF (« Ethernet Adaptive Virtual Function ») ; « All Functions » **décoché** ; en *Advanced*, « PCI-Express » (`qm set 100 --hostpci0 0000:41:01.0,pcie=1`) |
+| **Machine** | `q35`, **vIOMMU : Intel** (vfio en a besoin dans la VM) |
+| **Processors** | Type `host` |
+| **Memory** | *Ballooning Device* décoché |
+
+Puis **Shutdown**, **Start**, et attendre 2 à 3 minutes avant d'ouvrir la console.
+
+**5. Dans la VM.** L'installateur (installation, mise à jour, *Réparer*) charge `ptp_kvm`, aussi à
+chaque démarrage (`/etc/modules-load.d/strata-ptp-kvm.conf`) ; sa ligne « ST 2110 » dit
+« Intel E810 (VF) » et « ptp_kvm présent ». À la main : `sudo modprobe ptp_kvm`. Contrôle :
+
+```bash
+ls -l /dev/ptp*                         # /dev/ptp_kvm -> ptp0
+cat /sys/class/ptp/*/clock_name         # KVM virtual PTP
+ip -br link                             # la VF (ex. enp6s16) ; ethtool -i enp6s16 : iavf
+```
+
+Dans le Core, *Système › Réseau* : **ST 2110 A** = la VF (« Intel E810 (VF) »), mode **DPDK**, son
+adresse fixe (*Interfaces*) ; **PTP** = « Hôte (ptp_kvm) ». **Enregistrer**, puis redémarrer le
+Core. Pas de ptp4l ni de phc2sys dans la VM : chrony suit l'hôte
+(`refclock PHC /dev/ptp_kvm poll 0 dpoll -2 trust prefer refid PTP`), MTL prend l'heure du système.
+
+**6. Contrôle.**
+
+```bash
+journalctl -u strata-core -b --no-pager | grep -E "MTL sur|MTL pas|mode sûr" | tail
+chronyc sources                         # #* PTP
+```
+
+« MTL sur dpdk:… » sans « mode sûr » : la VF cadence elle-même les envois. Si la VF refuse la
+limitation de débit, le Core passe seul en mode sûr (cadencement par le processeur).
+
+**Retour en arrière.** Dans le Core : PTP et mode comme avant, Enregistrer, redémarrer. Dans
+Proxmox : retirer la VF, remettre la carte entière, Shutdown puis Start. Sur l'hôte :
+
+```bash
+systemctl disable --now strata-host-phc2sys strata-host-ptp4l strata-sriov
+echo 0 > /sys/class/net/enp65s0f0np0/device/sriov_numvfs
+systemctl enable --now chrony
+```
+
 ### DPDK dans une VM Proxmox
 
-À faire hors antenne : la VM est arrêtée. Testé sur Proxmox VE avec noyau 6.8 et 7.0.
+La carte entière passée à la VM. À faire hors antenne : la VM est arrêtée. Testé sur Proxmox VE avec noyau 6.8 et 7.0.
 
 **Hôte.** L'IOMMU y est actif par défaut sur les noyaux Proxmox récents : `dmesg | grep "DMAR: DRHD"`
 doit afficher des lignes, et `ls /sys/kernel/iommu_groups | wc -l` un nombre > 0. Sinon, ajoutez
@@ -262,8 +421,8 @@ pas et ne touche pas à GRUB. À la main :
 sans deux fonctions matérielles de la carte : la limitation de débit (cadencement par la carte : le
 Core passe seul en mode sûr, cadencement par le processeur et 8 files d'envoi) et l'horodatage des
 envois PTP (« no tx timestamp … PTP cannot sync » : MTL ne peut pas tenir le PTP). Dans une VM,
-préférez le mode **Noyau** (ptp4l, cadencement logiciel) ; le DPDK est fait pour un serveur
-physique.
+passez par une VF ([SR-IOV](#dpdk-dans-une-vm-proxmox--sr-iov-recommandé), le PTP tenu par l'hôte) ; à défaut, le mode **Noyau** (ptp4l,
+cadencement logiciel).
 
 **Retour en arrière.** *Système › Réseau* : mode **Noyau**, Enregistrer, redémarrer le Core. Dans
 Proxmox, *Machine* : vIOMMU « None », Shutdown puis Start ; les cartes reprennent leurs anciens noms

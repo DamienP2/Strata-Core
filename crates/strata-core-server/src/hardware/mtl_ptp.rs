@@ -14,11 +14,16 @@ use strata_mtl::{Mtl, PtpState};
 use super::sync::PtpStatus;
 use super::{HardwareConfig, MediaIo};
 
-/// Le PTP est tenu par MTL : DPDK, et le port PTP est l'un des ports média.
+/// Le PTP est tenu par MTL : DPDK, et le port PTP est l'un des ports média (pas une VF : SR-IOV,
+/// le PTP vient alors de l'hôte).
 pub fn by_mtl(cfg: &HardwareConfig) -> bool {
+    by_mtl_with(cfg, super::media::is_vf)
+}
+
+fn by_mtl_with(cfg: &HardwareConfig, is_vf: impl Fn(&str) -> bool) -> bool {
     let n = &cfg.network;
     let ptp = n.ptp.trim();
-    n.media_io == MediaIo::Dpdk && !ptp.is_empty() && (ptp == n.media1.trim() || ptp == n.media2.trim())
+    n.media_io == MediaIo::Dpdk && !ptp.is_empty() && (ptp == n.media1.trim() || ptp == n.media2.trim()) && !is_vf(ptp)
 }
 
 /// MTL ouvert avec son PTP (lâché à sa fermeture).
@@ -226,6 +231,9 @@ mod tests {
         assert!(!by_mtl(&cfg(MediaIo::Kernel, "ens2f0")));
         assert!(!by_mtl(&cfg(MediaIo::AfXdp, "ens2f0")));
         assert!(!by_mtl(&cfg(MediaIo::Off, "ens2f0")));
+        // Une VF (SR-IOV) : jamais MTL.
+        assert!(by_mtl_with(&cfg(MediaIo::Dpdk, "ens2f0"), |_| false));
+        assert!(!by_mtl_with(&cfg(MediaIo::Dpdk, "ens2f0"), |i| i == "ens2f0"));
     }
 
     #[test]

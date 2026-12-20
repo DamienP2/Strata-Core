@@ -389,6 +389,34 @@ pub fn is_e8xx(vendor: u32, device: u32) -> bool {
     vendor == 0x8086 && matches!(device, 0x1591..=0x159b | 0x124c..=0x124f | 0x151d | 0x188a..=0x1899 | 0x579c..=0x579f)
 }
 
+/// Une fonction virtuelle de E810 (SR-IOV, pilote iavf : « Adaptive Virtual Function »).
+pub fn is_e810_vf(vendor: u32, device: u32) -> bool {
+    vendor == 0x8086 && device == 0x1889
+}
+
+/// Les VF de E810 sur le bus PCI (dans une VM : celles que l'hôte lui a passées).
+pub fn e810_vfs(sys: &Path) -> usize {
+    std::fs::read_dir(sys.join("sys/bus/pci/devices"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let d = e.path();
+            hex(&d.join("vendor")).zip(hex(&d.join("device"))).is_some_and(|(v, d)| is_e810_vf(v, d))
+        })
+        .count()
+}
+
+/// L'horloge de l'hôte (`ptp_kvm`) : `/dev/ptp_kvm`, ou une horloge PTP « KVM virtual PTP ».
+pub fn ptp_kvm(sys: &Path) -> bool {
+    sys.join("dev/ptp_kvm").exists()
+        || std::fs::read_dir(sys.join("sys/class/ptp"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| std::fs::read_to_string(e.path().join("clock_name")).is_ok_and(|n| n.trim() == "KVM virtual PTP"))
+}
+
 /// Les ports Intel E8xx sur le bus PCI (une fonction par port) : leurs identifiants de carte.
 pub fn e8xx_ports(sys: &Path) -> Vec<u32> {
     let mut v: Vec<(String, u32)> = std::fs::read_dir(sys.join("sys/bus/pci/devices"))
@@ -433,8 +461,13 @@ pub fn ddp(root: &Path) -> Ddp {
 /// /etc et /lib).
 #[derive(Clone, Debug)]
 pub struct St2110 {
+    /// Les ports de la carte (PF, pilote ice).
     pub devices: Vec<u32>,
+    /// Les VF de E810 (SR-IOV, pilote iavf) : pas de paquet DDP.
+    pub vfs: usize,
     pub vm: bool,
+    /// L'horloge de l'hôte (ptp_kvm) : le PTP tenu par l'hôte.
+    pub ptp_kvm: bool,
     /// Un IOMMU décrit au système (ACPI : DMAR, IVRS, VIOT) : dans une VM, le vIOMMU.
     pub viommu: bool,
     pub groups: usize,
@@ -445,16 +478,19 @@ pub struct St2110 {
     pub balloon: bool,
 }
 
-/// Rien sans carte Intel E8xx.
+/// Rien sans carte Intel E8xx (ni VF de E810).
 pub fn st2110_facts(sys: &Path, root: &Path, vm: bool) -> Option<St2110> {
     let devices = e8xx_ports(sys);
-    if devices.is_empty() {
+    let vfs = e810_vfs(sys);
+    if devices.is_empty() && vfs == 0 {
         return None;
     }
     let count = |d: &str| std::fs::read_dir(sys.join(d)).map_or(0, |d| d.count());
     Some(St2110 {
         devices,
+        vfs,
         vm,
+        ptp_kvm: ptp_kvm(sys),
         viommu: ["DMAR", "IVRS", "VIOT"].iter().any(|t| sys.join("sys/firmware/acpi/tables").join(t).exists()) || count("sys/kernel/iommu_groups") > 0,
         groups: count("sys/kernel/iommu_groups"),
         cmdline: std::fs::read_to_string(sys.join("proc/cmdline")).unwrap_or_default(),
@@ -540,15 +576,20 @@ pub fn reboot_needed(f: &St2110) -> bool {
 pub fn st2110_to_prepare(f: &St2110) -> bool {
     let grub =
         iommu_args(f.vm, f.viommu).is_some_and(|(add, remove)| f.grub.as_deref().is_some_and(|g| cmdline_diff(g, add, remove) != (Vec::new(), Vec::new())));
-    grub || matches!(f.ddp, Ddp::Packed(..))
+    grub || (!f.devices.is_empty() && matches!(f.ddp, Ddp::Packed(..)))
 }
 
 /// L'état, point par point.
 pub fn st2110_items(f: &St2110) -> Vec<(Level, String)> {
     let mut v = Vec::new();
-    let model = if f.devices.iter().all(|d| (0x1591..=0x159b).contains(d)) { "Intel E810" } else { "Intel E8xx" };
-    let n = f.devices.len();
-    v.push((Level::Ok, format!("{model}, {n} port{}", if n > 1 { "s" } else { "" })));
+    let ports = |n: usize| format!("{n} port{}", if n > 1 { "s" } else { "" });
+    if !f.devices.is_empty() {
+        let model = if f.devices.iter().all(|d| (0x1591..=0x159b).contains(d)) { "Intel E810" } else { "Intel E8xx" };
+        v.push((Level::Ok, format!("{model}, {}", ports(f.devices.len()))));
+    }
+    if f.vfs > 0 {
+        v.push((Level::Ok, format!("Intel E810 (VF), {}", ports(f.vfs))));
+    }
     match iommu_pending(f) {
         None => v.push((Level::Warn, "pas de vIOMMU : DPDK impossible (Proxmox : Machine › vIOMMU Intel)".into())),
         Some((a, r)) if a.is_empty() && r.is_empty() => v.push(match f.groups {
@@ -566,11 +607,18 @@ pub fn st2110_items(f: &St2110) -> Vec<(Level, String)> {
             }
         }
     }
-    v.push(match &f.ddp {
-        Ddp::Ready => (Level::Ok, "paquet DDP en place".into()),
-        Ddp::Packed(..) => (Level::Warn, "paquet DDP compressé".into()),
-        Ddp::Missing => (Level::Warn, "paquet DDP absent (linux-firmware)".into()),
-    });
+    // Une VF (iavf) n'a pas besoin du paquet DDP.
+    if !f.devices.is_empty() {
+        v.push(match &f.ddp {
+            Ddp::Ready => (Level::Ok, "paquet DDP en place".into()),
+            Ddp::Packed(..) => (Level::Warn, "paquet DDP compressé".into()),
+            Ddp::Missing => (Level::Warn, "paquet DDP absent (linux-firmware)".into()),
+        });
+    }
+    // Une VF ne tient pas le PTP : l'hôte le tient, lu par ptp_kvm.
+    if f.vm {
+        v.push(if f.ptp_kvm { (Level::Ok, "ptp_kvm présent".into()) } else { (if f.vfs > 0 { Level::Warn } else { Level::Ok }, "ptp_kvm absent".into()) });
+    }
     if f.vm && f.balloon {
         v.push((Level::Warn, "ballooning à désactiver".into()));
     }
@@ -691,7 +739,7 @@ mod tests {
         let vm = fake_server("st-vm", true, Some(true), "ro intel_iommu=on iommu=pt", Some("GRUB_CMDLINE_LINUX=\"intel_iommu=on iommu=pt\"\n"));
         let f = st2110_facts(&vm, &vm, true).unwrap();
         let c = st2110(Some(&f));
-        assert!(c.detail.contains("iommu=pt en trop") && !c.detail.contains("absent"), "{}", c.detail);
+        assert!(c.detail.contains("iommu=pt en trop") && !c.detail.contains("intel_iommu=on absent"), "{}", c.detail);
         assert!(st2110_to_prepare(&f));
 
         // VM sans vIOMMU, avec le ballon de mémoire.
@@ -704,6 +752,30 @@ mod tests {
         for d in [none, bare, ok, wait, vm, novi] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    #[test]
+    fn st2110_line_with_an_e810_vf() {
+        use super::*;
+        // Une VM avec une VF de E810 (SR-IOV) : pas de paquet DDP demandé, ptp_kvm dit.
+        let vm = fake_server("st-vf", false, Some(true), "ro intel_iommu=on", Some("GRUB_CMDLINE_LINUX=\"intel_iommu=on\"\n"));
+        let dev = vm.join("sys/bus/pci/devices/0000:06:10.0");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(dev.join("vendor"), "0x8086\n").unwrap();
+        std::fs::write(dev.join("device"), "0x1889\n").unwrap();
+        let f = st2110_facts(&vm, &vm, true).unwrap();
+        assert_eq!((f.devices.len(), f.vfs, f.ptp_kvm), (0, 1, false));
+        let c = st2110(Some(&f));
+        assert_eq!(c.level, Level::Warn);
+        assert_eq!(c.detail, "Intel E810 (VF), 1 port ; IOMMU actif (1 groupe) ; ptp_kvm absent");
+        // Le paquet DDP compressé ne compte pas pour une VF.
+        assert!(!st2110_to_prepare(&f));
+        // ptp_kvm chargé : son horloge.
+        std::fs::create_dir_all(vm.join("sys/class/ptp/ptp0")).unwrap();
+        std::fs::write(vm.join("sys/class/ptp/ptp0/clock_name"), "KVM virtual PTP\n").unwrap();
+        let c = st2110(Some(&st2110_facts(&vm, &vm, true).unwrap()));
+        assert_eq!((c.level, c.detail.as_str()), (Level::Ok, "Intel E810 (VF), 1 port ; IOMMU actif (1 groupe) ; ptp_kvm présent"));
+        let _ = std::fs::remove_dir_all(vm);
     }
 
     #[test]

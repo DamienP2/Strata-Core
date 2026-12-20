@@ -267,7 +267,8 @@ redémarrez-la. `grep -o -w 'avx2\|avx512f' /proc/cpuinfo | sort -u` doit les mo
 
 ## DPDK dans une VM
 
-La procédure complète est dans [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une-vm-proxmox).
+La procédure complète est dans [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une-vm-proxmox--sr-iov-recommandé) (SR-IOV, recommandé) ; la
+carte entière en passthrough : [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une-vm-proxmox).
 
 | Symptôme | Cause | Que faire |
 | --- | --- | --- |
@@ -278,6 +279,11 @@ La procédure complète est dans [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une
 | Aucune image 2110, journal : « MTL pas ouvert : adresse du port média … manquante » | Port média en DPDK sans adresse | *Système › Réseau* : adresse `adresse/masque` du port, Enregistrer, redémarrer le Core |
 | Journal : « ICE_INIT: … Failed to load the DDP package », puis « EAL: Failed to probe device » | Paquet DDP de la E810 absent ou seulement compressé (Core < 0.5.163) | `sudo mkdir -p /lib/firmware/updates/intel/ice/ddp && zstd -dc /lib/firmware/intel/ice/ddp/ice.pkg.zst \| sudo tee /lib/firmware/updates/intel/ice/ddp/ice.pkg >/dev/null`, puis redémarrer le Core |
 | « port média … introuvable », ou pas de ligne « MTL sur dpdk » | Le port n'est pas tenu par `vfio-pci`, nom changé, ou hugepages manquantes | `lspci -k -s <pci>` ; `grep Huge /proc/meminfo` ; `cat /run/strata-media.json` |
+| Journal : « no tx timestamp … PTP cannot sync » (carte entière en passthrough) | La VM n'a pas l'horodatage des envois PTP de la carte | Passer par une VF (SR-IOV), PTP « Hôte (ptp_kvm) » |
+| Pas de VF dans Proxmox après un redémarrage de l'hôte | `sriov_numvfs` revenu à 0 | `systemctl status strata-sriov` ; le service passe avant `pve-guests` |
+| VF : flux multicast jamais reçus | `trust` ou `spoofchk` de la VF | Sur l'hôte : `ip link set <carte> vf 0 trust on spoofchk off` ; contrôle : `ip link show <carte>` |
+| « Hôte (ptp_kvm) » absent de la liste PTP | `ptp_kvm` non chargé | `sudo modprobe ptp_kvm` (l'installateur le charge au démarrage) ; `cat /sys/class/ptp/*/clock_name` |
+| `chronyc sources` : `#? PTP` avec ptp_kvm | L'heure de l'hôte pas calée, ou `/dev/ptp_kvm` absent | Sur l'hôte : `pmc -u -b 0 -d 127 'GET TIME_STATUS_NP'`, `journalctl -u strata-host-phc2sys` ; dans la VM : `ls -l /dev/ptp_kvm` |
 | Journal : « Failed to add lan txq » / « fail to start Tx queue 8 », ou « ptp_init fail -5 » | La carte, vue par la VM, refuse les files d'envoi ou le cadencement que MTL prend d'habitude | Rien : le Core redémarre seul en **mode sûr** (cadencement processeur, 8 files d'envoi). Il est affiché dans *Système › Réseau › ST 2110* (« Mode sûr ») et noté au journal (« MTL en mode sûr »). « Réessayer sans » le quitte au prochain redémarrage du Core. À la main : `Environment=STRATA_MTL_PACING=tsc` et `Environment=STRATA_MTL_TXQ=8` dans un fichier `/etc/systemd/system/strata-core.service.d/*.conf` |
 
 ## Plugins : dépôt GitHub privé
