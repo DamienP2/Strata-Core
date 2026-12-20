@@ -1,4 +1,4 @@
-// Réglages › un plugin : ce que le Core règle pour lui (Droits ; Stockage : ses espaces et ses envois)
+// Réglages › un plugin : ce que le Core règle pour lui (Droits ; Fichiers : ses espaces, les serveurs où il lit et ceux où il envoie)
 // et ses réglages propres, qu'il décrit (`settings` de sa fiche) et que le Core affiche avec ses composants.
 // Le contrat : docs/APPLIS.md (« Les réglages d'une appli »).
 import { plainName } from '../icons';
@@ -26,7 +26,7 @@ import { setValue } from '../draft';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import type { ApiDecl, ControlDecl } from './AppControl';
-import { SendsCard } from './AppAccess';
+import { FilesCard } from './AppAccess';
 import { Tile } from './Bento';
 import { GB, NO_SPACE, SpaceFault, fillTone, pct, placeOptions, type Space, type StorageServer, type Thresholds, type Volume } from './SpaceControls';
 
@@ -53,6 +53,8 @@ interface Manifest {
   api?: ApiDecl | null;
   storage?: StorageDecl[];
   sends?: { name: string } | null;
+  /** Elle lit des fichiers sur les serveurs du Core (`[reads]`). */
+  reads?: { name: string } | null;
   outputs?: { name: string } | null;
   inputs?: { path: string } | null;
   rights?: RightDecl[];
@@ -69,6 +71,8 @@ export interface AppConf {
   sources: Record<string, string[]>;
   storage: Record<string, Space>;
   sends: string[];
+  /** Les serveurs où elle lit (à part de ceux où elle envoie). */
+  reads?: string[];
 }
 interface SpaceView {
   decl: StorageDecl;
@@ -429,9 +433,9 @@ export function SettingsTab({ id, doc, setDoc, sources }: { id: string; doc: Set
   );
 }
 
-// ---------- Stockage ----------
+// ---------- Fichiers ----------
 
-export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { id: string; appName: string; view: ConfView; reload: () => Promise<ConfView | void>; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
+export function StoragePageOfApp({ id, appName, view, doc, setDoc }: { id: string; appName: string; view: ConfView; doc: SettingsDoc | null; setDoc: (d: SettingsDoc) => void }) {
   // La place et la limite de chaque espace se règlent dans Système › Stockage, seul endroit : ici,
   // en lecture. Les champs du plugin rangés avec un espace restent ici, enregistrés par le plugin.
   const conf = view.conf;
@@ -486,7 +490,7 @@ export function StoragePageOfApp({ id, appName, view, reload, doc, setDoc }: { i
           );
         })}
       </div>
-      {view.manifest.sends && <SendsCard id={id} appName={appName} view={view} reload={reload} />}
+      {(view.manifest.sends || view.manifest.reads) && <FilesCard id={id} appName={appName} view={view} />}
       <SaveBar dirty={e.dirty} saving={e.saving} error={e.error} onSave={() => void e.save()} onDiscard={e.discard} />
     </>
   );

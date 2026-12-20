@@ -5,6 +5,12 @@
 //! `GET /api/apps/{id}/sends/{job}` → `{state: queued|running|done|error, error?, bytes}`.
 //! Depuis la machine seulement ; le serveur doit être permis à l'appli (ses réglages), le fichier
 //! dans un de ses dossiers.
+//!
+//! La lecture (`[reads]`), sur les serveurs permis à l'appli pour la lecture (une liste à part) :
+//! `GET /api/apps/{id}/reads/{server}?dir=` → `{exists, entries: [{name, dir, size?}]}` ;
+//! `POST /api/apps/{id}/reads/{server}/get {dir, name, to}` → `{id}`, suivi comme un envoi
+//! (`GET /api/apps/{id}/sends/{job}`) : le fichier est rapatrié sous un nom provisoire à côté de
+//! `to` (un nouveau fichier dans un de ses dossiers), puis renommé.
 use axum::{
     extract::{ConnectInfo, Path as UrlPath, State},
     http::{HeaderMap, StatusCode},
@@ -63,7 +69,153 @@ struct SendReq {
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/apps/{id}/sends", post(send)).route("/api/apps/{id}/sends/{job}", get(status))
+    Router::new()
+        .route("/api/apps/{id}/sends", post(send))
+        .route("/api/apps/{id}/sends/{job}", get(status))
+        .route("/api/apps/{id}/reads/{server}", get(read_dir))
+        .route("/api/apps/{id}/reads/{server}/get", post(read_get))
+}
+
+/// Un dossier là-bas valable : relatif, sans `..` ni caractère de contrôle.
+fn valid_dir(dir: &str) -> bool {
+    !dir.split(['/', '\\']).any(|p| p == "..") && !dir.chars().any(char::is_control)
+}
+
+/// Un nom de fichier valable : sans dossier, ni point en tête, ni caractère de contrôle.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.') && !name.chars().any(char::is_control)
+}
+
+/// Le nouveau fichier `to` est-il dans un des dossiers de l'appli (son dossier existe, lui pas encore) ?
+fn new_inside(s: &Shared, app: &str, to: &Path) -> bool {
+    let Some(a) = s.apps.get(app) else { return false };
+    let (Some(parent), Some(name)) = (to.parent(), to.file_name()) else { return false };
+    if !valid_name(&name.to_string_lossy()) || to.exists() {
+        return false;
+    }
+    let Ok(real) = parent.canonicalize() else { return false };
+    let mut dirs: Vec<PathBuf> = crate::appconf::spaces(&s.data_dir, &a.manifest).into_iter().map(|(_, _, d)| d).collect();
+    dirs.push(s.data_dir.join("app-data").join(app));
+    dirs.iter().filter_map(|d| d.canonicalize().ok()).any(|d| real.starts_with(d))
+}
+
+/// Le serveur permis à l'appli pour la lecture.
+fn read_target(s: &Shared, app: &str, server: &str) -> Result<crate::storage::Target, (StatusCode, String)> {
+    let a = s.apps.get(app).ok_or((StatusCode::NOT_FOUND, "no such app".into()))?;
+    if a.manifest.reads.is_none() {
+        return Err(bad("this app does not declare [reads]"));
+    }
+    let conf = crate::appconf::get(&s.data_dir, app);
+    if !conf.reads().iter().any(|x| x == server) {
+        return Err(bad("this storage server is not allowed for this app to read (its settings in Strata Core)"));
+    }
+    crate::storage::find(&s.data_dir, server).ok_or_else(|| bad("no such storage server"))
+}
+
+#[derive(Deserialize)]
+struct DirQuery {
+    #[serde(default)]
+    dir: String,
+}
+
+/// Ce qu'il y a dans un dossier d'un serveur permis à l'appli pour la lecture.
+async fn read_dir(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    UrlPath((app, server)): UrlPath<(String, String)>,
+    axum::extract::Query(q): axum::extract::Query<DirQuery>,
+) -> ApiResult<Json<Value>> {
+    if !guard::this_machine(peer, &headers) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    let target = read_target(&s, &app, &server)?;
+    if !valid_dir(&q.dir) {
+        return Err(bad("the folder is not valid"));
+    }
+    let dir = q.dir.trim_matches('/').to_string();
+    let t = crate::storage::Transfer::new(&target, &s.data_dir);
+    let r = tokio::time::timeout(Duration::from_secs(30), t.entries(&dir)).await.map_err(|_| bad("no answer from the server"))?.map_err(bad)?;
+    // Un dossier de ce serveur (ou monté par le Core) : la taille de chaque fichier.
+    let local = target.local_dir().map(|d| d.join(&dir));
+    let entries: Vec<Value> = r
+        .iter()
+        .flatten()
+        .map(|(name, is_dir)| {
+            let size = if *is_dir { None } else { local.as_ref().and_then(|d| std::fs::metadata(d.join(name)).ok()).map(|m| m.len()) };
+            json!({ "name": name, "dir": is_dir, "size": size })
+        })
+        .collect();
+    Ok(Json(json!({ "exists": r.is_some(), "dir": dir, "entries": entries })))
+}
+
+#[derive(Deserialize)]
+struct GetReq {
+    #[serde(default)]
+    dir: String,
+    name: String,
+    to: String,
+}
+
+/// Rapatrie un fichier d'un serveur permis à l'appli pour la lecture dans un de ses dossiers.
+async fn read_get(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    UrlPath((app, server)): UrlPath<(String, String)>,
+    Json(b): Json<GetReq>,
+) -> ApiResult<Json<Value>> {
+    if !guard::this_machine(peer, &headers) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    let target = read_target(&s, &app, &server)?;
+    if !valid_dir(&b.dir) {
+        return Err(bad("the folder is not valid"));
+    }
+    if !valid_name(&b.name) {
+        return Err(bad("the name is not valid"));
+    }
+    let to = PathBuf::from(&b.to);
+    if !to.is_absolute() || !new_inside(&s, &app, &to) {
+        return Err(bad("the file must be a new file in a folder of the app"));
+    }
+    let id = strata_core::new_id();
+    {
+        let mut g = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+        let jobs = g.get_or_insert_with(HashMap::new);
+        jobs.retain(|_, j| !(matches!(j.state, "done" | "error") && j.at.elapsed() > Duration::from_secs(86_400)));
+        jobs.insert(id.clone(), Job { app: app.clone(), state: "queued", error: None, bytes: 0, name: b.name.clone(), at: Instant::now() });
+    }
+    let slots = SLOTS.get_or_init(|| Arc::new(Semaphore::new(2))).clone();
+    let data_dir = s.data_dir.clone();
+    let job = id.clone();
+    let dir = b.dir.trim_matches('/').to_string();
+    tokio::spawn(async move {
+        let _slot = slots.acquire_owned().await;
+        set(&job, |j| j.state = "running");
+        let t = crate::storage::Transfer::new(&target, &data_dir);
+        // Sous un nom provisoire (caché) à côté, puis le bon : l'appli ne voit jamais un fichier à moitié là.
+        let part = to.with_file_name(format!(".{}.part", to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+        let mut result = t.get(&dir, &b.name, &part).await;
+        if result.is_ok() {
+            result = std::fs::rename(&part, &to).map_err(|e| format!("cannot write the file: {e}"));
+        }
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        let bytes = std::fs::metadata(&to).map(|m| m.len()).unwrap_or(0);
+        match &result {
+            Ok(()) => tracing::info!("{app} : {} lu sur {}", b.name, target.name),
+            Err(e) => tracing::warn!("{app} : {} pas lu sur {} : {e}", b.name, target.name),
+        }
+        set(&job, |j| {
+            j.state = if result.is_ok() { "done" } else { "error" };
+            j.error = result.err();
+            j.bytes = bytes;
+            j.at = Instant::now();
+        });
+    });
+    Ok(Json(json!({ "id": id })))
 }
 
 /// Le fichier est-il dans un des dossiers de l'appli (ses espaces, ses données) ?
@@ -175,4 +327,17 @@ async fn status(ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, 
         .filter(|j| j.app == app)
         .ok_or((StatusCode::NOT_FOUND, "no such send".into()))?;
     Ok(Json(json!({ "state": j.state, "error": j.error, "bytes": j.bytes, "name": j.name })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_folders() {
+        assert!(valid_dir("") && valid_dir("/JT/Archives") && valid_dir("a b/c"));
+        assert!(!valid_dir("../x") && !valid_dir("a/../b") && !valid_dir("a\\..\\b") && !valid_dir("a\nb"));
+        assert!(valid_name("Générique 20H.mxf"));
+        assert!(!valid_name("") && !valid_name(".cache") && !valid_name("a/b") && !valid_name("a\\b") && !valid_name("a\tb"));
+    }
 }

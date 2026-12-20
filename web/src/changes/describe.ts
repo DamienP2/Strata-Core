@@ -18,6 +18,8 @@ function getAt(obj: unknown, path: Path): unknown {
 export const FIELDS: Record<string, string> = {
   name: 'Name',
   label: 'Label',
+  reads: 'Read',
+  sends: 'Sending',
   logo: 'Logo',
   displayName: 'Display name',
   admin: 'Administrator',

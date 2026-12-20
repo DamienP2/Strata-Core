@@ -1,5 +1,5 @@
 // La place et la limite d'un espace de stockage d'un plugin : les mêmes contrôles dans Système ›
-// Stockage (tous les espaces) et dans Réglages › un plugin › Stockage (les siens).
+// Stockage (tous les espaces) et dans Réglages › un plugin › Fichiers (les siens).
 import { Disc, HardDrive, TriangleAlert } from 'lucide-react';
 import { NumberField, Switch, confirmDialog, formatBytes, t, type DropOption } from '@strata/ui';
 import { friendly } from '../errors';

@@ -73,7 +73,7 @@ voir la [FAQ](FAQ.md#dans-une-vm-proxmox).
 | `ffmpeg` (paquet Ubuntu) | les flux réseau (SRT, RTMP, HLS, RTSP…) reçus et envoyés par le Core |
 | `yt-dlp` (dans le dossier de données, tenu à jour chaque jour) et `nodejs` | les directs YouTube reçus par le Core |
 | `cloud-guest-utils` (growpart) et `lvm2` | agrandir un volume de données depuis Ce serveur › Disques (service `strata-disks`, en root, autorisé par polkit) |
-| (rien de plus) | créer le dossier d'une appli sur un volume de données qui n'est pas au compte du service (Réglages › une appli › Stockage ; service `strata-folders`, en root, autorisé par polkit) |
+| (rien de plus) | créer le dossier d'une appli sur un volume de données qui n'est pas au compte du service (Réglages › une appli › Fichiers ; service `strata-folders`, en root, autorisé par polkit) |
 | `cifs-utils`, `nfs-common` | monter les serveurs de fichiers SMB et NFS (service `strata-mounts`, en root, autorisé par polkit ; voir *Serveurs de fichiers*) |
 | `/opt/strata/lib` | MXL (`libmxl.so`), et sous `mtl/` Intel Media Transport Library avec DPDK (ST 2110) |
 | `strata-media.service` | en root, au démarrage et quand le Core le demande : réserve les hugepages et passe les ports média en DPDK (`/etc/strata/media.json`), seulement si le Core tient le ST 2110 |

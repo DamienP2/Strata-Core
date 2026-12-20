@@ -206,6 +206,15 @@ export const KINDS: Record<string, KindDef> = {
       if (e) throw new Error(e);
     },
   },
+  // Les serveurs de fichiers d'un plugin (Réglages › le plugin › Fichiers) : où il lit, où il envoie.
+  'app.files': {
+    order: 62,
+    read: async (key) => {
+      const v = await api<{ conf: { sends: string[]; reads?: string[] } }>('GET', `/api/apps/${enc(key)}/conf`);
+      return { doc: { reads: [...(v.conf.reads ?? v.conf.sends)].sort(), sends: [...v.conf.sends].sort() }, rev: revOf(`/api/apps/${enc(key)}/conf`), ctx: v.conf };
+    },
+    write: (key, d, r) => api('PUT', `/api/apps/${enc(key)}/conf`, { ...(r.ctx as Doc), reads: d.reads, sends: d.sends }, { rev: typeof r.rev === 'number' ? r.rev : undefined }),
+  },
   // Les réglages propres d'un plugin montrés dans une page du Core (MOS : `place`), clé → valeur.
   'app.values': {
     order: 63,

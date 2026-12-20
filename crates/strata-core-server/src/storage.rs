@@ -903,8 +903,10 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
                 used.push(json!({ "id": "backups", "name": "backups" }));
             }
             for a in &apps {
-                if a.manifest.sends.is_some() && confs.get(&a.manifest.id).is_some_and(|c| c.sends.contains(&t.id)) {
-                    used.push(json!({ "id": a.manifest.id, "name": a.manifest.name, "what": a.manifest.sends.as_ref().map(|x| x.name.clone()) }));
+                let sends = a.manifest.sends.is_some() && confs.get(&a.manifest.id).is_some_and(|c| c.sends.contains(&t.id));
+                let reads = a.manifest.reads.is_some() && confs.get(&a.manifest.id).is_some_and(|c| c.reads().contains(&t.id));
+                if sends || reads {
+                    used.push(json!({ "id": a.manifest.id, "name": a.manifest.name, "what": if sends { a.manifest.sends.as_ref() } else { a.manifest.reads.as_ref() }.map(|x| x.name.clone()) }));
                 }
             }
             for (a, d) in spaces_on(&apps, &confs, &t.id) {

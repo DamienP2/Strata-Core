@@ -1,16 +1,18 @@
-// Les droits d'un plugin, et les serveurs de fichiers où il envoie. Tout s'applique aussitôt (montré
-// tout de suite, remis comme avant si refusé) et suit les changements faits ailleurs.
+// Les droits d'un plugin, et les serveurs de fichiers où il lit et où il envoie. Les droits
+// s'appliquent aussitôt (montrés tout de suite, remis comme avant si refusés) et suivent les
+// changements faits ailleurs ; les serveurs attendent « Enregistrer » (changes/), comme le reste du Core.
 // - Droits : les groupes du Core à gauche, avec l'accès à l'appli à côté de leur nom ; les droits du
 //   groupe choisi à droite (ceux que l'appli déclare, par rubrique ; l'accès d'une rubrique est son
 //   interrupteur, ou implicite quand il n'y en a qu'une).
-// - Envois (dans son onglet Stockage) : les serveurs de fichiers où il envoie. Toutes les applis
-//   voient toutes les sources ; un plugin prend ses sorties dans son onglet Sorties.
+// - Fichiers : les serveurs de fichiers où il lit (`[reads]`) et ceux où il envoie (`[sends]`), deux
+//   listes. Toutes les applis voient toutes les sources ; un plugin prend ses sorties dans son onglet Flux.
 import { useMemo, useState } from 'react';
 import { Copy, HardDrive, Users } from 'lucide-react';
-import { Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
+import { ChangeTag, Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
 import { api, revOf } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
+import { usePending } from '../changes/store';
 import { type AppConf, type ConfView, type RightDecl } from './AppSettings';
 import { rubricsOf, seesOf, withSees } from './groupRights';
 import { Tile } from './Bento';
@@ -199,13 +201,25 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
   );
 }
 
-// ---------- Envois (onglet Stockage) ----------
+// ---------- Fichiers : lecture et envoi ----------
 
-/** Les serveurs de fichiers où elle peut envoyer (l'onglet Stockage, quand elle en déclare). */
-export function SendsCard({ id, appName, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
-  const { conf, busy, apply } = useConfApply(id, view, reload);
+/** Les deux listes du plugin : les serveurs de fichiers où il lit (ce que ses lecteurs parcourent)
+ * et ceux où il envoie (ses enregistrements, ses envois). En attente jusqu'à « Enregistrer ». */
+export function FilesCard({ id, appName, view }: { id: string; appName: string; view: ConfView }) {
+  const m = view.manifest;
+  const server = useMemo(() => ({ reads: [...(view.conf.reads ?? view.conf.sends)].sort(), sends: [...view.conf.sends].sort() }), [view.conf.reads, view.conf.sends]);
+  const p = usePending('app.files', id, server, appName);
+  const cur = p.view ?? server;
+  const flip = (list: 'reads' | 'sends', sid: string, on: boolean) =>
+    p.edit((d) => {
+      d[list] = on ? [...new Set([...d[list], sid])].sort() : d[list].filter((x) => x !== sid);
+    });
+  const cols: ['reads' | 'sends', string][] = [
+    ...(m.reads ? [['reads', t('Read')] as ['reads', string]] : []),
+    ...(m.sends ? [['sends', t('Sending')] as ['sends', string]] : []),
+  ];
   return (
-    <Tile icon={<HardDrive size={15} />} title={view.manifest.sends?.name ?? t('File servers')} flush>
+    <Tile icon={<HardDrive size={15} />} title={t('File servers')} flush>
       {view.servers.length === 0 ? (
         <Empty icon={HardDrive} text={t('No file server yet: add one in File servers.')} />
       ) : (
@@ -215,7 +229,11 @@ export function SendsCard({ id, appName, view, reload }: { id: string; appName: 
               <tr>
                 <th>{t('Server')}</th>
                 <th className="l">{t('Address')}</th>
-                <th>{appName}</th>
+                {cols.map(([k, label]) => (
+                  <th key={k} title={(k === 'reads' ? m.reads?.name : m.sends?.name) ?? undefined}>
+                    {label}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -227,18 +245,17 @@ export function SendsCard({ id, appName, view, reload }: { id: string; appName: 
                         <HardDrive size={15} />
                       </span>
                       <b>{s.name}</b>
+                      {cols.some(([k]) => cur[k].includes(s.id) !== server[k].includes(s.id)) && <ChangeTag kind="changed" />}
                     </span>
                   </td>
                   <td className="l st-mono st-muted acc-addr" title={s.address}>
                     {s.address}
                   </td>
-                  <td>
-                    <Switch
-                      checked={conf.sends.includes(s.id)}
-                      disabled={busy}
-                      onChange={(on) => void apply((c) => ({ ...c, sends: on ? [...new Set([...c.sends, s.id])] : c.sends.filter((x) => x !== s.id) }))}
-                    />
-                  </td>
+                  {cols.map(([k, label]) => (
+                    <td key={k}>
+                      <Switch checked={cur[k].includes(s.id)} title={label} onChange={(on) => flip(k, s.id, on)} />
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>

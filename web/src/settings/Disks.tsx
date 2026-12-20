@@ -39,7 +39,7 @@ interface Physical {
   growable: number;
 }
 
-/** Un dossier donné à un plugin (Réglages › un plugin › Stockage). */
+/** Un dossier donné à un plugin (Réglages › un plugin › Fichiers). */
 interface AppSpace {
   app: string;
   appName: string;
@@ -323,7 +323,7 @@ export function StoragePage() {
                           {sp.limitGb !== was.limitGb && <Was old={was.limitGb ? `${was.limitGb} ${t('GB')}` : t('No limit')} revert={() => setSpace(x, { limitGb: was.limitGb })} />}
                         </td>
                         <td className="r">
-                          <button type="button" className="st-icon-btn ghost" aria-label={app} data-tip={app} onClick={() => navigate(`/reglages/applis/${x.app}/stockage`)}>
+                          <button type="button" className="st-icon-btn ghost" aria-label={app} data-tip={app} onClick={() => navigate(`/reglages/applis/${x.app}/fichiers`)}>
                             <ChevronRight size={14} />
                           </button>
                         </td>

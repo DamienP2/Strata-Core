@@ -1,6 +1,6 @@
 //! Ce que le Core règle pour chaque appli (Réglages › une appli) : qui la voit, ses droits par
 //! groupe, la place et la limite de ses espaces de stockage, les serveurs de stockage vers lesquels
-//! elle peut envoyer (onglet Stockage). Gardé dans `<données>/app-config.json`. Les destinations
+//! elle peut envoyer et ceux où elle peut lire (onglet Fichiers). Gardé dans `<données>/app-config.json`. Les destinations
 //! qu'elle alimente ne sont plus ici : chacune porte le plugin qui la réserve (`dests`).
 //!
 //! L'appli déclare ce qui existe (`[[storage]]`, `[sends]`, `[[rights]]`, `[scopes]` dans sa fiche) ;
@@ -69,12 +69,23 @@ pub struct AppConf {
     pub sources: BTreeMap<String, Vec<String>>,
     /// Par espace déclaré.
     pub storage: BTreeMap<String, Space>,
-    /// Les serveurs de stockage permis pour les envois.
+    /// Les serveurs de stockage permis pour les envois (l'écriture).
     pub sends: Vec<String>,
+    /// Les serveurs de stockage permis pour la lecture (`[reads]` de sa fiche). Absent (réglages
+    /// d'avant les deux listes) : les mêmes que `sends` (`reads()`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reads: Option<Vec<String>>,
     /// Ancien : les destinations du Core qui lui étaient réservées (onglet Accès). La réservation est
     /// maintenant portée par chaque destination ; reportée au démarrage (`dests::migrate`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
+}
+
+impl AppConf {
+    /// Les serveurs permis pour la lecture : sa liste, sinon (avant les deux listes) celle des envois.
+    pub fn reads(&self) -> &[String] {
+        self.reads.as_deref().unwrap_or(&self.sends)
+    }
 }
 
 fn path_of(data_dir: &Path) -> PathBuf {
@@ -600,10 +611,21 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
     } else {
         Vec::new()
     };
+    // Les serveurs où elle lit (`[reads]`), à part de ceux où elle envoie.
+    let reads: Vec<Value> = if m.reads.is_some() {
+        conf.reads()
+            .iter()
+            .filter_map(|id| targets.iter().find(|t| t.id == *id))
+            .map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "address": t.address(), "health": crate::storehealth::of(&t.id) }))
+            .collect()
+    } else {
+        Vec::new()
+    };
     json!({
         "app": m.id,
         "storage": storage,
         "sends": sends,
+        "reads": reads,
         "visible": conf.visible,
         "restricted": conf.restricted,
         "denied": conf.denied,
@@ -660,7 +682,9 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     let who = crate::access::Who::of(&s, &me);
     let out = blocking(move || {
         let m = &a.manifest;
-        let conf = get(&s2.data_dir, &m.id);
+        let mut conf = get(&s2.data_dir, &m.id);
+        // Les deux listes, toujours (une liste de lecture pas encore réglée : celle des envois).
+        conf.reads = Some(conf.reads().to_vec());
         let (volumes, servers) = places(&s2);
         let spaces: Vec<Value> = spaces(&s2.data_dir, m)
             .into_iter()
@@ -692,6 +716,10 @@ async fn put_conf(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     let s2 = s.clone();
     let who = me.username.clone();
     let restart = blocking(move || -> Result<bool, String> {
+        // Sans liste de lecture (une page d'avant les deux listes) : celle gardée.
+        if b.reads.is_none() {
+            b.reads = get(&s2.data_dir, &a.manifest.id).reads;
+        }
         clean(&s2, &a.manifest, &mut b)?;
         store(&s2, &a.manifest, &b, &who)
     })
@@ -769,7 +797,7 @@ async fn put_spaces(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(
     .map_err(bad)?;
     let restarted = relaunch(&s, moved).await;
     crate::access::changed(&s);
-    // Les pages des applis (Réglages › une appli › Stockage) relisent leurs espaces.
+    // Les pages des applis (Réglages › une appli › Fichiers) relisent leurs espaces.
     s.revs.bump("apps");
     Ok(Json(json!({ "ok": true, "restarted": restarted })))
 }
@@ -836,6 +864,13 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
     b.sends.retain(|id| targets.iter().any(|t| t.id == *id));
     b.sends.sort();
     b.sends.dedup();
+    if m.reads.is_none() {
+        b.reads = None;
+    } else if let Some(r) = b.reads.as_mut() {
+        r.retain(|id| targets.iter().any(|t| t.id == *id));
+        r.sort();
+        r.dedup();
+    }
     Ok(())
 }
 
@@ -954,6 +989,22 @@ async fn settings_put(State(s): State<Shared>, CurrentUser(me): CurrentUser, Url
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_follow_sends_until_set() {
+        // Des réglages d'avant les deux listes : la lecture reprend les envois.
+        let old: AppConf = serde_json::from_value(json!({ "sends": ["nas", "mam"] })).unwrap();
+        assert_eq!(old.reads, None);
+        assert_eq!(old.reads(), ["nas", "mam"]);
+        assert!(serde_json::to_value(&old).unwrap().get("reads").is_none());
+        // Réglée à part : chacune la sienne, même vide.
+        let new: AppConf = serde_json::from_value(json!({ "sends": ["nas"], "reads": [] })).unwrap();
+        assert!(new.reads().is_empty());
+        assert_eq!(new.sends, ["nas"]);
+        let both: AppConf = serde_json::from_value(json!({ "sends": ["san"], "reads": ["nas", "mam"] })).unwrap();
+        assert_eq!(both.reads(), ["nas", "mam"]);
+        assert_eq!(serde_json::to_value(&both).unwrap()["reads"], json!(["nas", "mam"]));
+    }
 
     fn manifest() -> AppManifest {
         AppManifest::parse(

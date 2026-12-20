@@ -1067,6 +1067,7 @@ export const fr: Record<string, string> = {
   'Receive': 'Recevoir',
   // Ce serveur › Stockage, copie des sauvegardes
   'Storage': 'Stockage',
+  'Files': 'Fichiers',
   'File servers': 'Serveurs de fichiers',
   'New {type}': 'Nouveau {type}',
   'New folder': 'Nouveau dossier',

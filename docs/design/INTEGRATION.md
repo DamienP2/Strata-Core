@@ -17,7 +17,7 @@ l'affiche, le règle et le lui transmet.
 | Sources, destinations | déjà dans le Core | l'appli choisit parmi celles du Core (Restream : plus de liste de destinations à lui) |
 | Disques, volumes, extension | page Stockage de LiveCut | **Core › Disques** seulement |
 | Dossiers où l'appli écrit | choisis dans l'appli (aide root de LiveCut) | **donnés par le Core** : un dossier par espace déclaré, créé par le Core, à l'appli seule |
-| Limites d'espace, conservation | page Stockage de l'appli | **Core › réglages de l'appli › Stockage** |
+| Limites d'espace, conservation | page Stockage de l'appli | **Core › réglages de l'appli › Fichiers** |
 | Serveurs de fichiers (envois de clips) | liste propre à LiveCut | **serveurs de fichiers du Core** ; l'appli confie le fichier au Core, qui fait la copie |
 | Réglages propres (délai, garde-fou…) | pages de l'appli | **déclarés** par l'appli, **affichés** par le Core avec ses composants |
 | Lien « Réglages » dans l'appli | ouvre ses pages | admin seulement, **redirige** vers `/reglages/applis/<id>` du Core |

@@ -1245,7 +1245,7 @@ les applis les voient toutes. Sur chaque requête relayée :
 « Qui voit l'appli » (des groupes, ou tout le monde) est réglé dans le Core : le cockpit la cache aux
 autres, et le relais leur refuse l'appli.
 
-### Stockage : `[[storage]]`, `[sends]`
+### Fichiers : `[[storage]]`, `[sends]`, `[reads]`
 
 ```toml
 [[storage]]
@@ -1259,6 +1259,9 @@ full = "/strata/storage/full"   # facultatif : où le Core dit « plein, arrête
 
 [sends]                 # elle envoie des fichiers vers les serveurs de fichiers du Core
 name = "Envois de clips"
+
+[reads]                 # elle lit des fichiers sur les serveurs de fichiers du Core
+name = "Lecture des players"
 ```
 
 Pour chaque espace, le Core choisit la place (un volume de ce serveur, ou un serveur de fichiers qui a
@@ -1272,7 +1275,10 @@ SFTP, FTP et WebDAV ne servent qu'aux envois.
 - au lancement : `STRATA_STORAGE_<ID>` = le dossier (sans place choisie :
   `<données>/app-storage/<appli>/<espace>`) ;
 - `GET $STRATA_CORE_URL/api/apps/<id>/runtime` (depuis la machine) :
-  `{storage: {<id>: {dir, limit, local, place, fault, full}}, sends: [{id, name, kind, address}], rights, grants, appSources, visible, guard, profiles}`
+  `{storage: {<id>: {dir, limit, local, place, fault, full}}, sends: [{id, name, kind, address, health}], reads: [{id, name, kind, address, health}], rights, grants, appSources, visible, guard, profiles}`
+  — `sends` : les serveurs où elle envoie ; `reads` : ceux où elle lit (`[reads]`), deux listes
+  réglées à part (Réglages › l'appli › Fichiers). Des réglages d'avant les deux listes : `reads` =
+  `sends`, jusqu'au premier enregistrement de l'onglet Fichiers.
   — `profiles` : les profils de fichiers (*Production › Profils*) : `[{id, name, kind: "video"|"audio"|"image", codec, rate, mode, container, size, fps, gop, audio, hz, channels, format, quality, max, summary, ext, ffmpeg}]`,
   `ffmpeg` : les arguments de sortie (codecs et format, sans le fichier ; une vidéo avec le son de son profil `audio`), `ext` : l'extension ;
   relus après `POST /strata/changed` (un profil changé le dit à toutes les applis)
@@ -1314,7 +1320,7 @@ Le Core n'arrête jamais un processus et n'efface aucun fichier ; il lève l'ale
 l'alerte critique seule prévient. La limite d'un espace n'arrête rien (l'appli la tient en effaçant
 le plus ancien) : elle a ses alertes d'attention et critique, en % de la limite.
 
-La place et la limite se règlent dans Réglages › l'appli › Stockage, ou pour toutes les applis dans
+La place et la limite se règlent dans Réglages › l'appli › Fichiers, ou pour toutes les applis dans
 Système › Stockage (`PUT /api/disks/spaces`, `{"storage": {<appli>: {<espace>: {place, limitGb}}}}`).
 
 **Détail de l'occupation** (facultatif) : avec `usage`, le Core demande à l'appli (depuis la machine,
@@ -1329,7 +1335,7 @@ GET <port><usage>
 `name` est le libellé montré (dans la langue de la personne, `X-Strata-Lang`), `bytes` en octets ;
 12 parts au plus. L'appli répond vite (une mesure gardée quelques secondes) : la page attend 3 s au plus.
 
-Envoyer un fichier vers un serveur de fichiers permis (Réglages › l'appli › Stockage) :
+Envoyer un fichier vers un serveur de fichiers permis pour l'envoi (Réglages › l'appli › Fichiers) :
 
 ```
 POST $STRATA_CORE_URL/api/apps/<id>/sends  {"server": "<id>", "file": "/chemin/absolu", "dir": "clips/2026", "name": "a.mp4"}
@@ -1339,6 +1345,20 @@ GET  $STRATA_CORE_URL/api/apps/<id>/sends/<envoi>  → {"state": "queued|running
 
 Le fichier doit être dans un des dossiers de l'appli (ses espaces, `STRATA_APP_DATA`). Le Core fait la
 copie (SMB, SFTP, FTP/FTPS, WebDAV, dossier), deux envois à la fois.
+
+Lire sur un serveur de fichiers permis pour la lecture (`[reads]`, depuis la machine) : parcourir
+un dossier, puis rapatrier un fichier dans un des dossiers de l'appli :
+
+```
+GET  $STRATA_CORE_URL/api/apps/<id>/reads/<serveur>?dir=JT/Archives
+→ {"exists": true, "dir": "JT/Archives", "entries": [{"name": "a.mxf", "dir": false, "size": 123}, {"name": "2026", "dir": true, "size": null}]}
+POST $STRATA_CORE_URL/api/apps/<id>/reads/<serveur>/get  {"dir": "JT/Archives", "name": "a.mxf", "to": "/chemin/absolu/nouveau.mxf"}
+→ {"id": "<job>"}   puis   GET $STRATA_CORE_URL/api/apps/<id>/sends/<job>  (comme un envoi)
+```
+
+`size` : connue pour un dossier du serveur ou un partage monté par le Core, sinon `null`. `to` est un
+nouveau fichier dans un dossier de l'appli ; le Core l'écrit sous un nom provisoire (`.<nom>.part`)
+puis le renomme : l'appli ne voit jamais un fichier à moitié là.
 
 L'état des serveurs permis, mesuré par le Core toutes les 30 s (et dès qu'un serveur est ajouté ou
 changé), sans rien y écrire :
@@ -1350,7 +1370,7 @@ GET $STRATA_CORE_URL/api/apps/<id>/storage-health
 
 `reachable` : `null` tant qu'il n'a pas été mesuré ; `free`, `total` en octets, `null` quand le
 protocole ne les donne pas (FTP, WebDAV sans quota RFC 4331) ; `at` en ms depuis 1970. Le même état
-est dans `runtime` (`sends[].health`), au moment de la lecture.
+est dans `runtime` (`sends[].health`, `reads[].health`), au moment de la lecture.
 
 ### Ses entrées : `[inputs]`
 

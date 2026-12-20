@@ -29,6 +29,9 @@
 //! [sends]             # facultatif : elle envoie des fichiers vers les serveurs de stockage du Core
 //! name = "Envois de clips"
 //!
+//! [reads]             # facultatif : elle lit des fichiers sur les serveurs de stockage du Core
+//! name = "Lecture des players"
+//!
 //! [outputs]           # facultatif : elle alimente les destinations du Core qui lui sont réservées
 //! name = "Sorties"
 //! kinds = ["sdi", "ndi", "2110", "ip"]   # celles qu'elle sait alimenter (vide : toutes)
@@ -149,6 +152,10 @@ pub struct AppManifest {
     /// Elle envoie des fichiers vers les serveurs de stockage du Core (lesquels : ses réglages).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sends: Option<SendsDecl>,
+    /// Elle lit des fichiers sur les serveurs de stockage du Core (lesquels : ses réglages, à part
+    /// de ceux où elle envoie).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads: Option<SendsDecl>,
     /// Elle alimente des destinations du Core (celles réservées pour elle, dans chaque destination).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outputs: Option<OutputsDecl>,
@@ -917,6 +924,9 @@ core = ">=0.1, <1"
         assert_eq!((m.storage[0].full.as_deref(), m.storage[1].full.as_deref()), (Some("/strata/storage/full"), None));
         assert_eq!((m.storage[0].usage.as_deref(), m.storage[1].usage.as_deref()), (None, Some("/strata/storage/clips")));
         assert_eq!(m.sends.as_ref().unwrap().name, "Envois");
+        assert!(m.reads.is_none());
+        let r = AppManifest::parse(&format!("{text}\n[reads]\nname = \"Lecture\"\n"), "t").unwrap();
+        assert_eq!(r.reads.unwrap().name, "Lecture");
         assert!(m.rights[0].default);
         assert!(m.scopes.sources);
         assert!(AppManifest::parse(&text.replace("\"clips\"", "\"loops\""), "t").is_err(), "two spaces with one id");

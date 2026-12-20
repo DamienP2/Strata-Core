@@ -254,7 +254,7 @@ fn view(s: &Shared) -> Value {
     let data_mount = mount_of(&s.data_dir);
     let apps_mount = mount_of(&s.data_dir.join("app-data"));
     let names: HashMap<String, String> = s.apps.list().into_iter().map(|a| (a.manifest.id.clone(), a.manifest.name.clone())).collect();
-    // Les dossiers que le Core a donnés aux applis (Réglages › une appli › Stockage).
+    // Les dossiers que le Core a donnés aux applis (Réglages › une appli › Fichiers).
     let spaces = crate::appconf::all_spaces(s);
     let in_data: u64 =
         spaces.iter().filter(|x| x["dir"].as_str().is_some_and(|d| Path::new(d).starts_with(&s.data_dir))).filter_map(|x| x["bytes"].as_u64()).sum();
