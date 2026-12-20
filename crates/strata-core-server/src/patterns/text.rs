@@ -126,21 +126,6 @@ pub fn shade(f: &mut Frame, x0: usize, y0: usize, x1: usize, y1: usize, r: usize
     }
 }
 
-/// Pose un pixel de couleur `c` couvert à `a` (0 à 1).
-fn blend(f: &mut Frame, x: usize, y: usize, a: f32, c: [u8; 3]) {
-    if x >= f.w || y >= f.h || a <= 0.0 {
-        return;
-    }
-    let at = y * f.w * 2 + (x & !1) * 2;
-    let q = &mut f.data[at..at + 4];
-    let yi = 1 + (x & 1) * 2;
-    q[yi] = (q[yi] as f32 * (1.0 - a) + c[0] as f32 * a).round() as u8;
-    // La chrominance est partagée par la paire : chaque pixel y compte pour moitié.
-    let h = a / 2.0;
-    q[0] = (q[0] as f32 * (1.0 - h) + c[1] as f32 * h).round() as u8;
-    q[2] = (q[2] as f32 * (1.0 - h) + c[2] as f32 * h).round() as u8;
-}
-
 /// Écrit `text` en `c`, le haut de la ligne en `y`, à partir de `x`. Rend la largeur écrite.
 pub fn draw(f: &mut Frame, x: usize, y: usize, face: Face, px: u32, text: &str, c: [u8; 3]) -> usize {
     let fnt = font(face);
@@ -165,7 +150,7 @@ pub fn draw(f: &mut Frame, x: usize, y: usize, face: Face, px: u32, text: &str, 
                         }
                         let (px_, py_) = (ox + g.left + gx as i32, oy + g.top + gy as i32);
                         if px_ >= 0 && py_ >= 0 {
-                            blend(f, px_ as usize, py_ as usize, v as f32 / 255.0, c);
+                            f.blend(px_ as usize, py_ as usize, v as f32 / 255.0, c);
                         }
                     }
                 }
@@ -187,12 +172,6 @@ pub fn plate(f: &mut Frame, x: usize, y: usize, face: Face, px: u32, text: &str,
     shade(f, x0, y0, x1, y1, pad / 2, 0.72);
     draw(f, x, y, face, px, text, c);
     (x0, y0, x1, y1)
-}
-
-/// Un texte sur un pavé, centré horizontalement en `cx`.
-pub fn plate_centred(f: &mut Frame, cx: usize, y: usize, face: Face, px: u32, text: &str, c: [u8; 3]) {
-    let (tw, _) = measure(face, px, text);
-    plate(f, cx.saturating_sub(tw / 2), y, face, px, text, c);
 }
 
 #[cfg(test)]

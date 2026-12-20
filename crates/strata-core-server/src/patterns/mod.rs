@@ -4,16 +4,22 @@
 //! sortie SDI, réseau ou NDI la prend comme source).
 //!
 //! Le dessin (mires, cadran, texte lissé) et le son viennent de l'ancien générateur de Probe.
+//!
+//! L'aperçu de la fenêtre de réglage est en direct (`/api/patterns/draft/<clé>/live`, en MJPEG) :
+//! la page y pose les réglages pas encore enregistrés à mesure qu'on les change, le Core peint les
+//! images de la mire avec eux (le même `Painter` qu'à l'antenne, en plus petit).
 mod dial;
+mod logo;
 mod picture;
 mod sound;
 mod text;
 
 use axum::{
-    extract::State,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path as UrlPath, State},
     http::{header, StatusCode},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -47,7 +53,8 @@ pub struct Generator {
     /// Le format (« 1080i50 ») ; vide : la cadence interne du serveur en 1080.
     pub format: String,
     /// La mire : `bars75`, `bars100`, `smpte`, `ramp`, `checker`, `zoneplate`, `solid`, `black`,
-    /// `lipsync` (éclair blanc et bip coupé, une fois par seconde), `avsync`, `syncdial`.
+    /// `syncdial` (le cadran : éclair et bip sur tous les canaux, une fois par seconde). Les
+    /// anciennes `lipsync` et `avsync` deviennent le cadran.
     pub pattern: String,
     /// La couleur unie (`solid`), `#RRGGBB`.
     pub color: String,
@@ -62,31 +69,51 @@ pub struct Generator {
     /// Le niveau (dBFS).
     pub level: f32,
     pub channels: u32,
-    /// L'identification des canaux (le canal n coupé n fois toutes les 4 s).
+    /// L'identification des canaux : le son passe d'un canal à l'autre (l'ancien réglage d'une
+    /// fréquence par canal, `tonePerChannel`, est ignoré).
     pub channel_ident: bool,
-    /// Le canal n à n fois la fréquence.
-    pub tone_per_channel: bool,
+    /// Le son sur chaque canal (ms).
+    pub ident_tone_ms: u32,
+    /// Le silence entre deux canaux (ms).
+    pub ident_gap_ms: u32,
     /// Les incrustations, placées et dimensionnées librement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overlays: Option<Vec<Overlay>>,
 }
 
-/// Une incrustation : un texte (`{name}` et `{format}` y sont remplacés), le timecode maison ou
-/// l'heure du serveur, centré en (`x`, `y`) (part de la largeur et de la hauteur), haut de `size`.
+/// Une incrustation : un texte (`{name}` et `{format}` y sont remplacés), le timecode maison,
+/// l'heure du serveur ou une image (un logo), centrée en (`x`, `y`) (part de la largeur et de la
+/// hauteur), haute de `size` (part de la hauteur).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Overlay {
-    /// `text`, `timecode`, `clock`.
+    /// `text`, `timecode`, `clock`, `image`.
     pub kind: String,
     pub text: String,
     pub x: f32,
     pub y: f32,
     pub size: f32,
+    /// L'image (`image`) : son nom dans le dossier des images (`logo`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub image: String,
+    /// L'image en mouvement : elle rebondit sur les bords (partie de (`x`, `y`)).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub moving: bool,
+    /// Sa vitesse, en part de la hauteur de l'image par seconde.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub speed: f32,
 }
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+/// La vitesse d'une image en mouvement, par défaut.
+const SPEED: f32 = 0.25;
 
 impl Default for Overlay {
     fn default() -> Self {
-        Overlay { kind: "text".into(), text: String::new(), x: 0.5, y: 0.5, size: 0.06 }
+        Overlay { kind: "text".into(), text: String::new(), x: 0.5, y: 0.5, size: 0.06, image: String::new(), moving: false, speed: 0.0 }
     }
 }
 
@@ -98,14 +125,13 @@ impl Generator {
         }
         let mut v = Vec::new();
         if !self.ident.is_empty() {
-            let y = if self.pattern == "avsync" { 0.18 } else { 0.5 };
-            v.push(Overlay { kind: "text".into(), text: self.ident.clone(), x: 0.5, y, size: 1.0 / 15.0 });
+            v.push(Overlay { text: self.ident.clone(), size: 1.0 / 15.0, ..Overlay::default() });
         }
         if self.burn_tc {
-            v.push(Overlay { kind: "timecode".into(), text: String::new(), x: 0.5, y: 0.83, size: 1.0 / 16.0 });
+            v.push(Overlay { kind: "timecode".into(), y: 0.83, size: 1.0 / 16.0, ..Overlay::default() });
         }
         if self.clock {
-            v.push(Overlay { kind: "clock".into(), text: String::new(), x: 0.88, y: 0.08, size: 1.0 / 22.0 });
+            v.push(Overlay { kind: "clock".into(), x: 0.88, y: 0.08, size: 1.0 / 22.0, ..Overlay::default() });
         }
         v
     }
@@ -128,7 +154,8 @@ impl Default for Generator {
             level: -18.0,
             channels: 8,
             channel_ident: false,
-            tone_per_channel: false,
+            ident_tone_ms: 1000,
+            ident_gap_ms: 250,
             overlays: None,
         }
     }
@@ -151,7 +178,24 @@ fn file(data_dir: &Path) -> PathBuf {
 
 impl PatternsConfig {
     pub fn load(data_dir: &Path) -> PatternsConfig {
-        strata_core::files::read_json(&file(data_dir)).unwrap_or_default()
+        let mut c: PatternsConfig = strata_core::files::read_json(&file(data_dir)).unwrap_or_default();
+        c.migrate();
+        c
+    }
+
+    /// Les mires retirées (calage image/son, Synchro AV) : le cadran de synchro, qui fait la même
+    /// mesure (éclair et bip au même instant, canal par canal).
+    fn migrate(&mut self) {
+        for g in &mut self.generators {
+            if matches!(g.pattern.as_str(), "lipsync" | "avsync") {
+                g.pattern = "syncdial".into();
+            }
+        }
+    }
+
+    /// Les images qu'emploient les mires.
+    fn images(&self) -> Vec<String> {
+        self.generators.iter().flat_map(|g| g.overlays.iter().flatten()).filter(|o| o.kind == "image").map(|o| o.image.clone()).collect()
     }
 
     pub(crate) fn save(&self, data_dir: &Path) -> std::io::Result<()> {
@@ -160,6 +204,7 @@ impl PatternsConfig {
 
     /// Vérifie et nettoie les réglages.
     pub fn check(&mut self) -> Result<(), String> {
+        self.migrate();
         let mut ids = std::collections::HashSet::new();
         for g in &mut self.generators {
             g.name = g.name.trim().to_string();
@@ -187,18 +232,32 @@ impl PatternsConfig {
             }
             g.level = g.level.clamp(-60.0, 0.0);
             g.channels = g.channels.clamp(1, 16);
+            g.ident_tone_ms = g.ident_tone_ms.clamp(100, 10_000);
+            g.ident_gap_ms = g.ident_gap_ms.min(10_000);
             if let Some(list) = g.overlays.as_mut() {
                 if list.len() > 12 {
                     return Err(format!("{}: 12 overlays at most", g.name));
                 }
                 for o in list.iter_mut() {
-                    if !matches!(o.kind.as_str(), "text" | "timecode" | "clock") {
+                    if !matches!(o.kind.as_str(), "text" | "timecode" | "clock" | "image") {
                         return Err(format!("{}: unknown overlay {}", g.name, o.kind));
                     }
                     o.text = o.text.trim().chars().take(80).collect();
                     o.x = o.x.clamp(0.0, 1.0);
                     o.y = o.y.clamp(0.0, 1.0);
-                    o.size = o.size.clamp(0.015, 0.3);
+                    if o.kind == "image" {
+                        if !logo::valid_name(&o.image) {
+                            return Err(format!("{}: bad overlay image", g.name));
+                        }
+                        o.text.clear();
+                        o.size = o.size.clamp(0.02, 1.0);
+                        o.speed = if o.speed > 0.0 { o.speed.clamp(0.02, 2.0) } else { SPEED };
+                    } else {
+                        o.size = o.size.clamp(0.015, 0.3);
+                        o.image.clear();
+                        o.moving = false;
+                        o.speed = 0.0;
+                    }
                 }
             }
         }
@@ -243,6 +302,8 @@ pub struct Wanted {
     pub house: strata_core::timecode::HouseClock,
     pub timezone: String,
     pub tai_offset: u32,
+    /// Le dossier des données (les images incrustées).
+    pub data_dir: PathBuf,
 }
 
 struct Running {
@@ -264,6 +325,8 @@ impl Running {
 #[derive(Default)]
 pub struct Engine {
     running: Mutex<HashMap<String, Running>>,
+    /// Les aperçus en direct des fenêtres de réglage, par clé (donnée par la page).
+    drafts: Mutex<HashMap<String, Arc<Mutex<Draft>>>>,
 }
 
 impl Engine {
@@ -345,7 +408,14 @@ pub fn reconcile(s: &AppState) {
         .generators
         .iter()
         .filter(|g| rule.runs(&format!("pattern/{}", g.id), g.enabled))
-        .map(|g| Wanted { gen: g.clone(), video: video_of(&g.format).unwrap_or(idle), house: house.clone(), timezone: timezone.clone(), tai_offset })
+        .map(|g| Wanted {
+            gen: g.clone(),
+            video: video_of(&g.format).unwrap_or(idle),
+            house: house.clone(),
+            timezone: timezone.clone(),
+            tai_offset,
+            data_dir: s.data_dir.clone(),
+        })
         .collect();
     s.patterns.apply(wanted, crate::hardware::mxl_of(s));
 }
@@ -378,98 +448,108 @@ fn run_gen(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, status: &Mutex<GenStatus>) 
 
 type Setter<'a> = &'a dyn Fn(&dyn Fn(&mut GenStatus));
 
+/// Une image incrustée, mise à sa taille ; en mouvement, sa course.
+struct Placed {
+    sprite: logo::Sprite,
+    mover: Option<logo::Mover>,
+    /// Sa vitesse (pixels par seconde).
+    speed: f32,
+}
+
 /// Ce qui dessine une image de mire : la mire (calculée une fois), puis ce qui change à chaque
-/// image (éclair, curseur, repère, identification, timecode, heure). Le même pour l'antenne et
-/// pour l'aperçu de la fenêtre de réglage.
+/// image (éclair et aiguille du cadran, repère, incrustations, timecode, heure, logo en
+/// mouvement). Le même pour l'antenne et pour l'aperçu de la fenêtre de réglage.
 pub struct Painter {
     base: picture::Frame,
     width: usize,
     height: usize,
     s: usize,
-    av: picture::AvScale,
-    pattern: String,
+    fps: f32,
     per_second: u64,
     marker: bool,
-    /// Les incrustations, textes résolus (`{name}`, `{format}`).
-    overlays: Vec<Overlay>,
+    /// Les incrustations, textes résolus (`{name}`, `{format}`), et leurs images.
+    overlays: Vec<(Overlay, Option<Placed>)>,
     dial: Option<dial::Dial>,
 }
 
 impl Painter {
-    pub fn new(g: &Generator, v: &strata_mxl::Video) -> Painter {
+    pub fn new(g: &Generator, v: &strata_mxl::Video, data_dir: &Path) -> Painter {
         let (width, height) = (v.width as usize, v.height as usize);
         let format_name = crate::streams::engine::format_name(v);
+        let fps = v.rate.0.max(1) as f32 / v.rate.1.max(1) as f32;
+        let overlays = g
+            .overlays()
+            .into_iter()
+            .map(|o| Overlay { text: o.text.replace("{name}", &g.name).replace("{format}", &format_name), ..o })
+            .filter(|o| o.kind != "text" || !o.text.is_empty())
+            .enumerate()
+            .filter_map(|(i, o)| {
+                if o.kind != "image" {
+                    return Some((o, None));
+                }
+                // Une image disparue : rien.
+                let img = logo::load(data_dir, &o.image)?;
+                let sprite = logo::Sprite::new(&img, ((o.size * height as f32).round() as usize).max(2));
+                let (x, y) = Self::corner(&o, &sprite, width, height);
+                let mover = o.moving.then(|| logo::Mover::new(x as f32, y as f32, i as u32 + 1));
+                let speed = if o.speed > 0.0 { o.speed } else { SPEED } * height as f32;
+                Some((o, Some(Placed { sprite, mover, speed })))
+            })
+            .collect();
         Painter {
             base: picture::pattern(&g.pattern, width, height, &g.color),
             width,
             height,
             s: picture::scale(height),
-            av: picture::av_scale(width, height),
-            pattern: g.pattern.clone(),
+            fps,
             per_second: (v.rate.0.max(1) as u64).div_ceil(v.rate.1.max(1) as u64),
             marker: g.marker,
-            overlays: g
-                .overlays()
-                .into_iter()
-                .map(|o| Overlay { text: o.text.replace("{name}", &g.name).replace("{format}", &format_name), ..o })
-                .filter(|o| o.kind != "text" || !o.text.is_empty())
-                .collect(),
+            overlays,
             dial: (g.pattern == "syncdial").then(|| dial::Dial::new(width, height)),
         }
     }
 
+    /// Le coin haut gauche d'une image centrée en (`x`, `y`), gardée dans le cadre.
+    fn corner(o: &Overlay, sp: &logo::Sprite, w: usize, h: usize) -> (i64, i64) {
+        let x = (o.x * w as f32) as i64 - sp.w as i64 / 2;
+        let y = (o.y * h as f32) as i64 - sp.h as i64 / 2;
+        (x.min(w as i64 - sp.w as i64).max(0), y.min(h as i64 - sp.h as i64).max(0))
+    }
+
     /// L'image `n` (son timecode : `frames` dans la seconde, `tc` en texte ; l'heure `clock`).
-    /// Vrai si c'est l'image de l'éclair (le son s'y coupe ou y bipe).
-    pub fn paint(&self, frame: &mut picture::Frame, frames: u8, tc: &str, clock: &str, n: u64) -> bool {
+    /// Vrai si c'est l'image de l'éclair (le son y bipe).
+    pub fn paint(&mut self, frame: &mut picture::Frame, frames: u8, tc: &str, clock: &str, n: u64) -> bool {
         let (width, height, s) = (self.width, self.height, self.s);
-        let avsync = self.pattern == "avsync";
-        let syncdial = self.dial.is_some();
-        // La mire de calage : un éclair blanc la première image de chaque seconde.
-        let flash = (self.pattern == "lipsync" || avsync || syncdial) && frames == 0;
-        if flash && self.pattern == "lipsync" {
-            frame.fill(0, 0, width, height, picture::grey(1.0));
-        } else {
-            frame.data.copy_from_slice(&self.base.data);
-        }
-        if avsync {
-            // Le curseur : au 0 à l'éclair, à droite après (le son qui arrive en retard), à
-            // gauche avant.
-            let t = frames as i64 * 1000 / self.per_second.max(1) as i64;
-            let rel = if t < 500 { t } else { t - 1000 };
-            let av = &self.av;
-            let x = av.x0 as i64 + (av.x1 - av.x0) as i64 * (rel + 500) / 1000;
-            let x = x.max(0) as usize;
-            frame.fill(x.saturating_sub(s), av.y.saturating_sub(av.tick * 4), x + s, av.y + av.tick * 2, picture::ycc(1.0, 0.8, 0.0));
-            if flash {
-                // L'éclair : un carré blanc au centre (là où l'analyseur regarde).
-                let half = height / 8;
-                frame.fill(width / 2 - half, height / 2 - half, width / 2 + half, height / 2 + half, picture::grey(1.0));
-            }
-        }
+        // Le cadran : l'éclair la première image de chaque seconde (le bip au même instant).
+        let flash = self.dial.is_some() && frames == 0;
+        frame.data.copy_from_slice(&self.base.data);
         if let Some(d) = &self.dial {
             // L'aiguille : au 0 à l'éclair, à droite après (le son qui arrive en retard).
             let t = frames as i64 * 1000 / self.per_second.max(1) as i64;
             let rel = if t < 500 { t } else { t - 1000 };
             d.paint(frame, rel as f32, flash);
         }
-        if self.pattern == "lipsync" && !flash {
-            // Un trait qui avance d'un bord à l'autre en une seconde : on voit où en est l'éclair.
-            let x = width * frames as usize / self.per_second.max(1) as usize;
-            frame.fill(x, height / 3, x + 2 * s, height * 2 / 3, picture::grey(0.9));
-        }
-        if self.marker && (!flash || syncdial) {
+        if self.marker {
             // Un carré qui fait l'aller en deux secondes, en bas : une image figée se voit.
             let period = 2 * self.per_second;
             let pos = (n % period) as usize;
             let x = (width - 6 * s) * pos / period as usize;
             frame.fill(x, height - 14 * s, x + 6 * s, height - 8 * s, picture::grey(1.0));
         }
-        // L'éclair plein écran reste blanc partout : c'est lui que l'analyseur cherche.
-        if flash && self.pattern == "lipsync" {
-            return flash;
-        }
         let white = picture::grey(1.0);
-        for o in &self.overlays {
+        let fps = self.fps;
+        for (o, placed) in &mut self.overlays {
+            if let Some(p) = placed {
+                let (x, y) = match &mut p.mover {
+                    Some(m) => {
+                        m.step(n, fps, p.speed, width.saturating_sub(p.sprite.w) as f32, height.saturating_sub(p.sprite.h) as f32);
+                        (m.x.round() as i64, m.y.round() as i64)
+                    }
+                    None => Self::corner(o, &p.sprite, width, height),
+                };
+                p.sprite.draw(frame, x, y);
+                continue;
+            }
             let (face, value) = match o.kind.as_str() {
                 "timecode" => (text::Face::Mono, tc),
                 "clock" => (text::Face::Mono, clock),
@@ -491,6 +571,11 @@ fn clock_text(timezone: &str) -> String {
     format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second())
 }
 
+/// L'identification des canaux d'une mire.
+fn ident_of(g: &Generator) -> Option<sound::Ident> {
+    g.channel_ident.then_some(sound::Ident { tone_ms: g.ident_tone_ms, gap_ms: g.ident_gap_ms })
+}
+
 fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let g = &w.gen;
     let v = w.video;
@@ -500,10 +585,8 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     let label = format!("Mire {}", g.name);
     let mut vw = mxl.video_writer(vid, &label, &v)?;
     let mut aw = mxl.audio_writer(aid, &label, g.channels)?;
-    let mut snd = sound::Sound::new(&g.tone, g.level, g.channels as usize, g.channel_ident)
-        .beeping(g.pattern == "avsync" || g.pattern == "syncdial")
-        .per_channel(g.tone_per_channel);
-    let painter = Painter::new(g, &v);
+    let mut snd = sound::Sound::new(&g.tone, g.level, g.channels as usize, ident_of(g)).beeping(g.pattern == "syncdial");
+    let mut painter = Painter::new(g, &v, &w.data_dir);
     let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
     let (num, den) = (v.rate.0.max(1) as u64, v.rate.1.max(1) as u64);
     // Les images sur la grille de MXL : l'image `at` est peinte au début de son grain et posée à
@@ -541,7 +624,7 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         let flash = painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n);
         vw.write_uyvy_at(&frame.data, frame.stride(), at)?;
         at += step;
-        // Le son de cette image, posé à son instant (calage exact) ; silence pendant l'éclair.
+        // Le son de cette image, posé à son instant (calage exact) ; le bip du cadran à l'éclair.
         acc += sound::RATE * den;
         let k = (acc / num) as usize;
         acc %= num;
@@ -563,10 +646,97 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     Ok(())
 }
 
+// ---------- L'aperçu en direct des réglages ----------
+
+/// La hauteur de l'aperçu en direct (peint à cette taille : léger pour le serveur).
+const DRAFT_HEIGHT: u32 = 540;
+/// Un aperçu que personne ne regarde ni ne change depuis : oublié.
+const DRAFT_IDLE: Duration = Duration::from_secs(30);
+
+/// Le peintre d'un aperçu : pour quels réglages, son image, sa vidéo.
+type DraftPainter = (Generator, Painter, picture::Frame, Video);
+
+/// Les réglages d'une fenêtre de réglage, pas encore enregistrés, et de quoi les peindre.
+struct Draft {
+    gen: Generator,
+    asked: Instant,
+    start: Instant,
+    /// Le peintre des réglages `gen` (refait quand ils changent).
+    painter: Option<DraftPainter>,
+    /// L'horloge maison, le fuseau, l'écart TAI, la vidéo sans format (relus toutes les 5 s).
+    clock: Option<(Instant, strata_core::timecode::HouseClock, String, u32, Video)>,
+}
+
+/// La vidéo de l'aperçu : celle de la mire, réduite à `DRAFT_HEIGHT` de haut (même cadence).
+fn draft_video(v: Video) -> Video {
+    if v.height <= DRAFT_HEIGHT {
+        return v;
+    }
+    let width = ((v.width as u64 * DRAFT_HEIGHT as u64 / v.height as u64) as u32 + 1) & !1;
+    Video { width, height: DRAFT_HEIGHT, ..v }
+}
+
+impl Engine {
+    fn draft(&self, key: &str) -> Option<Arc<Mutex<Draft>>> {
+        self.drafts.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
+    }
+
+    /// Pose (ou change) les réglages de l'aperçu `key` ; oublie ceux qu'on ne regarde plus.
+    fn set_draft(&self, key: &str, gen: Generator) {
+        let mut map = self.drafts.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, d| d.try_lock().map_or(true, |d| d.asked.elapsed() < DRAFT_IDLE));
+        if let Some(d) = map.get(key) {
+            let mut d = d.lock().unwrap_or_else(|e| e.into_inner());
+            d.gen = gen;
+            d.asked = Instant::now();
+            return;
+        }
+        if map.len() < 32 {
+            map.insert(key.to_string(), Arc::new(Mutex::new(Draft { gen, asked: Instant::now(), start: Instant::now(), painter: None, clock: None })));
+        }
+    }
+
+    fn drop_draft(&self, key: &str) {
+        self.drafts.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+    }
+}
+
+/// Une image de l'aperçu `key`, peinte maintenant (timecode et heure de maintenant), en JPEG.
+fn draft_frame(s: &AppState, key: &str) -> Result<Arc<Vec<u8>>, String> {
+    let d = s.patterns.draft(key).ok_or("no preview")?;
+    let mut d = d.lock().unwrap_or_else(|e| e.into_inner());
+    d.asked = Instant::now();
+    if d.clock.as_ref().is_none_or(|c| c.0.elapsed() > Duration::from_secs(5)) {
+        let (house, tz, tai, idle) = clock_of(s);
+        d.clock = Some((Instant::now(), house, tz, tai, idle));
+    }
+    let Some((_, house, tz, tai, idle)) = d.clock.clone() else { return Err("no preview".into()) };
+    let Draft { gen, start, painter, .. } = &mut *d;
+    if painter.as_ref().is_none_or(|(g, ..)| g != gen) {
+        let v = draft_video(video_of(&gen.format).unwrap_or(idle));
+        let p = Painter::new(gen, &v, &s.data_dir);
+        let frame = match painter.take() {
+            Some((_, _, f, old)) if old == v => f,
+            _ => picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0)),
+        };
+        *painter = Some((gen.clone(), p, frame, v));
+    }
+    let Some((_, p, frame, v)) = painter.as_mut() else { return Err("no preview".into()) };
+    let tc = strata_core::timecode::house_timecode(now_unix_ns(), &house, strata_core::timecode::TcRate::of_rate(v.rate), &tz, tai);
+    let n = (start.elapsed().as_secs_f64() * v.rate.0.max(1) as f64 / v.rate.1.max(1) as f64) as u64;
+    p.paint(frame, tc.frames, &tc.to_string(), &clock_text(&tz), n);
+    crate::hardware::capture::jpeg(&frame.data, v.width, v.height, frame.stride(), v.width).map(Arc::new)
+}
+
 // ---------- L'API ----------
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/patterns", get(read).put(write)).route("/api/patterns/still.jpg", post(still))
+    Router::new()
+        .route("/api/patterns", get(read).put(write))
+        .route("/api/patterns/draft/{key}", put(set_draft).delete(drop_draft))
+        .route("/api/patterns/draft/{key}/live", get(live_draft))
+        .route("/api/patterns/images", post(add_image).layer(DefaultBodyLimit::max(logo::MAX_BYTES + 4096)))
+        .route("/api/patterns/images/{name}", get(image))
 }
 
 fn view(s: &AppState) -> Value {
@@ -596,6 +766,7 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
     let s2 = s.clone();
     let v = blocking(move || {
         cfg.save(&s2.data_dir).map_err(|e| e.to_string())?;
+        logo::sweep(&s2.data_dir, &cfg.images());
         reconcile(&s2);
         Ok::<_, String>(view(&s2))
     })
@@ -605,24 +776,70 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
     Ok(Json(v))
 }
 
-/// Une image d'un réglage pas encore enregistré, au timecode et à l'heure de maintenant.
-async fn still(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(g): Json<Generator>) -> ApiResult<impl IntoResponse> {
+/// Une clé d'aperçu (donnée par la page) : lettres, chiffres, tirets.
+fn draft_key(key: &str) -> ApiResult<()> {
+    if key.is_empty() || key.len() > 64 || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(bad("bad preview key"));
+    }
+    Ok(())
+}
+
+/// Les réglages de l'aperçu en direct (pas encore enregistrés), vérifiés comme à l'enregistrement.
+async fn set_draft(
+    State(s): State<Shared>,
+    CurrentUser(me): CurrentUser,
+    UrlPath(key): UrlPath<String>,
+    Json(mut g): Json<Generator>,
+) -> ApiResult<StatusCode> {
+    require(me.admin)?;
+    draft_key(&key)?;
+    // Une nouvelle mire n'a encore ni identifiant ni, parfois, de nom.
+    if g.id.is_empty() {
+        g.id = "draft".into();
+    }
+    if g.name.trim().is_empty() {
+        g.name = "—".into();
+    }
+    let mut one = PatternsConfig { generators: vec![g] };
+    one.check().map_err(bad)?;
+    s.patterns.set_draft(&key, one.generators.remove(0));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn drop_draft(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(key): UrlPath<String>) -> ApiResult<StatusCode> {
+    require(me.admin)?;
+    s.patterns.drop_draft(&key);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// L'aperçu en direct (MJPEG, 25 images par seconde au plus), tant que la page le lit.
+async fn live_draft(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(key): UrlPath<String>) -> ApiResult<axum::response::Response> {
+    require(me.admin)?;
+    draft_key(&key)?;
+    if s.patterns.draft(&key).is_none() {
+        return Err((StatusCode::NOT_FOUND, "no preview".into()));
+    }
+    Ok(crate::hardware::preview::mjpeg(move || draft_frame(&s, &key)))
+}
+
+/// Une image à incruster (PNG, 8 Mo au plus) : rend son nom, sa largeur, sa hauteur.
+async fn add_image(State(s): State<Shared>, CurrentUser(me): CurrentUser, body: Bytes) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
-    let jpeg = blocking(move || {
-        let (house, timezone, tai, idle) = clock_of(&s2);
-        let v = video_of(&g.format).unwrap_or(idle);
-        let painter = Painter::new(&g, &v);
-        let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
-        let tc = strata_core::timecode::house_timecode(now_unix_ns(), &house, strata_core::timecode::TcRate::of_rate(v.rate), &timezone, tai);
-        // Pas l'image de l'éclair (on verrait du blanc) : une image dans la seconde.
-        let frames = if tc.frames == 0 { 1 } else { tc.frames };
-        painter.paint(&mut frame, frames, &tc.to_string(), &clock_text(&timezone), frames as u64);
-        crate::hardware::capture::jpeg(&frame.data, v.width, v.height, frame.stride(), 960)
-    })
-    .await?
-    .map_err(bad)?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "no-store")], jpeg))
+    let (name, w, h) = blocking(move || logo::store(&s2.data_dir, &body)).await?.map_err(bad)?;
+    tracing::info!("image de mire {name} envoyée par {}", me.username);
+    Ok(Json(json!({ "image": name, "width": w, "height": h })))
+}
+
+async fn image(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(name): UrlPath<String>) -> ApiResult<impl IntoResponse> {
+    require(me.admin)?;
+    if !logo::valid_name(&name) {
+        return Err((StatusCode::NOT_FOUND, "no such image".into()));
+    }
+    let path = logo::dir(&s.data_dir).join(&name);
+    let bytes = tokio::fs::read(path).await.map_err(|_| (StatusCode::NOT_FOUND, "no such image".to_string()))?;
+    // Nommée par son empreinte : elle ne change jamais.
+    Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], bytes))
 }
 
 #[cfg(test)]
@@ -653,12 +870,82 @@ mod tests {
     }
 
     #[test]
-    fn a_still_is_drawn() {
+    fn a_frame_is_drawn() {
         let g = Generator { pattern: "syncdial".into(), ..gen("a") };
         let v = video_of("720p50").unwrap();
-        let p = Painter::new(&g, &v);
+        let mut p = Painter::new(&g, &v, Path::new("/nonexistent"));
         let mut f = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
-        p.paint(&mut f, 3, "10:00:00:03", "10:00:00", 3);
+        assert!(!p.paint(&mut f, 3, "10:00:00:03", "10:00:00", 3));
         assert!(crate::hardware::capture::jpeg(&f.data, v.width, v.height, f.stride(), 320).is_ok());
+        // L'éclair (et le bip) à la première image de la seconde, comme avant.
+        assert!(p.paint(&mut f, 0, "10:00:01:00", "10:00:01", 50));
+    }
+
+    #[test]
+    fn old_sync_patterns_become_the_dial() {
+        let mut c =
+            PatternsConfig { generators: vec![Generator { pattern: "lipsync".into(), ..gen("a") }, Generator { pattern: "avsync".into(), ..gen("b") }] };
+        c.check().unwrap();
+        assert!(c.generators.iter().all(|g| g.pattern == "syncdial"));
+        // L'ancien réglage d'une fréquence par canal est ignoré.
+        let g: Generator = serde_json::from_value(json!({ "id": "a", "name": "A", "tonePerChannel": true, "channelIdent": true })).unwrap();
+        assert!(g.channel_ident && (g.ident_tone_ms, g.ident_gap_ms) == (1000, 250));
+        assert!(serde_json::to_value(&g).unwrap().get("tonePerChannel").is_none());
+    }
+
+    #[test]
+    fn an_image_overlay_moves_and_is_checked() {
+        let dir = std::env::temp_dir().join(format!("strata-patterns-{}", std::process::id()));
+        // Un logo blanc opaque de 20 × 20.
+        let mut png = Vec::new();
+        {
+            let mut e = ::png::Encoder::new(&mut png, 20, 20);
+            e.set_color(::png::ColorType::Rgba);
+            let mut w = e.write_header().unwrap();
+            w.write_image_data(&[255u8; 20 * 20 * 4]).unwrap();
+        }
+        let (name, ..) = logo::store(&dir, &png).unwrap();
+        let logo = Overlay { kind: "image".into(), image: name.clone(), x: 0.5, y: 0.5, size: 0.1, moving: true, ..Overlay::default() };
+        let mut c = PatternsConfig { generators: vec![Generator { pattern: "black".into(), marker: false, overlays: Some(vec![logo.clone()]), ..gen("a") }] };
+        c.check().unwrap();
+        assert_eq!(c.generators[0].overlays.as_ref().unwrap()[0].speed, SPEED);
+        assert_eq!(c.images(), vec![name.clone()]);
+        let mut bad_name = c.clone();
+        bad_name.generators[0].overlays.as_mut().unwrap()[0].image = "../../etc/passwd".into();
+        assert!(bad_name.check().is_err());
+        // En mouvement : le logo n'est pas au même endroit deux secondes plus tard.
+        let v = video_of("720p50").unwrap();
+        let mut p = Painter::new(&c.generators[0], &v, &dir);
+        let mut f = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
+        let white = |f: &picture::Frame| f.data.as_chunks::<2>().0.iter().position(|c| c[1] > 200);
+        p.paint(&mut f, 1, "", "", 0);
+        let a = white(&f);
+        assert!(a.is_some());
+        p.paint(&mut f, 1, "", "", 100);
+        assert!(white(&f).is_some() && white(&f) != a);
+        // Fixe : toujours au même endroit.
+        c.generators[0].overlays.as_mut().unwrap()[0].moving = false;
+        let mut p = Painter::new(&c.generators[0], &v, &dir);
+        p.paint(&mut f, 1, "", "", 0);
+        let a = white(&f);
+        p.paint(&mut f, 1, "", "", 100);
+        assert_eq!(white(&f), a);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_live_preview_is_small_and_follows_the_settings() {
+        assert_eq!(draft_video(video_of("1080i50").unwrap()).height, 540);
+        assert_eq!(draft_video(video_of("1080i50").unwrap()).width, 960);
+        assert_eq!(draft_video(video_of("2160p50").unwrap()).width, 960);
+        assert_eq!(draft_video(video_of("576i50").unwrap()).height, 540);
+        let e = Engine::default();
+        e.set_draft("k1", gen("a"));
+        assert!(e.draft("k1").is_some());
+        e.set_draft("k1", Generator { pattern: "black".into(), ..gen("a") });
+        assert_eq!(e.draft("k1").unwrap().lock().unwrap().gen.pattern, "black");
+        e.drop_draft("k1");
+        assert!(e.draft("k1").is_none());
+        assert!(draft_key("ab-12").is_ok() && draft_key("../x").is_err() && draft_key("").is_err());
     }
 }
