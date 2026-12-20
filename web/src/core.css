@@ -285,6 +285,9 @@
 .core-gen-ovrow input:not([type='range']) { flex: 1; min-width: 0; height: var(--h-sm); font-size: var(--fs-sm); }
 .core-gen-ovrow input[type='range'] { width: 90px; }
 .core-gen-ovkind { width: 64px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
+.core-gen-ovimg { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.core-gen-ovimg img { height: 24px; max-width: 64px; object-fit: contain; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--media-bg); }
+.core-gen-ovhead label.st-btn[aria-disabled='true'] { opacity: 0.4; pointer-events: none; }
 
 /* Les réglages : le texte se sélectionne et se copie (adresses, identifiants, journaux…). Les
    applis gardent leur interface non sélectionnable ; les boutons et menus restent des contrôles. */

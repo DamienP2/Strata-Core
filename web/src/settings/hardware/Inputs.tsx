@@ -303,7 +303,7 @@ function InputWindow({ i, cfg, onClose }: { i: InputStatus; cfg: HwConfig; onClo
 
 /** Une image (un flux MJPEG en direct) : retirée, sa connexion est fermée (Chrome la garde sinon
  * ouverte, et au-delà de six le navigateur n'envoie plus rien au serveur). */
-function StreamImg({ src, onError }: { src: string; onError: () => void }) {
+export function StreamImg({ src, onError }: { src: string; onError: () => void }) {
   const ref = useRef<HTMLImageElement>(null);
   useEffect(() => {
     const el = ref.current;

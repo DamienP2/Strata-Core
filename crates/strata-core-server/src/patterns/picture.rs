@@ -52,6 +52,53 @@ impl Frame {
         }
     }
 
+    /// Pose un pixel de couleur `c` couvert à `a` (0 à 1) : la luminance du pixel, la chrominance
+    /// de la paire (chaque pixel y compte pour moitié).
+    pub fn blend(&mut self, x: usize, y: usize, a: f32, c: [u8; 3]) {
+        if x >= self.w || y >= self.h || a <= 0.0 {
+            return;
+        }
+        let a = a.min(1.0);
+        let at = y * self.w * 2 + (x & !1) * 2;
+        let q = &mut self.data[at..at + 4];
+        let yi = 1 + (x & 1) * 2;
+        q[yi] = (q[yi] as f32 * (1.0 - a) + c[0] as f32 * a).round() as u8;
+        let h = a / 2.0;
+        q[0] = (q[0] as f32 * (1.0 - h) + c[1] as f32 * h).round() as u8;
+        q[2] = (q[2] as f32 * (1.0 - h) + c[2] as f32 * h).round() as u8;
+    }
+
+    /// Pose une paire de pixels (`x` pair) de couleur `c`, couverts à `a0` et `a1` : la luminance
+    /// pixel par pixel, la chrominance de la paire à leur moyenne (une paire couverte prend toute
+    /// la couleur).
+    pub fn blend_pair(&mut self, x: usize, y: usize, a0: f32, a1: f32, [cy, cb, cr]: [u8; 3]) {
+        let x = x & !1;
+        if x + 1 >= self.w || y >= self.h || (a0 <= 0.0 && a1 <= 0.0) {
+            return;
+        }
+        let mix = |v: u8, to: u8, a: f32| (v as f32 + (to as f32 - v as f32) * a.clamp(0.0, 1.0)).round() as u8;
+        let at = y * self.w * 2 + x * 2;
+        let q = &mut self.data[at..at + 4];
+        let a = (a0.clamp(0.0, 1.0) + a1.clamp(0.0, 1.0)) / 2.0;
+        q[1] = mix(q[1], cy, a0);
+        q[3] = mix(q[3], cy, a1);
+        q[0] = mix(q[0], cb, a);
+        q[2] = mix(q[2], cr, a);
+    }
+
+    /// Couvre le rectangle (`x0`..`x1`, `y0`..`y1`) de `c`, chaque pixel à la couverture que
+    /// donne `cov` pour son centre (formes lissées).
+    pub fn cover(&mut self, x0: usize, x1: usize, y0: usize, y1: usize, c: [u8; 3], cov: impl Fn(f32, f32) -> f32) {
+        let (x1, y1) = (x1.min(self.w), y1.min(self.h));
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            for x in (x0 & !1..x1).step_by(2) {
+                let (a0, a1) = (cov(x as f32 + 0.5, py), cov(x as f32 + 1.5, py));
+                self.blend_pair(x, y, a0, a1, c);
+            }
+        }
+    }
+
     /// Un pixel de luminance seule (chrominance neutre), pour les dégradés et la zone plate.
     fn set_luma_pair(&mut self, x: usize, row: usize, y0: u8, y1: u8) {
         let at = row * self.w * 2 + x * 2;
@@ -60,7 +107,7 @@ impl Frame {
 }
 
 /// Les mires.
-pub const PATTERNS: &[&str] = &["bars75", "bars100", "smpte", "ramp", "checker", "zoneplate", "solid", "black", "lipsync", "avsync", "syncdial"];
+pub const PATTERNS: &[&str] = &["bars75", "bars100", "smpte", "ramp", "checker", "zoneplate", "solid", "black", "syncdial"];
 
 /// La mire de base (sans ce qui change d'une image à l'autre). `color` : la couleur unie (#RRGGBB).
 pub fn pattern(name: &str, w: usize, h: usize, color: &str) -> Frame {
@@ -75,9 +122,6 @@ pub fn pattern(name: &str, w: usize, h: usize, color: &str) -> Frame {
             Frame::new(w, h, ycc(r, g, b))
         }
         "black" => Frame::new(w, h, grey(0.0)),
-        // La mire de calage : un fond gris sombre, l'éclair blanc vient image par image.
-        "lipsync" => Frame::new(w, h, grey(0.2)),
-        "avsync" => avsync(w, h),
         // Le cadran de synchro sur des barres à 75 %.
         "syncdial" => {
             let mut f = bars(w, h, 0.75);
@@ -144,57 +188,6 @@ fn smpte(w: usize, h: usize) -> Frame {
     for (pct, k) in pluge {
         let y = (16.0 + 219.0 * pct / 100.0).round() as u8;
         f.fill(side + k * u, h3, side + (k + 1) * u, h, [y, 128, 128]);
-    }
-    f
-}
-
-/// La géométrie de la mire Synchro AV : l'échelle de −500 à +500 ms au milieu de l'image.
-pub struct AvScale {
-    pub x0: usize,
-    pub x1: usize,
-    pub y: usize,
-    pub tick: usize,
-}
-
-pub fn av_scale(w: usize, h: usize) -> AvScale {
-    AvScale { x0: w / 10, x1: w - w / 10, y: h * 2 / 3, tick: (h / 40).max(4) }
-}
-
-/// La mire Synchro AV (sans le curseur ni l'éclair) : fond sombre, l'échelle graduée tous les
-/// 20 ms (plus longue tous les 100 ms), « EN AVANCE » à gauche, « EN RETARD » à droite.
-fn avsync(w: usize, h: usize) -> Frame {
-    let mut f = Frame::new(w, h, grey(0.12));
-    let sc = av_scale(w, h);
-    let s = scale(h);
-    f.fill(sc.x0, sc.y, sc.x1, sc.y + s.max(2), grey(0.6));
-    for k in -25i32..=25 {
-        let x = (sc.x0 as i64 + (sc.x1 - sc.x0) as i64 * (k + 25) as i64 / 50) as usize;
-        let len = if k % 5 == 0 { sc.tick * 2 } else { sc.tick };
-        let c = if k == 0 { grey(1.0) } else { grey(0.6) };
-        f.fill(x.saturating_sub(s / 2), sc.y.saturating_sub(len), x + s.max(2) / 2 + 1, sc.y, c);
-    }
-    use super::text::{draw, measure, Face};
-    let white = grey(0.92);
-    let px = (h / 30).max(11) as u32;
-    let ty = sc.y + 2 * s;
-    // Les graduations chiffrées tous les 100 ms.
-    for k in (-500i32..=500).step_by(100) {
-        let x = sc.x0 + (sc.x1 - sc.x0) * (k + 500) as usize / 1000;
-        let t = if k == 0 { "0".to_string() } else { format!("{k:+}") };
-        let (tw, _) = measure(Face::Mono, px, &t);
-        draw(&mut f, x.saturating_sub(tw / 2), ty, Face::Mono, px, &t, if k == 0 { grey(1.0) } else { grey(0.7) });
-    }
-    draw(&mut f, sc.x1 + s * 3, ty, Face::Mono, px, "ms", grey(0.6));
-    // Les deux sens, de part et d'autre du 0, au-dessus de l'échelle.
-    let lp = (h / 24).max(12) as u32;
-    let (early, late) = ("←  SON EN AVANCE", "SON EN RETARD  →");
-    let ly = sc.y.saturating_sub(sc.tick * 2 + lp as usize + 2 * s);
-    let (lw, _) = measure(Face::Sans, lp, late);
-    let (ew, _) = measure(Face::Sans, lp, early);
-    let mid = (sc.x0 + sc.x1) / 2;
-    if ew + lw + 8 * s < sc.x1 - sc.x0 {
-        draw(&mut f, mid.saturating_sub(ew + 4 * s), ly, Face::Sans, lp, early, white);
-        draw(&mut f, mid + 4 * s, ly, Face::Sans, lp, late, white);
     }
     f
 }

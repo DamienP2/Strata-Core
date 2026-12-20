@@ -250,7 +250,14 @@ const MAP: &[(&str, &str)] = &[
 
 /// Les écritures qui ne changent rien (essais, lectures envoyées en POST, aperçus).
 pub fn changes_nothing(path: &str) -> bool {
-    path.ends_with(".jpg") || path.ends_with("/test") || path.ends_with("/browse") || path == "/api/hardware/sdp" || path == "/api/cluster/beat"
+    // Les aperçus des mires et leurs images envoyées : rien n'est changé avant l'enregistrement.
+    path.starts_with("/api/patterns/draft/")
+        || path == "/api/patterns/images"
+        || path.ends_with(".jpg")
+        || path.ends_with("/test")
+        || path.ends_with("/browse")
+        || path == "/api/hardware/sdp"
+        || path == "/api/cluster/beat"
 }
 
 /// Compte les écritures de l'API, donne la révision avec chaque lecture, refuse une écriture

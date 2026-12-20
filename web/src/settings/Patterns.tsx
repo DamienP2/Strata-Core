@@ -1,8 +1,8 @@
 // Réglages › Flux › Mire : les mires (image, son, timecode) faites par le Core, des sources comme
 // les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
-// ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu suivant les réglages.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Rainbow, Trash2, TvMinimal } from 'lucide-react';
+// ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu en direct suivant les réglages.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ImagePlus, Plus, Rainbow, Trash2, TvMinimal } from 'lucide-react';
 import { Dropdown, Field, FieldGrid, Modal, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { FlowHead, NoFlow } from './FlowHead';
 import { useAsked } from './flowAsk';
@@ -11,7 +11,8 @@ import { friendly } from '../errors';
 import { useResource } from '../resource';
 import { freshIds, touchedIds, usePending } from '../changes/store';
 import { Marked, windowMarks } from '../changes/Marks';
-import { Preview } from './hardware/Inputs';
+import { Preview, StreamImg } from './hardware/Inputs';
+import { usePageVisible } from '../poll';
 import { Plugins } from './FlowCard';
 import { Band, Bands, Lane, withGone } from './FlowBand';
 import { refreshSources, useSource } from './SourceIdentity';
@@ -32,27 +33,37 @@ export interface Generator {
   tone: string;
   level: number;
   channels: number;
+  /** L'identification des canaux : le son passe d'un canal à l'autre. */
   channelIdent: boolean;
-  tonePerChannel: boolean;
+  /** Le son sur chaque canal (ms). */
+  identToneMs: number;
+  /** Le silence entre deux canaux (ms). */
+  identGapMs: number;
   /** Les incrustations placées librement ; absentes : celles des anciens réglages. */
   overlays?: Overlay[] | null;
 }
 
-/** Une incrustation : texte (`{name}`, `{format}`), timecode maison ou heure ; centrée en (x, y)
- *  (part de l'image), haute de `size` (part de la hauteur). */
+/** Une incrustation : texte (`{name}`, `{format}`), timecode maison, heure ou image (un logo) ;
+ *  centrée en (x, y) (part de l'image), haute de `size` (part de la hauteur). */
 export interface Overlay {
-  kind: 'text' | 'timecode' | 'clock';
+  kind: 'text' | 'timecode' | 'clock' | 'image';
   text: string;
   x: number;
   y: number;
   size: number;
+  /** L'image (`image`) : son nom sur le serveur. */
+  image?: string;
+  /** L'image rebondit sur les bords. */
+  moving?: boolean;
+  /** Sa vitesse (part de la hauteur par seconde). */
+  speed?: number;
 }
 
 /** Les incrustations d'un générateur : les siennes, ou celles de ses anciens réglages (comme le Core). */
 function overlaysOf(g: Generator): Overlay[] {
   if (g.overlays) return g.overlays;
   const v: Overlay[] = [];
-  if (g.ident) v.push({ kind: 'text', text: g.ident, x: 0.5, y: g.pattern === 'avsync' ? 0.18 : 0.5, size: 1 / 15 });
+  if (g.ident) v.push({ kind: 'text', text: g.ident, x: 0.5, y: 0.5, size: 1 / 15 });
   if (g.burnTc) v.push({ kind: 'timecode', text: '', x: 0.5, y: 0.83, size: 1 / 16 });
   if (g.clock) v.push({ kind: 'clock', text: '', x: 0.88, y: 0.08, size: 1 / 22 });
   return v;
@@ -80,8 +91,6 @@ const PATTERNS: [string, string][] = [
   ['zoneplate', 'Zone plate'],
   ['solid', 'Solid colour'],
   ['black', 'Black'],
-  ['lipsync', 'Lip sync'],
-  ['avsync', 'AV sync (per channel)'],
   ['syncdial', 'Sync dial'],
 ];
 const TONES: [string, string][] = [
@@ -90,6 +99,12 @@ const TONES: [string, string][] = [
   ['pink', 'Pink noise'],
   ['silence', 'Silence'],
 ];
+/** Le son par canal et le silence entre deux (identification des canaux). */
+const IDENT_TONE = [250, 500, 1000, 2000, 3000];
+const IDENT_GAP = [0, 100, 250, 500, 1000];
+const ms = (n: number) => (n >= 1000 && n % 1000 === 0 ? `${n / 1000} s` : `${n} ms`);
+/** La vitesse par défaut d'une image en mouvement (comme le Core). */
+const SPEED = 0.25;
 const FORMATS = ['1080i50', '1080p25', '1080p50', '720p50', '1080i59.94', '1080p29.97', '1080p59.94', '720p59.94', '1080p23.98', '1080p24', '2160p23.98', '2160p24', '2160p25', '2160p29.97', '2160p50', '2160p59.94', '576i50'];
 
 const patternName = (p: string) => t(PATTERNS.find(([k]) => k === p)?.[1] ?? p);
@@ -165,7 +180,7 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   // La mire ouverte, par son id : la liste est relue toutes les 2 s.
   const [opened, setOpened] = useState<string | null>(null);
   const open = gens.find((x) => x.id === opened);
-  const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, tonePerChannel: false };
+  const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
   // Entrées : une mire à ouvrir, ou une nouvelle, demandée par la liste.
   useAsked('mires', 'in', (a) => (a.add ? setEditing({ ...fresh, name: '' }) : a.id && setOpened(a.id)));
 
@@ -344,14 +359,23 @@ function PatternWindow({ g, base, on, busy, onToggle, onClose, onSave, onDelete 
         <Field group label={t('Channels')} changed={ch('channels')}>
           <Dropdown value={String(v.channels)} options={[2, 4, 8, 16].map((n) => ({ value: String(n), label: String(n) }))} onChange={(x) => set('channels', Number(x))} />
         </Field>
-        <div className="core-fm-full core-fm-sws">
-          <Marked changed={ch('channelIdent')}>
-            <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Identify the channels')} title={t('Channel identification (channel n cut n times every 4 s)')} />
-          </Marked>
-          <Marked changed={ch('tonePerChannel')}>
-            <Switch checked={v.tonePerChannel} onChange={(x) => set('tonePerChannel', x)} label={t('One frequency per channel')} title={t('One frequency per channel (channel n at n times the tone)')} />
-          </Marked>
-        </div>
+        {v.pattern !== 'syncdial' && (
+          <div className="core-fm-full core-fm-sws">
+            <Marked changed={ch('channelIdent')}>
+              <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Identify the channels')} title={t('Channel identification (the tone goes from one channel to the next)')} />
+            </Marked>
+          </div>
+        )}
+        {v.pattern !== 'syncdial' && v.channelIdent && (
+          <>
+            <Field group label={t('Tone per channel')} changed={ch('identToneMs', ms)}>
+              <Dropdown value={String(v.identToneMs)} options={IDENT_TONE.map((n) => ({ value: String(n), label: ms(n) }))} onChange={(x) => set('identToneMs', Number(x))} />
+            </Field>
+            <Field group label={t('Silence between channels')} changed={ch('identGapMs', (n) => (n ? ms(n) : t('None')))}>
+              <Dropdown value={String(v.identGapMs)} options={IDENT_GAP.map((n) => ({ value: String(n), label: n ? ms(n) : t('None') }))} onChange={(x) => set('identGapMs', Number(x))} />
+            </Field>
+          </>
+        )}
       </FieldGrid>
     </SourceWindow>
   );
@@ -359,7 +383,7 @@ function PatternWindow({ g, base, on, busy, onToggle, onClose, onSave, onDelete 
 
 function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: boolean; onClose: () => void; onSave: (v: Generator) => void }) {
   const [v, setV] = useState<Generator>(() => ({ ...value, overlays: overlaysOf(value) }));
-  const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV({ ...v, [k]: x });
+  const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV((cur) => ({ ...cur, [k]: x }));
   const [sel, setSel] = useState<number | null>(null);
   const overlays = v.overlays ?? [];
   const setOverlays = (o: Overlay[]) => setV((cur) => ({ ...cur, overlays: o }));
@@ -439,10 +463,21 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
           )}
         </Field>
       </FieldGrid>
-      <div className="core-switches">
-        <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Channel identification (channel n cut n times every 4 s)')} />
-        <Switch checked={v.tonePerChannel} onChange={(x) => set('tonePerChannel', x)} label={t('One frequency per channel (channel n at n times the tone)')} />
-      </div>
+      {v.pattern !== 'syncdial' && (
+        <div className="core-switches">
+          <Switch checked={v.channelIdent} onChange={(x) => set('channelIdent', x)} label={t('Identify the channels')} title={t('Channel identification (the tone goes from one channel to the next)')} />
+        </div>
+      )}
+      {v.pattern !== 'syncdial' && v.channelIdent && (
+        <FieldGrid two>
+          <Field label={t('Tone per channel')} group>
+            <Dropdown value={String(v.identToneMs)} options={IDENT_TONE.map((n) => ({ value: String(n), label: ms(n) }))} onChange={(x) => set('identToneMs', Number(x))} />
+          </Field>
+          <Field label={t('Silence between channels')} group>
+            <Dropdown value={String(v.identGapMs)} options={IDENT_GAP.map((n) => ({ value: String(n), label: n ? ms(n) : t('None') }))} onChange={(x) => set('identGapMs', Number(x))} />
+          </Field>
+        </FieldGrid>
+      )}
       </div>
       <aside className="core-gen-preview" aria-label={t('Preview')}>
         <Still g={v} overlays={overlays} sel={sel} setSel={setSel} onChange={setOverlays} />
@@ -454,55 +489,70 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
   );
 }
 
-/** L'aperçu d'un réglage pas encore enregistré : une image rendue par le Core (la même que
- *  celle qui partira), refaite à chaque changement et toutes les 2 s (timecode, heure). */
+/** Une clé d'aperçu, propre à cette fenêtre. */
+const draftKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** L'aperçu en direct d'un réglage pas encore enregistré : le Core peint la mire avec ces réglages
+ *  (la même que celle qui partira, en plus petit) et l'envoie en MJPEG. Les réglages lui sont posés
+ *  à mesure qu'ils changent (un envoi à la fois, toujours le dernier) : un déplacement s'y voit
+ *  aussitôt. */
 function Still({ g, overlays, sel, setSel, onChange, children }: { g: Generator; overlays: Overlay[]; sel: number | null; setSel: (i: number | null) => void; onChange: (o: Overlay[]) => void; children?: React.ReactNode }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const key = useMemo(draftKey, []);
   const body = JSON.stringify(g);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => setTick((x) => x + 1), 2000);
-    return () => clearInterval(id);
-  }, []);
-  useEffect(() => {
-    let dead = false;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch('/api/patterns/still.jpg', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body });
-        if (!res.ok) throw new Error(await res.text());
-        const blob = await res.blob();
-        if (dead) return;
-        setError(null);
-        setUrl((old) => {
-          if (old) URL.revokeObjectURL(old);
-          return URL.createObjectURL(blob);
-        });
-      } catch (e) {
-        if (!dead) setError(friendly(e));
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
+  const visible = usePageVisible();
+  const latest = useRef(body);
+  latest.current = body;
+  const sent = useRef<string | null>(null);
+  const busy = useRef(false);
+  const push = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      while (sent.current !== latest.current) {
+        const b = latest.current;
+        sent.current = b;
+        try {
+          const res = await fetch(`/api/patterns/draft/${key}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: b });
+          if (!res.ok) throw new Error(await res.text());
+          setError(null);
+          setReady(true);
+        } catch (e) {
+          setError(friendly(e));
+        }
       }
-    }, 250);
-    return () => {
-      dead = true;
-      clearTimeout(timer);
-    };
-  }, [body, tick]);
-  useEffect(() => () => {
-    setUrl((old) => {
-      if (old) URL.revokeObjectURL(old);
-      return null;
-    });
-  }, []);
+    } finally {
+      busy.current = false;
+    }
+  }, [key]);
+  useEffect(() => void push(), [body, push]);
+  // Reposé de temps en temps : le Core oublie un aperçu laissé 30 s sans nouvelles.
+  useEffect(() => {
+    const id = setInterval(() => {
+      sent.current = null;
+      void push();
+    }, 15000);
+    return () => clearInterval(id);
+  }, [push]);
+  useEffect(() => () => void fetch(`/api/patterns/draft/${key}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}), [key]);
+  const src = ready && visible ? `/api/patterns/draft/${key}/live?n=${again}` : null;
+  const retry = () =>
+    setTimeout(() => {
+      sent.current = null;
+      void push().then(() => setAgain((n) => n + 1));
+    }, 1000);
   return (
     <div className="core-gen-still">
-      {url ? <img src={url} alt={t('Preview of the test pattern')} /> : <span className="st-muted">{error ?? t('Loading…')}</span>}
-      {url && children}
+      {src ? <StreamImg key={src} src={src} onError={retry} /> : <span className="st-muted">{error ?? t('Loading…')}</span>}
+      {src && children}
       <OverlayBoxes list={overlays} sel={sel} setSel={setSel} onChange={onChange} />
     </div>
   );
 }
 
-const SAMPLE: Record<Overlay['kind'], string> = { text: '', timecode: '00:00:00:00', clock: '00:00:00' };
+const SAMPLE: Record<Overlay['kind'], string> = { text: '', timecode: '00:00:00:00', clock: '00:00:00', image: '' };
 let measurer: CanvasRenderingContext2D | null = null;
 /** La largeur d'un texte (px) dans la police du générateur, pour la boîte de l'aperçu. Le timecode et
  *  l'heure sont en JetBrains Mono (chasse fixe : 0,6 em par signe), dessinée par le serveur. */
@@ -514,11 +564,62 @@ function textWidth(o: Overlay, px: number): number {
   return measurer.measureText(o.text || ' ').width;
 }
 
+const imageUrl = (name: string) => `/api/patterns/images/${encodeURIComponent(name)}`;
+const aspectCache: Record<string, number> = {};
+
+/** La proportion (largeur / hauteur) des images des incrustations, lue une fois. */
+function useAspects(list: Overlay[]): Record<string, number> {
+  const [, setN] = useState(0);
+  const names = list.filter((o) => o.kind === 'image' && o.image).map((o) => o.image!);
+  useEffect(() => {
+    for (const name of names) {
+      if (name in aspectCache) continue;
+      aspectCache[name] = 1;
+      const im = new Image();
+      im.onload = () => {
+        aspectCache[name] = im.naturalWidth / Math.max(1, im.naturalHeight);
+        setN((n) => n + 1);
+      };
+      im.src = imageUrl(name);
+    }
+  }, [names.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
+  return aspectCache;
+}
+
+/** Une image choisie (PNG, JPG, SVG, WebP…) mise en PNG (1920 pixels de côté au plus, transparence
+ *  gardée), puis envoyée au Core. Rend son nom et sa proportion. */
+async function uploadImage(file: File): Promise<{ image: string; aspect: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, ko) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => ko(new Error(t('This file is not an image.')));
+      i.src = url;
+    });
+    const w = img.naturalWidth || 512;
+    const h = img.naturalHeight || 512;
+    const k = Math.min(1, 1920 / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k));
+    c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise<Blob>((ok, ko) => c.toBlob((b) => (b ? ok(b) : ko(new Error(t('This file is not an image.')))), 'image/png'));
+    const res = await fetch('/api/patterns/images', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'image/png' }, body: blob });
+    if (!res.ok) throw new Error(await res.text());
+    const r = (await res.json()) as { image: string; width: number; height: number };
+    aspectCache[r.image] = r.width / Math.max(1, r.height);
+    return { image: r.image, aspect: aspectCache[r.image] };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** Les incrustations sur l'aperçu : on les déplace en les tirant, on les agrandit par leur coin. */
 function OverlayBoxes({ list, sel, setSel, onChange }: { list: Overlay[]; sel: number | null; setSel: (i: number | null) => void; onChange: (o: Overlay[]) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [drag, setDrag] = useState<{ i: number; o: Overlay } | null>(null);
+  const aspects = useAspects(list);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -533,18 +634,17 @@ function OverlayBoxes({ list, sel, setSel, onChange }: { list: Overlay[]; sel: n
     const o0 = list[i];
     const x0 = e.clientX;
     const y0 = e.clientY;
-    let cur = o0;
+    const [lo, hi] = o0.kind === 'image' ? [0.02, 1] : [0.015, 0.3];
+    // Chaque mouvement change le réglage : l'aperçu en direct le suit aussitôt.
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - x0) / Math.max(1, size.w);
       const dy = (ev.clientY - y0) / Math.max(1, size.h);
-      cur = resize ? { ...o0, size: Math.min(0.3, Math.max(0.015, o0.size + dy)) } : { ...o0, x: Math.min(1, Math.max(0, o0.x + dx)), y: Math.min(1, Math.max(0, o0.y + dy)) };
-      setDrag({ i, o: cur });
+      const cur = resize ? { ...o0, size: Math.min(hi, Math.max(lo, o0.size + dy)) } : { ...o0, x: Math.min(1, Math.max(0, o0.x + dx)), y: Math.min(1, Math.max(0, o0.y + dy)) };
+      onChange(list.map((x, k) => (k === i ? cur : x)));
     };
     const up = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
-      setDrag(null);
-      onChange(list.map((x, k) => (k === i ? cur : x)));
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
@@ -552,16 +652,20 @@ function OverlayBoxes({ list, sel, setSel, onChange }: { list: Overlay[]; sel: n
   return (
     <div ref={box} className="core-gen-boxes" onPointerDown={() => setSel(null)}>
       {size.h > 0 &&
-        list.map((o0, i) => {
-          const o = drag?.i === i ? drag.o : o0;
+        list.map((o, i) => {
           const px = o.size * size.h;
-          const w = textWidth(o, px) + px * 0.67;
+          const image = o.kind === 'image';
+          const w = image ? px * (aspects[o.image ?? ''] ?? 1) : textWidth(o, px) + px * 0.67;
+          const h = image ? px : px * 1.24;
+          // Une image reste dans le cadre (comme le Core la pose).
+          const left = image ? Math.min(Math.max(0, o.x * size.w - w / 2), Math.max(0, size.w - w)) : o.x * size.w - w / 2;
+          const top = image ? Math.min(Math.max(0, o.y * size.h - h / 2), Math.max(0, size.h - h)) : o.y * size.h - px * 0.62;
           return (
             <div
               key={i}
               className={`core-gen-box${sel === i ? ' on' : ''}`}
-              style={{ left: o.x * size.w - w / 2, top: o.y * size.h - px * 0.62, width: w, height: px * 1.24 }}
-              title={o.kind === 'text' ? o.text : o.kind === 'timecode' ? t('House timecode') : t('Server time')}
+              style={{ left, top, width: w, height: h }}
+              title={o.kind === 'text' ? o.text : o.kind === 'timecode' ? t('House timecode') : o.kind === 'clock' ? t('Server time') : t('Image')}
               onPointerDown={(e) => start(e, i, false)}
             >
               <i className="core-gen-handle" onPointerDown={(e) => start(e, i, true)} />
@@ -579,7 +683,20 @@ function OverlayList({ list, sel, setSel, onChange }: { list: Overlay[]; sel: nu
     setSel(list.length);
   };
   const put = (i: number, o: Partial<Overlay>) => onChange(list.map((x, k) => (k === i ? { ...x, ...o } : x)));
-  const KIND: Record<Overlay['kind'], string> = { text: t('Text'), timecode: t('Timecode'), clock: t('Time') };
+  const KIND: Record<Overlay['kind'], string> = { text: t('Text'), timecode: t('Timecode'), clock: t('Time'), image: t('Image') };
+  const [sending, setSending] = useState(false);
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    setSending(true);
+    try {
+      const { image } = await uploadImage(f);
+      add({ kind: 'image', text: '', image, x: 0.85, y: 0.15, size: 0.15, moving: false, speed: SPEED });
+    } catch (e) {
+      toast(friendly(e), 'error');
+    } finally {
+      setSending(false);
+    }
+  };
   return (
     <div className="core-gen-overlays">
       <div className="core-gen-ovhead">
@@ -597,6 +714,13 @@ function OverlayList({ list, sel, setSel, onChange }: { list: Overlay[]; sel: nu
         <button type="button" className="st-btn small" disabled={list.length >= 12} onClick={() => add({ kind: 'text', text: '{format} · YCbCr 4:2:2 10 bits', x: 0.2, y: 0.9, size: 0.035 })}>
           <Plus size={13} /> {t('Format info')}
         </button>
+        <label className="st-btn small" aria-disabled={list.length >= 12 || sending}>
+          <ImagePlus size={13} /> {t('Image')}
+          <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden disabled={list.length >= 12 || sending} onChange={(e) => {
+            void pick(e.target.files?.[0]);
+            e.target.value = '';
+          }} />
+        </label>
       </div>
       {list.length === 0 && <p className="st-muted">{t('No overlay.')}</p>}
       {list.map((o, i) => (
@@ -604,10 +728,20 @@ function OverlayList({ list, sel, setSel, onChange }: { list: Overlay[]; sel: nu
           <span className="core-gen-ovkind">{KIND[o.kind]}</span>
           {o.kind === 'text' ? (
             <input value={o.text} maxLength={80} placeholder="{name} · {format}" onChange={(e) => put(i, { text: e.target.value })} aria-label={t('Text')} />
+          ) : o.kind === 'image' ? (
+            <span className="core-gen-ovimg core-grow">
+              {o.image && <img src={imageUrl(o.image)} alt="" />}
+              <Switch checked={!!o.moving} onChange={(x) => put(i, { moving: x, speed: o.speed || SPEED })} label={t('Moving')} />
+              {o.moving && <input type="range" min={2} max={200} step={1} value={Math.round((o.speed || SPEED) * 100)} onChange={(e) => put(i, { speed: Number(e.target.value) / 100 })} aria-label={t('Speed')} title={t('Speed')} />}
+            </span>
           ) : (
             <span className="st-muted core-grow">{o.kind === 'timecode' ? t('House timecode') : t('Server time')}</span>
           )}
-          <input type="range" min={1.5} max={30} step={0.5} value={Math.round(o.size * 200) / 2} onChange={(e) => put(i, { size: Number(e.target.value) / 100 })} aria-label={t('Size')} title={t('Size')} />
+          {o.kind === 'image' ? (
+            <input type="range" min={2} max={100} step={1} value={Math.round(o.size * 100)} onChange={(e) => put(i, { size: Number(e.target.value) / 100 })} aria-label={t('Size')} title={t('Size')} />
+          ) : (
+            <input type="range" min={1.5} max={30} step={0.5} value={Math.round(o.size * 200) / 2} onChange={(e) => put(i, { size: Number(e.target.value) / 100 })} aria-label={t('Size')} title={t('Size')} />
+          )}
           <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => onChange(list.filter((_, k) => k !== i))}>
             <Trash2 size={13} />
           </button>
