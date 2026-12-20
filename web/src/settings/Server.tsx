@@ -1,10 +1,10 @@
 // Réglages › Système › Serveur : le nom et les adresses, le HTTPS (la vue d'ensemble : health/Overview.tsx).
 import { appIcon, plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, FileKey, Globe, Lock, RefreshCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { Field, Segmented, Was, formatDate, t, tn, toast, Table } from '@strata/ui';
+import { Download, FileKey, Globe, LoaderCircle, Lock, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { Field, Segmented, Was, confirmDialog, formatDate, t, tn, toast, Table } from '@strata/ui';
 import { PageHero } from './PageHero';
-import { api } from '../api';
+import { api, expectRestart } from '../api';
 import { usePending } from '../changes/store';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
@@ -143,6 +143,33 @@ function DnsCheck({ dnsName, span }: { dnsName: string; span?: number }) {
 }
 
 /** Le nom du serveur, son nom DNS (les adresses), son fuseau horaire ; les adresses qui en découlent. */
+/** Redémarre le Core, après confirmation. */
+function RestartCore() {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    const ok = await confirmDialog({
+      title: t('Restart the Core?'),
+      message: t('The cockpit, the settings and the apps started by the Core stop for a few seconds.'),
+      confirm: t('Restart'),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await api('POST', '/api/server/restart');
+      expectRestart('restart');
+    } catch (e) {
+      setBusy(false);
+      toast(friendly(e), 'error');
+    }
+  };
+  return (
+    <button type="button" className="st-btn" disabled={busy} onClick={() => void go()}>
+      {busy ? <LoaderCircle size={14} className="st-spin" /> : <RotateCw size={14} />} {busy ? t('Restarting…') : t('Restart the Core')}
+    </button>
+  );
+}
+
 export function Addresses() {
   const res = useResource<ServerInfo>('/api/server', 'server');
   const info = res.data;
@@ -172,11 +199,14 @@ export function Addresses() {
         icon={<Globe size={26} />}
         title={t('Server')}
         actions={
-          cockpit && (
-            <a className="st-btn primary" href={cockpit} target="_blank" rel="noreferrer noopener">
-              <ExternalLink size={14} /> {t('Open the cockpit')}
-            </a>
-          )
+          <>
+            <RestartCore />
+            {cockpit && (
+              <a className="st-btn primary" href={cockpit} target="_blank" rel="noreferrer noopener">
+                <ExternalLink size={14} /> {t('Open the cockpit')}
+              </a>
+            )}
+          </>
         }
       />
       <Bento>
@@ -354,11 +384,14 @@ export function Https() {
         icon={<Globe size={26} />}
         title={t('Server')}
         actions={
-          h.ca && (
-            <a className="st-btn primary" href="/api/https/ca.crt" download>
-              <Download size={14} /> {t('Download the authority')}
-            </a>
-          )
+          <>
+            <RestartCore />
+            {h.ca && (
+              <a className="st-btn primary" href="/api/https/ca.crt" download>
+                <Download size={14} /> {t('Download the authority')}
+              </a>
+            )}
+          </>
         }
       />
       <Bento>
