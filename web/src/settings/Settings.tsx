@@ -25,7 +25,7 @@ import { Servers } from './Servers';
 import { FeaturesPage, loadFeatures } from './Features';
 import { FLOW_ICON } from './FlowHead';
 import { ROUTING } from './routing/model';
-import { IN_PATH, OUT_PATH, listPath, parseList, redirectOf } from './nav';
+import { IN_PATH, OUT_PATH, listPath, netTabOf, parseList, redirectOf } from './nav';
 // Le matériel (et three.js, pour ses cartes en 3D) n'est chargé qu'en ouvrant ses pages.
 const hw = () => import('./hardware/Hardware');
 const SdiPage = lazy(() => hw().then((m) => ({ default: m.SdiPage })));
@@ -95,6 +95,8 @@ export function Settings({ path }: { path: string }) {
   const app = appId ? apps?.find((a) => a.id === appId) : undefined;
   // Entrées et Sorties, filtrées par type (/reglages/entrees/<filtre>).
   const list = parseList(path);
+  // /reglages/reseau[/<onglet>]
+  const netTab = netTabOf(path);
   // /reglages/journal/<onglet>
   const journalTab = JOURNAL_TABS.find((x) => path === `journal/${x}`) ?? null;
   useEffect(() => {
@@ -161,7 +163,7 @@ export function Settings({ path }: { path: string }) {
       <div>
         <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'reseau', 'cartes', 'gpu', 'horloge', 'profils', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'serveurs-stockage')} />
         {item('server', Globe, t('Server'))}
-        {page1(Ethernet, t('Network'), '/reglages/reseau', path === 'reseau', { pending: P('reseau') })}
+        {page1(Ethernet, t('Network'), '/reglages/reseau', netTab !== null, { pending: P('reseau') })}
         {page1(Clock, t('Synchro'), '/reglages/horloge', path === 'horloge', { pending: P('horloge') })}
         {page1(FLOW_ICON.sdi, t('Video cards'), '/reglages/cartes', path === 'cartes', { pending: P('cartes') })}
         {item('storage', HardDrive, t('Storage'))}
@@ -197,7 +199,8 @@ export function Settings({ path }: { path: string }) {
   else if (list) page = <FlowListPage key={list.side} side={list.side} filter={list.filter} />;
   else if (path === 'entrees' || path.startsWith('entrees/')) redirect = IN_PATH;
   else if (path === 'sorties' || path.startsWith('sorties/')) redirect = OUT_PATH;
-  else if (path === 'reseau') page = <NetworkPage />;
+  else if (netTab) page = <NetworkPage tab={netTab} />;
+  else if (path.startsWith('reseau/')) redirect = '/reglages/reseau';
   else if (path === 'horloge') page = <ClockPage />;
   else if (path === 'cartes') page = <SdiPage only="settings" />;
   else if (path === 'gpu') page = <GpuPage />;
@@ -243,6 +246,6 @@ function Redirect({ to }: { to: string }) {
 
 /** Les pages qui ne sont pas celles d'un plugin (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
-  if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties)(\/|$)/.test(path)) return true;
+  if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties|reseau)(\/|$)/.test(path)) return true;
   return ['regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

@@ -3,7 +3,7 @@
 // d'enregistrement suit `order` : ce dont un autre dépend passe d'abord (les flux avant le libellé
 // de leur source, les groupes avant les comptes).
 import { setTimezone, t, toast } from '@strata/ui';
-import { api, revOf } from '../api';
+import { api, movedTo, revOf } from '../api';
 import { friendly } from '../errors';
 import { refreshSources } from '../settings/SourceIdentity';
 import { loadHw } from '../settings/hardware/store';
@@ -233,6 +233,28 @@ export const KINDS: Record<string, KindDef> = {
     },
     write: (_k, d, r) => api('PUT', '/api/server', d, { rev: r.rev as number }),
     after: (d) => setTimezone(String(d.timezone)),
+  },
+  // Les adresses d'une interface (Système › Réseau) : après le reste, la liaison peut changer. Le
+  // serveur les défait seul au bout de 2 min sans confirmation quand on le joint par elle.
+  ip: {
+    order: 98,
+    read: async (key) => {
+      const v = await api<{ interfaces: { name: string; mode: 'static' | 'dhcp'; addresses: string[]; gateway?: string | null; dns: string[]; mtu?: number | null }[] }>('GET', '/api/hardware/ip');
+      const i = v.interfaces.find((x) => x.name === key);
+      return { doc: i ? { mode: i.mode, addresses: i.addresses, gateway: i.gateway ?? '', dns: i.dns, mtu: i.mtu ?? null } : { mode: 'system', addresses: [], gateway: '', dns: [], mtu: null } };
+    },
+    write: async (key, d) => {
+      const r = await api<{ guard: boolean; movedTo?: string | null }>('PUT', `/api/hardware/ip/${enc(key)}`, {
+        mode: d.mode,
+        addresses: d.addresses ?? [],
+        gateway: String(d.gateway ?? '').trim() || null,
+        dns: d.dns ?? [],
+        mtu: d.mtu ?? null,
+      });
+      if (r.movedTo) movedTo(`${location.protocol}//${r.movedTo}${location.port ? `:${location.port}` : ''}/reglages/reseau`);
+      else if (r.guard) toast(t('Applied: confirm it within 2 minutes, or the previous settings come back'));
+    },
+    after: () => void loadHw(),
   },
   // Le HTTPS en dernier : l'adresse de la page peut changer.
   'server.https': {

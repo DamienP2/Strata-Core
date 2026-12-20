@@ -2880,4 +2880,9 @@ export const fr: Record<string, string> = {
   'No plugin installed': 'Aucun plugin installé',
   'New storage server': 'Nouveau serveur de stockage',
   'No storage server': 'Aucun serveur de stockage',
+  // Système › Réseau : le mode de MTL, en un mot.
+  'mtl|Stopped': 'Arrêté',
+  'mtl|Simple': 'Simple',
+  'mtl|Fast': 'Rapide',
+  'mtl|Exclusive': 'Exclusif',
 };

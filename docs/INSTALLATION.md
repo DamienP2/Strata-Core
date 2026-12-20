@@ -142,8 +142,8 @@ l'état passe en échec, et l'installateur se relance avec la même archive (`--
 
 ## ST 2110 avec une Intel E810
 
-*Système › Réseau* : le rôle de chaque port (ST 2110 A, ST 2110 B, PTP) et son adresse, puis le
-mode « Flux reçus et envoyés par le Core » :
+*Système › Réseau › Interfaces* : le rôle de chaque port (2110 A, 2110 B, PTP : les étiquettes de sa
+ligne) et son adresse, puis *Système › Réseau › ST 2110* : le mode de MTL :
 
 - **Noyau** : rien à préparer. Le Core demande à MTL un fil d'envoi par flux vidéo HD. Pour
   quelques flux HD.
@@ -157,7 +157,7 @@ mode « Flux reçus et envoyés par le Core » :
 - **DPDK** : le plus rapide (UHD, nombreux flux), cadencement fait par la carte. Le port média
   quitte le noyau (`ip link` ne le montre plus, il est tenu par `vfio-pci`) : c'est le Core qui
   porte son adresse. **Chaque port média en DPDK doit avoir une adresse fixe** (`adresse/masque`)
-  dans *Système › Réseau* ; sans elle, MTL ne s'ouvre pas et la page le dit.
+  dans *Système › Réseau › Interfaces* ; sans elle, MTL ne s'ouvre pas et la page le dit.
 
   **L'installateur le prépare** quand il voit une E8xx : sa vérification (ligne « ST 2110 ») dit
   l'état (IOMMU, vIOMMU, `iommu=pt`, paquet DDP, ballooning), puis l'écran **ST 2110 en DPDK**
@@ -333,8 +333,8 @@ cat /sys/class/ptp/*/clock_name         # KVM virtual PTP
 ip -br link                             # la VF (ex. enp6s16) ; ethtool -i enp6s16 : iavf
 ```
 
-Dans le Core, *Système › Réseau* : **ST 2110 A** = la VF (« Intel E810 (VF) »), mode **DPDK**, son
-adresse fixe (*Interfaces*) ; **PTP** = « Hôte (ptp_kvm) ». **Enregistrer**, puis redémarrer le
+Dans le Core, *Système › Réseau* : *Interfaces*, rôle **2110 A** sur la VF (« Intel E810 (VF) ») et
+son adresse fixe, rôle **PTP** sur la ligne **ptp_kvm** (« Hôte ») ; *ST 2110*, mode **DPDK**. **Enregistrer**, puis redémarrer le
 Core. Pas de ptp4l ni de phc2sys dans la VM : chrony suit l'hôte
 (`refclock PHC /dev/ptp_kvm poll 0 dpoll -2 trust prefer refid PTP`), MTL prend l'heure du système.
 
@@ -406,7 +406,7 @@ pas et ne touche pas à GRUB. À la main :
      `sudo systemctl restart systemd-networkd`.
 
    Puis `sudo systemctl restart strata-core`.
-4. Dans le Core, *Système › Réseau* : mode **DPDK**, adresse du port média renseignée,
+4. Dans le Core, *Système › Réseau* : mode **DPDK** (*ST 2110*), adresse du port média (*Interfaces*),
    **Enregistrer**, puis redémarrer le Core.
 5. Contrôle :
    ```bash
@@ -424,13 +424,13 @@ envois PTP (« no tx timestamp … PTP cannot sync » : MTL ne peut pas tenir le
 passez par une VF ([SR-IOV](#dpdk-dans-une-vm-proxmox--sr-iov-recommandé), le PTP tenu par l'hôte) ; à défaut, le mode **Noyau** (ptp4l,
 cadencement logiciel).
 
-**Retour en arrière.** *Système › Réseau* : mode **Noyau**, Enregistrer, redémarrer le Core. Dans
+**Retour en arrière.** *Système › Réseau › ST 2110* : mode **Noyau**, Enregistrer, redémarrer le Core. Dans
 Proxmox, *Machine* : vIOMMU « None », Shutdown puis Start ; les cartes reprennent leurs anciens noms
 (refaire l'étape 3 dans l'autre sens).
 
 ## NMOS (Bitfocus Buttons, sans registre)
 
-*Système › Réseau*, carte **NMOS** : le Core s'annonce en mDNS
+*Système › Réseau › NMOS* : le Core s'annonce en mDNS
 (`_nmos-node._tcp`, IS-04 en pair-à-pair) sur l'interface de gestion (ou celle choisie), et
 répond sur le port 3212 (IS-04 Node API v1.2/v1.3, IS-05 Connection API v1.1). Le contrôleur doit
 être sur le même réseau (mDNS ne traverse pas les routeurs).
