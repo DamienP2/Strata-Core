@@ -2882,6 +2882,13 @@ export const fr: Record<string, string> = {
   'No plugin installed': 'Aucun plugin installé',
   'New file server': 'Nouveau serveur de fichiers',
   'No file server': 'Aucun serveur de fichiers',
+  // La refonte (Vue d'ensemble, Régies, Groupes, Mises à jour).
+  '{n} cores': '{n} cœurs',
+  'channel': 'canal',
+  'channels': 'canaux',
+  'station': 'poste',
+  'stations': 'postes',
+  'updates|Search': 'Recherche',
   // Système › Réseau : le mode de MTL, en un mot.
   'mtl|Stopped': 'Arrêté',
   'mtl|Simple': 'Simple',

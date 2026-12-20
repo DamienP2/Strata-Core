@@ -137,6 +137,8 @@ export const FIELDS: Record<string, string> = {
   hz: 'Sample rate',
   audio: 'Audio',
   gop: 'GOP',
+  access: 'Access',
+  rights: 'Rights',
   addresses: 'Addresses',
   gateway: 'Gateway',
   dns: 'DNS servers',

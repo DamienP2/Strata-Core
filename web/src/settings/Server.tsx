@@ -1,19 +1,14 @@
-// Réglages › Ce serveur : la vue d'ensemble (avec la mise à jour du Core et des plugins), le nom et les adresses, le HTTPS.
-import type { ReactElement, ReactNode } from 'react';
+// Réglages › Système › Serveur : le nom et les adresses, le HTTPS (la vue d'ensemble : health/Overview.tsx).
 import { appIcon, plainName } from '../icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CloudDownload, Download, FileKey, Globe, LayoutDashboard, Lock, RefreshCw, RotateCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { Field, Segmented, Was, confirmDialog, formatDate, formatDuration, formatTime, t, tc, tn, toast, Table } from '@strata/ui';
+import { Download, FileKey, Globe, Lock, RefreshCw, Server as ServerIcon, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { Field, Segmented, Was, formatDate, t, tn, toast, Table } from '@strata/ui';
 import { PageHero } from './PageHero';
-import { api, expectRestart } from '../api';
+import { api } from '../api';
 import { usePending } from '../changes/store';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
-import { navigate } from '../router';
 import type { AppInfo } from './Library';
-import { JobButton, appJob, serviceTone, updateApp } from './Library';
-import { running, type Job } from './Install';
-import { updateCore, useUpdates, type UpdatesInfo } from './Updates';
 import { Copy, ExternalLink, Link, Monitor, SlidersHorizontal } from 'lucide-react';
 import { Bento, Tile } from './Bento';
 import { Row, State } from './Rows';
@@ -25,7 +20,7 @@ interface Listening {
   error?: string | null;
 }
 
-interface ServerInfo {
+export interface ServerInfo {
   name: string;
   dnsName: string;
   timezone: string;
@@ -60,14 +55,14 @@ interface HttpsInfo {
   http: number | null;
 }
 
-function useServer() {
+export function useServer() {
   const res = useResource<ServerInfo>('/api/server', ['server', 'apps']);
   const reload = useCallback(async () => void (await res.reload().catch((e) => toast(friendly(e), 'error'))), [res.reload]); // eslint-disable-line react-hooks/exhaustive-deps
   return { info: res.data, setInfo: res.set, reload };
 }
 
 /** L'état du HTTPS : une pastille et son texte. */
-function httpsLine(h: ServerInfo['https']) {
+export function httpsLine(h: ServerInfo['https']) {
   const [tone, text] =
     h.mode === 'off' ? ['', t('HTTP only')] : h.mode === 'proxy' ? ['ok', t('By a relay in front of the Core')] : h.listening.port ? ['ok', t('Port {port}', { port: h.listening.port })] : ['bad', t('Not listening')];
   return (
@@ -75,211 +70,6 @@ function httpsLine(h: ServerInfo['https']) {
       <span className={`st-dot ${tone}`} />
       {text}
     </span>
-  );
-}
-
-/** Les mises à jour qui attendent (Core et plugins), et « tout mettre à jour » : le Core (qui redémarre)
- * une fois les plugins à jour. */
-function useUpdateAll(apps: AppInfo[], jobs: Job[], reload: () => Promise<void>, { info, setInfo }: ReturnType<typeof useUpdates>) {
-  const [coreNext, setCoreNext] = useState(false);
-  const pluginsBusy = jobs.some(running);
-  // À l'ouverture : une recherche si la dernière date de plus de 10 minutes (sans attendre).
-  useEffect(() => {
-    api<UpdatesInfo>('POST', '/api/updates/check?maxAge=600&background=true')
-      .then(setInfo)
-      .catch(() => {});
-  }, [setInfo]);
-  useEffect(() => {
-    if (!coreNext || pluginsBusy || !info) return;
-    setCoreNext(false);
-    void updateCore(info.checked).then((r) => r && setInfo(r));
-  }, [coreNext, pluginsBusy, info, setInfo]);
-  const checks = info?.checked.apps ?? {};
-  const busy = (a: AppInfo) => {
-    const j = appJob(jobs, a);
-    return j && running(j) ? j : null;
-  };
-  const coreJob = info?.job && running(info.job) ? info.job : null;
-  const outdated = apps.filter((a) => checks[a.id]?.newer && !busy(a));
-  const coreNewer = !!info?.checked.core?.newer && !coreJob && !coreNext;
-  const updateAll = async () => {
-    for (const a of outdated) await updateApp(a);
-    await reload();
-    if (coreNewer) setCoreNext(true);
-  };
-  return { n: outdated.length + (coreNewer ? 1 : 0), coreJob, busy, coreNext, updateAll };
-}
-
-/** L'heure sans les secondes : « 14:32 ». */
-const hhmm = (secs: number) => formatTime(secs * 1000).replace(/(\d{1,2}:\d{2}):\d{2}/, '$1');
-
-/** La mise à jour : le Core puis chaque plugin, sa version, ce qui l'attend, son installation. */
-function UpdateTile({ apps, reload, updates: { info, setInfo }, all, span }: { apps: AppInfo[]; reload: () => Promise<void>; updates: ReturnType<typeof useUpdates>; all: ReturnType<typeof useUpdateAll>; span?: number }) {
-  const [asked, setAsked] = useState(false);
-  const c = info?.checked;
-  const checks = c?.apps ?? {};
-  const checking = asked || !!info?.checking;
-  const check = async () => {
-    setAsked(true);
-    try {
-      setInfo(await api<UpdatesInfo>('POST', '/api/updates/check'));
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setAsked(false);
-  };
-  const state = (x?: { latest?: string; newer: boolean; error?: string }) =>
-    !x ? null : x.error ? (
-      <span className="core-maj-fail">
-        <TriangleAlert size={13} />
-        {t('Cannot check')}
-      </span>
-    ) : x.newer && x.latest ? (
-      <span className="core-maj-to st-num">
-        <ArrowRight size={12} className="st-muted" />
-        {x.latest}
-      </span>
-    ) : (
-      <span className="st-muted">{t('Up to date')}</span>
-    );
-  const install = (onClick: () => void, disabled = false) => (
-    <button
-      type="button"
-      className="st-btn small"
-      disabled={disabled}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-    >
-      <Download size={13} />
-      {t('Update')}
-    </button>
-  );
-  const row = (key: string, tone: string | null, logo: ReactNode, name: string, version: string, st: ReactNode, act: ReactNode, to: string) => (
-    <div key={key} className="core-maj-row" role="link" tabIndex={0} onClick={() => navigate(to)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && navigate(to)}>
-      <span className="core-maj-name">
-        <span className={`st-dot ${tone ?? ''}`} />
-        {logo}
-        <span className="core-maj-n">{name}</span>
-      </span>
-      <span className="core-maj-ver st-num st-muted">{version}</span>
-      <span>{st}</span>
-      <span className="core-maj-act">{act}</span>
-    </div>
-  );
-  return (
-    <Tile
-      icon={<CloudDownload size={15} />}
-      title={tc('tile', 'Update')}
-      span={span}
-      className="core-maj"
-      right={
-        <>
-          <span className="st-muted">{checking ? t('Checking…') : c?.at ? t('Checked at {time}', { time: hhmm(c.at) }) : null}</span>
-          <button type="button" className="st-icon-btn ghost" data-tip={t('Check now')} aria-label={t('Check now')} disabled={checking} onClick={() => void check()}>
-            <RefreshCw size={14} className={checking ? 'st-spin' : undefined} />
-          </button>
-          {all.n > 0 && (
-            <button type="button" className="st-btn small primary" onClick={() => void all.updateAll()}>
-              <Download size={13} />
-              {t('Update')}
-            </button>
-          )}
-        </>
-      }
-    >
-      {/* Le Core en haut, seul (même avant la première lecture), puis les plugins par ordre alphabétique. */}
-      {row(
-          'core',
-          'ok',
-          <span className="core-room-logo core-maj-core">
-            <ServerIcon size={13} />
-          </span>,
-          'Core',
-          info?.core.version ?? '—',
-          state(c?.core),
-          all.coreJob ? <JobButton job={all.coreJob} label={t('Updating…')} /> : c?.core?.newer && install(() => void updateCore(c).then((r) => r && setInfo(r)), all.coreNext),
-          '/reglages/mises-a-jour',
-        )}
-      {[...apps].sort((x, y) => plainName(x.name).localeCompare(plainName(y.name)) || x.id.localeCompare(y.id)).map((a) => {
-        const Icon = appIcon(a.icon);
-        const job = all.busy(a);
-        return row(
-          a.id,
-          serviceTone(a),
-          <span className="core-room-logo">
-            <Icon size={18} />
-          </span>,
-          plainName(a.name),
-          a.version,
-          state(checks[a.id]),
-          job ? <JobButton job={job} label={t('Updating…')} /> : checks[a.id]?.newer && install(() => void updateApp(a).then(reload)),
-          `/reglages/applis/${a.id}`,
-        );
-      })}
-    </Tile>
-  );
-}
-
-/** La vue d'ensemble : la mise à jour (Core et plugins) et ce serveur, glissés par `body` parmi ses ressources (une seule page). */
-export function Overview({ apps, jobs, reload, body }: { apps: AppInfo[] | null; jobs: Job[]; reload: () => Promise<void>; body: (cards: ReactElement[]) => ReactNode }) {
-  const { info } = useServer();
-  const updates = useUpdates();
-  const all = useUpdateAll(apps ?? [], jobs, reload, updates);
-  const [restarting, setRestarting] = useState(false);
-  const restart = async () => {
-    const ok = await confirmDialog({
-      title: t('Restart the Core?'),
-      message: t('The cockpit, the settings and the apps started by the Core stop for a few seconds.'),
-      confirm: t('Restart'),
-    });
-    if (!ok) return;
-    setRestarting(true);
-    try {
-      await api('POST', '/api/server/restart');
-      expectRestart('restart');
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-    setRestarting(false);
-  };
-  const hero = (
-    <PageHero
-      icon={<LayoutDashboard size={26} />}
-      title={t('Overview')}
-      actions={
-        <button type="button" className="st-btn" disabled={restarting} onClick={() => void restart()}>
-          <RotateCw size={14} /> {restarting ? t('Restarting…') : t('Restart')}
-        </button>
-      }
-    />
-  );
-  if (!info) return hero;
-  const kv = (k: ReactNode, v: ReactNode, mono = false) => (
-    <div className="core-line">
-      <span>{k}</span>
-      <span className={`st-muted${mono ? ' st-mono' : ''}`}>{v}</span>
-    </div>
-  );
-  return (
-    <>
-      {hero}
-      {body([
-        <UpdateTile key="upd" apps={apps ?? []} reload={reload} updates={updates} all={all} span={2} />,
-        <Tile key="server" icon={<ServerIcon size={15} />} title={t('This server')}>
-          <div className="core-lines">
-            {kv(t('Machine'), info.hostname, true)}
-            {kv(t('DNS name'), info.dnsName, true)}
-            {kv('HTTP', info.http ?? '—', true)}
-            {kv('HTTPS', httpsLine(info.https))}
-            {kv(t('Time zone'), info.timezone)}
-            {kv('Core', info.version, true)}
-            {kv(t('Running for'), formatDuration(info.uptimeSecs))}
-          </div>
-        </Tile>,
-      ])}
-    </>
   );
 }
 

@@ -1,10 +1,11 @@
-// Réglages › Système › Mises à jour : la version du Core, la recherche (à la demande et chaque
-// jour), sa mise à jour (depuis GitHub ou une archive), la clé GitHub générale ; le pilote NVIDIA
-// et le noyau (`/api/updates/system`) ; les plugins et leur mise à jour (même recherche, même
-// `/api/updates`).
+// Réglages › Système › Mises à jour : le Core (sa version, la nouvelle, sa mise à jour) ; le système
+// (les fichiers du système, le pilote NVIDIA et le noyau, `/api/updates/system`) ; les plugins et
+// leur mise à jour (même recherche, même `/api/updates`) ; la recherche (à la demande et chaque
+// jour) et la clé GitHub générale ; l'archive hors ligne ; l'historique.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, CircleArrowUp, CloudDownload, Copy, Cpu, Download, FileArchive, KeyRound, Package, RefreshCw, RotateCw, ScrollText, Upload } from 'lucide-react';
-import { Dropdown, Empty, Field, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast, Table } from '@strata/ui';
+import { ArrowRight, CircleArrowUp, Copy, Cpu, Download, FileArchive, History, KeyRound, Package, RefreshCw, RotateCw, ScrollText, Search, Upload } from 'lucide-react';
+import { Button, Dropdown, Empty, Field, IconButton, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast, Table } from '@strata/ui';
+import { useRevs } from '../resource';
 import { api, expectRestart, upload } from '../api';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
@@ -55,14 +56,6 @@ interface SystemFiles {
 /** Les fichiers du système (services, polkit, /etc) de la version du Core : leur état, le journal,
  *  un nouvel essai ; ou la commande à lancer une fois sur un serveur d'avant ce service. */
 function SystemFilesRow({ files, reload }: { files: SystemFiles; reload: () => Promise<void> }) {
-  const [log, setLog] = useState<string | null>(null);
-  const openLog = async () => {
-    try {
-      setLog((await api<{ text: string }>('GET', '/api/updates/system/log?of=files')).text);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
   const retry = async () => {
     try {
       await api('POST', '/api/updates/system/apply', { action: 'system-files' });
@@ -72,11 +65,6 @@ function SystemFilesRow({ files, reload }: { files: SystemFiles; reload: () => P
     }
   };
   const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => toast(t('Copied')));
-  const logBtn = (
-    <button type="button" className="st-btn small" title={t('Log')} onClick={() => void openLog()}>
-      <ScrollText size={13} />
-    </button>
-  );
   return (
     <>
       <Row label={t('System files')}>
@@ -90,19 +78,13 @@ function SystemFilesRow({ files, reload }: { files: SystemFiles; reload: () => P
               <State tone="bad" title={files.error ? friendly(files.error) : undefined}>
                 {tc('job', 'Failed')}
               </State>
-              {logBtn}
-              <button type="button" className="st-btn small" title={t('Apply again')} onClick={() => void retry()}>
-                <RotateCw size={13} />
-              </button>
+              <LogButton of="files" />
+              <IconButton tip={t('Apply again')} icon={<RotateCw size={13} />} onClick={() => void retry()} />
             </>
           ) : files.state === 'installer' ? (
             <>
               <State tone="warn">{t('Installer to run again')}</State>
-              {files.command && (
-                <button type="button" className="st-btn small" title={t('Copy')} onClick={() => copy(files.command ?? '')}>
-                  <Copy size={13} />
-                </button>
-              )}
+              {files.command && <IconButton tip={t('Copy')} icon={<Copy size={13} />} onClick={() => copy(files.command ?? '')} />}
             </>
           ) : files.restartCore ? (
             <State tone="warn">{t('Restart needed')}</State>
@@ -112,11 +94,6 @@ function SystemFilesRow({ files, reload }: { files: SystemFiles; reload: () => P
         </span>
       </Row>
       {files.state === 'installer' && files.command && <pre className="core-pre">{files.command}</pre>}
-      {log !== null && (
-        <Modal title={t('Log')} icon={<ScrollText size={16} />} onClose={() => setLog(null)}>
-          <pre className="core-log" style={{ margin: 0 }}>{log}</pre>
-        </Modal>
-      )}
     </>
   );
 }
@@ -213,6 +190,32 @@ export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo
 }
 
 /** La page Mises à jour : le Core, l'accès GitHub, l'archive hors ligne, et les plugins. */
+/** Une version, et la suivante quand il y en a une. */
+function Vers({ from, to, big }: { from: string; to?: string | null; big?: boolean }) {
+  return (
+    <span className="core-sys-vers">
+      <span className={`core-sys-ver${big ? ' big' : ''}`}>{from}</span>
+      {to && (
+        <>
+          <ArrowRight size={big ? 14 : 13} />
+          <span className={`core-sys-ver next${big ? ' big' : ''}`}>{to}</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/** Une action de l'historique (le journal des actions). */
+interface Action {
+  at: number;
+  name: string;
+  action: string;
+  object: string;
+}
+
+/** La page Mises à jour : le Core, le système, les plugins, la recherche, l'archive hors ligne,
+ *  l'historique. Les mises à jour partent aussitôt ; « Chercher chaque jour » et le créneau
+ *  automatique attendent l'« Enregistrer » du Core. */
 export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppInfo[] | null; jobs?: Job[]; reloadApps?: () => Promise<void>; onCount: (n: number) => void }) {
   const { info, setInfo, reload } = useUpdates();
   // Le compteur du menu suit chaque recherche.
@@ -222,13 +225,19 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
   const [restarting, setRestarting] = useState(false);
   const [sent, setSent] = useState<number | null>(null);
   const [keying, setKeying] = useState(false);
-  // « Tout mettre à jour » : le Core (qui redémarre) une fois les plugins à jour.
-  const [coreNext, setCoreNext] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const done = info?.job?.step === 'done';
-  const pluginsBusy = jobs.some(running);
   const dailyBase = useMemo(() => (info ? { daily: info.daily } : null), [info?.daily]); // eslint-disable-line react-hooks/exhaustive-deps
   const daily = usePending<{ daily: boolean }>('updates.daily', '', dailyBase);
+  const sys = useSystem();
+  // L'historique : les mises à jour notées au journal des actions.
+  const revs = useRevs(['updates', 'apps']);
+  const [hist, setHist] = useJsonState<Action[] | null>(null);
+  useEffect(() => {
+    api<{ entries: Action[] }>('GET', '/api/health/actions?q=updated&limit=200')
+      .then((r) => setHist(r.entries.filter((e) => e.action === 'Updated the Core' || e.action === 'Updated')))
+      .catch(() => setHist([]));
+  }, [revs, setHist]);
   // À l'ouverture : une recherche si la dernière date de plus de 10 minutes (sans attendre).
   useEffect(() => {
     api<UpdatesInfo>('POST', '/api/updates/check?maxAge=600&background=true')
@@ -243,20 +252,15 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
       expectRestart('update');
     }
   }, [done, restarting]);
-  useEffect(() => {
-    if (!coreNext || pluginsBusy || !info) return;
-    setCoreNext(false);
-    void updateCore(info.checked).then((r) => r && setInfo(r));
-  }, [coreNext, pluginsBusy, info, setInfo]);
 
-  const hero = (actions?: ReactNode) => <PageHero icon={<CloudDownload size={26} />} title={t('Updates')} actions={actions} />;
+  const hero = (sub?: ReactNode, actions?: ReactNode) => <PageHero title={t('Updates')} sub={sub} actions={actions} />;
   if (!info) return hero();
   const c = info.checked;
   const checking = asked || !!info.checking;
 
   const check = async () => {
     setAsked(true);
-    // Le pilote NVIDIA et le noyau : relus (la carte Système suit d'elle-même).
+    // Le pilote NVIDIA et le noyau : relus (le bloc Système suit de lui-même).
     void api('POST', '/api/updates/system/check').catch(() => {});
     try {
       setInfo(await api<UpdatesInfo>('POST', '/api/updates/check'));
@@ -296,20 +300,6 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
   const newer = !!c.core?.newer;
   const blocked = newer ? (c.core?.blocked ?? []) : [];
 
-  // L'état du Core, en direct.
-  const tone = coreBusy ? undefined : newer ? 'accent' : c.core?.error ? 'bad' : c.core ? 'ok' : undefined;
-  const state = coreBusy
-    ? t('Updating…')
-    : newer
-      ? t('{v} available', { v: c.core?.latest ?? '' })
-      : c.core?.error
-        ? t('Cannot check')
-        : c.core
-          ? t('Up to date')
-          : checking
-            ? t('Looking for updates…')
-            : t('Not checked yet');
-
   // Les plugins : leur version, la nouvelle, leur mise à jour.
   const list = apps ?? [];
   const checks = c.apps ?? {};
@@ -318,73 +308,170 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
     return j && running(j) ? j : null;
   };
   const outdated = list.filter((a) => checks[a.id]?.newer);
-  const n = outdated.length + (newer ? 1 : 0);
   const updateAll = async () => {
     for (const a of outdated) if (!busy(a)) await updateApp(a);
     await reloadApps?.();
-    if (newer) setCoreNext(true);
   };
+  const updateOne = (a: AppInfo) => void updateApp(a).then(() => reloadApps?.());
+  const iconOf = (name: string) => list.find((a) => plainName(a.name) === plainName(name))?.icon;
+
+  const ago = c.at ? <Ago at={c.at} /> : null;
+  // L'historique : le Core, les plugins (journal des actions), le système (sa dernière opération).
+  const last = sys?.last?.action && sys.last.action !== 'refresh' ? sys.last : null;
+  const lines: { at: number; what: string; icon?: ReactNode; who?: string; state?: ReactNode }[] = [
+    ...(hist ?? []).map((h) => {
+      const core = h.action === 'Updated the Core';
+      const I = core ? null : appIcon(iconOf(h.object) ?? '');
+      return { at: h.at, what: core ? 'Strata Core' : plainName(h.object), icon: I ? <I size={18} /> : <CircleArrowUp size={15} />, who: h.name };
+    }),
+    ...(last
+      ? [
+          {
+            at: last.start * 1000,
+            what: last.action === 'reboot' ? tc('sys', 'Restart') : t('System'),
+            icon: <Cpu size={15} />,
+            state: last.end ? <State tone={last.ok ? 'ok' : 'bad'} title={last.error ? friendly(last.error) : last.packages.join('\n') || undefined}>{last.ok ? t('Succeeded') : t('Failed')}</State> : <State>{t('Updating…')}</State>,
+          },
+        ]
+      : []),
+  ].sort((a, b) => b.at - a.at);
 
   return (
     <>
       {hero(
-        <>
-          <button type="button" className="st-btn" disabled={checking} onClick={() => void check()}>
-            <RefreshCw size={14} className={checking ? 'st-spin' : undefined} /> {checking ? t('Checking…') : t('Check now')}
-          </button>
-          {newer && !coreBusy && (
-            <button type="button" className="st-btn primary" onClick={() => void updateCoreNow()}>
-              <Download size={14} /> {t('Update')}
-            </button>
-          )}
-        </>,
+        ago && <span className="st-muted">{ago}</span>,
+        <Button icon={<RefreshCw size={14} className={checking ? 'st-spin' : undefined} />} disabled={checking} onClick={() => void check()}>
+          {checking ? t('Checking…') : t('Check now')}
+        </Button>,
       )}
       {restarting && <div className="core-job">{t('The Core is restarting; this page reloads by itself.')}</div>}
       <Bento>
-        <Tile icon={<CircleArrowUp size={15} />} title="Strata Core" span={2}>
-          <span className="core-sys-vers">
-            <span className="core-sys-ver big">{info.core.version}</span>
-            {newer && (
-              <>
-                <ArrowRight size={14} />
-                <span className="core-sys-ver big next">{c.core?.latest}</span>
-              </>
+        <Tile icon={<CircleArrowUp size={15} />} title="Strata Core" span={2} className="rf-core">
+          <div className="rf-core-top">
+            <Vers big from={info.core.version} to={newer ? c.core?.latest : null} />
+            <span className="st-spacer" />
+            {coreBusy ? (
+              <State>
+                <RefreshCw size={12} className="st-spin" /> {t('Updating…')}
+              </State>
+            ) : newer ? (
+              <Button variant="primary" icon={<Download size={14} />} onClick={() => void updateCoreNow()}>
+                {t('Update')}
+              </Button>
+            ) : c.core?.error ? (
+              <State tone="bad" title={friendly(c.core.error)}>
+                {t('Cannot check')}
+              </State>
+            ) : c.core ? (
+              <State tone="ok">{t('Up to date')}</State>
+            ) : (
+              <State>{checking ? t('Looking for updates…') : t('Not checked yet')}</State>
             )}
-          </span>
-          <div className="core-sys-rows">
-            <Row label={t('State')} title={c.core?.error ? friendly(c.core.error) : undefined}>
-              <State tone={tone}>{state}</State>
-            </Row>
-            <Row label={t('Last check')}>{c.at ? <Ago at={c.at} /> : '—'}</Row>
-            {info.systemFiles && <SystemFilesRow files={info.systemFiles} reload={reload} />}
-            {blocked.length > 0 && (
+          </div>
+          {coreJob && (running(coreJob) || coreJob.step === 'failed') && <JobLine job={coreJob} name="Core" />}
+          {blocked.length > 0 && (
+            <div className="core-sys-rows">
               <Row label={t('Blocking')} title={blocked.map((b) => t('{app} {version} accepts only the Core {range}', { app: plainName(b.name), version: b.version, range: b.needs })).join('\n')}>
                 <State tone="warn">{blocked.map((b) => `${plainName(b.name)} ${b.version} · Core ${b.needs}`).join(' · ')}</State>
               </Row>
-            )}
+            </div>
+          )}
+        </Tile>
+        <SystemTile sys={sys} files={info.systemFiles ?? null} reload={reload} />
+        <Tile
+          icon={<Package size={15} />}
+          title={t('Plugins')}
+          span={4}
+          flush
+          right={
+            outdated.length > 1 && (
+              <Button size="sm" className="core-sys-hb" disabled={outdated.every((a) => busy(a))} onClick={() => void updateAll()}>
+                {t('Update all ({n})', { n: outdated.length })}
+              </Button>
+            )
+          }
+        >
+          {list.length === 0 ? (
+            <Empty text={t('No app installed')} />
+          ) : (
+            <Table className="rf-plugins">
+              <thead>
+                <tr>
+                  <th>{t('Plugin')}</th>
+                  <th>{t('Version')}</th>
+                  <th className="rf-hide-m">{t('State')}</th>
+                  <th className="act" />
+                </tr>
+              </thead>
+              <tbody>
+                {list.map((a) => {
+                  const x = checks[a.id];
+                  const job = busy(a);
+                  const Icon = appIcon(a.icon);
+                  return (
+                    <tr key={a.id}>
+                      <td>
+                        <span className="core-sys-name rf-prog">
+                          <span className="rf-logo">
+                            <Icon size={18} />
+                          </span>
+                          {plainName(a.name)}
+                        </span>
+                      </td>
+                      <td>
+                        <Vers from={a.version} to={x?.newer ? x.latest : null} />
+                      </td>
+                      <td className="rf-hide-m">
+                        {job ? (
+                          <State>{t('Updating…')}</State>
+                        ) : x?.newer ? (
+                          <State tone="ok">{t('Available')}</State>
+                        ) : x?.error ? (
+                          <State tone="bad" title={friendly(x.error)}>
+                            {t('Cannot check')}
+                          </State>
+                        ) : x ? (
+                          <State>{t('Up to date')}</State>
+                        ) : (
+                          <State>{t('Not checked yet')}</State>
+                        )}
+                      </td>
+                      <td className="act">
+                        {job ? (
+                          <JobButton job={job} label={t('Updating…')} />
+                        ) : (
+                          x?.newer && (
+                            <>
+                              <Button size="sm" className="rf-hide-m" onClick={() => updateOne(a)}>
+                                {t('Update')}
+                              </Button>
+                              <IconButton tip={t('Update')} className="rf-show-m" icon={<Download size={14} />} onClick={() => updateOne(a)} />
+                            </>
+                          )
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+        </Tile>
+        <Tile icon={<Search size={15} />} title={tc('updates', 'Search')} span={2}>
+          <div className="core-sys-rows">
+            <Row label={t('Last check')}>{ago ?? '—'}</Row>
             <Row label={t('Check every day')} changed={daily.mark('daily').changed}>
-              <Switch
-                checked={daily.view?.daily ?? info.daily}
-                onChange={(v) => daily.set({ daily: v })}
-                title={t('Updates are never installed by themselves')}
-              />
+              <Switch checked={daily.view?.daily ?? info.daily} onChange={(v) => daily.set({ daily: v })} title={t('Updates are never installed by themselves')} />
+            </Row>
+            <Row label="GitHub" title={info.core.repo}>
+              {info.core.key ? <State tone="ok">{t('Key saved')}</State> : <State>{t('No key')}</State>}
+              <Button size="sm" variant="ghost" onClick={() => setKeying(true)}>
+                {info.core.key ? t('Replace') : t('Add')}
+              </Button>
             </Row>
           </div>
-          {coreJob && (running(coreJob) || coreJob.step === 'failed') && <JobLine job={coreJob} name="Core" />}
         </Tile>
-        <Tile icon={<KeyRound size={15} />} title={t('GitHub access')} span={1}>
-          <div>
-            <div className="st-field-label">{t('General GitHub key')}</div>
-            <div className="st-mono st-muted core-sys-repo">{info.core.repo}</div>
-          </div>
-          {info.core.key ? <State tone="ok">{t('Key saved')}</State> : <State>{t('No key')}</State>}
-          <div className="core-sys-foot">
-            <button type="button" className="st-btn small" onClick={() => setKeying(true)}>
-              {info.core.key ? t('Replace') : t('Add')}
-            </button>
-          </div>
-        </Tile>
-        <Tile icon={<FileArchive size={15} />} title={t('Offline update')} span={1}>
+        <Tile icon={<FileArchive size={15} />} title={t('Offline update')} span={2}>
           <input ref={picker} type="file" accept=".gz,.tgz,application/gzip" hidden onChange={(e) => e.target.files?.[0] && void sendArchive(e.target.files[0])} />
           <button type="button" className="core-sys-drop" title={info.core.exe} disabled={sent !== null || restarting} onClick={() => picker.current?.click()}>
             <Upload size={18} />
@@ -397,89 +484,37 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
             </div>
           )}
         </Tile>
-        <SystemTile />
-        <Tile
-          icon={<Package size={15} />}
-          title={t('Plugins')}
-          span={4}
-          right={
-            n > 1 && (
-              <button type="button" className="st-btn small core-sys-hb" disabled={coreNext || coreBusy} onClick={() => void updateAll()}>
-                {t('Update all ({n})', { n })}
-              </button>
-            )
-          }
-        >
-          {list.length === 0 ? (
-            <Empty text={t('No app installed')} />
-          ) : (
-            <div className="core-sys-scroll">
-              <Table className="core-sys-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 260 }}>{t('Plugin')}</th>
-                    <th>{t('Version')}</th>
-                    <th>{t('State')}</th>
-                    <th className="fit" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.map((a) => {
-                    const x = checks[a.id];
-                    const job = busy(a);
-                    const Icon = appIcon(a.icon);
-                    return (
-                      <tr key={a.id}>
-                        <td>
-                          <span className="core-sys-name">
-                            <Icon size={18} />
-                            {plainName(a.name)}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="core-sys-vers">
-                            <span className="core-sys-ver">{a.version}</span>
-                            {x?.newer && x.latest && (
-                              <>
-                                <ArrowRight size={13} />
-                                <span className="core-sys-ver next">{x.latest}</span>
-                              </>
-                            )}
-                          </span>
-                        </td>
-                        <td>
-                          {job ? (
-                            <State>{t('Updating…')}</State>
-                          ) : x?.newer ? (
-                            <State tone="accent">{t('Available')}</State>
-                          ) : x?.error ? (
-                            <State tone="bad" title={friendly(x.error)}>
-                              {t('Cannot check')}
-                            </State>
-                          ) : x ? (
-                            <State tone="ok">{t('Up to date')}</State>
-                          ) : (
-                            <State>{t('Not checked yet')}</State>
-                          )}
-                        </td>
-                        <td className="r">
-                          {job ? (
-                            <JobButton job={job} label={t('Updating…')} />
-                          ) : (
-                            x?.newer && (
-                              <button type="button" className="st-btn small" onClick={() => void updateApp(a).then(() => reloadApps?.())}>
-                                {t('Update')}
-                              </button>
-                            )
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </Table>
-            </div>
-          )}
+        <Tile icon={<History size={15} />} title={t('History')} span={4} flush>
+          <Table className="rf-hist">
+            <tbody>
+              {lines.slice(0, 10).map((h, i) => (
+                <tr key={`${h.at}-${i}`}>
+                  <td className="rf-when rf-hide-m">{formatDateTime(h.at)}</td>
+                  <td>
+                    <span className="core-sys-name rf-prog">
+                      <span className="rf-logo">{h.icon}</span>
+                      <span className="rf-hist-n">
+                        {h.what}
+                        <small className="rf-show-m rf-when">{formatDateTime(h.at)}</small>
+                      </span>
+                    </span>
+                  </td>
+                  <td className="rf-hide-m st-muted">{h.who ?? ''}</td>
+                  <td className="act">
+                    <span className="core-sys-vers">
+                      {h.state}
+                      {!h.who && sys && <LogButton of="" />}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {!lines.length && (
+                <tr>
+                  <td className="st-muted">—</td>
+                </tr>
+              )}
+            </tbody>
+          </Table>
         </Tile>
       </Bento>
       {keying && (
@@ -491,6 +526,28 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
           onClose={() => setKeying(false)}
           onSave={saveKey}
         />
+      )}
+    </>
+  );
+}
+
+/** Le journal d'une opération du système (`of` : `files`, les fichiers du système ; '' : la dernière). */
+function LogButton({ of }: { of: string }) {
+  const [log, setLog] = useState<string | null>(null);
+  const open = async () => {
+    try {
+      setLog((await api<{ text: string }>('GET', `/api/updates/system/log${of ? `?of=${of}` : ''}`)).text);
+    } catch (e) {
+      toast(friendly(e), 'error');
+    }
+  };
+  return (
+    <>
+      <IconButton tip={t('Log')} icon={<ScrollText size={13} />} onClick={() => void open()} />
+      {log !== null && (
+        <Modal title={t('Log')} icon={<ScrollText size={16} />} onClose={() => setLog(null)}>
+          <pre className="core-log" style={{ margin: 0 }}>{log}</pre>
+        </Modal>
       )}
     </>
   );
@@ -528,31 +585,43 @@ interface SysInfo {
   onAir: number;
 }
 
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, '0')}:00` }));
-/** La version d'un paquet sans sa révision Ubuntu (« 580.105.08-0ubuntu0.24.04.1 » → « 580.105.08 »). */
-const upstream = (v: string) => v.split('-')[0];
-/** Le créneau automatique, en une ligne (sa valeur d'avant, sous la ligne changée). */
-const slotText = (s: SysInfo['schedule']) => (s.auto ? [...[...s.days].sort().map((i) => tc('day', DAYS[i - 1])), HOURS[s.hour]?.label ?? ''].join(' ') : t('Off'));
-
-/** Le pilote NVIDIA (s'il y a une carte) et le noyau : ce qui attend, la mise à jour avec le
- *  redémarrage, le créneau automatique, la dernière opération. */
-function SystemTile() {
+/** Le pilote NVIDIA et le noyau (`/api/updates/system`), relus. */
+function useSystem() {
   const [info, setInfo] = useJsonState<SysInfo | null>(null);
-  const [asked, setAsked] = useState(false);
-  const [log, setLog] = useState<string | null>(null);
   useRepeat('system', info?.running ? 2000 : 10000, (alive) =>
     api<SysInfo>('GET', '/api/updates/system')
       .then((r) => alive() && setInfo(r))
       .catch(() => {}),
   );
+  return info;
+}
+
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: `${String(h).padStart(2, '0')}:00` }));
+/** La version d'un paquet sans sa révision Ubuntu (« 580.105.08-0ubuntu0.24.04.1 » → « 580.105.08 »). */
+const upstream = (v: string) => v.split('-')[0];
+/** La version du noyau d'un paquet (« 6.8.0-51.52 » → « 6.8.0-51 »). */
+const kernelOf = (v: string) => /^\d+\.\d+\.\d+-\d+/.exec(v)?.[0] ?? upstream(v);
+/** Le créneau automatique, en une ligne (sa valeur d'avant, sous la ligne changée). */
+const slotText = (s: SysInfo['schedule']) => (s.auto ? [...[...s.days].sort().map((i) => tc('day', DAYS[i - 1])), HOURS[s.hour]?.label ?? ''].join(' ') : t('Off'));
+
+/** Le système : les fichiers du système de cette version, le pilote NVIDIA (s'il y a une carte) et
+ *  le noyau (leur prochaine version), la mise à jour avec le redémarrage, le créneau automatique. */
+function SystemTile({ sys: info, files, reload }: { sys: SysInfo | null; files: SystemFiles | null; reload: () => Promise<void> }) {
+  const [asked, setAsked] = useState(false);
   // Le serveur redémarre : la page suit.
   const rebooting = asked && !!info && !info.running && !!info.last?.rebooting;
   useEffect(() => {
     if (rebooting) expectRestart('restart');
   }, [rebooting]);
   const d = usePending<SysInfo['schedule']>('updates.schedule', '', info?.schedule ?? null);
-  if (!info) return null;
+  const filesRow = files && <SystemFilesRow files={files} reload={reload} />;
+  if (!info)
+    return (
+      <Tile icon={<Cpu size={15} />} title={t('System')} span={2}>
+        {filesRow && <div className="core-sys-rows">{filesRow}</div>}
+      </Tile>
+    );
   const st = info.status;
   const of = (k: SysPkg['kind']) => st.packages.filter((p) => p.kind === k);
   const list = (ps: SysPkg[]) => ps.map((p) => `${p.name} ${p.from} → ${p.to}${p.held ? ` (${t('held')})` : ''}`).join('\n');
@@ -566,7 +635,7 @@ function SystemTile() {
     });
     if (!ok) return;
     try {
-      setInfo(await api<SysInfo>('POST', '/api/updates/system/apply', { action, force: info.onAir > 0 }));
+      await api<SysInfo>('POST', '/api/updates/system/apply', { action, force: info.onAir > 0 });
       setAsked(true);
     } catch (e) {
       toast(friendly(e), 'error');
@@ -574,47 +643,31 @@ function SystemTile() {
   };
   // Le créneau automatique attend l'enregistrement (en haut).
   const save = (schedule: SysInfo['schedule']) => d.set({ ...schedule, days: [...schedule.days].sort((a, b) => a - b) });
-  const openLog = async () => {
-    try {
-      setLog((await api<{ text: string }>('GET', '/api/updates/system/log')).text);
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
 
   const reboot = (r: Reason[]) => st.reboot.some((x) => r.includes(x));
-  const state = (ps: SysPkg[], needs: boolean) =>
+  // Ce qui n'est pas dit par les versions : une erreur, un redémarrage qui attend.
+  const note = (ps: SysPkg[], needs: boolean) =>
     st.error ? (
       <State tone="bad" title={friendly(st.error)}>
         {t('Cannot check')}
       </State>
     ) : needs ? (
       <State tone="warn">{t('Restart needed')}</State>
-    ) : ps.length > 0 ? (
-      <State tone="accent" title={list(ps)}>
-        {t('Update available')}
-      </State>
-    ) : (
-      <State tone="ok">{t('Up to date')}</State>
-    );
-  const next = (ps: SysPkg[], main: (p: SysPkg) => boolean) => {
+    ) : ps.some((p) => p.held) ? (
+      <State title={list(ps)}>{t('held')}</State>
+    ) : null;
+  const next = (ps: SysPkg[], main: (p: SysPkg) => boolean, v = upstream) => {
     const p = ps.find(main) ?? ps[0];
-    return p ? upstream(p.to) : null;
+    return p ? v(p.to) : null;
   };
-  const rows: { name: string; now: string; next: string | null; state: ReactNode }[] = [];
+  const rows: { name: string; now: string; next: string | null; note: ReactNode; title?: string }[] = [];
   if (st.gpu) {
     const ps = of('nvidia');
-    rows.push({
-      name: t('NVIDIA driver'),
-      now: st.module ?? st.library ?? '—',
-      next: next(ps, (p) => p.name.startsWith('nvidia-driver-')),
-      state: state(ps, info.mismatch || reboot(['mismatch', 'nvidia'])),
-    });
+    rows.push({ name: t('NVIDIA driver'), now: st.module ?? st.library ?? '—', next: next(ps, (p) => p.name.startsWith('nvidia-driver-')), note: note(ps, info.mismatch || reboot(['mismatch', 'nvidia'])), title: list(ps) || undefined });
   }
   const ks = of('kernel');
-  rows.push({ name: t('Kernel'), now: st.kernel || '—', next: next(ks, (p) => p.name === 'linux-image-generic' || p.name === 'linux-generic'), state: state(ks, reboot(['kernel', 'system'])) });
+  rows.push({ name: t('Kernel'), now: st.kernel || '—', next: next(ks, (p) => p.name === 'linux-image-generic' || p.name === 'linux-generic', kernelOf), note: note(ks, reboot(['kernel', 'system'])), title: list(ks) || undefined });
 
-  const last = info.last?.action && info.last.action !== 'refresh' ? info.last : null;
   const s = d.view ?? info.schedule;
   const action = info.running ? (
     <State title={info.progress ?? undefined}>
@@ -627,84 +680,48 @@ function SystemTile() {
       </State>
     ) : null
   ) : st.packages.length > 0 ? (
-    <button type="button" className="st-btn small primary core-sys-hb" onClick={() => void apply('upgrade')}>
-      <Download size={13} /> {t('Update and restart')}
-    </button>
+    <Button size="sm" className="core-sys-hb" icon={<Download size={13} />} onClick={() => void apply('upgrade')}>
+      {t('Update and restart')}
+    </Button>
   ) : st.reboot.length > 0 ? (
-    <button type="button" className="st-btn small core-sys-hb" onClick={() => void apply('reboot')}>
-      <RotateCw size={13} /> {tc('sys', 'Restart')}
-    </button>
+    <Button size="sm" className="core-sys-hb" icon={<RotateCw size={13} />} onClick={() => void apply('reboot')}>
+      {tc('sys', 'Restart')}
+    </Button>
   ) : null;
 
   return (
-    <Tile icon={<Cpu size={15} />} title={t('System')} span={4} right={action}>
-      <div className="core-sys-scroll">
-        <Table className="core-sys-table">
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.name}>
-                <td style={{ width: 260 }}>{r.name}</td>
-                <td>
-                  <span className="core-sys-vers">
-                    <span className="core-sys-ver">{r.now}</span>
-                    {r.next && (
-                      <>
-                        <ArrowRight size={13} />
-                        <span className="core-sys-ver next">{r.next}</span>
-                      </>
-                    )}
-                  </span>
-                </td>
-                <td>{r.state}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </div>
+    <Tile icon={<Cpu size={15} />} title={t('System')} span={2} right={action}>
       <div className="core-sys-rows">
-        <Row label={t('Automatic slot')} changed={d.dirty && info?.schedule ? { old: slotText(info.schedule), revert: d.discard } : undefined}>
+        {filesRow}
+        {rows.map((r) => (
+          <Row key={r.name} label={r.name} title={r.title}>
+            <span className="core-sys-vers">
+              {r.note}
+              <Vers from={r.now} to={r.next} />
+            </span>
+          </Row>
+        ))}
+        <Row label={t('Automatic slot')} changed={d.dirty && info.schedule ? { old: slotText(info.schedule), revert: d.discard } : undefined}>
           <span className="core-sys-vers">
             {s.auto && (
               <>
                 <div className="st-segmented" role="group">
-                  {DAYS.map((d, i) => {
+                  {DAYS.map((x, i) => {
                     const on = s.days.includes(i + 1);
                     return (
-                      <button
-                        key={d}
-                        type="button"
-                        aria-pressed={on}
-                        className={on ? 'on' : ''}
-                        onClick={() => void save({ ...s, days: on ? s.days.filter((x) => x !== i + 1) : [...s.days, i + 1] })}
-                      >
-                        {tc('day', d)}
+                      <button key={x} type="button" aria-pressed={on} className={on ? 'on' : ''} onClick={() => save({ ...s, days: on ? s.days.filter((y) => y !== i + 1) : [...s.days, i + 1] })}>
+                        {tc('day', x)}
                       </button>
                     );
                   })}
                 </div>
-                <Dropdown value={String(s.hour)} options={HOURS} onChange={(h) => void save({ ...s, hour: Number(h) })} />
+                <Dropdown value={String(s.hour)} options={HOURS} onChange={(h) => save({ ...s, hour: Number(h) })} />
               </>
             )}
-            <Switch checked={s.auto} disabled={!info.available} onChange={(auto) => void save({ ...s, auto })} />
+            <Switch checked={s.auto} disabled={!info.available} onChange={(auto) => save({ ...s, auto })} />
           </span>
         </Row>
-        {last && (
-          <Row label={t('Last operation')} title={last.error ? friendly(last.error) : last.packages.join('\n') || undefined}>
-            <span className="core-sys-vers">
-              {formatDateTime(last.start * 1000)}
-              {last.end ? <State tone={last.ok ? 'ok' : 'bad'}>{last.ok ? t('Succeeded') : t('Failed')}</State> : null}
-              <button type="button" className="st-btn small" title={t('Log')} onClick={() => void openLog()}>
-                <ScrollText size={13} />
-              </button>
-            </span>
-          </Row>
-        )}
       </div>
-      {log !== null && (
-        <Modal title={t('Log')} icon={<ScrollText size={16} />} onClose={() => setLog(null)}>
-          <pre className="core-log" style={{ margin: 0 }}>{log}</pre>
-        </Modal>
-      )}
     </Tile>
   );
 }

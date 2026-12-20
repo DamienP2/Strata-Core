@@ -16,7 +16,7 @@ import { appIcon, plainName } from '../icons';
 import { Directory } from './Directory';
 import { Groups } from './Groups';
 import { Users } from './Users';
-import { Addresses, Https, Overview } from './Server';
+import { Addresses, Https } from './Server';
 import { Updates, updateCount, type UpdatesInfo } from './Updates';
 import { Backups } from './Backups';
 import { StoragePage } from './Disks';
@@ -35,8 +35,8 @@ const FlowListPage = lazy(() => import('./FlowList').then((m) => ({ default: m.F
 const GpuPage = lazy(() => import('./hardware/Gpu').then((m) => ({ default: m.GpuPage })));
 const AiPage = lazy(() => import('./Ai').then((m) => ({ default: m.AiPage })));
 const TestsPage = lazy(() => import('./Tests').then((m) => ({ default: m.TestsPage })));
-// La santé (et ses courbes) aussi.
-const ResourcesPage = lazy(() => import('./health/Resources').then((m) => ({ default: m.ResourcesPage })));
+// La vue d'ensemble et la santé (et leurs courbes) aussi.
+const OverviewPage = lazy(() => import('./health/Overview').then((m) => ({ default: m.OverviewPage })));
 const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: m.AlertsPage })));
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
@@ -186,7 +186,7 @@ export function Settings({ path }: { path: string }) {
   // Une ancienne adresse : la page qui y répond maintenant.
   let redirect: string | null = redirectOf(path, location.hash);
   if (redirect) page = null;
-  else if (path === 'serveur') page = <Overview apps={apps} jobs={jobs} reload={reload} body={(cards) => <ResourcesPage middle={cards} />} />;
+  else if (path === 'serveur') page = <OverviewPage apps={apps} />;
   else if (path === 'adresses') page = <Addresses />;
   else if (path === 'https') page = <Https />;
   else if (path === 'serveurs') page = <Servers />;

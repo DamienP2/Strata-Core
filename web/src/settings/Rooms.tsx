@@ -1,17 +1,16 @@
-// Production › Régies : une régie par onglet (renommer et supprimer dans l'en-tête, « + » pour en
-// créer). Dans une régie, une bande par plugin : son logo et le nombre de ses canaux dans la régie,
-// ses canaux en vignettes (cochée : dans cette régie ; prise par une autre : grisée, avec son nom) ;
-// dessous, les postes de la régie, une colonne par plugin (un accès chacun). Retirer le dernier
-// accès d'un poste ne le sort pas de la régie. Les sorties n'y sont pas : chacune suit le canal du
-// plugin qui l'a prise (un player amène sa sortie).
+// Production › Régies : une régie par onglet en haut, « Nouvelle régie » à droite. Dans une régie :
+// le bloc « Régie » (son nom, ses chiffres, la supprimer) ; une carte par plugin, ses canaux à cocher
+// (pris par une autre régie : grisé, avec son nom) ; les postes de la régie, une colonne par plugin
+// (son logo ; un accès chacun). Retirer le dernier accès d'un poste ne le sort pas de la régie. Les
+// sorties n'y sont pas : chacune suit le canal du plugin qui l'a prise (un player amène sa sortie).
 //
 // Rien n'est écrit tout de suite : chaque changement attend l'« Enregistrer » du Core (le réglage
 // `rooms`, changes/kinds.ts ; lecture et écriture : rooms.ts). Seuls les postes déclarés, renommés
 // ou supprimés le sont aussitôt (le serveur donne leur id). Les changements faits ailleurs arrivent
 // par les révisions (`rooms`, `apps`, `servers`, `mos`).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Circle, Clapperboard, Laptop, Layers, Play, Plus, Radio, Trash2, X } from 'lucide-react';
-import { ChangeTag, Empty, Modal, Was, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry, Table, Button, IconButton } from '@strata/ui';
+import { Circle, Clapperboard, Laptop, Layers, Play, Plus, Radio, Trash2, X } from 'lucide-react';
+import { Button, ChangeTag, Checkbox, Empty, Field, IconButton, Table, Tag, confirmDialog, openContextMenu, promptDialog, t, tn, toast, type MenuEntry } from '@strata/ui';
 import { useRevs } from '../resource';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -21,23 +20,16 @@ import { PageHero } from './PageHero';
 import { accessOf, docOf, itemLabel, readAll, sourcesOf, tagOf, type Cat, type Item, type RoomDoc, type RoomsDoc, type Snap, type Station } from './rooms';
 
 /** Le logo d'un plugin (gris : arrêté). */
-function Logo({ icon, size = 18, off, big }: { icon?: string; size?: number; off?: boolean; big?: boolean }) {
+function Logo({ icon, size = 20, off }: { icon?: string; size?: number; off?: boolean }) {
   const Icon = appIcon(icon ?? '');
   return (
-    <span className={`core-room-logo${big ? ' big' : ''}${off ? ' off' : ''}`}>
+    <span className={`rf-logo${off ? ' off' : ''}`} style={{ width: size, height: size }}>
       <Icon size={size} />
     </span>
   );
 }
 
 const CAT_ICON: Record<Cat, typeof Play> = { play: Play, rec: Circle, gfx: Layers, str: Radio, out: Play };
-
-/** La régie en cours de création. */
-interface Draft {
-  name: string;
-  items: string[];
-  seats: string[];
-}
 
 /** La régie qui a ce canal. */
 const ownerOf = (d: RoomsDoc | null, k: string) => d?.rooms.find((r) => r.items.some((i) => i.id === k)) ?? null;
@@ -47,7 +39,6 @@ export function RoomsPage() {
   const [snap, setSnap] = useState<Snap | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [creating, setCreating] = useState<Draft | null>(null);
   const cancelRename = useRef(false);
   const lastName = useRef<string | null>(null);
   const alive = useRef(true);
@@ -76,7 +67,7 @@ export function RoomsPage() {
   const server = base?.doc ?? null;
   const p = usePending<RoomsDoc>('rooms', '', server);
   const view = p.view;
-  if (!snap || !base || !view) return <PageHero icon={<Clapperboard size={26} />} title={t('Control rooms')} />;
+  if (!snap || !base || !view) return <PageHero title={t('Control rooms')} />;
 
   const g = base.ctx.g;
   const sources = sourcesOf(snap);
@@ -101,11 +92,6 @@ export function RoomsPage() {
   // Ce qui a changé (une marque discrète).
   const changedItem = (k: string) => ownerOf(server, k)?.id !== ownerOf(view, k)?.id;
   const serverRoom = (id: string) => server?.rooms.find((r) => r.id === id);
-  const changedAcc = (room: string, st: string, app: string) => {
-    const a = seatOf(serverRoom(room), st);
-    const b = seatOf(list.find((r) => r.id === room), st);
-    return !!a && !!b && a.apps.some((x) => x.id === app) !== b.apps.some((x) => x.id === app);
-  };
   const newSeat = (room: string, st: string) => !seatOf(serverRoom(room), st);
   /** Le nombre de changements d'une régie (son onglet) : nom, canaux, postes et leurs accès. */
   const roomChanges = (r: RoomDoc) => {
@@ -179,37 +165,24 @@ export function RoomsPage() {
     const id = cur.id;
     p.edit((d) => void (d.rooms = d.rooms.filter((r) => r.id !== id)));
   };
+  // Une nouvelle régie : vide, en attente comme le reste.
+  const create = async () => {
+    const name = (await promptDialog({ title: t('New control room'), label: t('Name'), value: nextName(), confirm: t('Create') }))?.trim();
+    if (!name) return;
+    if (!uniqueName(name)) {
+      toast(t('Each control room needs its own name'), 'error');
+      return;
+    }
+    const id = `new-${Date.now().toString(36)}`;
+    p.edit((d) => void d.rooms.push({ id, name, items: [], stations: [] }));
+    setSel(id);
+  };
 
   // Les canaux montrés : ceux que les plugins proposent (et ceux de la régie), par plugin ; les
   // sorties suivent leur canal.
   const shown = [...g.items.values()].filter((i) => i.cat !== 'out' && (i.known || !!cur?.items.some((x) => x.id === i.key)));
   const plugins = [...new Set(shown.map((i) => i.plugin))].sort((a, b) => metaOf(a).name.localeCompare(metaOf(b).name));
   const itemsOf = (plugin: string) => shown.filter((i) => i.plugin === plugin);
-
-  const create = () => {
-    if (!creating) return;
-    const name = creating.name.trim();
-    if (!uniqueName(name)) {
-      toast(t('Each control room needs its own name'), 'error');
-      return;
-    }
-    const id = `new-${Date.now().toString(36)}`;
-    const all = access.map((a) => ({ id: a.id, name: plainName(a.name) }));
-    p.edit((d) => {
-      const items = creating.items.filter((k) => !ownerOf(d, k)).map(named);
-      d.rooms.push({ id, name, items, stations: creating.seats.map((x) => ({ id: x, name: stationOf(x)?.name ?? x, apps: all })) });
-    });
-    setSel(id);
-    setCreating(null);
-  };
-  const pickItem = (k: string) =>
-    setCreating((d) => {
-      if (!d) return d;
-      const linked = g.items.get(k)?.with ?? [];
-      if (d.items.includes(k)) return { ...d, items: d.items.filter((x) => x !== k && !linked.includes(x)) };
-      return { ...d, items: [...new Set([...d.items, k, ...linked.filter((x) => !ownerOf(view, x))])] };
-    });
-  const pickSeat = (id: string) => setCreating((d) => d && { ...d, seats: d.seats.includes(id) ? d.seats.filter((x) => x !== id) : [...d.seats, id] });
 
   // Les postes : mis dans la régie (avec tous les plugins) ou retirés, un accès par plugin.
   const addSeat = (room: string, id: string) =>
@@ -282,126 +255,22 @@ export function RoomsPage() {
   };
 
   const head = (
-    <div className="st-head">
-      <div className="st-head-t">
-        <h1>{t('Control rooms')}</h1>
-      </div>
-      {list.length > 0 && (
-        <div className="st-ltabs top" role="tablist" aria-label={t('Control rooms')}>
-          {list.map((r) => (
-            <button key={r.id} type="button" role="tab" aria-selected={r === cur} className={r === cur ? 'on' : ''} onClick={() => setSel(r.id)}>
-              {(r === cur && draft !== null ? draft : r.name) || '—'}
-              {!!roomChanges(r) && <span className="st-pending">{roomChanges(r)}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="st-head-fill" />
-      <div className="st-head-acts">
-        {cur && (
-          <div className="core-rg-act">
-            <input
-              className={`core-rg-rename${serverRoom(cur.id) && serverRoom(cur.id)!.name !== cur.name ? ' core-dirty' : ''}`}
-              aria-label={t('Name')}
-              value={draft ?? cur.name}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={rename}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-                if (e.key === 'Escape') {
-                  cancelRename.current = true;
-                  setDraft(null);
-                  e.currentTarget.blur();
-                }
-              }}
-            />
-            {serverRoom(cur.id) && serverRoom(cur.id)!.name !== cur.name && (
-              <Was
-                old={serverRoom(cur.id)!.name}
-                revert={() => {
-                  const was = serverRoom(cur.id)!.name;
-                  setDraft(null);
-                  editRoom(cur.id, (r) => void (r.name = was));
-                }}
-              />
-            )}
-            <IconButton tip={t('Delete')} icon={<Trash2 size={14} />} className="danger" onClick={() => void remove()} />
-          </div>
-        )}
-        <Button variant="primary" className="wide" icon={<Plus size={14} />} onClick={() => setCreating({ name: nextName(), items: [], seats: [] })}>
+    <PageHero
+      title={t('Control rooms')}
+      tabs={list.map((r) => ({ id: r.id, label: (r === cur && draft !== null ? draft : r.name) || '—', pending: roomChanges(r) || undefined }))}
+      value={cur?.id ?? ''}
+      onTab={(id) => {
+        setDraft(null);
+        setSel(id);
+      }}
+      tabsLabel={t('Control rooms')}
+      actions={
+        <Button variant="primary" className="wide" icon={<Plus size={14} />} onClick={() => void create()}>
           {t('New control room')}
         </Button>
-        <span className="narrow">
-          <IconButton tip={t('New control room')} primary size="md" icon={<Plus size={16} />} onClick={() => setCreating({ name: nextName(), items: [], seats: [] })} />
-        </span>
-      </div>
-    </div>
-  );
-
-  const modal = creating && (
-    <Modal
-      title={t('New control room')}
-      icon={<Clapperboard size={16} />}
-      onClose={() => setCreating(null)}
-      onSubmit={create}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={() => setCreating(null)}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary">
-            {t('Create')}
-          </button>
-        </>
       }
-    >
-      <div className="core-rg-form">
-        <span>{t('Name')}</span>
-        <input value={creating.name} onChange={(e) => setCreating({ ...creating, name: e.target.value })} />
-        <div className="core-rg-sep" />
-        {plugins.map((id) => {
-          const free = itemsOf(id).filter((i) => i.known && !ownerOf(view, i.key));
-          if (!free.length) return null;
-          const meta = metaOf(id);
-          return [
-            <span key={`${id}-l`} className="core-rg-form-p">
-              <Logo icon={meta.icon} size={16} />
-              {meta.name}
-            </span>,
-            <div key={id} className="core-rg-picks">
-              {free.map((i) => {
-                const on = creating.items.includes(i.key);
-                return (
-                  <button key={i.key} type="button" className={`core-rg-pick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => pickItem(i.key)}>
-                    {on && <Check size={13} />}
-                    {i.name}
-                    {tagIn(i) && <span className="core-rg-tag">{tagIn(i)}</span>}
-                    {many && i.server && <span className="core-rg-tag">{serverName(i.server)}</span>}
-                  </button>
-                );
-              })}
-            </div>,
-          ];
-        })}
-        <div className="core-rg-sep" />
-        <span>{t('Stations')}</span>
-        <div className="core-rg-picks">
-          {snap.stations.length ? (
-            snap.stations.map((x) => {
-              const on = creating.seats.includes(x.id);
-              return (
-                <button key={x.id} type="button" className={`core-rg-pick${on ? ' on' : ''}`} aria-pressed={on} onClick={() => pickSeat(x.id)}>
-                  {on && <Check size={13} />}
-                  {x.name}
-                </button>
-              );
-            })
-          ) : (
-            <span className="core-rg-other">—</span>
-          )}
-        </div>
-      </div>
-    </Modal>
+      narrow={<IconButton tip={t('New control room')} primary size="md" icon={<Plus size={16} />} onClick={() => void create()} />}
+    />
   );
 
   if (!cur)
@@ -409,63 +278,107 @@ export function RoomsPage() {
       <>
         {head}
         <Empty icon={Clapperboard} text={t('No control room')} />
-        {modal}
       </>
     );
 
   const room = cur.id;
-  const bands = plugins.map((id) => {
+  const was = serverRoom(room);
+  const nameChanged = !!was && was.name !== cur.name;
+  const seats = cur.stations.filter((x) => stationOf(x.id));
+  const nItems = cur.items.filter((i) => g.items.get(i.id)?.cat !== 'out').length;
+
+  const block = (
+    <section className="st-card rf-block">
+      <header>
+        <Clapperboard size={15} />
+        <h2>{t('Control room')}</h2>
+        {!was && <ChangeTag kind="new" />}
+      </header>
+      <div className="st-card-body rf-block-body">
+        <Field
+          label={t('Name')}
+          className={`rf-name${nameChanged ? ' core-dirty' : ''}`}
+          changed={
+            nameChanged
+              ? {
+                  old: was.name,
+                  revert: () => {
+                    setDraft(null);
+                    editRoom(room, (r) => void (r.name = was.name));
+                  },
+                }
+              : undefined
+          }
+        >
+          <input
+            value={draft ?? cur.name}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={rename}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') {
+                cancelRename.current = true;
+                setDraft(null);
+                e.currentTarget.blur();
+              }
+            }}
+          />
+        </Field>
+        <div className="rf-facts">
+          <span className="st-fig">
+            <b>{nItems}</b>
+            {tn(nItems, 'channel', 'channels')}
+          </span>
+          <span className="st-fig">
+            <b>{seats.length}</b>
+            {tn(seats.length, 'station', 'stations')}
+          </span>
+        </div>
+        <div className="rf-block-end">
+          <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => void remove()}>
+            {t('Delete')}
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+
+  const cards = plugins.map((id) => {
     const meta = metaOf(id);
     const items = itemsOf(id);
     const n = items.filter((i) => ownerOf(view, i.key)?.id === room).length;
     return (
-      <section key={id} className="st-card core-rg-band">
-        <div className="core-rg-band-h">
-          <Logo icon={meta.icon} size={34} big off={meta.off} />
-          <div className="core-rg-band-t">
-            <b>{meta.name}</b>
-            {items.some((i) => changedItem(i.key)) && <ChangeTag kind="changed" />}
-            <span className="core-rg-cnt">
-              <b>{n}</b>/{items.length}
-            </span>
-          </div>
-        </div>
-        <div className="core-rg-tiles">
+      <section key={id} className="st-card">
+        <header>
+          <Logo icon={meta.icon} off={meta.off} />
+          <h2>{meta.name}</h2>
+          {items.some((i) => changedItem(i.key)) && <ChangeTag kind="changed" />}
+          <Tag>
+            {n} / {items.length}
+          </Tag>
+        </header>
+        <div className="st-card-body rf-picks">
           {items.map((i) => {
             const o = ownerOf(view, i.key);
             const on = o?.id === room;
             const taken = o && !on ? o.name : null;
             const Icon = CAT_ICON[i.cat];
+            const tag = tagIn(i);
             return (
-              <button
+              <Checkbox
                 key={i.key}
-                type="button"
-                className={`core-rg-tile${on ? ' on' : ''}${changedItem(i.key) ? ' core-rg-ch' : ''}`}
+                className={`rf-pick${on ? ' on' : ''}${changedItem(i.key) ? ' core-dirty' : ''}`}
+                checked={on}
                 disabled={!!taken}
-                aria-pressed={on}
-                title={taken ?? undefined}
-                onClick={() => setItem(room, i.key, !on)}
-              >
-                <span className="core-rg-tile-pic">
-                  <Icon size={16} />
-                  {on && (
-                    <span className="core-rg-tile-ok">
-                      <Check size={11} />
-                    </span>
-                  )}
-                </span>
-                <span className="core-rg-tile-n">{i.name}</span>
-                <span className="core-rg-tile-t">
-                  {taken ? (
-                    <span className="core-rg-other">{taken}</span>
-                  ) : (
-                    <>
-                      {tagIn(i) && <span className="core-rg-tag">{tagIn(i)}</span>}
-                      {many && i.server && <span className="core-rg-tag">{serverName(i.server)}</span>}
-                    </>
-                  )}
-                </span>
-              </button>
+                onChange={(v) => setItem(room, i.key, v)}
+                label={
+                  <span className="rf-pick-l">
+                    <Icon size={13} />
+                    <b>{i.name}</b>
+                    {taken ? <small>{taken}</small> : (tag || (many && i.server)) && <Tag>{[tag, many && i.server ? serverName(i.server) : ''].filter(Boolean).join(' · ')}</Tag>}
+                  </span>
+                }
+              />
             );
           })}
         </div>
@@ -473,35 +386,42 @@ export function RoomsPage() {
     );
   });
 
-  const seats = cur.stations.filter((x) => stationOf(x.id));
   const stations = (
     <section className="st-card">
-      <div className="core-rg-scroll">
-        <Table className="core-rg-table core-rg-seats">
+      <header>
+        <Laptop size={15} />
+        <h2>{t('Stations')}</h2>
+        <Button size="sm" variant="ghost" icon={<Plus size={13} />} onClick={pickStation}>
+          {t('Station')}
+        </Button>
+      </header>
+      <div className="st-card-body flush">
+        <Table className="rf-seats">
           <thead>
             <tr>
               <th>{t('Station')}</th>
               {access.map((a) => (
                 <th key={a.id} className="lc" data-tip={plainName(a.name)} aria-label={plainName(a.name)}>
-                  <Logo icon={a.icon} off={metaOf(a.id).off} />
+                  <Logo icon={a.icon} size={18} off={metaOf(a.id).off} />
                 </th>
               ))}
-              <th className="r" />
+              <th className="act" />
             </tr>
           </thead>
           <tbody>
             {seats.map((seat) => {
               const x = stationOf(seat.id)!;
               const live = x.lastSeen != null && Date.now() - x.lastSeen < 120000;
+              const was = seatOf(serverRoom(room), seat.id);
               return (
                 <tr key={seat.id} onContextMenu={(e) => stationMenu(e, x)}>
                   <td>
-                    <span className="core-rg-name">
-                      <span className={`core-room-dot${live ? ' on' : ''}`} />
+                    <span className="rf-seat">
+                      <span className={`st-dot${live ? ' ok' : ''}`} />
                       {x.name}
                       {newSeat(room, seat.id) && <ChangeTag kind="new" />}
                       {x.id === snap.here && (
-                        <span className="core-rg-here" data-tip={t('This computer')} aria-label={t('This computer')}>
+                        <span className="rf-here" data-tip={t('This computer')} aria-label={t('This computer')}>
                           <Laptop size={13} />
                         </span>
                       )}
@@ -509,29 +429,22 @@ export function RoomsPage() {
                   </td>
                   {access.map((a) => {
                     const on = seat.apps.some((y) => y.id === a.id);
+                    const ch = !!was && was.apps.some((y) => y.id === a.id) !== on;
                     return (
-                      <td key={a.id} className="lc">
-                        <button
-                          type="button"
-                          className={`core-rg-acc${on ? ' on' : ''}${changedAcc(room, seat.id, a.id) ? ' core-rg-ch' : ''}`}
-                          aria-pressed={on}
-                          aria-label={`${x.name} · ${plainName(a.name)}`}
-                          onClick={() => flip(room, seat.id, a.id, !on)}
-                        />
+                      <td key={a.id} className={`lc${ch ? ' core-dirty' : ''}`}>
+                        <Checkbox checked={on} onChange={(v) => flip(room, seat.id, a.id, v)} />
                       </td>
                     );
                   })}
-                  <td className="r">
-                    <button type="button" className="st-icon-btn ghost small core-rg-x" title={t('Remove')} aria-label={t('Remove')} onClick={() => dropSeat(room, seat.id)}>
-                      <X size={13} />
-                    </button>
+                  <td className="act">
+                    <IconButton tip={t('Remove')} ghost icon={<X size={13} />} onClick={() => dropSeat(room, seat.id)} />
                   </td>
                 </tr>
               );
             })}
             {!seats.length && (
               <tr>
-                <td colSpan={access.length + 2} className="core-rg-none">
+                <td colSpan={access.length + 2} className="st-muted">
                   —
                 </td>
               </tr>
@@ -539,20 +452,17 @@ export function RoomsPage() {
           </tbody>
         </Table>
       </div>
-      <div className="core-rg-foot">
-        <button type="button" className="st-btn small ghost" onClick={pickStation}>
-          <Plus size={13} /> {t('Station')}
-        </button>
-      </div>
     </section>
   );
 
   return (
     <>
       {head}
-      {bands}
-      {stations}
-      {modal}
+      <div className="rf-stack">
+        {block}
+        {cards.length > 0 && <div className="rf-grid2">{cards}</div>}
+        {stations}
+      </div>
     </>
   );
 }

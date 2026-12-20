@@ -8,6 +8,7 @@ import { friendly } from '../errors';
 import { refreshSources } from '../settings/SourceIdentity';
 import { loadHw } from '../settings/hardware/store';
 import { readRooms, writeRooms, type RoomsCtx, type RoomsDoc } from '../settings/rooms';
+import { readGroupRights, writeGroupRights, type GroupRights } from '../settings/groupRights';
 import type { Line } from './describe';
 import type { Edit } from '../edits';
 
@@ -149,6 +150,12 @@ export const KINDS: Record<string, KindDef> = {
       if (add.length || remove.length) await api('PUT', `/api/groups/${enc(key)}/members`, { add, remove });
     },
     remove: (key) => api('DELETE', `/api/groups/${enc(key)}`),
+  },
+  // Ce qu'un groupe peut faire dans chaque plugin : l'accès et les droits (après le groupe lui-même).
+  'group.rights': {
+    order: 30.5,
+    read: async (key) => ({ doc: (await readGroupRights(key)) as unknown as Doc }),
+    write: (key, d, r) => writeGroupRights(key, d as unknown as GroupRights, r.doc as unknown as GroupRights),
   },
   user: {
     order: 31,
