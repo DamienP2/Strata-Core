@@ -1,7 +1,7 @@
 // Le menu par tâches (src/settings/nav.ts) : les anciennes adresses, les filtres d'Entrées et de
 // Sorties, la fenêtre d'un flux, le lien d'une alerte. `npm test`.
 import assert from 'node:assert';
-import { alertLink, filterOfKind, listPath, parseList, redirectOf, targetOf, thumbOf } from '../src/settings/nav.ts';
+import { alertLink, filterOfKind, listPath, netPath, netTabOf, parseList, redirectOf, targetOf, thumbOf } from '../src/settings/nav.ts';
 import { routingPath } from '../src/settings/routing/model.ts';
 
 // Entrées et Sorties, et leurs filtres.
@@ -24,13 +24,13 @@ assert.equal(R('flux'), '/reglages/entrees');
 assert.equal(R('flux/st2110'), '/reglages/entrees/2110');
 assert.equal(R('flux/st2110/receivers'), '/reglages/entrees/2110');
 assert.equal(R('flux/st2110/senders'), '/reglages/sorties/2110');
-assert.equal(R('flux/st2110/reglages'), '/reglages/reseau');
+assert.equal(R('flux/st2110/reglages'), '/reglages/reseau/st2110');
 assert.equal(R('flux/sdi/in'), '/reglages/entrees/sdi');
 assert.equal(R('flux/sdi/out'), '/reglages/sorties/sdi');
 assert.equal(R('flux/sdi/reglages'), '/reglages/cartes');
 assert.equal(R('flux/ndi/sources'), '/reglages/entrees/ndi');
 assert.equal(R('flux/ndi/destinations'), '/reglages/sorties/ndi');
-assert.equal(R('flux/ndi/reglages'), '/reglages/reseau');
+assert.equal(R('flux/ndi/reglages'), '/reglages/reseau/ndi');
 assert.equal(R('flux/ip/sources'), '/reglages/entrees/ip');
 assert.equal(R('flux/ip/destinations'), '/reglages/sorties/ip');
 assert.equal(R('flux/mire'), '/reglages/entrees/mires');
@@ -50,16 +50,26 @@ assert.equal(R('destinations/flux'), '/reglages/sorties/ip');
 assert.equal(R('destinations/sdi'), '/reglages/sorties/sdi');
 assert.equal(R('dante'), '/reglages/entrees/2110');
 assert.equal(R('sdi'), '/reglages/cartes');
-assert.equal(R('st2110'), '/reglages/reseau');
-assert.equal(R('ndi'), '/reglages/reseau');
+assert.equal(R('st2110'), '/reglages/reseau/st2110');
+assert.equal(R('ndi'), '/reglages/reseau/ndi');
 assert.equal(R('ressources'), '/reglages/serveur');
 assert.equal(R('disques'), '/reglages/stockage');
 assert.equal(R('alertes'), '/reglages/envoi-alertes');
 assert.equal(R('redaction/regies'), '/reglages/regies');
 assert.equal(R('mos/appareil'), '/reglages/mos');
 // Les pages d'aujourd'hui ne bougent pas.
-for (const p of ['serveur', 'entrees', 'sorties/sdi', 'reseau', 'horloge', 'cartes', 'stockage', 'serveurs-stockage', 'journal/alertes', 'envoi-alertes', 'snmp', 'profils/video', 'tests', 'serveurs', 'applis/air', 'groupes'])
+for (const p of ['serveur', 'entrees', 'sorties/sdi', 'reseau', 'reseau/st2110', 'reseau/nmos', 'horloge', 'cartes', 'stockage', 'serveurs-stockage', 'journal/alertes', 'envoi-alertes', 'snmp', 'profils/video', 'tests', 'serveurs', 'applis/air', 'groupes'])
   assert.equal(R(p), null, p);
+
+// Les onglets de Système › Réseau.
+assert.equal(netTabOf('reseau'), 'interfaces');
+assert.equal(netTabOf('reseau/st2110'), 'st2110');
+assert.equal(netTabOf('reseau/nmos'), 'nmos');
+assert.equal(netTabOf('reseau/interfaces'), null, 'Interfaces is /reglages/reseau');
+assert.equal(netTabOf('reseau/x'), null);
+assert.equal(netTabOf('reseaux'), null);
+assert.equal(netPath('interfaces'), '/reglages/reseau');
+assert.equal(netPath('ndi'), '/reglages/reseau/ndi');
 
 // La fenêtre d'un flux d'après son nœud du graphe.
 assert.deepEqual(targetOf({ type: 'source', key: '2110in/cam1', kind: '2110' }), { filter: '2110', side: 'in', id: 'cam1' });
@@ -78,12 +88,13 @@ assert.equal(alertLink('full-warn:disk:/'), '/reglages/stockage#seuils');
 assert.equal(alertLink('rec-stop:livecut:clips'), '/reglages/stockage#seuils');
 assert.equal(alertLink('space:livecut:clips'), '/reglages/stockage');
 assert.equal(alertLink('app:livecut'), '/reglages/applis/livecut');
-assert.equal(alertLink('media-mtl'), '/reglages/reseau');
+assert.equal(alertLink('media-mtl'), '/reglages/reseau/st2110');
+assert.equal(alertLink('media-link:eno1'), '/reglages/reseau');
 assert.equal(alertLink('net-role:enp6s16f0np0'), '/reglages/reseau');
 assert.equal(alertLink('declared:air:x'), '/reglages/applis/air');
 assert.equal(alertLink('crash:1700000000:air'), '/reglages/applis/air');
 assert.equal(alertLink('card:7b10a04e'), '/reglages/cartes');
-assert.equal(alertLink('media-load:eno1'), '/reglages/reseau');
+assert.equal(alertLink('media-load:eno1'), '/reglages/reseau/st2110');
 assert.equal(alertLink('input:c0:2'), `/reglages/entrees/sdi#${encodeURIComponent('c0/2')}`);
 assert.equal(alertLink('stream-out:yt:x'), '/reglages/sorties/ip#yt');
 assert.equal(alertLink('ptp'), '/reglages/horloge');

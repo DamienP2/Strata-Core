@@ -39,6 +39,9 @@ const SETTINGS: Record<string, () => string[]> = {
   disques: () => [t('Storage')],
 };
 
+/** Les onglets de Réseau (après /reglages/reseau/). */
+const NET_TABS: Record<string, () => string> = { st2110: () => 'ST 2110', ndi: () => 'NDI', nmos: () => 'NMOS' };
+
 const LISTS: Record<string, () => string> = { '2110': () => '2110', sdi: () => 'SDI', ndi: () => 'NDI', ip: () => 'IP', mires: () => t('Test patterns') };
 
 /** « Plugins › Air », « Flux › ST 2110 » ; `apps` : le nom de chaque plugin. Rien de connu : l'adresse. */
@@ -57,6 +60,7 @@ export function pageParts(path: string, apps: Record<string, string> = {}): stri
   if (head === 'flux') return [t('Flows'), ...(a ? [FLOWS[a]?.() ?? a] : []), ...(b ? [flowTab(b)] : []), ...(c ? [FLOWS[c === '2110' ? 'st2110' : c]?.() ?? c] : [])];
   if (head === 'journal') return a === 'alertes' ? [t('Alerts')] : [t('Journal'), ...(a && JOURNAL_TABS[a] ? [t(JOURNAL_TABS[a])] : [])];
   if (head === 'profils') return [t('Encoding profiles')];
+  if (head === 'reseau') return [t('Network'), ...(a && NET_TABS[a] ? [NET_TABS[a]()] : [])];
   if (head === 'entrees' || head === 'sorties') return [head === 'entrees' ? t('Inputs') : t('Outputs'), ...(a && LISTS[a] ? [LISTS[a]()] : [])];
   const known = SETTINGS[head];
   return known ? known() : [rest || t('Settings')];

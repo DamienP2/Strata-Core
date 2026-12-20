@@ -52,8 +52,8 @@ export const FIELDS: Record<string, string> = {
   mediaMode: 'Media ports',
   mediaIo: 'ST 2110 engine',
   management: 'Management',
-  media1: 'Media port 1',
-  media2: 'Media port 2',
+  media1: '2110 A',
+  media2: '2110 B',
   ptp: 'PTP',
   clock: 'Synchro',
   ndi: 'NDI',
@@ -137,6 +137,10 @@ export const FIELDS: Record<string, string> = {
   hz: 'Sample rate',
   audio: 'Audio',
   gop: 'GOP',
+  addresses: 'Addresses',
+  gateway: 'Gateway',
+  dns: 'DNS servers',
+  mtu: 'MTU',
 };
 
 /** Les valeurs d'un choix (leur code → leur libellé en anglais, traduit par `t`). */
@@ -150,6 +154,9 @@ export const VALUES: Record<string, string> = {
   unused: 'Unused',
   redundant: 'Redundant',
   separate: 'Separate',
+  // Les adresses d'une interface (Système › Réseau).
+  static: 'Fixed',
+  system: 'Ubuntu',
 };
 
 const ESSENCE: Record<string, string> = { video: 'Video', audio: 'Audio', data: 'ANC' };

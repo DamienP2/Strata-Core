@@ -1,8 +1,8 @@
 // Flux › NDI : les sources vues et les destinations (ce que le Core envoie en NDI), en bandeaux ;
 // une destination est alimentée par un plugin (à qui elle est réservée) ou une source du serveur.
-// Réglages : la bibliothèque et le réseau NDI.
+// Ses réglages (bibliothèque, réseau NDI) : Système › Réseau (Network.tsx).
 import { useEffect, useRef, useState } from 'react';
-import { Network as NetIcon, Plus, Radio, RefreshCw } from 'lucide-react';
+import { Plus, Radio, RefreshCw } from 'lucide-react';
 import { Field, PageHead, SubTabs, t, tn } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
@@ -17,13 +17,10 @@ import { SourceName, SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
 import { useMounted, usePoll, useRepeat } from '../../poll';
 import { windowMarks } from '../../changes/Marks';
-import { changedIn, editHw, freshIn, useHwMark, switchHw, useHw, useSwitching, type NdiOutput } from './store';
+import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
 import { useSources } from '../SourceIdentity';
 import { NewFlowModal, Row } from '../NewFlow';
-import { Bento, Tile } from '../Bento';
-import { State } from './bits';
-import type { HwConfig, Snapshot } from './store';
 import { FluidityLine } from './Fluidity';
 import type { Fluidity } from './fluidity';
 
@@ -51,8 +48,9 @@ interface OutputsView {
   sendError?: string | null;
 }
 
-/** NDI : `only` montre une partie seule (Sources, Destinations, ou Matériel : la bibliothèque et le réseau NDI). */
-export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 'settings'; bare?: boolean } = {}) {
+/** NDI : `only` montre une partie seule (Sources ou Destinations). Ses réglages (bibliothèque,
+ *  découverte, nom de machine) sont dans Système › Réseau (Network.tsx). */
+export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bare?: boolean } = {}) {
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('ndi', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
@@ -114,8 +112,6 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
             </div>
           )}
         </FlowHead>
-      ) : only === 'settings' ? (
-        <FlowHead kind="ndi" tab="reglages" counts={{ destinations: outs.length }} />
       ) : (
         <PageHead title="NDI" sub={snap.ndi.version ? `NDI ${snap.ndi.version}` : undefined} />
       )}
@@ -130,22 +126,15 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations' | 's
         {tab === 'destinations' && addOut}
       </SubTabs>}
 
-      {(tab === 'sources' || tab === 'settings') && (
-        <>
-          {tab !== 'sources' || !only ? (
-          <NdiSettings snap={snap} draft={draft} />
-          ) : null}
-          {tab === 'sources' &&
-            (snap.ndi.path || bare ? (
-              <NdiSources seen={seen} bare={bare} />
-            ) : (
-              <>
-                <p className="core-warn">{t('NDI is not installed on this server.')}</p>
-                <NoFlow icon={Radio} />
-              </>
-            ))}
-        </>
-      )}
+      {tab === 'sources' &&
+        (snap.ndi.path || bare ? (
+          <NdiSources seen={seen} bare={bare} />
+        ) : (
+          <>
+            <p className="core-warn">{t('NDI is not installed on this server.')}</p>
+            <NoFlow icon={Radio} />
+          </>
+        ))}
 
       {tab === 'destinations' && (
         <>
@@ -425,39 +414,6 @@ function OutFields({ value, onChange }: { value: NdiOutput; onChange: (v: NdiOut
         <input value={v.groups} placeholder="public" onChange={(e) => set('groups', e.target.value)} />
       </Field>
     </>
-  );
-}
-
-/** Réseau › NDI : la bibliothèque NDI, puis le réseau NDI (interface, découverte, nom de machine). */
-/** Système › Réseau › NDI : la bibliothèque, le serveur de découverte et le nom de machine (la carte
- *  réseau du NDI est dans les rôles, au-dessus). */
-export function NdiNetwork() {
-  const hw = useHardware();
-  if (!hw) return null;
-  return <NdiSettings snap={hw[0]} draft={hw[1]} />;
-}
-
-function NdiSettings({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
-  const mk = useHwMark();
-  return (
-    <Bento>
-      <Tile icon={<Radio size={15} />} title={t('NDI library')} span={1}>
-        <div className="core-ndi-lib">
-          {snap.ndi.path ? <State tone="ok">{t('Installed')}</State> : <State tone="warn">{t('Not installed')}</State>}
-          {snap.ndi.version && <span className="st-num st-muted">{snap.ndi.version}</span>}
-        </div>
-      </Tile>
-      <Tile icon={<NetIcon size={15} />} title={t('NDI network')} span={3}>
-        <div className="core-fields">
-          <Field label={t('Discovery server')} changed={mk(['ndi', 'discovery'])}>
-            <input className="st-mono" value={draft.ndi.discovery} placeholder="10.0.0.2" onChange={(e) => editHw((x) => void (x.ndi.discovery = e.target.value))} />
-          </Field>
-          <Field label={t('Machine name')} changed={mk(['ndi', 'machine'])}>
-            <input value={draft.ndi.machine} placeholder={t('The computer’s')} onChange={(e) => editHw((x) => void (x.ndi.machine = e.target.value))} />
-          </Field>
-        </div>
-      </Tile>
-    </Bento>
   );
 }
 

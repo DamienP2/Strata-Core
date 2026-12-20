@@ -193,8 +193,6 @@
 .core-fold > summary .st-muted { font-weight: var(--fw-regular); }
 .core-fold > .core-fold-body { padding: 0 var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
 
-/* Réseau : rôles des ports, interfaces groupées par carte */
-.core-nic-state { display: inline-flex; align-items: center; gap: var(--sp-2); }
 /* L'écran bloqué : mise à jour, redémarrage, serveur injoignable */
 .core-down { position: fixed; inset: 0; z-index: var(--z-lock); display: grid; place-items: center; padding: var(--sp-4); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(6px); }
 .core-down-box { width: min(440px, 100%); padding: var(--sp-6); border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); text-align: center; box-shadow: var(--shadow-modal); }
@@ -944,20 +942,36 @@ tr:hover .core-rg-x { opacity: 1; }
 .core-sdi-3d { display: flex; align-items: center; min-width: 0; }
 .core-sdi-3d .core-hw-card3d { border: 0; width: 100%; background: none; }
 
-/* Réseau : les rôles, les interfaces, les ports ST 2110, NMOS, NDI. */
-.core-roles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
-.core-role { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.core-role-note { font-size: var(--fs-sm); }
-.core-nic-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-half); font-size: var(--fs-sm); }
-.core-crole { font-size: var(--fs-xs); }
+/* Réseau : une ligne par port (rôles en étiquettes, adresse, lien, débit), les ports ST 2110, NDI. */
+.core-net-roles { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); min-height: var(--h-sm); padding: 0 var(--sp-1); margin-left: calc(-1 * var(--sp-1)); border: 0; border-radius: var(--r-md); background: none; color: var(--text-3); font: inherit; cursor: pointer; }
+.core-net-roles:hover { background: var(--surface-3); }
+.core-net input { width: 20ch; }
+.core-net-ro, .core-net-rates, .core-net-port { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.core-net-rates { gap: var(--sp-1); white-space: nowrap; }
+.core-net-rates svg { color: var(--text-3); }
+.core-net-rates svg:last-of-type { margin-left: var(--sp-2); }
+.core-net-ports .st-kv { grid-template-columns: 2em minmax(0, 1fr); }
 .core-port-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: auto; padding-top: var(--sp-3); border-top: 1px solid var(--line); font-size: var(--fs-sm); }
 .core-port-queues { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-half); }
-.core-port-name { display: inline-flex; align-items: center; gap: var(--sp-2); }
-.core-nmos-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: var(--sp-3); }
 .core-ndi-lib { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
-@media (max-width: 1100px) { .core-roles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .core-roles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.core-role .st-mono { overflow-wrap: anywhere; }
+/* Sur téléphone, un port en petite fiche : nom et lien, rôles et débit, adresse. */
+@media (max-width: 760px) {
+  .core-net thead, .core-net tbody tr:not(.grp) > td.core-net-mtu { display: none; }
+  .core-net, .core-net tbody { display: block; }
+  .core-net tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name link' 'roles rate' 'addr act'; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3); border-bottom: 1px solid var(--line); }
+  .core-net tbody tr:last-child { border-bottom: 0; }
+  .core-net tbody tr.grp { display: block; padding: 0; border-bottom: 0; }
+  .core-net tbody tr.grp td { display: flex; align-items: center; padding: 0 var(--sp-3); }
+  .core-net tbody tr:not(.grp) > td { display: block; height: auto; padding: 0; border: 0; background: none; }
+  .core-net tbody tr.core-dirty { background: var(--pending-soft); }
+  .core-net .core-net-name { grid-area: name; }
+  .core-net .core-net-link { grid-area: link; justify-self: end; }
+  .core-net .core-net-rl { grid-area: roles; }
+  .core-net .core-net-rate { grid-area: rate; }
+  .core-net .core-net-addr { grid-area: addr; }
+  .core-net .core-net-act { grid-area: act; }
+  .core-net input { width: 100%; }
+}
 
 /* GPU et Synchro. */
 .core-gpu-hero { display: flex; align-items: center; gap: var(--sp-3); }

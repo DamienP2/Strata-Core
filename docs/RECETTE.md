@@ -52,7 +52,7 @@ ensemble.
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 3.1 | *Flux › 2110 › Réglages* : interface PTP, domaine du grand maître ; source PTP dans *Système › Synchro* | ptp4l verrouillé (écart < 1 µs), chrony le suit |
+| 3.1 | *Système › Réseau › Interfaces* : rôle PTP, domaine du grand maître ; source PTP dans *Système › Synchro* | ptp4l verrouillé (écart < 1 µs), chrony le suit |
 | 3.2 | PTP coupé | Repli NTP, une alerte |
 | 3.3 | Timecode maison | Égal à celui d'un appareil verrouillé sur le même PTP (ST 2059) |
 
@@ -60,7 +60,7 @@ ensemble.
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 4.1 | *Flux › 2110 › Réglages* : rôles des ports (média 1, média 2, PTP) ; gestion dans *Système › Réseau* | Les ports E810 avec leur vitesse (25/100G) et leur lien |
+| 4.1 | *Système › Réseau › Interfaces* : rôles des ports (Gestion, 2110 A, 2110 B, PTP) | Les ports E810 avec leur vitesse (25/100G) et leur lien |
 | 4.2 | Flux reçus et envoyés par le Core : **Noyau** | Un flux reçu (2110-20 1080i50 d'un appareil de la régie) : image dans l'aperçu, 0 paquet perdu |
 | 4.3 | Même chose en **AF_XDP**, puis **DPDK** (IOMMU actif, adresses des ports données, redémarrage du Core demandé) | Idem ; en AF_XDP, `systemctl status strata-mtl-manager` actif et `journalctl -u strata-mtl-manager` dit « Loaded xdp prog succ » par port ; de retour en Noyau ou DPDK (Core redémarré), le service est arrêté ; en DPDK, les ports média quittent le noyau (`ip link` ne les montre plus), le port de gestion jamais |
 | 4.4 | Flux en 2022-7 (rouge + bleu) ; débrancher le câble rouge, puis le rebrancher et débrancher le bleu | Aucune image perdue ; l'état montre la patte coupée |
@@ -74,14 +74,14 @@ ensemble.
 | 4.10 | Flux vidéo envoyé (DPDK) reçu par un récepteur 2110 (mélangeur, moniteur) ; l'appli source arrêtée puis relancée | Image stable, sans saut ; source arrêtée : dernière image répétée à la même cadence ; `sourceLate` monte, `missedSlots` et `mtlTx.dropped` restent à 0 |
 | 4.11 | Flux envoyé : réseau A seul, B seul, puis A + B ; lire le SDP | Le flux sort sur le ou les ports choisis ; SDP à une patte, ou deux avec `a=group:DUP` |
 | 4.12 | Créer un flux envoyé | Une vidéo, deux sons, une ANC (coupée au départ, activable) |
-| 4.13 | Créer 6 flux reçus complets en 2022-7 (DPDK), redémarrer le Core si demandé | Tous reçus ; *Flux › 2110 › Réglages* montre les files prises et la place restante ; au-delà de la carte, la page le dit |
+| 4.13 | Créer 6 flux reçus complets en 2022-7 (DPDK), redémarrer le Core si demandé | Tous reçus ; *Système › Réseau › ST 2110* montre les files prises et la place restante ; au-delà de la carte, la page le dit |
 | 4.14 | Sortie SDI dont la source est un flux 2110 reçu (vidéo + deux sons) | Le son des deux essences sur la sortie SDI (canaux 1-2 puis 3-4) |
 
 ## 5. NMOS avec Bitfocus Buttons
 
 | | Faire | Attendu |
 | --- | --- | --- |
-| 5.1 | *Flux › 2110 › Réglages › NMOS* activé ; Buttons sur le même réseau | Buttons voit le serveur (découverte mDNS, sans registre) |
+| 5.1 | *Système › Réseau › NMOS* activé ; Buttons sur le même réseau | Buttons voit le serveur (découverte mDNS, sans registre) |
 | 5.2 | Si Buttons ne le voit pas | **À me signaler** : s'il ne sait lire qu'un registre (IS-04 Query API), j'ajoute l'inscription à un registre, en option |
 | 5.3 | Brancher un récepteur du Core sur un émetteur depuis Buttons | Le flux reçu change ; badge « NMOS » dans *ST 2110* ; les autres flux ne bougent pas |
 | 5.4 | Couper / rallumer un émetteur du Core depuis Buttons | Le flux s'arrête puis repart |

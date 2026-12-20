@@ -47,6 +47,7 @@ pub mod sap;
 pub mod st2110;
 pub mod st2110io;
 pub mod sync;
+pub mod traffic;
 pub mod trt_libs;
 
 use axum::{
@@ -1438,6 +1439,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/flows/levels", get(flow_levels))
         .route("/api/hardware/nmos", get(nmos_status))
         .route("/api/hardware/ports", get(ports))
+        .route("/api/hardware/traffic", get(traffic_now))
         .route("/api/hardware/mtl/safe", axum::routing::delete(leave_safe))
         .route("/api/hardware/gpus", get(gpu_tasks::list))
         .route("/api/hardware/gpus/accel", axum::routing::post(gpu_libs::act))
@@ -2310,6 +2312,12 @@ async fn ports(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
     require(me.admin)?;
     let s2 = s.clone();
     Ok(Json(blocking(move || capacity::evaluate(&s2)).await?))
+}
+
+/// Le débit de chaque interface que voit le noyau (bits/s), relevé ici.
+async fn traffic_now(CurrentUser(me): CurrentUser) -> ApiResult<Json<std::collections::BTreeMap<String, traffic::Rate>>> {
+    require(me.admin)?;
+    Ok(Json(blocking(traffic::now).await?))
 }
 
 /// Quitte le mode sûr de MTL : pris au prochain redémarrage du Core.

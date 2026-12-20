@@ -135,11 +135,12 @@ Une règle pour toutes les pages des réglages du Core (pas celles des plugins, 
     confirmer ; l'écriture part avec la révision lue (`X-Strata-Rev`, `?rev=`) ; un refus reste en
     attente avec son erreur. Supprimer un objet : le champ `$delete` (`remove` du réglage).
   - Une fenêtre d'objet (source, flux) : son bouton OK garde le tout en attente.
+  - Les adresses d'une interface (*Système › Réseau*, le réglage `ip`) attendent aussi : écrites
+    après le reste, avec le retour arrière automatique du serveur quand on le joint par elle.
 - **Un état ou une action en direct** s'applique aussitôt, jamais en attente : démarrer ou arrêter
   (interrupteurs des flux, sources, destinations, mires), prendre une source à l'antenne
   (`/api/destinations/feed`, sorties des plugins), installer, mettre à jour, retirer, télécharger,
-  tester, sauvegarder et restaurer, firmware et profil des cartes, adresse IP (avec son retour
-  automatique), heure appliquée, grappe (inviter, rejoindre), serveurs de fichiers (secrets, montage),
+  tester, sauvegarder et restaurer, firmware et profil des cartes, heure appliquée, grappe (inviter, rejoindre), serveurs de fichiers (secrets, montage),
   fonctions, comptes, groupes, profils et postes créés (le serveur donne leur id), mots de passe.
   Montré tout de suite,
   commande désactivée pendant l'envoi, remis comme avant avec l'erreur si le serveur refuse, aucun

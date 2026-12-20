@@ -1,7 +1,7 @@
 // Flux › 2110 : les flux reçus (Receivers) et envoyés (Senders), chacun avec sa vidéo (2110-20),
 // ses audios (2110-30, compatibles AES67 : leur annonce SAP est automatique, sans rien à montrer)
 // et ses données ANC (2110-40).
-// Réglages : les rôles des ports (rouge, bleu, PTP), les ports média et leur charge, NMOS, le PTP.
+// Leurs réglages (ports, MTL, NMOS) sont dans Système › Réseau (Network.tsx).
 //
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 // Les flux en bandeaux (FlowBand.tsx) ; un flux envoyé est une destination : « Alimentée par » un
@@ -15,11 +15,8 @@ import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
 import { useHardware } from './common';
 import { Preview } from './Inputs';
-import { RolesCard, St2110Settings } from './Hardware';
-import { PtpTiles } from './Clock';
-import { Bento } from '../Bento';
 import { featureOn, loadFeatures, useFeatures } from '../Features';
-import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type NmosStatus, type PortQueues } from './store';
+import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type Capacity, type Flow, type HwConfig, type Nic, type PortQueues } from './store';
 import { useRememberedTab } from '../../remember';
 import { FlowHead, NoFlow } from '../FlowHead';
 import { useAsked } from '../flowAsk';
@@ -146,12 +143,11 @@ type Tone = 'ok' | 'warn' | 'bad';
 /** Les crêtes du son des flux audio tenus par le Core (dBFS par canal, par flux). */
 type Levels = Record<string, number[]>;
 
-/** ST 2110 : `only` montre une partie seule (flux reçus, flux envoyés, ou les réglages : rôles des
- *  ports, ports média, NMOS, PTP). */
-export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settings'; bare?: boolean } = {}) {
+/** ST 2110 : `only` montre une partie seule (flux reçus ou flux envoyés). */
+export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: boolean } = {}) {
   const hw = useHardware();
-  const [tab0, setTab] = useRememberedTab<'input' | 'output' | 'settings'>('st2110', 'input', ['input', 'output', 'settings'] as const);
-  const tab: Dir | 'settings' = only ?? tab0;
+  const [tab0, setTab] = useRememberedTab<Dir>('st2110', 'input', ['input', 'output'] as const);
+  const tab: Dir = only ?? tab0;
   useDestsPoll();
   const [opened, setOpened] = useState<string | null>(null);
   const [adding, setAdding] = useState<Dir | null>(null);
@@ -161,10 +157,9 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settin
   const askDir: Dir = only === 'output' ? 'output' : 'input';
   useAsked('2110', askDir === 'input' ? 'in' : 'out', (a) => (a.add ? setAdding(askDir) : a.id && setOpened(a.id)));
   const io = usePoll<FlowsState>('/api/hardware/flows');
-  const nmos = usePoll<NmosStatus>('/api/hardware/nmos', 5000);
   // La fenêtre de diagnostic les lit d'ici : plus souvent tant qu'elle est ouverte.
-  const clock = usePoll<ClockState>('/api/hardware/clock', diagOf || tab === 'settings' ? 2000 : 5000);
-  const cap = usePoll<Capacity>('/api/hardware/ports', tab === 'settings' || diagOf ? 1000 : 5000);
+  const clock = usePoll<ClockState>('/api/hardware/clock', diagOf ? 2000 : 5000);
+  const cap = usePoll<Capacity>('/api/hardware/ports', diagOf ? 1000 : 5000);
   // Le débit de chaque essence, d'une lecture à l'autre.
   const live = io?.io?.active ? io : null;
   const draftFlows = hw?.[1].flows ?? [];
@@ -219,19 +214,16 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settin
           <Badges clock={clock} redundant={redundant} flows={draft.flows} ioOf={ioOf} />
           {newButton(only)}
         </FlowHead>
-      ) : only === 'settings' ? (
-        <FlowHead kind="st2110" tab="reglages" counts={{ receivers: ins.length, senders: outs.length }} />
       ) : (
         <PageHead title="ST 2110" />
       )}
       {!bare && io?.io?.problem && <p className="core-warn">{friendly(io.io.problem)}</p>}
       {!bare && (tab === 'input' || tab === 'output') && room(io?.io?.capacity ?? [], tab) && <p className="core-warn">{room(io?.io?.capacity ?? [], tab)}</p>}
       {!only && (
-        <SubTabs<'input' | 'output' | 'settings'>
+        <SubTabs<Dir>
           items={[
             { id: 'input', label: t('Inputs · receivers'), count: ins.length },
             { id: 'output', label: t('Outputs · senders'), count: outs.length },
-            { id: 'settings', label: t('Settings') },
           ]}
           value={tab0}
           onChange={setTab}
@@ -243,17 +235,6 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output' | 'settin
             </>
           )}
         </SubTabs>
-      )}
-      {tab === 'settings' && (
-        <>
-          <div className="core-bento">
-            <RolesCard nics={snap.nics} cfg={draft} keys={['media1', 'media2', 'ptp']} ptpLocked={!!clock?.ptp.locked} media={snap.media} kvm={snap.ptpKvm} />
-          </div>
-          <St2110Settings snap={snap} draft={draft} cap={cap} nmos={nmos} />
-          <Bento>
-            <PtpTiles />
-          </Bento>
-        </>
       )}
       {!bare && (tab === 'input' || tab === 'output') &&
         (rows.length === 0 ? (

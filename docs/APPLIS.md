@@ -601,7 +601,7 @@ Linux Foundation) : des flux en mémoire partagée, sur le serveur, sans passer 
   en 25 i/s ; 1601 ou 1602 en 29,97). Un son écrit au fil du temps (`write_interleaved`) passe
   aussi, une image et demie plus tard. `audio` de `playout` dans `/api/hardware/outputs` dit si
   le son arrive. Exemple : `crates/strata-mxl/examples/tone.rs`.
-- **ST 2110** : quand *Réglages › Flux › 2110 › Réglages* confie les flux au Core (noyau, AF_XDP ou
+- **ST 2110** : quand *Système › Réseau › ST 2110* confie les flux au Core (noyau, AF_XDP ou
   DPDK, avec Intel Media Transport Library), le Core reçoit les flux entrants (2022-7 compris) et
   envoie les sortants : l'appli ne touche jamais le réseau, elle lit et écrit `mxlFlow` du flux
   comme pour le SDI. Vidéo (2110-20) : v210, cadencée ST 2110-21, du noir quand l'appli n'écrit

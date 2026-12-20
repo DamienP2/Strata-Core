@@ -47,8 +47,23 @@ const OLD_TABS: Record<string, Record<string, Side | 'settings'>> = {
   mire: {},
 };
 
-/** Les réglages d'un type, maintenant dans Système : la carte réseau, la synchro, les cartes SDI. */
-const SETTINGS_OF: Record<string, string> = { st2110: '/reglages/reseau', ndi: '/reglages/reseau', sdi: '/reglages/cartes' };
+/** Les onglets de Système › Réseau : /reglages/reseau (Interfaces), /reglages/reseau/<onglet>. */
+export const NET_TABS = ['interfaces', 'st2110', 'ndi', 'nmos'] as const;
+export type NetTab = (typeof NET_TABS)[number];
+export const NET_PATH = '/reglages/reseau';
+
+/** L'adresse d'un onglet de Réseau. */
+export const netPath = (tab: NetTab) => (tab === 'interfaces' ? NET_PATH : `${NET_PATH}/${tab}`);
+
+/** `reseau`, `reseau/st2110`… : l'onglet ; une autre page : null. */
+export function netTabOf(path: string): NetTab | null {
+  if (path === 'reseau') return 'interfaces';
+  const m = /^reseau\/([a-z0-9]+)$/.exec(path);
+  return m && m[1] !== 'interfaces' && (NET_TABS as readonly string[]).includes(m[1]) ? (m[1] as NetTab) : null;
+}
+
+/** Les réglages d'un type, maintenant dans Système : les onglets de Réseau, les cartes SDI. */
+const SETTINGS_OF: Record<string, string> = { st2110: netPath('st2110'), ndi: netPath('ndi'), sdi: '/reglages/cartes' };
 
 /**
  * Une ancienne adresse des réglages (`path` : ce qui suit /reglages/, `hash` : son ancre) : la page qui
@@ -187,11 +202,12 @@ export function alertLink(key: string): string | null {
     case 'ref':
       return '/reglages/cartes';
     case 'media-link':
-    case 'media-mtl':
     case 'net-role':
+      return NET_PATH;
+    case 'media-mtl':
     case 'media-plan':
     case 'media-load':
-      return '/reglages/reseau';
+      return netPath('st2110');
     case 'input':
     case 'input-sync':
       return a ? `${listPath('in', 'sdi')}#${encodeURIComponent(`${a}/${rest[1] ?? ''}`)}` : listPath('in', 'sdi');
