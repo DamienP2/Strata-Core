@@ -56,6 +56,21 @@ pub fn status(mxl: Arc<Mxl>, key: &str, video: &str, audio: Option<&str>) -> RxS
     st
 }
 
+/// Quelque chose s'écrit-il dans ce flux en ce moment ? Un écrivain peut garder son flux ouvert sans
+/// plus rien y mettre (un player au noir) : jugé sur le dernier grain, vieux d'une seconde au plus.
+pub fn fresh(mxl: &Mxl, id: Uuid, video: bool) -> bool {
+    if !mxl.is_active(id) {
+        return false;
+    }
+    if !video {
+        return mxl.audio_reader(id).is_ok_and(|r| r.written().is_some_and(|h| r.now().saturating_sub(h) <= 48_000));
+    }
+    mxl.video_reader(id).is_ok_and(|r| {
+        let (num, den) = r.grain_rate();
+        r.head().is_some_and(|h| r.now_index().saturating_sub(h) <= num / den.max(1))
+    })
+}
+
 /// Compte les images de l'écrivain dans une fenêtre glissante d'une seconde.
 #[derive(Default)]
 struct Count {

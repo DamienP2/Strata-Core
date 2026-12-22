@@ -23,6 +23,9 @@
 //! ancienne source jusqu'à la première image de la nouvelle), `fault`, `off` (coupée) ; avec
 //! `cause`, une cause courte.
 //!
+//! Un plugin qui ne déclare ni entrées ni sorties et n'écrit aucun flux (Probe, qui lit les sources
+//! directement) n'a rien à relier : il n'est pas dans le graphe, ses lectures non plus.
+//!
 //! Relier est immédiat : la destination (ou l'entrée) change tout de suite et la source en veille
 //! démarre. Une destination libre reliée reste désactivée (rien ne part) jusqu'à ce qu'on l'active
 //! (`/api/flows/enable`) ; une destination active dont on remplace la source le reste, et bascule
@@ -31,7 +34,7 @@
 //! de plus, `i:<plugin>/+` : y relier une source lui crée une entrée (`previous.to` la nomme),
 //! couper une de ses entrées la retire. Une destination ou une entrée dont un plugin se sert est refusée
 //! (409) sans `force`.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::{extract::State, http::StatusCode, routing, Json, Router};
 use serde::{Deserialize, Serialize};
@@ -42,7 +45,7 @@ use crate::{
     access::Who,
     api::{bad, blocking, require, ApiResult},
     auth::CurrentUser,
-    dests::{Dest, Feed},
+    dests::{ChannelFlow, Dest, Feed},
     sources::Source,
     state::{AppState, Shared},
 };
@@ -243,12 +246,17 @@ pub struct PluginInfo {
     pub audio: bool,
     /// Autant d'entrées qu'on relie de sources (`[inputs] multiple`) : un port « + » en plus.
     pub multiple: bool,
+    /// Il déclare des entrées (`[inputs]`).
+    pub takes: bool,
 }
 
 /// Le flux qu'écrit le canal d'un plugin, pour l'envoyer aussi vers une destination qu'il
-/// n'alimente pas lui-même (la sortie NDI d'un plugin vers une sortie SDI) : celui d'une des
-/// destinations du canal (d'abord une qui n'est pas ST 2110 : son son suit `<flux>/audio`).
-pub fn mirror_of(all: &[Dest], plugin: &str, channel: &str) -> Option<String> {
+/// n'alimente pas lui-même (la sortie NDI d'un plugin vers une sortie SDI) : celui qu'il annonce
+/// (`flows`, `[outputs] channels`), sinon celui d'une des destinations du canal (d'abord une qui n'est pas ST 2110 : son son suit `<flux>/audio`).
+pub fn mirror_of(all: &[Dest], flows: &[ChannelFlow], plugin: &str, channel: &str) -> Option<String> {
+    if let Some(c) = flows.iter().find(|c| c.plugin == plugin && c.channel == channel) {
+        return Some(c.flow.clone());
+    }
     let mine = || all.iter().filter(|d| d.plugin == plugin && d.channel == channel);
     let d = mine().find(|d| d.kind != "2110").or_else(|| mine().find(|d| !d.audio_only))?;
     Some(if d.source.is_empty() { d.own.clone() } else { d.source.clone() }).filter(|x| !x.is_empty())
@@ -270,6 +278,8 @@ pub struct World {
     /// Les destinations allumées par NMOS, et les sources branchées par lui.
     pub nmos: Vec<String>,
     pub plugins: Vec<PluginInfo>,
+    /// Les flux que des canaux annoncent.
+    pub flows: Vec<ChannelFlow>,
     pub inputs: Vec<(String, crate::inputs::Input)>,
     /// Par clé : les plugins (ids) qui la lisent.
     pub readers: HashMap<String, Vec<String>>,
@@ -304,6 +314,7 @@ pub fn build(w: &World) -> Value {
         }));
     }
     let mut plug_st: HashMap<String, St> = HashMap::new();
+    let mut shown: HashSet<&str> = HashSet::new();
     for p in &w.plugins {
         let (st, cause) = plugin_state(p.service);
         plug_st.insert(p.id.clone(), st);
@@ -336,7 +347,7 @@ pub fn build(w: &World) -> Value {
             outputs.extend(ch.iter().map(|(id, name, many)| {
                 json!({
                     "port": format!("o:{}/ch:{id}", p.id), "kind": "channel", "id": id, "name": name, "many": many,
-                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &p.id, id),
+                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &w.flows, &p.id, id),
                 })
             }));
         }
@@ -344,9 +355,13 @@ pub fn build(w: &World) -> Value {
             let name = src.label.split_once(" · ").map_or(src.label.as_str(), |x| x.1);
             outputs.push(json!({ "port": format!("o:{}/src:{}", p.id, src.key), "kind": "flow", "id": src.key, "name": name, "feed": feed_of(src) }));
         }
-        if inputs.is_empty() && outputs.is_empty() && !w.readers.values().any(|r| r.contains(&p.id)) {
+        // Rien à relier (Probe) : pas de carte. Un plugin qui déclare des entrées ou des sorties est
+        // montré aussi pour ce qu'il lit.
+        let declares = p.takes || p.channels.is_some();
+        if inputs.is_empty() && outputs.is_empty() && !(declares && w.readers.values().any(|r| r.contains(&p.id))) {
             continue;
         }
+        shown.insert(p.id.as_str());
         nodes.push(json!({
             "id": format!("p:{}", p.id), "type": "plugin", "plugin": p.id, "label": p.name, "icon": p.icon,
             "state": st, "cause": cause, "inputs": inputs, "outputs": outputs, "multiple": p.multiple,
@@ -377,10 +392,10 @@ pub fn build(w: &World) -> Value {
         let state = if kind == "plugin" && st == St::Standby { St::Standby } else { link_state(st, from_st) };
         links.push(json!({ "from": from, "to": port, "kind": kind, "state": state, "cause": cause, "nmos": w.nmos.contains(&d.id) }));
     }
-    for (p, i) in w.inputs.iter().filter(|(_, i)| !i.source.is_empty()) {
+    for (p, i) in w.inputs.iter().filter(|(p, i)| !i.source.is_empty() && shown.contains(p.as_str())) {
         let from = port_of_key(&i.source, &w.sources, &w.plugins);
-        // La sortie d'un plugin : l'état du plugin ; une source qui n'est plus là (un canal sans
-        // destination n'écrit plus rien) : en défaut.
+        // La sortie d'un plugin : l'état du plugin ; une source qui n'est plus là (un canal
+        // sans destination ni flux annoncé n'écrit plus rien) : en défaut.
         let from_st = match channel_plugin(&from) {
             _ if !w.sources.iter().any(|x| x.key == i.source) => St::Fault,
             Some(q) => plug_st.get(q).copied().unwrap_or(St::Off),
@@ -390,11 +405,12 @@ pub fn build(w: &World) -> Value {
         let state = if to_st == St::Off { St::Standby } else { link_state(to_st, from_st) };
         links.push(json!({ "from": from, "to": format!("i:{p}/{}", i.id), "kind": "input", "state": state }));
     }
-    // Les plugins qui lisent une source sans qu'une de leurs entrées la nomme (Multiview, Probe).
+    // Les plugins qui lisent une source sans qu'une de leurs entrées la nomme (Multiview) ; pas ceux
+    // qui n'ont pas de carte (Probe).
     let mut read: Vec<(&String, &String)> = w.readers.iter().flat_map(|(k, ps)| ps.iter().map(move |p| (k, p))).collect();
     read.sort();
     for (key, p) in read {
-        if !w.plugins.iter().any(|x| &x.id == p) || w.inputs.iter().any(|(pid, i)| pid == p && &i.source == key) {
+        if !shown.contains(p.as_str()) || w.inputs.iter().any(|(pid, i)| pid == p && &i.source == key) {
             continue;
         }
         let from = port_of_key(key, &w.sources, &w.plugins);
@@ -436,7 +452,8 @@ fn plugins_of(s: &AppState, services: &HashMap<String, crate::apps::Service>) ->
             });
             let (kinds, audio) = a.manifest.outputs.as_ref().map_or((Vec::new(), false), |o| (o.kinds.clone(), o.audio));
             let multiple = crate::inputs::multiple(a);
-            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, kinds, audio, multiple }
+            let takes = a.manifest.inputs.is_some();
+            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, kinds, audio, multiple, takes }
         })
         .collect()
 }
@@ -534,6 +551,7 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
     w.rule = rule;
     w.dests = dests;
     w.inputs = inputs;
+    w.flows = crate::dests::flows_known();
     w
 }
 
@@ -637,7 +655,7 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
         let feed = if let Some((p, ch)) = b.from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
             // Donnée au canal d'un plugin (avec ses autres sorties) ; une destination qu'il
             // n'alimente pas lui-même (ou un canal à une seule sortie) reçoit le flux du canal.
-            let mirror = mirror_of(&all, p, ch);
+            let mirror = mirror_of(&all, &crate::dests::flows_known(), p, ch);
             let direct = s.apps.get(p).is_some_and(|a| crate::dests::fits(&a.manifest, d));
             let given = if direct {
                 let mut outs: Vec<String> = all.iter().filter(|d| d.plugin == p && d.channel == ch).map(|d| d.id.clone()).collect();
@@ -691,7 +709,8 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
     } else if let Some((p, i)) = b.to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
         let key = if b.from.is_empty() { String::new() } else { input_key(&b.from).ok_or_else(|| bad("this port does not send"))? };
         let key = key.as_str();
-        // La sortie d'un plugin : seulement quand son canal écrit un flux (il a une destination).
+        // La sortie d'un plugin : seulement quand on sait ce que son canal écrit (il l'annonce, ou il
+        // a une destination).
         if let Some((q, ch)) = crate::sources::output_of_key(key) {
             if !crate::sources::recent(s).iter().any(|x| x.key == key) {
                 let name = s.apps.get(q).map_or(q.to_string(), |a| a.manifest.name);
@@ -1009,6 +1028,43 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_with_nothing_to_link_is_not_in_the_graph() {
+        // Probe : ni entrées ni sorties, il lit des sources directement.
+        let mut w = world();
+        w.plugins.push(PluginInfo { id: "probe".into(), name: "Probe".into(), service: crate::apps::Service::Running, ..Default::default() });
+        w.readers.insert("pattern/bars".into(), vec!["probe".into()]);
+        let g = build(&w);
+        assert!(!g.to_string().contains(":probe"), "neither a node, a port nor a link: {g}");
+        // L'entrée d'un plugin parti (ou de Probe d'avant, le temps d'une relecture) : pas de lien.
+        w.inputs.push(("gone".into(), crate::inputs::Input { id: "1".into(), source: "2110in/cam1".into(), ..Default::default() }));
+        assert!(!build(&w).to_string().contains(":gone"));
+        // Un plugin qui déclare des entrées est montré pour ce qu'il lit.
+        w.plugins.last_mut().unwrap().takes = true;
+        assert_eq!(find(&build(&w), "links", |l| l["to"] == "p:probe")["from"], "s:pattern/bars");
+    }
+
+    #[test]
+    fn a_channel_that_says_its_flow_needs_no_destination() {
+        let mut w = world();
+        w.plugins.push(PluginInfo {
+            id: "air".into(),
+            name: "Air".into(),
+            service: crate::apps::Service::Running,
+            channels: Some(vec![("A".into(), "Player A".into(), true), ("B".into(), "Player B".into(), true)]),
+            ..Default::default()
+        });
+        w.flows = vec![ChannelFlow { plugin: "air".into(), channel: "B".into(), name: "Player B".into(), flow: "air/B".into() }];
+        let g = build(&w);
+        let out = &find(&g, "nodes", |n| n["id"] == "p:air")["outputs"];
+        assert!(out[0]["feed"].is_null(), "Player A: neither a flow nor a destination");
+        assert_eq!(out[1]["feed"], "air/B");
+        // Ce qu'il annonce l'emporte sur ce que dit sa destination.
+        let held = [dest("ndi:b", "ndi", "air", "B", "")];
+        assert_eq!(mirror_of(&held, &w.flows, "air", "B").as_deref(), Some("air/B"));
+        assert_eq!(mirror_of(&held, &[], "air", "B").as_deref(), Some("own/ndi:b"));
+    }
+
+    #[test]
     fn the_nodes_and_their_ports() {
         let g = build(&world());
         let node = |id: &str| find(&g, "nodes", |n| n["id"] == id).clone();
@@ -1075,10 +1131,10 @@ mod tests {
         let mut ndi = dest("ndi:gfx", "ndi", "graphics", "pgm", "");
         ndi.own = "ndi-out/gfx".into();
         let all = vec![dest("2110:pgm", "2110", "graphics", "pgm", ""), ndi.clone(), dest("sdi:c0/1", "sdi", "", "", "ndi-out/gfx")];
-        assert_eq!(mirror_of(&all, "graphics", "pgm").as_deref(), Some("ndi-out/gfx"), "not the 2110 one: its sound is elsewhere");
-        assert_eq!(mirror_of(&all[..1], "graphics", "pgm").as_deref(), Some("own/2110:pgm"));
-        assert_eq!(mirror_of(&all, "graphics", "clean"), None, "a channel without a destination writes nothing");
-        assert_eq!(mirror_of(&[dest("ndi:a", "ndi", "graphics", "pgm", "pattern/bars")], "graphics", "pgm").as_deref(), Some("pattern/bars"));
+        assert_eq!(mirror_of(&all, &[], "graphics", "pgm").as_deref(), Some("ndi-out/gfx"), "not the 2110 one: its sound is elsewhere");
+        assert_eq!(mirror_of(&all[..1], &[], "graphics", "pgm").as_deref(), Some("own/2110:pgm"));
+        assert_eq!(mirror_of(&all, &[], "graphics", "clean"), None, "a channel without a destination writes nothing");
+        assert_eq!(mirror_of(&[dest("ndi:a", "ndi", "graphics", "pgm", "pattern/bars")], &[], "graphics", "pgm").as_deref(), Some("pattern/bars"));
         // Le lien est montré depuis le canal du plugin.
         assert_eq!(from_of_dest(&all[2], &all, &[], &[]), "o:graphics/ch:pgm");
         let mut w = world();

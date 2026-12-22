@@ -5,9 +5,9 @@
 //!
 //! Depuis la machine (les applis) ou un administrateur. Les applis voient les sources actives et
 //! celles en veille (`flows::rule` : non reliées ; `standby` et `onDemand` à vrai), pas les
-//! coupées ; elles se nomment avec l'en-tête `X-Strata-App`. Lire une source en veille (son état,
-//! son aperçu) la réveille (le Core la reçoit tant qu'on la lit). Un administrateur voit tout
-//! (`?all=1`), active ou coupe une source (le garde-fou estime d'abord ce qu'elle coûtera), règle
+//! coupées (sauf avec `?all=1`, Probe) ; elles se nomment avec l'en-tête `X-Strata-App`. Lire une
+//! source en veille (son état, son aperçu) la réveille (le Core la reçoit tant qu'on la lit) ; une
+//! source coupée se lit sans se rallumer. Un administrateur active ou coupe une source (le garde-fou estime d'abord ce qu'elle coûtera), règle
 //! ses plafonds et suit ce que prend chacune.
 use axum::{
     extract::{ConnectInfo, Query, State},
@@ -61,12 +61,17 @@ struct ListQ {
     all: Option<String>,
 }
 
-/// Les sources que voit celui qui demande, avec ce qu'en dit la règle d'activation : toutes pour
-/// un administrateur qui le demande (`?all=1`), sinon les actives et celles en veille (les mêmes
-/// pour toutes les applis ; une source en veille y est montrée active, à la demande).
-fn visible(s: &crate::state::AppState, admin: bool, all: bool) -> (Vec<sources::Source>, crate::flows::Decisions) {
+impl ListQ {
+    fn all(&self) -> bool {
+        self.all.as_deref().is_some_and(|a| a == "1" || a == "true")
+    }
+}
+
+/// Les sources, avec ce qu'en dit la règle d'activation : toutes quand on le demande (`?all=1`),
+/// sinon les actives et celles en veille (les mêmes pour toutes les applis).
+fn visible(s: &crate::state::AppState, all: bool) -> (Vec<sources::Source>, crate::flows::Decisions) {
     let rule = crate::flows::decisions(s);
-    let list = sources::sources(s).into_iter().filter(|x| (admin && all) || offered(&rule, x)).collect();
+    let list = sources::sources(s).into_iter().filter(|x| all || offered(&rule, x)).collect();
     (list, rule)
 }
 
@@ -74,6 +79,24 @@ fn visible(s: &crate::state::AppState, admin: bool, all: bool) -> (Vec<sources::
 /// « Non connecté »).
 fn offered(rule: &crate::flows::Decisions, x: &sources::Source) -> bool {
     x.disconnected || !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_)))
+}
+
+/// L'état d'une source, comme dans le Routage (`active`, `standby`, `warming`, `fault`, `off`) ; le
+/// flux d'une appli où rien ne s'écrit (pas encore créé, ou un player au noir) est en veille, et
+/// redevient actif dès qu'il reprend.
+fn state_of(s: &crate::state::AppState, mxl: Option<&strata_mxl::Mxl>, rule: &crate::flows::Decisions, src: &sources::Source) -> crate::flows::graph::St {
+    let flow = src.video.as_deref().or(src.audio.first().map(String::as_str)).filter(|_| src.way != "in");
+    if let Some(flow) = flow {
+        if !mxl.is_some_and(|m| sources::written::fresh(m, sources::flow_of(flow), src.video.is_some())) {
+            return crate::flows::graph::St::Standby;
+        }
+    }
+    crate::flows::graph::source_state(rule.get(&src.key), crate::manage::run_state(s, src).0).0
+}
+
+/// Le protocole d'un flux réseau (`srt`, `hls`, `udp`…), d'après son adresse.
+fn protocol_of(url: &str) -> Option<&'static str> {
+    crate::streams::scheme(url.trim()).map(|p| if p.starts_with("http") { "hls" } else { p })
 }
 
 async fn list(
@@ -86,11 +109,13 @@ async fn list(
     let admin = user.is_some_and(|u| u.admin);
     allowed(peer, &headers, admin)?;
     let s2 = s.clone();
-    let all = q.all.is_some_and(|a| a == "1" || a == "true");
+    let all = q.all();
     let v = blocking(move || {
         // Les plugins qui la lisent : pour les pages Flux (un administrateur).
         let readers = if admin { sources::quota::readers() } else { Default::default() };
-        let (visible, decisions) = visible(&s2, admin, all);
+        let (visible, decisions) = visible(&s2, all);
+        let mxl = crate::hardware::mxl_of(&s2);
+        let streams = crate::streams::StreamsConfig::load(&s2.data_dir);
         let list: Vec<Value> = visible
             .into_iter()
             .map(|src| {
@@ -102,6 +127,11 @@ async fn list(
                 }
                 v["onDemand"] = json!(on_demand(&src.key) || standby);
                 v["standby"] = json!(standby);
+                v["state"] = json!(state_of(&s2, mxl.as_deref(), &decisions, &src));
+                let url = src.key.strip_prefix("stream-in/").and_then(|id| streams.inputs.iter().find(|i| i.id == id)).map(|i| i.url.as_str());
+                if let Some(p) = url.and_then(protocol_of) {
+                    v["protocol"] = json!(p);
+                }
                 v["keepActive"] = json!(crate::flows::graph::keep_active(&decisions, &src));
                 if let Some(r) = readers.get(&src.key) {
                     v["usedBy"] = json!(r);
@@ -109,8 +139,7 @@ async fn list(
                 v
             })
             .collect();
-        let mxl = crate::hardware::mxl_of(&s2).map(|m| m.domain().display().to_string());
-        json!({ "sources": list, "mxl": mxl })
+        json!({ "sources": list, "mxl": mxl.map(|m| m.domain().display().to_string()) })
     })
     .await?;
     Ok(Json(v))
@@ -121,16 +150,15 @@ struct Pick {
     source: String,
 }
 
-/// La source demandée, si celui qui demande la voit ; une appli qui se nomme est comptée comme
-/// la lisant.
-fn pick(s: &crate::state::AppState, headers: &HeaderMap, admin: bool, key: &str) -> Result<sources::Source, (StatusCode, String)> {
-    // Comme `visible` (un administrateur voit tout, les autres celles qui ne sont pas coupées), sur
-    // la liste gardée une seconde.
+/// La source demandée, si celui qui demande la voit (`all` : même coupée) ; une appli qui se nomme
+/// est comptée comme la lisant.
+fn pick(s: &crate::state::AppState, headers: &HeaderMap, all: bool, key: &str) -> Result<sources::Source, (StatusCode, String)> {
+    // Comme `visible`, sur la liste gardée une seconde.
     let app = sources::app_of(headers);
     let rule = crate::flows::decisions(s);
     let src = sources::recent(s)
         .iter()
-        .find(|x| x.key == key && (admin || offered(&rule, x)))
+        .find(|x| x.key == key && (all || offered(&rule, x)))
         .cloned()
         .ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
     if let Some(app) = app {
@@ -145,12 +173,13 @@ async fn status(
     headers: HeaderMap,
     MaybeUser(user): MaybeUser,
     Query(q): Query<Pick>,
+    Query(l): Query<ListQ>,
 ) -> ApiResult<Json<Value>> {
     let admin = user.is_some_and(|u| u.admin);
     allowed(peer, &headers, admin)?;
     let s2 = s.clone();
     let v = blocking(move || {
-        let src = pick(&s2, &headers, admin, &q.source)?;
+        let src = pick(&s2, &headers, admin || l.all(), &q.source)?;
         sources::keep_receiving(&s2, &src);
         // Lue : en veille, elle se réveille.
         crate::flows::touch(&s2, &src);

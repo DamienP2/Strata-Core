@@ -605,6 +605,9 @@ pub struct Channel {
     /// Ce qu'il envoie déjà : repris quand la sortie lui est réservée sans canal.
     #[serde(skip_serializing)]
     pub outputs: Vec<String>,
+    /// Le flux MXL qu'il écrit (« air/B »), s'il le dit : il est alors une source même sans
+    /// destination (`sources::plugin_outputs`).
+    pub flow: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -616,6 +619,12 @@ struct Channels {
 /// Un identifiant de canal : court, sans caractère de contrôle.
 fn valid_channel(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= 64 && !id.chars().any(char::is_control)
+}
+
+/// Un nom de flux MXL annoncé par un canal, sans espaces autour ; vide, trop long ou avec un
+/// caractère de contrôle : ignoré.
+fn valid_flow(flow: Option<String>) -> Option<String> {
+    flow.map(|f| f.trim().to_string()).filter(|f| !f.is_empty() && f.len() <= 256 && !f.chars().any(char::is_control))
 }
 
 /// Les canaux lus chez le plugin ; `None` : il ne répond pas.
@@ -631,6 +640,9 @@ fn fetch_channels(port: u16, path: &str) -> Option<Vec<Channel>> {
     let mut seen = std::collections::HashSet::new();
     c.retain(|c| seen.insert(c.id.clone()));
     c.truncate(200);
+    for x in &mut c {
+        x.flow = valid_flow(x.flow.take());
+    }
     Some(c)
 }
 
@@ -642,6 +654,49 @@ pub enum PluginChannels {
     /// Il en déclare, mais ne répond pas (arrêté).
     Silent,
     Listed(Vec<Channel>),
+}
+
+/// Les flux que les canaux de chaque plugin ont annoncés à leur dernière réponse. Un plugin qui ne
+/// répond plus (arrêté) les garde : ses canaux restent des sources, sans signal.
+static FLOWS: Mutex<Option<HashMap<String, Vec<ChannelFlow>>>> = Mutex::new(None);
+
+/// Un canal qui dit le flux MXL qu'il écrit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelFlow {
+    pub plugin: String,
+    pub channel: String,
+    pub name: String,
+    pub flow: String,
+}
+
+fn note_flows(app: &str, channels: &[Channel]) {
+    let l = channels
+        .iter()
+        .filter_map(|c| Some(ChannelFlow { plugin: app.to_string(), channel: c.id.clone(), name: c.name.clone(), flow: c.flow.clone()? }))
+        .collect();
+    FLOWS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(app.to_string(), l);
+}
+
+/// Les canaux qui annoncent leur flux, d'après leur dernière lecture (sans rien demander aux
+/// plugins), par plugin.
+pub fn flows_known() -> Vec<ChannelFlow> {
+    let g = FLOWS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut v: Vec<ChannelFlow> = g.iter().flat_map(|m| m.values().flatten().cloned()).collect();
+    // L'ordre des plugins, stable ; celui des canaux est le leur.
+    v.sort_by(|a, b| a.plugin.cmp(&b.plugin));
+    v
+}
+
+/// Relit les canaux des plugins qui tournent, au plus toutes les 10 s chacun, tous en même temps :
+/// un canal qui annonce son flux est une source sans qu'aucune page ne soit ouverte.
+pub fn refresh_flows(s: &AppState) {
+    let ids: Vec<String> =
+        s.apps.all().iter().filter(|a| a.active && a.manifest.outputs.as_ref().is_some_and(|o| o.channels.is_some())).map(|a| a.manifest.id.clone()).collect();
+    std::thread::scope(|sc| {
+        for id in &ids {
+            sc.spawn(move || channels_of(s, id, Duration::from_secs(10)));
+        }
+    });
 }
 
 static CHANNELS: Mutex<Option<HashMap<String, (Instant, PluginChannels)>>> = Mutex::new(None);
@@ -660,6 +715,7 @@ pub fn channels_of(s: &AppState, app: &str, age: Duration) -> PluginChannels {
     let v = match up.then(|| fetch_channels(a.manifest.port, &path)).flatten() {
         Some(l) => {
             adopt(s, app, &l);
+            note_flows(app, &l);
             PluginChannels::Listed(l)
         }
         None => PluginChannels::Silent,
@@ -1206,8 +1262,13 @@ mod tests {
         let d = with_channels(list_of(&streams, &hw), &g);
         assert!(d.iter().all(|x| x.channel.is_empty()));
         // Air dit que son player A envoie déjà SDI 1, B SDI 2 et SDI 4 (libre), et Graphics SDI 3.
-        let ch =
-            |id: &str, outs: &[&str]| Channel { id: id.into(), name: id.to_uppercase(), many: false, outputs: outs.iter().map(|x| x.to_string()).collect() };
+        let ch = |id: &str, outs: &[&str]| Channel {
+            id: id.into(),
+            name: id.to_uppercase(),
+            many: false,
+            outputs: outs.iter().map(|x| x.to_string()).collect(),
+            flow: None,
+        };
         assert!(adopt_in(&d, &mut g, "air", &[ch("a", &["sdi:c0/1"]), ch("b", &["sdi:c0/2", "sdi:c0/4", "sdi:c0/3"])]));
         let d = with_channels(list_of(&streams, &hw), &g);
         let of = |id: &str| d.iter().find(|x| x.id == id).unwrap().channel.clone();
@@ -1216,6 +1277,17 @@ mod tests {
         // Une fois repris, plus rien : un canal qui la dit aussi ne la prend pas.
         assert!(!adopt_in(&d, &mut g, "air", &[ch("c", &["sdi:c0/1"])]));
         assert_eq!(g["sdi:c0/1"].channel, "a");
+    }
+
+    #[test]
+    fn a_channel_may_say_the_flow_it_writes() {
+        let c: Channels = serde_json::from_str(r#"{"channels": [{"id": "A", "name": "Player A"}, {"id": "B", "name": "Player B", "flow": "air/B"}]}"#).unwrap();
+        assert_eq!((c.channels[0].flow.clone(), c.channels[1].flow.as_deref()), (None, Some("air/B")));
+        assert_eq!(valid_flow(Some(" air/B ".into())).as_deref(), Some("air/B"));
+        assert!(valid_flow(Some("  ".into())).is_none() && valid_flow(Some("a\nb".into())).is_none() && valid_flow(None).is_none());
+        note_flows("flow-test", &c.channels);
+        let mine = |l: Vec<ChannelFlow>| l.into_iter().filter(|c| c.plugin == "flow-test").map(|c| (c.channel, c.flow)).collect::<Vec<_>>();
+        assert_eq!(mine(flows_known()), [("B".to_string(), "air/B".to_string())]);
     }
 
     #[test]
