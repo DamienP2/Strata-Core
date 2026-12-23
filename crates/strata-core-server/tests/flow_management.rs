@@ -127,7 +127,7 @@ async fn the_flows_of_a_card_no_longer_seen_are_hidden_and_kept() {
 }
 
 #[tokio::test]
-async fn a_thumbnail_never_wakes_a_source() {
+async fn a_thumbnail_wakes_an_unlinked_input() {
     let srv = server();
     let c = Some(srv.cookie.as_str());
     let (st, _) = call(&srv.remote, "GET", "/api/sources/thumb.jpg?source=2110in%2Fcam1", None, None).await;
@@ -144,12 +144,18 @@ async fn a_thumbnail_never_wakes_a_source() {
     let (_, v) = call(&srv.remote, "GET", "/api/sources?all=1", c, None).await;
     assert_eq!(standby(&v)["standby"], json!(true), "not linked: in standby");
 
-    // En veille : rien à montrer, et elle le reste (personne ne la lit).
-    for (q, want) in [("source=2110in%2Fcam1", StatusCode::NO_CONTENT), ("source=nothing", StatusCode::NOT_FOUND), ("dest=nothing", StatusCode::NOT_FOUND)] {
+    let read =
+        |v: &Value| v["sources"].as_array().unwrap().iter().find(|x| x["key"] == "2110in/cam1").map(|x| (x["standby"].clone(), x["usedBy"].clone())).unwrap();
+    // Ce qui n'existe pas ne réveille rien.
+    for q in ["source=nothing", "dest=nothing"] {
         let (st, _) = call(&srv.remote, "GET", &format!("/api/sources/thumb.jpg?{q}"), c, None).await;
-        assert_eq!(st, want, "{q}");
+        assert_eq!(st, StatusCode::NOT_FOUND, "{q}");
     }
     let (_, v) = call(&srv.remote, "GET", "/api/sources?all=1", c, None).await;
-    let cam = standby(&v);
-    assert_eq!((cam["standby"].as_bool(), cam.get("usedBy")), (Some(true), None), "still in standby, read by no one: {cam}");
+    assert_eq!(read(&v), (json!(true), Value::Null), "still in standby");
+    // Regardée : pas encore d'image, mais elle est reçue, reliée ou non.
+    let (st, _) = call(&srv.remote, "GET", "/api/sources/thumb.jpg?source=2110in%2Fcam1", c, None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    let (_, v) = call(&srv.remote, "GET", "/api/sources?all=1", c, None).await;
+    assert_eq!(read(&v), (json!(false), json!(["aperçu"])), "received while watched");
 }
