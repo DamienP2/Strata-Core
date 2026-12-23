@@ -22,7 +22,13 @@ cd "$WORK"
 if [ ! -d mtl ]; then
   git clone -q https://github.com/OpenVisualCloud/Media-Transport-Library.git mtl
 fi
-git -C mtl checkout -q "$MTL_REV"
+git -C mtl checkout -q -f "$MTL_REV"
+# Mode Noyau : la mémoire de réception de chaque flux passe de 4 à 32 Mo. 4 Mo ne tiennent que
+# quelques dizaines de ms de HD : au moindre à-coup, Linux jetait des paquets (UdpRcvbufErrors).
+RX=mtl/lib/src/datapath/mt_dp_socket.c
+sed -i -e 's/^#define MT_RX_DP_SOCKET_RCVBUF_MAX (4 \* 1024 \* 1024)$/#define MT_RX_DP_SOCKET_RCVBUF_MAX (32 * 1024 * 1024)/' \
+  -e 's/RTE_MIN(mt_if_nb_rx_desc(impl, port) \* entry->pool_element_sz,$/RTE_MIN(8 * mt_if_nb_rx_desc(impl, port) * entry->pool_element_sz,/' "$RX"
+[ "$(grep -cE 'RCVBUF_MAX \(32 \* 1024|RTE_MIN\(8 \* mt_if_nb_rx_desc' "$RX")" = 2 ] || { echo "MTL : la mémoire de réception n'est plus à cet endroit" >&2; exit 1; }
 if [ ! -d dpdk ]; then
   git clone -q --depth 1 --branch "$DPDK_VERSION" https://github.com/DPDK/dpdk.git dpdk
   for p in mtl/patches/dpdk/${DPDK_VERSION#v}/*.patch; do git -C dpdk apply "$(realpath "$p")"; done
