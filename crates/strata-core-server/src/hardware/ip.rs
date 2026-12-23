@@ -377,6 +377,41 @@ pub fn revert_now() -> Result<(), String> {
     }
 }
 
+/// Toutes les interfaces qui portent une route par défaut (`table` : `/proc/net/route`).
+fn default_routes(table: &str) -> Vec<String> {
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let iface = f.next()?;
+            (f.next()? == "00000000").then(|| iface.to_string())
+        })
+        .collect()
+}
+
+/// Un port média ne porte pas la route par défaut du serveur : avec deux passerelles, les réponses
+/// du serveur peuvent partir par le réseau 2110, et plus personne ne le joint. Retire la passerelle
+/// des ports média (`media`, sans le port de gestion) quand une autre interface a la sienne
+/// (`routes`) ; rend les ports changés.
+fn drop_media_gateways(w: &mut Wanted, media: &[&str], routes: &[String]) -> Vec<String> {
+    if !routes.iter().any(|r| !media.contains(&r.as_str())) {
+        return Vec::new();
+    }
+    let mut gone = Vec::new();
+    for i in w.interfaces.iter_mut().filter(|i| media.contains(&i.name.as_str())) {
+        if i.gateway.take().is_some() {
+            gone.push(i.name.clone());
+        }
+    }
+    gone
+}
+
+/// [`drop_media_gateways`] avec les routes de ce serveur.
+pub fn without_media_gateways(w: &mut Wanted, media: &[&str]) -> Vec<String> {
+    drop_media_gateways(w, media, &default_routes(&std::fs::read_to_string("/proc/net/route").unwrap_or_default()))
+}
+
 /// L'interface qui porte la route par défaut.
 pub fn default_route_iface() -> Option<String> {
     std::fs::read_to_string("/proc/net/route").ok()?.lines().skip(1).find_map(|l| {
@@ -422,6 +457,23 @@ mod tests {
         let dhcp = IfaceIp { name: "eno1".into(), mode: Mode::Dhcp, ..Default::default() };
         assert!(check(&Wanted { interfaces: vec![dhcp.clone()], guard: false }).is_ok());
         assert!(render(&dhcp).contains("DHCP=ipv4"));
+    }
+
+    #[test]
+    fn a_media_port_never_keeps_a_second_gateway() {
+        let table = "Iface\tDestination\tGateway\nens2f0\t00000000\t0101010A\neno1\t00000000\t0164280A\neno1\t0064280A\t00000000\n";
+        let routes = default_routes(table);
+        assert_eq!(routes, ["ens2f0", "eno1"]);
+        let all = Wanted { interfaces: vec![iface("ens2f0", "10.1.1.200/24"), iface("eno1", "10.40.100.106/24")], guard: false };
+        let mut w = all.clone();
+        assert_eq!(drop_media_gateways(&mut w, &["ens2f0"], &routes), ["ens2f0"]);
+        assert!(w.interfaces[0].gateway.is_none() && w.interfaces[1].gateway.is_some());
+        assert!(!render(&w.interfaces[0]).contains("Gateway="));
+        assert!(drop_media_gateways(&mut w, &["ens2f0"], &routes).is_empty(), "nothing left to do");
+        // Aucune autre interface n'a de passerelle : le serveur garde la sienne.
+        let mut w = all.clone();
+        assert!(drop_media_gateways(&mut w, &["ens2f0"], &routes[..1]).is_empty());
+        assert_eq!(w, all);
     }
 
     #[test]

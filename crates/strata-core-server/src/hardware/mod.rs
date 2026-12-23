@@ -2236,6 +2236,39 @@ struct IpBody {
     mtu: Option<u32>,
 }
 
+/// Un changement d'adresses à la fois, de la lecture de la demande jusqu'à son application (même
+/// différée) : deux interfaces changées coup sur coup ne s'effacent pas l'une l'autre.
+static IP_ONE: std::sync::LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> = std::sync::LazyLock::new(Default::default);
+
+/// Les ports média qui ne sont pas aussi celui de la gestion.
+fn media_only(r: &NetworkRoles) -> Vec<&str> {
+    [r.media1.as_str(), r.media2.as_str()].into_iter().filter(|m| !m.is_empty() && *m != r.management).collect()
+}
+
+/// Retire la passerelle qu'un port média aurait gardée (réglée avant, ou avant d'être port média).
+/// `failed` : la demande déjà refusée, qu'on ne relance pas.
+fn heal_media_gateways(cfg: &HardwareConfig, failed: &mut Option<ip::Wanted>) {
+    let media = media_only(&cfg.network);
+    if media.is_empty() {
+        return;
+    }
+    let Ok(_one) = IP_ONE.try_lock() else { return };
+    let mut w = ip::read_wanted();
+    let gone = ip::without_media_gateways(&mut w, &media);
+    // Le serveur se joint par une autre interface, qui garde sa route : pas de retour arrière.
+    w.guard = false;
+    if gone.is_empty() || failed.as_ref() == Some(&w) || ip::pending().is_some() {
+        return;
+    }
+    match ip::apply(&w) {
+        Ok(_) => tracing::warn!("passerelle retirée du port média {} : le serveur répond par son port d'administration", gone.join(", ")),
+        Err(e) => {
+            tracing::warn!("passerelle du port média {} : {e}", gone.join(", "));
+            *failed = Some(w);
+        }
+    }
+}
+
 /// Règle une interface. Quand c'est celle par laquelle on joint le serveur, le changement est
 /// appliqué une demi-seconde après la réponse, et défait au bout de 2 min sans confirmation.
 async fn ip_set(
@@ -2246,10 +2279,7 @@ async fn ip_set(
     Json(b): Json<IpBody>,
 ) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    // Un changement à la fois, de la lecture de la demande jusqu'à son application (même différée) :
-    // deux interfaces changées coup sur coup ne s'effacent pas l'une l'autre.
-    static ONE: std::sync::LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> = std::sync::LazyLock::new(Default::default);
-    let one = ONE.clone().lock_owned().await;
+    let one = IP_ONE.clone().lock_owned().await;
     let mut w = ip::read_wanted();
     w.interfaces.retain(|i| i.name != name);
     let clean = |v: Vec<String>| v.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
@@ -2266,6 +2296,8 @@ async fn ip_set(
         _ => return Err(bad("mode is system, dhcp or static")),
     };
     ip::check(&w).map_err(bad)?;
+    let cfg = HardwareConfig::load(&s.data_dir);
+    ip::without_media_gateways(&mut w, &media_only(&cfg.network));
     // Joint-on le serveur par cette interface ? (route par défaut, port de gestion, ou l'adresse
     // tapée dans le navigateur)
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).map(|h| h.rsplit_once(':').map_or(h, |(a, _)| a).to_string()).unwrap_or_default();
@@ -2273,7 +2305,6 @@ async fn ip_set(
     let nic_ips: Vec<std::net::Ipv4Addr> =
         net::nics().into_iter().filter(|n| n.name == name).flat_map(|n| n.ipv4).filter_map(|a| a.split('/').next().and_then(|x| x.parse().ok())).collect();
     let via_host = host_ip.is_some_and(|h| nic_ips.contains(&h));
-    let cfg = HardwareConfig::load(&s.data_dir);
     w.guard = via_host || ip::default_route_iface().as_deref() == Some(name.as_str()) || cfg.network.management == name;
     let moved_to = if via_host { new_ip.filter(|n| Some(*n) != host_ip).map(|n| n.to_string()) } else { None };
     tracing::info!("réglages IP de {name} changés par {} ({})", me.username, b.mode);
@@ -2655,8 +2686,13 @@ pub fn start_ptp_sampler(s: &Shared) {
         // La dernière fois que chrony a été relancé pour faire sauter l'heure sur le PTP.
         let mut stepped: Option<std::time::Instant> = None;
         let mut tick = 0u32;
+        let (mut healed, mut failed) = (None::<std::time::Instant>, None);
         loop {
             let cfg = HardwareConfig::load(&s.data_dir);
+            if healed.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(30)) {
+                healed = Some(std::time::Instant::now());
+                heal_media_gateways(&cfg, &mut failed);
+            }
             mtl_ptp::configure(&cfg);
             ptp_kvm::configure(&cfg);
             // PTP source de l'heure, ou seulement mesuré contre elle : dès qu'une carte a le rôle PTP.

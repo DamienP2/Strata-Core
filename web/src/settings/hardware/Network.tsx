@@ -268,7 +268,7 @@ function Interfaces({ snap, draft, nics, cap, traffic, ip, st2110, ndi, ptpLocke
           <p className="core-warn">{friendly(ip.error)}</p>
         </div>
       )}
-      {editing && <IpModal nic={editing} ip={ip} onClose={() => setEditing(null)} />}
+      {editing && <IpModal nic={editing} ip={ip} media={mediaOf(draft).includes(editing.name) && draft.network.management !== editing.name && !!ip?.defaultRoute && ip.defaultRoute !== editing.name} onClose={() => setEditing(null)} />}
     </section>
   );
 }
@@ -430,8 +430,9 @@ function Rates({ rx, tx }: { rx?: number | null; tx?: number | null }) {
   );
 }
 
-/** Les adresses d'une interface : Ubuntu, DHCP ou fixes, la passerelle, le DNS, le MTU (en attente). */
-function IpModal({ nic, ip, onClose }: { nic: Nic; ip: IpState | null; onClose: () => void }) {
+/** Les adresses d'une interface : Ubuntu, DHCP ou fixes, la passerelle, le DNS, le MTU (en attente).
+ *  `media` : un port média n'a pas de passerelle (le serveur répondrait par le réseau 2110). */
+function IpModal({ nic, ip, media, onClose }: { nic: Nic; ip: IpState | null; media: boolean; onClose: () => void }) {
   const p = useIp(ip, nic.name);
   const [v, setV] = useState<IpDoc>(() => {
     const cur = p.view ?? ipDocOf(null);
@@ -456,7 +457,7 @@ function IpModal({ nic, ip, onClose }: { nic: Nic; ip: IpState | null; onClose: 
           if (v.mode === 'system') Object.assign(x, ipDocOf(null));
           else {
             x.addresses = v.mode === 'static' ? list(addresses) : [];
-            x.gateway = v.mode === 'static' ? v.gateway.trim() : '';
+            x.gateway = v.mode === 'static' && !media ? v.gateway.trim() : '';
             x.dns = list(dns);
             x.mtu = v.mtu;
           }
@@ -491,9 +492,11 @@ function IpModal({ nic, ip, onClose }: { nic: Nic; ip: IpState | null; onClose: 
           <Field label={t('Address and prefix')}>
             <input className="st-mono" value={addresses} placeholder="10.0.0.2/24" onChange={(e) => setAddresses(e.target.value)} />
           </Field>
-          <Field label={t('Gateway')}>
-            <input className="st-mono" value={v.gateway} placeholder="—" onChange={(e) => set({ gateway: e.target.value })} />
-          </Field>
+          {!media && (
+            <Field label={t('Gateway')}>
+              <input className="st-mono" value={v.gateway} placeholder="—" onChange={(e) => set({ gateway: e.target.value })} />
+            </Field>
+          )}
         </FieldGrid>
       )}
       {v.mode !== 'system' && (
