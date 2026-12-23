@@ -1079,7 +1079,15 @@ impl AudioWriter {
 
     fn write_from(&mut self, start: u64, pcm: &[f32]) -> Result<(), String> {
         let n_total = pcm.len() / self.channels.max(1);
-        let mut done = 0;
+        // L'heure revenue nettement en arrière : rien ne pourrait plus s'écrire avant longtemps, dit.
+        if let Some(n) = self.next.filter(|n| *n > start + 10 * AUDIO_RATE as u64) {
+            return Err(format!("cannot open MXL samples {start}: the clock went back (written up to {n})"));
+        }
+        // MXL refuse d'écrire sur ce qui l'est déjà : le début d'un bloc en retard est laissé.
+        let mut done = already_written(self.next, start, n_total);
+        if done == n_total {
+            return Ok(());
+        }
         while done < n_total {
             let n = (n_total - done).min(self.max);
             let head = start + (done + n) as u64 - 1;
@@ -1103,6 +1111,12 @@ impl AudioWriter {
         self.next = Some(start + n_total as u64);
         Ok(())
     }
+}
+
+/// Combien d'échantillons d'un bloc de `n` posé à `start` sont déjà écrits (`next` : le prochain à
+/// écrire). Après un à-coup, un bloc en retard recouvre la fin de ce qui l'a été.
+fn already_written(next: Option<u64>, start: u64, n: usize) -> usize {
+    next.map_or(0, |x| x.saturating_sub(start).min(n as u64) as usize)
 }
 
 /// Le lecteur d'un flux audio : des blocs à la suite, un peu derrière l'écrivain.
@@ -1668,6 +1682,36 @@ mod tests {
         w.write_grain_v210_at(&field, stride, true, Some(top + 3)).unwrap();
         assert_eq!(r.with_latest(Duration::from_secs(2), |a, b| (a[0], b.map(|b| b[0]))), Some((0x66, Some(0x77))));
         assert!(r.with_grain(top + 2, |_, _| ()).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_late_block_only_adds_what_is_new() {
+        assert_eq!(already_written(None, 1000, 480), 0, "the first block");
+        assert_eq!(already_written(Some(1000), 1000, 480), 0, "right after");
+        assert_eq!(already_written(Some(1000), 2000, 480), 0, "a gap");
+        assert_eq!(already_written(Some(1100), 1000, 480), 100, "its beginning is written");
+        assert_eq!(already_written(Some(9000), 1000, 480), 480, "all of it");
+    }
+
+    /// Avec la vraie bibliothèque : un bloc en retard ne coupe pas le son (il arrêtait la réception).
+    #[test]
+    #[ignore]
+    fn a_late_block_does_not_stop_real_audio() {
+        let dir = std::env::temp_dir().join(format!("strata-mxl-late-{}", std::process::id()));
+        let mxl = Mxl::open_at(&dir).unwrap();
+        let mut w = mxl.audio_writer(flow_id("test/late"), "test", 2).unwrap();
+        let r = mxl.audio_reader(flow_id("test/late")).unwrap();
+        let (at, block) = (w.now(), |v: f32| vec![v; 960]);
+        w.write_at(at, &block(1.0)).unwrap();
+        w.write_at(at - 5000, &block(2.0)).unwrap();
+        assert!(w.write_at(at - 11 * 48_000, &block(2.0)).is_err(), "the clock went back: said");
+        w.write_at(at + 240, &block(3.0)).unwrap();
+        w.write_at(at + 720, &block(4.0)).unwrap();
+        let mut out = Vec::new();
+        assert!(r.read_at(at, 1200, &mut out));
+        let want: Vec<f32> = [(1.0, 480), (3.0, 240), (4.0, 480)].iter().flat_map(|&(v, n)| vec![v; n * 2]).collect();
+        assert_eq!(out, want);
         let _ = std::fs::remove_dir_all(dir);
     }
 
