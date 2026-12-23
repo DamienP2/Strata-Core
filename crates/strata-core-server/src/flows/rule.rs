@@ -28,6 +28,8 @@ pub enum Kind {
     /// Un receiver ST 2110 ; `nmos` : ce que le contrôleur a réglé (branché ou débranché), s'il
     /// est le dernier à l'avoir fait.
     Rx2110 { nmos: Option<bool> },
+    /// Un receiver ST 2110 sans adresse : rien à recevoir.
+    Unset,
     /// Une entrée réseau ; `listens` : le Core attend qu'on la lui envoie (SRT listener, RTMP
     /// poussé, UDP / RTP unicast).
     Ip { listens: bool },
@@ -123,6 +125,7 @@ pub fn decide(kind: Kind, switch: bool, key: &str, uses: &Uses) -> Decision {
         Kind::Sdi if switch => Decision::Active(Why::Sdi),
         Kind::Ip { listens: true } if switch => Decision::Active(Why::Listens),
         Kind::Sdi | Kind::Ip { listens: true } => Decision::Off("coupée"),
+        Kind::Unset => Decision::Off("sans adresse"),
         Kind::Rx2110 { nmos: Some(true) } => Decision::Active(Why::Nmos),
         Kind::Rx2110 { nmos: Some(false) } => Decision::Off("débranchée par NMOS"),
         Kind::Rx2110 { nmos: None } | Kind::Ip { listens: false } | Kind::Network | Kind::Pattern => auto(switch),

@@ -161,7 +161,25 @@ pub fn list_of(streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
 }
 
 pub fn all(s: &AppState) -> Vec<Dest> {
-    seen(with_channels(list_of(&StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir)), &given(&s.data_dir)))
+    seen(with_channels(usable(s, &StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir)), &given(&s.data_dir)))
+}
+
+/// Les destinations de ces réglages qui peuvent servir : sans les sorties NDI quand NDI est coupé
+/// (Réglages › Fonctions) ; gardées dans les réglages, elles reviennent avec lui.
+pub fn usable(s: &AppState, streams: &StreamsConfig, hw: &HardwareConfig) -> Vec<Dest> {
+    let ndi = s.features.on(crate::features::NDI);
+    list_of(streams, hw).into_iter().filter(|d| ndi || d.kind != "ndi").collect()
+}
+
+/// Coupe ce qui alimente ces destinations (une source ou une sortie supprimée), même tenues par un
+/// plugin ou cachées ; rend leurs ids.
+pub fn cut(s: &AppState, which: &dyn Fn(&Dest) -> bool) -> Result<Vec<String>, (StatusCode, String)> {
+    let hit: Vec<Dest> = list_of(&StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir)).into_iter().filter(|d| which(d)).collect();
+    for d in &hit {
+        // Tenue par un plugin, elle le reste : elle n'a plus rien à envoyer.
+        write_feed(s, d, if d.plugin.is_empty() { Feed::None } else { Feed::Plugin(d.plugin.clone()) })?;
+    }
+    Ok(hit.into_iter().map(|d| d.id).collect())
 }
 
 /// Sans les sorties SDI d'une carte qui n'est plus vue : cachées, gardées dans les réglages.
@@ -586,7 +604,7 @@ fn with_channels(mut v: Vec<Dest>, g: &GivenMap) -> Vec<Dest> {
 }
 
 /// Une destination change de main : son canal est oublié.
-fn forget_channel(s: &AppState, id: &str) {
+pub(crate) fn forget_channel(s: &AppState, id: &str) {
     let _g = GIVEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut g = given(&s.data_dir);
     if g.remove(id).is_some() {

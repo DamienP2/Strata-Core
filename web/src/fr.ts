@@ -1617,6 +1617,7 @@ export const fr: Record<string, string> = {
   'Hardware and sync': 'Matériel et synchro',
   'NDI destinations': 'Destinations NDI',
   'NDI sources': 'Sources NDI',
+  'No NDI source': 'Aucune source NDI',
   'Network stream destinations': 'Destinations · flux réseau',
   'Network stream sources': 'Sources · flux réseau',
   'Not announced: Dante devices in AES67 mode do not see our audio flows (they can still be received by their address).': 'Pas d’annonce : les appareils Dante en mode AES67 ne voient pas nos flux audio (ils restent recevables par leur adresse).',
@@ -2633,7 +2634,6 @@ export const fr: Record<string, string> = {
   'Send to an output': 'Envoyer vers une sortie',
   'No input': 'Aucune entrée',
   // Exploitation › Générateur de signaux
-  'Signal generator': 'Générateur de signaux',
   'New signal': 'Nouveau signal',
   'Taken now': 'En cours',
   // Le routage (Flux › Routage)

@@ -1,5 +1,5 @@
 // Le menu des réglages par tâches (Exploitation, Plugins, Surveillance, Accès, Système), sans React
-// (testé par `npm test`) : les filtres d'Entrées, de Sorties et du Générateur de signaux, les anciennes adresses et où elles
+// (testé par `npm test`) : les filtres d'Entrées, de Sorties et de Mires, les anciennes adresses et où elles
 // mènent maintenant, la fenêtre d'un flux d'après son nœud du graphe, et la page où se règle la
 // cause d'une alerte.
 import { legacyRouting, type DestNode, type Graph, type SourceNode } from './routing/model.ts';
@@ -7,11 +7,11 @@ import { legacyRouting, type DestNode, type Graph, type SourceNode } from './rou
 /** Les filtres (onglets du bas) d'Entrées et de Sorties. */
 export const IN_FILTERS = ['2110', 'sdi', 'ndi', 'ip'] as const;
 export const OUT_FILTERS = ['2110', 'sdi', 'ndi', 'ip'] as const;
-/** Les types du Générateur de signaux (des sources faites par le Core). */
+/** Les types de Mires (des sources faites par le Core). */
 export const GEN_FILTERS = ['mires'] as const;
 export type FlowFilterId = (typeof IN_FILTERS)[number] | (typeof GEN_FILTERS)[number];
 export type Side = 'in' | 'out';
-/** Une liste de flux : Entrées, Sorties ou le Générateur de signaux. */
+/** Une liste de flux : Entrées, Sorties ou Mires. */
 export type ListId = Side | 'gen';
 
 export const IN_PATH = '/reglages/entrees';
@@ -25,7 +25,7 @@ const FILTERS: Record<ListId, readonly FlowFilterId[]> = { in: IN_FILTERS, out: 
 /** Les filtres d'une liste. */
 export const filtersOf = (list: ListId): readonly FlowFilterId[] => FILTERS[list];
 
-/** Un type du Générateur de signaux. */
+/** Un type de Mires. */
 export const isGen = (f?: string | null) => !!f && (GEN_FILTERS as readonly string[]).includes(f);
 
 /** L'adresse d'une liste, filtrée (rien : tout ; une liste d'un seul type : jamais de filtre). */
@@ -34,7 +34,7 @@ export function listPath(list: ListId, filter?: string | null): string {
   return filter && filter !== 'all' && FILTERS[list].length > 1 ? `${base}/${filter}` : base;
 }
 
-/** L'adresse des flux d'un côté et d'un type : un type du Générateur y mène. */
+/** L'adresse des flux d'un côté et d'un type : un type de Mires y mène. */
 export const flowPath = (side: Side, filter?: string | null) => listPath(isGen(filter) ? 'gen' : side, filter);
 
 /** `entrees`, `entrees/<filtre>`, `generateur`… : la liste et le filtre ; une autre page : null. */
@@ -106,7 +106,7 @@ export function redirectOf(path: string, hash = ''): string | null {
     const f = old[1] === 'dante' ? '2110' : filterOfKind(old[2] ?? '');
     return keep(flowPath(old[1] === 'destinations' ? 'out' : 'in', f));
   }
-  // Les mires, autrefois un filtre d'Entrées : le Générateur de signaux.
+  // Les mires, autrefois un filtre d'Entrées : Mires.
   const gm = /^entrees\/([a-z0-9]+)$/.exec(path);
   if (gm && isGen(gm[1])) return keep(listPath('gen', gm[1]));
   // Les anciennes pages Matériel › Cartes SDI, Réseau › ST 2110 et NDI.

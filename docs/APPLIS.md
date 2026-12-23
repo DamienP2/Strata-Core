@@ -205,7 +205,7 @@ Destinations NDI : plutôt que d'ouvrir un émetteur NDI elle-même, une appli �
 son son dans les flux MXL d'une destination NDI qu'elle a prise (`ndiOutputs`), et la lance
 (voir « Ses sorties : `[outputs]` ») ; le Core l'envoie en NDI (UYVY 8 bits, cadencé par
 NDI, son float plan par plan, calé sur l'image comme pour les flux réseau), avec du noir quand rien
-n'arrive. Les destinations se créent dans le Core (Flux › NDI) : une appli n'en crée ni n'en retire.
+n'arrive. Les destinations se créent dans le Core (Sorties › NDI) : une appli n'en crée ni n'en retire.
 Sans bibliothèque NDI, rien ne part et la page le dit ; le reste du Core tourne normalement.
 
 ## La convention d'adressage multicast
@@ -756,6 +756,11 @@ GET $STRATA_CORE_URL/api/sources
   « <appli> <flux> » qui commence par le nom d'une appli installée.
 - `video`, `audio`, `data` : les noms des flux MXL ; l'identifiant MXL est `strata_mxl::flow_id(nom)`,
   ou l'UUID après `uuid:` (un flux d'appli).
+- Les sources NDI sont **celles choisies dans Entrées** (« Nouvelle entrée NDI »), pas toutes celles
+  du réseau : une appli ne voit que celles-là, sous la même clé (`ndi-in/<nom NDI>`). `offline` :
+  vrai si elle est absente du réseau ; elle reste listée et revient seule. Fonction NDI coupée
+  (Système › Fonctions) : aucune, même avec `all=1`.
+- Un receiver ST 2110 sans adresse n'est que dans `all=1` (`enabled: false`, `state: off`).
 - `onDemand` : une source reçue seulement quand on la lit : une source NDI ou AES67 du réseau, ou
   une source en veille (`standby`).
 - `state` (Core ≥ 0.5.175) : `active`, `standby` (en veille, ou un flux d'appli que rien n'écrit),
@@ -1200,6 +1205,11 @@ chose (un clic sur une case). Chaque colonne a ses onglets de type ; seules les 
 sont montrées. Une source NDI ou AES67 va aussi vers une destination : le Core la reçoit dès qu'elle
 est reliée et l'écrit en MXL (AES67, sans image : seulement vers un flux ST 2110 son seul). Ailleurs
 (la fenêtre d'un flux, Réglages › l'appli › Flux), la source se lit.
+
+Supprimer un flux (Entrées, Sorties, Mires) est immédiat, après confirmation :
+`POST /api/flows/delete` (`{"node": "s:<clé>"}` ou `{"node": "d:<id>"}`, administrateur) retire le
+flux, ses liaisons, son libellé et ses limites ; l'entrée d'une appli qui le lisait est vidée par son
+`PUT <path>/<id>`. Un port SDI, un flux annoncé en AES67 ou celui d'une appli ne se supprime pas (400).
 
 **L'appli ne propose plus de choix de source** (ni pour ses entrées, ni pour les sorties de ses
 canaux) : dans ses pages, elle montre la source de chaque entrée (son nom, son logo) et, à côté, un

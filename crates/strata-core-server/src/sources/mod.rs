@@ -63,23 +63,23 @@ pub struct Source {
     /// le gardent choisi), sans image tant qu'on ne le rebranche pas. Montré « Non connecté ».
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disconnected: bool,
+    /// Une source NDI choisie mais absente du réseau : gardée, elle revient seule.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub offline: bool,
     /// Une source écrite par une appli (`way` = `app`) : le nom de l'appli. Son libellé est alors
     /// « <appli> · <flux> » (voir [`split_app`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
 }
 
-/// Une source découverte sur le réseau (NDI, AES67) : inactive tant qu'on ne l'active pas, et
+/// Une source du réseau (NDI choisie, AES67 entendue) : inactive tant qu'on ne l'active pas, et
 /// reçue par le Core (en permanence) une fois active.
 pub fn discovered(key: &str) -> bool {
     key.starts_with("ndi-in/") || key.starts_with("aes67/")
 }
 
-/// Une source du réseau vue en ce moment (une source NDI annoncée, un flux SAP entendu).
-pub fn seen(s: &crate::state::AppState, key: &str) -> bool {
-    if let Some(name) = key.strip_prefix("ndi-in/") {
-        return ondemand::ndi_names().iter().any(|n| n == name);
-    }
+/// Un flux AES67 annoncé en ce moment.
+pub fn heard(s: &crate::state::AppState, key: &str) -> bool {
     s.sap.heard().iter().any(|h| format!("aes67/{}:{}", h.group, h.port) == key)
 }
 
@@ -123,7 +123,8 @@ pub fn cost_of(s: &crate::state::AppState, src: &Source, limits: &meta::Limits) 
 fn sources_stamp(s: &crate::state::AppState) -> Vec<Option<(std::time::SystemTime, u64, u64)>> {
     use std::os::unix::fs::MetadataExt;
     let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), m.ino()));
-    let mut v: Vec<_> = ["hardware.json", "streams.json", "patterns.json", "source-meta.json"].iter().map(|f| stamp(&s.data_dir.join(f))).collect();
+    let mut v: Vec<_> =
+        ["hardware.json", "streams.json", "patterns.json", "source-meta.json", "features.json"].iter().map(|f| stamp(&s.data_dir.join(f))).collect();
     v.push(crate::hardware::mxl_of(s).and_then(|m| stamp(m.domain())));
     v
 }
@@ -171,20 +172,29 @@ pub fn unplugged(f: &crate::hardware::Flow) -> bool {
     !f.enabled && f.direction == Direction::Input && f.set_by == "nmos" && !f.unset()
 }
 
+/// Un récepteur ST 2110 sans aucune adresse : gardé dans la liste, coupé, pour lui en donner (dans sa
+/// fenêtre, ou par NMOS).
+pub fn unset_receiver(hw: &HardwareConfig, group: &str) -> bool {
+    let mut members = hw.flows.iter().filter(|f| f.direction == Direction::Input && group_of(f) == group).peekable();
+    members.peek().is_some() && members.all(crate::hardware::Flow::unset)
+}
+
 /// Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul (sans image : `audio`).
 fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
     let mut v = Vec::new();
     // Les flux ST 2110, groupe par groupe : avec une vidéo, ou du son seul. Un récepteur que NMOS
     // a débranché reste (« Non connecté ») : il revient tel quel quand le contrôleur le rebranche.
     let mut seen = std::collections::HashSet::new();
-    let listed = |f: &crate::hardware::Flow| f.enabled || unplugged(f);
+    let empty = |f: &crate::hardware::Flow| f.direction == Direction::Input && unset_receiver(hw, group_of(f));
+    let listed = |f: &crate::hardware::Flow| f.enabled || unplugged(f) || empty(f);
     for f in hw.flows.iter().filter(|f| listed(f)) {
         let (g, dir) = (group_of(f).to_string(), f.direction);
         if !seen.insert((g.clone(), dir == Direction::Input)) {
             continue;
         }
         let members: Vec<_> = hw.flows.iter().filter(|x| listed(x) && x.direction == dir && group_of(x) == g).collect();
-        let disconnected = members.iter().all(|x| !x.enabled);
+        let unset = members.iter().all(|x| empty(x));
+        let disconnected = !unset && members.iter().all(|x| !x.enabled);
         let video = members.iter().find(|x| x.essence == Essence::Video);
         let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
         let main = video.or(members.first());
@@ -199,13 +209,14 @@ fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
             video: video.map(|x| format!("2110/{}", x.id)),
             audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
             data: members.iter().find(|x| x.essence == Essence::Data && !x.unused).map(|x| format!("2110/{}", x.id)),
-            enabled: true,
+            enabled: !unset,
             relay: None,
             raw: None,
             proxy: None,
             settling: false,
             sender,
             disconnected,
+            offline: false,
             app: None,
         });
     }
@@ -234,6 +245,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
         settling: false,
         sender: None,
         disconnected: false,
+        offline: false,
         app: None,
     };
     // Une carte qui n'est plus vue : ses entrées et ses sorties sont cachées (gardées dans les
@@ -266,13 +278,18 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     for o in streams.outputs.iter().filter(|o| !o.plugin.is_empty()) {
         v.push(plain(format!("stream-out/{}", o.id), o.name.clone(), "stream", "out", crate::streams::output_flow(&o.id)));
     }
-    for o in hw.ndi_outputs.iter().filter(|o| !o.plugin.is_empty()) {
+    // NDI coupé (Réglages › Fonctions) : ni entrées ni sorties, gardées dans les réglages.
+    let ndi = s.features.on(crate::features::NDI);
+    for o in hw.ndi_outputs.iter().filter(|o| ndi && !o.plugin.is_empty()) {
         v.push(plain(format!("ndi-out/{}", o.id), o.name.clone(), "ndi", "out", crate::hardware::ndi_out::out_flow(&o.id)));
     }
-    // Les sources NDI du réseau, reçues par le Core quand une appli les regarde.
-    for name in ondemand::ndi_names() {
-        let key = format!("ndi-in/{name}");
-        v.push(plain(key.clone(), name, "ndi", "in", key));
+    // Les sources NDI choisies (`hardware::ndi_in`), reçues par le Core quand on s'en sert.
+    let chosen = hw.ndi_inputs.as_deref().filter(|l| ndi && !l.is_empty()).unwrap_or_default();
+    let on_air = if chosen.is_empty() { Vec::new() } else { ondemand::ndi_names() };
+    for i in chosen {
+        let key = format!("{}{}", crate::hardware::ndi_in::KEY, i.id);
+        let offline = !on_air.contains(&i.id) && s.ondemand.status(&key).is_none_or(|r| r.state != "running");
+        v.push(Source { offline, ..plain(key.clone(), i.id.clone(), "ndi", "in", key) });
     }
     // Les flux audio annoncés (AES67, Dante en AES67) : reçus à la demande aussi.
     for h in s.sap.heard().into_iter().filter(|h| h.channels.is_some() && !h.group.is_empty()) {
@@ -295,27 +312,27 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         });
     }
     let given = meta::shared(&s.data_dir);
-    // Les sources du réseau actives mais plus vues (une source NDI éteinte, une annonce SAP qui
-    // manque) : toujours là pour les applis, reçues dès qu'elles reviennent.
-    for (key, m) in given.iter().filter(|(k, m)| discovered(k) && m.enabled == Some(true)) {
+    // Les sources AES67 actives mais plus vues (une annonce SAP qui manque) : toujours là pour les
+    // applis, reçues dès qu'elles reviennent.
+    for (key, m) in given.iter().filter(|(k, m)| k.starts_with("aes67/") && m.enabled == Some(true)) {
         if v.iter().any(|x| &x.key == key) {
             continue;
         }
         let name = key.split_once('/').map(|x| x.1).unwrap_or(key).to_string();
-        let (kind, video) = if key.starts_with("ndi-in/") { ("ndi", Some(key.clone())) } else { ("audio", None) };
         let name = sdp_name(&m.sdp).unwrap_or(name);
         v.push(Source {
             key: key.clone(),
             name: name.clone(),
             label: name,
             logo: None,
-            kind,
+            kind: "audio",
             way: "in",
-            video,
+            video: None,
             audio: vec![crate::streams::audio_of(key)],
             data: None,
             enabled: true,
@@ -325,6 +342,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         });
     }
@@ -435,6 +453,7 @@ pub fn plugin_outputs(
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: Some(name.clone()),
         });
     }
@@ -538,6 +557,7 @@ fn app_flows(s: &crate::state::AppState, known: &[Source]) -> Vec<Source> {
                 settling: false,
                 sender: None,
                 disconnected: false,
+                offline: false,
                 app,
             }
         })
@@ -725,6 +745,7 @@ mod app_flow_tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: app.map(str::to_string),
         }
     }

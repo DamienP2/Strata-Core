@@ -15,6 +15,7 @@ import { Preview } from './hardware/Inputs';
 import { FlowLine, Plugins } from './FlowCard';
 import { refreshSources, useSource } from './SourceIdentity';
 import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw, withGone } from './FlowBand';
+import { deleteFlow } from './deleteFlow';
 import { SourceName, SourceWindow } from './SourceWindow';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll } from './hardware/Dest';
 import { useResource } from '../resource';
@@ -549,9 +550,10 @@ export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations';
     save((cur) => ({ ...cur, inputs: [...cur.inputs, { ...v, id: v.id || slug(v.name, idsOf(cur)) }] }));
   const putOut = (v: Output) =>
     save((cur) => ({ ...cur, outputs: [...cur.outputs, { ...v, id: v.id || slug(v.name, idsOf(cur)) }] }));
-  const remove = (kind: 'inputs' | 'outputs', id: string) => {
-    setOpened(null);
-    void save((cur) => ({ ...cur, [kind]: (cur[kind] as { id: string }[]).filter((y) => y.id !== id) }));
+  const remove = async (kind: 'inputs' | 'outputs', id: string) => {
+    const ok = await deleteFlow(kind === 'inputs' ? `s:stream-in/${id}` : `d:${id}`);
+    if (ok) setOpened(null);
+    return ok;
   };
 
   return (
@@ -726,7 +728,7 @@ function inView(x: Input) {
   return { st, state, from, pic, parts };
 }
 
-type Gone = { gone: boolean; fresh?: boolean; onDelete: () => void; onRestore: () => void };
+type Gone = { gone: boolean; fresh?: boolean; onDelete: () => Promise<unknown> | void; onRestore: () => void };
 
 function InBand({ x, dirty, fresh, gone, onOpen, onDelete, onRestore }: { x: Input; dirty?: boolean; onOpen: () => void } & Gone) {
   const v = inView(x);
@@ -758,7 +760,7 @@ function InBand({ x, dirty, fresh, gone, onOpen, onDelete, onRestore }: { x: Inp
 }
 
 /** La fenêtre d'une source IP : son adresse et les réglages de son protocole, directement. */
-function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { x: Input; base?: { url: string; opts?: ProtoOpts }; onClose: () => void; onSave: (v: Input) => Promise<boolean>; onDelete: () => void; onDuplicate: () => void }) {
+function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { x: Input; base?: { url: string; opts?: ProtoOpts }; onClose: () => void; onSave: (v: Input) => Promise<boolean>; onDelete: () => Promise<unknown> | void; onDuplicate: () => void }) {
   const v = inView(x);
   const [d, setD] = useState<Input>(x);
   const set = <K extends keyof Input>(k: K, val: Input[K]) => setD((cur) => ({ ...cur, [k]: val }));
@@ -845,7 +847,7 @@ function OutBand({ o, dirty, fresh, gone, on, busy, sources, onToggle, onOpen, o
   );
 }
 
-function OutModal({ o, base, on, busy, onToggle, onSave, onClose, onDelete }: { o: Output; base?: Output; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onSave: (v: Output) => void; onClose: () => void; onDelete: () => void }) {
+function OutModal({ o, base, on, busy, onToggle, onSave, onClose, onDelete }: { o: Output; base?: Output; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onSave: (v: Output) => void; onClose: () => void; onDelete: () => Promise<unknown> | void }) {
   const v = outView(o, on);
   const st = v.st;
   const [d, setD] = useState<Output>(o);

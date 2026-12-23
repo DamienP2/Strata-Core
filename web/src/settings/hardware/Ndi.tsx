@@ -1,26 +1,26 @@
-// Flux › NDI : les sources vues et les destinations (ce que le Core envoie en NDI), en bandeaux ;
+// Flux › NDI : les entrées choisies (NdiPicker.tsx) et les destinations (ce que le Core envoie en NDI), en bandeaux ;
 // une destination est alimentée par un plugin (à qui elle est réservée) ou une source du serveur.
 // Ses réglages (bibliothèque, réseau NDI) : Système › Réseau (Network.tsx).
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Radio, RefreshCw } from 'lucide-react';
+import { Plus, Radio } from 'lucide-react';
 import { Field, PageHead, SubTabs, t, tn } from '@strata/ui';
-import { api } from '../../api';
 import { friendly } from '../../errors';
 import { FlowHead, NoFlow } from '../FlowHead';
 import { useAsked } from '../flowAsk';
 import { useHardware } from './common';
 import { Preview } from './Inputs';
-import { FlowLine, Plugins } from '../FlowCard';
-import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw, withGone } from '../FlowBand';
-import { dropChange, setEdits, usePendingStore } from '../../changes/store';
-import { SourceName, SourceWindow } from '../SourceWindow';
+import { FlowLine } from '../FlowCard';
+import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, withGone } from '../FlowBand';
+import { deleteFlow } from '../deleteFlow';
+import { SourceWindow } from '../SourceWindow';
 import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
-import { useMounted, usePoll, useRepeat } from '../../poll';
+import { usePoll } from '../../poll';
 import { windowMarks } from '../../changes/Marks';
 import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type NdiOutput } from './store';
 import { useRememberedTab } from '../../remember';
 import { useSources } from '../SourceIdentity';
 import { NewFlowModal, Row } from '../NewFlow';
+import { NdiPicker, split } from './NdiPicker';
 import { FluidityLine } from './Fluidity';
 import type { Fluidity } from './fluidity';
 
@@ -63,11 +63,10 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bar
   useAsked('ndi', 'out', (a) => (a.add ? setAdding(true) : a.id && setOpened(a.id)));
   useDestsPoll();
   const dests = useDests();
-  // Les sources vues : relues pour les deux onglets (leur nombre est sur l'onglet Sources).
-  const seen = useNdiSources((only === 'sources' || only === 'destinations') && !!hw?.[0]?.ndi.path);
   if (!hw) return null;
   const [snap, draft] = hw;
   const outs = draft.ndiOutputs ?? [];
+  const ins = (draft.ndiInputs ?? []).map((x) => x.id);
   const addOut = (
     <button type="button" className="st-btn primary" onClick={() => setAdding(true)}>
       <Plus size={14} /> {t('New flow')}
@@ -87,11 +86,9 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bar
     return { meta, groups: o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group') };
   };
   const openOut = outs.find((o) => o.id === opened);
-  // Supprimée en attente, elle reste barrée (Rétablir la remet comme sur le serveur).
   const rows = withGone(snap.config.ndiOutputs ?? [], outs, (o) => o.id);
-  const removeOut = (id: string) => {
-    setOpened(null);
-    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).filter((y) => y.id !== id)));
+  const removeOut = async (id: string) => {
+    if (await deleteFlow(`d:ndi:${id}`)) setOpened(null);
   };
   const restoreOut = (id: string) =>
     editHw((x) => {
@@ -101,16 +98,8 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bar
   return (
     <>
       {bare ? null : only === 'sources' || only === 'destinations' ? (
-        <FlowHead kind="ndi" tab={only} counts={{ sources: seen.sources?.length, destinations: outs.length }}>
-          {only === 'destinations' ? (
-            addOut
-          ) : (
-            <div className="core-actions">
-              <button type="button" className="st-btn" disabled={seen.looking || !snap.ndi.path} onClick={() => void seen.look()}>
-                <RefreshCw size={14} className={seen.looking ? 'st-spin' : undefined} /> {t('Look again')}
-              </button>
-            </div>
-          )}
+        <FlowHead kind="ndi" tab={only} counts={{ sources: ins.length, destinations: outs.length }}>
+          {only === 'destinations' && addOut}
         </FlowHead>
       ) : (
         <PageHead title="NDI" sub={snap.ndi.version ? `NDI ${snap.ndi.version}` : undefined} />
@@ -126,15 +115,7 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bar
         {tab === 'destinations' && addOut}
       </SubTabs>}
 
-      {tab === 'sources' &&
-        (snap.ndi.path || bare ? (
-          <NdiSources seen={seen} bare={bare} />
-        ) : (
-          <>
-            <p className="core-warn">{t('NDI is not installed on this server.')}</p>
-            <NoFlow icon={Radio} />
-          </>
-        ))}
+      {tab === 'sources' && <NdiSources taken={ins} />}
 
       {tab === 'destinations' && (
         <>
@@ -158,7 +139,7 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bar
                         dirty={changedIn(useHw.getState().edits, 'ndiOutputs', o.id)}
                         fresh={freshIn(useHw.getState().edits, 'ndiOutputs', o.id)}
                         gone={gone}
-                        onDelete={() => removeOut(o.id)}
+                        onDelete={() => void removeOut(o.id)}
                         onRestore={() => restoreOut(o.id)}
                         pic={pic(o, st)}
                         name={o.name}
@@ -198,7 +179,7 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bar
                   sw={sw(o)}
                   media={pic(o, st)}
                   onClose={() => setOpened(null)}
-                  onDelete={() => removeOut(o.id)}
+                  onDelete={() => void removeOut(o.id)}
                   onSave={() => {
                     const v = form.current;
                     if (!v) return false;
@@ -245,137 +226,41 @@ function badge(o: NdiOutput, st: OutStatus | null | undefined): { tone?: Tone; t
   }
 }
 
-/** Les sources NDI vues sur le réseau, relues toutes les 10 s (`on` : sinon, aucune). */
-function useNdiSources(on: boolean) {
-  const [sources, setSources] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [looking, setLooking] = useState(false);
-  const mounted = useMounted();
-  // `alive` : faux une fois la page quittée (ou la recherche régulière arrêtée) ; rien ne change alors.
-  const look = async (alive: () => boolean = mounted) => {
-    setLooking(true);
-    try {
-      const r = await api<{ sources: string[] }>('GET', '/api/hardware/ndi/sources');
-      if (alive()) {
-        setSources((cur) => (JSON.stringify(cur) === JSON.stringify(r.sources) ? cur : r.sources));
-        setError(null);
-      }
-    } catch (e) {
-      if (alive()) setError(friendly(e));
-    }
-    if (mounted()) setLooking(false);
-  };
-  useRepeat(on && 'ndi', 10000, (alive) => look(alive));
-  return { sources, error, looking, look };
-}
-
-/** « MACHINE (nom) » : le nom, et la machine. */
-function split(full: string): { name: string; machine: string } {
-  const m = /^(.*?) \((.*)\)$/.exec(full);
-  return m ? { name: m[2], machine: m[1] } : { name: full, machine: '' };
-}
-
-function NdiSources({ seen, bare }: { seen: ReturnType<typeof useNdiSources>; bare?: boolean }) {
-  const { sources, error } = seen;
-  const [filter, setFilter] = useFlowFilter('ndi.in', false);
+/** La fenêtre d'une entrée NDI choisie, et le choix de nouvelles (demandées par la liste d'Entrées). */
+function NdiSources({ taken }: { taken: string[] }) {
   const [opened, setOpened] = useState<string | null>(null);
-  useAsked('ndi', 'in', (a) => setOpened(a.id!), (a) => !!a.id);
-  const all = useSources();
-  // Les sources NDI activées un jour mais plus vues : grisées, à couper pour les retirer.
-  const gone = sources === null ? [] : (all ?? []).filter((s) => s.key.startsWith('ndi-in/') && s.enabled && !sources.includes(s.key.slice('ndi-in/'.length)));
-  const rows = [...gone.map((s) => ({ full: s.key.slice('ndi-in/'.length), gone: true })), ...(sources ?? []).map((full) => ({ full, gone: false }))];
-  const info = (full: string) => all?.find((s) => s.key === `ndi-in/${full}`);
-  // Les sources supprimées en attente (reçues par le Core : plus reçues une fois enregistré).
-  const deleted = usePendingStore((st) => st.list.filter((c) => c.kind === 'source' && c.edits.some((e) => e.path[0] === '$delete')).map((c) => c.key).join('\n'));
-  const isDeleted = (full: string) => deleted.split('\n').includes(`ndi-in/${full}`);
-  const remove = (full: string) => {
-    const s = info(full);
-    setEdits('source', `ndi-in/${full}`, [{ path: ['$delete'], base: undefined, value: true }], { page: location.pathname, item: s?.label || split(full).name });
-  };
-  const on = (full: string) => !!info(full)?.enabled;
-  const view = (r: { full: string; gone: boolean }) => {
-    const s = info(r.full);
-    const { name, machine } = split(r.full);
-    const st: { tone?: Tone; text: string } = r.gone ? { tone: 'warn', text: t('Gone') } : s?.enabled ? { tone: 'ok', text: t('Received') } : { text: t('Cut') };
-    const pic = r.gone ? (
-      <div className="core-input-pic">
-        <span>{t('Source gone')}</span>
-      </div>
-    ) : (
-      <Preview src={`/api/hardware/ndi/${enc(r.full)}/preview.jpg`} on empty={t('No picture')} />
-    );
-    return { name, machine, st, pic, users: (s?.usedBy ?? []).map((id) => ({ id })) };
-  };
-  // Une source reçue mais plus vue sur le réseau s'ouvre quand même (depuis Entrées).
-  const open = rows.find((r) => r.full === opened) ?? (opened && bare ? { full: opened, gone: false } : undefined);
+  const [adding, setAdding] = useState(false);
+  useAsked('ndi', 'in', (a) => (a.add ? setAdding(true) : a.id && setOpened(a.id)));
+  const s = useSources()?.find((x) => x.key === `ndi-in/${opened}`);
+  if (adding) return <NdiPicker taken={taken} onClose={() => setAdding(false)} />;
+  if (!opened || !taken.includes(opened)) return null;
+  const { name, machine } = split(opened);
   return (
-    <>
-      {!bare && error && <p className="core-warn">{error}</p>}
-      {bare ? null : sources !== null && rows.length === 0 ? (
-        <NoFlow icon={Radio} />
-      ) : (
-        <Bands>
-          {rows
-            .filter((r) => passes(filter, on(r.full)))
-            .map((r) => {
-              const v = view(r);
-              return (
-                <Band
-                  key={r.full}
-                  gone={isDeleted(r.full)}
-                  onDelete={on(r.full) ? () => remove(r.full) : undefined}
-                  onRestore={() => dropChange('source', `ndi-in/${r.full}`)}
-                  pic={v.pic}
-                  src={`ndi-in/${r.full}`}
-                  name={<SourceName k={`ndi-in/${r.full}`} name={v.name} />}
-                  from={v.machine || undefined}
-                  tone={v.st.tone}
-                  state={v.st.text}
-                  use={<Plugins list={v.users} none="—" />}
-                  on={on(r.full) && !r.gone}
-                  lanes={
-                    <Lane title="NDI">
-                      <LaneAddr tone={v.st.tone}>{r.full}</LaneAddr>
-                    </Lane>
-                  }
-                  sw={<SourceSw k={`ndi-in/${r.full}`} />}
-                  onOpen={() => setOpened(r.full)}
-                />
-              );
-            })}
-        </Bands>
-      )}
-      {!bare && rows.length > 0 && <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => rows.filter((r) => passes(f, on(r.full))).length} />}
-      {open &&
-        (() => {
-          const v = view(open);
-          return (
-            <SourceWindow
-              key={open.full}
-              k={`ndi-in/${open.full}`}
-              name={v.name}
-              tag="NDI"
-              tone={v.st.tone}
-              state={v.st.text}
-              media={v.pic}
-              info={
-                <>
-                  {v.machine && (
-                    <FlowLine label={t('Machine')}>
-                      <span className="st-mono">{v.machine}</span>
-                    </FlowLine>
-                  )}
-                  <FlowLine label={t('NDI name')}>
-                    <span className="st-mono">{open.full}</span>
-                  </FlowLine>
-                </>
-              }
-              limits="ndi"
-              onClose={() => setOpened(null)}
-            />
-          );
-        })()}
-    </>
+    <SourceWindow
+      key={opened}
+      k={`ndi-in/${opened}`}
+      name={opened}
+      tag="NDI"
+      state={t('Not saved')}
+      media={
+        s?.offline ? (
+          <div className="core-input-pic">
+            <span>{t('No picture')}</span>
+          </div>
+        ) : (
+          <Preview src={`/api/hardware/ndi/${enc(opened)}/preview.jpg`} on empty={t('No picture')} />
+        )
+      }
+      info={
+        <>
+          <FlowLine label={t('Name')}>{name}</FlowLine>
+          {machine && <FlowLine label={t('Machine')}>{machine}</FlowLine>}
+        </>
+      }
+      limits="ndi"
+      onDelete={() => deleteFlow(`s:ndi-in/${opened}`)}
+      onClose={() => setOpened(null)}
+    />
   );
 }
 

@@ -35,6 +35,7 @@ pub mod media;
 pub mod mtl_ptp;
 pub mod mtl_safe;
 pub mod ndi;
+pub mod ndi_in;
 pub mod ndi_out;
 pub mod net;
 pub mod nvml;
@@ -115,6 +116,9 @@ pub struct HardwareConfig {
     pub sap: SapSettings,
     /// Les destinations NDI : des flux du serveur envoyés en NDI.
     pub ndi_outputs: Vec<ndi_out::NdiOutput>,
+    /// Les entrées NDI choisies (`ndi_in.rs`) ; absentes : pas encore reprises d'avant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ndi_inputs: Option<Vec<ndi_in::NdiInput>>,
     /// La convention d'adressage multicast (`convention.rs`) ; absente du fichier : lue avec un
     /// préfixe 0, et ses flux envoyés la suivent (`adopt_convention`).
     #[serde(default = "convention_unset")]
@@ -1016,6 +1020,10 @@ impl HardwareConfig {
             }
         }
         let mut cfg: HardwareConfig = strata_core::files::read_json(&path).unwrap_or_default();
+        // Pas encore de réglages : aucune entrée NDI choisie (`ndi_in::migrate` reprend celles d'avant).
+        if !path.exists() {
+            cfg.ndi_inputs = Some(Vec::new());
+        }
         // Les flux envoyés d'avant (son seul, un son…) : vus complets (vidéo, deux sons, ANC).
         cfg.ensure_ids();
         cfg.normalize_senders();
@@ -1234,6 +1242,9 @@ impl HardwareConfig {
         self.ndi.discovery = discovery;
         self.ndi.machine = self.ndi.machine.trim().to_string();
         ndi_out::check(&mut self.ndi_outputs)?;
+        if let Some(l) = &mut self.ndi_inputs {
+            ndi_in::check(l)?;
+        }
         let mut used = HashSet::new();
         for f in &mut self.flows {
             f.name = f.name.trim().to_string();
@@ -2499,6 +2510,8 @@ async fn write(
             keep_feeds(&mut cfg, &before);
             // La convention multicast ne change que par sa route (`convention_put`).
             cfg.convention = before.convention.clone();
+            // Qui ne connaît pas les entrées NDI choisies ne les efface pas.
+            cfg.ndi_inputs = cfg.ndi_inputs.take().or_else(|| before.ndi_inputs.clone()).or(Some(Vec::new()));
             convention::fill_numbers(&mut cfg);
             // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve d'un élément.
             crate::loadtest::plan::check_core(&s2, Some(&cfg), None, &[])?;
@@ -2732,8 +2745,11 @@ async fn clock_apply(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> A
 }
 
 /// Les sources NDI vues sur le réseau.
-async fn ndi_sources(CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+async fn ndi_sources(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    if !s.features.on(crate::features::NDI) {
+        return Ok(Json(json!({ "sources": [] })));
+    }
     // La liste tenue à jour en fond (fil `ndi-find`) ; vide (au démarrage, ou rien vu), on
     // cherche ici, ce qui dit aussi pourquoi quand la bibliothèque NDI manque.
     let known = crate::sources::ondemand::ndi_names();
@@ -2749,6 +2765,9 @@ async fn ndi_preview(
     axum::extract::Query(q): axum::extract::Query<preview::LiveQuery>,
 ) -> ApiResult<axum::response::Response> {
     require(me.admin)?;
+    if !s.features.on(crate::features::NDI) {
+        return Err((StatusCode::NOT_FOUND, "NDI is off (Settings › Features)".into()));
+    }
     preview::answer(q.on(), move || s.previews.jpeg(&format!("ndi/{source}"), || preview::Feed::Ndi(None, source.clone()))).await
 }
 

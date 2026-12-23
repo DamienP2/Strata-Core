@@ -158,6 +158,7 @@ pub fn entries(sources: &[Source], hw: &HardwareConfig) -> Vec<Source> {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         });
     }
@@ -285,6 +286,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         }
     }

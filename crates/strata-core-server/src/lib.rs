@@ -376,6 +376,8 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     // Les réservations des destinations, reportées une fois sur les destinations elles-mêmes.
     dests::migrate(&s);
     flows::migrate(&s);
+    // Les entrées NDI dont on se sert, choisies une fois.
+    hardware::ndi_in::migrate(&s.data_dir);
     apps::reconcile(&s).await;
     appports::reconcile(&s).await;
     open_mxl(&s).await;

@@ -1,11 +1,10 @@
 // Les flux en bandeaux, les mêmes sur les pages Flux (2110, SDI, NDI, IP, mires) : un bandeau par
 // flux (maquette : docs/maquettes/cartes.html) ; à gauche, son aperçu, son nom, son état et qui
 // l'utilise ; à droite, ses essences en petites étiquettes (et leurs adresses), puis Modifier,
-// Supprimer et son interrupteur. Supprimer est confirmé, puis attend l'enregistrement (en haut) : le
-// bandeau reste, barré, avec Rétablir. Un clic ouvre sa fenêtre : celle d'une source
+// Supprimer (confirmé, puis immédiat : deleteFlow.ts) et son interrupteur. Un clic ouvre sa fenêtre : celle d'une source
 // (SourceWindow.tsx), ou celle d'une destination (`BandModal`). Les sources ont leur interrupteur
 // (`SourceSw`).
-import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Ellipsis, Pencil, Trash2, Undo2 } from 'lucide-react';
 import { ChangeTag, Dot, IconButton, Modal, confirmDialog, openContextMenu, t, Table, type MenuEntry } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
@@ -59,8 +58,8 @@ export function withGone<T>(server: T[], view: T[], id: (x: T) => string): { x: 
   return [...server.map((x) => ({ x: shown.get(id(x)) ?? x, gone: !shown.has(id(x)) })), ...view.filter((v) => !known.has(id(v))).map((x) => ({ x, gone: false }))];
 }
 
-/** Supprimer `name` ? (confirmé ; le flux attend ensuite l'enregistrement). */
-export const askDelete = (name: string) => confirmDialog({ title: t('Delete {name}?', { name }), confirm: t('Delete'), cancel: t('Keep'), danger: true });
+/** Supprimer `name` ? `links` : ce qui sera coupé. La suppression elle-même : deleteFlow.ts. */
+export const askDelete = (name: string, links = '') => confirmDialog({ title: t('Delete {name}?', { name }), message: links || undefined, confirm: t('Delete'), cancel: t('Keep'), danger: true });
 
 const stop = { onClick: (e: MouseEvent) => e.stopPropagation(), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
 
@@ -88,26 +87,20 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
   onOpen: () => void;
   /** Le crayon : sa fenêtre d'édition (sinon `onOpen`). */
   onEdit?: () => void;
-  /** Le supprimer (en attente) ; rien : il ne se supprime pas (une entrée SDI). */
+  /** Le supprimer (confirmé par deleteFlow.ts) ; rien : il ne se supprime pas (une entrée SDI). */
   onDelete?: () => void;
   /** Supprimé, en attente de l'enregistrement : barré, avec Rétablir. */
   gone?: boolean;
   onRestore?: () => void;
 }) {
-  const title = useRef<HTMLElement>(null);
   const srcDirty = usePendingStore((st) => !!src && st.list.some((c) => c.key === src && (c.kind === 'source.meta' || c.kind === 'source.limits')));
   if (srcDirty) dirty = true;
-  const remove = async () => {
-    // Son nom tel qu'affiché (sans les initiales de son logo).
-    const shown = (title.current?.querySelector('.core-band-name > span:last-child') ?? title.current)?.textContent?.trim();
-    if (onDelete && (await askDelete(shown || t('this flow')))) onDelete();
-  };
   return (
     <div className={`core-band${on ? '' : ' off'}${fresh && !gone ? ' core-new' : ''}${gone ? ' gone' : ''}`} {...(gone ? {} : opener(onOpen))}>
       <div className="core-band-pic">{pic}</div>
       <div className="core-band-meta">
         <div className="core-band-title">
-          <b ref={title}>{name}</b>
+          <b>{name}</b>
           {!gone && (fresh || dirty) && <ChangeTag kind={fresh ? 'new' : 'changed'} />}
           {from && <span className="core-band-from">{from}</span>}
         </div>
@@ -132,7 +125,7 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
               <Pencil size={15} />
             </button>
             {onDelete ? (
-              <button type="button" className="st-icon-btn ghost" data-tip={t('Delete')} aria-label={t('Delete')} onClick={() => void remove()}>
+              <button type="button" className="st-icon-btn ghost" data-tip={t('Delete')} aria-label={t('Delete')} onClick={onDelete}>
                 <Trash2 size={15} />
               </button>
             ) : (
@@ -250,7 +243,7 @@ export function BandModal({ name, dest, tone, state, sw, media, below, children,
       }
       onClose={cancel}
       onSubmit={onSave ? save : undefined}
-      footer={<FlowFooter onDelete={onDelete && (() => void askDelete(typeof name === 'string' ? name : t('this flow')).then((ok) => ok && onDelete()))} more={more} onCancel={cancel} save={!!onSave} valid={valid} />}
+      footer={<FlowFooter onDelete={onDelete} more={more} onCancel={cancel} save={!!onSave} valid={valid} />}
     >
       <div className="core-fm">
         <div className="core-fm-left">

@@ -12,6 +12,7 @@ import { t } from '@strata/ui';
 import { api, useApp } from '../api';
 import { applyEdits, getAt, pruneEdits, recordEdits, revertPath, same, touches, type Edit, type Path } from '../edits';
 import { show } from './describe';
+import { withoutFlow } from './flows';
 
 export interface Change {
   /** Le réglage (kinds.ts). */
@@ -129,6 +130,11 @@ export function dropChange(kind: string, key: string, edit?: number) {
       return edits.length ? [{ ...c, edits }] : [];
     }),
   );
+}
+
+/** Un flux supprimé (`s:<clé>`, `d:<id>`) : retire les changements qui le visaient, garde les autres. */
+export function dropFlow(node: string, flows: object[]) {
+  update((list) => withoutFlow(list, node, flows as Parameters<typeof withoutFlow>[2]));
 }
 
 /** Remet un champ comme sur le serveur (`server` : le document lu), sans toucher aux autres. */

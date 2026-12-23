@@ -144,11 +144,19 @@ impl Rx {
 /// Les sources NDI vues sur le réseau, tenues à jour par un fil (la recherche NDI attend :
 /// jamais dans une requête).
 pub fn ndi_names() -> Vec<String> {
+    // Plus demandée (NDI coupé, aucune entrée NDI) : on ne cherche plus.
+    static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+    const FOLLOW: Duration = Duration::from_secs(60);
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     static CACHE: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
         let c = Arc::new(Mutex::new(Vec::new()));
         let c2 = c.clone();
         let _ = std::thread::Builder::new().name("ndi-find".into()).spawn(move || loop {
+            if ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| t.elapsed() > FOLLOW) {
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
             match ndi::sources(1500) {
                 Ok(list) => *c2.lock().unwrap_or_else(|e| e.into_inner()) = list,
                 // Pas de bibliothèque NDI : rien à chercher, on réessaie de temps en temps.

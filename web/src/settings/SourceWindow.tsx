@@ -10,7 +10,7 @@ import { api } from '../api';
 import { usePending } from '../changes/store';
 import { differs } from '../changes/Marks';
 import { friendly } from '../errors';
-import { FlowFooter, GraphState, SourceSw, askDelete } from './FlowBand';
+import { FlowFooter, GraphState, SourceSw } from './FlowBand';
 import { NO_LIMITS, SourceLogo, shrink, sourcesKnown, useSource, type Limits } from './SourceIdentity';
 import { LivePreview } from './live';
 
@@ -73,7 +73,7 @@ export function SourceWindow({
   more?: MenuEntry[];
   /** Garde en attente les réglages du type (avant le libellé et le logo) ; `false` : rien de plus. */
   onSave?: () => Promise<boolean | void> | boolean | void;
-  /** Supprime la source (en attente). */
+  /** Supprime la source (deleteFlow.ts la confirme) ; `false` : gardée. */
   onDelete?: () => Promise<unknown> | void;
   /** Fermée sans enregistrer (sinon `onClose`). */
   onCancel?: () => void;
@@ -130,10 +130,8 @@ export function SourceWindow({
     }
   };
   const remove = async () => {
-    if (!onDelete || !(await askDelete(shown))) return;
     try {
-      await onDelete();
-      onClose();
+      if ((await onDelete?.()) !== false) onClose();
     } catch (e) {
       toast(friendly(e), 'error');
     }

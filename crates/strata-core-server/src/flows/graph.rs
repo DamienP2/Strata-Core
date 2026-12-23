@@ -56,6 +56,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/flows/link", routing::post(post_link))
         .route("/api/flows/enable", routing::put(put_enable))
         .route("/api/flows/pin", routing::put(put_pin))
+        .route("/api/flows/delete", routing::post(super::remove::post_delete))
 }
 
 /// L'état d'un nœud ou d'un lien.
@@ -95,6 +96,16 @@ pub fn source_state(d: Option<&Decision>, run: &str) -> (St, String) {
             "unplugged" => (St::Off, "débranchée par NMOS".into()),
             _ => (St::Warming, "démarre".into()),
         },
+    }
+}
+
+/// Une source NDI choisie mais absente du réseau : en défaut si on s'en sert, et sa cause.
+pub fn offline(src: &Source, st: St, cause: String) -> (St, String) {
+    match st {
+        _ if !src.offline => (st, cause),
+        St::Off => (st, cause),
+        St::Standby => (st, "hors ligne".into()),
+        _ => (St::Fault, "hors ligne".into()),
     }
 }
 
@@ -285,6 +296,8 @@ pub struct World {
     pub readers: HashMap<String, Vec<String>>,
     /// Pourquoi MTL ne s'ouvre pas, quand le Core doit tenir les flux ST 2110.
     pub mtl_problem: Option<String>,
+    /// NDI coupé (Réglages › Fonctions) : ses liens, gardés, ne sont pas montrés.
+    pub ndi_off: bool,
 }
 
 /// Le graphe.
@@ -297,11 +310,12 @@ pub fn build(w: &World) -> Value {
     for src in w.sources.iter().filter(|x| x.way != "out") {
         let d = w.rule.get(&src.key);
         let run = w.runs.get(&src.key).copied().unwrap_or("on");
-        let (st, mut cause) = source_state(d, run);
+        let (mut st, mut cause) = source_state(d, run);
         // MTL ne s'ouvre pas : sa cause (l'adresse du port média manque…).
         if let (St::Fault, "nomtl", Some(p)) = (st, run, w.mtl_problem.as_deref()) {
             cause = crate::hardware::st2110io::problem_cause(p);
         }
+        (st, cause) = offline(src, st, cause);
         let port = port_of_key(&src.key, &w.sources, &w.plugins);
         src_st.insert(port.clone(), st);
         if port.starts_with("o:") {
@@ -378,7 +392,8 @@ pub fn build(w: &World) -> Value {
             "nmos": w.nmos.contains(&d.id),
         }));
         let from = from_of_dest(d, &w.dests, &w.sources, &w.plugins);
-        if from.is_empty() {
+        let hidden = |x: &str| w.ndi_off && x.starts_with(crate::hardware::ndi_in::KEY);
+        if from.is_empty() || from.strip_prefix("?:").is_some_and(hidden) {
             continue;
         }
         let from_st = if let Some(p) = channel_plugin(&from) {
@@ -393,6 +408,9 @@ pub fn build(w: &World) -> Value {
         links.push(json!({ "from": from, "to": port, "kind": kind, "state": state, "cause": cause, "nmos": w.nmos.contains(&d.id) }));
     }
     for (p, i) in w.inputs.iter().filter(|(p, i)| !i.source.is_empty() && shown.contains(p.as_str())) {
+        if w.ndi_off && i.source.starts_with(crate::hardware::ndi_in::KEY) {
+            continue;
+        }
         let from = port_of_key(&i.source, &w.sources, &w.plugins);
         // La sortie d'un plugin : l'état du plugin ; une source qui n'est plus là (un canal
         // sans destination ni flux annoncé n'écrit plus rien) : en défaut.
@@ -410,7 +428,8 @@ pub fn build(w: &World) -> Value {
     let mut read: Vec<(&String, &String)> = w.readers.iter().flat_map(|(k, ps)| ps.iter().map(move |p| (k, p))).collect();
     read.sort();
     for (key, p) in read {
-        if !shown.contains(p.as_str()) || w.inputs.iter().any(|(pid, i)| pid == p && &i.source == key) {
+        let hidden = w.ndi_off && key.starts_with(crate::hardware::ndi_in::KEY);
+        if hidden || !shown.contains(p.as_str()) || w.inputs.iter().any(|(pid, i)| pid == p && &i.source == key) {
             continue;
         }
         let from = port_of_key(key, &w.sources, &w.plugins);
@@ -483,7 +502,13 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
         x.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()
     };
     let mtl_problem = (s.st2110.wanted() && !s.st2110.active()).then(|| s.st2110.problem()).flatten();
-    let mut w = World { pins: super::dest_pins(&s.data_dir), plugins: plugins_of(s, services), mtl_problem: mtl_problem.clone(), ..World::default() };
+    let mut w = World {
+        pins: super::dest_pins(&s.data_dir),
+        plugins: plugins_of(s, services),
+        mtl_problem: mtl_problem.clone(),
+        ndi_off: !s.features.on(crate::features::NDI),
+        ..World::default()
+    };
     for src in &sources {
         let run = crate::manage::run_state(s, src).0;
         w.runs.insert(src.key.clone(), run);
@@ -844,6 +869,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         }
     }

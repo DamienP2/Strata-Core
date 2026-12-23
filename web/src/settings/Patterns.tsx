@@ -1,4 +1,4 @@
-// Exploitation › Générateur de signaux › Mires : les mires (image, son, timecode) faites par le Core,
+// Exploitation › Mires : les mires (image, son, timecode) faites par le Core,
 // des sources comme les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
 // ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu en direct suivant les réglages.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -15,6 +15,7 @@ import { Preview, StreamImg } from './hardware/Inputs';
 import { usePageVisible } from '../poll';
 import { Plugins } from './FlowCard';
 import { Band, Bands, Lane, withGone } from './FlowBand';
+import { deleteFlow } from './deleteFlow';
 import { refreshSources, useSource } from './SourceIdentity';
 import { SourceName, SourceWindow } from './SourceWindow';
 
@@ -125,7 +126,7 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
-/** Générateur de signaux › Mires. */
+/** Mires. */
 export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état).
   const res = useResource<View>('/api/patterns', 'patterns', { ms: 2000 });
@@ -168,9 +169,10 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   const gens = data?.generators ?? [];
   // Les mires supprimées en attente restent, barrées (Rétablir les remet comme sur le serveur).
   const rows = withGone(res.data?.generators ?? [], gens, (g) => g.id);
-  const remove = (id: string) => {
-    setOpened(null);
-    void save((list) => list.filter((x) => x.id !== id));
+  const remove = async (id: string) => {
+    const ok = await deleteFlow(`s:pattern/${id}`);
+    if (ok) setOpened(null);
+    return ok;
   };
   const restore = (id: string) =>
     d.edit((x) => {
@@ -181,7 +183,7 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   const [opened, setOpened] = useState<string | null>(null);
   const open = gens.find((x) => x.id === opened);
   const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
-  // Le Générateur de signaux : une mire à ouvrir, ou une nouvelle, demandée par la liste.
+  // Mires : une mire à ouvrir, ou une nouvelle, demandée par la liste.
   useAsked('mires', 'in', (a) => (a.add ? setEditing({ ...fresh, name: '' }) : a.id && setOpened(a.id)));
 
   return (
@@ -259,7 +261,7 @@ function genView(g: Gen, on: boolean) {
   return { st, state, pic, video, audio, error: on && st?.error ? friendly(st.error) : null };
 }
 
-function PatternBand({ g, dirty, fresh, gone, on, busy, onToggle, onOpen, onDelete, onRestore }: { g: Gen; dirty?: boolean; fresh?: boolean; gone: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void; onDelete: () => void; onRestore: () => void }) {
+function PatternBand({ g, dirty, fresh, gone, on, busy, onToggle, onOpen, onDelete, onRestore }: { g: Gen; dirty?: boolean; fresh?: boolean; gone: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void; onDelete: () => Promise<unknown> | void; onRestore: () => void }) {
   const v = genView(g, on);
   const s = useSource(`pattern/${g.id}`);
   return (
@@ -290,7 +292,7 @@ function PatternBand({ g, dirty, fresh, gone, on, busy, onToggle, onOpen, onDele
 }
 
 /** La fenêtre d'une mire : l'aperçu suit ses réglages à mesure qu'on les change (comme il partira). */
-function PatternWindow({ g, base, on, busy, onToggle, onClose, onSave, onDelete }: { g: Gen; base?: Generator; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onSave: (v: Generator) => Promise<boolean>; onDelete: () => void }) {
+function PatternWindow({ g, base, on, busy, onToggle, onClose, onSave, onDelete }: { g: Gen; base?: Generator; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onClose: () => void; onSave: (v: Generator) => Promise<boolean>; onDelete: () => Promise<unknown> | void }) {
   const st = genView(g, on);
   const [v, setV] = useState<Generator>(() => ({ ...g, overlays: overlaysOf(g) }));
   const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV((cur) => ({ ...cur, [k]: x }));

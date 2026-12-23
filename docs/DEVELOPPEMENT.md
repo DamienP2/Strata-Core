@@ -130,6 +130,10 @@ Une règle pour toutes les pages des réglages du Core (pas celles des plugins, 
     son rang (`order` : le matériel et les flux avant le libellé de leur source, les groupes avant
     les comptes). Un nouveau réglage s'y ajoute ; le document lu doit être celui que la page donne à
     `usePending` (sinon des conflits fantômes).
+  - Supprimer un flux n'attend pas : confirmé, il part tout de suite (`settings/deleteFlow.ts`,
+    `POST /api/flows/delete`), et `changes/flows.ts` retire les seuls changements qui le visaient. Un
+    flux créé, pas encore enregistré (`draftsOf`), est dans les listes (« Nouveau ») et ne se retire
+    que du brouillon.
   - `web/src/changes/apply.ts` : en enregistrant, chaque document est relu ; un champ changé
     ailleurs entre-temps est montré dans le récapitulatif (« Modifié ailleurs · valeur ») avant de
     confirmer ; l'écriture part avec la révision lue (`X-Strata-Rev`, `?rev=`) ; un refus reste en

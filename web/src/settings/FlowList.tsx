@@ -1,15 +1,14 @@
-// Exploitation › Entrées, Sorties et Générateur de signaux : une seule liste des flux du serveur
-// (2110, SDI, NDI, IP ; les mires dans le Générateur), filtrée par type (onglets du bas). Chaque ligne a un seul état, celui du graphe du Routage
+// Exploitation › Entrées, Sorties et Mires : une seule liste des flux du serveur
+// (2110, SDI, NDI, IP), ceux créés mais pas encore enregistrés compris (« Nouveau »), filtrée par type (onglets du bas). Chaque ligne a un seul état, celui du graphe du Routage
 // (`GET /api/flows/graph`), en point collé au nom, sa cause en infobulle ; son type ; ce qu'elle alimente (une entrée) ou sa source (une
 // sortie), en lecture : un lien vers le Routage, seul endroit où l'on relie ; son interrupteur. Un clic ouvre la fenêtre
 // du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, AudioWaveform, ChevronDown, Ellipsis, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Undo2, Waypoints } from 'lucide-react';
-import { Empty, Switch, Table, TableActions, Tabs, Thumb, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { AudioLines, AudioWaveform, ChevronDown, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Trash2, Undo2, Waypoints } from 'lucide-react';
+import { ChangeTag, Empty, Switch, Table, TableActions, Tabs, openContextMenu, t, tc, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { navigate } from '../router';
-import { usePageVisible } from '../poll';
 import { remember } from '../remember';
 import { useResource } from '../resource';
 import { PageHero } from './PageHero';
@@ -23,6 +22,10 @@ import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
 import { FlowDot, publishGraph, stateWord } from './flowState';
 import { cleanStreams } from '../changes/kinds';
+import { draftsOf, flowAt } from '../changes/flows';
+import { usePendingStore } from '../changes/store';
+import { deleteFlow } from './deleteFlow';
+import { FlowThumb } from './FlowThumb';
 import { filterOfKind, filtersOf, isGen, listPath, targetOf, thumbOf, type FlowFilterId, type ListId, type Side, type ThumbLogo } from './nav';
 import { indexGraph, routesOf, routingPath, type DestNode, type Graph, type PluginNode, type SourceNode } from './routing/model';
 
@@ -41,7 +44,7 @@ const FILTER_LABEL = (f: FlowFilterId | 'all') => (f === 'all' ? tc('fem', 'All'
 const FEATURE: Partial<Record<FlowFilterId, string>> = { '2110': 'st2110', ndi: 'ndi', ip: 'streams' };
 
 /** Ce qu'on peut créer, par liste (les connecteurs SDI se règlent dans Système › Cartes vidéo). */
-const CREATE: Record<ListId, FlowFilterId[]> = { in: ['2110', 'ip'], out: ['2110', 'ndi', 'ip'], gen: ['mires'] };
+const CREATE: Record<ListId, FlowFilterId[]> = { in: ['2110', 'ndi', 'ip'], out: ['2110', 'ndi', 'ip'], gen: ['mires'] };
 
 /** Le bouton de création, filtré : « Nouvelle sortie NDI », « Nouvelle mire »… */
 const newLabel = (side: ListId, f: FlowFilterId) =>
@@ -59,20 +62,26 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
   // Les interrupteurs des sorties 2110, SDI et NDI passent par les réglages du matériel.
   const hwc = useHardware()?.[0].config;
   const filters = filtersOf(side).filter((f) => !FEATURE[f] || featureOn(features, FEATURE[f]!));
-  // Le Générateur d'un seul type : ni onglets ni colonne Type, ce type tout de suite.
+  // Mires, d'un seul type : ni onglets ni colonne Type, ce type tout de suite.
   const single = side === 'gen' && filters.length === 1;
   const filter = single ? filters[0] : asked;
-  // Les fenêtres des flux sont celles des pages des types : une source du Générateur est une entrée.
+  // Les fenêtres des flux sont celles des pages des types : une mire est une entrée.
   const way: Side = side === 'out' ? 'out' : 'in';
   const ix = useMemo(() => indexGraph(g), [g]);
   const routes = useMemo(() => routesOf(g), [g]);
+  const pending = usePendingStore((s) => s.list);
+  // Les flux créés, pas encore enregistrés : après ceux du serveur.
+  const drafts = useMemo(() => draftNodes(draftsOf(pending)).filter((n) => !g.nodes.some((x) => x.id === n.id)), [pending, g]);
   const rows = useMemo(
     () =>
       side === 'out'
-        ? g.nodes.filter((n): n is DestNode => n.type === 'destination')
-        : g.nodes.filter((n): n is SourceNode => n.type === 'source' && n.id.startsWith('s:') && isGen(filterOfKind(n.kind)) === (side === 'gen')),
-    [g, side],
-  );
+        ? [...g.nodes, ...drafts].filter((n): n is DestNode => n.type === 'destination')
+        : [...g.nodes, ...drafts].filter((n): n is SourceNode => n.type === 'source' && n.id.startsWith('s:') && isGen(filterOfKind(n.kind)) === (side === 'gen')),
+    [g, drafts, side],
+  ).filter((n) => {
+    const f = filterOfKind(n.kind);
+    return !drafts.includes(n) || !f || !FEATURE[f] || featureOn(features, FEATURE[f]!);
+  });
   const kindOf = (n: SourceNode | DestNode) => filterOfKind(n.kind);
   const shown = rows.filter((n) => filter === 'all' || kindOf(n) === filter);
   // La page du type montée sans sa liste : celle du filtre, ou celle du dernier flux ouvert.
@@ -131,16 +140,17 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
     useRoutingTarget.setState({ port });
     navigate(routingPath(port));
   };
-  const menu = (e: React.MouseEvent, n: SourceNode | DestNode) => {
-    const items: MenuEntry[] = [];
-    if (targetOf(n)) items.push({ label: t('Open'), icon: <Settings2 size={14} />, onClick: () => open(n) });
-    items.push({ label: t('Routing'), icon: <Waypoints size={14} />, onClick: () => toRouting(n.id) });
-    if (n.type === 'source' || n.pinnable)
-      items.push({ label: n.keepActive ? t('Do not keep active') : t('Keep active'), icon: n.keepActive ? <PinOff size={14} /> : <Pin size={14} />, onClick: () => void pin(n.id, !n.keepActive, n.label) });
-    openContextMenu(e, items);
+  /** Ouvre la fenêtre d'un flux au clavier (pas depuis un bouton de sa ligne). */
+  const keyOpen = (e: React.KeyboardEvent, n: SourceNode | DestNode) => {
+    if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    open(n);
+  };
+  const remove = async (n: SourceNode | DestNode) => {
+    if (await deleteFlow(n.id, n.label)) void res.reload();
   };
 
-  const title = side === 'in' ? t('Inputs') : side === 'out' ? t('Outputs') : t('Signal generator');
+  const title = side === 'in' ? t('Inputs') : side === 'out' ? t('Outputs') : t('Test patterns');
   const Icon = side === 'in' ? LogIn : side === 'out' ? LogOut : AudioWaveform;
   return (
     <>
@@ -186,6 +196,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
               {shown.map((n) => {
                 const pic = thumbOf(n, g, routes, hwc?.flows);
                 const can = !!targetOf(n);
+                const fresh = drafts.includes(n);
                 const f = kindOf(n);
                 const TypeIcon = f ? ICON[f] : null;
                 const type = !single && f && TypeIcon && (
@@ -200,7 +211,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                     <SourceOf d={n} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
                   );
                 return (
-                  <tr key={n.id} className={can ? 'click' : undefined} onClick={() => can && open(n)}>
+                  <tr key={n.id} className={can ? 'click' : undefined} {...(can ? { tabIndex: 0, onClick: () => open(n), onKeyDown: (e: React.KeyboardEvent) => keyOpen(e, n) } : {})}>
                     <td className="core-fl-pic">
                       <FlowThumb url={pic.url} icon={logoOf(pic.logo)} on={pic.on} />
                     </td>
@@ -209,6 +220,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                         <span className="core-fl-title">
                           <FlowDot s={n.state} cause={n.cause} />
                           <b>{n.label}</b>
+                          {fresh && <ChangeTag kind="new" />}
                         </span>
                         {n.type === 'source' && n.name && n.name !== n.label && <small>{n.name}</small>}
                       </div>
@@ -223,10 +235,22 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                     </td>
                     <td className="act" onClick={(e) => e.stopPropagation()}>
                       <TableActions>
-                        {n.type === 'source' ? <SourceSw k={n.key} /> : <DestSw d={n} reload={() => void res.reload()} />}
-                        <button type="button" className="st-icon-btn ghost small" aria-label={t('More')} onClick={(e) => menu(e, n)}>
-                          <Ellipsis size={15} />
-                        </button>
+                        {fresh ? null : n.type === 'source' ? <SourceSw k={n.key} /> : <DestSw d={n} reload={() => void res.reload()} />}
+                        {!fresh && (n.type === 'source' || n.pinnable) && (
+                          <button type="button" className={`st-icon-btn ghost${n.keepActive ? ' on' : ''}`} aria-pressed={n.keepActive} aria-label={t('Keep active')} title={n.keepActive ? t('Do not keep active') : t('Keep active')} onClick={() => void pin(n.id, !n.keepActive, n.label)}>
+                            <Pin size={15} />
+                          </button>
+                        )}
+                        {!fresh && (
+                          <button type="button" className="st-icon-btn ghost" aria-label={t('Routing')} title={t('Routing')} onClick={() => toRouting(n.id)}>
+                            <Waypoints size={15} />
+                          </button>
+                        )}
+                        {flowAt(n.id) && (
+                          <button type="button" className="st-icon-btn ghost danger" aria-label={t('Delete')} title={t('Delete')} onClick={() => void remove(n)}>
+                            <Trash2 size={15} />
+                          </button>
+                        )}
                       </TableActions>
                     </td>
                   </tr>
@@ -255,60 +279,20 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
   );
 }
 
+/** Les flux d'un brouillon, comme les nœuds du graphe. */
+function draftNodes(drafts: ReturnType<typeof draftsOf>): (SourceNode | DestNode)[] {
+  return drafts.map((d) => {
+    const id = d.node.slice(2);
+    const same = { id: d.node, kind: d.kind, label: d.label, state: 'off' as const, cause: t('Not saved'), keepActive: false, nmos: false, audioOnly: d.audioOnly };
+    return d.node.startsWith('s:') ? { ...same, type: 'source', key: id, name: d.label, always: false, feed: null } : { ...same, type: 'destination', dest: id, enabled: false, pinnable: false };
+  });
+}
+
 // ---------- Les vignettes ----------
 
 /** Le logo de chaque type, sur une vignette sans image. */
 function logoOf(k: ThumbLogo): typeof LogIn {
   return k === 'audio' ? AudioLines : k === 'mxl' ? Layers : k ? ICON[k] : LogIn;
-}
-
-/** Une image toutes les 3 s, seulement visible (la ligne à l'écran, l'onglet affiché). */
-function FlowThumb({ url, icon, on }: { url: string | null; icon: typeof LogIn; on: boolean }) {
-  const box = useRef<HTMLSpanElement>(null);
-  const [seen, setSeen] = useState(false);
-  const visible = usePageVisible();
-  const [img, setImg] = useState<string | null>(null);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([e]) => setSeen(e.isIntersecting));
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-  useEffect(() => {
-    if (!url) setImg(null);
-    if (!url || !seen || !visible) return;
-    let gone = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const im = new Image();
-    const load = () => {
-      const u = `${url}&n=${Date.now()}`;
-      im.onload = () => {
-        if (gone) return;
-        setImg(u);
-        timer = setTimeout(load, 3000);
-      };
-      // Pas (encore) d'image : le logo, et un nouvel essai plus tard.
-      im.onerror = () => {
-        if (gone) return;
-        setImg(null);
-        timer = setTimeout(load, 10000);
-      };
-      im.src = u;
-    };
-    load();
-    return () => {
-      gone = true;
-      clearTimeout(timer);
-      im.onload = im.onerror = null;
-      im.src = '';
-    };
-  }, [url, seen, visible]);
-  return (
-    <span ref={box} className="core-fl-thumb">
-      <Thumb big src={url ? img : null} icon={icon} on={on} />
-    </span>
-  );
 }
 
 /** La page d'un type, sans sa liste : ses fenêtres seulement. */

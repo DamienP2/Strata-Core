@@ -397,6 +397,7 @@ const FILES: &[(&str, &[&str])] = &[
     ("/api/control", &["app-control.json"]),
     ("/api/guard", &["guard.json"]),
     ("/api/hardware", &["hardware.json", "nmos.json", "gpus.json"]),
+    ("/api/flows/delete", &["hardware.json", "streams.json", "patterns.json", "source-meta.json", "dest-channels.json", "dest-pins.json"]),
     ("/api/sources", &["source-meta.json", "source-quotas.json"]),
     ("/api/features", &["features.json"]),
     ("/api/server", &["config.json"]),

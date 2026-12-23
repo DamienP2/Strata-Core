@@ -60,6 +60,7 @@ export const FIELDS: Record<string, string> = {
   clock: 'Synchro',
   ndi: 'NDI',
   ndiOutputs: 'NDI destinations',
+  ndiInputs: 'NDI sources',
   nmos: 'NMOS',
   sap: 'SAP',
   inputs: 'Sources',

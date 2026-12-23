@@ -499,6 +499,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         }
     }

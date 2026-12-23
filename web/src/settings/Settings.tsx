@@ -1,5 +1,5 @@
 // Les réglages du serveur (administrateurs), rangés par tâches : Vue d'ensemble ; Exploitation
-// (Routage, Entrées, Générateur de signaux, Sorties, Régies, MOS) ; Plugins (la Bibliothèque, puis une page par plugin) ;
+// (Entrées, Sorties, Mires, Routage, Régies, MOS) ; Plugins (la Bibliothèque, puis une page par plugin) ;
 // Surveillance (Alertes, Journal, Notifications : envoi et SNMP) ; Accès (Utilisateurs, Groupes,
 // Annuaire) ; Système (Serveur, Réseau, Synchro, Cartes vidéo, Stockage, GPU, Profils d'encodage,
 // Fonctions, IA, Capacités, Mises à jour, Sauvegardes, Cluster). Chaque réglage n'a qu'une page ; les
@@ -139,10 +139,10 @@ export function Settings({ path }: { path: string }) {
       <div>{page1(LayoutDashboard, t('Overview'), '/reglages/serveur', path === 'serveur')}</div>
       <div>
         <NavSection title={t('Operation')} pending={P('regies', 'mos', 'entrees', 'generateur', 'sorties')} />
-        {page1(Waypoints, t('Routing'), ROUTING, path === 'flux/routage')}
         {page1(LogIn, t('Inputs'), lastList('in'), list?.side === 'in', { pending: P('entrees') })}
-        {page1(AudioWaveform, t('Signal generator'), lastList('gen'), list?.side === 'gen', { pending: P('generateur') })}
         {page1(LogOut, t('Outputs'), lastList('out'), list?.side === 'out', { pending: P('sorties') })}
+        {page1(AudioWaveform, t('Test patterns'), lastList('gen'), list?.side === 'gen', { pending: P('generateur') })}
+        {page1(Waypoints, t('Routing'), ROUTING, path === 'flux/routage')}
         {page1(Clapperboard, t('Control rooms'), '/reglages/regies', path === 'regies', { pending: P('regies') })}
         {page1(Newspaper, 'MOS', '/reglages/mos', path === 'mos', { pending: P('mos') })}
       </div>
@@ -200,7 +200,7 @@ export function Settings({ path }: { path: string }) {
   else if (path === 'tests') page = <TestsPage />;
   // Le routage : les sources, les plugins, les destinations et leurs liens.
   else if (path === 'flux/routage') page = <RoutingPage />;
-  // Entrées, Sorties et le Générateur de signaux : une liste, filtrée par type.
+  // Entrées, Sorties et Mires : une liste, filtrée par type.
   else if (list) page = <FlowListPage key={list.side} side={list.side} filter={list.filter} />;
   else if (path === 'entrees' || path.startsWith('entrees/')) redirect = IN_PATH;
   else if (path === 'sorties' || path.startsWith('sorties/')) redirect = OUT_PATH;

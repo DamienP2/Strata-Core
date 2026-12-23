@@ -166,6 +166,8 @@ export interface HwConfig {
   ndi: { discovery: string; machine: string };
   /** Les destinations NDI : des flux du serveur envoyés en NDI. */
   ndiOutputs?: NdiOutput[];
+  /** Les entrées NDI choisies, par leur nom NDI (« MACHINE (nom) »). */
+  ndiInputs?: { id: string }[];
   flows: Flow[];
   ptp: PtpSettings;
   clock: ClockSettings;

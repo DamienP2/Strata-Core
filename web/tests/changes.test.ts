@@ -66,3 +66,65 @@ console.log('changes: ok');
   assert.equal(revertPath(base, r3, ['flows', { id: 'f1' }, 'name']).length, 0);
 }
 console.log('revert: ok');
+
+// Un flux supprimé tout de suite, face aux brouillons ; un flux créé, pas encore enregistré.
+{
+  const { draftsOf, flowAt, withoutFlow } = await import('../src/changes/flows.ts');
+  const { conflictsOf } = await import('../src/edits.ts');
+  const rx = (id: string, group: string, name: string) => ({ id, group, name, direction: 'input', essence: id.includes('audio') ? 'audio' : 'video', red: '239.0.0.1:20000' });
+  const hw = {
+    flows: [rx('cam1', 'cam1', 'CAM 1'), rx('cam1-audio', 'cam1', 'CAM 1'), rx('cam2', 'cam2', 'CAM 2')],
+    ndiInputs: [{ id: 'PC (A)' }],
+    ndiOutputs: [{ id: 'pgm', name: 'PGM' }],
+  };
+  const change = (kind: string, key: string, edits: ReturnType<typeof recordEdits>) => ({ kind, key, page: '/', edits, at: 1 });
+  const drafted = structuredClone(hw);
+  drafted.flows[0].name = 'CAM 1 bis';
+  drafted.flows[1].red = '239.0.0.9:20000';
+  drafted.flows[2].name = 'CAM 2 bis';
+  drafted.flows.push({ ...rx('neuf', 'neuf', 'Neuf'), red: '0.0.0.0:0' }, rx('neuf-audio', 'neuf', 'Neuf'));
+  drafted.ndiInputs.push({ id: 'PC (B)' });
+  drafted.ndiOutputs[0].name = 'Programme';
+  const list = [change('hardware', '', recordEdits(hw, [], hw, drafted)), change('source.meta', '2110in/cam1', [{ path: ['label'], base: '', value: 'Plateau' }]), change('source.meta', '2110in/cam2', [{ path: ['label'], base: '', value: 'Cour' }])];
+
+  // Créés, pas encore enregistrés : dans la liste.
+  assert.deepEqual(
+    draftsOf(list).map((d) => [d.node, d.kind, d.label, d.audioOnly]),
+    [
+      ['s:2110in/neuf', '2110', 'Neuf', false],
+      ['s:ndi-in/PC (B)', 'ndi', 'PC (B)', false],
+    ],
+  );
+  const made = (kind: string, before: object, after: object) => draftsOf([change(kind, '', recordEdits(before, [], before, after))]).map((d) => d.node);
+  assert.deepEqual(made('streams', { inputs: [], outputs: [] }, { inputs: [{ id: 'lyon', name: 'Lyon' }], outputs: [{ id: 'yt', name: 'YT' }] }), ['s:stream-in/lyon', 'd:yt']);
+  assert.deepEqual(made('patterns', { generators: [] }, { generators: [{ id: 'bars', name: 'Bars' }] }), ['s:pattern/bars']);
+  assert.deepEqual(made('hardware', { flows: [] }, { flows: [], ndiOutputs: [{ id: 'n', name: 'N' }] }), ['d:ndi:n'], 'a list the server did not have');
+
+  // CAM 1 supprimée sur le serveur : ses brouillons partent (ses essences, son libellé), pas les autres.
+  const left = withoutFlow(list, 's:2110in/cam1', hw.flows);
+  assert.equal(left.length, 2);
+  assert.equal(left[1].key, '2110in/cam2');
+  const now = { ...hw, flows: hw.flows.filter((f) => f.group !== 'cam1') };
+  assert.equal(conflictsOf(now, left[0].edits).length, 0);
+  const saved = applyEdits(now, left[0].edits);
+  assert.deepEqual(saved.flows.map((f) => f.name), ['CAM 2 bis', 'Neuf', 'Neuf']);
+  assert.equal(saved.ndiOutputs[0].name, 'Programme');
+  // Un brouillon plus ancien (un autre onglet, qui la vise encore) ne la fait pas revenir.
+  assert.ok(conflictsOf(now, list[0].edits).length > 0, 'refused: changed elsewhere');
+  assert.ok(!applyEdits(now, list[0].edits).flows.some((f) => f.group === 'cam1'));
+
+  // Un flux du brouillon : retiré du brouillon seulement.
+  const dropped = withoutFlow(list, 's:2110in/neuf', hw.flows);
+  assert.deepEqual(applyEdits(hw, dropped[0].edits).flows.map((f) => f.id), ['cam1', 'cam1-audio', 'cam2']);
+  assert.deepEqual(draftsOf(dropped).map((d) => d.node), ['s:ndi-in/PC (B)']);
+  assert.deepEqual(applyEdits(hw, withoutFlow(list, 's:ndi-in/PC (B)')[0].edits).ndiInputs, [{ id: 'PC (A)' }]);
+  // Toute la liste changée d'un bloc : sans lui, avant et après.
+  const whole = [change('hardware', '', [{ path: ['ndiInputs'], base: undefined, value: [{ id: 'X' }, { id: 'Y' }] }])];
+  assert.deepEqual(withoutFlow(whole, 's:ndi-in/X')[0].edits[0].value, [{ id: 'Y' }]);
+  assert.deepEqual(withoutFlow(withoutFlow(whole, 's:ndi-in/X'), 's:ndi-in/Y'), []);
+  // Rien ne le vise : rien ne change.
+  assert.equal(withoutFlow(list, 'd:yt'), list);
+  // Ce qui ne se supprime pas.
+  for (const n of ['s:sdi/c/1', 'd:sdi:c/1', 's:aes67/239.1.1.1:5004', 's:mxl/x', 'o:air/ch:A']) assert.equal(flowAt(n), null, n);
+}
+console.log('flows: ok');

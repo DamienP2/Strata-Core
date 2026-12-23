@@ -4,6 +4,7 @@
 //! - [`graph`] : `GET /api/flows/graph` (les nœuds, leurs ports, les liens et leur état), `POST
 //!   /api/flows/link` (relier ou couper tout de suite, l'état d'avant rendu pour l'annuler), `PUT
 //!   /api/flows/pin` (épingler).
+//! - [`remove`] : `POST /api/flows/delete` (supprimer un flux et ses liaisons, tout de suite).
 //! - La règle est appliquée là où les flux sont tenus : `hardware::reconcile_inputs` (receivers et
 //!   senders ST 2110, sorties SDI et NDI), `streams::reconcile` (entrées réseau),
 //!   `patterns::reconcile` (mires) et `sources::keep_active` (sources NDI et AES67). Les réglages
@@ -17,6 +18,7 @@
 //! de la règle, les senders ST 2110 allumés et non reliés y sont mis : ils envoyaient du noir, ils
 //! continuent. Les épingles des sources sont leurs interrupteurs (voir [`rule`]).
 pub mod graph;
+mod remove;
 pub mod rule;
 
 use std::{
@@ -196,6 +198,7 @@ pub fn kind_of(src: &Source, hw: &HardwareConfig, streams: &StreamsConfig) -> ru
     let (head, rest) = src.key.split_once('/').unwrap_or((src.key.as_str(), ""));
     match head {
         "sdi" => rule::Kind::Sdi,
+        "2110in" if crate::sources::unset_receiver(hw, rest) => rule::Kind::Unset,
         "2110in" => {
             let members: Vec<_> = hw.flows.iter().filter(|f| f.direction == Direction::Input && f.group_key() == rest).collect();
             let nmos = members.iter().any(|f| f.set_by == "nmos").then(|| members.iter().any(|f| f.enabled));
@@ -285,7 +288,7 @@ pub fn decisions(s: &AppState) -> Decisions {
     let hw = HardwareConfig::load(&s.data_dir);
     let streams = StreamsConfig::load(&s.data_dir);
     let sources = crate::sources::recent(s);
-    let dests = crate::dests::list_of(&streams, &hw);
+    let dests = crate::dests::usable(s, &streams, &hw);
     decide_all(s, &sources, &dests, &hw, &streams)
 }
 
@@ -314,7 +317,7 @@ pub fn review(s: &Shared) -> Decisions {
     let hw = HardwareConfig::load(&s.data_dir);
     let streams = StreamsConfig::load(&s.data_dir);
     let sources = crate::sources::recent(s);
-    let dests = crate::dests::list_of(&streams, &hw);
+    let dests = crate::dests::usable(s, &streams, &hw);
     let d = decide_all(s, &sources, &dests, &hw, &streams);
     if !was_applied(&d) {
         crate::hardware::reconcile_soon(s);
@@ -468,6 +471,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         };
         let sources = [cam];
@@ -542,6 +546,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         };
         let sources = [src("2110in/cam1", "2110/cam1"), src("2110in/cam2", "2110/cam2")];
@@ -597,6 +602,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         };
         let all = vec![src("2110in/cam1", "2110/cam1-v", &["2110/cam1-a"]), src("pattern/bars", "pattern/bars", &["pattern/bars/audio"])];

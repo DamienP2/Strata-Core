@@ -91,7 +91,8 @@ fn state_of(s: &crate::state::AppState, mxl: Option<&strata_mxl::Mxl>, rule: &cr
             return crate::flows::graph::St::Standby;
         }
     }
-    crate::flows::graph::source_state(rule.get(&src.key), crate::manage::run_state(s, src).0).0
+    let (st, cause) = crate::flows::graph::source_state(rule.get(&src.key), crate::manage::run_state(s, src).0);
+    crate::flows::graph::offline(src, st, cause).0
 }
 
 /// Le protocole d'un flux réseau (`srt`, `hls`, `udp`…), d'après son adresse.
@@ -427,7 +428,7 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
         .map_err(bad)?;
         // Coupée alors qu'elle n'est plus vue : elle est retirée (son libellé, son logo, ses
         // plafonds avec).
-        if !enabled && sources::discovered(key) && !sources::seen(s, key) {
+        if !enabled && key.starts_with("aes67/") && !sources::heard(s, key) {
             sources::meta::update(&s.data_dir, key, |m| *m = Default::default()).map_err(bad)?;
         }
         if key.starts_with("sdi/") {
@@ -564,6 +565,7 @@ mod tests {
             settling: false,
             sender: None,
             disconnected: false,
+            offline: false,
             app: None,
         }
     }

@@ -24,6 +24,7 @@ import { FlowLine, Plugins } from '../FlowCard';
 import { RxDiag } from './RxDiag';
 import { DestSwitch, DestUse, FeedBlock, useDestsPoll, type SourceChoice } from './Dest';
 import { Band, BandModal, Lane, LaneAddr, withGone } from '../FlowBand';
+import { deleteFlow } from '../deleteFlow';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { NewFlowModal, Row, Sep } from '../NewFlow';
 import { DEFAULT_CONVENTION, address, firstNum, legsFor, manualLegs, partOf, portOf, type Convention, type Slot } from './multicast';
@@ -177,10 +178,10 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
   const levels = lv?.levels ?? {};
   // Un flux sans format est en 1080i50.
   const house = '1080i50';
-  // Supprimé en attente (le récapitulatif le confirme) ; Rétablir le remet comme sur le serveur.
-  const remove = (group: string) => {
-    setOpened(null);
-    editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== group)));
+  const remove = async (group: string) => {
+    const ok = await deleteFlow(tab === 'input' ? `s:2110in/${group}` : `d:2110:${group}`);
+    if (ok) setOpened(null);
+    return ok;
   };
   const restore = (group: string) =>
     editHw((x) => void x.flows.push(...snap.config.flows.filter((f) => groupOf(f) === group && !x.flows.some((y) => y.id === f.id))));
@@ -281,7 +282,7 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
           levels={levels}
           clock={clock}
           nmosOn={draft.nmos?.enabled ?? false}
-          onDelete={() => editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== openGroup.id)))}
+          onDelete={() => remove(openGroup.id)}
           onDiag={() => setDiagOf(openGroup.flows)}
           onClose={() => setOpened(null)}
         />
@@ -520,7 +521,7 @@ function FlowBand({
   gone: boolean;
   onOpen: () => void;
   onToggle: (on: boolean) => void;
-  onDelete: () => void;
+  onDelete: () => Promise<unknown> | void;
   onRestore: () => void;
 }) {
   const head = flows[0];
@@ -720,7 +721,7 @@ function ReceiverWindow({
   levels: Levels;
   clock: ClockState | null;
   nmosOn: boolean;
-  onDelete: () => void;
+  onDelete: () => Promise<unknown> | void;
   onDiag: () => void;
   onClose: () => void;
 }) {
@@ -800,7 +801,7 @@ function FlowModal({
   softPacing: boolean;
   onClose: () => void;
   onToggle: (on: boolean) => void;
-  onDelete: () => void;
+  onDelete: () => Promise<unknown> | void;
   onSdp: () => void;
 }) {
   const head = flows[0];

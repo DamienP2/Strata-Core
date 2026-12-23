@@ -16,6 +16,8 @@ export interface SourceInfo {
   way: string;
   enabled: boolean;
   onDemand?: boolean;
+  /** Une source NDI choisie, absente du réseau. */
+  offline?: boolean;
   /** Les plugins qui la lisent. */
   usedBy?: string[];
 }

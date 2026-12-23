@@ -4,12 +4,14 @@ import type { ReactNode } from 'react';
 import { Copy } from 'lucide-react';
 import { Modal, t, toast } from '@strata/ui';
 
-export function NewFlowModal({ title, sub, icon, valid, busy, onClose, onCreate, children }: {
+export function NewFlowModal({ title, sub, icon, valid, action, busy, onClose, onCreate, children }: {
   title: string;
   /** Le type (2110, NDI, SRT…). */
   sub: string;
   icon: ReactNode;
   valid: boolean;
+  /** Le bouton (sinon « Créer »). */
+  action?: string;
   busy?: boolean;
   onClose: () => void;
   onCreate: () => void;
@@ -33,7 +35,7 @@ export function NewFlowModal({ title, sub, icon, valid, busy, onClose, onCreate,
             {t('Cancel')}
           </button>
           <button type="submit" className="st-btn primary" disabled={!valid || busy}>
-            {t('Create')}
+            {action ?? t('Create')}
           </button>
         </>
       }

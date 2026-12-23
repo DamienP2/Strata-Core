@@ -332,6 +332,8 @@ Ce qui n'est relié à rien ne tourne pas.
 | Sortie réseau, NDI, sender 2110 | Arrêtée (le sender annonce `master_enable` à faux en NMOS) | Démarrée |
 | Sortie SDI qui ne fait que sortir | Noir, calé sur le genlock | Démarrée |
 
+- Une source NDI n'est dans Strata qu'une fois choisie (Entrées › NDI › Nouvelle entrée NDI). Absente du réseau, elle reste listée, « hors ligne », et revient seule.
+- Un receiver 2110 sans adresse est listé, inactif : ses adresses se saisissent dans sa fenêtre, ou par NMOS.
 - Une source qu'une appli lit sans demander son état au Core reste noire : épinglez-la (Flux › Routage), ou allumez son interrupteur.
 - Un connecteur SDI qui peut aussi recevoir n'envoie rien tant qu'il n'est pas relié : il écoute (un signal qui arrive en fait une entrée).
 - Un sender 2110 qui doit envoyer du noir sans source : épinglez-le. Ceux qui envoyaient du noir avant la mise à jour sont épinglés d'office.

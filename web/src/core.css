@@ -1379,6 +1379,7 @@ tr.core-dirty > td { background: var(--pending-soft); }
   .core-fl td { padding-block: var(--sp-2); }
   .core-fl-narrow { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-1); }
   .core-fl-src { max-width: 100%; }
+  .core-fl .st-acts { flex-wrap: wrap; width: 76px; }
 }
 
 /* Accès › Groupes : chaque plugin, son accès et ses droits. */
@@ -1518,3 +1519,18 @@ td.num small.rf-show-m { font-size: var(--fs-xs); color: var(--text-2); font-var
   .rf-use .rf-prog .st-state { display: none; }
   .rf-use .st-num { min-width: 0 !important; }
 }
+
+/* Nouvelle entrée NDI : les sources vues sur le réseau. */
+.core-ndi { display: flex; flex-direction: column; gap: var(--sp-3); }
+.core-ndi-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--sp-3); max-height: 56vh; overflow-y: auto; }
+.core-ndi-src { position: relative; display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.core-ndi-src:hover:not(:disabled) { background: var(--surface-3); }
+.core-ndi-src.on { background: var(--accent-soft); }
+.core-ndi-src:disabled { cursor: default; }
+.core-ndi-src:disabled > * { opacity: 0.5; }
+.core-ndi-src .st-thumb.big { width: 100%; }
+.core-ndi-src > svg { position: absolute; right: var(--sp-3); bottom: var(--sp-3); }
+.core-ndi-name { display: flex; flex-direction: column; min-width: 0; padding-right: var(--sp-5); }
+.core-ndi-name :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.core-ndi-name b { font-size: var(--fs-md); font-weight: var(--fw-medium); }
+.core-ndi-name small { color: var(--text-3); font-size: var(--fs-xs); }

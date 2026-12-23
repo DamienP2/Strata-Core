@@ -46,6 +46,9 @@ export function publishGraph(g: Graph | null) {
   if (g) useGraph.setState({ g, at: Date.now() });
 }
 
+/** Le graphe lu en dernier. */
+export const graphNow = () => useGraph.getState().g;
+
 let timer: ReturnType<typeof setInterval> | undefined;
 async function read() {
   if (document.hidden || Date.now() - useGraph.getState().at < 1500) return;
