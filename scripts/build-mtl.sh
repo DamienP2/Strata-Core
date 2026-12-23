@@ -29,6 +29,15 @@ RX=mtl/lib/src/datapath/mt_dp_socket.c
 sed -i -e 's/^#define MT_RX_DP_SOCKET_RCVBUF_MAX (4 \* 1024 \* 1024)$/#define MT_RX_DP_SOCKET_RCVBUF_MAX (32 * 1024 * 1024)/' \
   -e 's/RTE_MIN(mt_if_nb_rx_desc(impl, port) \* entry->pool_element_sz,$/RTE_MIN(8 * mt_if_nb_rx_desc(impl, port) * entry->pool_element_sz,/' "$RX"
 [ "$(grep -cE 'RCVBUF_MAX \(32 \* 1024|RTE_MIN\(8 \* mt_if_nb_rx_desc' "$RX")" = 2 ] || { echo "MTL : la mémoire de réception n'est plus à cet endroit" >&2; exit 1; }
+# Mode Noyau : le fil de MTL dort 1 ms quand il n'a rien à faire, réveillé par une alarme posée avant
+# qu'il n'attende. Sonnée entre les deux, elle était perdue et il dormait 1 s : une seconde d'image
+# perdue, de temps en temps. Il attend maintenant la durée voulue, sans alarme.
+SCH=mtl/lib/src/mt_sch.c
+sed -i -e '/^static void sch_sleep_alarm_handler(void\* param) {$/,/^}$/d' \
+  -e '/^static void sch_sleep_wakeup(struct mtl_sch_impl\* sch) {$/,/^}$/d' \
+  -e '/^    rte_eal_alarm_set(sleep_us, sch_sleep_alarm_handler, sch);$/d' \
+  -e 's/&sch->sleep_wake_mutex, NS_PER_S);$/\&sch->sleep_wake_mutex, sleep_us * NS_PER_US);/' "$SCH"
+{ grep -q 'sleep_wake_mutex, sleep_us \* NS_PER_US);' "$SCH" && ! grep -q 'sch_sleep_alarm_handler\|sch_sleep_wakeup' "$SCH"; } || { echo "MTL : le sommeil de ses fils n'est plus à cet endroit" >&2; exit 1; }
 if [ ! -d dpdk ]; then
   git clone -q --depth 1 --branch "$DPDK_VERSION" https://github.com/DPDK/dpdk.git dpdk
   for p in mtl/patches/dpdk/${DPDK_VERSION#v}/*.patch; do git -C dpdk apply "$(realpath "$p")"; done
