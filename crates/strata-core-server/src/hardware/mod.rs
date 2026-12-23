@@ -2307,11 +2307,13 @@ async fn ip_set(
         _ => return Err(bad("mode is system, dhcp or static")),
     };
     ip::check(&w).map_err(bad)?;
-    let fixed = w.interfaces.iter().filter(|i| i.mode == ip::Mode::Static).map(|i| (i.name.as_str(), i.addresses.as_slice()));
-    if let Some((ip, one, two)) = ip::shared_address(fixed) {
-        return Err(bad(format!("{ip} is on both {one} and {two}: each port needs its own address")));
-    }
     let cfg = HardwareConfig::load(&s.data_dir);
+    // Un port média en DPDK n'est plus vu du noyau, mais il est bien là.
+    let mut present: Vec<String> = net::nics().into_iter().map(|n| n.name).collect();
+    present.extend([cfg.network.media1.clone(), cfg.network.media2.clone()]);
+    if let Some((ip, other)) = ip::taken_by(&w, &name, &present) {
+        return Err(bad(format!("{ip} is on both {other} and {name}: each port needs its own address")));
+    }
     ip::without_media_gateways(&mut w, &media_only(&cfg.network));
     // Joint-on le serveur par cette interface ? (route par défaut, port de gestion, ou l'adresse
     // tapée dans le navigateur)

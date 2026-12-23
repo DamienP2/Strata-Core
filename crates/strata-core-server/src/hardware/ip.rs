@@ -149,6 +149,19 @@ pub fn shared_address<'a>(ports: impl IntoIterator<Item = (&'a str, &'a [String]
     None
 }
 
+/// L'adresse fixe de `name` est déjà celle d'un autre port présent : (l'adresse, ce port). Un port
+/// qui n'est plus là (une carte partie ou renommée) ne gêne pas, et un doublon entre deux autres
+/// ports n'empêche pas de régler celui-ci (ni de lui retirer son adresse).
+pub fn taken_by(w: &Wanted, name: &str, present: &[String]) -> Option<(Ipv4Addr, String)> {
+    let fixed = |i: &&IfaceIp| i.mode == Mode::Static;
+    let mine = w.interfaces.iter().filter(fixed).find(|i| i.name == name)?;
+    w.interfaces
+        .iter()
+        .filter(fixed)
+        .filter(|i| i.name != name && present.contains(&i.name))
+        .find_map(|i| shared_address([(name, mine.addresses.as_slice()), (i.name.as_str(), i.addresses.as_slice())]).map(|(ip, ..)| (ip, i.name.clone())))
+}
+
 /// Le fichier systemd-networkd d'une interface.
 pub fn render(i: &IfaceIp) -> String {
     let mut s = format!("# Strata Core : réglé dans Réglages › Matériel › Réseau.\n[Match]\nName={}\n", i.name);
@@ -514,5 +527,17 @@ mod tests {
         assert!(!file_of(&dir, "ens2f1").exists());
         assert!(std::fs::read_to_string(file_of(&dir, "ens2f0")).unwrap().contains("10.0.0.3/24"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_port_that_left_never_blocks_an_address() {
+        let port = |name: &str, a: &str| IfaceIp { name: name.into(), addresses: vec![a.into()], ..Default::default() };
+        let mut w = Wanted { interfaces: vec![port("old0", "10.1.1.200/24"), port("p0", "10.1.1.200/24"), port("p1", "10.1.1.200/24")], guard: false };
+        let here = ["p0".to_string(), "p1".to_string()];
+        assert_eq!(taken_by(&w, "p1", &here), Some(("10.1.1.200".parse().unwrap(), "p0".into())));
+        // Rendu au système : plus rien à refuser, malgré l'ancien nom de la carte.
+        w.interfaces.pop();
+        assert_eq!(taken_by(&w, "p1", &here), None);
+        assert_eq!(taken_by(&w, "p0", &here), None);
     }
 }
