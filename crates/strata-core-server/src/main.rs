@@ -172,6 +172,8 @@ fn run(a: RunArgs) -> anyhow::Result<()> {
     if std::env::var_os("NDI_CONFIG_DIR").is_none() {
         std::env::set_var("NDI_CONFIG_DIR", strata_core_server::hardware::ndi::config_dir(&data_dir));
     }
+    // Réécrits à chaque démarrage : la carte de NDI a pu changer de nom ou d'adresse depuis.
+    strata_core_server::hardware::ndi::refresh_settings(&data_dir);
     // Retenu avant tout : une mise à jour remplace le fichier, et son chemin ne se relirait plus.
     let exe = std::env::current_exe()?;
     // Une mise à jour qui ne tient pas : l'ancien Core est remis et relancé.

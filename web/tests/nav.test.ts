@@ -122,6 +122,8 @@ assert.equal(alertLink('whatever'), null);
   const T = (n: never) => thumbOf(n, g, routes, flows);
   assert.deepEqual(T(S('s:sdi/c0/1', 'sdi', 'active')), { url: '/api/sources/thumb.jpg?source=sdi%2Fc0%2F1', logo: 'sdi', on: true });
   for (const st of ['standby', 'off', 'fault', 'warming']) assert.deepEqual(T(S('s:2110in/cam2', '2110', st)), { url: null, logo: '2110', on: false }, st);
+  assert.deepEqual(T(S('s:ndi-in/PC (A)', 'ndi', 'standby')), { url: '/api/sources/thumb.jpg?source=ndi-in%2FPC%20(A)', logo: 'ndi', on: false }, 'an unused NDI input is shown too');
+  assert.deepEqual(T(S('s:ndi-in/PC (A)', 'ndi', 'fault')), { url: null, logo: 'ndi', on: false }, 'absent from the network');
   assert.deepEqual(T(S('s:aes67/x', 'audio', 'active')), { url: null, logo: 'audio', on: true }, 'AES67: sound only');
   assert.deepEqual(T(S('s:2110in/snd', '2110', 'active')), { url: null, logo: 'audio', on: true }, '2110 audio receiver');
   assert.deepEqual(T(S('s:mxl/abc', 'mxl', 'standby')), { url: null, logo: 'mxl', on: false });

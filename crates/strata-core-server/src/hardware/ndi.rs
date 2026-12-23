@@ -56,6 +56,22 @@ pub fn write_settings(data_dir: &Path, s: &NdiSettings, interface: &str) -> bool
     true
 }
 
+/// Au démarrage : les réglages remis à l'adresse que la carte de NDI a maintenant. Restés sur une
+/// adresse que le serveur n'a plus, les sources peuvent être vues sans que leur image arrive.
+pub fn refresh_settings(data_dir: &Path) {
+    if !super::HardwareConfig::path(data_dir).exists() {
+        return;
+    }
+    let cfg = super::HardwareConfig::load(data_dir);
+    let card = cfg.network.ndi.as_str();
+    if !card.is_empty() && interface_ip(card).is_none() {
+        tracing::warn!("NDI : la carte {card} n'a pas d'adresse, toutes les cartes sont utilisées");
+    }
+    if write_settings(data_dir, &cfg.ndi, card) {
+        tracing::info!("NDI : réglages réseau mis à jour");
+    }
+}
+
 /// Les endroits où chercher la bibliothèque.
 fn candidates() -> Vec<String> {
     let mut c: Vec<String> = Vec::new();
@@ -387,13 +403,19 @@ impl Receiver {
         let f = lib().ok()?.recv.as_ref()?;
         let mut got = false;
         let mut wait = wait_ms;
+        let until = Instant::now() + Duration::from_millis(wait_ms as u64);
         loop {
             // SAFETY : une image remplie par NDI, rendue ci-dessous.
             let mut v: VideoFrame = unsafe { std::mem::zeroed() };
             let kind = unsafe { (f.capture)(self.inst, &mut v, std::ptr::null_mut(), std::ptr::null_mut(), wait) };
-            // 1 : une image vidéo.
+            // 1 : une image vidéo. 0 : rien dans le délai ; 4 : connexion perdue. Le reste (100 : la
+            // source vient de se connecter) n'est pas la fin de l'attente.
             if kind != 1 {
-                break;
+                if got || kind == 0 || kind == 4 || Instant::now() >= until {
+                    break;
+                }
+                wait = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+                continue;
             }
             let (w, h, stride) = (v.xres.max(0) as u32, v.yres.max(0) as u32, v.line_stride.max(0) as usize);
             if w > 0 && h > 0 && !v.p_data.is_null() && stride >= w as usize * 4 {
@@ -717,6 +739,23 @@ mod tests {
         assert!(v["ndi"].get("machinename").is_none(), "the computer's name");
         let v = settings(&NdiSettings { machine: " REGIE-1 ".into(), ..NdiSettings::default() }, "");
         assert_eq!(v["ndi"]["machinename"], "REGIE-1");
+    }
+
+    #[test]
+    fn settings_are_brought_back_to_the_current_address() {
+        let d = std::env::temp_dir().join(format!("strata-ndi-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(config_dir(&d)).unwrap();
+        let lo = if_addrs::get_if_addrs().unwrap().into_iter().find(|i| i.is_loopback() && i.ip().is_ipv4()).unwrap();
+        let file = config_dir(&d).join("ndi-config.v1.json");
+        let old = r#"{"ndi":{"adapters":{"allowed":["10.9.9.9"]}}}"#;
+        std::fs::write(&file, old).unwrap();
+        refresh_settings(&d);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), old, "no hardware settings yet");
+        std::fs::write(super::super::HardwareConfig::path(&d), serde_json::to_vec(&json!({ "network": { "ndi": lo.name } })).unwrap()).unwrap();
+        refresh_settings(&d);
+        let v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(v["ndi"]["adapters"]["allowed"], json!(["127.0.0.1"]));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

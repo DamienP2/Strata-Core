@@ -13,7 +13,7 @@
 // lui crée une entrée, couper une entrée la retire. Une ancienne adresse ou un lien d'une autre page ouvre la page, le port
 // sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Plus, Power, PowerOff, Spline, Undo2, Unlink, X } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Plus, Power, PowerOff, Spline, Undo2, Unlink } from 'lucide-react';
 import { Empty, IconButton, Switch, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
@@ -719,6 +719,7 @@ function Board({ v, band, setBand, drag }: { v: View; band: boolean; setBand: (b
     <section className={cls('st-card rt-col', i === 0 ? 'rt-src' : 'rt-dst')} style={{ gridColumn: i * 2 + 1 }}>
       <header className="rt-colh">
         <h2 className="rt-ax">{i === 0 ? t('Sources') : t('Destinations')}</h2>
+        <TypeTabs v={v} side={i === 0 ? 'src' : 'dst'} />
       </header>
       <div className="rt-wrap">
         <div ref={lists[i]} className="rt-list">
@@ -817,22 +818,18 @@ function useReg(map: React.MutableRefObject<Map<string, HTMLElement>>, changed: 
 
 const sideKinds = (v: View, side: 'src' | 'dst') => (side === 'src' ? kindsOf(v.m.sources, SRC_KINDS) : kindsOf(v.m.dests, DST_KINDS));
 
-/** En bas de page, les types de chaque côté (seulement ceux qui sont là), en onglets à liseré,
- * « Tous » d'abord : les mêmes pour Liens et Matrice. */
-function TypeTabs({ v, side }: { v: View; side: 'src' | 'dst' }) {
-  const kinds = sideKinds(v, side);
-  const title = side === 'src' ? t('Sources') : t('Destinations');
+/** Les types d'un côté (seulement ceux qui sont là), en onglets à liseré, « Tous » d'abord : dans
+ * l'en-tête de sa colonne (Liens), ou en bas de page (Matrice, qui n'a pas de colonnes). */
+function TypeTabs({ v, side, pos = 'top' }: { v: View; side: 'src' | 'dst'; pos?: 'top' | 'bottom' }) {
   return (
-    <div className="rt-fg">
-      <span className="rt-ax">{title}</span>
-      <Tabs
-        pos="bottom"
-        label={title}
-        value={side === 'src' ? v.srcType : v.dstType}
-        onChange={(k) => v.setType(side, k)}
-        items={[{ id: 'all', label: t('All') }, ...kinds.map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
-      />
-    </div>
+    <Tabs
+      className="rt-types"
+      pos={pos}
+      label={side === 'src' ? t('Sources') : t('Destinations')}
+      value={side === 'src' ? v.srcType : v.dstType}
+      onChange={(k) => v.setType(side, k)}
+      items={[{ id: 'all', label: t('All') }, ...sideKinds(v, side).map((k) => ({ id: k, label: KIND_LABEL[k] ?? k }))]}
+    />
   );
 }
 
@@ -1025,6 +1022,11 @@ function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: numbe
             ]}
           />
         </header>
+        {col !== 1 && (
+          <header className="rt-colh">
+            <TypeTabs v={v} side={col === 0 ? 'src' : 'dst'} />
+          </header>
+        )}
         <div className="rt-wrap">
           <div className="rt-list">{body}</div>
         </div>
@@ -1114,7 +1116,7 @@ export function RoutingPage() {
       const el = e.target as Element;
       if (el.closest('.st-menu, .st-modal-back, .st-toasts')) return;
       if (!el.closest(AWAY_SKIP)) setFocus(null);
-      if (el.closest('[data-port], .st-ltabs, .rt-bar')) return;
+      if (el.closest('[data-port], .st-ltabs')) return;
       if (armed) disarm();
     };
     const key = (e: KeyboardEvent) => {
@@ -1190,7 +1192,6 @@ export function RoutingPage() {
     reg: () => () => undefined,
   };
 
-  const focusName = focus ? m.full(focus) : null;
   return (
     <>
       <PageHero
@@ -1202,28 +1203,17 @@ export function RoutingPage() {
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
       />
-      {!grid && (armed || focusName) && (
-        <div className="rt-bar">
-          {armed && !grid && (
-            <button type="button" className="st-btn sm rt-chip" onClick={disarm}>
-              <Spline size={13} />
-              <span>{m.full(armed)}</span>
-              <X size={12} />
-            </button>
-          )}
-          {focusName && !grid && (
-            <button type="button" className="st-btn sm rt-chip" onClick={() => setFocus(null)}>
-              <span>{focusName}</span>
-              <X size={12} />
-            </button>
-          )}
+      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
+      {grid && (
+        <div className="rt-foot">
+          {(['src', 'dst'] as const).map((side) => (
+            <div key={side} className="rt-fg">
+              <span className="rt-ax">{side === 'src' ? t('Sources') : t('Destinations')}</span>
+              <TypeTabs v={v} side={side} pos="bottom" />
+            </div>
+          ))}
         </div>
       )}
-      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
-      <div className="rt-foot">
-        <TypeTabs v={v} side="src" />
-        <TypeTabs v={v} side="dst" />
-      </div>
     </>
   );
 }

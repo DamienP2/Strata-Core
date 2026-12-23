@@ -213,7 +213,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                 return (
                   <tr key={n.id} className={can ? 'click' : undefined} {...(can ? { tabIndex: 0, onClick: () => open(n), onKeyDown: (e: React.KeyboardEvent) => keyOpen(e, n) } : {})}>
                     <td className="core-fl-pic">
-                      <FlowThumb url={pic.url} icon={logoOf(pic.logo)} on={pic.on} />
+                      <FlowThumb url={pic.url} icon={logoOf(pic.logo)} on={pic.on} retry={n.kind === 'ndi' ? 2000 : undefined} />
                     </td>
                     <td className="core-fl-main">
                       <div className="core-fl-name">

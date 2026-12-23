@@ -288,6 +288,11 @@ fn thumb_flow<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> O
     rule.runs(&src.key, src.enabled).then_some(src.video.as_deref()).flatten()
 }
 
+/// Le nom NDI d'une entrée NDI présente sur le réseau mais que le Core ne reçoit pas (non reliée).
+fn idle_ndi<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> Option<&'a str> {
+    src.key.strip_prefix(crate::hardware::ndi_in::KEY).filter(|_| !src.offline && !rule.runs(&src.key, src.enabled))
+}
+
 /// Une vignette : l'image, ou pourquoi il n'y en a pas.
 type Thumb = Result<std::sync::Arc<Vec<u8>>, String>;
 
@@ -339,6 +344,10 @@ async fn thumb(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
         let (key, flow) = match shown {
             Shown::Own(flow) => (format!("dest/{}", q.dest), flow),
             Shown::Source(src) => {
+                // Une entrée NDI en veille : son flux réduit, reçu tant qu'on regarde la liste.
+                if let Some(name) = idle_ndi(src, &rule).filter(|_| q.dest.is_empty()) {
+                    return Ok(s.previews.jpeg(&format!("ndi/{name}"), || Feed::Ndi(None, name.to_string())));
+                }
                 let Some(flow) = thumb_flow(src, &rule) else { return Ok(Err("nothing to show".into())) };
                 // Une entrée SDI captée sans MXL : son partage.
                 if let (None, Some((card, n))) = (&mxl, src.key.strip_prefix("sdi/").and_then(|x| x.rsplit_once('/'))) {
@@ -598,6 +607,15 @@ mod tests {
         assert_eq!(flow("2110in/cam2"), None, "in standby: never woken for a thumbnail");
         assert_eq!(flow("2110in/snd"), None, "no picture");
         assert_eq!(flow("2110in/cut"), None, "cut");
+
+        // Une entrée NDI en veille : regardée à part, sauf absente du réseau.
+        let ndi = src("ndi-in/PC (A)", Some("ndi-in/PC (A)"));
+        rule.map.insert(ndi.key.clone(), Decision::Standby);
+        assert_eq!(idle_ndi(&ndi, &rule), Some("PC (A)"));
+        assert_eq!(idle_ndi(&sources::Source { offline: true, ..ndi.clone() }, &rule), None);
+        assert_eq!(idle_ndi(&list[1], &rule), None, "not NDI");
+        rule.map.insert(ndi.key.clone(), Decision::Active(Why::Linked));
+        assert_eq!(idle_ndi(&ndi, &rule), None, "received: its flow");
 
         // Une sortie : l'image de sa source active, celle qu'un plugin écrit pour elle.
         let none = |_: &str| false;
