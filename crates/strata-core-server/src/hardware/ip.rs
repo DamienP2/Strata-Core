@@ -134,6 +134,21 @@ pub fn check(w: &Wanted) -> Result<(), String> {
     Ok(())
 }
 
+/// Une même adresse IPv4 sur deux interfaces : (l'adresse, les deux interfaces). Les abonnements
+/// multicast (et les réponses) partent alors par l'une ou l'autre, au hasard.
+pub fn shared_address<'a>(ports: impl IntoIterator<Item = (&'a str, &'a [String])>) -> Option<(Ipv4Addr, String, String)> {
+    let mut seen: std::collections::HashMap<Ipv4Addr, &str> = Default::default();
+    for (name, addresses) in ports {
+        for ip in addresses.iter().filter_map(|a| parse_cidr(a)).map(|(ip, _)| ip) {
+            match seen.insert(ip, name) {
+                Some(other) if other != name => return Some((ip, other.to_string(), name.to_string())),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Le fichier systemd-networkd d'une interface.
 pub fn render(i: &IfaceIp) -> String {
     let mut s = format!("# Strata Core : réglé dans Réglages › Matériel › Réseau.\n[Match]\nName={}\n", i.name);
@@ -434,6 +449,14 @@ mod tests {
             dns: vec!["10.0.0.53".into()],
             mtu: Some(9000),
         }
+    }
+
+    #[test]
+    fn one_address_on_two_ports_is_seen() {
+        let (a, b, c) = (vec!["10.1.1.200/24".to_string()], vec!["10.1.1.200/16".to_string()], vec!["10.2.1.200/24".to_string()]);
+        let two = shared_address([("p0", a.as_slice()), ("p1", b.as_slice())]);
+        assert_eq!(two, Some(("10.1.1.200".parse().unwrap(), "p0".into(), "p1".into())));
+        assert_eq!(shared_address([("p0", a.as_slice()), ("p1", c.as_slice()), ("p2", &[])]), None);
     }
 
     #[test]

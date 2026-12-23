@@ -1029,6 +1029,7 @@ export const fr: Record<string, string> = {
   'If this is the interface you reach the server through, the change must be confirmed within 2 minutes; otherwise the previous settings come back by themselves.': 'Si c’est l’interface par laquelle vous joignez le serveur, le changement doit être confirmé dans les 2 minutes ; sinon les réglages d’avant reviennent d’eux-mêmes.',
   'The address of the server changes': 'L’adresse du serveur change',
   'Open the new address and confirm the change within 2 minutes; otherwise the previous address comes back and this page reloads by itself.': 'Ouvrez la nouvelle adresse et confirmez le changement dans les 2 minutes ; sinon l’ancienne adresse revient et cette page se recharge d’elle-même.',
+  '{ip} is on both {a} and {b}: each port needs its own address': '{ip} est à la fois sur {a} et {b} : chaque port doit avoir sa propre adresse',
   '{name}: a fixed address is needed (10.0.0.2/24)': '{name} : une adresse fixe est nécessaire (10.0.0.2/24)',
   '{name}: not an address with its prefix: {a} (10.0.0.2/24)': '{name} : {a} n’est pas une adresse avec son préfixe (10.0.0.2/24)',
   '{name}: not a gateway address: {a}': '{name} : {a} n’est pas une adresse de passerelle',

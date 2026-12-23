@@ -283,7 +283,7 @@ struct ThumbQ {
 }
 
 /// Le flux vidéo que montre la vignette d'une source : le sien, si la règle la tient active ;
-/// en veille, coupée ou sans image : aucun (une vignette ne réveille jamais une source).
+/// en veille, coupée ou sans image : aucun ([`wakes`] : regardée, une entrée en veille est reçue).
 fn thumb_flow<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> Option<&'a str> {
     rule.runs(&src.key, src.enabled).then_some(src.video.as_deref()).flatten()
 }
@@ -291,6 +291,14 @@ fn thumb_flow<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> O
 /// Le nom NDI d'une entrée NDI présente sur le réseau mais que le Core ne reçoit pas (non reliée).
 fn idle_ndi<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> Option<&'a str> {
     src.key.strip_prefix(crate::hardware::ndi_in::KEY).filter(|_| !src.offline && !rule.runs(&src.key, src.enabled))
+}
+
+/// Une entrée que la vignette fait recevoir tant qu'on la regarde (30 s après la dernière image
+/// demandée) : reliée ou non, une entrée se voit. Pas celles que la règle tient déjà active, ni une
+/// coupée, ni NDI et AES67 (reçues à part).
+fn wakes(src: &sources::Source, rule: &crate::flows::Decisions) -> bool {
+    use crate::flows::rule::{Decision, Why};
+    src.video.is_some() && !on_demand(&src.key) && matches!(rule.get(&src.key), Some(Decision::Standby | Decision::Active(Why::Read(_))))
 }
 
 /// Une vignette : l'image, ou pourquoi il n'y en a pas.
@@ -348,7 +356,13 @@ async fn thumb(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
                 if let Some(name) = idle_ndi(src, &rule).filter(|_| q.dest.is_empty()) {
                     return Ok(s.previews.jpeg(&format!("ndi/{name}"), || Feed::Ndi(None, name.to_string())));
                 }
-                let Some(flow) = thumb_flow(src, &rule) else { return Ok(Err("nothing to show".into())) };
+                let woken = q.dest.is_empty() && wakes(src, &rule);
+                if woken {
+                    sources::quota::note_read(PREVIEW, &src.key);
+                    crate::flows::touch(&s, src);
+                }
+                let flow = if woken { src.video.as_deref() } else { thumb_flow(src, &rule) };
+                let Some(flow) = flow else { return Ok(Err("nothing to show".into())) };
                 // Une entrée SDI captée sans MXL : son partage.
                 if let (None, Some((card, n))) = (&mxl, src.key.strip_prefix("sdi/").and_then(|x| x.rsplit_once('/'))) {
                     let Some(path) = s.captures.share_of(card, n.parse().unwrap_or(0)) else { return Ok(Err("not captured".into())) };
@@ -607,6 +621,15 @@ mod tests {
         assert_eq!(flow("2110in/cam2"), None, "in standby: never woken for a thumbnail");
         assert_eq!(flow("2110in/snd"), None, "no picture");
         assert_eq!(flow("2110in/cut"), None, "cut");
+
+        // Regardée, une entrée en veille est reçue, puis gardée tant qu'on la regarde.
+        let wake = |k: &str| wakes(list.iter().find(|x| x.key == k).unwrap(), &rule);
+        assert!(wake("2110in/cam2"), "standby");
+        assert!(!wake("2110in/cam1"), "linked: already on");
+        assert!(!wake("2110in/snd") && !wake("2110in/cut"));
+        let mut read = rule.clone();
+        read.map.insert("2110in/cam2".into(), Decision::Active(Why::Read(PREVIEW.into())));
+        assert!(wakes(list.iter().find(|x| x.key == "2110in/cam2").unwrap(), &read), "kept while watched");
 
         // Une entrée NDI en veille : regardée à part, sauf absente du réseau.
         let ndi = src("ndi-in/PC (A)", Some("ndi-in/PC (A)"));

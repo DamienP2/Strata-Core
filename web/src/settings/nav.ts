@@ -185,9 +185,10 @@ export function thumbOf(n: SourceNode | DestNode, g: Graph, routes: Record<strin
   if (n.type === 'source') {
     const on = n.state === 'active';
     if (n.kind === 'audio' || audio2110(n.key, flows)) return { url: null, logo: 'audio', on };
-    // Une entrée NDI en veille se regarde quand même (son flux réduit).
-    const peek = n.state === 'standby' && n.key.startsWith('ndi-in/');
-    return { url: on || peek ? `/api/sources/thumb.jpg?source=${enc(n.key)}` : null, logo, on };
+    // Reliée ou non, une entrée se voit : la regarder la fait recevoir.
+    // Pas une source NDI absente, ni celle qu'un plugin n'écrit pas : rien à recevoir.
+    const absent = n.key.startsWith('ndi-in/') ? n.state === 'fault' : n.kind === 'mxl' && !on;
+    return { url: n.state !== 'off' && !absent ? `/api/sources/thumb.jpg?source=${enc(n.key)}` : null, logo, on };
   }
   const from = routes[n.id];
   const up = from ? g.nodes.find((x) => (x.type === 'plugin' ? from.startsWith(`o:${x.plugin}/`) : x.id === from)) : undefined;
@@ -226,6 +227,7 @@ export function alertLink(key: string): string | null {
       return '/reglages/cartes';
     case 'media-link':
     case 'net-role':
+    case 'net-address':
       return NET_PATH;
     case 'media-mtl':
     case 'media-plan':

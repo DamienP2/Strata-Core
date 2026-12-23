@@ -125,6 +125,7 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^(.+): the RIST encryption is 128 or 256$/, '{name}: the RIST encryption is 128 or 256', ['name']],
   [/^(.+): no control characters$/, '{name}: no control characters', ['name']],
   // Réseau
+  [/^(\S+) is on both (\S+) and (\S+): each port needs its own address$/, '{ip} is on both {a} and {b}: each port needs its own address', ['ip', 'a', 'b']],
   [/^(.+): a fixed address is needed \(10\.0\.0\.2\/24\)$/, '{name}: a fixed address is needed (10.0.0.2/24)', ['name']],
   [/^(.+): not an address with its prefix: (.+) \(10\.0\.0\.2\/24\)$/, '{name}: not an address with its prefix: {a} (10.0.0.2/24)', ['name', 'a']],
   [/^(.+): not a gateway address: (.+)$/, '{name}: not a gateway address: {a}', ['name', 'a']],

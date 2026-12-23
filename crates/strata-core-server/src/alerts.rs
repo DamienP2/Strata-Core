@@ -527,6 +527,23 @@ fn look(s: &AppState) -> Vec<Problem> {
                 );
             }
         }
+        // La même adresse sur deux cartes : les entrées 2110 s'abonnent par la mauvaise.
+        {
+            let nics = hardware::net::nics();
+            if let Some((ip, one, two)) = hardware::ip::shared_address(nics.iter().map(|n| (n.name.as_str(), n.ipv4.as_slice()))) {
+                push(
+                    format!("net-address:{ip}"),
+                    "hardware",
+                    now,
+                    false,
+                    say(
+                        format!("{ip} est à la fois sur {one} et {two} : les flux 2110 peuvent ne plus arriver"),
+                        format!("{ip} is on both {one} and {two}: ST 2110 flows may not come in"),
+                    ),
+                    say(format!("{ip} sur une seule carte"), format!("{ip} on a single card")),
+                );
+            }
+        }
         // Les ports média ST 2110 : lien tombé, trop chargés, ou des réglages qui demandent plus.
         if cfg.flows.iter().any(|f| f.enabled) {
             for p in hardware::capacity::evaluate(s).ports {
