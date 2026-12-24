@@ -424,6 +424,8 @@ envois PTP (« no tx timestamp … PTP cannot sync » : MTL ne peut pas tenir le
 passez par une VF ([SR-IOV](#dpdk-dans-une-vm-proxmox--sr-iov-recommandé), le PTP tenu par l'hôte) ; à défaut, le mode **Noyau** (ptp4l,
 cadencement logiciel).
 
+**Le vIOMMU ne sert qu'au DPDK.** En mode Noyau ou AF_XDP, laissez-le sur « None ».
+
 **Retour en arrière.** *Système › Réseau › ST 2110* : mode **Noyau**, Enregistrer, redémarrer le Core. Dans
 Proxmox, *Machine* : vIOMMU « None », Shutdown puis Start ; les cartes reprennent leurs anciens noms
 (refaire l'étape 3 dans l'autre sens).

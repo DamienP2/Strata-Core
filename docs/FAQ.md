@@ -274,6 +274,7 @@ carte entière en passthrough : [INSTALLATION.md](INSTALLATION.md#dpdk-dans-une-
 | --- | --- | --- |
 | Console Proxmox : « qmp command 'set_password' failed … timeout » | QEMU fige la mémoire de la VM au démarrage (passthrough) | Attendre 2 à 3 minutes après Start |
 | `ls /sys/kernel/iommu_groups` donne 0 dans la VM | Pas de vIOMMU | *Machine* : vIOMMU « Intel », puis Shutdown et Start |
+| Mode **Noyau** ou **AF_XDP** avec le vIOMMU laissé en place | Le vIOMMU ne sert qu'au DPDK : inutile ici | *Machine* : vIOMMU « None », Shutdown puis Start ; les cartes changent de nom ([retour en arrière](INSTALLATION.md#dpdk-dans-une-vm-proxmox)) |
 | `ice_init_hw failed: -5`, la E810 absente de `ip link` | `iommu=pt` dans la VM avec le vIOMMU | Retirer `iommu=pt` (garder `intel_iommu=on`), `update-grub`, redémarrer |
 | Plus de SSH, port média absent après le vIOMMU | Les cartes ont changé de nom | Mettre les nouveaux noms dans netplan, `/etc/strata/network.json`, `hardware.json` et le fichier `05-strata-*.network` |
 | Aucune image 2110, journal : « MTL pas ouvert : adresse du port média … manquante » | Port média en DPDK sans adresse | *Système › Réseau* : adresse `adresse/masque` du port, Enregistrer, redémarrer le Core |
