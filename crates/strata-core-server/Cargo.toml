@@ -61,7 +61,7 @@ tower = { version = "0.5", features = ["util"] }
 # Matériel : les cartes DeckLink (pont vers le SDK), la bibliothèque NDI (chargée au lancement).
 strata-decklink.workspace = true
 libloading = "0.8"
-jpeg-encoder = "0.6"
+jpeg-encoder = { version = "0.6", features = ["simd"] }
 # Les images incrustées dans les mires (PNG).
 png = "0.18"
 strata-share.workspace = true

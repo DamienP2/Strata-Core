@@ -12,7 +12,9 @@
 //! coûtent autant qu'un. Un aperçu que personne n'a demandé depuis 5 s est fermé (`sweep`).
 //!
 //! **En direct** (`?live=1`, la fenêtre d'un flux) : la même adresse répond en MJPEG
-//! (`multipart/x-mixed-replace`), 25 images par seconde au plus, tant que la page la lit (`mjpeg`).
+//! (`multipart/x-mixed-replace`), une grande image lissée pour chaque image de la source, dès
+//! qu'elle est écrite, tant que la page la lit (`mjpeg`). Une page trop lente en saute, elle ne
+//! prend pas de retard.
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -27,8 +29,12 @@ use super::{capture, st2110};
 pub const WIDTH: u32 = 480;
 /// Une image par seconde au plus.
 const EVERY: Duration = Duration::from_millis(900);
-/// En direct : une image toutes les 40 ms au plus.
-const LIVE: Duration = Duration::from_millis(40);
+/// En direct : la largeur au plus (1080 : 960 × 540, 720 : entier, UHD : 1280 × 720).
+const LIVE_WIDTH: u32 = 1280;
+/// En direct : l'image déjà faite sert à ceux qui la demandent en même temps.
+const LIVE: Duration = Duration::from_millis(4);
+/// En direct : l'attente de l'image suivante de la source.
+const NEXT: Duration = Duration::from_millis(100);
 /// Fermé quand personne ne l'a demandé depuis.
 const IDLE: Duration = Duration::from_secs(5);
 
@@ -56,7 +62,7 @@ thread_local! {
     static FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Fait `f` (qui lit un aperçu) en direct : l'image est refaite toutes les 40 ms au plus.
+/// Fait `f` (qui lit un aperçu) en direct : il attend la prochaine image de la source.
 pub fn fast<T>(f: impl FnOnce() -> T) -> T {
     FAST.set(true);
     let r = f();
@@ -64,8 +70,9 @@ pub fn fast<T>(f: impl FnOnce() -> T) -> T {
     r
 }
 
-/// L'aperçu en direct : `frame` (bloquant, une image) relu toutes les 40 ms et envoyé en MJPEG tant
-/// que la page le lit ; une image identique n'est pas renvoyée. Sans image depuis 10 s, il s'arrête.
+/// L'aperçu en direct : chaque image de `frame` (bloquant, jusqu'à la suivante) envoyée aussitôt en
+/// MJPEG, tant que la page le lit ; une image identique n'est pas renvoyée. Sans image depuis 10 s,
+/// il s'arrête.
 pub fn mjpeg<F>(frame: F) -> axum::response::Response
 where
     F: Fn() -> Result<Arc<Vec<u8>>, String> + Send + Sync + 'static,
@@ -83,12 +90,11 @@ where
                         let mut part = format!("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", j.len()).into_bytes();
                         part.extend_from_slice(&j);
                         part.extend_from_slice(b"\r\n");
-                        tokio::time::sleep(LIVE).await;
                         return Some((Ok::<_, std::io::Error>(part), (frame, Some(j), seen)));
                     }
                 }
                 None if seen.elapsed() > Duration::from_secs(10) => return None,
-                None => {}
+                None => tokio::time::sleep(NEXT).await,
             }
             tokio::time::sleep(LIVE).await;
         }
@@ -137,6 +143,10 @@ impl Previews {
     /// L'aperçu `key` (bloquant : jusqu'à 400 ms la première fois, le temps qu'une sortie publie).
     /// Refait au plus tous les `EVERY` : une image faite sert à tous ceux qui la demandent dans ce délai.
     pub fn jpeg(&self, key: &str, make: impl FnOnce() -> Feed) -> Result<Arc<Vec<u8>>, String> {
+        let live = FAST.get();
+        let width = if live { LIVE_WIDTH } else { WIDTH };
+        // En direct, une image à part : les vignettes gardent la leur, petite, une par seconde.
+        let key = &if live { live_key(key) } else { key.to_string() };
         let entry = {
             let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             map.entry(key.to_string()).or_insert_with(|| Arc::new(Mutex::new(Entry { asked: Instant::now(), made: None, feed: make() }))).clone()
@@ -145,18 +155,18 @@ impl Previews {
         let mut e = entry.lock().unwrap_or_else(|p| p.into_inner());
         e.asked = Instant::now();
         if let Some((at, jpeg)) = &e.made {
-            if at.elapsed() < if FAST.get() { LIVE } else { EVERY } {
+            if at.elapsed() < if live { LIVE } else { EVERY } {
                 return Ok(jpeg.clone());
             }
         }
         let first = e.made.is_none();
         let fresh = match &mut e.feed {
-            Feed::Share { path, reader } => from_share(path, reader),
+            Feed::Share { path, reader } => from_share(path, reader, width),
             Feed::Flow(rx) => match rx.picture() {
-                Some(p) => capture::jpeg(&p.data, p.width, p.height, p.width as usize * 2, WIDTH).map(Some),
+                Some(p) => capture::jpeg(&p.data, p.width, p.height, p.width as usize * 2, width).map(Some),
                 None => Ok(None),
             },
-            Feed::Mxl { mxl, id, reader, last } => from_mxl(mxl, *id, reader, last),
+            Feed::Mxl { mxl, id, reader, last } => from_mxl(mxl, *id, reader, last, live),
             Feed::Ndi(rx, source) => {
                 if rx.is_none() {
                     *rx = Some(super::ndi::Receiver::open(source)?);
@@ -164,7 +174,7 @@ impl Previews {
                 // La première fois, le temps que la source réponde.
                 let wait = if first { 1500 } else { 100 };
                 match rx.as_mut().and_then(|r| r.latest(wait)) {
-                    Some((w, h, px)) => super::ndi::jpeg_rgbx(px, w, h, WIDTH).map(Some),
+                    Some((w, h, px)) => super::ndi::jpeg_rgbx(px, w, h, width).map(Some),
                     None => Ok(None),
                 }
             }
@@ -189,7 +199,10 @@ impl Previews {
 
     /// L'état de la réception d'un flux entrant, s'il est regardé.
     pub fn flow_status(&self, key: &str) -> Option<st2110::Status> {
-        let e = self.entries.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()?;
+        let e = {
+            let map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            map.get(key).or_else(|| map.get(&live_key(key))).cloned()?
+        };
         let e = e.lock().unwrap_or_else(|p| p.into_inner());
         match &e.feed {
             Feed::Flow(rx) => Some(rx.status()),
@@ -222,12 +235,17 @@ impl Previews {
     }
 }
 
+fn live_key(key: &str) -> String {
+    format!("{key}#live")
+}
+
 /// L'image la plus récente d'un flux MXL (écrite dans les 2 dernières secondes).
 fn from_mxl(
     mxl: &strata_mxl::Mxl,
     id: strata_mxl::Uuid,
     reader: &mut Option<strata_mxl::VideoReader>,
     last: &mut Option<u64>,
+    live: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     if !mxl.is_active(id) {
         *reader = None;
@@ -242,10 +260,26 @@ fn from_mxl(
         *reader = Some(mxl.video_reader(id)?);
     }
     let Some(r) = reader.as_ref() else { return Ok(None) };
+    // L'image entière de tête : en entrelacé, celle dont les deux trames sont écrites.
+    let picture = || r.head().map(|h| if r.video.interlaced { h.div_ceil(2) } else { h });
+    let mut head = picture();
+    let start = Instant::now();
+    while live && head.is_some() && head == *last && start.elapsed() < NEXT {
+        std::thread::sleep(Duration::from_millis(2));
+        head = picture();
+    }
     // Rien d'écrit depuis la dernière image : la même.
-    let head = r.head();
     if head.is_some() && head == *last {
         return Ok(None);
+    }
+    if live {
+        let v = r.video;
+        let Some(rgb) = r.with_latest(Duration::from_secs(2), |a, _| capture::smooth_rgb(a, v.width, v.height, v.interlaced, LIVE_WIDTH)) else {
+            return Ok(None);
+        };
+        *last = head;
+        let (px, w, h) = rgb;
+        return capture::jpeg_rgb(&px, w, h, 85).map(Some);
     }
     let (w, h) = (r.video.width as usize, r.video.height as usize);
     let stride = strata_mxl::v210_stride(r.video.width);
@@ -276,7 +310,7 @@ fn from_mxl(
 }
 
 /// Une image du partage, si une nouvelle est là (ou arrive dans les 400 ms).
-fn from_share(path: &std::path::Path, reader: &mut Option<Reader>) -> Result<Option<Vec<u8>>, String> {
+fn from_share(path: &std::path::Path, reader: &mut Option<Reader>, width: u32) -> Result<Option<Vec<u8>>, String> {
     if reader.as_ref().is_none_or(|r| r.gone()) {
         *reader = None;
         match Reader::observe(path) {
@@ -293,7 +327,7 @@ fn from_share(path: &std::path::Path, reader: &mut Option<Reader>) -> Result<Opt
         f = r.latest(&mut buf);
     }
     match f {
-        Some(f) => capture::jpeg(&buf, f.info.width, f.info.height, f.info.stride as usize, WIDTH).map(Some),
+        Some(f) => capture::jpeg(&buf, f.info.width, f.info.height, f.info.stride as usize, width).map(Some),
         None => Ok(None),
     }
 }

@@ -947,6 +947,94 @@ fn encode(buf: &[u8], w: u32, oh: u32, stride: usize, step: u32, row_step: u32) 
     Ok(out)
 }
 
+/// Une image v210 réduite à `width` pixels au plus, chaque pixel la moyenne de ceux qu'il remplace,
+/// en RGB : (pixels, largeur, hauteur). En entrelacé, `buf` est la trame du haut seule : pas de
+/// peigne sur ce qui bouge.
+pub fn smooth_rgb(buf: &[u8], w: u32, h: u32, interlaced: bool, width: u32) -> (Vec<u8>, u32, u32) {
+    let step = jpeg_step(w, width) as usize;
+    let (w, h) = (w as usize & !1, h as usize);
+    let (ow, oh) = (w / step, h / step);
+    let stride = strata_mxl::v210_stride(w as u32);
+    let mut line = vec![0u8; w * 2];
+    let mut sum = vec![0u16; w * 2];
+    let mut rgb = vec![0u8; ow * oh * 3];
+    for (oy, out) in rgb.chunks_exact_mut(ow * 3).enumerate() {
+        // Les lignes de `buf` que remplace celle-ci.
+        let (from, to) = match (interlaced, step) {
+            (false, _) => (oy * step, (oy + 1) * step),
+            // Entre deux lignes de la trame : leur moyenne.
+            (true, 1) => (oy / 2, oy / 2 + 1 + (oy & 1)),
+            (true, _) => (oy * step / 2, ((oy + 1) * step / 2).max(oy * step / 2 + 1)),
+        };
+        sum.fill(0);
+        let mut n = 0i32;
+        for y in from..to.min(if interlaced { h / 2 } else { h }) {
+            let Some(src) = buf.get(y * stride..(y + 1) * stride) else { break };
+            strata_mxl::v210_to_uyvy(src, &mut line, w);
+            sum.iter_mut().zip(&line).for_each(|(s, v)| *s += *v as u16);
+            n += 1;
+        }
+        let n = n.max(1) * step as i32;
+        for (ox, px) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (mut y, mut cb, mut cr) = (0i32, 0i32, 0i32);
+            for x in ox * step..(ox + 1) * step {
+                let p = (x & !1) * 2;
+                cb += sum[p] as i32;
+                y += sum[p + 1 + 2 * (x & 1)] as i32;
+                cr += sum[p + 2] as i32;
+            }
+            // BT.709, plage limitée, en 1/4096.
+            let (y, cb, cr) = (4768 * (y - 16 * n), cb - 128 * n, cr - 128 * n);
+            let to8 = |v: i32| ((v / n + 2048) >> 12).clamp(0, 255) as u8;
+            px[0] = to8(y + 7344 * cr);
+            px[1] = to8(y - 872 * cb - 2183 * cr);
+            px[2] = to8(y + 8651 * cb);
+        }
+    }
+    (rgb, ow as u32, oh as u32)
+}
+
+pub fn jpeg_rgb(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(rgb.len() / 8);
+    jpeg_encoder::Encoder::new(&mut out, quality).encode(rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod smooth_tests {
+    use super::smooth_rgb;
+
+    /// Du v210 fait d'un UYVY.
+    fn v210(uyvy: &[u8], w: usize, h: usize) -> Vec<u8> {
+        let stride = strata_mxl::v210_stride(w as u32);
+        let mut out = vec![0u8; stride * h];
+        for y in 0..h {
+            strata_mxl::uyvy_to_v210(&uyvy[y * w * 2..(y + 1) * w * 2], &mut out[y * stride..(y + 1) * stride], w);
+        }
+        out
+    }
+
+    #[test]
+    fn a_live_picture_is_the_average_of_the_pixels_it_replaces() {
+        // Des lignes noires et blanches d'un pixel : gris partout une fois réduites, pas du noir
+        // ou du blanc selon la ligne prise.
+        let (w, h) = (1920usize, 16usize);
+        let uyvy: Vec<u8> = (0..h).flat_map(|y| [128, if y % 2 == 0 { 16 } else { 235 }].repeat(w)).collect();
+        let (px, ow, oh) = smooth_rgb(&v210(&uyvy, w, h), w as u32, h as u32, false, 1280);
+        assert_eq!((ow, oh), (960, 8));
+        assert!(px.iter().all(|v| v.abs_diff(127) <= 2), "{:?}", &px[..6]);
+        // Entrelacé : la trame du haut (la moitié des lignes), à la même taille ; un blanc reste blanc.
+        let white = [128u8, 235].repeat(w * h / 2);
+        let (px, ow, oh) = smooth_rgb(&v210(&white, w, h / 2), w as u32, h as u32, true, 1280);
+        assert_eq!((ow, oh), (960, 8));
+        assert!(px.iter().all(|v| *v >= 253));
+        // Assez étroite : entière.
+        let (px, ow, oh) = smooth_rgb(&v210(&[128u8, 235].repeat(720 * 288), 720, 288), 720, 576, true, 1280);
+        assert_eq!((ow, oh), (720, 576));
+        assert!(px.iter().all(|v| *v >= 253));
+    }
+}
+
 /// « 1080i50 », « 720p59.94 » (en entrelacé : des trames par seconde).
 pub fn format_name(info: &FrameInfo) -> String {
     let (num, den) = (info.rate.0.max(1) as f64, info.rate.1.max(1) as f64);
