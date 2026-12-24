@@ -512,10 +512,13 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
         if master && (l0.is_some() || l1.is_some()) {
             let Some((red, src)) = l0 else { return Err("the first leg (red network) must be enabled with a multicast address".into()) };
             flow.red = red;
-            flow.blue = l1.map(|l| l.0);
+            // Un récepteur à une patte garde l'adresse préparée pour le réseau B.
+            if e.ifaces.len() > 1 {
+                flow.blue = l1.map(|l| l.0);
+                flow.source_blue = l1.and_then(|l| l.1);
+            }
             // La source annoncée par le contrôleur : seule acceptée (multicast SSM).
             flow.source = src;
-            flow.source_blue = l1.and_then(|l| l.1);
             flow.enabled = true;
             flow.set_by = "nmos".into();
             flow.set_at = crate::logs::now_ms();

@@ -6,8 +6,8 @@
 // Dans les réglages, une essence est un `Flow` ; celles d'un même flux partagent son `group`.
 // Les flux en bandeaux (FlowBand.tsx) ; un flux envoyé est une destination : « Alimentée par » un
 // plugin (à qui il est réservé) ou une source (Dest.tsx).
-import { useEffect, useRef, useState } from 'react';
-import { Copy, Download, FileText, Pencil, Plus, Stethoscope, Waves, X } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { ChevronDown, Copy, Download, FileText, Pencil, Plus, Stethoscope, Waves, X } from 'lucide-react';
 import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tc, tn, toast, type FieldChange, Table, locale } from '@strata/ui';
 import { Marked, differs } from '../../changes/Marks';
 import { ApiError } from '../../api';
@@ -274,7 +274,6 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
           flows={openGroup.flows}
           draft={draft}
           nics={snap.nics}
-          conv={draft.convention}
           redundant={redundant}
           house={house}
           status={statusOf(openGroup, tab)}
@@ -409,7 +408,7 @@ function groupState(flows: Flow[], states: (FlowIo | null)[], input: boolean, re
   if (running === 0) return { ...base, tone: 'warn', text: input ? t('Nothing received') : t('Black and silence') };
   if (lostForGood) return { ...base, tone: 'bad', text: t('Packets lost') };
   if (oneLeg) return { ...base, tone: 'warn', text: t('One network missing') };
-  return { ...base, tone: 'ok', text: input ? (redundant ? t('Received · 2022-7 complete') : t('Received')) : t('Sent') };
+  return { ...base, tone: 'ok', text: input ? (redundant && states.some((s) => (s?.legs.length ?? 0) > 1) ? t('Received · 2022-7 complete') : t('Received')) : t('Sent') };
 }
 
 /** L'état d'une patte d'une essence : la couleur de sa pastille (rien : coupée). */
@@ -418,6 +417,8 @@ function legTone(f: Flow, io: FlowIo | null, input: boolean, i: number): Tone | 
   if (io.state === 'error') return 'bad';
   if (!input) return io.state === 'running' ? 'ok' : 'warn';
   const l = io.legs[i];
+  // Une adresse préparée pour un réseau B absent : rien à en dire.
+  if (!l && i > 0) return undefined;
   if (!l || l.packets === 0) return io.state === 'running' ? 'warn' : 'bad';
   return rising(`${f.id}/lost/${i}`, l.lost ?? 0) ? 'warn' : 'ok';
 }
@@ -454,11 +455,11 @@ function Hand({ want }: { want?: string }) {
 /** L'écart d'une patte (son adresse `addr`) : celle de la convention, si elle diffère. */
 const wantOf = (f: Flow, addr: string | null | undefined, man: { red?: string; blue?: string }) => (!addr ? undefined : addr === f.red ? man.red : addr === f.blue ? man.blue : undefined);
 
-/** « A1 », « A2 »… ; « Vidéo », « ANC ». */
+/** « Audio 1 », « Audio 2 »… ; « Vidéo », « ANC ». */
 function shortName(f: Flow, all: Flow[]): string {
   if (f.essence === 'video') return t('Video');
   if (f.essence === 'data') return 'ANC';
-  return `A${all.filter((x) => x.essence === 'audio').indexOf(f) + 1}`;
+  return t('Audio {n}', { n: all.filter((x) => x.essence === 'audio').indexOf(f) + 1 });
 }
 
 /** Ce qu'est une essence : « 1080i50 · 2110-20 », « 2 ch », « 2110-40 ». */
@@ -591,47 +592,42 @@ function FlowBand({
 
 // ---------- Un flux reçu : sa fenêtre (une source) ----------
 
-/** L'aperçu d'un flux (son image et le vumètre du son choisi, ou le vumètre seul) et le choix du
- *  son montré. */
+/** L'aperçu d'un flux : son image et un vumètre par son, ou le vumètre seul. */
 function useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; levels: Levels; on: boolean; waiting: boolean; unplugged: boolean; house: string }) {
   const video = flows.find((f) => f.essence === 'video');
   const vio = video ? ioOf(video.id) : null;
   const audios = flows.filter((f) => f.essence === 'audio');
-  const [pick, setPick] = useState(0);
-  const audio = audios[Math.min(pick, audios.length - 1)];
   const audioLevels = (f: Flow) => {
     const got = levels[f.id];
     return Array.from({ length: Math.min(16, f.channels ?? 2) }, (_, i) => (on && got ? (got[i] ?? -120) : -120));
   };
-  return {
-    media: (
+  return (
       <>
         {video ? (
           <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Cut')}>
             <span className="core-fm-fmt">{vio?.format || formatOf(video, house)}</span>
           </Preview>
         ) : (
-          <SoundThumb flow={audio} levels={levels} on={on} big />
+          <SoundThumb flow={audios[0]} levels={levels} on={on} big />
         )}
-        {video && audio && (
-          <div className="core-fm-vu">
-            <Vu levels={audioLevels(audio)} size="compact" />
+        {audios.length > (video ? 0 : 1) && (
+          <div className="core-fm-vus">
+            {audios.slice(video ? 0 : 1).map((f, i) => (
+              <div key={f.id} title={[shortName(f, flows), f.label].filter(Boolean).join(' · ')}>
+                <div className="core-fm-vu">
+                  <Vu levels={audioLevels(f)} size="compact" />
+                </div>
+                {audios.length > 1 && <small>{i + (video ? 1 : 2)}</small>}
+              </div>
+            ))}
           </div>
         )}
       </>
-    ),
-    below: audios.length > 1 && (
-      <Segmented<string>
-        value={String(Math.min(pick, audios.length - 1))}
-        onChange={(v) => setPick(Number(v))}
-        options={audios.map((f, i) => ({ value: String(i), label: shortName(f, flows), title: f.label || undefined }))}
-      />
-    ),
-  };
+  );
 }
 
-/** Les adresses d'un flux et l'état de chacune (paquets perdus en réception). */
-function LegsTable({ flows, ioOf, conv, two, input, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; conv?: Convention; two: boolean; input: boolean; house: string }) {
+/** Les adresses d'un flux envoyé et l'état de chacune. */
+function LegsTable({ flows, ioOf, conv, two, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; conv?: Convention; two: boolean; house: string }) {
   return (
     <Table className="core-fm-t">
       <thead>
@@ -659,15 +655,13 @@ function LegsTable({ flows, ioOf, conv, two, input, house }: { flows: Flow[]; io
               {legsOf(f, two).map((l, i) => {
                 const [ip, port] = split(l.addr);
                 const set = ip && !ip.startsWith('0.0.0.0');
-                const leg = io?.legs[i];
                 return (
                   <td key={l.color}>
                     <span className="core-fm-ip">
-                      <Dot tone={set ? legTone(f, io, input, i) : undefined} />
+                      <Dot tone={set ? legTone(f, io, false, i) : undefined} />
                       {set ? `${ip}:${port}` : '—'}
                       <Hand want={wantOf(f, l.addr, manualLegs(conv, flows, f))} />
                     </span>
-                    {input && set && leg && <small>{tn(leg.lost ?? 0, '{n} packet lost', '{n} packets lost')}</small>}
                   </td>
                 );
               })}
@@ -698,7 +692,6 @@ function ReceiverWindow({
   flows,
   draft,
   nics,
-  conv,
   redundant,
   house,
   status,
@@ -713,7 +706,6 @@ function ReceiverWindow({
   flows: Flow[];
   draft: HwConfig;
   nics: Nic[];
-  conv?: Convention;
   redundant: boolean;
   house: string;
   status: GroupStatus;
@@ -728,10 +720,9 @@ function ReceiverWindow({
   const head = flows[0];
   const group = groupOf(head);
   const form = useFlowForm({ dir: 'input', draft, nics, group, redundant, house });
-  const two = redundant || flows.some((f) => !!f.blue);
   const { on, waiting, unplugged } = status;
   const ptp = clock?.ptp;
-  const { media, below } = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
+  const media = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
   const sender = flows.find((f) => f.sender)?.sender;
   const connection = waiting ? (nmosOn ? t('by NMOS or here') : t('to connect')) : unplugged ? t('cut by the NMOS controller') : head.setBy === 'nmos' ? 'NMOS' : nmosOn ? t('NMOS or here') : t('Here');
   return (
@@ -744,12 +735,10 @@ function ReceiverWindow({
       media={media}
       info={
         <>
-          {below}
           {sender && <FlowLine label={tc('flux', 'Sender')}>{sender}</FlowLine>}
           <FlowLine label={t('Connection')}>{connection}</FlowLine>
-          <FlowLine label={t('Media port')}>{redundant ? t('Ports A and B · 2022-7') : t('Port {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
+          <FlowLine label={t('Media port')}>{redundant && draft.network.media2 ? t('Ports A and B · 2022-7') : t('Port {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
           <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Not running')}</FlowLine>
-          <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input house={house} />
           <FlowErrors flows={flows} ioOf={ioOf} />
         </>
       }
@@ -763,7 +752,7 @@ function ReceiverWindow({
       }}
       onClose={onClose}
     >
-      {form.fields(false)}
+      {form.essences(flows, ioOf)}
     </SourceWindow>
   );
 }
@@ -814,7 +803,7 @@ function FlowModal({
   const ptp = clock?.ptp;
   const dest = `2110:${group}`;
   const title = on ? t('Sent') : t('Cut');
-  const { media, below } = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
+  const media = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
   return (
     <BandModal
       name={head.name}
@@ -834,7 +823,6 @@ function FlowModal({
       media={media}
       below={
         <>
-          {below}
           <FlowLine label={t('Media port')}>{head.blue ? t('Ports A and B · 2022-7') : t('Port {n}', { n: head.port === 2 ? 'B' : 'A' })}</FlowLine>
           {softPacing && (
             <FlowLine label={t('Pacing')}>
@@ -842,14 +830,14 @@ function FlowModal({
             </FlowLine>
           )}
           <FlowLine label="PTP">{!ptp ? '—' : ptp.locked ? t('Locked · domain {n}', { n: ptp.domain }) : ptp.running ? t('Not locked · domain {n}', { n: ptp.domain }) : t('Not running')}</FlowLine>
-          <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} input={false} house={house} />
+          <LegsTable flows={flows} ioOf={ioOf} conv={conv} two={two} house={house} />
           {on && <SendCounters flows={flows} ioOf={ioOf} />}
           <FlowErrors flows={flows} ioOf={ioOf} />
         </>
       }
     >
       <FeedBlock id={dest} />
-      {form.fields(true)}
+      {form.fields()}
     </BandModal>
   );
 }
@@ -993,6 +981,14 @@ interface Ess {
   on: boolean;
 }
 
+/** Une essence lue dans un SDP (`/api/hardware/sdp`). */
+interface SdpEssence {
+  media: { essence: Flow['essence']; format?: string | null; codec?: 'jpegxs'; bpp?: number; channels?: number; bits?: number; ptimeUs?: number };
+  legs: { group: string; port: number; source?: string | null }[];
+  payloadType: number;
+  sender?: string | null;
+}
+
 const legOf = (addr?: string | null): Leg => {
   const [ip, port] = split(addr);
   return ip && !ip.startsWith('0.0.0.0') ? { ip, port } : { ip: '', port: '' };
@@ -1031,6 +1027,8 @@ const blankEss = (essence: Flow['essence']): Ess => ({
   on: true,
 });
 
+const CHANNELS = [1, 2, 4, 6, 8, 16];
+
 /** Un nom de flux en identifiant : « CAM 1 — Plateau » → « cam-1-plateau ». */
 function slug(name: string): string {
   return (
@@ -1064,8 +1062,7 @@ interface FormArgs {
   dir: Dir;
   draft: HwConfig;
   nics: Nic[];
-  group: string | null;
-  add?: Flow['essence'];
+  group: string;
   redundant: boolean;
   house: string;
 }
@@ -1073,7 +1070,7 @@ interface FormArgs {
 /** Les réglages d'un flux, mis dans les réglages de la page à mesure qu'on les change : `fields`
  *  (avec ou sans son nom), `save` (la barre d'enregistrement : vrai si enregistré), `cancel` (le
  *  flux remis comme à l'ouverture). */
-function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArgs) {
+function useFlowForm({ dir, draft, nics, group, redundant, house }: FormArgs) {
   const existing = group ? draft.flows.filter((f) => groupOf(f) === group).sort((a, b) => ORDER[a.essence] - ORDER[b.essence]) : [];
   const head = existing[0];
   const input = dir === 'input';
@@ -1089,7 +1086,11 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   // Envoyé : sur le réseau A, B, ou les deux (2022-7).
   const media2 = !!draft.network.media2;
   const [net, setNet] = useState<'a' | 'b' | 'ab'>(head ? (head.blue && media2 ? 'ab' : head.port === 2 && media2 ? 'b' : 'a') : redundant && media2 ? 'ab' : 'a');
-  const twoNets = input ? redundant : net === 'ab';
+  // Reçu : toujours ses deux adresses, celle du réseau B facultative (préparée sans second réseau).
+  const twoNets = input || net === 'ab';
+  const netB = redundant && media2;
+  const [shown, setShown] = useState<'a' | 'b'>('a');
+  const [open, setOpen] = useState(-1);
   // L'interface et l'adresse d'un réseau.
   const srcOf = (n: 1 | 2) => {
     const r = draft.network;
@@ -1098,8 +1099,6 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
     const ip = nics.find((x) => x.name === iface)?.ipv4[0]?.split('/')[0] || ((n === 1 ? r.media1Address : r.media2Address) ?? '').split('/')[0] || '';
     return [iface, ip].filter(Boolean).join(' · ');
   };
-  // Nouveau récepteur : par un SDP (collé, fichier ou adresse) ou à la main.
-  const [mode, setMode] = useState<'sdp' | 'manual'>(input && !head ? 'sdp' : 'manual');
   const [format, setFormat] = useState(existing.find((f) => f.essence === 'video')?.format ?? head?.format ?? '');
   const [port, setPort] = useState(head?.port ?? 1);
   const [pacing, setPacing] = useState<NonNullable<Flow['pacing']>>(existing.find((f) => f.essence === 'video')?.pacing ?? '');
@@ -1138,13 +1137,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       return { ...e, red: leg(e.red, was.red, will.red), blue: leg(e.blue, was.blue, will.blue) };
     });
   };
-  const [list, setList] = useState<Ess[]>(() => {
-    // Envoyé : toujours une vidéo, deux sons et une ANC (coupée au départ), aux adresses de la
-    // convention.
-    const l = head ? existing.map(essOf) : input ? [blankEss('video'), blankEss('audio')] : [blankEss('video'), blankEss('audio'), blankEss('audio'), { ...blankEss('data'), on: false }];
-    if (add) l.push(blankEss(add));
-    return !head && !input ? follow(l, { net, codec }, { net, codec }) : l;
-  });
+  const [list, setList] = useState<Ess[]>(() => existing.map(essOf));
   // Envoyé : un réseau ajouté (ou changé) prend ses adresses dans la convention.
   const changeNet = (n: 'a' | 'b' | 'ab') => {
     setNet(n);
@@ -1155,24 +1148,12 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
     setList(follow(list, { net, codec }, { net, codec: c }));
   };
   const [sdp, setSdp] = useState<string | null>(null);
-  // Contenu : image et son, ou son seul (ni vidéo ni ANC).
-  const [content, setContent] = useState<'av' | 'audio'>(input && head && !existing.some((f) => f.essence !== 'audio') ? 'audio' : 'av');
-  const audioOnly = content === 'audio';
-  const changeContent = (c: 'av' | 'audio') => {
-    setContent(c);
-    if (c === 'audio') {
-      const kept = list.filter((e) => e.essence === 'audio');
-      setList(kept.length ? kept : [blankEss('audio')]);
-    } else if (!list.some((e) => e.essence === 'video')) {
-      setList([blankEss('video'), ...list]);
-    }
-  };
+  // Sans vidéo, son premier son porte le nom du flux.
+  const audioOnly = input && !list.some((e) => e.essence === 'video');
   // Les repères des champs changés (rien pour un flux nouveau).
   const wasNet: 'a' | 'b' | 'ab' | undefined = wasHead && (wasHead.blue && media2 ? 'ab' : wasHead.port === 2 && media2 ? 'b' : 'a');
-  const wasContent: 'av' | 'audio' | undefined = wasHead && (input && !was.some((f) => f.essence !== 'audio') ? 'audio' : 'av');
   const mark = <T,>(cur: T, old: T | undefined, put: (v: T) => void, fmt?: (v: T) => string) => (wasHead ? differs<T>(cur, old, put, fmt) : undefined);
   const nameWas = mark(name, wasHead?.name, setName);
-  const contentWas = mark(content, wasContent, (c) => changeContent(c), (c) => (c === 'audio' ? t('Audio only') : t('Video and audio')));
   const netWas = mark(net, wasNet, (n) => changeNet(n), (n) => (n === 'ab' ? 'A + B' : n.toUpperCase()));
   const formatWas = mark(format, wasVideo?.format ?? wasHead?.format ?? '', setFormat, (f) => f || (codec === 'jpegxs' ? t('Default format') : t('Automatic')));
   const portWas = mark(port, wasHead?.port ?? 1, setPort, (n) => t('Port {n}', { n: n === 2 ? 'B' : 'A' }));
@@ -1205,34 +1186,49 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
     return w ? differs<Ess[K]>(e[k], w[k], (v) => setEss(i, { [k]: v } as Partial<Ess>)) : undefined;
   };
   const setEss = (i: number, p: Partial<Ess>) => setList(list.map((e, k) => (k === i ? { ...e, ...p } : e)));
-  const addEss = (e: Flow['essence']) => setList([...list, blankEss(e)].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]));
+  const addEss = (e: Flow['essence']) => {
+    const n = blankEss(e);
+    const l = [...list, n].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]);
+    setList(l);
+    setOpen(l.indexOf(n));
+  };
+  /** Un ou plusieurs SDP : chaque essence remplit la sienne (la même adresse, sinon la première
+   *  vide), ou s'ajoute ; la vidéo et l'ANC, uniques, sont remplacées. */
   const readSdp = async (text: string) => {
     try {
       const res = await fetch('/api/hardware/sdp', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/sdp' }, body: text });
       if (!res.ok) throw new ApiError(res.status, await res.text());
-      const r = (await res.json()) as { media: { essence: Flow['essence']; format?: string | null; codec?: 'jpegxs'; bpp?: number; channels?: number; bits?: number; ptimeUs?: number }; legs: { group: string; port: number; source?: string | null }[]; payloadType: number; sender?: string | null };
-      const e: Ess = {
-        sender: r.sender ?? '',
-        ...blankEss(r.media.essence),
-        red: { ip: r.legs[0]?.group ?? '', port: String(r.legs[0]?.port ?? 5004) },
-        blue: { ip: r.legs[1]?.group ?? '', port: String(r.legs[1]?.port ?? 5004) },
-        source: r.legs[0]?.source ?? '',
-        sourceBlue: r.legs[1]?.source ?? '',
-        payloadType: r.payloadType,
-        channels: r.media.channels ?? 2,
-        bits: r.media.bits ?? 24,
-        ptimeUs: r.media.ptimeUs ?? 1000,
-      };
-      if (r.media.essence !== 'audio') setContent('av');
-      if (r.media.essence === 'video' && r.media.format) setFormat(r.media.format);
-      if (r.media.essence === 'video') {
-        setCodec(r.media.codec ?? '');
-        if (r.media.bpp) setBpp(r.media.bpp);
+      const r = (await res.json()) as { essences: SdpEssence[]; errors: string[] };
+      let l = list;
+      const filled = new Set<number>();
+      for (const x of r.essences) {
+        const leg = (i: number): Leg => (x.legs[i] ? { ip: x.legs[i].group, port: String(x.legs[i].port) } : { ip: '', port: '' });
+        const got: Partial<Ess> = {
+          sender: x.sender ?? '',
+          red: leg(0),
+          source: x.legs[0]?.source ?? '',
+          // Un SDP d'une patte ne dit rien du réseau B.
+          ...(x.legs[1] ? { blue: leg(1), sourceBlue: x.legs[1].source ?? '' } : {}),
+          payloadType: x.payloadType,
+          ...(x.media.essence === 'audio' ? { channels: x.media.channels ?? 2, bits: x.media.bits ?? 24, ptimeUs: x.media.ptimeUs ?? 1000 } : {}),
+        };
+        if (x.media.essence === 'video') {
+          if (x.media.format) setFormat(x.media.format);
+          setCodec(x.media.codec ?? '');
+          if (x.media.bpp) setBpp(x.media.bpp);
+        }
+        const free = (ok: (e: Ess) => boolean) => l.findIndex((e, i) => e.essence === x.media.essence && !filled.has(i) && ok(e));
+        let i = free((e) => e.red.ip === got.red?.ip && e.red.port === got.red?.port);
+        if (i < 0) i = free((e) => !e.red.ip);
+        if (i < 0 && x.media.essence !== 'audio') i = free(() => true);
+        if (i < 0) i = l.length;
+        filled.add(i);
+        l = i < l.length ? l.map((e, k) => (k === i ? { ...e, ...got } : e)) : [...l, { ...blankEss(x.media.essence), ...got }];
       }
-      // Remplace l'essence de même genre encore vide, sinon s'ajoute.
-      const i = list.findIndex((x) => x.essence === r.media.essence && !x.red.ip);
-      setList(i >= 0 ? list.map((x, k) => (k === i ? { ...e, id: x.id, base: x.base, label: x.label } : x)) : [...list, e].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]));
+      setList([...l].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]));
+      setOpen(-1);
       setSdp(null);
+      for (const e of r.errors) toast(friendly(new Error(e)), 'error');
     } catch (e) {
       toast(friendly(e), 'error');
     }
@@ -1240,9 +1236,10 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   const videos = list.filter((e) => e.essence === 'video').length;
   const okLeg = (l: Leg) => /^\d+\.\d+\.\d+\.\d+$/.test(l.ip) && Number(l.port) > 0 && Number(l.port) < 65536;
   const complete = (e: Ess) => okLeg(e.red) && (!twoNets || okLeg(e.blue));
-  // Reçu : une essence sans adresse attend une connexion (NMOS) ; commencée, elle est complète.
-  const waiting = (e: Ess) => input && !e.red.ip && !e.blue.ip;
-  const valid = name.trim() && list.length > 0 && videos <= 1 && (!audioOnly || list.every((e) => e.essence === 'audio')) && list.every((e) => complete(e) || waiting(e) || (!input && !e.on));
+  // Reçu : chaque essence est indépendante ; vide ou incomplète, elle attend sans bloquer le reste.
+  const isIp = (x: string) => /^\d+\.\d+\.\d+\.\d+$/.test(x) && x.split('.').every((n) => Number(n) < 256);
+  const heard = (l: Leg) => okLeg(l) && isIp(l.ip) && Number(l.ip.split('.')[0]) >= 224 && Number(l.ip.split('.')[0]) < 240;
+  const valid = name.trim() && list.length > 0 && videos <= 1 && (input || list.every((e) => complete(e) || !e.on));
   /** Met ce flux dans les réglages de la page (le brouillon de la barre d'enregistrement). */
   const commit = () => {
     const gid = (() => {
@@ -1264,7 +1261,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       return id;
     };
     for (const e of list) if (e.id) ids.add(e.id);
-    const addr = (l: Leg) => (l.ip ? `${l.ip}:${l.port || '5004'}` : null);
+    const addr = (l: Leg) => ((input ? heard(l) : l.ip) ? `${l.ip}:${l.port || '5004'}` : null);
     // Une ANC coupée sans adresse : la prochaine libre (elle en garde une pour plus tard).
     const taken = new Set<string>();
     for (const f of draft.flows) for (const a of [f.red, f.blue]) if (a) taken.add(split(a)[0]);
@@ -1293,8 +1290,8 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
       ptimeUs: e.ptimeUs,
       payloadType: e.payloadType,
       enabled,
-      source: input ? e.source.trim() || null : null,
-      sourceBlue: input ? e.sourceBlue.trim() || null : null,
+      source: input && isIp(e.source) ? e.source : null,
+      sourceBlue: input && isIp(e.sourceBlue) ? e.sourceBlue : null,
       pacing: !input && e.essence === 'video' && codec !== 'jpegxs' ? pacing : '',
       codec: e.essence === 'video' ? codec : '',
       bpp: e.essence === 'video' && codec === 'jpegxs' ? bpp : 0,
@@ -1311,7 +1308,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   };
   // Modifier : chaque changement va directement dans les réglages de la page (s'il est complet) ;
   // une seule façon d'enregistrer, la barre (ou le bouton de cette fenêtre, le même).
-  const key = JSON.stringify([name, list.map((e) => ({ ...e, base: undefined })), net, format, port, pacing, codec, bpp, nmosAddresses, content]);
+  const key = JSON.stringify([name, list.map((e) => ({ ...e, base: undefined })), net, format, port, pacing, codec, bpp, nmosAddresses]);
   const atOpen = useRef(key);
   const touched = useRef(false);
   useEffect(() => {
@@ -1343,27 +1340,225 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   };
   // Reçu : lu dans les paquets si on ne le règle pas (le JPEG XS ne s'y lit pas).
   const formats = [{ value: '', label: codec === 'jpegxs' ? t('Default format') : t('Automatic') }, ...FORMATS.map((x) => ({ value: x, label: x }))];
-  const fields = (withName: boolean) => (
+  const jpegxs = (
+    <>
+      <Field label={t('Video')} group changed={codecWas}>
+        <Segmented<'' | 'jpegxs'>
+          value={codec}
+          onChange={changeCodec}
+          options={[
+            { value: '', label: t('Uncompressed (2110-20)') },
+            { value: 'jpegxs', label: 'JPEG XS (2110-22)' },
+          ]}
+        />
+      </Field>
+      {codec === 'jpegxs' && (
+        <Field label={t('JPEG XS bit rate')} group changed={bppWas}>
+          <Dropdown value={String(bpp)} options={BPPS.map((b) => ({ value: String(b), label: bppLabel(b, format || house) }))} onChange={(x) => setBpp(Number(x))} />
+        </Field>
+      )}
+    </>
+  );
+  const audioFormat = (e: Ess, i: number) => (
+    <Dropdown
+      value={`${e.bits}/${e.ptimeUs}`}
+      options={[
+        { value: '24/1000', label: 'L24 · 1 ms' },
+        { value: '24/125', label: 'L24 · 125 µs' },
+        { value: '16/1000', label: 'L16 · 1 ms' },
+      ]}
+      onChange={(v) => {
+        const [b, p] = v.split('/').map(Number);
+        setEss(i, { bits: b, ptimeUs: p });
+      }}
+    />
+  );
+  const channelCount = (e: Ess, i: number) => <Dropdown value={String(e.channels)} options={CHANNELS.map((x) => ({ value: String(x), label: t('{n} ch', { n: x }) }))} onChange={(v) => setEss(i, { channels: Number(v) })} />;
+  const payloadType = (e: Ess, i: number, label: string) => (
+    <Field label={label} changed={essField(e, i, 'payloadType')}>
+      <input className="st-mono" inputMode="numeric" value={e.payloadType || ''} placeholder={e.essence === 'video' ? '96' : e.essence === 'audio' ? '97' : '100'} onChange={(x) => setEss(i, { payloadType: Math.min(127, Number(x.target.value.replace(/\D/g, '')) || 0) })} />
+    </Field>
+  );
+
+  /** Reçu : une ligne par essence, indépendante des autres ; ouverte, ses réglages. */
+  const essences = (flows: Flow[], ioOf: (id: string) => FlowIo | null) => {
+    const B = shown === 'b';
+    const side = B ? 'blue' : 'red';
+    const src = B ? 'sourceBlue' : 'source';
+    let audio = 0;
+    /** La pastille et ce qu'on lit d'une essence sur le réseau montré. */
+    const stateOf = (e: Ess): { tone?: Tone; text: string } => {
+      const l = e[side];
+      if (!l.ip) return { text: '' };
+      if (!heard(l)) return { tone: 'warn', text: t('Bad address') };
+      const f = flows.find((x) => x.id === e.id);
+      const was = wasEss(e);
+      const io = f ? ioOf(f.id) : null;
+      // Pas encore enregistrée, ou réseau absent : rien à en dire.
+      if (!f || !was || leg(was[side]) !== leg(l) || (B && !netB)) return { text: '' };
+      if (f.enabled === false) return { text: t('Not connected') };
+      const what = e.essence === 'video' ? io?.format || format : e.essence === 'audio' ? t('{n} ch', { n: e.channels }) : '';
+      if (!io) return { text: what };
+      if (io.state === 'error') return { tone: 'bad', text: t('Error') };
+      const got = io.legs[B ? 1 : 0];
+      if (!got || got.packets === 0) return { tone: 'warn', text: t('Nothing received') };
+      return { tone: legTone(f, io, true, B ? 1 : 0), text: [what, got.lost ? tn(got.lost, '{n} packet lost', '{n} packets lost') : ''].filter(Boolean).join(' · ') };
+    };
+    return (
+      <>
+        <div className="core-es-h">
+          <h3 className="core-src-h">{t('Essences')}</h3>
+          <Segmented<'a' | 'b'> value={shown} onChange={setShown} options={[{ value: 'a', label: 'A', title: srcOf(1) }, { value: 'b', label: 'B', title: srcOf(2) }]} />
+          {B && !netB && <small>{media2 ? t('2022-7 off') : t('No network')}</small>}
+          <span className="core-grow" />
+          {sdp === null && (
+            <button type="button" className="st-btn small" onClick={() => setSdp('')}>
+              <FileText size={13} /> {t('Paste an SDP…')}
+            </button>
+          )}
+        </div>
+        {sdp !== null && (
+          <div className="core-sdp-paste">
+            <textarea rows={8} className="st-mono" value={sdp} onChange={(e) => setSdp(e.target.value)} placeholder={t('v=0… or http://…')} aria-label={t('SDP')} autoFocus />
+            <div className="core-ess-tools">
+              <button type="button" className="st-btn small primary" disabled={!sdp.trim()} onClick={() => void readSdp(sdp)}>
+                {t('Read the SDP')}
+              </button>
+              <label className="st-btn small">
+                <FileText size={13} /> {t('File…')}
+                <input
+                  type="file"
+                  accept=".sdp,application/sdp,text/plain"
+                  multiple
+                  hidden
+                  onChange={(x) => {
+                    const files = [...(x.target.files ?? [])];
+                    x.target.value = '';
+                    if (files.length) void Promise.all(files.map((f) => f.text())).then((l) => readSdp(l.join('\n')));
+                  }}
+                />
+              </label>
+              <button type="button" className="st-btn small" onClick={() => setSdp(null)}>
+                {t('Cancel')}
+              </button>
+            </div>
+          </div>
+        )}
+        {!redundant && (media2 || port === 2) && (
+          <FieldGrid two>
+            <Field label={t('Media port')} group changed={portWas}>
+              <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
+            </Field>
+          </FieldGrid>
+        )}
+        {list.map((e, i) => {
+          const l = e[side];
+          const st = stateOf(e);
+          const ch = essWas(e, i);
+          const what = e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio {n}', { n: ++audio });
+          return (
+            <div key={i} className={`core-es${open === i ? ' open' : ''}${ch ? ' core-dirty' : ''}`}>
+              <button type="button" className="core-es-row" aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
+                <Dot tone={st.tone} />
+                <span>
+                  <b>{what}</b>
+                  {wasHead && !wasEss(e) && <ChangeTag kind="new" />}
+                  <small>{[e.essence === 'video' ? (codec === 'jpegxs' ? '2110-22' : '2110-20') : e.essence === 'data' ? '2110-40' : '2110-30', e.label].filter(Boolean).join(' · ')}</small>
+                </span>
+                <span className={l.ip ? 'st-mono' : 'st-muted'}>{l.ip ? leg(l) : B ? '—' : t('Waiting')}</span>
+                <span className="core-es-st">{st.text}</span>
+                <ChevronDown size={16} />
+              </button>
+              {ch && <Was {...ch} />}
+              {open === i && (
+                <div className="core-es-body">
+                  <div className="core-es-ip">
+                    <Field label={`IP ${B ? 'B' : 'A'}`}>
+                      <input className="st-mono" value={l.ip} placeholder="239.x.x.x" aria-invalid={!!l.ip && !heard({ ip: l.ip, port: '1' })} onChange={(x) => setEss(i, { [side]: { ip: x.target.value.trim(), port: l.port || '5004' } })} />
+                    </Field>
+                    <Field label={`${t('Port')} ${B ? 'B' : 'A'}`}>
+                      <input className="st-mono" inputMode="numeric" value={l.port} placeholder="5004" onChange={(x) => setEss(i, { [side]: { ...l, port: x.target.value.replace(/\D/g, '') } })} />
+                    </Field>
+                  </div>
+                  <div className="core-es-set">
+                    {e.essence === 'video' && (
+                      <Field label={t('Format')} group changed={formatWas}>
+                        <Dropdown value={format} options={formats} onChange={setFormat} />
+                      </Field>
+                    )}
+                    {e.essence === 'video' && jpegxsOffered && jpegxs}
+                    {e.essence === 'audio' && (
+                      <>
+                        <Field label={t('Channels')} group>
+                          {channelCount(e, i)}
+                        </Field>
+                        <Field label={t('Format')} group>
+                          {audioFormat(e, i)}
+                        </Field>
+                      </>
+                    )}
+                    {e.essence !== 'video' && (
+                      <Field label={t('Name')}>
+                        <input value={e.label} onChange={(x) => setEss(i, { label: x.target.value })} placeholder={t('optional')} />
+                      </Field>
+                    )}
+                  </div>
+                  <details className="core-adv">
+                    <summary>{t('Advanced')}</summary>
+                    <div className="core-adv-body">
+                      <FieldGrid two>
+                        {payloadType(e, i, t('RTP payload type'))}
+                        <Field label={B ? t('Source only (SSM), blue') : t('Source only (SSM), red')} changed={essField(e, i, src)}>
+                          <input className="st-mono" value={e[src]} placeholder={t('any source')} aria-invalid={!!e[src] && !isIp(e[src])} onChange={(x) => setEss(i, { [src]: x.target.value.trim() })} />
+                        </Field>
+                      </FieldGrid>
+                    </div>
+                  </details>
+                  <div className="core-es-act">
+                    {(e.red.ip || e.blue.ip) && (
+                      <button type="button" className="st-btn small" onClick={() => setEss(i, { red: { ip: '', port: '' }, blue: { ip: '', port: '' }, source: '', sourceBlue: '' })}>
+                        {t('Unplug')}
+                      </button>
+                    )}
+                    <span className="core-grow" />
+                    <button
+                      type="button"
+                      className="st-btn small"
+                      disabled={list.length === 1}
+                      onClick={() => {
+                        setList(list.filter((_, k) => k !== i));
+                        setOpen(-1);
+                      }}
+                    >
+                      {t('Remove')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div className="core-ess-tools core-es-add">
+          {(['video', 'audio', 'data'] as const)
+            .filter((k) => k === 'audio' || !list.some((e) => e.essence === k))
+            .map((k) => (
+              <button key={k} type="button" className="st-btn small" onClick={() => addEss(k)}>
+                <Plus size={13} /> {k === 'video' ? t('Video') : k === 'audio' ? t('Audio') : 'ANC'}
+              </button>
+            ))}
+        </div>
+      </>
+    );
+  };
+
+  /** Envoyé. */
+  const fields = () => (
     <>
       <FieldGrid two>
-        {withName && (
-          <Field label={t('Name')} changed={nameWas}>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={input ? 'CAM 3 — Plateau' : 'PGM 2'} />
-          </Field>
-        )}
-        {input && (
-          <Field label={t('Content')} group changed={contentWas}>
-            <Segmented<'av' | 'audio'>
-              value={content}
-              onChange={changeContent}
-              options={[
-                { value: 'av', label: t('Video and audio') },
-                { value: 'audio', label: t('Audio only') },
-              ]}
-            />
-          </Field>
-        )}
-        {!input && media2 && (
+        <Field label={t('Name')} changed={nameWas}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="PGM 2" />
+        </Field>
+        {media2 && (
           <Field label={t('Networks')} group changed={netWas}>
             <Segmented<'a' | 'b' | 'ab'>
               value={net}
@@ -1376,105 +1571,19 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
             />
           </Field>
         )}
-        {!withName && !audioOnly && input && (
-          <Field label={t('Video format')} group changed={formatWas}>
-            <Dropdown value={format} options={formats} onChange={setFormat} />
-          </Field>
-        )}
-        {!withName && input && !redundant && (
-          <Field label={t('Media port')} group changed={portWas}>
-            <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
-          </Field>
-        )}
       </FieldGrid>
-      {input && !head && (
-        <Segmented<'sdp' | 'manual'>
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: 'sdp', label: 'SDP' },
-            { value: 'manual', label: t('Manual') },
-          ]}
-        />
-      )}
-      {withName && !audioOnly && <FieldGrid two>
-        {input ? (
-          <Field label={t('Video format')} group changed={formatWas}>
-            <Dropdown value={format} options={formats} onChange={setFormat} />
-          </Field>
-        ) : (
-          <Field label={t('Video format')}>
-            <input value={format ? t('{format} · follows what is sent', { format }) : t('Follows what is sent')} readOnly disabled />
-          </Field>
-        )}
-      </FieldGrid>}
-      {!audioOnly && videos > 0 && jpegxsOffered && (
-        <FieldGrid two>
-          <Field label={t('Video')} group changed={codecWas}>
-            <Segmented<'' | 'jpegxs'>
-              value={codec}
-              onChange={changeCodec}
-              options={[
-                { value: '', label: t('Uncompressed (2110-20)') },
-                { value: 'jpegxs', label: 'JPEG XS (2110-22)' },
-              ]}
-            />
-          </Field>
-          {codec === 'jpegxs' && (
-            <Field label={t('JPEG XS bit rate')} group changed={bppWas}>
-              <Dropdown value={String(bpp)} options={BPPS.map((b) => ({ value: String(b), label: bppLabel(b, format || house) }))} onChange={(x) => setBpp(Number(x))} />
-            </Field>
-          )}
-        </FieldGrid>
-      )}
-      {withName && input && !redundant && (
-        <FieldGrid two>
-          <Field label={t('Media port')} group changed={portWas}>
-            <Segmented<'1' | '2'> value={String(port) as '1' | '2'} onChange={(v) => setPort(Number(v))} options={[{ value: '1', label: t('Port 1') }, { value: '2', label: t('Port 2') }]} />
-          </Field>
-        </FieldGrid>
-      )}
-      {input && head && sdp === null && (
-        <div className="core-ess-tools">
-          <button type="button" className="st-btn small" onClick={() => setSdp('')}>
-            <FileText size={13} /> {t('Paste an SDP…')}
-          </button>
-        </div>
-      )}
-      {(sdp !== null || mode === 'sdp') && (
-        <div className="core-sdp-paste">
-          <textarea rows={8} className="st-mono" value={sdp ?? ''} onChange={(e) => setSdp(e.target.value)} placeholder={t('v=0… or http://…')} aria-label={t('SDP')} />
-          <div className="core-ess-tools">
-            <button type="button" className="st-btn small primary" disabled={!sdp?.trim()} onClick={() => void readSdp(sdp ?? '')}>
-              {t('Read the SDP')}
-            </button>
-            <label className="st-btn small">
-              <FileText size={13} /> {t('File…')}
-              <input
-                type="file"
-                accept=".sdp,application/sdp,text/plain"
-                hidden
-                onChange={(x) => {
-                  const file = x.target.files?.[0];
-                  x.target.value = '';
-                  if (file) void file.text().then(readSdp);
-                }}
-              />
-            </label>
-            {mode !== 'sdp' && (
-              <button type="button" className="st-btn small" onClick={() => setSdp(null)}>
-                {t('Cancel')}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      <FieldGrid two>
+        <Field label={t('Video format')}>
+          <input value={format ? t('{format} · follows what is sent', { format }) : t('Follows what is sent')} readOnly disabled />
+        </Field>
+      </FieldGrid>
+      {videos > 0 && jpegxsOffered && <FieldGrid two>{jpegxs}</FieldGrid>}
       <div className="core-ess">
         <div className={`core-ess-row head ${twoNets ? '' : 'one'}`}>
           <span>{t('Essence')}</span>
           <span>{t('Settings')}</span>
-          {input ? <span>{redundant ? t('Red · IP · port') : t('IP · port')}</span> : <span>{t('Network {n}', { n: net === 'b' ? 'B' : 'A' })} · {srcOf(net === 'b' ? 2 : 1) || '—'}</span>}
-          {twoNets && (input ? <span>{t('Blue (2022-7) · IP · port')}</span> : <span>{t('Network {n}', { n: 'B' })} · {srcOf(2) || '—'}</span>)}
+          <span>{t('Network {n}', { n: net === 'b' ? 'B' : 'A' })} · {srcOf(net === 'b' ? 2 : 1) || '—'}</span>
+          {twoNets && <span>{t('Network {n}', { n: 'B' })} · {srcOf(2) || '—'}</span>}
           <span />
         </div>
         {list.map((e, i) => {
@@ -1489,19 +1598,8 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
             <span className="core-ess-set">
               {e.essence === 'audio' && (
                 <span className="core-ess-audio">
-                  <Dropdown value={String(e.channels)} options={['1', '2', '4', '6', '8', '16'].map((x) => ({ value: x, label: t('{n} ch', { n: x }) }))} onChange={(v) => setEss(i, { channels: Number(v) })} />
-                  <Dropdown
-                    value={`${e.bits}/${e.ptimeUs}`}
-                    options={[
-                      { value: '24/1000', label: 'L24 · 1 ms' },
-                      { value: '24/125', label: 'L24 · 125 µs' },
-                      { value: '16/1000', label: 'L16 · 1 ms' },
-                    ]}
-                    onChange={(v) => {
-                      const [b, p] = v.split('/').map(Number);
-                      setEss(i, { bits: b, ptimeUs: p });
-                    }}
-                  />
+                  {channelCount(e, i)}
+                  {audioFormat(e, i)}
                 </span>
               )}
               {e.essence !== 'video' && <input className="core-ess-label" value={e.label} onChange={(x) => setEss(i, { label: x.target.value })} placeholder={t('name (optional)')} aria-label={t('Name of this essence')} />}
@@ -1516,11 +1614,7 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
                 <input className="st-mono" value={e.blue.port} onChange={(x) => setEss(i, { blue: { ...e.blue, port: x.target.value.replace(/\D/g, '') } })} placeholder="5004" aria-label={t('Port')} />
               </span>
             )}
-            {input ? (
-              <button type="button" className="st-icon-btn ghost" title={t('Remove')} onClick={() => setList(list.filter((_, k) => k !== i))}>
-                <X size={14} />
-              </button>
-            ) : e.essence === 'data' ? (
+            {e.essence === 'data' ? (
               <Switch checked={e.on} title={e.on ? t('Sent') : t('Cut')} onChange={(on) => setEss(i, { on })} />
             ) : (
               <span />
@@ -1533,57 +1627,28 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
           </div>
           );
         })}
-        {input && <div className="core-ess-tools">
-          {videos === 0 && !audioOnly && (
-            <button type="button" className="st-btn small" onClick={() => addEss('video')}>
-              <Plus size={13} /> {t('Video')}
-            </button>
-          )}
-          <button type="button" className="st-btn small" onClick={() => addEss('audio')}>
-            <Plus size={13} /> {t('Audio')}
-          </button>
-          {!audioOnly && (
-            <button type="button" className="st-btn small" onClick={() => addEss('data')}>
-              <Plus size={13} /> ANC
-            </button>
-          )}
-        </div>}
       </div>
-      {!input && (
-        <Marked changed={nmosWas}>
-          <Switch checked={nmosAddresses} onChange={setNmosAddresses} label={t('Let the NMOS controller choose the addresses (address plan of the orchestrator)')} />
-        </Marked>
-      )}
+      <Marked changed={nmosWas}>
+        <Switch checked={nmosAddresses} onChange={setNmosAddresses} label={t('Let the NMOS controller choose the addresses (address plan of the orchestrator)')} />
+      </Marked>
       <details className="core-adv">
         <summary>{t('Advanced')}</summary>
         <div className="core-adv-body">
-          {!input && codec !== 'jpegxs' && list.some((e) => e.essence === 'video') && (
+          {codec !== 'jpegxs' && list.some((e) => e.essence === 'video') && (
             <Field label={t('Video pacing (ST 2110-21)')} group changed={pacingWas}>
               <Segmented<'N' | 'NL' | 'W'> value={(pacing || 'N') as 'N' | 'NL' | 'W'} onChange={(v) => setPacing(v)} options={[{ value: 'N', label: 'N' }, { value: 'NL', label: 'NL' }, { value: 'W', label: 'W' }]} />
             </Field>
           )}
-          {list.map((e, i) => (
-            <FieldGrid key={i} two={!input || !redundant}>
-              <Field label={t('{what} · RTP payload type', { what: e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio') })} changed={essField(e, i, 'payloadType')}>
-                <input className="st-mono" inputMode="numeric" value={e.payloadType || ''} placeholder={e.essence === 'video' ? '96' : e.essence === 'audio' ? '97' : '100'} onChange={(x) => setEss(i, { payloadType: Math.min(127, Number(x.target.value.replace(/\D/g, '')) || 0) })} />
-              </Field>
-              {input && (
-                <Field label={t('Source only (SSM), red')} changed={essField(e, i, 'source')}>
-                  <input className="st-mono" value={e.source} placeholder={t('any source')} onChange={(x) => setEss(i, { source: x.target.value.trim() })} />
-                </Field>
-              )}
-              {input && redundant && (
-                <Field label={t('Source only (SSM), blue')} changed={essField(e, i, 'sourceBlue')}>
-                  <input className="st-mono" value={e.sourceBlue} placeholder={t('any source')} onChange={(x) => setEss(i, { sourceBlue: x.target.value.trim() })} />
-                </Field>
-              )}
-            </FieldGrid>
-          ))}
+          <FieldGrid two>
+            {list.map((e, i) => (
+              <Fragment key={i}>{payloadType(e, i, t('{what} · RTP payload type', { what: e.essence === 'video' ? t('Video') : e.essence === 'data' ? 'ANC' : t('Audio') }))}</Fragment>
+            ))}
+          </FieldGrid>
         </div>
       </details>
     </>
   );
-  return { head, input, valid, save, cancel, fields };
+  return { valid, save, cancel, fields, essences };
 }
 
 // ---------- Nouveau flux (sender, receiver) ----------
@@ -1640,15 +1705,62 @@ function AddrTable({ rows, net, value, onChange, placeholder }: { rows: AddrRow[
   );
 }
 
+/** Les préconfigurations d'une entrée : ses essences (`c` : les canaux d'un son). */
+interface Part {
+  essence: Flow['essence'];
+  c: number;
+}
+const V: Part = { essence: 'video', c: 0 };
+const A4: Part = { essence: 'audio', c: 4 };
+const D: Part = { essence: 'data', c: 0 };
+const PRESETS: { value: string; parts: Part[] }[] = [
+  { value: 'full', parts: [V, A4, A4, D] },
+  { value: 'av', parts: [V, A4] },
+  { value: 'video', parts: [V] },
+  { value: 'audio', parts: [A4] },
+];
+const partsKey = (l: Part[]) => l.map((x) => `${x.essence}${x.c}`).join();
+
+/** Les essences d'une nouvelle entrée : une préconfiguration, qu'on ajuste. */
+function PartList({ parts, onChange }: { parts: Part[]; onChange: (l: Part[]) => void }) {
+  let audio = 0;
+  return (
+    <div className="fx-full core-es-new">
+      {parts.map((x, i) => (
+        <div key={i} className="core-es">
+          <Dot />
+          <span>
+            <b>{x.essence === 'video' ? t('Video') : x.essence === 'data' ? 'ANC' : t('Audio {n}', { n: ++audio })}</b> <small>{x.essence === 'video' ? '2110-20' : x.essence === 'data' ? '2110-40' : '2110-30'}</small>
+          </span>
+          {x.essence === 'audio' ? <Dropdown value={String(x.c)} options={CHANNELS.map((n) => ({ value: String(n), label: t('{n} ch', { n }) }))} onChange={(v) => onChange(parts.map((y, k) => (k === i ? { ...y, c: Number(v) } : y)))} /> : <span />}
+          <button type="button" className="st-icon-btn ghost" title={t('Remove')} aria-label={t('Remove')} disabled={parts.length === 1} onClick={() => onChange(parts.filter((_, k) => k !== i))}>
+            <X size={14} />
+          </button>
+        </div>
+      ))}
+      <div className="core-ess-tools core-es-add">
+        {[V, A4, D]
+          .filter((k) => k.essence === 'audio' || !parts.some((x) => x.essence === k.essence))
+          .map((k) => (
+            <button key={k.essence} type="button" className="st-btn small" onClick={() => onChange([...parts, k].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]))}>
+              <Plus size={13} /> {k.essence === 'video' ? t('Video') : k.essence === 'audio' ? t('Audio') : 'ANC'}
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
 /** Un nouveau sender (une vidéo, deux sons et une ANC, aux adresses de la convention) ou receiver
- * (son nom seul : sans adresse, il ne reçoit rien et attend d'être branché, par NMOS ou dans sa
- * fenêtre). */
+ * (son nom et ses essences : sans adresse, il ne reçoit rien et attend d'être branché, par NMOS ou
+ * dans sa fenêtre). */
 export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; onClose: () => void }) {
   const input = dir === 'input';
   const media2 = !!draft.network.media2;
   const [name, setName] = useState('');
   const [format, setFormat] = useState('1080p50');
   const [channels, setChannels] = useState(8);
+  const [parts, setParts] = useState<Part[]>(PRESETS[0].parts);
   const [net, setNet] = useState<Net>(media2 ? 'ab' : 'a');
   const conv = draft.convention ?? DEFAULT_CONVENTION;
   const [n] = useState(() => firstNum(draft.flows));
@@ -1675,9 +1787,10 @@ export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; on
     };
     const stemOf = (e: Flow['essence'], first: boolean) => (e === 'video' || first ? gid : `${gid}-${e === 'audio' ? 'audio' : 'anc'}`);
     const base = { group: gid, name: name.trim(), direction: dir, payloadType: 0, bits: 24, ptimeUs: 1000, label: '', pacing: '' as const, codec: '' as const, bpp: 0, nmosAddresses: false };
-    // Reçu : une vidéo, deux sons et une ANC sans adresse ; chacun reçoit dès qu'il est branché.
+    // Reçu : ses essences sans adresse ; chacune reçoit dès qu'elle est branchée.
     const legA = (r: AddrRow) => (input ? '0.0.0.0:0' : addr[`${r.key}${net === 'b' ? 2 : 1}`] || '0.0.0.0:0');
-    const flows: Flow[] = rows.map((r, i) => ({
+    const made: (AddrRow & { c?: number })[] = input ? parts.map((x, i) => ({ key: String(i), essence: x.essence, f: 1, c: x.c })) : rows;
+    const flows: Flow[] = made.map((r, i) => ({
       ...base,
       id: idFor(stemOf(r.essence, i === 0)),
       essence: r.essence,
@@ -1685,7 +1798,7 @@ export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; on
       blue: !input && net === 'ab' ? addr[`${r.key}2`] || null : null,
       port: net === 'b' && !input ? 2 : 1,
       format: input || r.essence === 'audio' ? '' : format,
-      channels: input ? 2 : r.essence === 'audio' ? channels : 2,
+      channels: input ? r.c || 2 : r.essence === 'audio' ? channels : 2,
       ...(input ? {} : { num: n }),
       enabled: false,
       source: null,
@@ -1699,6 +1812,23 @@ export function New2110({ dir, draft, onClose }: { dir: Dir; draft: HwConfig; on
       <Row label={t('Name')}>
         <input value={name} placeholder={t('Name of the flow')} onChange={(e) => setName(e.target.value)} autoFocus />
       </Row>
+      {input && (
+        <>
+          <Row label={t('Configuration')}>
+            <Segmented<string>
+              value={PRESETS.find((x) => partsKey(x.parts) === partsKey(parts))?.value ?? ''}
+              onChange={(v) => setParts(PRESETS.find((x) => x.value === v)?.parts ?? parts)}
+              options={[
+                { value: 'full', label: t('Complete') },
+                { value: 'av', label: t('Video + audio') },
+                { value: 'video', label: t('Video') },
+                { value: 'audio', label: t('Audio') },
+              ]}
+            />
+          </Row>
+          <PartList parts={parts} onChange={setParts} />
+        </>
+      )}
       {!input && (
         <>
           <Row label={t('Format')}>

@@ -1331,6 +1331,7 @@ pub fn data_flow_def(id: Uuid, label: &str, rate: (u32, u32)) -> String {
 impl Mxl {
     /// Crée (ou reprend) le flux de données `id`, à `rate` grains par seconde.
     pub fn data_writer(&self, id: Uuid, label: &str, rate: (u32, u32)) -> Result<DataWriter, String> {
+        check_rate(rate)?;
         // Un ancien flux de ce nom, sans écrivain : effacé (il pouvait être à une autre cadence).
         if !self.is_active(id) {
             self.collect();
@@ -1359,6 +1360,15 @@ impl Mxl {
         let rate = grains.get_config_info().map_err(|e| e.to_string())?.common().grain_rate().map_err(|e| e.to_string())?;
         Ok(DataReader { inst, grains, rate, next: None, stamp })
     }
+}
+
+/// Une cadence que l'anneau de MXL peut tenir. Sous 5 grains par seconde, son historique (200 ms au
+/// moins) n'en compte aucun : libmxl divise alors par zéro, et tout le Core s'arrête.
+fn check_rate((n, d): (u32, u32)) -> Result<(), String> {
+    if d == 0 || (n as u64) < 5 * d as u64 {
+        return Err(format!("frame rate {n}/{d} is too low"));
+    }
+    Ok(())
 }
 
 /// L'écrivain d'un flux de données.
@@ -1457,6 +1467,16 @@ impl DataReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rate_mxl_cannot_hold_is_refused() {
+        for r in [(0, 1), (1, 1), (4, 1), (25, 0), (4999, 1000)] {
+            assert!(check_rate(r).is_err(), "{r:?}");
+        }
+        for r in [(5, 1), (50, 1), (24000, 1001)] {
+            assert!(check_rate(r).is_ok(), "{r:?}");
+        }
+    }
 
     #[test]
     fn v210_fast_paths_match() {

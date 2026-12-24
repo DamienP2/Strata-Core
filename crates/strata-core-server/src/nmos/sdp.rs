@@ -155,6 +155,61 @@ pub fn make(s: &SenderSdp) -> String {
     out
 }
 
+/// Un texte de plusieurs essences (plusieurs SDP à la suite, ou un SDP à plusieurs médias) en un
+/// SDP par essence. Les deux pattes d'une essence (`a=group:DUP`, RFC 7104) restent ensemble ;
+/// sans ce groupe, deux vidéos le sont aussi (un flux n'en a qu'une).
+pub fn split(text: &str) -> Vec<String> {
+    let mut sessions: Vec<Vec<&str>> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.starts_with("v=") || sessions.is_empty() {
+            sessions.push(Vec::new());
+        }
+        if let Some(s) = sessions.last_mut() {
+            s.push(line);
+        }
+    }
+    let mut out = Vec::new();
+    for lines in sessions {
+        let at = lines.iter().position(|l| l.starts_with("m=")).unwrap_or(lines.len());
+        let (head, rest) = lines.split_at(at);
+        let mut medias: Vec<Vec<&str>> = Vec::new();
+        for l in rest {
+            if l.starts_with("m=") {
+                medias.push(Vec::new());
+            }
+            if let Some(m) = medias.last_mut() {
+                m.push(l);
+            }
+        }
+        let dup: Vec<Vec<&str>> = head.iter().filter_map(|l| l.strip_prefix("a=group:DUP ")).map(|g| g.split_whitespace().collect()).collect();
+        let mid = |m: &[&str]| m.iter().find_map(|l| l.strip_prefix("a=mid:")).map(|x| x.trim().to_string());
+        let encoding =
+            |m: &[&str]| m.iter().find_map(|l| l.strip_prefix("a=rtpmap:")).and_then(|x| x.split_whitespace().nth(1)).unwrap_or("").to_ascii_lowercase();
+        // La clé d'une essence : son groupe DUP, sa vidéo, ou elle seule.
+        let key = |i: usize, m: &[&str]| {
+            if let Some(g) = mid(m).and_then(|x| dup.iter().position(|g| g.contains(&x.as_str()))) {
+                return format!("dup{g}");
+            }
+            let e = encoding(m);
+            if dup.is_empty() && (e.starts_with("raw/") || e.starts_with("jxsv/")) {
+                "video".into()
+            } else {
+                format!("m{i}")
+            }
+        };
+        let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+        for (i, m) in medias.iter().enumerate() {
+            let k = key(i, m);
+            match groups.iter_mut().find(|g| g.0 == k) {
+                Some(g) => g.1.extend(m),
+                None => groups.push((k, m.clone())),
+            }
+        }
+        out.extend(groups.into_iter().map(|(_, m)| [head, &m[..]].concat().join("\n")));
+    }
+    out
+}
+
 /// Lit le SDP d'un émetteur : ses pattes, et ce qu'il envoie.
 pub fn parse(text: &str) -> Result<Sdp, String> {
     let mut origin: Option<Ipv4Addr> = None;
@@ -260,7 +315,11 @@ pub fn parse(text: &str) -> Result<Sdp, String> {
                 Some((n, d)) => Some((n.parse().ok()?, d.parse().ok()?)),
                 None => Some((r.parse().ok()?, 1)),
             });
-            Media::Data { rate, interlaced: fmtp(first, "interlace").is_some() }
+            let interlaced = fmtp(first, "interlace").is_some();
+            // Certains émetteurs annoncent une cadence qui n'est pas celle d'une image (1, reçu d'un
+            // Kairos) : ignorée, le flux garde son format.
+            let rate = rate.filter(|r| r.1 > 0 && strata_mtl::has_rate(&strata_mtl::Video { width: 1920, height: 1080, rate: *r, interlaced }));
+            Media::Data { rate, interlaced }
         }
         (kind, enc) => Media::Other(format!("{kind}/{enc}")),
     };
@@ -490,5 +549,34 @@ mod tests {
         let p = parse(&text).unwrap();
         assert_eq!(p.media, Media::Data { rate: Some((25, 1)), interlaced: true });
         assert_eq!((p.legs[0].group, p.legs[0].port, p.payload_type), (Ipv4Addr::new(239, 10, 40, 1), 5004, 100));
+    }
+
+    #[test]
+    fn an_ancillary_rate_that_is_no_picture_rate_is_ignored() {
+        let rate = |r: &str| match super::parse(&format!(
+            "v=0\r\nm=video 40000 RTP/AVP 100\r\nc=IN IP4 239.130.1.1/64\r\na=rtpmap:100 smpte291/90000\r\na=fmtp:100 exactframerate={r}\r\n"
+        ))
+        .unwrap()
+        .media
+        {
+            super::Media::Data { rate, .. } => rate,
+            _ => panic!("not ancillary data"),
+        };
+        assert_eq!((rate("1"), rate("0"), rate("25/0")), (None, None, None));
+        assert_eq!((rate("25"), rate("30000/1001")), (Some((25, 1)), Some((30000, 1001))));
+    }
+
+    #[test]
+    fn a_text_of_several_essences_is_read_one_by_one() {
+        let head = "v=0\no=- 1 1 IN IP4 10.1.1.4\ns=KAIROS\nt=0 0\n";
+        let audio = |ip: &str, mid: &str| format!("m=audio 30000 RTP/AVP 97\nc=IN IP4 {ip}/32\na=rtpmap:97 L24/48000/2\na=ptime:1\na=mid:{mid}\n");
+        let anc = "m=video 40000 RTP/AVP 100\nc=IN IP4 239.140.1.1/32\na=rtpmap:100 smpte291/90000\n";
+        // Deux pattes (DUP), puis un son seul et une ANC dans le même SDP.
+        let one = format!("{head}a=group:DUP p s\n{}{}{}{anc}", audio("239.130.1.1", "p"), audio("239.230.1.1", "s"), audio("239.130.1.2", "x"));
+        // Puis un second SDP collé à la suite, sans groupe : deux sons, deux essences.
+        let two = format!("{head}{}{}", audio("239.130.1.3", "a"), audio("239.130.1.4", "b"));
+        let got: Vec<Vec<String>> =
+            split(&format!("{one}\n\n{two}")).iter().map(|t| parse(t).unwrap().legs.iter().map(|l| l.group.to_string()).collect()).collect();
+        assert_eq!(got, vec![vec!["239.130.1.1", "239.230.1.1"], vec!["239.130.1.2"], vec!["239.140.1.1"], vec!["239.130.1.3"], vec!["239.130.1.4"]]);
     }
 }

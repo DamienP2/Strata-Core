@@ -228,7 +228,12 @@ const QUEUE_SPARE: u16 = 16;
 
 /// Les ports média d'un flux (0 : port 1), dans l'ordre de ses pattes.
 fn leg_ports(mode: MediaMode, f: &super::Flow, nports: usize) -> Vec<usize> {
-    f.ports(mode).into_iter().map(|p| p.min(nports.max(1) - 1)).collect()
+    let mut ports: Vec<usize> = f.ports(mode).into_iter().map(|p| p.min(nports.max(1) - 1)).collect();
+    // Reçu sans second réseau : l'adresse B, préparée, n'est pas écoutée par le port A.
+    if f.direction == Direction::Input {
+        ports.dedup();
+    }
+    ports
 }
 
 /// Les pattes demandées sur chaque port (envoyées, reçues) par tous les flux réglés, coupés ou non

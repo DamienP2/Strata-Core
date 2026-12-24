@@ -374,6 +374,13 @@ pub struct NetworkRoles {
     pub media2_address: String,
 }
 
+impl NetworkRoles {
+    /// Les récepteurs écoutent aussi le réseau B : en 2022-7, avec un second port.
+    pub fn receives_b(&self) -> bool {
+        self.media_mode == MediaMode::Redundant && !self.media2.is_empty()
+    }
+}
+
 /// Comment le Core tient les flux ST 2110.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1239,6 +1246,7 @@ impl HardwareConfig {
             return Err("the two media ports need two different interfaces".into());
         }
         let redundant = r.media_mode == MediaMode::Redundant;
+        let net_b = r.receives_b();
         let discovery = self.ndi.discovery.trim().to_string();
         if !discovery.chars().all(|c| c.is_ascii_alphanumeric() || ".-:, ".contains(c)) {
             return Err("the NDI discovery servers are addresses separated by commas".into());
@@ -1283,9 +1291,15 @@ impl HardwareConfig {
                 f.nmos_addresses = false;
             }
             // Reçu sans adresse : en attente d'une connexion, donc ni reçu ni vérifié.
+            // Son adresse sur le réseau B peut être préparée avant.
             if f.direction == Direction::Input && f.unset() {
                 f.enabled = false;
-                f.blue = None;
+                if f.blue.is_some_and(|b| b.ip().is_unspecified()) {
+                    f.blue = None;
+                }
+                if f.blue.is_some_and(|b| !is_multicast(&b)) {
+                    return Err(format!("{}: the blue address must be multicast (224.0.0.0 to 239.255.255.255) with a port", f.name));
+                }
                 continue;
             }
             if f.direction == Direction::Output {
@@ -1300,8 +1314,7 @@ impl HardwareConfig {
                 // Un récepteur peut n'écouter que le rouge (branché par NMOS sur un émetteur sans 2022-7).
                 f.port = 1;
             } else {
-                // Deux ports indépendants : une adresse, par le port choisi.
-                f.blue = None;
+                // Une adresse écoutée, par le port choisi ; celle du réseau B (`blue`) attend le 2022-7.
                 if !(1..=2).contains(&f.port) {
                     return Err(format!("{}: the media port is 1 or 2", f.name));
                 }
@@ -1313,7 +1326,8 @@ impl HardwareConfig {
                 }
                 // Une adresse sert une fois par sens (un flux envoyé peut être reçu en retour). Un
                 // récepteur éteint (débranché par NMOS) garde la sienne sans la réserver.
-                let held = f.enabled || f.direction == Direction::Output;
+                // Une adresse préparée pour un réseau B absent non plus.
+                let held = (f.enabled && (leg == "red" || net_b)) || f.direction == Direction::Output;
                 if held && !used.insert((f.direction, a)) {
                     return Err(format!("{a} is used by two flows"));
                 }
@@ -1951,10 +1965,10 @@ fn legs(cfg: &HardwareConfig, f: &Flow) -> Vec<st2110::Leg> {
     let ip = |name: &str| net::interface_ip(name).unwrap_or(Ipv4Addr::UNSPECIFIED);
     let r = &cfg.network;
     match (r.media_mode, f.blue) {
-        (MediaMode::Redundant, Some(blue)) => {
+        (MediaMode::Redundant, Some(blue)) if r.receives_b() => {
             vec![st2110::Leg { group: f.red, iface: ip(&r.media1), name: "red" }, st2110::Leg { group: blue, iface: ip(&r.media2), name: "blue" }]
         }
-        (MediaMode::Redundant, None) => vec![st2110::Leg { group: f.red, iface: ip(&r.media1), name: "red" }],
+        (MediaMode::Redundant, _) => vec![st2110::Leg { group: f.red, iface: ip(&r.media1), name: "red" }],
         (MediaMode::Separate, _) => {
             vec![st2110::Leg { group: f.red, iface: ip(if f.port == 2 { &r.media2 } else { &r.media1 }), name: if f.port == 2 { "port2" } else { "port1" } }]
         }
@@ -1970,32 +1984,46 @@ fn flow_key(cfg: &HardwareConfig, f: &Flow) -> String {
 
 /// Les flux ST 2110 : pour un flux sortant, ce que l'appli y envoie ; pour un flux entrant
 /// regardé, la réception de l'aperçu.
-/// Un SDP collé dans la page (celui d'un autre appareil), ou son adresse (http) : l'essence, son
-/// format, ses pattes.
+/// Un ou plusieurs SDP collés dans la page (ceux d'un autre appareil), ou leurs adresses (http) :
+/// chaque essence, son format, ses pattes.
 async fn read_sdp(CurrentUser(me): CurrentUser, body: String) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let url = body.trim();
-    let body = if (url.starts_with("http://") || url.starts_with("https://")) && !url.contains(char::is_whitespace) {
-        let url = url.to_string();
-        blocking(move || fetch_sdp(&url)).await?.map_err(bad)?
+    let urls: Vec<String> = body.split_whitespace().map(str::to_string).collect();
+    let body = if !urls.is_empty() && urls.len() <= 16 && urls.iter().all(|u| u.starts_with("http://") || u.starts_with("https://")) {
+        blocking(move || urls.iter().map(|u| fetch_sdp(u)).collect::<Result<Vec<_>, _>>()).await?.map_err(bad)?.join("\n")
     } else {
         body
     };
-    let p = crate::nmos::sdp::parse(&body).map_err(bad)?;
-    if let Some(e) = crate::nmos::sdp::unsupported(&body) {
-        return Err(bad(e));
+    // Une essence illisible n'empêche pas de prendre les autres.
+    let (mut essences, mut errors) = (Vec::new(), Vec::new());
+    for one in crate::nmos::sdp::split(&body) {
+        match sdp_essence(&one) {
+            Ok(v) => essences.push(v),
+            Err(e) => errors.push(e),
+        }
+    }
+    if essences.is_empty() {
+        return Err(bad(errors.into_iter().next().unwrap_or_else(|| "the SDP has no media (m=)".into())));
+    }
+    Ok(Json(json!({ "essences": essences, "errors": errors })))
+}
+
+/// Une essence d'un SDP, comme la page la lit.
+fn sdp_essence(text: &str) -> Result<Value, String> {
+    use crate::nmos::sdp::{self, Media};
+    let p = sdp::parse(text)?;
+    if let Some(e) = sdp::unsupported(text) {
+        return Err(e);
     }
     let legs: Vec<Value> = p.legs.iter().map(|l| json!({ "group": l.group.to_string(), "port": l.port, "source": l.source.map(|x| x.to_string()) })).collect();
     let media = match p.media {
-        crate::nmos::sdp::Media::Video(v) => json!({ "essence": "video", "format": crate::nmos::sdp::format_name(v) }),
-        crate::nmos::sdp::Media::JpegXs(v, bpp) => json!({ "essence": "video", "format": crate::nmos::sdp::format_name(v), "codec": "jpegxs", "bpp": bpp }),
-        crate::nmos::sdp::Media::Audio { channels, bits, ptime_us } => json!({ "essence": "audio", "channels": channels, "bits": bits, "ptimeUs": ptime_us }),
-        crate::nmos::sdp::Media::Data { rate, interlaced } => {
-            json!({ "essence": "data", "format": rate.map(|r| crate::nmos::sdp::format_name((1920, 1080, r, interlaced))) })
-        }
-        crate::nmos::sdp::Media::Other(m) => return Err(bad(format!("not an ST 2110 flow: {m}"))),
+        Media::Video(v) => json!({ "essence": "video", "format": sdp::format_name(v) }),
+        Media::JpegXs(v, bpp) => json!({ "essence": "video", "format": sdp::format_name(v), "codec": "jpegxs", "bpp": bpp }),
+        Media::Audio { channels, bits, ptime_us } => json!({ "essence": "audio", "channels": channels, "bits": bits, "ptimeUs": ptime_us }),
+        Media::Data { rate, interlaced } => json!({ "essence": "data", "format": rate.map(|r| sdp::format_name((1920, 1080, r, interlaced))) }),
+        Media::Other(m) => return Err(format!("not an ST 2110 flow: {m}")),
     };
-    Ok(Json(json!({ "media": media, "legs": legs, "payloadType": p.payload_type, "sender": crate::nmos::sdp::session_name(&body) })))
+    Ok(json!({ "media": media, "legs": legs, "payloadType": p.payload_type, "sender": sdp::session_name(text) }))
 }
 
 /// Un SDP lu à son adresse (le fichier de transport d'un émetteur NMOS, souvent) : 3 s, 64 Ko au
@@ -2419,9 +2447,11 @@ fn keep_roles(cfg: &mut HardwareConfig, before: &HardwareConfig) {
 /// Qui a connecté chaque flux reçu en dernier : le compte qui en change les adresses ici ; sinon
 /// ce qui était noté (NMOS, ou un réglage d'avant). Ce que la page envoie n'est pas cru.
 fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
+    // Une adresse préparée pour un réseau B absent ne branche rien.
+    let net_b = cfg.network.receives_b();
     for f in cfg.flows.iter_mut().filter(|f| f.direction == Direction::Input) {
         let old = before.flows.iter().find(|o| o.id == f.id && o.direction == Direction::Input);
-        let same = old.is_some_and(|o| (o.red, o.blue, o.source, o.source_blue) == (f.red, f.blue, f.source, f.source_blue));
+        let same = old.is_some_and(|o| (o.red, o.source) == (f.red, f.source) && (!net_b || (o.blue, o.source_blue) == (f.blue, f.source_blue)));
         match old {
             // Mêmes adresses : connecté ou non comme avant (NMOS a pu le débrancher).
             Some(o) if same => {
@@ -3395,7 +3425,7 @@ mod tests {
         assert!(ports("Seul").iter().all(|p| *p == (vec![0], false)) && ports("Seul").len() == 4);
         assert!(ports("Bleu").iter().all(|p| *p == (vec![1], false)));
         assert!(ports("Régie").iter().all(|p| *p == (vec![0, 1], true)));
-        // Deux ports indépendants : un récepteur a une seule adresse, par le port choisi ; un flux
+        // Deux ports indépendants : un récepteur écoute une seule adresse, par le port choisi ; un flux
         // envoyé garde ses deux réseaux.
         let mut sep = hw.clone();
         sep.network.media_mode = MediaMode::Separate;
@@ -3404,7 +3434,17 @@ mod tests {
         sep.flows.push(rx);
         sep.check(&cards).unwrap();
         let rx = sep.flows.last().unwrap();
-        assert_eq!((rx.blue, rx.port, rx.ports(MediaMode::Separate)), (None, 2, vec![1]));
+        assert_eq!((rx.blue.is_some(), rx.port, rx.ports(MediaMode::Separate)), (true, 2, vec![1]));
+        // Une adresse B préparée (sans second réseau) : gardée, pas réservée, même sans adresse A.
+        let mut prep = hw.clone();
+        prep.network.media2.clear();
+        prep.flows.retain(|f| f.direction == Direction::Input);
+        let wait = |name: &str, red: &str| Flow { direction: Direction::Input, ..flow(name, red, Some("239.6.0.7:5004")) };
+        prep.flows.extend([wait("Prête", "239.5.0.7:5004"), wait("Prête 2", "239.5.0.8:5004"), wait("Vide", "0.0.0.0:0")]);
+        prep.check(&cards).unwrap();
+        assert!(prep.flows.iter().filter(|f| f.name.starts_with("Prête") || f.name == "Vide").all(|f| f.blue.is_some()));
+        prep.network.media2 = "ens3f0".into();
+        assert_eq!(prep.check(&cards).unwrap_err(), "239.6.0.7:5004 is used by two flows");
         assert_eq!(sep.flows[0].ports(MediaMode::Separate), vec![0, 1]);
         sep.flows.last_mut().unwrap().port = 3;
         assert!(sep.check(&cards).unwrap_err().contains("1 or 2"));
