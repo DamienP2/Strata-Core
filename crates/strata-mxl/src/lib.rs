@@ -1369,6 +1369,9 @@ pub struct DataWriter {
     last: Option<u64>,
 }
 
+/// Les grains sautés vidés au plus (plus que n'en garde l'anneau).
+const MAX_BLANK: u64 = 64;
+
 impl DataWriter {
     /// Les grains par seconde.
     pub fn rate(&self) -> (u32, u32) {
@@ -1388,6 +1391,16 @@ impl DataWriter {
     /// Les paquets du grain `index` (celui d'une image : `VideoWriter::last_index`, à la même
     /// cadence).
     pub fn write_at(&mut self, index: u64, packets: &[anc::Packet], field: anc::Field) -> Result<(), String> {
+        // Les grains sautés sont vidés : l'anneau y garde sinon d'anciennes données.
+        if let Some(l) = self.last {
+            for i in (l + 1).max(index.saturating_sub(MAX_BLANK))..index {
+                self.put(i, &[], 0)?;
+            }
+        }
+        self.put(index, packets, field)
+    }
+
+    fn put(&mut self, index: u64, packets: &[anc::Packet], field: anc::Field) -> Result<(), String> {
         let payload = anc::encode(packets, field);
         let mut g = self.grains.open_grain(index).map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
         let slices = g.total_slices();

@@ -169,6 +169,11 @@ pub fn flow(id: &str) -> String {
     format!("pattern/{id}")
 }
 
+/// Le flux des données (timecode) d'une mire, d'après celui de son image.
+pub fn data_of(flow: &str) -> String {
+    format!("{flow}/data")
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PatternsConfig {
@@ -606,6 +611,16 @@ fn ident_of(g: &Generator) -> Option<sound::Ident> {
     g.channel_ident.then_some(sound::Ident { tone_ms: g.ident_tone_ms, gap_ms: g.ident_gap_ms })
 }
 
+/// Le timecode d'une image dans son grain (entrelacé : la première trame ; rien dans la seconde).
+fn write_timecode(dw: &mut strata_mxl::DataWriter, tc: &strata_core::timecode::Timecode, at: u64, interlaced: bool) -> Result<(), String> {
+    let atc = [strata_mxl::anc::atc_packet(tc.hours, tc.minutes, tc.seconds, tc.frames, tc.drop_frame)];
+    if !interlaced {
+        return dw.write_at(at, &atc, 0);
+    }
+    dw.write_at(at, &atc, 2)?;
+    dw.write_at(at + 1, &[], 3)
+}
+
 fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let g = &w.gen;
     let v = w.video;
@@ -615,6 +630,8 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     let label = format!("Mire {}", g.name);
     let mut vw = mxl.video_writer(vid, &label, &v)?;
     let mut aw = mxl.audio_writer(aid, &label, g.channels)?;
+    // Le timecode en données (ATC), à la cadence des grains de l'image.
+    let mut dw = mxl.data_writer(strata_mxl::flow_id(&data_of(&name)), &label, (v.rate.0 * (1 + v.interlaced as u32), v.rate.1))?;
     let mut snd = sound::Sound::new(&g.tone, g.level, g.channels as usize, ident_of(g)).beeping(g.pattern == "syncdial");
     let mut painter = Painter::new(g, &v, &w.data_dir);
     let blank = || picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
@@ -651,13 +668,18 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         }
         // Le retard du réveil sur l'instant du grain.
         rec.wake.note(Duration::from_nanos(mxl.now_ns().saturating_sub(due)), period);
-        let tc = strata_core::timecode::house_timecode(now_unix_ns(), &w.house, strata_core::timecode::TcRate::of_rate(v.rate), &w.timezone, w.tai_offset);
+        // Le timecode de l'image elle-même (l'instant de son grain, 1 ms après son début), pas celui
+        // du réveil : un réveil en retard ne fait ni sauter ni répéter l'aiguille.
+        let late = mxl.now_ns() as i128 - vw.time_of(at) as i128;
+        let instant = now_unix_ns() - late + 1_000_000;
+        let tc = strata_core::timecode::house_timecode(instant, &w.house, strata_core::timecode::TcRate::of_rate(v.rate), &w.timezone, w.tai_offset);
         let clock = clock_text(&w.timezone);
         let flash = match lower.as_mut() {
             Some(l) => painter.paint_fields(&mut frame, l, tc.frames, &tc.to_string(), &clock, n),
             None => painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n),
         };
         vw.write_uyvy_at(&frame.data, frame.stride(), at)?;
+        write_timecode(&mut dw, &tc, at, v.interlaced)?;
         at += step;
         // Le son de cette image, posé à son instant (calage exact) ; le bip du cadran à l'éclair.
         acc += sound::RATE * den;
@@ -914,6 +936,44 @@ mod tests {
         assert!(crate::hardware::capture::jpeg(&f.data, v.width, v.height, f.stride(), 320).is_ok());
         // L'éclair (et le bip) à la première image de la seconde, comme avant.
         assert!(p.paint(&mut f, 0, "10:00:01:00", "10:00:01", 50));
+    }
+
+    /// Avec la vraie bibliothèque MXL (`STRATA_MXL_LIB`) : le timecode de la mire se relit.
+    #[test]
+    #[ignore]
+    fn a_pattern_sends_its_timecode() {
+        for format in ["1080i50", "720p50"] {
+            let dir = std::env::temp_dir().join(format!("strata-pattern-tc-{format}-{}", std::process::id()));
+            let mxl = Mxl::open_at(&dir).unwrap();
+            let w = Wanted {
+                gen: Generator { pattern: "syncdial".into(), ..gen("a") },
+                video: video_of(format).unwrap(),
+                house: Default::default(),
+                timezone: "UTC".into(),
+                tai_offset: 37,
+                data_dir: dir.clone(),
+            };
+            let stop = AtomicBool::new(false);
+            std::thread::scope(|t| {
+                t.spawn(|| generate(&w, &mxl, &stop, &|_| {}).unwrap());
+                std::thread::sleep(Duration::from_millis(500));
+                let mut r = mxl.data_reader(strata_mxl::flow_id("pattern/a/data")).unwrap();
+                let mut seen = Vec::new();
+                let end = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < end {
+                    while let Some((p, field)) = r.next_grain() {
+                        assert_eq!(p.is_empty(), field == 3);
+                        seen.extend(p.iter().filter_map(strata_mxl::anc::atc_timecode));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                stop.store(true, Ordering::Relaxed);
+                seen.dedup();
+                assert!((48..=52).contains(&seen.len()), "{format}: {} timecodes in two seconds", seen.len());
+                assert!(seen.windows(2).all(|w| w[1].3 == (w[0].3 + 1) % 25), "{format}: {seen:?}");
+            });
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

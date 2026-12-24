@@ -269,7 +269,9 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     v.extend(st2110_sources(&hw));
     // Les mires : des sources comme les autres (actives quand elles tournent).
     for g in &crate::patterns::PatternsConfig::load(&s.data_dir).generators {
-        v.push(Source { enabled: g.enabled, ..plain(format!("pattern/{}", g.id), g.name.clone(), "pattern", "in", crate::patterns::flow(&g.id)) });
+        let flow = crate::patterns::flow(&g.id);
+        let data = Some(crate::patterns::data_of(&flow));
+        v.push(Source { enabled: g.enabled, data, ..plain(format!("pattern/{}", g.id), g.name.clone(), "pattern", "in", flow) });
     }
     for i in &streams.inputs {
         v.push(Source { enabled: i.enabled, ..plain(format!("stream-in/{}", i.id), i.name.clone(), "stream", "in", crate::streams::input_flow(&i.id)) });

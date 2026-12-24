@@ -569,8 +569,8 @@ pub fn st2110_dest(group: &str) -> String {
 impl HardwareConfig {
     /// Les flux MXL que lit chaque essence d'un flux envoyé : par id, le nom du flux MXL. Celui
     /// de l'appli (`2110/<id>`), ou, le flux réglé sur un flux du serveur, son image, ses sons
-    /// (dans l'ordre : le premier son de la source sur le premier son envoyé…) ; l'ANC reste
-    /// celui de l'appli.
+    /// (dans l'ordre : le premier son de la source sur le premier son envoyé…) et, pour une mire,
+    /// son timecode ; sinon l'ANC reste celui de l'appli.
     pub fn send_flows(&self) -> std::collections::HashMap<String, String> {
         let mut m = std::collections::HashMap::new();
         for f in self.flows.iter().filter(|f| f.direction == Direction::Output) {
@@ -592,6 +592,10 @@ impl HardwareConfig {
                         // Plus de sons envoyés que la source n'en a : du silence.
                         m.insert(f.id.clone(), sounds.get(k).cloned().unwrap_or_else(|| format!("{feed}/no-sound/{k}")));
                         k += 1;
+                    }
+                    // Une mire donne son timecode.
+                    Essence::Data if feed.starts_with("pattern/") => {
+                        m.insert(f.id.clone(), crate::patterns::data_of(feed));
                     }
                     Essence::Data => {}
                 }
@@ -3151,6 +3155,7 @@ mod tests {
         }
         let m = HardwareConfig { flows, ..Default::default() }.send_flows();
         assert_eq!((m["pgm"].as_str(), m["pgm-a"].as_str()), ("pattern/bars", "pattern/bars/audio"));
+        assert_eq!(m["pgm-anc"], "pattern/bars/data", "a test pattern sends its timecode");
     }
 
     use super::*;

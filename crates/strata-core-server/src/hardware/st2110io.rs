@@ -1924,8 +1924,7 @@ fn receive_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop:
 /// image (par trame en entrelacé), vide sans elle. MTL cadence l'envoi.
 fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let tx = mtl.dtx(&f.name, &legs(f), f.payload_type, v)?;
-    // L'ANC reste celui de l'appli (`send_flows`) : sa source ne change pas en marche.
-    let id = crate::sources::flow_of(&f.mxl.get());
+    let mut id = crate::sources::flow_of(&f.mxl.get());
     set(&|s| s.format = Some(format!("ANC · {}", format_name(v))));
     let mut reader: Option<strata_mxl::DataReader> = None;
     let (mut blocks, mut heard) = (0u64, 0u64);
@@ -1934,6 +1933,12 @@ fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &A
     while !stop.load(Ordering::Relaxed) {
         if checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
             checked = Some(Instant::now());
+            // La source changée en marche (`Target`).
+            let now = crate::sources::flow_of(&f.mxl.get());
+            if now != id {
+                id = now;
+                reader = None;
+            }
             if mxl.is_active(id) {
                 if reader.as_ref().is_none_or(|r| mxl.stale(id, r.stamp)) {
                     drop(reader.take());
