@@ -16,6 +16,9 @@
 //! - **Interruptions** : celles du matériel (cartes réseau, disques) laissent libres les cœurs des
 //!   fils d'envoi, à la demande de `cores` (`/etc/strata/cores.json`, retiré une fois lu).
 //!
+//! - **File d'envoi de la carte** (mode Noyau) : assez longue pour qu'une carte qui rend ses paquets
+//!   un peu tard n'arrête pas l'image en cours.
+//!
 //! - **AF_XDP** : MTL passe par MTL Manager (le démon root de MTL, livré avec le Core et copié à
 //!   root par l'installateur), qui charge le programme XDP et lui passe les sockets. Le Core
 //!   démarre `strata-mtl-manager.service` (autorisé par polkit) avant d'ouvrir MTL en AF_XDP, et
@@ -40,6 +43,9 @@ pub struct Wanted {
     /// Les ports à passer en DPDK.
     #[serde(default)]
     pub dpdk: Vec<DpdkPort>,
+    /// Les ports média du mode Noyau : leur file d'envoi agrandie.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kernel: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -113,7 +119,13 @@ pub fn wanted(cfg: &HardwareConfig) -> Wanted {
             }
         }
     }
-    Wanted { hugepages: pages, dpdk }
+    // D'après les flux déclarés, pas ceux en marche : la carte n'est réglée qu'une fois.
+    let mut kernel: Vec<String> = Vec::new();
+    if r.media_io == MediaIo::Kernel {
+        kernel.extend([&r.media1, &r.media2].into_iter().filter(|i| !i.is_empty()).cloned());
+        kernel.dedup();
+    }
+    Wanted { hugepages: pages, dpdk, kernel }
 }
 
 /// L'adresse PCI d'un port, même déjà passé en DPDK (le noyau ne le voit plus : on la garde).
@@ -465,6 +477,9 @@ pub fn setup(user: &str) -> Result<(), String> {
     let want = read_wanted();
     let sys = SysRoot::from_env();
     let r = setup_in(&sys, &want, user);
+    for iface in &want.kernel {
+        send_queue(&sys, iface);
+    }
     // Une demande vaut une fois : au prochain démarrage du serveur, le Core la refait s'il le faut.
     let asked: Option<Vec<usize>> = std::fs::read_to_string(cores_file()).ok().and_then(|s| serde_json::from_str(&s).ok());
     let _ = std::fs::remove_file(cores_file());
@@ -558,6 +573,42 @@ fn setup_in(sys: &SysRoot, want: &Wanted, user: &str) -> Result<(u64, Vec<String
         }
     }
     Ok((got, bound))
+}
+
+/// La file d'envoi de la carte, en paquets (20 ms de HD).
+const SEND_RING: u32 = 4096;
+/// Ce que Linux y laisse toujours entrer, en octets (BQL : sinon une demi-milliseconde ou moins).
+const SEND_BYTES: u64 = 4 * 1024 * 1024;
+
+/// La file d'envoi d'après `ethtool -g` : la plus longue possible, et l'actuelle.
+fn send_ring(text: &str) -> Option<(u32, u32)> {
+    let mut tx = text.lines().filter_map(|l| l.trim().strip_prefix("TX:")?.trim().parse().ok());
+    Some((tx.next()?, tx.next()?))
+}
+
+/// La carte continue d'envoyer quand Linux tarde à reprendre les paquets partis : sa file, courte
+/// au départ, se remplissait et l'image en cours s'arrêtait un instant. Ce qui manque (une carte
+/// sans ce réglage) n'empêche rien.
+fn send_queue(sys: &SysRoot, iface: &str) {
+    if !super::ip::valid_name(iface) || !sys.p(&format!("/sys/class/net/{iface}/device")).exists() {
+        return;
+    }
+    let ring = std::process::Command::new("ethtool").args(["-g", iface]).env("LC_ALL", "C").output().ok();
+    if let Some((max, now)) = ring.and_then(|o| send_ring(&String::from_utf8_lossy(&o.stdout))) {
+        let want = max.min(SEND_RING);
+        // La changer coupe le port un instant : seulement s'il le faut.
+        if now < want {
+            if let Some(e) = super::clock::run("ethtool", &["-G", iface, "tx", &want.to_string()]) {
+                println!("{iface}: transmit ring left at {now}: {e}");
+            }
+        }
+    }
+    for q in std::fs::read_dir(sys.p(&format!("/sys/class/net/{iface}/queues"))).into_iter().flatten().flatten() {
+        let least = q.path().join("byte_queue_limits/limit_min");
+        if least.exists() {
+            let _ = std::fs::write(least, SEND_BYTES.to_string());
+        }
+    }
 }
 
 /// Une Intel E8xx (pilote ice) : identifiants PCI des E810, E822/E823 et E830.
@@ -842,6 +893,31 @@ mod tests {
     }
 
     #[test]
+    fn the_card_keeps_sending_when_linux_is_late() {
+        let e810 = "Ring parameters for enp1s0f0np0:\nPre-set maximums:\nRX:\t\t8160\nRX Mini:\tn/a\nTX:\t\t8160\nTX push buff len:\tn/a\nCurrent hardware settings:\nRX:\t\t2048\nTX:\t\t256\n";
+        assert_eq!(send_ring(e810), Some((8160, 256)));
+        assert_eq!(send_ring("netlink error: Operation not supported\n"), None);
+        let dir = std::env::temp_dir().join(format!("strata-queue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let least = |i: &str, q: &str| dir.join(format!("sys/class/net/{i}/queues/{q}/byte_queue_limits/limit_min"));
+        for (i, q) in [("strata-t0", "tx-0"), ("strata-t0", "tx-1"), ("strata-v0", "tx-0")] {
+            std::fs::create_dir_all(least(i, q).parent().unwrap()).unwrap();
+            std::fs::write(least(i, q), "0\n").unwrap();
+        }
+        // Une vraie carte, et une interface virtuelle.
+        std::fs::create_dir_all(dir.join("sys/class/net/strata-t0/device")).unwrap();
+        std::fs::create_dir_all(dir.join("sys/class/net/strata-t0/queues/rx-0")).unwrap();
+        let sys = SysRoot(dir.clone());
+        for i in ["strata-t0", "strata-v0", "../strata-t0"] {
+            send_queue(&sys, i);
+        }
+        let now = |i, q| std::fs::read_to_string(least(i, q)).unwrap();
+        assert_eq!((now("strata-t0", "tx-0").as_str(), now("strata-t0", "tx-1").as_str()), ("4194304", "4194304"));
+        assert_eq!(now("strata-v0", "tx-0"), "0\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn hugepages_follow_the_flows_and_are_capped() {
         let dir = std::env::temp_dir().join(format!("strata-media-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -851,13 +927,18 @@ mod tests {
         // 4 Go de mémoire : 1024 pages au plus.
         std::fs::write(dir.join("proc/meminfo"), "MemTotal:        4194304 kB\n").unwrap();
         let sys = SysRoot(dir.clone());
-        let (got, _) = setup_in(&sys, &Wanted { hugepages: 2048, dpdk: vec![] }, "strata").unwrap();
+        let (got, _) = setup_in(&sys, &Wanted { hugepages: 2048, ..Default::default() }, "strata").unwrap();
         assert_eq!(got, 1024);
         // Plus rien de demandé : on rend ce qu'il y avait avant.
         let (got, _) = setup_in(&sys, &Wanted::default(), "strata").unwrap();
         assert_eq!(got, 16);
         // Sans IOMMU, le DPDK est refusé avec la marche à suivre.
-        let e = setup_in(&sys, &Wanted { hugepages: 512, dpdk: vec![DpdkPort { iface: "ens1f0".into(), pci: "0000:af:00.0".into() }] }, "strata").unwrap_err();
+        let e = setup_in(
+            &sys,
+            &Wanted { hugepages: 512, dpdk: vec![DpdkPort { iface: "ens1f0".into(), pci: "0000:af:00.0".into() }], ..Default::default() },
+            "strata",
+        )
+        .unwrap_err();
         assert!(e.contains("intel_iommu=on"));
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -3556,6 +3556,11 @@ mod tests {
         let mut off = hw.clone();
         off.flows.iter_mut().for_each(|f| f.enabled = false);
         assert_eq!(media::wanted(&off).hugepages, 0);
+        // Mode Noyau : la file d'envoi de ses ports, que les flux tournent ou non.
+        off.network.media1 = "ens2f0".into();
+        assert_eq!(media::wanted(&off).kernel, ["ens2f0"]);
+        off.network.media_io = MediaIo::AfXdp;
+        assert!(media::wanted(&off).kernel.is_empty());
         // Le flux d'une appli : chaque son lit son flux MXL `2110/<id>`.
         let m = hw.send_flows();
         assert_eq!((m["snd"].as_str(), m["snd-audio2"].as_str()), ("2110/snd", "2110/snd-audio2"));

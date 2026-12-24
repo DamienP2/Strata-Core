@@ -29,6 +29,18 @@ RX=mtl/lib/src/datapath/mt_dp_socket.c
 sed -i -e 's/^#define MT_RX_DP_SOCKET_RCVBUF_MAX (4 \* 1024 \* 1024)$/#define MT_RX_DP_SOCKET_RCVBUF_MAX (32 * 1024 * 1024)/' \
   -e 's/RTE_MIN(mt_if_nb_rx_desc(impl, port) \* entry->pool_element_sz,$/RTE_MIN(8 * mt_if_nb_rx_desc(impl, port) * entry->pool_element_sz,/' "$RX"
 [ "$(grep -cE 'RCVBUF_MAX \(32 \* 1024|RTE_MIN\(8 \* mt_if_nb_rx_desc' "$RX")" = 2 ] || { echo "MTL : la mémoire de réception n'est plus à cet endroit" >&2; exit 1; }
+# Mode Noyau : la mémoire d'envoi de chaque flux. MTL gardait celle de Linux (208 Ko, une demi-
+# milliseconde de HD) : une carte qui rendait ses paquets un peu tard, et Linux refusait les
+# suivants ; un trou au milieu de l'image. 8 Mo (doublés par Linux) : ils attendent leur tour.
+sed -i '/^  \/\* bind to device \*\/$/{N;/mt_kernel_if_name(entry->parent, port)/i\
+  /* a late tx completion must not refuse the packets of the current frame */\
+  int sndbuf_sz = 8 * 1024 * 1024;\
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUFFORCE, \&sndbuf_sz, sizeof(sndbuf_sz)) < 0 \&\&\
+      setsockopt(fd, SOL_SOCKET, SO_SNDBUF, \&sndbuf_sz, sizeof(sndbuf_sz)) < 0)\
+    warn("%s(%d,%d), set sndbuf %d fail\\n", __func__, port, idx, sndbuf_sz);\
+
+}' "$RX"
+[ "$(grep -c 'SO_SNDBUFFORCE, &sndbuf_sz' "$RX")" = 1 ] || { echo "MTL : la mémoire d'envoi n'est plus à cet endroit" >&2; exit 1; }
 # Mode Noyau : le fil de MTL dort 1 ms quand il n'a rien à faire, réveillé par une alarme posée avant
 # qu'il n'attende. Sonnée entre les deux, elle était perdue et il dormait 1 s : une seconde d'image
 # perdue, de temps en temps. Il attend maintenant la durée voulue, sans alarme.

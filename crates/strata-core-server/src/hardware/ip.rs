@@ -89,7 +89,7 @@ pub fn read_outcome() -> Option<Outcome> {
 
 // ---------- Vérifications (des deux côtés) ----------
 
-fn valid_name(n: &str) -> bool {
+pub(super) fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 15 && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) && !n.starts_with('.')
 }
 

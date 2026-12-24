@@ -149,7 +149,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_of_the_server_gives_its_space() {
-        let dir = std::env::temp_dir().join(format!("strata-health-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("strata-storehealth-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let t = storage::Target { id: "d".into(), name: "D".into(), kind: "dir".into(), path: dir.to_string_lossy().into_owned(), ..Default::default() };
         let tr = storage::Transfer::new(&t, &dir);
