@@ -61,6 +61,7 @@ mod ffi {
         pub fn smtl_set_sch_quota(mbs: u32);
         pub fn smtl_set_safe(tsc: c_int, txq_cap: u16);
         pub fn smtl_close(h: *mut c_void);
+        pub fn smtl_sch_sleep(h: *mut c_void, idx: c_int, on: c_int) -> c_int;
         pub fn smtl_port_stats(h: *mut c_void, port: c_int, rx_bytes: *mut u64, tx_bytes: *mut u64, rx_dropped: *mut u64) -> c_int;
         pub fn smtl_rx_open(
             h: *mut c_void,
@@ -677,6 +678,21 @@ impl Mtl {
         }
         #[cfg(not(mtl_shim))]
         None
+    }
+
+    /// Le fil `mtl_sch_<idx>` dort quand il n'a rien à faire, ou jamais ; faux : cette version de
+    /// MTL ne le permet pas.
+    pub fn sch_sleep(&self, idx: usize, on: bool) -> bool {
+        #[cfg(mtl_shim)]
+        {
+            // SAFETY: `h` is open; MTL checks the index.
+            unsafe { ffi::smtl_sch_sleep(self.h, idx as c_int, c_int::from(on)) == 0 }
+        }
+        #[cfg(not(mtl_shim))]
+        {
+            let _ = (idx, on);
+            false
+        }
     }
 
     /// Les compteurs du port `port` (0 : port 1), si cette version de MTL les donne.

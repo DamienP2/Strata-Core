@@ -77,6 +77,7 @@ static __typeof__(&mtl_get_port_stats) p_mtl_get_port_stats;
 static __typeof__(&mtl_ptp_read_time) p_mtl_ptp_read_time;
 // Facultative : la durée du sommeil de ses fils (sockets du noyau).
 static __typeof__(&mtl_sch_set_sleep_us) p_mtl_sch_set_sleep_us;
+static __typeof__(&mtl_sch_enable_sleep) p_mtl_sch_enable_sleep;
 // Facultatives : les compteurs et le cadencement (ST 2110-21) d'un émetteur vidéo.
 static __typeof__(&st20p_tx_get_session_stats) p_st20p_tx_get_session_stats;
 static __typeof__(&st20p_tx_get_pacing_params) p_st20p_tx_get_pacing_params;
@@ -136,6 +137,7 @@ int smtl_load(const char *path, char *err, int errlen) {
     p_mtl_get_port_stats = (__typeof__(p_mtl_get_port_stats))dlsym(lib, "mtl_get_port_stats");
     p_mtl_ptp_read_time = (__typeof__(p_mtl_ptp_read_time))dlsym(lib, "mtl_ptp_read_time");
     p_mtl_sch_set_sleep_us = (__typeof__(p_mtl_sch_set_sleep_us))dlsym(lib, "mtl_sch_set_sleep_us");
+    p_mtl_sch_enable_sleep = (__typeof__(p_mtl_sch_enable_sleep))dlsym(lib, "mtl_sch_enable_sleep");
     p_st20p_tx_get_session_stats = (__typeof__(p_st20p_tx_get_session_stats))dlsym(lib, "st20p_tx_get_session_stats");
     p_st20p_tx_get_pacing_params = (__typeof__(p_st20p_tx_get_pacing_params))dlsym(lib, "st20p_tx_get_pacing_params");
 #define OPT(name) p_##name = (__typeof__(p_##name))dlsym(lib, #name)
@@ -176,6 +178,7 @@ fail:
     p_mtl_get_port_stats = NULL;
     p_mtl_ptp_read_time = NULL;
     p_mtl_sch_set_sleep_us = NULL;
+    p_mtl_sch_enable_sleep = NULL;
     p_st20p_tx_get_session_stats = NULL;
     p_st20p_tx_get_pacing_params = NULL;
     return -1;
@@ -354,6 +357,12 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, int ptp, con
         p_mtl_sch_set_sleep_us(s->mt, us ? (uint64_t)strtoul(us, NULL, 10) : 100);
     }
     return s;
+}
+
+// Le fil `mtl_sch_<idx>` dort quand il n'a rien à faire (`on`), ou jamais. 0, ou -1.
+int smtl_sch_sleep(void *h, int idx, int on) {
+    smtl *s = (smtl *)h;
+    return p_mtl_sch_enable_sleep ? p_mtl_sch_enable_sleep(s->mt, idx, on != 0) : -1;
 }
 
 // Les compteurs du port `port` (0 ou 1) : octets reçus, envoyés, paquets perdus par la

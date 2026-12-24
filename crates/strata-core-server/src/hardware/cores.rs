@@ -6,12 +6,15 @@
 //! répétait une image puis en sautait une. Tout ce que le Core fait tourner (ses fils, les plugins,
 //! leurs ffmpeg) laisse maintenant ces cœurs libres, et les interruptions du matériel aussi : le
 //! trafic de la carte de gestion, traité sur le cœur d'un envoi, le coupait jusqu'à 4 ms quand une
-//! page montrait beaucoup d'images. Pas de temps réel : ce fil occupe son cœur en
-//! continu, il en priverait le noyau.
+//! page montrait beaucoup d'images. De même les programmes du système et les tâches de fond du
+//! noyau. Pas de temps réel : ce fil occupe son cœur en continu, il en priverait le noyau.
+//!
+//! Tant qu'une vidéo part, ce fil ne dort plus : dans une machine virtuelle, un cœur au repos est
+//! réveillé quand l'hôte le veut bien, jusqu'à 3 ms trop tard, et la trame partait d'autant après.
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 /// Entre deux revues : les fils et les programmes nés entre-temps ont la place de leur parent.
@@ -22,6 +25,27 @@ const IRQS: Duration = Duration::from_secs(60);
 const KEEP: Duration = Duration::from_secs(30);
 /// La part de son cœur à partir de laquelle un fil de MTL compte.
 const BUSY: f64 = 0.03;
+/// Et celle à partir de laquelle il porte une vidéo envoyée : il ne dort plus.
+const CARRIES: f64 = 0.5;
+
+/// Les vidéos ST 2110 en cours d'envoi.
+static SENDING: AtomicUsize = AtomicUsize::new(0);
+
+/// Une vidéo part, tant qu'on le garde.
+pub struct Sending(());
+
+impl Sending {
+    pub fn begin() -> Sending {
+        SENDING.fetch_add(1, Ordering::Relaxed);
+        Sending(())
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        SENDING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 type Mask = Vec<usize>;
 
@@ -89,18 +113,16 @@ fn parents() -> Vec<(i32, i32)> {
     numbers("/proc").into_iter().filter_map(|p| Some((p, ppid(p)?))).collect()
 }
 
-/// Les fils de MTL en route : leur cœur (épinglé), et leur temps de processeur (ns).
-fn senders() -> Vec<(i32, usize, u64)> {
+/// Les fils de MTL en route : leur cœur (épinglé), leur temps de processeur (ns), leur numéro.
+fn senders() -> Vec<(i32, usize, u64, usize)> {
     numbers("/proc/self/task")
         .into_iter()
         .filter_map(|t| {
             let name = std::fs::read_to_string(format!("/proc/self/task/{t}/comm")).ok()?;
-            if !name.starts_with("mtl_sch_") {
-                return None;
-            }
+            let idx = name.trim().strip_prefix("mtl_sch_")?.parse().ok()?;
             let ran = std::fs::read_to_string(format!("/proc/self/task/{t}/schedstat")).ok()?;
             match mask_of(t)?[..] {
-                [cpu] => Some((t, cpu, ran.split_whitespace().next()?.parse().ok()?)),
+                [cpu] => Some((t, cpu, ran.split_whitespace().next()?.parse().ok()?, idx)),
                 _ => None,
             }
         })
@@ -169,9 +191,71 @@ pub fn irqs_aside(root: &Path, cores: &[usize]) -> Vec<u32> {
     kept
 }
 
+/// Un programme du système (pas un fil du noyau), hors `systemd` : ce qu'il lance ensuite, le Core
+/// compris, hériterait de sa place.
+fn is_program(root: &Path, pid: i32) -> bool {
+    const PF_KTHREAD: u64 = 0x0020_0000;
+    let flags = || {
+        let s = std::fs::read_to_string(root.join(format!("proc/{pid}/stat"))).ok()?;
+        s.rsplit_once(')')?.1.split_whitespace().nth(6)?.parse::<u64>().ok()
+    };
+    pid > 1 && flags().is_some_and(|f| f & PF_KTHREAD == 0)
+}
+
+/// Sa place est « partout » : au moins les deux tiers des cœurs. Une plus petite a été choisie.
+fn anywhere(mask: &[usize], all: &[usize]) -> bool {
+    mask.len() >= all.len() - all.len() / 3
+}
+
+/// Écarte des cœurs `held` les programmes du système (tout sauf `ours`), et rend tous les cœurs à
+/// ceux qui avaient la place `before` quand plus rien n'est réservé. Le Core en a le droit
+/// (`CAP_SYS_NICE`) ; sans lui, rien ne bouge.
+fn others(ours: &[i32], all: &[usize], held: &[usize], before: &[usize], rest: &[usize]) {
+    for p in numbers("/proc").into_iter().filter(|p| !ours.contains(p) && is_program(Path::new("/"), *p)) {
+        for t in numbers(&format!("/proc/{p}/task")) {
+            let back = held.is_empty() && before != rest;
+            if mask_of(t).is_some_and(|m| if back { m == before } else { anywhere(&m, all) && m.iter().any(|c| held.contains(c)) }) {
+                set_mask(t, rest);
+            }
+        }
+    }
+}
+
+/// Où vont les tâches de fond du noyau : un masque en hexadécimal, par groupes de 32 cœurs.
+const BACKGROUND: &str = "sys/devices/virtual/workqueue/cpumask";
+
+fn hex(cpus: &[usize]) -> String {
+    let words = cpus.iter().max().map_or(1, |m| m / 32 + 1);
+    let word = |w: usize| cpus.iter().filter(|c| **c / 32 == w).fold(0u32, |v, c| v | 1 << (c % 32));
+    (0..words).rev().map(|w| format!("{:08x}", word(w))).collect::<Vec<_>>().join(",")
+}
+
+fn parse_hex(s: &str) -> Mask {
+    let words = s.trim().split(',').rev().map(|w| u32::from_str_radix(w, 16).unwrap_or(0));
+    words.enumerate().flat_map(|(w, v)| (0..32).filter(move |b| v >> b & 1 == 1).map(move |b| w * 32 + b)).collect()
+}
+
+/// Les tâches de fond du noyau vont sur l'un de ces cœurs.
+fn background_on(root: &Path, cores: &[usize]) -> bool {
+    std::fs::read_to_string(root.join(BACKGROUND)).is_ok_and(|s| parse_hex(&s).iter().any(|c| cores.contains(c)))
+}
+
+/// En root : écarte de ces cœurs les tâches de fond du noyau, avec la même limite que
+/// [`irqs_aside`].
+pub fn background_aside(root: &Path, cores: &[usize]) {
+    let online = parse_list(&std::fs::read_to_string(root.join("sys/devices/system/cpu/online")).unwrap_or_default());
+    if cores.is_empty() || online.len() < 4 || cores.len() > online.len() / 3 {
+        return;
+    }
+    if background_on(root, cores) {
+        let rest: Mask = online.into_iter().filter(|c| !cores.contains(c)).collect();
+        let _ = std::fs::write(root.join(BACKGROUND), hex(&rest));
+    }
+}
+
 /// Réserve leurs cœurs aux fils de MTL, tant que le Core tourne (un seul fil de garde).
 /// `STRATA_SHARED_CORES=1` : tous les cœurs à tout le monde, comme avant.
-pub fn keep() {
+pub fn keep(mtl: Weak<strata_mtl::Mtl>) {
     static ON: AtomicBool = AtomicBool::new(false);
     let all = all();
     if all.len() < 4 || std::env::var("STRATA_SHARED_CORES").is_ok_and(|v| v.trim() == "1") || ON.swap(true, Ordering::Relaxed) {
@@ -184,15 +268,29 @@ pub fn keep() {
         let (mut held, mut rest) = (Vec::new(), all.to_vec());
         // La prochaine revue des interruptions, et l'attente entre deux demandes.
         let (mut irqs_at, mut wait) = (Instant::now(), IRQS);
+        // Les fils de MTL qui ne dorment plus : leur numéro chez MTL, et celui du système.
+        let mut awake: HashMap<usize, i32> = HashMap::new();
         loop {
             std::thread::sleep(EVERY);
             let now = Instant::now();
             let list = senders();
-            for (t, cpu, ns) in &list {
+            let sending = SENDING.load(Ordering::Relaxed) > 0;
+            for (t, cpu, ns, idx) in &list {
+                // Plus d'envoi, ou MTL a relancé ce fil : il garde le réglage d'avant, à lui rendre.
+                // Un fil arrêté attend d'être relancé : MTL ne le règle pas entre les deux.
+                let woken = awake.get(idx).is_some_and(|was| !sending || was != t);
+                if woken && mtl.upgrade().is_some_and(|m| m.sch_sleep(*idx, true)) {
+                    awake.remove(idx);
+                }
                 if let Some((was, at)) = ran.insert(*t, (*ns, now)) {
                     let part = ns.saturating_sub(was) as f64 / now.duration_since(at).as_nanos().max(1) as f64;
                     if part >= BUSY {
                         worked.insert(*cpu, (now, part));
+                    }
+                    let carries = sending && part >= CARRIES && held.contains(cpu) && !awake.contains_key(idx);
+                    if carries && mtl.upgrade().is_some_and(|m| m.sch_sleep(*idx, false)) {
+                        awake.insert(*idx, *t);
+                        tracing::info!("envoi ST 2110 : le fil {idx} de MTL (cœur {cpu}) ne dort plus");
                     }
                 }
             }
@@ -207,17 +305,20 @@ pub fn keep() {
             }
             if !held.is_empty() || before != rest {
                 share(&[all, &before], &rest);
+                others(&family(&parents(), std::process::id() as i32), all, &held, &before, &rest);
             }
             // Une carte qui se règle peut remettre les siennes n'importe où : revues de temps en temps.
             if !held.is_empty() && now >= irqs_at {
-                let there = |kept: &[u32]| irqs_on(Path::new("/"), &held).into_iter().filter(|i| !kept.contains(&i.0)).count();
+                let there = |kept: &[u32]| {
+                    irqs_on(Path::new("/"), &held).into_iter().filter(|i| !kept.contains(&i.0)).count() + usize::from(background_on(Path::new("/"), &held))
+                };
                 let found = there(&super::media::irqs_kept());
                 if found > 0 {
                     let done = super::media::free_cores(&held);
                     let left = there(&super::media::irqs_kept());
                     wait = if done && left == 0 { IRQS } else { (wait * 2).min(Duration::from_secs(1800)) };
                     if done {
-                        tracing::info!("interruptions du matériel écartées des cœurs {held:?} : {} sur {found}", found.saturating_sub(left));
+                        tracing::info!("interruptions et tâches de fond du noyau écartées des cœurs {held:?} : {} sur {found}", found.saturating_sub(left));
                     }
                 }
                 irqs_at = Instant::now() + wait;
@@ -268,6 +369,47 @@ mod tests {
         irqs_aside(&root, &[0, 3, 4, 5]);
         assert_eq!(now(53), "5\n");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_background_of_the_kernel_leaves_the_reserved_cores() {
+        assert_eq!(hex(&[0, 3, 4, 5, 6, 7, 8, 9]), "000003f9");
+        assert_eq!(hex(&[0, 33]), "00000002,00000001");
+        assert_eq!(parse_hex("00000002,00000001\n"), [0, 33]);
+        assert_eq!(parse_hex("3ff"), (0..10).collect::<Vec<_>>());
+        let root = std::env::temp_dir().join(format!("strata-background-{}", std::process::id()));
+        let put = |p: &str, v: &str| {
+            let f = root.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, v).unwrap();
+        };
+        put("sys/devices/system/cpu/online", "0-9\n");
+        put(BACKGROUND, "3ff\n");
+        assert!(background_on(&root, &[1, 2]));
+        // Trop de cœurs demandés, ou aucun : rien ne bouge.
+        background_aside(&root, &[1, 2, 3, 4]);
+        background_aside(&root, &[]);
+        assert!(background_on(&root, &[1, 2]));
+        background_aside(&root, &[1, 2]);
+        assert!(!background_on(&root, &[1, 2]) && background_on(&root, &[0]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_program_goes_anywhere_from_two_thirds_of_the_cores() {
+        let all: Mask = (0..10).collect();
+        assert!(anywhere(&all, &all) && anywhere(&all[3..], &all));
+        assert!(!anywhere(&all[4..], &all) && !anywhere(&[1], &all));
+    }
+
+    #[test]
+    fn systemd_and_the_kernel_keep_their_place() {
+        let root = Path::new("/");
+        assert!(!is_program(root, 1));
+        assert!(is_program(root, std::process::id() as i32));
+        if std::fs::read_to_string("/proc/2/comm").is_ok_and(|c| c.trim() == "kthreadd") {
+            assert!(!is_program(root, 2));
+        }
     }
 
     #[test]

@@ -1248,7 +1248,7 @@ impl Engine {
             OPENED.store(true, Ordering::Relaxed);
             // Les paquets partent d'un fil de MTL : personne d'autre sur son cœur.
             if software {
-                super::cores::keep();
+                super::cores::keep(Arc::downgrade(&mtl));
             }
             self.safe_open.store(safe_now, Ordering::Relaxed);
             *self.told.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -2507,6 +2507,8 @@ fn fallbacks(top: Option<u64>, want: u64, last: Option<u64>, step: u64) -> Vec<u
 }
 
 fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter, kick: Option<&Kick>) -> Result<(), String> {
+    // Le fil de MTL qui l'envoie ne dort pas pendant ce temps.
+    let _sending = super::cores::Sending::begin();
     // JPEG XS : l'image v210 est convertie et codée par le greffon en l'envoyant.
     let mut tx: Box<dyn strata_mtl::VideoTx> = match f.jpegxs {
         // Chaque image part à l'instant de son horodatage (son instant dans MXL + l'avance).

@@ -301,7 +301,8 @@ pub fn irqs_kept() -> Vec<u32> {
     read_outcome().map(|o| o.irqs_kept).unwrap_or_default()
 }
 
-/// Côté Core : demande au service root d'écarter les interruptions de ces cœurs. Faux : pas fait
+/// Côté Core : demande au service root d'écarter de ces cœurs les interruptions et les
+/// tâches de fond du noyau. Faux : pas fait
 /// (hors d'un serveur installé, ou des fichiers du système d'avant cette demande).
 pub fn free_cores(cores: &[usize]) -> bool {
     if !Path::new("/etc/systemd/system/strata-media.service").exists() {
@@ -468,7 +469,10 @@ pub fn setup(user: &str) -> Result<(), String> {
     let asked: Option<Vec<usize>> = std::fs::read_to_string(cores_file()).ok().and_then(|s| serde_json::from_str(&s).ok());
     let _ = std::fs::remove_file(cores_file());
     let irqs_kept = match asked {
-        Some(cores) => super::cores::irqs_aside(&sys.0, &cores),
+        Some(cores) => {
+            super::cores::background_aside(&sys.0, &cores);
+            super::cores::irqs_aside(&sys.0, &cores)
+        }
         None => read_outcome().map(|o| o.irqs_kept).unwrap_or_default(),
     };
     let out = match &r {
