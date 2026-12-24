@@ -570,6 +570,21 @@ fn mb(n: u64) -> String {
     format!("{:.1} Mo", n as f64 / 1e6)
 }
 
+/// Ce que répond `<bin> --version`. Un autre programme lancé au même instant peut garder une copie du
+/// fichier tout juste écrit, que Linux refuse alors de lancer (« Text file busy ») : on réessaie.
+fn version_of(bin: &Path) -> std::io::Result<std::process::Output> {
+    let mut tries = 0;
+    loop {
+        match Command::new(bin).arg("--version").output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Pose le Core : depuis l'archive donnée, sinon la release ; l'ancien gardé (`.previous`).
 fn put_core(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<String, String> {
     // Root ne lance ni ne copie un fichier que le compte du service peut remplacer : l'archive et
@@ -592,7 +607,7 @@ fn put_core(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<String, Stri
     let new = tmp.0.join("strata-core");
     release::extract_core(&archive, &new)?;
     // Il doit démarrer avant de remplacer l'ancien.
-    let v = Command::new(&new).arg("--version").output().map_err(|e| format!("the new Core does not start: {e}"))?;
+    let v = version_of(&new).map_err(|e| format!("the new Core does not start: {e}"))?;
     let shown = String::from_utf8_lossy(&v.stdout).split_whitespace().last().unwrap_or_default().to_string();
     if !v.status.success() || shown.is_empty() {
         return Err("the new Core does not start".into());
@@ -847,7 +862,7 @@ fn release_system_files(ctx: &Ctx, plan: &Plan, say: &dyn Fn(String)) -> Result<
     };
     let new = tmp.0.join("strata-core");
     release::extract_core(&archive, &new)?;
-    let out = Command::new(&new).arg("--version").output().map_err(|e| format!("the Core {version} does not start: {e}"))?;
+    let out = version_of(&new).map_err(|e| format!("the Core {version} does not start: {e}"))?;
     let shown = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || shown != format!("strata-core {version}") {
         return Err(format!("the archive does not hold the Core {version}"));
@@ -1673,6 +1688,23 @@ mod tests {
             .success();
         assert!(ok);
         archive
+    }
+
+    #[test]
+    fn a_core_still_held_open_is_tried_again() {
+        use std::{io::Write, os::unix::fs::PermissionsExt};
+        let bin = std::env::temp_dir().join(format!("strata-busy-{}", std::process::id()));
+        let mut held = std::fs::File::create(&bin).unwrap();
+        held.write_all(b"#!/bin/sh\necho 'strata-core 9.9.9'\n").unwrap();
+        held.set_permissions(std::fs::Permissions::from_mode(0o755)).unwrap();
+        let free = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        let out = version_of(&bin).unwrap();
+        free.join().unwrap();
+        assert_eq!(out.stdout, b"strata-core 9.9.9\n");
+        let _ = std::fs::remove_file(&bin);
     }
 
     #[test]
