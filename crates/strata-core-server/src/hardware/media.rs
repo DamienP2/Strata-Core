@@ -13,6 +13,9 @@
 //! route par défaut ; seuls les ports que Strata a passés en DPDK sont rendus au noyau ; les
 //! hugepages ne dépassent pas la moitié de la mémoire.
 //!
+//! - **Interruptions** : celles du matériel (cartes réseau, disques) laissent libres les cœurs des
+//!   fils d'envoi, à la demande de `cores` (`/etc/strata/cores.json`, retiré une fois lu).
+//!
 //! - **AF_XDP** : MTL passe par MTL Manager (le démon root de MTL, livré avec le Core et copié à
 //!   root par l'installateur), qui charge le programme XDP et lui passe les sockets. Le Core
 //!   démarre `strata-mtl-manager.service` (autorisé par polkit) avant d'ouvrir MTL en AF_XDP, et
@@ -56,6 +59,9 @@ pub struct Outcome {
     #[serde(default)]
     pub dpdk: Vec<String>,
     pub error: Option<String>,
+    /// Les interruptions que le noyau ne laisse pas déplacer.
+    #[serde(default)]
+    pub irqs_kept: Vec<u32>,
 }
 
 fn etc() -> PathBuf {
@@ -286,6 +292,34 @@ fn ask(want: &Wanted) -> Result<(), String> {
     }
 }
 
+fn cores_file() -> PathBuf {
+    etc().with_file_name("cores.json")
+}
+
+/// Les interruptions que le service root n'a pas pu déplacer.
+pub fn irqs_kept() -> Vec<u32> {
+    read_outcome().map(|o| o.irqs_kept).unwrap_or_default()
+}
+
+/// Côté Core : demande au service root d'écarter les interruptions de ces cœurs. Faux : pas fait
+/// (hors d'un serveur installé, ou des fichiers du système d'avant cette demande).
+pub fn free_cores(cores: &[usize]) -> bool {
+    if !Path::new("/etc/systemd/system/strata-media.service").exists() {
+        return false;
+    }
+    // Pas en même temps qu'une autre demande.
+    let _one = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let file = cores_file();
+    if std::fs::write(&file, serde_json::to_string(cores).unwrap_or_default()).is_err() {
+        return false;
+    }
+    let _ = super::clock::run_for("systemctl", &["restart", "strata-media"], std::time::Duration::from_secs(90));
+    // Lue, elle n'est plus là.
+    let done = !file.exists();
+    let _ = std::fs::remove_file(&file);
+    done
+}
+
 // ---------- MTL Manager (AF_XDP) ----------
 
 /// Le service MTL Manager (posé par l'installateur, avec le programme sous
@@ -430,9 +464,16 @@ pub fn setup(user: &str) -> Result<(), String> {
     let want = read_wanted();
     let sys = SysRoot::from_env();
     let r = setup_in(&sys, &want, user);
+    // Une demande vaut une fois : au prochain démarrage du serveur, le Core la refait s'il le faut.
+    let asked: Option<Vec<usize>> = std::fs::read_to_string(cores_file()).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let _ = std::fs::remove_file(cores_file());
+    let irqs_kept = match asked {
+        Some(cores) => super::cores::irqs_aside(&sys.0, &cores),
+        None => read_outcome().map(|o| o.irqs_kept).unwrap_or_default(),
+    };
     let out = match &r {
-        Ok((pages, dpdk)) => Outcome { ok: true, hugepages: *pages, dpdk: dpdk.clone(), error: None },
-        Err(e) => Outcome { ok: false, hugepages: sys.hugepages(), dpdk: Vec::new(), error: Some(e.clone()) },
+        Ok((pages, dpdk)) => Outcome { ok: true, hugepages: *pages, dpdk: dpdk.clone(), error: None, irqs_kept },
+        Err(e) => Outcome { ok: false, hugepages: sys.hugepages(), dpdk: Vec::new(), error: Some(e.clone()), irqs_kept },
     };
     let _ = std::fs::write(outcome_path(), serde_json::to_string_pretty(&out).unwrap_or_default());
     r.map(|(pages, dpdk)| {
