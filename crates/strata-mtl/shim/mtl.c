@@ -75,6 +75,8 @@ static int has_st22p;
 static __typeof__(&mtl_get_port_stats) p_mtl_get_port_stats;
 // Facultative : l'heure du PTP intégré de MTL (DPDK).
 static __typeof__(&mtl_ptp_read_time) p_mtl_ptp_read_time;
+// Facultative : la durée du sommeil de ses fils (sockets du noyau).
+static __typeof__(&mtl_sch_set_sleep_us) p_mtl_sch_set_sleep_us;
 // Facultatives : les compteurs et le cadencement (ST 2110-21) d'un émetteur vidéo.
 static __typeof__(&st20p_tx_get_session_stats) p_st20p_tx_get_session_stats;
 static __typeof__(&st20p_tx_get_pacing_params) p_st20p_tx_get_pacing_params;
@@ -133,6 +135,7 @@ int smtl_load(const char *path, char *err, int errlen) {
     SYM(st30_calculate_framebuff_size);
     p_mtl_get_port_stats = (__typeof__(p_mtl_get_port_stats))dlsym(lib, "mtl_get_port_stats");
     p_mtl_ptp_read_time = (__typeof__(p_mtl_ptp_read_time))dlsym(lib, "mtl_ptp_read_time");
+    p_mtl_sch_set_sleep_us = (__typeof__(p_mtl_sch_set_sleep_us))dlsym(lib, "mtl_sch_set_sleep_us");
     p_st20p_tx_get_session_stats = (__typeof__(p_st20p_tx_get_session_stats))dlsym(lib, "st20p_tx_get_session_stats");
     p_st20p_tx_get_pacing_params = (__typeof__(p_st20p_tx_get_pacing_params))dlsym(lib, "st20p_tx_get_pacing_params");
 #define OPT(name) p_##name = (__typeof__(p_##name))dlsym(lib, #name)
@@ -172,6 +175,7 @@ fail:
     lib = NULL;
     p_mtl_get_port_stats = NULL;
     p_mtl_ptp_read_time = NULL;
+    p_mtl_sch_set_sleep_us = NULL;
     p_st20p_tx_get_session_stats = NULL;
     p_st20p_tx_get_pacing_params = NULL;
     return -1;
@@ -340,6 +344,14 @@ void *smtl_open(const smtl_port *ports, int n, uint32_t tai_offset, int ptp, con
                 "rights?)");
         free(s);
         return NULL;
+    }
+    // De lui-même, un fil d'envoi dort jusqu'à 1 ms, même juste avant une trame : elle partait
+    // jusqu'à 0,7 ms en retard, puis en rafale, et un récepteur strict répétait ou sautait une
+    // image. Sous 200 µs, MTL dort par très petits pas : chaque trame part à l'heure, pour autant
+    // de processeur. STRATA_MTL_SLEEP_US : une autre durée (0 : celle de MTL).
+    if (kernel && p_mtl_sch_set_sleep_us) {
+        const char *us = getenv("STRATA_MTL_SLEEP_US");
+        p_mtl_sch_set_sleep_us(s->mt, us ? (uint64_t)strtoul(us, NULL, 10) : 100);
     }
     return s;
 }
