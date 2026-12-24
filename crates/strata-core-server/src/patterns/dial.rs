@@ -31,6 +31,9 @@ const R_NUM: f32 = 0.23;
 const R_DISC: f32 = 0.13;
 /// L'aiguille (hors du disque : le centre reste à l'analyseur).
 const R_HAND: (f32, f32) = (0.142, 0.326);
+/// La traînée derrière l'aiguille (degrés : 45 ms), qui lisse son mouvement à l'œil ; le bord
+/// avant reste net, c'est lui qu'on lit.
+const TRAIL: f32 = 16.0;
 /// Le repère de l'éclair, au-dessus du 0 : sa distance au centre, son rayon.
 const R_MARK: (f32, f32) = (0.385, 0.014);
 
@@ -200,6 +203,28 @@ impl Dial {
         }
     }
 
+    /// La traînée : le secteur que l'aiguille vient de balayer, qui s'éteint derrière elle.
+    fn trail(&self, f: &mut Frame, cur: f32) {
+        let corners = [0.0, 0.5, 1.0].into_iter().flat_map(|k| [R_HAND.0, R_HAND.1].map(|r| self.at(cur - k * TRAIL, r)));
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0f32, 0f32);
+        for (x, y) in corners {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        let (cx, cy) = (self.cx, self.cy);
+        let (r0, r1) = (R_HAND.0 * self.h, R_HAND.1 * self.h);
+        let at = |v: f32, d: f32| (v + d).max(0.0) as usize;
+        f.cover(at(x0, -4.0), at(x1, 5.0), at(y0, -4.0), at(y1, 5.0), grey(1.0), |x, y| {
+            let (dx, dy) = (x - cx, y - cy);
+            let on = ring((dx * dx + dy * dy).sqrt(), r0, r1);
+            let back = (cur - angle(dx, dy)).rem_euclid(360.0);
+            if on <= 0.0 || back >= TRAIL {
+                return 0.0;
+            }
+            let k = 1.0 - back / TRAIL;
+            on * 0.5 * k * k
+        });
+    }
+
     /// Ce qui change : `rel_ms` l'instant dans la seconde (−500 à +500 ms, 0 à l'éclair) ; `flash`
     /// allume le disque du centre et le repère.
     pub fn paint(&self, f: &mut Frame, rel_ms: f32, flash: bool) {
@@ -213,6 +238,7 @@ impl Dial {
                 f.blend_pair(x as usize, y as usize, c0 * edge(a0), c1 * edge(a1), c);
             }
         }
+        self.trail(f, cur);
         // L'aiguille : un trait net qui s'affine vers la pointe.
         let unit = (self.h / 1000.0).max(0.5);
         let white = grey(1.0);

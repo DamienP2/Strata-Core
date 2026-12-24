@@ -27,6 +27,8 @@ export interface Generator {
   format: string;
   pattern: string;
   color: string;
+  /** Le fond du cadran. */
+  ground: string;
   ident: string;
   burnTc: boolean;
   clock: boolean;
@@ -94,6 +96,8 @@ const PATTERNS: [string, string][] = [
   ['black', 'Black'],
   ['syncdial', 'Sync dial'],
 ];
+/** Les fonds du cadran. */
+const GROUNDS = PATTERNS.filter(([k]) => k === 'smpte' || k === 'bars75').reverse();
 const TONES: [string, string][] = [
   ['1k', '1 kHz'],
   ['400', '400 Hz'],
@@ -182,7 +186,7 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   // La mire ouverte, par son id : la liste est relue toutes les 2 s.
   const [opened, setOpened] = useState<string | null>(null);
   const open = gens.find((x) => x.id === opened);
-  const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
+  const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ground: 'smpte', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
   // Mires : une mire à ouvrir, ou une nouvelle, demandée par la liste.
   useAsked('mires', 'in', (a) => (a.add ? setEditing({ ...fresh, name: '' }) : a.id && setOpened(a.id)));
 
@@ -327,6 +331,11 @@ function PatternWindow({ g, base, on, busy, onToggle, onClose, onSave, onDelete 
         <Field group label={t('Format')} changed={ch('format', (f) => f || t("The server's format"))}>
           <Dropdown value={v.format} options={[{ value: '', label: t("The server's format") }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
         </Field>
+        {v.pattern === 'syncdial' && (
+          <Field group label={t('Background')} changed={ch('ground', label(GROUNDS))}>
+            <Dropdown value={v.ground} options={GROUNDS.map(([k, label]) => ({ value: k, label: t(label) }))} onChange={(x) => set('ground', x)} />
+          </Field>
+        )}
         {v.pattern === 'solid' && (
           <Field label={t('Colour')} changed={ch('color')}>
             <input type="color" value={v.color} onChange={(e) => set('color', e.target.value)} />
@@ -433,6 +442,11 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
           ))}
         </div>
       </Field>
+      {v.pattern === 'syncdial' && (
+        <Field label={t('Background')} group>
+          <Dropdown value={v.ground} options={GROUNDS.map(([k, label]) => ({ value: k, label: t(label) }))} onChange={(x) => set('ground', x)} />
+        </Field>
+      )}
       {v.pattern === 'solid' && (
         <Field label={t('Colour')}>
           <input type="color" value={v.color} onChange={(e) => set('color', e.target.value)} />

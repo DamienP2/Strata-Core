@@ -58,6 +58,8 @@ pub struct Generator {
     pub pattern: String,
     /// La couleur unie (`solid`), `#RRGGBB`.
     pub color: String,
+    /// Le fond du cadran : `smpte` (RP 219) ou `bars75`.
+    pub ground: String,
     /// Le texte d'identification (anciens réglages : voir `overlays`).
     pub ident: String,
     pub burn_tc: bool,
@@ -146,6 +148,7 @@ impl Default for Generator {
             format: String::new(),
             pattern: "bars75".into(),
             color: "#336699".into(),
+            ground: "smpte".into(),
             ident: String::new(),
             burn_tc: true,
             clock: false,
@@ -226,6 +229,9 @@ impl PatternsConfig {
             }
             if !g.format.is_empty() && video_of(&g.format).is_none() {
                 return Err(format!("{}: unknown format {}", g.name, g.format));
+            }
+            if !picture::DIAL_GROUNDS.contains(&g.ground.as_str()) {
+                return Err(format!("{}: unknown background {}", g.name, g.ground));
             }
             if g.pattern == "solid" && picture::hex(&g.color).is_none() {
                 return Err(format!("{}: the colour is #RRGGBB", g.name));
@@ -465,6 +471,8 @@ pub struct Painter {
     height: usize,
     s: usize,
     fps: f32,
+    /// Les instants par image : 2 en entrelacé (chaque trame a le sien).
+    fields: u64,
     per_second: u64,
     marker: bool,
     /// Les incrustations, textes résolus (`{name}`, `{format}`), et leurs images.
@@ -497,7 +505,11 @@ impl Painter {
             })
             .collect();
         Painter {
-            base: picture::pattern(&g.pattern, width, height, &g.color),
+            base: match g.pattern.as_str() {
+                "syncdial" => picture::dial(&g.ground, width, height),
+                p => picture::pattern(p, width, height, &g.color),
+            },
+            fields: 1 + v.interlaced as u64,
             width,
             height,
             s: picture::scale(height),
@@ -516,33 +528,51 @@ impl Painter {
         (x.min(w as i64 - sp.w as i64).max(0), y.min(h as i64 - sp.h as i64).max(0))
     }
 
+    /// L'image `n` en entrelacé, chaque trame à son instant : les mouvements y sont deux fois plus
+    /// fluides. `other` : une image de travail, pour la trame du bas.
+    fn paint_fields(&mut self, frame: &mut picture::Frame, other: &mut picture::Frame, frames: u8, tc: &str, clock: &str, n: u64) -> bool {
+        let flash = self.paint_field(frame, frames, tc, clock, n, 0);
+        self.paint_field(other, frames, tc, clock, n, 1);
+        let stride = frame.stride();
+        for (a, b) in frame.data.chunks_exact_mut(2 * stride).zip(other.data.chunks_exact(2 * stride)) {
+            a[stride..].copy_from_slice(&b[stride..]);
+        }
+        flash
+    }
+
     /// L'image `n` (son timecode : `frames` dans la seconde, `tc` en texte ; l'heure `clock`).
     /// Vrai si c'est l'image de l'éclair (le son y bipe).
     pub fn paint(&mut self, frame: &mut picture::Frame, frames: u8, tc: &str, clock: &str, n: u64) -> bool {
+        self.paint_field(frame, frames, tc, clock, n, 0)
+    }
+
+    /// La même, à l'instant de sa trame `field` (0, ou 1 en entrelacé).
+    fn paint_field(&mut self, frame: &mut picture::Frame, frames: u8, tc: &str, clock: &str, n: u64, field: u64) -> bool {
         let (width, height, s) = (self.width, self.height, self.s);
         // Le cadran : l'éclair la première image de chaque seconde (le bip au même instant).
         let flash = self.dial.is_some() && frames == 0;
         frame.data.copy_from_slice(&self.base.data);
         if let Some(d) = &self.dial {
             // L'aiguille : au 0 à l'éclair, à droite après (le son qui arrive en retard).
-            let t = frames as i64 * 1000 / self.per_second.max(1) as i64;
-            let rel = if t < 500 { t } else { t - 1000 };
-            d.paint(frame, rel as f32, flash);
+            let t = (frames as u64 * self.fields + field) as f32 * 1000.0 / (self.per_second.max(1) * self.fields) as f32;
+            let rel = if t < 500.0 { t } else { t - 1000.0 };
+            d.paint(frame, rel, flash);
         }
         if self.marker {
             // Un carré qui fait l'aller en deux secondes, en bas : une image figée se voit.
-            let period = 2 * self.per_second;
-            let pos = (n % period) as usize;
+            let period = 2 * self.per_second * self.fields;
+            let pos = ((n * self.fields + field) % period) as usize;
             let x = (width - 6 * s) * pos / period as usize;
             frame.fill(x, height - 14 * s, x + 6 * s, height - 8 * s, picture::grey(1.0));
         }
         let white = picture::grey(1.0);
-        let fps = self.fps;
+        // Les images en mouvement avancent d'une trame à l'autre.
+        let (fps, moment) = (self.fps * self.fields as f32, n * self.fields + field);
         for (o, placed) in &mut self.overlays {
             if let Some(p) = placed {
                 let (x, y) = match &mut p.mover {
                     Some(m) => {
-                        m.step(n, fps, p.speed, width.saturating_sub(p.sprite.w) as f32, height.saturating_sub(p.sprite.h) as f32);
+                        m.step(moment, fps, p.speed, width.saturating_sub(p.sprite.w) as f32, height.saturating_sub(p.sprite.h) as f32);
                         (m.x.round() as i64, m.y.round() as i64)
                     }
                     None => Self::corner(o, &p.sprite, width, height),
@@ -587,7 +617,9 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
     let mut aw = mxl.audio_writer(aid, &label, g.channels)?;
     let mut snd = sound::Sound::new(&g.tone, g.level, g.channels as usize, ident_of(g)).beeping(g.pattern == "syncdial");
     let mut painter = Painter::new(g, &v, &w.data_dir);
-    let mut frame = picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
+    let blank = || picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
+    let mut frame = blank();
+    let mut lower = v.interlaced.then(blank);
     let (num, den) = (v.rate.0.max(1) as u64, v.rate.1.max(1) as u64);
     // Les images sur la grille de MXL : l'image `at` est peinte au début de son grain et posée à
     // son index (pas « à la suite » de la précédente, qui avance d'un grain quand une image finit
@@ -621,7 +653,10 @@ fn generate(w: &Wanted, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(),
         rec.wake.note(Duration::from_nanos(mxl.now_ns().saturating_sub(due)), period);
         let tc = strata_core::timecode::house_timecode(now_unix_ns(), &w.house, strata_core::timecode::TcRate::of_rate(v.rate), &w.timezone, w.tai_offset);
         let clock = clock_text(&w.timezone);
-        let flash = painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n);
+        let flash = match lower.as_mut() {
+            Some(l) => painter.paint_fields(&mut frame, l, tc.frames, &tc.to_string(), &clock, n),
+            None => painter.paint(&mut frame, tc.frames, &tc.to_string(), &clock, n),
+        };
         vw.write_uyvy_at(&frame.data, frame.stride(), at)?;
         at += step;
         // Le son de cette image, posé à son instant (calage exact) ; le bip du cadran à l'éclair.
@@ -879,6 +914,49 @@ mod tests {
         assert!(crate::hardware::capture::jpeg(&f.data, v.width, v.height, f.stride(), 320).is_ok());
         // L'éclair (et le bip) à la première image de la seconde, comme avant.
         assert!(p.paint(&mut f, 0, "10:00:01:00", "10:00:01", 50));
+    }
+
+    #[test]
+    fn each_field_has_its_own_instant() {
+        let g = Generator { pattern: "syncdial".into(), burn_tc: false, ..gen("a") };
+        let paint = |format: &str, frames: u8, n: u64| {
+            let v = video_of(format).unwrap();
+            let mut p = Painter::new(&g, &v, Path::new("/nonexistent"));
+            let blank = || picture::Frame::new(v.width as usize, v.height as usize, picture::grey(0.0));
+            let (mut f, mut l) = (blank(), blank());
+            match v.interlaced {
+                true => p.paint_fields(&mut f, &mut l, frames, "", "", n),
+                false => p.paint(&mut f, frames, "", "", n),
+            };
+            f
+        };
+        // Les trames d'une image 1080i50 sont celles de deux images 1080p50 qui se suivent.
+        let (i, a, b) = (paint("1080i50", 3, 3), paint("1080p50", 6, 6), paint("1080p50", 7, 7));
+        let line = |f: &picture::Frame, y: usize| f.data[y * f.stride()..(y + 1) * f.stride()].to_vec();
+        assert!(a.data != b.data);
+        for y in 0..1080 {
+            assert!(line(&i, y) == line(if y % 2 == 0 { &a } else { &b }, y), "line {y}");
+        }
+    }
+
+    /// Le temps de peindre une image 1080i50 du cadran (à lancer à la main, en release).
+    #[test]
+    #[ignore]
+    fn painting_time() {
+        let g = Generator { pattern: "syncdial".into(), ..gen("a") };
+        let v = video_of("1080i50").unwrap();
+        let mut p = Painter::new(&g, &v, Path::new("/nonexistent"));
+        let blank = || picture::Frame::new(1920, 1080, picture::grey(0.0));
+        let (mut f, mut l) = (blank(), blank());
+        let t = Instant::now();
+        for n in 0..100u64 {
+            p.paint_fields(&mut f, &mut l, (n % 25) as u8, "10:00:00:00", "10:00:00", n);
+        }
+        println!("{:?} par image", t.elapsed() / 100);
+        if let Ok(dir) = std::env::var("STRATA_SHOT") {
+            p.paint_fields(&mut f, &mut l, 5, "10:00:00:05", "10:00:00", 101);
+            std::fs::write(format!("{dir}/cadran.uyvy"), &f.data).unwrap();
+        }
     }
 
     #[test]

@@ -122,14 +122,19 @@ pub fn pattern(name: &str, w: usize, h: usize, color: &str) -> Frame {
             Frame::new(w, h, ycc(r, g, b))
         }
         "black" => Frame::new(w, h, grey(0.0)),
-        // Le cadran de synchro sur des barres à 75 %.
-        "syncdial" => {
-            let mut f = bars(w, h, 0.75);
-            super::dial::Dial::new(w, h).draw_base(&mut f);
-            f
-        }
+        "syncdial" => dial("bars75", w, h),
         _ => bars(w, h, 0.75),
     }
+}
+
+/// Les fonds du cadran.
+pub const DIAL_GROUNDS: &[&str] = &["smpte", "bars75"];
+
+/// Le cadran de synchro sur son fond.
+pub fn dial(ground: &str, w: usize, h: usize) -> Frame {
+    let mut f = pattern(ground, w, h, "");
+    super::dial::Dial::new(w, h).draw_base(&mut f);
+    f
 }
 
 /// `#RRGGBB` en R, G, B entre 0 et 1.
@@ -181,13 +186,13 @@ fn smpte(w: usize, h: usize) -> Frame {
     }
     f.fill(0, h3, side, h, grey(0.15));
     f.fill(w - side, h3, w, h, grey(0.15));
-    let u = inner / 12;
-    f.fill(side + u, h3, side + 4 * u, h, grey(1.0));
-    // PLUGE : −2 %, 0, +2 %, 0, +4 % (en niveaux de luminance autour du noir à 16).
-    let pluge = [(-2.0f32, 6), (0.0, 7), (2.0, 8), (0.0, 9), (4.0, 10)];
-    for (pct, k) in pluge {
+    // En sixièmes de barre : noir 9, blanc 12, noir 5, les PLUGE (−2 %, 0, +2 %, 0, +4 %) 2
+    // chacune, noir 6.
+    let x = |sixths: usize| side + inner * sixths / 42;
+    f.fill(x(9), h3, x(21), h, grey(1.0));
+    for (k, pct) in [-2.0f32, 0.0, 2.0, 0.0, 4.0].into_iter().enumerate() {
         let y = (16.0 + 219.0 * pct / 100.0).round() as u8;
-        f.fill(side + k * u, h3, side + (k + 1) * u, h, [y, 128, 128]);
+        f.fill(x(26 + 2 * k), h3, x(28 + 2 * k), h, [y, 128, 128]);
     }
     f
 }
