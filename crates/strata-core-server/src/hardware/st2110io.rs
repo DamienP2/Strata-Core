@@ -1205,6 +1205,8 @@ impl Engine {
             if safe_now {
                 tracing::info!("MTL en mode sûr : cadencement par le processeur, {} files d'envoi", mtl_safe::TXQ);
             }
+            // Avant MTL, qui épingle le fil qui l'ouvre.
+            super::cores::all();
             let before = set_thread_nice(MEDIA_NICE);
             let opened = Mtl::open_with(&list, plan.tai_offset, plan.ptp, lcores.as_deref());
             set_thread_nice(before);
@@ -1244,6 +1246,10 @@ impl Engine {
                 }
             };
             OPENED.store(true, Ordering::Relaxed);
+            // Les paquets partent d'un fil de MTL : personne d'autre sur son cœur.
+            if software {
+                super::cores::keep();
+            }
             self.safe_open.store(safe_now, Ordering::Relaxed);
             *self.told.lock().unwrap_or_else(|e| e.into_inner()) = None;
             if plan.ptp {

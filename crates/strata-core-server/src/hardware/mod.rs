@@ -22,6 +22,7 @@ pub mod capacity;
 pub mod capture;
 pub mod clock;
 pub mod convention;
+pub mod cores;
 pub mod decklink;
 pub mod fluidity;
 pub mod gpu;
