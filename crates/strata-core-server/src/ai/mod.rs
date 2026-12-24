@@ -360,7 +360,7 @@ fn model_view(data_dir: &Path, set: &Settings, id: &str, now: u64) -> Value {
         v["files"] = json!(files);
     }
     if let Some(j) = job {
-        v["progress"] = json!(j.running.then(|| if j.total > 0 { j.done as f64 * 100.0 / j.total as f64 } else { 0.0 }));
+        v["progress"] = json!(j.running.then_some(if j.total > 0 { j.done as f64 * 100.0 / j.total as f64 } else { 0.0 }));
         v["error"] = json!(j.error);
     }
     if m.key {
@@ -378,7 +378,7 @@ pub fn view(s: &AppState) -> Value {
     let now = now_ms();
     let g = card();
     let held = loaded(s);
-    let rt = |installed: bool, job: gpu_libs::Job| json!({ "installed": installed, "progress": job.running.then(|| if job.total > 0 { job.done as f64 * 100.0 / job.total as f64 } else { 0.0 }) });
+    let rt = |installed: bool, job: gpu_libs::Job| json!({ "installed": installed, "progress": job.running.then_some(if job.total > 0 { job.done as f64 * 100.0 / job.total as f64 } else { 0.0 }) });
     let plugins: Vec<Value> = needs(s)
         .into_iter()
         .map(|(a, list)| {

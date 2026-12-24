@@ -403,77 +403,6 @@ async fn live_stream(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> A
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn masked_keys_keep_their_value() {
-        let d = |key: &str| StreamsConfig {
-            outputs: vec![OutputCfg { id: "p".into(), url: "rtmp://x/live".into(), key: key.into(), ..Default::default() }],
-            ..Default::default()
-        };
-        let old = d("secret");
-        let mut new = d(MASK);
-        keep_keys(&mut new, &old);
-        assert_eq!(new.outputs[0].key, "secret");
-        let mut changed = d("new");
-        keep_keys(&mut changed, &old);
-        assert_eq!(changed.outputs[0].key, "new");
-    }
-
-    #[test]
-    fn an_app_sends_its_flow_to_a_st2110_sender() {
-        use crate::hardware::{Direction, Essence, Flow, HardwareConfig};
-        let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow {
-            id: id.into(),
-            name: group.into(),
-            direction: dir,
-            essence,
-            group: group.into(),
-            ..Default::default()
-        };
-        let mut hw = HardwareConfig {
-            flows: vec![
-                f("pgm", Direction::Output, Essence::Video, "pgm"),
-                f("pgm-a", Direction::Output, Essence::Audio, "pgm"),
-                f("pgm-anc", Direction::Output, Essence::Data, "pgm"),
-                f("snd", Direction::Output, Essence::Audio, "snd"),
-                f("cam", Direction::Input, Essence::Video, "cam"),
-            ],
-            ..Default::default()
-        };
-        // Les flux envoyés, un par groupe (l'image, ou le son seul) ; pas un flux reçu.
-        let ids: Vec<String> = st2110_senders(&hw).map(|f| crate::hardware::st2110_dest(f.group_key())).collect();
-        assert_eq!(ids, vec!["2110:pgm", "2110:snd"]);
-        assert!(crate::appconf::is_hw("2110:pgm"));
-        // Toutes ses essences envoient le flux de l'appli ; une key est ignorée.
-        apply_hw_destination(&mut hw, "2110:pgm", "graphics/pgm", "graphics/pgm/key").unwrap();
-        assert!(hw.flows.iter().filter(|x| x.group == "pgm").all(|x| x.feed == "graphics/pgm"));
-        let m = hw.send_flows();
-        assert_eq!((m["pgm"].as_str(), m["pgm-a"].as_str()), ("graphics/pgm", "graphics/pgm/audio"));
-        let v = hw_view(&hw, "2110:pgm").unwrap();
-        assert_eq!(
-            (v["kind"].as_str(), v["source"].as_str(), v["alpha"].as_bool(), v["enabled"].as_bool()),
-            (Some("2110"), Some("graphics/pgm"), Some(false), Some(true))
-        );
-        // Rendu : il envoie de nouveau le flux `2110/<id>`.
-        apply_hw_destination(&mut hw, "2110:pgm", "", "").unwrap();
-        assert!(hw.flows.iter().all(|x| x.feed.is_empty()));
-        assert_eq!(hw.send_flows()["pgm"], "2110/pgm");
-        assert_eq!(hw_view(&hw, "2110:pgm").unwrap()["enabled"], false);
-        // Un son seul envoie le son du flux de l'appli.
-        apply_hw_destination(&mut hw, "2110:snd", "sound/a", "").unwrap();
-        assert_eq!(hw.send_flows()["snd"], "sound/a/audio");
-        let v = hw_view(&hw, "2110:snd").unwrap();
-        assert_eq!((v["audioOnly"].as_bool(), v["url"].as_str()), (Some(true), Some("ST 2110-30 · 0.0.0.0:0")));
-        // Lui-même, un flux reçu : refusés.
-        assert!(apply_hw_destination(&mut hw, "2110:pgm", "2110/pgm-a", "").is_err());
-        assert!(apply_hw_destination(&mut hw, "2110:cam", "graphics/pgm", "").is_err());
-        assert!(hw_view(&hw, "2110:cam").is_none());
-    }
-}
-
 // ---------- Les destinations réservées à un plugin (`[outputs]` de sa fiche) ----------
 //
 // Déclarées dans le Core (Flux › IP, NDI, SDI, 2110) ; chacune porte le plugin qui la réserve
@@ -736,4 +665,75 @@ async fn dest_stop(
         Ok(Json(dest_view(&s2, &o)))
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masked_keys_keep_their_value() {
+        let d = |key: &str| StreamsConfig {
+            outputs: vec![OutputCfg { id: "p".into(), url: "rtmp://x/live".into(), key: key.into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let old = d("secret");
+        let mut new = d(MASK);
+        keep_keys(&mut new, &old);
+        assert_eq!(new.outputs[0].key, "secret");
+        let mut changed = d("new");
+        keep_keys(&mut changed, &old);
+        assert_eq!(changed.outputs[0].key, "new");
+    }
+
+    #[test]
+    fn an_app_sends_its_flow_to_a_st2110_sender() {
+        use crate::hardware::{Direction, Essence, Flow, HardwareConfig};
+        let f = |id: &str, dir: Direction, essence: Essence, group: &str| Flow {
+            id: id.into(),
+            name: group.into(),
+            direction: dir,
+            essence,
+            group: group.into(),
+            ..Default::default()
+        };
+        let mut hw = HardwareConfig {
+            flows: vec![
+                f("pgm", Direction::Output, Essence::Video, "pgm"),
+                f("pgm-a", Direction::Output, Essence::Audio, "pgm"),
+                f("pgm-anc", Direction::Output, Essence::Data, "pgm"),
+                f("snd", Direction::Output, Essence::Audio, "snd"),
+                f("cam", Direction::Input, Essence::Video, "cam"),
+            ],
+            ..Default::default()
+        };
+        // Les flux envoyés, un par groupe (l'image, ou le son seul) ; pas un flux reçu.
+        let ids: Vec<String> = st2110_senders(&hw).map(|f| crate::hardware::st2110_dest(f.group_key())).collect();
+        assert_eq!(ids, vec!["2110:pgm", "2110:snd"]);
+        assert!(crate::appconf::is_hw("2110:pgm"));
+        // Toutes ses essences envoient le flux de l'appli ; une key est ignorée.
+        apply_hw_destination(&mut hw, "2110:pgm", "graphics/pgm", "graphics/pgm/key").unwrap();
+        assert!(hw.flows.iter().filter(|x| x.group == "pgm").all(|x| x.feed == "graphics/pgm"));
+        let m = hw.send_flows();
+        assert_eq!((m["pgm"].as_str(), m["pgm-a"].as_str()), ("graphics/pgm", "graphics/pgm/audio"));
+        let v = hw_view(&hw, "2110:pgm").unwrap();
+        assert_eq!(
+            (v["kind"].as_str(), v["source"].as_str(), v["alpha"].as_bool(), v["enabled"].as_bool()),
+            (Some("2110"), Some("graphics/pgm"), Some(false), Some(true))
+        );
+        // Rendu : il envoie de nouveau le flux `2110/<id>`.
+        apply_hw_destination(&mut hw, "2110:pgm", "", "").unwrap();
+        assert!(hw.flows.iter().all(|x| x.feed.is_empty()));
+        assert_eq!(hw.send_flows()["pgm"], "2110/pgm");
+        assert_eq!(hw_view(&hw, "2110:pgm").unwrap()["enabled"], false);
+        // Un son seul envoie le son du flux de l'appli.
+        apply_hw_destination(&mut hw, "2110:snd", "sound/a", "").unwrap();
+        assert_eq!(hw.send_flows()["snd"], "sound/a/audio");
+        let v = hw_view(&hw, "2110:snd").unwrap();
+        assert_eq!((v["audioOnly"].as_bool(), v["url"].as_str()), (Some(true), Some("ST 2110-30 · 0.0.0.0:0")));
+        // Lui-même, un flux reçu : refusés.
+        assert!(apply_hw_destination(&mut hw, "2110:pgm", "2110/pgm-a", "").is_err());
+        assert!(apply_hw_destination(&mut hw, "2110:cam", "graphics/pgm", "").is_err());
+        assert!(hw_view(&hw, "2110:cam").is_none());
+    }
 }
