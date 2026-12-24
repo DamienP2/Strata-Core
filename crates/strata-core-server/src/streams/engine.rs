@@ -600,7 +600,7 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
                 "-ar",
                 "48000",
                 "-af",
-                "aresample=async=1000:first_pts=0",
+                SOUND_CHAIN,
                 "-c:a",
                 "pcm_f32le",
                 "-flush_packets",
@@ -663,6 +663,17 @@ const RESERVE_BYTES: usize = 384 << 20;
 /// Les tampons d'image gardés pour être réutilisés (au-delà, rendus à la mémoire).
 const SPARE_FRAMES: usize = 4;
 
+/// Le son d'une entrée. ffmpeg remonte cette chaîne en pleine lecture dès que le son de la source
+/// change (stéréo et 5.1 d'un programme à l'autre). Demander à `aresample` de partir de zéro
+/// (`first_pts=0`) rejouait alors en silence toute la durée écoulée ; un son abîmé par des paquets
+/// perdus suffisait aussi.
+/// Chaque départ de la chaîne écrit donc son instant à la place de ses deux premiers
+/// échantillons (`MARK`, les secondes, le reste en échantillons), et `Sound` range ce qui suit.
+const SOUND_CHAIN: &str = "aresample=async=1000,aformat=sample_fmts=dblp:sample_rates=48000:channel_layouts=stereo,\
+aeval=if(gt(n\\,1)\\,val(0)\\,if(n\\,round((t-floor(t+1e-6))*48000)\\,-1e9))|if(n\\,val(1)\\,floor(t+1e-6)):c=same";
+/// Le premier échantillon d'un départ de `SOUND_CHAIN` : aucun son n'a cette valeur.
+const MARK: f32 = -1e9;
+
 /// Le son décodé (stéréo entrelacée), repéré par sa position depuis le début de la lecture : le
 /// son de chaque image se retrouve à coup sûr, même arrivé en retard, coupé ou en trop.
 #[derive(Default)]
@@ -670,14 +681,59 @@ struct Sound {
     q: std::collections::VecDeque<f32>,
     /// La position du premier échantillon gardé.
     start: u64,
+    /// Un repère de départ dont la suite n'est pas encore arrivée.
+    mark: Vec<f32>,
+    /// Ce qu'un départ recouvre de ce qui est déjà là : sauté.
+    skip: u64,
 }
 
 impl Sound {
     /// Plus de 10 s d'avance sur l'image (une image qui ne vient plus) : le plus ancien est jeté.
     const MAX: usize = 10 * 48_000 * 2;
 
+    /// Le son tel que `SOUND_CHAIN` le rend, avec ses repères de départ.
     fn push(&mut self, pcm: impl Iterator<Item = f32>) {
-        self.q.extend(pcm);
+        for x in pcm {
+            if !self.mark.is_empty() || x == MARK {
+                self.mark.push(x);
+                if let [_, secs, rest, right] = self.mark[..] {
+                    self.mark.clear();
+                    // `rest` est l'instant du deuxième échantillon.
+                    let at = secs as i64 * 48_000 + rest as i64 - 1;
+                    self.jump(2 * at);
+                    for _ in 0..4 {
+                        self.put(right);
+                    }
+                }
+            } else {
+                self.put(x);
+            }
+        }
+        self.trim();
+    }
+
+    fn put(&mut self, x: f32) {
+        if self.skip > 0 {
+            self.skip -= 1;
+        } else {
+            self.q.push_back(x);
+        }
+    }
+
+    /// La suite arrive à la position `at` : du silence jusque-là, ou ce qui recouvre est sauté.
+    fn jump(&mut self, at: i64) {
+        let end = self.end() as i64;
+        self.skip = (end - at).max(0) as u64;
+        let gap = (at - end).max(0) as usize;
+        if gap > Self::MAX {
+            self.q.clear();
+            self.start = at as u64;
+        } else {
+            self.q.extend(std::iter::repeat_n(0.0, gap));
+        }
+    }
+
+    fn trim(&mut self) {
         if self.q.len() > Self::MAX {
             let extra = self.q.len() - Self::MAX;
             self.q.drain(..extra);
@@ -1226,6 +1282,11 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                 if sound_late && wait_sound && last_written.is_some() && (held_for_sound as f64) < fps {
                     held_for_sound += 1;
                 } else {
+                    // Le son est arrivé pendant l'attente : la réserve garde ce qu'il a fallu, pour
+                    // ne pas figer l'image encore et encore sur une source qui le livre tard.
+                    if held_for_sound > 0 && !sound_late {
+                        target = target.max(jb.len()).min(max_target);
+                    }
                     // Une seconde sans son : il est coupé ; l'image repart, avec du silence, jusqu'à
                     // ce qu'il revienne.
                     if held_for_sound > 0 && sound_late {
@@ -2448,6 +2509,29 @@ mod tests {
     }
 
     #[test]
+    fn a_restarted_sound_chain_keeps_its_place() {
+        let samples = |a: u64, n: u64| (a..a + n).flat_map(|k| [k as f32, k as f32]);
+        // Un départ à l'instant `at`, comme `SOUND_CHAIN` l'écrit.
+        let start = |at: u64| [MARK, (at / 48_000) as f32, (at % 48_000 + 1) as f32, at as f32].into_iter();
+        let mut s = Sound::default();
+        // Le son commence 100 échantillons après l'image ; le repère arrive en deux fois.
+        let mut first = start(100).chain(samples(102, 898));
+        s.push(first.by_ref().take(3));
+        s.push(first);
+        assert_eq!(s.end(), 2000);
+        assert_eq!(s.take(0, 200), vec![0.0; 200]);
+        assert_eq!(s.take(200, 2000)[4..], samples(102, 898).collect::<Vec<_>>());
+        // Relancée une heure plus tard, après un trou : ni heure de silence, ni décalage.
+        let hour = 3600 * 48_000;
+        s.push(start(hour).chain(samples(hour + 2, 98)));
+        assert_eq!((s.end(), s.q.len()), (2 * (hour + 100), 200));
+        // Relancée un peu avant ce qui est déjà là : le recouvrement est sauté.
+        s.push(start(hour + 90).chain(samples(hour + 92, 108)));
+        assert_eq!(s.end(), 2 * (hour + 200));
+        assert_eq!(s.take(2 * (hour + 100), 2 * (hour + 200)), samples(hour + 100, 100).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn sound_far_ahead_is_cut_without_moving_the_rest() {
         let mut s = Sound::default();
         s.push(std::iter::repeat_n(1.0, Sound::MAX + 10));
@@ -2465,7 +2549,7 @@ mod tests {
         assert!(a.starts_with("-listen 1 "));
         assert!(a.contains("fps=25/1:start_time=0,scale=1920:1080:interl=-1,setfield=tff"));
         assert!(a.contains("-c:v v210 -f rawvideo pipe:1"));
-        assert!(a.contains("aresample=async=1000:first_pts=0 -c:a pcm_f32le -flush_packets 1 -f f32le pipe:3"));
+        assert!(a.contains(&format!("{SOUND_CHAIN} -c:a pcm_f32le -flush_packets 1 -f f32le pipe:3")));
         assert!(a.ends_with("udp://127.0.0.1:20000?pkt_size=1316"));
         let c = InputCfg { url: "srt://10.0.0.1:9000".into(), ..Default::default() };
         let a = input_args(&c, &Video { interlaced: false, rate: (50, 1), ..v }, false, None, None, None).join(" ");
