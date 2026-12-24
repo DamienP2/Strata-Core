@@ -1240,9 +1240,9 @@ function useFlowForm({ dir, draft, nics, group, add, redundant, house }: FormArg
   const videos = list.filter((e) => e.essence === 'video').length;
   const okLeg = (l: Leg) => /^\d+\.\d+\.\d+\.\d+$/.test(l.ip) && Number(l.port) > 0 && Number(l.port) < 65536;
   const complete = (e: Ess) => okLeg(e.red) && (!twoNets || okLeg(e.blue));
-  // Reçu : sans aucune adresse, le flux attend une connexion (NMOS) ; avec, toutes complètes.
-  const anyAddr = list.some((e) => e.red.ip || e.blue.ip);
-  const valid = name.trim() && list.length > 0 && videos <= 1 && (!audioOnly || list.every((e) => e.essence === 'audio')) && (input && !anyAddr ? true : list.every((e) => complete(e) || (!input && !e.on)));
+  // Reçu : une essence sans adresse attend une connexion (NMOS) ; commencée, elle est complète.
+  const waiting = (e: Ess) => input && !e.red.ip && !e.blue.ip;
+  const valid = name.trim() && list.length > 0 && videos <= 1 && (!audioOnly || list.every((e) => e.essence === 'audio')) && list.every((e) => complete(e) || waiting(e) || (!input && !e.on));
   /** Met ce flux dans les réglages de la page (le brouillon de la barre d'enregistrement). */
   const commit = () => {
     const gid = (() => {
