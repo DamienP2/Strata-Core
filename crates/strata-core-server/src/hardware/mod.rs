@@ -1307,8 +1307,10 @@ impl HardwareConfig {
                 if !is_multicast(&a) {
                     return Err(format!("{}: the {leg} address must be multicast (224.0.0.0 to 239.255.255.255) with a port", f.name));
                 }
-                // Une adresse sert une fois par sens (un flux envoyé peut être reçu en retour).
-                if !used.insert((f.direction, a)) {
+                // Une adresse sert une fois par sens (un flux envoyé peut être reçu en retour). Un
+                // récepteur éteint (débranché par NMOS) garde la sienne sans la réserver.
+                let held = f.enabled || f.direction == Direction::Output;
+                if held && !used.insert((f.direction, a)) {
                     return Err(format!("{a} is used by two flows"));
                 }
             }
@@ -3364,6 +3366,14 @@ mod tests {
         let mut bad = hw.clone();
         bad.flows.push(flow("Double", "239.2.0.1:5004", Some("239.2.0.9:5004")));
         assert_eq!(bad.check(&cards).unwrap_err(), "239.2.0.1:5004 is used by two flows");
+        // Un récepteur éteint ne réserve pas son adresse ; rallumé, si.
+        let rx = |name: &str, enabled| Flow { direction: Direction::Input, enabled, ..flow(name, "239.9.0.1:5004", None) };
+        let mut two = hw.clone();
+        two.flows.extend([rx("Débranché", false), rx("Branché", true)]);
+        two.check(&cards).unwrap();
+        assert!(two.flows.iter().any(|f| f.name == "Débranché" && f.red == "239.9.0.1:5004".parse().unwrap()));
+        two.flows.iter_mut().for_each(|f| f.enabled = true);
+        assert_eq!(two.check(&cards).unwrap_err(), "239.9.0.1:5004 is used by two flows");
         let mut bad = hw.clone();
         bad.flows.push(flow("Unicast", "10.0.0.1:5004", Some("239.2.0.8:5004")));
         assert!(bad.check(&cards).unwrap_err().contains("must be multicast"));

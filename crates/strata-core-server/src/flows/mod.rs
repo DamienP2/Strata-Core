@@ -378,7 +378,9 @@ pub fn effective_hw(cfg: &mut HardwareConfig, d: &Decisions, pins: &BTreeSet<Str
         match f.direction {
             Direction::Input => {
                 if let Some(x) = d.get(&format!("2110in/{}", f.group_key())) {
-                    f.enabled = x.active();
+                    // Le contrôleur NMOS peut n'avoir débranché que ce flux (l'image sans le son) : il
+                    // ne reçoit plus, même quand le reste de la source tourne.
+                    f.enabled = x.active() && !crate::sources::unplugged(f);
                 }
             }
             Direction::Output => f.enabled = f.enabled && sender_on.get(f.group_key()).copied().unwrap_or(true),
@@ -431,6 +433,16 @@ mod tests {
         assert!(on("clean") && on("black") && on("ctrl") && on("app"), "linked, pinned, NMOS, written by an app");
         let ndi: Vec<bool> = cfg.ndi_outputs.iter().map(|o| o.enabled).collect();
         assert_eq!(ndi, [true, false, true], "an unlinked NDI destination only sends black when pinned");
+    }
+
+    #[test]
+    fn an_essence_unplugged_by_nmos_stays_off() {
+        use crate::hardware::Essence;
+        let rx = |id: &str, essence: Essence, enabled| Flow { group: "cam1".into(), essence, set_by: "nmos".into(), ..flow(id, Direction::Input, enabled) };
+        let mut cfg = HardwareConfig { flows: vec![rx("cam1", Essence::Video, false), rx("cam1-audio", Essence::Audio, true)], ..Default::default() };
+        let d = Decisions { map: [("2110in/cam1".to_string(), rule::Decision::Active(rule::Why::Nmos))].into(), ..Decisions::default() };
+        effective_hw(&mut cfg, &d, &BTreeSet::new(), &|_| false);
+        assert_eq!(cfg.flows.iter().map(|f| f.enabled).collect::<Vec<_>>(), [false, true], "the picture is cut, its sound goes on");
     }
 
     #[test]
