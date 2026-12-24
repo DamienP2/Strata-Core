@@ -68,6 +68,15 @@ pub struct Outcome {
     /// Les interruptions que le noyau ne laisse pas déplacer.
     #[serde(default)]
     pub irqs_kept: Vec<u32>,
+    /// Les ports dont la file d'envoi a été réglée (vide : un service d'avant ce réglage).
+    #[serde(default)]
+    pub kernel: Vec<String>,
+}
+
+/// Le service root a bien fait ce qui est demandé. Après une mise à jour, le Core passe avant lui :
+/// l'ancien service ne fait pas ce qu'il ne connaît pas encore.
+fn did(o: &Outcome, want: &Wanted) -> bool {
+    o.ok && o.hugepages >= want.hugepages && o.dpdk.len() == want.dpdk.len() && o.kernel == want.kernel
 }
 
 fn etc() -> PathBuf {
@@ -281,8 +290,7 @@ fn ask(want: &Wanted) -> Result<(), String> {
         return Ok(());
     }
     let current = read_wanted();
-    let applied = read_outcome().is_some_and(|o| o.ok && o.hugepages >= want.hugepages && o.dpdk.len() == want.dpdk.len())
-        && ddp_in_place(&SysRoot::from_env(), &want.dpdk);
+    let applied = read_outcome().is_some_and(|o| did(&o, want)) && ddp_in_place(&SysRoot::from_env(), &want.dpdk);
     if current == *want && applied {
         return Ok(());
     }
@@ -491,8 +499,8 @@ pub fn setup(user: &str) -> Result<(), String> {
         None => read_outcome().map(|o| o.irqs_kept).unwrap_or_default(),
     };
     let out = match &r {
-        Ok((pages, dpdk)) => Outcome { ok: true, hugepages: *pages, dpdk: dpdk.clone(), error: None, irqs_kept },
-        Err(e) => Outcome { ok: false, hugepages: sys.hugepages(), dpdk: Vec::new(), error: Some(e.clone()), irqs_kept },
+        Ok((pages, dpdk)) => Outcome { ok: true, hugepages: *pages, dpdk: dpdk.clone(), error: None, irqs_kept, kernel: want.kernel.clone() },
+        Err(e) => Outcome { ok: false, hugepages: sys.hugepages(), dpdk: Vec::new(), error: Some(e.clone()), irqs_kept, kernel: want.kernel.clone() },
     };
     let _ = std::fs::write(outcome_path(), serde_json::to_string_pretty(&out).unwrap_or_default());
     r.map(|(pages, dpdk)| {
@@ -897,6 +905,11 @@ mod tests {
         let e810 = "Ring parameters for enp1s0f0np0:\nPre-set maximums:\nRX:\t\t8160\nRX Mini:\tn/a\nTX:\t\t8160\nTX push buff len:\tn/a\nCurrent hardware settings:\nRX:\t\t2048\nTX:\t\t256\n";
         assert_eq!(send_ring(e810), Some((8160, 256)));
         assert_eq!(send_ring("netlink error: Operation not supported\n"), None);
+        // Le bilan d'un service d'avant ce réglage : à redemander.
+        let want = Wanted { hugepages: 1280, kernel: vec!["ens2f0".into()], ..Default::default() };
+        let old: Outcome = serde_json::from_str(r#"{"ok":true,"hugepages":1280,"error":null}"#).unwrap();
+        assert!(!did(&old, &want) && did(&old, &Wanted { kernel: vec![], ..want.clone() }));
+        assert!(did(&Outcome { kernel: want.kernel.clone(), ..old }, &want));
         let dir = std::env::temp_dir().join(format!("strata-queue-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let least = |i: &str, q: &str| dir.join(format!("sys/class/net/{i}/queues/{q}/byte_queue_limits/limit_min"));
