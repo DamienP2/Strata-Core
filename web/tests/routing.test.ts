@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, alreadyIn, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, type Graph,
+  DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -130,37 +130,51 @@ assert.deepEqual(undoOf([{ to: 'd:yt', from: 'o:gfx/ch:pgm', enabled: true }, { 
 // Les couleurs des liens.
 assert.deepEqual((['active', 'warming', 'fault', 'off', 'standby'] as const).map(linkClass), ['ok', 'pre', 'bad', 'off', 'off']);
 
-// Les liens qui traversent la colonne des plugins passent entre les cartes, jamais dessus.
-const list = { top: 100, bottom: 700 };
-const cards = [
-  { top: 116, bottom: 300 },
-  { top: 316, bottom: 520 },
-  { top: 536, bottom: 900 }, // coupée par le bas de la liste
-];
-const lanes = lanesOf(list, cards);
-assert.deepEqual(lanes, [
-  { top: 100, bottom: 116 },
-  { top: 300, bottom: 316 },
-  { top: 520, bottom: 536 },
-]);
-const links = Array.from({ length: 40 }, (_, i) => ({ id: `l${i}`, y1: 100 + i * 15, y2: 700 - i * 13 }));
-const ys = placeInLanes(lanes, links);
-assert.equal(ys.size, links.length);
-for (const [id, y] of ys) {
-  assert.ok(!cards.some((r) => y > r.top && y < r.bottom), `${id} at ${y} crosses a card`);
-  assert.ok(lanes.some((b) => y >= b.top && y <= b.bottom), `${id} at ${y} is in a lane`);
+// Les blocs : les liens directs en haut, une bande par plugin, le reste en bas.
+{
+  const S = (id: string, kind = '2110') => ({ ...srcs[0], id: `s:${id}`, kind }) as SourceNode;
+  const D = (id: string, kind = 'ip') => ({ ...g.nodes.find((n) => n.id === 'd:yt')!, id: `d:${id}`, kind }) as DestNode;
+  const [gfx, mv] = livePlugins(g);
+  const x = {
+    sources: [S('n', 'ndi'), S('a'), S('b'), S('c'), S('gone')],
+    plugins: [gfx, mv],
+    dests: [D('1'), D('2'), D('3'), D('4'), D('5'), D('6')],
+    routes: { 'd:1': 's:a', 'd:2': 's:a', 'i:gfx/cam': 's:a', 'i:mv/1': 's:b', 'd:3': 'o:gfx/ch:ndi', 'd:4': 'o:gfx/ch:pgm', 'd:5': '?:parti', 'i:old/x': 's:gone' },
+    readers: [{ from: 's:b', to: 'p:gfx' }, { from: 's:n', to: 'p:mv' }],
+  };
+  const ids = (l: { id: string }[]) => l.map((n) => n.id);
+  const rows = (l: { node: { id: string }; row: number }[]) => l.map((p) => [p.node.id, p.row]);
+  const b = blocksOf(x);
+  assert.ok(b.direct);
+  assert.deepEqual(b.pairs.map((p) => [p.src?.id, ids(p.dsts)]), [['s:a', ['d:1', 'd:2']]]);
+  assert.deepEqual(rows(b.lanes[0].srcs), [['s:a', 0]], 'also linked to a plugin: shown twice');
+  assert.deepEqual(rows(b.lanes[1].srcs), [['s:b', 0], ['s:n', 1]], 'by the input it feeds, not by what only reads it');
+  assert.deepEqual(rows(b.lanes[0].dsts), [['d:4', 0], ['d:3', 2]], 'in front of its output');
+  assert.deepEqual([ids(b.lostS), ids(b.lostD)], [['s:gone'], ['d:5']], 'a stopped plugin, a source that is gone');
+  assert.deepEqual([ids(b.freeS), ids(b.freeD)], [['s:c'], ['d:6']]);
+  // Un filtre ne cache que son côté.
+  const f = blocksOf({ ...x, showS: (s) => s.kind === 'ndi' });
+  assert.ok(f.direct);
+  assert.deepEqual(f.pairs.map((p) => [p.src, ids(p.dsts)]), [[null, ['d:1', 'd:2']]]);
+  assert.deepEqual(rows(f.lanes[1].srcs), [['s:n', 1]]);
+  assert.deepEqual([ids(f.freeS), ids(f.freeD)], [[], ['d:6']]);
+  // Rien de relié : tout est libre, pas de blocs du haut ; les types dans l'ordre.
+  const e = blocksOf({ ...x, routes: {}, readers: [] });
+  assert.ok(!e.direct && !e.pairs.length);
+  assert.deepEqual(ids(e.freeS), ['s:a', 's:b', 's:c', 's:gone', 's:n']);
+  // Chaque source et chaque destination est quelque part.
+  for (const z of [b, e]) {
+    const seen = new Set([...z.pairs.flatMap((p) => [p.src!.id, ...ids(p.dsts)]), ...z.lanes.flatMap((l) => [...rows(l.srcs), ...rows(l.dsts)].map((r) => r[0])), ...ids([...z.lostS, ...z.lostD, ...z.freeS, ...z.freeD])]);
+    assert.equal(seen.size, x.sources.length + x.dests.length);
+  }
 }
-// Côte à côte dans un couloir : jamais deux à la même hauteur.
-assert.equal(new Set([...ys.values()].map((y) => y.toFixed(3))).size, links.length);
-// Un lien va au couloir le plus proche de ses deux bouts.
-assert.ok(Math.abs(placeInLanes(lanes, [{ id: 'a', y1: 310, y2: 305 }]).get('a')! - 308) < 1);
-// Pas d'espace visible (une grande carte) : un couloir au ras du haut, hors de la carte.
-assert.deepEqual(lanesOf(list, [{ top: 90, bottom: 800 }]), [{ top: 98, bottom: 100 }]);
-// Une carte qui touche le haut : pas de couloir de 0 px.
-assert.deepEqual(lanesOf(list, [{ top: 100, bottom: 400 }]), [{ top: 400, bottom: 700 }]);
-// Le chemin direct traverse à plat, à la hauteur de son couloir, de bord à bord de la colonne.
-assert.ok(directPath(10, 50, 900, 60, 308, 300, 600).includes('300,308 L600,308'));
-assert.ok(loopPath(580, 200, 320, 400, 308, 300, 600).includes('600,308 L300,308'));
+
+// Les traits : droit à la même hauteur, sinon courbe ; d'un plugin à un autre, entre les cartes.
+assert.equal(curve(10, 50, 90, 50.5), 'M10,50 L90,50');
+assert.ok(curve(10, 50, 90, 80).includes(' C'));
+assert.equal(rounded([[0, 0], [20, 0], [20, 40]], 5), 'M0,0 L15,0 Q20,0 20,5 L20,40');
+assert.equal(rounded([[0, 0], [20, 0], [20, 4]], 5), 'M0,0 L18,0 Q20,0 20,2 L20,4', 'a short side: a smaller corner');
+assert.ok(loopPath(580, 200, 320, 400, 308, 300, 610).startsWith('M580,200') && loopPath(580, 200, 320, 400, 308, 300, 610).endsWith('L320,400'));
 
 // Les adresses : le Routage, et les anciennes de Gestion des flux, le port sélectionné.
 assert.equal(routingPath(), '/reglages/flux/routage');

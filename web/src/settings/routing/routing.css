@@ -1,4 +1,4 @@
-/* Flux › Routage : trois colonnes (Sources | Plugins | Destinations) et leurs liens, la grille, le
+/* Flux › Routage : les blocs (liens directs, plugins, libres) et leurs liens, la grille, le
  * téléphone. Jetons seulement ; les liens sont des traits colorés selon leur état (pas des bordures). */
 
 .core-settings .st-page-inner:has(> .rt-fill) { height: 100%; box-sizing: border-box; padding-bottom: var(--sp-4); }
@@ -15,15 +15,42 @@
 .rt-fg > .rt-ax { align-self: center; }
 .rt-fill { flex: 1; min-height: 340px; }
 
-/* ---------- Les trois colonnes ---------- */
-.rt-board { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 0.9fr) 64px minmax(0, 1fr); }
-.rt-board.band { grid-template-columns: minmax(0, 1fr) 72px 48px 72px minmax(0, 1fr); }
+/* ---------- Les blocs : les liens directs en haut ; en dessous, une bande par plugin ---------- */
+.rt-board { position: relative; display: flex; flex-direction: column; gap: 28px; isolation: isolate; --gut: 84px; }
+.rt-top, .rt-lanes { display: grid; grid-template-columns: minmax(0, 1fr) var(--gut) minmax(0, 0.75fr) var(--gut) minmax(0, 1fr); }
+.rt-lanes { row-gap: 20px; grid-template-rows: 42px; }
+.rt-board .rt-src { grid-column: 1; }
+.rt-board .rt-plg { grid-column: 3; }
+.rt-board .rt-dst { grid-column: 5; }
+/* Pas de z-index ici : les ports passent devant les liens. */
+.rt-lanes > div { min-width: 0; }
+.rt-lanes > .rt-col > header { border-bottom: 1px solid var(--line); }
+.rt-lanes > div:nth-last-child(-n + 2) { padding-bottom: 10px; }
+.rt-top .rt-lines { padding: 6px 0; }
+/* Les lignes, sur le pas des ports : un lien vers le port en face est droit. */
+.rt-lines { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 34px; align-content: start; }
+.rt-lines > div { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.rt-lines.ports { padding-top: 40px; }
+.rt-lines .rt-row, .rt-lanes .rt-row { box-sizing: border-box; min-height: 34px; }
+/* Une source reliée à plusieurs destinations : un port en face de chacune. */
+.rt-ports { flex: none; align-self: stretch; display: flex; flex-direction: column; justify-content: space-around; margin: -3px 0; }
+.rt-kind { flex: none; display: flex; width: 48px; }
+.rt-src .rt-kind { justify-content: flex-end; }
+.rt-free { display: flex; align-items: center; gap: var(--sp-1); height: 30px; padding: 0 var(--sp-3); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; }
+/* La légende des traits, dans l'en-tête de la page. */
+.rt-legend { display: flex; align-items: center; gap: var(--sp-4); color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; }
+.rt-legend > span { display: inline-flex; align-items: center; gap: 7px; }
+.rt-legend .rt-lk.pre .vis { animation: none; }
 @media (max-width: 1100px) {
-  .rt-board { grid-template-columns: minmax(0, 1fr) 40px minmax(0, 0.8fr) 40px minmax(0, 1fr); }
-  .rt-board .rt-row .core-input-pic { display: none; }
-  .rt-board.band { grid-template-columns: minmax(0, 1fr) 48px 44px 48px minmax(0, 1fr); }
+  .rt-board { --gut: 48px; }
+  .rt-board .rt-row :is(.core-input-pic, .rt-note) { display: none; }
+  .rt-board .rt-row .rt-more { margin-right: -30px; }
+  .rt-board .rt-row:hover .rt-more, .rt-board .rt-row .rt-more:focus-visible { margin-right: 0; }
+  .rt-legend { gap: 10px; font-size: var(--fs-xs); }
+  .rt-legend > span { gap: 4px; }
+  .rt-legend svg { width: 16px; }
 }
-.rt-col { grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.rt-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .rt-col > header { min-height: 42px; padding: 0 var(--sp-3); gap: var(--sp-2); }
 .rt-col > header h2 { flex: 0 1 auto; font-size: var(--fs-md); }
 .rt-col > header h2.rt-ax { font-size: var(--fs-sm); }
@@ -65,6 +92,8 @@ header.rt-colh > .rt-types:first-child { margin-left: calc(-1 * var(--sp-3)); }
 .rt-ico { flex: none; color: var(--text-3); }
 .rt-more { width: 22px !important; height: 22px !important; opacity: 0; }
 .rt-row:hover .rt-more, .rt-plug-h:hover .rt-more, .rt-more:focus-visible, .rt-phone .rt-more { opacity: 1; }
+.rt-board .rt-plug-h .rt-chev:not(.shut):not(:focus-visible) { opacity: 0; }
+.rt-board .rt-plug-h:hover .rt-chev { opacity: 1; }
 /* En veille : estompée (son aperçu se charge à la demande). */
 .rt-row.idle > :not(.rt-port):not(.rt-more):not(.core-fl-pill) { opacity: 0.55; }
 .rt-row > .core-fl-pill { display: block; flex: none; max-width: 45%; overflow: hidden; line-height: 20px; text-overflow: ellipsis; }
@@ -78,55 +107,47 @@ header.rt-colh > .rt-types:first-child { margin-left: calc(-1 * var(--sp-3)); }
 .rt-port { position: relative; z-index: 3; flex: none; width: 12px; height: 12px; padding: 0; border-radius: var(--r-full); border: 1.5px solid var(--text-3); background: var(--surface); cursor: crosshair; touch-action: none; }
 .rt-port::before { content: ''; position: absolute; inset: -9px; border-radius: var(--r-full); }
 .rt-port.on { background: var(--text-3); }
+.rt-port.l-ok { background: var(--ok); border-color: var(--ok); }
+.rt-port.l-bad { background: var(--err); border-color: var(--err); }
+.rt-port.l-pre { background: var(--surface); border-color: var(--accent); }
 .rt-port.ok { border-color: var(--text); box-shadow: 0 0 0 4px var(--surface-3); }
 .rt-port.arm { background: var(--text); border-color: var(--text); box-shadow: 0 0 0 4px var(--line); }
 .rt-port:disabled { cursor: not-allowed; border-style: dotted; }
-.rt-port.agg { width: 8px; height: 8px; border: 0; background: var(--text-3); cursor: default; }
-.rt-port.agg::before { display: none; }
 
 /* Les plugins : une carte chacun, ses entrées à gauche, ses sorties à droite */
-.rt-pcard { margin: var(--sp-4) 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); transition: opacity var(--dur) var(--ease); }
+.rt-phone .rt-pcard { margin: var(--sp-4) 10px; }
+.rt-pcard { margin: 0 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); transition: opacity var(--dur) var(--ease); }
 .rt-plug-h { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 3px var(--sp-2); font-size: var(--fs-sm); }
 .rt-plug-h.lit { background: var(--surface-3); border-radius: var(--r-md) var(--r-md) 0 0; }
 .rt-plug-b { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; border-top: 1px solid var(--line); padding: var(--sp-1) 0; }
 .rt-plug-b > div + div { border-left: 1px solid var(--line); align-self: stretch; }
-.rt-row.pi, .rt-row.po { height: 30px; min-height: 30px; }
-.rt-row.pi { padding: 2px 10px 0 0; margin-left: -7px; }
-.rt-row.po { padding: 2px 0 0 10px; margin-right: -7px; justify-content: flex-end; }
+.rt-row.pi, .rt-row.po { height: 34px; min-height: 34px; box-sizing: border-box; }
+.rt-row.pi { padding: 0 10px 0 0; margin-left: -7px; }
+.rt-row.po { padding: 0 0 0 10px; margin-right: -7px; justify-content: flex-end; }
 .rt-row.po .rt-txt { align-items: flex-end; }
 .rt-pname { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt-add { flex: none; color: var(--text-3); }
-.rt-col.band > header { justify-content: center; padding: 0; }
-.rt-col.band .rt-list { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; }
-.rt-bandico { border: 0; background: none; padding: var(--sp-1); border-radius: var(--r-md); cursor: pointer; }
-.rt-bandico:hover { background: var(--surface-3); }
-.rt-bandico .fx-plug-ico, .rt-bandico .fx-plug-ico > :is(.core-logo, svg) { width: 22px; height: 22px; border-radius: var(--r-md); }
 
 /* ---------- Les liens : des traits, colorés selon leur état ---------- */
 .rt-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
-.rt-lk .vis { fill: none; stroke: var(--text-3); stroke-width: 1.5; opacity: 0.8; transition: opacity var(--dur) var(--ease); }
+.rt-lk .vis { fill: none; stroke: var(--text-3); stroke-width: 2; opacity: 0.95; transition: opacity var(--dur) var(--ease); }
 .rt-lk.ok .vis { stroke: var(--ok); }
 .rt-lk.bad .vis { stroke: var(--err); }
-.rt-lk.off .vis { stroke: var(--text-3); opacity: 0.6; }
+.rt-lk.off .vis { stroke: var(--text-3); opacity: 0.7; }
 /* Préchauffe : un pointillé qui avance (ni vert ni ambre : l'ambre dit « pas encore enregistré »). */
 .rt-lk.pre .vis { stroke: var(--accent); stroke-dasharray: 5 4; animation: rt-dash 0.5s linear infinite; }
-.rt-lk.reader .vis { stroke-dasharray: 1 3; stroke-linecap: round; }
+/* Une simple lecture : grise, sauf en défaut. */
+.rt-lk.reader .vis { stroke-dasharray: 1 3; stroke-linecap: round; animation: none; }
+.rt-lk.reader:not(.bad) .vis { stroke: var(--text-3); }
 @keyframes rt-dash { to { stroke-dashoffset: -9; } }
 .rt-lk .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
 .rt-lk.reader .hit { cursor: default; }
-.rt-lk:hover .vis, .rt-lk.hi .vis { stroke-width: 2.5; opacity: 1; }
+.rt-lk:hover .vis, .rt-lk.hi .vis { stroke-width: 3; opacity: 1; }
 .rt-lk.dim .vis { opacity: 0.12; }
 .rt-lk.dim .hit { pointer-events: none; }
 .rt-temp { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 4; }
-.rt-end { fill: var(--text-3); }
 .rt-linktip { position: absolute; z-index: 5; pointer-events: none; max-width: 320px; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform: translate(-50%, calc(-100% - 10px)); }
 .rt-linktip small { margin-left: var(--sp-2); color: var(--text-3); font-size: var(--fs-xs); }
-
-/* Les liens hors de la vue : combien, en haut ou en bas de la colonne */
-.rt-cnt { position: absolute; z-index: 4; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--sp-half); height: 20px; padding: 0 7px 0 5px; border-radius: var(--r-full); border: 1px solid var(--line); background: var(--surface-3); color: var(--text-2); font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-semibold); cursor: pointer; }
-.rt-cnt:hover { color: var(--text); }
-.rt-cnt.up { top: var(--sp-1); }
-.rt-cnt.down { bottom: var(--sp-1); }
 
 /* ---------- Téléphone : une colonne à la fois ---------- */
 .rt-phone { display: flex; flex-direction: column; }

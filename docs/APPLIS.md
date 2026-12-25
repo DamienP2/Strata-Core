@@ -1180,15 +1180,16 @@ chaque ligne mène à son port dans Flux › Routage, où se fait le routage.
 ### Le routage : fait par le Core
 
 Ce qui alimente une destination, une sortie du serveur ou une **entrée d'une appli**, se choisit
-**seulement** dans **Flux › Routage** : trois colonnes (les Sources du serveur ; les Plugins, une carte
-chacun, ses entrées à gauche et ses sorties à droite ; les Destinations) et les liens entre leurs
-ports, colorés selon leur état (`GET /api/flows/graph`). Un clic sur un port le sélectionne, un clic
+**seulement** dans **Flux › Routage** : en haut les liens directs (Sources, Destinations) ; en dessous
+les Plugins (une carte chacun, ses entrées à gauche et ses sorties à droite), leurs sources et leurs
+destinations en face ; en bas ce qui est libre. Les liens entre leurs ports sont colorés selon leur
+état (`GET /api/flows/graph`). Un clic sur un port le sélectionne, un clic
 sur la cible relie (ou glisser) ; remplacer une source est demandé d'abord ; c'est **immédiat**
 (`POST /api/flows/link`), « Annuler » 5 s après. Une destination coupée
 s'allume quand la source reliée a un signal (sans signal, elle reste coupée) ; déliée, elle est coupée ;
 son interrupteur garde la main (un clic sur le lien, ou `PUT /api/flows/enable`) ; remplacer la source
 d'une destination active la garde active. Une matrice Sources × Destinations fait la même
-chose (un clic sur une case). Chaque colonne a ses onglets de type ; seules les applis qui tournent
+chose (un clic sur une case). Chaque côté a ses onglets de type ; seules les applis qui tournent
 sont montrées. Une source NDI ou AES67 va aussi vers une destination : le Core la reçoit dès qu'elle
 est reliée et l'écrit en MXL (AES67, sans image : seulement vers un flux ST 2110 son seul). Ailleurs
 (la fenêtre d'un flux, Réglages › l'appli › Flux), la source se lit.

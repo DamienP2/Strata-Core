@@ -1,7 +1,7 @@
 // Flux › Routage, sans React (testé par `npm test`) : le graphe de `GET /api/flows/graph`, ses ports,
-// ce qui peut se relier, la chaîne d'un flux, le placement des liens qui traversent la colonne des
-// plugins (entre les cartes, jamais par-dessus), l'annulation et les anciennes adresses de Gestion
-// des flux.
+// ce qui peut se relier, la chaîne d'un flux, le placement des blocs (les liens directs en haut, une
+// bande par plugin, ce qui est libre en bas) et le dessin des liens, l'annulation et les anciennes
+// adresses de Gestion des flux.
 
 /** L'état d'un nœud ou d'un lien. */
 export type St = 'active' | 'standby' | 'warming' | 'fault' | 'off';
@@ -303,78 +303,144 @@ export function chainOf(ix: Ix, routes: Routes, readers: { from: string; to: str
   return { nodes: new Set([...down, ...up]), links, ports };
 }
 
-// ---------- Le placement des liens ----------
+// ---------- Le placement des blocs ----------
 
-export interface Band {
-  top: number;
-  bottom: number;
+/** Une source ou une destination dans la bande d'un plugin, à sa hauteur (en lignes). */
+export interface Placed<T> {
+  node: T;
+  row: number;
 }
 
-/**
- * Les couloirs de la colonne des plugins : les espaces entre les cartes (et au-dessus de la
- * première, sous la dernière), dans la partie visible `list`. Sans espace : un couloir mince au
- * bord haut (au ras de l'en-tête de la colonne, jamais sur une carte).
- */
-export function lanesOf(list: Band, cards: Band[], min = 4): Band[] {
-  const seen = cards.filter((r) => r.bottom > list.top && r.top < list.bottom).sort((p, q) => p.top - q.top);
-  const lanes: Band[] = [];
-  let prev = list.top;
-  for (const r of seen) {
-    if (r.top - prev >= min) lanes.push({ top: prev, bottom: r.top });
-    prev = Math.max(prev, r.bottom);
-  }
-  if (list.bottom - prev >= min) lanes.push({ top: prev, bottom: list.bottom });
-  if (!lanes.length) lanes.push({ top: list.top - 2, bottom: list.top });
-  return lanes;
+/** Une source reliée directement, face à ses destinations ; un côté vide : filtré. */
+export interface Direct {
+  id: string;
+  src: SourceNode | null;
+  dsts: DestNode[];
 }
 
-/**
- * La hauteur de chaque lien qui traverse : le couloir le plus court pour lui (de `y1` à `y2`), et
- * dans un couloir les liens côte à côte (au plus `gap` px), dans l'ordre de leur hauteur, sans
- * jamais en sortir.
- */
-export function placeInLanes(lanes: Band[], links: { id: string; y1: number; y2: number }[], gap = 5): Map<string, number> {
-  const out = new Map<string, number>();
-  if (!lanes.length) return out;
-  const lists = lanes.map(() => [] as { id: string; mid: number }[]);
-  for (const l of links) {
-    let best = 0;
-    let cost = Infinity;
-    lanes.forEach((b, i) => {
-      const c = (b.top + b.bottom) / 2;
-      const x = Math.abs(c - l.y1) + Math.abs(c - l.y2);
-      if (x < cost) (cost = x, (best = i));
+export interface Lane {
+  plugin: PluginNode;
+  srcs: Placed<SourceNode>[];
+  dsts: Placed<DestNode>[];
+}
+
+export interface Blocks {
+  /** Il y a un lien direct (même filtré) : les deux blocs du haut. */
+  direct: boolean;
+  pairs: Direct[];
+  lanes: Lane[];
+  /** Reliées à un plugin arrêté ou à une source disparue : pas de carte en face. */
+  lostS: SourceNode[];
+  lostD: DestNode[];
+  freeS: SourceNode[];
+  freeD: DestNode[];
+}
+
+/** Chacun à la hauteur voulue, sinon à la suite : un lien vers le port en face est droit. */
+function placed<T>(list: { node: T; want: number }[]): Placed<T>[] {
+  let next = 0;
+  return [...list]
+    .sort((p, q) => p.want - q.want)
+    .map(({ node, want }) => {
+      const row = Math.max(next, want);
+      next = row + 1;
+      return { node, row };
     });
-    lists[best].push({ id: l.id, mid: l.y1 + l.y2 });
-  }
-  lanes.forEach((b, i) => {
-    const list = lists[i].sort((p, q) => p.mid - q.mid);
-    const h = b.bottom - b.top;
-    const g = Math.min(gap, h / (list.length + 1));
-    const y0 = (b.top + b.bottom) / 2 - (g * (list.length - 1)) / 2;
-    list.forEach((x, j) => out.set(x.id, y0 + j * g));
+}
+
+/**
+ * Ce que montre la page : en haut les liens directs (source → destination, une ligne chacun) ; en
+ * dessous une bande par plugin, ses sources et ses destinations en face de ses ports ; en bas ce qui
+ * n'est relié à rien. Une source qui va aussi à un plugin est montrée deux fois. `showS`, `showD` :
+ * le filtre de type de chaque côté.
+ */
+export function blocksOf(x: {
+  sources: SourceNode[];
+  plugins: PluginNode[];
+  dests: DestNode[];
+  routes: Routes;
+  readers: { from: string; to: string }[];
+  showS?: (s: SourceNode) => boolean;
+  showD?: (d: DestNode) => boolean;
+}): Blocks {
+  const showS = x.showS ?? (() => true);
+  const showD = x.showD ?? (() => true);
+  const rank = (order: readonly string[], k: string) => (order.indexOf(k) + order.length + 1) % (order.length + 1);
+  const sources = [...x.sources].sort((p, q) => rank(SRC_KINDS, p.kind) - rank(SRC_KINDS, q.kind));
+  const dests = [...x.dests].sort((p, q) => rank(DST_KINDS, p.kind) - rank(DST_KINDS, q.kind));
+  const known = new Set(sources.map((s) => s.id));
+  const out: Blocks = { direct: false, pairs: [], lanes: [], lostS: [], lostD: [], freeS: [], freeD: [] };
+
+  const ins = new Map<string, { lane: number; row: number }>();
+  const outs = new Map<string, { lane: number; row: number }>();
+  const srcs = x.plugins.map(() => [] as { node: SourceNode; want: number }[]);
+  const dsts = x.plugins.map(() => [] as { node: DestNode; want: number }[]);
+  x.plugins.forEach((p, lane) => {
+    p.inputs.forEach((i, row) => ins.set(i.port, { lane, row }));
+    p.outputs.forEach((o, row) => outs.set(o.port, { lane, row }));
+    // Une source seulement lue (son lien va à l'en-tête) : après celles des entrées.
+    ins.set(p.id, { lane, row: p.inputs.length });
   });
+  const uses = new Map<string, string[]>();
+  for (const [to, from] of Object.entries(x.routes)) uses.set(from, [...(uses.get(from) ?? []), to]);
+  for (const r of x.readers) uses.set(r.from, [...(uses.get(r.from) ?? []), r.to]);
+
+  for (const s of sources) {
+    const to = uses.get(s.id) ?? [];
+    const direct = dests.filter((d) => x.routes[d.id] === s.id);
+    if (direct.length) {
+      out.direct = true;
+      const pair = { id: s.id, src: showS(s) ? s : null, dsts: direct.filter(showD) };
+      if (pair.src || pair.dsts.length) out.pairs.push(pair);
+    }
+    if (!showS(s)) continue;
+    // Une entrée d'abord, une lecture sinon ; la première bande qui s'en sert.
+    const at = to
+      .filter((p) => !p.startsWith('d:'))
+      .map((p) => ({ read: p.startsWith('p:'), at: ins.get(p) }))
+      .filter((p) => p.at)
+      .sort((p, q) => Number(p.read) - Number(q.read) || p.at!.lane - q.at!.lane || p.at!.row - q.at!.row)[0]?.at;
+    if (at) srcs[at.lane].push({ node: s, want: at.row });
+    else if (to.length > direct.length) out.lostS.push(s);
+    else if (!to.length) out.freeS.push(s);
+  }
+  for (const d of dests) {
+    const from = x.routes[d.id];
+    if (!showD(d) || known.has(from)) continue;
+    const at = outs.get(from);
+    if (at) dsts[at.lane].push({ node: d, want: at.row });
+    else (from ? out.lostD : out.freeD).push(d);
+  }
+  out.lanes = x.plugins.map((plugin, i) => ({ plugin, srcs: placed(srcs[i]), dsts: placed(dsts[i]) }));
   return out;
 }
 
-/** Une courbe d'un point à un autre (de gauche à droite). */
+// ---------- Le dessin des liens ----------
+
+/** D'un point à un autre : un trait droit à la même hauteur, sinon une courbe. */
 export function curve(x1: number, y1: number, x2: number, y2: number): string {
+  if (Math.abs(y1 - y2) < 1.5) return `M${x1},${y1} L${x2},${y1}`;
   const c = Math.max(24, (x2 - x1) * 0.5);
   return `M${x1},${y1} C${x1 + c},${y1} ${x2 - c},${y2} ${x2},${y2}`;
 }
 
-/** Un lien direct (source → destination) : il rejoint le couloir `y` au bord gauche de la colonne du
- * milieu (`xl`), la traverse à plat jusqu'à `xr`, puis rejoint la destination. */
-export function directPath(x1: number, y1: number, x2: number, y2: number, y: number, xl: number, xr: number): string {
-  const c0 = Math.max(14, (xl - x1) * 0.5);
-  const c1 = Math.max(14, (x2 - xr) * 0.5);
-  return `M${x1},${y1} C${x1 + c0},${y1} ${xl - c0},${y} ${xl},${y} L${xr},${y} C${xr + c1},${y} ${x2 - c1},${y2} ${x2},${y2}`;
+/** Une suite de points à angles droits, les coins arrondis (au plus `r`). */
+export function rounded(pts: [number, number][], r = 11): string {
+  const len = (a: [number, number], b: [number, number]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+  const toward = (a: [number, number], b: [number, number], d: number) => `${a[0] + Math.sign(b[0] - a[0]) * d},${a[1] + Math.sign(b[1] - a[1]) * d}`;
+  let d = `M${pts[0].join(',')}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+    const k = Math.min(r, len(a, b) / 2, len(b, c) / 2);
+    d += ` L${toward(b, a, k)} Q${b.join(',')} ${toward(b, c, k)}`;
+  }
+  return `${d} L${pts[pts.length - 1].join(',')}`;
 }
 
-/** D'une sortie de plugin à l'entrée d'un plugin : à droite, retour par le couloir, entrée à gauche. */
-export function loopPath(x1: number, y1: number, x2: number, y2: number, y: number, xl: number, xr: number, out = 30): string {
-  return `M${x1},${y1} C${xr + out},${y1} ${xr + out},${y} ${xr},${y} L${xl},${y} C${xl - out},${y} ${xl - out},${y2} ${x2},${y2}`;
-}
+/** D'une sortie de plugin à un plugin : descend à droite des cartes (`xr`), passe entre deux cartes
+ * (`y`), arrive par la gauche (`xl`). */
+export const loopPath = (x1: number, y1: number, x2: number, y2: number, y: number, xl: number, xr: number) =>
+  rounded([[x1, y1], [xr, y1], [xr, y], [xl, y], [xl, y2], [x2, y2]]);
 
 // ---------- Les états ----------
 

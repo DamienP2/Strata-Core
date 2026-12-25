@@ -1,17 +1,16 @@
-// Flux › Routage (remplace Gestion des flux) : trois colonnes, les Sources (entrées du serveur), les
-// Plugins (une carte chacun, ses entrées à gauche, ses sorties à droite) et les Destinations (sorties
-// du serveur), et les liens entre eux, colorés selon leur état (`GET /api/flows/graph`, relu toutes
-// les 2 s et à chaque changement). Un lien direct passe entre les cartes des plugins, jamais dessus.
+// Flux › Routage (remplace Gestion des flux) : en haut les liens directs (Sources, Destinations, une
+// ligne par lien) ; en dessous les Plugins (une carte chacun, ses entrées à gauche, ses sorties à
+// droite), leurs sources et leurs destinations en face ; en bas, ce qui n'est relié à rien. Les liens
+// sont colorés selon leur état (`GET /api/flows/graph`, relu toutes les 2 s et à chaque changement),
+// la légende est dans l'en-tête.
 // Relier : un clic sur un port le sélectionne, un clic sur la cible relie (ou glisser) ; remplacer
 // une source le demande d'abord. Tout est immédiat (`POST /api/flows/link`), « Annuler » 5 s après.
-// Relier ne touche pas à l'interrupteur d'une destination : coupée, son lien reste gris (un clic sur
-// le lien, ou son interrupteur : `PUT /api/flows/enable`). Aussi : couper (clic sur un
-// lien), suivre la chaîne d'un flux (clic sur un nom ; un clic à côté ou Échap la quitte), filtrer
-// (les types en bas de page), la matrice
-// Sources × Destinations, et sur téléphone une colonne à la fois. Seuls les plugins qui tournent
-// sont montrés. Un plugin à entrées multiples (Probe) a toujours un port « + » : y relier une source
-// lui crée une entrée, couper une entrée la retire. Une ancienne adresse ou un lien d'une autre page ouvre la page, le port
-// sélectionné (`#<port>`).
+// Aussi : couper, activer ou désactiver (clic sur un lien : `PUT /api/flows/enable`), suivre la chaîne
+// d'un flux (clic sur un nom ; un clic à côté ou Échap la quitte), filtrer (les types en tête des
+// blocs), la matrice Sources × Destinations, et sur téléphone une colonne à la fois. Seuls les plugins
+// qui tournent sont montrés. Un plugin à entrées multiples a toujours un port « + » : y relier une
+// source lui crée une entrée, couper une entrée la retire. Une ancienne adresse ou un lien d'une autre
+// page ouvre la page, le port sélectionné (`#<port>`).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { t, Tabs } from '@strata/ui';
 import { recall, remember, useRememberedTab } from '../../remember';
@@ -21,7 +20,7 @@ import { chainOf, DST_KINDS, fits, kindOr, kindsOf, portOfHash, SRC_KINDS } from
 import { cls, DstList, PlugCards, showDst, showSrc, SrcList, TypeTabs, type View } from './columns';
 import { useModel } from './useModel';
 import { GridView } from './Grid';
-import { Board } from './Board';
+import { Board, Legend, type Drag } from './Board';
 import './routing.css';
 
 function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: number) => void }) {
@@ -85,17 +84,12 @@ export function RoutingPage() {
   const [focus, setFocus] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [closed, setClosed] = useState<Set<string>>(() => readSet('routage.replies'));
-  const [band, setBandState] = useState(() => recall('routage.bande', '') === '1');
   const [phoneCol, setPhoneCol] = useState(0);
   const [peek, setPeek] = useState<Record<string, boolean>>({});
-  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
   const [hov, setHov] = useState<string | null>(null);
   const dragged = useRef(0);
   const chain = useMemo(() => chainOf(m.ix, m.routes, m.readers, focus), [m.ix, m.routes, m.readers, focus]);
-  const setBand = (b: boolean) => {
-    remember('routage.bande', b ? '1' : '');
-    setBandState(b);
-  };
   const toggle = (g: string) =>
     setClosed((s) => {
       const n = toggled(s, g);
@@ -185,6 +179,7 @@ export function RoutingPage() {
       if (phone || e.pointerType !== 'mouse' || e.button !== 0) return;
       const x0 = e.clientX;
       const y0 = e.clientY;
+      const el = e.currentTarget as HTMLElement;
       let on = false;
       const move = (ev: PointerEvent) => {
         if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
@@ -192,7 +187,7 @@ export function RoutingPage() {
           on = true;
           setArmed(id);
         }
-        setDrag({ id, x: ev.clientX, y: ev.clientY });
+        setDrag({ id, el, x: ev.clientX, y: ev.clientY });
       };
       const up = (ev: PointerEvent) => {
         removeEventListener('pointermove', move);
@@ -220,8 +215,9 @@ export function RoutingPage() {
         ]}
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
+        actions={!grid && !phone && <Legend />}
       />
-      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} band={band} setBand={setBand} drag={drag} />}
+      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} drag={drag} />}
       {grid && (
         <div className="rt-foot">
           {(['src', 'dst'] as const).map((side) => (

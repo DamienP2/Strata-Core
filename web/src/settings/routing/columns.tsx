@@ -1,5 +1,5 @@
 // Flux › Routage : ce que montre la page (`View`) et les colonnes (sources, plugins,
-// destinations), en liens et sur téléphone.
+// destinations), en liens (Board.tsx les place) et sur téléphone.
 import type { ReactNode } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, Ellipsis, Lock, Plus, Spline, Unlink } from 'lucide-react';
 import { IconButton, openContextMenu, t, Tabs, tc, type MenuEntry } from '@strata/ui';
@@ -7,7 +7,7 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
 import { FlowMark } from '../FlowMark';
-import { chainOf, DST_KINDS, fits, KIND_LABEL, kindsOf, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
+import { chainOf, DST_KINDS, fits, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
 export const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -37,6 +37,7 @@ export interface View {
   doPeek: (id: string) => void;
   onPort: (id: string) => void;
   onPortDown: (id: string, e: React.PointerEvent) => void;
+  /** Repère un port (ou l'en-tête d'une carte) pour y dessiner les liens. */
   reg: (id: string) => (el: HTMLElement | null) => void;
 }
 
@@ -55,24 +56,43 @@ export function dimmed(v: View, port: string | null, node: string) {
   return false;
 }
 
-function PortBtn({ v, id }: { v: View; id: string }) {
+/** La couleur d'un port : celle de ses liens (un lien actif d'abord) ; aucun : vide. `to` : le port
+ * d'un seul lien direct. */
+function portClass(v: View, id: string, to?: string): string | false {
+  const { m } = v;
+  const P = m.ix.get(id);
+  const users = P?.emits ? m.usersOf(id) : m.routes[id] ? [id] : [];
+  // Une source reliée aussi à une sortie a sa ligne en haut : ici, ses autres liens.
+  const rest = v.phone || !id.startsWith('s:') ? users : users.filter((u) => !u.startsWith('d:'));
+  const tos = to ? [to] : rest.length ? rest : users;
+  const all = tos.map((u) => {
+    const read = m.readers.find((r) => r.from === id && r.to === u);
+    if (!read) return linkClass(m.linkSt(u));
+    return read.state === 'fault' ? 'bad' : 'off';
+  });
+  const c = (['ok', 'pre', 'bad', 'off'] as const).find((k) => all.includes(k));
+  return !!c && `on l-${c}`;
+}
+
+/** Le port d'une ligne ; `to` : celui d'un lien direct (une source en a un par destination ; vide :
+ * ses destinations sont filtrées). */
+function PortBtn({ v, id, to: only }: { v: View; id: string; to?: string }) {
   const { m } = v;
   const P = m.ix.get(id);
   if (!P) return null;
-  const on = m.linked(id);
   const ok = !!v.armed && v.armed !== id && fits(m.ix, v.armed, id, m.routes);
-  const to = P.emits ? m.usersOf(id) : m.routes[id] ? [m.routes[id]] : [];
+  const to = only ? [only] : P.emits ? m.usersOf(id) : m.routes[id] ? [m.routes[id]] : [];
   const cause = !P.emits && m.routes[id] ? m.g.links.find((l) => l.to === id)?.cause : undefined;
   const tip = to.length ? `${P.emits ? '→' : '←'} ${to.map((x) => m.full(x)).join(', ')}${cause ? ` · ${cause}` : ''}` : P.locked ? t('Locked') : undefined;
   return (
     <button
       type="button"
-      ref={v.reg(id)}
+      ref={v.reg(only === undefined ? id : `a:${only || id}`)}
       data-port={id}
       data-tip={tip}
       aria-label={t('Link it')}
       disabled={P.locked}
-      className={cls('rt-port', on && 'on', v.armed === id && 'arm', ok && 'ok')}
+      className={cls('rt-port', portClass(v, id, only), v.armed === id && 'arm', ok && 'ok')}
       onPointerDown={(e) => v.onPortDown(id, e)}
       onClick={() => v.onPort(id)}
     />
@@ -115,14 +135,12 @@ function nodeMenu(v: View, e: React.MouseEvent, node: string, ports: string[], n
   openContextMenu(e, items);
 }
 
-/** Un groupe repliable (un type de flux) ; replié, ses liens arrivent sur son en-tête. */
-function Group({ v, gkey, label, kind, n, side, children }: { v: View; gkey: string; label: string; kind: string; n: number; side: 'src' | 'dst'; children: ReactNode }) {
+/** Sur téléphone, un groupe repliable (un type de flux). */
+function Group({ v, gkey, label, kind, n, children }: { v: View; gkey: string; label: string; kind: string; n: number; children: ReactNode }) {
   const closed = v.closed.has(gkey);
-  const agg = closed && !v.phone && <span className="rt-port agg" ref={v.reg(`g:${gkey}`)} />;
   return (
     <>
       <div className="rt-group">
-        {side === 'dst' && agg}
         <button type="button" className="rt-chev" onClick={() => v.toggle(gkey)} aria-expanded={!closed} aria-label={label}>
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
         </button>
@@ -130,15 +148,17 @@ function Group({ v, gkey, label, kind, n, side, children }: { v: View; gkey: str
           <FlowMark kind={kind} height={11} />
         </button>
         <span className="st-count">{n}</span>
-        <span className="rt-grow" />
-        {side === 'src' && agg}
       </div>
       {!closed && children}
     </>
   );
 }
 
-function SrcRow({ v, s }: { v: View; s: SourceNode }) {
+/** Le logo du type de flux, à côté du port ; sur téléphone, l'en-tête du groupe le montre. */
+const Kind = ({ v, kind }: { v: View; kind: string }) => (v.phone ? null : <span className="rt-kind"><FlowMark kind={kind} height={10} /></span>);
+
+/** Une source ; `tos` : ses destinations directes, un port chacune, face à elles. */
+export function SrcRow({ v, s, tos }: { v: View; s: SourceNode; tos?: string[] }) {
   const port = s.id;
   return (
     <div className={cls('rt-row', s.state === 'standby' && 'idle', dimmed(v, port, port) && 'rt-dim', v.armed === port && 'rt-hit')} data-row={port}>
@@ -150,18 +170,28 @@ function SrcRow({ v, s }: { v: View; s: SourceNode }) {
         {v.phone && <Peers v={v} port={port} />}
       </div>
       {s.nmos && <span className="rt-note">NMOS</span>}
-      <FlowPill s={s.state} cause={s.cause} />
       <More onClick={(e) => nodeMenu(v, e, port, [port], s.label)} />
-      <PortBtn v={v} id={port} />
+      <FlowPill s={s.state} cause={s.cause} />
+      <Kind v={v} kind={s.kind} />
+      {tos?.length ? (
+        <span className="rt-ports">
+          {tos.map((to) => (
+            <PortBtn key={to} v={v} id={port} to={to} />
+          ))}
+        </span>
+      ) : (
+        <PortBtn v={v} id={port} to={tos && ''} />
+      )}
     </div>
   );
 }
 
-function DstRow({ v, d }: { v: View; d: DestNode }) {
+export function DstRow({ v, d }: { v: View; d: DestNode }) {
   const port = d.id;
   return (
     <div className={cls('rt-row', dimmed(v, port, port) && 'rt-dim', v.armed === port && 'rt-hit')} data-row={port}>
       <PortBtn v={v} id={port} />
+      <Kind v={v} kind={d.kind} />
       <Thumb v={v} src={d.preview} live={!!d.preview} />
       <div className="rt-txt">
         <button type="button" className={cls('rt-name', v.focus === port && 'on')} onClick={() => v.setFocus(v.focus === port ? null : port)}>
@@ -170,12 +200,13 @@ function DstRow({ v, d }: { v: View; d: DestNode }) {
         {v.phone && <Peers v={v} port={port} />}
       </div>
       {d.nmos && <span className="rt-note">NMOS</span>}
-      <FlowPill s={d.state} cause={d.cause} />
       <More onClick={(e) => nodeMenu(v, e, port, [port], d.label)} />
+      <FlowPill s={d.state} cause={d.cause} />
     </div>
   );
 }
 
+/** Sur téléphone : les sources, puis les destinations, par type. */
 export function SrcList({ v }: { v: View }) {
   const kinds = kindsOf(v.m.sources, SRC_KINDS);
   return (
@@ -184,7 +215,7 @@ export function SrcList({ v }: { v: View }) {
         const rows = v.m.sources.filter((s) => s.kind === k && showSrc(v, s));
         if (!rows.length) return null;
         return (
-          <Group key={k} v={v} gkey={`S:${k}`} label={KIND_LABEL[k] ?? k} kind={k} n={rows.length} side="src">
+          <Group key={k} v={v} gkey={`S:${k}`} label={KIND_LABEL[k] ?? k} kind={k} n={rows.length}>
             {rows.map((s) => (
               <SrcRow key={s.id} v={v} s={s} />
             ))}
@@ -202,7 +233,7 @@ export function DstList({ v }: { v: View }) {
         const rows = v.m.dests.filter((d) => d.kind === k && showDst(v, d));
         if (!rows.length) return null;
         return (
-          <Group key={k} v={v} gkey={`D:${k}`} label={KIND_LABEL[k]} kind={k} n={rows.length} side="dst">
+          <Group key={k} v={v} gkey={`D:${k}`} label={KIND_LABEL[k]} kind={k} n={rows.length}>
             {rows.map((d) => (
               <DstRow key={d.id} v={v} d={d} />
             ))}
@@ -214,68 +245,73 @@ export function DstList({ v }: { v: View }) {
 }
 
 /** Un plugin est une carte : ses entrées sur son bord gauche, ses sorties sur son bord droit. */
+export function PlugCard({ v, p }: { v: View; p: PluginNode }) {
+  const node = p.id;
+  const ins = p.inputs;
+  const outs = p.outputs;
+  const closed = v.closed.has(`P:${p.plugin}`);
+  return (
+    <div className={cls('rt-pcard', dimmed(v, null, node) && 'rt-dim')}>
+      <div
+        className={cls('rt-plug-h', (v.focus === node || v.hov === node) && 'lit')}
+        ref={v.reg(`h:${p.plugin}`)}
+        onMouseEnter={() => v.setHov(node)}
+        onMouseLeave={() => v.setHov(null)}
+      >
+        <PluginIcon icon={p.icon} size={16} />
+        <div className="rt-txt">
+          <button type="button" className={cls('rt-name', v.focus === node && 'on')} onClick={() => v.setFocus(v.focus === node ? null : node)}>
+            {p.label}
+          </button>
+        </div>
+        <More onClick={(e) => nodeMenu(v, e, node, portsOf(p), p.label)} />
+        {(ins.length > 0 || outs.length > 0) && (
+          <button type="button" className={cls('rt-chev', closed && 'shut')} onClick={() => v.toggle(`P:${p.plugin}`)} aria-expanded={!closed} aria-label={p.label}>
+            {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+          </button>
+        )}
+        <Dot st={p.state} cause={p.cause} plugin />
+      </div>
+      {!closed && (ins.length > 0 || outs.length > 0) && (
+        <div className="rt-plug-b">
+          <div>
+            {ins.map((x) => (
+              <div key={x.port} className={cls('rt-row pi', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
+                <PortBtn v={v} id={x.port} />
+                <div className="rt-txt">
+                  {x.add ? <Plus size={12} className="rt-pname rt-add" aria-label="+" /> : <span className="rt-pname">{x.name}</span>}
+                  {v.phone && <Peers v={v} port={x.port} />}
+                </div>
+                {x.locked && <Lock size={11} className="rt-ico" />}
+              </div>
+            ))}
+          </div>
+          <div>
+            {outs.map((x) => (
+              <div key={x.port} className={cls('rt-row po', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
+                <div className="rt-txt">
+                  <span className="rt-pname">{x.name}</span>
+                  {v.phone && <Peers v={v} port={x.port} />}
+                </div>
+                <PortBtn v={v} id={x.port} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Une carte vide (ni entrée, ni sortie, ni lecture) n'est pas montrée. */
+export const shownPlugins = (v: View) => v.m.plugins.filter((p) => p.inputs.length > 0 || p.outputs.length > 0 || v.m.readers.some((r) => r.to === p.id));
+
 export function PlugCards({ v }: { v: View }) {
   return (
     <>
-      {v.m.plugins.map((p) => {
-        const node = p.id;
-        const ins = p.inputs;
-        const outs = p.outputs;
-        const reads = v.m.readers.some((r) => r.to === node);
-        if (!ins.length && !outs.length && !reads) return null;
-        const closed = v.closed.has(`P:${p.plugin}`);
-        return (
-          <div key={p.id} className={cls('rt-pcard', dimmed(v, null, node) && 'rt-dim')} data-card>
-            <div
-              className={cls('rt-plug-h', (v.focus === node || v.hov === node) && 'lit')}
-              ref={v.reg(`h:${p.plugin}`)}
-              onMouseEnter={() => v.setHov(node)}
-              onMouseLeave={() => v.setHov(null)}
-            >
-              {(ins.length > 0 || outs.length > 0) && (
-                <button type="button" className="rt-chev" onClick={() => v.toggle(`P:${p.plugin}`)} aria-expanded={!closed} aria-label={p.label}>
-                  {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                </button>
-              )}
-              <PluginIcon icon={p.icon} size={16} />
-              <div className="rt-txt">
-                <button type="button" className={cls('rt-name', v.focus === node && 'on')} onClick={() => v.setFocus(v.focus === node ? null : node)}>
-                  {p.label}
-                </button>
-              </div>
-              <Dot st={p.state} cause={p.cause} plugin />
-              <More onClick={(e) => nodeMenu(v, e, node, portsOf(p), p.label)} />
-            </div>
-            {!closed && (ins.length > 0 || outs.length > 0) && (
-              <div className="rt-plug-b">
-                <div>
-                  {ins.map((x) => (
-                    <div key={x.port} className={cls('rt-row pi', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
-                      <PortBtn v={v} id={x.port} />
-                      <div className="rt-txt">
-                        {x.add ? <Plus size={12} className="rt-pname rt-add" aria-label="+" /> : <span className="rt-pname">{x.name}</span>}
-                        {v.phone && <Peers v={v} port={x.port} />}
-                      </div>
-                      {x.locked && <Lock size={11} className="rt-ico" />}
-                    </div>
-                  ))}
-                </div>
-                <div>
-                  {outs.map((x) => (
-                    <div key={x.port} className={cls('rt-row po', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
-                      <div className="rt-txt">
-                        <span className="rt-pname">{x.name}</span>
-                        {v.phone && <Peers v={v} port={x.port} />}
-                      </div>
-                      <PortBtn v={v} id={x.port} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
+      {shownPlugins(v).map((p) => (
+        <PlugCard key={p.id} v={v} p={p} />
+      ))}
     </>
   );
 }
@@ -283,7 +319,7 @@ export function PlugCards({ v }: { v: View }) {
 const sideKinds = (v: View, side: 'src' | 'dst') => (side === 'src' ? kindsOf(v.m.sources, SRC_KINDS) : kindsOf(v.m.dests, DST_KINDS));
 
 /** Les types d'un côté (seulement ceux qui sont là), en onglets à liseré, « Tous » d'abord : dans
- * l'en-tête de sa colonne (Liens), ou en bas de page (Matrice, qui n'a pas de colonnes). */
+ * l'en-tête de son bloc (Liens), ou en bas de page (Matrice, qui n'a pas de colonnes). */
 export function TypeTabs({ v, side, pos = 'top' }: { v: View; side: 'src' | 'dst'; pos?: 'top' | 'bottom' }) {
   return (
     <Tabs
