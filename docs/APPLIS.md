@@ -1199,8 +1199,11 @@ Supprimer un flux (Entrées, Sorties, Mires) est immédiat, après confirmation 
 flux, ses liaisons, son libellé et ses limites ; l'entrée d'une appli qui le lisait est vidée par son
 `PUT <path>/<id>`. Un port SDI, un flux annoncé en AES67 ou celui d'une appli ne se supprime pas (400).
 
-**L'appli ne propose plus de choix de source** (ni pour ses entrées, ni pour les sorties de ses
-canaux) : dans ses pages, elle montre la source de chaque entrée (son nom, son logo) et, à côté, un
+**L'appli ne garde pas de choix de source à elle** (ni pour ses entrées, ni pour les sorties de ses
+canaux). Une page où l'opérateur en a besoin sous la main (les canaux de Call) peut proposer celle
+d'une entrée : elle la lit et la change par le Core, depuis la machine et sous son nom
+(`X-Strata-App`, `GET` et `PUT /api/apps/<id>/inputs…`, voir « Ses entrées » ; Core ≥ 0.5.203) ; c'est
+le lien du Routage, avec les mêmes refus. Partout ailleurs, dans ses pages, elle montre la source de chaque entrée (son nom, son logo) et, à côté, un
 lien `…` vers son port dans le Routage, à l'adresse du Core (`X-Strata-Cockpit`), qui s'ouvre l'entrée
 sélectionnée (l'ancienne adresse, `…/reglages/flux/gestion/sorties/plugins#in%3A<appli>%2F<entrée>`,
 y mène aussi) :
@@ -1415,10 +1418,10 @@ prendre est demandé d'abord, puis envoyé avec `force: true`. Dans **Réglages 
 source de chaque entrée se lit (relue toutes les 2 s), un lien vers son port.
 
 ```
-GET /api/apps/<id>/inputs            (administrateur)
+GET /api/apps/<id>/inputs            (administrateur, ou l'appli elle-même : Core ≥ 0.5.203)
 → {"answers": true, "inputs": [{id, name, source, kinds, relay, busy, locked}],
    "sources": [{key, label, kind, video, audio, relay}]}
-PUT /api/apps/<id>/inputs/<entrée>   {"source": "<clé>", "force": false}
+PUT /api/apps/<id>/inputs/<entrée>   {"source": "<clé>", "force": false}     (de même)
 GET /api/destinations/inputs         (administrateur)
 → {"inputs": [{plugin, id, name, source, kinds, relay, busy, locked}],
    "sources": [{key, label, kind, video, audio, relay, flow}]}

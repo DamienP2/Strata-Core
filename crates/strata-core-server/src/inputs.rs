@@ -21,11 +21,14 @@
 //! (son relais) ; `busy` : elle s'en sert (elle enregistre, elle est à l'antenne) : la changer est
 //! demandé d'abord, puis envoyé avec `force` ; `locked` : elle ne peut pas changer maintenant ;
 //! `monitor` : elle ne fait que la mesurer, rien n'en repart (pas de boucle par elle).
-use std::time::Duration;
+//!
+//! Le plugin lui-même, depuis la machine (`X-Strata-App`), lit et change aussi les siennes : une de
+//! ses pages peut proposer le choix, c'est le même lien que dans le Routage, avec les mêmes refus.
+use std::{net::SocketAddr, time::Duration};
 
 use axum::{
-    extract::{Path as UrlPath, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Path as UrlPath, State},
+    http::{HeaderMap, StatusCode},
     routing, Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -35,7 +38,7 @@ use crate::{
     access::Who,
     api::{bad, blocking, require, ApiResult},
     apps::Installed,
-    auth::CurrentUser,
+    auth::{CurrentUser, MaybeUser, User},
     sources::Source,
     state::{AppState, Shared},
 };
@@ -237,10 +240,23 @@ pub fn taken(s: &AppState, who: &Who) -> Vec<(String, Input)> {
     v
 }
 
-/// Réglages › le plugin › Flux : ses entrées, et les sources qu'il peut prendre.
-async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app): UrlPath<String>) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let who = Who::of(&s, &me);
+/// Un administrateur, ou le plugin `app` lui-même (`dests::owner`) : l'identité donnée au plugin, et
+/// qui c'est, pour le journal.
+fn caller(s: &Shared, peer: SocketAddr, headers: &HeaderMap, me: Option<User>, app: &str) -> ApiResult<(Who, String)> {
+    let who = me.as_ref().filter(|u| u.admin).map_or_else(Who::core, |u| Who::of(s, u));
+    Ok((who, crate::dests::owner(s, peer, headers, me, app)?))
+}
+
+/// Réglages › le plugin › Flux (ou une page du plugin) : ses entrées, et les sources qu'il peut
+/// prendre.
+async fn list(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(me): MaybeUser,
+    UrlPath(app): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    let (who, _) = caller(&s, peer, &headers, me, &app)?;
     let s2 = s.clone();
     blocking(move || {
         let a = s2.apps.get(&app).ok_or((StatusCode::NOT_FOUND, "no such plugin".to_string()))?;
@@ -400,16 +416,17 @@ fn refusal(body: &[u8]) -> String {
 
 async fn put(
     State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(me): MaybeUser,
     UrlPath((app, input)): UrlPath<(String, String)>,
     Json(b): Json<Put>,
 ) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let who = Who::of(&s, &me);
+    let (who, by) = caller(&s, peer, &headers, me, &app)?;
     let what = format!("{input:?} → {:?}", b.source);
     let (s2, a2) = (s.clone(), app.clone());
     blocking(move || set_input(&s2, &a2, &input, &who, &b.source, b.force)).await??;
-    tracing::info!("{app} : source de son entrée {what} (par {})", me.username);
+    tracing::info!("{app} : source de son entrée {what} (par {by})");
     Ok(Json(json!({ "ok": true })))
 }
 

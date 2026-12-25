@@ -110,6 +110,8 @@ async fn call(app: &Router, method: &str, path: &str, cookie: Option<&str>, body
 struct Srv {
     dir: PathBuf,
     app: Router,
+    /// Le même, appelé depuis la machine.
+    here: Router,
     cookie: String,
 }
 
@@ -142,7 +144,9 @@ fn server(port: u16, multiple: bool) -> Srv {
     let admin = s.auth.add(NewUser { username: "admin".into(), display_name: String::new(), admin: true, password: Some("password1".into()) }).unwrap();
     let cookie = format!("strata_session={}", s.auth.open_session(&admin.id));
     let far: SocketAddr = "10.0.0.50:50000".parse().unwrap();
-    Srv { app: strata_core_server::app(s, None).layer(MockConnectInfo(far)), dir, cookie }
+    let near: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+    let app = strata_core_server::app(s, None);
+    Srv { here: app.clone().layer(MockConnectInfo(near)), app: app.layer(MockConnectInfo(far)), dir, cookie }
 }
 
 /// Les ports d'entrée de Probe dans le graphe, et d'où vient chacun.
@@ -239,4 +243,43 @@ async fn a_fixed_list_has_no_plus_port() {
     let (st, _) = call(&srv.app, "POST", "/api/flows/link", c, Some(json!({"to": "i:probe/E", "from": ""}))).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(*inputs.lock().unwrap(), [("E".to_string(), String::new())]);
+}
+
+/// Une requête d'une appli (`X-Strata-App`), à l'adresse de la machine.
+async fn as_app(router: &Router, name: &str, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "127.0.0.1")
+        .header("x-strata-app", name)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = router.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn a_plugin_changes_the_source_of_its_own_inputs_only() {
+    let inputs: Inputs = Arc::new(Mutex::new(vec![("E".into(), String::new())]));
+    let srv = server(plugin(inputs.clone()), false);
+    let (list, one) = ("/api/apps/probe/inputs", "/api/apps/probe/inputs/E");
+    let (st, v) = as_app(&srv.here, "probe", "GET", list, Value::Null).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["sources"].as_array().map(Vec::len), Some(3), "{v}");
+    let (st, v) = as_app(&srv.here, "probe", "PUT", one, json!({"source": "2110in/cam1", "force": true})).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(inputs.lock().unwrap()[0].1, "2110in/cam1");
+    assert_eq!(ports(&srv).await, [("i:probe/E".to_string(), "s:2110in/cam1".to_string())], "the same link as in Routing");
+    // Une source inconnue, une autre appli, une autre machine : refusé, rien de changé.
+    let other = json!({"source": "2110in/cam2", "force": true});
+    let (st, _) = as_app(&srv.here, "probe", "PUT", one, json!({"source": "2110in/nope"})).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = as_app(&srv.here, "air", "PUT", one, other.clone()).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "not an active app");
+    let (st, _) = as_app(&srv.app, "probe", "PUT", one, other.clone()).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "from another machine");
+    assert_eq!(inputs.lock().unwrap()[0].1, "2110in/cam1");
 }

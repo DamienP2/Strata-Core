@@ -950,15 +950,16 @@ fn user_of(s: &AppState, d: &Dest, sources: &[crate::sources::Source]) -> Value 
     Value::Null
 }
 
-/// Un administrateur, ou le plugin lui-même depuis la machine (`X-Strata-App` : sa page de
-/// réglages, qui règle les sorties de ses canaux) ; rend le nom de qui change, pour le journal.
-fn outputs_caller(s: &Shared, peer: SocketAddr, headers: &HeaderMap, me: Option<crate::auth::User>, app: &str) -> ApiResult<String> {
+/// Un administrateur, ou le plugin lui-même depuis la machine (`X-Strata-App` : ses pages, qui
+/// règlent les sorties de ses canaux ou la source de ses entrées) ; rend le nom de qui change, pour
+/// le journal.
+pub(crate) fn owner(s: &Shared, peer: SocketAddr, headers: &HeaderMap, me: Option<crate::auth::User>, app: &str) -> ApiResult<String> {
     if let Some(u) = me.filter(|u| u.admin) {
         return Ok(u.username);
     }
     match crate::hardware::gpu_queue::caller(s, peer, headers) {
         Ok(a) if a == app => Ok(format!("the plugin {app}")),
-        Ok(_) => Err((StatusCode::FORBIDDEN, "the outputs of another plugin".into())),
+        Ok(_) => Err((StatusCode::FORBIDDEN, "another plugin".into())),
         Err(e) => Err(e),
     }
 }
@@ -972,7 +973,7 @@ async fn plugin_outputs(
     MaybeUser(me): MaybeUser,
     UrlPath(app): UrlPath<String>,
 ) -> ApiResult<Json<Value>> {
-    outputs_caller(&s, peer, &headers, me, &app)?;
+    owner(&s, peer, &headers, me, &app)?;
     let s2 = s.clone();
     blocking(move || {
         let a = s2.apps.get(&app).ok_or((StatusCode::NOT_FOUND, "no such plugin".to_string()))?;
@@ -1026,7 +1027,7 @@ async fn put_plugin_outputs(
     UrlPath(app): UrlPath<String>,
     Json(b): Json<ChannelBody>,
 ) -> ApiResult<Json<Value>> {
-    let by = outputs_caller(&s, peer, &headers, me, &app)?;
+    let by = owner(&s, peer, &headers, me, &app)?;
     let s2 = s.clone();
     let (a2, what) = (app.clone(), format!("{:?} → {:?}", b.channel, b.outputs));
     blocking(move || set_channel(&s2, &a2, b)).await??;
