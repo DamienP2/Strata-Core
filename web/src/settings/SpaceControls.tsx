@@ -1,7 +1,7 @@
 // La place et la limite d'un espace de stockage d'un plugin : les mêmes contrôles dans Système ›
 // Stockage (tous les espaces) et dans Réglages › un plugin › Fichiers (les siens).
 import { Disc, HardDrive, TriangleAlert } from 'lucide-react';
-import { NumberField, Switch, confirmDialog, formatBytes, t, type DropOption } from '@strata/ui';
+import { NumberField, Switch, formatBytes, t, type DropOption } from '@strata/ui';
 import { friendly } from '../errors';
 
 /** Un Go des limites : 1024³ octets (comme les tailles montrées). */
@@ -80,11 +80,6 @@ export function placeOptions(volumes: Volume[], servers: StorageServer[], local:
       disabled: !!s.fault,
     })),
   ];
-}
-
-/** Avant d'enregistrer un espace qui change de place : ses fichiers restent à l'ancienne. */
-export function confirmMove(): Promise<boolean> {
-  return confirmDialog({ title: t('Change the place?'), message: t('Files already there stay where they are.'), confirm: t('Save') });
 }
 
 /** L'espace en défaut (son serveur de fichiers pas monté, injoignable) : dit à sa place. */

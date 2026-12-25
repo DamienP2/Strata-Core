@@ -131,12 +131,6 @@ export const hasPath = (list: Path[], path: Path) => list.some((p) => p.length =
 /** Sans les changements que le serveur a déjà (faits pareil ailleurs, ou enregistrés). */
 export const pruneEdits = (server: unknown, edits: Edit[]) => edits.filter((e) => !same(getAt(server, e.path), e.value));
 
-/** Rebase : la valeur du serveur devient la base des changements qui ne sont pas en conflit. */
-export const dropConflicts = (server: unknown, edits: Edit[]) => {
-  const bad = conflictsOf(server, edits);
-  return pruneEdits(server, edits.filter((e) => !bad.includes(e)));
-};
-
 /**
  * Les valeurs changées d'un document de réglages (clé → valeur). Revenue à celle du serveur, une
  * clé n'est plus un changement (sinon la barre resterait sur une page pareille au serveur).

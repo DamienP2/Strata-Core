@@ -712,7 +712,6 @@ export function GpuPage() {
   return (
     <>
       <PageHero
-        icon={<GpuIcon size={26} />}
         title="GPU"
         tabs={gpus && gpus.length > 0 ? tabs : undefined}
         value={tab}

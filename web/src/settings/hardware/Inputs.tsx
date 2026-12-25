@@ -1,20 +1,19 @@
-// Les entrées et sorties SDI en bandeaux (Flux › SDI), et les images des réglages du matériel
+// Les fenêtres des entrées et des sorties SDI, et les images des réglages du matériel
 // (entrées et sorties SDI, flux ST 2110 vidéo). Une petite
 // image par seconde, demandée seulement quand la vignette est à l'écran et l'onglet visible : le
 // serveur ne fabrique rien (et ne reçoit aucun flux) pour une page fermée ou cachée.
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Cable, Loader2 } from 'lucide-react';
-import { Badge, t, formatNumber } from '@strata/ui';
+import { Loader2 } from 'lucide-react';
+import { t, formatNumber } from '@strata/ui';
 import { usePageVisible, usePoll } from '../../poll';
-import { FlowLine, Plugins } from '../FlowCard';
-import { NoFlow } from '../FlowHead';
+import { FlowLine } from '../FlowCard';
 import { useAsked } from '../flowAsk';
-import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, SourceSw } from '../FlowBand';
-import { SourceName, SourceWindow } from '../SourceWindow';
+import { BandModal, EssenceTable } from '../FlowBand';
+import { SourceWindow } from '../SourceWindow';
 import { friendly } from '../../errors';
 import { LivePreview } from '../live';
-import { switchHw, useConnDirty, type HwConfig } from './store';
-import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter, type SourceChoice } from './Dest';
+import { switchHw, type HwConfig } from './store';
+import { DestSwitch, FeedBlock, useDestsPoll } from './Dest';
 import { FluidityLine } from './Fluidity';
 import type { Fluidity } from './fluidity';
 
@@ -50,10 +49,8 @@ export interface SyncTiming {
 
 const num = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',');
 
-/** Le synchronisme d'une entrée en une pastille : synchrone de la REF (et sa phase), ou sa dérive.
- * `plain` : en texte seul (la ligne Synchro d'une carte de flux). */
-export function SyncBadge({ s, plain }: { s?: SyncTiming | null; plain?: boolean }) {
-  if (!s) return null;
+/** Le synchronisme d'une entrée, en texte : synchrone de la REF (et sa phase), ou sa dérive. */
+function SyncText({ s }: { s: SyncTiming }) {
   const phase = s.phaseLines != null ? `${s.phaseLines > 0 ? '+' : ''}${num(s.phaseLines)} ${s.phaseLines === 1 || s.phaseLines === -1 ? t('line') : t('lines')}` : '';
   const title = [
     s.phaseUs != null ? `${t('Phase')} : ${s.phaseUs > 0 ? '+' : ''}${num(s.phaseUs)} µs` : '',
@@ -63,38 +60,15 @@ export function SyncBadge({ s, plain }: { s?: SyncTiming | null; plain?: boolean
   ]
     .filter(Boolean)
     .join(' · ');
-  if (plain) {
-    const text =
-      s.against === 'card'
-        ? s.driftPpm != null ? `${t('Clock')} ${num(s.driftPpm, 1)} ppm` : t('Measuring…')
-        : s.synchronous == null
-          ? t('Measuring…')
-          : s.synchronous
-            ? [t('Synchronous'), phase].filter(Boolean).join(' · ')
-            : t('Not synchronous · {d} ppm', { d: num(s.driftPpm ?? 0, 1) });
-    return <span title={s.against === 'card' ? `${t('No output of this card locked to the REF: measured against the card clock.')} ${title}` : title}>{text}</span>;
-  }
-  if (s.against === 'card')
-    return (
-      <Badge>
-        <span title={`${t('No output of this card locked to the REF: measured against the card clock.')} ${title}`}>{s.driftPpm != null ? `${t('Clock')} ${num(s.driftPpm, 1)} ppm` : t('Measuring…')}</span>
-      </Badge>
-    );
-  if (s.synchronous == null)
-    return (
-      <Badge>
-        <span title={title}>{t('Measuring…')}</span>
-      </Badge>
-    );
-  return s.synchronous ? (
-    <Badge tone="ok">
-      <span title={title}>{[t('Synchronous with the REF'), phase].filter(Boolean).join(' · ')}</span>
-    </Badge>
-  ) : (
-    <Badge tone="warn">
-      <span title={title}>{t('Not synchronous · {d} ppm', { d: num(s.driftPpm ?? 0, 1) })}</span>
-    </Badge>
-  );
+  const text =
+    s.against === 'card'
+      ? s.driftPpm != null ? `${t('Clock')} ${num(s.driftPpm, 1)} ppm` : t('Measuring…')
+      : s.synchronous == null
+        ? t('Measuring…')
+        : s.synchronous
+          ? [t('Synchronous'), phase].filter(Boolean).join(' · ')
+          : t('Not synchronous · {d} ppm', { d: num(s.driftPpm ?? 0, 1) });
+  return <span title={s.against === 'card' ? `${t('No output of this card locked to the REF: measured against the card clock.')} ${title}` : title}>{text}</span>;
 }
 
 /** Ce qu'une appli envoie sur une sortie (SDI ou flux ST 2110 sortant). */
@@ -234,44 +208,15 @@ function inState(i: InputStatus): { tone?: Tone; text: string; title?: string } 
   return { tone: 'ok', text: [i.format, i.fps ? `${formatNumber(i.fps)} ${t('fps')}` : ''].filter(Boolean).join(' · ') };
 }
 
-/** `fmt` : le format en surimpression (sa fenêtre). */
-function inPic(i: InputStatus, fmt?: boolean) {
+/** L'image d'une entrée, son format en surimpression. */
+function inPic(i: InputStatus) {
   const live = i.state === 'capturing' && i.signal !== false && i.frames > 0;
   return (
     <Preview src={`/api/hardware/inputs/${enc(i.card)}/${i.connector}/preview.jpg`} on={live} empty={i.state === 'error' ? t('Error') : i.state === 'off' ? t('Cut') : t('No picture')}>
-      {fmt && i.format && <span className="core-fm-fmt">{i.format}</span>}
+      {i.format && <span className="core-fm-fmt">{i.format}</span>}
       <Tc tc={i.timecode} />
       {i.simulated && <span className="core-input-sim">{t('test pattern')}</span>}
     </Preview>
-  );
-}
-
-const readersOf = (i: InputStatus) => i.readers.map((r) => ({ id: r.app, name: r.name || r.app || t('a program') }));
-
-function InputBand({ i, cfg, onOpen }: { i: InputStatus; cfg: HwConfig; onOpen: () => void }) {
-  const { wire, card } = wireOf(cfg, i.card, i.connector);
-  const key = `sdi/${i.card}/${i.connector}`;
-  const st = inState(i);
-  const dirty = useConnDirty(i.card, i.connector);
-  return (
-    <Band
-      dirty={dirty}
-      pic={inPic(i)}
-      src={key}
-      name={<SourceName k={key} name={wire || `SDI ${i.connector}`} />}
-      from={card || undefined}
-      tone={st.tone}
-      state={st.text}
-      use={<Plugins list={readersOf(i)} none="—" />}
-      on={i.state !== 'off'}
-      lanes={
-        <Lane title={t('Video')} what={i.format ?? undefined}>
-          <LaneAddr tone={st.tone}>{`SDI ${i.connector}`}</LaneAddr>
-        </Lane>
-      }
-      sw={<SourceSw k={key} />}
-      onOpen={onOpen}
-    />
   );
 }
 
@@ -286,12 +231,12 @@ function InputWindow({ i, cfg, onClose }: { i: InputStatus; cfg: HwConfig; onClo
       tag="SDI"
       tone={st.tone}
       state={st.text}
-      media={inPic(i, true)}
+      media={inPic(i)}
       info={
         <>
           <FlowLine label={t('Connector')}>{sdiName(card, i.connector)}</FlowLine>
           <FlowLine label={t('Format')}>{i.format || '—'}</FlowLine>
-          <FlowLine label={t('Synchro')}>{i.timing ? <SyncBadge s={i.timing} plain /> : '—'}</FlowLine>
+          <FlowLine label={t('Synchro')}>{i.timing ? <SyncText s={i.timing} /> : '—'}</FlowLine>
           <FluidityLine p={i.fluidity} />
           {i.error && <p className="core-warn core-fm-err">{friendly(i.error)}</p>}
         </>
@@ -316,42 +261,13 @@ export function StreamImg({ src, onError }: { src: string; onError: () => void }
   return <img ref={ref} src={src} alt="" onError={onError} />;
 }
 
-/** Le nombre d'entrées et de sorties SDI réglées (les onglets In et Out) des cartes vues (`seen`) :
- * celles d'une carte qui n'est plus vue sont cachées. */
-export function sdiCounts(cfg: HwConfig, seen: string[]): { in: number; out: number } {
-  const all = cfg.cards.filter((c) => seen.includes(c.id)).flatMap((c) => c.connectors);
-  return { in: all.filter((x) => x.function === 'input').length, out: all.filter((x) => x.function === 'output').length };
-}
-
-/** Les entrées SDI, en bandeaux (rien quand aucun connecteur n'est réglé en entrée). */
-export function InputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
+/** La fenêtre d'une entrée SDI, demandée par la liste (rien d'autre à montrer ni à lire). */
+export function InputsCard({ cfg }: { cfg: HwConfig }) {
   const [opened, setOpened] = useState<string | null>(null);
-  // Sans liste ni fenêtre, rien à lire.
-  const r = usePoll<{ inputs: InputStatus[] }>(bare && !opened ? null : '/api/hardware/inputs');
-  const [filter, setFilter] = useFlowFilter('sdi.in', false);
+  const r = usePoll<{ inputs: InputStatus[] }>(opened ? '/api/hardware/inputs' : null);
   useAsked('sdi', 'in', (a) => a.id && setOpened(a.id));
-  if (!r) return null;
-  if (bare) {
-    const o = r.inputs.find((i) => `${i.card}/${i.connector}` === opened);
-    return o ? <InputWindow key={opened!} i={o} cfg={cfg} onClose={() => setOpened(null)} /> : null;
-  }
-  if (r.inputs.length === 0) return <NoFlow icon={Cable} />;
-  const idOf = (i: InputStatus) => `${i.card}/${i.connector}`;
-  const on = (i: InputStatus) => i.state !== 'off';
-  const open = r.inputs.find((i) => idOf(i) === opened);
-  return (
-    <>
-      <Bands>
-        {r.inputs
-          .filter((i) => passes(filter, on(i)))
-          .map((i) => (
-            <InputBand key={idOf(i)} i={i} cfg={cfg} onOpen={() => setOpened(idOf(i))} />
-          ))}
-      </Bands>
-      <BottomFilters out={false} value={filter} onChange={setFilter} count={(f) => r.inputs.filter((i) => passes(f, on(i))).length} />
-      {open && <InputWindow key={idOf(open)} i={open} cfg={cfg} onClose={() => setOpened(null)} />}
-    </>
-  );
+  const i = r?.inputs.find((x) => `${x.card}/${x.connector}` === opened);
+  return i ? <InputWindow key={opened!} i={i} cfg={cfg} onClose={() => setOpened(null)} /> : null;
 }
 
 /** Ce qui part sur une sortie : son état. */
@@ -379,84 +295,25 @@ function switchOut(o: OutputStatus, on: boolean) {
   });
 }
 
-/** Les sorties SDI, en bandeaux : chacune alimentée par un plugin (à qui elle est réservée) ou une
- * source du serveur. */
-export function OutputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
+/** La fenêtre d'une sortie SDI, demandée par la liste (rien d'autre à montrer ni à lire). */
+export function OutputsCard({ cfg }: { cfg: HwConfig }) {
   const [opened, setOpened] = useState<string | null>(null);
-  // Sans liste ni fenêtre, rien à lire.
-  const idle = !!bare && !opened;
-  const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>(idle ? null : '/api/hardware/outputs');
-  const [filter, setFilter] = useFlowFilter('sdi.out', true);
+  const r = usePoll<{ outputs: OutputStatus[] }>(opened ? '/api/hardware/outputs' : null);
   useAsked('sdi', 'out', (a) => a.id && setOpened(a.id));
-  useDestsPoll(!idle);
-  const dests = useDests();
-  if (!r) return null;
-  if (r.outputs.length === 0 && !bare) return <NoFlow icon={Cable} />;
-  const sources = r.sources ?? [];
+  useDestsPoll(!!opened);
   const idOf = (o: OutputStatus) => `sdi:${o.card}/${o.connector}`;
-  const on = (o: OutputStatus) => !wireOf(cfg, o.card, o.connector).off;
-  const pass = (f: FlowFilter, o: OutputStatus) => passes(f, on(o), dests.find((d) => d.id === idOf(o)));
-  const o = r.outputs.find((x) => idOf(x) === opened);
-  const view = (o: OutputStatus) => {
-    const { wire, card } = wireOf(cfg, o.card, o.connector);
-    const name = wire || sdiName(card, o.connector);
-    const st = outState(o, on(o));
-    const sw = <DestSwitch id={idOf(o)} name={name} on={on(o)} onChange={(v) => switchOut(o, v)} />;
-    return { name, card, st, sw };
-  };
+  const o = r?.outputs.find((x) => idOf(x) === opened);
+  if (!o) return null;
+  const { wire, card, off } = wireOf(cfg, o.card, o.connector);
+  const name = wire || sdiName(card, o.connector);
+  const st = outState(o, !off);
   return (
-    <>
-      {!bare && (
-      <Bands>
-        {r.outputs
-          .filter((o) => pass(filter, o))
-          .map((o) => {
-            const { name, card, st, sw } = view(o);
-            return (
-              <ConnBand
-                card={o.card}
-                n={o.connector}
-                key={idOf(o)}
-                pic={outPic(o)}
-                name={name}
-                from={card || undefined}
-                tone={st.tone}
-                state={st.text}
-                use={<DestUse id={idOf(o)} sources={sources} />}
-                on={on(o)}
-                lanes={
-                  <Lane title={t('Video')} what={o.format ?? undefined}>
-                    <LaneAddr tone={st.tone}>{`SDI ${o.connector}`}</LaneAddr>
-                  </Lane>
-                }
-                sw={sw}
-                onOpen={() => setOpened(idOf(o))}
-              />
-            );
-          })}
-      </Bands>
-      )}
-      {!bare && <BottomFilters out value={filter} onChange={setFilter} count={(f) => r.outputs.filter((o) => pass(f, o)).length} />}
-      {o &&
-        (() => {
-          const { name, card, st, sw } = view(o);
-          return (
-            <BandModal name={name} dest={idOf(o)} tone={st.tone} state={st.text} sw={sw} media={outPic(o)} onClose={() => setOpened(null)}>
-              <FeedBlock id={idOf(o)} />
-              {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
-              <FluidityLine p={o.playout?.fluidity} />
-              <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: o.format ?? undefined, cells: [{ tone: st.tone, text: sdiName(card, o.connector) }] }]} />
-              {o.playout?.error && <p className="core-warn core-fm-err">{friendly(o.playout.error)}</p>}
-            </BandModal>
-          );
-        })()}
-    </>
+    <BandModal name={name} dest={idOf(o)} tone={st.tone} state={st.text} sw={<DestSwitch id={idOf(o)} name={name} on={!off} onChange={(v) => switchOut(o, v)} />} media={outPic(o)} onClose={() => setOpened(null)}>
+      <FeedBlock id={idOf(o)} />
+      {o.playout?.repeats || o.playout?.drops ? <FlowLine label={t('Repeated / dropped')}>{`${o.playout.repeats ?? 0} / ${o.playout.drops ?? 0}`}</FlowLine> : null}
+      <FluidityLine p={o.playout?.fluidity} />
+      <EssenceTable heads={[t('Connector')]} rows={[{ key: 'v', name: t('Video'), what: o.format ?? undefined, cells: [{ tone: st.tone, text: sdiName(card, o.connector) }] }]} />
+      {o.playout?.error && <p className="core-warn core-fm-err">{friendly(o.playout.error)}</p>}
+    </BandModal>
   );
-}
-
-/** `state` : déjà relu par la page (une seule lecture par seconde pour les deux). */
-
-/** Un bandeau de connecteur SDI : « Modifié » quand ses réglages attendent l'enregistrement. */
-function ConnBand({ card, n, ...p }: { card: string; n: number } & Parameters<typeof Band>[0]) {
-  return <Band {...p} dirty={useConnDirty(card, n)} />;
 }

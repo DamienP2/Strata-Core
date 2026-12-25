@@ -6,7 +6,7 @@
 import { Suspense, useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
-import { appIcon, plainName } from '../icons';
+import { plainName } from '../icons';
 import { navigate } from '../router';
 import { remember } from '../remember';
 import { ActiveSwitch, AppPage, open as openApp, type AppInfo } from './Library';
@@ -71,13 +71,9 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
     else if (lost) to(fields.some((x) => x.id === section) ? 'reglages' : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lost, section, !!view]);
-  const AIcon = appIcon(app.icon);
   const head = (
     <>
       <PageHero
-        app
-        off={!app.active}
-        icon={<AIcon size={26} />}
         title={plainName(app.name)}
         side={<ActiveSwitch app={app} setActive={setActive} />}
         sub={`${app.version} · ${app.url}`}

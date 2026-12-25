@@ -16,18 +16,6 @@ import { LivePreview } from './live';
 
 type Tone = 'ok' | 'warn' | 'bad';
 
-/** Le nom d'une source dans son bandeau : son logo et son libellé (sinon `name`). */
-export function SourceName({ k, name }: { k: string; name: string }) {
-  const s = useSource(k);
-  const label = s && s.label && s.label !== s.name ? s.label : name;
-  return (
-    <span className="core-band-name">
-      <SourceLogo s={{ label, logo: s?.logo }} k={k} size={18} />
-      <span>{label}</span>
-    </span>
-  );
-}
-
 const NO_META = { label: '', logo: '' };
 const HEIGHTS = [0, 2160, 1080, 720, 540, 360];
 const RATES = [0, 60, 50, 30, 25];

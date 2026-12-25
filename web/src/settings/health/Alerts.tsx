@@ -86,8 +86,7 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
   useEffect(() => {
     if (count !== undefined) onCount?.(count);
   }, [count]); // eslint-disable-line react-hooks/exhaustive-deps
-  const icon = <BellRing size={26} />;
-  if (!st || !draft) return <PageHero icon={icon} title={t('Alert sending')} />;
+  if (!st || !draft) return <PageHero title={t('Alert sending')} />;
   const edit = d.set;
   const test = async () => {
     setTesting(true);
@@ -108,7 +107,6 @@ export function AlertsPage({ onCount }: { onCount?: (n: number) => void }) {
   return (
     <>
       <PageHero
-        icon={icon}
         title={t('Alert sending')}
         actions={
           <button type="button" className="st-btn primary" disabled={testing || !(draft.webhookEnabled || draft.emailEnabled || draft.snmpTraps)} onClick={() => void test()}>

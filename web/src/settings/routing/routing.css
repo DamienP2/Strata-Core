@@ -72,8 +72,6 @@ header.rt-colh > .rt-types:first-child { margin-left: calc(-1 * var(--sp-3)); }
 .st-dot.rt-idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
 .st-dot.rt-warm { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-2); animation: rt-pulse 0.8s ease-in-out infinite alternate; }
 @keyframes rt-pulse { to { opacity: 0.3; } }
-.rt-spin { animation: rt-spin 0.9s linear infinite; }
-@keyframes rt-spin { to { transform: rotate(360deg); } }
 
 /* Les ports */
 .rt-port { position: relative; z-index: 3; flex: none; width: 12px; height: 12px; padding: 0; border-radius: var(--r-full); border: 1.5px solid var(--text-3); background: var(--surface); cursor: crosshair; touch-action: none; }

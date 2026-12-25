@@ -112,7 +112,6 @@ export function Backups() {
   return (
     <>
       <PageHero
-        icon={<Archive size={26} />}
         title={t('Backups')}
         actions={
           <>

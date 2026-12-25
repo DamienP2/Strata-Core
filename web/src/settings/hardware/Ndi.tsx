@@ -1,23 +1,21 @@
-// Flux › NDI : les entrées choisies (NdiPicker.tsx) et les destinations (ce que le Core envoie en NDI), en bandeaux ;
+// Les fenêtres des entrées NDI choisies (NdiPicker.tsx) et des destinations (ce que le Core envoie en NDI) ;
 // une destination est alimentée par un plugin (à qui elle est réservée) ou une source du serveur.
 // Ses réglages (bibliothèque, réseau NDI) : Système › Réseau (Network.tsx).
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Radio } from 'lucide-react';
-import { Field, PageHead, SubTabs, t, tn } from '@strata/ui';
+import { Radio } from 'lucide-react';
+import { Field, t, tn } from '@strata/ui';
 import { friendly } from '../../errors';
-import { FlowHead, NoFlow } from '../FlowHead';
 import { useAsked } from '../flowAsk';
 import { useHardware } from './common';
 import { Preview } from './Inputs';
 import { FlowLine } from '../FlowCard';
-import { Band, BandModal, Bands, EssenceTable, Lane, LaneAddr, withGone } from '../FlowBand';
+import { BandModal, EssenceTable } from '../FlowBand';
 import { deleteFlow } from '../deleteFlow';
 import { SourceWindow } from '../SourceWindow';
-import { BottomFilters, DestSwitch, DestUse, FeedBlock, passes, useDests, useDestsPoll, useFlowFilter, type FlowFilter } from './Dest';
+import { DestSwitch, FeedBlock, useDestsPoll } from './Dest';
 import { usePoll } from '../../poll';
 import { windowMarks } from '../../changes/Marks';
-import { changedIn, editHw, freshIn, switchHw, useHw, useSwitching, type NdiOutput } from './store';
-import { useRememberedTab } from '../../remember';
+import { editHw, switchHw, useHw, useSwitching, type HwConfig, type NdiOutput, type Snapshot } from './store';
 import { useSources } from '../SourceIdentity';
 import { NewFlowModal, Row } from '../NewFlow';
 import { NdiPicker, split } from './NdiPicker';
@@ -41,172 +39,73 @@ interface OutStatus {
 }
 
 interface OutputsView {
-  outputs: (NdiOutput & { flow: string; status?: OutStatus | null; mxlFlow?: string })[];
-  sources: { flow: string; label: string; kind: string; output?: string }[];
-  on: boolean;
-  mxl: boolean;
-  sendError?: string | null;
+  outputs: (NdiOutput & { status?: OutStatus | null })[];
 }
 
-/** NDI : `only` montre une partie seule (Sources ou Destinations). Ses réglages (bibliothèque,
- *  découverte, nom de machine) sont dans Système › Réseau (Network.tsx). */
-export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bare?: boolean } = {}) {
+/** NDI : les fenêtres des sources ou des destinations. Ses réglages (bibliothèque, découverte, nom
+ *  de machine) sont dans Système › Réseau (Network.tsx). */
+export function NdiPage({ only }: { only: 'sources' | 'destinations' }) {
   const hw = useHardware();
-  const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('ndi', 'sources', ['sources', 'destinations'] as const);
-  const tab = only ?? tab0;
+  if (!hw) return null;
+  return only === 'sources' ? <NdiSources taken={(hw[1].ndiInputs ?? []).map((x) => x.id)} /> : <NdiOutputs snap={hw[0]} draft={hw[1]} />;
+}
+
+/** La fenêtre d'une destination NDI, et la création d'une nouvelle (demandées par la liste). */
+function NdiOutputs({ snap, draft }: { snap: Snapshot; draft: HwConfig }) {
   const [opened, setOpened] = useState<string | null>(null);
-  // Sans liste, l'état des destinations ne sert qu'à la fenêtre ouverte.
-  const idle = !!bare && (tab !== 'destinations' || !opened);
-  const view = usePoll<OutputsView>(idle ? null : '/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
+  const [adding, setAdding] = useState(false);
+  // Aucune fenêtre ouverte : rien à lire.
+  const view = usePoll<OutputsView>(opened ? '/api/hardware/ndi/outputs' : null, 1000);
   const form = useRef<NdiOutput | null>(null);
   const [formValid, setFormValid] = useState(true);
-  const [adding, setAdding] = useState(false);
-  const [filter, setFilter] = useFlowFilter('ndi.out', true);
   useAsked('ndi', 'out', (a) => (a.add ? setAdding(true) : a.id && setOpened(a.id)));
-  useDestsPoll(!idle);
-  const dests = useDests();
-  if (!hw) return null;
-  const [snap, draft] = hw;
+  useDestsPoll(!!opened);
   const outs = draft.ndiOutputs ?? [];
-  const ins = (draft.ndiInputs ?? []).map((x) => x.id);
-  const addOut = (
-    <button type="button" className="st-btn primary" onClick={() => setAdding(true)}>
-      <Plus size={14} /> {t('New flow')}
-    </button>
-  );
-  const pass = (f: FlowFilter, o: NdiOutput) => passes(f, o.enabled, dests.find((d) => d.id === `ndi:${o.id}`));
-  const statusOf = (o: NdiOutput) => {
+  const o = outs.find((x) => x.id === opened);
+  const fenetre = (o: NdiOutput) => {
     const live = view?.outputs.find((x) => x.id === o.id);
     // Le statut n'est juste que pour ce qui est enregistré (pas un brouillon renommé).
-    return live && live.name === o.name ? live.status : null;
+    const st = live && live.name === o.name ? live.status : null;
+    const b = badge(o, st);
+    const saved = !!snap.config.ndiOutputs?.some((y) => y.id === o.id);
+    const what = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
+    return (
+      <BandModal
+        name={o.name}
+        dest={`ndi:${o.id}`}
+        tone={b.tone}
+        state={b.text}
+        sw={<OutSwitch o={o} saved={saved} onDraft={(on) => editHw((x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o.id && (y.enabled = on)))} />}
+        media={<Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : t('Cut')} />}
+        onClose={() => setOpened(null)}
+        onDelete={async () => {
+          if (await deleteFlow(`d:ndi:${o.id}`)) setOpened(null);
+        }}
+        onSave={() => {
+          const v = form.current;
+          if (!v) return false;
+          editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? { ...y, name: v.name, groups: v.groups } : y))));
+        }}
+        valid={formValid}
+        below={
+          <>
+            {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
+            {st?.frames ? <FlowLine label={t('Sent / repeated / dropped')}>{`${st.frames} / ${st.repeats ?? 0} / ${(st.drops ?? 0) + (st.late ?? 0)}`}</FlowLine> : null}
+            <FluidityLine p={st?.fluidity} />
+            <EssenceTable heads={[t('NDI groups')]} rows={[{ key: 'n', name: 'NDI', what: what || undefined, cells: [{ tone: b.tone, text: o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group') }] }]} />
+            {o.enabled && st?.error && <p className="core-warn core-fm-err">{friendly(st.error)}</p>}
+          </>
+        }
+      >
+        <FeedBlock id={`ndi:${o.id}`} />
+        <OutFields key={o.id} value={o} onChange={(v, ok) => ((form.current = v), setFormValid(ok))} />
+      </BandModal>
+    );
   };
-  const saved = (o: NdiOutput) => !!snap.config.ndiOutputs?.some((y) => y.id === o.id);
-  const sw = (o: NdiOutput) => <OutSwitch o={o} saved={saved(o)} onDraft={(on) => editHw((x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o.id && (y.enabled = on)))} />;
-  const pic = (o: NdiOutput, st: OutStatus | null | undefined) => <Preview src={`/api/hardware/ndi/outputs/${enc(o.id)}/preview.jpg`} on={st?.state === 'live'} empty={st?.state === 'black' ? t('Black and silence') : o.enabled ? t('No picture') : t('Cut')} />;
-  const lane = (o: NdiOutput, st: OutStatus | null | undefined) => {
-    const meta = [st?.format, st?.audio ? tn(st.channels, '{n} audio channel', '{n} audio channels') : st ? t('no sound') : null].filter(Boolean).join(' · ');
-    return { meta, groups: o.groups ? t('Groups: {groups}', { groups: o.groups }) : t('Public group') };
-  };
-  const openOut = outs.find((o) => o.id === opened);
-  const rows = withGone(snap.config.ndiOutputs ?? [], outs, (o) => o.id);
-  const removeOut = async (id: string) => {
-    if (await deleteFlow(`d:ndi:${id}`)) setOpened(null);
-  };
-  const restoreOut = (id: string) =>
-    editHw((x) => {
-      const back = snap.config.ndiOutputs?.find((y) => y.id === id);
-      if (back && !x.ndiOutputs?.some((y) => y.id === id)) x.ndiOutputs = [...(x.ndiOutputs ?? []), back];
-    });
   return (
     <>
-      {bare ? null : only === 'sources' || only === 'destinations' ? (
-        <FlowHead kind="ndi" tab={only} counts={{ sources: ins.length, destinations: outs.length }}>
-          {only === 'destinations' && addOut}
-        </FlowHead>
-      ) : (
-        <PageHead title="NDI" sub={snap.ndi.version ? `NDI ${snap.ndi.version}` : undefined} />
-      )}
-      {!only && <SubTabs<'sources' | 'destinations'>
-        items={[
-          { id: 'sources', label: t('Sources · received') },
-          { id: 'destinations', label: t('Destinations · sent'), count: outs.length },
-        ]}
-        value={tab0}
-        onChange={setTab}
-      >
-        {tab === 'destinations' && addOut}
-      </SubTabs>}
-
-      {tab === 'sources' && <NdiSources taken={ins} />}
-
-      {tab === 'destinations' && (
-        <>
-          {!bare && view && !view.on && <p className="core-warn">{t('NDI is off in Features: nothing is sent.')}</p>}
-          {!bare && view?.on && view.sendError && outs.some((o) => o.enabled) && <p className="core-warn">{t('Nothing is sent in NDI: {why}', { why: friendly(view.sendError) })}</p>}
-          {!bare && view && !view.mxl && outs.length > 0 && <p className="core-warn">{t('MXL is not available: the NDI destinations need it.')}</p>}
-          {bare ? null : rows.length === 0 ? (
-            <NoFlow icon={Radio} />
-          ) : (
-            <>
-              <Bands>
-                {rows
-                  .filter((r) => pass(filter, r.x))
-                  .map(({ x: o, gone }) => {
-                    const st = statusOf(o);
-                    const b = badge(o, st);
-                    const l = lane(o, st);
-                    return (
-                      <Band
-                        key={o.id || o.name}
-                        dirty={changedIn(useHw.getState().edits, 'ndiOutputs', o.id)}
-                        fresh={freshIn(useHw.getState().edits, 'ndiOutputs', o.id)}
-                        gone={gone}
-                        onDelete={() => void removeOut(o.id)}
-                        onRestore={() => restoreOut(o.id)}
-                        pic={pic(o, st)}
-                        name={o.name}
-                        tone={b.tone}
-                        state={b.text}
-                        use={<DestUse id={`ndi:${o.id}`} sources={view?.sources ?? []} />}
-                        on={o.enabled}
-                        lanes={
-                          <>
-                            <Lane title={t('Video')} what={st?.format || undefined}>
-                              <LaneAddr tone={b.tone}>{l.groups}</LaneAddr>
-                            </Lane>
-                            {st?.audio && <Lane title={t('Audio')} what={t('{n} ch', { n: st.channels })} />}
-                          </>
-                        }
-                        sw={sw(o)}
-                        onOpen={() => setOpened(o.id)}
-                      />
-                    );
-                  })}
-              </Bands>
-              <BottomFilters out value={filter} onChange={setFilter} count={(f) => outs.filter((o) => pass(f, o)).length} />
-            </>
-          )}
-          {openOut &&
-            (() => {
-              const o = openOut;
-              const st = statusOf(o);
-              const b = badge(o, st);
-              const l = lane(o, st);
-              return (
-                <BandModal
-                  name={o.name}
-                  dest={`ndi:${o.id}`}
-                  tone={b.tone}
-                  state={b.text}
-                  sw={sw(o)}
-                  media={pic(o, st)}
-                  onClose={() => setOpened(null)}
-                  onDelete={() => void removeOut(o.id)}
-                  onSave={() => {
-                    const v = form.current;
-                    if (!v) return false;
-                    editHw((x) => void (x.ndiOutputs = (x.ndiOutputs ?? []).map((y) => (y.id === o.id ? { ...y, name: v.name, groups: v.groups } : y))));
-                  }}
-                  valid={formValid}
-                  below={
-                    <>
-                      {st?.connections != null && <FlowLine label={t('Receivers')}>{st.connections}</FlowLine>}
-                      {st?.frames ? <FlowLine label={t('Sent / repeated / dropped')}>{`${st.frames} / ${st.repeats ?? 0} / ${(st.drops ?? 0) + (st.late ?? 0)}`}</FlowLine> : null}
-                      <FluidityLine p={st?.fluidity} />
-                      <EssenceTable heads={[t('NDI groups')]} rows={[{ key: 'n', name: 'NDI', what: l.meta || undefined, cells: [{ tone: b.tone, text: l.groups }] }]} />
-                      {o.enabled && st?.error && <p className="core-warn core-fm-err">{friendly(st.error)}</p>}
-                    </>
-                  }
-                >
-                  <FeedBlock id={`ndi:${o.id}`} />
-                  <OutFields key={o.id} value={o} onChange={(v, ok) => ((form.current = v), setFormValid(ok))} />
-                </BandModal>
-              );
-            })()}
-        </>
-      )}
-
-      {adding && tab === 'destinations' && <NewNdiOutput taken={outs.map((o) => o.id)} onClose={() => setAdding(false)} />}
+      {o && fenetre(o)}
+      {adding && <NewNdiOutput taken={outs.map((x) => x.id)} onClose={() => setAdding(false)} />}
     </>
   );
 }

@@ -189,14 +189,13 @@ export function Addresses() {
       return ['Europe/Paris', 'UTC'];
     }
   }, []);
-  if (!info || !form) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
+  if (!info || !form) return <PageHero title={t('Server')} />;
   const set = (k: keyof Form, v: string) => d.set({ [k]: v });
   const mark = (k: string) => d.mark(k).changed;
   const cockpit = info.addresses.find((a) => !a.app && a.label === 'Cockpit')?.url;
   return (
     <>
       <PageHero
-        icon={<Globe size={26} />}
         title={t('Server')}
         actions={
           <>
@@ -370,7 +369,7 @@ export function Https() {
   type Form = { mode: Mode; port: string };
   const base = useMemo(() => (h ? { mode: h.mode, port: String(h.port) } : null), [h]);
   const d = usePending<Form>('server.https', '', base);
-  if (!h || !d.view) return <PageHero icon={<Globe size={26} />} title={t('Server')} />;
+  if (!h || !d.view) return <PageHero title={t('Server')} />;
   const { mode, port } = d.view;
   const setMode = (m: Mode) => d.set({ mode: m });
   const setPort = (p: string) => d.set({ port: p });
@@ -381,7 +380,6 @@ export function Https() {
   return (
     <>
       <PageHero
-        icon={<Globe size={26} />}
         title={t('Server')}
         actions={
           <>

@@ -62,7 +62,6 @@ export const FIELDS: Record<string, string> = {
   ndiOutputs: 'NDI destinations',
   ndiInputs: 'NDI sources',
   nmos: 'NMOS',
-  sap: 'SAP',
   inputs: 'Sources',
   outputs: 'Destinations',
   generators: 'Test patterns',

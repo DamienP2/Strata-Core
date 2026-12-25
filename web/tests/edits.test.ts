@@ -1,5 +1,5 @@
 // Les changements champ par champ des formulaires (src/edits.ts) : `npm test`.
-import { applyEdits, conflictsOf, dropConflicts, recordEdits, pruneEdits, diffPaths, putEntry, setValue } from '../src/edits.ts';
+import { applyEdits, conflictsOf, recordEdits, pruneEdits, diffPaths, putEntry, setValue } from '../src/edits.ts';
 import assert from 'node:assert';
 const server = { ptp: { domain: 127, logSync: -3 }, flows: [{ id: 'a', red: '1', enabled: true }, { id: 'b', red: '2' }], ntp: ['x'], cards: [{ id: 'c', connectors: [{ name: '', function: 'input' }, { name: '', function: 'output' }] }] };
 let view = structuredClone(server);
@@ -14,7 +14,6 @@ assert.equal(sent.ptp.domain, 5); assert.equal(sent.ptp.logSync, -2); assert.equ
 // Les deux changent le même champ : conflit.
 const other2 = structuredClone(server); other2.ptp.logSync = -4;
 assert.equal(conflictsOf(other2, e).length, 1);
-assert.equal(dropConflicts(other2, e).length, 2);
 // Revenir à la valeur du serveur : plus un changement.
 view = applyEdits(server, e); next = structuredClone(view); next.ptp.logSync = -3;
 e = recordEdits(server, e, view, next); assert.equal(e.length, 2);

@@ -5,7 +5,7 @@
 // filtré (sans filtre : le type se choisit d'abord). Chaque serveur a son essai de connexion et son essai de vitesse (écriture, lecture ;
 // le dernier gardé). Repris des serveurs de fichiers de Strata LiveCut.
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, Folder, FolderSearch, Gauge, HardDrive, Pencil, Plug, Plus, Server, ServerCog, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, Folder, FolderSearch, Gauge, HardDrive, Pencil, Plug, Plus, Server, Trash2, X } from 'lucide-react';
 import { Empty, Field, FieldGrid, Modal, Segmented, Switch, Tabs, confirmDialog, openContextMenu, formatDateTime, t, tc, tn, toast, locale } from '@strata/ui';
 import { useRememberedTab } from '../remember';
 import { useRevs } from '../resource';
@@ -124,7 +124,6 @@ export function StorageServersPage() {
   return (
     <>
       <PageHero
-        icon={<ServerCog size={26} />}
         title={t('File servers')}
         actions={
           <button

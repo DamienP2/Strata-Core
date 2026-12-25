@@ -5,7 +5,7 @@ import { Copy } from 'lucide-react';
 import { Modal, t } from '@strata/ui';
 import { copyText } from '../copy';
 
-export function NewFlowModal({ title, sub, icon, valid, action, busy, onClose, onCreate, children }: {
+export function NewFlowModal({ title, sub, icon, valid, action, onClose, onCreate, children }: {
   title: string;
   /** Le type (2110, NDI, SRT…). */
   sub: string;
@@ -13,7 +13,6 @@ export function NewFlowModal({ title, sub, icon, valid, action, busy, onClose, o
   valid: boolean;
   /** Le bouton (sinon « Créer »). */
   action?: string;
-  busy?: boolean;
   onClose: () => void;
   onCreate: () => void;
   children: ReactNode;
@@ -29,13 +28,13 @@ export function NewFlowModal({ title, sub, icon, valid, action, busy, onClose, o
         </span>
       }
       onClose={onClose}
-      onSubmit={() => valid && !busy && onCreate()}
+      onSubmit={() => valid && onCreate()}
       footer={
         <>
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
-          <button type="submit" className="st-btn primary" disabled={!valid || busy}>
+          <button type="submit" className="st-btn primary" disabled={!valid}>
             {action ?? t('Create')}
           </button>
         </>
@@ -62,10 +61,10 @@ export function Sep() {
 }
 
 /** Un nombre et son unité. */
-export function Num({ value, onChange, unit, max, placeholder }: { value: number; onChange: (v: number) => void; unit?: string; max: number; placeholder?: string }) {
+export function Num({ value, onChange, unit, max }: { value: number; onChange: (v: number) => void; unit?: string; max: number }) {
   return (
     <span className="fx-num">
-      <input className="st-mono" inputMode="numeric" value={value ? String(value) : ''} placeholder={placeholder} onChange={(e) => onChange(Math.min(max, Number(e.target.value.replace(/\D/g, '')) || 0))} />
+      <input className="st-mono" inputMode="numeric" value={value ? String(value) : ''} onChange={(e) => onChange(Math.min(max, Number(e.target.value.replace(/\D/g, '')) || 0))} />
       {unit && <span className="fx-unit">{unit}</span>}
     </span>
   );

@@ -702,11 +702,9 @@ function ptpByMtl(n: { mediaIo?: string | null; media1: string; media2: string; 
 }
 
 /** Le suivi en direct, l'état et les réglages du PTP (Flux › 2110 › Réglages ; dans la Synchro
- *  quand le 2110 est coupé). `st` : l'état lu par la page (sinon, lu ici). */
-export function PtpTiles({ st: given }: { st?: ClockStatus | null }) {
+ *  quand le 2110 est coupé). `st` : l'état lu par la page. */
+function PtpTiles({ st }: { st: ClockStatus | null }) {
   const hw = useHardware();
-  const polled = usePoll<ClockStatus>(given === undefined ? '/api/hardware/clock' : null, 2000);
-  const st = given === undefined ? polled : given;
   const hist = usePoll<{ samples: PtpSample[] }>('/api/hardware/ptp/history', 1000);
   if (!hw) return null;
   const [snap, draft] = hw;
@@ -837,7 +835,6 @@ export function ClockPage() {
   return (
     <>
       <PageHero
-        icon={<Clock size={26} />}
         title={t('Synchro')}
         actions={
           <button type="button" className="st-btn" disabled={busy} onClick={() => void read()}>

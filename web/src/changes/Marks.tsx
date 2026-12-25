@@ -6,8 +6,7 @@ import { same, type Edit } from '../edits';
 import { show } from './describe';
 
 /** « Modifié » si un objet a des changements en attente (rien s'il est supprimé : la ligne le dit). */
-export function RowTag({ edits, fresh }: { edits?: Edit[]; fresh?: boolean }) {
-  if (fresh) return <ChangeTag kind="new" />;
+export function RowTag({ edits }: { edits?: Edit[] }) {
   if (!edits?.length || edits.some((e) => e.path[e.path.length - 1] === '$delete')) return null;
   return <ChangeTag kind="changed" />;
 }
@@ -33,9 +32,9 @@ export function windowMarks<T extends object>(cur: T, base: T | undefined, put: 
 }
 
 /** Un réglage sans `Field` (un `NumberField` à libellé, un bloc) : le même repère autour. */
-export function Marked({ changed, children, className }: { changed?: FieldChange; children: ReactNode; className?: string }) {
+export function Marked({ changed, children }: { changed?: FieldChange; children: ReactNode }) {
   return (
-    <div className={['core-marked', className, changed && 'core-dirty'].filter(Boolean).join(' ')}>
+    <div className={changed ? 'core-marked core-dirty' : 'core-marked'}>
       {children}
       {changed && <Was {...changed} />}
     </div>

@@ -1,16 +1,14 @@
-// Ce que reprennent les bandeaux et les fenêtres des pages Flux (FlowBand.tsx, SourceWindow.tsx) :
+// Ce que reprennent les bandeaux et les fenêtres des flux (FlowBand.tsx, SourceWindow.tsx) :
 // une ligne d'information (`FlowLine`) et les plugins par leur icône (`Plugins`).
 import { useEffect, useState, type ReactNode } from 'react';
-import { t } from '@strata/ui';
 import { api } from '../api';
 import { appIcon, plainName } from '../icons';
 import { useRevs } from '../resource';
 
-/** Une ligne d'information : un intitulé discret, puis la valeur. `stack` : la valeur
- * sous l'intitulé (colonne étroite). */
-export function FlowLine({ label, children, stack }: { label: string; children: ReactNode; stack?: boolean }) {
+/** Une ligne d'information : un intitulé discret, puis la valeur. */
+export function FlowLine({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className={stack ? 'core-fline stack' : 'core-fline'}>
+    <div className="core-fline">
       <span>{label}</span>
       <span>{children}</span>
     </div>
@@ -52,11 +50,11 @@ function useAppsIcons() {
 }
 
 /** Des plugins par leur identifiant (et le nom donné, s'il y en a un) : leur icône et leur nom. */
-export function Plugins({ list, none }: { list: { id: string; name?: string | null }[]; none?: ReactNode }) {
+export function Plugins({ list }: { list: { id: string; name?: string | null }[] }) {
   const known = useAppsIcons();
   const seen = new Set<string>();
   const items = list.filter((x) => !seen.has(x.id || x.name || '') && seen.add(x.id || x.name || ''));
-  if (!items.length) return <span className="core-fc-none">{none ?? t('No plugin')}</span>;
+  if (!items.length) return <span className="core-fc-none">—</span>;
   return (
     <span className="core-fc-plugins">
       {items.map((x) => {

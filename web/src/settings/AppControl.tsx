@@ -148,19 +148,6 @@ function CopyBtn({ text }: { text: string | (() => Promise<string>) }) {
 
 const fullKey = (id: string) => api<{ key: string }>('GET', `/api/control/${id}/key`).then((r) => r.key);
 
-function BottomTabs({ items, value, onChange, label }: { items: { id: string; label: string; n?: number }[]; value: string; onChange: (v: string) => void; label: string }) {
-  return (
-    <nav className="st-ltabs bottom bar" aria-label={label}>
-      {items.map((x) => (
-        <button key={x.id} type="button" className={value === x.id ? 'on' : undefined} aria-pressed={value === x.id} onClick={() => onChange(x.id)}>
-          {x.label}
-          {x.n !== undefined && <small>{x.n}</small>}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
 function State({ dot, text }: { dot: '' | 'ok' | 'bad'; text: string }) {
   return <Status tone={dot || 'off'}>{text}</Status>;
 }
@@ -313,8 +300,8 @@ function deviceRows(view: ControlView): CtlRow[] {
   return out;
 }
 
-export function ControlTab({ app, view, apply, reload, embedded }: { app: AppInfo; view: ControlView; apply: Apply; reload: () => Promise<unknown>; embedded?: boolean }) {
-  const [kind, setKind] = useState('all');
+/** Ses périphériques et les ports qu'il écoute. */
+function ControlTab({ app, view, apply, reload }: { app: AppInfo; view: ControlView; apply: Apply; reload: () => Promise<unknown> }) {
   const [proto, setProto] = useState<string | null>(null);
   const [assign, setAssign] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -326,7 +313,6 @@ export function ControlTab({ app, view, apply, reload, embedded }: { app: AppInf
     }),
   ];
   const kinds = KINDS.filter((k) => (k.kind === 'net' ? rows.some((r) => r.kind === 'net') : (view.control?.devices ?? []).includes(k.kind)));
-  const shown = rows.filter((r) => kind === 'all' || r.kind === kind);
   const setDevice = (r: CtlRow, on: boolean) =>
     apply((c) => {
       const d = c.devices.find((x) => x.id === r.key);
@@ -372,12 +358,12 @@ export function ControlTab({ app, view, apply, reload, embedded }: { app: AppInf
           </thead>
           <tbody>
             {kinds
-              .filter((k) => shown.some((r) => r.kind === k.kind))
+              .filter((k) => rows.some((r) => r.kind === k.kind))
               .map((k) => [
                 <tr key={`g-${k.kind}`} className="grp">
                   <td colSpan={5}>{k.label()}</td>
                 </tr>,
-                ...shown
+                ...rows
                   .filter((r) => r.kind === k.kind)
                   .map((r) => (
                     <tr key={r.key} className={r.on ? undefined : 'off'}>
@@ -411,12 +397,6 @@ export function ControlTab({ app, view, apply, reload, embedded }: { app: AppInf
           </tbody>
         </Table>
       </div>
-      {!embedded && <BottomTabs
-        label={t('Control')}
-        value={kind}
-        onChange={setKind}
-        items={[{ id: 'all', label: tc('ctl', 'All'), n: rows.length }, ...kinds.map((k) => ({ id: k.kind, label: k.label(), n: rows.filter((r) => r.kind === k.kind).length }))]}
-      />}
       {proto && <ProtoModal app={app} view={view} p={proto} apply={apply} onClose={() => setProto(null)} />}
       {dev && <AssignModal view={view} row={dev} apply={apply} onClose={() => setAssign(null)} />}
     </>
@@ -431,10 +411,10 @@ export function ControlPage({ app, view, apply, reload, control, api: apiOn }: {
       {control && (
         <>
           <h3 className="ctl-h">{t('Ports')}</h3>
-          <ControlTab app={app} view={view} apply={apply} reload={reload} embedded />
+          <ControlTab app={app} view={view} apply={apply} reload={reload} />
         </>
       )}
-      {apiOn && <ApiTab app={app} view={view} apply={apply} reload={reload} stacked skip={control ? ['osc', 'tcp'] : []} />}
+      {apiOn && <ApiTab app={app} view={view} apply={apply} reload={reload} skip={control ? ['osc', 'tcp'] : []} />}
     </>
   );
 }
@@ -534,17 +514,15 @@ function fill(s: string, params: ParamDecl[] = []) {
   return s.replace(/\{([a-z0-9_]+)\}/g, (all, n) => params.find((p) => p.id === n)?.example ?? all);
 }
 
-export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
+/** Son API, tout l'un sous l'autre : la connexion, les commandes, les retours d'état. */
+function ApiTab({ app, view, apply, reload, skip }: {
   app: AppInfo;
   view: ControlView;
   apply: Apply;
   reload: () => Promise<unknown>;
-  /** Tout l'un sous l'autre (connexion, commandes, retours), sans onglets du bas. */
-  stacked?: boolean;
   /** Les protocoles déjà montrés au-dessus (les ports). */
-  skip?: string[];
+  skip: string[];
 }) {
-  const [tab, setTab] = useState<'conn' | 'cmd' | 'vars'>('conn');
   const [proto, setProto] = useState<string | null>(null);
   const [cmd, setCmd] = useState<CommandDecl | null>(null);
   const a = view.api ?? {};
@@ -650,7 +628,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
     );
   }
   let cmds: ReactNode = null;
-  if (!stacked || commands.length) {
+  if (commands.length) {
     const groups = [...new Set(commands.map((c) => c.group))];
     const cols = (['http', 'osc', 'tcp'] as const).filter((k) => commands.some((c) => c[k]));
     const head = (k: (typeof cols)[number]) =>
@@ -702,7 +680,7 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
     );
   }
   let varsT: ReactNode = null;
-  if (!stacked || vars.length) {
+  if (vars.length) {
     varsT = (
       <div className="acc-wrap ctl-fill">
         <Table className="acc-tbl ctl-tbl">
@@ -738,34 +716,14 @@ export function ApiTab({ app, view, apply, reload, stacked, skip = [] }: {
       </div>
     );
   }
-  if (stacked) {
-    return (
-      <>
-        <h3 className="ctl-h">API</h3>
-        {conn}
-        {cmds && <h3 className="ctl-h">{t('Commands')}</h3>}
-        {cmds}
-        {varsT && <h3 className="ctl-h">{t('State feedback')}</h3>}
-        {varsT}
-        {proto && <ProtoModal app={app} view={view} p={proto} apply={apply} onClose={() => setProto(null)} />}
-        {cmd && <CommandModal view={view} c={cmd} base={base} onClose={() => setCmd(null)} />}
-      </>
-    );
-  }
-  const body = tab === 'conn' ? conn : tab === 'cmd' ? cmds : varsT;
   return (
     <>
-      {body}
-      <BottomTabs
-        label="API"
-        value={tab}
-        onChange={(v) => setTab(v as typeof tab)}
-        items={[
-          { id: 'conn', label: t('Connection') },
-          { id: 'cmd', label: t('Commands'), n: commands.length },
-          { id: 'vars', label: t('State feedback'), n: vars.length },
-        ]}
-      />
+      <h3 className="ctl-h">API</h3>
+      {conn}
+      {cmds && <h3 className="ctl-h">{t('Commands')}</h3>}
+      {cmds}
+      {varsT && <h3 className="ctl-h">{t('State feedback')}</h3>}
+      {varsT}
       {proto && <ProtoModal app={app} view={view} p={proto} apply={apply} onClose={() => setProto(null)} />}
       {cmd && <CommandModal view={view} c={cmd} base={base} onClose={() => setCmd(null)} />}
     </>

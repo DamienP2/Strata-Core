@@ -1,24 +1,20 @@
 // Exploitation › Mires : les mires (image, son, timecode) faites par le Core,
-// des sources comme les autres (une sortie peut en prendre une). En bandeaux comme les autres pages de Flux : un clic
-// ouvre sa fenêtre (SourceWindow), qui la règle directement, l'aperçu en direct suivant les réglages.
+// des sources comme les autres (une sortie peut en prendre une). Leur fenêtre (SourceWindow), demandée
+// par la liste, les règle directement, l'aperçu en direct suivant les réglages.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Plus, Rainbow, Trash2, TvMinimal } from 'lucide-react';
+import { ImagePlus, Plus, Trash2, TvMinimal } from 'lucide-react';
 import { Dropdown, Field, FieldGrid, Modal, Segmented, Switch, t, tn, toast } from '@strata/ui';
-import { FlowHead, NoFlow } from './FlowHead';
 import { useAsked } from './flowAsk';
 import { api } from '../api';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
-import { freshIds, touchedIds, usePending } from '../changes/store';
+import { usePending } from '../changes/store';
 import { Marked, windowMarks } from '../changes/Marks';
-import { Preview, StreamImg } from './hardware/Inputs';
+import { StreamImg } from './hardware/Inputs';
 import { usePageVisible } from '../poll';
-import { Plugins } from './FlowCard';
-import { Band, Bands, Lane, withGone } from './FlowBand';
 import { deleteFlow } from './deleteFlow';
-import { refreshSources, useSource } from './SourceIdentity';
-import { SourceName, SourceWindow } from './SourceWindow';
-
+import { refreshSources } from './SourceIdentity';
+import { SourceWindow } from './SourceWindow';
 
 export interface Generator {
   id: string;
@@ -81,10 +77,8 @@ interface GenStatus {
 
 interface View {
   generators: (Generator & { status?: GenStatus | null; source?: string | null })[];
-  mxl: boolean;
 }
 
-const enc = encodeURIComponent;
 const PATTERNS: [string, string][] = [
   ['bars75', 'Bars 75 %'],
   ['bars100', 'Bars 100 %'],
@@ -112,9 +106,6 @@ const ms = (n: number) => (n >= 1000 && n % 1000 === 0 ? `${n / 1000} s` : `${n}
 const SPEED = 0.25;
 const FORMATS = ['1080i50', '1080p25', '1080p50', '720p50', '1080i59.94', '1080p29.97', '1080p59.94', '720p59.94', '1080p23.98', '1080p24', '2160p23.98', '2160p24', '2160p25', '2160p29.97', '2160p50', '2160p59.94', '576i50'];
 
-const patternName = (p: string) => t(PATTERNS.find(([k]) => k === p)?.[1] ?? p);
-const toneName = (p: string) => t(TONES.find(([k]) => k === p)?.[1] ?? p);
-
 /** Un identifiant d'après le nom : « Mire régie » → « mire-regie ». */
 function slug(name: string, taken: string[]): string {
   const base =
@@ -130,14 +121,14 @@ function slug(name: string, taken: string[]): string {
   return id;
 }
 
-/** Mires. */
-export function PatternsPage({ bare }: { bare?: boolean } = {}) {
+/** Les fenêtres des mires, demandées par la liste. */
+export function PatternsPage() {
   // La mire ouverte, par son id (la liste est relue toutes les 2 s), et la nouvelle.
   const [opened, setOpened] = useState<string | null>(null);
   const [editing, setEditing] = useState<Generator | null>(null);
-  // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état) ; sans liste ni
-  // fenêtre, rien à lire.
-  const res = useResource<View>(bare && !opened && !editing ? null : '/api/patterns', 'patterns', { ms: 2000 });
+  // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état) ; aucune
+  // fenêtre ouverte : rien à lire.
+  const res = useResource<View>(!opened && !editing ? null : '/api/patterns', 'patterns', { ms: 2000 });
   // Les réglages des mires attendent l'enregistrement (en haut) ; leur état suit le serveur.
   const server = useMemo(() => (res.data ? { generators: res.data.generators.map(({ status: _s, source: _f, ...g }: Generator & { status?: unknown; source?: unknown }) => g as Generator) } : null), [res.data]);
   const d = usePending<{ generators: Generator[] }>('patterns', '', server);
@@ -146,9 +137,6 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
     if (!v || !d.view || d.view === server) return v;
     return { ...v, generators: d.view.generators.map((g) => ({ ...v.generators.find((x) => x.id === g.id), ...g })) };
   }, [res.data, d.view, server]);
-  const changedIds = touchedIds(d.edits);
-  const newIds = freshIds(d.edits);
-  const saving = false;
   // Les interrupteurs en cours d'envoi : montrés tout de suite dans leur nouvel état.
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const toggle = async (id: string, on: boolean) => {
@@ -172,18 +160,11 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
     return true;
   };
   const gens = data?.generators ?? [];
-  // Les mires supprimées en attente restent, barrées (Rétablir les remet comme sur le serveur).
-  const rows = withGone(res.data?.generators ?? [], gens, (g) => g.id);
   const remove = async (id: string) => {
     const ok = await deleteFlow(`s:pattern/${id}`);
     if (ok) setOpened(null);
     return ok;
   };
-  const restore = (id: string) =>
-    d.edit((x) => {
-      const back = server?.generators.find((g) => g.id === id);
-      if (back && !x.generators.some((g) => g.id === id)) x.generators.push(structuredClone(back));
-    });
   const open = gens.find((x) => x.id === opened);
   const fresh: Generator = { id: '', name: '', enabled: true, format: '', pattern: 'bars75', color: '#336699', ground: 'smpte', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
   // Mires : une mire à ouvrir, ou une nouvelle, demandée par la liste.
@@ -191,23 +172,6 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
 
   return (
     <>
-      {!bare && (
-        <FlowHead kind="mire">
-          <button type="button" className="st-btn primary" onClick={() => setEditing({ ...fresh, name: '' })}>
-            <Plus size={14} /> {t('New test pattern')}
-          </button>
-        </FlowHead>
-      )}
-      {!bare && data && !data.mxl && <p className="core-warn">{t('Test patterns are unavailable on this server.')}</p>}
-      {bare ? null : rows.length === 0 ? (
-        <NoFlow icon={Rainbow} />
-      ) : (
-        <Bands>
-          {rows.map(({ x: g, gone }) => (
-            <PatternBand key={g.id} g={g} dirty={changedIds.has(g.id)} fresh={newIds.has(g.id)} gone={gone} on={pending[g.id] ?? g.enabled} busy={g.id in pending} onToggle={(on) => void toggle(g.id, on)} onOpen={() => setOpened(g.id)} onDelete={() => remove(g.id)} onRestore={() => restore(g.id)} />
-          ))}
-        </Bands>
-      )}
       {open && !editing && (
         <PatternWindow
           key={open.id}
@@ -224,21 +188,11 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
       {editing && data && (
         <Editor
           value={editing}
-          busy={saving}
           onClose={() => setEditing(null)}
           onSave={async (v) => {
-            const ok = await save((cur) => {
-              const list = [...cur];
-              const item = { ...v, id: v.id || slug(v.name, cur.map((x) => x.id)) };
-              const k = editing.id ? list.findIndex((x) => x.id === editing.id) : -1;
-              if (k < 0) list.push(item);
-              else list[k] = item;
-              return list;
-            });
-            if (ok) {
-              setEditing(null);
-              setOpened(null);
-            }
+            await save((cur) => [...cur, { ...v, id: slug(v.name, cur.map((x) => x.id)) }]);
+            setEditing(null);
+            setOpened(null);
           }}
         />
       )}
@@ -248,7 +202,7 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
 
 type Gen = Generator & { status?: GenStatus | null };
 
-/** Ce qu'une mire montre : son état, son aperçu, ce qu'elle fait (image, son). */
+/** L'état d'une mire. */
 function genView(g: Gen, on: boolean) {
   const st = g.status;
   const state: { tone?: 'ok' | 'warn' | 'bad'; text: string } = !on
@@ -258,40 +212,7 @@ function genView(g: Gen, on: boolean) {
       : st?.state === 'error'
         ? { tone: 'bad', text: t('Error') }
         : { text: t('Starting…') };
-  const pic = <Preview src={`/api/sources/preview.jpg?source=${enc(`pattern/${g.id}`)}`} on={st?.state === 'running'} empty={on ? t('No picture') : t('Cut')} />;
-  const video = [patternName(g.pattern), g.ident ? `« ${g.ident} »` : null].filter(Boolean).join(' · ');
-  const audio = [tn(g.channels, '{n} audio channel', '{n} audio channels'), g.tone === 'silence' ? t('Silence') : `${toneName(g.tone)} · ${g.level} dBFS`].join(' · ');
-  return { st, state, pic, video, audio, error: on && st?.error ? friendly(st.error) : null };
-}
-
-function PatternBand({ g, dirty, fresh, gone, on, busy, onToggle, onOpen, onDelete, onRestore }: { g: Gen; dirty?: boolean; fresh?: boolean; gone: boolean; on: boolean; busy: boolean; onToggle: (on: boolean) => void; onOpen: () => void; onDelete: () => Promise<unknown> | void; onRestore: () => void }) {
-  const v = genView(g, on);
-  const s = useSource(`pattern/${g.id}`);
-  return (
-    <Band
-      pic={v.pic}
-      src={`pattern/${g.id}`}
-      name={<SourceName k={`pattern/${g.id}`} name={g.name} />}
-      from={v.st?.format || g.format || undefined}
-      tone={v.state.tone}
-      state={v.state.text}
-      use={<Plugins list={(s?.usedBy ?? []).map((id) => ({ id }))} none="—" />}
-      dirty={dirty}
-      fresh={fresh}
-      gone={gone}
-      onDelete={onDelete}
-      onRestore={onRestore}
-      on={on}
-      lanes={
-        <>
-          <Lane title={t('Video')} what={v.video} />
-          <Lane title={t('Audio')} what={v.audio} />
-        </>
-      }
-      sw={<Switch checked={on} disabled={busy} onChange={onToggle} />}
-      onOpen={onOpen}
-    />
-  );
+  return { st, state, error: on && st?.error ? friendly(st.error) : null };
 }
 
 /** La fenêtre d'une mire : l'aperçu suit ses réglages à mesure qu'on les change (comme il partira). */
@@ -391,18 +312,17 @@ function PatternWindow({ g, base, on, busy, onToggle, onClose, onSave, onDelete 
   );
 }
 
-function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: boolean; onClose: () => void; onSave: (v: Generator) => void }) {
+/** Une nouvelle mire. */
+function Editor({ value, onClose, onSave }: { value: Generator; onClose: () => void; onSave: (v: Generator) => void }) {
   const [v, setV] = useState<Generator>(() => ({ ...value, overlays: overlaysOf(value) }));
   const set = <K extends keyof Generator>(k: K, x: Generator[K]) => setV((cur) => ({ ...cur, [k]: x }));
   const [sel, setSel] = useState<number | null>(null);
   const overlays = v.overlays ?? [];
   const setOverlays = (o: Overlay[]) => setV((cur) => ({ ...cur, overlays: o }));
-  const forcedFormat: string | null = null;
-  const forcedChannels: number | null = null;
   const valid = v.name.trim().length > 0;
   return (
     <Modal
-      title={value.name ? t('Edit {name}', { name: value.name }) : t('New test pattern')}
+      title={t('New test pattern')}
       icon={<TvMinimal size={16} />}
       wide
       onClose={onClose}
@@ -412,8 +332,8 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
           <button type="button" className="st-btn" onClick={onClose}>
             {t('Cancel')}
           </button>
-          <button type="submit" className="st-btn primary" disabled={busy || !valid}>
-            {value.name ? t('Save') : t('Create')}
+          <button type="submit" className="st-btn primary" disabled={!valid}>
+            {t('Create')}
           </button>
         </>
       }
@@ -424,12 +344,8 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
         <Field label={t('Name')}>
           <input value={v.name} placeholder={t('Control room test pattern')} onChange={(e) => set('name', e.target.value)} />
         </Field>
-        <Field label={t('Format')} hint={forcedFormat ? t('Set by the ST 2110 flow.') : undefined} group>
-          {forcedFormat ? (
-            <input value={forcedFormat} disabled />
-          ) : (
-            <Dropdown value={v.format} options={[{ value: '', label: t('The server\'s format') }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
-          )}
+        <Field label={t('Format')} group>
+          <Dropdown value={v.format} options={[{ value: '', label: t('The server\'s format') }, ...FORMATS.map((f) => ({ value: f, label: f }))]} onChange={(x) => set('format', x)} />
         </Field>
       </FieldGrid>
       <Field label={t('Picture')} group>
@@ -470,12 +386,8 @@ function Editor({ value, busy, onClose, onSave }: { value: Generator; busy: bool
             onChange={(x) => set('level', Number(x))}
           />
         </Field>
-        <Field label={t('Channels')} hint={forcedChannels ? t('Set by the ST 2110 audio flows.') : undefined} group>
-          {forcedChannels ? (
-            <input value={forcedChannels} disabled />
-          ) : (
-            <Dropdown value={String(v.channels)} options={[2, 4, 8, 16].map((n) => ({ value: String(n), label: String(n) }))} onChange={(x) => set('channels', Number(x))} />
-          )}
+        <Field label={t('Channels')} group>
+          <Dropdown value={String(v.channels)} options={[2, 4, 8, 16].map((n) => ({ value: String(n), label: String(n) }))} onChange={(x) => set('channels', Number(x))} />
         </Field>
       </FieldGrid>
       {v.pattern !== 'syncdial' && (

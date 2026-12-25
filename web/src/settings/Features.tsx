@@ -3,7 +3,7 @@
 // réglages et ne tourne plus ; une bibliothèque ou une licence qui manque est dite, sans bloquer.
 import { Fragment, useRef } from 'react';
 import { create } from 'zustand';
-import { FileKey, Radio, ToggleRight, Trash2, Upload, Waves } from 'lucide-react';
+import { FileKey, Radio, Trash2, Upload, Waves } from 'lucide-react';
 import { Switch, confirmDialog, formatBytes, t, toast } from '@strata/ui';
 import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
@@ -56,7 +56,7 @@ const GROUPS = [
 export function FeaturesPage() {
   const list = useFeatures((s) => s.list);
   const busy = useFeatures((s) => s.busy);
-  const hero = <PageHero icon={<ToggleRight size={26} />} title={t('Features')} />;
+  const hero = <PageHero title={t('Features')} />;
   // Pas encore lue (le serveur redémarre) : redemandée.
   useRepeat(!list && 'features', 3000, () => loadFeatures());
   if (!list) return hero;

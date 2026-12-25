@@ -2,7 +2,7 @@
 // par les plugins (leurs champs « profil ») ; « Utilisé par » dit lesquels.
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Copy, FileCog, Plus, Trash2 } from 'lucide-react';
+import { Copy, Plus, Trash2 } from 'lucide-react';
 import { Dropdown, Empty, Field, Segmented, t, toast, formatNumber } from '@strata/ui';
 import { RowTag } from '../changes/Marks';
 import { api } from '../api';
@@ -153,7 +153,6 @@ export function ProfilesPage({ tab }: { tab: string }) {
   return (
     <>
       <PageHero
-        icon={<FileCog size={26} />}
         title={t('Encoding profiles')}
         actions={
           <button type="button" className="st-btn primary" disabled={busy || !all} onClick={() => void create(NEW[kind], t('New profile'))}>

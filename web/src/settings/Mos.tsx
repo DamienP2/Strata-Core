@@ -239,7 +239,7 @@ export function MosPage() {
   const server = useMemo<MosDoc | null>(() => (st ? { settings: st.settings, apps: Object.fromEntries(st.apps.map((a) => [a.id, { mode: a.mode, settings: a.settings }])) } : null), [st]);
   const d = usePending<MosDoc>('mos', '', server);
 
-  if (!st || !server) return <PageHero icon={<Newspaper size={26} />} title="MOS" />;
+  if (!st || !server) return <PageHero title="MOS" />;
   const view = d.view ?? server;
   const cur = view.settings;
   const mark = (...k: string[]) => d.mark(k).changed;
@@ -264,7 +264,6 @@ export function MosPage() {
   return (
     <>
       <PageHero
-        icon={<Newspaper size={26} />}
         title="MOS"
       />
       <Bento className="core-mos">

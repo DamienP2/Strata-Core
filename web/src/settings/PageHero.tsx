@@ -17,14 +17,8 @@ export interface HeroTab {
 /** Les onglets d'une entrée du menu, donnés à la page qu'elle affiche. */
 export const HeroTabs = createContext<{ tabs: HeroTab[]; value: string; onTab: (id: string) => void; label?: string; title?: string } | null>(null);
 
-export function PageHero({ title, crumb, side, sub, actions, narrow, figs, tabs, value, onTab, tabsLabel }: {
-  /** Gardés pour les appels existants : l'en-tête n'a plus d'icône. */
-  icon?: ReactNode;
-  app?: boolean;
-  off?: boolean;
+export function PageHero({ title, side, sub, actions, narrow, figs, tabs, value, onTab, tabsLabel }: {
   title: ReactNode;
-  /** La section du menu, avant le titre. */
-  crumb?: ReactNode;
   /** Juste à droite du titre (l'activation d'un plugin, un état). */
   side?: ReactNode;
   /** Un fait court (une version), gris, avant les actions. */
@@ -48,7 +42,7 @@ export function PageHero({ title, crumb, side, sub, actions, narrow, figs, tabs,
     if (group.title) title = group.title;
   }
   return (
-    <PageHead title={title} crumb={crumb} side={side} sub={sub} figs={figs} tabs={tabs} value={value} onTab={onTab} tabsLabel={tabsLabel} narrow={narrow}>
+    <PageHead title={title} side={side} sub={sub} figs={figs} tabs={tabs} value={value} onTab={onTab} tabsLabel={tabsLabel} narrow={narrow}>
       {actions}
     </PageHead>
   );

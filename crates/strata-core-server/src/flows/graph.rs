@@ -19,7 +19,8 @@
 //! L'état d'un nœud et d'un lien : `active` (une destination non reliée : du noir), `standby` (la
 //! destination attend son plugin, ou est un connecteur SDI à l'écoute), `warming` (elle démarre, ou
 //! la sortie garde son ancienne source jusqu'à la première image de la nouvelle), `fault`, `off`
-//! (coupée) ; avec `cause`, une cause courte.
+//! (coupée) ; avec `cause`, une cause courte. `format` : ce qui est reçu ou envoyé en ce moment
+//! (« 1080i50 »), sinon rien.
 //!
 //! Un plugin qui ne déclare ni entrées ni sorties et n'écrit aucun flux (Probe, qui lit les sources
 //! directement) n'a rien à relier : il n'est pas dans le graphe, ses lectures non plus.
@@ -108,6 +109,8 @@ pub struct DestRun {
     pub error: Option<String>,
     /// La nouvelle source attendue (préchauffe).
     pub pending: Option<String>,
+    /// Ce qu'elle envoie (« 1080i50 »).
+    pub format: Option<String>,
 }
 
 /// L'état d'une destination. `black` : non reliée, elle envoie du noir. Coupée d'abord (son
@@ -273,6 +276,8 @@ pub struct World {
     pub rule: super::Decisions,
     /// Par clé : ce que dit sa réception.
     pub runs: HashMap<String, &'static str>,
+    /// Par clé : le format reçu (« 1080i50 »).
+    pub formats: HashMap<String, String>,
     pub previews: HashMap<String, String>,
     pub dests: Vec<Dest>,
     pub dest_runs: HashMap<String, DestRun>,
@@ -316,6 +321,7 @@ pub fn build(w: &World) -> Value {
         nodes.push(json!({
             "id": port, "type": "source", "key": src.key, "kind": source_kind(src), "label": src.label, "name": src.name,
             "logo": src.logo, "state": st, "cause": cause, "enabled": switch_of(src),
+            "format": w.formats.get(&src.key).filter(|_| st == St::Active),
             "nmos": w.nmos.contains(&src.key), "preview": w.previews.get(&src.key), "feed": feed_of(src), "audioOnly": src.video.is_none(),
         }));
     }
@@ -381,7 +387,7 @@ pub fn build(w: &World) -> Value {
         nodes.push(json!({
             "id": port, "type": "destination", "dest": d.id, "kind": dest_kind(d), "label": d.name, "state": st, "cause": cause,
             "enabled": d.enabled, "held": !d.plugin.is_empty(), "audioOnly": d.audio_only,
-            "nmos": w.nmos.contains(&d.id),
+            "nmos": w.nmos.contains(&d.id), "format": run.format.filter(|_| st == St::Active),
         }));
         let from = from_of_dest(d, &w.dests, &w.sources, &w.plugins);
         let hidden = |x: &str| w.ndi_off && x.starts_with(crate::hardware::ndi_in::KEY);
@@ -491,8 +497,11 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
     let mtl_problem = (s.st2110.wanted() && !s.st2110.active()).then(|| s.st2110.problem()).flatten();
     let mut w = World { plugins: plugins_of(s, services), mtl_problem: mtl_problem.clone(), ndi_off: !s.features.on(crate::features::NDI), ..World::default() };
     for src in &sources {
-        let run = crate::manage::run_state(s, src).0;
+        let (run, format) = crate::manage::run_state(s, src);
         w.runs.insert(src.key.clone(), run);
+        if let Some(f) = format {
+            w.formats.insert(src.key.clone(), f);
+        }
         if let Some(p) = preview_for(src, rule.get(&src.key), run) {
             w.previews.insert(src.key.clone(), p);
         }
@@ -507,6 +516,7 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
             "stream" => {
                 if let Some(st) = s.streams.output_status(&d.id) {
                     run.live = st.live;
+                    run.format = st.format;
                     run.error = st.error.filter(|_| st.state == crate::streams::engine::State::Error);
                 }
             }
@@ -516,6 +526,7 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
                     run.live = st.state == crate::hardware::ndi_out::State::Live;
                     run.error = st.error.filter(|_| st.state == crate::hardware::ndi_out::State::Error);
                     run.pending = st.pending;
+                    run.format = st.format;
                 }
             }
             "sdi" => {
@@ -525,6 +536,7 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
                     run.live = st.state == crate::hardware::playout::OutState::Playing;
                     run.error = st.error.filter(|_| st.state == crate::hardware::playout::OutState::Error);
                     run.pending = st.pending;
+                    run.format = st.format;
                 }
             }
             _ => {
@@ -537,6 +549,7 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
                     run.live = st.state == IoState::Running;
                     run.error = st.error.filter(|_| st.state == IoState::Error);
                     run.pending = st.pending;
+                    run.format = st.format;
                 }
                 let g = d.id.trim_start_matches("2110:");
                 if hw.flows.iter().any(|f| f.direction == crate::hardware::Direction::Output && f.group_key() == g && f.set_by == "nmos") {
@@ -871,6 +884,18 @@ mod tests {
 
     fn find<'a>(v: &'a Value, list: &str, f: impl Fn(&Value) -> bool) -> &'a Value {
         v[list].as_array().unwrap().iter().find(|x| f(x)).unwrap_or_else(|| panic!("not in {list}"))
+    }
+
+    #[test]
+    fn the_format_shows_only_while_a_flow_runs() {
+        let mut w = world();
+        w.formats.insert("2110in/cam1".into(), "1080i50".into());
+        w.dest_runs.insert("2110:pgm".into(), DestRun { sending: true, live: true, format: Some("1080i50".into()), ..Default::default() });
+        let of = |w: &World, id: &str| find(&build(w), "nodes", |n| n["id"] == id)["format"].clone();
+        assert_eq!((of(&w, "s:2110in/cam1"), of(&w, "d:2110:pgm")), (json!("1080i50"), json!("1080i50")));
+        w.rule.map.insert("2110in/cam1".into(), Decision::Off("coupée"));
+        w.dests.iter_mut().find(|d| d.id == "2110:pgm").unwrap().enabled = false;
+        assert_eq!((of(&w, "s:2110in/cam1"), of(&w, "d:2110:pgm")), (Value::Null, Value::Null));
     }
 
     #[test]

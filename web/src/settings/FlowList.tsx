@@ -2,7 +2,7 @@
 // (2110, SDI, NDI, IP), ceux créés mais pas encore enregistrés compris (« Nouveau »), filtrée par type (onglets du bas). Chaque ligne a un seul état, celui du graphe du Routage
 // (`GET /api/flows/graph`), en point collé au nom, sa cause en infobulle ; son type ; ce qu'elle alimente (une entrée) ou sa source (une
 // sortie), en lecture : un lien vers le Routage, seul endroit où l'on relie ; son interrupteur. Un clic ouvre la fenêtre
-// du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
+// du flux : celle de son type, demandée par flowAsk.ts.
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AudioLines, AudioWaveform, ChevronDown, Layers, LogIn, LogOut, Plus, Settings2, Trash2, Waypoints } from 'lucide-react';
 import { ChangeTag, Empty, Switch, Table, TableActions, Tabs, openContextMenu, t, tc, toast } from '@strata/ui';
@@ -20,7 +20,7 @@ import { useHardware } from './hardware/common';
 import { switchHw } from './hardware/store';
 import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
-import { FlowDot, stateWord, useGraphFrom } from './flowState';
+import { FlowPill, stateWord, useGraphFrom } from './flowState';
 import { draftsOf, flowAt } from '../changes/flows';
 import { usePendingStore } from '../changes/store';
 import { deleteFlow } from './deleteFlow';
@@ -83,9 +83,9 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
   });
   const kindOf = (n: SourceNode | DestNode) => filterOfKind(n.kind);
   const shown = rows.filter((n) => filter === 'all' || kindOf(n) === filter);
-  // La page du type montée sans sa liste : celle du filtre, ou celle du dernier flux ouvert.
+  // Les fenêtres montées : celles du type filtré, ou du dernier flux ouvert.
   const [win, setWin] = useState<FlowFilterId | null>(null);
-  const bare = filter !== 'all' ? filter : win;
+  const shownWin = filter !== 'all' ? filter : win;
   useEffect(() => {
     remember(`list.${side}`, asked);
   }, [side, asked]);
@@ -140,7 +140,6 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
   return (
     <>
       <PageHero
-        icon={<Icon size={26} />}
         title={title}
         actions={
           <>
@@ -172,7 +171,9 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
               <tr>
                 <th className="core-fl-pic" />
                 <th>{t('Name')}</th>
+                <th className="core-fl-wide">{t('State')}</th>
                 {!single && <th className="core-fl-wide">{t('Type')}</th>}
+                <th className="core-fl-wide">{t('Format')}</th>
                 <th className="core-fl-wide">{side === 'out' ? t('Source') : t('Destinations')}</th>
                 <th />
               </tr>
@@ -189,6 +190,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                     <TypeIcon size={14} /> {FILTER_LABEL(f)}
                   </span>
                 );
+                const pill = <FlowPill s={n.state} cause={n.cause} />;
                 const link =
                   n.type === 'source' ? (
                     <Users port={n.id} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
@@ -203,18 +205,21 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                     <td className="core-fl-main">
                       <div className="core-fl-name">
                         <span className="core-fl-title">
-                          <FlowDot s={n.state} cause={n.cause} />
                           <b>{n.label}</b>
                           {fresh && <ChangeTag kind="new" />}
                         </span>
                         {n.type === 'source' && n.name && n.name !== n.label && <small>{n.name}</small>}
                       </div>
                       <div className="core-fl-narrow">
-                        {type}
+                        <span className="core-fl-line">
+                          {pill} {type} {n.format}
+                        </span>
                         <div onClick={(e) => e.stopPropagation()}>{link}</div>
                       </div>
                     </td>
+                    <td className="core-fl-wide">{pill}</td>
                     {!single && <td className="core-fl-wide">{type}</td>}
+                    <td className="core-fl-wide core-fl-format">{n.format || '—'}</td>
                     <td className="core-fl-wide" onClick={(e) => e.stopPropagation()}>
                       {link}
                     </td>
@@ -250,9 +255,9 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
           onChange={(v) => navigate(listPath(side, v))}
         />
       )}
-      {bare && (
+      {shownWin && (
         <Suspense fallback={null}>
-          <Bare filter={bare} side={way} />
+          <Windows filter={shownWin} side={way} />
         </Suspense>
       )}
     </>
@@ -275,13 +280,13 @@ function logoOf(k: ThumbLogo): typeof LogIn {
   return k === 'audio' ? AudioLines : k === 'mxl' ? Layers : k ? ICON[k] : LogIn;
 }
 
-/** La page d'un type, sans sa liste : ses fenêtres seulement. */
-function Bare({ filter, side }: { filter: FlowFilterId; side: Side }) {
-  if (filter === '2110') return <St2110Page only={side === 'in' ? 'input' : 'output'} bare />;
-  if (filter === 'sdi') return <SdiPage only={side === 'in' ? 'inputs' : 'outputs'} bare />;
-  if (filter === 'ndi') return <NdiPage only={side === 'in' ? 'sources' : 'destinations'} bare />;
-  if (filter === 'ip') return <StreamsPage only={side === 'in' ? 'sources' : 'destinations'} bare />;
-  return side === 'in' ? <PatternsPage bare /> : null;
+/** Les fenêtres d'un type (la page de ce type). */
+function Windows({ filter, side }: { filter: FlowFilterId; side: Side }) {
+  if (filter === '2110') return <St2110Page only={side === 'in' ? 'input' : 'output'} />;
+  if (filter === 'sdi') return <SdiPage only={side === 'in' ? 'inputs' : 'outputs'} />;
+  if (filter === 'ndi') return <NdiPage only={side === 'in' ? 'sources' : 'destinations'} />;
+  if (filter === 'ip') return <StreamsPage only={side === 'in' ? 'sources' : 'destinations'} />;
+  return side === 'in' ? <PatternsPage /> : null;
 }
 
 /** Ce qu'alimente une entrée : des liens vers le Routage. */

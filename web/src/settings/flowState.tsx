@@ -26,13 +26,20 @@ export function FlowState({ s, cause }: { s: St; cause: string }) {
   );
 }
 
-/** L'état seul, en point, collé au nom : le mot et la cause en infobulle. */
-export function FlowDot({ s, cause }: { s: St; cause: string }) {
-  const word = stateWord(s);
-  const tip = cause && cause.toLowerCase() !== word.toLowerCase() ? `${word} · ${cause}` : word;
+/** Le mot d'une pastille : la cause quand elle dit mieux ce qui se passe, sinon l'état. */
+export function pillWord(s: St, cause: string): string {
+  if (s === 'active') return cause === 'noir' ? t('Black') : t('Ok');
+  if (s === 'off' && (!cause || cause === 'coupée')) return stateWord(s);
+  return cause ? cause[0].toUpperCase() + cause.slice(1) : stateWord(s);
+}
+
+/** L'état en pastille de couleur, son mot écrit (comme sur un mélangeur) ; la cause en infobulle. */
+export function FlowPill({ s, cause }: { s: St; cause: string }) {
+  const word = pillWord(s, cause);
+  const tip = cause && cause.toLowerCase() !== word.toLowerCase() ? `${stateWord(s)} · ${cause}` : stateWord(s);
   return (
     <Tooltip tip={tip}>
-      <span className={`st-state ${STATE_TONE[s]} core-fl-dot`} role="img" aria-label={tip} />
+      <span className={`core-fl-pill ${STATE_TONE[s]}`}>{word}</span>
     </Tooltip>
   );
 }

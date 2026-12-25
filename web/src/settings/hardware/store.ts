@@ -19,7 +19,6 @@ export type TcRate = '25' | '29.97' | '30' | '24' | '23.98';
 export interface DetectedCard {
   id: string;
   modelName: string;
-  legacyModel: string;
   connectors: number;
   /** L'appareil Desktop Video de chaque connecteur. */
   devices: number[];
@@ -31,8 +30,6 @@ export interface DetectedCard {
   interface?: string | null;
   profile?: string | null;
   profiles: string[];
-  internalKeyer: boolean;
-  externalKeyer: boolean;
   /** Chaque connecteur qui est la sortie d'une paire en full duplex (jamais une entrée). */
   paired: boolean[];
   fullDuplex: boolean;
@@ -176,8 +173,6 @@ export interface HwConfig {
   clock: ClockSettings;
   /** NMOS : IS-04 en pair-à-pair (mDNS) et IS-05. */
   nmos?: NmosSettings;
-  /** SAP : nos flux de son envoyés annoncés (Dante, AES67). */
-  sap?: { announce: boolean };
   /** La convention multicast (changée seulement par `/api/hardware/convention`). */
   convention?: Convention;
 }
@@ -351,8 +346,6 @@ export function editHw(fn: (d: HwConfig) => void) {
   put(snap, recordEdits(snap.config, edits, draft, next));
 }
 
-/** Un objet d'une liste du matériel (`flows`, `ndiOutputs`) a un changement en attente. */
-export const changedIn = (edits: Edit[], list: string, id: string) => edits.some((e) => e.path[0] === list && typeof e.path[1] === 'object' && e.path[1].id === id);
 /** Les propriétés d'un champ du matériel (`changed` d'un `Field`) : changé, sa valeur d'avant, ↺. */
 export function useHwMark(): (path: Path, fmt?: (v: unknown) => string) => FieldChange | undefined {
   const snap = useHw((x) => x.snap);
@@ -361,9 +354,6 @@ export function useHwMark(): (path: Path, fmt?: (v: unknown) => string) => Field
 }
 /** Un connecteur SDI (`card`, n° `n`) a des changements en attente. */
 export const useConnDirty = (card: string, n: number) => useHw((x) => touches(x.edits, ['cards', { id: card }, 'connectors', n - 1]));
-/** Créé ici, pas encore enregistré. */
-export const freshIn = (edits: Edit[], list: string, id: string) => edits.some((e) => e.path.length === 2 && e.path[0] === list && typeof e.path[1] === 'object' && e.path[1].id === id && e.base === undefined && e.value !== undefined);
-
 /** Ce qu'un connecteur fait par défaut : ce que seul il sait faire, sinon rien. */
 export const defaultFn = (p: Port | undefined): Fn => (p === 'in' ? 'input' : p === 'out' ? 'output' : 'unused');
 

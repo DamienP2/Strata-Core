@@ -49,8 +49,7 @@ export function Directory() {
   const sso = d.view;
   const mark = (k: string, fmt?: (v: unknown) => string) => d.mark(k, fmt).changed;
   const [testing, setTesting] = useState(false);
-  const icon = <KeyRound size={26} />;
-  if (!saved || !sso) return <PageHero icon={icon} title={t('Directory')} />;
+  if (!saved || !sso) return <PageHero title={t('Directory')} />;
 
   const set = <K extends keyof Sso>(k: K, v: Sso[K]) => d.set({ [k]: v } as Partial<Sso>);
   const test = async () => {
@@ -66,7 +65,6 @@ export function Directory() {
   return (
     <>
       <PageHero
-        icon={icon}
         title={t('Directory')}
         actions={
           <button type="button" className="st-btn primary" disabled={!sso.issuer.trim() || testing} onClick={() => void test()}>

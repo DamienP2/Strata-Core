@@ -10,14 +10,13 @@ import { useHardware } from './common';
 import { State } from './bits';
 import { PageHero } from '../PageHero';
 import { Bento, Tile } from '../Bento';
-import { InputsCard, OutputsCard, Preview, sdiCounts, sdiName, type InputStatus, type OutputStatus } from './Inputs';
+import { InputsCard, OutputsCard, Preview, sdiName, type InputStatus, type OutputStatus } from './Inputs';
 import { DestUse, useDestsPoll, type SourceChoice } from './Dest';
 import { askFlow } from '../flowAsk';
 import { Band, Bands, Lane, LaneAddr } from '../FlowBand';
 import { Plugins } from '../FlowCard';
 import { usePoll } from '../../poll';
 import { useRememberedTab } from '../../remember';
-import { FlowHead } from '../FlowHead';
 import { CheckList, type Check } from './Clock';
 // La carte en 3D (et three.js) n'est chargée que là où une carte SDI est dessinée.
 const DeckLink3D = lazy(() => import('./Card3D').then((m) => ({ default: m.DeckLink3D })));
@@ -153,7 +152,7 @@ function PortBand({ d, i, k, ins, outs, sources, onSel }: { d: DetectedCard; i: 
       from={d.modelName}
       tone={tone}
       state={state}
-      use={input ? <Plugins list={readers} none="—" /> : <DestUse id={`sdi:${d.id}/${n}`} sources={sources} />}
+      use={input ? <Plugins list={readers} /> : <DestUse id={`sdi:${d.id}/${n}`} sources={sources} />}
       on={!cut && st?.state !== 'off'}
       lanes={
         <Lane
@@ -291,8 +290,8 @@ function SdiCard({ d, snap, draft }: { d: DetectedCard; snap: Snapshot; draft: H
           <PortBand key={i} d={d} i={i} k={k} ins={ins?.inputs} outs={outs?.outputs} sources={outs?.sources ?? []} onSel={() => setSel(i)} />
         ))}
       </Bands>
-      <InputsCard cfg={draft} bare />
-      <OutputsCard cfg={draft} bare />
+      <InputsCard cfg={draft} />
+      <OutputsCard cfg={draft} />
     </>
   );
 }
@@ -318,7 +317,6 @@ function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwC
   return (
     <>
       <PageHero
-        icon={<MonitorPlay size={26} />}
         title={t('Video cards')}
         actions={cards.length === 0 ? <Rescan /> : undefined}
         tabs={
@@ -391,9 +389,9 @@ function SdiSettings({ snap, draft, absent, diag }: { snap: Snapshot; draft: HwC
   );
 }
 
-/** SDI : `only` montre une partie seule (les entrées, les sorties, ou les réglages : les cartes et
- *  leurs connecteurs, la référence). */
-export function SdiPage({ only, bare }: { only?: 'settings' | 'inputs' | 'outputs'; bare?: boolean } = {}) {
+/** SDI : `only` dit laquelle, les réglages (les cartes et leurs connecteurs, la référence), ou les
+ *  fenêtres des entrées ou des sorties. */
+export function SdiPage({ only }: { only: 'settings' | 'inputs' | 'outputs' }) {
   const hw = useHardware();
   if (!hw) return null;
   const [snap, draft] = hw;
@@ -401,18 +399,7 @@ export function SdiPage({ only, bare }: { only?: 'settings' | 'inputs' | 'output
   const absent = draft.cards.filter((c) => !dl.cards.some((d) => d.id === c.id));
   const diag = dl.built && !dl.fake && dl.diagnosis ? diagnosisOf(dl.diagnosis, dl.driver, dl.cards.length) : null;
   if (only === 'settings') return <SdiSettings snap={snap} draft={draft} absent={absent} diag={diag} />;
-  if (bare) return only === 'outputs' ? <OutputsCard cfg={draft} bare /> : <InputsCard cfg={draft} bare />;
-  return (
-    <>
-      {only === 'inputs' || only === 'outputs' ? (
-        <FlowHead kind="sdi" tab={only === 'inputs' ? 'in' : 'out'} counts={sdiCounts(snap.config, dl.cards.map((c) => c.id))} />
-      ) : (
-        <PageHero icon={<MonitorPlay size={26} />} title="SDI" />
-      )}
-      {(!only || only === 'inputs') && <InputsCard cfg={draft} />}
-      {(!only || only === 'outputs') && <OutputsCard cfg={draft} />}
-    </>
-  );
+  return only === 'outputs' ? <OutputsCard cfg={draft} /> : <InputsCard cfg={draft} />;
 }
 
 const FAQ = 'https://github.com/DamienP2/Strata-Core/blob/HEAD/docs/FAQ.md';

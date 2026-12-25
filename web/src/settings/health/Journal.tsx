@@ -6,7 +6,7 @@
 //   un clic mène au réglage en cause (nav.ts, `alertLink`).
 // Purger (administrateurs, confirmé) et Exporter dans l'en-tête.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Download, Pause, Play, ScrollText, Search, Trash2, X } from 'lucide-react';
+import { ArrowRight, Download, Pause, Play, Search, Trash2, X } from 'lucide-react';
 import { Dropdown, Segmented, Status, Tabs, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table, useLang } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
@@ -129,7 +129,6 @@ export function JournalPage({ tab }: { tab: JournalTab }) {
   return (
     <div className="mon-jpage">
       <PageHero
-        icon={<ScrollText size={26} />}
         title={tab === 'alertes' ? t('Alerts') : t('Journal')}
         actions={
           <>

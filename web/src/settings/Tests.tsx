@@ -113,7 +113,6 @@ export function TestsPage() {
 
   const hero = (actions?: React.ReactNode) => (
     <PageHero
-      icon={<Gauge size={26} />}
       title={t('Capacities')}
       tabs={[
         { id: 'plan', label: t('Allocation') },

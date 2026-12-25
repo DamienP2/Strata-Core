@@ -2,10 +2,10 @@
 // changé ailleurs entre-temps), puis écrit avec la révision lue, dans l'ordre des réglages
 // (kinds.ts). Un document refusé reste en attente avec son erreur ; les autres passent.
 import { t } from '@strata/ui';
-import { applyEdits, conflictsOf, recordEdits, type Edit, type Path } from '../edits';
+import { applyEdits, conflictsOf, type Edit, type Path } from '../edits';
 import { friendly } from '../errors';
 import { KINDS, type Read } from './kinds';
-import { dropChange, editsOf, idOf, setEdits, usePendingStore, type Change } from './store';
+import { dropChange, idOf, usePendingStore, type Change } from './store';
 
 export interface Check {
   read?: Read;
@@ -65,19 +65,4 @@ export async function applyAll(): Promise<Record<string, string>> {
     }
   }
   return errors;
-}
-
-/**
- * Un changement en attente fait hors de sa page (« Nouveau flux » du Routage) : le document relu, les
- * changements en attente par-dessus, puis `fn`.
- */
-export async function editKind<T>(kind: string, key: string, fn: (d: T) => void, meta: { page?: string; item?: string } = {}) {
-  const k = KINDS[kind];
-  if (!k) throw new Error('unknown setting');
-  const server = (await k.read(key)).doc as T;
-  const es = editsOf(kind, key);
-  const cur = applyEdits(server, es);
-  const next = structuredClone(cur);
-  fn(next);
-  setEdits(kind, key, recordEdits(server, es, cur, next), meta);
 }

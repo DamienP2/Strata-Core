@@ -1,6 +1,6 @@
 // Réglages › Surveillance › SNMP : l'agent (lecture seule, v2c) que la supervision interroge, les
 // machines autorisées, les destinations des traps, la MIB, et ce que l'agent répond maintenant.
-import { BellRing, Download, ListTree, Network, Send, ShieldCheck } from 'lucide-react';
+import { Download, ListTree, Network, Send, ShieldCheck } from 'lucide-react';
 import { Dot, Field, Was, NumberField, Switch, t, tn, Table } from '@strata/ui';
 import { usePending } from '../../changes/store';
 import { hidden } from '../../changes/Marks';
@@ -36,13 +36,12 @@ export function SnmpPage() {
   const d = usePending<Settings>('snmp', '', st?.settings ?? null);
   const draft = d.view;
   const mark = (k: string, fmt?: (v: unknown) => string) => d.mark(k, fmt).changed;
-  const icon = <BellRing size={26} />;
   const mib = (
     <a className="st-btn primary" href="/api/health/snmp/mib" download>
       <Download size={14} /> STRATA-CORE-MIB
     </a>
   );
-  if (!st || !draft) return <PageHero icon={icon} title={t('Alerts')} actions={mib} />;
+  if (!st || !draft) return <PageHero title={t('Alerts')} actions={mib} />;
   const edit = (p: Partial<Settings>) => d.set(p);
   const status = st.error ? (
     <span className="mon-state">
@@ -57,7 +56,7 @@ export function SnmpPage() {
   ) : null;
   return (
     <>
-      <PageHero icon={icon} title={t('Alerts')} actions={mib} />
+      <PageHero title={t('Alerts')} actions={mib} />
       <Bento>
         <Tile
           icon={<Network size={15} />}

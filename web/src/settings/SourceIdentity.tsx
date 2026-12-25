@@ -197,7 +197,7 @@ export async function shrink(file: File): Promise<string> {
 }
 
 /** L'interrupteur d'une source : active (écrite en MXL, offerte aux applis) ou non. */
-export function SourceSwitch({ s, onChanged }: { s: SourceInfo; onChanged?: () => void }) {
+export function SourceSwitch({ s }: { s: SourceInfo }) {
   const [busy, setBusy] = useState(false);
   return (
     <Switch
@@ -206,7 +206,7 @@ export function SourceSwitch({ s, onChanged }: { s: SourceInfo; onChanged?: () =
       title={s.enabled ? t('On: written in MXL all the time, seen by the apps') : t('Off: the apps do not see it')}
       onChange={async (v) => {
         setBusy(true);
-        if (await setEnabled(s.key, v)) onChanged?.();
+        await setEnabled(s.key, v);
         setBusy(false);
       }}
     />

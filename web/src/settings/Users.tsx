@@ -14,7 +14,7 @@ import { navigate } from '../router';
 import { PeopleHero, useGroups, type GroupInfo } from './Groups';
 
 /** Les groupes à cocher : une tuile par groupe, cochée s'il en est. */
-export function GroupPicker({ groups, value, onChange, disabled }: { groups: GroupInfo[]; value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
+function GroupPicker({ groups, value, onChange }: { groups: GroupInfo[]; value: string[]; onChange: (v: string[]) => void }) {
   if (groups.length === 0) {
     return (
       <div className="ppl-none">
@@ -26,7 +26,7 @@ export function GroupPicker({ groups, value, onChange, disabled }: { groups: Gro
     );
   }
   return (
-    <div className="ppl-chips" title={disabled ? t('The groups of a directory account come from the directory, at each sign-in.') : undefined}>
+    <div className="ppl-chips">
       {groups.map((g) => {
         const on = value.includes(g.id);
         return (
@@ -35,7 +35,6 @@ export function GroupPicker({ groups, value, onChange, disabled }: { groups: Gro
             type="button"
             className={`ppl-chip${on ? ' on' : ''}`}
             aria-pressed={on}
-            disabled={disabled}
             onClick={() => onChange(on ? value.filter((x) => x !== g.id) : [...value, g.id])}
           >
             <span className="ppl-av sq">{initial(g.name)}</span>

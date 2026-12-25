@@ -16,6 +16,8 @@ export interface SourceNode {
   logo?: string | null;
   state: St;
   cause: string;
+  /** Ce qui est reçu ou envoyé en ce moment (« 1080i50 »). */
+  format?: string | null;
   /** Son interrupteur ; null : elle n'en a pas (écrite par un plugin). */
   enabled?: boolean | null;
   nmos: boolean;
@@ -65,6 +67,8 @@ export interface DestNode {
   label: string;
   state: St;
   cause: string;
+  /** Ce qui est reçu ou envoyé en ce moment (« 1080i50 »). */
+  format?: string | null;
   enabled: boolean;
   /** Réservée à un plugin : lui seul la lance et l'arrête. */
   held?: boolean;

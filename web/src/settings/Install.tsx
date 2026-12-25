@@ -1,7 +1,7 @@
 // Réglages › Applis : installer une appli (depuis GitHub ou une archive), suivre l'installation, sa
 // source et ses mises à jour, la désinstaller.
 import { plainName } from '../icons';
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import { Download, FileArchive, GitBranch, KeyRound, PackagePlus, RefreshCw, Trash2, X } from 'lucide-react';
 import { Badge, Card, Field, Modal, Segmented, Switch, t, toast } from '@strata/ui';
 import { api, upload } from '../api';
@@ -60,11 +60,10 @@ export function JobLine({ job, name, onDismiss }: { job: Job; name?: string; onD
   );
 }
 
-/** Installer une appli : depuis son dépôt GitHub, ou depuis une archive (serveur sans internet). */
-/** Ajouter un plugin : depuis son dépôt GitHub (et sa clé), en cherchant dans le catalogue (`search`),
- * ou depuis l'archive d'une release. */
-export function InstallModal({ from: start = 'github', search, onClose, onStarted }: { from?: 'github' | 'search' | 'file'; search?: ReactNode; onClose: () => void; onStarted: () => void }) {
-  const [from, setFrom] = useState(start);
+/** Ajouter un plugin : depuis l'archive d'une release (serveur sans internet), ou depuis son dépôt
+ * GitHub (et sa clé). */
+export function InstallModal({ onClose, onStarted }: { onClose: () => void; onStarted: () => void }) {
+  const [from, setFrom] = useState<'github' | 'file'>('file');
   const [repo, setRepo] = useState('');
   const [key, setKey] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -83,7 +82,7 @@ export function InstallModal({ from: start = 'github', search, onClose, onStarte
       }
       return;
     }
-    if (from === 'search' || !file) return;
+    if (!file) return;
     setSent(0);
     try {
       const app = await upload<AppInfo>('/api/apps/upload', file, setSent);
@@ -104,31 +103,26 @@ export function InstallModal({ from: start = 'github', search, onClose, onStarte
       onClose={busy ? () => {} : onClose}
       onSubmit={() => void submit()}
       footer={
-        from === 'search' ? undefined : (
-          <>
-            <button type="button" className="st-btn" disabled={busy} onClick={onClose}>
-              {t('Cancel')}
-            </button>
-            <button type="submit" className="st-btn primary" disabled={busy || (from === 'github' ? !repo.trim() : !file)}>
-              <Download size={14} /> {t('Install')}
-            </button>
-          </>
-        )
+        <>
+          <button type="button" className="st-btn" disabled={busy} onClick={onClose}>
+            {t('Cancel')}
+          </button>
+          <button type="submit" className="st-btn primary" disabled={busy || (from === 'github' ? !repo.trim() : !file)}>
+            <Download size={14} /> {t('Install')}
+          </button>
+        </>
       }
     >
-      <Segmented<'github' | 'search' | 'file'>
+      <Segmented<'github' | 'file'>
         className="core-lib-seg"
         value={from}
         onChange={(v) => !busy && setFrom(v)}
         options={[
           { value: 'github', label: t('GitHub repository') },
-          ...(search ? [{ value: 'search' as const, label: t('Search') }] : []),
           { value: 'file', label: t('File') },
         ]}
       />
-      {from === 'search' ? (
-        search
-      ) : from === 'github' ? (
+      {from === 'github' ? (
         <>
           <Field label={t('Repository')}>
             <input value={repo} placeholder="DamienP2/Strata-Cut" spellCheck={false} autoCapitalize="none" onChange={(e) => setRepo(e.target.value)} />

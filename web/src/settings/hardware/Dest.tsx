@@ -7,10 +7,9 @@
 import { useEffect, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { Lock, Tv } from 'lucide-react';
-import { KeyValue, Switch, confirmDialog, t, tc } from '@strata/ui';
+import { KeyValue, Switch, confirmDialog, t } from '@strata/ui';
 import { appIcon, plainName } from '../../icons';
 import { follow, usePageVisible } from '../../poll';
-import { useRememberedTab } from '../../remember';
 import { RouteLink, outValue } from '../flowLinks';
 
 export interface SourceChoice {
@@ -81,14 +80,11 @@ export function useDestsPoll(on = true) {
 
 export const useDest = (id: string | null | undefined) => useStore((s) => (id ? s.view?.destinations.find((d) => d.id === id) : undefined));
 const NONE: PluginInfo[] = [];
-const NO_DESTS: DestInfo[] = [];
 const NO_CHANNELS: PluginChannel[] = [];
 const NO_SOURCES: SourceChoice[] = [];
-export const useDests = () => useStore((s) => s.view?.destinations ?? NO_DESTS);
 export const usePlugins = () => useStore((s) => s.view?.plugins ?? NONE);
 export const usePluginChannels = () => useStore((s) => s.view?.channels ?? NO_CHANNELS);
 export const useDestSources = () => useStore((s) => s.view?.sources ?? NO_SOURCES);
-export const useDestsLoaded = () => useStore((s) => !!s.view);
 
 /** « Air · Player 3 » : le plugin et le canal qui tiennent une sortie. */
 export function holderName(d: Pick<DestInfo, 'plugin' | 'channel' | 'channelName'>, plugins: PluginInfo[]) {
@@ -115,9 +111,6 @@ export function PluginIcon({ icon, size = 14 }: { icon?: string; size?: number }
     </span>
   );
 }
-
-/** Le mode d'une destination, pour les filtres. */
-export const modeOf = (d?: DestInfo) => (d?.plugin ? 'plugin' : d?.source ? 'source' : '');
 
 /** Ce qui l'alimente, dans son bandeau, en étiquette entière : cadenas et plugin (il s'en sert),
  * logo du plugin (réservée), ou la source. */
@@ -168,52 +161,5 @@ export function DestSwitch({ id, name, on, onChange, disabled, title }: { id: st
         onChange(v);
       }}
     />
-  );
-}
-
-// ---------- Les filtres du bas ----------
-
-/** Destinations : Toutes · Plugin · Source · Utilisées · Coupées ; sources et entrées : Toutes ·
- * Actives · Coupées. */
-export type FlowFilter = 'all' | 'plugin' | 'source' | 'used' | 'on' | 'off';
-const DEST_FILTERS: FlowFilter[] = ['all', 'plugin', 'source', 'used', 'off'];
-const SRC_FILTERS: FlowFilter[] = ['all', 'on', 'off'];
-const ALL_FILTERS: FlowFilter[] = ['all', 'plugin', 'source', 'used', 'on', 'off'];
-
-/** Le filtre gardé d'une page (`key`), pour ses destinations (`out`) ou ses sources. */
-export function useFlowFilter(key: string, out: boolean): [FlowFilter, (f: FlowFilter) => void] {
-  const [f, set] = useRememberedTab<FlowFilter>(`${key}.filter`, 'all', ALL_FILTERS);
-  return [(out ? DEST_FILTERS : SRC_FILTERS).includes(f) ? f : 'all', set];
-}
-
-/** Un flux passe le filtre : `on` (actif), `d` (la destination, pour une destination). */
-export function passes(f: FlowFilter, on: boolean, d?: DestInfo): boolean {
-  if (f === 'off') return !on;
-  if (f === 'on') return on;
-  if (f === 'used') return !!d?.used;
-  if (f === 'plugin' || f === 'source') return modeOf(d) === f;
-  return true;
-}
-
-const LABEL: Record<FlowFilter, () => string> = {
-  all: () => tc('fem', 'All'),
-  plugin: () => t('Plugin'),
-  source: () => t('Source'),
-  used: () => tc('flux', 'Used'),
-  on: () => tc('flux', 'Active'),
-  off: () => tc('flux', 'Cut'),
-};
-
-/** Les filtres en bas de page, chacun avec son nombre. */
-export function BottomFilters({ out, value, onChange, count }: { out: boolean; value: FlowFilter; onChange: (f: FlowFilter) => void; count: (f: FlowFilter) => number }) {
-  return (
-    <nav className="st-ltabs bottom bar" aria-label={t('Filter')}>
-      {(out ? DEST_FILTERS : SRC_FILTERS).map((x) => (
-        <button key={x} type="button" className={value === x ? 'on' : undefined} aria-pressed={value === x} onClick={() => onChange(x)}>
-          {LABEL[x]()}
-          <small>{count(x)}</small>
-        </button>
-      ))}
-    </nav>
   );
 }

@@ -22,7 +22,7 @@ import {
 import { Dropdown, Field, NumberField, SaveBar, Switch, formatBytes, KeyValue, t, type FieldChange } from '@strata/ui';
 import { api } from '../api';
 import { navigate } from '../router';
-import { setValue } from '../draft';
+import { setValue } from '../edits';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
 import type { ApiDecl, ControlDecl } from './AppControl';
@@ -348,16 +348,10 @@ export function OwnField({ f, value, onChange, sources = [] }: { f: SettingField
 const LABELLED: SettingField['type'][] = ['select', 'text', 'secret'];
 
 /** Un champ et son libellé (un interrupteur porte son libellé lui-même). */
-export function OwnFieldRow({ f, value, onChange, by, sources, changed }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; by?: string; sources?: SourceRef[]; changed?: FieldChange }) {
-  const label = (
-    <>
-      {f.type === 'switch' ? '' : f.label}
-      {by && <span className="core-declared" title={t('Setting of {app}, shown by the Core', { app: by })}>{by}</span>}
-    </>
-  );
+export function OwnFieldRow({ f, value, onChange, changed }: { f: SettingField; value: unknown; onChange: (v: unknown) => void; changed?: FieldChange }) {
   return (
-    <Field label={label} hint={f.hint} group={!LABELLED.includes(f.type)} className={f.type === 'list' || f.type === 'sets' ? 'core-wide' : undefined} changed={changed}>
-      <OwnField f={f} value={value} onChange={onChange} sources={sources} />
+    <Field label={f.type === 'switch' ? '' : f.label} hint={f.hint} group={!LABELLED.includes(f.type)} className={f.type === 'list' || f.type === 'sets' ? 'core-wide' : undefined} changed={changed}>
+      <OwnField f={f} value={value} onChange={onChange} />
     </Field>
   );
 }

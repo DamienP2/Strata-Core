@@ -195,23 +195,6 @@ export function usePending<T>(kind: string, key: string, server: T | null, item?
   return { view, dirty: edits.length > 0, edit, set, changed, mark, discard, edits };
 }
 
-/** Les objets (des listes par `id`) qui ont un changement : leurs `id`. */
-export function touchedIds(edits: Edit[]): Set<string> {
-  const out = new Set<string>();
-  for (const e of edits) for (const s of e.path) if (typeof s === 'object') out.add(s.id);
-  return out;
-}
-
-/** Les objets (des listes par `id`) ajoutés en attente : pas encore sur le serveur. */
-export function freshIds(edits: Edit[]): Set<string> {
-  const out = new Set<string>();
-  for (const e of edits) {
-    const last = e.path[e.path.length - 1];
-    if (typeof last === 'object' && e.base === undefined && e.value !== undefined) out.add(last.id);
-  }
-  return out;
-}
-
 const NONE: Edit[] = [];
 
 /** La page d'un champ changé (celle où il l'a été). */

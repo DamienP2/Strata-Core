@@ -9,7 +9,7 @@ const root = join(import.meta.dirname, '..', '..');
 const dirs = ['web/src', 'packages/ui/src'];
 const skip = new Set(['packages/ui/src/styles/tokens.css', 'web/src/settings/hardware/render3d.ts']);
 // Des données, pas du style : la couleur proposée pour une nouvelle mire, le fond noir par défaut.
-const allowed = new Set(["web/src/settings/Patterns.tsx:'#336699'", "web/src/settings/Streams.tsx:'#000000'"]);
+const allowed = new Set(["web/src/settings/Patterns.tsx:'#336699'", "web/src/settings/streams/windows.tsx:'#000000'"]);
 
 const css = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|lab|lch)\(/g;
 const code = /['"`]#[0-9a-fA-F]{3,8}['"`]|\b(?:rgba?|hsla?)\(/g;

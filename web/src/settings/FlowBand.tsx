@@ -1,11 +1,9 @@
-// Les flux en bandeaux, les mêmes sur les pages Flux (2110, SDI, NDI, IP, mires) : un bandeau par
-// flux (maquette : docs/maquettes/cartes.html) ; à gauche, son aperçu, son nom, son état et qui
-// l'utilise ; à droite, ses essences en petites étiquettes (et leurs adresses), puis Modifier,
-// Supprimer (confirmé, puis immédiat : deleteFlow.ts) et son interrupteur. Un clic ouvre sa fenêtre : celle d'une source
-// (SourceWindow.tsx), ou celle d'une destination (`BandModal`). Les sources ont leur interrupteur
-// (`SourceSw`).
+// Un connecteur SDI en bandeau (Système › Cartes vidéo) : à gauche, son aperçu, son nom, son état et
+// qui l'utilise ; à droite, son signal, puis Modifier. Un clic ouvre sa fenêtre. Et ce que partagent
+// les fenêtres des flux (2110, SDI, NDI, IP, mires) : celle d'une destination (`BandModal`), son pied,
+// l'état du graphe, l'interrupteur d'une source (`SourceSw`).
 import { type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Ellipsis, Pencil, Trash2, Undo2 } from 'lucide-react';
+import { Ellipsis, Pencil } from 'lucide-react';
 import { ChangeTag, Dot, IconButton, Modal, confirmDialog, openContextMenu, t, Table, type MenuEntry } from '@strata/ui';
 import { SourceSwitch, switchable, useSource } from './SourceIdentity';
 import { LivePreview } from './live';
@@ -50,23 +48,15 @@ export function GraphState({ of, tone, children }: { of?: FlowRef | null; tone?:
   return n ? <FlowState s={n.state} cause={n.cause} /> : <BandState tone={tone}>{children}</BandState>;
 }
 
-/** Les objets montrés (`view` : le serveur et les changements en attente), et ceux que ces
- * changements suppriment (encore sur le serveur : `gone`), chacun à sa place. */
-export function withGone<T>(server: T[], view: T[], id: (x: T) => string): { x: T; gone: boolean }[] {
-  const shown = new Map(view.map((v) => [id(v), v]));
-  const known = new Set(server.map(id));
-  return [...server.map((x) => ({ x: shown.get(id(x)) ?? x, gone: !shown.has(id(x)) })), ...view.filter((v) => !known.has(id(v))).map((x) => ({ x, gone: false }))];
-}
-
 /** Supprimer `name` ? `links` : ce qui sera coupé. La suppression elle-même : deleteFlow.ts. */
 export const askDelete = (name: string, links = '') => confirmDialog({ title: t('Delete {name}?', { name }), message: links || undefined, confirm: t('Delete'), cancel: t('Keep'), danger: true });
 
 const stop = { onClick: (e: MouseEvent) => e.stopPropagation(), onKeyDown: (e: KeyboardEvent) => e.stopPropagation() };
 
-export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, fresh, src, dest, onOpen, onEdit, onDelete, gone, onRestore }: {
+export function Band({ pic, name, from, tone, state, use, lanes, on, dirty, src, dest, onOpen, onEdit }: {
   pic: ReactNode;
   name: ReactNode;
-  /** Une ligne discrète à côté du nom (format reçu, machine). */
+  /** Une ligne discrète à côté du nom (la carte). */
   from?: ReactNode;
   tone?: Tone;
   state: ReactNode;
@@ -74,66 +64,39 @@ export function Band({ pic, name, from, tone, state, use, lanes, on, sw, dirty, 
   use?: ReactNode;
   lanes: ReactNode;
   on: boolean;
-  /** Son interrupteur (rien : aucun). */
-  sw?: ReactNode;
   /** Des changements attendent l'enregistrement : « Modifié ». */
   dirty?: boolean;
-  /** Créé, pas encore enregistré : « Nouveau » (contour en tirets). */
-  fresh?: boolean;
   /** Sa source (`stream-in/<id>`…) : son libellé, son logo ou ses limites changés la disent « Modifié ». */
   src?: string;
   /** Une destination (`sdi:<carte>/<n>`…) : son état est celui du graphe. */
   dest?: string;
   onOpen: () => void;
-  /** Le crayon : sa fenêtre d'édition (sinon `onOpen`). */
-  onEdit?: () => void;
-  /** Le supprimer (confirmé par deleteFlow.ts) ; rien : il ne se supprime pas (une entrée SDI). */
-  onDelete?: () => void;
-  /** Supprimé, en attente de l'enregistrement : barré, avec Rétablir. */
-  gone?: boolean;
-  onRestore?: () => void;
+  /** Le crayon : sa fenêtre d'édition. */
+  onEdit: () => void;
 }) {
   const srcDirty = usePendingStore((st) => !!src && st.list.some((c) => c.key === src && (c.kind === 'source.meta' || c.kind === 'source.limits')));
   if (srcDirty) dirty = true;
   return (
-    <div className={`core-band${on ? '' : ' off'}${fresh && !gone ? ' core-new' : ''}${gone ? ' gone' : ''}`} {...(gone ? {} : opener(onOpen))}>
+    <div className={`core-band${on ? '' : ' off'}`} {...opener(onOpen)}>
       <div className="core-band-pic">{pic}</div>
       <div className="core-band-meta">
         <div className="core-band-title">
           <b>{name}</b>
-          {!gone && (fresh || dirty) && <ChangeTag kind={fresh ? 'new' : 'changed'} />}
+          {dirty && <ChangeTag kind="changed" />}
           {from && <span className="core-band-from">{from}</span>}
         </div>
-        {gone ? (
-          <BandState>{t('Deleted')}</BandState>
-        ) : (
-          <GraphState of={src ? { key: src } : dest ? { dest } : null} tone={tone}>
-            {state}
-          </GraphState>
-        )}
+        <GraphState of={src ? { key: src } : dest ? { dest } : null} tone={tone}>
+          {state}
+        </GraphState>
         {use && <span className="core-band-use">{use}</span>}
       </div>
       <div className="core-lanes">{lanes}</div>
       <div className="core-band-act" {...stop}>
-        {gone ? (
-          <button type="button" className="st-btn small" onClick={onRestore}>
-            <Undo2 size={13} /> {t('Undo')}
-          </button>
-        ) : (
-          <>
-            <button type="button" className="st-icon-btn ghost" data-tip={t('Edit')} aria-label={t('Edit')} onClick={onEdit ?? onOpen}>
-              <Pencil size={15} />
-            </button>
-            {onDelete ? (
-              <button type="button" className="st-icon-btn ghost" data-tip={t('Delete')} aria-label={t('Delete')} onClick={onDelete}>
-                <Trash2 size={15} />
-              </button>
-            ) : (
-              <span className="core-band-nodel" />
-            )}
-            <span className="core-band-sw">{sw}</span>
-          </>
-        )}
+        <button type="button" className="st-icon-btn ghost" data-tip={t('Edit')} aria-label={t('Edit')} onClick={onEdit}>
+          <Pencil size={15} />
+        </button>
+        <span className="core-band-nodel" />
+        <span className="core-band-sw" />
       </div>
     </div>
   );
@@ -158,11 +121,10 @@ export function Lane({ title, what, children }: { title: ReactNode; what?: React
   );
 }
 
-/** Une adresse d'une essence, avec sa pastille (et la lettre de son réseau). */
-export function LaneAddr({ tone, letter, title, children }: { tone?: Tone; letter?: ReactNode; title?: string; children: ReactNode }) {
+/** Une adresse d'une essence, avec sa pastille. */
+export function LaneAddr({ tone, children }: { tone?: Tone; children: ReactNode }) {
   return (
-    <span className="core-lane-ip" title={title}>
-      {letter}
+    <span className="core-lane-ip">
       <Dot tone={tone} />
       <span className="core-lane-v">{children}</span>
     </span>

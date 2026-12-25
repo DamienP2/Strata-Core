@@ -699,7 +699,6 @@ export function AiPage() {
   return (
     <Ctx.Provider value={{ data, reload: res.reload }}>
       <PageHero
-        icon={<BrainCircuit size={26} />}
         title={t('AI')}
         actions={
           gpu && (

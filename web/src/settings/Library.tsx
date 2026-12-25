@@ -436,7 +436,6 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   return (
     <>
       <PageHero
-        icon={<LayoutGrid size={26} />}
         title={t('Library')}
         actions={
           <>
@@ -454,7 +453,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
           </>
         }
       />
-      {archive && <InstallModal from="file" onClose={() => setArchive(false)} onStarted={() => void reload()} />}
+      {archive && <InstallModal onClose={() => setArchive(false)} onStarted={() => void reload()} />}
 
       {loose.length > 0 && (
         <div className="core-jobs">
@@ -713,7 +712,7 @@ export function AppPage({ app: a, core, job, restart, reload }: {
       </Card>
       <SourceCard app={a} job={job} reload={reload} onUpload={() => setSending(true)} />
       <RemoveCard app={a} reload={reload} />
-      {sending && <InstallModal from="file" onClose={() => setSending(false)} onStarted={() => void reload()} />}
+      {sending && <InstallModal onClose={() => setSending(false)} onStarted={() => void reload()} />}
     </>
   );
 }

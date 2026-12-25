@@ -8,7 +8,7 @@ import { useState, type ReactNode } from 'react';
 import { ChevronRight, CircleStop, Database, FolderLock, Gauge, HardDrive, Maximize2, TriangleAlert } from 'lucide-react';
 import { Dropdown, Empty, Field, NumberField, Switch, Was, confirmDialog, formatBytes, t, tc, tn, toast, Table, locale } from '@strata/ui';
 import { api } from '../api';
-import { putEntry } from '../draft';
+import { putEntry } from '../edits';
 import { usePending } from '../changes/store';
 import { RowTag } from '../changes/Marks';
 import { friendly } from '../errors';
@@ -133,7 +133,7 @@ export function StoragePage() {
       setBusy(null);
     }
   };
-  const head = <PageHero icon={<HardDrive size={26} />} title={t('Storage')} />;
+  const head = <PageHero title={t('Storage')} />;
   if (!data) return head;
   const storage = d.view ?? data.storage;
   const spaceOf = (x: AppSpace): Space => storage[x.app]?.[x.space] ?? NO_SPACE;
