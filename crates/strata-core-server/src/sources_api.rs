@@ -62,10 +62,13 @@ impl ListQ {
 }
 
 /// Les sources, avec ce qu'en dit la règle d'activation : toutes quand on le demande (`?all=1`),
-/// sinon les allumées (les mêmes pour toutes les applis).
+/// sinon les allumées (les mêmes pour toutes les applis). Jamais le canal d'un plugin où rien ne se
+/// passe (`dests::channel_offered`).
 fn visible(s: &crate::state::AppState, all: bool) -> (Vec<sources::Source>, crate::flows::Decisions) {
     let rule = crate::flows::decisions(s);
-    let list = sources::sources(s).into_iter().filter(|x| all || offered(&rule, x)).collect();
+    let (all_sources, taken) = (sources::sources(s), crate::flows::inputs_seen());
+    let flows = crate::dests::flows_known();
+    let list = all_sources.into_iter().filter(|x| (all || offered(&rule, x)) && crate::dests::channel_offered(&x.key, &flows, &taken)).collect();
     (list, rule)
 }
 

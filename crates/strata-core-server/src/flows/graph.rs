@@ -1031,7 +1031,7 @@ mod tests {
             channels: Some(vec![("A".into(), "Player A".into(), true), ("B".into(), "Player B".into(), true)]),
             ..Default::default()
         });
-        w.flows = vec![ChannelFlow { plugin: "air".into(), channel: "B".into(), name: "Player B".into(), flow: "air/B".into() }];
+        w.flows = vec![ChannelFlow { plugin: "air".into(), channel: "B".into(), name: "Player B".into(), flow: "air/B".into(), idle: false }];
         let g = build(&w);
         let out = &find(&g, "nodes", |n| n["id"] == "p:air")["outputs"];
         assert!(out[0]["feed"].is_null(), "Player A: neither a flow nor a destination");

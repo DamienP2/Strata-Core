@@ -61,7 +61,7 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
         return next.run(req).await;
     };
     // Par adresse IP : le cockpit est à la même adresse, sur son port.
-    let cockpit = by_port.is_some().then(|| cfg.by_address(auth::host(req.headers())).map(|n| cfg.core_url_by_address(&n, s.core_port()))).flatten();
+    let cockpit = by_port.is_some().then(|| cfg.by_address(auth::host(req.headers())).map(|n| cfg.core_url_by_address(&n, s.web_port(&cfg)))).flatten();
     let token = auth::token_from(req.headers());
     let user = token.as_deref().and_then(|t| s.auth.user_for_token(t)).filter(|u| !u.disabled);
     let fr = speaks_french(user.as_ref(), req.headers());

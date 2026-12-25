@@ -157,6 +157,16 @@ impl AppState {
         self.core_port.load(Ordering::Relaxed)
     }
 
+    /// Le port où un navigateur joint ce Core : celui du HTTPS quand il est réglé (le port en clair
+    /// n'y répond pas), sinon le sien.
+    pub fn web_port(&self, cfg: &crate::config::ServerConfig) -> u16 {
+        match cfg.https.mode {
+            crate::config::HttpsMode::Off => self.core_port(),
+            crate::config::HttpsMode::Proxy => cfg.https.port,
+            _ => self.tls.listening().port.unwrap_or(cfg.https.port),
+        }
+    }
+
     pub fn set_core_port(&self, port: u16) {
         self.core_port.store(port, Ordering::Relaxed);
     }

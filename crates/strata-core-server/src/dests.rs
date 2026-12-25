@@ -607,6 +607,10 @@ pub struct Channel {
     /// Le flux MXL qu'il écrit (« air/B »), s'il le dit : il est alors une source même sans
     /// destination (`sources::plugin_outputs`).
     pub flow: Option<String>,
+    /// `false` : rien ne s'y passe (un canal d'appel sans invité). Sa source n'est plus proposée,
+    /// sauf à l'entrée qui l'a déjà prise (`channel_offered`).
+    #[serde(skip_serializing)]
+    pub active: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -666,12 +670,23 @@ pub struct ChannelFlow {
     pub channel: String,
     pub name: String,
     pub flow: String,
+    /// Le plugin dit que rien ne s'y passe.
+    pub idle: bool,
+}
+
+/// Une source à montrer : pas la sortie d'un canal où rien ne se passe, sauf si une entrée d'un
+/// plugin l'a prise (`taken`).
+pub fn channel_offered(key: &str, flows: &[ChannelFlow], taken: &[(String, String, String)]) -> bool {
+    let Some((plugin, channel)) = crate::sources::output_of_key(key) else { return true };
+    !flows.iter().any(|c| c.idle && c.plugin == plugin && c.channel == channel) || taken.iter().any(|(_, _, src)| src == key)
 }
 
 fn note_flows(app: &str, channels: &[Channel]) {
     let l = channels
         .iter()
-        .filter_map(|c| Some(ChannelFlow { plugin: app.to_string(), channel: c.id.clone(), name: c.name.clone(), flow: c.flow.clone()? }))
+        .filter_map(|c| {
+            Some(ChannelFlow { plugin: app.to_string(), channel: c.id.clone(), name: c.name.clone(), flow: c.flow.clone()?, idle: c.active == Some(false) })
+        })
         .collect();
     FLOWS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(app.to_string(), l);
 }
@@ -1267,6 +1282,7 @@ mod tests {
             many: false,
             outputs: outs.iter().map(|x| x.to_string()).collect(),
             flow: None,
+            active: None,
         };
         assert!(adopt_in(&d, &mut g, "air", &[ch("a", &["sdi:c0/1"]), ch("b", &["sdi:c0/2", "sdi:c0/4", "sdi:c0/3"])]));
         let d = with_channels(list_of(&streams, &hw), &g);
@@ -1287,6 +1303,20 @@ mod tests {
         note_flows("flow-test", &c.channels);
         let mine = |l: Vec<ChannelFlow>| l.into_iter().filter(|c| c.plugin == "flow-test").map(|c| (c.channel, c.flow)).collect::<Vec<_>>();
         assert_eq!(mine(flows_known()), [("B".to_string(), "air/B".to_string())]);
+    }
+
+    #[test]
+    fn a_channel_where_nothing_happens_is_not_offered_unless_taken() {
+        let c: Channels = serde_json::from_str(
+            r#"{"channels": [{"id": "1", "name": "Call 1", "flow": "call/1", "active": true}, {"id": "2", "name": "Call 2", "flow": "call/2", "active": false}, {"id": "3", "name": "Call 3", "flow": "call/3"}]}"#,
+        )
+        .unwrap();
+        note_flows("idle-test", &c.channels);
+        let flows = flows_known();
+        let taken = [("livecut".to_string(), "1".to_string(), "plugin/idle-test/2".to_string())];
+        let on = |key: &str, taken: &[(String, String, String)]| channel_offered(key, &flows, taken);
+        assert!(on("plugin/idle-test/1", &[]) && on("plugin/idle-test/3", &[]) && on("2110in/a", &[]));
+        assert!(!on("plugin/idle-test/2", &[]) && on("plugin/idle-test/2", &taken));
     }
 
     #[test]

@@ -726,7 +726,7 @@ mod app_flow_tests {
         assert_eq!(s("Caller 2"), None);
         // Le flux de Probe, annoncé par son canal : une seule source, celle de sa sortie.
         let mut v = vec![app_flow("Strata Probe · Test", Some("Strata Probe"), "probe/test")];
-        let says = [crate::dests::ChannelFlow { plugin: "probe".into(), channel: "test".into(), name: "Test".into(), flow: "probe/test".into() }];
+        let says = [crate::dests::ChannelFlow { plugin: "probe".into(), channel: "test".into(), name: "Test".into(), flow: "probe/test".into(), idle: false }];
         let ids = [("probe".to_string(), "Strata Probe".to_string(), String::new())];
         let outs = plugin_outputs(&[], &says, &v, &ids, &|_, _| None);
         with_outputs(&mut v, outs);
@@ -823,8 +823,13 @@ mod app_flow_tests {
     #[test]
     fn a_channel_that_says_its_flow_is_a_source_without_a_destination() {
         let apps = [("air".to_string(), "Air".to_string(), "clapperboard".to_string())];
-        let says =
-            |ch: &str, flow: &str| crate::dests::ChannelFlow { plugin: "air".into(), channel: ch.into(), name: format!("Player {ch}"), flow: flow.into() };
+        let says = |ch: &str, flow: &str| crate::dests::ChannelFlow {
+            plugin: "air".into(),
+            channel: ch.into(),
+            name: format!("Player {ch}"),
+            flow: flow.into(),
+            idle: false,
+        };
         let gone = crate::dests::ChannelFlow { plugin: "gone".into(), ..says("A", "gone/A") };
         let flows = [says("A", "air/A"), says("B", "air/B"), gone];
         let dests = [dest("ndi:pgm", "ndi", "air", "A", "air/A", "ndi-out/pgm")];
