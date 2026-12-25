@@ -5,7 +5,7 @@
 //! comme phc2sys) l'heure de la carte moins le décalage UTC, une fois le PTP calé. Pas le PHC2SYS
 //! de MTL : il recopie l'horloge de la carte telle quelle, l'heure du système serait en TAI.
 //! En Noyau ou AF_XDP, rien de tout ça : ptp4l et phc2sys, comme avant.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime};
 
@@ -32,6 +32,8 @@ static OPEN: Mutex<Option<Weak<Mtl>>> = Mutex::new(None);
 static WANTED: AtomicBool = AtomicBool::new(false);
 /// Le PTP tient l'heure du serveur (source PTP) : ses mesures vont à chrony.
 static FEED: AtomicBool = AtomicBool::new(false);
+/// TAI − UTC d'après les réglages, quand le grandmaster n'en annonce pas.
+static TAI_OFFSET: AtomicI32 = AtomicI32::new(37);
 /// Le fil qui les donne à chrony est lancé.
 static FEEDER: AtomicBool = AtomicBool::new(false);
 
@@ -51,6 +53,7 @@ pub fn attach(mtl: &Arc<Mtl>) {
 pub fn configure(cfg: &HardwareConfig) {
     let on = by_mtl(cfg);
     WANTED.store(on, Ordering::Relaxed);
+    TAI_OFFSET.store(cfg.ptp.tai_offset as i32, Ordering::Relaxed);
     FEED.store(on && cfg.clock.source == super::clock::TimeSource::Ptp, Ordering::Relaxed);
 }
 
@@ -107,7 +110,7 @@ fn feeder() {
         drop(m);
         let sys = before + after.duration_since(before).unwrap_or_default() / 2;
         let Ok(sys) = sys.duration_since(SystemTime::UNIX_EPOCH) else { continue };
-        let utc = utc_of(tai, state.utc_offset);
+        let utc = utc_of(tai, state.utc_offset, TAI_OFFSET.load(Ordering::Relaxed));
         if shm.is_none() {
             match NtpShm::open(2) {
                 Ok(s) => shm = Some(s),
@@ -126,11 +129,11 @@ fn feeder() {
     }
 }
 
-/// L'heure UTC (ns) d'une heure PTP (TAI) : moins le décalage annoncé par le grandmaster (37 s
-/// s'il n'en annonce pas).
-pub fn utc_of(tai_ns: u64, utc_offset: i32) -> u64 {
-    let off = if utc_offset > 0 { utc_offset } else { 37 };
-    tai_ns.saturating_sub(off as u64 * 1_000_000_000)
+/// L'heure UTC (ns) d'une heure PTP (TAI) : moins le décalage annoncé par le grandmaster (celui
+/// des réglages s'il n'en annonce pas).
+pub fn utc_of(tai_ns: u64, utc_offset: i32, set: i32) -> u64 {
+    let off = if utc_offset > 0 { utc_offset } else { set };
+    tai_ns.saturating_sub(off.max(0) as u64 * 1_000_000_000)
 }
 
 /// Le segment de mémoire partagée de chrony (`refclock SHM <unit>`), format NTP SHM.
@@ -257,8 +260,8 @@ mod tests {
 
     #[test]
     fn chrony_gets_utc() {
-        assert_eq!(utc_of(1_000_000_037_000_000_000, 37), 1_000_000_000_000_000_000);
-        assert_eq!(utc_of(1_000_000_037_000_000_000, 0), 1_000_000_000_000_000_000);
+        assert_eq!(utc_of(1_000_000_037_000_000_000, 37, 36), 1_000_000_000_000_000_000);
+        assert_eq!(utc_of(1_000_000_037_000_000_000, 0, 37), 1_000_000_000_000_000_000);
         assert_eq!(std::mem::size_of::<ShmTime>(), 96);
     }
 }

@@ -114,6 +114,9 @@ pub struct Sap {
 struct Want {
     /// Les adresses des interfaces où écouter et annoncer.
     ifaces: Vec<Ipv4Addr>,
+    /// Nos adresses : ce qui en vient, ce sont nos annonces (en DPDK, le port média n'écoute pas,
+    /// mais nos flux en partent).
+    mine: Vec<Ipv4Addr>,
 }
 
 struct Run {
@@ -143,8 +146,10 @@ impl Sap {
     pub fn heard(&self) -> Vec<Heard> {
         let mut h = self.heard.lock().unwrap_or_else(|e| e.into_inner());
         h.retain(|_, e| e.seen.elapsed() < FORGET);
-        let mut out: Vec<Heard> = h
-            .iter()
+        let mut recent: Vec<_> = h.iter().collect();
+        recent.sort_by_key(|(_, e)| std::cmp::Reverse(e.seen));
+        let mut out: Vec<Heard> = recent
+            .into_iter()
             .map(|((origin, _), e)| {
                 let line = |k: &str| e.sdp.lines().find_map(|l| l.trim().strip_prefix(k)).map(|v| v.trim().to_string());
                 let parsed = sdp::parse(&e.sdp).ok();
@@ -168,6 +173,10 @@ impl Sap {
                 }
             })
             .collect();
+        // Un appareil qui change son SDP l'annonce sous un autre numéro : seule sa dernière annonce
+        // compte, l'ancienne attend d'être oubliée.
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|h| h.group.is_empty() || seen.insert((h.origin.clone(), h.group.clone(), h.port)));
         out.sort_by(|a, b| a.name.cmp(&b.name).then(a.origin.cmp(&b.origin)));
         out
     }
@@ -206,7 +215,10 @@ fn ifaces_of(cfg: &HardwareConfig) -> Vec<Ipv4Addr> {
 pub fn apply(s: &crate::state::Shared) {
     let cfg = HardwareConfig::load(&s.data_dir);
     // Dante coupé (Réglages › Fonctions) : ni écoute ni annonce.
-    let want = Want { ifaces: if s.features.on(crate::features::DANTE) { ifaces_of(&cfg) } else { Vec::new() } };
+    let ifaces = if s.features.on(crate::features::DANTE) { ifaces_of(&cfg) } else { Vec::new() };
+    let mut mine = ifaces.clone();
+    mine.extend(cfg.media_ips().into_iter().flatten());
+    let want = Want { ifaces, mine };
     let mut run = s.sap.run.lock().unwrap_or_else(|e| e.into_inner());
     if run.as_ref().is_some_and(|r| r.want == want) {
         return;
@@ -241,7 +253,7 @@ pub fn apply(s: &crate::state::Shared) {
     let mut threads = Vec::new();
     // L'écoute.
     {
-        let (stop, state, mine) = (stop.clone(), s.clone(), want.ifaces.clone());
+        let (stop, state, mine) = (stop.clone(), s.clone(), want.mine.clone());
         threads.push(
             std::thread::Builder::new()
                 .name("sap-listen".into())

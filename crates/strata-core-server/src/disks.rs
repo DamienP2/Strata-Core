@@ -80,6 +80,27 @@ pub fn space(path: &Path) -> Option<(u64, u64)> {
     Some((st.f_blocks as u64 * st.f_frsize as u64, st.f_bavail as u64 * st.f_frsize as u64))
 }
 
+/// La même, sans s'accumuler sur un partage figé : Err s'il ne répond pas en 2 s, ou si sa lecture
+/// d'avant n'est pas revenue.
+pub fn space_quick(path: &Path) -> Result<Option<(u64, u64)>, &'static str> {
+    static BUSY: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.iter().any(|p| p == path) {
+            return Err("no answer");
+        }
+        busy.push(path.to_path_buf());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let p = path.to_path_buf();
+    std::thread::spawn(move || {
+        let r = space(&p);
+        BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != p);
+        let _ = tx.send(r);
+    });
+    rx.recv_timeout(Duration::from_secs(2)).map_err(|_| "no answer")
+}
+
 /// Les volumes montés qui tiennent des données : (point de montage, périphérique, système de
 /// fichiers), un par périphérique (le chemin le plus court s'il est monté deux fois).
 pub fn mounts(text: &str) -> Vec<(String, String, String)> {
@@ -261,7 +282,7 @@ fn view(s: &Shared) -> Value {
     let disks: Vec<Value> = mounts(&text)
         .into_iter()
         .filter_map(|(mount, device, fs)| {
-            let (total, free) = space(Path::new(&mount))?;
+            let (total, free) = space_quick(Path::new(&mount)).ok().flatten()?;
             if total < MIN_GROW {
                 return None;
             }

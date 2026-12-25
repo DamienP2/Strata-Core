@@ -28,7 +28,7 @@ fn main() -> Result<(), String> {
             let mut udw = vec![0u8; 16];
             udw[0] = ((n % 10) as u8) << 4;
             let a = Anc { line: 9, offset: 0xFFF, did: 0x60, sdid: 0x60, udw, ..Default::default() };
-            if t2.send(&[a]) {
+            if t2.send_at(&[a], 0) {
                 n += 1;
             }
         }

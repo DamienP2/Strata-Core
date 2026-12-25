@@ -222,6 +222,9 @@ struct Store {
     list: Vec<User>,
     /// (date, taille) de users.json à la dernière lecture : relu quand il change.
     stamp: Option<(SystemTime, u64)>,
+    /// users.json est là mais illisible : personne n'entre, et la première installation ne se
+    /// rouvre pas (n'importe qui se ferait administrateur).
+    broken: bool,
 }
 
 pub struct Auth {
@@ -259,13 +262,16 @@ fn check_list(list: &[User]) -> Result<(), String> {
 impl Auth {
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("users.json");
-        let list = strata_core::files::read_json(&path).unwrap_or_default();
+        let read: Option<Vec<User>> = strata_core::files::read_json(&path);
+        let stamp = stamp(&path);
+        let broken = read.is_none() && stamp.is_some();
+        let list = read.unwrap_or_default();
         let sessions_path = data_dir.join("sessions.json");
         let mut map: HashMap<String, Session> = strata_core::files::read_json(&sessions_path).unwrap_or_default();
         let now = unix_now();
         map.retain(|_, s| s.expires > now);
         Auth {
-            store: Mutex::new(Store { list, stamp: stamp(&path) }),
+            store: Mutex::new(Store { list, stamp, broken }),
             path,
             sessions: Mutex::new(Sessions { map, saved: Instant::now(), dirty: false }),
             sessions_path,
@@ -286,9 +292,13 @@ impl Auth {
         } else {
             match strata_core::files::read_json(&self.path) {
                 Some(l) => l,
-                None => return Vec::new(),
+                None => {
+                    store.broken = true;
+                    return Vec::new();
+                }
             }
         };
+        store.broken = false;
         let ended = ended_sessions(&store.list, &list);
         store.list = list;
         ended
@@ -304,7 +314,7 @@ impl Auth {
     }
 
     pub fn needs_setup(&self) -> bool {
-        self.with_store(|s| s.list.is_empty())
+        self.with_store(|s| s.list.is_empty() && !s.broken)
     }
 
     pub fn users(&self) -> Vec<User> {
@@ -331,6 +341,7 @@ impl Auth {
         check_list(&list)?;
         strata_core::files::write_json(&self.path, &list, true).map_err(|e| format!("cannot save the users: {e}"))?;
         store.stamp = stamp(&self.path);
+        store.broken = false;
         ended.extend(ended_sessions(&store.list, &list));
         store.list = list;
         drop(store);
@@ -459,6 +470,33 @@ impl Auth {
         let mut list = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         list.map.retain(|_, s| !user_ids.contains(&s.user));
         self.save_sessions(&mut list, true);
+    }
+
+    /// Les comptes venus du maître, d'après ce qu'il en dit (`accounts` : ses comptes actifs,
+    /// administrateurs ou pas) : supprimé ou désactivé là-bas, ses sessions s'arrêtent ici (il ne
+    /// se reconnecte que par le maître) ; plus administrateur là-bas, plus administrateur ici.
+    pub fn follow_master(&self, accounts: &HashMap<String, bool>) {
+        let (mut gone, mut lowered) = (Vec::new(), Vec::new());
+        for u in self.users() {
+            let Some(id) = u.sso.strip_prefix("master|") else { continue };
+            match accounts.get(id) {
+                None => gone.push(u.id),
+                Some(false) if u.admin => lowered.push(u.id),
+                Some(_) => {}
+            }
+        }
+        gone.retain(|id| self.sessions.lock().unwrap_or_else(|e| e.into_inner()).map.values().any(|s| s.user == *id));
+        self.end_sessions(&gone);
+        for id in lowered {
+            if let Err(e) = self.modify(&id, |u| {
+                u.admin = false;
+                Ok(())
+            }) {
+                // Le dernier administrateur de ce serveur : plus rien d'ouvert à son nom.
+                tracing::warn!("compte du maître plus administrateur : {e}");
+                self.end_sessions(&[id]);
+            }
+        }
     }
 
     /// Écrit les prolongations en attente (à l'arrêt du Core).
@@ -750,6 +788,41 @@ mod tests {
         assert!(validate_username(&"x".repeat(65)).is_err());
         assert!(validate_password("1234567").is_err());
         assert!(validate_password("12345678").is_ok());
+    }
+
+    #[test]
+    fn unreadable_accounts_do_not_reopen_the_setup() {
+        let dir = std::env::temp_dir().join(format!("strata-auth-{}", strata_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("users.json"), "[{").unwrap();
+        let auth = Auth::load(&dir);
+        assert!(!auth.needs_setup() && auth.users().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accounts_follow_the_master() {
+        let dir = std::env::temp_dir().join(format!("strata-auth-{}", strata_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth = Auth::load(&dir);
+        auth.add(NewUser { username: "local".into(), display_name: String::new(), admin: true, password: Some("password1".into()) }).unwrap();
+        let mut ids = Vec::new();
+        for n in ["kept", "lowered", "gone"] {
+            let u = User::from_directory(n.into(), String::new(), true, vec![], format!("master|{n}"));
+            ids.push(u.id.clone());
+            auth.edit(|l| {
+                l.push(u);
+                Ok(())
+            })
+            .unwrap();
+        }
+        let tokens: Vec<String> = ids.iter().map(|i| auth.open_session(i)).collect();
+        auth.follow_master(&HashMap::from([("kept".to_string(), true), ("lowered".to_string(), false)]));
+        assert!(auth.user_for_token(&tokens[0]).unwrap().admin);
+        assert!(!auth.user_for_token(&tokens[1]).unwrap().admin);
+        assert!(auth.user_for_token(&tokens[2]).is_none());
+        assert!(auth.find_name("local").unwrap().admin, "an account of this server is left alone");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

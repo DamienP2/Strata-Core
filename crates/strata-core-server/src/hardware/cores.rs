@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{OnceLock, Weak};
+use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 /// Entre deux revues : les fils et les programmes nés entre-temps ont la place de leur parent.
@@ -31,19 +31,47 @@ const CARRIES: f64 = 0.5;
 /// Les vidéos ST 2110 en cours d'envoi.
 static SENDING: AtomicUsize = AtomicUsize::new(0);
 
-/// Une vidéo part, tant qu'on le garde.
-pub struct Sending(());
+/// Les fils de MTL qui les portent (leur numéro), un par vidéo : ceux qu'on connaît.
+static CARRIERS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Une vidéo part, tant qu'on le garde ; et le fil de MTL qui la porte, quand il le dit.
+pub struct Sending(Option<usize>);
 
 impl Sending {
     pub fn begin() -> Sending {
         SENDING.fetch_add(1, Ordering::Relaxed);
-        Sending(())
+        Sending(None)
+    }
+
+    pub fn on(&mut self, thread: Option<usize>) {
+        if thread != self.0 {
+            let mut c = CARRIERS.lock().unwrap_or_else(|e| e.into_inner());
+            forget(&mut c, self.0);
+            c.extend(thread);
+            self.0 = thread;
+        }
     }
 }
 
 impl Drop for Sending {
     fn drop(&mut self) {
+        forget(&mut CARRIERS.lock().unwrap_or_else(|e| e.into_inner()), self.0);
         SENDING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn forget(carriers: &mut Vec<usize>, thread: Option<usize>) {
+    if let Some(i) = carriers.iter().position(|c| Some(*c) == thread) {
+        carriers.swap_remove(i);
+    }
+}
+
+/// Ce fil porte-t-il une vidéo ? None : on ne sait pas de toutes les vidéos qui les porte.
+fn carries(idx: usize, sending: usize, carriers: &[usize]) -> Option<bool> {
+    if carriers.contains(&idx) {
+        Some(true)
+    } else {
+        (carriers.len() >= sending).then_some(false)
     }
 }
 
@@ -274,11 +302,13 @@ pub fn keep(mtl: Weak<strata_mtl::Mtl>) {
             std::thread::sleep(EVERY);
             let now = Instant::now();
             let list = senders();
-            let sending = SENDING.load(Ordering::Relaxed) > 0;
+            let carriers = CARRIERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let sending = SENDING.load(Ordering::Relaxed);
             for (t, cpu, ns, idx) in &list {
-                // Plus d'envoi, ou MTL a relancé ce fil : il garde le réglage d'avant, à lui rendre.
+                let known = carries(*idx, sending, &carriers);
+                // Plus d'envoi sur ce fil, ou MTL l'a relancé : il garde le réglage d'avant, à lui rendre.
                 // Un fil arrêté attend d'être relancé : MTL ne le règle pas entre les deux.
-                let woken = awake.get(idx).is_some_and(|was| !sending || was != t);
+                let woken = awake.get(idx).is_some_and(|was| known == Some(false) || was != t);
                 if woken && mtl.upgrade().is_some_and(|m| m.sch_sleep(*idx, true)) {
                     awake.remove(idx);
                 }
@@ -287,8 +317,8 @@ pub fn keep(mtl: Weak<strata_mtl::Mtl>) {
                     if part >= BUSY {
                         worked.insert(*cpu, (now, part));
                     }
-                    let carries = sending && part >= CARRIES && held.contains(cpu) && !awake.contains_key(idx);
-                    if carries && mtl.upgrade().is_some_and(|m| m.sch_sleep(*idx, false)) {
+                    let sends = known.unwrap_or(part >= CARRIES) && held.contains(cpu) && !awake.contains_key(idx);
+                    if sends && mtl.upgrade().is_some_and(|m| m.sch_sleep(*idx, false)) {
                         awake.insert(*idx, *t);
                         tracing::info!("envoi ST 2110 : le fil {idx} de MTL (cœur {cpu}) ne dort plus");
                     }
@@ -342,6 +372,21 @@ mod tests {
         assert_eq!(reserve(vec![(1, 0.9), (2, 0.9)], 4), [1]);
         assert!(reserve(vec![(1, 0.9)], 3).is_empty());
         assert_eq!(reserve(vec![(1, 0.9), (1, 0.2)], 10), [1]);
+    }
+
+    #[test]
+    fn a_thread_sleeps_again_once_its_last_video_stops() {
+        assert_eq!(carries(1, 0, &[]), Some(false));
+        assert_eq!(carries(1, 2, &[1, 2]), Some(true));
+        assert_eq!(carries(3, 2, &[1, 2]), Some(false));
+        // Une vidéo dont on ne connaît pas le fil : c'est peut-être celui-ci.
+        assert_eq!(carries(3, 2, &[1]), None);
+        // Deux vidéos sur le même fil : il reste éveillé pour la seconde.
+        let mut c = vec![1, 1];
+        forget(&mut c, Some(1));
+        assert_eq!(carries(1, 1, &c), Some(true));
+        forget(&mut c, None);
+        assert_eq!(c, [1]);
     }
 
     #[test]

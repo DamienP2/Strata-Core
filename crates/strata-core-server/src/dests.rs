@@ -586,7 +586,7 @@ fn given_path(dir: &Path) -> PathBuf {
 }
 
 fn given(dir: &Path) -> GivenMap {
-    strata_core::files::read_json(&given_path(dir)).unwrap_or_default()
+    (*crate::cached::json::<GivenMap>(&given_path(dir))).clone()
 }
 
 fn save_given(dir: &Path, g: &GivenMap) -> Result<(), (StatusCode, String)> {
@@ -1060,7 +1060,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResul
         let plugins: Vec<_> = apps.iter().filter(|a| a.manifest.outputs.is_some()).collect();
         let streams = StreamsConfig::load(&s2.data_dir);
         let hw = HardwareConfig::load(&s2.data_dir);
-        let dests = seen(with_channels(list_of(&streams, &hw), &given(&s2.data_dir)));
+        let dests = seen(with_channels(usable(&s2, &streams, &hw), &given(&s2.data_dir)));
         let list: Vec<Value> = dests
             .iter()
             .map(|d| {

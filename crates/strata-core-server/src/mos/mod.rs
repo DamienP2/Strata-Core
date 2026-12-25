@@ -330,6 +330,8 @@ pub struct Status {
     pub last_message: Option<String>,
     pub last_message_at: Option<i64>,
     pub error: Option<String>,
+    /// La dernière adresse refusée (pas la rédaction des réglages).
+    pub refused: Option<String>,
     pub report: Report,
     /// Le tour d'écoute : une connexion d'un tour fini n'est plus décomptée.
     #[serde(skip)]
@@ -758,12 +760,11 @@ impl Mos {
         }
     }
 
-    /// D'où la rédaction peut se connecter : `None`, de partout (ce serveur, comme avant) ;
-    /// `Some(hôte)`, de lui seul (et de cette machine) ; `Some("")` : de cette machine seule.
+    /// D'où la rédaction peut se connecter (aucun mot de passe en MOS) : `Some(hôte)`, de lui seul (et de cette machine) ; `Some("")` : de cette machine seule.
     fn allowed_host(&self) -> Option<String> {
         let set = self.settings();
         match set.source() {
-            Source::Local => None,
+            Source::Local => Some(String::new()),
             Source::External => Some(set.ncs_host),
             Source::Cluster(id) => Some(self.peers().into_iter().find(|p| p.id == id).map(|p| p.host).unwrap_or_default()),
         }
@@ -1101,8 +1102,11 @@ async fn accept_loop(weak: Weak<AppState>, wdev: Weak<Mos>, listener: TcpListene
         while conns.try_join_next().is_some() {}
         let Some(dev) = wdev.upgrade() else { return };
         let host = dev.allowed_host();
-        if !from_ncs(host.as_deref(), peer.ip()).await {
+        // Cette machine, par sa propre adresse.
+        let own = sock.local_addr().is_ok_and(|a| a.ip() == peer.ip());
+        if !own && !from_ncs(host.as_deref(), peer.ip()).await {
             tracing::warn!("MOS : {peer} refusé (pas la rédaction des réglages)");
+            dev.set_status(|st| st.refused = Some(peer.ip().to_canonical().to_string()));
             continue;
         }
         if dev.status().connections >= MAX_CONNECTIONS {
@@ -1117,6 +1121,7 @@ async fn accept_loop(weak: Weak<AppState>, wdev: Weak<Mos>, listener: TcpListene
         };
         drop(dev);
         let guard = Counted(wdev.clone(), generation);
+        keepalive(&sock);
         let (weak, wdev) = (weak.clone(), wdev.clone());
         conns.spawn(async move {
             let _guard = guard;
@@ -1125,6 +1130,20 @@ async fn accept_loop(weak: Weak<AppState>, wdev: Weak<Mos>, listener: TcpListene
             }
         });
     }
+}
+
+/// Une rédaction partie sans le dire (câble, pare-feu) est vue en une minute : sa connexion resterait
+/// comptée, et les suivantes finiraient refusées.
+fn keepalive(sock: &TcpStream) {
+    use std::os::fd::AsRawFd;
+    let set = |level, name, v: libc::c_int| {
+        // SAFETY: an int option on a socket we own; the pointer is valid for the call.
+        unsafe { libc::setsockopt(sock.as_raw_fd(), level, name, (&v as *const libc::c_int).cast(), size_of::<libc::c_int>() as libc::socklen_t) };
+    };
+    set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 30);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 10);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3);
 }
 
 /// `ip` est-elle la rédaction que `host` nomme (`None` : toutes ; « » : aucune), ou cette machine ?
@@ -1509,7 +1528,7 @@ fn dev_status(s: &AppState, dev: &Mos) -> Value {
     let set = dev.settings();
     let taken = set.enabled.then(|| mos_id_taken(s, dev.scope.as_deref(), &set)).flatten();
     json!({"state": dev_state(dev), "connections": st.connections, "lastMessage": st.last_message, "lastMessageAt": st.last_message_at,
-        "error": st.error, "report": st.report, "taken": taken})
+        "error": st.error, "report": st.report, "taken": taken, "refused": st.refused})
 }
 
 /// Ce que montrent les réglages (aussi pour le maître : Production › Régies).
@@ -2077,7 +2096,7 @@ mod tests {
         assert!(core.report_target().is_none());
         assert!(core.announce("strata.newsroom".into(), 10551));
         assert_eq!(core.report_target(), Some(("127.0.0.1".into(), 10551, "strata.newsroom".into())));
-        assert_eq!(core.allowed_host(), None);
+        assert_eq!(core.allowed_host().as_deref(), Some(""), "the newsroom of this server");
         // Un serveur relié : sa Newsroom telle que le cluster la dit (l'annonce d'ici ne compte plus).
         core.set_settings(MosSettings { source: "cluster:ab12".into(), ..core.settings() }).unwrap();
         assert!(!core.announce("strata.newsroom".into(), 10551));

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Newspaper, Package, Radio } from 'lucide-react';
 import { ChangeTag, Dropdown, Field, FieldGrid, Segmented, t, tc, toast, type DropOption, type Tone, Status } from '@strata/ui';
 import { api } from '../api';
+import { copyText } from '../copy';
 import { pruneEdits, recordEdits, applyEdits } from '../edits';
 import { editsOf, markOf, setEdits, usePending, usePendingStore } from '../changes/store';
 import { appValues } from '../changes/kinds';
@@ -38,6 +39,8 @@ interface DevStatus {
   error: string | null;
   /** Un autre appareil donne ce MOS ID à la même rédaction : son nom. */
   taken: string | null;
+  /** La dernière adresse refusée : pas la rédaction choisie. */
+  refused?: string | null;
   report: { host: string | null; connected: boolean; error: string | null };
 }
 
@@ -89,6 +92,7 @@ function deviceState(s: DevStatus) {
 function newsroomState(s: DevStatus) {
   if (s.state === 'off') return <StateOf text="—" />;
   if (s.report.connected) return <StateOf tone="ok" text={t('Connected')} />;
+  if (s.refused && !s.connections) return <StateOf tone="warn" text={t('{ip} refused', { ip: s.refused })} />;
   if (s.report.error) return <StateOf tone="bad" text={t('Unreachable')} title={friendly(s.report.error)} />;
   if (!s.report.host) return <StateOf tone="warn" text={t('Not found')} />;
   return <StateOf text={t('Not connected')} />;
@@ -332,7 +336,7 @@ export function MosPage() {
                     {dd.mode === 'dedicated' ? <Ports s={s} edit={editDev} /> : <span className="core-mos-mut">{dd.mode === 'shared' ? ports(cur) : '—'}</span>}
                     {dd.mode === 'off' ? <StateOf text="—" /> : !a.running ? <StateOf text={tc('plugin', 'Stopped')} /> : deviceState(dd.mode === 'shared' ? st.status : a.status)}
                     {url && dd.mode !== 'off' ? (
-                      <button type="button" className="st-icon-btn ghost core-ov-get" data-tip={t('Copy the address of the HTML5 plugin')} aria-label={t('Copy the address of the HTML5 plugin')} onClick={() => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')))}>
+                      <button type="button" className="st-icon-btn ghost core-ov-get" data-tip={t('Copy the address of the HTML5 plugin')} aria-label={t('Copy the address of the HTML5 plugin')} onClick={() => void copyText(url)}>
                         <Copy size={14} />
                       </button>
                     ) : (

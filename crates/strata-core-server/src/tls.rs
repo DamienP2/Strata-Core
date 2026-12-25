@@ -306,17 +306,32 @@ pub async fn apply(s: &Shared) {
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
+    // Un renouvellement raté ne coupe rien : le certificat d'avant sert tant qu'il est valable.
+    let mut failed = None;
     let cert = match cert {
-        Ok(c) => c,
+        Ok(c) => Some(c),
         Err(e) => {
             tracing::warn!("HTTPS : {e}");
-            s.tls.stop();
-            s.tls.status.lock().unwrap_or_else(|e| e.into_inner()).error = Some(e);
-            return;
+            failed = Some(e);
+            let origin = if mode == HttpsMode::Company { "company" } else { "strata" };
+            let (dir, dns) = (s.tls.dir.clone(), cfg.dns_name.clone());
+            let kept = tokio::task::spawn_blocking(move || load(&dir, origin, &dns).ok()).await.ok().flatten();
+            let ok = |i: &CertInfo| i.origin == origin && i.missing.is_empty() && i.not_after > now();
+            match kept.filter(|(_, i)| ok(i)) {
+                Some(c) => Some(Some(c)),
+                None if s.tls.info.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(ok) => None,
+                None => {
+                    s.tls.stop();
+                    s.tls.status.lock().unwrap_or_else(|e| e.into_inner()).error = failed;
+                    return;
+                }
+            }
         }
     };
-    *s.tls.info.lock().unwrap_or_else(|e| e.into_inner()) = cert.as_ref().map(|(_, i)| i.clone());
-    s.tls.current.store(cert.map(|(ck, _)| Arc::new(ck)));
+    if let Some(cert) = cert {
+        *s.tls.info.lock().unwrap_or_else(|e| e.into_inner()) = cert.as_ref().map(|(_, i)| i.clone());
+        s.tls.current.store(cert.map(|(ck, _)| Arc::new(ck)));
+    }
     if !cfg.https.served() {
         s.tls.stop();
         s.tls.status.lock().unwrap_or_else(|e| e.into_inner()).error = None;
@@ -325,6 +340,7 @@ pub async fn apply(s: &Shared) {
     let ip = s.tls.http_addr().map(|a| a.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let addr = SocketAddr::new(ip, cfg.https.port);
     if s.tls.listener.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(a, h)| *a == addr && !h.is_finished()) {
+        s.tls.status.lock().unwrap_or_else(|e| e.into_inner()).error = failed;
         return;
     }
     s.tls.stop();
@@ -334,7 +350,7 @@ pub async fn apply(s: &Shared) {
             let port = l.local_addr().map(|a| a.port()).unwrap_or(addr.port());
             let handle = tokio::spawn(accept(l, router, Some(s.tls.current.clone()), None));
             *s.tls.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some((addr, handle));
-            *s.tls.status.lock().unwrap_or_else(|e| e.into_inner()) = Listening { port: Some(port), error: None };
+            *s.tls.status.lock().unwrap_or_else(|e| e.into_inner()) = Listening { port: Some(port), error: failed };
             tracing::info!("HTTPS sur {}", SocketAddr::new(ip, port));
         }
         Err(e) => {

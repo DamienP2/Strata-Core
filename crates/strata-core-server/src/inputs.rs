@@ -142,7 +142,7 @@ fn looping(s: &AppState, app: &str, sources: &[Source]) -> impl Fn(&Source) -> b
 
 /// Une source qui ferait une boucle : refusée, avec ce qu'elle est.
 fn refuse_loop(s: &AppState, app: &str, key: &str) -> Result<(), (StatusCode, String)> {
-    let all = crate::sources::sources(s);
+    let all = crate::sources::recent(s);
     match all.iter().find(|x| x.key == key) {
         Some(x) if looping(s, app, &all)(x) => {
             let name = s.apps.get(app).map_or(app.to_string(), |a| a.manifest.name);
@@ -158,7 +158,7 @@ fn refuse_loop(s: &AppState, app: &str, key: &str) -> Result<(), (StatusCode, St
 fn offered(s: &AppState, app: &str) -> Vec<Source> {
     let own = format!("{app}/");
     let rule = crate::flows::decisions(s);
-    let all = crate::sources::sources(s);
+    let all = crate::sources::recent(s);
     let looping = looping(s, app, &all);
     all.iter()
         .filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own) && !looping(x))
@@ -437,7 +437,7 @@ async fn all_inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Ap
     blocking(move || {
         let rule = crate::flows::decisions(&s2);
         let sources: Vec<Source> =
-            crate::sources::sources(&s2).into_iter().filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_)))).collect();
+            crate::sources::recent(&s2).iter().filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_)))).cloned().collect();
         Json(view_of(&taken(&s2, &who), &sources))
     })
     .await

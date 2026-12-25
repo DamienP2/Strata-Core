@@ -7,6 +7,7 @@ import { useState, type ReactNode } from 'react';
 import { Activity, Cable, Code, Copy, Download, Globe, KeyRound, Keyboard, Lightbulb, Piano, RefreshCw, RotateCw, Settings as Cog, SlidersHorizontal, Usb, Wifi } from 'lucide-react';
 import { Dropdown, Modal, Segmented, Switch, confirmDialog, t, tc, toast, Table, Status } from '@strata/ui';
 import { api } from '../api';
+import { copyText } from '../copy';
 import { friendly } from '../errors';
 import { useResource } from '../resource';
 import type { AppInfo } from './Library';
@@ -127,23 +128,6 @@ export const hasControl = (c?: ControlDecl | null) => !!c && (c.osc !== undefine
 export const hasApi = (a?: ApiDecl | null) => !!a && (!!a.http || !!a.events || (a.commands?.length ?? 0) > 0 || (a.vars?.length ?? 0) > 0);
 
 // ---------- Petits morceaux ----------
-
-/** Copie, même sans HTTPS (le presse-papiers du navigateur n'y est pas). */
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
-  }
-  toast(t('Copied'));
-}
 
 function CopyBtn({ text }: { text: string | (() => Promise<string>) }) {
   return (

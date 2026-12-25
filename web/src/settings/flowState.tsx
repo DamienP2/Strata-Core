@@ -41,9 +41,20 @@ export function FlowDot({ s, cause }: { s: St; cause: string }) {
 
 const useGraph = create<{ g: Graph | null; at: number; users: number }>(() => ({ g: null, at: 0, users: 0 }));
 
-/** La liste ou le Routage, qui le lisent déjà : leur lecture sert aussi aux fenêtres. */
-export function publishGraph(g: Graph | null) {
+function publishGraph(g: Graph | null) {
   if (g) useGraph.setState({ g, at: Date.now() });
+}
+
+/** Les pages ouvertes qui lisent déjà le graphe. */
+let feeders = 0;
+
+/** La liste ou le Routage, qui le lisent déjà : leur lecture sert aussi aux fenêtres. */
+export function useGraphFrom(g: Graph | null) {
+  useEffect(() => {
+    feeders++;
+    return () => void feeders--;
+  }, []);
+  useEffect(() => publishGraph(g), [g]);
 }
 
 /** Le graphe lu en dernier. */
@@ -51,7 +62,7 @@ export const graphNow = () => useGraph.getState().g;
 
 let timer: ReturnType<typeof setInterval> | undefined;
 async function read() {
-  if (document.hidden || Date.now() - useGraph.getState().at < 1500) return;
+  if (document.hidden || feeders > 0 || Date.now() - useGraph.getState().at < 1500) return;
   try {
     publishGraph(await api<Graph>('GET', '/api/flows/graph'));
   } catch {

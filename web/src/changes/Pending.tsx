@@ -6,7 +6,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, ChevronRight, RotateCcw, Save, UserRound, X } from 'lucide-react';
 import { Modal, confirmDialog, t, tn } from '@strata/ui';
-import { applyEdits, getAt } from '../edits';
+import { applyEdits, getAt, hasPath } from '../edits';
 import { pageParts } from '../pages';
 import { applyAll, checkAll, type Check } from './apply';
 import { linesOf, show } from './describe';
@@ -101,7 +101,7 @@ function Recap({ apps, onClose }: { apps?: Record<string, string>; onClose: () =
           what: l.what,
           from: l.from,
           to: l.to,
-          clash: ck?.conflicts.includes(l.index) && server ? { now: getAt(server, c.edits[l.index].path) } : undefined,
+          clash: ck && server && hasPath(ck.conflicts, c.edits[l.index].path) ? { now: getAt(server, c.edits[l.index].path) } : undefined,
           error: errors[idOf(c)] ?? ck?.error,
         };
       });

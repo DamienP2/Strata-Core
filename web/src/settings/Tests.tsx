@@ -106,7 +106,8 @@ export function TestsPage() {
     timer.current = window.setTimeout(() => {
       const reserve = pending.current;
       pending.current = {};
-      void send({ reserve }).then(() => setTyped({}));
+      // Retapée pendant l'envoi : elle reste, un autre envoi suit.
+      void send({ reserve }).then(() => setTyped((x) => Object.fromEntries(Object.entries(x).filter(([id, n]) => !(id in reserve) || n !== reserve[id]))));
     }, 500);
   };
 

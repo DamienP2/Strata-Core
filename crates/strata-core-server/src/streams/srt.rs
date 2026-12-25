@@ -164,7 +164,7 @@ fn unescape(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -406,9 +406,12 @@ fn set_int(lib: &Lib, s: Sock, opt: c_int, v: c_int) {
     unsafe { (lib.setflag)(s, opt, (&v as *const c_int).cast(), 4) };
 }
 
-fn set_str(lib: &Lib, s: Sock, opt: c_int, v: &str) {
+fn set_str(lib: &Lib, s: Sock, opt: c_int, v: &str) -> Result<(), String> {
     // SAFETY: string options take a byte buffer and its length.
-    unsafe { (lib.setflag)(s, opt, v.as_ptr().cast(), v.len() as c_int) };
+    if unsafe { (lib.setflag)(s, opt, v.as_ptr().cast(), v.len() as c_int) } < 0 {
+        return Err(error_text(lib));
+    }
+    Ok(())
 }
 
 fn get_int(lib: &Lib, s: Sock, opt: c_int) -> Option<c_int> {
@@ -490,13 +493,17 @@ fn socket(lib: &Lib, p: &Params) -> Result<Sock, String> {
         set_int(lib, s, SRTO_LATENCY, l as c_int);
     }
     if !p.passphrase.is_empty() {
-        set_str(lib, s, SRTO_PASSPHRASE, &p.passphrase);
+        // Refusée (10 à 79 caractères) : jamais ouvert sans le chiffrement demandé.
+        if let Err(e) = set_str(lib, s, SRTO_PASSPHRASE, &p.passphrase) {
+            close(lib, s);
+            return Err(format!("the SRT passphrase is refused: {e}"));
+        }
         if p.key_len > 0 {
             set_int(lib, s, SRTO_PBKEYLEN, c_int::from(p.key_len));
         }
     }
     if !p.stream_id.is_empty() && p.mode != Mode::Listener {
-        set_str(lib, s, SRTO_STREAMID, &p.stream_id);
+        let _ = set_str(lib, s, SRTO_STREAMID, &p.stream_id);
     }
     if p.mode == Mode::Rendezvous {
         set_int(lib, s, SRTO_RENDEZVOUS, 1);

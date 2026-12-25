@@ -5,6 +5,7 @@ import { Download, FileKey, Globe, LoaderCircle, Lock, RefreshCw, RotateCw, Serv
 import { Field, Segmented, Was, confirmDialog, formatDate, t, tn, toast, Table } from '@strata/ui';
 import { PageHero } from './PageHero';
 import { api, expectRestart } from '../api';
+import { copyText } from '../copy';
 import { usePending } from '../changes/store';
 import { useResource } from '../resource';
 import { friendly } from '../errors';
@@ -192,7 +193,6 @@ export function Addresses() {
   const set = (k: keyof Form, v: string) => d.set({ [k]: v });
   const mark = (k: string) => d.mark(k).changed;
   const cockpit = info.addresses.find((a) => !a.app && a.label === 'Cockpit')?.url;
-  const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast(t('Copied')));
   return (
     <>
       <PageHero
@@ -257,7 +257,7 @@ export function Addresses() {
                       </td>
                       <td className="r">
                         <span className="core-sys-acts">
-                          <button type="button" className="st-btn small ghost" data-tip={t('Copy')} aria-label={t('Copy')} onClick={() => copy(a.url)}>
+                          <button type="button" className="st-btn small ghost" data-tip={t('Copy')} aria-label={t('Copy')} onClick={() => void copyText(a.url)}>
                             <Copy size={14} />
                           </button>
                           <a className="st-btn small ghost" href={a.url} target="_blank" rel="noreferrer noopener" data-tip={t('Open')} aria-label={t('Open')}>

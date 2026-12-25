@@ -413,6 +413,11 @@ const FILES: &[(&str, &[&str])] = &[
     ("/api/patterns", &["patterns.json"]),
 ];
 
+#[cfg(test)]
+pub(crate) fn all_files() -> impl Iterator<Item = &'static str> {
+    FILES.iter().flat_map(|(_, f)| f.iter().copied())
+}
+
 fn under(path: &str, p: &str) -> bool {
     path == p || path.strip_prefix(p).is_some_and(|r| r.starts_with('/'))
 }
@@ -538,7 +543,7 @@ fn urlencoding_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(n) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Some(n) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(n);
                 i += 3;
                 continue;

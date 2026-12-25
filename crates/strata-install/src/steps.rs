@@ -1251,7 +1251,7 @@ const FW_RULES: [(&str, &str); 7] = [
     ("3212/tcp", "Strata Core NMOS"),
     ("5353/udp", "Strata Core NMOS (mDNS)"),
     ("161/udp", "Strata Core SNMP"),
-    ("10540:10541/tcp", "Strata Core MOS"),
+    ("10540:10542/tcp", "Strata Core MOS"),
     ("18000:18999/tcp", "Strata Core apps by IP address"),
 ];
 
@@ -1267,7 +1267,7 @@ fn firewall(ctx: &Ctx) -> Result<String, String> {
     for (port, comment) in FW_RULES {
         ctx.run("ufw", &["allow", port, "comment", comment])?;
     }
-    Ok("80/tcp, 443/tcp, 3212/tcp (NMOS), 5353/udp (mDNS), 161/udp (SNMP), 10540-10541/tcp (MOS) et 18000-18999/tcp (applis par adresse IP) ouverts".into())
+    Ok("80/tcp, 443/tcp, 3212/tcp (NMOS), 5353/udp (mDNS), 161/udp (SNMP), 10540-10542/tcp (MOS) et 18000-18999/tcp (applis par adresse IP) ouverts".into())
 }
 
 fn admin(ctx: &Ctx, name: &str, password: &str) -> Result<String, String> {

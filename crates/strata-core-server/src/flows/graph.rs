@@ -808,8 +808,8 @@ struct PinBody {
 /// Épingle une source (son interrupteur) ou une destination (garder le noir) ; rend l'état d'avant.
 fn pin(s: &Shared, b: &PinBody, user: &str) -> Result<bool, (StatusCode, String)> {
     if let Some(key) = b.node.strip_prefix("s:") {
-        let src = crate::sources::sources(s).into_iter().find(|x| x.key == key).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
-        let meta = crate::sources::meta::load(&s.data_dir);
+        let src = crate::sources::recent(s).iter().find(|x| x.key == key).cloned().ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
+        let meta = crate::sources::meta::shared(&s.data_dir);
         let was = super::pin_of(&src, meta.get(key));
         if was == b.keep_active {
             return Ok(was);

@@ -41,6 +41,18 @@ fn leg_addr(e: &End, i: usize) -> Option<std::net::SocketAddrV4> {
     }
 }
 
+/// La patte a une adresse : c'est ce que dit `rtp_enabled`, le flux allumé ou non (`master_enable`).
+/// Sinon, un contrôleur qui n'envoie que `master_enable: true` n'allumerait rien.
+fn addressed(e: &End, i: usize) -> bool {
+    leg_addr(e, i).is_some_and(|a| !a.ip().is_unspecified())
+}
+
+/// Les adresses du flux : changées ailleurs (à la main), ce qui était préparé ne vaut plus.
+fn signature(e: &End) -> String {
+    let f = &e.flow;
+    format!("{} {:?} {:?} {:?} {}", f.red, f.blue, f.source, f.source_blue, e.ifaces.len())
+}
+
 fn active(s: &AppState, e: &End, saved: &Saved) -> Value {
     let f = &e.flow;
     // Un sender non relié ne part pas (règle d'activation) : annoncé coupé.
@@ -52,14 +64,14 @@ fn active(s: &AppState, e: &End, saved: &Saved) -> Value {
             let port = a.map_or(f.red.port(), |a| a.port());
             let iface_ip = e.ifaces[i].1.unwrap_or(Ipv4Addr::UNSPECIFIED).to_string();
             if e.sender {
-                json!({ "source_ip": iface_ip, "destination_ip": a.map(|a| a.ip().to_string()), "source_port": port, "destination_port": port, "rtp_enabled": on })
+                json!({ "source_ip": iface_ip, "destination_ip": a.map(|a| a.ip().to_string()), "source_port": port, "destination_port": port, "rtp_enabled": addressed(e, i) })
             } else {
                 json!({
                     "source_ip": link.sources.get(i).copied().flatten().map(|ip| ip.to_string()),
                     "multicast_ip": a.map(|a| a.ip().to_string()),
                     "interface_ip": iface_ip,
                     "destination_port": port,
-                    "rtp_enabled": f.enabled && a.is_some(),
+                    "rtp_enabled": addressed(e, i),
                 })
             }
         })
@@ -82,11 +94,11 @@ fn staged(s: &AppState, e: &End, saved: &Saved) -> Value {
     {
         let mut inner = s.nmos.lock();
         match inner.staged.get(&e.id) {
-            // Préparé avant que les pattes changent (2022-7 réglé, port ajouté) : refait.
-            Some(v) if v["transport_params"].as_array().map(Vec::len) != Some(e.ifaces.len()) => {
+            Some((at, v)) if *at == signature(e) => return v.clone(),
+            // Préparé avant que les pattes ou les adresses changent : refait.
+            Some(_) => {
                 inner.staged.remove(&e.id);
             }
-            Some(v) => return v.clone(),
             None => {}
         }
     }
@@ -392,7 +404,7 @@ fn stage(s: &AppState, sender: bool, id: &str, body: &Value) -> Result<(Uuid, Va
     if matches!(act, Act::Scheduled(..)) {
         inner.pending.insert(e.id, None);
     }
-    inner.staged.insert(e.id, st.clone());
+    inner.staged.insert(e.id, (signature(&e), st.clone()));
     drop(inner);
     Ok((e.id, st, act, tai))
 }
@@ -453,7 +465,10 @@ fn finish(s: &Shared, id: Uuid, activation: Value) -> Result<(), String> {
         crate::hardware::reconcile_soon(s);
     }
     let mut inner = s.nmos.lock();
-    if let Some(st) = inner.staged.get_mut(&id) {
+    if r.is_ok() {
+        // Ce qui tourne est désormais ce qui était préparé (`staged` repart de là).
+        inner.staged.remove(&id);
+    } else if let Some((_, st)) = inner.staged.get_mut(&id) {
         st["activation"] = nulls();
     }
     if r.is_ok() {
@@ -468,7 +483,7 @@ fn finish(s: &Shared, id: Uuid, activation: Value) -> Result<(), String> {
 /// Écrit le branchement dans les réglages, puis relance le flux.
 fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
     let _w = crate::hardware::write_lock();
-    let st = s.nmos.lock().staged.get(&id).cloned().ok_or("nothing staged")?;
+    let (_, st) = s.nmos.lock().staged.get(&id).cloned().ok_or("nothing staged")?;
     let mut cfg = HardwareConfig::load(&s.data_dir);
     let mut saved = Saved::load(&s.data_dir);
     let e = ends(&cfg, saved.node()).into_iter().find(|e| e.id == id).ok_or("this flow is gone")?;

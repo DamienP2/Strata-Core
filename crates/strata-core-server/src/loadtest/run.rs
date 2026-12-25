@@ -5,7 +5,7 @@
 //! (`STRATA_FAKE_TESTS`, `STRATA_FAKE_GPU`), sinon laissé « non mesuré ».
 use std::{
     collections::BTreeMap,
-    io::{BufRead, BufReader, Read, Write},
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -373,14 +373,14 @@ fn ffmpeg(args: &[&str], secs: f64) -> Result<Took, String> {
     if let Some(e) = child.stderr.take() {
         let (f, errs) = (frames.clone(), errors.clone());
         std::thread::spawn(move || {
-            for line in BufReader::new(e).lines().map_while(Result::ok) {
+            crate::lines::each(e, |line| {
                 if let Some(v) = line.strip_prefix("frame=") {
                     f.store(v.trim().parse().unwrap_or(0), Ordering::Relaxed);
                 } else if !line.contains('=') {
                     let mut g = errs.lock().unwrap_or_else(|e| e.into_inner());
-                    *g = line;
+                    *g = line.to_string();
                 }
-            }
+            });
         });
     }
     let r = measure_child(&mut child, secs, &out_bytes, &frames);

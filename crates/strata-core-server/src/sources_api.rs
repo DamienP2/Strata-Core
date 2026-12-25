@@ -393,7 +393,7 @@ struct Enable {
 /// Le garde-fou à l'activation : ce que la source coûtera, ajouté à ce que prend la machine,
 /// comparé à ses limites (Santé › Ressources). Refusé (409) avec le détail au-delà.
 fn check_room(s: &crate::state::AppState, src: &sources::Source) -> Result<Value, (StatusCode, String)> {
-    let limits = sources::meta::load(&s.data_dir).get(&src.key).map(|m| m.limits.clone()).unwrap_or_default();
+    let limits = sources::meta::shared(&s.data_dir).get(&src.key).map(|m| m.limits.clone()).unwrap_or_default();
     let cost = sources::cost_of(s, src, &limits);
     let g = crate::appguard::load(&s.data_dir);
     let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
@@ -463,16 +463,22 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
             s.ondemand.keep_only(|k| k != key);
         }
     } else if let Some(id) = key.strip_prefix("stream-in/") {
-        let mut cfg = crate::streams::StreamsConfig::load(&s.data_dir);
-        let i = cfg.inputs.iter_mut().find(|i| i.id == id).ok_or(bad("no such network input"))?;
-        i.enabled = enabled;
-        cfg.save(&s.data_dir).map_err(bad)?;
+        {
+            let _w = crate::streams::write_lock();
+            let mut cfg = crate::streams::StreamsConfig::load(&s.data_dir);
+            let i = cfg.inputs.iter_mut().find(|i| i.id == id).ok_or(bad("no such network input"))?;
+            i.enabled = enabled;
+            cfg.save(&s.data_dir).map_err(bad)?;
+        }
         crate::streams::reconcile(s);
     } else if let Some(id) = key.strip_prefix("pattern/") {
-        let mut cfg = crate::patterns::PatternsConfig::load(&s.data_dir);
-        let g = cfg.generators.iter_mut().find(|g| g.id == id).ok_or(bad("no such test pattern"))?;
-        g.enabled = enabled;
-        cfg.save(&s.data_dir).map_err(|e| bad(e.to_string()))?;
+        {
+            let _w = crate::patterns::write_lock();
+            let mut cfg = crate::patterns::PatternsConfig::load(&s.data_dir);
+            let g = cfg.generators.iter_mut().find(|g| g.id == id).ok_or(bad("no such test pattern"))?;
+            g.enabled = enabled;
+            cfg.save(&s.data_dir).map_err(|e| bad(e.to_string()))?;
+        }
         crate::patterns::reconcile(s);
     } else {
         return Err(bad("this source is turned on and off where it is set (ST 2110, destinations, apps)"));
@@ -514,7 +520,7 @@ async fn usage(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
     let v = blocking(move || {
         let measured = sources::usage::cores();
         let readers = sources::quota::readers();
-        let given = sources::meta::load(&s2.data_dir);
+        let given = sources::meta::shared(&s2.data_dir);
         let list: Vec<Value> = sources::sources(&s2)
             .into_iter()
             .filter(|x| x.way == "in")

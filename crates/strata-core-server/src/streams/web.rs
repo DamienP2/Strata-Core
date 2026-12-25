@@ -145,16 +145,10 @@ fn youtube_args(y: &Youtube) -> Vec<String> {
 /// Lit la page : en direct ou pas, et où est son flux. Err : une raison pour l'interface.
 pub fn resolve(data_dir: &Path, url: &str, y: &Youtube, stop: &std::sync::atomic::AtomicBool) -> Result<Source, String> {
     let prog = ytdlp(data_dir);
-    let mut child = Command::new(&prog)
-        .args(common(data_dir, y))
-        .arg("-J")
-        .arg("--")
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
+    let mut cmd = Command::new(&prog);
+    super::ffmpeg::confine(&mut cmd);
+    let mut child =
+        cmd.args(common(data_dir, y)).arg("-J").arg("--").arg(url).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 "yt-dlp is not installed on this server".to_string()
             } else {
@@ -249,6 +243,7 @@ pub fn pipe_command(data_dir: &Path, url: &str, y: &Youtube) -> Command {
     let mut cmd = Command::new(ytdlp(data_dir));
     cmd.args(common(data_dir, y)).args(["--quiet", "--no-part", "--hls-use-mpegts", "-o", "-", "--"]).arg(url);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    super::ffmpeg::confine(&mut cmd);
     cmd
 }
 
@@ -292,7 +287,9 @@ pub fn keep_updated(data_dir: PathBuf) {
     std::thread::spawn(move || loop {
         let own = data_dir.join("bin/yt-dlp");
         if own.is_file() {
-            match Command::new(&own).args(["-U", "--no-warnings"]).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            let mut cmd = Command::new(&own);
+            super::ffmpeg::confine(&mut cmd);
+            match cmd.args(["-U", "--no-warnings"]).stdin(Stdio::null()).stderr(Stdio::null()).output() {
                 Ok(o) => {
                     let text = String::from_utf8_lossy(&o.stdout);
                     if let Some(l) = text.lines().rev().find(|l| l.contains("Updated") || l.contains("up to date") || l.contains("ERROR")) {

@@ -358,16 +358,6 @@ function ProtoFields({ url, opts, output, kinds, served, onUrl, onOpts, extra, b
 const IN_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'rtsp', 'https', 'youtube', 'udp', 'rtp', 'rist'];
 const enc = encodeURIComponent;
 
-/** Ce qui est enregistré : les réglages seuls, sans l'état. */
-function clean(v: StreamsView) {
-  return {
-    inputs: v.inputs.map(({ id, name, url, enabled, format, relay, relayPort, opts }) => ({ id, name, url, enabled, format, relay, relayPort, opts })),
-    // Ce qui l'alimente n'est pas là : le serveur le garde (`/api/destinations/feed`).
-    outputs: v.outputs.map(({ id, name, enabled, format, videoKbps, audioKbps, encoder, url, key, opts, path, background }) => ({ id, name, enabled, format, videoKbps, audioKbps, encoder, url, key, opts, path, background })),
-    youtube: v.youtube ?? NO_YOUTUBE,
-  };
-}
-
 const OUT_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'udp', 'rtp', 'rist', 'hls', 'html5'];
 const OUT_FORMATS = ['1080p25', '1080p50', '1080p59.94', '720p50', '720p59.94', '2160p25', '2160p50'];
 
@@ -455,8 +445,15 @@ type Doc = { inputs: Input[]; outputs: Output[]; youtube: YoutubeCfg };
 
 /** Flux réseau : `only` montre les sources ou les destinations seules. */
 export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations'; bare?: boolean } = {}) {
-  // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs.
-  const res = useResource<StreamsView>('/api/streams', 'streams', { ms: 1000 });
+  // Les fenêtres : un flux ouvert, un nouveau, les réglages YouTube.
+  const [adding, setAdding] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [editOut, setEditOut] = useState<Output | null>(null);
+  const [yt, setYt] = useState(false);
+  // Relus chaque seconde (leur état), et aussitôt quand un flux change ailleurs ; sans liste ni
+  // fenêtre, rien à lire.
+  const idle = !!bare && !opened && !adding && !editOut && !yt;
+  const res = useResource<StreamsView>(idle ? null : '/api/streams', 'streams', { ms: 1000 });
   // Les réglages des flux attendent l'enregistrement (en haut) ; leur état suit le serveur.
   const server = useMemo(() => (res.data ? (cleanStreams(res.data as never) as unknown as Doc) : null), [res.data]);
   const d = usePending<Doc>('streams', '', server);
@@ -469,10 +466,6 @@ export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations';
   const changedIds = touchedIds(d.edits);
   const newIds = freshIds(d.edits);
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  // Les flux à éditer, par leur id (vide : un nouveau) : la liste est relue chaque seconde, ses
-  // positions peuvent changer pendant qu'un dialogue est ouvert.
-  const [editOut, setEditOut] = useState<Output | null>(null);
-  const [yt, setYt] = useState(false);
   const saving = false;
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('streams', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
@@ -485,8 +478,6 @@ export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations';
   // Le type d'un nouveau flux : celui de l'onglet, ou choisi dans la fenêtre depuis « Tous ».
   const [newType, setNewType] = useState<Tab>('srt');
   const type: Tab = view === 'all' ? newType : view;
-  const [adding, setAdding] = useState(false);
-  const [opened, setOpened] = useState<string | null>(null);
   // Entrées / Sorties : une fenêtre demandée par la liste.
   useAsked('ip', out ? 'out' : 'in', (a) => {
     if (a.yt) setYt(true);
@@ -495,7 +486,7 @@ export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations';
       else setAdding(true);
     } else if (a.id) setOpened(a.id);
   });
-  useDestsPoll();
+  useDestsPoll(!idle);
   if (!data) return null;
   const onOf = (o: Output) => pending[o.id] ?? o.enabled;
   // Les flux supprimés en attente restent, barrés (Rétablir les remet comme sur le serveur).
@@ -511,18 +502,15 @@ export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations';
   const openIn = tab === 'sources' ? data.inputs.find((x) => x.id === opened) : undefined;
   const openOut = tab === 'destinations' ? data.outputs.find((x) => x.id === opened) : undefined;
 
-  /** Change les flux à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
-  const change = async (fn: (cur: StreamsView) => StreamsView) => {
-    const fresh = await res.reload();
-    await api('PUT', '/api/streams', clean(fn(fresh)));
-    await res.reload().catch(() => {});
-    void refreshSources();
-  };
   /** À l'antenne / coupée : montré aussitôt, remis comme avant si refusé. */
   const toggle = async (id: string, on: boolean) => {
+    // Pas encore enregistrée : rien à basculer.
+    if (!server?.outputs.some((y) => y.id === id)) return;
     setPending((p) => ({ ...p, [id]: on }));
     try {
-      await change((cur) => ({ ...cur, outputs: cur.outputs.map((y) => (y.id === id ? { ...y, enabled: on } : y)) }));
+      await api('PUT', '/api/flows/enable', { node: `d:${id}`, enabled: on });
+      await res.reload().catch(() => {});
+      void refreshSources();
     } catch (e) {
       toast(friendly(e), 'error');
     } finally {
@@ -667,7 +655,7 @@ export function StreamsPage({ only, bare }: { only?: 'sources' | 'destinations';
           on={onOf(openOut)}
           busy={openOut.id in pending}
           onToggle={(on) => void toggle(openOut.id, on)}
-          onSave={(v) => void save((cur) => ({ ...cur, outputs: cur.outputs.map((y) => (y.id === v.id ? v : y)) }))}
+          onSave={(v) => void save((cur) => ({ ...cur, outputs: cur.outputs.map((y) => (y.id === v.id ? { ...v, enabled: y.enabled } : y)) }))}
           onClose={() => setOpened(null)}
           onDelete={() => remove('outputs', openOut.id)}
         />

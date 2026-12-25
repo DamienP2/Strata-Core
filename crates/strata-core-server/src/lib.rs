@@ -35,6 +35,7 @@ pub mod hardware;
 pub mod health;
 pub mod inputs;
 pub mod install;
+pub mod lines;
 pub mod loadtest;
 pub mod logs;
 pub mod manage;
@@ -132,11 +133,26 @@ pub enum Ending {
     Restart,
 }
 
+/// Les fichiers temporaires laissés par un arrêt brutal (archives reçues, applis à moitié déballées) :
+/// rien ne les reprend, et ils pèsent lourd.
+fn sweep_leftovers(data_dir: &std::path::Path) {
+    for (dir, starts) in [("", &[".core-"][..]), ("apps", &[".staging-", ".download-", ".upload-"][..]), ("backups", &[".upload-", ".strata-"][..])] {
+        for e in std::fs::read_dir(data_dir.join(dir)).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !starts.iter().any(|s| name.starts_with(s)) {
+                continue;
+            }
+            let _ = if e.path().is_dir() { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+        }
+    }
+}
+
 /// Sert jusqu'à Ctrl-C, SIGTERM ou une demande de redémarrage.
 pub async fn serve(bind: Option<SocketAddr>, data_dir: PathBuf, web_dir: Option<PathBuf>) -> anyhow::Result<Ending> {
     std::fs::create_dir_all(&data_dir)?;
     // Une restauration préparée avant le redémarrage : en place avant de rien lire.
     backup::apply_pending(&data_dir);
+    sweep_leftovers(&data_dir);
     boot_guard(&data_dir);
     let s = state::AppState::new(data_dir.clone());
     // Un flux ST 2110 envoyé dont la source change de format : les réglages sont revus aussitôt

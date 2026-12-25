@@ -782,33 +782,39 @@ fn known_program(path: &std::path::Path, id: &str) -> Option<u32> {
     all[id]["program"].as_u64().map(|p| p as u32)
 }
 
-/// Garde le programme lu (ou l'oublie).
-fn remember_program(path: &std::path::Path, id: &str, program: Option<u32>) {
-    let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+/// Change ce qui est gardé d'une entrée (`streams-formats.json`) : une à la fois, toutes les
+/// entrées partagent le fichier.
+fn remember(path: &std::path::Path, id: &str, f: impl FnOnce(&mut serde_json::Value)) {
+    static EDIT: Mutex<()> = Mutex::new(());
+    let _one = EDIT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all: serde_json::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
     if !all[id].is_object() {
         all[id] = serde_json::json!({});
     }
-    all[id]["program"] = serde_json::json!(program);
+    f(&mut all[id]);
     let tmp = path.with_extension("json.new");
     if std::fs::write(&tmp, all.to_string()).is_ok() {
         let _ = std::fs::rename(&tmp, path);
     }
 }
 
+/// Garde le programme lu (ou l'oublie).
+fn remember_program(path: &std::path::Path, id: &str, program: Option<u32>) {
+    remember(path, id, |x| x["program"] = serde_json::json!(program));
+}
+
 /// Garde le format d'une entrée pour son prochain départ.
 fn remember_format(path: &std::path::Path, id: &str, v: &Video) {
-    let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
-    if !all[id].is_object() {
-        all[id] = serde_json::json!({});
-    }
-    for (k, x) in [("width", v.width), ("height", v.height), ("rateNum", v.rate.0), ("rateDen", v.rate.1)] {
-        all[id][k] = serde_json::json!(x);
-    }
-    all[id]["interlaced"] = serde_json::json!(v.interlaced);
-    let tmp = path.with_extension("json.new");
-    if std::fs::write(&tmp, all.to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+    remember(path, id, |x| {
+        for (k, n) in [("width", v.width), ("height", v.height), ("rateNum", v.rate.0), ("rateDen", v.rate.1)] {
+            x[k] = serde_json::json!(n);
+        }
+        x["interlaced"] = serde_json::json!(v.interlaced);
+    });
 }
 
 /// La source portait un EPG (des tables EIT) la dernière fois : demandé dès le départ, sans
@@ -821,15 +827,7 @@ fn known_epg(path: &std::path::Path, id: &str) -> bool {
 }
 
 fn remember_epg(path: &std::path::Path, id: &str) {
-    let mut all: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
-    if !all[id].is_object() {
-        all[id] = serde_json::json!({});
-    }
-    all[id]["epg"] = serde_json::json!(true);
-    let tmp = path.with_extension("json.new");
-    if std::fs::write(&tmp, all.to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+    remember(path, id, |x| x["epg"] = serde_json::json!(true));
 }
 
 /// Les images sans relance après lesquelles une réception est dite stable : ce qui relance la
@@ -849,18 +847,25 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
     let formats = env.hls_dir.parent().and_then(|d| d.parent()).map(|d| d.join("streams-formats.json")).unwrap_or_default();
     // Sous ses plafonds (Sources : taille, cadence), s'il en a.
     let mut v = c.limits.apply(known_format(&formats, &c.id).unwrap_or(env.idle));
-    set(&|s| s.format = Some(format_name(&v)));
     let vid = strata_mxl::flow_id(&input_flow(&c.id));
     let aid = strata_mxl::flow_id(&audio_of(&input_flow(&c.id)));
-    let writers = env.mxl.video_writer(vid, &c.name, &v).and_then(|w| Ok((w, env.mxl.audio_writer(aid, &c.name, 2)?)));
-    let (mut vw, mut aw) = match writers {
-        Ok((v, a)) => (Some(v), a),
-        Err(e) => {
-            set(&|s| {
-                set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
-                s.error = Some(e.clone());
-            });
-            return;
+    let (mut vw, mut aw) = loop {
+        set(&|s| s.format = Some(format_name(&v)));
+        match env.mxl.video_writer(vid, &c.name, &v).and_then(|w| Ok((w, env.mxl.audio_writer(aid, &c.name, 2)?))) {
+            Ok((w, a)) => break (Some(w), a),
+            // La mémoire partagée pleine ou pas encore là : réessayé, au format d'attente (celui
+            // de la dernière fois est peut-être ce qui ne passe pas).
+            Err(e) => {
+                set(&|s| {
+                    set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
+                    s.error = Some(e.clone());
+                });
+                pause(stop, Duration::from_secs(10));
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                v = c.limits.apply(env.idle);
+            }
         }
     };
     // Le relais du flux d'origine : servi en TCP à chaque appli qui le veut ; ffmpeg en envoie la
@@ -1007,6 +1012,10 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                                     set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
                                     s.error = Some(format!("cannot start yt-dlp: {e}"));
                                 });
+                                epg_stop.store(true, Ordering::Relaxed);
+                                if let Some(t) = epg_thread {
+                                    let _ = t.join();
+                                }
                                 pause(stop, Duration::from_secs(30));
                                 continue;
                             }
@@ -1039,10 +1048,11 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     if let Some(err) = ch.stderr.take() {
                         let said = fetch_error.clone();
                         std::thread::spawn(move || {
-                            use std::io::BufRead;
-                            for line in std::io::BufReader::new(err).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()) {
-                                *said.lock().unwrap_or_else(|e| e.into_inner()) = line;
-                            }
+                            crate::lines::each(err, |line| {
+                                if !line.trim().is_empty() {
+                                    *said.lock().unwrap_or_else(|e| e.into_inner()) = line.to_string();
+                                }
+                            });
                         });
                     }
                     piped = Some(ch);
@@ -1079,6 +1089,10 @@ fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mutex<HashMap<
                     set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
                     s.error = Some(e.clone());
                 });
+                epg_stop.store(true, Ordering::Relaxed);
+                if let Some(t) = epg_thread {
+                    let _ = t.join();
+                }
                 pause(stop, Duration::from_secs(10));
                 continue;
             }
@@ -2299,6 +2313,16 @@ fn run_destination(
         }
     };
     let mut failures = 0u32;
+    // En attendant de réessayer, le TS qui arrive est jeté ; faux : plus rien n'arrivera.
+    let wait = |failures: u32| {
+        let end = Instant::now() + backoff(failures);
+        while Instant::now() < end && !stop.load(Ordering::Relaxed) {
+            if let Err(mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(Duration::from_millis(100)) {
+                return false;
+            }
+        }
+        true
+    };
     'outer: while !stop.load(Ordering::Relaxed) {
         set(&|s| set_state(s, State::Starting, |s| (&mut s.state, &mut s.since)));
         let mut p = match ffmpeg::spawn(&destination_args(d, hls_dir), true, live.is_some(), ffmpeg::Fd3::None) {
@@ -2308,7 +2332,11 @@ fn run_destination(
                     set_state(s, State::Error, |s| (&mut s.state, &mut s.since));
                     s.error = Some(e.clone());
                 });
-                break;
+                failures += 1;
+                if !wait(failures) {
+                    break;
+                }
+                continue;
             }
         };
         let mut stdin = p.child.stdin.take();
@@ -2398,15 +2426,10 @@ fn run_destination(
             s.error = Some(why.clone());
             s.restarts += 1;
         });
-        // En attendant de réessayer, le TS qui arrive est jeté.
-        let end = Instant::now() + backoff(failures);
-        while Instant::now() < end && !stop.load(Ordering::Relaxed) {
-            if let Err(mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(Duration::from_millis(100)) {
-                break 'outer;
-            }
+        if !wait(failures) {
+            break;
         }
     }
-    let _ = &stop;
 }
 
 /// Le tube vers ffmpeg sans attente (O_NONBLOCK).

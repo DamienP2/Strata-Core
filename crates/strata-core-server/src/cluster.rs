@@ -522,9 +522,22 @@ pub fn start(s: &Shared) {
                         .flatten()
                         .filter_map(|g| Some((g["id"].as_str()?.to_string(), g["name"].as_str()?.to_string())))
                         .collect();
-                    if s.groups.mirror(groups) {
-                        tracing::info!("groupes du maître copiés");
-                    }
+                    let accounts: Option<HashMap<String, bool>> = serde_json::from_value(v["accounts"].clone()).ok();
+                    let s2 = s.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Some(new) = s2.groups.mirror(groups) {
+                            tracing::info!("groupes du maître copiés");
+                            // Comme un groupe créé ici : aucun accès tant qu'on ne le lui donne pas.
+                            for id in &new {
+                                crate::appconf::close_to_new_group(&s2, id);
+                            }
+                        }
+                        // Un maître d'avant ne le dit pas.
+                        if let Some(a) = accounts {
+                            s2.auth.follow_master(&a);
+                        }
+                    })
+                    .await;
                     // Le MOS des autres serveurs ; le maître, joint par l'adresse où on l'a rattaché.
                     let master_host = s.cluster.master().map(|m| host_of(&m.url)).unwrap_or_default();
                     let peers: Vec<crate::mos::Peer> = serde_json::from_value::<Vec<crate::mos::Peer>>(v["mos"].clone())
@@ -543,9 +556,9 @@ pub fn start(s: &Shared) {
                         let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(mm) = f.master.as_mut().filter(|mm| mm.name != name) {
                             mm.name = name.to_string();
-                            let f2 = f.clone();
+                            // Écrit sous le verrou : deux changements s'écrivent dans l'ordre.
+                            let _ = s.cluster.save(&f);
                             drop(f);
-                            let _ = s.cluster.save(&f2);
                         }
                     }
                 }
@@ -567,9 +580,9 @@ pub fn start(s: &Shared) {
 fn forget_master(s: &AppState) {
     let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
     f.master = None;
-    let f2 = f.clone();
+    // Écrit sous le verrou : deux changements s'écrivent dans l'ordre.
+    let _ = s.cluster.save(&f);
     drop(f);
-    let _ = s.cluster.save(&f2);
     *s.cluster.master_ok.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *s.cluster.master_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = s.update_config(|c| {
@@ -667,9 +680,7 @@ async fn enrol(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAdd
         let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
         f.members.retain(|m| m.id != member.id);
         f.members.push(member.clone());
-        let f2 = f.clone();
-        drop(f);
-        if let Err(e) = s.cluster.save(&f2) {
+        if let Err(e) = s.cluster.save(&f) {
             return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
         }
     }
@@ -715,9 +726,9 @@ async fn beat(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr
         let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(x) = f.members.iter_mut().find(|x| x.id == m.id) {
             x.addr = Some(ip);
-            let f2 = f.clone();
+            // Écrit sous le verrou : deux changements s'écrivent dans l'ordre.
+            let _ = s.cluster.save(&f);
             drop(f);
-            let _ = s.cluster.save(&f2);
         }
     }
     let b: Beat = serde_json::from_slice(&body).unwrap_or_default();
@@ -730,16 +741,17 @@ async fn beat(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr
     let name = s.config.load().name.clone();
     let mut mos = vec![crate::mos::Peer { id: s.cluster.id.clone(), name: name.clone(), host: String::new(), mos: own }];
     mos.extend(members);
-    s.cluster.signed(StatusCode::OK, json!({"name": name, "groups": groups, "mos": mos}))
+    let accounts: HashMap<String, bool> = s.auth.users().into_iter().filter(|u| !u.disabled).map(|u| (u.id, u.admin)).collect();
+    s.cluster.signed(StatusCode::OK, json!({"name": name, "groups": groups, "mos": mos, "accounts": accounts}))
 }
 
 fn drop_member(s: &AppState, id: &str) -> Option<Member> {
     let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
     let i = f.members.iter().position(|m| m.id == id)?;
     let m = f.members.remove(i);
-    let f2 = f.clone();
+    // Écrit sous le verrou : deux changements s'écrivent dans l'ordre.
+    let _ = s.cluster.save(&f);
     drop(f);
-    let _ = s.cluster.save(&f2);
     s.cluster.live.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     Some(m)
 }
@@ -823,9 +835,7 @@ async fn join(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     {
         let mut f = s.cluster.file.lock().unwrap_or_else(|e| e.into_inner());
         f.master = Some(m.clone());
-        let f2 = f.clone();
-        drop(f);
-        s.cluster.save(&f2).map_err(bad)?;
+        s.cluster.save(&f).map_err(bad)?;
     }
     let s2 = s.clone();
     blocking(move || {

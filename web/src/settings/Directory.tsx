@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { AtSign, Copy, KeyRound, LockKeyhole, Send, ShieldCheck, Users as UsersIcon } from 'lucide-react';
 import { Dropdown, Field, Segmented, Switch, t, tn, toast } from '@strata/ui';
 import { api } from '../api';
+import { copyText } from '../copy';
 import { usePending } from '../changes/store';
 import { hidden } from '../changes/Marks';
 import { useResource } from '../resource';
@@ -62,15 +63,6 @@ export function Directory() {
     }
     setTesting(false);
   };
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(saved.redirectUri);
-      toast(t('Copied'));
-    } catch {
-      /* le champ reste sélectionnable */
-    }
-  };
-
   return (
     <>
       <PageHero
@@ -109,7 +101,7 @@ export function Directory() {
             <Field label={t('Redirect address')} group className="dir-3">
               <div className="core-copy">
                 <input className="st-mono" value={saved.redirectUri} readOnly aria-label={t('Redirect address')} />
-                <button type="button" className="st-btn" onClick={() => void copy()}>
+                <button type="button" className="st-btn" onClick={() => void copyText(saved.redirectUri)}>
                   <Copy size={14} /> {t('Copy')}
                 </button>
               </div>

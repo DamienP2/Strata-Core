@@ -121,7 +121,8 @@ pub(crate) struct Inner {
     versions: HashMap<Uuid, (u64, String)>,
     /// Par sorte de ressource (`ver_src`…) : l'empreinte de l'ensemble et le compteur annoncé.
     counters: HashMap<&'static str, (u64, u8)>,
-    pub(crate) staged: HashMap<Uuid, Value>,
+    /// Ce qui est préparé, avec les adresses du flux à ce moment-là.
+    pub(crate) staged: HashMap<Uuid, (String, Value)>,
     /// Les activations programmées (None : réservée, sa tâche pas encore lancée).
     pub(crate) pending: HashMap<Uuid, Option<tokio::task::JoinHandle<()>>>,
     /// La dernière activation de chaque émetteur ou récepteur (pour `active`).
@@ -599,8 +600,12 @@ pub async fn apply(s: &Shared) {
             Ok(l) => l,
             Err(e) => {
                 let why = format!("cannot listen on {}:{}: {e}", key.ip, key.port);
-                tracing::warn!("NMOS : {why}");
-                s.nmos.lock().error = Some(why);
+                // Réessayé toutes les quelques secondes : dit une fois.
+                let mut inner = s.nmos.lock();
+                if inner.error.as_ref() != Some(&why) {
+                    tracing::warn!("NMOS : {why}");
+                    inner.error = Some(why);
+                }
                 return;
             }
         };
@@ -666,7 +671,7 @@ fn cancel_pending(s: &AppState) {
         if let Some(Some(t)) = inner.pending.remove(&id) {
             t.abort();
         }
-        if let Some(st) = inner.staged.get_mut(&id) {
+        if let Some((_, st)) = inner.staged.get_mut(&id) {
             st["activation"] = json!({ "mode": null, "requested_time": null, "activation_time": null });
         }
         tracing::warn!("NMOS : l'activation programmée de {id} est annulée (NMOS coupé)");

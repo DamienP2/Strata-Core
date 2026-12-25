@@ -204,7 +204,7 @@ export function useConf(id: string) {
 /** Ses réglages propres (l'appli doit tourner) : relus quand l'appli change. */
 export function useOwnSettings(id: string, declared: boolean) {
   const res = useResource<SettingsDoc>(declared ? `/api/apps/${id}/settings` : null, 'apps', { quiet: true });
-  return { doc: res.data, error: null as string | null, setDoc: (d: SettingsDoc) => res.set(d) };
+  return { doc: res.data, error: res.data ? null : res.error, setDoc: (d: SettingsDoc) => res.set(d) };
 }
 
 type SourceRef = { key: string; label: string; kind: string };

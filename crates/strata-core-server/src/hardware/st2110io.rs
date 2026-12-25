@@ -333,12 +333,49 @@ struct Plan {
     ptp: bool,
     /// Les flux mal réglés (format inconnu) : leur erreur, sans toucher aux autres.
     bad: Vec<(String, String)>,
+    lead: Lead,
+    /// Un port ouvert qui n'a plus d'adresse : MTL garde la sienne.
+    lost: Option<String>,
+}
+
+/// L'avance commune des flux envoyés.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Lead {
+    /// Celle de l'envoi sur l'instant du contenu.
+    ns: u64,
+    /// Pour le son : la cadence des images envoyées quand elles en ont une seule (grains par
+    /// seconde `num/den`, grains par image) : son avance est arrondie comme la leur.
+    video_rate: Option<(u64, u64, u64)>,
+}
+
+/// Un nom, qui ne compte pas quand on compare deux flux.
+#[derive(Debug, Clone, Default)]
+struct Label(String);
+
+impl PartialEq for Label {
+    fn eq(&self, _: &Label) -> bool {
+        true
+    }
+}
+
+impl std::ops::Deref for Label {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct FlowPlan {
     id: String,
-    name: String,
+    /// Hors de l'identité du flux : le renommer ne le coupe pas.
+    name: Label,
     /// Envoyé : le flux MXL lu (celui de l'appli, `2110/<id>`, ou un flux du serveur). Hors de
     /// l'identité du flux : une autre source passe au fil en marche, sans relancer la session MTL
     /// (voir `handover`).
@@ -355,11 +392,9 @@ struct FlowPlan {
     detect: bool,
     /// Envoyé en IPMX : ses rapports RTCP.
     ipmx: Option<IpmxPlan>,
-    /// Envoyé : l'avance de l'envoi sur l'instant du contenu (la même pour tous les flux).
-    lead_ns: u64,
-    /// Son envoyé : la cadence des images envoyées quand elles en ont une seule (grains par
-    /// seconde `num/den`, grains par image) : son avance est arrondie comme la leur.
-    video_rate: Option<(u64, u64, u64)>,
+    /// Envoyé : son avance, la même pour tous les flux. Hors de l'identité du flux : une sortie
+    /// allumée ou coupée ne relance pas les autres, l'avance leur est passée en marche.
+    lead: super::handover::Target<Lead>,
     /// Le décalage TAI − UTC (s) : l'heure de MTL est TAI.
     tai_offset: u32,
 }
@@ -447,6 +482,26 @@ impl Running {
             }
         }
         None
+    }
+
+    /// Plus de files servent que ce qu'un refus avait fait croire : la carte en a d'autres.
+    fn recount(&mut self) {
+        let mut used = vec![Queues::default(); self.card.len()];
+        for f in self.flows.values().filter(|f| !f.thread.is_finished() && f.started.elapsed() >= Duration::from_secs(3)) {
+            for (p, ..) in &f.plan.legs {
+                if let Some(q) = used.get_mut(*p) {
+                    *(if f.plan.input { &mut q.rx } else { &mut q.tx }) += 1;
+                }
+            }
+        }
+        for (c, u) in self.card.iter_mut().zip(used) {
+            if u.rx > c.rx {
+                c.rx = 0;
+            }
+            if u.tx > c.tx {
+                c.tx = 0;
+            }
+        }
     }
 
     /// Une ouverture de `f` a échoué : en DPDK, si des files devaient rester libres, la carte en a
@@ -594,6 +649,17 @@ fn port_of(io: MediaIo, iface: &str, address: &str) -> Result<(String, Pmd, Ipv4
     }
 }
 
+/// Le port ouvert `held` est-il cette interface du noyau ? (En DPDK, l'adresse vient des réglages :
+/// elle ne se perd pas.)
+fn same_port(held: &MediaPort, io: MediaIo, iface: &str) -> bool {
+    let pmd = match io {
+        MediaIo::Kernel => Pmd::Kernel,
+        MediaIo::AfXdp => Pmd::AfXdp,
+        MediaIo::Dpdk | MediaIo::Off => return false,
+    };
+    held.1 == pmd && held.0.split_once(':').is_some_and(|(_, name)| name == iface)
+}
+
 /// Chaque port média réglé, tel que MTL le prendrait : son adresse, ou pourquoi il ne le peut pas
 /// (Système › Réseau, à côté du port).
 pub fn port_report(cfg: &HardwareConfig) -> Vec<serde_json::Value> {
@@ -622,7 +688,9 @@ struct TxClock {
     /// du noyau peut être posé après le départ.
     offset: i64,
     checked: Instant,
-    lead_ns: u64,
+    /// L'avance commune : la voulue, et celle en cours.
+    lead: super::handover::Target<Lead>,
+    now_lead: Lead,
     /// Un créneau n'est pris que s'il commence au moins `margin_ns` après maintenant.
     margin_ns: u64,
     /// L'image (le bloc) est remise à MTL `ahead_ns` avant son époque : MTL la garde jusque-là
@@ -652,7 +720,8 @@ impl TxClock {
         let mut c = TxClock {
             offset: 0,
             checked: Instant::now(),
-            lead_ns: f.lead_ns,
+            now_lead: f.lead.get(),
+            lead: f.lead.clone(),
             margin_ns,
             ahead_ns,
             tai_offset_ns: f.tai_offset as u64 * 1_000_000_000,
@@ -673,21 +742,25 @@ impl TxClock {
         c
     }
 
-    /// Revoit le décalage MTL − MXL (une fois par seconde au plus) ; vrai s'il a changé (le
-    /// contenu de chaque créneau change d'autant : l'appelant recalcule son avance).
+    /// Revoit le décalage MTL − MXL et l'avance commune (une fois par seconde au plus) ; vrai si
+    /// l'un a changé (le contenu de chaque créneau change d'autant : l'appelant recalcule son
+    /// avance).
     fn refresh(&mut self, mxl: &Mxl, name: &str) -> bool {
         if self.checked.elapsed() < Duration::from_secs(1) {
             return false;
         }
         self.checked = Instant::now();
+        let lead = self.lead.get();
+        let moved = lead != self.now_lead;
+        self.now_lead = lead;
         let d = self.now() as i64 - mxl.now_ns() as i64;
         // À une demi-seconde près : le même décalage (les deux heures lues à des instants voisins).
         if (d - self.offset).abs() < 500_000_000 {
-            return false;
+            return moved;
         }
         let offset = (d as f64 / 1e9).round() as i64 * 1_000_000_000;
         if offset == self.offset {
-            return false;
+            return moved;
         }
         tracing::warn!("{name} : l'horloge MXL a bougé de {} s par rapport à l'horloge MTL ; suivie", (self.offset - offset) / 1_000_000_000);
         self.offset = offset;
@@ -706,7 +779,7 @@ impl TxClock {
     /// de `step` (en entrelacé, 2 : une trame du haut reste sur une époque paire). Le contenu du
     /// créneau `e` est l'unité `e − avance` de MXL.
     fn lead_units(&self, num: u64, den: u64, step: u64) -> i64 {
-        lead_units(self.offset + self.lead_ns as i64, num, den, step)
+        lead_units(self.offset + self.now_lead.ns as i64, num, den, step)
     }
 
     /// Attend `ahead_ns` avant l'époque `ts` : MTL reçoit l'image en avance et la garde jusqu'à son
@@ -879,7 +952,9 @@ fn ssrc_of(id: &str) -> u32 {
 
 /// `ipmx` : l'horloge de référence à annoncer (`ts-refclk`) quand IPMX est actif.
 /// Ce qu'il faut ouvrir d'après les réglages ; None : rien (mode « Off », aucun flux vidéo ou son).
-fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String> {
+/// `held` : les ports avec lesquels MTL est ouvert. Il ne se rouvre pas sans redémarrer le Core : un
+/// port qui perd un moment son adresse garde la sienne, l'autre réseau continue.
+fn plan(cfg: &HardwareConfig, ipmx: Option<&str>, held: Option<&[MediaPort]>) -> Result<Option<Plan>, String> {
     let r = &cfg.network;
     if r.media_io == MediaIo::Off {
         return Ok(None);
@@ -892,9 +967,22 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     // ne se rouvre pas sans redémarrer le Core, couper ou ajouter un flux ne doit pas changer ses
     // ports.
     let two = video.iter().any(|f| f.ports(r.media_mode).contains(&1));
-    let mut ports = vec![port_of(r.media_io, &r.media1, &r.media1_address)?];
+    let mut lost = None;
+    let mut port = |i: usize, iface: &str, address: &str| {
+        port_of(r.media_io, iface, address).or_else(|e| match held.and_then(|h| h.get(i)).filter(|p| same_port(p, r.media_io, iface)) {
+            Some(p) => {
+                lost.get_or_insert(e);
+                Ok(p.clone())
+            }
+            None => Err(e),
+        })
+    };
+    let mut ports = vec![port(0, &r.media1, &r.media1_address)?];
     if !r.media2.is_empty() {
-        match port_of(r.media_io, &r.media2, &r.media2_address) {
+        match port(1, &r.media2, &r.media2_address) {
+            // Ouvert sans lui (il n'avait pas encore d'adresse), et rien ne s'en sert : MTL reste
+            // ouvert tel quel.
+            Ok(_) if !two && held.is_some_and(|h| h.len() == 1) => {}
             Ok(p) => ports.push(p),
             Err(e) if two => return Err(e),
             Err(_) => {}
@@ -919,7 +1007,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
     let video_rate = if rates.len() == 1 { rates.first().copied() } else { None };
     // Le contenu lu trois images derrière l'image en cours, comme les autres sorties (la synchro
     // d'image) : la même avance pour tous les flux, pour qu'image et son restent calés.
-    let lead_ns = content_lead_ns(&rates);
+    let lead = Lead { ns: content_lead_ns(&rates), video_rate };
     for f in video {
         let kind = if f.essence == Essence::Audio {
             Kind::Audio(strata_mtl::Audio { channels: f.channels.clamp(1, 64), bits: f.bits, ptime_us: f.ptime_us, frame_ms: 10 })
@@ -1011,7 +1099,7 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
         };
         flows.push(FlowPlan {
             id: f.id.clone(),
-            name: f.name.clone(),
+            name: Label(f.name.clone()),
             mxl: super::handover::Target::new(sent.get(&f.id).cloned().unwrap_or_else(|| format!("2110/{}", f.id))),
             input: f.direction == Direction::Input,
             legs,
@@ -1021,14 +1109,13 @@ fn plan(cfg: &HardwareConfig, ipmx: Option<&str>) -> Result<Option<Plan>, String
             jpegxs: f.jpegxs(),
             detect: f.detects(),
             ipmx: ipmx_plan,
-            lead_ns,
-            video_rate: (f.essence == Essence::Audio && f.direction == Direction::Output).then_some(video_rate).flatten(),
+            lead: super::handover::Target::new(lead),
             tai_offset: cfg.ptp.tai_offset,
         });
     }
     let mut queues = queue_plan(cfg);
     queues.truncate(ports.len());
-    Ok(Some(Plan { ports, queues, flows, tai_offset: cfg.ptp.tai_offset, ptp: super::mtl_ptp::by_mtl(cfg), bad }))
+    Ok(Some(Plan { ports, queues, flows, tai_offset: cfg.ptp.tai_offset, ptp: super::mtl_ptp::by_mtl(cfg), bad, lead, lost }))
 }
 
 impl Engine {
@@ -1060,9 +1147,9 @@ impl Engine {
         let txq_env = std::env::var("STRATA_MTL_TXQ").ok();
         let tx_cap = mtl_safe::tx_cap(txq_env.as_deref(), safe.is_some() && dpdk);
         self.txq_cap.store(tx_cap.unwrap_or(0), Ordering::Relaxed);
-        let planned = plan(cfg, ipmx.as_deref());
-        self.wanted.store(!matches!(planned, Ok(None)), Ordering::Relaxed);
         let running_ports = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.ports.clone());
+        let planned = plan(cfg, ipmx.as_deref(), running_ports.as_ref().map(|p| p.0.as_slice()));
+        self.wanted.store(!matches!(planned, Ok(None)), Ordering::Relaxed);
         // MTL ouvert reste ouvert tant que ST 2110 est en marche (même sans flux : DPDK ne se
         // rouvre pas dans le même processus). Ses ports changés, ou ST 2110 coupé : il est fermé,
         // et ne repartira qu'au redémarrage du Core.
@@ -1267,7 +1354,7 @@ impl Engine {
             *run = Some(Running { ports, queues, io: cfg.network.media_io, card, flows: HashMap::new(), mtl, cpus });
         }
         let Some(r) = run.as_mut() else { return false };
-        self.set_problem(system.err());
+        self.set_problem(system.err().or_else(|| plan.lost.clone()));
         // Les flux retirés ou changés s'arrêtent (ensemble, puis on attend leurs fils)…
         // Un flux dont le fil s'est arrêté sur une erreur (lien pas encore monté, file occupée) est
         // relancé, 5 s au plus tôt après son départ.
@@ -1291,6 +1378,15 @@ impl Engine {
                 f.plan.mxl.set(mxl.clone());
                 tracing::info!("ST 2110 {} : envoie maintenant {mxl}", f.plan.name);
             }
+        }
+        // L'avance commune, passée aux flux gardés sans relance. Elle ne raccourcit pas tant qu'un
+        // flux part : ce qui est à l'antenne ne bouge pas quand on coupe une autre sortie.
+        let mut lead = plan.lead;
+        for f in r.flows.values().filter(|f| !f.plan.input) {
+            lead.ns = lead.ns.max(f.plan.lead.get().ns);
+        }
+        for f in r.flows.values().map(|f| &f.plan).chain(&plan.flows) {
+            f.lead.set(lead);
         }
         // Les flux gardés dont le bloc IPMX a changé (la clock ref annoncée) : passé sans relance.
         for p in &plan.flows {
@@ -1339,6 +1435,10 @@ impl Engine {
                 r.flows.insert(f.id.clone(), FlowRun { plan: f.clone(), stop, thread, started: Instant::now() });
             }
         }
+        r.recount();
+        // L'erreur d'un flux refusé ne lui survit pas.
+        let known = |id: &String| plan.flows.iter().any(|f| f.id == *id) || plan.bad.iter().any(|b| b.0 == *id);
+        self.status.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, _| known(id));
         false
     }
 
@@ -1753,12 +1853,13 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
     let (mut blocks, mut heard, mut late) = (0u64, 0u64, 0u64);
     // L'état chaque seconde, comme à la réception : les deux compteurs se comparent.
     let mut tick = Instant::now();
+    let mut sent_at = Instant::now();
     // L'écrivain de l'appli, revu deux fois par seconde (pas à chaque bloc de 10 ms).
     let mut checked: Option<Instant> = None;
     // Les créneaux : un bloc de `n` échantillons ; l'avance en échantillons (celle de l'image :
     // secondes entières et 80 ms, en images entières), plus ce que la source a pris de retard.
     let mut slots = Slots::new(48_000, n as u64, 1);
-    let lead_of = |c: &TxClock| audio_lead(c.offset + c.lead_ns as i64, f.video_rate);
+    let lead_of = |c: &TxClock| audio_lead(c.offset + c.now_lead.ns as i64, c.now_lead.video_rate);
     let mut lead = lead_of(&clock);
     let mut extra = 0i64;
     // Ce que la source avait d'avance au plus juste depuis `since` (échantillons) : de quoi rendre
@@ -1864,9 +1965,14 @@ fn send_audio(f: &FlowPlan, a: &strata_mtl::Audio, mtl: &Mtl, mxl: &Mxl, stop: &
         clock.report(ts);
         if tx.send_at(&pcm, ts) {
             blocks += 1;
+            sent_at = Instant::now();
         }
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
+            if stuck(sent_at) {
+                set(&stalled);
+                continue;
+            }
             let on = heard > 0;
             let (missed, resyncs) = (slots.missed, slots.resyncs);
             set(&|s| {
@@ -1911,7 +2017,15 @@ fn receive_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop:
     while !stop.load(Ordering::Relaxed) {
         let got = match rx.next() {
             Some((packets, field)) => {
-                w.write(&packets.into_iter().map(to_mxl).collect::<Vec<_>>(), field)?;
+                let packets: Vec<_> = packets.into_iter().map(to_mxl).collect();
+                // Plus que ce que tient un grain de MXL : les premiers paquets.
+                let mut n = packets.len();
+                while let Err(e) = w.write(&packets[..n], field) {
+                    if n == 0 {
+                        return Err(e);
+                    }
+                    n -= 1;
+                }
                 blocks += 1;
                 true
             }
@@ -1932,14 +2046,24 @@ fn receive_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop:
 }
 
 /// Données envoyées : flux de données MXL `2110/<flux>` (écrit par l'appli) → MTL, un bloc par
-/// image (par trame en entrelacé), vide sans elle. MTL cadence l'envoi.
+/// image (par trame en entrelacé), vide sans elle : aux mêmes créneaux que l'image ([`Slots`]), avec
+/// la même avance du contenu. Une source en retard ne décale jamais la suite.
 fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter) -> Result<(), String> {
     let tx = mtl.dtx(&f.name, &legs(f), f.payload_type, v)?;
     let mut id = crate::sources::flow_of(&f.mxl.get());
     set(&|s| s.format = Some(format!("ANC · {}", format_name(v))));
+    let (num, den) = data_rate(v);
+    let (num, den) = (num.max(1) as u64, den.max(1) as u64);
+    let step = 1 + v.interlaced as u64;
+    let mut clock = TxClock::open(f, mxl, grain_ns(1, num, den), 90_000);
+    let mut slots = Slots::new(num, den, step);
+    let mut lead = clock.lead_units(num, den, step);
     let mut reader: Option<strata_mxl::DataReader> = None;
-    let (mut blocks, mut heard) = (0u64, 0u64);
+    let (mut blocks, mut heard, mut late) = (0u64, 0u64, 0u64);
+    // Le dernier grain de la source envoyé.
+    let mut last: Option<u64> = None;
     let mut tick = Instant::now();
+    let mut sent_at = Instant::now();
     let mut checked: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         if checked.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
@@ -1949,38 +2073,112 @@ fn send_data(f: &FlowPlan, v: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &A
             if now != id {
                 id = now;
                 reader = None;
+                last = None;
             }
             if mxl.is_active(id) {
                 if reader.as_ref().is_none_or(|r| mxl.stale(id, r.stamp)) {
                     drop(reader.take());
                     reader = mxl.data_reader(id).ok();
+                    last = None;
                 }
             } else {
                 reader = None;
             }
         }
-        let packets: Vec<strata_mtl::Anc> = match reader.as_mut().and_then(|r| r.next_grain()) {
-            Some((p, _)) => {
-                heard += 1;
-                p.into_iter().map(to_mtl).collect()
+        if clock.refresh(mxl, &f.name) {
+            lead = clock.lead_units(num, den, step);
+            last = None;
+        }
+        let e = slots.take(clock.now(), clock.margin_ns);
+        // En entrelacé, les deux trames d'une image à la suite : MTL les alterne.
+        for k in e..e + step {
+            let ts = slots.at(k);
+            let deadline = ts.saturating_sub(clock.margin_ns);
+            let want = (k as i64 - lead).max(0) as u64;
+            let mut packets: Vec<strata_mtl::Anc> = Vec::new();
+            if let Some(r) = reader.as_ref() {
+                let grains = source_grains(want, (num, den), r.rate());
+                let end = grains.end;
+                while end > grains.start && r.head().is_some_and(|h| h + 1 < end) && clock.now() < deadline && !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let head = r.head().unwrap_or(0);
+                let grains = if head + 1 >= end {
+                    grains
+                } else {
+                    // La source en retard : son dernier grain, s'il est récent et pas encore parti.
+                    late += 1;
+                    if end - head <= 8 && last.is_none_or(|l| head > l) {
+                        head..head + 1
+                    } else {
+                        0..0
+                    }
+                };
+                for i in grains {
+                    if let Some((p, _)) = r.grain(i) {
+                        heard += 1;
+                        packets.extend(p.into_iter().map(to_mtl));
+                        last = Some(i);
+                    }
+                }
             }
-            None => Vec::new(),
-        };
-        if tx.send(&packets) {
+            clock.report(ts);
+            // Les deux trames, ou aucune : une seule inverserait toutes les suivantes.
+            let mut sent = tx.send_at(&packets, ts);
+            while !sent && k > e && !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1));
+                sent = tx.send_at(&packets, ts);
+                if stuck(sent_at) {
+                    set(&stalled);
+                }
+            }
+            if !sent {
+                std::thread::sleep(Duration::from_millis(1));
+                break;
+            }
+            sent_at = Instant::now();
             blocks += 1;
         }
         if tick.elapsed() >= Duration::from_secs(1) {
             tick = Instant::now();
             let on = heard > 0;
+            let (missed, resyncs) = (slots.missed, slots.resyncs);
+            if stuck(sent_at) {
+                set(&stalled);
+                continue;
+            }
             set(&|s| {
                 s.state = if on { IoState::Running } else { IoState::Idle };
                 s.frames = blocks;
+                s.source_late = late;
+                s.missed_slots = missed;
+                s.resyncs = resyncs;
                 s.error = None;
             });
             heard = 0;
         }
     }
     Ok(())
+}
+
+/// Les grains d'une source à `theirs` grains par seconde qui commencent pendant l'unité `want` d'un
+/// flux à `ours` : le même à la même cadence ; aucun, un ou plusieurs sinon.
+fn source_grains(want: u64, ours: (u64, u64), theirs: (u32, u32)) -> std::ops::Range<u64> {
+    let first = |w: u64| {
+        let n = w as u128 * ours.1 as u128 * theirs.0.max(1) as u128;
+        n.div_ceil(ours.0 as u128 * theirs.1.max(1) as u128) as u64
+    };
+    first(want)..first(want + 1)
+}
+
+/// Rien de remis à MTL depuis deux secondes : il ne rend plus de tampon.
+fn stuck(sent_at: Instant) -> bool {
+    sent_at.elapsed() >= Duration::from_secs(2)
+}
+
+fn stalled(s: &mut IoStatus) {
+    s.state = IoState::Error;
+    s.error = Some("MTL no longer sends this flow".into());
 }
 
 /// La priorité des fils qui tiennent les flux (ceux de MTL, nés de celui qui l'ouvre, et le fil de
@@ -2508,7 +2706,7 @@ fn fallbacks(top: Option<u64>, want: u64, last: Option<u64>, step: u64) -> Vec<u
 
 fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &AtomicBool, set: Setter, kick: Option<&Kick>) -> Result<(), String> {
     // Le fil de MTL qui l'envoie ne dort pas pendant ce temps.
-    let _sending = super::cores::Sending::begin();
+    let mut sending = super::cores::Sending::begin();
     // JPEG XS : l'image v210 est convertie et codée par le greffon en l'envoyant.
     let mut tx: Box<dyn strata_mtl::VideoTx> = match f.jpegxs {
         // Chaque image part à l'instant de son horodatage (son instant dans MXL + l'avance).
@@ -2553,6 +2751,7 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
     let mut frames = 0u64;
     let mut second = false;
     let mut tick = Instant::now();
+    let mut sent_at = Instant::now();
     let lines = if v.interlaced { v.height as usize / 2 } else { v.height as usize };
     let black_field = black.repeat(lines);
     // Des lignes de `stride` octets vers le tampon de MTL (une seule copie, ligne à ligne si
@@ -2623,8 +2822,13 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
             if asked.elapsed() < Duration::from_millis(1) {
                 std::thread::sleep(Duration::from_millis(1));
             }
+            if stuck(sent_at) && tick.elapsed() >= Duration::from_secs(1) {
+                tick = Instant::now();
+                set(&stalled);
+            }
             continue;
         };
+        sent_at = Instant::now();
         let ls = out.linesize;
         if second {
             // La trame du bas, gardée avec celle du haut.
@@ -2707,7 +2911,9 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
                         live = true;
                         last = Some(c);
                     } else {
-                        live = last.and_then(|l| r.with_grain(l, &mut fill)).is_some() || r.with_latest(Duration::from_secs(1), &mut fill).is_some();
+                        // Rien d'écrit depuis une seconde : du noir, comme les autres sorties.
+                        let fresh = r.with_latest(Duration::from_secs(1), |_, _| ()).is_some();
+                        live = fresh && (last.and_then(|l| r.with_grain(l, &mut fill)).is_some() || r.with_latest(Duration::from_secs(1), &mut fill).is_some());
                     }
                 }
             }
@@ -2727,6 +2933,7 @@ fn send(f: &FlowPlan, video: &strata_mtl::Video, mtl: &Mtl, mxl: &Mxl, stop: &At
         }
         if stats_at.elapsed() >= Duration::from_secs(2) {
             stats_at = Instant::now();
+            sending.on(tx.thread());
             if let Some(t) = tx.counters() {
                 set(&|s| s.mtl_tx = Some(t.into()));
             }
@@ -3064,7 +3271,7 @@ mod tests {
     fn sender(id: &str, source: &str) -> FlowPlan {
         FlowPlan {
             id: id.into(),
-            name: id.to_uppercase(),
+            name: Label(id.to_uppercase()),
             mxl: super::super::handover::Target::new(source.to_string()),
             input: false,
             legs: vec![(0, Ipv4Addr::new(239, 1, 1, 1), 5004, None)],
@@ -3074,8 +3281,7 @@ mod tests {
             jpegxs: None,
             detect: false,
             ipmx: None,
-            lead_ns: 0,
-            video_rate: None,
+            lead: Default::default(),
             tai_offset: 37,
         }
     }
@@ -3095,6 +3301,32 @@ mod tests {
         // Un flux reçu n'a pas de source à changer.
         let rx = FlowPlan { input: true, ..sender("cam", "2110/cam") };
         assert!(retarget_plans([rx].iter(), &[FlowPlan { input: true, ..sender("cam", "x") }]).is_empty());
+    }
+
+    /// Une sortie allumée ou coupée change l'avance commune, un nouveau nom change le flux : aucun
+    /// des deux ne coupe ceux qui partent.
+    #[test]
+    fn neither_the_lead_nor_the_name_restarts_a_flow() {
+        let run = sender("pgm", "2110/cam1");
+        let mut plan = sender("pgm", "2110/cam1");
+        plan.lead = super::super::handover::Target::new(Lead { ns: 40_000_000, video_rate: Some((50, 1, 2)) });
+        plan.name = Label("Antenne".into());
+        assert!(kept(&run, &[plan.clone()]));
+        plan.payload_type = 97;
+        assert!(!kept(&run, &[plan]));
+    }
+
+    #[test]
+    fn ancillary_grains_follow_the_picture() {
+        // La même cadence : le même grain.
+        assert_eq!(source_grains(1000, (50, 1), (50, 1)), 1000..1001);
+        // Une source à 25 dans un flux à 50 : un grain sur deux ; à 50 dans 25 : deux par image.
+        assert_eq!(source_grains(1000, (50, 1), (25, 1)), 500..501);
+        assert!(source_grains(1001, (50, 1), (25, 1)).is_empty());
+        assert_eq!(source_grains(500, (25, 1), (50, 1)), 1000..1002);
+        // 59,94 dans 50 : aucun grain perdu ni répété.
+        let all: Vec<u64> = (0..5000).flat_map(|w| source_grains(w, (50, 1), (60_000, 1001))).collect();
+        assert!(all.windows(2).all(|p| p[1] == p[0] + 1));
     }
 
     #[test]

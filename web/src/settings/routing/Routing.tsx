@@ -23,6 +23,7 @@ import { PageHero } from '../PageHero';
 import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { useRoutingTarget } from '../flowLinks';
+import { useGraphFrom } from '../flowState';
 import {
   DST_KINDS, KIND_LABEL, SRC_KINDS, alreadyIn, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, pendingSt, placeInLanes, portOfHash, routesOf, undoOf,
   type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Previous, type Routes, type SourceNode, type St,
@@ -41,6 +42,7 @@ const Dot = ({ st, cause, plugin }: { st: St; cause?: string; plugin?: boolean }
 
 function useModel() {
   const res = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns'], { ms: 2000 });
+  useGraphFrom(res.data);
   const g = res.data ?? EMPTY;
   const [pending, setPending] = useState<Routes>({});
   const ix = useMemo(() => indexGraph(g), [g]);

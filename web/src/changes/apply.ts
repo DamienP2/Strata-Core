@@ -2,15 +2,15 @@
 // changé ailleurs entre-temps), puis écrit avec la révision lue, dans l'ordre des réglages
 // (kinds.ts). Un document refusé reste en attente avec son erreur ; les autres passent.
 import { t } from '@strata/ui';
-import { applyEdits, conflictsOf, recordEdits, type Edit } from '../edits';
+import { applyEdits, conflictsOf, recordEdits, type Edit, type Path } from '../edits';
 import { friendly } from '../errors';
 import { KINDS, type Read } from './kinds';
 import { dropChange, editsOf, idOf, setEdits, usePendingStore, type Change } from './store';
 
 export interface Check {
   read?: Read;
-  /** Les rangs des champs changés ailleurs entre-temps. */
-  conflicts: number[];
+  /** Les champs changés ailleurs entre-temps (leur chemin : une ligne retirée change les rangs). */
+  conflicts: Path[];
   error?: string;
 }
 
@@ -23,7 +23,7 @@ export async function check(c: Change): Promise<Check> {
   try {
     const read = await k.read(c.key);
     const bad = conflictsOf(read.doc, c.edits.filter((e) => !isDelete(e)));
-    return { read, conflicts: bad.map((e) => c.edits.indexOf(e)) };
+    return { read, conflicts: bad.map((e) => e.path) };
   } catch (e) {
     return { conflicts: [], error: friendly(e) };
   }

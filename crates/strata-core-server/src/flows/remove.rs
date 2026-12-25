@@ -113,6 +113,7 @@ fn erase(s: &Shared, item: &Item) -> Result<&'static str, Refusal> {
             Ok("streams")
         }
         Item::Pattern(id) => {
+            let _w = crate::patterns::write_lock();
             let mut cfg = PatternsConfig::load(dir);
             take(&mut cfg.generators, |g| g.id == *id)?;
             cfg.save(dir).map_err(|e| bad(e.to_string()))?;

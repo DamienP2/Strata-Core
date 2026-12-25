@@ -2902,4 +2902,5 @@ export const fr: Record<string, string> = {
   'mtl|Simple': 'Simple',
   'mtl|Fast': 'Rapide',
   'mtl|Exclusive': 'Exclusif',
+  '{ip} refused': '{ip} refusée',
 };

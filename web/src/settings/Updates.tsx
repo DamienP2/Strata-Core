@@ -7,6 +7,7 @@ import { ArrowRight, CircleArrowUp, Copy, Cpu, Download, FileArchive, History, K
 import { Button, Dropdown, Empty, Field, IconButton, Modal, Switch, confirmDialog, formatDateTime, t, tc, timeAgo, toast, Table } from '@strata/ui';
 import { useRevs } from '../resource';
 import { api, expectRestart, upload } from '../api';
+import { copyText } from '../copy';
 import { friendly } from '../errors';
 import { appIcon, plainName } from '../icons';
 import { useJsonState, useMounted, useRepeat } from '../poll';
@@ -64,7 +65,6 @@ function SystemFilesRow({ files, reload }: { files: SystemFiles; reload: () => P
       toast(friendly(e), 'error');
     }
   };
-  const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => toast(t('Copied')));
   return (
     <>
       <Row label={t('System files')}>
@@ -84,7 +84,7 @@ function SystemFilesRow({ files, reload }: { files: SystemFiles; reload: () => P
           ) : files.state === 'installer' ? (
             <>
               <State tone="warn">{t('Installer to run again')}</State>
-              {files.command && <IconButton tip={t('Copy')} icon={<Copy size={13} />} onClick={() => copy(files.command ?? '')} />}
+              {files.command && <IconButton tip={t('Copy')} icon={<Copy size={13} />} onClick={() => void copyText(files.command ?? '')} />}
             </>
           ) : files.restartCore ? (
             <State tone="warn">{t('Restart needed')}</State>
@@ -472,7 +472,12 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
           </div>
         </Tile>
         <Tile icon={<FileArchive size={15} />} title={t('Offline update')} span={2}>
-          <input ref={picker} type="file" accept=".gz,.tgz,application/gzip" hidden onChange={(e) => e.target.files?.[0] && void sendArchive(e.target.files[0])} />
+          <input ref={picker} type="file" accept=".gz,.tgz,application/gzip" hidden onChange={(e) => {
+            const file = e.target.files?.[0];
+            // Vidé : le même fichier peut être choisi de nouveau.
+            e.target.value = '';
+            if (file) void sendArchive(file);
+          }} />
           <button type="button" className="core-sys-drop" title={info.core.exe} disabled={sent !== null || restarting} onClick={() => picker.current?.click()}>
             <Upload size={18} />
             <b>{t('Send an archive')}</b>

@@ -169,18 +169,12 @@ function StateBadge({ a }: { a: AppInfo }) {
 const usePluginCount = create<{ n: number }>(() => ({ n: 0 }));
 const pluginCount = (u: UpdatesInfo) => Object.values(u.checked.apps).filter((x) => x.newer).length;
 
-/**
- * Le nombre de mises à jour d'applis disponibles (pour le menu). Relu quand `key` change (la page,
- * par exemple) ; suit aussi, en direct, ce que voit la Bibliothèque.
- */
-export function usePluginUpdates(key?: unknown): number {
-  useEffect(() => {
-    api<UpdatesInfo>('GET', '/api/updates')
-      .then((u) => usePluginCount.setState({ n: pluginCount(u) }))
-      .catch(() => {});
-  }, [key]);
-  return usePluginCount((s) => s.n);
-}
+/** Pose ce nombre d'après l'état des mises à jour. */
+export const countPluginUpdates = (u: UpdatesInfo) => usePluginCount.setState({ n: pluginCount(u) });
+
+/** Le nombre de mises à jour d'applis disponibles (pour le menu) ; suit, en direct, ce que voit la
+ *  Bibliothèque. */
+export const usePluginUpdates = () => usePluginCount((s) => s.n);
 
 interface CatalogApp {
   repo: string;
@@ -342,7 +336,7 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   }, [setInfo]);
   // Le compteur du menu suit.
   useEffect(() => {
-    if (info) usePluginCount.setState({ n: pluginCount(info) });
+    if (info) countPluginUpdates(info);
   }, [info]);
 
   const checks = info?.checked.apps ?? {};

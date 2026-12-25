@@ -1506,13 +1506,18 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
     let mut cfg = HardwareConfig::load(&s.data_dir);
     // Les flux ST 2110 envoyés prennent le format de leur source (voir `follow_sources`).
     if let Some(mxl) = mxl_of(s) {
-        let followed = follow_sources(&mut cfg, |name| {
+        let video = |name: &str| {
             let id = crate::sources::flow_of(name);
             mxl.is_active(id).then(|| mxl.video_of(id)).flatten()
-        });
-        if !followed.is_empty() {
+        };
+        if !follow_sources(&mut cfg, video).is_empty() {
+            // Sur les réglages relus sous le verrou : un enregistrement fait entre-temps n'est pas perdu.
+            let _w = write_lock();
+            cfg = HardwareConfig::load(&s.data_dir);
+            let followed = follow_sources(&mut cfg, video);
             match strata_core::files::write_json(&HardwareConfig::path(&s.data_dir), &cfg, false) {
                 Ok(()) => {
+                    s.revs.bump("hardware");
                     for (flow, before, now) in &followed {
                         tracing::info!(
                             "ST 2110 {flow} : sa source est en {now}, le flux la suit (avant {})",
@@ -1620,9 +1625,15 @@ static QUIET: std::sync::Mutex<Option<HashMap<String, i64>>> = std::sync::Mutex:
 /// Rend les réglages relus (None : rien n'a changé).
 fn keep_roles_now(s: &crate::state::AppState, detected: &[decklink::DetectedCard], simulated: bool, writing: &dyn Fn(&str) -> bool) -> Option<HardwareConfig> {
     let listened = s.captures.list();
+    // Ses lecteurs : par la mémoire partagée, et par MXL (les plugins).
+    let readers = crate::sources::quota::readers();
     let heard = |card: &str, n: u32| match listened.iter().find(|x| x.card == card && x.connector == n && !x.simulated && x.state != capture::CaptureState::Off)
     {
-        Some(x) => Heard { signal: x.signal, pictures: x.signal == Some(true) && x.frames > 0, read: !x.readers.is_empty() },
+        Some(x) => Heard {
+            signal: x.signal,
+            pictures: x.signal == Some(true) && x.frames > 0,
+            read: !x.readers.is_empty() || readers.contains_key(&format!("sdi/{card}/{n}")),
+        },
         // Pas captée : ce que dit l'état de la carte.
         None => {
             let signal = detected.iter().find(|d| d.id == card).and_then(|d| d.signals.get(n as usize - 1).copied().flatten());

@@ -5,9 +5,9 @@
 // - Alertes : en cours et finies, avec les arrêts inattendus du Core et des plugins (alerts.rs) ;
 //   un clic mène au réglage en cause (nav.ts, `alertLink`).
 // Purger (administrateurs, confirmé) et Exporter dans l'en-tête.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Download, Pause, Play, ScrollText, Search, Trash2, X } from 'lucide-react';
-import { Dropdown, Segmented, Status, Tabs, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table } from '@strata/ui';
+import { Dropdown, Segmented, Status, Tabs, formatDate, formatDuration, formatTime, t, tc, tn, toast, type DropOption, Table, useLang } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
 import { plainName } from '../../icons';
@@ -17,6 +17,7 @@ import { Avatar } from '../../presence';
 import { pageLabel } from '../../pages';
 import { PageHero } from '../PageHero';
 import { alertLink } from '../nav';
+import { mergeLines, pushedOut } from './merge';
 
 export type JournalTab = 'direct' | 'actions' | 'alertes';
 
@@ -174,6 +175,26 @@ interface Shown extends Line {
 
 let nextId = 0;
 
+const lineKey = (l: Line) => `${l.at}|${l.level}|${l.target}|${l.msg}|${l.fields ?? ''}`;
+const settled = (l: Shown) => (l.fresh ? { ...l, fresh: false } : l);
+
+/** Une ligne : redessinée seulement quand elle change (`mark` : la langue et le jour). */
+const LineRow = memo(function LineRow({ l, where }: { l: Shown; where: string; mark: string }) {
+  return (
+    <tr className={l.fresh ? 'mon-new' : undefined}>
+      <td className="mon-tm">{stamp(l.at)}</td>
+      <td className="mon-lv">
+        <LevelBadge level={l.level} />
+      </td>
+      <td className="mon-wh">{where}</td>
+      <td>
+        {l.msg}
+        {l.fields && <span className="st-mono mon-fields"> {l.fields}</span>}
+      </td>
+    </tr>
+  );
+});
+
 function Live({ names }: { names: Record<string, string> }) {
   const [lines, setLines] = useState<Shown[]>([]);
   const [more, setMore] = useState(false);
@@ -187,6 +208,12 @@ function Live({ names }: { names: Record<string, string> }) {
   const [sum, setSum] = useState<{ crashes: number; errors: number; warnings: number } | null>(null);
   // Les lignes arrivées pendant la pause : montrées à la reprise.
   const held = useRef<Shown[]>([]);
+  // Les lignes reçues depuis le départ de la lecture en cours (elle peut ne pas les avoir), et celles
+  // qui attendent d'être montrées, par paquets.
+  const arrived = useRef<Shown[] | null>(null);
+  const queue = useRef<Shown[]>([]);
+  // À relire à la reprise.
+  const stale = useRef(false);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   // Le journal purgé (ici ou ailleurs) : relu.
@@ -218,14 +245,23 @@ function Live({ names }: { names: Record<string, string> }) {
   useEffect(() => {
     const mine = ++seq.current;
     held.current = [];
+    queue.current = [];
+    arrived.current = [];
     const id = setTimeout(() => {
       api<{ lines: Line[]; more: boolean }>('GET', query())
         .then((r) => {
           if (mine !== seq.current) return;
-          setLines(r.lines.map((l) => ({ ...l, id: ++nextId })));
+          const got = arrived.current ?? [];
+          arrived.current = null;
+          queue.current = [];
+          setLines(mergeLines<Shown>(r.lines.map((l) => ({ ...l, id: ++nextId })), got, lineKey));
           setMore(r.more);
         })
-        .catch((e) => mine === seq.current && toast(friendly(e), 'error'));
+        .catch((e) => {
+          if (mine !== seq.current) return;
+          arrived.current = null;
+          toast(friendly(e), 'error');
+        });
     }, 200);
     return () => {
       clearTimeout(id);
@@ -260,10 +296,23 @@ function Live({ names }: { names: Record<string, string> }) {
     };
   }, [purged]);
 
-  // Le direct : chaque nouvelle ligne, en tête.
+  // Tout relire ; en pause, à la reprise.
+  const reread = useCallback(() => {
+    if (pausedRef.current) stale.current = true;
+    else setAgain((n) => n + 1);
+  }, []);
+
+  // Le direct : les nouvelles lignes, en tête, quatre fois par seconde au plus.
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/health/live', { withCredentials: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      timer = undefined;
+      const got = queue.current;
+      queue.current = [];
+      if (got.length) setLines((ls) => mergeLines(ls.map(settled), got, lineKey).slice(0, 2000));
+    };
     es.onmessage = (e) => {
       let l: Line;
       try {
@@ -274,19 +323,37 @@ function Live({ names }: { names: Record<string, string> }) {
       if (l.level === 'ERROR' || l.level === 'WARN' || l.level === 'CRASH') sumSoon.current();
       if (!keepRef.current(l)) return;
       const s: Shown = { ...l, id: ++nextId, fresh: true };
-      if (pausedRef.current) held.current.unshift(s);
-      else setLines((ls) => [s, ...ls.map((x) => (x.fresh ? { ...x, fresh: false } : x))].slice(0, 2000));
+      if (pausedRef.current) {
+        held.current.unshift(s);
+        return;
+      }
+      arrived.current?.unshift(s);
+      queue.current.unshift(s);
+      timer ??= setTimeout(flush, 250);
     };
-    // Trop de lignes d'un coup : tout relu.
-    es.addEventListener('lagged', () => setAgain((n) => n + 1));
-    return () => es.close();
-  }, []);
+    // Trop de lignes d'un coup, ou la connexion revenue après une coupure : tout relu.
+    es.addEventListener('lagged', reread);
+    let opened = false;
+    es.onopen = () => {
+      if (opened) reread();
+      opened = true;
+    };
+    return () => {
+      es.close();
+      clearTimeout(timer);
+    };
+  }, [reread]);
 
   const resume = () => {
     const h = held.current;
     held.current = [];
-    setLines((ls) => [...h, ...ls.map((x) => (x.fresh ? { ...x, fresh: false } : x))].slice(0, 2000));
+    setLines((ls) => mergeLines(ls.map(settled), h, lineKey).slice(0, 2000));
+    pausedRef.current = false;
     setPaused(false);
+    if (stale.current) {
+      stale.current = false;
+      reread();
+    }
   };
 
   const loadMore = async () => {
@@ -311,6 +378,7 @@ function Live({ names }: { names: Record<string, string> }) {
     ...['server', 'hardware', 'apps', 'users', 'updates'].map((c) => ({ value: c, label: t(CATS[c]) })),
     ...Object.entries(names).map(([id, name]) => ({ value: `app:${id}`, label: name })),
   ];
+  const mark = `${useLang((s) => s.lang)}|${new Date().toDateString()}`;
   const where = (l: Line) => (l.cat === 'app' ? (names[l.target] ?? l.target) : t(CATS[l.cat] ?? l.cat));
 
   return (
@@ -357,17 +425,7 @@ function Live({ names }: { names: Record<string, string> }) {
           </thead>
           <tbody>
             {lines.map((l) => (
-              <tr key={l.id} className={l.fresh ? 'mon-new' : undefined}>
-                <td className="mon-tm">{stamp(l.at)}</td>
-                <td className="mon-lv">
-                  <LevelBadge level={l.level} />
-                </td>
-                <td className="mon-wh">{where(l)}</td>
-                <td>
-                  {l.msg}
-                  {l.fields && <span className="st-mono mon-fields"> {l.fields}</span>}
-                </td>
-              </tr>
+              <LineRow key={l.id} l={l} where={where(l)} mark={mark} />
             ))}
           </tbody>
         </Table>
@@ -431,16 +489,29 @@ function Actions({ names, who, setWho, q, setQ }: { names: Record<string, string
   // Relue à chaque action (révision `actions`), d'où qu'elle vienne.
   const res = useResource<{ entries: Action[]; more: boolean; people: { id: string; name: string }[] }>(`/api/health/actions?${params}`, 'actions');
   const [older, setOlder] = useState<Action[]>([]);
+  /** La première page, telle que lue en dernier. */
+  const page = useRef<Action[]>([]);
   const [moreOld, setMoreOld] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     setOlder([]);
     setMoreOld(null);
+    page.current = [];
   }, [who, q]);
   // Les actions arrivées depuis la première lecture : en surbrillance.
   const seen = useRef<Set<string> | null>(null);
   const keyOf = (a: Action) => `${a.at}|${a.user}|${a.action}|${a.object}`;
   const entries = res.data?.entries ?? [];
+  // De nouvelles actions en poussent d'autres hors de la première page : gardées, sinon elles
+  // manqueraient entre elle et les plus anciennes.
+  useEffect(() => {
+    if (!res.data) return;
+    const out = pushedOut(page.current, res.data.entries, keyOf);
+    page.current = res.data.entries;
+    // Rien après la première page (le reste a été purgé).
+    if (!res.data.more) setOlder((o) => (o.length ? [] : o));
+    else if (out.length) setOlder((o) => mergeLines(o, out, keyOf));
+  }, [res.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const fresh = new Set<string>();
   if (res.data) {
     if (seen.current) for (const a of entries) if (!seen.current.has(keyOf(a))) fresh.add(keyOf(a));

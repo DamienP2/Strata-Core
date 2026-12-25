@@ -1,7 +1,6 @@
 //! Les ffmpeg des flux réseau : lancés avec un tube de plus (fd 3, le son), tués avec le Core,
 //! sans les descripteurs du Core ; leur journal lu ligne à ligne (niveau et avancement).
 use std::{
-    io::{BufRead, BufReader},
     os::fd::{FromRawFd, OwnedFd, RawFd},
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -221,9 +220,15 @@ fn pipe() -> Result<(OwnedFd, OwnedFd), String> {
 pub fn fetcher(args: &[String]) -> Result<std::process::Child, String> {
     let mut cmd = Command::new(program());
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    confine(&mut cmd);
+    cmd.spawn().map_err(|e| format!("cannot start ffmpeg ({}): {e}", program().display()))
+}
+
+/// Un programme qui lit le réseau : tué avec le Core, sans aucun de ses droits ni de ses fichiers.
+pub fn confine(cmd: &mut Command) {
     // SAFETY: only async-signal-safe calls between fork and exec.
     unsafe {
-        std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
+        std::os::unix::process::CommandExt::pre_exec(cmd, || {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
             libc::prctl(crate::supervisor::PR_CAP_AMBIENT, crate::supervisor::PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
             const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
@@ -231,7 +236,6 @@ pub fn fetcher(args: &[String]) -> Result<std::process::Child, String> {
             Ok(())
         });
     }
-    cmd.spawn().map_err(|e| format!("cannot start ffmpeg ({}): {e}", program().display()))
 }
 
 /// Lance ffmpeg : stdin et stdout en tubes si demandé, fd 3 selon `fd3`, stderr lu.
@@ -293,9 +297,7 @@ pub fn spawn_niced(args: &[String], stdin: bool, stdout: bool, fd3: Fd3, nice: i
     if let Some(err) = child.stderr.take() {
         let log = log.clone();
         let _ = std::thread::Builder::new().name("ffmpeg-log".into()).spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                log.lock().unwrap_or_else(|e| e.into_inner()).take(&line);
-            }
+            crate::lines::each(err, |line| log.lock().unwrap_or_else(|e| e.into_inner()).take(line));
         });
     }
     Ok(Proc { child, fd3: mine.map(std::fs::File::from), log })

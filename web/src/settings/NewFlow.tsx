@@ -2,7 +2,8 @@
 // par réglage ; ce que le Core donne (une adresse, une clé, un lien) se copie.
 import type { ReactNode } from 'react';
 import { Copy } from 'lucide-react';
-import { Modal, t, toast } from '@strata/ui';
+import { Modal, t } from '@strata/ui';
+import { copyText } from '../copy';
 
 export function NewFlowModal({ title, sub, icon, valid, action, busy, onClose, onCreate, children }: {
   title: string;
@@ -80,12 +81,7 @@ export function CopyValue({ value }: { value: string }) {
         className="st-icon-btn"
         title={t('Copy')}
         aria-label={t('Copy')}
-        onClick={() => {
-          void navigator.clipboard?.writeText(value).then(
-            () => toast(t('Copied')),
-            () => {},
-          );
-        }}
+        onClick={() => void copyText(value)}
       >
         <Copy size={14} />
       </button>

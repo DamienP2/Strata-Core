@@ -9,7 +9,7 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
 import { navigate, useRoute } from '../router';
-import { Library, useApps, usePluginUpdates } from './Library';
+import { Library, countPluginUpdates, useApps, usePluginUpdates } from './Library';
 import { AppScope } from './AppScope';
 import { PageGuard } from './PageGuard';
 import { appIcon, plainName } from '../icons';
@@ -50,27 +50,31 @@ const ProfilesPage = lazy(() => import('./Profiles').then((m) => ({ default: m.P
 const JournalPage = lazy(() => import('./health/Journal').then((m) => ({ default: m.JournalPage })));
 import { api } from '../api';
 import { useRevs } from '../resource';
+import { useRepeat } from '../poll';
 import { recall, remember } from '../remember';
 import { usePendingAt } from '../changes/store';
 
 /** `path` : ce qui suit /reglages/ (« serveur », « entrees/sdi », « bibliotheque », « applis/livecut »…). */
 export function Settings({ path }: { path: string }) {
   const { apps, core, jobs, reload, setActive, restart, dismiss } = useApps();
-  // Le nombre de mises à jour qui attendent (dernière recherche), relu à chaque page.
+  // Le nombre de mises à jour qui attendent (dernière recherche).
   const [pending, setPending] = useState(0);
   // Les alertes en cours.
   const [problems, setProblems] = useState(0);
-  const pluginUpdates = usePluginUpdates(path);
-  // Relus à chaque page, et dès que les mises à jour ou les alertes changent sur le serveur.
-  const counts = useRevs(['updates', 'alerts']);
-  useEffect(() => {
-    api<UpdatesInfo>('GET', '/api/updates')
-      .then((u) => setPending(updateCount(u)))
-      .catch(() => {});
-    api<{ active: unknown[] }>('GET', '/api/health/alerts')
-      .then((a) => setProblems(a.active.length))
-      .catch(() => {});
-  }, [path, counts]);
+  const pluginUpdates = usePluginUpdates();
+  // Relus dès que les mises à jour, les plugins ou les alertes changent sur le serveur, et de temps en
+  // temps (la recherche de chaque jour ne le dit pas).
+  const counts = useRevs(['updates', 'alerts', 'apps']);
+  useRepeat(counts, 60000, async (alive) => {
+    await Promise.allSettled([
+      api<UpdatesInfo>('GET', '/api/updates').then((u) => {
+        if (!alive()) return;
+        setPending(updateCount(u));
+        countPluginUpdates(u);
+      }),
+      api<{ active: unknown[] }>('GET', '/api/health/alerts').then((a) => alive() && setProblems(a.active.length)),
+    ]);
+  });
   useEffect(() => {
     void loadFeatures();
   }, []);

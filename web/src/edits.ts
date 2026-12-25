@@ -125,6 +125,9 @@ export const conflictsOf = (server: unknown, edits: Edit[]) =>
     return !same(now, e.base) && !same(now, e.value);
   });
 
+/** Ce chemin (exactement) est dans la liste. */
+export const hasPath = (list: Path[], path: Path) => list.some((p) => p.length === path.length && isPrefix(p, path));
+
 /** Sans les changements que le serveur a déjà (faits pareil ailleurs, ou enregistrés). */
 export const pruneEdits = (server: unknown, edits: Edit[]) => edits.filter((e) => !same(getAt(server, e.path), e.value));
 

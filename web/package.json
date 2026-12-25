@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --no-warnings tests/edits.test.ts && node --experimental-strip-types --no-warnings tests/multicast.test.ts && node --experimental-strip-types --no-warnings tests/routing.test.ts && node --experimental-strip-types --no-warnings tests/nav.test.ts && node --experimental-strip-types --no-warnings tests/ai.test.ts && node --experimental-strip-types --no-warnings tests/changes.test.ts && node --experimental-strip-types --no-warnings tests/fluidity.test.ts && node --experimental-strip-types --no-warnings tests/colors.test.ts && node --experimental-strip-types --no-warnings tests/vocab.test.ts"
+    "test": "node --experimental-strip-types --no-warnings tests/edits.test.ts && node --experimental-strip-types --no-warnings tests/multicast.test.ts && node --experimental-strip-types --no-warnings tests/routing.test.ts && node --experimental-strip-types --no-warnings tests/nav.test.ts && node --experimental-strip-types --no-warnings tests/ai.test.ts && node --experimental-strip-types --no-warnings tests/changes.test.ts && node --experimental-strip-types --no-warnings tests/fluidity.test.ts && node --experimental-strip-types --no-warnings tests/colors.test.ts && node --experimental-strip-types --no-warnings tests/vocab.test.ts && node --experimental-strip-types --no-warnings tests/order.test.ts && node --experimental-strip-types --no-warnings tests/shared.test.ts && node --experimental-strip-types --no-warnings tests/pending.test.ts && node --experimental-strip-types --no-warnings tests/merge.test.ts"
   },
   "dependencies": {
     "@strata/ui": "file:../packages/ui",

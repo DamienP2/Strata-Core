@@ -102,7 +102,7 @@ pub fn wanted(cfg: &HardwareConfig) -> Wanted {
     if r.media_io == MediaIo::Off || (cfg.flows.is_empty() && !ptp) {
         return Wanted::default();
     }
-    let on: Vec<_> = cfg.flows.iter().filter(|f| f.enabled).collect();
+    let on: Vec<_> = cfg.flows.iter().filter(|f| f.enabled && !f.unused && !(f.direction == super::Direction::Input && f.unset())).collect();
     // 2 Go de base (le son et les données y tiennent), et par flux vidéo : 512 Mo en HD, 2 Go en
     // UHD ; rien sans flux en marche (sauf MTL ouvert pour le PTP).
     let mut pages = if on.is_empty() && !ptp { 0 } else { 1024 };

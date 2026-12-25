@@ -7,6 +7,7 @@ import { FileKey, Radio, ToggleRight, Trash2, Upload, Waves } from 'lucide-react
 import { Switch, confirmDialog, formatBytes, t, toast } from '@strata/ui';
 import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
+import { useRepeat } from '../poll';
 import { PageHero } from './PageHero';
 import { Tile } from './Bento';
 import { Row, State } from './Rows';
@@ -56,10 +57,9 @@ export function FeaturesPage() {
   const list = useFeatures((s) => s.list);
   const busy = useFeatures((s) => s.busy);
   const hero = <PageHero icon={<ToggleRight size={26} />} title={t('Features')} />;
-  if (!list) {
-    void loadFeatures();
-    return hero;
-  }
+  // Pas encore lue (le serveur redémarre) : redemandée.
+  useRepeat(!list && 'features', 3000, () => loadFeatures());
+  if (!list) return hero;
   // Un interrupteur : montré aussitôt, désactivé pendant l'envoi, remis comme avant si refusé.
   const set = async (f: Feature, on: boolean) => {
     const before = list;
@@ -166,7 +166,12 @@ function License({ f, onList }: { f: Feature; onList: (l: Feature[]) => void }) 
           </button>
         )}
       </div>
-      <input ref={picker} type="file" hidden onChange={(e) => e.target.files?.[0] && void send(e.target.files[0])} />
+      <input ref={picker} type="file" hidden onChange={(e) => {
+        const file = e.target.files?.[0];
+        // Vidé : le même fichier peut être choisi de nouveau.
+        e.target.value = '';
+        if (file) void send(file);
+      }} />
     </Tile>
   );
 }

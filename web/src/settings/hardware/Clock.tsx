@@ -408,11 +408,12 @@ function DelayStrip({ samples, W }: { samples: PtpSample[]; W: number }) {
 }
 
 /** Les intervalles PTP proposés (log2 de secondes). */
-const INTERVALS = [-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4].map((v) => ({
-  value: String(v),
-  label: v >= 0 ? `${2 ** v} s` : `1/${2 ** -v} s`,
-  sub: v >= 0 ? (v === 0 ? t('one a second') : t('one every {n} s', { n: String(2 ** v) })) : t('{n} a second', { n: String(2 ** -v) }),
-}));
+const intervals = () =>
+  [-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4].map((v) => ({
+    value: String(v),
+    label: v >= 0 ? `${2 ** v} s` : `1/${2 ** -v} s`,
+    sub: v >= 0 ? (v === 0 ? t('one a second') : t('one every {n} s', { n: String(2 ** v) })) : t('{n} a second', { n: String(2 ** -v) }),
+  }));
 const intervalText = (v: number | null | undefined) => (v == null ? '—' : v >= 0 ? `${2 ** v} s` : `1/${2 ** -v} s`);
 
 /** Les profils : des réglages tout faits, comme ceux des grandmasters. */
@@ -611,9 +612,10 @@ function PtpForm({ p, phc, linuxptp }: { p: PtpSettings; phc: boolean; linuxptp?
   const set = (f: (x: PtpSettings) => void) => editHw((x) => void f(x.ptp));
   const mk = useHwMark();
   const ch = (k: keyof PtpSettings, opts?: { value: string; label: React.ReactNode }[]) => mk(['ptp', k], opts && ((v) => String(opts.find((o) => o.value === String(v))?.label ?? v)));
+  const steps = intervals();
   const interval = (label: React.ReactNode, v: number, put: (x: PtpSettings, v: number) => void, k: keyof PtpSettings) => (
-    <Field label={label} changed={ch(k, INTERVALS)}>
-      <Dropdown value={String(v)} options={INTERVALS} onChange={(s) => set((x) => put(x, Number(s)))} />
+    <Field label={label} changed={ch(k, steps)}>
+      <Dropdown value={String(v)} options={steps} onChange={(s) => set((x) => put(x, Number(s)))} />
     </Field>
   );
   return (
@@ -790,7 +792,8 @@ export function ClockPage() {
   const [tab, setTab] = useRememberedTab<Tab>('synchro', 'ptp', ['ptp', 'ntp', 'timecode'] as const);
   const mounted = useMounted();
   const read = async (alive: () => boolean = mounted, polled = false) => {
-    setBusy(true);
+    // « Relire » seul grise son bouton.
+    if (!polled) setBusy(true);
     try {
       const r = await api<ClockStatus>('GET', '/api/hardware/clock');
       if (alive()) setSt((cur) => (JSON.stringify(cur) === JSON.stringify(r) ? cur : r));
@@ -800,7 +803,7 @@ export function ClockPage() {
         else toast(friendly(e), 'error');
       }
     }
-    if (mounted()) setBusy(false);
+    if (!polled && mounted()) setBusy(false);
   };
   // Relu toutes les 5 s, et dès que les réglages enregistrés changent ; le graphique, chaque seconde.
   const saved = hw ? JSON.stringify(hw[0].config) : '';

@@ -20,8 +20,7 @@ import { useHardware } from './hardware/common';
 import { switchHw } from './hardware/store';
 import { useRoutingTarget } from './flowLinks';
 import { askFlow } from './flowAsk';
-import { FlowDot, publishGraph, stateWord } from './flowState';
-import { cleanStreams } from '../changes/kinds';
+import { FlowDot, stateWord, useGraphFrom } from './flowState';
 import { draftsOf, flowAt } from '../changes/flows';
 import { usePendingStore } from '../changes/store';
 import { deleteFlow } from './deleteFlow';
@@ -57,7 +56,7 @@ const noneLabel = (side: ListId, f: FlowFilterId | 'all') =>
 export function FlowListPage({ side, filter: asked }: { side: ListId; filter: FlowFilterId | 'all' }) {
   const res = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns'], { ms: 2000 });
   const g = res.data ?? EMPTY;
-  useEffect(() => publishGraph(res.data), [res.data]);
+  useGraphFrom(res.data);
   const features = useFeatures((s) => s.list);
   // Les interrupteurs des sorties 2110, SDI et NDI passent par les réglages du matériel.
   const hwc = useHardware()?.[0].config;
@@ -235,7 +234,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                     </td>
                     <td className="act" onClick={(e) => e.stopPropagation()}>
                       <TableActions>
-                        {fresh ? null : n.type === 'source' ? <SourceSw k={n.key} /> : <DestSw d={n} reload={() => void res.reload()} />}
+                        {fresh ? null : n.type === 'source' ? <SourceSw k={n.key} /> : <DestSw d={n} reload={res.reload} />}
                         {!fresh && (n.type === 'source' || n.pinnable) && (
                           <button type="button" className={`st-icon-btn ghost${n.keepActive ? ' on' : ''}`} aria-pressed={n.keepActive} aria-label={t('Keep active')} title={n.keepActive ? t('Do not keep active') : t('Keep active')} onClick={() => void pin(n.id, !n.keepActive, n.label)}>
                             <Pin size={15} />
@@ -339,7 +338,7 @@ function SourceOf({ d, routes, name, plugin, go }: { d: DestNode; routes: Record
 }
 
 /** L'interrupteur d'une sortie, quel que soit son type. */
-function DestSw({ d, reload }: { d: DestNode; reload: () => void }) {
+function DestSw({ d, reload }: { d: DestNode; reload: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState<boolean | null>(null);
   const on = over ?? d.enabled;
@@ -351,7 +350,8 @@ function DestSw({ d, reload }: { d: DestNode; reload: () => void }) {
     } catch (e) {
       toast(friendly(e), 'error');
     }
-    reload();
+    // Montré jusqu'à la relecture : sinon l'état d'avant reviendrait un instant.
+    await reload().catch(() => {});
     setOver(null);
     setBusy(false);
   };
@@ -376,7 +376,6 @@ async function switchDest(d: DestNode, on: boolean) {
     const o = id.slice(4);
     return switchHw('ndi', o, on, (x) => void (x.ndiOutputs ?? []).forEach((y) => y.id === o && (y.enabled = on)));
   }
-  // IP : les réglages des flux réseau, relus puis renvoyés avec cette sortie changée.
-  const cur = await api<{ inputs: unknown[]; outputs: { id: string; enabled: boolean }[]; youtube?: unknown }>('GET', '/api/streams');
-  await api('PUT', '/api/streams', cleanStreams({ ...cur, outputs: cur.outputs.map((o) => (o.id === id ? { ...o, enabled: on } : o)) } as never));
+  // IP : cet interrupteur seul, le reste des flux réseau n'est pas renvoyé.
+  await api('PUT', '/api/flows/enable', { node: `d:${id}`, enabled: on });
 }

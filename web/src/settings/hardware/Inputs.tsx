@@ -325,9 +325,10 @@ export function sdiCounts(cfg: HwConfig, seen: string[]): { in: number; out: num
 
 /** Les entrées SDI, en bandeaux (rien quand aucun connecteur n'est réglé en entrée). */
 export function InputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
-  const r = usePoll<{ inputs: InputStatus[] }>('/api/hardware/inputs');
-  const [filter, setFilter] = useFlowFilter('sdi.in', false);
   const [opened, setOpened] = useState<string | null>(null);
+  // Sans liste ni fenêtre, rien à lire.
+  const r = usePoll<{ inputs: InputStatus[] }>(bare && !opened ? null : '/api/hardware/inputs');
+  const [filter, setFilter] = useFlowFilter('sdi.in', false);
   useAsked('sdi', 'in', (a) => a.id && setOpened(a.id));
   if (!r) return null;
   if (bare) {
@@ -381,11 +382,13 @@ function switchOut(o: OutputStatus, on: boolean) {
 /** Les sorties SDI, en bandeaux : chacune alimentée par un plugin (à qui elle est réservée) ou une
  * source du serveur. */
 export function OutputsCard({ cfg, bare }: { cfg: HwConfig; bare?: boolean }) {
-  const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>('/api/hardware/outputs');
-  const [filter, setFilter] = useFlowFilter('sdi.out', true);
   const [opened, setOpened] = useState<string | null>(null);
+  // Sans liste ni fenêtre, rien à lire.
+  const idle = !!bare && !opened;
+  const r = usePoll<{ outputs: OutputStatus[]; sources?: SourceChoice[] }>(idle ? null : '/api/hardware/outputs');
+  const [filter, setFilter] = useFlowFilter('sdi.out', true);
   useAsked('sdi', 'out', (a) => a.id && setOpened(a.id));
-  useDestsPoll();
+  useDestsPoll(!idle);
   const dests = useDests();
   if (!r) return null;
   if (r.outputs.length === 0 && !bare) return <NoFlow icon={Cable} />;

@@ -184,9 +184,15 @@ fn file(data_dir: &Path) -> PathBuf {
     data_dir.join("patterns.json")
 }
 
+/// Une écriture des mires à la fois (lire, changer, écrire).
+pub fn write_lock() -> std::sync::MutexGuard<'static, ()> {
+    static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    WRITE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl PatternsConfig {
     pub fn load(data_dir: &Path) -> PatternsConfig {
-        let mut c: PatternsConfig = strata_core::files::read_json(&file(data_dir)).unwrap_or_default();
+        let mut c: PatternsConfig = (*crate::cached::json::<PatternsConfig>(&file(data_dir))).clone();
         c.migrate();
         c
     }
@@ -822,8 +828,11 @@ async fn write(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut c
     cfg.check().map_err(bad)?;
     let s2 = s.clone();
     let v = blocking(move || {
-        cfg.save(&s2.data_dir).map_err(|e| e.to_string())?;
-        logo::sweep(&s2.data_dir, &cfg.images());
+        {
+            let _w = write_lock();
+            cfg.save(&s2.data_dir).map_err(|e| e.to_string())?;
+            logo::sweep(&s2.data_dir, &cfg.images());
+        }
         reconcile(&s2);
         Ok::<_, String>(view(&s2))
     })

@@ -142,13 +142,12 @@ pub async fn allowed(app: &Installed, who: &Who, rights: Option<String>) -> bool
 /// Parmi ces applis, celles permises à cette personne : celles que ses groupes voient (réglé dans le
 /// Core), puis celles qui disent oui (questions posées en même temps).
 pub async fn filter(data_dir: &std::path::Path, apps: Vec<Installed>, who: &Who) -> Vec<Installed> {
-    let confs = crate::appconf::all(data_dir);
     let apps: Vec<Installed> =
-        apps.into_iter().filter(|a| confs.get(&a.manifest.id).is_none_or(|c| crate::appconf::visible_to(c, who.admin, &who.groups))).collect();
+        apps.into_iter().filter(|a| crate::appconf::visible_to(&crate::appconf::get(data_dir, &a.manifest.id), who.admin, &who.groups)).collect();
     // Ses droits dans chaque appli qui en déclare, comme le relais les donne à chaque requête.
     let rights = |a: &Installed| {
         (!a.manifest.rights.is_empty()).then(|| {
-            let conf = confs.get(&a.manifest.id).cloned().unwrap_or_default();
+            let conf = crate::appconf::get(data_dir, &a.manifest.id);
             crate::appconf::rights_of(&a.manifest, &conf, who.admin, &who.groups).join(",")
         })
     };

@@ -109,8 +109,9 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   }
   if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
   const rev = Number(res.headers.get('X-Strata-Rev'));
-  if (method === 'GET' && rev) seenRev.set(path, rev);
   const text = await res.text();
+  // Une fois la réponse entière : `revOf`, lu juste après, est bien la révision de cette lecture.
+  if (method === 'GET' && rev) seenRev.set(path, rev);
   return (text ? JSON.parse(text) : undefined) as T;
 }
 

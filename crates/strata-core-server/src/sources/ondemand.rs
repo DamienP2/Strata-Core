@@ -456,17 +456,25 @@ fn run_aes67(rx: &Rx, key: &str, sdp: &str, channels: u16, mxl: &Mxl, data_dir: 
     let ch = channels.max(1) as usize;
     let dir = data_dir.join("tmp");
     let _ = std::fs::create_dir_all(&dir);
-    let file = dir.join(format!("sap-{}.sdp", strata_mxl::flow_id(key)));
+    // Un fichier par réception : l'ancienne, qui finit, n'efface pas celui de la nouvelle.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let file = dir.join(format!("sap-{}-{}.sdp", strata_mxl::flow_id(key), SEQ.fetch_add(1, Ordering::Relaxed)));
     if std::fs::write(&file, sdp).is_err() {
         rx.set(|s| s.error = Some("cannot write the SDP".into()));
         return;
     }
     let label = format!("AES67 {key} (Strata Core)");
-    let mut aw = match mxl.audio_writer(aid, &label, ch as u32) {
-        Ok(w) => w,
-        Err(e) => {
-            rx.set(|s| s.error = Some(e));
-            return;
+    // L'ancienne réception peut tenir encore un instant son flux (d'un autre nombre de canaux).
+    let started = Instant::now();
+    let mut aw = loop {
+        match mxl.audio_writer(aid, &label, ch as u32) {
+            Ok(w) => break w,
+            Err(_) if started.elapsed() < Duration::from_secs(5) && !rx.over() => std::thread::sleep(Duration::from_millis(200)),
+            Err(e) => {
+                rx.set(|s| s.error = Some(e));
+                let _ = std::fs::remove_file(&file);
+                return;
+            }
         }
     };
     rx.set(|s| s.channels = ch as u32);

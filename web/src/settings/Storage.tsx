@@ -9,7 +9,8 @@ import { AlertTriangle, Check, ChevronDown, ChevronLeft, Folder, FolderSearch, G
 import { Empty, Field, FieldGrid, Modal, Segmented, Switch, Tabs, confirmDialog, openContextMenu, formatDateTime, t, tc, tn, toast, locale } from '@strata/ui';
 import { useRememberedTab } from '../remember';
 import { useRevs } from '../resource';
-import { api, revOf } from '../api';
+import { ApiError, api, revOf } from '../api';
+import { same } from '../edits';
 import { friendly } from '../errors';
 import { PageHero } from './PageHero';
 import { Bento, Field as Label, Tile } from './Bento';
@@ -51,6 +52,8 @@ export interface Speed {
 }
 
 const MASKED = '••••••••';
+/** Ce qui se règle (le reste est son état). */
+const SETTINGS = ['name', 'kind', 'host', 'port', 'share', 'path', 'user', 'password', 'tls', 'mount', 'version'] as const;
 
 /** Les types, dans l'ordre des onglets. */
 const KINDS: StorageKind[] = ['smb', 'nfs', 'sftp', 'ftp', 'webdav', 'dir'];
@@ -183,8 +186,14 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
     if (!ready) return;
     setBusy(true);
     try {
-      // Changé ailleurs depuis la lecture de la liste : refusé (409), rien n'est écrasé.
-      if (x.id) await api('PUT', `/api/storage/${x.id}`, x, { rev: revOf('/api/storage') });
+      // Changé ailleurs depuis l'ouverture de la fenêtre : refusé, rien n'est écrasé. Comparé à ce
+      // serveur-là : la révision du domaine bouge aussi quand un montage est réessayé.
+      if (x.id) {
+        const now = (await api<StorageTarget[]>('GET', '/api/storage')).find((y) => y.id === x.id);
+        const rev = revOf('/api/storage');
+        if (now && !SETTINGS.every((k) => same(now[k], target[k]))) throw new ApiError(409, 'changed elsewhere');
+        await api('PUT', `/api/storage/${x.id}`, x, { rev });
+      }
       else await api('POST', '/api/storage', x);
       onSaved();
     } catch (e) {
@@ -269,7 +278,7 @@ export function StorageModal({ target, onClose, onSaved }: { target: StorageTarg
             <input value={x.user} autoComplete="off" spellCheck={false} onChange={(e) => set({ user: e.target.value })} />
           </Field>
           <Field label={t('Password')}>
-            <input type="password" value={x.password} autoComplete="new-password" onFocus={() => x.password === MASKED && set({ password: '' })} onChange={(e) => set({ password: e.target.value })} />
+            <input type="password" value={x.password} autoComplete="new-password" onFocus={(e) => x.password === MASKED && e.target.select()} onChange={(e) => set({ password: x.password === MASKED ? e.target.value.replaceAll('•', '') : e.target.value })} />
           </Field>
         </FieldGrid>
       )}

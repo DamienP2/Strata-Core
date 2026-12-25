@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, BufReader},
+    io::AsyncRead,
     process::{Child, Command},
     sync::watch,
     task::JoinHandle,
@@ -179,6 +179,13 @@ impl Supervisor {
         let mut ids: Vec<String> = apps.iter().filter(|(_, w)| w.task.lock().unwrap_or_else(|e| e.into_inner()).is_some()).map(|(id, _)| id.clone()).collect();
         ids.sort();
         ids
+    }
+
+    /// Déjà en marche, lancée de cette façon ?
+    pub fn runs(&self, id: &str, launch: &Launch) -> bool {
+        let Some(w) = self.apps.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned() else { return false };
+        let t = w.task.lock().unwrap_or_else(|e| e.into_inner());
+        t.as_ref().is_some_and(|(_, _, l)| l.same_run(launch))
     }
 
     /// Lance l'appli et la garde en marche ; déjà lancée de la même façon : rien. Lancée autrement
@@ -494,12 +501,12 @@ pub async fn reap_orphans(data_dir: &std::path::Path) {
 }
 
 async fn pipe(id: String, w: Arc<Watch>, from: impl AsyncRead + Unpin, src: &'static str) {
-    let mut lines = BufReader::new(from).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        w.line(src, &line);
+    crate::lines::each_async(from, |line| {
+        w.line(src, line);
         // Gardé aussi dans le journal de Santé.
-        crate::health::app_line(&id, &line);
-    }
+        crate::health::app_line(&id, line);
+    })
+    .await;
 }
 
 #[cfg(all(test, unix))]

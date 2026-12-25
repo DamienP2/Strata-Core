@@ -3,6 +3,7 @@
 // de nouveau rendu quand la réponse n'a pas changé.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { sharedReads } from './shared';
 
 /** L'onglet est visible. */
 export function usePageVisible(): boolean {
@@ -70,24 +71,28 @@ export function useJsonState<T>(init: T): [T, (v: T | ((prev: T) => T)) => void]
     (v: T | ((prev: T) => T)) =>
       setValue((prev) => {
         const next = typeof v === 'function' ? (v as (prev: T) => T)(prev) : v;
-        return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
+        return next === prev || JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
       }),
     [],
   );
   return [value, set];
 }
 
+/** Suit une adresse, lue une seule fois pour tous ceux qui la suivent. */
+export const follow = sharedReads((path) => api('GET', path));
+
 /** Relit `path` toutes les `ms` (1 s par défaut) tant que l'onglet est visible ; null : rien. */
 export function usePoll<T>(path: string | null, ms = 1000, onError?: (e: unknown) => void): T | null {
   const [data, setData] = useJsonState<T | null>(null);
-  useRepeat(path, ms, async (alive) => {
-    try {
-      const r = await api<T>('GET', path!);
-      if (alive()) setData(r);
-    } catch (e) {
-      // Le serveur redémarre : on réessaie.
-      if (alive()) onError?.(e);
-    }
+  const visible = usePageVisible();
+  const failed = useRef(onError);
+  useLayoutEffect(() => {
+    failed.current = onError;
   });
+  useEffect(() => {
+    if (path === null || !visible) return;
+    // Une erreur (le serveur redémarre) : on réessaie.
+    return follow(path, { ms, got: (v) => setData(v as T), failed: (e) => failed.current?.(e) });
+  }, [path, ms, visible, setData]);
   return data;
 }

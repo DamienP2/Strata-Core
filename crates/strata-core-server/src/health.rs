@@ -46,6 +46,8 @@ use tokio::sync::broadcast;
 
 /// Jours gardés du journal.
 pub const JOURNAL_DAYS: i64 = 30;
+/// Un jour de journal au plus (une appli bavarde remplirait le disque des données).
+const DAY_MAX: u64 = 50 << 20;
 /// Jours gardés d'un rapport de plantage.
 const CRASH_DAYS: i64 = 90;
 const DAY_MS: i64 = 86_400_000;
@@ -59,6 +61,8 @@ static FILE: Mutex<Option<OpenJournal>> = Mutex::new(None);
 /// pour un avertissement, une erreur ou un plantage.
 struct OpenJournal {
     day: String,
+    /// Ses octets (`DAY_MAX` au plus).
+    size: u64,
     out: std::io::BufWriter<fs::File>,
     flushed: Instant,
 }
@@ -155,10 +159,31 @@ fn write_line(line: &Line, wait: bool) {
             let _ = j.out.flush();
         }
         let f = fs::OpenOptions::new().create(true).append(true).open(dir.join(format!("journal-{day}.jsonl")));
-        *guard = f.ok().map(|f| OpenJournal { day, out: std::io::BufWriter::with_capacity(64 * 1024, f), flushed: Instant::now() });
+        *guard = f.ok().map(|f| OpenJournal {
+            day,
+            size: f.metadata().map_or(0, |m| m.len()),
+            out: std::io::BufWriter::with_capacity(64 * 1024, f),
+            flushed: Instant::now(),
+        });
     }
-    if let (Some(j), Ok(s)) = (guard.as_mut(), serde_json::to_string(line)) {
-        let _ = writeln!(j.out, "{s}");
+    if let (Some(j), Ok(mut s)) = (guard.as_mut(), serde_json::to_string(line)) {
+        // Plein pour aujourd'hui : dit une fois, puis plus rien sur le disque (le direct continue).
+        let was = j.size;
+        j.size += s.len() as u64 + 1;
+        if was < DAY_MAX && j.size >= DAY_MAX {
+            let full = Line {
+                level: "WARN".into(),
+                cat: "server".into(),
+                target: "health".into(),
+                msg: "journal plein pour aujourd'hui".into(),
+                fields: String::new(),
+                ..line.clone()
+            };
+            s = serde_json::to_string(&full).unwrap_or(s);
+        }
+        if was < DAY_MAX {
+            let _ = writeln!(j.out, "{s}");
+        }
         if line.level != "INFO" || j.flushed.elapsed() >= Duration::from_secs(1) {
             let _ = j.out.flush();
             j.flushed = Instant::now();

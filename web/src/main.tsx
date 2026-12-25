@@ -15,6 +15,7 @@ import { fr } from './fr';
 import { appIcon, plainName } from './icons';
 import { navigate, useRoute } from './router';
 import { alertLink } from './settings/nav';
+import { pollError } from './errors';
 import { useRepeat } from './poll';
 import { Presence, TAB, usePresenceBeat } from './presence';
 // Les réglages (administrateurs seulement) : chargés à part, en les ouvrant.
@@ -115,7 +116,10 @@ function useHeartbeat() {
     let fails = 0;
     let timer = 0;
     let stop = false;
+    // Un battement à la fois : bloqué pendant l'un d'eux, c'est lui qui programme le suivant.
+    let busy = false;
     const beat = async () => {
+      busy = true;
       const down = useApp.getState().down;
       try {
         // Un serveur figé ne répond pas sans échouer : 4 s au plus.
@@ -147,6 +151,7 @@ function useHeartbeat() {
           useApp.setState({ down: down === 'update' || down === 'restart' || down === 'moved' ? down : 'lost', connected: false });
         }
       }
+      busy = false;
       if (!stop) timer = window.setTimeout(() => void beat(), useApp.getState().down || fails > 0 ? 2000 : 5000);
     };
     // Le Core a dit (ou on lui a demandé) qu'il allait redémarrer : vu une fois bloqué, son retour
@@ -155,7 +160,7 @@ function useHeartbeat() {
     // Adresse changée (`moved`) : l'ancienne adresse a cessé de répondre au moins une fois.
     let movedLost = false;
     const unsub = useApp.subscribe((s, prev) => {
-      if (s.down && !prev.down) {
+      if (s.down && !prev.down && !busy) {
         window.clearTimeout(timer);
         timer = window.setTimeout(() => void beat(), 2000);
       }
@@ -429,7 +434,7 @@ function useCockpit(signedIn: boolean) {
         last.current = text;
         setData({ ...w, apps: w.apps.map((a) => ({ id: a.id, name: plainName(a.name), icon: appIcon(a.icon) })) });
       })
-      .catch((e) => alive() && toast(message(e), 'error')),
+      .catch((e) => alive() && pollError(e)),
   );
   return data;
 }

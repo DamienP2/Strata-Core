@@ -4,13 +4,12 @@
 // en lecture, un lien vers lui dans le Routage.
 // Verrou : quand le plugin s'en sert, un cadenas ; l'interrupteur reste là (coupure d'urgence),
 // avec une confirmation.
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { Lock, Tv } from 'lucide-react';
 import { KeyValue, Switch, confirmDialog, t, tc } from '@strata/ui';
-import { api } from '../../api';
 import { appIcon, plainName } from '../../icons';
-import { useRepeat } from '../../poll';
+import { follow, usePageVisible } from '../../poll';
 import { useRememberedTab } from '../../remember';
 import { RouteLink, outValue } from '../flowLinks';
 
@@ -70,17 +69,14 @@ interface DestsView {
 
 const useStore = create<{ view: DestsView | null }>(() => ({ view: null }));
 
-export async function loadDests() {
-  try {
-    useStore.setState({ view: await api<DestsView>('GET', '/api/destinations') });
-  } catch {
-    // Le serveur redémarre : relu au prochain tour.
-  }
-}
-
-/** Relit les destinations tant que la page est ouverte (une fois par page). */
-export function useDestsPoll() {
-  useRepeat('dests', 2000, () => loadDests(), { now: true });
+/** Relit les destinations tant que la page est ouverte (une seule lecture pour toutes) ; `on` faux :
+ * rien ne les montre. */
+export function useDestsPoll(on = true) {
+  const visible = usePageVisible();
+  useEffect(() => {
+    if (!on || !visible) return;
+    return follow('/api/destinations', { ms: 2000, got: (v) => useStore.setState({ view: v as DestsView }) });
+  }, [on, visible]);
 }
 
 export const useDest = (id: string | null | undefined) => useStore((s) => (id ? s.view?.destinations.find((d) => d.id === id) : undefined));

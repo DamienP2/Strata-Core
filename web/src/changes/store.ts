@@ -13,6 +13,7 @@ import { api, useApp } from '../api';
 import { applyEdits, getAt, pruneEdits, recordEdits, revertPath, same, touches, type Edit, type Path } from '../edits';
 import { show } from './describe';
 import { withoutFlow } from './flows';
+import { pendingSync, type Synced } from './sync';
 
 export interface Change {
   /** Le réglage (kinds.ts). */
@@ -27,67 +28,31 @@ export interface Change {
   at: number;
 }
 
-interface State {
-  list: Change[];
-  loaded: boolean;
-  /** Écrit ici depuis la dernière lecture du serveur : pas encore gardé là-bas. */
-  dirty: boolean;
-}
-
-export const usePendingStore = create<State>(() => ({ list: [], loaded: false, dirty: false }));
+export const usePendingStore = create<Synced<Change>>(() => ({ list: [], loaded: false, dirty: false }));
 
 export const idOf = (c: { kind: string; key: string }) => `${c.kind}:${c.key}`;
 
 // ---------- Le serveur ----------
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-let sending: Promise<void> | null = null;
-/** Le dernier état envoyé (ou lu) : une relecture identique ne change rien. */
-let lastSync = '[]';
-
-async function push() {
-  const list = usePendingStore.getState().list;
-  const text = JSON.stringify(list);
-  if (text === lastSync) {
-    usePendingStore.setState({ dirty: false });
-    return;
-  }
-  try {
-    await api('PUT', '/api/me/changes', { changes: list });
-    lastSync = text;
-    if (JSON.stringify(usePendingStore.getState().list) === text) usePendingStore.setState({ dirty: false });
-  } catch {
-    // Réessayé au prochain changement (ou au prochain battement).
-    schedule(3000);
-  }
-}
-
-function schedule(ms = 250) {
-  clearTimeout(timer);
-  usePendingStore.setState({ dirty: true });
-  timer = setTimeout(() => {
-    sending = push().finally(() => (sending = null));
-  }, ms);
-}
+const sync = pendingSync<Change>({
+  get: usePendingStore.getState,
+  set: (x) => usePendingStore.setState(x),
+  read: async () => {
+    const r = await api<{ changes: Change[] }>('GET', '/api/me/changes');
+    // Le routage n'attend plus « Enregistrer » (Flux › Routage) : ses changements d'avant sont oubliés.
+    return (r.changes ?? []).filter((c) => c && typeof c.kind === 'string' && Array.isArray(c.edits) && c.kind !== 'routes');
+  },
+  write: (changes) => api('PUT', '/api/me/changes', { changes }),
+});
 
 /** Lit les changements gardés sur le serveur (au chargement, et quand un autre onglet les change). */
-export async function loadPending() {
-  if (usePendingStore.getState().dirty || sending) return;
-  try {
-    const r = await api<{ changes: Change[] }>('GET', '/api/me/changes');
-    if (usePendingStore.getState().dirty) return;
-    // Le routage n'attend plus « Enregistrer » (Flux › Routage) : ses changements d'avant sont oubliés.
-    const list = (r.changes ?? []).filter((c) => c && typeof c.kind === 'string' && Array.isArray(c.edits) && c.kind !== 'routes');
-    lastSync = JSON.stringify(list);
-    if (JSON.stringify(usePendingStore.getState().list) !== lastSync) usePendingStore.setState({ list });
-    usePendingStore.setState({ loaded: true });
-  } catch {
-    /* relu au prochain changement */
-  }
-}
+export const loadPending = sync.load;
 
-// Un autre onglet (ou navigateur) de la même personne a changé ses changements : relus.
+const userOf = (a: ReturnType<typeof useApp.getState>['auth']) => a?.user?.id ?? null;
+sync.setUser(userOf(useApp.getState().auth));
 useApp.subscribe((st, prev) => {
+  if (st.auth !== prev.auth) sync.setUser(userOf(st.auth));
+  // Un autre onglet (ou navigateur) de la même personne a changé ses changements : relus.
   if (st.revs.changes !== undefined && prev.revs.changes !== undefined && st.revs.changes !== prev.revs.changes) void loadPending();
 });
 
@@ -98,7 +63,7 @@ function update(fn: (list: Change[]) => Change[]) {
   const list = fn(before);
   if (list === before) return;
   usePendingStore.setState({ list });
-  schedule();
+  sync.schedule();
 }
 
 /** Pose les champs changés d'un document (aucun : il n'est plus changé). */

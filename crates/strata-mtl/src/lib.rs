@@ -113,6 +113,7 @@ mod ffi {
         pub fn smtl_tx_get(tx: *mut c_void, out: *mut Frame) -> c_int;
         pub fn smtl_tx_put(tx: *mut c_void, frame: *mut c_void, second_field: c_int, tai_ns: u64) -> c_int;
         pub fn smtl_tx_close(tx: *mut c_void);
+        pub fn smtl_tx_sch(tx: *mut c_void) -> c_int;
         pub fn smtl_tx_stats(tx: *mut c_void, out: *mut u64, pacing: *mut f64) -> c_int;
         pub fn smtl_has_st22p() -> c_int;
         pub fn smtl22_rx_open(
@@ -1456,6 +1457,10 @@ pub trait VideoTx: Send {
     fn counters(&self) -> Option<TxStats> {
         None
     }
+    /// Le numéro du fil de MTL qui le porte (None : inconnu).
+    fn thread(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Les compteurs d'un émetteur vidéo vus par MTL, et son cadencement (ST 2110-21).
@@ -1486,6 +1491,16 @@ pub struct TxStats {
 impl VideoTx for Tx {
     fn next_frame(&mut self) -> Option<Frame<'_>> {
         self.frame()
+    }
+
+    fn thread(&self) -> Option<usize> {
+        #[cfg(mtl_shim)]
+        {
+            // SAFETY: open session.
+            usize::try_from(unsafe { ffi::smtl_tx_sch(self.h) }).ok()
+        }
+        #[cfg(not(mtl_shim))]
+        None
     }
 
     fn counters(&self) -> Option<TxStats> {
@@ -1916,7 +1931,7 @@ mod dffi {
             err: *mut c_char,
             errlen: c_int,
         ) -> *mut c_void;
-        pub fn smtl_dtx_send(tx: *mut c_void, packets: *const Anc, n: c_int) -> c_int;
+        pub fn smtl_dtx_send(tx: *mut c_void, packets: *const Anc, n: c_int, tai_ns: u64) -> c_int;
         pub fn smtl_dtx_close(tx: *mut c_void);
     }
 }
@@ -2078,9 +2093,9 @@ unsafe impl Sync for DTx {}
 
 impl DTx {
     /// Attend un bloc libre (200 ms au plus) et l'envoie avec ces paquets (20 au plus ; aucun :
-    /// un bloc vide). Vrai s'il est parti. MTL cadence l'envoi : appelé en boucle, il donne le
-    /// rythme (une fois par image, par trame en entrelacé).
-    pub fn send(&self, packets: &[Anc]) -> bool {
+    /// un bloc vide), à l'instant TAI `tai_ns`, son horodatage RTP. Vrai s'il est remis à MTL. En
+    /// entrelacé, un bloc par trame, celle du haut d'abord : MTL les alterne.
+    pub fn send_at(&self, packets: &[Anc], tai_ns: u64) -> bool {
         #[cfg(mtl_shim)]
         {
             let mut buf = self.buf.lock().unwrap_or_else(|e| e.into_inner());
@@ -2100,11 +2115,11 @@ impl DTx {
                 buf.push(a);
             }
             // SAFETY: open session; `buf` holds `buf.len()` entries.
-            unsafe { dffi::smtl_dtx_send(self.h, buf.as_ptr(), buf.len() as c_int) == 0 }
+            unsafe { dffi::smtl_dtx_send(self.h, buf.as_ptr(), buf.len() as c_int, tai_ns) == 0 }
         }
         #[cfg(not(mtl_shim))]
         {
-            let _ = packets;
+            let _ = (packets, tai_ns);
             false
         }
     }

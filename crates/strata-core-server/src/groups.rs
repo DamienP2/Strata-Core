@@ -137,17 +137,15 @@ impl Groups {
 
     /// Les groupes du maître, sur un membre : ils remplacent les siens (même identifiants). Vrai si
     /// quelque chose a changé.
-    pub fn mirror(&self, groups: Vec<(String, String)>) -> bool {
+    pub fn mirror(&self, groups: Vec<(String, String)>) -> Option<Vec<String>> {
         let next: Vec<Group> = groups.into_iter().map(|(id, name)| Group { id, name, directory: Vec::new() }).collect();
         let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
-        if *list == next {
-            return false;
+        if *list == next || strata_core::files::write_json(&self.path, &next, false).is_err() {
+            return None;
         }
-        if strata_core::files::write_json(&self.path, &next, false).is_err() {
-            return false;
-        }
+        let new = next.iter().filter(|g| !list.iter().any(|o| o.id == g.id)).map(|g| g.id.clone()).collect();
         *list = next;
-        true
+        Some(new)
     }
 
     pub fn delete(&self, id: &str) -> Result<Group, String> {

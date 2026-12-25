@@ -81,6 +81,8 @@ static __typeof__(&mtl_sch_enable_sleep) p_mtl_sch_enable_sleep;
 // Facultatives : les compteurs et le cadencement (ST 2110-21) d'un émetteur vidéo.
 static __typeof__(&st20p_tx_get_session_stats) p_st20p_tx_get_session_stats;
 static __typeof__(&st20p_tx_get_pacing_params) p_st20p_tx_get_pacing_params;
+// Facultative : le fil de MTL qui porte un émetteur vidéo.
+static __typeof__(&st20p_tx_get_sch_idx) p_st20p_tx_get_sch_idx;
 
 static void set_err(char *err, int len, const char *msg) {
     if (err && len > 0) {
@@ -140,6 +142,7 @@ int smtl_load(const char *path, char *err, int errlen) {
     p_mtl_sch_enable_sleep = (__typeof__(p_mtl_sch_enable_sleep))dlsym(lib, "mtl_sch_enable_sleep");
     p_st20p_tx_get_session_stats = (__typeof__(p_st20p_tx_get_session_stats))dlsym(lib, "st20p_tx_get_session_stats");
     p_st20p_tx_get_pacing_params = (__typeof__(p_st20p_tx_get_pacing_params))dlsym(lib, "st20p_tx_get_pacing_params");
+    p_st20p_tx_get_sch_idx = (__typeof__(p_st20p_tx_get_sch_idx))dlsym(lib, "st20p_tx_get_sch_idx");
 #define OPT(name) p_##name = (__typeof__(p_##name))dlsym(lib, #name)
     OPT(st40p_rx_create);
     OPT(st40p_rx_get_frame);
@@ -181,6 +184,7 @@ fail:
     p_mtl_sch_enable_sleep = NULL;
     p_st20p_tx_get_session_stats = NULL;
     p_st20p_tx_get_pacing_params = NULL;
+    p_st20p_tx_get_sch_idx = NULL;
     return -1;
 }
 
@@ -686,6 +690,11 @@ void smtl_tx_close(void *tx) {
     p_st20p_tx_free((st20p_tx_handle)tx);
 }
 
+// Le numéro du fil de MTL qui porte cet émetteur, ou -1 (inconnu).
+int smtl_tx_sch(void *tx) {
+    return p_st20p_tx_get_sch_idx ? p_st20p_tx_get_sch_idx((st20p_tx_handle)tx) : -1;
+}
+
 // Les compteurs d'un émetteur vidéo (`out` : 10 valeurs) et son cadencement : 0, ou -1 sans
 // eux (une MTL plus ancienne). out : images parties, jetées (en retard), époques sautées,
 // époques en avance, horodatages refusés, époques décalées, TRoffset manqué, trames du haut,
@@ -1009,7 +1018,7 @@ void smtl_drx_close(void *rx) {
 }
 
 // Envoie un flux de données, `fps` (enum st_fps) celle des trames en entrelacé :
-// un bloc par période, MTL donne le rythme.
+// un bloc par période, à l'instant donné avec lui (voir `smtl_dtx_send`).
 void *smtl_dtx_open(void *h, const char *name, int n, const int *port_index, const uint8_t (*ip)[4],
                     const uint16_t *udp, uint8_t pt, int fps, int interlaced, char *err, int errlen) {
     smtl *s = (smtl *)h;
@@ -1028,9 +1037,12 @@ void *smtl_dtx_open(void *h, const char *name, int n, const int *port_index, con
     ops.port.payload_type = pt;
     ops.fps = (enum st_fps)fps;
     ops.interlaced = interlaced != 0;
-    ops.framebuff_cnt = 3;
+    // Remis deux périodes et demie avant leur instant, comme le son.
+    ops.framebuff_cnt = 6;
     ops.max_udw_buff_size = UDW_MAX;
-    ops.flags = ST40P_TX_FLAG_BLOCK_GET;
+    // Jamais jeté en retard : MTL alterne les trames bloc après bloc, un bloc en moins les
+    // inverserait.
+    ops.flags = ST40P_TX_FLAG_BLOCK_GET | ST40P_TX_FLAG_USER_PACING | ST40P_TX_FLAG_USER_TIMESTAMP;
     st40p_tx_handle tx = p_st40p_tx_create(s->mt, &ops);
     if (!tx) {
         set_err(err, errlen, "cannot send this ST 2110-40 flow (address?)");
@@ -1041,8 +1053,8 @@ void *smtl_dtx_open(void *h, const char *name, int n, const int *port_index, con
 }
 
 // Attend un bloc libre (200 ms au plus) et l'envoie avec ces `n` paquets
-// (ST40_MAX_META au plus) : 0, ou -1.
-int smtl_dtx_send(void *tx, const smtl_anc *in, int n) {
+// (ST40_MAX_META au plus), à l'instant TAI `tai_ns` (0 : le rythme de MTL) : 0, ou -1.
+int smtl_dtx_send(void *tx, const smtl_anc *in, int n, uint64_t tai_ns) {
     struct st40_frame_info *f = p_st40p_tx_get_frame((st40p_tx_handle)tx);
     if (!f) {
         return -1;
@@ -1069,6 +1081,9 @@ int smtl_dtx_send(void *tx, const smtl_anc *in, int n) {
     }
     f->meta_num = k;
     f->udw_buffer_fill = fill;
+    // Le tampon garde l'instant de son bloc d'avant : toujours reposé.
+    f->tfmt = ST10_TIMESTAMP_FMT_TAI;
+    f->timestamp = tai_ns;
     return p_st40p_tx_put_frame((st40p_tx_handle)tx, f);
 }
 

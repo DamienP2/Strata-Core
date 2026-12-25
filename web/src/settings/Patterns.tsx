@@ -132,8 +132,12 @@ function slug(name: string, taken: string[]): string {
 
 /** Mires. */
 export function PatternsPage({ bare }: { bare?: boolean } = {}) {
-  // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état).
-  const res = useResource<View>('/api/patterns', 'patterns', { ms: 2000 });
+  // La mire ouverte, par son id (la liste est relue toutes les 2 s), et la nouvelle.
+  const [opened, setOpened] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Generator | null>(null);
+  // Relue aussitôt quand une mire change ailleurs, et toutes les 2 s (leur état) ; sans liste ni
+  // fenêtre, rien à lire.
+  const res = useResource<View>(bare && !opened && !editing ? null : '/api/patterns', 'patterns', { ms: 2000 });
   // Les réglages des mires attendent l'enregistrement (en haut) ; leur état suit le serveur.
   const server = useMemo(() => (res.data ? { generators: res.data.generators.map(({ status: _s, source: _f, ...g }: Generator & { status?: unknown; source?: unknown }) => g as Generator) } : null), [res.data]);
   const d = usePending<{ generators: Generator[] }>('patterns', '', server);
@@ -144,21 +148,18 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
   }, [res.data, d.view, server]);
   const changedIds = touchedIds(d.edits);
   const newIds = freshIds(d.edits);
-  const [editing, setEditing] = useState<Generator | null>(null);
   const saving = false;
   // Les interrupteurs en cours d'envoi : montrés tout de suite dans leur nouvel état.
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  /** Change la liste à partir de ce que dit le serveur maintenant (rien d'un autre n'est écrasé). */
-  const change = async (fn: (list: Generator[]) => Generator[]) => {
-    const fresh = await res.reload();
-    await api('PUT', '/api/patterns', { generators: fn(fresh.generators).map(({ status: _s, source: _f, ...g }: Generator & { status?: unknown; source?: unknown }) => g) });
-    await res.reload().catch(() => {});
-    void refreshSources();
-  };
   const toggle = async (id: string, on: boolean) => {
+    // Pas encore enregistrée : rien à basculer.
+    if (!server?.generators.some((x) => x.id === id)) return;
     setPending((p) => ({ ...p, [id]: on }));
     try {
-      await change((list) => list.map((x) => (x.id === id ? { ...x, enabled: on } : x)));
+      // Forcé : le garde-fou n'est que dans la liste (setEnabled), pas ici.
+      await api('PUT', '/api/sources/enabled', { key: `pattern/${id}`, enabled: on, force: true });
+      await res.reload().catch(() => {});
+      void refreshSources();
     } catch (e) {
       toast(friendly(e), 'error');
     } finally {
@@ -183,8 +184,6 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
       const back = server?.generators.find((g) => g.id === id);
       if (back && !x.generators.some((g) => g.id === id)) x.generators.push(structuredClone(back));
     });
-  // La mire ouverte, par son id : la liste est relue toutes les 2 s.
-  const [opened, setOpened] = useState<string | null>(null);
   const open = gens.find((x) => x.id === opened);
   const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ground: 'smpte', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
   // Mires : une mire à ouvrir, ou une nouvelle, demandée par la liste.
@@ -554,11 +553,15 @@ function Still({ g, overlays, sel, setSel, onChange, children }: { g: Generator;
   }, [push]);
   useEffect(() => () => void fetch(`/api/patterns/draft/${key}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}), [key]);
   const src = ready && visible ? `/api/patterns/draft/${key}/live?n=${again}` : null;
-  const retry = () =>
-    setTimeout(() => {
+  const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(later.current), []);
+  const retry = () => {
+    clearTimeout(later.current);
+    later.current = setTimeout(() => {
       sent.current = null;
       void push().then(() => setAgain((n) => n + 1));
     }, 1000);
+  };
   return (
     <div className="core-gen-still">
       {src ? <StreamImg key={src} src={src} onError={retry} /> : <span className="st-muted">{error ?? t('Loading…')}</span>}

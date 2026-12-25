@@ -964,8 +964,9 @@ donnent leurs objets, lisent les conducteurs et disent l'état de leurs élémen
 
 - **L'appareil du Core** (MOS ID, ports) et **sa rédaction** : Strata Newsroom de ce serveur
   (elle s'annonce, ci-dessous), Strata Newsroom d'un serveur relié (choisie dans la liste, sans
-  rien saisir), ou une rédaction externe (adresse, port, NCS ID ; seules ses connexions sont
-  acceptées).
+  rien saisir), ou une rédaction externe (adresse, port, NCS ID). Seules les connexions de
+  la rédaction choisie (et de ce serveur) sont acceptées ; une autre est refusée, et son adresse
+  montrée.
 - **Chaque appli qui déclare `[mos]`** : **partagée** (dans l'appareil du Core, par défaut),
   **dédiée** (son propre appareil : son MOS ID, ses ports, sa rédaction, au même choix) ou
   **désactivée**. L'appareil du Core écoute dès qu'une appli y est. Les réglages d'avant (« dans

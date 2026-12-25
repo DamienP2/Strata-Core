@@ -692,8 +692,8 @@ fn pump(
             // Une source reçue à la demande (NDI) reste demandée tant qu'on l'encode.
             if asked.elapsed() > Duration::from_secs(5) {
                 asked = Instant::now();
-                match super::sources(app).into_iter().find(|s| s.key == key && s.enabled) {
-                    Some(src) => super::keep_receiving(app, &src),
+                match super::recent(app).iter().find(|s| s.key == key && s.enabled) {
+                    Some(src) => super::keep_receiving(app, src),
                     None => return End::Failed("this source is off or gone".into()),
                 }
             }

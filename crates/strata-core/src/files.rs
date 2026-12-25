@@ -48,13 +48,24 @@ pub fn write_atomic(path: &Path, data: &[u8], private: bool) -> std::io::Result<
     Ok(())
 }
 
-/// Lit un fichier JSON ; absent : `None` ; illisible : `None`, et l'erreur au journal.
+/// Lit un fichier JSON ; absent : `None` ; illisible : `None`, l'erreur au journal, et le
+/// fichier copié à côté (`.bad`) : ce qui l'écrira ensuite ne le perd pas.
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     let data = std::fs::read(path).ok()?;
     match serde_json::from_slice(&data) {
         Ok(v) => Some(v),
         Err(e) => {
-            tracing::error!("{}: {e}", path.display());
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let kept = path.with_file_name(format!("{name}.bad"));
+            // Lu souvent : dit et copié une fois. Un fichier vide n'a rien à garder.
+            if data.is_empty() || std::fs::read(&kept).is_ok_and(|b| b == data) {
+                tracing::debug!("{}: {e}", path.display());
+            } else {
+                match write_atomic(&kept, &data, true) {
+                    Ok(()) => tracing::error!("{}: {e} (kept as {})", path.display(), kept.display()),
+                    Err(w) => tracing::error!("{}: {e} (not kept: {w})", path.display()),
+                }
+            }
             None
         }
     }
@@ -80,6 +91,7 @@ mod tests {
         assert!(read_json::<serde_json::Value>(&dir.join("absent.json")).is_none());
         std::fs::write(dir.join("bad.json"), b"{").unwrap();
         assert!(read_json::<serde_json::Value>(&dir.join("bad.json")).is_none());
+        assert_eq!(std::fs::read(dir.join("bad.json.bad")).unwrap(), b"{");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

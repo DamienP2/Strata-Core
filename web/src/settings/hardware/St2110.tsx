@@ -11,6 +11,7 @@ import { ChevronDown, Copy, Download, FileText, Pencil, Plus, Stethoscope, Waves
 import { Badge, ChangeTag, Dot, Dropdown, Field, FieldGrid, Modal, PageHead, Segmented, SubTabs, Switch, Vu, Was, t, tc, tn, toast, type FieldChange, Table, locale } from '@strata/ui';
 import { Marked, differs } from '../../changes/Marks';
 import { ApiError } from '../../api';
+import { copyText } from '../../copy';
 import { friendly } from '../../errors';
 import { usePoll } from '../../poll';
 import { useHardware } from './common';
@@ -27,6 +28,7 @@ import { Band, BandModal, Lane, LaneAddr, withGone } from '../FlowBand';
 import { deleteFlow } from '../deleteFlow';
 import { SourceName, SourceWindow } from '../SourceWindow';
 import { NewFlowModal, Row, Sep } from '../NewFlow';
+import { mergeForm, undoForm } from './flowMerge';
 import { DEFAULT_CONVENTION, address, firstNum, legsFor, manualLegs, partOf, portOf, type Convention, type Slot } from './multicast';
 
 type Dir = 'input' | 'output';
@@ -149,7 +151,6 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<Dir>('st2110', 'input', ['input', 'output'] as const);
   const tab: Dir = only ?? tab0;
-  useDestsPoll();
   const [opened, setOpened] = useState<string | null>(null);
   const [adding, setAdding] = useState<Dir | null>(null);
   const [sdpOf, setSdpOf] = useState<Flow[] | null>(null);
@@ -157,17 +158,15 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
   // Entrées / Sorties : la fenêtre d'un flux, ou celle de création, demandée par la liste.
   const askDir: Dir = only === 'output' ? 'output' : 'input';
   useAsked('2110', askDir === 'input' ? 'in' : 'out', (a) => (a.add ? setAdding(askDir) : a.id && setOpened(a.id)));
-  const io = usePoll<FlowsState>('/api/hardware/flows');
+  // Sans liste ni fenêtre, rien à lire.
+  const idle = !!bare && opened === null && diagOf === null;
+  useDestsPoll(!idle);
+  const io = usePoll<FlowsState>(idle ? null : '/api/hardware/flows');
   // La fenêtre de diagnostic les lit d'ici : plus souvent tant qu'elle est ouverte.
-  const clock = usePoll<ClockState>('/api/hardware/clock', diagOf ? 2000 : 5000);
-  const cap = usePoll<Capacity>('/api/hardware/ports', diagOf ? 1000 : 5000);
-  // Le débit de chaque essence, d'une lecture à l'autre.
-  const live = io?.io?.active ? io : null;
-  const draftFlows = hw?.[1].flows ?? [];
-  const shown = tab === 'input' || tab === 'output' ? groupsOf(draftFlows, tab) : [];
-  // Les crêtes du son : pour les vignettes des flux sans image, et la fenêtre d'un flux.
-  const wantLevels = !!live && (opened !== null || shown.some((g) => !g.flows.some((f) => f.essence === 'video') && g.flows.some((f) => f.essence === 'audio')));
-  const lv = usePoll<{ levels: Levels }>(wantLevels ? '/api/hardware/flows/levels' : null, 200);
+  const clock = usePoll<ClockState>(idle ? null : '/api/hardware/clock', diagOf ? 2000 : 5000);
+  const cap = usePoll<Capacity>(idle ? null : '/api/hardware/ports', diagOf ? 1000 : 5000);
+  // Les flux tournent : les vumètres lisent leurs crêtes.
+  const live = !!io?.io?.active;
   if (!hw) return null;
   const [snap, draft] = hw;
   const redundant = draft.network.mediaMode !== 'separate';
@@ -175,7 +174,6 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
   const outs = groupsOf(draft.flows, 'output');
   const ioOf = (id: string) => (io?.io?.active ? io.flows.find((x) => x.id === id)?.io ?? null : null);
   const rowOf = (id: string) => io?.flows.find((x) => x.id === id);
-  const levels = lv?.levels ?? {};
   // Un flux sans format est en 1080i50.
   const house = '1080i50';
   const remove = async (group: string) => {
@@ -257,7 +255,7 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
                     ioOf={ioOf}
                     rowOf={rowOf}
                     sources={io?.sources ?? []}
-                    levels={levels}
+                    live={live}
                     onOpen={() => setOpened(g.id)}
                     onToggle={(on) => toggle(g.id, on)}
                     onDelete={() => remove(g.id)}
@@ -278,7 +276,7 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
           house={house}
           status={statusOf(openGroup, tab)}
           ioOf={ioOf}
-          levels={levels}
+          live={live}
           clock={clock}
           nmosOn={draft.nmos?.enabled ?? false}
           onDelete={() => remove(openGroup.id)}
@@ -297,7 +295,7 @@ export function St2110Page({ only, bare }: { only?: 'input' | 'output'; bare?: b
           house={house}
           status={statusOf(openGroup, tab)}
           ioOf={ioOf}
-          levels={levels}
+          live={live}
           clock={clock}
           softPacing={snap.config.network.mediaIo === 'kernel' || snap.config.network.mediaIo === 'afXdp'}
           onClose={() => setOpened(null)}
@@ -480,14 +478,18 @@ function UsedBy({ flows, rowOf }: { flows: Flow[]; rowOf: (id: string) => IoRow 
   return <Plugins list={ids.map((id) => ({ id }))} />;
 }
 
+/** Le vumètre d'un son : lui seul est redessiné à chaque lecture des crêtes. */
+function FlowVu({ flow, live, on, max, size, names }: { flow?: Flow; live: boolean; on: boolean; max: number; size: 'full' | 'compact'; names?: boolean }) {
+  const r = usePoll<{ levels: Levels }>(live && flow ? '/api/hardware/flows/levels' : null, 200);
+  const got = flow ? r?.levels[flow.id] : undefined;
+  return <Vu levels={Array.from({ length: Math.min(max, flow?.channels ?? 2) }, (_, i) => (on && got ? (got[i] ?? -120) : -120))} size={size} names={names} />;
+}
+
 /** La vignette d'un flux sans image : le vumètre de son premier son. */
-function SoundThumb({ flow, levels, on, big }: { flow?: Flow; levels: Levels; on: boolean; big?: boolean }) {
-  const n = Math.min(big ? 16 : 8, flow?.channels ?? 2);
-  const got = flow ? levels[flow.id] : undefined;
-  const ls = Array.from({ length: n }, (_, i) => (on && got ? (got[i] ?? -120) : -120));
+function SoundThumb({ flow, live, on, big }: { flow?: Flow; live: boolean; on: boolean; big?: boolean }) {
   return (
     <div className={big ? 'core-band-sound big' : 'core-band-sound'}>
-      <Vu levels={ls} size={big ? 'full' : 'compact'} names={big ? true : undefined} />
+      <FlowVu flow={flow} live={live} on={on} max={big ? 16 : 8} size={big ? 'full' : 'compact'} names={big ? true : undefined} />
     </div>
   );
 }
@@ -502,7 +504,7 @@ function FlowBand({
   ioOf,
   rowOf,
   sources,
-  levels,
+  live,
   gone,
   onOpen,
   onToggle,
@@ -518,7 +520,7 @@ function FlowBand({
   ioOf: (id: string) => FlowIo | null;
   rowOf: (id: string) => IoRow | undefined;
   sources: SourceChoice[];
-  levels: Levels;
+  live: boolean;
   gone: boolean;
   onOpen: () => void;
   onToggle: (on: boolean) => void;
@@ -551,7 +553,7 @@ function FlowBand({
         video ? (
           <Preview src={`/api/hardware/flows/${encodeURIComponent(video.id)}/preview.jpg`} on={!waiting && on && (vio ? vio.state === 'running' : true)} empty={waiting || unplugged ? '' : on ? t('No picture') : t('Cut')} />
         ) : (
-          <SoundThumb flow={flows.find((f) => f.essence === 'audio')} levels={levels} on={on} />
+          <SoundThumb flow={flows.find((f) => f.essence === 'audio')} live={live} on={on} />
         )
       }
       src={input ? `2110in/${groupOf(head)}` : undefined}
@@ -593,14 +595,10 @@ function FlowBand({
 // ---------- Un flux reçu : sa fenêtre (une source) ----------
 
 /** L'aperçu d'un flux : son image et un vumètre par son, ou le vumètre seul. */
-function useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; levels: Levels; on: boolean; waiting: boolean; unplugged: boolean; house: string }) {
+function useFlowMedia({ flows, ioOf, live, on, waiting, unplugged, house }: { flows: Flow[]; ioOf: (id: string) => FlowIo | null; live: boolean; on: boolean; waiting: boolean; unplugged: boolean; house: string }) {
   const video = flows.find((f) => f.essence === 'video');
   const vio = video ? ioOf(video.id) : null;
   const audios = flows.filter((f) => f.essence === 'audio');
-  const audioLevels = (f: Flow) => {
-    const got = levels[f.id];
-    return Array.from({ length: Math.min(16, f.channels ?? 2) }, (_, i) => (on && got ? (got[i] ?? -120) : -120));
-  };
   return (
       <>
         {video ? (
@@ -608,14 +606,14 @@ function useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house }: { 
             <span className="core-fm-fmt">{vio?.format || formatOf(video, house)}</span>
           </Preview>
         ) : (
-          <SoundThumb flow={audios[0]} levels={levels} on={on} big />
+          <SoundThumb flow={audios[0]} live={live} on={on} big />
         )}
         {audios.length > (video ? 0 : 1) && (
           <div className="core-fm-vus">
             {audios.slice(video ? 0 : 1).map((f, i) => (
               <div key={f.id} title={[shortName(f, flows), f.label].filter(Boolean).join(' · ')}>
                 <div className="core-fm-vu">
-                  <Vu levels={audioLevels(f)} size="compact" />
+                  <FlowVu flow={f} live={live} on={on} max={16} size="compact" />
                 </div>
                 {audios.length > 1 && <small>{i + (video ? 1 : 2)}</small>}
               </div>
@@ -696,7 +694,7 @@ function ReceiverWindow({
   house,
   status,
   ioOf,
-  levels,
+  live,
   clock,
   nmosOn,
   onDelete,
@@ -710,7 +708,7 @@ function ReceiverWindow({
   house: string;
   status: GroupStatus;
   ioOf: (id: string) => FlowIo | null;
-  levels: Levels;
+  live: boolean;
   clock: ClockState | null;
   nmosOn: boolean;
   onDelete: () => Promise<unknown> | void;
@@ -722,7 +720,7 @@ function ReceiverWindow({
   const form = useFlowForm({ dir: 'input', draft, nics, group, redundant, house });
   const { on, waiting, unplugged } = status;
   const ptp = clock?.ptp;
-  const media = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
+  const media = useFlowMedia({ flows, ioOf, live, on, waiting, unplugged, house });
   const sender = flows.find((f) => f.sender)?.sender;
   const connection = waiting ? (nmosOn ? t('by NMOS or here') : t('to connect')) : unplugged ? t('cut by the NMOS controller') : head.setBy === 'nmos' ? 'NMOS' : nmosOn ? t('NMOS or here') : t('Here');
   return (
@@ -768,7 +766,7 @@ function FlowModal({
   house,
   status,
   ioOf,
-  levels,
+  live,
   clock,
   softPacing,
   onClose,
@@ -784,7 +782,7 @@ function FlowModal({
   house: string;
   status: GroupStatus;
   ioOf: (id: string) => FlowIo | null;
-  levels: Levels;
+  live: boolean;
   clock: ClockState | null;
   /** Envoyé en Noyau ou AF_XDP : cadencé par le logiciel. */
   softPacing: boolean;
@@ -803,7 +801,7 @@ function FlowModal({
   const ptp = clock?.ptp;
   const dest = `2110:${group}`;
   const title = on ? t('Sent') : t('Cut');
-  const media = useFlowMedia({ flows, ioOf, levels, on, waiting, unplugged, house });
+  const media = useFlowMedia({ flows, ioOf, live, on, waiting, unplugged, house });
   return (
     <BandModal
       name={head.name}
@@ -933,10 +931,7 @@ function SdpModal({ flows, onClose }: { flows: Flow[]; onClose: () => void }) {
                   <button
                     type="button"
                     className="st-btn small"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(text);
-                      toast(t('Copied'));
-                    }}
+                    onClick={() => void copyText(text)}
                   >
                     <Copy size={13} /> {t('Copy')}
                   </button>
@@ -973,8 +968,6 @@ interface Ess {
   payloadType: number;
   source: string;
   sourceBlue: string;
-  /** Ce que le Core avait (le reste des réglages, gardé tel quel). */
-  base?: Flow;
   /** Le nom de l'émetteur, lu dans un SDP importé. */
   sender?: string;
   /** Envoyé : l'ANC envoyée ou coupée. */
@@ -1007,7 +1000,6 @@ function essOf(f: Flow): Ess {
     payloadType: f.payloadType ?? 0,
     source: f.source ?? '',
     sourceBlue: f.sourceBlue ?? '',
-    base: f,
     on: !f.unused,
   };
 }
@@ -1240,6 +1232,19 @@ function useFlowForm({ dir, draft, nics, group, redundant, house }: FormArgs) {
   const isIp = (x: string) => /^\d+\.\d+\.\d+\.\d+$/.test(x) && x.split('.').every((n) => Number(n) < 256);
   const heard = (l: Leg) => okLeg(l) && isIp(l.ip) && Number(l.ip.split('.')[0]) >= 224 && Number(l.ip.split('.')[0]) < 240;
   const valid = name.trim() && list.length > 0 && videos <= 1 && (input || list.every((e) => complete(e) || !e.on));
+  // Le flux à l'ouverture de la fenêtre, et ce qu'elle a posé en dernier.
+  const [before] = useState(() => structuredClone(existing));
+  const posted = useRef<Flow[]>([]);
+  // Un émetteur : son interrupteur n'est pas ici.
+  const theirs: (keyof Flow)[] = input ? [] : ['enabled'];
+  /** Remplace les essences d'un flux, à sa place dans la liste. */
+  const place = (gid: string, fn: (now: Flow[]) => Flow[]) =>
+    editHw((x) => {
+      const at = x.flows.findIndex((f) => groupOf(f) === gid);
+      const rest = x.flows.filter((f) => groupOf(f) !== gid);
+      rest.splice(at < 0 ? rest.length : at, 0, ...fn(x.flows.filter((f) => groupOf(f) === gid)));
+      x.flows = rest;
+    });
   /** Met ce flux dans les réglages de la page (le brouillon de la barre d'enregistrement). */
   const commit = () => {
     const gid = (() => {
@@ -1273,7 +1278,6 @@ function useFlowForm({ dir, draft, nics, group, redundant, house }: FormArgs) {
     };
     const fixed = list.map((e) => (input || e.on ? e : { ...e, red: spare(e.red, '239.30.0.0'), blue: twoNets ? spare(e.blue, '239.40.0.0') : e.blue }));
     const flows: Flow[] = fixed.map((e) => ({
-      ...(e.base ?? {}),
       id: idFor(e),
       group: gid,
       name: name.trim(),
@@ -1299,16 +1303,14 @@ function useFlowForm({ dir, draft, nics, group, redundant, house }: FormArgs) {
       ...(input && e.sender !== undefined ? { sender: e.sender } : {}),
       ...(input ? {} : { num }),
     }));
-    editHw((x) => {
-      const at = x.flows.findIndex((f) => groupOf(f) === gid);
-      const rest = x.flows.filter((f) => groupOf(f) !== gid);
-      rest.splice(at < 0 ? rest.length : at, 0, ...flows);
-      x.flows = rest;
-    });
+    // Seuls les champs changés ici sont écrits.
+    const last = posted.current;
+    posted.current = structuredClone(flows);
+    place(gid, (now) => mergeForm(now, before, flows, last, theirs));
   };
   // Modifier : chaque changement va directement dans les réglages de la page (s'il est complet) ;
   // une seule façon d'enregistrer, la barre (ou le bouton de cette fenêtre, le même).
-  const key = JSON.stringify([name, list.map((e) => ({ ...e, base: undefined })), net, format, port, pacing, codec, bpp, nmosAddresses]);
+  const key = JSON.stringify([name, list, net, format, port, pacing, codec, bpp, nmosAddresses]);
   const atOpen = useRef(key);
   const touched = useRef(false);
   useEffect(() => {
@@ -1317,19 +1319,13 @@ function useFlowForm({ dir, draft, nics, group, redundant, house }: FormArgs) {
     if (valid) commit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  // Annuler : le flux remis comme à l'ouverture de la fenêtre (créé : retiré).
-  const [before] = useState(() => structuredClone(existing));
+  // Annuler : ce que cette fenêtre a changé, remis comme à son ouverture (créé : retiré).
   const cancel = () => {
     if (!group && made.current) {
       const gone = made.current;
       editHw((x) => void (x.flows = x.flows.filter((f) => groupOf(f) !== gone)));
-    } else if (head && touched.current) {
-      editHw((x) => {
-        const at = x.flows.findIndex((f) => groupOf(f) === group);
-        const rest = x.flows.filter((f) => groupOf(f) !== group);
-        rest.splice(at < 0 ? rest.length : at, 0, ...structuredClone(before));
-        x.flows = rest;
-      });
+    } else if (head && posted.current.length) {
+      place(group, (now) => undoForm(now, before, posted.current, theirs));
     }
   };
   // OK : le flux reste changé dans les réglages en attente (enregistrés en haut).

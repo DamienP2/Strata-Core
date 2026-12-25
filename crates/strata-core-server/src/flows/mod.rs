@@ -58,7 +58,7 @@ fn pins_path(dir: &Path) -> PathBuf {
 
 /// Les destinations épinglées (leur id dans `/api/destinations`).
 pub fn dest_pins(dir: &Path) -> BTreeSet<String> {
-    strata_core::files::read_json::<Pins>(&pins_path(dir)).map(|p| p.pins).unwrap_or_default()
+    crate::cached::json::<Pins>(&pins_path(dir)).pins.clone()
 }
 
 /// Une destination qu'on peut épingler (garder le noir) : un sender ST 2110 ou une destination NDI.

@@ -277,6 +277,17 @@ fn reload(touched: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Prévoit le retour arrière, si personne ne confirme.
+fn plan_revert() -> Result<(), String> {
+    let helper = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "/usr/lib/strata/strata-media-setup".into());
+    let on = format!("--on-active={REVERT_SECS}");
+    let args = ["--unit=strata-net-revert", "--collect", &on, "--timer-property=AccuracySec=1s", &helper, "net-revert"];
+    match super::clock::run_for("systemd-run", &args, Duration::from_secs(10)) {
+        Some(e) => Err(format!("cannot plan the way back: {e}")),
+        None => Ok(()),
+    }
+}
+
 /// Applique `/etc/strata/network.json`.
 pub fn setup() -> Result<(), String> {
     let r = (|| -> Result<Option<u64>, String> {
@@ -291,24 +302,27 @@ pub fn setup() -> Result<(), String> {
         for (name, text) in ours(&dir) {
             std::fs::write(file_of(&prev, &name), text).map_err(|e| e.to_string())?;
         }
-        let touched = write_files(&dir, &w)?;
         // Un retour arrière en attente : remplacé par celui de ce changement.
-        let _ = super::clock::run_for("systemctl", &["stop", "strata-net-revert.timer"], Duration::from_secs(10));
-        let _ = super::clock::run_for("systemctl", &["reset-failed", "strata-net-revert.service"], Duration::from_secs(10));
-        reload(&touched)?;
-        if w.guard && !touched.is_empty() {
-            let secs = REVERT_SECS.to_string();
-            let helper = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "/usr/lib/strata/strata-media-setup".into());
-            if let Some(e) = super::clock::run_for(
-                "systemd-run",
-                &["--unit=strata-net-revert", "--collect", &format!("--on-active={secs}"), "--timer-property=AccuracySec=1s", &helper, "net-revert"],
-                Duration::from_secs(10),
-            ) {
-                return Err(format!("cannot plan the way back: {e}"));
+        let stop = || {
+            let _ = super::clock::run_for("systemctl", &["stop", "strata-net-revert.timer"], Duration::from_secs(10));
+            let _ = super::clock::run_for("systemctl", &["reset-failed", "strata-net-revert.service"], Duration::from_secs(10));
+        };
+        stop();
+        let applied = (|| {
+            let touched = write_files(&dir, &w)?;
+            // Le retour prévu avant de toucher au réseau : la connexion peut se couper juste après.
+            let guarded = w.guard && !touched.is_empty();
+            if guarded {
+                plan_revert()?;
             }
-            return Ok(Some(now_secs() + REVERT_SECS));
-        }
-        Ok(None)
+            reload(&touched)?;
+            Ok(guarded.then(|| now_secs() + REVERT_SECS))
+        })();
+        // Un échec à mi-chemin ne laisse pas le réseau à moitié changé.
+        applied.inspect_err(|_| {
+            stop();
+            let _ = revert();
+        })
     })();
     match &r {
         Ok(at) => save(&Outcome { ok: true, revert_at: *at, ..Default::default() }),

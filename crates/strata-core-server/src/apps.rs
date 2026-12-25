@@ -183,7 +183,7 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
         ("NDI_CONFIG_DIR", crate::hardware::ndi::config_dir(data_dir).display().to_string()),
     ];
     let mut env: Vec<(String, String)> = env.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    // Ses dossiers (créés par le Core, à la place et avec la limite de ses réglages).
+    // Ses dossiers, à la place de ses réglages (créés par `prepare`, au lancement seulement).
     env.extend(crate::appconf::storage_env(data_dir, m));
     // MXL : le même domaine et la même bibliothèque que le Core (celle de son archive, à côté de
     // son programme), pour que l'appli lise et écrive les mêmes flux.
@@ -208,24 +208,40 @@ pub fn launch_of(a: &Installed, data_dir: &Path, cfg: &ServerConfig, core_port: 
     Some(Launch { program, args: run.args.clone(), cwd: a.dir.clone(), env, port: m.port, realtime })
 }
 
+/// Les dossiers d'une appli, faits juste avant de la lancer. Un partage réseau figé ne retient pas
+/// le Core : au bout de 10 s, elle est lancée quand même.
+pub async fn prepare(s: &Shared, a: &Installed) {
+    let (data_dir, m, id) = (s.data_dir.clone(), a.manifest.clone(), a.manifest.id.clone());
+    let job = tokio::task::spawn_blocking(move || crate::appconf::make_folders(&data_dir, &m));
+    if tokio::time::timeout(Duration::from_secs(10), job).await.is_err() {
+        tracing::warn!("{id} : ses dossiers ne répondent pas");
+    }
+}
+
 /// Met les applis lancées en accord avec les applis actives : lance celles qui doivent tourner,
 /// arrête les autres. Appelé à chaque changement et régulièrement (une activation faite à côté).
 pub async fn reconcile(s: &Shared) {
     let cfg = s.config.load();
-    let want: Vec<(String, Launch)> = s
+    let want: Vec<(Installed, Launch)> = s
         .apps
         .list()
         .iter()
         .filter(|a| a.active && a.compatible)
-        .filter_map(|a| launch_of(a, &s.data_dir, &cfg, s.core_port()).map(|l| (a.manifest.id.clone(), l)))
+        .filter_map(|a| launch_of(a, &s.data_dir, &cfg, s.core_port()).map(|l| (a.clone(), l)))
         .collect();
     for id in s.supervisor.running() {
-        if !want.iter().any(|(w, _)| *w == id) {
+        if !want.iter().any(|(w, _)| w.manifest.id == id) {
             s.supervisor.stop(&id).await;
         }
     }
-    for (id, l) in want {
-        s.supervisor.start(&id, l).await;
+    for (a, l) in want {
+        let id = &a.manifest.id;
+        // Déjà en marche : rien à faire, et rien touché sur les disques (relu toutes les 5 s).
+        if s.supervisor.runs(id, &l) {
+            continue;
+        }
+        prepare(s, &a).await;
+        s.supervisor.start(id, l).await;
     }
 }
 
@@ -354,6 +370,7 @@ async fn restart(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
     let cfg = s.config.load();
     let launch = launch_of(&app, &s.data_dir, &cfg, s.core_port()).ok_or_else(|| bad(format!("{} is started apart from the Core", app.manifest.name)))?;
     tracing::info!("{} relancé par {}", app.manifest.id, me.username);
+    prepare(&s, &app).await;
     s.supervisor.restart(&id, launch).await;
     s.revs.app_restarted(&id);
     Ok(Json(app_json(&s, &app, &cfg, host(&headers)).await))

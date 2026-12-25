@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { toast } from '@strata/ui';
 import { api } from '../../api';
 import { friendly } from '../../errors';
+import { inOrder } from '../../order';
 import type { Convention } from './multicast';
 import { applyEdits, pruneEdits, recordEdits, same, touches, type Edit, type Path } from '../../edits';
 import type { FieldChange } from '@strata/ui';
@@ -285,10 +286,15 @@ usePendingStore.subscribe(() => {
   if (snap && !same(edits, now)) put(snap, now);
 });
 
+/** Une lecture dépassée par une autre, ou par un interrupteur, ne compte plus. */
+const turn = inOrder();
+
 /** Relit le matériel ; les changements en attente restent par-dessus. */
 export async function loadHw(): Promise<Snapshot | null> {
+  const mine = turn();
   try {
     const snap = await api<Snapshot>('GET', '/api/hardware');
+    if (!mine()) return useHw.getState().snap;
     put(snap, pendingHw());
     return snap;
   } catch (e) {
@@ -317,6 +323,7 @@ export async function switchHw(kind: 'flow' | 'ndi' | 'sdi' | 'nmos', id: string
   const optimistic = structuredClone(snap.config);
   local(optimistic);
   const mark = (v: boolean) => useHw.setState((st) => ({ switching: { ...st.switching, [key]: v } }));
+  turn()();
   put({ ...snap, config: optimistic }, edits);
   mark(true);
   try {

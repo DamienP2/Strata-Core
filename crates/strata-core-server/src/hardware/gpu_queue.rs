@@ -242,7 +242,7 @@ pub fn plan(
     }
     // Ce que le temps réel prend de chaque carte, mesuré avant tout changement : ce qui reste
     // au-delà de la réserve (gardée libre pour le temps réel qui arrive) est pour la file.
-    let works = [Work::Encode, Work::Decode, Work::Render];
+    let works = [Work::Encode, Work::Decode, Work::Render, Work::Ai];
     let mut budget: HashMap<(String, Work), f32> = HashMap::new();
     let mut used: HashMap<(String, Work), f32> = HashMap::new();
     for g in gpus {

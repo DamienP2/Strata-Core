@@ -67,7 +67,7 @@ pub struct Features {
 
 impl Features {
     pub fn load(data_dir: &Path) -> Features {
-        let chosen = std::fs::read_to_string(path(data_dir)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let chosen = strata_core::files::read_json(&path(data_dir)).unwrap_or_default();
         Features { chosen: RwLock::new(chosen) }
     }
 

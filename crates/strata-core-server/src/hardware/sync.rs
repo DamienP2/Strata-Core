@@ -419,6 +419,9 @@ fn pmc_args(domain: u8, own: &str, read_only: bool) -> Vec<String> {
 }
 
 fn ptp(domain: u8) -> PtpStatus {
+    // Un `pmc` à la fois : deux se prendraient le même socket.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let none = |message: &str| PtpStatus { domain, message: Some(message.into()), ..PtpStatus::default() };
     let own = std::env::temp_dir().join(format!("strata-pmc-{}.sock", std::process::id()));
     let ask = |read_only: bool| {
@@ -435,8 +438,22 @@ fn ptp(domain: u8) -> PtpStatus {
     };
     let mut s = pmc(&t);
     s.domain = domain;
-    s.sets_clock = output("pgrep", &["-a", "-x", "phc2sys"]).is_some_and(|t| phc2sys_sets_clock(&t));
+    s.sets_clock = sets_clock();
     s
+}
+
+/// Regardé une fois par minute : l'état du PTP est lu chaque seconde.
+fn sets_clock() -> bool {
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    match *last {
+        Some((at, v)) if at.elapsed() < Duration::from_secs(60) => v,
+        _ => {
+            let v = output("pgrep", &["-a", "-x", "phc2sys"]).is_some_and(|t| phc2sys_sets_clock(&t));
+            *last = Some((Instant::now(), v));
+            v
+        }
+    }
 }
 
 /// A phc2sys that sets the system clock itself (`pgrep -a` lines). Ours

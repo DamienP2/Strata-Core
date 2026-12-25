@@ -52,6 +52,21 @@ const SETTINGS: &[&str] = &[
     "profiles.json",
     "backup-copy.json",
 ];
+/// Ceux ajoutés au format 2 : une sauvegarde d'avant ne les connaît pas, elle n'y touche pas.
+const SETTINGS_2: &[&str] = &[
+    "app-config.json",
+    "stations.json",
+    "features.json",
+    "licenses",
+    "ai.json",
+    "guard.json",
+    "gpus.json",
+    "dest-pins.json",
+    "dest-channels.json",
+    "patterns-images",
+    "mos",
+    "tests",
+];
 /// Les applis installées, leurs sources et leurs données (au choix : elles peuvent peser lourd).
 const APPS: &[&str] = &["apps.json", "app-control.json", "app-keys.json", "sources.json", "apps", "app-data"];
 /// L'identité du serveur (sa clé, son rattachement au cockpit) : restaurée seulement si on le
@@ -59,6 +74,12 @@ const APPS: &[&str] = &["apps.json", "app-control.json", "app-keys.json", "sourc
 const IDENTITY: &[&str] = &["server-key.pk8", "cluster.json"];
 
 const MANIFEST: &str = "strata-backup.json";
+const FORMAT: u32 = 2;
+
+/// Les réglages que connaît une sauvegarde de ce format.
+fn settings(format: u32) -> Vec<&'static str> {
+    SETTINGS.iter().chain(if format >= 2 { SETTINGS_2 } else { &[] }).copied().collect()
+}
 /// Les sauvegardes quotidiennes gardées.
 const KEEP_DAILY: usize = 14;
 /// Une archive envoyée : au plus 4 Go (avec les applis).
@@ -104,7 +125,7 @@ pub fn create(data_dir: &Path, config: &crate::config::ServerConfig, kind: &str,
     let now = now_ms();
     let name = format!("strata-{}-{kind}.tar.gz", stamp(now));
     let manifest = Manifest {
-        format: 1,
+        format: FORMAT,
         core_version: strata_core::VERSION.to_string(),
         server_name: config.name.clone(),
         dns_name: config.dns_name.clone(),
@@ -124,14 +145,8 @@ pub fn create(data_dir: &Path, config: &crate::config::ServerConfig, kind: &str,
         h.set_mtime((now / 1000) as u64);
         h.set_cksum();
         tar.append_data(&mut h, MANIFEST, m.as_slice())?;
-        let parts = SETTINGS.iter().chain(IDENTITY).chain(if apps { APPS } else { &[] });
-        for p in parts {
-            let src = data_dir.join(p);
-            match std::fs::symlink_metadata(&src) {
-                Ok(md) if md.is_dir() => tar.append_dir_all(format!("data/{p}"), &src)?,
-                Ok(md) if md.is_file() => tar.append_path_with_name(&src, format!("data/{p}"))?,
-                _ => {}
-            }
+        for p in settings(FORMAT).iter().chain(IDENTITY).chain(if apps { APPS } else { &[] }) {
+            add(&mut tar, &data_dir.join(p), &Path::new("data").join(p))?;
         }
         tar.into_inner()?.finish()?.sync_all()
     })();
@@ -141,6 +156,54 @@ pub fn create(data_dir: &Path, config: &crate::config::ServerConfig, kind: &str,
     }
     std::fs::rename(&tmp, backups.join(&name)).map_err(|e| e.to_string())?;
     Ok(name)
+}
+
+/// Ajoute `src` (un dossier : tout ce qu'il contient) sous le nom `name`. Les applis écrivent
+/// pendant ce temps : un fichier parti entre-temps est passé, un fichier qui grandit est pris à sa
+/// taille du début, un fichier qui rapetisse est complété (sinon l'archive serait illisible).
+fn add<W: std::io::Write>(tar: &mut tar::Builder<W>, src: &Path, name: &Path) -> std::io::Result<()> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let md = match std::fs::symlink_metadata(src) {
+        Ok(m) => m,
+        Err(e) if gone(&e) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut h = tar::Header::new_gnu();
+    if md.is_dir() {
+        h.set_metadata(&md);
+        h.set_size(0);
+        tar.append_data(&mut h, name, std::io::empty())?;
+        let mut inside: Vec<_> = match std::fs::read_dir(src) {
+            Ok(d) => d.collect::<Result<_, _>>()?,
+            Err(e) if gone(&e) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        inside.sort_by_key(|e| e.file_name());
+        for e in inside {
+            add(tar, &e.path(), &name.join(e.file_name()))?;
+        }
+    } else if md.is_symlink() {
+        match std::fs::read_link(src) {
+            Ok(to) => {
+                h.set_metadata(&md);
+                h.set_size(0);
+                tar.append_link(&mut h, name, to)?;
+            }
+            Err(e) if gone(&e) => {}
+            Err(e) => return Err(e),
+        }
+    } else if md.is_file() {
+        let f = match std::fs::File::open(src) {
+            Ok(f) => f,
+            Err(e) if gone(&e) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let md = f.metadata()?;
+        h.set_metadata(&md);
+        h.set_size(md.len());
+        tar.append_data(&mut h, name, f.chain(std::io::repeat(0)).take(md.len()))?;
+    }
+    Ok(())
 }
 
 /// Le dossier des sauvegardes, au seul compte du service (elles contiennent des secrets).
@@ -170,7 +233,7 @@ fn read_manifest(path: &Path) -> Result<Manifest, String> {
             let mut s = String::new();
             e.by_ref().take(1 << 20).read_to_string(&mut s).map_err(|_| "not a Strata backup")?;
             let m: Manifest = serde_json::from_str(&s).map_err(|_| "not a Strata backup")?;
-            if m.format != 1 {
+            if m.format == 0 || m.format > FORMAT {
                 return Err("this backup comes from a newer Core".into());
             }
             return Ok(m);
@@ -193,7 +256,7 @@ fn wanted<'a>(path: &'a Path, parts: &[&str]) -> Option<&'a Path> {
 /// sort) ; le Core la met en place à son prochain démarrage.
 fn stage(data_dir: &Path, archive: &Path, apps: bool, identity: bool) -> Result<Manifest, String> {
     let m = read_manifest(archive)?;
-    let mut parts: Vec<&str> = SETTINGS.to_vec();
+    let mut parts = settings(m.format);
     if apps && m.apps {
         parts.extend(APPS);
     }
@@ -254,21 +317,26 @@ pub fn apply_pending(data_dir: &Path) {
     // Chaque partie mise en place est notée : si le Core s'arrête au milieu, la reprise ne refait
     // pas les parties déjà faites (elle effacerait ce qui vient d'être restauré).
     let done = staging.join("done");
+    let old = staging.join("old");
     let _ = std::fs::create_dir_all(&done);
+    let _ = std::fs::create_dir_all(&old);
     for p in &parts {
         if p.contains('/') || p.starts_with('.') || done.join(p).exists() {
             continue;
         }
-        let dest = data_dir.join(p);
-        if dest.is_dir() {
-            let _ = std::fs::remove_dir_all(&dest);
-        } else {
-            let _ = std::fs::remove_file(&dest);
+        let (src, dest, was) = (staging.join("data").join(p), data_dir.join(p), old.join(p));
+        // L'ancien est mis de côté, et remis si le nouveau ne peut pas prendre sa place. Déjà mis de
+        // côté : la reprise d'un arrêt au milieu, `dest` est peut-être le nouveau.
+        if dest.exists() && !was.exists() {
+            if let Err(e) = std::fs::rename(&dest, &was) {
+                tracing::error!("restauration : {p} ne peut pas être remplacé : {e}");
+                continue;
+            }
         }
-        let src = staging.join("data").join(p);
         if src.exists() {
             if let Err(e) = std::fs::rename(&src, &dest) {
                 tracing::error!("restauration : impossible de mettre {p} en place : {e}");
+                let _ = std::fs::rename(&was, &dest);
             }
         }
         let _ = std::fs::write(done.join(p), b"");
@@ -688,6 +756,69 @@ mod tests {
         let d = std::env::temp_dir().join(format!("strata-backup-test-{}", strata_core::new_id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn every_setting_is_in_the_backup() {
+        let known = settings(FORMAT);
+        for f in crate::audit::all_files() {
+            assert!(known.contains(&f) || APPS.contains(&f) || IDENTITY.contains(&f), "{f} is missing from the backup");
+        }
+    }
+
+    #[test]
+    fn an_older_backup_leaves_what_it_does_not_know() {
+        let a = tmp();
+        std::fs::write(a.join("config.json"), "{}").unwrap();
+        std::fs::write(a.join("app-config.json"), r#"{"a":1}"#).unwrap();
+        // Une sauvegarde au format 1 : sans les accès des applis.
+        let old = a.join("old.tar.gz");
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(std::fs::File::create(&old).unwrap(), flate2::Compression::fast()));
+        for (name, text) in [(MANIFEST, r#"{"format":1}"#), ("data/config.json", r#"{"name":"old"}"#)] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(text.len() as u64);
+            h.set_mode(0o600);
+            tar.append_data(&mut h, name, text.as_bytes()).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+        stage(&a, &old, false, false).unwrap();
+        apply_pending(&a);
+        assert!(std::fs::read_to_string(a.join("config.json")).unwrap().contains("old"));
+        assert_eq!(std::fs::read_to_string(a.join("app-config.json")).unwrap(), r#"{"a":1}"#);
+
+        // Au format d'aujourd'hui : repris avec le reste.
+        let name = create(&a, &Default::default(), "manual", false).unwrap();
+        std::fs::remove_file(a.join("app-config.json")).unwrap();
+        stage(&a, &dir(&a).join(name), false, false).unwrap();
+        apply_pending(&a);
+        assert_eq!(std::fs::read_to_string(a.join("app-config.json")).unwrap(), r#"{"a":1}"#);
+        let _ = std::fs::remove_dir_all(&a);
+    }
+
+    #[test]
+    fn a_file_that_grows_does_not_break_the_archive() {
+        let a = tmp();
+        std::fs::create_dir_all(a.join("app-data/x")).unwrap();
+        std::fs::write(a.join("app-data/x/log"), "start").unwrap();
+        std::fs::write(a.join("app-data/x/zlast"), "end").unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (s2, log) = (stop.clone(), a.join("app-data/x/log"));
+        let writer = std::thread::spawn(move || {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(log).unwrap();
+            while !s2.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = f.write_all(b"one more line\n");
+            }
+        });
+        let names: Vec<String> = (0..5).map(|_| create(&a, &Default::default(), "manual", true).unwrap()).collect();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().unwrap();
+        for n in names {
+            let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(std::fs::File::open(dir(&a).join(n)).unwrap()));
+            let files: Vec<String> = tar.entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect();
+            assert!(files.iter().any(|f| f == "data/app-data/x/zlast"), "{files:?}");
+        }
+        let _ = std::fs::remove_dir_all(&a);
     }
 
     #[test]

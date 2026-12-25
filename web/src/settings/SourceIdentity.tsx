@@ -6,6 +6,7 @@ import { Cable, Globe, Radio, Rainbow, Tv, Waves } from 'lucide-react';
 import { Switch, confirmDialog, t, toast } from '@strata/ui';
 import { ApiError, api, useApp } from '../api';
 import { friendly } from '../errors';
+import { inOrder } from '../order';
 
 export interface SourceInfo {
   key: string;
@@ -84,11 +85,14 @@ export async function setEnabled(key: string, enabled: boolean): Promise<boolean
 let known: Map<string, SourceInfo> | null = null;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
+const turn = inOrder();
 
 function load(force = false): Promise<void> {
   if (loading && !force) return loading;
+  const mine = turn();
   loading = api<{ sources: SourceInfo[] }>('GET', '/api/sources?all=1')
     .then((r) => {
+      if (!mine()) return;
       known = new Map(r.sources.map((s) => [s.key, s]));
       listeners.forEach((f) => f());
     })

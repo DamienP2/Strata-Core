@@ -192,6 +192,7 @@ impl Mxl {
 
     /// Crée (ou reprend) le flux vidéo `id` et rend son écrivain.
     pub fn video_writer(&self, id: Uuid, label: &str, v: &Video) -> Result<VideoWriter, String> {
+        check_rate(v.rate)?;
         // Un ancien flux de ce nom, sans écrivain, à un autre format : effacé d'abord (sinon MXL le
         // rendrait tel quel).
         if !self.is_active(id) && self.video_of(id).is_some_and(|old| old != *v) {
@@ -1460,6 +1461,20 @@ impl DataReader {
         };
         let g = self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i)?;
         self.next = Some(i + 1);
+        anc::decode(g.payload)
+    }
+
+    /// Le dernier grain écrit.
+    pub fn head(&self) -> Option<u64> {
+        self.grains.get_runtime_info().ok().map(|i| i.headIndex)
+    }
+
+    /// Le grain `i`, s'il est (encore) là : ses paquets et son champ F.
+    pub fn grain(&self, i: u64) -> Option<(Vec<anc::Packet>, anc::Field)> {
+        if self.head()? < i {
+            return None;
+        }
+        let g = self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i)?;
         anc::decode(g.payload)
     }
 }

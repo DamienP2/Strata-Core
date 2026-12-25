@@ -93,7 +93,8 @@ fn path_of(data_dir: &Path) -> PathBuf {
 }
 
 /// Le fichier lu (date, taille, inode : chaque écriture est un nouveau fichier) et son contenu.
-type Cache = Option<(Option<(SystemTime, u64, u64)>, Arc<BTreeMap<String, AppConf>>)>;
+/// (`false` : le fichier est là mais illisible).
+type Cache = Option<(Option<(SystemTime, u64, u64)>, Arc<BTreeMap<String, AppConf>>, bool)>;
 static CACHE: Mutex<Cache> = Mutex::new(None);
 
 /// Tous les réglages (relus quand le fichier change ; le relais les consulte à chaque requête).
@@ -103,22 +104,32 @@ pub fn all(data_dir: &Path) -> BTreeMap<String, AppConf> {
 
 /// Les mêmes, sans copie.
 pub fn shared(data_dir: &Path) -> Arc<BTreeMap<String, AppConf>> {
+    read(data_dir).0
+}
+
+/// Et s'ils sont lisibles.
+fn read(data_dir: &Path) -> (Arc<BTreeMap<String, AppConf>>, bool) {
     use std::os::unix::fs::MetadataExt;
     let path = path_of(data_dir);
     let stamp = std::fs::metadata(&path).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len(), m.ino()));
-    if let Some((was, map)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some((was, map, ok)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if *was == stamp {
-            return map.clone();
+            return (map.clone(), *ok);
         }
     }
     // Lu hors du verrou, gardé sous le tampon d'avant (réécrit entre-temps : relu).
-    let map: Arc<BTreeMap<String, AppConf>> = Arc::new(strata_core::files::read_json(&path).unwrap_or_default());
-    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((stamp, map.clone()));
-    map
+    let found: Option<BTreeMap<String, AppConf>> = strata_core::files::read_json(&path);
+    let ok = found.is_some() || stamp.is_none();
+    let map = Arc::new(found.unwrap_or_default());
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((stamp, map.clone(), ok));
+    (map, ok)
 }
 
+/// Les réglages d'une appli. Le fichier illisible : personne ne la voit (sauf les administrateurs),
+/// plutôt que tout le monde.
 pub fn get(data_dir: &Path, app: &str) -> AppConf {
-    shared(data_dir).get(app).cloned().unwrap_or_default()
+    let (map, ok) = read(data_dir);
+    map.get(app).cloned().unwrap_or_else(|| AppConf { restricted: !ok, ..AppConf::default() })
 }
 
 /// Une sortie matérielle (NDI, SDI, ST 2110).
@@ -135,19 +146,31 @@ pub fn holders(s: &crate::state::AppState, id: &str) -> Vec<Value> {
 /// Ancien : les destinations réservées dans les réglages du plugin, reportées sur les destinations
 /// (`dests::migrate`) puis retirées d'ici.
 pub fn clear_outputs(data_dir: &Path, app: &str) -> Result<(), String> {
-    let mut c = get(data_dir, app);
-    if c.outputs.is_empty() {
-        return Ok(());
-    }
-    c.outputs.clear();
-    save(data_dir, app, &c)
+    edit(data_dir, app, |c| c.outputs.clear())
 }
 
 fn save(data_dir: &Path, app: &str, conf: &AppConf) -> Result<(), String> {
+    edit(data_dir, app, |c| *c = conf.clone())
+}
+
+/// Change les réglages d'une appli : lus et écrits sous un même verrou (deux changements à la fois
+/// s'ajoutent, aucun ne se perd). Rien de changé : rien d'écrit.
+fn edit(data_dir: &Path, app: &str, f: impl FnOnce(&mut AppConf)) -> Result<(), String> {
     static EDIT: Mutex<()> = Mutex::new(());
     let _one = EDIT.lock().unwrap_or_else(|e| e.into_inner());
-    let mut map = all(data_dir);
-    map.insert(app.to_string(), conf.clone());
+    let (map, ok) = read(data_dir);
+    if !ok {
+        // Écrire par-dessus perdrait les accès de toutes les autres.
+        return Err("the apps' settings cannot be read (app-config.json): restore a backup".into());
+    }
+    let mut map = (*map).clone();
+    let old = map.get(app).cloned();
+    let mut c = old.clone().unwrap_or_default();
+    f(&mut c);
+    if old.unwrap_or_default() == c {
+        return Ok(());
+    }
+    map.insert(app.to_string(), c);
     strata_core::files::write_json(&path_of(data_dir), &map, false).map_err(|e| format!("cannot save the apps' settings: {e}"))?;
     *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     Ok(())
@@ -208,9 +231,7 @@ pub fn migrate_sources(s: &crate::state::AppState) {
         if conf.sources.is_empty() {
             continue;
         }
-        let mut c = conf.clone();
-        c.sources.clear();
-        if let Err(e) = save(&s.data_dir, &app, &c) {
+        if let Err(e) = edit(&s.data_dir, &app, |c| c.sources.clear()) {
             tracing::warn!("{app} : {e}");
         }
     }
@@ -240,12 +261,8 @@ pub fn closed_to(conf: &AppConf, m: &AppManifest, group: &str) -> AppConf {
 /// donne (Accès › Groupes, ou l'onglet Droits de l'appli).
 pub fn close_to_new_group(s: &crate::state::AppState, group: &str) {
     for a in s.apps.list() {
-        let old = get(&s.data_dir, &a.manifest.id);
-        let next = closed_to(&old, &a.manifest, group);
-        if next != old {
-            if let Err(e) = save(&s.data_dir, &a.manifest.id, &next) {
-                tracing::warn!("{} : {e}", a.manifest.id);
-            }
+        if let Err(e) = edit(&s.data_dir, &a.manifest.id, |c| *c = closed_to(c, &a.manifest, group)) {
+            tracing::warn!("{} : {e}", a.manifest.id);
         }
     }
 }
@@ -325,21 +342,22 @@ pub fn env_name(space: &str) -> String {
     format!("STRATA_STORAGE_{}", space.to_ascii_uppercase().replace('-', "_"))
 }
 
-/// Les variables des dossiers, données à l'appli au lancement (les dossiers sont créés avant).
+/// Les variables des dossiers, données à l'appli au lancement (ne touche pas aux dossiers).
 pub fn storage_env(data_dir: &Path, m: &AppManifest) -> Vec<(String, String)> {
-    spaces(data_dir, m)
-        .into_iter()
-        .map(|(d, sp, dir)| {
-            // En défaut : le dossier n'est pas fait (sur un partage pas monté, il le serait sur le
-            // disque local).
-            if let Some(f) = place_fault(data_dir, &sp.place) {
-                tracing::warn!("{} : {} : {f}", m.id, d.id);
-            } else if let Err(e) = ensure_folder(&dir) {
-                tracing::warn!("{} : {} : {e}", m.id, dir.display());
-            }
-            (env_name(&d.id), dir.display().to_string())
-        })
-        .collect()
+    spaces(data_dir, m).into_iter().map(|(d, _, dir)| (env_name(&d.id), dir.display().to_string())).collect()
+}
+
+/// Fait les dossiers d'une appli (avant de la lancer).
+pub fn make_folders(data_dir: &Path, m: &AppManifest) {
+    for (d, sp, dir) in spaces(data_dir, m) {
+        // En défaut : le dossier n'est pas fait (sur un partage pas monté, il le serait sur le
+        // disque local).
+        if let Some(f) = place_fault(data_dir, &sp.place) {
+            tracing::warn!("{} : {} : {f}", m.id, d.id);
+        } else if let Err(e) = ensure_folder(&dir) {
+            tracing::warn!("{} : {} : {e}", m.id, dir.display());
+        }
+    }
 }
 
 const FOLDERS_REQUEST: &str = "/etc/strata/folders.json";
@@ -398,11 +416,51 @@ pub fn ensure_folder(dir: &Path) -> Result<(), String> {
     }
 }
 
+/// Le même, sans refaire l'essai d'écriture à chaque demande : le résultat est gardé une minute.
+fn ensure_folder_kept(dir: &Path) -> Result<(), String> {
+    type Known = HashMap<PathBuf, (Instant, Result<(), String>)>;
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    if let Some((at, r)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(dir) {
+        if at.elapsed() < Duration::from_secs(60) {
+            return r.clone();
+        }
+    }
+    let r = ensure_folder(dir);
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(dir.to_path_buf(), (Instant::now(), r.clone()));
+    r
+}
+
 fn writable(dir: &Path) -> bool {
     let probe = dir.join(".strata-write-test");
     let ok = std::fs::write(&probe, b"ok").is_ok();
     let _ = std::fs::remove_file(&probe);
     ok
+}
+
+/// Crée `rel` sous `base` (un volume monté) et donne au service chaque niveau à partir de `strata`
+/// (ou `app-storage`). Niveau par niveau, sans suivre aucun lien : le service écrit là, il pourrait
+/// y mettre un lien vers /etc et se le faire donner.
+fn give_folder(base: &Path, rel: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let open = |p: &Path| std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(p);
+    let mut cur = open(base)?;
+    let mut given = false;
+    for c in rel.components() {
+        let std::path::Component::Normal(name) = c else { return Err(std::io::ErrorKind::InvalidInput.into()) };
+        let p = PathBuf::from(format!("/proc/self/fd/{}", cur.as_raw_fd())).join(name);
+        match std::fs::create_dir(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        cur = open(&p)?;
+        given |= name == "strata" || name == "app-storage";
+        if given {
+            // Un export NFS peut refuser le changement de compte : l'essai d'écriture le dira.
+            let _ = std::os::unix::fs::fchown(&cur, Some(uid), Some(gid));
+        }
+    }
+    Ok(())
 }
 
 /// Côté root (`strata-core folders-setup`) : crée les dossiers demandés, au compte du service (le
@@ -414,30 +472,24 @@ pub fn folders_setup() -> Result<(), String> {
     let (uid, gid) = (owner.uid(), owner.gid());
     let mounts = crate::disks::mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default());
     let mut result = Ok(());
+    let text = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     for p in &r.paths {
         let path = Path::new(p);
-        // Un volume de données, ou un serveur de stockage monté par le Core (`/mnt/strata/<id>`).
-        let managed =
-            path.strip_prefix(crate::mounts::ROOT).ok().and_then(|r| r.components().next()).is_some_and(|id| {
-                crate::mounts::is_mounted(&id.as_os_str().to_string_lossy(), &std::fs::read_to_string("/proc/self/mounts").unwrap_or_default())
-            });
-        let on_data = managed || mounts.iter().any(|(m, _, _)| path.starts_with(m));
-        if !folder_ok(path) || !on_data {
+        // Un serveur de stockage monté par le Core (`/mnt/strata/<id>`), ou un volume de données.
+        let managed = path
+            .strip_prefix(crate::mounts::ROOT)
+            .ok()
+            .and_then(|r| r.components().next())
+            .filter(|id| crate::mounts::is_mounted(&id.as_os_str().to_string_lossy(), &text))
+            .map(|id| Path::new(crate::mounts::ROOT).join(id));
+        let base = managed.or_else(|| mounts.iter().map(|(m, _, _)| PathBuf::from(m)).filter(|m| path.starts_with(m)).max_by_key(|m| m.as_os_str().len()));
+        let Some(base) = base.filter(|_| folder_ok(path)) else {
             result = Err(format!("{p}: not a folder for an app"));
             break;
-        }
-        // Chaque niveau à partir de `strata` est au service (le reste existe déjà).
-        let base = p.find("/strata/").map(|i| &p[..i + "/strata".len()]).unwrap_or(p);
-        if let Err(e) = std::fs::create_dir_all(path) {
+        };
+        if let Err(e) = give_folder(&base, path.strip_prefix(&base).unwrap_or(Path::new("")), uid, gid) {
             result = Err(format!("{p}: {e}"));
             break;
-        }
-        let mut cur = PathBuf::from(base);
-        let rest = path.strip_prefix(base).unwrap_or(Path::new(""));
-        let _ = std::os::unix::fs::chown(&cur, Some(uid), Some(gid));
-        for c in rest.components() {
-            cur.push(c);
-            let _ = std::os::unix::fs::chown(&cur, Some(uid), Some(gid));
         }
     }
     let o = FoldersOutcome { ok: result.is_ok(), error: result.clone().err() };
@@ -504,8 +556,12 @@ fn measured(data_dir: &Path, place: &str, dir: &Path) -> Measured {
         let mount = crate::storage::find(data_dir, id).and_then(|t| t.local_dir()).map(|d| d.display().to_string()).unwrap_or_default();
         return Measured { mount, total: h.total.unwrap_or(0), free: h.free.unwrap_or(0), bytes: size_of(dir), fault: None };
     }
+    // Un partage de /etc/fstab figé : dit, sans retenir la page.
+    let Ok(space) = crate::disks::space_quick(dir) else {
+        return Measured { mount: String::new(), total: 0, free: 0, bytes: None, fault: Some("no answer".into()) };
+    };
     let mount = crate::disks::mount_of(dir);
-    let (total, free) = crate::disks::space(dir).or_else(|| crate::disks::space(Path::new(&mount))).unwrap_or((0, 0));
+    let (total, free) = space.unwrap_or((0, 0));
     Measured { mount, total, free, bytes: size_of(dir), fault: None }
 }
 
@@ -532,7 +588,7 @@ pub fn places(s: &Shared) -> (Vec<Value>, Vec<Value>) {
     let volumes = mounts
         .iter()
         .map(|(mnt, dev, fs)| {
-            let (total, free) = crate::disks::space(Path::new(mnt)).unwrap_or((0, 0));
+            let (total, free) = crate::disks::space_quick(Path::new(mnt)).ok().flatten().unwrap_or((0, 0));
             json!({ "mount": mnt, "device": dev, "fs": fs, "total": total, "free": free, "data": *mnt == data })
         })
         .collect();
@@ -592,7 +648,7 @@ pub fn runtime(s: &Shared, a: &Installed) -> Value {
             // Une appli lancée à part n'est pas passée par le lancement : ses dossiers sont faits ici.
             let fault = place_fault(&s.data_dir, &sp.place);
             if fault.is_none() {
-                if let Err(e) = ensure_folder(&dir) {
+                if let Err(e) = ensure_folder_kept(&dir) {
                     tracing::warn!("{} : {} : {e}", m.id, dir.display());
                 }
             }
@@ -847,7 +903,7 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
             } else if let Some(id) = sp.place.strip_prefix("server:") {
                 crate::storehealth::of(id).total
             } else {
-                crate::disks::space(&at).map(|(t, _)| t)
+                crate::disks::space_quick(&at).ok().flatten().map(|(t, _)| t)
             };
             if let Some(total) = total {
                 if sp.limit_gb * GB > total as f64 {
@@ -989,6 +1045,33 @@ async fn settings_put(State(s): State<Shared>, CurrentUser(me): CurrentUser, Url
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_settings_close_the_apps() {
+        let d = std::env::temp_dir().join(format!("strata-appconf-{}", strata_core::new_id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(visible_to(&get(&d, "air"), false, &["g".into()]), "never set: open");
+        std::fs::write(d.join("app-config.json"), "{ not json").unwrap();
+        assert!(!visible_to(&get(&d, "air"), false, &["g".into()]) && visible_to(&get(&d, "air"), true, &[]));
+        assert!(save(&d, "air", &AppConf::default()).is_err(), "the others' access would be lost");
+        assert!(d.join("app-config.json.bad").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_is_given_without_following_links() {
+        use std::os::unix::fs::MetadataExt;
+        let d = std::env::temp_dir().join(format!("strata-give-{}", strata_core::new_id()));
+        std::fs::create_dir_all(d.join("vol/strata")).unwrap();
+        std::fs::create_dir_all(d.join("etc")).unwrap();
+        let me = std::fs::metadata(&d).unwrap();
+        give_folder(&d.join("vol"), Path::new("strata/air/media"), me.uid(), me.gid()).unwrap();
+        assert!(d.join("vol/strata/air/media").is_dir());
+        std::os::unix::fs::symlink(d.join("etc"), d.join("vol/strata/evil")).unwrap();
+        assert!(give_folder(&d.join("vol"), Path::new("strata/evil/x"), me.uid(), me.gid()).is_err());
+        assert!(!d.join("etc/x").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn reads_follow_sends_until_set() {

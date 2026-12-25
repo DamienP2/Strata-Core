@@ -54,14 +54,16 @@ export function NdiPage({ only, bare }: { only?: 'sources' | 'destinations'; bar
   const hw = useHardware();
   const [tab0, setTab] = useRememberedTab<'sources' | 'destinations'>('ndi', 'sources', ['sources', 'destinations'] as const);
   const tab = only ?? tab0;
-  const view = usePoll<OutputsView>('/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
+  const [opened, setOpened] = useState<string | null>(null);
+  // Sans liste, l'état des destinations ne sert qu'à la fenêtre ouverte.
+  const idle = !!bare && (tab !== 'destinations' || !opened);
+  const view = usePoll<OutputsView>(idle ? null : '/api/hardware/ndi/outputs', tab === 'destinations' ? 1000 : 5000);
   const form = useRef<NdiOutput | null>(null);
   const [formValid, setFormValid] = useState(true);
   const [adding, setAdding] = useState(false);
-  const [opened, setOpened] = useState<string | null>(null);
   const [filter, setFilter] = useFlowFilter('ndi.out', true);
   useAsked('ndi', 'out', (a) => (a.add ? setAdding(true) : a.id && setOpened(a.id)));
-  useDestsPoll();
+  useDestsPoll(!idle);
   const dests = useDests();
   if (!hw) return null;
   const [snap, draft] = hw;

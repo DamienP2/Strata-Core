@@ -502,6 +502,7 @@ async fn restart_if_active(s: &Shared, app: &Installed) {
     }
     let cfg = s.config.load();
     if let Some(l) = launch_of(app, &s.data_dir, &cfg, s.core_port()) {
+        crate::apps::prepare(s, app).await;
         s.supervisor.restart(&app.manifest.id, l).await;
     }
 }
@@ -712,8 +713,8 @@ async fn check_update(State(s): State<Shared>, CurrentUser(me): CurrentUser, Url
     require(me.admin)?;
     let app = s.apps.get(&id).ok_or((StatusCode::NOT_FOUND, format!("no such app: {id}")))?;
     let src = s.installer.source(&id).ok_or_else(|| bad(format!("{} was not installed from GitHub", app.manifest.name)))?;
-    let api = s.installer.api();
-    let (_, file) = blocking(move || pick(&agent(), &api, &src.repo, &src.key)).await?.map_err(bad)?;
+    let (api, key) = (s.installer.api(), s.installer.key_or_core(&src.key));
+    let (_, file) = blocking(move || pick(&agent(), &api, &src.repo, &key)).await?.map_err(bad)?;
     Ok(Json(json!({
         "current": app.manifest.version.to_string(),
         "latest": file.version.to_string(),

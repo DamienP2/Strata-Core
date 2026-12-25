@@ -603,7 +603,7 @@ pub(crate) fn keep_receiving(app: &Shared, src: &Source) {
             Some(h) => ondemand::Want::Aes67 { sdp: h.sdp, channels: h.channels.unwrap_or(2) },
             // L'annonce manque : le SDP gardé à l'activation.
             None => {
-                let sdp = meta::load(&app.data_dir).get(&src.key).map(|m| m.sdp.clone()).unwrap_or_default();
+                let sdp = meta::shared(&app.data_dir).get(&src.key).map(|m| m.sdp.clone()).unwrap_or_default();
                 if sdp.is_empty() {
                     return;
                 }
@@ -614,7 +614,7 @@ pub(crate) fn keep_receiving(app: &Shared, src: &Source) {
     } else {
         return;
     };
-    let limits = meta::load(&app.data_dir).get(&src.key).map(|m| m.limits.clone()).unwrap_or_default();
+    let limits = meta::shared(&app.data_dir).get(&src.key).map(|m| m.limits.clone()).unwrap_or_default();
     app.ondemand.touch(&src.key, want, limits, !src.enabled, mxl, &app.data_dir);
 }
 

@@ -530,14 +530,18 @@ fn fake_list() -> Option<String> {
 static CACHE: Mutex<Option<(Instant, Vec<Gpu>)>> = Mutex::new(None);
 
 /// Ce qui ne change pas tant que le Core tourne (le nom d'une carte, ce que son pilote VA-API sait
-/// faire) : demandé une fois (lspci, vainfo), pas à chaque relevé.
+/// faire) : demandé une fois (lspci, vainfo), pas à chaque relevé. Sans réponse (pilote pas encore
+/// installé), redemandé au bout d'une minute.
 fn memo(key: String, f: impl FnOnce() -> Option<String>) -> Option<String> {
-    static SEEN: Mutex<Option<std::collections::HashMap<String, Option<String>>>> = Mutex::new(None);
-    if let Some(v) = SEEN.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).get(&key) {
-        return v.clone();
+    type Seen = std::collections::HashMap<String, (Instant, Option<String>)>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    if let Some((at, v)) = SEEN.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).get(&key) {
+        if v.is_some() || at.elapsed() < Duration::from_secs(60) {
+            return v.clone();
+        }
     }
     let v = f();
-    SEEN.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(key, v.clone());
+    SEEN.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(key, (Instant::now(), v.clone()));
     v
 }
 
