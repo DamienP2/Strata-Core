@@ -697,8 +697,7 @@ int smtl_tx_sch(void *tx) {
 
 // Les compteurs d'un émetteur vidéo (`out` : 10 valeurs) et son cadencement : 0, ou -1 sans
 // eux (une MTL plus ancienne). out : images parties, jetées (en retard), époques sautées,
-// époques en avance, horodatages refusés, époques décalées, TRoffset manqué, trames du haut,
-// du bas, images trop longues. `pacing` : TRoffset (ns), TRS (ns), VRX (paquets).
+// époques en avance, horodatages refusés, TRoffset manqué. `pacing` : TRoffset (ns), TRS (ns), VRX (paquets).
 int smtl_tx_stats(void *tx, uint64_t *out, double *pacing) {
     if (!p_st20p_tx_get_session_stats) {
         return -1;
@@ -717,11 +716,7 @@ int smtl_tx_stats(void *tx, uint64_t *out, double *pacing) {
     out[2] = u.s.common.stat_epoch_drop;
     out[3] = u.s.common.stat_epoch_onward;
     out[4] = u.s.common.stat_error_user_timestamp;
-    out[5] = u.s.common.stat_epoch_mismatch;
-    out[6] = u.s.stat_epoch_troffset_mismatch;
-    out[7] = u.s.stat_interlace_first_field;
-    out[8] = u.s.stat_interlace_second_field;
-    out[9] = u.s.common.stat_exceed_frame_time;
+    out[5] = u.s.stat_epoch_troffset_mismatch;
     pacing[0] = pacing[1] = pacing[2] = 0;
     if (p_st20p_tx_get_pacing_params) {
         uint32_t vrx = 0;
@@ -1104,10 +1099,6 @@ typedef struct {
     int complete;
     uint64_t timestamp;
 } smtl_frame3;
-
-int smtl_has_st22p(void) {
-    return has_st22p;
-}
 
 static void frame3_of(struct st_frame *f, smtl_frame3 *out) {
     out->frame = f;

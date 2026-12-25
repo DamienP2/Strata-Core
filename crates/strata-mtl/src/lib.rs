@@ -115,7 +115,6 @@ mod ffi {
         pub fn smtl_tx_close(tx: *mut c_void);
         pub fn smtl_tx_sch(tx: *mut c_void) -> c_int;
         pub fn smtl_tx_stats(tx: *mut c_void, out: *mut u64, pacing: *mut f64) -> c_int;
-        pub fn smtl_has_st22p() -> c_int;
         pub fn smtl22_rx_open(
             h: *mut c_void,
             name: *const c_char,
@@ -1085,15 +1084,6 @@ pub fn register_plugins(libmtl: &Path, dir: &Path) -> Option<PathBuf> {
     Some(plugin)
 }
 
-/// Cette MTL fait-elle du ST 2110-22 ?
-pub fn has_st22p() -> bool {
-    #[cfg(mtl_shim)]
-    // SAFETY: reads a flag set when the library was loaded.
-    return unsafe { ffi::smtl_has_st22p() } != 0;
-    #[cfg(not(mtl_shim))]
-    false
-}
-
 /// Les octets d'une image JPEG XS (d'une trame en entrelacé) à `bpp` bits par pixel.
 pub fn codestream_size(v: &Video, bpp: f32) -> u64 {
     let lines = if v.interlaced { v.height / 2 } else { v.height } as f64;
@@ -1475,13 +1465,8 @@ pub struct TxStats {
     pub epoch_onward: u64,
     /// Instants donnés refusés (passés ou trop loin).
     pub bad_timestamp: u64,
-    pub epoch_mismatch: u64,
     /// Premier paquet parti hors de son TRoffset.
     pub troffset_mismatch: u64,
-    pub first_fields: u64,
-    pub second_fields: u64,
-    /// Images plus longues que leur durée.
-    pub too_long: u64,
     /// TRoffset et TRS (µs), VRX (paquets) : le cadencement calculé par MTL.
     pub troffset_us: f64,
     pub trs_us: f64,
@@ -1506,7 +1491,7 @@ impl VideoTx for Tx {
     fn counters(&self) -> Option<TxStats> {
         #[cfg(mtl_shim)]
         {
-            let mut o = [0u64; 10];
+            let mut o = [0u64; 6];
             let mut p = [0f64; 3];
             // SAFETY: open session; `o` and `p` hold what the shim writes.
             if unsafe { ffi::smtl_tx_stats(self.h, o.as_mut_ptr(), p.as_mut_ptr()) } != 0 {
@@ -1518,11 +1503,7 @@ impl VideoTx for Tx {
                 epoch_drop: o[2],
                 epoch_onward: o[3],
                 bad_timestamp: o[4],
-                epoch_mismatch: o[5],
-                troffset_mismatch: o[6],
-                first_fields: o[7],
-                second_fields: o[8],
-                too_long: o[9],
+                troffset_mismatch: o[5],
                 troffset_us: p[0] / 1000.0,
                 trs_us: p[1] / 1000.0,
                 vrx: p[2] as u32,
@@ -1578,11 +1559,6 @@ pub struct Audio {
 }
 
 impl Audio {
-    /// Les octets d'un échantillon d'un canal.
-    pub fn sample_bytes(&self) -> usize {
-        self.bits as usize / 8
-    }
-
     fn fmt(&self) -> Option<c_int> {
         match self.bits {
             16 => Some(1),

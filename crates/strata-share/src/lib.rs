@@ -607,11 +607,6 @@ impl Reader {
         h.state.load(Ordering::Acquire) == STATE_CLOSED || !alive(h.writer_pid.load(Ordering::Relaxed)) || !same_file(&self.path, self.map.ino)
     }
 
-    /// Le dernier signe de vie de l'écrivain (ms depuis 1970).
-    pub fn beat_ms(&self) -> u64 {
-        self.map.header().beat.load(Ordering::Relaxed)
-    }
-
     /// Les lecteurs inscrits.
     pub fn readers(&self) -> Vec<ReaderInfo> {
         readers_of(self.map.header(), false)

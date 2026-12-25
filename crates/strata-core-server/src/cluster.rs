@@ -82,9 +82,6 @@ pub struct MasterRef {
     pub name: String,
     pub url: String,
     pub key: String,
-    /// L'autorité du maître (HTTPS fait par Strata), pour vérifier son certificat.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ca: Option<String>,
     pub joined: i64,
 }
 
@@ -829,7 +826,6 @@ async fn join(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
         name: v["name"].as_str().unwrap_or_default().into(),
         url: master_url,
         key: v["key"].as_str().unwrap_or_default().into(),
-        ca: v["ca"].as_str().map(str::to_string),
         joined: now_ms(),
     };
     {

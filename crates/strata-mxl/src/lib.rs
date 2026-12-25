@@ -560,11 +560,6 @@ impl VideoWriter {
         }
     }
 
-    /// Une trame v210 seule (entrelacé : `second` pour la trame du bas), un grain.
-    pub fn write_field_v210(&mut self, field: &[u8], stride: usize, second: bool) -> Result<(), String> {
-        self.write_grain_v210_at(field, stride, second, None)
-    }
-
     /// Un grain v210 (une image, ou une trame en entrelacé : `second` pour celle du bas) posé à
     /// l'index `at` s'il est donné (l'instant de son horodatage) et après le dernier écrit.
     pub fn write_grain_v210_at(&mut self, grain: &[u8], stride: usize, second: bool, at: Option<u64>) -> Result<(), String> {
@@ -1005,11 +1000,6 @@ impl VideoReader {
     pub fn latest(&self, fresh: Duration) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         self.latest_into(fresh, &mut out).then_some(out)
-    }
-
-    /// La dernière lecture d'une appli (ns TAI), d'après MXL : quelqu'un lit-il ce flux ?
-    pub fn last_read_ns(&self) -> Option<u64> {
-        self.grains.get_runtime_info().ok().map(|r| r.lastReadTime).filter(|t| *t > 0)
     }
 }
 

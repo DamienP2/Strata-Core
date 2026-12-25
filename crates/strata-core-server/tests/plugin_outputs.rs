@@ -97,15 +97,11 @@ async fn a_source_does_not_override_a_plugin_output() {
     hw["flows"] = json!([flow]);
     std::fs::write(&path, serde_json::to_string_pretty(&hw).unwrap()).unwrap();
 
-    let src = json!({"source": "pattern/bars"});
-    let (st, v) = call(&srv.remote, "PUT", &format!("/api/hardware/outputs/{quad}/2/source"), host, c, Some(src.clone())).await;
-    assert_eq!(st, StatusCode::CONFLICT, "{v}");
-    assert!(v.as_str().unwrap().contains("reserved for Graphics"), "{v}");
-    let (st, v) = call(&srv.remote, "PUT", "/api/hardware/flows/pgm/feed", host, c, Some(src.clone())).await;
-    assert_eq!(st, StatusCode::CONFLICT, "{v}");
-    assert!(v.as_str().unwrap().contains("reserved for Graphics"), "{v}");
-    let (st, _) = call(&srv.remote, "PUT", "/api/destinations/feed", host, c, Some(json!({"id": format!("sdi:{quad}/2"), "source": "pattern/bars"}))).await;
-    assert_eq!(st, StatusCode::CONFLICT);
+    for id in [format!("sdi:{quad}/2"), "2110:pgm".to_string()] {
+        let (st, v) = call(&srv.remote, "PUT", "/api/destinations/feed", host, c, Some(json!({"id": id, "source": "pattern/bars"}))).await;
+        assert_eq!(st, StatusCode::CONFLICT, "{v}");
+        assert!(v.as_str().unwrap().contains("reserved for Graphics"), "{v}");
+    }
     let (_, v) = call(&srv.remote, "GET", "/api/hardware", host, c, None).await;
     assert_eq!(v["config"]["cards"][0]["connectors"][1]["plugin"], "graphics", "the reservation stays");
     assert!(v["config"]["cards"][0]["connectors"][1]["source"].as_str().unwrap_or("").is_empty());
@@ -136,7 +132,7 @@ async fn a_source_does_not_override_a_plugin_output() {
 
     // Le plugin désinstallé : la sortie se route de nouveau.
     std::fs::remove_dir_all(&app).unwrap();
-    let (st, v) = call(&srv.remote, "PUT", &format!("/api/hardware/outputs/{quad}/2/source"), host, c, Some(src)).await;
+    let (st, v) = call(&srv.remote, "PUT", "/api/destinations/feed", host, c, Some(json!({"id": sdi2, "source": "pattern/bars"}))).await;
     assert_eq!(st, StatusCode::OK, "{v}");
 }
 

@@ -34,7 +34,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/sources/enabled", put(set_enabled))
         .route("/api/sources/limits", put(set_limits))
         .route("/api/sources/usage", get(usage))
-        .route("/api/sources/quotas", get(get_quotas))
 }
 
 fn allowed(peer: SocketAddr, headers: &HeaderMap, admin: bool) -> ApiResult<()> {
@@ -520,21 +519,6 @@ async fn usage(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResu
     })
     .await?;
     Ok(Json(v))
-}
-
-/// Ce que chaque appli prend et lit en ce moment (un administrateur).
-async fn get_quotas(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let readers = sources::quota::readers();
-    let mut reading: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-    for (key, apps) in readers {
-        for a in apps {
-            reading.entry(a).or_default().push(key.clone());
-        }
-    }
-    let cores: std::collections::BTreeMap<String, f32> =
-        s.resources.now().map(|n| n.uses.into_iter().map(|u| (u.id, (u.cores * 100.0).round() / 100.0)).collect()).unwrap_or_default();
-    Ok(Json(json!({ "reading": reading, "cores": cores })))
 }
 
 #[cfg(test)]

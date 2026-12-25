@@ -201,9 +201,6 @@ pub struct DetectedCard {
     /// The active profile and those it can switch to (fourcc).
     pub profile: Option<String>,
     pub profiles: Vec<String>,
-    /// The active profile of the device of each connector.
-    #[serde(skip)]
-    pub connector_profiles: Vec<Option<String>>,
     /// The driver says the card has an internal / external keyer.
     pub internal_keyer: bool,
     pub external_keyer: bool,
@@ -352,7 +349,6 @@ fn card(id: String, devs: &[&DeviceInfo]) -> DetectedCard {
     // Connectors no device drives in the active profile (a full-duplex
     // pair): the card's first device.
     let devices: Vec<u32> = slots.into_iter().map(|s| s.unwrap_or(first.index)).collect();
-    let connector_profiles = devices.iter().map(|i| devs.iter().find(|d| d.index == *i).and_then(|d| d.profile).map(fourcc)).collect();
     // What each connector can do, from its own device in the active profile (a full-duplex pair:
     // one input, its partner only an output).
     let caps_of = |i: usize| devs.iter().find(|d| d.index == devices[i]).map_or(first.caps, |d| d.caps);
@@ -406,7 +402,6 @@ fn card(id: String, devs: &[&DeviceInfo]) -> DetectedCard {
         persistent_id: first.persistent_id.map(hex),
         profile: first.profile.map(fourcc),
         profiles: first.profiles.iter().map(|p| fourcc(*p)).collect(),
-        connector_profiles,
         internal_keyer: devs.iter().any(|d| d.caps.internal_keyer),
         external_keyer: devs.iter().any(|d| d.caps.external_keyer),
         paired,

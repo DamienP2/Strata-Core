@@ -483,10 +483,6 @@ pub struct Scopes {
     /// Par source du Core et par groupe (`X-Strata-Sources`).
     #[serde(default)]
     pub sources: bool,
-    /// Les sources du Core pour toute l'appli (pas par groupe) : réglées dans le Core (son
-    /// onglet Accès), elle ne voit que celles-là dans `/api/sources`.
-    #[serde(default)]
-    pub app_sources: bool,
 }
 
 /// Les `{noms}` d'une adresse : `{` puis minuscules, chiffres ou `_`, puis `}`. Le reste (les

@@ -1,4 +1,4 @@
-//! Flux › Gestion des flux › Entrées (`/api/sources/inputs`), avec des cartes DeckLink simulées
+//! Les entrées et les sorties du Routage (`/api/flows/graph`), avec des cartes DeckLink simulées
 //! (`STRATA_FAKE_DECKLINK`) : les entrées rangées par type, et les sorties qui les envoient. À part :
 //! les variables du serveur simulé sont celles de ce binaire seul.
 use axum::{
@@ -60,7 +60,7 @@ async fn call(app: &Router, method: &str, path: &str, cookie: Option<&str>, body
 async fn the_inputs_by_kind_and_the_outputs_that_send_them() {
     let srv = server();
     let c = Some(srv.cookie.as_str());
-    let (st, _) = call(&srv.remote, "GET", "/api/sources/inputs", None, None).await;
+    let (st, _) = call(&srv.remote, "GET", "/api/flows/graph", None, None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED, "an administrator only");
 
     let (_, v) = call(&srv.remote, "GET", "/api/hardware", c, None).await;
@@ -76,23 +76,22 @@ async fn the_inputs_by_kind_and_the_outputs_that_send_them() {
     assert_eq!(st, StatusCode::OK, "{v}");
 
     // Envoyer l'entrée SDI 1 sur la sortie SDI 2 (le « + » des entrées : la même route que Sorties).
-    let (_, v) = call(&srv.remote, "GET", "/api/sources/inputs", c, None).await;
-    let of = |v: &Value, key: &str| v["inputs"].as_array().unwrap().iter().find(|x| x["key"] == key).cloned().unwrap_or_else(|| panic!("{key}: {v}"));
-    let sdi = of(&v, &format!("sdi/{quad}/1"));
-    assert_eq!((sdi["kind"].as_str(), sdi["feed"].as_str()), (Some("sdi"), Some(format!("sdi/{quad}/1").as_str())));
-    assert_eq!(sdi["usage"]["outputs"], json!([]));
-    let (st, v) = call(&srv.remote, "PUT", "/api/destinations/feed", c, Some(json!({"id": format!("sdi:{quad}/2"), "source": sdi["feed"]}))).await;
+    let (_, v) = call(&srv.remote, "GET", "/api/flows/graph", c, None).await;
+    let of = |v: &Value, key: &str| v["nodes"].as_array().unwrap().iter().find(|x| x["key"] == key).cloned().unwrap_or_else(|| panic!("{key}: {v}"));
+    let (sdi, out) = (format!("sdi/{quad}/1"), format!("sdi:{quad}/2"));
+    assert_eq!(of(&v, &sdi)["kind"], "sdi");
+    assert!(v["links"].as_array().unwrap().is_empty(), "{v}");
+    let (st, v) = call(&srv.remote, "PUT", "/api/destinations/feed", c, Some(json!({"id": out, "source": sdi}))).await;
     assert_eq!(st, StatusCode::OK, "{v}");
 
-    let (st, v) = call(&srv.remote, "GET", "/api/sources/inputs", c, None).await;
+    let (st, v) = call(&srv.remote, "GET", "/api/flows/graph", c, None).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(of(&v, &format!("sdi/{quad}/1"))["usage"]["outputs"], json!([format!("sdi:{quad}/2")]));
+    let links = v["links"].as_array().unwrap();
+    assert!(links.len() == 1 && links[0].to_string().contains(&out), "{links:?}");
     let cam1 = of(&v, "2110in/cam1");
-    assert_eq!((cam1["kind"].as_str(), cam1["feed"].as_str(), cam1["label"].as_str()), (Some("2110"), Some("2110/cam1"), Some("CAM 1")));
+    assert_eq!((cam1["kind"].as_str(), cam1["label"].as_str()), (Some("2110"), Some("CAM 1")));
     let cam2 = of(&v, "2110in/cam2");
-    assert_eq!((cam2["kind"].as_str(), cam2["enabled"].as_bool()), (Some("2110"), Some(true)), "a receiver has no switch: with its addresses, it receives");
-    // Les sorties ne sont pas des entrées.
-    assert!(v["inputs"].as_array().unwrap().iter().all(|x| x["kind"].is_string() && !x["key"].as_str().unwrap().contains("-out/")));
+    assert_eq!((cam2["kind"].as_str(), cam2["enabled"].as_bool()), (Some("2110"), Some(true)), "set with its addresses, it receives");
 }
 
 #[tokio::test]
@@ -111,8 +110,8 @@ async fn the_flows_of_a_card_no_longer_seen_are_hidden_and_kept() {
     });
     let (st, v) = call(&srv.remote, "PUT", "/api/hardware", c, Some(cfg)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    let (_, v) = call(&srv.remote, "GET", "/api/sources/inputs", c, None).await;
-    let keys: Vec<&str> = v["inputs"].as_array().unwrap().iter().filter_map(|x| x["key"].as_str()).collect();
+    let (_, v) = call(&srv.remote, "GET", "/api/flows/graph", c, None).await;
+    let keys: Vec<&str> = v["nodes"].as_array().unwrap().iter().filter_map(|x| x["key"].as_str()).collect();
     assert!(keys.contains(&format!("sdi/{quad}/1").as_str()), "{keys:?}");
     assert!(!keys.iter().any(|k| k.contains(gone)), "hidden: {keys:?}");
     let (_, v) = call(&srv.remote, "GET", "/api/destinations", c, None).await;

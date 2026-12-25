@@ -970,50 +970,6 @@ template <class T> bool mode_rate(T *io, BMDDisplayMode id, BMDTimeValue *dur, B
 
 extern "C" {
 
-// 1 when the DeckLink runtime (Desktop Video) is installed.
-int dl_runtime_present(void) {
-    IDeckLinkIterator *it = create_iterator();
-    if (!it) {
-        return 0;
-    }
-    release(it);
-    return 1;
-}
-
-// Number of DeckLink devices; -1 when the runtime is missing.
-int dl_device_count(void) {
-    IDeckLinkIterator *it = create_iterator();
-    if (!it) {
-        return -1;
-    }
-    int n = 0;
-    IDeckLink *dev = NULL;
-    while (it->Next(&dev) == S_OK) {
-        n++;
-        release(dev);
-    }
-    release(it);
-    return n;
-}
-
-// Display name of a device (e.g. "DeckLink Duo (2)"); 0 on success.
-int dl_device_name(int index, char *buf, int len) {
-    IDeckLink *dev = device_at(index, NULL, 0);
-    if (!dev) {
-        return -1;
-    }
-    dl_string s = NULL;
-    if (dev->GetDisplayName(&s) == S_OK) {
-        take_string(s, buf, len);
-    } else if (dev->GetModelName(&s) == S_OK) {
-        take_string(s, buf, len);
-    } else {
-        set_err(buf, len, "DeckLink");
-    }
-    release(dev);
-    return 0;
-}
-
 // Capabilities of a device: bit 0 output, 1 input, 2 internal keyer,
 // 3 external keyer, 4 input format detection. -1 on error.
 int dl_device_caps(int index) {

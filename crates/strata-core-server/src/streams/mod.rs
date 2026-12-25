@@ -19,7 +19,6 @@ pub mod fanout;
 pub mod ffmpeg;
 pub mod hls;
 pub mod live;
-pub mod probe;
 pub mod reserve;
 pub mod srt;
 pub mod tap;

@@ -103,8 +103,7 @@ struct Entry {
 pub struct Sap {
     heard: Mutex<HashMap<(Ipv4Addr, u16), Entry>>,
     run: Mutex<Option<Run>>,
-    /// Nos flux annoncés (leur nom), et pourquoi rien n'écoute.
-    pub(crate) announced: Mutex<Vec<String>>,
+    /// Pourquoi rien n'écoute (dit une fois dans le journal).
     error: Mutex<Option<String>>,
     /// La dernière annonce entendue d'un autre appareil.
     last_other: Mutex<Option<Instant>>,
@@ -186,12 +185,15 @@ impl Sap {
         self.last_other.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < FORGET)
     }
 
-    pub fn error(&self) -> Option<String> {
-        self.error.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    pub fn listening(&self) -> Vec<String> {
-        self.run.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.want.ifaces.iter().map(|i| i.to_string()).collect()).unwrap_or_default()
+    /// Retient pourquoi rien n'écoute, et le dit dans le journal quand cela change.
+    fn fault(&self, now: Option<String>) {
+        let mut last = self.error.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != now {
+            if let Some(e) = &now {
+                tracing::warn!("annonces AES67 (SAP) : {e}");
+            }
+            *last = now;
+        }
     }
 }
 
@@ -230,15 +232,14 @@ pub fn apply(s: &crate::state::Shared) {
         }
     }
     if want.ifaces.is_empty() {
-        *s.sap.error.lock().unwrap_or_else(|e| e.into_inner()) =
-            s.features.on(crate::features::DANTE).then(|| "no network interface to listen on (management or media port)".to_string());
+        s.sap.fault(s.features.on(crate::features::DANTE).then(|| "no network interface to listen on (management or media port)".to_string()));
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
     let socket = match shared_socket(PORT) {
         Ok(sock) => sock,
         Err(e) => {
-            *s.sap.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("cannot listen on UDP port {PORT}: {e}"));
+            s.sap.fault(Some(format!("cannot listen on UDP port {PORT}: {e}")));
             return;
         }
     };
@@ -249,7 +250,7 @@ pub fn apply(s: &crate::state::Shared) {
         }
     }
     let _ = socket.set_read_timeout(Some(Duration::from_secs(1)));
-    *s.sap.error.lock().unwrap_or_else(|e| e.into_inner()) = if joined.is_empty() { Some("cannot join the SAP group on any interface".into()) } else { None };
+    s.sap.fault(joined.is_empty().then(|| "cannot join the SAP group on any interface".to_string()));
     let mut threads = Vec::new();
     // L'écoute.
     {
@@ -330,8 +331,8 @@ fn sender(ip: Ipv4Addr) -> Option<UdpSocket> {
     Some(sock)
 }
 
-/// Les SDP de nos flux de son envoyés : (nom, SDP, adresse d'origine).
-fn our_sdps(s: &crate::state::AppState, cfg: &HardwareConfig) -> Vec<(String, String, Ipv4Addr)> {
+/// Les SDP de nos flux de son envoyés, et leur adresse d'origine.
+fn our_sdps(s: &crate::state::AppState, cfg: &HardwareConfig) -> Vec<(String, Ipv4Addr)> {
     if !s.sap.others_heard() {
         return Vec::new();
     }
@@ -360,7 +361,7 @@ fn our_sdps(s: &crate::state::AppState, cfg: &HardwareConfig) -> Vec<(String, St
                 tp: "2110TPN",
                 ipmx: false,
             });
-            Some((f.name.clone(), text, src))
+            Some((text, src))
         })
         .collect()
 }
@@ -380,24 +381,21 @@ fn announce_loop(s: &crate::state::AppState, ifaces: &[Ipv4Addr], stop: &AtomicB
         if Instant::now() >= next {
             next = Instant::now() + EVERY;
             let cfg = HardwareConfig::load(&s.data_dir);
-            let now: Vec<(String, Packet)> =
-                our_sdps(s, &cfg).into_iter().map(|(name, sdp, origin)| (name, Packet { delete: false, hash: hash_of(&sdp), origin, sdp })).collect();
+            let now: Vec<Packet> = our_sdps(s, &cfg).into_iter().map(|(sdp, origin)| Packet { delete: false, hash: hash_of(&sdp), origin, sdp }).collect();
             // Ce qui n'est plus annoncé : retiré.
-            for old in last.iter().filter(|o| !now.iter().any(|(_, p)| p.hash == o.hash && p.origin == o.origin)) {
+            for old in last.iter().filter(|o| !now.iter().any(|p| p.hash == o.hash && p.origin == o.origin)) {
                 send(&Packet { delete: true, ..old.clone() });
             }
-            for (_, p) in &now {
+            for p in &now {
                 send(p);
             }
-            *s.sap.announced.lock().unwrap_or_else(|e| e.into_inner()) = now.iter().map(|(n, _)| n.clone()).collect();
-            last = now.into_iter().map(|(_, p)| p).collect();
+            last = now;
         }
         std::thread::sleep(Duration::from_millis(500));
     }
     for p in &last {
         send(&Packet { delete: true, ..p.clone() });
     }
-    s.sap.announced.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Le nombre de canaux d'un flux audio d'après son SDP.

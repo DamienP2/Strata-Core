@@ -201,8 +201,6 @@ mod ffi {
         pub fn dl_devices(out: *mut RawDevice, cap: c_int) -> c_int;
         pub fn dl_api_version(buf: *mut c_char, len: c_int) -> c_int;
         pub fn dl_set_profile(index: c_int, profile: u32, err: *mut c_char, errlen: c_int) -> c_int;
-        pub fn dl_device_count() -> c_int;
-        pub fn dl_device_name(index: c_int, buf: *mut c_char, len: c_int) -> c_int;
         pub fn dl_device_caps(index: c_int) -> c_int;
         pub fn dl_device_modes(index: c_int, input: c_int, out: *mut RawMode, cap: c_int, err: *mut c_char, errlen: c_int) -> c_int;
         pub fn dl_output_open(
@@ -259,30 +257,6 @@ mod ffi {
 #[cfg(decklink_shim)]
 fn index(device: u32) -> Result<std::ffi::c_int, String> {
     std::ffi::c_int::try_from(device).map_err(|_| format!("no DeckLink device #{device}"))
-}
-
-/// Names of the DeckLink devices, in Desktop Video order (the index is the
-/// `device` of the settings).
-pub fn devices() -> Result<Vec<String>, String> {
-    #[cfg(decklink_shim)]
-    {
-        // SAFETY: plain calls into the shim; buffers sized as passed.
-        let n = unsafe { ffi::dl_device_count() };
-        if n < 0 {
-            return Err(NO_RUNTIME.into());
-        }
-        let mut names = Vec::new();
-        for i in 0..n {
-            let mut buf = [0 as std::ffi::c_char; 256];
-            // SAFETY: as above.
-            let r = unsafe { ffi::dl_device_name(i, buf.as_mut_ptr(), buf.len() as _) };
-            let name = ffi::text(&buf);
-            names.push(if r == 0 && !name.is_empty() { name } else { format!("DeckLink #{i}") });
-        }
-        Ok(names)
-    }
-    #[cfg(not(decklink_shim))]
-    Err(NOT_BUILT.into())
 }
 
 #[cfg(decklink_shim)]
@@ -620,22 +594,6 @@ impl OutputHandle {
         }
     }
 
-    /// Waits for the card's next frame boundary; false on timeout.
-    pub fn wait(&self, timeout: Duration) -> bool {
-        #[cfg(decklink_shim)]
-        {
-            let ms = timeout.as_millis().clamp(1, i32::MAX as u128) as std::ffi::c_int;
-            let mut frames = 0u64;
-            // SAFETY: open handle; `frames` is a valid out pointer.
-            unsafe { ffi::dl_output_wait(self.raw, ms, &mut frames) == 1 }
-        }
-        #[cfg(not(decklink_shim))]
-        {
-            std::thread::sleep(timeout);
-            false
-        }
-    }
-
     /// How many pictures to push now to fill the queue back to its depth: one at each frame
     /// boundary in the steady state, more after the caller woke late (consecutive pictures:
     /// the card shows them in order), none when the queue is full.
@@ -895,15 +853,6 @@ impl InputHandle {
         }
     }
 
-    /// The embedded audio since the last call (48 kHz, interleaved, as
-    /// floats): the samples, the channels, and the sample frames of the newest
-    /// frame's packet (which ends the samples). None: no audio (or none yet).
-    pub fn audio(&self) -> Option<(Vec<f32>, usize, usize)> {
-        let (mut raw, mut pcm) = (Vec::new(), Vec::new());
-        let (ch, last) = self.audio_into(&mut raw, &mut pcm)?;
-        Some((pcm, ch, last))
-    }
-
     /// Like `audio`, into buffers kept by the caller (no allocation per frame
     /// once they have grown): `pcm` gets the samples; returns (channels, last).
     pub fn audio_into(&self, raw: &mut Vec<i32>, pcm: &mut Vec<f32>) -> Option<(usize, usize)> {
@@ -1099,12 +1048,8 @@ mod tests {
     #[test]
     fn listing_without_runtime_or_support_does_not_panic() {
         // CI machines have no Desktop Video: a clean error, never a panic.
-        match devices() {
-            Ok(list) => {
-                if !BUILT {
-                    panic!("devices listed without the shim: {list:?}");
-                }
-            }
+        match device_infos() {
+            Ok(_) => assert!(BUILT, "devices listed without the shim"),
             Err(e) => assert!(e == NOT_BUILT || e == NO_RUNTIME, "{e}"),
         }
         if !BUILT {

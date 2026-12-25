@@ -1,7 +1,6 @@
 //! Qui lit quelles sources. Une appli se nomme avec l'en-tête `X-Strata-App` (son
 //! `STRATA_APP_ID`) ; le Core retient quelles sources elle lit (elle demande leur état au moins
-//! toutes les 20 s). Toutes les applis voient toutes les sources actives : plus de liste par
-//! appli (l'ancien `source-quotas.json` est ignoré).
+//! toutes les 20 s). Toutes les applis voient toutes les sources actives.
 use std::{
     collections::HashMap,
     sync::Mutex,

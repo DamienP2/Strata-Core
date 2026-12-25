@@ -113,8 +113,6 @@ pub struct HardwareConfig {
     pub clock: clock::ClockSettings,
     /// NMOS : les flux ST 2110 vus et branchés par un contrôleur (IS-04, IS-05).
     pub nmos: crate::nmos::NmosSettings,
-    /// SAP : nos flux de son envoyés annoncés (Dante, AES67).
-    pub sap: SapSettings,
     /// Les destinations NDI : des flux du serveur envoyés en NDI.
     pub ndi_outputs: Vec<ndi_out::NdiOutput>,
     /// Les entrées NDI choisies (`ndi_in.rs`) ; absentes : pas encore reprises d'avant.
@@ -128,14 +126,6 @@ pub struct HardwareConfig {
 
 fn convention_unset() -> convention::Convention {
     convention::Convention { prefix: 0, ..Default::default() }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, Hash)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SapSettings {
-    /// Ancien : l'interrupteur de l'annonce SAP. Ignoré : nos flux sont annoncés dès qu'un appareil AES67
-    /// est entendu (`sap`).
-    pub announce: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -1486,8 +1476,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/decklink/profile", axum::routing::post(decklink_profile))
         .route("/api/hardware/outputs", get(outputs))
         .route("/api/hardware/outputs/{card}/{n}/preview.jpg", get(output_preview))
-        .route("/api/hardware/outputs/{card}/{n}/source", axum::routing::put(set_output_source))
-        .route("/api/hardware/flows/{id}/feed", axum::routing::put(set_flow_feed))
         .route("/api/hardware/sdi/{card}/reference", get(card_reference))
         .route("/api/hardware/flows", get(flows))
         .route("/api/hardware/flows/levels", get(flow_levels))
@@ -1501,7 +1489,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/hardware/gpus/leases", get(gpu_queue::mine).post(gpu_queue::ask))
         .route("/api/hardware/gpus/leases/{id}", axum::routing::post(gpu_queue::beat).delete(gpu_queue::give_back))
         .route("/api/hardware/gpus/queue/{id}", axum::routing::post(gpu_queue::order))
-        .route("/api/hardware/sap", get(sap_state))
         .route("/api/hardware/ip", get(ip_state))
         .route("/api/hardware/ip/confirm", axum::routing::post(ip_confirm))
         .route("/api/hardware/ip/revert", axum::routing::post(ip_revert))
@@ -1848,70 +1835,6 @@ async fn card_reference(State(s): State<Shared>, CurrentUser(me): CurrentUser, U
     })
     .await??;
     Ok(Json(v))
-}
-
-#[derive(serde::Deserialize)]
-struct OutputSource {
-    /// Un flux du serveur (`pattern/<id>`…).
-    source: String,
-}
-
-/// Ce que part sur une sortie SDI : une source du serveur (comme `/api/destinations/feed`, gardé
-/// pour ce qui l'appelle encore).
-async fn set_output_source(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    UrlPath((card, n)): UrlPath<(String, u32)>,
-    Json(o): Json<OutputSource>,
-) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let source = o.source.trim().to_string();
-    if source.len() > 200 || !source.chars().all(|c| c.is_ascii_alphanumeric() || "-_/:.".contains(c)) {
-        return Err(bad("bad source"));
-    }
-    if source.is_empty() {
-        return Err(bad("a source"));
-    }
-    let s2 = s.clone();
-    let id = format!("sdi:{card}/{n}");
-    blocking(move || {
-        crate::dests::refuse_if_taken(&s2, &id)?;
-        crate::dests::set_feed(&s2, &id, crate::dests::Feed::Source(source.clone()))
-    })
-    .await??;
-    tracing::info!("sortie SDI {card}/{n} envoie {} (par {})", o.source.trim(), me.username);
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// Ce qu'envoie un flux ST 2110 (toutes ses essences) : un flux du serveur (comme
-/// `/api/destinations/feed`, gardé pour ce qui l'appelle encore).
-async fn set_flow_feed(
-    State(s): State<Shared>,
-    CurrentUser(me): CurrentUser,
-    UrlPath(id): UrlPath<String>,
-    Json(o): Json<OutputSource>,
-) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let source = o.source.trim().to_string();
-    if source.is_empty() {
-        return Err(bad("a source"));
-    }
-    let s2 = s.clone();
-    let what = source.clone();
-    blocking(move || {
-        let group = HardwareConfig::load(&s2.data_dir)
-            .flows
-            .iter()
-            .find(|f| f.id == id && f.direction == Direction::Output)
-            .map(|f| f.group_key().to_string())
-            .ok_or_else(|| bad("no such sent flow"))?;
-        let dest = st2110_dest(&group);
-        crate::dests::refuse_if_taken(&s2, &dest)?;
-        crate::dests::set_feed(&s2, &dest, crate::dests::Feed::Source(source))
-    })
-    .await??;
-    tracing::info!("flux ST 2110 envoie {what} (par {})", me.username);
-    Ok(Json(json!({ "ok": true })))
 }
 
 /// Les sorties SDI réglées sur les cartes présentes, et ce que les applis y envoient.
@@ -2264,19 +2187,6 @@ fn flow_jpeg(s: &Shared, id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
             s.previews.jpeg(&key, || preview::Feed::Flow(st2110::Receiver::start(legs)))
         }
     }
-}
-
-/// SAP : les flux de son annoncés sur le réseau (Dante, AES67), et les nôtres annoncés.
-async fn sap_state(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    Ok(Json(json!({
-        "heard": s.sap.heard(),
-        "announced": s.sap.announced.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-        // Nos flux annoncés d'eux-mêmes : un appareil AES67 est entendu.
-        "auto": s.sap.others_heard(),
-        "listening": s.sap.listening(),
-        "error": s.sap.error(),
-    })))
 }
 
 /// Les adresses IP réglées par Strata, et un changement qui attend d'être confirmé.
