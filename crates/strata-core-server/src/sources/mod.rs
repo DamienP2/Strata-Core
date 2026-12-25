@@ -588,16 +588,21 @@ fn app_group(def: &Value) -> String {
 }
 
 /// Le libellé d'un flux d'appli, « <appli> · <flux> », en deux : `(appli, flux)`. Repli pour
-/// une appli qui écrit « <appli> <flux> » : un nom d'appli installée (`apps`) en tête.
+/// une appli qui écrit « <appli> <flux> » : un nom d'appli installée (`apps`) en tête. Une appli
+/// installée est rendue sous le nom de sa fiche, que son flux dise « Call » ou « Strata Call ».
 pub fn split_app(label: &str, apps: &[String]) -> Option<(String, String)> {
+    let short = |a: &str| a.strip_prefix("Strata ").unwrap_or(a).trim().to_string();
     if let Some((app, flow)) = label.split_once(" · ") {
         let (app, flow) = (app.trim(), flow.trim());
-        return (!app.is_empty() && !flow.is_empty()).then(|| (app.to_string(), flow.to_string()));
+        let known = apps.iter().find(|a| short(a).eq_ignore_ascii_case(&short(app)));
+        return (!app.is_empty() && !flow.is_empty()).then(|| (known.map_or(app, |a| a.as_str()).to_string(), flow.to_string()));
     }
     apps.iter().find_map(|a| {
-        let head = label.get(..a.len()).filter(|h| !a.is_empty() && h.eq_ignore_ascii_case(a))?;
-        let flow = label[head.len()..].strip_prefix(' ')?.trim();
-        (!flow.is_empty()).then(|| (a.clone(), flow.to_string()))
+        [a.clone(), short(a)].iter().filter(|n| !n.is_empty()).find_map(|n| {
+            let head = label.get(..n.len()).filter(|h| h.eq_ignore_ascii_case(n))?;
+            let flow = label[head.len()..].strip_prefix(' ')?.trim();
+            (!flow.is_empty()).then(|| (a.clone(), flow.to_string()))
+        })
     })
 }
 
@@ -707,6 +712,25 @@ mod app_flow_tests {
         assert_eq!(s("Airport"), None);
         assert_eq!(s("Air"), None);
         assert_eq!(s("Programme"), None);
+    }
+
+    #[test]
+    fn a_flow_named_without_strata_is_still_its_plugin_s() {
+        let apps = ["Strata Call".to_string(), "Strata Probe".to_string()];
+        let s = |l: &str| split_app(l, &apps);
+        let p = |a: &str, f: &str| Some((a.to_string(), f.to_string()));
+        assert_eq!(s("Call 2"), p("Strata Call", "2"));
+        assert_eq!(s("Strata Call 2"), p("Strata Call", "2"));
+        assert_eq!(s("Probe · Test"), p("Strata Probe", "Test"));
+        assert_eq!(s("Strata Probe · Test"), p("Strata Probe", "Test"));
+        assert_eq!(s("Caller 2"), None);
+        // Le flux de Probe, annoncé par son canal : une seule source, celle de sa sortie.
+        let mut v = vec![app_flow("Strata Probe · Test", Some("Strata Probe"), "probe/test")];
+        let says = [crate::dests::ChannelFlow { plugin: "probe".into(), channel: "test".into(), name: "Test".into(), flow: "probe/test".into() }];
+        let ids = [("probe".to_string(), "Strata Probe".to_string(), String::new())];
+        let outs = plugin_outputs(&[], &says, &v, &ids, &|_, _| None);
+        with_outputs(&mut v, outs);
+        assert_eq!(v.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), ["plugin/probe/test"]);
     }
 
     fn dest(id: &str, kind: &'static str, plugin: &str, channel: &str, source: &str, own: &str) -> crate::dests::Dest {
