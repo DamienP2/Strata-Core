@@ -1320,7 +1320,7 @@ tr.core-dirty > td { background: var(--pending-soft); }
 .core-fl-name small { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-fl-state { display: flex; flex-direction: column; min-width: 0; }
 .core-fl-state small { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
-.core-fmark { display: block; flex: none; color: var(--text); }
+.core-fmark { display: block; flex: none; color: var(--text-2); }
 .core-fmark text { font: 800 11.5px Inter, sans-serif; letter-spacing: 0.3px; }
 .core-fl-users { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
 .core-fl-users a { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text-2); text-decoration: none; }

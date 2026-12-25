@@ -56,7 +56,7 @@ export function GridView({ v }: { v: View }) {
   const gLabel = (g: MxGroup) => (
     <>
       {g.plug && <PluginIcon icon={g.plug.icon} size={13} />}
-      {g.kind ? <FlowMark kind={g.kind} height={13} /> : <span>{g.label}</span>}
+      {g.kind ? <FlowMark kind={g.kind} height={11} /> : <span>{g.label}</span>}
     </>
   );
   const at = (e: React.MouseEvent) => {

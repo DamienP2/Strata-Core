@@ -127,7 +127,7 @@ function Group({ v, gkey, label, kind, n, side, children }: { v: View; gkey: str
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
         </button>
         <button type="button" className="rt-glabel" onClick={() => v.toggle(gkey)}>
-          <FlowMark kind={kind} height={14} />
+          <FlowMark kind={kind} height={11} />
         </button>
         <span className="st-count">{n}</span>
         <span className="rt-grow" />
