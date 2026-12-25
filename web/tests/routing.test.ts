@@ -82,6 +82,13 @@ assert.ok(!fits(ix, 's:2110in/cam1', 's:aes67/a') && !fits(ix, 'd:yt', 'i:mv/1')
   assert.ok(!loops(chain, 'o:gfx/ch:ndi', 'i:probe/+') && !loops(chain, 's:2110in/cam1', 'i:gfx/cam'), 'downstream, or a source');
   assert.ok(!fits(ip, 'o:gfx/src:mxl/x', 'i:mv/1', { 'i:gfx/cam': 'o:mv/src:m' }), 'Multiview feeds Graphics: Graphics does not feed it back');
   assert.ok(fits(ip, 'o:gfx/src:mxl/x', 'i:mv/1', r));
+  // Une entrée qui ne fait que mesurer ne fait pas de boucle, ni par elle ni vers elle.
+  {
+    const back = new Map(ip).set('i:probe/ret', { ...ip.get('i:probe/1')!, id: 'i:probe/ret', monitor: true }).set('o:probe/ch:t', { ...ip.get('o:gfx/ch:ndi')!, id: 'o:probe/ch:t', plugin: 'probe' });
+    assert.ok(fits(back, 'o:gfx/ch:ndi', 'i:probe/ret', { 'i:gfx/cam': 'o:probe/ch:t' }), 'Probe → Graphics → the return of Probe');
+    assert.ok(fits(back, 'o:probe/ch:t', 'i:gfx/cam', { 'i:probe/ret': 'o:gfx/ch:ndi' }), 'the other way round');
+    assert.ok(!fits(back, 'o:probe/ch:t', 'i:probe/ret', {}), 'never its own output');
+  }
   assert.ok(alreadyIn(ip, r, 'i:probe/+', 's:2110in/cam1') && !alreadyIn(ip, r, 'i:probe/+', 's:ndi-in/GFX'));
   assert.ok(!alreadyIn(ip, r, 'i:mv/1', 's:2110in/cam1'), 'only the + port');
   assert.ok(!('i:probe/+' in r), 'the + port is always free');

@@ -19,7 +19,8 @@
 //! Les deux avec l'identité de l'administrateur (`X-Strata-*`, comme `settings`). `kinds` : ce
 //! qu'elle prend (`video`, `audio` ; vide : tout) ; `relay` : une source encodée par le Core
 //! (son relais) ; `busy` : elle s'en sert (elle enregistre, elle est à l'antenne) : la changer est
-//! demandé d'abord, puis envoyé avec `force` ; `locked` : elle ne peut pas changer maintenant.
+//! demandé d'abord, puis envoyé avec `force` ; `locked` : elle ne peut pas changer maintenant ;
+//! `monitor` : elle ne fait que la mesurer, rien n'en repart (pas de boucle par elle).
 use std::time::Duration;
 
 use axum::{
@@ -55,6 +56,10 @@ pub struct Input {
     pub busy: bool,
     /// Elle ne peut pas changer maintenant.
     pub locked: bool,
+    /// Elle ne fait que mesurer sa source : rien n'en repart dans les sorties du plugin, elle peut
+    /// donc prendre ce que le plugin alimente lui-même (le retour d'un essai).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub monitor: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -132,19 +137,20 @@ fn apps_of(s: &AppState) -> Vec<(String, String)> {
     s.apps.all().iter().map(|a| (a.manifest.id.clone(), a.manifest.name.clone())).collect()
 }
 
-/// Ce que `app` ne peut pas prendre parmi `sources` : ce qu'il écrit, ce qui vient de lui.
-fn looping(s: &AppState, app: &str, sources: &[Source]) -> impl Fn(&Source) -> bool {
+/// Ce que `app` ne peut pas prendre parmi `sources` : ce qu'il écrit, ce qui vient de lui (sauf une
+/// entrée qui ne fait que mesurer, `monitor`).
+fn looping(s: &AppState, app: &str, monitor: bool, sources: &[Source]) -> impl Fn(&Source) -> bool {
     let apps = apps_of(s);
-    let e = edges(&crate::flows::inputs_seen(), sources, &apps);
+    let e = if monitor { Vec::new() } else { edges(&crate::flows::inputs_sent_on(), sources, &apps) };
     let app = app.to_string();
     move |x: &Source| writer(x, &apps).is_some_and(|w| loops(&e, &w, &app))
 }
 
 /// Une source qui ferait une boucle : refusée, avec ce qu'elle est.
-fn refuse_loop(s: &AppState, app: &str, key: &str) -> Result<(), (StatusCode, String)> {
+fn refuse_loop(s: &AppState, app: &str, monitor: bool, key: &str) -> Result<(), (StatusCode, String)> {
     let all = crate::sources::recent(s);
     match all.iter().find(|x| x.key == key) {
-        Some(x) if looping(s, app, &all)(x) => {
+        Some(x) if looping(s, app, monitor, &all)(x) => {
             let name = s.apps.get(app).map_or(app.to_string(), |a| a.manifest.name);
             Err(bad(format!("{} comes from {name}: a plugin does not feed itself", x.label)))
         }
@@ -155,11 +161,11 @@ fn refuse_loop(s: &AppState, app: &str, key: &str) -> Result<(), (StatusCode, St
 /// Les sources qu'un plugin peut prendre : celles reçues et les sorties des autres plugins (pas les
 /// destinations), actives ou en veille (la prendre la réveille, voir `flows::rule`), sauf les
 /// siennes, celles qui viennent de lui (une boucle) et les coupées.
-fn offered(s: &AppState, app: &str) -> Vec<Source> {
+fn offered(s: &AppState, app: &str, monitor: bool) -> Vec<Source> {
     let own = format!("{app}/");
     let rule = crate::flows::decisions(s);
     let all = crate::sources::recent(s);
-    let looping = looping(s, app, &all);
+    let looping = looping(s, app, monitor, &all);
     all.iter()
         .filter(|x| x.way != "out" && !x.video.as_deref().unwrap_or("").starts_with(&own) && !looping(x))
         .filter(|x| !matches!(rule.get(&x.key), Some(crate::flows::rule::Decision::Off(_))) || x.disconnected)
@@ -240,7 +246,8 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app
         let a = s2.apps.get(&app).ok_or((StatusCode::NOT_FOUND, "no such plugin".to_string()))?;
         let path = path_of(&a)?;
         let got = running(&s2, &a).then(|| fetch(&a, &path, &who)).flatten();
-        let sources: Vec<Value> = offered(&s2, &app)
+        let monitor = got.iter().flatten().any(|i| i.monitor);
+        let sources: Vec<Value> = offered(&s2, &app, monitor)
             .iter()
             .map(|x| {
                 json!({
@@ -287,8 +294,8 @@ fn set(s: &AppState, app: &str, input: &str, who: &Who, b: Put) -> Result<(), (S
     let i = list.iter().find(|x| x.id == input).ok_or((StatusCode::NOT_FOUND, format!("no such input: {input}")))?;
     let source = b.source.trim().to_string();
     if !source.is_empty() && source != i.source {
-        refuse_loop(s, app, &source)?;
-        let src = offered(s, app)
+        refuse_loop(s, app, i.monitor, &source)?;
+        let src = offered(s, app, i.monitor)
             .into_iter()
             .find(|x| x.key == source)
             .ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
@@ -340,9 +347,11 @@ pub(crate) fn add_input(s: &crate::state::Shared, app: &str, who: &Who, source: 
     if let Some(i) = list.iter().find(|i| i.source == source) {
         return Ok((i.id.clone(), false));
     }
-    refuse_loop(s, app, source)?;
-    let src =
-        offered(s, app).into_iter().find(|x| x.key == source).ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
+    refuse_loop(s, app, false, source)?;
+    let src = offered(s, app, false)
+        .into_iter()
+        .find(|x| x.key == source)
+        .ok_or((StatusCode::NOT_FOUND, "no such source, or it is off (Core › Sources)".to_string()))?;
     let mut req = agent().post(&format!("http://127.0.0.1:{}{path}", a.manifest.port)).header("content-type", "application/json");
     for (k, v) in who.headers() {
         req = req.header(k, v);

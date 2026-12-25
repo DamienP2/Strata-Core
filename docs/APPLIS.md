@@ -1402,7 +1402,9 @@ qu'elle prend, `video` (une source avec image), `audio` (avec du son), vide : to
 (facultatif) : seulement une source que le Core encode (son relais, pour l'enregistrer sans
 réencoder) ; `busy` (facultatif) : elle s'en sert (elle enregistre, elle est à l'antenne) : la
 changer est demandé d'abord, puis envoyé avec `force: true` (sans `force`, l'appli peut répondre
-409) ; `locked` (facultatif) : elle ne peut pas changer maintenant (grisée).
+409) ; `locked` (facultatif) : elle ne peut pas changer maintenant (grisée) ; `monitor` (facultatif,
+Core ≥ 0.5.200) : elle ne fait que mesurer sa source, rien n'en repart ; elle peut donc prendre ce
+que l'appli alimente elle-même (le retour du générateur de Probe), sans que ce soit une boucle.
 
 La source d'une entrée se choisit dans **Flux › Routage** : un port sur le bord gauche de la carte
 de l'appli (les sources du Core, les flux et les canaux des autres applis s'y relient, celles qu'elle prend :
@@ -1458,8 +1460,8 @@ reliée est une entrée. Dans **Flux › Routage**, sa carte a toujours un port 
 bord gauche (et une ligne **+** dans la matrice) : y relier une source lui crée une entrée, couper
 une entrée la retire ; « Annuler » fait l'inverse. Une source qu'elle prend déjà ne se relie pas
 une deuxième fois. L'appli ne montre que ses entrées : les sources qu'on lui a reliées. Une appli qui laisse choisir
-n'importe quelle source chez elle (Probe) ne déclare pas d'`[inputs]` : sans entrée ni sortie, elle
-n'est pas dans le Routage (voir « Les sources du serveur »).
+n'importe quelle source chez elle (l'analyse de Probe) ne la déclare pas dans ses `[inputs]` ; sans
+entrée ni sortie, elle n'est pas dans le Routage (voir « Les sources du serveur »).
 
 L'appli répond en plus à :
 

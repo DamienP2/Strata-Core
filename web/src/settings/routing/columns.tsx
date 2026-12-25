@@ -5,6 +5,7 @@ import { ArrowRight, ChevronDown, ChevronRight, Ellipsis, Lock, Plus, Spline, Un
 import { IconButton, openContextMenu, Switch, t, Tabs, tc, type MenuEntry } from '@strata/ui';
 import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
+import { FlowPill } from '../flowState';
 import { chainOf, DST_KINDS, fits, KIND_LABEL, kindsOf, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
@@ -148,7 +149,7 @@ function SrcRow({ v, s }: { v: View; s: SourceNode }) {
         {v.phone && <Peers v={v} port={port} />}
       </div>
       {s.nmos && <span className="rt-note">NMOS</span>}
-      <Dot st={s.state} cause={s.cause} />
+      <FlowPill s={s.state} cause={s.cause} />
       <More onClick={(e) => nodeMenu(v, e, port, [port], s.label)} />
       <PortBtn v={v} id={port} />
     </div>
@@ -157,12 +158,10 @@ function SrcRow({ v, s }: { v: View; s: SourceNode }) {
 
 function DstRow({ v, d }: { v: View; d: DestNode }) {
   const port = d.id;
-  const f = v.m.routes[port];
-  const from = f ? v.m.nodes.get(f) : undefined;
   return (
     <div className={cls('rt-row', dimmed(v, port, port) && 'rt-dim', v.armed === port && 'rt-hit')} data-row={port}>
       <PortBtn v={v} id={port} />
-      <Thumb v={v} src={from?.type === 'source' ? from.preview : undefined} live={d.state === 'active' && from?.type === 'source' && from.state === 'active'} />
+      <Thumb v={v} src={d.preview} live={!!d.preview} />
       <div className="rt-txt">
         <button type="button" className={cls('rt-name', v.focus === port && 'on')} onClick={() => v.setFocus(v.focus === port ? null : port)}>
           {d.label}
@@ -170,8 +169,7 @@ function DstRow({ v, d }: { v: View; d: DestNode }) {
         {v.phone && <Peers v={v} port={port} />}
       </div>
       {d.nmos && <span className="rt-note">NMOS</span>}
-      {d.cause === 'noir' && <span className="rt-note">{t('Black')}</span>}
-      <Dot st={d.state} cause={d.cause} />
+      <FlowPill s={d.state} cause={d.cause} />
       {v.m.switchable(port) && (
         <span className="rt-sw">
           <Switch checked={d.enabled} title={d.enabled ? t('Turn off') : t('Turn on')} onChange={(on) => void v.m.enable(port, on)} />

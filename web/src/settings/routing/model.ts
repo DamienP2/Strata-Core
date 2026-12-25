@@ -35,6 +35,8 @@ export interface PluginIn {
   kinds: string[];
   busy: boolean;
   locked: boolean;
+  /** Elle ne fait que mesurer sa source : rien n'en repart, pas de boucle par elle. */
+  monitor?: boolean;
   /** Le port « + » d'un plugin à entrées multiples : y relier une source lui crée une entrée. */
   add?: boolean;
 }
@@ -72,6 +74,8 @@ export interface DestNode {
   enabled: boolean;
   /** Réservée à un plugin : lui seul la lance et l'arrête. */
   held?: boolean;
+  /** L'aperçu de ce qu'elle envoie ; aucun tant qu'aucune image ne part. */
+  preview?: string | null;
   audioOnly: boolean;
   nmos: boolean;
 }
@@ -128,6 +132,7 @@ export interface Port {
   kinds?: string[];
   busy?: boolean;
   locked?: boolean;
+  monitor?: boolean;
   /** Le port « + » d'un plugin à entrées multiples. */
   add?: boolean;
 }
@@ -141,7 +146,7 @@ export function indexGraph(g: Graph): Ix {
     else if (n.type === 'destination') ix.set(n.id, { id: n.id, emits: false, col: 2, name: n.label, full: n.label, group: `D:${n.kind}`, node: n.id, kind: n.kind, audioOnly: n.audioOnly });
     else {
       const base = { col: 1 as const, group: `P:${n.plugin}`, node: n.id, plugin: n.plugin };
-      for (const i of n.inputs) ix.set(i.port, { ...base, id: i.port, emits: false, name: i.name, full: i.add ? n.label : `${n.label} · ${i.name}`, kinds: i.kinds, busy: i.busy, locked: i.locked, ...(i.add ? { add: true } : {}) });
+      for (const i of n.inputs) ix.set(i.port, { ...base, id: i.port, emits: false, name: i.name, full: i.add ? n.label : `${n.label} · ${i.name}`, kinds: i.kinds, busy: i.busy, locked: i.locked, ...(i.monitor ? { monitor: true } : {}), ...(i.add ? { add: true } : {}) });
       for (const o of n.outputs)
         ix.set(o.port, {
           ...base,
@@ -180,7 +185,8 @@ export function fits(ix: Ix, a: string, b: string, routes?: Routes): boolean {
   if (s.channel && !s.feed) return false;
   const k = (d.kinds ?? []).map((x) => x.trim().toLowerCase());
   if (k.length && !k.includes('audio') && k.includes('video') && (s.kind === 'audio' || s.audio || s.audioOnly)) return false;
-  return !(routes && loops(routes, s.id, d.id));
+  if (!routes || d.monitor) return true;
+  return !loops(Object.fromEntries(Object.entries(routes).filter(([to]) => !ix.get(to)?.monitor)), s.id, d.id);
 }
 
 /** Relier la sortie d'un plugin (`from`) à l'entrée d'un autre (`to`) ferait-il une boucle : l'autre

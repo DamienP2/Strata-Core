@@ -66,7 +66,8 @@ header.rt-colh > .rt-types:first-child { margin-left: calc(-1 * var(--sp-3)); }
 .rt-more { width: 22px !important; height: 22px !important; opacity: 0; }
 .rt-row:hover .rt-more, .rt-plug-h:hover .rt-more, .rt-more:focus-visible, .rt-phone .rt-more { opacity: 1; }
 /* En veille : estompée (son aperçu se charge à la demande). */
-.rt-row.idle > :not(.rt-port):not(.rt-more) { opacity: 0.55; }
+.rt-row.idle > :not(.rt-port):not(.rt-more):not(.core-fl-pill) { opacity: 0.55; }
+.rt-row > .core-fl-pill { display: block; flex: none; max-width: 45%; overflow: hidden; line-height: 20px; text-overflow: ellipsis; }
 .rt-dim { opacity: 0.26; }
 .rt-hit, .rt-row.lit { background: var(--surface-3); }
 .st-dot.rt-idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }

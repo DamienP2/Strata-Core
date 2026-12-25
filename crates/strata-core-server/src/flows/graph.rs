@@ -111,6 +111,8 @@ pub struct DestRun {
     pub pending: Option<String>,
     /// Ce qu'elle envoie (« 1080i50 »).
     pub format: Option<String>,
+    /// L'aperçu de ce qu'elle envoie, que ce soit une source ou la sortie d'un plugin.
+    pub preview: Option<String>,
 }
 
 /// L'état d'une destination. `black` : non reliée, elle envoie du noir. Coupée d'abord (son
@@ -336,7 +338,7 @@ pub fn build(w: &World) -> Value {
             .filter(|(pid, _)| *pid == p.id)
             .map(|(_, i)| {
                 let name = if i.name.trim().is_empty() { &i.id } else { &i.name };
-                json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked })
+                json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked, "monitor": i.monitor })
             })
             .collect();
         // Entrées multiples : le port « + », toujours libre ; y relier une source crée une entrée.
@@ -388,6 +390,7 @@ pub fn build(w: &World) -> Value {
             "id": port, "type": "destination", "dest": d.id, "kind": dest_kind(d), "label": d.name, "state": st, "cause": cause,
             "enabled": d.enabled, "held": !d.plugin.is_empty(), "audioOnly": d.audio_only,
             "nmos": w.nmos.contains(&d.id), "format": run.format.filter(|_| st == St::Active),
+            "preview": run.preview.filter(|_| st == St::Active && !black),
         }));
         let from = from_of_dest(d, &w.dests, &w.sources, &w.plugins);
         let hidden = |x: &str| w.ndi_off && x.starts_with(crate::hardware::ndi_in::KEY);
@@ -511,7 +514,8 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
     }
     let writing = |n: &str| mxl.as_ref().is_some_and(|m| m.is_active(crate::sources::flow_of(n)));
     for d in &dests {
-        let mut run = DestRun { sending: crate::dests::shown(s, d, &streams, &hw, mxl.as_deref()).3, ..DestRun::default() };
+        let (preview, _, _, sending) = crate::dests::shown(s, d, &streams, &hw, mxl.as_deref());
+        let mut run = DestRun { sending, preview: Some(preview).filter(|p| !p.is_empty()), ..DestRun::default() };
         match d.kind {
             "stream" => {
                 if let Some(st) = s.streams.output_status(&d.id) {
@@ -884,6 +888,21 @@ mod tests {
 
     fn find<'a>(v: &'a Value, list: &str, f: impl Fn(&Value) -> bool) -> &'a Value {
         v[list].as_array().unwrap().iter().find(|x| f(x)).unwrap_or_else(|| panic!("not in {list}"))
+    }
+
+    #[test]
+    fn a_destination_shows_what_it_sends_whoever_feeds_it() {
+        let mut w = world();
+        let url = "/api/hardware/flows/pgm/preview.jpg";
+        w.dest_runs.insert("2110:pgm".into(), DestRun { sending: true, live: true, preview: Some(url.into()), ..Default::default() });
+        let of = |w: &World| find(&build(w), "nodes", |n| n["id"] == "d:2110:pgm")["preview"].clone();
+        assert_eq!(of(&w), url);
+        // Du noir d'attente, ou coupée : rien à montrer.
+        w.black.push("2110:pgm".into());
+        assert_eq!(of(&w), Value::Null);
+        w.black.clear();
+        w.dests.iter_mut().find(|d| d.id == "2110:pgm").unwrap().enabled = false;
+        assert_eq!(of(&w), Value::Null);
     }
 
     #[test]

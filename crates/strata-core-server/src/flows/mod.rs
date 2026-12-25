@@ -144,10 +144,13 @@ fn used_in_files(dir: &Path) -> BTreeSet<String> {
 /// (plugin, entrée, source) : ce que les entrées des plugins ont pris, à leur dernière lecture
 /// (`inputs::taken`). La règle s'en sert sans demander aux plugins (jamais d'attente).
 static INPUTS: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+/// Celles qui ne font que mesurer (`Input::monitor`) : (plugin, entrée).
+static MONITORS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 /// Les entrées des plugins viennent d'être lues.
 pub fn note_inputs(v: &[(String, crate::inputs::Input)]) {
     *INPUTS.lock().unwrap_or_else(|e| e.into_inner()) = v.iter().map(|(p, i)| (p.clone(), i.id.clone(), i.source.clone())).collect();
+    *MONITORS.lock().unwrap_or_else(|e| e.into_inner()) = v.iter().filter(|(_, i)| i.monitor).map(|(p, i)| (p.clone(), i.id.clone())).collect();
 }
 
 /// Une entrée vient de changer de source (ici) : vue tout de suite.
@@ -161,6 +164,12 @@ pub fn note_input(plugin: &str, input: &str, source: &str) {
 
 pub(crate) fn inputs_seen() -> Vec<(String, String, String)> {
     INPUTS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Les entrées dont le plugin renvoie quelque chose : sans celles qui ne font que mesurer.
+pub(crate) fn inputs_sent_on() -> Vec<(String, String, String)> {
+    let m = MONITORS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    inputs_seen().into_iter().filter(|(p, i, _)| !m.iter().any(|(a, b)| a == p && b == i)).collect()
 }
 
 // ---------- La règle, sur l'état du serveur ----------
@@ -272,6 +281,15 @@ mod tests {
 
     fn flow(id: &str, dir: Direction, enabled: bool) -> Flow {
         Flow { id: id.into(), name: id.into(), direction: dir, essence: Essence::Video, enabled, red: "239.1.1.1:5004".parse().unwrap(), ..Flow::default() }
+    }
+
+    #[test]
+    fn an_input_that_only_measures_sends_nothing_on() {
+        let i = |id: &str, monitor| crate::inputs::Input { id: id.into(), source: "plugin/gfx/pgm".into(), monitor, ..Default::default() };
+        note_inputs(&[("t-probe".into(), i("return", true)), ("t-mv".into(), i("1", false))]);
+        let of = |l: Vec<(String, String, String)>| l.into_iter().map(|x| x.0).filter(|p| p.starts_with("t-")).collect::<Vec<_>>();
+        assert_eq!((of(inputs_seen()), of(inputs_sent_on())), (vec!["t-probe".to_string(), "t-mv".into()], vec!["t-mv".to_string()]));
+        note_inputs(&[]);
     }
 
     #[test]
