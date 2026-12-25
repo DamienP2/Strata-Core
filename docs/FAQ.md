@@ -325,7 +325,9 @@ Sans libsrt sur la machine, ffmpeg reçoit l'entrée comme avant, sans ces mesur
 
 ## Routage : allumer et couper un flux
 
-Chaque entrée et chaque sortie a son interrupteur, et lui seul décide. Allumé, le flux tourne en permanence, relié ou non ; coupé, rien ne tourne. Relier ou regarder un flux ne touche pas à son interrupteur.
+Chaque entrée et chaque sortie a son interrupteur, et lui seul décide. Allumé, le flux tourne en permanence, relié ou non ; coupé, rien ne tourne. Regarder un flux ne touche pas à son interrupteur.
+
+Dans le Routage, relier une sortie coupée à une source qui a un signal l'allume (sans signal, elle reste coupée) ; la délier la coupe. Remplacer une source par une autre ne coupe pas la sortie. L'interrupteur, dans Sorties, garde toujours la main.
 
 | Allumé, sans source ou non relié | |
 | --- | --- |

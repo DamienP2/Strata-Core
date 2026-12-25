@@ -153,3 +153,44 @@ async fn an_unlinked_input_is_received() {
     let (_, v) = call(&srv.remote, "GET", "/api/sources?all=1", c, None).await;
     assert_eq!(cam(&v)["usedBy"], Value::Null, "watching is not using");
 }
+
+#[tokio::test]
+async fn an_output_unlinked_is_cut_and_the_switch_keeps_the_last_word() {
+    let srv = server();
+    let c = Some(srv.cookie.as_str());
+    let cfg = json!({
+        "flows": [
+            {"id": "cam1", "name": "CAM 1", "direction": "input", "essence": "video", "red": "239.21.23.1:20000", "enabled": true},
+            {"id": "cam2", "name": "CAM 2", "direction": "input", "essence": "video", "red": "239.21.24.1:20000", "enabled": true},
+        ],
+        "ndiOutputs": [{"id": "pgm", "name": "PGM", "enabled": false}],
+    });
+    let (st, v) = call(&srv.remote, "PUT", "/api/hardware", c, Some(cfg)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let on = || async {
+        let (_, v) = call(&srv.remote, "GET", "/api/flows/graph", c, None).await;
+        v["nodes"].as_array().unwrap().iter().find(|x| x["id"] == "d:ndi:pgm").unwrap_or_else(|| panic!("{v}"))["enabled"].as_bool().unwrap()
+    };
+    let link = |b: Value| async {
+        let (st, v) = call(&srv.remote, "POST", "/api/flows/link", c, Some(b)).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        v["previous"].clone()
+    };
+    // Rien n'arrive de cette entrée : la sortie reste coupée, jusqu'à ce qu'on l'allume.
+    link(json!({"to": "d:ndi:pgm", "from": "s:2110in/cam1"})).await;
+    assert!(!on().await, "no signal");
+    let (st, _) = call(&srv.remote, "PUT", "/api/flows/enable", c, Some(json!({"node": "d:ndi:pgm", "enabled": true}))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(on().await);
+    link(json!({"to": "d:ndi:pgm", "from": "s:2110in/cam2"})).await;
+    assert!(on().await, "replaced: still on");
+    // Déliée : coupée. Annuler la remet comme avant.
+    let before = link(json!({"to": "d:ndi:pgm", "from": ""})).await;
+    assert!(!on().await, "unlinked: cut");
+    link(before).await;
+    assert!(on().await, "undone");
+    // Sa source supprimée : déliée, donc coupée.
+    let (st, v) = call(&srv.remote, "POST", "/api/flows/delete", c, Some(json!({"node": "s:2110in/cam2"}))).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(!on().await, "its source deleted");
+}

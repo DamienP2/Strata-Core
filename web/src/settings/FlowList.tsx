@@ -13,6 +13,7 @@ import { remember } from '../remember';
 import { useResource } from '../resource';
 import { PageHero } from './PageHero';
 import { FLOW_ICON } from './FlowHead';
+import { FlowMark } from './FlowMark';
 import { SourceSw } from './FlowBand';
 import { featureOn, useFeatures } from './Features';
 import { PluginIcon } from './hardware/Dest';
@@ -184,12 +185,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                 const can = !!targetOf(n);
                 const fresh = drafts.includes(n);
                 const f = kindOf(n);
-                const TypeIcon = f ? ICON[f] : null;
-                const type = !single && f && TypeIcon && (
-                  <span className="core-fl-type">
-                    <TypeIcon size={14} /> {FILTER_LABEL(f)}
-                  </span>
-                );
+                const type = !single && f && <FlowMark kind={f === 'mires' ? 'mire' : f} />;
                 const pill = <FlowPill s={n.state} cause={n.cause} />;
                 const link =
                   n.type === 'source' ? (

@@ -6,6 +6,7 @@ import { IconButton, openContextMenu, Switch, t, Tabs, tc, type MenuEntry } from
 import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
+import { FlowMark } from '../FlowMark';
 import { chainOf, DST_KINDS, fits, KIND_LABEL, kindsOf, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
@@ -115,7 +116,7 @@ function nodeMenu(v: View, e: React.MouseEvent, node: string, ports: string[], n
 }
 
 /** Un groupe repliable (un type de flux) ; replié, ses liens arrivent sur son en-tête. */
-function Group({ v, gkey, label, n, side, children }: { v: View; gkey: string; label: string; n: number; side: 'src' | 'dst'; children: ReactNode }) {
+function Group({ v, gkey, label, kind, n, side, children }: { v: View; gkey: string; label: string; kind: string; n: number; side: 'src' | 'dst'; children: ReactNode }) {
   const closed = v.closed.has(gkey);
   const agg = closed && !v.phone && <span className="rt-port agg" ref={v.reg(`g:${gkey}`)} />;
   return (
@@ -126,7 +127,7 @@ function Group({ v, gkey, label, n, side, children }: { v: View; gkey: string; l
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
         </button>
         <button type="button" className="rt-glabel" onClick={() => v.toggle(gkey)}>
-          {label}
+          <FlowMark kind={kind} height={14} />
         </button>
         <span className="st-count">{n}</span>
         <span className="rt-grow" />
@@ -188,7 +189,7 @@ export function SrcList({ v }: { v: View }) {
         const rows = v.m.sources.filter((s) => s.kind === k && showSrc(v, s));
         if (!rows.length) return null;
         return (
-          <Group key={k} v={v} gkey={`S:${k}`} label={KIND_LABEL[k] ?? k} n={rows.length} side="src">
+          <Group key={k} v={v} gkey={`S:${k}`} label={KIND_LABEL[k] ?? k} kind={k} n={rows.length} side="src">
             {rows.map((s) => (
               <SrcRow key={s.id} v={v} s={s} />
             ))}
@@ -206,7 +207,7 @@ export function DstList({ v }: { v: View }) {
         const rows = v.m.dests.filter((d) => d.kind === k && showDst(v, d));
         if (!rows.length) return null;
         return (
-          <Group key={k} v={v} gkey={`D:${k}`} label={KIND_LABEL[k]} n={rows.length} side="dst">
+          <Group key={k} v={v} gkey={`D:${k}`} label={KIND_LABEL[k]} kind={k} n={rows.length} side="dst">
             {rows.map((d) => (
               <DstRow key={d.id} v={v} d={d} />
             ))}

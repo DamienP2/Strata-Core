@@ -25,10 +25,11 @@
 //! Un plugin qui ne déclare ni entrées ni sorties et n'écrit aucun flux (Probe, qui lit les sources
 //! directement) n'a rien à relier : il n'est pas dans le graphe, ses lectures non plus.
 //!
-//! Relier est immédiat : la destination (ou l'entrée) change tout de suite. Son interrupteur ne
-//! bouge pas (`/api/flows/enable`) : allumée, elle bascule à la première image de la nouvelle
-//! source ; coupée, rien ne part. `previous` permet de l'annuler (le renvoyer tel quel, son
-//! interrupteur avec : `enabled`). Un plugin à entrées multiples (`[inputs] multiple`) a un port
+//! Relier est immédiat : la destination (ou l'entrée) change tout de suite. Une destination coupée
+//! s'allume quand ce qu'on y relie a un signal (sans signal, elle reste coupée) ; allumée, elle
+//! bascule à la première image de la nouvelle source ; déliée, elle est coupée. Son interrupteur
+//! (`/api/flows/enable`) garde toujours la main. `previous` permet de l'annuler (le renvoyer tel
+//! quel, son interrupteur avec : `enabled`). Un plugin à entrées multiples (`[inputs] multiple`) a un port
 //! de plus, `i:<plugin>/+` : y relier une source lui crée une entrée (`previous.to` la nomme),
 //! couper une de ses entrées la retire. Une destination ou une entrée dont un plugin se sert est refusée
 //! (409) sans `force`.
@@ -602,7 +603,8 @@ struct LinkBody {
     from: String,
     #[serde(default)]
     force: bool,
-    /// L'interrupteur de la destination, une fois reliée (pour annuler : celui d'avant).
+    /// L'interrupteur de la destination, une fois reliée (pour annuler : celui d'avant) ; absent :
+    /// d'après le lien ([`switch_after`]).
     #[serde(default)]
     enabled: Option<bool>,
 }
@@ -657,6 +659,29 @@ struct Done {
     to: String,
     previous: String,
     was_on: Option<bool>,
+}
+
+/// L'interrupteur d'une destination après un lien : déliée, coupée ; reliée, allumée si elle l'était
+/// ou si ce qu'on y relie a un signal.
+fn switch_after(from: &str, was_on: bool, signal: impl FnOnce() -> bool) -> bool {
+    !from.is_empty() && (was_on || signal())
+}
+
+/// Ce que ce port envoie a-t-il un signal ? La sortie d'un plugin : il tourne, et ne dit pas que
+/// rien ne s'y passe.
+fn has_signal(s: &AppState, from: &str) -> bool {
+    if let Some((p, ch)) = from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
+        return crate::dests::alive(s, p) && !crate::dests::flows_known().iter().any(|c| c.idle && c.plugin == p && c.channel == ch);
+    }
+    let Some(key) = key_of(from) else { return false };
+    let sources = crate::sources::recent(s);
+    let Some(src) = sources.iter().find(|x| x.key == key) else { return false };
+    // Une entrée : ce qui arrive vraiment (pas « allumée, sans plus de détail »).
+    if src.way == "in" && crate::manage::run_state(s, src).0 != "ok" {
+        return false;
+    }
+    let rule = crate::flows::decisions(s);
+    crate::sources_api::state_of(s, crate::hardware::mxl_of(s).as_deref(), &rule, src) == St::Active
 }
 
 /// Relie `from` à `to` (vide : coupe), tout de suite.
@@ -715,14 +740,13 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
             }
             crate::dests::set_feed_with(s, id, feed, b.force)?;
         }
-        if let Some(on) = b.enabled {
-            crate::dests::set_enabled(s, id, on)?;
-        }
         // Reprise à son plugin : il est prévenu.
         if let Some(p) = held {
             crate::appconf::notify(s, &p);
         }
         s.revs.bump("outputs");
+        let on = b.enabled.unwrap_or_else(|| switch_after(&b.from, was_on == Some(true), || has_signal(s, &b.from)));
+        crate::dests::set_enabled(s, id, on)?;
     } else if let Some((p, i)) = b.to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
         let key = if b.from.is_empty() { String::new() } else { input_key(&b.from).ok_or_else(|| bad("this port does not send"))? };
         let key = key.as_str();
@@ -794,6 +818,14 @@ async fn put_enable(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(
 mod tests {
     use super::*;
     use crate::flows::rule::Decision;
+
+    #[test]
+    fn linking_a_signal_turns_an_output_on_and_unlinking_cuts_it() {
+        assert!(switch_after("s:pattern/bars", false, || true));
+        assert!(!switch_after("s:2110in/cam", false, || false), "no signal: it stays cut");
+        assert!(switch_after("s:2110in/cam", true, || false), "replaced: it stays on");
+        assert!(!switch_after("", true, || true));
+    }
 
     fn src(key: &str, kind: &'static str, way: &'static str, video: &str) -> Source {
         Source {

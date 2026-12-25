@@ -81,7 +81,12 @@ fn offered(rule: &crate::flows::Decisions, x: &sources::Source) -> bool {
 /// L'état d'une source, comme dans le Routage (`active`, `standby`, `warming`, `fault`, `off`) ; le
 /// flux d'une appli où rien ne s'écrit (pas encore créé, ou un player au noir) est en veille, et
 /// redevient actif dès qu'il reprend.
-fn state_of(s: &crate::state::AppState, mxl: Option<&strata_mxl::Mxl>, rule: &crate::flows::Decisions, src: &sources::Source) -> crate::flows::graph::St {
+pub(crate) fn state_of(
+    s: &crate::state::AppState,
+    mxl: Option<&strata_mxl::Mxl>,
+    rule: &crate::flows::Decisions,
+    src: &sources::Source,
+) -> crate::flows::graph::St {
     let flow = src.video.as_deref().or(src.audio.first().map(String::as_str)).filter(|_| src.way != "in");
     if let Some(flow) = flow {
         if !mxl.is_some_and(|m| sources::written::fresh(m, sources::flow_of(flow), src.video.is_some())) {

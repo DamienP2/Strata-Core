@@ -1249,7 +1249,6 @@
 .core-so-plug .core-src-logo { flex: none; }
 .core-ao-table .core-ao-ch { width: 30%; font-weight: var(--fw-medium); white-space: nowrap; }
 .core-ao-many { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.core-ao-kind { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
 
 /* Flux › 2110 : une adresse saisie à la main, hors de la convention multicast */
 .core-hand { display: inline-grid; place-items: center; margin-left: var(--sp-1); color: var(--text-3); vertical-align: middle; cursor: help; }
@@ -1321,7 +1320,8 @@ tr.core-dirty > td { background: var(--pending-soft); }
 .core-fl-name small { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-fl-state { display: flex; flex-direction: column; min-width: 0; }
 .core-fl-state small { color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
-.core-fl-type { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-2); white-space: nowrap; }
+.core-fmark { display: block; flex: none; color: var(--text); }
+.core-fmark text { font: 800 11.5px Inter, sans-serif; letter-spacing: 0.3px; }
 .core-fl-users { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
 .core-fl-users a { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text-2); text-decoration: none; }
 .core-fl-users a:hover { color: var(--text); text-decoration: underline; }
@@ -1480,3 +1480,4 @@ td.num small.rf-show-m { font-size: var(--fs-xs); color: var(--text-2); font-var
 .core-ndi-name :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-ndi-name b { font-size: var(--fs-md); font-weight: var(--fw-medium); }
 .core-ndi-name small { color: var(--text-3); font-size: var(--fs-xs); }
+.core-ao-kind { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }

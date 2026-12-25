@@ -1,7 +1,8 @@
 //! La règle d'activation, sans rien autour (testable) : **l'interrupteur décide, et lui seul**.
 //!
 //! Chaque entrée et chaque sortie a le sien. Allumée, elle tourne en permanence, reliée ou non ;
-//! coupée, rien ne tourne. Relier, lire ou regarder un flux ne l'allume ni ne le coupe.
+//! coupée, rien ne tourne. Lire ou regarder un flux ne l'allume ni ne le coupe ; relier ou délier une
+//! sortie dans le Routage manœuvre son interrupteur (`graph::switch_after`), jamais celui d'une source.
 //!
 //! | Flux | Allumé | Coupé |
 //! |---|---|---|

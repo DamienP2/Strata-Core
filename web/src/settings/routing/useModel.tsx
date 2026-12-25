@@ -46,12 +46,8 @@ export function useModel() {
     const n = nodes.get(ix.get(p)?.node ?? p);
     return n ? n.state : 'fault';
   };
-  const offDest = (to: string) => {
-    const d = nodes.get(to);
-    return d?.type === 'destination' && !d.enabled;
-  };
-  /** L'état d'un lien : le serveur ; pas encore relu, en préchauffe (coupée : gris). */
-  const linkSt = (to: string): St => (to in pending ? (offDest(to) ? 'off' : 'warming') : (linkBy.get(to)?.state ?? 'active'));
+  /** L'état d'un lien : le serveur ; pas encore relu, en préchauffe. */
+  const linkSt = (to: string): St => (to in pending ? 'warming' : (linkBy.get(to)?.state ?? 'active'));
 
   const refresh = async (keys: string[]) => {
     try {

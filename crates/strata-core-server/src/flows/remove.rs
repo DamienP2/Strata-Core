@@ -130,7 +130,12 @@ fn delete(s: &Shared, who: &Who, node: &str) -> Result<(), Refusal> {
     let changed = erase(s, &item)?;
     // Les destinations qui l'envoyaient (son image ou un de ses sons).
     let sends = |d: &Dest| names.iter().any(|n| d.source == *n || d.source == crate::streams::audio_of(n));
-    crate::dests::cut(s, &sends)?;
+    for id in crate::dests::cut(s, &sends)? {
+        // Déliée, elle est coupée (comme dans le Routage).
+        if let Err(e) = crate::dests::set_enabled(s, &id, false) {
+            tracing::warn!("{id} : toujours allumée : {}", e.1);
+        }
+    }
     if let Some(key) = node.strip_prefix("s:") {
         for (p, i) in crate::inputs::taken(s, who).into_iter().filter(|(_, i)| i.source == key) {
             // Un plugin arrêté ou qui refuse n'empêche pas la suppression.

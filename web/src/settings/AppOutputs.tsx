@@ -4,7 +4,8 @@
 import { Empty, t, Table } from '@strata/ui';
 import { plainName } from '../icons';
 import { useResource } from '../resource';
-import { KIND_LABEL, kindOrder } from './hardware/Dest';
+import { FlowMark } from './FlowMark';
+import { kindOrder } from './hardware/Dest';
 import { DestLink } from './flowLinks';
 import type { AppInfo } from './Library';
 
@@ -72,7 +73,7 @@ export function OutputsTab({ app }: { app: AppInfo }) {
                   <td>
                     <div className="core-ao-many">
                       {mine.map((o) => (
-                        <DestLink key={o.id} dest={o.id} text={o.name} extra={<span className="core-ao-kind">{KIND_LABEL[o.kind]}</span>} />
+                        <DestLink key={o.id} dest={o.id} text={o.name} extra={<FlowMark kind={o.kind === 'stream' ? 'ip' : o.kind} height={13} />} />
                       ))}
                       {!mine.length && <span className="core-gf-none">—</span>}
                     </div>

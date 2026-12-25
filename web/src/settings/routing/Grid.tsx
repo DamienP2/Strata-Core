@@ -8,10 +8,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import { Empty, t } from '@strata/ui';
 import { PluginIcon } from '../hardware/Dest';
+import { FlowMark } from '../FlowMark';
 import { alreadyIn, DST_KINDS, fits, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type PluginNode } from './model';
 import { cls, Dot, showDst, showSrc, type View } from './columns';
 
-type MxGroup = { key: string; label: string; plug?: PluginNode; ports: string[] };
+type MxGroup = { key: string; label: string; kind?: string; plug?: PluginNode; ports: string[] };
 
 export function GridView({ v }: { v: View }) {
   const { m } = v;
@@ -35,11 +36,11 @@ export function GridView({ v }: { v: View }) {
   }, [hov]);
   const heads = useRef<HTMLTableRowElement>(null);
   const colGroups: MxGroup[] = [
-    ...kindsOf(m.sources, SRC_KINDS).map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k] ?? k, ports: m.sources.filter((s) => s.kind === k && showSrc(v, s)).map((s) => s.id) })),
+    ...kindsOf(m.sources, SRC_KINDS).map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k] ?? k, kind: k, ports: m.sources.filter((s) => s.kind === k && showSrc(v, s)).map((s) => s.id) })),
     ...(v.srcType === 'all' ? m.plugins.map((p) => ({ key: `O:${p.plugin}`, label: p.label, plug: p, ports: p.outputs.map((x) => x.port) })) : []),
   ].filter((g) => g.ports.length);
   const rowGroups: MxGroup[] = [
-    ...kindsOf(m.dests, DST_KINDS).map((k) => ({ key: `D:${k}`, label: KIND_LABEL[k] ?? k, ports: m.dests.filter((d) => d.kind === k && showDst(v, d)).map((d) => d.id) })),
+    ...kindsOf(m.dests, DST_KINDS).map((k) => ({ key: `D:${k}`, label: KIND_LABEL[k] ?? k, kind: k, ports: m.dests.filter((d) => d.kind === k && showDst(v, d)).map((d) => d.id) })),
     ...(v.dstType === 'all' ? m.plugins.map((p) => ({ key: `I:${p.plugin}`, label: p.label, plug: p, ports: p.inputs.map((x) => x.port) })) : []),
   ].filter((g) => g.ports.length);
   const cols = colGroups.flatMap((g) => g.ports.map((port, i) => ({ port, group: g, first: i === 0 })));
@@ -55,7 +56,7 @@ export function GridView({ v }: { v: View }) {
   const gLabel = (g: MxGroup) => (
     <>
       {g.plug && <PluginIcon icon={g.plug.icon} size={13} />}
-      <span>{g.label}</span>
+      {g.kind ? <FlowMark kind={g.kind} height={13} /> : <span>{g.label}</span>}
     </>
   );
   const at = (e: React.MouseEvent) => {

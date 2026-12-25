@@ -10,10 +10,11 @@
 //! (`/api/apps/<id>/destinations`). Sinon elle envoie la source choisie dans sa fenêtre (Flux), en
 //! continu.
 //!
-//! Relier, remplacer ou vider ne touche pas à l'interrupteur d'une destination (`PUT
-//! /api/flows/enable`, voir `flows::rule`) : allumée, elle bascule sans coupure, et envoie du noir
-//! sans source ; coupée, elle le reste et rien n'en sort. Réserver une sortie SDI ou ST 2110 à un
-//! plugin l'allume : il ne touche pas à son interrupteur.
+//! L'interrupteur d'une destination (`PUT /api/flows/enable`, voir `flows::rule`) : allumée, elle
+//! bascule sans coupure d'une source à l'autre, et envoie du noir sans source ; coupée, rien n'en
+//! sort. Le Routage l'allume en y reliant un signal et la coupe en la déliant (`flows::graph`), ou
+//! quand ce qu'elle envoyait est supprimé. Réserver une sortie SDI ou ST 2110 à un plugin (hors du
+//! Routage) l'allume : il ne touche pas à son interrupteur.
 //!
 //! Verrou : quand le plugin réservé s'en sert (il tourne et l'a lancée, ou écrit son flux), on ne
 //! change plus ce qui l'alimente sans le confirmer ; on peut toujours la couper (son interrupteur).
@@ -171,15 +172,15 @@ pub fn usable(s: &AppState, streams: &StreamsConfig, hw: &HardwareConfig) -> Vec
     list_of(streams, hw).into_iter().filter(|d| ndi || d.kind != "ndi").collect()
 }
 
-/// Coupe ce qui alimente ces destinations (une source ou une sortie supprimée), même tenues par un
-/// plugin ou cachées ; rend leurs ids.
+/// Vide ce qui alimente ces destinations (une source ou une sortie supprimée), même tenues par un
+/// plugin ou cachées ; rend celles qui n'ont plus rien (pas tenues par un plugin).
 pub fn cut(s: &AppState, which: &dyn Fn(&Dest) -> bool) -> Result<Vec<String>, (StatusCode, String)> {
     let hit: Vec<Dest> = list_of(&StreamsConfig::load(&s.data_dir), &HardwareConfig::load(&s.data_dir)).into_iter().filter(|d| which(d)).collect();
     for d in &hit {
         // Tenue par un plugin, elle le reste : elle n'a plus rien à envoyer.
         write_feed(s, d, if d.plugin.is_empty() { Feed::None } else { Feed::Plugin(d.plugin.clone()) })?;
     }
-    Ok(hit.into_iter().map(|d| d.id).collect())
+    Ok(hit.into_iter().filter(|d| d.plugin.is_empty()).map(|d| d.id).collect())
 }
 
 /// Sans les sorties SDI d'une carte qui n'est plus vue : cachées, gardées dans les réglages.
@@ -224,7 +225,7 @@ pub fn reserved_for(s: &AppState, app: &str) -> Vec<Dest> {
 }
 
 /// Le plugin tourne-t-il ? (Lancé par le Core, ou lancé à part et actif.)
-fn alive(s: &AppState, app: &str) -> bool {
+pub(crate) fn alive(s: &AppState, app: &str) -> bool {
     s.apps.get(app).is_some_and(|a| a.active && (a.manifest.run.is_none() || s.supervisor.running().iter().any(|x| x == app)))
 }
 
