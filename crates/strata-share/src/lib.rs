@@ -314,8 +314,13 @@ impl Writer {
         }
         let slot_bytes = slot_bytes.div_ceil(PAGE) * PAGE;
         let len = data_offset() + slots * slot_bytes;
-        let tmp = path.with_file_name(format!(".{}.{}", path.file_name().map_or("share".into(), |n| n.to_string_lossy()), std::process::id()));
-        let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&tmp)?;
+        // Un fichier à soi : deux créations de la même entrée en même temps ne se vident pas l'une
+        // l'autre (un fichier raccourci sous sa projection arrête le processus : SIGBUS).
+        static TURN: AtomicU64 = AtomicU64::new(0);
+        let turn = TURN.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{}.{}.{turn}", path.file_name().map_or("share".into(), |n| n.to_string_lossy()), std::process::id()));
+        let _ = fs::remove_file(&tmp);
+        let file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp)?;
         set_mode(&file);
         file.set_len(len as u64)?;
         let mut map = Map::open(&file, len)?;
@@ -791,6 +796,21 @@ mod tests {
         assert_eq!((readers[0].app.as_str(), readers[0].frames), ("livecut", 1));
         drop(r);
         assert!(w.readers().is_empty());
+    }
+
+    #[test]
+    fn the_same_entry_created_by_many_at_once() {
+        let p = tmp("race");
+        std::thread::scope(|t| {
+            for _ in 0..8 {
+                t.spawn(|| {
+                    for _ in 0..300 {
+                        let mut w = Writer::create(&p, 2, 4096).unwrap();
+                        w.publish(&info(16, 16), &[1; 512]).unwrap();
+                    }
+                });
+            }
+        });
     }
 
     #[test]

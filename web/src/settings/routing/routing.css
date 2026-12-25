@@ -185,6 +185,3 @@ table.rt-grid { border-collapse: separate; border-spacing: 0; font-size: var(--f
 
 /* Les messages (« Annuler ») au-dessus de la barre du bas. */
 body:has(.rt-foot) .st-toasts { bottom: calc(var(--h-tabs) + var(--sp-3)); }
-
-/* L'interrupteur d'une destination reliée (activée ou non, le lien gardé). */
-.rt-sw { flex: none; display: inline-flex; }

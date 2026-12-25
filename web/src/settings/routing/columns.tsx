@@ -2,7 +2,7 @@
 // destinations), en liens et sur téléphone.
 import type { ReactNode } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, Ellipsis, Lock, Plus, Spline, Unlink } from 'lucide-react';
-import { IconButton, openContextMenu, Switch, t, Tabs, tc, type MenuEntry } from '@strata/ui';
+import { IconButton, openContextMenu, t, Tabs, tc, type MenuEntry } from '@strata/ui';
 import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
@@ -171,11 +171,6 @@ function DstRow({ v, d }: { v: View; d: DestNode }) {
       </div>
       {d.nmos && <span className="rt-note">NMOS</span>}
       <FlowPill s={d.state} cause={d.cause} />
-      {v.m.switchable(port) && (
-        <span className="rt-sw">
-          <Switch checked={d.enabled} title={d.enabled ? t('Turn off') : t('Turn on')} onChange={(on) => void v.m.enable(port, on)} />
-        </span>
-      )}
       <More onClick={(e) => nodeMenu(v, e, port, [port], d.label)} />
     </div>
   );
