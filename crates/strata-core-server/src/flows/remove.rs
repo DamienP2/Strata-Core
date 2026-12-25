@@ -144,9 +144,6 @@ fn delete(s: &Shared, who: &Who, node: &str) -> Result<(), Refusal> {
         s.ondemand.keep_only(|k| k != key);
     }
     if let Some(id) = node.strip_prefix("d:") {
-        if let Err(e) = super::set_dest_pin(&s.data_dir, id, false) {
-            tracing::warn!("{id} : {e}");
-        }
         crate::dests::forget_channel(s, id);
     }
     crate::hardware::reconcile_inputs(s);

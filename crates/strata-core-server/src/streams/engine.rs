@@ -274,9 +274,7 @@ impl Engine {
             None => Vec::new(),
         };
         let wanted_out: Vec<(OutputCfg, Video)> = match &env {
-            // Une destination sans rien à envoyer attend que son plugin la lance (Restream : « Go
-            // live ») : elle ne part pas en noir d'ici là.
-            Some(e) => cfg.outputs.iter().filter(|o| o.enabled && !o.url.is_empty() && !o.source.trim().is_empty()).map(|o| (o.clone(), e.idle)).collect(),
+            Some(e) => cfg.outputs.iter().filter(|o| o.enabled && !o.url.is_empty()).map(|o| (o.clone(), e.idle)).collect(),
             None => Vec::new(),
         };
         // D'abord arrêtées : une entrée changée libère son port d'écoute (RTMP, SRT en écoute), une

@@ -87,46 +87,52 @@ fn used(data_dir: &Path) -> BTreeSet<String> {
             note(key, &mut out);
         }
     }
-    for f in CORE_FILES {
-        read(&data_dir.join(f), &mut out);
-    }
-    // Les réglages des plugins, dans leur dossier de données : leurs entrées, leurs enregistreurs…
-    walk(&data_dir.join("app-data"), MAX_DEPTH, &mut out);
+    each_text(data_dir, &mut |x| note(x, &mut out));
     out
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut BTreeSet<String>) {
+/// Chaque texte (valeurs et noms de champs) des réglages où une source est reliée : ceux du Core,
+/// et ceux des plugins dans leur dossier de données (leurs entrées, leurs enregistreurs…).
+pub fn each_text(data_dir: &Path, f: &mut dyn FnMut(&str)) {
+    for x in CORE_FILES {
+        read(&data_dir.join(x), f);
+    }
+    walk(&data_dir.join("app-data"), MAX_DEPTH, f);
+}
+
+fn walk(dir: &Path, depth: usize, f: &mut dyn FnMut(&str)) {
     let Ok(list) = std::fs::read_dir(dir) else { return };
     for e in list.flatten() {
         let Ok(kind) = e.file_type() else { continue };
         let path = e.path();
         if kind.is_dir() && depth > 0 {
-            walk(&path, depth - 1, out);
+            walk(&path, depth - 1, f);
         } else if kind.is_file() && path.extension().is_some_and(|x| x == "json") {
-            read(&path, out);
+            read(&path, f);
         }
     }
 }
 
-fn read(path: &Path, out: &mut BTreeSet<String>) {
+fn read(path: &Path, f: &mut dyn FnMut(&str)) {
     if std::fs::metadata(path).map_or(true, |m| m.len() > MAX_FILE) {
         return;
     }
     let Ok(text) = std::fs::read(path) else { return };
     if let Ok(v) = serde_json::from_slice::<Value>(&text) {
-        keys(&v, out);
+        texts(&v, f);
     }
 }
 
-/// Toutes les clés `ndi-in/…` d'un document (valeurs et noms de champs).
-fn keys(v: &Value, out: &mut BTreeSet<String>) {
+fn texts(v: &Value, f: &mut dyn FnMut(&str)) {
     match v {
-        Value::String(x) => note(x, out),
-        Value::Array(l) => l.iter().for_each(|x| keys(x, out)),
-        Value::Object(o) => o.iter().for_each(|(k, x)| {
-            note(k, out);
-            keys(x, out);
-        }),
+        Value::String(x) => f(x),
+        Value::Array(l) => l.iter().for_each(|x| texts(x, f)),
+        Value::Object(o) => {
+            for (k, x) in o {
+                f(k);
+                texts(x, f);
+            }
+        }
         _ => {}
     }
 }

@@ -87,7 +87,7 @@ pub fn wanted(cfg: &HardwareConfig, detected: &[decklink::DetectedCard], simulat
         for (i, k) in c.connectors.iter().enumerate() {
             let port = d.ports.get(i).copied().unwrap_or(decklink::Port::Both);
             let can_receive = port != decklink::Port::Out && !d.paired.get(i).copied().unwrap_or(false);
-            if !usable(i) || !(super::sending(c, i, writing) || crate::flows::rule::sdi_black(k.off, can_receive, false)) {
+            if !usable(i) || !(super::sending(c, i, writing) || crate::flows::rule::sdi_black(k.off, can_receive)) {
                 continue;
             }
             let device = d.devices[i];

@@ -475,6 +475,9 @@ pub struct Flow {
     /// Reçu ou envoyé par le Core ; coupé : réglé seulement (aussi par NMOS, `master_enable`).
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// Reçu : coupé ici, à la main (son interrupteur) ; ses adresses sont gardées.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Le flux ST 2110 dont cette essence fait partie (sa vidéo, ses audios, ses ANC) ; vide :
     /// un flux à elle seule (les réglages d'avant les flux groupés).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -664,6 +667,7 @@ impl Default for Flow {
             codec: String::new(),
             bpp: 0.0,
             set_by: String::new(),
+            off: false,
             set_at: 0,
             sender: String::new(),
             feed: String::new(),
@@ -1046,17 +1050,35 @@ impl HardwareConfig {
         cfg
     }
 
-    /// Un récepteur n'a plus d'interrupteur : il reçoit dès qu'il a des adresses (branché à la main
-    /// ou par NMOS) et ne rejoint aucun groupe sans elles. Seul un contrôleur NMOS le débranche en
-    /// gardant ses adresses ; un récepteur coupé à la main d'avant (adresses gardées) est rebranché.
+    /// Un récepteur reçoit dès qu'il a des adresses (branché à la main ou par NMOS), sauf coupé
+    /// (`off`, ou par un contrôleur NMOS), et ne rejoint aucun groupe sans elles.
     pub fn normalize_receivers(&mut self) {
         for f in self.flows.iter_mut().filter(|f| f.direction == Direction::Input) {
-            if f.unset() {
+            if f.unset() || f.off {
                 f.enabled = false;
             } else if !f.enabled && f.set_by != "nmos" {
                 f.enabled = true;
             }
         }
+    }
+
+    /// Allume ou coupe un flux ST 2110, toutes ses essences ; faux : il n'existe pas.
+    pub fn switch_flow(&mut self, group: &str, on: bool) -> bool {
+        let mut found = false;
+        for f in self.flows.iter_mut().filter(|f| f.group_key() == group) {
+            found = true;
+            if f.direction == Direction::Output {
+                f.enabled = on;
+                continue;
+            }
+            f.off = !on;
+            // Rallumé ici après une coupure par NMOS : c'est le Core qui l'a réglé en dernier.
+            if on && !f.enabled && f.set_by == "nmos" {
+                f.set_by.clear();
+            }
+            f.enabled = on && !f.unset();
+        }
+        found
     }
 
     /// Chaque flux envoyé est une vidéo (2110-20 ou -22), deux sons (2110-30) et une ANC (2110-40),
@@ -1553,11 +1575,9 @@ pub fn reconcile_inputs(s: &crate::state::AppState) {
             .collect(),
     );
     s.playouts.reconcile(playout::wanted(&cfg, &detected, simulated, &writing));
-    // La règle d'activation (`flows::rule`) : ce qui tourne, d'après les réglages et les liens du
-    // moment (les réglages ne sont pas réécrits).
+    // La règle d'activation (`flows::rule`) : chaque flux suit son interrupteur.
     tell_missing_roles(&cfg);
-    let rule = crate::flows::applying(s);
-    crate::flows::effective_hw(&mut cfg, &rule, &crate::flows::dest_pins(&s.data_dir), &writing);
+    crate::flows::effective_hw(&mut cfg);
     let mtl = match s.mtl.get() {
         Some(Ok(_)) => Ok(()),
         Some(Err(e)) => Err(e.clone()),
@@ -2225,15 +2245,12 @@ fn flow_jpeg(s: &Shared, id: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     let key = flow_key(&cfg, f);
     // Ce qu'il lit : son flux MXL (reçu, ou écrit par l'appli), ou le flux du serveur envoyé.
     let read = crate::sources::flow_of(cfg.send_flows().get(&f.id).map_or(&format!("2110/{}", f.id), |x| x));
-    // Le Core tient le flux (MTL) : ce flux MXL. Un receiver en veille (règle d'activation) est
-    // reçu le temps qu'on le regarde : réveillé, et MTL ouvert s'il ne l'est pas encore (en DPDK,
-    // le noyau ne voit plus le port : seul MTL peut le recevoir).
+    // Coupé : rien n'est reçu, même regardé.
+    if f.direction == Direction::Input && !f.enabled {
+        return Err("this flow is off".to_string());
+    }
+    // Le Core tient le flux (MTL) : ce flux MXL.
     if let (true, Some(mxl)) = (by_core(s), mxl_of(s)) {
-        if f.direction == Direction::Input {
-            let src = format!("2110in/{}", f.group_key());
-            crate::sources::quota::note_read(crate::sources_api::PREVIEW, &src);
-            crate::flows::wake(s, &src);
-        }
         let key = format!("{key}/mxl/{read}");
         return s.previews.jpeg(&key, || preview::Feed::Mxl { mxl, id: read, reader: None, last: None });
     }
@@ -2470,15 +2487,17 @@ fn note_who_set(cfg: &mut HardwareConfig, before: &HardwareConfig, user: &str) {
                 f.set_by = o.set_by.clone();
                 f.set_at = o.set_at;
                 f.enabled = o.enabled;
+                f.off = o.off;
             }
             _ if f.unset() => {
                 f.set_by.clear();
                 f.set_at = 0;
                 f.sender.clear();
             }
-            // Adresses données ici : branché à la main, donc reçu.
+            // Adresses données ici : branché à la main, donc reçu (sauf coupé).
             _ => {
-                f.enabled = true;
+                f.off = old.is_some_and(|o| o.off);
+                f.enabled = !f.off;
                 f.set_by = user.to_string();
                 f.set_at = crate::logs::now_ms();
                 // Adresses changées à la main (pas d'un SDP importé) : l'émetteur n'est plus connu.
@@ -2617,16 +2636,7 @@ async fn switch(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): 
         let mut cfg = HardwareConfig::load(&s2.data_dir);
         match kind.as_str() {
             "flow" => {
-                // Un récepteur suit sa connexion (NMOS, ou ses adresses) : pas d'interrupteur.
-                if cfg.flows.iter().any(|f| f.group_key() == id && f.direction == Direction::Input) {
-                    return Err(bad("a receiver follows its connection (NMOS or its addresses)"));
-                }
-                let mut found = false;
-                for f in cfg.flows.iter_mut().filter(|f| f.group_key() == id) {
-                    f.enabled = on;
-                    found = true;
-                }
-                if !found {
+                if !cfg.switch_flow(&id, on) {
                     return Err((StatusCode::NOT_FOUND, "no such flow".to_string()));
                 }
             }

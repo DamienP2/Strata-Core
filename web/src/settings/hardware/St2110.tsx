@@ -392,8 +392,9 @@ function groupState(flows: Flow[], states: (FlowIo | null)[], input: boolean, re
   const waiting = input && flows.every(unset);
   const on = flows.some((f) => f.enabled !== false && !(input && unset(f)));
   // Débranché par le contrôleur NMOS : gardé dans les sources, « Non connecté ».
-  const unplugged = input && !on && !waiting && flows.some((f) => f.setBy === 'nmos' && !unset(f));
+  const unplugged = input && !on && !waiting && flows.some((f) => f.setBy === 'nmos' && !f.off && !unset(f));
   const base = { on, waiting, unplugged };
+  if (input && !waiting && !on && flows.some((f) => f.off)) return { ...base, text: t('Cut') };
   if (waiting || unplugged || (input && !on)) return { ...base, tone: 'warn', text: t('Not connected') };
   if (!on) return { ...base, text: t('Cut') };
   const running = states.filter((s) => s?.state === 'running').length;
@@ -730,6 +731,7 @@ function ReceiverWindow({
       tag="2110"
       tone={status.tone}
       state={status.text}
+      sw={waiting ? <></> : undefined}
       media={media}
       info={
         <>

@@ -4,7 +4,7 @@
 // sortie), en lecture : un lien vers le Routage, seul endroit où l'on relie ; son interrupteur. Un clic ouvre la fenêtre
 // du flux : celle de son type, dont la page est montée sans sa liste (flowAsk.ts).
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { AudioLines, AudioWaveform, ChevronDown, Layers, LogIn, LogOut, Pin, PinOff, Plus, Settings2, Trash2, Undo2, Waypoints } from 'lucide-react';
+import { AudioLines, AudioWaveform, ChevronDown, Layers, LogIn, LogOut, Plus, Settings2, Trash2, Waypoints } from 'lucide-react';
 import { ChangeTag, Empty, Switch, Table, TableActions, Tabs, openContextMenu, t, tc, toast } from '@strata/ui';
 import { api } from '../api';
 import { friendly } from '../errors';
@@ -121,20 +121,6 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
   const full = (port: string) => ix.get(port)?.full ?? port;
   const pluginOfPort = (port: string) => g.nodes.find((n): n is PluginNode => n.type === 'plugin' && (n.inputs.some((i) => i.port === port) || n.outputs.some((o) => o.port === port)));
 
-  /** Garder active (une entrée non reliée) ou garder le noir (une sortie sans source). */
-  const pin = async (node: string, on: boolean, name: string) => {
-    try {
-      const r = await api<{ previous: { node: string; keepActive: boolean } }>('PUT', '/api/flows/pin', { node, keepActive: on });
-      await res.reload();
-      if (r.previous.keepActive !== on)
-        toast(name, 'info', {
-          icon: on ? <Pin size={14} /> : <PinOff size={14} />,
-          action: { label: t('Undo it'), icon: <Undo2 size={13} />, run: () => void api('PUT', '/api/flows/pin', r.previous).then(() => res.reload(), (e) => toast(friendly(e), 'error')) },
-        });
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
   const toRouting = (port: string) => {
     useRoutingTarget.setState({ port });
     navigate(routingPath(port));
@@ -234,12 +220,7 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                     </td>
                     <td className="act" onClick={(e) => e.stopPropagation()}>
                       <TableActions>
-                        {fresh ? null : n.type === 'source' ? <SourceSw k={n.key} /> : <DestSw d={n} reload={res.reload} />}
-                        {!fresh && (n.type === 'source' || n.pinnable) && (
-                          <button type="button" className={`st-icon-btn ghost${n.keepActive ? ' on' : ''}`} aria-pressed={n.keepActive} aria-label={t('Keep active')} title={n.keepActive ? t('Do not keep active') : t('Keep active')} onClick={() => void pin(n.id, !n.keepActive, n.label)}>
-                            <Pin size={15} />
-                          </button>
-                        )}
+                        {fresh || n.cause === 'sans adresse' ? null : n.type === 'source' ? <SourceSw k={n.key} /> : <DestSw d={n} reload={res.reload} />}
                         {!fresh && (
                           <button type="button" className="st-icon-btn ghost" aria-label={t('Routing')} title={t('Routing')} onClick={() => toRouting(n.id)}>
                             <Waypoints size={15} />
@@ -282,8 +263,8 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
 function draftNodes(drafts: ReturnType<typeof draftsOf>): (SourceNode | DestNode)[] {
   return drafts.map((d) => {
     const id = d.node.slice(2);
-    const same = { id: d.node, kind: d.kind, label: d.label, state: 'off' as const, cause: t('Not saved'), keepActive: false, nmos: false, audioOnly: d.audioOnly };
-    return d.node.startsWith('s:') ? { ...same, type: 'source', key: id, name: d.label, always: false, feed: null } : { ...same, type: 'destination', dest: id, enabled: false, pinnable: false };
+    const same = { id: d.node, kind: d.kind, label: d.label, state: 'off' as const, cause: t('Not saved'), nmos: false, audioOnly: d.audioOnly };
+    return d.node.startsWith('s:') ? { ...same, type: 'source', key: id, name: d.label, feed: null } : { ...same, type: 'destination', dest: id, enabled: false };
   });
 }
 

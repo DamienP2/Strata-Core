@@ -6,8 +6,6 @@
 //!                      → {"ok": true, "previous": {"to": "<port>", "from": "<port>" | "", "enabled": bool | null}}
 //! PUT  /api/flows/enable {"node": "d:<id>", "enabled": true}
 //!                      → {"ok": true, "previous": {"node": "d:<id>", "enabled": false}}
-//! PUT  /api/flows/pin    {"node": "s:<clé>" | "d:<id>", "keepActive": true}
-//!                      → {"ok": true, "previous": {"node": "…", "keepActive": false}}
 //! ```
 //!
 //! Les ports : `s:<clé de source>` (une source du serveur), `d:<id de destination>`,
@@ -18,18 +16,17 @@
 //! écrit, voir `sources::plugin_outputs`) ; jamais au plugin lui-même ni en boucle
 //! (`inputs::loops`).
 //!
-//! L'état d'un nœud et d'un lien : `active`, `standby` (en veille, ou une sortie SDI qui envoie du
-//! noir, ou une destination allumée non reliée), `warming` (elle démarre, ou la sortie garde son
-//! ancienne source jusqu'à la première image de la nouvelle), `fault`, `off` (coupée) ; avec
-//! `cause`, une cause courte.
+//! L'état d'un nœud et d'un lien : `active` (une destination non reliée : du noir), `standby` (la
+//! destination attend son plugin, ou est un connecteur SDI à l'écoute), `warming` (elle démarre, ou
+//! la sortie garde son ancienne source jusqu'à la première image de la nouvelle), `fault`, `off`
+//! (coupée) ; avec `cause`, une cause courte.
 //!
 //! Un plugin qui ne déclare ni entrées ni sorties et n'écrit aucun flux (Probe, qui lit les sources
 //! directement) n'a rien à relier : il n'est pas dans le graphe, ses lectures non plus.
 //!
-//! Relier est immédiat : la destination (ou l'entrée) change tout de suite et la source en veille
-//! démarre. Une destination libre reliée reste désactivée (rien ne part) jusqu'à ce qu'on l'active
-//! (`/api/flows/enable`) ; une destination active dont on remplace la source le reste, et bascule
-//! à la première image de la nouvelle. `previous` permet de l'annuler (le renvoyer tel quel, son
+//! Relier est immédiat : la destination (ou l'entrée) change tout de suite. Son interrupteur ne
+//! bouge pas (`/api/flows/enable`) : allumée, elle bascule à la première image de la nouvelle
+//! source ; coupée, rien ne part. `previous` permet de l'annuler (le renvoyer tel quel, son
 //! interrupteur avec : `enabled`). Un plugin à entrées multiples (`[inputs] multiple`) a un port
 //! de plus, `i:<plugin>/+` : y relier une source lui crée une entrée (`previous.to` la nomme),
 //! couper une de ses entrées la retire. Une destination ou une entrée dont un plugin se sert est refusée
@@ -55,7 +52,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/flows/graph", routing::get(get_graph))
         .route("/api/flows/link", routing::post(post_link))
         .route("/api/flows/enable", routing::put(put_enable))
-        .route("/api/flows/pin", routing::put(put_pin))
         .route("/api/flows/delete", routing::post(super::remove::post_delete))
 }
 
@@ -70,15 +66,9 @@ pub enum St {
     Off,
 }
 
-/// Épinglée (voir `rule` et `flows::pin_of`), sauf coupée ou écrite par un plugin.
-pub fn keep_active(rule: &super::Decisions, src: &Source) -> bool {
-    rule.pinned(&src.key) && !matches!(rule.get(&src.key), Some(Decision::Off(_)) | Some(Decision::Active(Why::Outside)))
-}
-
-/// Une source qui ne peut pas être mise en veille (une entrée SDI, une entrée en écoute) : allumée,
-/// elle tourne ; coupée, elle ne tourne pas.
-fn always(d: Option<&Decision>) -> bool {
-    matches!(d, Some(Decision::Active(Why::Sdi | Why::Listens)) | Some(Decision::Off("coupée")))
+/// Son interrupteur : allumée ou coupée ; None : elle n'en a pas (écrite par un plugin).
+fn switch_of(src: &Source) -> Option<bool> {
+    (src.way == "in").then_some(src.enabled)
 }
 
 /// L'état d'une source : la règle, puis ce qu'en dit sa réception (`run` : `ok`, `on`, `waiting`,
@@ -87,7 +77,6 @@ pub fn source_state(d: Option<&Decision>, run: &str) -> (St, String) {
     match d {
         None | Some(Decision::Active(Why::Outside)) => (St::Active, String::new()),
         Some(Decision::Off(c)) => (St::Off, c.to_string()),
-        Some(Decision::Standby) => (St::Standby, "non reliée".into()),
         Some(Decision::Active(why)) => match run {
             "ok" | "on" => (St::Active, why.cause()),
             "error" => (St::Fault, "erreur".into()),
@@ -121,9 +110,9 @@ pub struct DestRun {
     pub pending: Option<String>,
 }
 
-/// L'état d'une destination. `black` : non reliée, elle envoie du noir (une sortie SDI, une
-/// épinglée). Coupée d'abord (son interrupteur), puis en défaut ; allumée sans rien à envoyer : en
-/// veille.
+/// L'état d'une destination. `black` : non reliée, elle envoie du noir. Coupée d'abord (son
+/// interrupteur), puis en défaut ; en veille : elle attend son plugin, ou (un connecteur SDI qui
+/// reçoit aussi) elle écoute.
 pub fn dest_state(d: &Dest, black: bool, run: &DestRun) -> (St, String) {
     if !d.enabled {
         return (St::Off, "coupée".into());
@@ -135,7 +124,11 @@ pub fn dest_state(d: &Dest, black: bool, run: &DestRun) -> (St, String) {
         return (St::Standby, "attend le plugin".into());
     }
     if d.plugin.is_empty() && d.source.is_empty() && (black || !run.live) {
-        return (St::Standby, if black { "noir" } else { "non reliée" }.into());
+        return match (black, run.sending) {
+            (true, true) => (St::Active, "noir".into()),
+            (true, false) => (St::Warming, "démarre".into()),
+            _ => (St::Standby, "non reliée".into()),
+        };
     }
     if run.pending.is_some() {
         return (St::Warming, "préchauffe".into());
@@ -188,7 +181,7 @@ fn dest_kind(d: &Dest) -> &'static str {
 
 /// Ce qu'une destination envoie pour envoyer cette source (aucun : elle ne va pas vers une
 /// destination). Une source NDI ou AES67 y va comme les autres : le Core la reçoit dès qu'elle
-/// est reliée et l'écrit en MXL, la destination la lit (`flows::touch`, la règle).
+/// est reliée et l'écrit en MXL, la destination la lit.
 fn feed_of(src: &Source) -> Option<String> {
     match src.way {
         "app" => src.video.clone(),
@@ -285,7 +278,6 @@ pub struct World {
     pub dest_runs: HashMap<String, DestRun>,
     /// Les destinations non reliées qui envoient du noir.
     pub black: Vec<String>,
-    pub pins: std::collections::BTreeSet<String>,
     /// Les destinations allumées par NMOS, et les sources branchées par lui.
     pub nmos: Vec<String>,
     pub plugins: Vec<PluginInfo>,
@@ -323,7 +315,7 @@ pub fn build(w: &World) -> Value {
         }
         nodes.push(json!({
             "id": port, "type": "source", "key": src.key, "kind": source_kind(src), "label": src.label, "name": src.name,
-            "logo": src.logo, "state": st, "cause": cause, "keepActive": keep_active(&w.rule, src), "always": always(d),
+            "logo": src.logo, "state": st, "cause": cause, "enabled": switch_of(src),
             "nmos": w.nmos.contains(&src.key), "preview": w.previews.get(&src.key), "feed": feed_of(src), "audioOnly": src.video.is_none(),
         }));
     }
@@ -388,7 +380,7 @@ pub fn build(w: &World) -> Value {
         let port = format!("d:{}", d.id);
         nodes.push(json!({
             "id": port, "type": "destination", "dest": d.id, "kind": dest_kind(d), "label": d.name, "state": st, "cause": cause,
-            "enabled": d.enabled, "held": !d.plugin.is_empty(), "audioOnly": d.audio_only, "keepActive": w.pins.contains(&d.id), "pinnable": super::pinnable(d),
+            "enabled": d.enabled, "held": !d.plugin.is_empty(), "audioOnly": d.audio_only,
             "nmos": w.nmos.contains(&d.id),
         }));
         let from = from_of_dest(d, &w.dests, &w.sources, &w.plugins);
@@ -478,12 +470,10 @@ fn plugins_of(s: &AppState, services: &HashMap<String, crate::apps::Service>) ->
 }
 
 /// L'aperçu d'une source dans le graphe : reçue avec une image, celui de la page de son type (le
-/// regarder ne la fait pas recevoir) ; en veille, celui des sources, qui la réveille le temps qu'on
-/// la regarde (à la demande, il passe par MXL) ; sinon aucun (rien à montrer : pas de requête vaine).
-fn preview_for(src: &Source, d: Option<&Decision>, run: &str, mxl: bool, enc: &dyn Fn(&str) -> String) -> Option<String> {
+/// regarder ne la fait pas recevoir) ; sinon aucun (rien à montrer : pas de requête vaine).
+fn preview_for(src: &Source, d: Option<&Decision>, run: &str) -> Option<String> {
     src.video.as_ref()?;
     match d {
-        Some(Decision::Standby) => mxl.then(|| format!("/api/sources/preview.jpg?source={}", enc(&src.key))),
         Some(Decision::Off(_)) => None,
         _ if run == "ok" => Some(crate::manage::preview_of(src)).filter(|p| !p.is_empty()),
         _ => None,
@@ -498,24 +488,15 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
     let inputs = crate::inputs::taken(s, who);
     let rule = super::decide_all(s, &sources, &dests, &hw, &streams);
     let mxl = crate::hardware::mxl_of(s);
-    let enc = |x: &str| {
-        x.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()
-    };
     let mtl_problem = (s.st2110.wanted() && !s.st2110.active()).then(|| s.st2110.problem()).flatten();
-    let mut w = World {
-        pins: super::dest_pins(&s.data_dir),
-        plugins: plugins_of(s, services),
-        mtl_problem: mtl_problem.clone(),
-        ndi_off: !s.features.on(crate::features::NDI),
-        ..World::default()
-    };
+    let mut w = World { plugins: plugins_of(s, services), mtl_problem: mtl_problem.clone(), ndi_off: !s.features.on(crate::features::NDI), ..World::default() };
     for src in &sources {
         let run = crate::manage::run_state(s, src).0;
         w.runs.insert(src.key.clone(), run);
-        if let Some(p) = preview_for(src, rule.get(&src.key), run, mxl.is_some(), &enc) {
+        if let Some(p) = preview_for(src, rule.get(&src.key), run) {
             w.previews.insert(src.key.clone(), p);
         }
-        if src.key.starts_with("2110in/") && matches!(rule.get(&src.key), Some(Decision::Active(Why::Nmos)) | Some(Decision::Off("débranchée par NMOS"))) {
+        if src.key.starts_with("2110in/") && matches!(rule.get(&src.key), Some(Decision::Active(Why::Nmos)) | Some(Decision::Off(super::rule::NMOS_CUT))) {
             w.nmos.push(src.key.clone());
         }
     }
@@ -531,6 +512,7 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
             }
             "ndi" => {
                 if let Some(st) = s.ndi_outputs.status_of(d.id.trim_start_matches("ndi:")) {
+                    run.sending = st.state != crate::hardware::ndi_out::State::Error;
                     run.live = st.state == crate::hardware::ndi_out::State::Live;
                     run.error = st.error.filter(|_| st.state == crate::hardware::ndi_out::State::Error);
                     run.pending = st.pending;
@@ -547,7 +529,7 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
             }
             _ => {
                 // MTL ne s'ouvre pas : un sender qui devrait envoyer est en défaut, avec sa cause.
-                if let Some(p) = mtl_problem.as_deref().filter(|_| d.enabled && run.sending) {
+                if let Some(p) = mtl_problem.as_deref().filter(|_| d.enabled && (run.sending || d.plugin.is_empty())) {
                     run.error = Some(crate::hardware::st2110io::problem_cause(p));
                 }
                 if let Some(st) = s.st2110.status_of(d.own.trim_start_matches("2110/")) {
@@ -562,9 +544,9 @@ fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Servic
                 }
             }
         }
-        // Non reliée : une sortie SDI tenue (du noir), une épinglée.
+        // Non reliée et allumée, elle envoie du noir ; une sortie SDI, si le Core la tient.
         let unlinked = d.plugin.is_empty() && d.source.is_empty() && !writing(&d.own);
-        if unlinked && (w.pins.contains(&d.id) || (d.kind == "sdi" && run.sending)) {
+        if unlinked && d.enabled && (d.kind != "sdi" || run.sending) {
             w.black.push(d.id.clone());
         }
         w.dest_runs.insert(d.id.clone(), run);
@@ -676,7 +658,6 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
         let held = crate::dests::plugin_of(s, id).filter(|p| s.apps.get(p).is_some());
         let all = crate::dests::all(s);
         let d = all.iter().find(|d| d.id == id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
-        let mut woken = None;
         let feed = if let Some((p, ch)) = b.from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
             // Donnée au canal d'un plugin (avec ses autres sorties) ; une destination qu'il
             // n'alimente pas lui-même (ou un canal à une seule sortie) reçoit le flux du canal.
@@ -709,7 +690,6 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
             if !fits_dest(&src, d) {
                 return Err(bad(format!("{} has no picture", src.label)));
             }
-            woken = Some(src);
             Some(Feed::Source(feed))
         };
         if let Some(feed) = feed {
@@ -720,11 +700,6 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
         }
         if let Some(on) = b.enabled {
             crate::dests::set_enabled(s, id, on)?;
-        }
-        // Une source NDI ou AES67 en veille démarre tout de suite (la destination garde ce
-        // qu'elle envoyait jusqu'à sa première image : la préchauffe).
-        if let Some(src) = woken.filter(|x| crate::sources::discovered(&x.key)) {
-            super::touch(s, &src);
         }
         // Reprise à son plugin : il est prévenu.
         if let Some(p) = held {
@@ -796,54 +771,6 @@ async fn put_enable(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(
     crate::nmos::apply(&s).await;
     tracing::info!("routage : {} {} (par {})", b.node, if on { "activée" } else { "désactivée" }, me.username);
     Ok(Json(json!({ "ok": true, "previous": { "node": b.node, "enabled": was } })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PinBody {
-    node: String,
-    keep_active: bool,
-}
-
-/// Épingle une source (son interrupteur) ou une destination (garder le noir) ; rend l'état d'avant.
-fn pin(s: &Shared, b: &PinBody, user: &str) -> Result<bool, (StatusCode, String)> {
-    if let Some(key) = b.node.strip_prefix("s:") {
-        let src = crate::sources::recent(s).iter().find(|x| x.key == key).cloned().ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
-        let meta = crate::sources::meta::shared(&s.data_dir);
-        let was = super::pin_of(&src, meta.get(key));
-        if was == b.keep_active {
-            return Ok(was);
-        }
-        if key.starts_with("2110in/") {
-            // Un receiver n'a pas d'interrupteur : son épingle est à part.
-            crate::sources::meta::update(&s.data_dir, key, |m| m.keep_active = b.keep_active).map_err(bad)?;
-            crate::hardware::reconcile_inputs(s);
-        } else {
-            crate::sources_api::set_switch(s, key, b.keep_active, true, user)?;
-        }
-        return Ok(was);
-    }
-    if let Some(id) = b.node.strip_prefix("d:") {
-        let d = crate::dests::find(s, id).ok_or((StatusCode::NOT_FOUND, "no such destination".to_string()))?;
-        if !super::pinnable(&d) {
-            return Err(bad("only an ST 2110 sender or an NDI destination keeps sending black"));
-        }
-        let was = super::set_dest_pin(&s.data_dir, id, b.keep_active).map_err(bad)?;
-        crate::hardware::reconcile_inputs(s);
-        return Ok(was);
-    }
-    Err(bad("a source or a destination"))
-}
-
-async fn put_pin(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<PinBody>) -> ApiResult<Json<Value>> {
-    require(me.admin)?;
-    let s2 = s.clone();
-    let user = me.username.clone();
-    let node = b.node.clone();
-    let on = b.keep_active;
-    let was = blocking(move || pin(&s2, &b, &user)).await??;
-    tracing::info!("routage : {node} {} (par {})", if on { "épinglé" } else { "désépinglé" }, me.username);
-    Ok(Json(json!({ "ok": true, "previous": { "node": node, "keepActive": was } })))
 }
 
 #[cfg(test)]
@@ -955,8 +882,8 @@ mod tests {
         let cam = find(&g, "nodes", |n| n["id"] == "s:2110in/cam1");
         assert_eq!((cam["state"].as_str(), cam["cause"].as_str()), (Some("fault"), Some("adresse du port média manquante (DPDK)")));
         // Pas en veille ni « démarre » : la cause, telle quelle, sans MTL voulu.
-        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "nomtl").0, St::Fault);
-        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "on").0, St::Active);
+        assert_eq!(source_state(Some(&Decision::Active(Why::On)), "nomtl").0, St::Fault);
+        assert_eq!(source_state(Some(&Decision::Active(Why::On)), "on").0, St::Active);
         // Une destination en défaut : sa cause courte.
         let err =
             DestRun { sending: true, error: Some(crate::hardware::st2110io::problem_cause("enp1s0f0np0: its PCI address is unknown")), ..Default::default() };
@@ -1105,7 +1032,7 @@ mod tests {
         assert_eq!(mv["outputs"][0]["name"], "Mosaïque");
         let gfx = node("p:graphics");
         assert_eq!((gfx["inputs"][0]["port"].as_str(), gfx["outputs"][0]["port"].as_str()), (Some("i:graphics/cam"), Some("o:graphics/ch:pgm")));
-        assert_eq!((node("d:sdi:c0/1")["state"].as_str(), node("d:sdi:c0/1")["cause"].as_str()), (Some("standby"), Some("noir")));
+        assert_eq!((node("d:sdi:c0/1")["state"].as_str(), node("d:sdi:c0/1")["cause"].as_str()), (Some("active"), Some("noir")));
         assert_eq!((node("d:fb")["state"].as_str(), node("d:fb")["kind"].as_str()), (Some("standby"), Some("ip")));
         assert_eq!(node("d:ndi:mv")["state"], "warming");
     }
@@ -1143,10 +1070,6 @@ mod tests {
         let snd = Dest { audio_only: true, ..dest("2110:snd", "2110", "", "", "") };
         assert!(fits_dest(&aes67(), &snd) && !fits_dest(&aes67(), &dest("sdi:c0/2", "sdi", "", "", "")));
         assert!(fits_dest(&cam, &dest("ndi:x", "ndi", "", "", "")) && fits_dest(&cam, &snd));
-        // La règle : reliée à une destination, une source NDI est active ; sinon en veille.
-        let uses = super::super::rule::Uses { linked: [cam.key.clone()].into(), ..Default::default() };
-        assert_eq!(super::super::rule::decide(super::super::rule::Kind::Network, false, &cam.key, &uses), Decision::Active(Why::Linked));
-        assert_eq!(super::super::rule::decide(super::super::rule::Kind::Network, false, "ndi-in/OTHER", &uses), Decision::Standby);
         assert_eq!(super::super::source_of("ndi-in/STUDIO (CAM 2)", &w.sources).map(|x| x.key.as_str()), Some("ndi-in/STUDIO (CAM 2)"));
     }
 
@@ -1174,35 +1097,23 @@ mod tests {
 
     #[test]
     fn previews_only_when_there_is_something_to_show() {
-        let enc = |x: &str| x.replace('/', "%2F");
         let mut cam = src("sdi/c0/1", "sdi", "in", "sdi/c0/1");
         cam.enabled = true;
         let active = Decision::Active(Why::Sdi);
-        assert_eq!(
-            preview_for(&cam, Some(&active), "ok", false, &enc).as_deref(),
-            Some("/api/hardware/inputs/c0/1/preview.jpg"),
-            "received: its page's preview"
-        );
-        assert_eq!(preview_for(&cam, Some(&active), "nosignal", true, &enc), None, "no picture yet");
+        assert_eq!(preview_for(&cam, Some(&active), "ok").as_deref(), Some("/api/hardware/inputs/c0/1/preview.jpg"), "received: its page's preview");
+        assert_eq!(preview_for(&cam, Some(&active), "nosignal"), None, "no picture yet");
         let bars = src("pattern/bars", "pattern", "in", "pattern/bars");
-        assert_eq!(
-            preview_for(&bars, Some(&Decision::Standby), "off", true, &enc).as_deref(),
-            Some("/api/sources/preview.jpg?source=pattern%2Fbars"),
-            "in standby: on demand"
-        );
-        assert_eq!(preview_for(&bars, Some(&Decision::Standby), "off", false, &enc), None, "on demand needs MXL");
-        assert_eq!(preview_for(&bars, Some(&Decision::Off("coupée")), "off", true, &enc), None);
+        assert_eq!(preview_for(&bars, Some(&Decision::Off("coupée")), "off"), None);
         let mut sound = src("aes67/a", "audio", "in", "");
         sound.video = None;
-        assert_eq!(preview_for(&sound, Some(&active), "ok", true, &enc), None, "no picture");
+        assert_eq!(preview_for(&sound, Some(&active), "ok"), None, "no picture");
     }
 
     #[test]
     fn states() {
-        assert_eq!(source_state(Some(&Decision::Standby), "on"), (St::Standby, "non reliée".into()));
         assert_eq!(source_state(Some(&Decision::Off("coupée")), "ok").0, St::Off);
-        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "error").0, St::Fault);
-        assert_eq!(source_state(Some(&Decision::Active(Why::Pinned)), "ok"), (St::Active, "épinglée".into()));
+        assert_eq!(source_state(Some(&Decision::Active(Why::On)), "error").0, St::Fault);
+        assert_eq!(source_state(Some(&Decision::Active(Why::On)), "ok"), (St::Active, String::new()));
         let mut d = dest("x", "ndi", "", "", "pattern/bars");
         d.enabled = false;
         assert_eq!(dest_state(&d, false, &DestRun::default()), (St::Off, "coupée".into()));
@@ -1210,8 +1121,9 @@ mod tests {
         let err = DestRun { error: Some("cannot open the card: busy".into()), ..Default::default() };
         assert_eq!(dest_state(&d, false, &err), (St::Fault, "cannot open the card".into()));
         assert_eq!(dest_state(&dest("p", "ndi", "air", "", ""), false, &DestRun::default()).1, "attend le plugin");
-        // Allumée, rien à envoyer : en veille, jamais « arrêtée ».
-        assert_eq!(dest_state(&dest("fb", "stream", "", "", ""), false, &DestRun::default()), (St::Standby, "non reliée".into()));
+        // Allumée sans source : du noir, dès qu'elle est partie.
+        assert_eq!(dest_state(&dest("fb", "stream", "", "", ""), true, &DestRun::default()), (St::Warming, "démarre".into()));
+        assert_eq!(dest_state(&dest("fb", "stream", "", "", ""), true, &DestRun { sending: true, ..Default::default() }), (St::Active, "noir".into()));
         assert_eq!(link_state(St::Off, St::Active), St::Off);
         assert_eq!(link_state(St::Active, St::Standby), St::Warming);
         assert_eq!(link_state(St::Active, St::Fault), St::Fault);
@@ -1229,16 +1141,16 @@ mod tests {
         };
         let sending = DestRun { sending: true, ..Default::default() };
         let coupee = (St::Off, "coupée".to_string());
-        // 2110 tenue par un plugin, épinglée (du noir) ; NDI tenue par un plugin ; SDI qui ne fait que
+        // 2110 tenue par un plugin (du noir) ; NDI tenue par un plugin ; SDI qui ne fait que
         // sortir (du noir) ; IP reliée.
         assert_eq!(off(dest("2110:pgm", "2110", "air", "pgm", ""), true, sending.clone()), coupee);
         assert_eq!(off(dest("ndi:prog", "ndi", "air", "pgm", ""), false, DestRun::default()), coupee);
         assert_eq!(off(dest("sdi:c0/4", "sdi", "", "", ""), true, sending.clone()), coupee);
         assert_eq!(off(dest("yt", "stream", "", "", "pattern/bars"), false, sending.clone()), coupee);
         // Allumées : chacune son état vrai.
-        assert_eq!(dest_state(&dest("sdi:c0/4", "sdi", "", "", ""), true, &sending), (St::Standby, "noir".into()));
+        assert_eq!(dest_state(&dest("sdi:c0/4", "sdi", "", "", ""), true, &sending), (St::Active, "noir".into()));
         assert_eq!(dest_state(&dest("sdi:c0/7", "sdi", "", "", ""), false, &DestRun::default()), (St::Standby, "non reliée".into()));
-        assert_eq!(dest_state(&dest("2110:pgm", "2110", "", "", ""), true, &sending), (St::Standby, "noir".into()));
+        assert_eq!(dest_state(&dest("2110:pgm", "2110", "", "", ""), true, &sending), (St::Active, "noir".into()));
         assert_eq!(dest_state(&dest("ndi:prog", "ndi", "air", "pgm", ""), false, &DestRun::default()), (St::Standby, "attend le plugin".into()));
         // Le noir qui ne part pas : en défaut, avec sa cause.
         let broken = DestRun { sending: true, error: Some("cannot open the card: busy".into()), ..Default::default() };

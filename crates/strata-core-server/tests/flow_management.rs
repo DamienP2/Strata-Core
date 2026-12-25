@@ -127,7 +127,7 @@ async fn the_flows_of_a_card_no_longer_seen_are_hidden_and_kept() {
 }
 
 #[tokio::test]
-async fn a_thumbnail_wakes_an_unlinked_input() {
+async fn an_unlinked_input_is_received() {
     let srv = server();
     let c = Some(srv.cookie.as_str());
     let (st, _) = call(&srv.remote, "GET", "/api/sources/thumb.jpg?source=2110in%2Fcam1", None, None).await;
@@ -140,22 +140,17 @@ async fn a_thumbnail_wakes_an_unlinked_input() {
     });
     let (st, v) = call(&srv.remote, "PUT", "/api/hardware", c, Some(cfg)).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    let standby = |v: &Value| v["sources"].as_array().unwrap().iter().find(|x| x["key"] == "2110in/cam1").cloned().unwrap_or_else(|| panic!("{v}"));
+    // Allumée, non reliée : reçue ; la regarder ne change rien.
+    let cam = |v: &Value| v["sources"].as_array().unwrap().iter().find(|x| x["key"] == "2110in/cam1").cloned().unwrap_or_else(|| panic!("{v}"));
     let (_, v) = call(&srv.remote, "GET", "/api/sources?all=1", c, None).await;
-    assert_eq!(standby(&v)["standby"], json!(true), "not linked: in standby");
-
-    let read =
-        |v: &Value| v["sources"].as_array().unwrap().iter().find(|x| x["key"] == "2110in/cam1").map(|x| (x["standby"].clone(), x["usedBy"].clone())).unwrap();
-    // Ce qui n'existe pas ne réveille rien.
+    assert_eq!(cam(&v)["enabled"], json!(true));
+    assert_ne!(cam(&v)["state"], json!("off"));
     for q in ["source=nothing", "dest=nothing"] {
         let (st, _) = call(&srv.remote, "GET", &format!("/api/sources/thumb.jpg?{q}"), c, None).await;
         assert_eq!(st, StatusCode::NOT_FOUND, "{q}");
     }
-    let (_, v) = call(&srv.remote, "GET", "/api/sources?all=1", c, None).await;
-    assert_eq!(read(&v), (json!(true), Value::Null), "still in standby");
-    // Regardée : pas encore d'image, mais elle est reçue, reliée ou non.
     let (st, _) = call(&srv.remote, "GET", "/api/sources/thumb.jpg?source=2110in%2Fcam1", c, None).await;
-    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert_eq!(st, StatusCode::NO_CONTENT, "no picture yet");
     let (_, v) = call(&srv.remote, "GET", "/api/sources?all=1", c, None).await;
-    assert_eq!(read(&v), (json!(false), json!(["aperçu"])), "received while watched");
+    assert_eq!(cam(&v)["usedBy"], Value::Null, "watching is not using");
 }

@@ -180,9 +180,14 @@ async fn receivers_follow_their_connection() {
     assert_eq!(video_of(&hw, "cam1")["enabled"], true);
     assert_eq!(video_of(&hw, "cam2")["enabled"], false);
     assert_eq!(video_of(&hw, "cam3")["enabled"], false);
-    // Pas d'interrupteur pour un récepteur.
-    let (st, _) = call(&srv.remote, "PUT", "/api/hardware/switch", Some(&srv.cookie), Some(json!({"kind": "flow", "id": "cam1", "on": false}))).await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
+    // Son interrupteur : coupé, il garde ses adresses ; rallumé, il reçoit.
+    for on in [false, true] {
+        let (st, v) = call(&srv.remote, "PUT", "/api/hardware/switch", Some(&srv.cookie), Some(json!({"kind": "flow", "id": "cam1", "on": on}))).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        let (_, hw) = call(&srv.remote, "GET", "/api/hardware", Some(&srv.cookie), None).await;
+        assert_eq!(video_of(&hw, "cam1")["enabled"], on);
+        assert_ne!(video_of(&hw, "cam1")["red"], "0.0.0.0:0");
+    }
     // Les réglages renvoyés tels quels : NMOS garde la main sur cam2 ; une adresse donnée ici branche cam3.
     let mut cfg = hw["config"].clone();
     for f in cfg["flows"].as_array_mut().unwrap() {

@@ -127,6 +127,8 @@ export interface Flow {
   nmosAddresses?: boolean;
   /** Reçu : qui l'a connecté en dernier (« nmos » ou un compte), et quand (ms). Tenu par le Core. */
   setBy?: string;
+  /** Reçu : coupé par son interrupteur. */
+  off?: boolean;
   setAt?: number;
   /** Reçu : le nom de l'émetteur branché (la ligne `s=` de son SDP). */
   sender?: string;

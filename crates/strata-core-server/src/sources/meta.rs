@@ -16,8 +16,7 @@ pub struct Meta {
     pub label: String,
     /// Le logo, en `data:image/…;base64,…` (vide : aucun).
     pub logo: String,
-    /// Active ou non ; absent : selon son genre (les sources découvertes sur le réseau, NDI et
-    /// AES67, sont inactives tant qu'on ne les active pas ; les autres sont actives).
+    /// Allumée ou non ; absent : allumée, sauf un flux AES67 (`sources::default_on`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Une source AES67 active : son SDP, gardé pour la recevoir même quand son annonce manque.
@@ -26,15 +25,11 @@ pub struct Meta {
     /// Ses plafonds de ressources.
     #[serde(skip_serializing_if = "Limits::is_none")]
     pub limits: Limits,
-    /// Épinglée (Flux › Routage) : toujours active, même non reliée (`flows::rule`). Pour un
-    /// receiver ST 2110, qui n'a pas d'interrupteur ; les autres sources s'épinglent par le leur.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub keep_active: bool,
 }
 
 impl Meta {
     fn is_empty(&self) -> bool {
-        self.label.is_empty() && self.logo.is_empty() && self.enabled.is_none() && self.sdp.is_empty() && self.limits.is_none() && !self.keep_active
+        self.label.is_empty() && self.logo.is_empty() && self.enabled.is_none() && self.sdp.is_empty() && self.limits.is_none()
     }
 }
 

@@ -191,6 +191,10 @@ pub fn write_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 impl PatternsConfig {
+    pub fn path(data_dir: &Path) -> std::path::PathBuf {
+        file(data_dir)
+    }
+
     pub fn load(data_dir: &Path) -> PatternsConfig {
         let mut c: PatternsConfig = (*crate::cached::json::<PatternsConfig>(&file(data_dir))).clone();
         c.migrate();
@@ -418,13 +422,10 @@ fn clock_of(s: &AppState) -> (strata_core::timecode::HouseClock, String, u32, Vi
 pub fn reconcile(s: &AppState) {
     let cfg = PatternsConfig::load(&s.data_dir);
     let (house, timezone, tai_offset, idle) = clock_of(s);
-    // La règle d'activation (`flows::rule`) : une mire tourne épinglée (allumée), reliée ou lue ;
-    // en veille sinon.
-    let rule = crate::flows::applying(s);
     let wanted = cfg
         .generators
         .iter()
-        .filter(|g| rule.runs(&format!("pattern/{}", g.id), g.enabled))
+        .filter(|g| g.enabled)
         .map(|g| Wanted {
             gen: g.clone(),
             video: video_of(&g.format).unwrap_or(idle),

@@ -78,6 +78,12 @@ pub fn discovered(key: &str) -> bool {
     key.starts_with("ndi-in/") || key.starts_with("aes67/")
 }
 
+/// L'interrupteur d'une source jamais réglée : allumée (une entrée NDI a été choisie), sauf un flux
+/// AES67, seulement entendu sur le réseau.
+pub fn default_on(key: &str) -> bool {
+    !key.starts_with("aes67/")
+}
+
 /// Un flux AES67 annoncé en ce moment.
 pub fn heard(s: &crate::state::AppState, key: &str) -> bool {
     s.sap.heard().iter().any(|h| format!("aes67/{}:{}", h.group, h.port) == key)
@@ -169,7 +175,7 @@ fn group_of(f: &crate::hardware::Flow) -> &str {
 
 /// Un récepteur ST 2110 que le contrôleur NMOS a coupé (et pas quelqu'un dans le Core).
 pub fn unplugged(f: &crate::hardware::Flow) -> bool {
-    !f.enabled && f.direction == Direction::Input && f.set_by == "nmos" && !f.unset()
+    !f.enabled && !f.off && f.direction == Direction::Input && f.set_by == "nmos" && !f.unset()
 }
 
 /// Un récepteur ST 2110 sans aucune adresse : gardé dans la liste, coupé, pour lui en donner (dans sa
@@ -186,7 +192,9 @@ fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
     // a débranché reste (« Non connecté ») : il revient tel quel quand le contrôleur le rebranche.
     let mut seen = std::collections::HashSet::new();
     let empty = |f: &crate::hardware::Flow| f.direction == Direction::Input && unset_receiver(hw, group_of(f));
-    let listed = |f: &crate::hardware::Flow| f.enabled || unplugged(f) || empty(f);
+    // Coupé par son interrupteur, il reste aussi : c'est de là qu'on le rallume.
+    let cut = |f: &crate::hardware::Flow| f.off && f.direction == Direction::Input && !f.unset();
+    let listed = |f: &crate::hardware::Flow| f.enabled || unplugged(f) || cut(f) || empty(f);
     for f in hw.flows.iter().filter(|f| listed(f)) {
         let (g, dir) = (group_of(f).to_string(), f.direction);
         if !seen.insert((g.clone(), dir == Direction::Input)) {
@@ -194,7 +202,8 @@ fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
         }
         let members: Vec<_> = hw.flows.iter().filter(|x| listed(x) && x.direction == dir && group_of(x) == g).collect();
         let unset = members.iter().all(|x| empty(x));
-        let disconnected = !unset && members.iter().all(|x| !x.enabled);
+        // Coupé par le contrôleur NMOS (pas par son interrupteur) : montré « Non connecté ».
+        let disconnected = !unset && members.iter().all(|x| !x.enabled) && members.iter().any(|x| !x.off);
         let video = members.iter().find(|x| x.essence == Essence::Video);
         let label = video.map(|x| x.name.clone()).unwrap_or_else(|| members.first().map(|x| x.name.clone()).unwrap_or_default());
         let main = video.or(members.first());
@@ -209,7 +218,7 @@ fn st2110_sources(hw: &HardwareConfig) -> Vec<Source> {
             video: video.map(|x| format!("2110/{}", x.id)),
             audio: members.iter().filter(|x| x.essence == Essence::Audio).map(|x| format!("2110/{}", x.id)).collect(),
             data: members.iter().find(|x| x.essence == Essence::Data && !x.unused).map(|x| format!("2110/{}", x.id)),
-            enabled: !unset,
+            enabled: !unset && members.iter().any(|x| x.enabled),
             relay: None,
             raw: None,
             proxy: None,
@@ -358,7 +367,7 @@ pub fn sources(s: &crate::state::AppState) -> Vec<Source> {
     // Ce qu'on a donné dans le Core : libellé, logo, état.
     for src in &mut v {
         if state_in_meta(&src.key) {
-            src.enabled = given.get(&src.key).and_then(|m| m.enabled).unwrap_or(!discovered(&src.key));
+            src.enabled = given.get(&src.key).and_then(|m| m.enabled).unwrap_or(default_on(&src.key));
         }
         if let Some(m) = given.get(&src.key) {
             if !m.label.is_empty() {
@@ -618,13 +627,8 @@ pub(crate) fn keep_receiving(app: &Shared, src: &Source) {
     app.ondemand.touch(&src.key, want, limits, !src.enabled, mxl, &app.data_dir);
 }
 
-/// Qui lit une source dont le relais encodé est lu (`quota::readers`).
-pub const RELAY: &str = "relais";
-
-/// Les sources reçues à la demande (NDI, AES67) que la règle d'activation garde actives
-/// (`flows::rule` : épinglées, reliées, prises par une entrée de plugin, lues) le sont en
-/// permanence ; les autres sont arrêtées. La règle est revue au même tour (une lecture qui
-/// commence ou cesse, une entrée de plugin qui change). Toutes les 5 s, pour toute la vie du Core.
+/// Les sources du réseau (NDI, AES67) allumées sont reçues en permanence, les autres sont arrêtées.
+/// Toutes les 5 s, pour toute la vie du Core.
 pub fn keep_active(app: &Shared) {
     let a = app.clone();
     let _ = std::thread::Builder::new().name("sources-on".into()).spawn(move || loop {
@@ -637,20 +641,11 @@ pub fn keep_active(app: &Shared) {
         // Les canaux des plugins aussi : ceux qui annoncent leur flux sont des sources.
         crate::dests::refresh_flows(&a);
         let all = sources(&a);
-        // Un relais qu'une appli lit fait lire sa source (en veille, elle se réveille).
-        for src in all.iter().filter(|x| relay::eligible(x)) {
-            if a.relays.status(&src.key).is_some_and(|r| r.state != "idle") {
-                quota::note_read(RELAY, &src.key);
-            }
+        for src in all.iter().filter(|x| x.enabled && discovered(&x.key)) {
+            keep_receiving(&a, src);
         }
-        let rule = crate::flows::review(&a);
-        for src in all.iter().filter(|x| discovered(&x.key)) {
-            if rule.runs(&src.key, src.enabled) {
-                keep_receiving(&a, &Source { enabled: true, ..src.clone() });
-            }
-        }
-        // En veille : plus reçues (sauf un aperçu demandé dans le Core, qui s'arrête seul).
-        a.ondemand.keep_only(|k| all.iter().any(|x| x.key == k && rule.runs(k, x.enabled)));
+        // Coupées : plus reçues (sauf un aperçu demandé dans le Core, qui s'arrête seul).
+        a.ondemand.keep_only(|k| all.iter().any(|x| x.key == k && x.enabled));
         // Un relais à l'écoute pour chaque source qu'une appli peut vouloir encodée.
         let wanted: Vec<Source> = all.iter().filter(|x| relay::eligible(x)).cloned().collect();
         a.relays.keep(&a, &wanted);

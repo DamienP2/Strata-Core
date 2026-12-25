@@ -719,26 +719,14 @@ Une appli qui regarde « n'importe quelle source » (Strata Probe, Multiview) n'
 liste : le Core la donne, avec les flux MXL de chacune. Depuis la machine, sans session (ou un
 administrateur) :
 
-**Sources actives et en veille.** Le Core applique la règle « non relié = non activé » : une
-source qui ne va nulle part est **en veille** (rien ne tourne : un receiver ST 2110 a quitté son
-groupe, une mire ou un flux réseau en tirage sont arrêtés, une source NDI ou AES67 n'est pas
-reçue). Elle est **active** quand elle va vers une destination, qu'une entrée de plugin l'a prise,
-qu'**une appli la lit**, que le contrôleur NMOS l'a branchée, ou qu'elle est épinglée (son
-interrupteur, ou l'épingle de Flux › Routage). Une entrée SDI et une entrée réseau en écoute (SRT
-listener, RTMP poussé) sont toujours actives, sauf coupées à la main.
+**Un interrupteur par source.** Une source allumée tourne en permanence, reliée ou non ; coupée,
+rien ne tourne. Relier une source ou la lire ne l'allume ni ne la coupe (Core ≥ 0.5.196 ; avant,
+une source non reliée se mettait en veille). Un contrôleur NMOS manœuvre le même interrupteur
+(`master_enable`).
 
-Les sources en veille sont listées comme les autres, avec `standby` et `onDemand` à vrai : une
-appli peut les proposer. **Lire une source la réveille** : demander son état
-(`/api/sources/status`) ou son image (`/api/sources/preview.jpg`) avec l'en-tête `X-Strata-App`
-la fait recevoir dans les secondes qui suivent (`settling`, puis l'image), et elle reste active
-tant que l'appli la lit (au moins toutes les 20 s), plus 30 s ; lire son relais aussi (au plus
-5 s après la connexion). Une appli qui lit le MXL d'une source sans jamais appeler le Core la
-voit noire tant que rien d'autre ne l'active : **une appli lectrice (Multiview, Probe…) demande
-l'état de chaque source qu'elle montre**. Les sources coupées (une entrée SDI ou en écoute
-coupée à la main) ne sont pas listées, sauf avec `?all=1` (Core ≥ 0.5.175, Probe) : **toutes** les
-sources, `enabled` à faux pour les coupées. `all=1` sur `/api/sources/status` lit l'état d'une
-source coupée, sans la rallumer. Lire une source ne relie rien et ne change aucun réglage ; une
-source qu'un autre utilise reste active quand l'appli cesse de la lire. Une appli se nomme avec l'en-tête
+Les sources coupées ne sont pas listées, sauf avec `?all=1` (Probe) : **toutes** les sources,
+`enabled` à faux pour les coupées. `all=1` sur `/api/sources/status` lit l'état d'une source
+coupée, sans la rallumer. Une appli se nomme avec l'en-tête
 `X-Strata-App: $STRATA_APP_ID` sur ses appels au Core ; toutes les applis voient les mêmes sources.
 
 ```
@@ -761,13 +749,10 @@ GET $STRATA_CORE_URL/api/sources
   vrai si elle est absente du réseau ; elle reste listée et revient seule. Fonction NDI coupée
   (Système › Fonctions) : aucune, même avec `all=1`.
 - Un receiver ST 2110 sans adresse n'est que dans `all=1` (`enabled: false`, `state: off`).
-- `onDemand` : une source reçue seulement quand on la lit : une source NDI ou AES67 du réseau, ou
-  une source en veille (`standby`).
-- `state` (Core ≥ 0.5.175) : `active`, `standby` (en veille, ou un flux d'appli que rien n'écrit),
+- `onDemand` : une source NDI ou AES67 du réseau (sa vignette passe par sa réception).
+- `state` (Core ≥ 0.5.175) : `active`, `standby` (un flux d'appli que rien n'écrit),
   `warming` (elle part), `fault` (sans signal, injoignable, débranchée) ou `off` (coupée).
 - `protocol` (un flux réseau, Core ≥ 0.5.175) : `srt`, `rtmp`, `rtsp`, `hls`, `udp`, `rtp`…
-- `standby` : en veille (non reliée) ; la lire la réveille. `keepActive` : épinglée, toujours
-  active.
 - `relay` (si la source en a un) : son flux encodé, servi par le Core à toutes les applis
   (`tcp://127.0.0.1:<port>`, MPEG-TS ; chaque appli qui se connecte en reçoit une copie). Pour un
   flux réseau, c'est le flux d'origine sans réencodage, remultiplexé par le ffmpeg qui le reçoit
@@ -1472,8 +1457,7 @@ Une appli qui prend autant de sources qu'on lui en relie n'a pas de liste fixe :
 reliée est une entrée. Dans **Flux › Routage**, sa carte a toujours un port **+** de plus sur son
 bord gauche (et une ligne **+** dans la matrice) : y relier une source lui crée une entrée, couper
 une entrée la retire ; « Annuler » fait l'inverse. Une source qu'elle prend déjà ne se relie pas
-une deuxième fois. Comme pour toute entrée, la source reliée est réveillée (règle d'activation).
-L'appli ne montre que ses entrées : les sources qu'on lui a reliées. Une appli qui laisse choisir
+une deuxième fois. L'appli ne montre que ses entrées : les sources qu'on lui a reliées. Une appli qui laisse choisir
 n'importe quelle source chez elle (Probe) ne déclare pas d'`[inputs]` : sans entrée ni sortie, elle
 n'est pas dans le Routage (voir « Les sources du serveur »).
 

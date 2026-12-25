@@ -1,15 +1,15 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, alreadyIn, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, pendingSt, type Graph,
+  DST_KINDS, SRC_KINDS, alreadyIn, chainOf, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, placeInLanes, portOfDest, portOfHash, routesOf, routingPath, undoOf, usersOf, type Graph,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
   nodes: [
-    { id: 's:2110in/cam1', type: 'source', key: '2110in/cam1', kind: '2110', label: 'CAM 1', name: 'CAM 1', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: '2110/cam1' },
-    { id: 's:ndi-in/GFX', type: 'source', key: 'ndi-in/GFX', kind: 'ndi', label: 'GFX', name: 'GFX', state: 'standby', cause: 'non reliée', keepActive: false, always: false, nmos: false, feed: 'ndi-in/GFX' },
-    { id: 's:aes67/a', type: 'source', key: 'aes67/a', kind: 'audio', label: 'Son', name: 'Son', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: 'aes67/a', audioOnly: true },
-    { id: 's:mxl/z', type: 'source', key: 'mxl/z', kind: 'mxl', label: 'Z', name: 'Z', state: 'active', cause: '', keepActive: false, always: false, nmos: false, feed: null },
+    { id: 's:2110in/cam1', type: 'source', key: '2110in/cam1', kind: '2110', label: 'CAM 1', name: 'CAM 1', state: 'active', cause: '', enabled: true, nmos: false, feed: '2110/cam1' },
+    { id: 's:ndi-in/GFX', type: 'source', key: 'ndi-in/GFX', kind: 'ndi', label: 'GFX', name: 'GFX', state: 'standby', cause: 'non reliée', enabled: true, nmos: false, feed: 'ndi-in/GFX' },
+    { id: 's:aes67/a', type: 'source', key: 'aes67/a', kind: 'audio', label: 'Son', name: 'Son', state: 'active', cause: '', enabled: true, nmos: false, feed: 'aes67/a', audioOnly: true },
+    { id: 's:mxl/z', type: 'source', key: 'mxl/z', kind: 'mxl', label: 'Z', name: 'Z', state: 'active', cause: '', enabled: true, nmos: false, feed: null },
     {
       id: 'p:gfx', type: 'plugin', plugin: 'gfx', label: 'Graphics', icon: 'layers', state: 'active', cause: '',
       inputs: [{ port: 'i:gfx/cam', id: 'cam', name: 'Caméra', kinds: ['video'], busy: false, locked: false }, { port: 'i:gfx/lock', id: 'lock', name: 'Fixe', kinds: [], busy: false, locked: true }],
@@ -22,9 +22,9 @@ const g: Graph = {
     },
     { id: 'p:old', type: 'plugin', plugin: 'old', label: 'Ancien', icon: '', state: 'off', cause: 'arrêté', inputs: [], outputs: [{ port: 'o:old/ch:', kind: 'channel', id: '', name: 'Ancien', many: true }] },
     { id: 'p:mv', type: 'plugin', plugin: 'mv', label: 'Multiview', icon: 'grid', state: 'active', cause: '', inputs: [{ port: 'i:mv/1', id: '1', name: 'Entrée 1', kinds: [], busy: false, locked: false }], outputs: [] },
-    { id: 'd:yt', type: 'destination', dest: 'yt', kind: 'ip', label: 'YouTube', state: 'active', cause: '', enabled: true, audioOnly: false, keepActive: false, pinnable: false, nmos: false },
-    { id: 'd:sdi:c0/1', type: 'destination', dest: 'sdi:c0/1', kind: 'sdi', label: 'SDI 1', state: 'standby', cause: 'noir', enabled: true, audioOnly: false, keepActive: false, pinnable: false, nmos: false },
-    { id: 'd:2110:snd', type: 'destination', dest: '2110:snd', kind: '2110', label: 'Son 1', state: 'off', cause: 'non reliée', enabled: true, audioOnly: true, keepActive: false, pinnable: true, nmos: false },
+    { id: 'd:yt', type: 'destination', dest: 'yt', kind: 'ip', label: 'YouTube', state: 'active', cause: '', enabled: true, audioOnly: false, nmos: false },
+    { id: 'd:sdi:c0/1', type: 'destination', dest: 'sdi:c0/1', kind: 'sdi', label: 'SDI 1', state: 'active', cause: 'noir', enabled: true, audioOnly: false, nmos: false },
+    { id: 'd:2110:snd', type: 'destination', dest: '2110:snd', kind: '2110', label: 'Son 1', state: 'off', cause: 'non reliée', enabled: true, audioOnly: true, nmos: false },
   ],
   links: [
     { from: 's:2110in/cam1', to: 'i:gfx/cam', kind: 'input', state: 'active' },
@@ -119,11 +119,6 @@ assert.deepEqual(undoOf([{ to: 'd:yt', from: 'o:gfx/ch:pgm', enabled: true }, { 
   { to: 'i:mv/1', from: '', force: true },
   { to: 'd:yt', from: 'o:gfx/ch:pgm', force: true, enabled: true },
 ]);
-// Un lien pas encore relu : une destination libre reliée reste grise (désactivée) ; un remplacement
-// ou une entrée, en préchauffe.
-assert.equal(pendingSt('d:yt', 's:pattern/bars', undefined), 'off');
-assert.equal(pendingSt('d:yt', 's:pattern/bars', 's:sdi/c0/1'), 'warming');
-assert.equal(pendingSt('i:mv/1', 's:pattern/bars', undefined), 'warming');
 
 // Les couleurs des liens.
 assert.deepEqual((['active', 'warming', 'fault', 'off', 'standby'] as const).map(linkClass), ['ok', 'pre', 'bad', 'off', 'off']);

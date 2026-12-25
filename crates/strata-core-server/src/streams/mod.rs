@@ -217,7 +217,8 @@ pub struct OutputCfg {
     pub name: String,
     pub enabled: bool,
     /// Ce qui part : un flux du serveur (`stream-in/<id>`, `sdi/<carte>/<n>`, `2110/<flux>`), choisi
-    /// dans le Core ou donné par le plugin réservé quand il la lance ; vide : rien (elle attend).
+    /// dans le Core ou donné par le plugin réservé quand il la lance ; vide : du noir (réservée à un
+    /// plugin : elle attend).
     pub source: String,
     /// La vidéo envoyée (« 1080p50 », « 720p50 ») ; vide : celle de la source (entrelacé
     /// désentrelacé).
@@ -504,11 +505,13 @@ pub fn reconcile(s: &crate::state::AppState) {
     } else {
         StreamsConfig::default()
     };
-    // La règle d'activation (`flows::rule`) : une entrée en tirage non reliée est en veille, une
-    // reliée, épinglée (allumée) ou lue démarre ; une entrée en écoute suit son interrupteur.
-    let rule = crate::flows::applying(s);
-    for i in &mut cfg.inputs {
-        i.enabled = rule.runs(&format!("stream-in/{}", i.id), i.enabled);
+    // La règle d'activation (`flows::rule`) : une sortie sans source envoie du noir (elle lit son
+    // propre flux, que personne n'écrit) ; réservée à un plugin, elle attend qu'il la lance.
+    for o in &mut cfg.outputs {
+        o.enabled = crate::flows::rule::output_runs(o.enabled, &o.source, &o.plugin);
+        if o.source.trim().is_empty() {
+            o.source = output_flow(&o.id);
+        }
     }
     let given = crate::sources::meta::load(&s.data_dir);
     for i in &mut cfg.inputs {

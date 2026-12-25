@@ -10,10 +10,10 @@
 //! (`/api/apps/<id>/destinations`). Sinon elle envoie la source choisie dans sa fenêtre (Flux), en
 //! continu.
 //!
-//! Relier une destination libre la laisse désactivée (reliée, rien ne part : on l'active ensuite,
-//! `PUT /api/flows/enable`) ; remplacer sa source garde son interrupteur (active, elle bascule sans
-//! coupure ; désactivée, elle le reste) ; vider une sortie réseau ou NDI l'arrête. Une sortie SDI
-//! désactivée est coupée : rien n'en sort, pas même le noir.
+//! Relier, remplacer ou vider ne touche pas à l'interrupteur d'une destination (`PUT
+//! /api/flows/enable`, voir `flows::rule`) : allumée, elle bascule sans coupure, et envoie du noir
+//! sans source ; coupée, elle le reste et rien n'en sort. Réserver une sortie SDI ou ST 2110 à un
+//! plugin l'allume : il ne touche pas à son interrupteur.
 //!
 //! Verrou : quand le plugin réservé s'en sert (il tourne et l'a lancée, ou écrit son flux), on ne
 //! change plus ce qui l'alimente sans le confirmer ; on peut toujours la couper (son interrupteur).
@@ -310,7 +310,6 @@ fn write_feed(s: &AppState, d: &Dest, feed: Feed) -> Result<(), (StatusCode, Str
         let _w = crate::streams::write_lock();
         let mut cfg = StreamsConfig::load(&s.data_dir);
         let o = cfg.outputs.iter_mut().find(|o| o.id == id).ok_or_else(|| bad("no such destination"))?;
-        o.enabled = enabled_after("stream", &o.source, &source, o.enabled);
         o.source = source.clone();
         o.plugin = plugin.clone();
         cfg.save(&s.data_dir).map_err(bad)?;
@@ -328,22 +327,6 @@ fn write_feed(s: &AppState, d: &Dest, feed: Feed) -> Result<(), (StatusCode, Str
     }
     forget_channel(s, id);
     Ok(())
-}
-
-/// L'interrupteur d'une destination après avoir changé ce qui l'alimente (`kind` : `stream`, `ndi`,
-/// `sdi`, `2110` ; `was` : la source d'avant, `now` : la nouvelle) :
-/// - reliée alors qu'elle ne l'était pas : désactivée (relier ne lance rien, on l'active ensuite) ;
-/// - une source remplacée par une autre : son interrupteur reste tel quel (active, elle le reste) ;
-/// - vidée (réservée à un plugin, ou libre) : une sortie réseau ou NDI s'arrête (le plugin la
-///   lancera) ; une sortie SDI ou un sender ST 2110 gardent leur interrupteur (le noir, l'épingle).
-fn enabled_after(kind: &str, was: &str, now: &str, enabled: bool) -> bool {
-    if now.trim().is_empty() {
-        enabled && !matches!(kind, "stream" | "ndi")
-    } else if was.trim().is_empty() {
-        false
-    } else {
-        enabled
-    }
 }
 
 /// Active ou désactive une destination (son interrupteur ; une sortie SDI désactivée est coupée) ;
@@ -423,7 +406,6 @@ fn is_own_2110(s: &AppState, d: &Dest, x: &str) -> bool {
 fn apply(hw: &mut HardwareConfig, id: &str, plugin: &str, source: &str) -> Result<(), (StatusCode, String)> {
     if let Some(n) = id.strip_prefix("ndi:") {
         let o = hw.ndi_outputs.iter_mut().find(|o| o.id == n).ok_or_else(|| bad("no such NDI destination"))?;
-        o.enabled = enabled_after("ndi", &o.source, source, o.enabled);
         o.plugin = plugin.to_string();
         o.source = source.to_string();
         o.key.clear();
@@ -439,15 +421,14 @@ fn apply(hw: &mut HardwareConfig, id: &str, plugin: &str, source: &str) -> Resul
             .ok_or_else(|| bad("no such SDI output"))?;
         // Réservée à un plugin : allumée, il l'alimente quand il veut (il ne touche pas à son
         // interrupteur, comme il le fait pour une sortie réseau ou NDI).
-        k.off = if plugin.is_empty() { !enabled_after("sdi", &k.source, source, !k.off) } else { false };
+        k.off &= plugin.is_empty();
         k.plugin = plugin.to_string();
         k.source = source.to_string();
         k.key.clear();
     } else if let Some(g) = id.strip_prefix("2110:") {
         let mut found = false;
-        let was = hw.flows.iter().find(|f| f.direction == Direction::Output && f.group_key() == g).map(|f| f.feed.clone()).unwrap_or_default();
         for f in hw.flows.iter_mut().filter(|f| f.direction == Direction::Output && f.group_key() == g) {
-            f.enabled = if plugin.is_empty() { enabled_after("2110", &was, source, f.enabled) } else { true };
+            f.enabled |= !plugin.is_empty();
             f.plugin = plugin.to_string();
             f.feed = source.to_string();
             found = true;
@@ -1332,21 +1313,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_link_stays_off_and_a_replaced_source_keeps_the_switch() {
-        for kind in ["stream", "ndi", "sdi", "2110"] {
-            assert!(!enabled_after(kind, "", "pattern/bars", true), "{kind}: a new link stays off");
-            assert!(!enabled_after(kind, "", "pattern/bars", false), "{kind}: a new link stays off");
-            assert!(enabled_after(kind, "pattern/bars", "sdi/c0/1", true), "{kind}: on, it stays on");
-            assert!(!enabled_after(kind, "pattern/bars", "sdi/c0/1", false), "{kind}: off, it stays off");
-        }
-        // Vidée : une sortie réseau ou NDI s'arrête ; SDI et ST 2110 gardent leur interrupteur.
-        assert!(!enabled_after("stream", "pattern/bars", "", true) && !enabled_after("ndi", "pattern/bars", "", true));
-        assert!(enabled_after("sdi", "pattern/bars", "", true) && enabled_after("2110", "pattern/bars", "", true));
-        assert!(!enabled_after("sdi", "pattern/bars", "", false));
-    }
-
-    #[test]
-    fn linking_never_turns_a_destination_on() {
+    fn linking_never_touches_the_switch() {
         let mut hw = HardwareConfig {
             ndi_outputs: vec![NdiOutput { id: "n".into(), name: "N".into(), enabled: true, ..Default::default() }],
             cards: vec![Card { id: "c0".into(), connectors: vec![Connector { function: Function::Output, ..Default::default() }], ..Default::default() }],
@@ -1364,34 +1331,23 @@ mod tests {
             ],
             ..Default::default()
         };
-        // Une liaison neuve : reliée, désactivée (une sortie SDI désactivée est coupée).
-        for id in ["ndi:n", "sdi:c0/1", "2110:pgm"] {
-            apply(&mut hw, id, "", "pattern/bars").unwrap();
-        }
-        assert!(!hw.ndi_outputs[0].enabled);
-        assert!(hw.cards[0].connectors[0].off);
-        assert!(hw.flows.iter().all(|f| !f.enabled && f.feed == "pattern/bars"));
         let enabled = |hw: &HardwareConfig| {
             let d = list_of(&StreamsConfig::default(), hw);
             d.iter().map(|d| (d.id.clone(), d.enabled)).collect::<Vec<_>>()
         };
-        assert!(enabled(&hw).iter().all(|(_, on)| !on));
-        // Activées, puis une autre source : elles restent actives (la source change sans coupure).
-        for id in ["ndi:n", "sdi:c0/1", "2110:pgm"] {
-            switch(&mut hw, id, true).unwrap();
-            apply(&mut hw, id, "", "sdi/c0/2").unwrap();
+        // Reliée, une autre source, vidée : allumées elles le restent, coupées aussi.
+        for on in [true, false] {
+            for id in ["ndi:n", "sdi:c0/1", "2110:pgm"] {
+                switch(&mut hw, id, on).unwrap();
+            }
+            for source in ["pattern/bars", "sdi/c0/2", ""] {
+                for id in ["ndi:n", "sdi:c0/1", "2110:pgm"] {
+                    apply(&mut hw, id, "", source).unwrap();
+                }
+                assert!(enabled(&hw).iter().all(|(_, x)| *x == on), "{source}: {:?}", enabled(&hw));
+                assert!(hw.flows.iter().all(|f| f.feed == source));
+            }
         }
-        assert!(enabled(&hw).iter().all(|(_, on)| *on), "{:?}", enabled(&hw));
-        // Désactivées, puis une autre source : elles restent désactivées.
-        for id in ["ndi:n", "sdi:c0/1", "2110:pgm"] {
-            switch(&mut hw, id, false).unwrap();
-            apply(&mut hw, id, "", "pattern/bars").unwrap();
-        }
-        assert!(enabled(&hw).iter().all(|(_, on)| !on));
-        // Une sortie réseau : de même.
-        let mut o = OutputCfg { id: "yt".into(), enabled: true, ..Default::default() };
-        o.enabled = enabled_after("stream", &o.source, "pattern/bars", o.enabled);
-        assert!(!o.enabled, "a new link: off");
     }
 
     #[test]
@@ -1407,16 +1363,14 @@ mod tests {
         };
         apply(&mut hw, "ndi:n", "air", "").unwrap();
         let o = &hw.ndi_outputs[0];
-        assert_eq!((o.plugin.as_str(), o.source.as_str(), o.enabled), ("air", "", false), "reserved: waits for the plugin");
-        // Reprise au plugin et reliée : désactivée, on l'active ensuite.
+        assert_eq!((o.plugin.as_str(), o.source.as_str(), o.enabled), ("air", "", true), "reserved: its switch stays, the plugin starts it");
         apply(&mut hw, "ndi:n", "", "pattern/bars").unwrap();
-        assert!(!hw.ndi_outputs[0].enabled, "linked again: off until it is turned on");
-        apply(&mut hw, "ndi:n", "", "").unwrap();
-        assert!(!hw.ndi_outputs[0].enabled);
+        assert!(hw.ndi_outputs[0].enabled);
         apply(&mut hw, "sdi:c0/1", "", "pattern/bars").unwrap();
         let k = &hw.cards[0].connectors[0];
-        assert_eq!((k.plugin.as_str(), k.source.as_str(), k.key.as_str(), k.off), ("", "pattern/bars", "", true));
-        // Réservée à un plugin : allumée, il l'alimente quand il veut.
+        assert_eq!((k.plugin.as_str(), k.source.as_str(), k.key.as_str(), k.off), ("", "pattern/bars", "", false));
+        // Coupée puis réservée à un plugin : allumée, il l'alimente quand il veut.
+        switch(&mut hw, "sdi:c0/1", false).unwrap();
         apply(&mut hw, "sdi:c0/1", "air", "").unwrap();
         assert!(!hw.cards[0].connectors[0].off);
         assert!(apply(&mut hw, "sdi:c0/2", "air", "").is_err());

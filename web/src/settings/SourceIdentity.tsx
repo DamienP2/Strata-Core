@@ -35,7 +35,7 @@ export const NO_LIMITS: Limits = { decode: '', threads: 0, maxHeight: 0, maxFps:
 
 /** Une source qu'on active et coupe d'ici (les autres : là où on les règle). */
 export function switchable(key: string): boolean {
-  return /^(sdi|ndi-in|aes67|stream-in|pattern)\//.test(key);
+  return /^(sdi|2110in|ndi-in|aes67|stream-in|pattern)\//.test(key);
 }
 
 /**

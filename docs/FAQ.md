@@ -20,7 +20,7 @@ Les questions qui reviennent sur le terrain. L'installation pas à pas est dans
 - [Plugins : dépôt GitHub privé](#plugins--dépôt-github-privé)
 - [Probe : erreurs TR 101 290 sur un flux UDP](#probe--erreurs-tr-101-290-sur-un-flux-udp)
 - [SRT : lire l'état du lien](#srt--lire-létat-du-lien)
-- [Routage : une source « en veille », une sortie arrêtée](#routage--une-source--en-veille--une-sortie-arrêtée)
+- [Routage : allumer et couper un flux](#routage--allumer-et-couper-un-flux)
 
 ## Cartes DeckLink
 
@@ -323,21 +323,20 @@ SRT, mesuré chaque seconde :
 
 Sans libsrt sur la machine, ffmpeg reçoit l'entrée comme avant, sans ces mesures.
 
-## Routage : une source « en veille », une sortie arrêtée
+## Routage : allumer et couper un flux
 
-Ce qui n'est relié à rien ne tourne pas.
+Chaque entrée et chaque sortie a son interrupteur, et lui seul décide. Allumé, le flux tourne en permanence, relié ou non ; coupé, rien ne tourne. Relier ou regarder un flux ne touche pas à son interrupteur.
 
-| | Non reliée | Reliée |
-| --- | --- | --- |
-| Source (mire, flux réseau en tirage, receiver 2110, NDI, AES67) | En veille : aperçu à la demande | Active. La sortie garde son image d'avant jusqu'à la première image de la source (quelques secondes pour un flux réseau) |
-| Entrée SDI, entrée réseau en écoute (SRT listener, RTMP poussé) | Active | Active |
-| Sortie réseau, NDI, sender 2110 | Arrêtée (le sender annonce `master_enable` à faux en NMOS) | Démarrée |
-| Sortie SDI qui ne fait que sortir | Noir, calé sur le genlock | Démarrée |
+| Allumé, sans source ou non relié | |
+| --- | --- |
+| Entrée (2110, SDI, IP, NDI, AES67), mire | Reçue en permanence, proposée aux plugins |
+| Sortie 2110, NDI, IP | Envoie du noir |
+| Sortie réservée à un plugin | Attend que le plugin l'alimente |
+| Sortie SDI qui ne fait que sortir | Noir, calé sur le genlock |
+| Connecteur SDI qui reçoit aussi | Écoute (un signal qui arrive en fait une entrée) |
 
+- Une source coupée n'est pas proposée aux plugins (sauf à Probe).
 - Une source NDI n'est dans Strata qu'une fois choisie (Entrées › NDI › Nouvelle entrée NDI). Absente du réseau, elle reste listée, « hors ligne », et revient seule.
 - Un receiver 2110 sans adresse est listé, inactif : ses adresses se saisissent dans sa fenêtre, ou par NMOS.
-- Une source qu'une appli lit sans demander son état au Core reste noire : épinglez-la (Flux › Routage), ou allumez son interrupteur.
-- Un connecteur SDI qui peut aussi recevoir n'envoie rien tant qu'il n'est pas relié : il écoute (un signal qui arrive en fait une entrée).
-- Un sender 2110 qui doit envoyer du noir sans source : épinglez-le. Ceux qui envoyaient du noir avant la mise à jour sont épinglés d'office.
-- Les receivers 2110 qui existaient avant la mise à jour sont épinglés d'office (toujours reçus). Retirez l'épingle pour qu'un receiver passe en veille ; un receiver créé ensuite n'est pas épinglé.
-- Ce qu'un contrôleur NMOS a branché ou allumé n'est jamais arrêté par cette règle.
+- Un contrôleur NMOS manœuvre le même interrupteur (`master_enable`).
+- À la mise à jour vers 0.5.196 : une source coupée mais utilisée est allumée ; une sortie IP ou NDI allumée sans rien à envoyer est coupée (elle enverrait du noir).

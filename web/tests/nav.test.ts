@@ -113,8 +113,8 @@ assert.equal(alertLink('whatever'), null);
 
 // Les vignettes : une image seulement de ce qui tourne déjà ; sinon le logo du type.
 {
-  const S = (id: string, kind: string, state: string) => ({ id, type: 'source', key: id.slice(2), kind, label: id, name: id, state, cause: '', keepActive: false, always: false, nmos: false, feed: null }) as never;
-  const D = (id: string, kind: string, audioOnly = false) => ({ id: `d:${id}`, type: 'destination', dest: id, kind, label: id, state: 'active', cause: '', enabled: true, audioOnly, keepActive: false, pinnable: true, nmos: false }) as never;
+  const S = (id: string, kind: string, state: string) => ({ id, type: 'source', key: id.slice(2), kind, label: id, name: id, state, cause: '', enabled: true, nmos: false, feed: null }) as never;
+  const D = (id: string, kind: string, audioOnly = false) => ({ id: `d:${id}`, type: 'destination', dest: id, kind, label: id, state: 'active', cause: '', enabled: true, audioOnly, nmos: false }) as never;
   const P = { id: 'p:livecut', type: 'plugin', plugin: 'livecut', label: 'LiveCut', icon: '', state: 'active', cause: '', inputs: [], outputs: [] };
   const g = { nodes: [S('s:sdi/c0/1', 'sdi', 'active'), S('s:2110in/cam2', '2110', 'standby'), S('s:aes67/x', 'audio', 'active'), S('s:2110in/snd', '2110', 'active'), P], links: [] } as never;
   const flows = [{ id: 'snd', direction: 'input' as const, essence: 'audio' }, { id: 'cam2', direction: 'input' as const, essence: 'video' }];

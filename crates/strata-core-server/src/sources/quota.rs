@@ -60,20 +60,12 @@ mod tests {
     }
 
     #[test]
-    fn a_source_nobody_reads_any_more_goes_back_to_standby() {
-        use crate::flows::rule::{decide, Decision, Kind, Uses, Why};
-        // À part des lectures des autres tests : la même suite, sur sa propre table.
+    fn an_app_that_stops_reading_is_forgotten() {
         let t0 = Instant::now();
         let mut m = HashMap::from([(("probe".to_string(), "2110in/cam9".to_string()), t0)]);
-        let decided = |m: &mut HashMap<(String, String), Instant>, now: Instant| {
-            keep_recent(m, now);
-            let readers = readers_in(m).into_iter().map(|(k, a)| (k, a[0].clone())).collect();
-            decide(Kind::Rx2110 { nmos: None }, false, "2110in/cam9", &Uses { readers, ..Uses::default() })
-        };
-        assert_eq!(decided(&mut m, t0 + Duration::from_secs(20)), Decision::Active(Why::Read("probe".into())));
-        assert_eq!(decided(&mut m, t0 + READING), Decision::Standby, "Probe left it: stopped");
-        // Un autre s'en sert : Probe qui part ne la coupe pas.
-        let linked = Uses { linked: ["2110in/cam9".to_string()].into(), ..Uses::default() };
-        assert_eq!(decide(Kind::Rx2110 { nmos: None }, false, "2110in/cam9", &linked), Decision::Active(Why::Linked));
+        keep_recent(&mut m, t0 + Duration::from_secs(20));
+        assert_eq!(readers_in(&mut m)["2110in/cam9"], vec!["probe".to_string()]);
+        keep_recent(&mut m, t0 + READING);
+        assert!(readers_in(&mut m).is_empty());
     }
 }

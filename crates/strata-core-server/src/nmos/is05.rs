@@ -55,8 +55,7 @@ fn signature(e: &End) -> String {
 
 fn active(s: &AppState, e: &End, saved: &Saved) -> Value {
     let f = &e.flow;
-    // Un sender non relié ne part pas (règle d'activation) : annoncé coupé.
-    let on = crate::flows::sender_on(s, &HardwareConfig::load(&s.data_dir), f);
+    let on = f.enabled;
     let link = saved.links.get(&f.id).cloned().unwrap_or_default();
     let legs: Vec<Value> = (0..e.ifaces.len())
         .map(|i| {
@@ -493,8 +492,6 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
     let flow = cfg.flows.iter_mut().find(|f| f.id == e.flow.id).ok_or("this flow is gone")?;
     if e.sender {
         flow.enabled = master && tps.iter().any(|t| t["rtp_enabled"].as_bool() == Some(true));
-        // Réglé par le contrôleur : la règle d'activation ne le contredit pas (allumé, il envoie,
-        // du noir sans source).
         flow.set_by = "nmos".into();
         flow.set_at = crate::logs::now_ms();
         link.peer = st["receiver_id"].as_str().and_then(|x| x.parse().ok());
@@ -534,12 +531,12 @@ fn activate(s: &AppState, id: Uuid) -> Result<(), String> {
             }
             // La source annoncée par le contrôleur : seule acceptée (multicast SSM).
             flow.source = src;
-            flow.enabled = true;
+            (flow.enabled, flow.off) = (true, false);
             flow.set_by = "nmos".into();
             flow.set_at = crate::logs::now_ms();
         } else {
             // Débranché par le contrôleur : gardé dans les sources, « Non connecté ».
-            flow.enabled = false;
+            (flow.enabled, flow.off) = (false, false);
             flow.set_by = "nmos".into();
             flow.set_at = crate::logs::now_ms();
         }

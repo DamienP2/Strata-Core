@@ -117,7 +117,7 @@ async fn only_the_chosen_ndi_sources_exist() {
     }
     let v = api.ok("GET", "/api/sources", None).await;
     let cam = v["sources"].as_array().unwrap().iter().find(|x| x["key"] == CAM).unwrap().clone();
-    assert_eq!((&cam["offline"], &cam["state"]), (&json!(true), &json!("standby")), "absent from the network, unused");
+    assert_eq!((&cam["offline"], &cam["state"]), (&json!(true), &json!("fault")), "absent from the network");
     // Reliée : en défaut, « hors ligne ».
     api.link(&format!("s:{CAM}"), "d:yt").await;
     let v = api.ok("GET", "/api/flows/graph", None).await;
@@ -148,7 +148,19 @@ async fn a_new_2110_receiver_is_listed_before_it_has_an_address() {
     // Ses adresses données : une source comme les autres.
     api.ok("PUT", "/api/hardware", Some(hw("239.21.23.1:20000"))).await;
     let n = node(&api.ok("GET", "/api/flows/graph", None).await).unwrap();
-    assert_eq!(n["state"], "standby");
+    assert_ne!(n["state"], "off", "on by itself");
+    // Coupée : gardée, avec ses adresses.
+    api.ok("PUT", "/api/sources/enabled", Some(json!({"key": "2110in/cam", "enabled": false}))).await;
+    let cut = api.ok("GET", "/api/hardware", None).await["config"]["flows"][0].clone();
+    assert_eq!((&cut["off"], &cut["enabled"], &cut["red"]), (&json!(true), &json!(false), &json!("239.21.23.1:20000")));
+    let n = node(&api.ok("GET", "/api/flows/graph", None).await).unwrap();
+    assert_eq!((&n["state"], &n["cause"], &n["enabled"]), (&json!("off"), &json!("coupée"), &json!(false)));
+    assert!(!api.sources(false).await.contains(&"2110in/cam".to_string()));
+    // Un réglage enregistré ne la rallume pas ; son interrupteur, si.
+    api.ok("PUT", "/api/hardware", Some(hw("239.21.23.1:20000"))).await;
+    let n = node(&api.ok("GET", "/api/flows/graph", None).await).unwrap();
+    assert_eq!(n["cause"], "coupée");
+    api.ok("PUT", "/api/sources/enabled", Some(json!({"key": "2110in/cam", "enabled": true}))).await;
     assert!(api.sources(false).await.contains(&"2110in/cam".to_string()));
 }
 
@@ -189,7 +201,6 @@ async fn a_flow_is_deleted_with_its_links_and_nothing_else() {
     api.link("s:pattern/bars", "d:fb").await;
     api.link("s:pattern/bars", "d:ndi:aux").await;
     api.ok("PUT", "/api/sources/meta", Some(json!({"key": CAM, "label": "Plateau"}))).await;
-    api.ok("PUT", "/api/flows/pin", Some(json!({"node": "d:ndi:pgm", "keepActive": true}))).await;
 
     assert_eq!(api.delete(&cam).await, StatusCode::OK);
     let (nodes, links) = api.graph().await;
@@ -207,8 +218,6 @@ async fn a_flow_is_deleted_with_its_links_and_nothing_else() {
     assert_eq!(back["label"], "REGIE (Caméra 1)");
 
     assert_eq!(api.delete("d:ndi:pgm").await, StatusCode::OK);
-    let pins = std::fs::read_to_string(srv.dir.join("dest-pins.json")).unwrap_or_default();
-    assert!(!pins.contains("ndi:pgm"), "{pins}");
     // Une mire, même reliée à une sortie d'une fonction coupée.
     api.ok("PUT", "/api/features/ndi", Some(json!({"on": false}))).await;
     assert_eq!(api.delete("s:pattern/bars").await, StatusCode::OK);

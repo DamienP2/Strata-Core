@@ -16,8 +16,8 @@ export interface SourceNode {
   logo?: string | null;
   state: St;
   cause: string;
-  keepActive: boolean;
-  always: boolean;
+  /** Son interrupteur ; null : elle n'en a pas (écrite par un plugin). */
+  enabled?: boolean | null;
   nmos: boolean;
   preview?: string | null;
   /** Ce qu'une destination envoie pour l'envoyer ; null : pas vers une destination. */
@@ -69,8 +69,6 @@ export interface DestNode {
   /** Réservée à un plugin : lui seul la lance et l'arrête. */
   held?: boolean;
   audioOnly: boolean;
-  keepActive: boolean;
-  pinnable: boolean;
   nmos: boolean;
 }
 
@@ -399,10 +397,6 @@ export interface Previous {
 export function undoOf(previous: Previous[]): LinkBody[] {
   return [...previous].reverse().map((p) => ({ to: p.to, from: p.from, force: true, ...(typeof p.enabled === 'boolean' ? { enabled: p.enabled } : {}) }));
 }
-
-/** Un lien pas encore relu : une destination libre reliée reste désactivée (grise) ; sinon, en
- * préchauffe. */
-export const pendingSt = (to: string, from: string, was: string | undefined): St => (to.startsWith('d:') && from && !was ? 'off' : 'warming');
 
 // ---------- Les adresses ----------
 

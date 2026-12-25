@@ -4,16 +4,16 @@
 // les 2 s et à chaque changement). Un lien direct passe entre les cartes des plugins, jamais dessus.
 // Relier : un clic sur un port le sélectionne, un clic sur la cible relie (ou glisser) ; remplacer
 // une source le demande d'abord. Tout est immédiat (`POST /api/flows/link`), « Annuler » 5 s après.
-// Relier une destination libre ne la lance pas : le lien est gris tant qu'on ne l'active pas (un
-// clic sur le lien, ou son interrupteur : `PUT /api/flows/enable`). Aussi : couper (clic sur un
+// Relier ne touche pas à l'interrupteur d'une destination : coupée, son lien reste gris (un clic sur
+// le lien, ou son interrupteur : `PUT /api/flows/enable`). Aussi : couper (clic sur un
 // lien), suivre la chaîne d'un flux (clic sur un nom ; un clic à côté ou Échap la quitte), filtrer
-// (les types en bas de page), « Garder actif » (`PUT /api/flows/pin`), la matrice
+// (les types en bas de page), la matrice
 // Sources × Destinations, et sur téléphone une colonne à la fois. Seuls les plugins qui tournent
 // sont montrés. Un plugin à entrées multiples (Probe) a toujours un port « + » : y relier une source
 // lui crée une entrée, couper une entrée la retire. Une ancienne adresse ou un lien d'une autre page ouvre la page, le port
 // sélectionné (`#<port>`).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Pin, PinOff, Plus, Power, PowerOff, Spline, Undo2, Unlink } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, ChevronsLeftRight, ChevronsRightLeft, Ellipsis, Lock, Plus, Power, PowerOff, Spline, Undo2, Unlink } from 'lucide-react';
 import { Empty, IconButton, Switch, Tabs, confirmDialog, openContextMenu, t, tc, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from '../../api';
 import { friendly } from '../../errors';
@@ -25,7 +25,7 @@ import { Preview } from '../hardware/Inputs';
 import { useRoutingTarget } from '../flowLinks';
 import { useGraphFrom } from '../flowState';
 import {
-  DST_KINDS, KIND_LABEL, SRC_KINDS, alreadyIn, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, pendingSt, placeInLanes, portOfHash, routesOf, undoOf,
+  DST_KINDS, KIND_LABEL, SRC_KINDS, alreadyIn, chainOf, curve, cutsOf, directPath, fits, indexGraph, kindOr, kindsOf, lanesOf, linkClass, livePlugins, loopPath, overlay, placeInLanes, portOfHash, routesOf, undoOf,
   type DestNode, type GLink, type GNode, type Graph, type LinkBody, type PluginNode, type Previous, type Routes, type SourceNode, type St,
 } from './model';
 import './routing.css';
@@ -76,9 +76,12 @@ function useModel() {
     const n = nodes.get(ix.get(p)?.node ?? p);
     return n ? n.state : 'fault';
   };
-  /** L'état d'un lien : le serveur ; pas encore relu, en préchauffe (une destination libre reliée :
-   * grise, elle reste désactivée). */
-  const linkSt = (to: string): St => (to in pending ? pendingSt(to, pending[to], server[to]) : (linkBy.get(to)?.state ?? 'active'));
+  const offDest = (to: string) => {
+    const d = nodes.get(to);
+    return d?.type === 'destination' && !d.enabled;
+  };
+  /** L'état d'un lien : le serveur ; pas encore relu, en préchauffe (coupée : gris). */
+  const linkSt = (to: string): St => (to in pending ? (offDest(to) ? 'off' : 'warming') : (linkBy.get(to)?.state ?? 'active'));
 
   const refresh = async (keys: string[]) => {
     try {
@@ -177,11 +180,11 @@ function useModel() {
     const force = await takeUsed(tos);
     if (force !== null) await apply(tos.map((to) => ({ to, from: '', force })), name, <Unlink size={14} />);
   };
-  /** Une destination qu'on active ou désactive ici : reliée par le Core (pas réservée à un plugin,
-   * qui la lance lui-même). */
+  /** Une destination qu'on active ou désactive ici, reliée ou non (pas réservée à un plugin, qui la
+   * lance lui-même). */
   const switchable = (to: string) => {
     const d = nodes.get(to);
-    return d?.type === 'destination' && !d.held && !!routes[to];
+    return d?.type === 'destination' && !d.held;
   };
   /** Active ou désactive une destination, le lien gardé ; « Annuler » aussi. */
   const enable = async (to: string, on: boolean) => {
@@ -209,29 +212,7 @@ function useModel() {
     items.push({ label: t('Cut it'), icon: <Unlink size={14} />, onClick: () => void cut(to) });
     openContextMenu(e, items);
   };
-  /** Garder actif (une source) ou garder le noir (une destination) ; « Annuler » aussi. */
-  const pin = async (node: string, on: boolean) => {
-    try {
-      const r = await api<{ previous: { node: string; keepActive: boolean } }>('PUT', '/api/flows/pin', { node, keepActive: on });
-      await refresh([]);
-      if (r.previous.keepActive !== on)
-        toast(full(node), 'info', {
-          icon: on ? <Pin size={14} /> : <PinOff size={14} />,
-          action: {
-            label: t('Undo it'),
-            icon: <Undo2 size={13} />,
-            run: () =>
-              void api('PUT', '/api/flows/pin', r.previous).then(
-                () => refresh([]),
-                (e) => toast(friendly(e), 'error'),
-              ),
-          },
-        });
-    } catch (e) {
-      toast(friendly(e), 'error');
-    }
-  };
-  return { loaded: !!res.data, g, ix, nodes, routes, readers, sources, plugins, dests, usersOf, linked, full, stOf, linkSt, link, connect, cut, cutAll, pin, switchable, enable, linkMenu };
+  return { loaded: !!res.data, g, ix, nodes, routes, readers, sources, plugins, dests, usersOf, linked, full, stOf, linkSt, link, connect, cut, cutAll, switchable, enable, linkMenu };
 }
 type Model = ReturnType<typeof useModel>;
 
@@ -329,11 +310,6 @@ function Peers({ v, port }: { v: View; port: string }) {
 
 function nodeMenu(v: View, e: React.MouseEvent, node: string, ports: string[], name: string) {
   const items: MenuEntry[] = [];
-  const n = v.m.nodes.get(node);
-  if ((n?.type === 'source' && !n.always && !n.id.startsWith('s:mxl/')) || (n?.type === 'destination' && n.pinnable)) {
-    const on = n.keepActive;
-    items.push({ label: on ? t('Stop keeping active') : t('Keep active'), icon: on ? <PinOff size={14} /> : <Pin size={14} />, onClick: () => void v.m.pin(node, !on) });
-  }
   items.push({ label: t('Follow the flow'), icon: <Spline size={14} />, onClick: () => v.setFocus(v.focus === node ? null : node) });
   if (ports.some((p) => v.m.routes[p] || v.m.usersOf(p).some((u) => !u.startsWith('p:')))) items.push({ label: t('Cut it'), icon: <Unlink size={14} />, onClick: () => void v.m.cutAll(ports, name) });
   openContextMenu(e, items);
@@ -374,7 +350,6 @@ function SrcRow({ v, s }: { v: View; s: SourceNode }) {
         {v.phone && <Peers v={v} port={port} />}
       </div>
       {s.nmos && <span className="rt-note">NMOS</span>}
-      {s.keepActive && !s.always && <Pin size={12} className="rt-ico" data-tip={t('Kept active')} />}
       <Dot st={s.state} cause={s.cause} />
       <More onClick={(e) => nodeMenu(v, e, port, [port], s.label)} />
       <PortBtn v={v} id={port} />
@@ -397,8 +372,7 @@ function DstRow({ v, d }: { v: View; d: DestNode }) {
         {v.phone && <Peers v={v} port={port} />}
       </div>
       {d.nmos && <span className="rt-note">NMOS</span>}
-      {d.keepActive && <Pin size={12} className="rt-ico" data-tip={t('Kept active')} />}
-      {d.state === 'standby' && d.cause === 'noir' && <span className="rt-note">{t('Black')}</span>}
+      {d.cause === 'noir' && <span className="rt-note">{t('Black')}</span>}
       <Dot st={d.state} cause={d.cause} />
       {v.m.switchable(port) && (
         <span className="rt-sw">

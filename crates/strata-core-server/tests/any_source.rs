@@ -61,12 +61,12 @@ fn server() -> Srv {
     std::fs::create_dir_all(&dir).unwrap();
     let flow = |id: &str, enabled: bool, by: &str| json!({"id": id, "name": id.to_uppercase(), "direction": "input", "essence": "video", "red": "239.21.9.1:20000", "enabled": enabled, "setBy": by});
     std::fs::write(dir.join("hardware.json"), json!({ "flows": [flow("cam1", true, "")] }).to_string()).unwrap();
-    std::fs::write(dir.join("patterns.json"), json!({ "generators": [{"id": "bars", "name": "MIRE", "enabled": false}] }).to_string()).unwrap();
+    std::fs::write(dir.join("patterns.json"), json!({ "generators": [{"id": "bars", "name": "MIRE", "enabled": true}] }).to_string()).unwrap();
     std::fs::write(
         dir.join("streams.json"),
         json!({ "inputs": [
             {"id": "cut", "name": "COUPÉE", "url": "srt://0.0.0.0:9101?mode=listener", "enabled": false, "opts": {"srtMode": "listener"}},
-            {"id": "web", "name": "WEB", "url": "https://example.test/index.m3u8", "enabled": false},
+            {"id": "web", "name": "WEB", "url": "https://example.test/index.m3u8", "enabled": true},
         ] })
         .to_string(),
     )
@@ -125,14 +125,14 @@ impl Srv {
 }
 
 #[tokio::test]
-async fn every_source_is_offered_and_wakes_when_read() {
+async fn every_source_is_offered_and_reading_changes_nothing() {
     let srv = server();
     let g = srv.graph().await;
     let (st, v) = srv.probe("/api/sources?all=1").await;
     assert_eq!(st, StatusCode::OK, "{v}");
     let find = |k: &str| v["sources"].as_array().unwrap().iter().find(|x| x["key"] == k).cloned().unwrap_or_else(|| panic!("no {k}: {v}"));
-    assert_eq!(find("2110in/cam1")["standby"], true);
-    assert_eq!((find("pattern/bars")["state"].as_str(), find("pattern/bars")["enabled"].as_bool()), (Some("standby"), Some(true)), "offered on demand");
+    assert_eq!(find("2110in/cam1")["enabled"], true);
+    assert_eq!(find("pattern/bars")["enabled"], true, "on, linked or not");
     assert_eq!((find("stream-in/cut")["state"].as_str(), find("stream-in/cut")["enabled"].as_bool()), (Some("off"), Some(false)), "cut: listed, said so");
     assert_eq!((find("stream-in/cut")["protocol"].as_str(), find("stream-in/web")["protocol"].as_str()), (Some("srt"), Some("hls")));
     // Player B, sans destination : son flux annoncé en fait une source ; Player A, sans rien : non.
@@ -144,13 +144,10 @@ async fn every_source_is_offered_and_wakes_when_read() {
     let (_, v) = srv.probe("/api/sources").await;
     assert!(!v.to_string().contains("stream-in/cut"), "{v}");
 
-    // Lire une source en veille la réveille ; rien n'est relié, aucun réglage ne change.
     let before = srv.settings();
     let links = g["links"].clone();
     let (st, v) = srv.probe("/api/sources/status?all=1&source=pattern/bars").await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    assert_ne!(srv.state("pattern/bars").await, "standby", "read by Probe");
-    assert_eq!(srv.state("2110in/cam1").await, "standby", "the others still sleep");
     // Une source coupée se lit, sans se rallumer.
     let (st, _) = srv.probe("/api/sources/status?all=1&source=stream-in/cut").await;
     assert_eq!(st, StatusCode::OK);
@@ -160,24 +157,7 @@ async fn every_source_is_offered_and_wakes_when_read() {
     let g = srv.graph().await;
     assert_eq!(g["links"], links, "nothing linked");
     assert!(!g["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "p:probe"), "Probe has nothing to link: {g}");
-    let bars = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == "s:pattern/bars").cloned().unwrap();
-    assert_ne!(bars["state"], "standby", "{bars}");
     assert_eq!(srv.settings(), before, "no setting written");
-}
-
-/// Plus lue : arrêtée. Attend pour de vrai (30 s) : `cargo test --test any_source -- --ignored`.
-#[tokio::test]
-#[ignore]
-async fn a_source_left_by_probe_stops() {
-    let srv = server();
-    srv.probe("/api/sources/status?all=1&source=stream-in/web").await;
-    let t0 = Instant::now();
-    assert_ne!(srv.state("stream-in/web").await, "standby");
-    while srv.state("stream-in/web").await != "standby" {
-        assert!(t0.elapsed() < Duration::from_secs(40), "still on");
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    assert!(t0.elapsed() > Duration::from_secs(28), "{:?}", t0.elapsed());
 }
 
 /// Le flux d'un player n'existe qu'au premier clip, et plus rien ne s'y écrit au noir : en veille,

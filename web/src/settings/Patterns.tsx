@@ -185,7 +185,7 @@ export function PatternsPage({ bare }: { bare?: boolean } = {}) {
       if (back && !x.generators.some((g) => g.id === id)) x.generators.push(structuredClone(back));
     });
   const open = gens.find((x) => x.id === opened);
-  const fresh: Generator = { id: '', name: '', enabled: false, format: '', pattern: 'bars75', color: '#336699', ground: 'smpte', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
+  const fresh: Generator = { id: '', name: '', enabled: true, format: '', pattern: 'bars75', color: '#336699', ground: 'smpte', ident: '', burnTc: true, clock: false, marker: true, tone: '1k', level: -18, channels: 8, channelIdent: false, identToneMs: 1000, identGapMs: 250 };
   // Mires : une mire à ouvrir, ou une nouvelle, demandée par la liste.
   useAsked('mires', 'in', (a) => (a.add ? setEditing({ ...fresh, name: '' }) : a.id && setOpened(a.id)));
 

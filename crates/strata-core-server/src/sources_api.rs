@@ -3,10 +3,8 @@
 //! AES67 du réseau, flux écrits par les autres applis), et l'état d'une source (réception IP,
 //! PTP, flux réseau, timecode).
 //!
-//! Depuis la machine (les applis) ou un administrateur. Les applis voient les sources actives et
-//! celles en veille (`flows::rule` : non reliées ; `standby` et `onDemand` à vrai), pas les
-//! coupées (sauf avec `?all=1`, Probe) ; elles se nomment avec l'en-tête `X-Strata-App`. Lire une
-//! source en veille (son état, son aperçu) la réveille (le Core la reçoit tant qu'on la lit) ; une
+//! Depuis la machine (les applis) ou un administrateur. Les applis voient les sources allumées, pas
+//! les coupées (sauf avec `?all=1`, Probe) ; elles se nomment avec l'en-tête `X-Strata-App`. Une
 //! source coupée se lit sans se rallumer. Un administrateur active ou coupe une source (le garde-fou estime d'abord ce qu'elle coûtera), règle
 //! ses plafonds et suit ce que prend chacune.
 use axum::{
@@ -47,9 +45,6 @@ fn allowed(peer: SocketAddr, headers: &HeaderMap, admin: bool) -> ApiResult<()> 
     }
 }
 
-/// Qui lit une source dont on regarde l'aperçu dans le Core (`quota::readers`).
-pub const PREVIEW: &str = "aperçu";
-
 /// Une source reçue à la demande : le Core la reçoit (NDI, AES67) quand on la regarde.
 fn on_demand(key: &str) -> bool {
     key.starts_with("ndi-in/") || key.starts_with("aes67/")
@@ -68,7 +63,7 @@ impl ListQ {
 }
 
 /// Les sources, avec ce qu'en dit la règle d'activation : toutes quand on le demande (`?all=1`),
-/// sinon les actives et celles en veille (les mêmes pour toutes les applis).
+/// sinon les allumées (les mêmes pour toutes les applis).
 fn visible(s: &crate::state::AppState, all: bool) -> (Vec<sources::Source>, crate::flows::Decisions) {
     let rule = crate::flows::decisions(s);
     let list = sources::sources(s).into_iter().filter(|x| all || offered(&rule, x)).collect();
@@ -120,20 +115,17 @@ async fn list(
         let list: Vec<Value> = visible
             .into_iter()
             .map(|src| {
-                let standby = decisions.get(&src.key) == Some(&crate::flows::rule::Decision::Standby);
                 let mut v = json!(src);
-                // En veille : offerte comme active, reçue à la demande (la lire la réveille).
-                if standby && !(admin && all) {
+                v["onDemand"] = json!(on_demand(&src.key));
+                // Débranchée par NMOS : offerte aux applis, sans signal.
+                if src.disconnected && !(admin && all) {
                     v["enabled"] = json!(true);
                 }
-                v["onDemand"] = json!(on_demand(&src.key) || standby);
-                v["standby"] = json!(standby);
                 v["state"] = json!(state_of(&s2, mxl.as_deref(), &decisions, &src));
                 let url = src.key.strip_prefix("stream-in/").and_then(|id| streams.inputs.iter().find(|i| i.id == id)).map(|i| i.url.as_str());
                 if let Some(p) = url.and_then(protocol_of) {
                     v["protocol"] = json!(p);
                 }
-                v["keepActive"] = json!(crate::flows::graph::keep_active(&decisions, &src));
                 if let Some(r) = readers.get(&src.key) {
                     v["usedBy"] = json!(r);
                 }
@@ -182,8 +174,6 @@ async fn status(
     let v = blocking(move || {
         let src = pick(&s2, &headers, admin || l.all(), &q.source)?;
         sources::keep_receiving(&s2, &src);
-        // Lue : en veille, elle se réveille.
-        crate::flows::touch(&s2, &src);
         let mut v = json!({ "source": src, "ptp": s2.clock.read().ptp, "settling": false });
         if src.kind == "2110" || src.kind == "audio" {
             v["ip"] = sources::ip_view(&s2, &src);
@@ -261,12 +251,6 @@ async fn preview(
         if on_demand(&src.key) {
             sources::keep_receiving(&s, &src);
         }
-        // Regardée dans le Core (sans appli qui se nomme) : l'aperçu la réveille le temps qu'on la
-        // regarde (30 s après la dernière image demandée).
-        if sources::app_of(&headers).is_none() && !on_demand(&src.key) {
-            sources::quota::note_read(PREVIEW, &src.key);
-        }
-        crate::flows::touch(&s, &src);
         let mxl = crate::hardware::mxl_of(&s).ok_or("no MXL")?;
         s.previews.jpeg(&format!("source/{}", src.key), || crate::hardware::preview::Feed::Mxl { mxl, id: sources::flow_of(&video), reader: None, last: None })
     })
@@ -282,23 +266,9 @@ struct ThumbQ {
     dest: String,
 }
 
-/// Le flux vidéo que montre la vignette d'une source : le sien, si la règle la tient active ;
-/// en veille, coupée ou sans image : aucun ([`wakes`] : regardée, une entrée en veille est reçue).
+/// Le flux vidéo que montre la vignette d'une source : le sien ; coupée ou sans image : aucun.
 fn thumb_flow<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> Option<&'a str> {
     rule.runs(&src.key, src.enabled).then_some(src.video.as_deref()).flatten()
-}
-
-/// Le nom NDI d'une entrée NDI présente sur le réseau mais que le Core ne reçoit pas (non reliée).
-fn idle_ndi<'a>(src: &'a sources::Source, rule: &crate::flows::Decisions) -> Option<&'a str> {
-    src.key.strip_prefix(crate::hardware::ndi_in::KEY).filter(|_| !src.offline && !rule.runs(&src.key, src.enabled))
-}
-
-/// Une entrée que la vignette fait recevoir tant qu'on la regarde (30 s après la dernière image
-/// demandée) : reliée ou non, une entrée se voit. Pas celles que la règle tient déjà active, ni une
-/// coupée, ni NDI et AES67 (reçues à part).
-fn wakes(src: &sources::Source, rule: &crate::flows::Decisions) -> bool {
-    use crate::flows::rule::{Decision, Why};
-    src.video.is_some() && !on_demand(&src.key) && matches!(rule.get(&src.key), Some(Decision::Standby | Decision::Active(Why::Read(_))))
 }
 
 /// Une vignette : l'image, ou pourquoi il n'y en a pas.
@@ -326,8 +296,7 @@ fn dest_thumb<'a>(d: &crate::dests::Dest, list: &'a [sources::Source], rule: &cr
 }
 
 /// La vignette d'une source ou d'une destination dans les listes du Core (Entrées, Sorties) :
-/// une image de ce qui tourne déjà, lue sans compter comme une lecture (la règle d'activation ne
-/// la voit pas). Rien à montrer (en veille, coupée, pas d'image) : 204 ; inconnue : 404.
+/// une image de ce qui tourne déjà. Rien à montrer (coupée, pas d'image) : 204 ; inconnue : 404.
 async fn thumb(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<ThumbQ>) -> ApiResult<axum::response::Response> {
     use crate::hardware::preview::Feed;
     require(me.admin)?;
@@ -352,17 +321,7 @@ async fn thumb(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): 
         let (key, flow) = match shown {
             Shown::Own(flow) => (format!("dest/{}", q.dest), flow),
             Shown::Source(src) => {
-                // Une entrée NDI en veille : son flux réduit, reçu tant qu'on regarde la liste.
-                if let Some(name) = idle_ndi(src, &rule).filter(|_| q.dest.is_empty()) {
-                    return Ok(s.previews.jpeg(&format!("ndi/{name}"), || Feed::Ndi(None, name.to_string())));
-                }
-                let woken = q.dest.is_empty() && wakes(src, &rule);
-                if woken {
-                    sources::quota::note_read(PREVIEW, &src.key);
-                    crate::flows::touch(&s, src);
-                }
-                let flow = if woken { src.video.as_deref() } else { thumb_flow(src, &rule) };
-                let Some(flow) = flow else { return Ok(Err("nothing to show".into())) };
+                let Some(flow) = thumb_flow(src, &rule) else { return Ok(Err("nothing to show".into())) };
                 // Une entrée SDI captée sans MXL : son partage.
                 if let (None, Some((card, n))) = (&mxl, src.key.strip_prefix("sdi/").and_then(|x| x.rsplit_once('/'))) {
                     let Some(path) = s.captures.share_of(card, n.parse().unwrap_or(0)) else { return Ok(Err("not captured".into())) };
@@ -414,9 +373,8 @@ fn check_room(s: &crate::state::AppState, src: &sources::Source) -> Result<Value
     Ok(detail)
 }
 
-/// Active ou coupe une source (un administrateur). Son interrupteur : allumée, elle est épinglée
-/// (toujours active) ; coupée, elle suit la règle d'activation (`flows::rule` : active si reliée,
-/// en veille sinon ; une entrée SDI ou en écoute coupée ne tourne pas).
+/// Allume ou coupe une source (un administrateur) : allumée, elle tourne en permanence ; coupée,
+/// elle ne tourne pas (`flows::rule`).
 async fn set_enabled(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(e): Json<Enable>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let s2 = s.clone();
@@ -425,8 +383,7 @@ async fn set_enabled(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json
     Ok(Json(v))
 }
 
-/// L'interrupteur d'une source (`force` : au-delà du garde-fou) ; aussi l'épingle de Flux ›
-/// Routage. Rend ce que coûtera la source (`room`).
+/// L'interrupteur d'une source (`force` : au-delà du garde-fou). Rend ce que coûtera la source (`room`).
 pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user: &str) -> Result<Value, (StatusCode, String)> {
     let src = sources::sources(s).into_iter().find(|x| x.key == key).ok_or((StatusCode::NOT_FOUND, "no such source".to_string()))?;
     // La répartition appliquée (Réglages › Tests) : pas au-delà de la réserve de l'élément.
@@ -440,7 +397,7 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
         let sdp =
             if key.starts_with("aes67/") { s.sap.heard().into_iter().find(|h| format!("aes67/{}:{}", h.group, h.port) == key).map(|h| h.sdp) } else { None };
         sources::meta::update(&s.data_dir, key, |m| {
-            m.enabled = (enabled != !sources::discovered(key)).then_some(enabled);
+            m.enabled = (enabled != sources::default_on(key)).then_some(enabled);
             if let Some(sdp) = sdp {
                 m.sdp = sdp;
             }
@@ -458,8 +415,7 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
             crate::hardware::reconcile_inputs(s);
         } else if enabled {
             sources::keep_receiving(s, &sources::Source { enabled: true, ..src.clone() });
-        } else if !crate::flows::decisions(s).runs(key, false) {
-            // Coupée et plus utilisée : plus reçue (reliée ou lue, elle reste : la règle).
+        } else {
             s.ondemand.keep_only(|k| k != key);
         }
     } else if let Some(id) = key.strip_prefix("stream-in/") {
@@ -471,6 +427,16 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
             cfg.save(&s.data_dir).map_err(bad)?;
         }
         crate::streams::reconcile(s);
+    } else if let Some(id) = key.strip_prefix("2110in/") {
+        {
+            let _w = crate::hardware::write_lock();
+            let mut cfg = crate::hardware::HardwareConfig::load(&s.data_dir);
+            if !cfg.switch_flow(id, enabled) {
+                return Err(bad("no such flow"));
+            }
+            strata_core::files::write_json(&crate::hardware::HardwareConfig::path(&s.data_dir), &cfg, false).map_err(|e| bad(e.to_string()))?;
+        }
+        crate::hardware::reconcile_inputs(s);
     } else if let Some(id) = key.strip_prefix("pattern/") {
         {
             let _w = crate::patterns::write_lock();
@@ -481,7 +447,7 @@ pub(crate) fn set_switch(s: &Shared, key: &str, enabled: bool, force: bool, user
         }
         crate::patterns::reconcile(s);
     } else {
-        return Err(bad("this source is turned on and off where it is set (ST 2110, destinations, apps)"));
+        return Err(bad("this source is turned on and off where it is set (destinations, apps)"));
     }
     tracing::info!("source {key} {} par {user}", if enabled { "allumée" } else { "coupée" });
     Ok(json!({ "ok": true, "room": detail }))
@@ -619,37 +585,18 @@ mod tests {
             vec![src("2110in/cam1", Some("2110/cam1")), src("2110in/cam2", Some("2110/cam2")), src("2110in/snd", None), src("2110in/cut", Some("2110/cut"))];
         let mut rule = crate::flows::Decisions::default();
         rule.map.insert("2110in/cam1".into(), Decision::Active(Why::Linked));
-        rule.map.insert("2110in/cam2".into(), Decision::Standby);
+        rule.map.insert("2110in/cam2".into(), Decision::Off("coupée"));
         rule.map.insert("2110in/snd".into(), Decision::Active(Why::Linked));
         rule.map.insert("2110in/cut".into(), Decision::Off("coupée"));
         let flow = |k: &str| thumb_flow(list.iter().find(|x| x.key == k).unwrap(), &rule);
         assert_eq!(flow("2110in/cam1"), Some("2110/cam1"), "active: its picture");
-        assert_eq!(flow("2110in/cam2"), None, "in standby: never woken for a thumbnail");
         assert_eq!(flow("2110in/snd"), None, "no picture");
         assert_eq!(flow("2110in/cut"), None, "cut");
-
-        // Regardée, une entrée en veille est reçue, puis gardée tant qu'on la regarde.
-        let wake = |k: &str| wakes(list.iter().find(|x| x.key == k).unwrap(), &rule);
-        assert!(wake("2110in/cam2"), "standby");
-        assert!(!wake("2110in/cam1"), "linked: already on");
-        assert!(!wake("2110in/snd") && !wake("2110in/cut"));
-        let mut read = rule.clone();
-        read.map.insert("2110in/cam2".into(), Decision::Active(Why::Read(PREVIEW.into())));
-        assert!(wakes(list.iter().find(|x| x.key == "2110in/cam2").unwrap(), &read), "kept while watched");
-
-        // Une entrée NDI en veille : regardée à part, sauf absente du réseau.
-        let ndi = src("ndi-in/PC (A)", Some("ndi-in/PC (A)"));
-        rule.map.insert(ndi.key.clone(), Decision::Standby);
-        assert_eq!(idle_ndi(&ndi, &rule), Some("PC (A)"));
-        assert_eq!(idle_ndi(&sources::Source { offline: true, ..ndi.clone() }, &rule), None);
-        assert_eq!(idle_ndi(&list[1], &rule), None, "not NDI");
-        rule.map.insert(ndi.key.clone(), Decision::Active(Why::Linked));
-        assert_eq!(idle_ndi(&ndi, &rule), None, "received: its flow");
 
         // Une sortie : l'image de sa source active, celle qu'un plugin écrit pour elle.
         let none = |_: &str| false;
         assert_eq!(dest_thumb(&dest("2110/cam1", ""), &list, &rule, &none), Some(Shown::Source(&list[0])));
-        assert_eq!(dest_thumb(&dest("2110in/cam2", ""), &list, &rule, &none), None, "its source in standby");
+        assert_eq!(dest_thumb(&dest("2110in/cam2", ""), &list, &rule, &none), None, "its source is cut");
         assert_eq!(dest_thumb(&dest("", ""), &list, &rule, &none), None, "no source");
         let writes = |n: &str| n == "sdi-out/c0/2";
         assert_eq!(dest_thumb(&dest("", "livecut"), &list, &rule, &writes), Some(Shown::Own("sdi-out/c0/2".into())));
