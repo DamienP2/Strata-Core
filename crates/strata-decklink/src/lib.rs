@@ -1049,7 +1049,11 @@ mod tests {
     fn listing_without_runtime_or_support_does_not_panic() {
         // CI machines have no Desktop Video: a clean error, never a panic.
         match device_infos() {
-            Ok(_) => assert!(BUILT, "devices listed without the shim"),
+            Ok(list) => {
+                if !BUILT {
+                    panic!("devices listed without the shim: {list:?}");
+                }
+            }
             Err(e) => assert!(e == NOT_BUILT || e == NO_RUNTIME, "{e}"),
         }
         if !BUILT {
