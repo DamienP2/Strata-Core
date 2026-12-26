@@ -315,6 +315,7 @@ pub async fn app_json(s: &Shared, a: &Installed, cfg: &ServerConfig, at: Option<
         "active": a.active,
         "url": cfg.app_url_at(&m.id, m.port, at),
         "public": m.relay.public,
+        "stations": m.stations,
         "run": run,
         // D'où elle vient (sans sa clé, jamais envoyée au navigateur).
         "source": s.installer.source(&m.id).map(|x| json!({"repo": x.repo, "key": !x.key.is_empty()})),
@@ -397,7 +398,10 @@ async fn cockpit(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
     let cfg = s.config.load();
     let me_id = s.cluster.id.clone();
     let who = crate::access::Who::of(&s, &me);
-    let local: Vec<Installed> = s.apps.list().into_iter().filter(|a| a.active && a.compatible).collect();
+    // Seulement les plugins de ce poste.
+    let station = s.stations.of(&headers);
+    let open = |a: &Installed| a.active && a.compatible && s.stations.allows(station.as_ref(), &a.manifest.id);
+    let local: Vec<Installed> = s.apps.list().into_iter().filter(open).collect();
     let (local, permitted) = tokio::join!(crate::access::filter(&s.data_dir, local, &who), crate::cluster::members_access(&s, &who));
     let mut apps: Vec<Value> = local.iter().map(|a| json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon})).collect();
     let mut instances = Vec::new();

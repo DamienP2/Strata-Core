@@ -69,7 +69,7 @@ const DOMAINS: Record<string, string> = {
   users: 'People',
   groups: 'People',
   directory: 'Directory',
-  rooms: 'Control rooms',
+  rooms: 'Stations',
   servers: 'Servers',
   apps: 'Plugins',
   hardware: 'Hardware',

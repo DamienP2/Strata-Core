@@ -7,7 +7,8 @@ import { api, movedTo, revOf } from '../api';
 import { friendly } from '../errors';
 import { refreshSources } from '../settings/SourceIdentity';
 import { loadHw } from '../settings/hardware/store';
-import { readRooms, writeRooms, type RoomsCtx, type RoomsDoc } from '../settings/rooms';
+import { readStations, writeStations, type Snap } from '../settings/stations/data';
+import type { StationsDoc } from '../settings/stations/model';
 import { readGroupRights, writeGroupRights, type GroupRights } from '../settings/groupRights';
 import type { Line } from './describe';
 import type { Edit } from '../edits';
@@ -221,15 +222,14 @@ export const KINDS: Record<string, KindDef> = {
     read: async (key) => ({ doc: appValues(await api<AppDoc>('GET', `/api/apps/${enc(key)}/settings`)) }),
     write: (key, d, r) => api('PUT', `/api/apps/${enc(key)}/settings`, { values: Object.fromEntries(Object.entries(d).filter(([k, v]) => !same(v, r.doc[k]))) }),
   },
-  // Les régies : la part de chaque plugin (ses réglages `sets`, ici ou chez un autre serveur), puis
-  // les postes (settings/rooms.ts).
-  rooms: {
+  // Les postes, leurs régies et leurs accès (settings/stations).
+  stations: {
     order: 64,
     read: async () => {
-      const { doc, ctx } = await readRooms();
+      const { doc, ctx } = await readStations();
       return { doc: doc as unknown as Doc, ctx };
     },
-    write: (_k, d, r) => writeRooms(d as unknown as RoomsDoc, r.ctx as RoomsCtx),
+    write: (_k, d, r) => writeStations(d as unknown as StationsDoc, r.doc as unknown as StationsDoc, r.ctx as Snap),
   },
   'updates.daily': {
     order: 70,

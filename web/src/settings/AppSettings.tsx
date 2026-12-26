@@ -113,6 +113,8 @@ export interface SettingField {
   min?: number;
   max?: number;
   step?: number;
+  /** Des ensembles dont les noms viennent d'ailleurs (les régies : page Postes). */
+  fixed?: boolean;
   placeholder?: string;
   options?: { value: string; label: string; sub?: string; group?: string }[];
   /** Montré avec cet espace de stockage (Stockage), et pas dans sa section. */
@@ -273,7 +275,7 @@ function ListField({ columns, value, onChange }: { columns: ListColumn[]; value:
 type NamedSet = { name: string; items: string[] };
 
 /** Des ensembles nommés (des régies…) : chacun coche ses choix parmi ceux proposés. */
-function SetsField({ options, value, onChange, placeholder }: { options: NonNullable<SettingField['options']>; value: NamedSet[]; onChange: (v: NamedSet[]) => void; placeholder?: string }) {
+function SetsField({ options, value, onChange, placeholder, fixed }: { options: NonNullable<SettingField['options']>; value: NamedSet[]; onChange: (v: NamedSet[]) => void; placeholder?: string; fixed?: boolean }) {
   const groups = [...new Set(options.map((o) => o.group ?? ''))];
   const set = (i: number, p: Partial<NamedSet>) => onChange(value.map((r, j) => (j === i ? { ...r, ...p } : r)));
   return (
@@ -281,10 +283,16 @@ function SetsField({ options, value, onChange, placeholder }: { options: NonNull
       {value.map((r, i) => (
         <div key={i} className="core-set">
           <div className="core-set-head">
-            <input value={r.name} placeholder={placeholder} onChange={(e) => set(i, { name: e.target.value })} />
-            <button type="button" className="st-icon-btn ghost" aria-label={t('Remove')} onClick={() => onChange(value.filter((_, j) => j !== i))}>
-              ×
-            </button>
+            {fixed ? (
+              <b>{r.name}</b>
+            ) : (
+              <>
+                <input value={r.name} placeholder={placeholder} onChange={(e) => set(i, { name: e.target.value })} />
+                <button type="button" className="st-icon-btn ghost" aria-label={t('Remove')} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+                  ×
+                </button>
+              </>
+            )}
           </div>
           {groups.map((g) => (
             <div key={g} className="core-set-line">
@@ -305,11 +313,13 @@ function SetsField({ options, value, onChange, placeholder }: { options: NonNull
           ))}
         </div>
       ))}
-      <div>
-        <button type="button" className="st-btn small ghost" onClick={() => onChange([...value, { name: '', items: [] }])}>
-          {t('+ Add')}
-        </button>
-      </div>
+      {!fixed && (
+        <div>
+          <button type="button" className="st-btn small ghost" onClick={() => onChange([...value, { name: '', items: [] }])}>
+            {t('+ Add')}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -320,7 +330,7 @@ export function OwnField({ f, value, onChange, sources = [] }: { f: SettingField
     case 'list':
       return <ListField columns={f.columns ?? []} value={Array.isArray(value) ? (value as Row[]) : []} onChange={onChange} />;
     case 'sets':
-      return <SetsField options={f.options ?? []} value={Array.isArray(value) ? (value as NamedSet[]) : []} onChange={onChange} placeholder={f.placeholder} />;
+      return <SetsField options={f.options ?? []} value={Array.isArray(value) ? (value as NamedSet[]) : []} onChange={onChange} placeholder={f.placeholder} fixed={f.fixed} />;
     case 'sources':
       return <SourcesField value={Array.isArray(value) ? (value as string[]) : []} sources={sources} />;
     case 'switch':

@@ -1005,7 +1005,7 @@ pub fn ask_settings(a: &Installed, who: &crate::access::Who) -> Result<(u16, Val
 }
 
 /// Les réglages propres d'une appli, pour une personne (les champs `profile` avec la liste des profils
-/// de leur type). Bloquant : aussi pour le maître qui les demande (Production › Régies).
+/// de leur type). Bloquant : aussi pour le maître qui les demande (Exploitation › Postes).
 pub fn read_settings(s: &Shared, id: &str, who: &crate::access::Who) -> ApiResult<Value> {
     let a = app_of(s, id)?;
     let (status, mut v) = ask_app(&a, who, None).map_err(|e| (StatusCode::BAD_GATEWAY, e))?;

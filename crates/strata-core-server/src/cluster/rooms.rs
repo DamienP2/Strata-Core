@@ -1,4 +1,4 @@
-//! Production › Régies sur plusieurs serveurs : sur un maître, les plugins des membres apportent
+//! Exploitation › Postes sur plusieurs serveurs : sur un maître, les plugins des membres apportent
 //! aussi leurs players, recorders et sorties aux régies.
 //!
 //! - Côté membre, deux routes signées par le maître : lire (l'état MOS de ses plugins comme

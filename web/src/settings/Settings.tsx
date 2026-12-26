@@ -40,7 +40,7 @@ const OverviewPage = lazy(() => import('./health/Overview').then((m) => ({ defau
 const AlertsPage = lazy(() => import('./health/Alerts').then((m) => ({ default: m.AlertsPage })));
 const SnmpPage = lazy(() => import('./health/Snmp').then((m) => ({ default: m.SnmpPage })));
 const MosPage = lazy(() => import('./Mos').then((m) => ({ default: m.MosPage })));
-const RoomsPage = lazy(() => import('./Rooms').then((m) => ({ default: m.RoomsPage })));
+const StationsPage = lazy(() => import('./stations/Stations').then((m) => ({ default: m.StationsPage })));
 const RoutingPage = lazy(() => import('./routing/Routing').then((m) => ({ default: m.RoutingPage })));
 /** Les onglets de Système › Profils d'encodage (/reglages/profils/<onglet>). */
 const PROFILE_SLUGS = ['video', 'image', 'son'];
@@ -142,12 +142,12 @@ export function Settings({ path }: { path: string }) {
     <>
       <div>{page1(LayoutDashboard, t('Overview'), '/reglages/serveur', path === 'serveur')}</div>
       <div>
-        <NavSection title={t('Operation')} pending={P('regies', 'mos', 'entrees', 'generateur', 'sorties')} />
+        <NavSection title={t('Operation')} pending={P('postes', 'mos', 'entrees', 'generateur', 'sorties')} />
         {page1(LogIn, t('Inputs'), lastList('in'), list?.side === 'in', { pending: P('entrees') })}
         {page1(LogOut, t('Outputs'), lastList('out'), list?.side === 'out', { pending: P('sorties') })}
         {page1(AudioWaveform, t('Test patterns'), lastList('gen'), list?.side === 'gen', { pending: P('generateur') })}
         {page1(Waypoints, t('Routing'), ROUTING, path === 'flux/routage')}
-        {page1(Clapperboard, t('Control rooms'), '/reglages/regies', path === 'regies', { pending: P('regies') })}
+        {page1(Clapperboard, t('Stations'), '/reglages/postes', path === 'postes', { pending: P('postes') })}
         {page1(Newspaper, 'MOS', '/reglages/mos', path === 'mos', { pending: P('mos') })}
       </div>
       <div>
@@ -223,7 +223,7 @@ export function Settings({ path }: { path: string }) {
   else if (profileTab) page = <ProfilesPage tab={profileTab} />;
   else if (path === 'profils' || path.startsWith('profils/')) redirect = `/reglages/profils/${PROFILE_SLUGS.find((x) => x === recall('profils', '')) ?? 'video'}`;
   else if (path === 'serveurs-stockage') page = <StorageServersPage />;
-  else if (path === 'regies') page = <RoomsPage />;
+  else if (path === 'postes') page = <StationsPage />;
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
   else if (path === 'stockage') page = <StoragePage />;
@@ -257,5 +257,5 @@ function Redirect({ to }: { to: string }) {
 /** Les pages qui ne sont pas celles d'un plugin (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
   if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties|generateur|reseau)(\/|$)/.test(path)) return true;
-  return ['regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  return ['postes', 'regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

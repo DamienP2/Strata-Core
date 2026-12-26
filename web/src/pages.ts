@@ -10,7 +10,7 @@ const JOURNAL_TABS: Record<string, string> = { direct: 'Live', actions: 'Actions
 /** Les pages des réglages : leur adresse (après /reglages/) → leur nom. */
 const SETTINGS: Record<string, () => string[]> = {
   serveur: () => [t('Overview')],
-  regies: () => [t('Control rooms')],
+  postes: () => [t('Stations')],
   mos: () => ['MOS'],
   'serveurs-stockage': () => [t('Storage'), t('File servers')],
   bibliotheque: () => [t('Plugins'), t('Library')],

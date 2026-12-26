@@ -1539,7 +1539,7 @@ vers une sortie SDI, par exemple) : elle n'est pas réservée à l'appli. **Rég
 canal, en lecture (un lien vers leur port). La prendre la **réserve** à l'appli (une seule à la fois, elle seule la lance et
 l'arrête) ; « — » la libère (rien n'y part plus) ; choisir une source du serveur ou un autre canal la
 reprend (demandé d'abord). Le plugin et le canal sont portés par la sortie (`plugin` dans ses
-réglages, son canal dans `<données>/dest-channels.json`) ; la fenêtre du flux les montre, en lecture. Production › Régies ne montre pas les sorties : elles suivent le
+réglages, son canal dans `<données>/dest-channels.json`) ; la fenêtre du flux les montre, en lecture. La carte des régies ne montre pas les sorties : elles suivent le
 canal qui les a prises (une option d'un champ `sets` dont la `value` est l'id du canal amène les
 sorties de ce canal que le plugin propose aussi dans ce champ).
 
@@ -1634,8 +1634,8 @@ l'ont choisi (elle lit leurs réglages) et refuse de le supprimer. Un champ avec
 
 Une section avec `place` n'est pas un onglet de l'appli : le Core la montre ailleurs, avec ce que
 les autres règlent sur le même sujet. `"newsroom/connectors"` et `"newsroom/protocol"` :
-*Production › MOS*, en cartes sous la liste ; `"newsroom/rooms"` : *Production › Régies* (la page réunit les champs `sets` de
-tous les plugins par nom de régie : players, recorders et sorties ; une option peut dire son `kind`,
+*Production › MOS*, en cartes sous la liste ; `"newsroom/rooms"` : les régies d'*Exploitation › Postes* (un champ `sets` : ses noms suivent
+ceux de la page, dans chaque plugin ; la carte de Newsroom, noms fixés, est dans *MOS*. Ses options : players, recorders et sorties ; une option peut dire son `kind`,
 `player`, `recorder`, `graphics` ou `output` — une option `output` n'est pas montrée : la sortie
 suit le canal qui l'a prise —, sinon celui du canal MOS ou du type de l'appli ; chaque
 plugin reçoit toutes les régies, vides comprises ; un plugin met ses voies MOS dans ses options avec
@@ -1647,16 +1647,35 @@ restent à l'appli (`PUT` comme les autres ; dans *MOS*, elles attendent l'« En
 comme le reste de la page). Icônes : `monitor-play`, `gauge`, `cast`, `activity`, `clock`, `film`, `radio`,
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 
-**Postes de travail.** Un poste est un ordinateur déclaré dans *Production › Régies* (depuis cet
-ordinateur : un cookie secret), dans une ou plusieurs régies ; dans chacune, il a accès à un ou
-plusieurs plugins (tous par défaut). Sur une requête qui passe par le Core avec un utilisateur, le
-Core ajoute `x-strata-station` (identifiant), `x-strata-station-name` (encodé %) et
-`x-strata-station-rooms` (noms encodés %, séparés par des virgules, des seules régies où ce poste a
-accès à **ce** plugin : vide s'il n'y en a aucune) ; rien hors d'un poste. Une régie sans poste est
-ouverte à tous les ordinateurs : son nom est dans `x-strata-station-rooms` partout, et un ordinateur
-non déclaré est dit `x-strata-station: open` (son nom : celui de ces régies). Règle commune : une commande d'antenne n'est permise qu'avec le droit **et** depuis
-un poste d'une régie qui possède la ressource ; ailleurs, préparation seulement. MOS, programmations
-et clés API n'y sont pas soumis.
+**Postes de travail** (Core ≥ 0.5.210). Un poste est un ordinateur déclaré dans *Exploitation ›
+Postes* (depuis cet ordinateur : un cookie secret). Sa régie ne fait que le situer ; ce sont ses
+accès qui comptent : les plugins qu'il ouvre et, dans chacun, les flux qu'il peut y prendre ou y
+envoyer, parmi ceux que le Routage relie à ce plugin. *Autres ordinateurs* règle ceux qui ne sont pas
+déclarés. Un plugin sans accès n'est pas dans le lanceur et son adresse répond 403. Le plugin dit
+ce qu'il sait limiter par poste :
+
+```toml
+stations = ["inputs", "outputs"] # facultatif, Core ≥ 0.5.210 ; absent : tout ou rien
+```
+
+Sur une requête qui passe par le Core avec un utilisateur, le Core ajoute :
+
+| En-tête | |
+| --- | --- |
+| `x-strata-station` | l'identifiant du poste, `open` sur un ordinateur non déclaré |
+| `x-strata-station-name` | son nom, encodé % (vide : `open`) |
+| `x-strata-station-room` | sa régie, encodée % (vide : aucune) |
+| `x-strata-station-inputs` | les entrées (`[inputs]`) qu'il peut prendre |
+| `x-strata-station-outputs` | les canaux (`[outputs]`) qu'il peut commander |
+| `x-strata-station-rooms` | pour les plugins d'avant 0.5.210 : les régies où il a accès à ce plugin |
+
+`inputs` et `outputs` : `*` pour tout, sinon des identifiants encodés %, séparés par des virgules. Une
+entrée ou un canal que rien ne relie y est toujours ; un canal dont tous les flux sont refusés n'y
+est pas, un canal dont un seul l'est encore y est (ce qu'il envoie part vers toutes ses
+destinations). En-tête absent : un Core d'avant, aucune limite de ce genre. Règle commune : une
+commande n'est permise qu'avec le droit de la personne **et** l'accès du poste ; ailleurs,
+préparation seulement. MOS, programmations et clés API n'y sont pas soumis. Quand un accès change, le
+Core appelle `POST /strata/changed`.
 
 Une section avec `page` (un chemin chez l'appli, `"page": "/outputs?embed=1"`, `cards` vide) est un
 onglet qui montre cette page de l'appli telle quelle (un cadre) : pour un réglage que les champs ne

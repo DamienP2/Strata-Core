@@ -114,7 +114,7 @@ export function redirectOf(path: string, hash = ''): string | null {
   if (path === 'ressources') return '/reglages/serveur';
   if (path === 'disques') return '/reglages/stockage';
   if (path === 'alertes') return '/reglages/envoi-alertes';
-  if (path === 'redaction/regies') return '/reglages/regies';
+  if (path === 'redaction/regies' || path === 'regies') return '/reglages/postes';
   if (path.startsWith('mos/') || path === 'redaction' || path.startsWith('redaction/')) return '/reglages/mos';
   return null;
 }

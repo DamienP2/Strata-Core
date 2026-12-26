@@ -1,0 +1,60 @@
+/* Exploitation › Postes : la liste des postes à côté de leurs accès, dessinés comme le Routage
+ * (routing.css) ; la matrice. */
+.core-settings .st-page-inner:has(> .pt-split) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; padding-bottom: 0; }
+.pt-split { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--sp-4); align-items: stretch; margin-bottom: var(--sp-4); }
+
+/* La liste */
+.pt-sec { border-radius: var(--r-md); }
+.pt-over { background: var(--surface-3); }
+.pt-h { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 var(--sp-3); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; }
+.pt-h > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-row { user-select: none; }
+.rf-list-body .pt-row { min-height: 50px; }
+.pt-lg { display: flex; overflow: hidden; align-items: center; gap: var(--sp-1); height: 14px; margin-top: 2px; }
+.pt-row:hover .rt-more, .pt-h:hover .rt-more, .pt-m tr:hover .rt-more { opacity: 1; }
+.pt-ghost { position: fixed; z-index: var(--z-drawer); pointer-events: none; display: flex; align-items: center; gap: var(--sp-2); height: 34px; padding: 0 var(--sp-3); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+
+/* Les liens */
+.rt-board.pt-b { --gut: 56px; user-select: none; }
+.pt-b .rt-lanes { align-items: stretch; }
+.pt-b .rt-lanes > div:nth-last-child(-n + 2) { padding-bottom: 0; }
+/* Les lignes passent devant les traits : une case ou un port se clique toujours. */
+.pt-b .rt-row { position: relative; z-index: 3; height: 34px; }
+.pt-b .rt-src > div > .rt-row, .pt-b .rt-dst > div > .rt-row { padding: 3px var(--sp-3); }
+.pt-b .rt-row .st-check { flex: none; }
+.pt-b .rt-txt.pt-tx { align-items: stretch; overflow: hidden; }
+.pt-n { min-width: 0; overflow: hidden; font-weight: var(--fw-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.pt-off :is(.rt-txt, .rt-kind) { opacity: 0.45; }
+.pt-no .rf-logo { filter: grayscale(1); opacity: 0.55; }
+.pt-no .pt-n { color: var(--text-3); }
+.rt-lk.pt-cut .vis { stroke-dasharray: 5 4; opacity: 0.5; }
+
+/* La matrice */
+.pt-m .rt-grid tbody th, .pt-m .rt-grid td { height: 40px; }
+.pt-m .rt-grid tr.g :is(th, td) { height: 28px; }
+.pt-m .rt-rh > span, .pt-m .rt-grid tr.g th > span { flex: 0 1 auto; }
+.pt-m .rt-rh > .st-dot { flex: none; }
+.pt-m .rt-more { flex: none; }
+.pt-grow { flex: 1; }
+.pt-m .rt-grid th.v > em { display: grid; place-items: center; height: 18px; margin-bottom: 6px; color: var(--text-3); }
+.pt-m .rt-grid td i.pt-all { background: var(--text-2); }
+.pt-m .rt-grid td.pt-na { background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--surface-3) 5px 6px); }
+.pt-m .rt-grid td.pt-fixed { cursor: default; }
+
+@media (max-width: 1250px) {
+  .pt-split { grid-template-columns: 190px minmax(0, 1fr); }
+  .rt-board.pt-b { --gut: 30px; }
+  .pt-b .rt-kind { display: none; }
+  .pt-b .rt-lanes { grid-template-columns: minmax(0, 1fr) var(--gut) minmax(0, 1.1fr) var(--gut) minmax(0, 1fr); }
+}
+/* Téléphone : la liste, puis les plugins l'un sous l'autre, leurs flux dessous. */
+@media (max-width: 600px) {
+  .pt-split { grid-template-columns: minmax(0, 1fr); }
+  .pt-b .rt-links, .pt-b .rt-plug-b, .pt-b .rt-lanes > .rt-col, .pt-b .rt-port, .rt-foot:has(> .rt-legend) { display: none; }
+  .pt-b .rt-lanes { display: flex; flex-direction: column; gap: var(--sp-2); }
+  .pt-b .rt-lanes > div { order: var(--i); }
+  .rt-board.pt-b .rt-lanes > .rt-lines.rt-lines { margin: 0; padding: 0; }
+  .pt-b .rt-lanes > .rt-lines:empty { display: none; }
+  .pt-b .rt-pcard.first { margin-top: 0; }
+  .pt-b .rt-kind { display: flex; }
+}

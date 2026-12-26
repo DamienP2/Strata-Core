@@ -388,7 +388,7 @@ body.st-resizing-x, body.st-resizing-x * { cursor: col-resize !important; user-s
   .st-head-acts { min-height: 52px; flex: 0 1 auto; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; padding: var(--sp-2) 0; }
   .st-head-acts > * { max-width: 100%; }
   .st-head-acts .wide { display: none; }
-  .st-head-acts .narrow { display: inline-grid; }
+  .st-head-acts .narrow { display: inline-grid; grid-auto-flow: column; gap: var(--sp-2); }
   .st-head > .st-ltabs { order: 3; flex: 0 0 calc(100% + 2 * var(--sp-4)); height: var(--h-tabs); margin: 0 calc(-1 * var(--sp-4)); padding: 0 var(--sp-1); border-top: 1px solid var(--line); }
 }
 

@@ -1391,29 +1391,12 @@ tr.rf-off .rf-logo { filter: grayscale(1); opacity: .55; }
 .rf-block-body > .st-field { flex: 1 1 220px; max-width: 360px; min-width: 0; }
 .rf-block-body > .st-field.rf-name input { width: 100%; }
 .rf-block-end { margin-left: auto; display: flex; align-items: center; }
-.rf-facts { display: flex; align-items: center; gap: var(--sp-4); min-height: var(--h-md); }
 .rf-grid2 .rf-block-body { flex-direction: column; align-items: stretch; }
 .rf-grid2 .rf-block-body > .st-field { max-width: none; flex: none; }
 .rf-grid2 .rf-block-end { margin-left: 0; justify-content: flex-start; }
 .rf-grid2 .rf-block-end .st-btn { padding-left: 0; }
 
 /* Régies : les canaux d'un plugin, à cocher. */
-.rf-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--sp-2); }
-.st-check.rf-pick { display: flex; align-items: center; gap: var(--sp-2); min-height: 40px; padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); cursor: pointer; min-width: 0; }
-.st-check.rf-pick:hover { background: var(--surface-3); }
-.st-check.rf-pick.on { background: var(--accent-soft); }
-.st-check.rf-pick:has(input:disabled) { cursor: default; background: none; }
-.st-check.rf-pick:has(input:disabled) .rf-pick-l b, .st-check.rf-pick:has(input:disabled) .rf-pick-l svg { color: var(--text-3); }
-.rf-pick > span:last-child { min-width: 0; flex: 1; }
-.rf-pick-l { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
-.rf-pick-l > svg { flex: none; color: var(--text-3); }
-.rf-pick-l b { font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rf-pick-l small { margin-left: auto; font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
-.rf-pick-l .st-tag { margin-left: auto; }
-.rf-seats th.lc, .rf-seats td.lc { width: 64px; text-align: center; }
-.rf-seats td.lc .st-check { justify-content: center; }
-.rf-seats th.lc .rf-logo { vertical-align: middle; }
-.rf-seat { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 .rf-here { display: inline-flex; color: var(--text-3); }
 
 /* Groupes : la liste à gauche, le groupe à droite ; les droits rangés par plugin. */

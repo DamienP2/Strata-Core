@@ -39,8 +39,9 @@ const sync = pendingSync<Change>({
   set: (x) => usePendingStore.setState(x),
   read: async () => {
     const r = await api<{ changes: Change[] }>('GET', '/api/me/changes');
-    // Le routage n'attend plus « Enregistrer » (Flux › Routage) : ses changements d'avant sont oubliés.
-    return (r.changes ?? []).filter((c) => c && typeof c.kind === 'string' && Array.isArray(c.edits) && c.kind !== 'routes');
+    // Le routage n'attend plus « Enregistrer » (Flux › Routage), les régies sont devenues les postes :
+    // leurs changements d'avant sont oubliés.
+    return (r.changes ?? []).filter((c) => c && typeof c.kind === 'string' && Array.isArray(c.edits) && c.kind !== 'routes' && c.kind !== 'rooms');
   },
   write: (changes) => api('PUT', '/api/me/changes', { changes }),
 });

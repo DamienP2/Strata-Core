@@ -180,7 +180,7 @@ function usePlaced(ids: string, nameOf: (id: string) => string | undefined) {
           <Tile key={`${app}.${section.id}.${i}`} icon={<Icon size={15} />} title={who ? `${who} · ${c.title}` : c.title} span={wide ? 3 : 1}>
             <FieldGrid>
               {fields.map((f) => (
-                <OwnFieldRow key={f.key} f={f} value={valueOf(app, f)} onChange={(v) => setField(app, f, v)} changed={markOf('app.values', app, values[app], editsFor(app), f.key).changed} />
+                <OwnFieldRow key={f.key} f={f.type === 'sets' ? { ...f, fixed: true } : f} value={valueOf(app, f)} onChange={(v) => setField(app, f, v)} changed={markOf('app.values', app, values[app], editsFor(app), f.key).changed} />
               ))}
             </FieldGrid>
           </Tile>,
@@ -356,6 +356,7 @@ export function MosPage() {
           </Tile>
         )}
 
+        {p.cards(p.placed('newsroom/rooms').filter((x) => x.app === 'newsroom'))}
         {p.cards([...p.placed('newsroom/connectors'), ...p.placed('newsroom/protocol')])}
         {p.cards(p.placed('app/mos'), nameOf)}
       </Bento>

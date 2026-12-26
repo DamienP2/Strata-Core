@@ -647,6 +647,8 @@ pub fn keep_active(app: &Shared) {
         crate::inputs::taken(&a, &crate::access::Who::core());
         // Les canaux des plugins aussi : ceux qui annoncent leur flux sont des sources.
         crate::dests::refresh_flows(&a);
+        // Les flux de chaque plugin, pour les accès des postes.
+        crate::stations::refresh(&a);
         let all = sources(&a);
         for src in all.iter().filter(|x| x.enabled && discovered(&x.key)) {
             keep_receiving(&a, src);

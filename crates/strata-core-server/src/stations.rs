@@ -1,14 +1,18 @@
-//! Les postes de travail des régies (Réglages › Production › Régies) : les ordinateurs d'où l'on
-//! passe à l'antenne. Un administrateur déclare un poste depuis ce poste : son navigateur reçoit un
-//! cookie secret, le Core n'en garde que l'empreinte (`stations.json`). Un poste est dans une ou
-//! plusieurs régies, et y a accès à un ou plusieurs plugins ; le relais dit à chaque plugin le poste et
-//! les régies où il y a accès (`x-strata-station`, `-name`, `-rooms`).
+//! Les postes de travail (Réglages › Exploitation › Postes) : les ordinateurs d'où l'on travaille. Un
+//! administrateur déclare un poste depuis ce poste : son navigateur reçoit un cookie secret, le Core
+//! n'en garde que l'empreinte (`stations.json`). Un poste est dans une régie, qui sert seulement à le
+//! situer. Il a accès à des plugins et, dans chacun, à des flux : les sources et les destinations
+//! reliées à ce plugin dans le Routage. « Autres ordinateurs » dit ce que peut un ordinateur non déclaré.
 //!
-//! Une régie sans poste est ouverte à tous les ordinateurs (les droits de chacun restent). Les noms
-//! des régies viennent des réglages des plugins, qui les gardent (`rooms.json` : les derniers vus).
+//! Le relais refuse un plugin où le poste n'a pas accès, et dit à chaque plugin les entrées et les
+//! canaux que le poste peut commander (`x-strata-station-inputs`, `-outputs` : `*`, tous) : ceux dont
+//! un flux au moins est autorisé, et ceux que rien ne relie.
+//!
+//! Les régies d'avant (des postes dans plusieurs régies, les canaux de chacune réglés dans les plugins)
+//! sont reprises au premier démarrage, dès que les plugins répondent ([`Stations::adopt`]).
 use axum::{
-    extract::{Path as UrlPath, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::State,
+    http::{header, HeaderMap, HeaderValue},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
@@ -16,9 +20,9 @@ use axum::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -30,13 +34,31 @@ use crate::{
 
 /// Le cookie qui porte le secret du poste.
 pub const COOKIE: &str = "strata_station";
+/// Tout : tous les plugins (la clé), tous les flux d'un plugin (la valeur).
+const ALL: &str = "*";
 
-/// Une régie d'un poste et les plugins auxquels il y a accès (`*` : tous). Lu aussi sous sa forme
-/// d'avant, le seul nom (tous les plugins).
+/// Les plugins d'un poste et, pour chacun, ses flux : l'autre bout de chaque lien du Routage
+/// (`s:<source>`, `d:<destination>`, un port d'un autre plugin) ; `*` : tous, les prochains aussi.
+pub type Access = BTreeMap<String, Vec<String>>;
+
+fn everything() -> Access {
+    BTreeMap::from([(ALL.to_string(), vec![ALL.to_string()])])
+}
+
+/// Les flux permis d'un plugin ; `None` : pas d'accès à ce plugin.
+fn flows<'a>(a: &'a Access, app: &str) -> Option<&'a [String]> {
+    a.get(app).or_else(|| a.get(ALL)).map(Vec::as_slice)
+}
+
+fn whole(flows: &[String]) -> bool {
+    flows.iter().any(|f| f == ALL)
+}
+
+/// Une régie d'un poste d'avant et les plugins qu'il y avait (`*` : tous ; le seul nom : tous).
 #[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct RoomAccess {
-    pub name: String,
-    pub apps: Vec<String>,
+struct RoomAccess {
+    name: String,
+    apps: Vec<String>,
 }
 
 impl<'de> Deserialize<'de> for RoomAccess {
@@ -59,13 +81,12 @@ impl<'de> Deserialize<'de> for RoomAccess {
 }
 
 fn every_app() -> Vec<String> {
-    vec!["*".into()]
+    vec![ALL.into()]
 }
 
 impl RoomAccess {
-    /// Le poste a-t-il accès à ce plugin dans cette régie ?
-    pub fn allows(&self, app: &str) -> bool {
-        self.apps.iter().any(|a| a == "*" || a == app)
+    fn allows(&self, app: &str) -> bool {
+        self.apps.iter().any(|a| a == ALL || a == app)
     }
 }
 
@@ -76,25 +97,63 @@ pub struct Station {
     pub name: String,
     /// SHA-256 de son secret (hex).
     hash: String,
+    /// Sa régie (vide : aucune) : où il se trouve, sans droit.
     #[serde(default)]
-    pub rooms: Vec<RoomAccess>,
+    pub room: String,
+    #[serde(default)]
+    pub access: Access,
+    /// Ses régies d'avant, pas encore reprises.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rooms: Vec<RoomAccess>,
     pub created_at: u64,
 }
 
-impl Station {
-    /// Les régies où ce poste a accès à ce plugin.
-    pub fn rooms_for<'a>(&'a self, app: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.rooms.iter().filter(move |r| r.allows(app)).map(|r| r.name.as_str())
-    }
+/// `stations.json`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct Doc {
+    /// Les régies, dans l'ordre de la page.
+    rooms: Vec<String>,
+    stations: Vec<Station>,
+    /// Ce que peut un ordinateur non déclaré ; absent : tout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    others: Option<Access>,
+    /// Les régies d'avant attendent encore d'être reprises.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    before: bool,
+}
+
+/// Les ports d'un plugin et l'autre bout de leurs liens : (`i:<entrée>` | `o:<canal>`, autre bout ;
+/// vide : rien de relié).
+pub type Ports = Vec<(String, String)>;
+pub type Links = HashMap<String, Ports>;
+
+/// Les régies d'un plugin d'avant : leur nom et leurs canaux.
+type Rooms = Vec<(String, Vec<String>)>;
+
+/// Ce que le relais dit d'un poste à un plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub id: String,
+    pub name: String,
+    pub room: String,
+    /// Pour les plugins d'avant les accès par flux : les régies où il passe à l'antenne.
+    pub rooms: Vec<String>,
+    /// Les entrées et les canaux qu'il peut commander ; `None` : tous.
+    pub inputs: Option<Vec<String>>,
+    pub outputs: Option<Vec<String>>,
 }
 
 pub struct Stations {
     path: PathBuf,
-    list: Mutex<Vec<Station>>,
+    doc: Mutex<Doc>,
     /// Les régies de chaque plugin (`rooms.json`).
     rooms: Mutex<BTreeMap<String, Vec<String>>>,
     rooms_path: PathBuf,
     seen: Mutex<HashMap<String, u64>>,
+    /// Les plugins dont les régies ont été lues depuis le démarrage.
+    asked: Mutex<BTreeSet<String>>,
+    links: Mutex<Arc<Links>>,
 }
 
 fn now_ms() -> u64 {
@@ -105,46 +164,46 @@ fn digest(secret: &str) -> String {
     ring::digest::digest(&ring::digest::SHA256, secret.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn clean_rooms(v: Vec<RoomAccess>) -> Vec<RoomAccess> {
-    let mut out: Vec<RoomAccess> = Vec::new();
-    for r in v {
-        let name: String = r.name.trim().chars().take(60).collect();
-        if name.is_empty() {
+fn short(s: &str, n: usize) -> String {
+    s.trim().chars().take(n).collect()
+}
+
+fn clean_access(a: Access) -> Access {
+    let mut out = Access::new();
+    for (app, l) in a {
+        let app = short(&app, 60);
+        if app.is_empty() {
             continue;
         }
-        let mut apps: Vec<String> = Vec::new();
-        for a in r.apps {
-            let a: String = a.trim().chars().take(60).collect();
-            if !a.is_empty() && !apps.contains(&a) {
-                apps.push(a);
-            }
-        }
-        if apps.iter().any(|a| a == "*") {
-            apps = every_app();
-        }
-        match out.iter_mut().find(|x| x.name == name) {
-            Some(x) => {
-                for a in apps {
-                    if !x.apps.contains(&a) {
-                        x.apps.push(a);
-                    }
-                }
-            }
-            None => out.push(RoomAccess { name, apps }),
+        let l: BTreeSet<String> = l.iter().map(|f| short(f, 300)).filter(|f| !f.is_empty()).collect();
+        out.insert(app, if l.contains(ALL) { every_app() } else { l.into_iter().collect() });
+    }
+    out
+}
+
+fn clean_names(l: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in l {
+        let n = short(&n, 60);
+        if !n.is_empty() && !out.contains(&n) {
+            out.push(n);
         }
     }
     out
 }
 
-/// Les noms des régies d'un document de réglages (`None` : il n'en règle pas).
-fn room_names(doc: &Value) -> Option<Vec<String>> {
-    fn walk(v: &Value, out: &mut Option<Vec<String>>) {
+/// Les régies d'un document de réglages et leurs canaux (`None` : il n'en règle pas).
+fn rooms_in(doc: &Value) -> Option<Rooms> {
+    fn walk(v: &Value, out: &mut Option<Rooms>) {
         match v {
             Value::Object(o) if o.get("type").and_then(Value::as_str) == Some("sets") => {
-                let names = out.get_or_insert_with(Vec::new);
-                for n in o.get("value").and_then(Value::as_array).into_iter().flatten().filter_map(|r| r["name"].as_str()) {
-                    if !n.trim().is_empty() && !names.iter().any(|x| x == n) {
-                        names.push(n.to_string());
+                let rooms = out.get_or_insert_with(Vec::new);
+                for r in o.get("value").and_then(Value::as_array).into_iter().flatten() {
+                    let Some(n) = r["name"].as_str().filter(|n| !n.trim().is_empty()) else { continue };
+                    let items = r["items"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string));
+                    match rooms.iter_mut().find(|x| x.0 == n) {
+                        Some(x) => x.1.extend(items),
+                        None => rooms.push((n.to_string(), items.collect())),
                     }
                 }
             }
@@ -160,18 +219,75 @@ fn room_names(doc: &Value) -> Option<Vec<String>> {
     out
 }
 
+/// Les ports qu'un poste commande : ceux que rien ne relie, et ceux dont un flux est permis.
+fn granted(ports: &Ports, prefix: &str, flows: &[String]) -> Vec<String> {
+    let mut out: Vec<(&str, bool)> = Vec::new();
+    for (port, other) in ports {
+        let Some(id) = port.strip_prefix(prefix) else { continue };
+        let ok = other.is_empty() || flows.contains(other);
+        match out.iter_mut().find(|x| x.0 == id) {
+            Some(x) => x.1 |= ok,
+            None => out.push((id, ok)),
+        }
+    }
+    out.into_iter().filter(|x| x.1).map(|x| x.0.to_string()).collect()
+}
+
+/// Les flux d'un plugin que donnaient ces canaux (`*` : tous ceux du plugin).
+fn flows_of(ports: &Ports, channels: &[String]) -> Vec<String> {
+    let linked: Vec<&(String, String)> = ports.iter().filter(|p| !p.1.is_empty()).collect();
+    let ok = |p: &(String, String)| {
+        let id = p.0.split_once(':').map_or("", |x| x.1);
+        channels.iter().any(|c| c == id || p.1.strip_prefix("d:") == Some(c))
+    };
+    if linked.iter().all(|p| ok(p)) {
+        return every_app();
+    }
+    linked.into_iter().filter(|p| ok(p)).map(|p| p.1.clone()).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
 impl Stations {
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("stations.json");
-        let list = strata_core::files::read_json(&path).unwrap_or_default();
         let rooms_path = data_dir.join("rooms.json");
-        let rooms = strata_core::files::read_json(&rooms_path).unwrap_or_default();
-        Stations { path, list: Mutex::new(list), rooms: Mutex::new(rooms), rooms_path, seen: Mutex::new(HashMap::new()) }
+        let rooms: BTreeMap<String, Vec<String>> = strata_core::files::read_json(&rooms_path).unwrap_or_default();
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Before(Vec<Station>),
+            Doc(Doc),
+        }
+        let doc = match strata_core::files::read_json::<Raw>(&path) {
+            Some(Raw::Doc(d)) => d,
+            before => {
+                // La liste d'avant, ou aucun poste encore : les régies des plugins valent aussi.
+                let stations = if let Some(Raw::Before(l)) = before { l } else { Vec::new() };
+                let named = stations.iter().flat_map(|s| s.rooms.iter().map(|r| r.name.clone()));
+                let names = clean_names(rooms.values().flatten().cloned().chain(named).collect());
+                Doc { before: !stations.is_empty(), rooms: names, stations, others: None }
+            }
+        };
+        Stations { path, doc: Mutex::new(doc), rooms: Mutex::new(rooms), rooms_path, seen: Mutex::default(), asked: Mutex::default(), links: Mutex::default() }
+    }
+
+    fn doc(&self) -> std::sync::MutexGuard<'_, Doc> {
+        self.doc.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Change le document et l'enregistre (gardé tel quel si l'écriture échoue).
+    fn update<T>(&self, f: impl FnOnce(&mut Doc) -> Result<T, String>) -> Result<T, String> {
+        let mut doc = self.doc();
+        let mut next = doc.clone();
+        let out = f(&mut next)?;
+        strata_core::files::write_json(&self.path, &next, false).map_err(|e| format!("cannot save the stations: {e}"))?;
+        *doc = next;
+        Ok(out)
     }
 
     /// Les régies d'un plugin, d'après ses réglages (`doc`) : ses champs `sets`.
     pub fn learn(&self, app: &str, doc: &Value) {
-        let Some(names) = room_names(doc) else { return };
+        let Some(l) = rooms_in(doc) else { return };
+        let names: Vec<String> = l.into_iter().map(|r| r.0).collect();
         let mut rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
         if rooms.get(app) == Some(&names) {
             return;
@@ -182,100 +298,225 @@ impl Stations {
         }
     }
 
-    /// Les régies de ce plugin où aucun poste n'est mis : ouvertes à tous les ordinateurs.
-    pub fn open_rooms(&self, app: &str) -> Vec<String> {
-        let list = self.list.lock().unwrap_or_else(|e| e.into_inner());
-        let rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
-        let held = |n: &String| list.iter().any(|s| s.rooms.iter().any(|r| &r.name == n));
-        rooms.get(app).into_iter().flatten().filter(|n| !held(n)).cloned().collect()
+    fn rooms_of(&self, app: &str) -> Vec<String> {
+        self.rooms.lock().unwrap_or_else(|e| e.into_inner()).get(app).cloned().unwrap_or_default()
     }
 
-    /// Le poste dit à un plugin (identifiant, nom, régies) : celui de cet ordinateur, plus les
-    /// régies ouvertes ; un ordinateur non déclaré n'a qu'elles, sous leur nom.
-    pub fn told(&self, st: Option<&Station>, app: &str) -> Option<(String, String, Vec<String>)> {
-        let open = self.open_rooms(app);
+    /// Les liens du Routage, relus : rend les plugins dont ils ont changé.
+    pub fn set_links(&self, next: Links) -> Vec<String> {
+        let mut l = self.links.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: BTreeSet<&String> = l.keys().chain(next.keys()).collect();
+        let out = ids.into_iter().filter(|k| l.get(*k) != next.get(*k)).cloned().collect();
+        *l = Arc::new(next);
+        out
+    }
+
+    fn links(&self) -> Arc<Links> {
+        self.links.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Des postes n'ont-ils qu'une partie des flux de ce plugin (ses liens les concernent) ?
+    pub fn partial(&self, app: &str) -> bool {
+        let doc = self.doc();
+        let part = |a: &Access| flows(a, app).is_some_and(|f| !whole(f));
+        doc.stations.iter().any(|s| part(&s.access)) || doc.others.as_ref().is_some_and(part)
+    }
+
+    /// Ce poste (aucun : un autre ordinateur) a-t-il accès à ce plugin ?
+    pub fn allows(&self, st: Option<&Station>, app: &str) -> bool {
+        let doc = self.doc();
+        if doc.before {
+            return true;
+        }
         match st {
-            Some(st) => Some((st.id.clone(), st.name.clone(), st.rooms_for(app).map(str::to_string).chain(open).collect())),
-            None if open.is_empty() => None,
-            None => Some(("open".into(), open.join(", "), open)),
+            Some(s) => flows(&s.access, app).is_some(),
+            None => doc.others.as_ref().is_none_or(|a| flows(a, app).is_some()),
         }
     }
 
-    fn save(&self, list: &[Station]) -> Result<(), String> {
-        strata_core::files::write_json(&self.path, &list, false).map_err(|e| format!("cannot save the stations: {e}"))
+    /// Le poste dit à un plugin ; un ordinateur non déclaré est dit `open`, sans nom.
+    pub fn told(&self, st: Option<&Station>, app: &str) -> Told {
+        let (access, before, held) = {
+            let doc = self.doc();
+            let held: BTreeSet<String> = doc.stations.iter().map(|s| s.room.clone()).collect();
+            (st.map(|s| s.access.clone()).or_else(|| doc.others.clone()).unwrap_or_else(everything), doc.before, held)
+        };
+        let (id, name, room) = st.map_or(("open".into(), String::new(), String::new()), |s| (s.id.clone(), s.name.clone(), s.room.clone()));
+        let l = flows(&access, app).unwrap_or_default();
+        if before || whole(l) {
+            return Told { id, name, room, rooms: self.rooms_of(app), inputs: None, outputs: None };
+        }
+        let links = self.links();
+        let none = Vec::new();
+        let ports = links.get(app).unwrap_or(&none);
+        // Un plugin d'avant : la régie du poste et celles qui n'en ont aucun, comme avant.
+        let rooms = self.rooms_of(app).into_iter().filter(|r| *r == room || !held.contains(r)).collect();
+        Told { id, name, room, rooms, inputs: Some(granted(ports, "i:", l)), outputs: Some(granted(ports, "o:", l)) }
+    }
+
+    /// Des régies d'avant attendent-elles d'être reprises ?
+    pub fn waiting(&self) -> bool {
+        self.doc().before
+    }
+
+    /// Reprend les régies d'avant : chaque poste va dans sa première régie, avec les plugins qu'il y
+    /// avait et les flux des canaux de ses régies ; un ordinateur non déclaré garde ceux des régies
+    /// sans poste. `apps` : les plugins installés ; `docs` : les régies de chacun et leurs canaux.
+    fn adopt(&self, apps: &[String], docs: &HashMap<String, Rooms>) -> Result<(), String> {
+        let links = self.links();
+        let none = Vec::new();
+        self.update(|doc| {
+            let held: BTreeSet<String> = doc.stations.iter().flat_map(|s| s.rooms.iter().map(|r| r.name.clone())).collect();
+            let of = |app: &str, mine: &dyn Fn(&str) -> bool| match docs.get(app).filter(|r| !r.is_empty()) {
+                Some(rooms) => {
+                    // Sound a un canal par régie, à son nom.
+                    let ch: Vec<String> =
+                        rooms.iter().filter(|r| !held.contains(&r.0) || mine(&r.0)).flat_map(|r| r.1.iter().cloned().chain([r.0.clone()])).collect();
+                    flows_of(links.get(app).unwrap_or(&none), &ch)
+                }
+                None => every_app(),
+            };
+            let tidy = |a: Access| if apps.iter().all(|x| a.get(x).is_some_and(|f| whole(f))) { everything() } else { a };
+            for s in &mut doc.stations {
+                let rooms = std::mem::take(&mut s.rooms);
+                s.room = rooms.first().map(|r| r.name.clone()).unwrap_or_default();
+                s.access = tidy(
+                    apps.iter()
+                        .filter(|a| rooms.iter().any(|r| r.allows(a)))
+                        .map(|a| (a.clone(), of(a, &|n| rooms.iter().any(|r| r.name == n && r.allows(a)))))
+                        .collect(),
+                );
+            }
+            let others = tidy(apps.iter().map(|a| (a.clone(), of(a, &|_| false))).collect());
+            doc.others = Some(others).filter(|a| *a != everything());
+            doc.before = false;
+            Ok(())
+        })
     }
 
     /// Le poste de ce navigateur (son cookie), vu à l'instant.
     pub fn of(&self, headers: &HeaderMap) -> Option<Station> {
         let secret = auth::cookie(headers, COOKIE)?;
         let h = digest(&secret);
-        let st = self.list.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|s| s.hash == h).cloned()?;
+        let st = self.doc().stations.iter().find(|s| s.hash == h).cloned()?;
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(st.id.clone(), now_ms());
         Some(st)
     }
 
     fn view(&self, s: &Station) -> Value {
-        json!({"id": s.id, "name": s.name, "rooms": s.rooms, "createdAt": s.created_at, "lastSeen": self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(&s.id)})
+        json!({"id": s.id, "name": s.name, "room": s.room, "access": s.access, "createdAt": s.created_at, "lastSeen": self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(&s.id)})
     }
 
-    pub fn list(&self) -> Vec<Station> {
-        self.list.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    /// Les régies : celles de la page, puis celles que seuls des plugins connaissent.
+    fn room_names(&self) -> Vec<String> {
+        let mine = self.doc().rooms.clone();
+        let theirs = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
+        clean_names(mine.into_iter().chain(theirs.values().flatten().cloned()).collect())
     }
 
-    fn declare(&self, name: &str, rooms: Vec<RoomAccess>) -> Result<(Station, String), String> {
-        let name: String = name.trim().chars().take(60).collect();
+    /// Déclare un poste (à la place de `old`, celui qu'était cet ordinateur).
+    fn declare(&self, b: Declare, old: Option<&str>) -> Result<(Station, String), String> {
+        let name = short(&b.name, 60);
         if name.is_empty() {
             return Err("the station needs a name".into());
         }
         let secret = auth::new_token();
-        let st = Station { id: strata_core::new_id(), name, hash: digest(&secret), rooms: clean_rooms(rooms), created_at: now_ms() };
-        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
-        let mut next = list.clone();
-        next.push(st.clone());
-        self.save(&next)?;
-        *list = next;
+        let st = Station {
+            id: strata_core::new_id(),
+            name,
+            hash: digest(&secret),
+            room: short(&b.room, 60),
+            access: clean_access(b.access),
+            rooms: Vec::new(),
+            created_at: now_ms(),
+        };
+        self.update(|doc| {
+            doc.stations.retain(|s| Some(s.id.as_str()) != old);
+            doc.stations.push(st.clone());
+            Ok(())
+        })?;
         Ok((st, secret))
     }
 
-    fn modify(&self, id: &str, name: Option<String>, rooms: Option<Vec<RoomAccess>>) -> Result<Station, String> {
-        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
-        let mut next = list.clone();
-        let st = next.iter_mut().find(|s| s.id == id).ok_or("no such station")?;
-        if let Some(n) = name {
-            let n: String = n.trim().chars().take(60).collect();
-            if n.is_empty() {
-                return Err("the station needs a name".into());
+    /// Enregistre la page : les régies, les postes changés, les postes supprimés, les autres
+    /// ordinateurs. Un poste supprimé entre-temps est laissé de côté.
+    fn save(&self, b: Save) -> Result<(), String> {
+        self.update(|doc| {
+            doc.rooms = clean_names(b.rooms);
+            doc.stations.retain(|s| !b.remove.contains(&s.id));
+            for x in b.stations {
+                let Some(s) = doc.stations.iter_mut().find(|s| s.id == x.id) else { continue };
+                s.name = short(&x.name, 60);
+                if s.name.is_empty() {
+                    return Err("the station needs a name".into());
+                }
+                s.room = short(&x.room, 60);
+                s.access = clean_access(x.access);
+                s.rooms.clear();
             }
-            st.name = n;
-        }
-        if let Some(r) = rooms {
-            st.rooms = clean_rooms(r);
-        }
-        let out = st.clone();
-        self.save(&next)?;
-        *list = next;
-        Ok(out)
+            if let Some(o) = b.others {
+                doc.others = Some(clean_access(o)).filter(|a| *a != everything());
+            }
+            doc.before = false;
+            Ok(())
+        })
     }
+}
 
-    fn remove(&self, id: &str) -> Result<(), String> {
-        let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
-        let mut next = list.clone();
-        let before = next.len();
-        next.retain(|s| s.id != id);
-        if next.len() == before {
-            return Err("no such station".into());
+/// Toutes les 5 s (la boucle des sources) : les liens du Routage relus, les plugins dont des postes
+/// n'ont qu'une partie prévenus s'ils ont changé ; les régies d'avant reprises dès que les plugins qui
+/// en règlent ont répondu (au plus tard deux minutes après le démarrage).
+pub fn refresh(s: &Shared) {
+    for app in s.stations.set_links(crate::flows::graph::ports(s)) {
+        if s.stations.partial(&app) {
+            crate::appconf::notify(s, &app);
         }
-        self.save(&next)?;
-        *list = next;
-        Ok(())
+    }
+    let apps = s.apps.all();
+    let who = crate::access::Who::core();
+    // Les régies de chaque plugin, lues une fois : la page les montre même s'il est seul à les avoir.
+    for a in apps.iter().filter(|a| a.active && a.manifest.settings.is_some()) {
+        let id = &a.manifest.id;
+        if s.stations.asked.lock().unwrap_or_else(|e| e.into_inner()).contains(id) {
+            continue;
+        }
+        let Ok((200, v)) = crate::appconf::ask_settings(a, &who) else { continue };
+        let before = s.stations.room_names();
+        s.stations.learn(id, &v);
+        s.stations.asked.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
+        if s.stations.room_names() != before {
+            s.revs.bump("rooms");
+        }
+    }
+    if !s.stations.waiting() {
+        return;
+    }
+    let mut docs: HashMap<String, Rooms> = HashMap::new();
+    let mut silent = false;
+    for a in apps.iter().filter(|a| a.manifest.settings.is_some() && !s.stations.rooms_of(&a.manifest.id).is_empty()) {
+        match crate::appconf::ask_settings(a, &who) {
+            Ok((200, v)) => {
+                docs.insert(a.manifest.id.clone(), rooms_in(&v).unwrap_or_default());
+            }
+            _ => silent |= a.active,
+        }
+    }
+    if silent && s.started_at.elapsed() < std::time::Duration::from_secs(120) {
+        return;
+    }
+    let ids: Vec<String> = apps.iter().map(|a| a.manifest.id.clone()).collect();
+    match s.stations.adopt(&ids, &docs) {
+        Ok(()) => {
+            tracing::info!("postes : les régies d'avant sont reprises");
+            s.revs.bump("rooms");
+            crate::access::changed(s);
+        }
+        Err(e) => tracing::warn!("postes : {e}"),
     }
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new()
-        .route("/api/station", get(this_station))
-        .route("/api/stations", get(list).post(declare))
-        .route("/api/stations/{id}", axum::routing::put(modify).delete(remove))
+    Router::new().route("/api/station", get(this_station)).route("/api/stations", get(list).post(declare).put(save))
 }
 
 fn station_cookie(s: &Shared, headers: &HeaderMap, secret: &str) -> HeaderValue {
@@ -293,110 +534,183 @@ async fn this_station(State(s): State<Shared>, CurrentUser(_me): CurrentUser, he
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let here = s.stations.of(&headers).map(|st| st.id);
-    let mut l = s.stations.list();
+    let (mut l, others) = {
+        let doc = s.stations.doc();
+        (doc.stations.clone(), doc.others.clone().unwrap_or_else(everything))
+    };
     l.sort_by_key(|st| st.name.to_lowercase());
-    Ok(Json(json!({"stations": l.iter().map(|st| s.stations.view(st)).collect::<Vec<_>>(), "here": here})))
+    let stations: Vec<Value> = l.iter().map(|st| s.stations.view(st)).collect();
+    Ok(Json(json!({"rooms": s.stations.room_names(), "stations": stations, "others": others, "here": here})))
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct Body {
-    name: Option<String>,
-    rooms: Option<Vec<RoomAccess>>,
+struct Declare {
+    name: String,
+    room: String,
+    access: Access,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Save {
+    rooms: Vec<String>,
+    stations: Vec<Edit>,
+    remove: Vec<String>,
+    others: Option<Access>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Edit {
+    id: String,
+    name: String,
+    room: String,
+    access: Access,
 }
 
 /// Déclare cet ordinateur comme poste (il remplace le poste qu'il était peut-être).
-async fn declare(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap, Json(b): Json<Body>) -> ApiResult<Response> {
+async fn declare(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap, Json(b): Json<Declare>) -> ApiResult<Response> {
     require(me.admin)?;
-    if let Some(old) = s.stations.of(&headers) {
-        let _ = s.stations.remove(&old.id);
-    }
-    let (st, secret) = s.stations.declare(b.name.as_deref().unwrap_or(""), b.rooms.unwrap_or_default()).map_err(bad)?;
+    let old = s.stations.of(&headers).map(|st| st.id);
+    let (st, secret) = s.stations.declare(b, old.as_deref()).map_err(bad)?;
     tracing::info!("poste {} déclaré par {}", st.name, me.username);
+    crate::access::changed(&s);
     let mut res = Json(s.stations.view(&st)).into_response();
     res.headers_mut().insert(header::SET_COOKIE, station_cookie(&s, &headers, &secret));
     Ok(res)
 }
 
-async fn modify(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, Json(b): Json<Body>) -> ApiResult<Json<Value>> {
+/// Enregistre la page Postes.
+async fn save(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<Save>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let st = s.stations.modify(&id, b.name, b.rooms).map_err(|e| if e == "no such station" { (StatusCode::NOT_FOUND, e) } else { bad(e) })?;
-    Ok(Json(s.stations.view(&st)))
-}
-
-async fn remove(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    require(me.admin)?;
-    let here = s.stations.of(&headers).is_some_and(|st| st.id == id);
-    s.stations.remove(&id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    tracing::info!("poste {id} retiré par {}", me.username);
-    let mut res = StatusCode::NO_CONTENT.into_response();
-    if here {
-        res.headers_mut().insert(header::SET_COOKIE, station_cookie(&s, &headers, ""));
-    }
-    Ok(res)
+    s.stations.save(b).map_err(bad)?;
+    tracing::info!("postes enregistrés par {}", me.username);
+    crate::access::changed(&s);
+    Ok(Json(json!({"ok": true})))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("strata-stations-{}", strata_core::new_id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    fn acc(v: Value) -> Access {
+        serde_json::from_value(v).unwrap()
+    }
+    fn l(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+    fn links() -> Links {
+        let p = |a: &str, b: &str| (a.to_string(), b.to_string());
+        HashMap::from([
+            ("air".into(), vec![p("o:A", "d:pgm"), p("o:B", "d:aux"), p("o:B", "i:probe/return"), p("o:C", ""), p("i:R", "s:2110in/cam")]),
+            ("sound".into(), vec![p("o:Régie A", "d:son-a"), p("o:Régie B", "d:son-b")]),
+        ])
+    }
+
     #[test]
     fn a_station_is_found_by_its_cookie_only() {
-        let dir = std::env::temp_dir().join(format!("strata-stations-{}", strata_core::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let s = Stations::load(&dir);
-        let room = |n: &str| RoomAccess { name: n.into(), apps: every_app() };
-        let (st, secret) = s.declare(" Poste 1 ", vec![room("Régie A"), room("Régie A"), room(" ")]).unwrap();
-        assert_eq!(st.name, "Poste 1");
-        assert_eq!(st.rooms, vec![room("Régie A")]);
-        let mut h = HeaderMap::new();
-        h.insert(header::COOKIE, format!("x=1; {COOKIE}={secret}").parse().unwrap());
+        let d = dir();
+        let s = Stations::load(&d);
+        let b = |n: &str| Declare { name: n.into(), room: "Régie A".into(), access: acc(json!({"air": [" d:pgm ", "d:pgm"], " ": []})) };
+        assert!(s.declare(b(" "), None).is_err());
+        let (st, secret) = s.declare(b(" Poste 1 "), None).unwrap();
+        assert_eq!((st.name.as_str(), st.access.clone()), ("Poste 1", acc(json!({"air": ["d:pgm"]}))));
+        let with = |v: &str| HeaderMap::from_iter([(header::COOKIE, v.parse().unwrap())]);
+        let h = with(&format!("x=1; {COOKIE}={secret}"));
         assert_eq!(s.of(&h).map(|x| x.id), Some(st.id.clone()));
-        let mut wrong = HeaderMap::new();
-        wrong.insert(header::COOKIE, format!("{COOKIE}=nope").parse().unwrap());
-        assert!(s.of(&wrong).is_none());
-        let b = RoomAccess { name: "Régie B".into(), apps: vec!["graphics".into(), " air ".into(), "air".into()] };
-        s.modify(&st.id, None, Some(vec![room("Régie A"), b])).unwrap();
-        let back = Stations::load(&dir).list().remove(0);
-        assert_eq!(back.rooms[1].apps, vec!["graphics".to_string(), "air".to_string()]);
-        assert_eq!(back.rooms_for("air").collect::<Vec<_>>(), vec!["Régie A", "Régie B"]);
-        assert_eq!(back.rooms_for("livecut").collect::<Vec<_>>(), vec!["Régie A"]);
-        s.remove(&st.id).unwrap();
-        assert!(s.of(&h).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(s.of(&with(&format!("{COOKIE}=nope"))).is_none());
+        // Relu, enregistré, déclaré à nouveau (l'ancien s'en va), supprimé.
+        let edit = Edit { id: st.id.clone(), name: "Son".into(), room: String::new(), access: everything() };
+        let gone = Edit { id: "x".into(), name: "y".into(), ..Edit::default() };
+        Stations::load(&d).save(Save { rooms: l(&["B", " B", ""]), stations: vec![edit, gone], ..Save::default() }).unwrap();
+        let s = Stations::load(&d);
+        assert_eq!((s.of(&h).unwrap().name, s.room_names()), ("Son".into(), l(&["B"])));
+        let (st, _) = s.declare(b("Poste 2"), Some(&st.id)).unwrap();
+        assert!(s.of(&h).is_none() && s.doc().stations.len() == 1);
+        s.save(Save { remove: vec![st.id], ..Save::default() }).unwrap();
+        assert!(s.doc().stations.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn a_room_without_a_station_is_open_to_every_computer() {
-        let dir = std::env::temp_dir().join(format!("strata-rooms-{}", strata_core::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let s = Stations::load(&dir);
-        let doc = |names: &[&str]| {
-            let v: Vec<Value> = names.iter().map(|n| json!({"name": n, "items": []})).collect();
-            json!({"sections": [{"place": "newsroom/rooms", "cards": [{"fields": [{"key": "rooms", "type": "sets", "value": v}]}]}]})
-        };
-        // Aucune régie connue : aucun ordinateur n'est un poste.
-        assert_eq!(s.told(None, "sound"), None);
-        s.learn("sound", &doc(&["Régie A", "Régie B"]));
-        assert_eq!(s.told(None, "sound"), Some(("open".into(), "Régie A, Régie B".into(), vec!["Régie A".into(), "Régie B".into()])));
-        assert_eq!(s.told(None, "air"), None);
-        // Un poste dans la régie A, même sans accès à Sound : elle n'est plus qu'à ses postes.
-        let (st, _) = s.declare("Poste 1", vec![RoomAccess { name: "Régie A".into(), apps: vec!["air".into()] }]).unwrap();
-        assert_eq!(s.told(None, "sound").unwrap().2, ["Régie B"]);
-        assert_eq!(s.told(Some(&st), "sound"), Some((st.id.clone(), "Poste 1".into(), vec!["Régie B".into()])));
-        // Des réglages sans régies n'effacent rien ; relu, c'est pareil ; supprimées, plus rien.
+    fn a_station_commands_the_channels_of_its_flows() {
+        let d = dir();
+        let s = Stations::load(&d);
+        s.set_links(links());
+        // Rien de réglé : tout, de partout.
+        let t = s.told(None, "air");
+        assert_eq!((t.id.as_str(), t.inputs, t.outputs), ("open", None, None));
+        assert!(s.allows(None, "air") && !s.partial("air"));
+        let mk = |a: Value| s.declare(Declare { name: "P".into(), room: "Régie A".into(), access: acc(a) }, None).unwrap().0;
+        // Une destination sur deux, un canal que rien ne relie, pas la source du recorder.
+        let st = mk(json!({"air": ["i:probe/return"], "sound": ["d:son-b"]}));
+        let t = s.told(Some(&st), "air");
+        assert_eq!((t.room.as_str(), t.outputs, t.inputs), ("Régie A", Some(l(&["B", "C"])), Some(vec![])));
+        assert_eq!(s.told(Some(&st), "sound").outputs, Some(l(&["Régie B"])));
+        assert!(s.allows(Some(&st), "air") && !s.allows(Some(&st), "call") && s.partial("air") && !s.partial("call"));
+        // Tout : les plugins et les flux à venir aussi.
+        let st = mk(json!({"*": ["*"]}));
+        assert!(s.allows(Some(&st), "new") && s.told(Some(&st), "new").outputs.is_none());
+        // Les autres ordinateurs : réglés, puis tout à nouveau.
+        s.save(Save { others: Some(acc(json!({"probe": ["*"]}))), ..Save::default() }).unwrap();
+        assert!(!s.allows(None, "air") && s.allows(None, "probe"));
+        s.save(Save { others: Some(everything()), ..Save::default() }).unwrap();
+        assert!(s.allows(None, "air") && s.doc().others.is_none());
+        // Seuls les plugins dont les liens changent sont rendus.
+        let mut n = links();
+        n.get_mut("sound").unwrap().pop();
+        assert_eq!(s.set_links(n.clone()), l(&["sound"]));
+        assert!(s.set_links(n).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn control_rooms_of_before_become_accesses() {
+        let d = dir();
+        let before = json!([
+            {"id": "1", "name": "Un", "hash": "h1", "createdAt": 1, "rooms": ["Régie A"]},
+            {"id": "2", "name": "Deux", "hash": "h2", "createdAt": 1, "rooms": [{"name": "Régie B", "apps": ["air", "call"]}]},
+            {"id": "3", "name": "Trois", "hash": "h3", "createdAt": 1},
+        ]);
+        std::fs::write(d.join("stations.json"), before.to_string()).unwrap();
+        std::fs::write(d.join("rooms.json"), json!({"air": ["Régie A", "Régie B", "Régie C"]}).to_string()).unwrap();
+        let s = Stations::load(&d);
+        s.set_links(links());
+        // Pas encore reprises : rien n'est fermé.
+        assert!(s.waiting() && s.allows(None, "air") && s.told(None, "air").outputs.is_none());
+        let docs = HashMap::from([
+            ("air".to_string(), vec![("Régie A".to_string(), l(&["A", "R"])), ("Régie B".into(), l(&["aux"])), ("Régie C".into(), vec![])]),
+            ("sound".into(), vec![("Régie A".into(), vec![]), ("Régie B".into(), vec![])]),
+        ]);
+        s.adopt(&l(&["air", "sound", "call"]), &docs).unwrap();
+        let s = Stations::load(&d);
+        assert!(!s.waiting());
+        assert_eq!(s.room_names(), l(&["Régie A", "Régie B", "Régie C"]));
+        let doc = s.doc().clone();
+        let of = |i: usize| (doc.stations[i].room.as_str(), doc.stations[i].access.clone());
+        assert_eq!(of(0), ("Régie A", acc(json!({"air": ["d:pgm", "s:2110in/cam"], "sound": ["d:son-a"], "call": ["*"]}))));
+        assert_eq!(of(1), ("Régie B", acc(json!({"air": ["d:aux"], "call": ["*"]}))));
+        assert_eq!(of(2), ("", Access::new()));
+        // Un ordinateur non déclaré n'avait que la régie sans poste, sans canal.
+        assert_eq!(doc.others, Some(acc(json!({"air": [], "sound": [], "call": ["*"]}))));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn settings_without_control_rooms_erase_nothing() {
+        let d = dir();
+        let s = Stations::load(&d);
+        let v: Value = json!([{"name": "Régie A", "items": ["A"]}, {"name": " ", "items": []}]);
+        s.learn("sound", &json!({"sections": [{"place": "newsroom/rooms", "cards": [{"fields": [{"key": "rooms", "type": "sets", "value": v}]}]}]}));
         s.learn("sound", &json!({"sections": [{"cards": []}]}));
-        assert_eq!(Stations::load(&dir).open_rooms("sound"), ["Régie B"]);
-        s.learn("sound", &doc(&[]));
-        assert_eq!(s.told(None, "sound"), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn rooms_saved_by_name_alone_give_every_plugin() {
-        let r: Vec<RoomAccess> = serde_json::from_str(r#"["Régie A", {"name": "Régie B", "apps": ["air"]}, {"name": "Régie C"}]"#).unwrap();
-        assert!(r[0].allows("graphics"));
-        assert!(r[1].allows("air") && !r[1].allows("graphics"));
-        assert!(r[2].allows("graphics"));
+        assert_eq!(Stations::load(&d).rooms_of("sound"), l(&["Régie A"]));
+        assert_eq!(s.room_names(), l(&["Régie A"]));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

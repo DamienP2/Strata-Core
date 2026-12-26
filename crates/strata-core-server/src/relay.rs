@@ -95,6 +95,11 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
             let text = if fr { "Cette appli ne vous est pas ouverte." } else { "This app is not open to you." };
             return answer(&req, StatusCode::FORBIDDEN, fr, &id, text, &back, false);
         }
+        // Les plugins de ce poste (Réglages › Postes).
+        if !s.stations.allows(s.stations.of(req.headers()).as_ref(), &id) {
+            let text = if fr { "Ce poste n’a pas accès à cette appli." } else { "This station has no access to this app." };
+            return answer(&req, StatusCode::FORBIDDEN, fr, &app.manifest.name, text, &back, false);
+        }
     }
     forward(&s, &app, user.as_ref(), core_token, req, fr, &back).await
 }
@@ -209,12 +214,17 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     for k in theirs {
         h.remove(k);
     }
-    if let Some((id, name, rooms)) = user.and_then(|_| s.stations.told(station.as_ref(), &app.manifest.id)) {
-        // Le poste d'où vient la requête et les régies où il a accès à ce plugin (celles sans poste :
-        // de partout) : l'antenne n'est permise que là.
-        set(h, "x-strata-station", &id);
-        set(h, "x-strata-station-name", &enc(&name));
-        set(h, "x-strata-station-rooms", &rooms.iter().map(|r| enc(r)).collect::<Vec<_>>().join(","));
+    if user.is_some() {
+        // Le poste d'où vient la requête, sa régie, et ce qu'il peut commander dans ce plugin.
+        let t = s.stations.told(station.as_ref(), &app.manifest.id);
+        let list = |l: &[String]| l.iter().map(|x| enc(x)).collect::<Vec<_>>().join(",");
+        let some = |l: &Option<Vec<String>>| l.as_deref().map_or("*".to_string(), list);
+        set(h, "x-strata-station", &t.id);
+        set(h, "x-strata-station-name", &enc(&t.name));
+        set(h, "x-strata-station-room", &enc(&t.room));
+        set(h, "x-strata-station-rooms", &list(&t.rooms));
+        set(h, "x-strata-station-inputs", &some(&t.inputs));
+        set(h, "x-strata-station-outputs", &some(&t.outputs));
     }
     if let Some(u) = user {
         identity(s, h, u);

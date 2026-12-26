@@ -137,6 +137,59 @@ async fn env() -> (Env, u16) {
     (Env { dir, core, token, client }, app_port)
 }
 
+/// Les plugins d'un poste : un autre plugin est refusé ; ce que le poste commande est dit à l'appli.
+#[tokio::test]
+async fn a_station_opens_its_apps_only() {
+    let (e, _) = env().await;
+    let (demo, cookie) = ("demo.strata.test", e.cookie());
+    let heads = |body: &str| serde_json::from_str::<Value>(body).unwrap()["headers"].clone();
+    // Rien de réglé : tout est ouvert, et un en-tête du navigateur ne compte pas.
+    let (st, _, body) = e.get(demo, "/echo", &[("cookie", &cookie), ("x-strata-station-outputs", "x")]).await;
+    let h = heads(&body);
+    assert_eq!((st, &h["x-strata-station"], &h["x-strata-station-outputs"]), (StatusCode::OK, &json!("open"), &json!("*")));
+    // Les autres ordinateurs n'ont pas Démo ; ce poste, si, avec un seul flux.
+    let doc = json!({
+        "rooms": ["Régie A"], "others": {},
+        "stations": [{"id": "1", "name": "Poste 1", "hash": HASH, "room": "Régie A", "access": {"demo": ["d:x"]}, "createdAt": 1}],
+    });
+    std::fs::write(e.dir.join("stations.json"), doc.to_string()).unwrap();
+    let (e, cookie) = again(e).await;
+    let (st, _, body) = e.get(demo, "/echo", &[("cookie", &cookie), PAGE]).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(body.contains("Ce poste n’a pas accès à cette appli."), "{body}");
+    let here = format!("{cookie}; strata_station=secret");
+    let (st, _, body) = e.get(demo, "/echo", &[("cookie", &here)]).await;
+    let h = heads(&body);
+    assert_eq!((st, &h["x-strata-station"], &h["x-strata-station-name"]), (StatusCode::OK, &json!("1"), &json!("Poste%201")));
+    assert_eq!((&h["x-strata-station-room"], &h["x-strata-station-outputs"]), (&json!("R%C3%A9gie%20A"), &json!("")));
+    // Le lanceur : les plugins de ce poste.
+    let ids = |body: &str| {
+        serde_json::from_str::<Value>(body).unwrap()["apps"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let (_, _, body) = e.get("strata.test", "/api/cockpit", &[("cookie", &here)]).await;
+    assert_eq!(ids(&body), ["demo"]);
+    let (_, _, body) = e.get("strata.test", "/api/cockpit", &[("cookie", &cookie)]).await;
+    assert!(ids(&body).is_empty());
+}
+
+/// SHA-256 de `secret`.
+const HASH: &str = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b";
+
+/// Le même dossier, le Core redémarré.
+async fn again(mut e: Env) -> (Env, String) {
+    let s = AppState::new(e.dir.clone());
+    let u = s.auth.users().into_iter().find(|u| u.username == "ann").unwrap();
+    let token = s.auth.open_session(&u.id);
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let core = l.local_addr().unwrap().port();
+    s.set_core_port(core);
+    let router = strata_core_server::app(s, None);
+    tokio::spawn(async move { axum::serve(l, router.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap() });
+    (e.core, e.token) = (core, token);
+    let cookie = e.cookie();
+    (e, cookie)
+}
+
 const PAGE: (&str, &str) = ("accept", "text/html,application/xhtml+xml");
 
 #[tokio::test]

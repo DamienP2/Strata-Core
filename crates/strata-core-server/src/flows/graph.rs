@@ -496,6 +496,46 @@ fn preview_for(src: &Source, d: Option<&Decision>, run: &str) -> Option<String> 
     }
 }
 
+/// Les ports de chaque plugin et ce que chacun relie, comme dans le graphe : (`i:<entrée>` |
+/// `o:<canal>`, l'autre bout ; vide : rien). Pour les accès des postes (`stations`).
+pub fn ports(s: &AppState) -> crate::stations::Links {
+    let sources = crate::sources::recent(s);
+    let dests = crate::dests::all(s);
+    let plugins = plugins_of(s, &HashMap::new());
+    let inputs = crate::inputs::taken(s, &Who::core());
+    let mut out: crate::stations::Links = HashMap::new();
+    let mut put = |app: &str, port: String, other: String| {
+        let l = out.entry(app.to_string()).or_default();
+        // Relié : la ligne « rien » s'en va.
+        l.retain(|x| x.0 != port || !x.1.is_empty());
+        l.push((port, other));
+    };
+    for p in &plugins {
+        for (id, ..) in p.channels.iter().flatten() {
+            put(&p.id, format!("o:{id}"), String::new());
+        }
+    }
+    for (p, i) in &inputs {
+        put(p, format!("i:{}", i.id), String::new());
+    }
+    let mut link = |from: &str, to: String| {
+        if let Some((p, ch)) = from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
+            put(p, format!("o:{ch}"), to);
+        }
+    };
+    for d in &dests {
+        link(&from_of_dest(d, &dests, &sources, &plugins), format!("d:{}", d.id));
+    }
+    let from = |i: &crate::inputs::Input| port_of_key(&i.source, &sources, &plugins);
+    for (p, i) in inputs.iter().filter(|(_, i)| !i.source.is_empty()) {
+        link(&from(i), format!("i:{p}/{}", i.id));
+    }
+    for (p, i) in inputs.iter().filter(|(_, i)| !i.source.is_empty()) {
+        put(p, format!("i:{}", i.id), from(i));
+    }
+    out
+}
+
 fn world(s: &AppState, who: &Who, services: &HashMap<String, crate::apps::Service>) -> World {
     let hw = crate::hardware::HardwareConfig::load(&s.data_dir);
     let streams = crate::streams::StreamsConfig::load(&s.data_dir);
@@ -782,6 +822,8 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
     } else {
         return Err(bad("this port does not take a link"));
     }
+    // Ce que chaque poste peut commander suit ses liens.
+    s.stations.set_links(ports(s));
     crate::access::changed(s);
     Ok(Done { to, previous, was_on })
 }

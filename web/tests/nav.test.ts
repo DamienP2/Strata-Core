@@ -65,7 +65,9 @@ assert.equal(R('ndi'), '/reglages/reseau/ndi');
 assert.equal(R('ressources'), '/reglages/serveur');
 assert.equal(R('disques'), '/reglages/stockage');
 assert.equal(R('alertes'), '/reglages/envoi-alertes');
-assert.equal(R('redaction/regies'), '/reglages/regies');
+assert.equal(R('redaction/regies'), '/reglages/postes');
+assert.equal(R('regies'), '/reglages/postes');
+assert.equal(R('postes'), null);
 assert.equal(R('mos/appareil'), '/reglages/mos');
 // Les pages d'aujourd'hui ne bougent pas.
 for (const p of ['serveur', 'entrees', 'entrees/ndi', 'generateur', 'sorties/sdi', 'reseau', 'reseau/st2110', 'reseau/nmos', 'horloge', 'cartes', 'stockage', 'serveurs-stockage', 'journal/alertes', 'envoi-alertes', 'snmp', 'profils/video', 'tests', 'serveurs', 'applis/air', 'groupes'])
