@@ -43,7 +43,10 @@
 .rt-kind { flex: none; display: flex; width: 48px; }
 .rt-src .rt-kind { justify-content: flex-end; }
 .rt-free { display: flex; align-items: center; gap: var(--sp-1); height: 30px; padding: 0 var(--sp-3); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; }
-/* La légende des traits, dans l'en-tête de la page. */
+/* La légende des traits, en bas de la page. */
+.rt-foot > .rt-legend { height: var(--h-tabs); }
+.core-settings .st-page-inner:has(> .rt-board):has(> .rt-foot) { padding-bottom: 0; }
+.rt-board:has(+ .rt-foot) { margin-bottom: var(--sp-4); }
 .rt-legend { display: flex; align-items: center; gap: var(--sp-4); color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; }
 .rt-legend > span { display: inline-flex; align-items: center; gap: 7px; }
 .rt-legend .rt-lk.pre .vis { animation: none; }

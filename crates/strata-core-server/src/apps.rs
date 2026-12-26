@@ -117,7 +117,11 @@ impl Apps {
                 Err(err) => tracing::warn!("{err}"),
             }
         }
-        out.sort_by_key(|a| a.manifest.name.to_lowercase());
+        // Dans l'ordre des noms montrés : sans « Strata » devant.
+        out.sort_by_key(|a| {
+            let n = a.manifest.name.to_lowercase();
+            n.strip_prefix("strata ").map(|x| x.trim().to_string()).unwrap_or(n)
+        });
         out
     }
 

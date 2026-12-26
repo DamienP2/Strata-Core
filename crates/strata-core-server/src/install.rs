@@ -312,14 +312,27 @@ pub(crate) fn asset_url(api: &str, repo: &str, id: u64) -> String {
     format!("{api}/repos/{repo}/releases/assets/{id}")
 }
 
+/// Une release qui n'accepte pas ce Core : sa version, ce qu'elle demande.
+pub(crate) type Refused = (Version, VersionReq);
+
 /// La release à installer : la plus récente (hors brouillons et préversions) dont la fiche accepte ce
 /// Core.
 pub(crate) fn pick(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Result<(GhRelease, ReleaseFile), String> {
+    match look(agent, api, repo, key)? {
+        (Some(r), _) => Ok(r),
+        (None, Some((v, req))) => Err(format!("no release of {repo} accepts the Core {} (the latest, {v}, needs {req})", strata_core::VERSION)),
+        (None, None) => Err(format!("{repo} has no Strata release")),
+    }
+}
+
+/// La release à installer, et la plus récente de celles qui n'acceptent pas ce Core (plus récente
+/// qu'elle).
+pub(crate) fn look(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Result<(Option<(GhRelease, ReleaseFile)>, Option<Refused>), String> {
     let core = Version::parse(strata_core::VERSION).expect("the Core's version");
     let mut res = gh_get(agent, &format!("{api}/repos/{repo}/releases?per_page=30"), repo, key, "application/vnd.github+json")?;
     let bytes = res.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| format!("GitHub's answer is unreadable: {e}"))?;
     let list: Vec<GhRelease> = serde_json::from_slice(&bytes).map_err(|e| format!("GitHub's answer is unreadable: {e}"))?;
-    let mut refused: Option<(Version, VersionReq)> = None;
+    let mut refused: Option<Refused> = None;
     for r in list.into_iter().filter(|r| !r.draft && !r.prerelease) {
         let Some(a) = r.assets.iter().find(|a| a.name == "release.json") else { continue };
         let mut res = gh_get(agent, &asset_url(api, repo, a.id), repo, key, "application/octet-stream")?;
@@ -329,13 +342,10 @@ pub(crate) fn pick(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Res
             Some(req) if !accepts(req, &core) => {
                 refused.get_or_insert((file.version.clone(), req.clone()));
             }
-            _ => return Ok((r, file)),
+            _ => return Ok((Some((r, file)), refused)),
         }
     }
-    match refused {
-        Some((v, req)) => Err(format!("no release of {repo} accepts the Core {core} (the latest, {v}, needs {req})")),
-        None => Err(format!("{repo} has no Strata release")),
-    }
+    Ok((None, refused))
 }
 
 /// L'archive de l'appli dans une release.

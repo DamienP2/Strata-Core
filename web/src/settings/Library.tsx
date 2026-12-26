@@ -13,7 +13,7 @@ import { appIcon, plainName } from '../icons';
 import { navigate } from '../router';
 import { useJsonState, useMounted, useRepeat } from '../poll';
 import { InstallModal, JobLine, RemoveCard, SourceCard, running, type Job } from './Install';
-import { useUpdates, type UpdatesInfo } from './Updates';
+import { needsText, useUpdates, type UpdatesInfo } from './Updates';
 
 export interface AppInfo {
   id: string;
@@ -381,13 +381,9 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
   const avail = others.filter((c) => !!c.version);
   // Les installations qui ne sont sur aucune carte (une appli nouvelle, depuis son dépôt).
   const loose = jobs.filter((j) => (running(j) || j.step === 'failed') && !apps.some((a) => jobOf(a) === j) && !others.some((c) => sameRepo(c.repo, j.repo)));
-  // La liste : les mises à jour d'abord, filtrée par la recherche.
+  // La liste, toujours dans l'ordre des noms, filtrée par la recherche.
   const lneedle = lq.trim().toLowerCase();
-  const shown = apps
-    .filter((a) => !lneedle || plainName(a.name).toLowerCase().includes(lneedle) || a.id.includes(lneedle))
-    .map((a, i) => ({ a, i, up: checks[a.id]?.newer ? 0 : 1 }))
-    .sort((p, q2) => p.up - q2.up || p.i - q2.i)
-    .map((p) => p.a);
+  const shown = apps.filter((a) => !lneedle || plainName(a.name).toLowerCase().includes(lneedle) || a.id.includes(lneedle));
   const menu = (e: React.MouseEvent, a: AppInfo) =>
     openContextMenu(e, [
       { label: t('Settings'), icon: <Settings2 size={14} />, onClick: () => navigate(`/reglages/applis/${a.id}`) },
@@ -522,6 +518,11 @@ export function Library({ apps, jobs, setActive, reload, dismiss }: {
                       {x?.newer && x.latest && (
                         <span className="core-libl-up">
                           <ArrowRight size={12} /> {x.latest}
+                        </span>
+                      )}
+                      {!x?.newer && x?.blocked && (
+                        <span className="core-libl-up" title={needsText(x.blocked.needs)}>
+                          <ArrowRight size={12} /> {x.blocked.version}
                         </span>
                       )}
                     </span>

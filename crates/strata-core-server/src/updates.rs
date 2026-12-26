@@ -17,7 +17,7 @@ use axum::{
     Json, Router,
 };
 use http_body_util::BodyExt;
-use semver::Version;
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -66,8 +66,18 @@ pub struct AppCheck {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest: Option<String>,
     pub newer: bool,
+    /// Une version encore plus récente, qui n'accepte pas ce Core : montrée, pas installable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<BlockedApp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BlockedApp {
+    pub version: String,
+    /// Ce qui manque à ce Core (« >=0.6.0 »).
+    pub needs: String,
 }
 
 /// Le résultat de la dernière recherche.
@@ -176,6 +186,16 @@ fn pick_core(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Result<(i
     Err(format!("{repo} has no release of the Core"))
 }
 
+/// Ce qui, dans une plage de versions, ne va pas à ce Core.
+fn missing(req: &VersionReq) -> String {
+    let l: Vec<String> = req.comparators.iter().filter(|c| !c.matches(&core_version())).map(|c| c.to_string()).collect();
+    if l.is_empty() {
+        req.to_string()
+    } else {
+        l.join(", ")
+    }
+}
+
 /// Cherche les nouvelles versions du Core et des applis installées depuis GitHub.
 pub fn check(s: &Shared) -> Checked {
     let agent = install::agent();
@@ -205,8 +225,18 @@ pub fn check(s: &Shared) -> Checked {
     let mut out = BTreeMap::new();
     for (id, src) in s.installer.sources() {
         let Some(app) = apps.iter().find(|a| a.manifest.id == id) else { continue };
-        let c = match install::pick(&agent, &api, &src.repo, &s.installer.key_or_core(&src.key)) {
-            Ok((_, file)) => AppCheck { latest: Some(file.version.to_string()), newer: file.name == id && file.version > app.manifest.version, error: None },
+        let here = &app.manifest.version;
+        let c = match install::look(&agent, &api, &src.repo, &s.installer.key_or_core(&src.key)) {
+            Ok((None, None)) => AppCheck { error: Some(format!("{} has no Strata release", src.repo)), ..AppCheck::default() },
+            Ok((found, refused)) => {
+                let file = found.map(|x| x.1);
+                AppCheck {
+                    newer: file.as_ref().is_some_and(|f| f.name == id && f.version > *here),
+                    latest: file.map(|f| f.version.to_string()),
+                    blocked: refused.filter(|(v, _)| v > here).map(|(v, req)| BlockedApp { version: v.to_string(), needs: missing(&req) }),
+                    error: None,
+                }
+            }
             Err(e) => AppCheck { error: Some(e), ..AppCheck::default() },
         };
         out.insert(id, c);

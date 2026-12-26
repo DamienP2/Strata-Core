@@ -216,7 +216,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
           </section>
         </div>
       )}
-      <div className="rt-lanes" style={{ gridTemplateRows: `42px repeat(${rows - 2}, auto) 1fr` }}>
+      <div className="rt-lanes" style={{ gridTemplateRows: `42px ${'auto '.repeat(rows - 2)}1fr` }}>
         <section className="st-card rt-col rt-src" style={{ gridRow: `1 / ${rows + 1}` }}>
           {head('src')}
         </section>

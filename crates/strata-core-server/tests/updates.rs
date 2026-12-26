@@ -210,6 +210,20 @@ async fn check_then_update_the_core() {
 }
 
 #[tokio::test]
+async fn a_plugin_that_needs_another_core_is_shown() {
+    let (srv, gh) = Srv::new().await;
+    let publish = |v: &str, core: &str| {
+        gh.publish("acme/clock", "clock", v, vec![1], &format!("clock-{v}-linux-x86_64.tar.gz"), "app-linux-x86_64", None, json!({"core": core}))
+    };
+    let clock = || async { srv.call("POST", "/api/updates/check", None, false).await.1["checked"]["apps"]["clock"].clone() };
+    // Rien d'installable : la version est dite, avec ce qui manque au Core.
+    publish("2.0.0", ">=8.1, <9");
+    assert_eq!(clock().await, json!({"newer": false, "blocked": {"version": "2.0.0", "needs": ">=8.1"}}));
+    let (st, v) = srv.call("GET", "/api/updates", None, false).await;
+    assert_eq!((st, v["count"].as_u64()), (StatusCode::OK, Some(0)));
+}
+
+#[tokio::test]
 async fn refusals() {
     let (srv, gh) = Srv::new().await;
     // Le programme ne dit pas la version annoncée : rien n'est remplacé.

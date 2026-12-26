@@ -210,9 +210,13 @@ export function RoutingPage() {
         ]}
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
-        actions={!grid && !phone && <Legend />}
       />
       {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} drag={drag} />}
+      {!grid && !phone && (
+        <div className="rt-foot">
+          <Legend />
+        </div>
+      )}
       {grid && (
         <div className="rt-foot">
           {(['src', 'dst'] as const).map((side) => (

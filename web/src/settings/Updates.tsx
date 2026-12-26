@@ -28,8 +28,13 @@ interface CoreCheck {
 interface AppCheck {
   latest?: string;
   newer: boolean;
+  /** Une version encore plus récente, qui n'accepte pas ce Core. */
+  blocked?: { version: string; needs: string };
   error?: string;
 }
+
+/** « ≥ 0.6.0 » */
+export const needsText = (needs: string) => t('Needs the Core {range}', { range: needs.replace(/>=/g, '≥ ').replace(/</g, '< ') });
 
 export interface UpdatesInfo {
   core: { version: string; exe: string; repo: string; key: boolean };
@@ -190,15 +195,15 @@ export async function updateCore(c: UpdatesInfo['checked']): Promise<UpdatesInfo
 }
 
 /** La page Mises à jour : le Core, l'accès GitHub, l'archive hors ligne, et les plugins. */
-/** Une version, et la suivante quand il y en a une. */
-function Vers({ from, to, big }: { from: string; to?: string | null; big?: boolean }) {
+/** Une version, et la suivante quand il y en a une (`off` : elle ne s'installe pas). */
+function Vers({ from, to, big, off }: { from: string; to?: string | null; big?: boolean; off?: boolean }) {
   return (
     <span className="core-sys-vers">
       <span className={`core-sys-ver${big ? ' big' : ''}`}>{from}</span>
       {to && (
         <>
           <ArrowRight size={big ? 14 : 13} />
-          <span className={`core-sys-ver next${big ? ' big' : ''}`}>{to}</span>
+          <span className={`core-sys-ver${off ? '' : ' next'}${big ? ' big' : ''}`}>{to}</span>
         </>
       )}
     </span>
@@ -419,13 +424,22 @@ export function Updates({ apps, jobs = [], reloadApps, onCount }: { apps?: AppIn
                         </span>
                       </td>
                       <td>
-                        <Vers from={a.version} to={x?.newer ? x.latest : null} />
+                        <Vers from={a.version} to={x?.newer ? x.latest : x?.blocked?.version} off={!x?.newer} />
                       </td>
                       <td className="rf-hide-m">
                         {job ? (
                           <State>{t('Updating…')}</State>
                         ) : x?.newer ? (
-                          <State tone="ok">{t('Available')}</State>
+                          <span className="core-sys-vers">
+                            <State tone="ok">{t('Available')}</State>
+                            {x.blocked && (
+                              <State tone="warn">
+                                {x.blocked.version} · {needsText(x.blocked.needs)}
+                              </State>
+                            )}
+                          </span>
+                        ) : x?.blocked ? (
+                          <State tone="warn">{needsText(x.blocked.needs)}</State>
                         ) : x?.error ? (
                           <State tone="bad" title={friendly(x.error)}>
                             {t('Cannot check')}
