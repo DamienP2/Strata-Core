@@ -709,7 +709,9 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
         let feed = if let Some((p, ch)) = b.from.strip_prefix("o:").and_then(|x| x.split_once("/ch:")) {
             // Donnée au canal d'un plugin (avec ses autres sorties) ; une destination qu'il
             // n'alimente pas lui-même (ou un canal à une seule sortie) reçoit le flux du canal.
-            let mirror = mirror_of(&all, &crate::dests::flows_known(), p, ch);
+            // Un plugin qui n'a que du son n'a pas d'image à renvoyer ailleurs.
+            let sound = s.apps.get(p).and_then(|a| a.manifest.outputs).is_some_and(|o| o.audio);
+            let mirror = mirror_of(&all, &crate::dests::flows_known(), p, ch).filter(|_| !sound);
             let direct = s.apps.get(p).is_some_and(|a| crate::dests::fits(&a.manifest, d));
             let given = if direct {
                 let mut outs: Vec<String> = all.iter().filter(|d| d.plugin == p && d.channel == ch).map(|d| d.id.clone()).collect();
@@ -1089,7 +1091,7 @@ mod tests {
             channels: Some(vec![("A".into(), "Player A".into(), true), ("B".into(), "Player B".into(), true)]),
             ..Default::default()
         });
-        w.flows = vec![ChannelFlow { plugin: "air".into(), channel: "B".into(), name: "Player B".into(), flow: "air/B".into(), idle: false }];
+        w.flows = vec![ChannelFlow { plugin: "air".into(), channel: "B".into(), name: "Player B".into(), flow: "air/B".into(), idle: false, audio: false }];
         let g = build(&w);
         let out = &find(&g, "nodes", |n| n["id"] == "p:air")["outputs"];
         assert!(out[0]["feed"].is_null(), "Player A: neither a flow nor a destination");

@@ -435,8 +435,10 @@ pub fn plugin_outputs(
         // écrit en ce moment) : ses essences ; sinon son nom, son son à côté (`<flux>/audio`). Un
         // flux annoncé garde toujours son nom, qu'il soit écrit ou pas : la source ne change pas
         // quand il paraît ou s'arrête, ceux qui la lisent la reprennent seuls.
-        let announced = flows.iter().any(|c| c.plugin == plugin && c.channel == channel);
+        let says = flows.iter().find(|c| c.plugin == plugin && c.channel == channel);
+        let announced = says.is_some();
         let (video, audio) = match crate::flows::source_of(&flow, known).filter(|x| !announced || x.video.is_none()) {
+            _ if says.is_some_and(|c| c.audio) => (None, vec![crate::streams::audio_of(&flow)]),
             Some(x) => (x.video.clone(), x.audio.clone()),
             None => (Some(flow.clone()), vec![crate::streams::audio_of(&flow)]),
         };
@@ -726,7 +728,14 @@ mod app_flow_tests {
         assert_eq!(s("Caller 2"), None);
         // Le flux de Probe, annoncé par son canal : une seule source, celle de sa sortie.
         let mut v = vec![app_flow("Strata Probe · Test", Some("Strata Probe"), "probe/test")];
-        let says = [crate::dests::ChannelFlow { plugin: "probe".into(), channel: "test".into(), name: "Test".into(), flow: "probe/test".into(), idle: false }];
+        let says = [crate::dests::ChannelFlow {
+            plugin: "probe".into(),
+            channel: "test".into(),
+            name: "Test".into(),
+            flow: "probe/test".into(),
+            idle: false,
+            audio: false,
+        }];
         let ids = [("probe".to_string(), "Strata Probe".to_string(), String::new())];
         let outs = plugin_outputs(&[], &says, &v, &ids, &|_, _| None);
         with_outputs(&mut v, outs);
@@ -829,6 +838,7 @@ mod app_flow_tests {
             name: format!("Player {ch}"),
             flow: flow.into(),
             idle: false,
+            audio: false,
         };
         let gone = crate::dests::ChannelFlow { plugin: "gone".into(), ..says("A", "gone/A") };
         let flows = [says("A", "air/A"), says("B", "air/B"), gone];
@@ -844,6 +854,13 @@ mod app_flow_tests {
         // Il n'écrit pas encore : son flux par son nom.
         let outs = plugin_outputs(&[], &flows, &[], &apps, &|_, _| None);
         assert_eq!((outs[1].video.as_deref(), outs[1].audio.clone()), (Some("air/B"), vec!["air/B/audio".to_string()]));
+        // Un plugin qui n'a que du son (Sound) : une source sans image, une seule avec son flux écrit.
+        let sound = [crate::dests::ChannelFlow { audio: true, ..says("A", "air/A") }];
+        let outs = plugin_outputs(&[], &sound, &[], &apps, &|_, _| None);
+        assert_eq!((outs[0].kind, outs[0].video.clone(), outs[0].audio.clone()), ("audio", None, vec!["air/A/audio".to_string()]));
+        let mut v = vec![Source { video: None, audio: vec![format!("uuid:{}", flow_of("air/A/audio"))], ..app_flow("Air · A", Some("Air"), "air/A") }];
+        with_outputs(&mut v, outs);
+        assert_eq!(v.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), ["plugin/air/A"]);
         // Sans rien annoncer ni destination : pas une source.
         assert!(plugin_outputs(&[], &[], &[], &apps, &|_, _| None).is_empty());
     }

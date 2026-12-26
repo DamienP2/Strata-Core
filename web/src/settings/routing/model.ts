@@ -189,7 +189,12 @@ export function refusal(ix: Ix, a: string, b: string, routes?: Routes): Refusal 
   if (d.locked) return 'locked';
   if (d.id.startsWith('d:')) {
     // Un canal : une destination que le plugin alimente, sinon le flux qu'il écrit déjà.
-    if (s.channel) return s.feed ? null : !feedsKind(s.feeds ?? [], d.kind ?? '') ? 'kind' : s.audio && !d.audioOnly ? 'sound' : null;
+    // Un plugin qui n'a que du son n'a pas d'image à renvoyer ailleurs.
+    if (s.channel) {
+      const own = feedsKind(s.feeds ?? [], d.kind ?? '');
+      if (s.audio) return !own ? 'kind' : d.audioOnly ? null : 'sound';
+      return own || s.feed ? null : 'kind';
+    }
     return !s.feed ? 'empty' : s.audioOnly && !d.audioOnly ? 'sound' : null;
   }
   // Un canal vers l'entrée d'un plugin : le flux qu'il écrit (il a une destination).

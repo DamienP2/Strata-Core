@@ -1521,7 +1521,8 @@ GET <port><channels>
 prend plusieurs sorties (sinon une seule) ; `outputs` (facultatif) : ce qu'il envoie déjà, repris
 par le Core quand cette sortie est déjà réservée à l'appli sans canal (les réservations d'avant
 les canaux : rien ne change à l'antenne) ; `flow` (facultatif, Core ≥ 0.5.175) : le nom du flux MXL
-que le canal écrit (son image ; son son à côté, `<flow>/audio`), qui fait du canal une source même
+que le canal écrit (son image ; son son à côté, `<flow>/audio` ; avec `audio = true`, ce son seul,
+Core ≥ 0.5.208), qui fait du canal une source même
 sans sortie. Le flux peut ne pas exister encore, ou ne plus être écrit (un player au noir) : la
 source reste listée, `state` à `standby`, et reprend seule ; `active` (facultatif, Core ≥ 0.5.199) :
 `false`, rien ne s'y passe (un canal d'appel sans invité) : sa source n'est plus proposée, sauf si

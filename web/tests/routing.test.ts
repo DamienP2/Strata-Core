@@ -49,6 +49,10 @@ assert.deepEqual(
   ['empty', 'sound', 'side', 'self', 'locked', 'kind', 'unfed', null],
   'why two ports do not link',
 );
+// Un plugin qui n'a que du son (Sound) : un flux annoncé ne lui donne pas d'image.
+const snd = new Map(ix);
+snd.set('o:snd/ch:A', { ...ix.get('o:gfx/ch:pgm')!, id: 'o:snd/ch:A', plugin: 'snd', feeds: ['2110'], audio: true, feed: 'snd/a' });
+assert.deepEqual(['d:2110:snd', 'd:yt', 'i:mv/1'].map((d) => refusal(snd, 'o:snd/ch:A', d)), [null, 'kind', refusal(snd, 's:aes67/a', 'i:mv/1')], 'sound only');
 // La sortie NDI d'un plugin vers une destination qu'il n'alimente pas : son flux ; sans flux, non.
 assert.ok(fits(ix, 'o:gfx/ch:ndi', 'd:sdi:c0/1'), 'its flow');
 assert.ok(!fits(ix, 'o:gfx/ch:key', 'd:yt'), 'no flow yet: only what the plugin feeds itself');
