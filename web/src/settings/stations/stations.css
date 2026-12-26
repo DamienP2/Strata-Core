@@ -18,10 +18,12 @@
 .rt-board.pt-b { --gut: 56px; user-select: none; }
 .pt-b .rt-lanes { align-items: stretch; }
 .pt-b .rt-lanes > div:nth-last-child(-n + 2) { padding-bottom: 0; }
-/* Les lignes passent devant les traits : une case ou un port se clique toujours. */
+/* Les lignes passent devant les traits : un port ou un nom se clique toujours. */
 .pt-b .rt-row { position: relative; z-index: 3; height: 34px; }
 .pt-b .rt-src > div > .rt-row, .pt-b .rt-dst > div > .rt-row { padding: 3px var(--sp-3); }
-.pt-b .rt-row .st-check { flex: none; }
+.pt-pick, .pt-pick .rt-port { cursor: pointer; }
+.pt-b .rt-port:disabled { cursor: default; border-style: solid; }
+.rt-lk.pt-fixed .hit { cursor: default; }
 .pt-b .rt-txt.pt-tx { align-items: stretch; overflow: hidden; }
 .pt-n { min-width: 0; overflow: hidden; font-weight: var(--fw-semibold); text-overflow: ellipsis; white-space: nowrap; }
 .pt-off :is(.rt-txt, .rt-kind) { opacity: 0.45; }
@@ -50,7 +52,7 @@
 /* Téléphone : la liste, puis les plugins l'un sous l'autre, leurs flux dessous. */
 @media (max-width: 600px) {
   .pt-split { grid-template-columns: minmax(0, 1fr); }
-  .pt-b .rt-links, .pt-b .rt-plug-b, .pt-b .rt-lanes > .rt-col, .pt-b .rt-port, .rt-foot:has(> .rt-legend) { display: none; }
+  .pt-b .rt-links, .pt-b .rt-plug-b, .pt-b .rt-lanes > .rt-col, .rt-foot:has(> .rt-legend) { display: none; }
   .pt-b .rt-lanes { display: flex; flex-direction: column; gap: var(--sp-2); }
   .pt-b .rt-lanes > div { order: var(--i); }
   .rt-board.pt-b .rt-lanes > .rt-lines.rt-lines { margin: 0; padding: 0; }

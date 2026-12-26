@@ -1,10 +1,10 @@
 // Postes, en liens : la liste des postes par régie (on glisse un poste dans une autre) ; ce que peut le
 // poste choisi, dessiné comme le Routage. Un lien est vert (autorisé) ou gris en pointillé ; on le
-// change par sa case, son port ou le trait lui-même.
+// change par le trait, son port ou sa ligne.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Laptop } from 'lucide-react';
-import { Checkbox, Switch, Tag, t } from '@strata/ui';
+import { Switch, Tag, t } from '@strata/ui';
 import { FlowMark } from '../FlowMark';
 import { curve } from '../routing/model';
 import { ALL, canPick, hasApp, hasFlow, type AppLite, type Flow, type StationDoc } from './model';
@@ -119,6 +119,7 @@ interface Drawn {
   id: string;
   d: string;
   on: boolean;
+  pick: boolean;
 }
 
 export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: string) => void }) {
@@ -144,7 +145,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
       const [far, near] = [mid('far', r.id), mid('near', r.id)];
       if (!far || !near) return [];
       const [A, Z] = r.f.side === 'inputs' ? [far, near] : [near, far];
-      return [{ id: r.id, on: r.on, d: curve(A[0], A[1], Z[0], Z[1]) }];
+      return [{ id: r.id, on: r.on, pick: canPick(r.app, r.f), d: curve(A[0], A[1], Z[0], Z[1]) }];
     });
     const g = { w: b.width, h: b.height, links };
     const k = JSON.stringify(g);
@@ -170,7 +171,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
     rows
       .filter((r) => r.app === app && r.f.side === side)
       .map(({ id, f, on }, i) => {
-        const box = <Checkbox checked={on} disabled={!canPick(app, f)} onChange={() => flip(id)} />;
+        const pick = canPick(app, f);
         const name = (
           <div className="rt-txt pt-tx">
             <span className="pt-n" data-tip={f.name}>
@@ -178,14 +179,13 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
             </span>
           </div>
         );
-        const kind = <span className="rt-kind">{f.kind ? <FlowMark kind={f.kind} height={10} /> : <Logo app={v.apps.find((a) => a.id === f.plugin)} size={14} />}</span>;
-        const port = <button type="button" className={cls('rt-port', on && 'on l-ok')} data-far={id} disabled={!canPick(app, f)} aria-label={f.name} onClick={() => flip(id)} />;
+        const kind = <span className="rt-kind">{f.kind ? <FlowMark kind={f.kind} height={10} /> : <Logo app={v.all.find((a) => a.id === f.plugin)} size={14} />}</span>;
+        const port = <button type="button" className={cls('rt-port', on && 'on l-ok')} data-far={id} disabled={!pick} aria-label={f.name} aria-pressed={on} />;
         return (
           <div key={id} style={{ gridRow: i + 1 }}>
-            <div className={cls('rt-row', !on && 'pt-off')} onMouseEnter={() => setHov(id)} onMouseLeave={() => setHov(null)}>
+            <div className={cls('rt-row', !on && 'pt-off', pick && 'pt-pick')} onClick={() => flip(id)} onMouseEnter={() => setHov(id)} onMouseLeave={() => setHov(null)}>
               {side === 'inputs' ? (
                 <>
-                  {box}
                   {name}
                   {kind}
                   {port}
@@ -195,7 +195,6 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
                   {port}
                   {kind}
                   {name}
-                  {box}
                 </>
               )}
             </div>
@@ -276,7 +275,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
         </div>
         <svg className="rt-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} aria-hidden="true">
           {geo.links.map((l) => (
-            <g key={l.id} data-link={l.id} className={cls('rt-lk', l.on ? 'ok' : 'off pt-cut', hov === l.id && 'hi')} onClick={() => flip(l.id)}>
+            <g key={l.id} data-link={l.id} className={cls('rt-lk', l.on ? 'ok' : 'off pt-cut', hov === l.id && 'hi', !l.pick && 'pt-fixed')} onClick={() => flip(l.id)}>
               <path className="vis" d={l.d} />
               <path className="hit" d={l.d} />
             </g>

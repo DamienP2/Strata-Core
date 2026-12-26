@@ -75,6 +75,19 @@ assert.deepEqual(change((d) => setFlow(d.stations[2], air, flows.Air, pgm, true)
 // Un plugin qui ne suit pas les flux : tout ou rien.
 assert.deepEqual(change((d) => setApp(d.stations[1], old, flows.Old, true))?.stations[0].access, { Air: ['d:pgm', 'd:old'], Old: [ALL] });
 assert.deepEqual(fold([], base.stations[0].access, { [ALL]: [ALL] }, apps, flows), {});
+// Un plugin arrêté n'est pas sur la page ; l'accès qu'on y a reste, sauf si l'on retire tout.
+const idle = apps.map((a) => ({ ...a, active: a.id !== 'Old' }));
+const seen = docOf(state, idle, flows, 'Autres');
+assert.deepEqual(seen.stations.map((s) => s.access.map((a) => a.id)), [['Air', 'Probe'], ['Air'], []]);
+const quiet = (fn: (d: typeof seen) => void) => {
+  const d = structuredClone(seen);
+  fn(d);
+  return bodyOf(d, seen, state, idle, flows);
+};
+assert.deepEqual(quiet(() => undefined), { rooms: ['A', 'B'], stations: [], remove: [] });
+assert.deepEqual(quiet((d) => setApp(d.stations[0], air, flows.Air, false))?.stations[0].access, { Old: [ALL], Probe: [ALL] });
+assert.deepEqual(quiet((d) => idle.slice(0, 1).concat(idle[2]).forEach((a) => setApp(d.stations[1], a, flows[a.id], true)))?.stations[0].access, { Air: [ALL], Probe: [ALL] });
+assert.deepEqual(quiet((d) => void (d.stations[0].access = []))?.stations[0].access, {});
 // Un poste supprimé.
 assert.deepEqual(change((d) => void d.stations.splice(1, 1))?.remove, ['2']);
 assert.ok(probe);

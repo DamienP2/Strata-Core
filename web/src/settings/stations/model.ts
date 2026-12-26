@@ -28,6 +28,9 @@ export interface AppLite {
   stations?: Side[];
 }
 
+/** Les plugins de la page : ceux activés dans la Bibliothèque. */
+export const shown = (apps: AppLite[]) => apps.filter((a) => a.active !== false);
+
 /** Un flux d'un plugin dans le Routage : son autre bout (`key`), le port du plugin. */
 export interface Flow {
   key: string;
@@ -104,7 +107,7 @@ export const whole = (app: AppLite, flows: Flow[]): AppDoc => ({ id: app.id, nam
 const listOf = (a: Access, app: string): string[] | undefined => a[app] ?? a[ALL];
 
 function unfold(a: Access, apps: AppLite[], flows: Flows): AppDoc[] {
-  return apps.flatMap((app) => {
+  return shown(apps).flatMap((app) => {
     const l = listOf(a, app.id);
     if (!l) return [];
     const mine = flows[app.id].filter((f) => l.includes(ALL) || !canPick(app, f) || l.includes(f.key));
@@ -125,9 +128,15 @@ export function docOf(s: StationsState, apps: AppLite[], flows: Flows, others: s
 const ids = (l: Named[]) => l.map((x) => x.id);
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-/** L'accès à écrire : ce qui n'a pas changé (`was`, lu comme `raw`) reste tel quel. */
+/** L'accès à écrire : ce qui n'a pas changé (`was`, lu comme `raw`) reste tel quel, comme l'accès aux
+ *  plugins arrêtés, absents de la page ; plus aucun accès : aucun, eux compris. */
 export function fold(now: AppDoc[], was: AppDoc[], raw: Access, apps: AppLite[], flows: Flows): Access {
   const out: Access = {};
+  if (!now.length && was.length) return out;
+  for (const a of apps) {
+    const kept = a.active === false && listOf(raw, a.id);
+    if (kept) out[a.id] = kept;
+  }
   for (const a of now) {
     const app = apps.find((x) => x.id === a.id);
     if (!app) continue;

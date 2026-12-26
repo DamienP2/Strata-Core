@@ -1,6 +1,6 @@
 // Exploitation › Postes : les ordinateurs d'où l'on travaille, rangés par régie, et ce que chacun peut
 // ouvrir et commander. Liens : le poste choisi à gauche ; à droite ses plugins et, comme dans le
-// Routage, les sources et les destinations reliées à chacun, à cocher. Matrice : tous les postes, une
+// Routage, les sources et les destinations reliées à chacun : le lien se clique. Matrice : tous les postes, une
 // colonne par plugin et par flux. La page ne change jamais le Routage.
 //
 // Rien n'est écrit tout de suite : chaque changement attend l'« Enregistrer » du Core (le réglage
@@ -19,7 +19,7 @@ import type { Graph } from '../routing/model';
 import '../routing/routing.css';
 import './stations.css';
 import { appsOf, snapDoc } from './data';
-import { ALL, allFlows, freeRoom, roomId, setApp, setFlow, type AppLite, type Flow, type Flows, type StationDoc, type StationsDoc, type StationsState } from './model';
+import { ALL, allFlows, freeRoom, roomId, setApp, setFlow, shown, type AppLite, type Flow, type Flows, type StationDoc, type StationsDoc, type StationsState } from './model';
 import { AccessLegend, LinksView } from './Links';
 import { MatrixView } from './Matrix';
 
@@ -36,7 +36,10 @@ export function Logo({ app, size = 16 }: { app?: AppLite; size?: number }) {
 /** Ce que les deux vues montrent et font. */
 export interface V {
   doc: StationsDoc;
+  /** Les plugins activés. */
   apps: AppLite[];
+  /** Tous les plugins installés. */
+  all: AppLite[];
   flows: Flows;
   here: string | null;
   live: (id: string) => boolean;
@@ -170,7 +173,8 @@ export function StationsPage() {
 
   const v: V = {
     doc,
-    apps,
+    apps: shown(apps),
+    all: apps,
     flows,
     here: state.here,
     live: (id) => Date.now() - (state.stations.find((s) => s.id === id)?.lastSeen ?? 0) < 120000,
