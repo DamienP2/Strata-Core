@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t, tc } from '@strata/ui';
 import { blocksOf, curve, linkClass, loopPath, type DestNode, type SourceNode } from './model';
-import { cls, DstRow, PlugCard, showDst, showSrc, shownPlugins, SrcRow, stLabel, TypeTabs, type View } from './columns';
+import { cls, DstRow, PlugCard, shownPlugins, SrcRow, stLabel, type View } from './columns';
 
 /** Un port qu'on glisse : d'où il part, où est la souris. */
 export interface Drag {
@@ -65,7 +65,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
   const frame = useRef(0);
   const { m } = v;
   const plugins = shownPlugins(v);
-  const B = blocksOf({ sources: m.sources, plugins, dests: m.dests, routes: m.routes, readers: m.readers, showS: (s) => showSrc(v, s), showD: (d) => showDst(v, d) });
+  const B = blocksOf({ sources: m.sources, plugins, dests: m.dests, routes: m.routes, readers: m.readers });
 
   const all = [
     ...Object.entries(m.routes).map(([to, from]) => ({ key: to, to, from, reader: false })),
@@ -80,10 +80,12 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
       const r = el.getBoundingClientRect();
       return { left: r.left - b.left, right: r.right - b.left, top: r.top - b.top, mid: r.top + r.height / 2 - b.top, x: r.left + r.width / 2 - b.left };
     };
-    // Un port ; celui d'une carte repliée, ou un plugin entier : le bord de son en-tête.
+    // Un port (`p:<plugin>` : celui de ce qu'il lit) ; d'un bloc replié : le bord de son en-tête.
     const pt = (p: string) => {
       const own = els.get(p);
       if (own) return box(own);
+      const read = p.startsWith('p:') && els.get(`r:${p.slice(2)}`);
+      if (read) return box(read);
       const plug = p.startsWith('p:') ? p.slice(2) : m.ix.get(p)?.plugin;
       const head = plug ? els.get(`h:${plug}`) : undefined;
       if (!head) return null;
@@ -93,6 +95,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
     const links: DrawnLink[] = [];
     const loops = all.filter((l) => m.ix.get(l.from)?.col === 1 && !l.to.startsWith('d:') && pt(l.from) && pt(l.to));
     const gap = Math.min(5, 36 / Math.max(1, loops.length));
+    const gapY = Math.min(5, 14 / Math.max(1, loops.length));
     for (const l of all) {
       const Z = pt(l.to);
       if (!Z) continue;
@@ -105,7 +108,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
         // Entre la carte visée et celle du dessus, puis chaque lien à côté de l'autre.
         const plug = l.to.startsWith('p:') ? l.to.slice(2) : m.ix.get(l.to)!.plugin!;
         const card = box(els.get(`h:${plug}`)!);
-        d = loopPath(A.x, A.mid, Z.x, Z.mid, card.top - 6 - gap * (n + 1), card.left - 22 - gap * n, card.right + 28 + gap * n);
+        d = loopPath(A.x, A.mid, Z.x, Z.mid, card.top - 3 - gapY * (n + 1), card.left - 22 - gap * n, card.right + 28 + gap * n);
       }
       const hi = v.chain ? v.chain.links.has(l.key) : v.armed ? l.to === v.armed || l.from === v.armed : false;
       const dim = (v.chain && !v.chain.links.has(l.key)) || (v.armed && !hi);
@@ -148,10 +151,9 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
     };
   }, [schedule]);
 
-  const head = (side: 'src' | 'dst', tabs: boolean) => (
-    <header className={cls(tabs && 'rt-colh')}>
+  const head = (side: 'src' | 'dst') => (
+    <header>
       <h2 className="rt-ax">{side === 'src' ? t('Sources') : t('Destinations')}</h2>
-      {tabs && <TypeTabs v={v} side={side} />}
     </header>
   );
   const free = (rows: (SourceNode | DestNode)[], row: (n: never) => ReactNode) =>
@@ -169,7 +171,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
   let line = 0;
   const pairs = B.pairs.map((p) => {
     const row = line;
-    const n = Math.max(1, p.dsts.length);
+    const n = p.dsts.length;
     line += n;
     return { ...p, row, n };
   });
@@ -182,20 +184,17 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
       {B.direct && (
         <div className="rt-top">
           <section className="st-card rt-col rt-src">
-            {head('src', true)}
+            {head('src')}
             <div className="rt-lines">
-              {pairs.map(
-                (p) =>
-                  p.src && (
-                    <div key={p.id} style={at(p.row, p.n)}>
-                      <SrcRow v={v} s={p.src} tos={p.dsts.map((d) => d.id)} />
-                    </div>
-                  ),
-              )}
+              {pairs.map((p) => (
+                <div key={p.id} style={at(p.row, p.n)}>
+                  <SrcRow v={v} s={p.src} tos={p.dsts.map((d) => d.id)} />
+                </div>
+              ))}
             </div>
           </section>
           <section className="st-card rt-col rt-dst">
-            {head('dst', true)}
+            {head('dst')}
             <div className="rt-lines">
               {pairs.flatMap((p) =>
                 p.dsts.map((d, i) => (
@@ -208,24 +207,17 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
           </section>
         </div>
       )}
-      <div className="rt-lanes">
+      <div className="rt-lanes" style={{ gridTemplateRows: `42px repeat(${rows - 2}, auto) 1fr` }}>
         <section className="st-card rt-col rt-src" style={{ gridRow: `1 / ${rows + 1}` }}>
-          {head('src', !B.direct)}
+          {head('src')}
         </section>
-        {plugins.length > 0 && (
-          <section className="st-card rt-col rt-plg" style={{ gridRow: `1 / ${rows + 1}` }}>
-            <header>
-              <h2 className="rt-ax">{t('Plugins')}</h2>
-            </header>
-          </section>
-        )}
         <section className="st-card rt-col rt-dst" style={{ gridRow: `1 / ${rows + 1}` }}>
-          {head('dst', !B.direct)}
+          {head('dst')}
         </section>
         {B.lanes.map(({ plugin: p, srcs, dsts }, i) => {
           // En face des ports ; d'une carte repliée ou sans port, en face de son en-tête.
-          const flat = v.closed.has(`P:${p.plugin}`) || p.inputs.length + p.outputs.length === 0;
-          const cell = cls('rt-lines', !flat && 'ports');
+          const flat = v.closed.has(`P:${p.plugin}`) || (p.inputs.length + p.outputs.length === 0 && !m.readers.some((r) => r.to === p.id));
+          const cell = cls('rt-lines', !flat && 'ports', i === 0 && 'first');
           const row = (n: number, k: number) => at(flat ? k : n);
           return [
             <div key={`s${p.id}`} className={cls(cell, 'rt-src')} style={{ gridRow: i + 2 }}>
@@ -236,7 +228,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
               ))}
             </div>,
             <div key={p.id} className="rt-plg" style={{ gridRow: i + 2 }}>
-              <PlugCard v={v} p={p} />
+              <PlugCard v={v} p={p} first={i === 0} />
             </div>,
             <div key={`d${p.id}`} className={cls(cell, 'rt-dst')} style={{ gridRow: i + 2 }}>
               {dsts.map((x, k) => (

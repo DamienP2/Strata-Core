@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
+  DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, portRows, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -146,27 +146,35 @@ assert.deepEqual((['active', 'warming', 'fault', 'off', 'standby'] as const).map
   const rows = (l: { node: { id: string }; row: number }[]) => l.map((p) => [p.node.id, p.row]);
   const b = blocksOf(x);
   assert.ok(b.direct);
-  assert.deepEqual(b.pairs.map((p) => [p.src?.id, ids(p.dsts)]), [['s:a', ['d:1', 'd:2']]]);
+  assert.deepEqual(b.pairs.map((p) => [p.src.id, ids(p.dsts)]), [['s:a', ['d:1', 'd:2']]]);
   assert.deepEqual(rows(b.lanes[0].srcs), [['s:a', 0]], 'also linked to a plugin: shown twice');
   assert.deepEqual(rows(b.lanes[1].srcs), [['s:b', 0], ['s:n', 1]], 'by the input it feeds, not by what only reads it');
   assert.deepEqual(rows(b.lanes[0].dsts), [['d:4', 0], ['d:3', 2]], 'in front of its output');
   assert.deepEqual([ids(b.lostS), ids(b.lostD)], [['s:gone'], ['d:5']], 'a stopped plugin, a source that is gone');
   assert.deepEqual([ids(b.freeS), ids(b.freeD)], [['s:c'], ['d:6']]);
-  // Un filtre ne cache que son côté.
-  const f = blocksOf({ ...x, showS: (s) => s.kind === 'ndi' });
-  assert.ok(f.direct);
-  assert.deepEqual(f.pairs.map((p) => [p.src, ids(p.dsts)]), [[null, ['d:1', 'd:2']]]);
-  assert.deepEqual(rows(f.lanes[1].srcs), [['s:n', 1]]);
-  assert.deepEqual([ids(f.freeS), ids(f.freeD)], [[], ['d:6']]);
   // Rien de relié : tout est libre, pas de blocs du haut ; les types dans l'ordre.
   const e = blocksOf({ ...x, routes: {}, readers: [] });
   assert.ok(!e.direct && !e.pairs.length);
   assert.deepEqual(ids(e.freeS), ['s:a', 's:b', 's:c', 's:gone', 's:n']);
   // Chaque source et chaque destination est quelque part.
   for (const z of [b, e]) {
-    const seen = new Set([...z.pairs.flatMap((p) => [p.src!.id, ...ids(p.dsts)]), ...z.lanes.flatMap((l) => [...rows(l.srcs), ...rows(l.dsts)].map((r) => r[0])), ...ids([...z.lostS, ...z.lostD, ...z.freeS, ...z.freeD])]);
+    const seen = new Set([...z.pairs.flatMap((p) => [p.src.id, ...ids(p.dsts)]), ...z.lanes.flatMap((l) => [...rows(l.srcs), ...rows(l.dsts)].map((r) => r[0])), ...ids([...z.lostS, ...z.lostD, ...z.freeS, ...z.freeD])]);
     assert.equal(seen.size, x.sources.length + x.dests.length);
   }
+}
+
+// Les ports d'un plugin : un groupe (un canal) après l'autre, ses entrées et ses sorties face à face,
+// puis ce qui n'est que lu.
+{
+  const inp = (id: string, group?: string) => ({ port: `i:call/${id}`, id, name: id, kinds: [], busy: false, locked: false, group });
+  const out = (id: string, group?: string) => ({ port: `o:call/ch:${id}`, kind: 'channel' as const, id, name: id, many: false, group });
+  const p = { id: 'p:call', type: 'plugin' as const, plugin: 'call', label: 'Call', icon: '', state: 'active' as const, cause: '' };
+  const r = portRows({ ...p, inputs: [inp('1', '1'), inp('a1', '1'), inp('2', '2'), inp('a2', '2'), inp('mx', 'mx')], outputs: [out('1', '1'), out('2', '2'), out('mx', 'mx')] });
+  assert.deepEqual([...r.rows.entries()].map(([k, n]) => `${k} ${n}`), ['i:call/1 0', 'i:call/a1 1', 'o:call/ch:1 0', 'i:call/2 2', 'i:call/a2 3', 'o:call/ch:2 2', 'i:call/mx 4', 'o:call/ch:mx 4']);
+  assert.deepEqual([r.starts, r.read], [[0, 2, 4], 5]);
+  const flat = portRows({ ...p, inputs: [inp('1')], outputs: [out('a'), out('b'), out('c')] });
+  assert.deepEqual([flat.starts, flat.read, flat.rows.get('o:call/ch:c')], [[0], 1, 2], 'no groups: read right after the inputs');
+  assert.deepEqual(portRows({ ...p, inputs: [], outputs: [] }).read, 0);
 }
 
 // Les traits : droit à la même hauteur, sinon courbe ; d'un plugin à un autre, entre les cartes.

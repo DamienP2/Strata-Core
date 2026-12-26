@@ -7,7 +7,7 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
 import { FlowMark } from '../FlowMark';
-import { chainOf, DST_KINDS, fits, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
+import { portRows, chainOf, DST_KINDS, fits, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
 export const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -21,7 +21,7 @@ export const Dot = ({ st, cause, plugin }: { st: St; cause?: string; plugin?: bo
 export interface View {
   m: Model;
   setType: (side: 'src' | 'dst', k: string) => void;
-  /** Le type montré de chaque côté (`all` : tous). */
+  /** Le type montré de chaque côté dans la Matrice (`all` : tous). */
   srcType: string;
   dstType: string;
   focus: string | null;
@@ -74,8 +74,7 @@ function portClass(v: View, id: string, to?: string): string | false {
   return !!c && `on l-${c}`;
 }
 
-/** Le port d'une ligne ; `to` : celui d'un lien direct (une source en a un par destination ; vide :
- * ses destinations sont filtrées). */
+/** Le port d'une ligne ; `to` : celui d'un lien direct (une source en a un par destination). */
 function PortBtn({ v, id, to: only }: { v: View; id: string; to?: string }) {
   const { m } = v;
   const P = m.ix.get(id);
@@ -212,7 +211,7 @@ export function SrcList({ v }: { v: View }) {
   return (
     <>
       {kinds.map((k) => {
-        const rows = v.m.sources.filter((s) => s.kind === k && showSrc(v, s));
+        const rows = v.m.sources.filter((s) => s.kind === k);
         if (!rows.length) return null;
         return (
           <Group key={k} v={v} gkey={`S:${k}`} label={KIND_LABEL[k] ?? k} kind={k} n={rows.length}>
@@ -230,7 +229,7 @@ export function DstList({ v }: { v: View }) {
   return (
     <>
       {DST_KINDS.map((k) => {
-        const rows = v.m.dests.filter((d) => d.kind === k && showDst(v, d));
+        const rows = v.m.dests.filter((d) => d.kind === k);
         if (!rows.length) return null;
         return (
           <Group key={k} v={v} gkey={`D:${k}`} label={KIND_LABEL[k]} kind={k} n={rows.length}>
@@ -244,14 +243,18 @@ export function DstList({ v }: { v: View }) {
   );
 }
 
-/** Un plugin est une carte : ses entrées sur son bord gauche, ses sorties sur son bord droit. */
-export function PlugCard({ v, p }: { v: View; p: PluginNode }) {
+/** Un plugin est un bloc, comme Sources et Destinations : ses entrées à gauche, ses sorties à droite,
+ * un trait entre ses groupes. `first` : en haut, en face des en-têtes des deux autres. */
+export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: boolean }) {
   const node = p.id;
   const ins = p.inputs;
   const outs = p.outputs;
   const closed = v.closed.has(`P:${p.plugin}`);
+  const at = portRows(p);
+  // Ce qu'il lit sans rien en envoyer : un port à part, après ses entrées.
+  const readers = v.m.readers.filter((r) => r.to === node);
   return (
-    <div className={cls('rt-pcard', dimmed(v, null, node) && 'rt-dim')}>
+    <div className={cls('rt-pcard', first && 'first', dimmed(v, null, node) && 'rt-dim')}>
       <div
         className={cls('rt-plug-h', (v.focus === node || v.hov === node) && 'lit')}
         ref={v.reg(`h:${p.plugin}`)}
@@ -265,38 +268,45 @@ export function PlugCard({ v, p }: { v: View; p: PluginNode }) {
           </button>
         </div>
         <More onClick={(e) => nodeMenu(v, e, node, portsOf(p), p.label)} />
-        {(ins.length > 0 || outs.length > 0) && (
+        {(ins.length > 0 || outs.length > 0 || readers.length > 0) && (
           <button type="button" className={cls('rt-chev', closed && 'shut')} onClick={() => v.toggle(`P:${p.plugin}`)} aria-expanded={!closed} aria-label={p.label}>
             {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
           </button>
         )}
         <Dot st={p.state} cause={p.cause} plugin />
       </div>
-      {!closed && (ins.length > 0 || outs.length > 0) && (
+      {!closed && (ins.length > 0 || outs.length > 0 || readers.length > 0) && (
         <div className="rt-plug-b">
-          <div>
-            {ins.map((x) => (
-              <div key={x.port} className={cls('rt-row pi', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
-                <PortBtn v={v} id={x.port} />
-                <div className="rt-txt">
-                  {x.add ? <Plus size={12} className="rt-pname rt-add" aria-label="+" /> : <span className="rt-pname">{x.name}</span>}
-                  {v.phone && <Peers v={v} port={x.port} />}
-                </div>
-                {x.locked && <Lock size={11} className="rt-ico" />}
+          {at.starts.slice(1).map((r) => (
+            <i key={r} className="rt-sep" style={{ gridRow: r + 1 }} />
+          ))}
+          {ins.map((x) => (
+            <div key={x.port} style={{ gridRow: at.rows.get(x.port)! + 1 }} className={cls('rt-row pi', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
+              <PortBtn v={v} id={x.port} />
+              <div className="rt-txt">
+                {x.add ? <Plus size={12} className="rt-pname rt-add" aria-label="+" /> : <span className="rt-pname">{x.name}</span>}
+                {v.phone && <Peers v={v} port={x.port} />}
               </div>
-            ))}
-          </div>
-          <div>
-            {outs.map((x) => (
-              <div key={x.port} className={cls('rt-row po', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
-                <div className="rt-txt">
-                  <span className="rt-pname">{x.name}</span>
-                  {v.phone && <Peers v={v} port={x.port} />}
-                </div>
-                <PortBtn v={v} id={x.port} />
+              {x.locked && <Lock size={11} className="rt-ico" />}
+            </div>
+          ))}
+          {readers.length > 0 && (
+            <div style={{ gridRow: at.read + 1 }} className={cls('rt-row pi', v.armed && 'rt-dim')}>
+              <span ref={v.reg(`r:${p.plugin}`)} className={cls('rt-port rt-read on', readers.some((r) => r.state === 'fault') && 'l-bad')} data-tip={`← ${readers.map((r) => v.m.full(r.from)).join(', ')}`} />
+              <div className="rt-txt">
+                <span className="rt-pname">{t('Probe')}</span>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
+          {outs.map((x) => (
+            <div key={x.port} style={{ gridRow: at.rows.get(x.port)! + 1 }} className={cls('rt-row po', dimmed(v, x.port, node) && 'rt-dim', v.armed === x.port && 'rt-hit')} data-row={x.port}>
+              <div className="rt-txt">
+                <span className="rt-pname">{x.name}</span>
+                {v.phone && <Peers v={v} port={x.port} />}
+              </div>
+              <PortBtn v={v} id={x.port} />
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -318,13 +328,13 @@ export function PlugCards({ v }: { v: View }) {
 
 const sideKinds = (v: View, side: 'src' | 'dst') => (side === 'src' ? kindsOf(v.m.sources, SRC_KINDS) : kindsOf(v.m.dests, DST_KINDS));
 
-/** Les types d'un côté (seulement ceux qui sont là), en onglets à liseré, « Tous » d'abord : dans
- * l'en-tête de son bloc (Liens), ou en bas de page (Matrice, qui n'a pas de colonnes). */
-export function TypeTabs({ v, side, pos = 'top' }: { v: View; side: 'src' | 'dst'; pos?: 'top' | 'bottom' }) {
+/** Les types d'un côté (seulement ceux qui sont là), en onglets à liseré, « Tous » d'abord : en bas de
+ * la Matrice. */
+export function TypeTabs({ v, side }: { v: View; side: 'src' | 'dst' }) {
   return (
     <Tabs
       className="rt-types"
-      pos={pos}
+      pos="bottom"
       label={side === 'src' ? t('Sources') : t('Destinations')}
       value={side === 'src' ? v.srcType : v.dstType}
       onChange={(k) => v.setType(side, k)}

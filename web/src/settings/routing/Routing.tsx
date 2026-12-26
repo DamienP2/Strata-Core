@@ -17,7 +17,7 @@ import { recall, remember, useRememberedTab } from '../../remember';
 import { PageHero } from '../PageHero';
 import { useRoutingTarget } from '../flowLinks';
 import { chainOf, DST_KINDS, fits, kindOr, kindsOf, portOfHash, SRC_KINDS } from './model';
-import { cls, DstList, PlugCards, showDst, showSrc, SrcList, TypeTabs, type View } from './columns';
+import { cls, DstList, PlugCards, SrcList, TypeTabs, type View } from './columns';
 import { useModel } from './useModel';
 import { GridView } from './Grid';
 import { Board, Legend, type Drag } from './Board';
@@ -35,17 +35,12 @@ function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: numbe
             value={String(col)}
             onChange={(x) => setCol(Number(x))}
             items={[
-              { id: '0', label: t('Sources'), count: v.m.sources.filter((s) => showSrc(v, s)).length },
+              { id: '0', label: t('Sources'), count: v.m.sources.length },
               { id: '1', label: t('Plugins'), count: v.m.plugins.length },
-              { id: '2', label: t('Destinations'), count: v.m.dests.filter((d) => showDst(v, d)).length },
+              { id: '2', label: t('Destinations'), count: v.m.dests.length },
             ]}
           />
         </header>
-        {col !== 1 && (
-          <header className="rt-colh">
-            <TypeTabs v={v} side={col === 0 ? 'src' : 'dst'} />
-          </header>
-        )}
         <div className="rt-wrap">
           <div className="rt-list">{body}</div>
         </div>
@@ -223,7 +218,7 @@ export function RoutingPage() {
           {(['src', 'dst'] as const).map((side) => (
             <div key={side} className="rt-fg">
               <span className="rt-ax">{side === 'src' ? t('Sources') : t('Destinations')}</span>
-              <TypeTabs v={v} side={side} pos="bottom" />
+              <TypeTabs v={v} side={side} />
             </div>
           ))}
         </div>

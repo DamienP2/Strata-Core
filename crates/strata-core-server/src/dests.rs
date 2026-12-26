@@ -612,6 +612,9 @@ pub struct Channel {
     /// sauf à l'entrée qui l'a déjà prise (`channel_offered`).
     #[serde(skip_serializing)]
     pub active: Option<bool>,
+    /// Ce qui va ensemble : en face des entrées du même groupe (`inputs::Input`).
+    #[serde(skip_serializing)]
+    pub group: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -1283,8 +1286,7 @@ mod tests {
             name: id.to_uppercase(),
             many: false,
             outputs: outs.iter().map(|x| x.to_string()).collect(),
-            flow: None,
-            active: None,
+            ..Default::default()
         };
         assert!(adopt_in(&d, &mut g, "air", &[ch("a", &["sdi:c0/1"]), ch("b", &["sdi:c0/2", "sdi:c0/4", "sdi:c0/3"])]));
         let d = with_channels(list_of(&streams, &hw), &g);

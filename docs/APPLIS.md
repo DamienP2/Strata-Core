@@ -1409,7 +1409,10 @@ réencoder) ; `busy` (facultatif) : elle s'en sert (elle enregistre, elle est à
 changer est demandé d'abord, puis envoyé avec `force: true` (sans `force`, l'appli peut répondre
 409) ; `locked` (facultatif) : elle ne peut pas changer maintenant (grisée) ; `monitor` (facultatif,
 Core ≥ 0.5.200) : elle ne fait que mesurer sa source, rien n'en repart ; elle peut donc prendre ce
-que l'appli alimente elle-même (le retour du générateur de Probe), sans que ce soit une boucle.
+que l'appli alimente elle-même (le retour du générateur de Probe), sans que ce soit une boucle ;
+`group` (facultatif, Core ≥ 0.5.204) : ce qui va ensemble (« 1 » : l'image et le son du canal 1). Le
+Routage met face à face les entrées et les canaux (`[outputs] channels`) du même `group`, et sépare
+les groupes d'un trait.
 
 La source d'une entrée se choisit dans **Flux › Routage** : un port sur le bord gauche de la carte
 de l'appli (les sources du Core, les flux et les canaux des autres applis s'y relient, celles qu'elle prend :
@@ -1522,7 +1525,8 @@ que le canal écrit (son image ; son son à côté, `<flow>/audio`), qui fait du
 sans sortie. Le flux peut ne pas exister encore, ou ne plus être écrit (un player au noir) : la
 source reste listée, `state` à `standby`, et reprend seule ; `active` (facultatif, Core ≥ 0.5.199) :
 `false`, rien ne s'y passe (un canal d'appel sans invité) : sa source n'est plus proposée, sauf si
-une entrée l'a déjà prise ; le canal, lui, reste dans le Routage. Sans `channels`, l'appli a une seule ligne : ses sorties,
+une entrée l'a déjà prise ; le canal, lui, reste dans le Routage ; `group`
+(facultatif, Core ≥ 0.5.204) : celui de ses entrées (`/strata/inputs`), en face d'elles. Sans `channels`, l'appli a une seule ligne : ses sorties,
 sans canal. Un canal qui a une sortie ou annonce son `flow` est aussi une source pour les entrées des autres applis
 (`plugin/<appli>/<canal>`, voir « La sortie d'une autre appli »).
 

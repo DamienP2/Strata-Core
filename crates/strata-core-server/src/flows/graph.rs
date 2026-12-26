@@ -250,6 +250,8 @@ pub struct PluginInfo {
     pub service: crate::apps::Service,
     /// Ses canaux de sortie (id, nom, plusieurs sorties) ; `None` : il n'a pas de `[outputs]`.
     pub channels: Option<Vec<(String, String, bool)>>,
+    /// Le groupe d'un canal (par son id), s'il en a un.
+    pub groups: HashMap<String, String>,
     /// Les types de destinations qu'il alimente lui-même (`[outputs]` : vide, tous) ; `audio` : du
     /// son seulement.
     pub kinds: Vec<String>,
@@ -339,7 +341,7 @@ pub fn build(w: &World) -> Value {
             .filter(|(pid, _)| *pid == p.id)
             .map(|(_, i)| {
                 let name = if i.name.trim().is_empty() { &i.id } else { &i.name };
-                json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked, "monitor": i.monitor })
+                json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked, "monitor": i.monitor, "group": i.group })
             })
             .collect();
         // Entrées multiples : le port « + », toujours libre ; y relier une source crée une entrée.
@@ -362,7 +364,7 @@ pub fn build(w: &World) -> Value {
             outputs.extend(ch.iter().map(|(id, name, many)| {
                 json!({
                     "port": format!("o:{}/ch:{id}", p.id), "kind": "channel", "id": id, "name": name, "many": many,
-                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &w.flows, &p.id, id),
+                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &w.flows, &p.id, id), "group": p.groups.get(id).map_or("", String::as_str),
                 })
             }));
         }
@@ -467,14 +469,18 @@ fn plugins_of(s: &AppState, services: &HashMap<String, crate::apps::Service>) ->
         .map(|a| {
             let id = a.manifest.id.clone();
             let service = services.get(&id).copied().unwrap_or_default();
+            let mut groups = HashMap::new();
             let channels = a.manifest.outputs.as_ref().map(|_| match crate::dests::channels_of(s, &id, std::time::Duration::from_secs(10)) {
-                crate::dests::PluginChannels::Listed(l) => l.into_iter().map(|c| (c.id, c.name, c.many)).collect(),
+                crate::dests::PluginChannels::Listed(l) => {
+                    groups = l.iter().map(|c| (c.id.clone(), c.group.clone())).collect();
+                    l.into_iter().map(|c| (c.id, c.name, c.many)).collect()
+                }
                 _ => Vec::new(),
             });
             let (kinds, audio) = a.manifest.outputs.as_ref().map_or((Vec::new(), false), |o| (o.kinds.clone(), o.audio));
             let multiple = crate::inputs::multiple(a);
             let takes = a.manifest.inputs.is_some();
-            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, kinds, audio, multiple, takes }
+            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, groups, kinds, audio, multiple, takes }
         })
         .collect()
 }
@@ -888,13 +894,14 @@ mod tests {
                     name: "Graphics".into(),
                     service: crate::apps::Service::Running,
                     channels: Some(vec![("pgm".into(), "PGM".into(), false)]),
+                    groups: [("pgm".to_string(), "1".to_string())].into(),
                     ..Default::default()
                 },
                 PluginInfo { id: "multiview".into(), name: "Multiview".into(), service: crate::apps::Service::Running, channels: None, ..Default::default() },
             ],
             inputs: vec![(
                 "graphics".into(),
-                crate::inputs::Input { id: "cam".into(), name: "Caméra".into(), source: "2110in/cam1".into(), ..Default::default() },
+                crate::inputs::Input { id: "cam".into(), name: "Caméra".into(), source: "2110in/cam1".into(), group: "1".into(), ..Default::default() },
             )],
             readers: [("ndi-in/GFX".to_string(), vec!["multiview".to_string()]), ("2110in/cam1".to_string(), vec!["graphics".to_string()])].into(),
             black: vec!["sdi:c0/1".into()],
@@ -1108,6 +1115,8 @@ mod tests {
         assert_eq!(mv["outputs"][0]["name"], "Mosaïque");
         let gfx = node("p:graphics");
         assert_eq!((gfx["inputs"][0]["port"].as_str(), gfx["outputs"][0]["port"].as_str()), (Some("i:graphics/cam"), Some("o:graphics/ch:pgm")));
+        // Ce qui va ensemble : l'entrée et le canal du même groupe.
+        assert_eq!((gfx["inputs"][0]["group"].as_str(), gfx["outputs"][0]["group"].as_str()), (Some("1"), Some("1")));
         assert_eq!((node("d:sdi:c0/1")["state"].as_str(), node("d:sdi:c0/1")["cause"].as_str()), (Some("active"), Some("noir")));
         assert_eq!((node("d:fb")["state"].as_str(), node("d:fb")["kind"].as_str()), (Some("standby"), Some("ip")));
         assert_eq!(node("d:ndi:mv")["state"], "warming");

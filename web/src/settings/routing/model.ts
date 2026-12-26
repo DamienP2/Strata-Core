@@ -39,13 +39,15 @@ export interface PluginIn {
   monitor?: boolean;
   /** Le port « + » d'un plugin à entrées multiples : y relier une source lui crée une entrée. */
   add?: boolean;
+  /** Ce qui va ensemble (un canal) : ses entrées et ses sorties face à face. */
+  group?: string;
 }
 
 /** Un canal : les types de destinations que le plugin alimente (vide : tous), `audio` (du son
  * seulement), `feed` (le flux qu'il écrit déjà, pour une destination qu'il n'alimente pas). */
-export type PluginOut =
+export type PluginOut = { group?: string } & (
   | { port: string; kind: 'channel'; id: string; name: string; many: boolean; kinds?: string[]; audio?: boolean; feed?: string | null }
-  | { port: string; kind: 'flow'; id: string; name: string; feed: string | null };
+  | { port: string; kind: 'flow'; id: string; name: string; feed: string | null });
 
 export interface PluginNode {
   id: string;
@@ -311,10 +313,10 @@ export interface Placed<T> {
   row: number;
 }
 
-/** Une source reliée directement, face à ses destinations ; un côté vide : filtré. */
+/** Une source reliée directement, face à ses destinations. */
 export interface Direct {
   id: string;
-  src: SourceNode | null;
+  src: SourceNode;
   dsts: DestNode[];
 }
 
@@ -325,7 +327,7 @@ export interface Lane {
 }
 
 export interface Blocks {
-  /** Il y a un lien direct (même filtré) : les deux blocs du haut. */
+  /** Il y a un lien direct : les deux blocs du haut. */
   direct: boolean;
   pairs: Direct[];
   lanes: Lane[];
@@ -354,17 +356,33 @@ function placed<T>(list: { node: T; want: number }[]): Placed<T>[] {
  * n'est relié à rien. Une source qui va aussi à un plugin est montrée deux fois. `showS`, `showD` :
  * le filtre de type de chaque côté.
  */
+/** La ligne de chaque port d'un plugin : les ports d'un même groupe face à face, un groupe après
+ * l'autre ; puis la lecture seule. `starts` : la première ligne de chaque groupe. */
+export function portRows(p: PluginNode): { rows: Map<string, number>; starts: number[]; read: number } {
+  const rows = new Map<string, number>();
+  const starts: number[] = [];
+  const groups = [...new Set([...p.inputs, ...p.outputs].map((x) => x.group ?? ''))];
+  let line = 0;
+  let ins = 0;
+  for (const g of groups) {
+    starts.push(line);
+    const a = p.inputs.filter((x) => (x.group ?? '') === g);
+    const b = p.outputs.filter((x) => (x.group ?? '') === g);
+    a.forEach((x, i) => rows.set(x.port, line + i));
+    b.forEach((x, i) => rows.set(x.port, line + i));
+    if (a.length) ins = line + a.length;
+    line += Math.max(a.length, b.length);
+  }
+  return { rows, starts, read: groups.length > 1 ? line : ins };
+}
+
 export function blocksOf(x: {
   sources: SourceNode[];
   plugins: PluginNode[];
   dests: DestNode[];
   routes: Routes;
   readers: { from: string; to: string }[];
-  showS?: (s: SourceNode) => boolean;
-  showD?: (d: DestNode) => boolean;
 }): Blocks {
-  const showS = x.showS ?? (() => true);
-  const showD = x.showD ?? (() => true);
   const rank = (order: readonly string[], k: string) => (order.indexOf(k) + order.length + 1) % (order.length + 1);
   const sources = [...x.sources].sort((p, q) => rank(SRC_KINDS, p.kind) - rank(SRC_KINDS, q.kind));
   const dests = [...x.dests].sort((p, q) => rank(DST_KINDS, p.kind) - rank(DST_KINDS, q.kind));
@@ -376,10 +394,11 @@ export function blocksOf(x: {
   const srcs = x.plugins.map(() => [] as { node: SourceNode; want: number }[]);
   const dsts = x.plugins.map(() => [] as { node: DestNode; want: number }[]);
   x.plugins.forEach((p, lane) => {
-    p.inputs.forEach((i, row) => ins.set(i.port, { lane, row }));
-    p.outputs.forEach((o, row) => outs.set(o.port, { lane, row }));
-    // Une source seulement lue (son lien va à l'en-tête) : après celles des entrées.
-    ins.set(p.id, { lane, row: p.inputs.length });
+    const at = portRows(p);
+    p.inputs.forEach((i) => ins.set(i.port, { lane, row: at.rows.get(i.port)! }));
+    p.outputs.forEach((o) => outs.set(o.port, { lane, row: at.rows.get(o.port)! }));
+    // Une source seulement lue : son port vient après les entrées.
+    ins.set(p.id, { lane, row: at.read });
   });
   const uses = new Map<string, string[]>();
   for (const [to, from] of Object.entries(x.routes)) uses.set(from, [...(uses.get(from) ?? []), to]);
@@ -390,10 +409,8 @@ export function blocksOf(x: {
     const direct = dests.filter((d) => x.routes[d.id] === s.id);
     if (direct.length) {
       out.direct = true;
-      const pair = { id: s.id, src: showS(s) ? s : null, dsts: direct.filter(showD) };
-      if (pair.src || pair.dsts.length) out.pairs.push(pair);
+      out.pairs.push({ id: s.id, src: s, dsts: direct });
     }
-    if (!showS(s)) continue;
     // Une entrée d'abord, une lecture sinon ; la première bande qui s'en sert.
     const at = to
       .filter((p) => !p.startsWith('d:'))
@@ -406,7 +423,7 @@ export function blocksOf(x: {
   }
   for (const d of dests) {
     const from = x.routes[d.id];
-    if (!showD(d) || known.has(from)) continue;
+    if (known.has(from)) continue;
     const at = outs.get(from);
     if (at) dsts[at.lane].push({ node: d, want: at.row });
     else (from ? out.lostD : out.freeD).push(d);

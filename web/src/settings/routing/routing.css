@@ -3,10 +3,14 @@
 
 .core-settings .st-page-inner:has(> .rt-fill) { height: 100%; box-sizing: border-box; padding-bottom: var(--sp-4); }
 .core-settings .st-page-inner:has(> .rt-foot) { padding-bottom: 0; }
+/* Liens : les blocs vont jusqu'en bas de la page, et plus loin s'il le faut. */
+.core-settings .st-page-inner:has(> .rt-board) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; padding-bottom: var(--sp-4); }
+.core-settings .st-page-inner > .rt-board { flex: 1 0 auto; }
 /* Matrice, en bas de page, les types de chaque côté : SOURCES puis DESTINATIONS, des onglets à liseré qui
  * défilent sur téléphone. */
 .rt-foot { position: sticky; bottom: 0; z-index: var(--z-sticky); flex: none; display: flex; column-gap: var(--sp-6); margin: 0 calc(-1 * var(--pad-x)); padding: 0 var(--sp-3); background: var(--surface); border-top: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .rt-foot::-webkit-scrollbar { display: none; }
+.rt-fg:last-child { margin-left: auto; }
 .rt-fg { flex: none; display: flex; align-items: stretch; gap: var(--sp-1); }
 .rt-fg > .st-ltabs { overflow: visible; }
 .rt-fg > .st-ltabs > button { padding: 0 var(--sp-3); }
@@ -18,7 +22,7 @@
 /* ---------- Les blocs : les liens directs en haut ; en dessous, une bande par plugin ---------- */
 .rt-board { position: relative; display: flex; flex-direction: column; gap: 28px; isolation: isolate; --gut: 84px; }
 .rt-top, .rt-lanes { display: grid; grid-template-columns: minmax(0, 1fr) var(--gut) minmax(0, 0.75fr) var(--gut) minmax(0, 1fr); }
-.rt-lanes { row-gap: 20px; grid-template-rows: 42px; }
+.rt-lanes { flex: 1; row-gap: 20px; }
 .rt-board .rt-src { grid-column: 1; }
 .rt-board .rt-plg { grid-column: 3; }
 .rt-board .rt-dst { grid-column: 5; }
@@ -30,7 +34,9 @@
 /* Les lignes, sur le pas des ports : un lien vers le port en face est droit. */
 .rt-lines { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 34px; align-content: start; }
 .rt-lines > div { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-.rt-lines.ports { padding-top: 40px; }
+.rt-lanes > .rt-lines { padding-top: 5px; }
+.rt-lanes > .rt-lines.ports { padding-top: 49px; }
+.rt-lanes > .rt-lines.first { margin-top: -20px; padding-top: 7px; }
 .rt-lines .rt-row, .rt-lanes .rt-row { box-sizing: border-box; min-height: 34px; }
 /* Une source reliée à plusieurs destinations : un port en face de chacune. */
 .rt-ports { flex: none; align-self: stretch; display: flex; flex-direction: column; justify-content: space-around; margin: -3px 0; }
@@ -55,12 +61,8 @@
 .rt-col > header h2 { flex: 0 1 auto; font-size: var(--fs-md); }
 .rt-col > header h2.rt-ax { font-size: var(--fs-sm); }
 .rt-col > header .rt-grow { flex: 1; }
-/* En tête de colonne : son nom et ses types (des onglets à liseré), qui défilent s'ils ne tiennent pas. */
+/* Sur téléphone, l'en-tête : la colonne montrée. */
 header.rt-colh { align-items: stretch; overflow: hidden; column-gap: var(--sp-3); padding-top: 0; padding-bottom: 0; }
-header.rt-colh > h2 { display: flex; align-items: center; min-height: 41px; margin: 0; white-space: nowrap; }
-header.rt-colh > .rt-types { flex: 1; height: 41px; margin-right: calc(-1 * var(--sp-3)); }
-header.rt-colh > .rt-types > button { padding: 0 10px; }
-header.rt-colh > .rt-types:first-child { margin-left: calc(-1 * var(--sp-3)); }
 /* Sur téléphone, la colonne montrée : des onglets en tête de la carte. */
 .st-ltabs.rt-cols { height: 41px; flex: 1; min-width: 0; margin: 0 calc(-1 * var(--sp-3)); }
 .st-ltabs.rt-cols > button { padding: 0 var(--sp-3); }
@@ -114,19 +116,22 @@ header.rt-colh > .rt-types:first-child { margin-left: calc(-1 * var(--sp-3)); }
 .rt-port.arm { background: var(--text); border-color: var(--text); box-shadow: 0 0 0 4px var(--line); }
 .rt-port:disabled { cursor: not-allowed; border-style: dotted; }
 
-/* Les plugins : une carte chacun, ses entrées à gauche, ses sorties à droite */
-.rt-phone .rt-pcard { margin: var(--sp-4) 10px; }
-.rt-pcard { margin: 0 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); transition: opacity var(--dur) var(--ease); }
-.rt-plug-h { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 3px var(--sp-2); font-size: var(--fs-sm); }
-.rt-plug-h.lit { background: var(--surface-3); border-radius: var(--r-md) var(--r-md) 0 0; }
-.rt-plug-b { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; border-top: 1px solid var(--line); padding: var(--sp-1) 0; }
-.rt-plug-b > div + div { border-left: 1px solid var(--line); align-self: stretch; }
+/* Les plugins : un bloc chacun, comme Sources et Destinations. Le premier monte en face de leurs
+ * en-têtes (42 px, et l'écart de 20 px). */
+.rt-pcard { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; transition: opacity var(--dur) var(--ease); }
+.rt-pcard.first { margin-top: -62px; }
+.rt-plug-h { display: flex; align-items: center; gap: var(--sp-2); height: 42px; box-sizing: border-box; padding: 0 var(--sp-3); background: var(--surface-2); font-size: var(--fs-sm); }
+.rt-plug-h:not(:last-child) { border-bottom: 1px solid var(--line); }
+.rt-plug-h.lit { background: var(--surface-3); }
+.rt-plug-b { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: 34px; padding: 6px 0; }
+.rt-sep { grid-column: 1 / -1; height: 1px; margin: 0 var(--sp-3); background: var(--line); align-self: start; }
 .rt-row.pi, .rt-row.po { height: 34px; min-height: 34px; box-sizing: border-box; }
-.rt-row.pi { padding: 0 10px 0 0; margin-left: -7px; }
-.rt-row.po { padding: 0 0 0 10px; margin-right: -7px; justify-content: flex-end; }
+.rt-row.pi { grid-column: 1; padding: 0 6px 0 var(--sp-2); }
+.rt-row.po { grid-column: 2; padding: 0 var(--sp-2) 0 6px; justify-content: flex-end; }
 .rt-row.po .rt-txt { align-items: flex-end; }
 .rt-pname { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt-add { flex: none; color: var(--text-3); }
+.rt-port.rt-read { cursor: default; }
 
 /* ---------- Les liens : des traits, colorés selon leur état ---------- */
 .rt-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
@@ -155,9 +160,13 @@ header.rt-colh > .rt-types:first-child { margin-left: calc(-1 * var(--sp-3)); }
 .rt-phone .rt-row { min-height: 44px; }
 .rt-phone .rt-row.pi, .rt-phone .rt-row.po { height: auto; min-height: 44px; }
 .rt-phone .rt-port { width: 16px; height: 16px; }
-.rt-phone .rt-plug-b { grid-template-columns: minmax(0, 1fr); }
-.rt-phone .rt-plug-b > div + div { border-left: 0; border-top: 1px solid var(--line); }
-.rt-phone .rt-row.po { flex-direction: row-reverse; justify-content: flex-start; padding: 2px 0 0 0; margin: 0 0 0 -7px; }
+/* Déjà dans un bloc : des sections, pas des cadres. */
+.rt-phone .rt-pcard { border: 0; border-radius: 0; }
+.rt-phone .rt-pcard + .rt-pcard { border-top: 1px solid var(--line); }
+.rt-phone .rt-plug-b { display: flex; flex-direction: column; }
+.rt-phone .rt-sep { display: none; }
+.rt-phone .rt-row.pi + .rt-row.po { border-top: 1px solid var(--line); }
+.rt-phone .rt-row.po { flex-direction: row-reverse; justify-content: flex-start; padding: 0 6px 0 var(--sp-2); }
 .rt-phone .rt-row.po .rt-txt { align-items: flex-start; }
 
 /* ---------- La matrice : Sources en colonnes, Destinations en lignes ---------- */

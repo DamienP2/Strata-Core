@@ -63,6 +63,10 @@ pub struct Input {
     /// donc prendre ce que le plugin alimente lui-même (le retour d'un essai).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub monitor: bool,
+    /// Ce qui va ensemble (un canal d'appel) : ses entrées et ses canaux (`dests::Channel`) face à
+    /// face dans le Routage, séparés des autres.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 #[derive(Deserialize, Default)]
