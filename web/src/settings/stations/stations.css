@@ -29,12 +29,6 @@
 
 .rt-board.pt-b { --gut: 44px; }
 .pt-b .rt-lanes { grid-template-columns: minmax(0, 1fr) var(--gut) minmax(0, 1.75fr) var(--gut) minmax(0, 1fr); }
-.pt-hid { visibility: hidden; }
-.pt-lamp { flex: none; display: grid; place-items: center; width: 26px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text-3); cursor: pointer; }
-.pt-lamp:hover { color: var(--text); }
-.pt-lamp.on { background: var(--err-fill); color: var(--on-err); }
-.rt-lk.pt-air .vis { stroke: var(--live); }
-.pt-b .rt-port.l-pt-air { background: var(--live); border-color: var(--live); }
 
 /* La matrice */
 .pt-m .rt-grid tbody th, .pt-m .rt-grid td { height: 40px; }
@@ -44,7 +38,7 @@
 .pt-m .rt-more { flex: none; }
 .pt-grow { flex: 1; }
 .pt-m .rt-grid th.v > em { display: grid; place-items: center; height: 18px; margin-bottom: 6px; color: var(--text-3); }
-.pt-m .rt-grid td i.pt-on { background: var(--live); }
+.pt-m .rt-grid td i.pt-on { background: var(--ok); }
 
 @media (max-width: 1250px) {
   .pt-split { grid-template-columns: 190px minmax(0, 1fr); }
@@ -59,5 +53,4 @@
   .pt-b .rt-lanes { display: flex; flex-direction: column; gap: var(--sp-2); }
   .pt-b .rt-pcard.first { margin-top: 0; }
   .pt-b .rt-plug-b .rt-row { height: 44px; }
-  .pt-lamp { width: 36px; height: 32px; }
 }

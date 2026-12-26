@@ -1,9 +1,9 @@
 // Postes, en liens : la liste des postes par régie (on glisse un poste dans une autre) ; les canaux du
-// poste choisi, dessinés comme le Routage. Un lien est rouge (le poste y passe à l’antenne) ou gris en
-// pointillé (il le prépare seulement) ; on le change par le bouton, le trait, son port ou sa ligne.
+// poste choisi, dessinés comme le Routage. Un lien est vert (le poste y passe à l’antenne) ou gris en
+// pointillé (il le prépare seulement) ; on le change par le trait, son port ou sa ligne ; un canal que rien ne relie, par le sien.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Laptop, RadioTower } from 'lucide-react';
+import { Laptop } from 'lucide-react';
 import { Tag, t } from '@strata/ui';
 import { FlowMark } from '../FlowMark';
 import { curve } from '../routing/model';
@@ -17,7 +17,7 @@ export function AccessLegend() {
     <div className="rt-legend">
       {(
         [
-          ['pt-air', t('Broadcast')],
+          ['ok', t('Broadcast')],
           ['off pt-cut', t('Preparation')],
         ] as const
       ).map(([c, label]) => (
@@ -195,7 +195,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur?: StationDoc; pick: (id:
           </div>
         );
         const kind = <span className="rt-kind">{f.kind ? <FlowMark kind={f.kind} height={10} /> : <Logo app={v.all.find((a) => a.id === f.plugin)} size={14} />}</span>;
-        const port = <button type="button" className={cls('rt-port', on && 'on l-pt-air')} data-far={id} aria-label={f.name} aria-pressed={on} />;
+        const port = <button type="button" className={cls('rt-port', on && 'on l-ok')} data-far={id} aria-label={f.name} aria-pressed={on} />;
         return (
           <div key={id} style={{ gridRow: i + 1 }}>
             <div className={cls('rt-row pt-pick', !on && 'pt-off')} onClick={() => flip(id)} onMouseEnter={() => setHov(id)} onMouseLeave={() => setHov(null)}>
@@ -220,21 +220,15 @@ export function LinksView({ v, cur, pick }: { v: V; cur?: StationDoc; pick: (id:
     rows
       .filter((r) => r.app === app && r.p.side === side)
       .map(({ id, p, head, on }, i) => {
-        const port = <span className={cls('rt-port rt-read', on && 'on l-pt-air')} data-near={id} />;
-        const lamp = (
-          <button type="button" className={cls('pt-lamp', on && 'on', !head && 'pt-hid')} data-tip={t('Broadcast')} aria-label={`${p.name} · ${t('Broadcast')}`} aria-pressed={on} onClick={() => flip(id)}>
-            <RadioTower size={13} />
-          </button>
-        );
+        const port = <button type="button" className={cls('rt-port', on && 'on l-ok')} data-near={id} aria-label={`${app.name} · ${p.name}`} aria-pressed={on} />;
         const name = (
           <div className="rt-txt">
             <span className="rt-pname">{head ? p.name : ''}</span>
           </div>
         );
         return (
-          <div key={id} style={{ gridRow: i + 1 }} className={cls('rt-row', side === 'inputs' ? 'pi' : 'po', !on && 'pt-off')}>
+          <div key={id} style={{ gridRow: i + 1 }} className={cls('rt-row pt-pick', side === 'inputs' ? 'pi' : 'po', !on && 'pt-off')} onClick={() => flip(id)} onMouseEnter={() => setHov(id)} onMouseLeave={() => setHov(null)}>
             {side === 'inputs' ? port : name}
-            {lamp}
             {side === 'inputs' ? name : port}
           </div>
         );
@@ -297,7 +291,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur?: StationDoc; pick: (id:
         </div>
         <svg className="rt-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} aria-hidden="true">
           {geo.links.map((l) => (
-            <g key={l.id} data-link={l.id} className={cls('rt-lk', l.on ? 'pt-air' : 'off pt-cut', hov === l.id && 'hi')} onClick={() => flip(l.id)}>
+            <g key={l.id} data-link={l.id} className={cls('rt-lk', l.on ? 'ok' : 'off pt-cut', hov === l.id && 'hi')} onClick={() => flip(l.id)}>
               <path className="vis" d={l.d} />
               <path className="hit" d={l.d} />
             </g>
