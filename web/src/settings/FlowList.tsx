@@ -185,13 +185,13 @@ export function FlowListPage({ side, filter: asked }: { side: ListId; filter: Fl
                 const can = !!targetOf(n);
                 const fresh = drafts.includes(n);
                 const f = kindOf(n);
-                const type = !single && f && <FlowMark kind={f === 'mires' ? 'mire' : f} />;
+                const type = !single && f && <FlowMark kind={f === 'mires' ? 'mire' : f} height={11} />;
                 const pill = <FlowPill s={n.state} cause={n.cause} />;
                 const link =
                   n.type === 'source' ? (
                     <Users port={n.id} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
                   ) : (
-                    <SourceOf d={n} routes={routes} name={full} plugin={pluginOfPort} go={toRouting} />
+                    <SourceOf d={n} routes={routes} name={full} kind={(x) => ix.get(x)?.kind} plugin={pluginOfPort} go={toRouting} />
                   );
                 return (
                   <tr key={n.id} className={can ? 'click' : undefined} {...(can ? { tabIndex: 0, onClick: () => open(n), onKeyDown: (e: React.KeyboardEvent) => keyOpen(e, n) } : {})}>
@@ -305,14 +305,16 @@ function Users({ port, routes, name, plugin, go }: { port: string; routes: Recor
 }
 
 /** La source d'une sortie, en lecture : un lien vers le Routage, la sortie sélectionnée (elle ne
- * se choisit que là). */
-function SourceOf({ d, routes, name, plugin, go }: { d: DestNode; routes: Record<string, string>; name: (p: string) => string; plugin: (p: string) => PluginNode | undefined; go: (p: string) => void }) {
+ * se choisit que là) ; devant, l'icône du plugin ou, d'une source directe, le logo de son type. */
+function SourceOf({ d, routes, name, kind, plugin, go }: { d: DestNode; routes: Record<string, string>; name: (p: string) => string; kind: (p: string) => string | undefined; plugin: (p: string) => PluginNode | undefined; go: (p: string) => void }) {
   const from = routes[d.id] ?? '';
   const p = from ? plugin(from) : undefined;
+  const k = p ? undefined : kind(from);
   return (
     <span className="core-fl-users">
       <a href={routingPath(d.id)} onClick={(e) => (e.preventDefault(), go(d.id))}>
         {p && <PluginIcon icon={p.icon} size={13} />}
+        {k && <FlowMark kind={k} height={11} />}
         {from ? name(from) : '—'}
       </a>
     </span>
