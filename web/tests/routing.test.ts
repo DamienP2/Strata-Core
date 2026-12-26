@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, portRows, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
+  DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, portRows, refusal, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -44,6 +44,11 @@ assert.ok(fits(ix, 's:ndi-in/GFX', 'i:mv/1'), 'and to an input');
 assert.ok(fits(ix, 's:aes67/a', 'd:2110:snd') && !fits(ix, 's:aes67/a', 'd:yt'), 'AES67: only to a destination without picture');
 assert.ok(fits(ix, 's:2110in/cam1', 'd:2110:snd'), 'a picture source to a sound destination: its sound');
 assert.ok(!fits(ix, 's:mxl/z', 'd:yt'), 'nothing to send');
+assert.deepEqual(
+  [['s:mxl/z', 'd:yt'], ['d:yt', 's:aes67/a'], ['s:aes67/a', 's:mxl/z'], ['o:gfx/ch:pgm', 'i:gfx/cam'], ['s:2110in/cam1', 'i:gfx/lock'], ['o:gfx/ch:key', 'd:yt'], ['o:gfx/ch:pgm', 'i:mv/1'], ['s:2110in/cam1', 'd:yt']].map(([a, b]) => refusal(ix, a, b)),
+  ['empty', 'sound', 'side', 'self', 'locked', 'kind', 'unfed', null],
+  'why two ports do not link',
+);
 // La sortie NDI d'un plugin vers une destination qu'il n'alimente pas : son flux ; sans flux, non.
 assert.ok(fits(ix, 'o:gfx/ch:ndi', 'd:sdi:c0/1'), 'its flow');
 assert.ok(!fits(ix, 'o:gfx/ch:key', 'd:yt'), 'no flow yet: only what the plugin feeds itself');

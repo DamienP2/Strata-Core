@@ -152,6 +152,7 @@ header.rt-colh { align-items: stretch; overflow: hidden; column-gap: var(--sp-3)
 .rt-lk.dim .hit { pointer-events: none; }
 .rt-temp { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 4; }
 .rt-linktip { position: absolute; z-index: 5; pointer-events: none; max-width: 320px; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); background: var(--raised); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform: translate(-50%, calc(-100% - 10px)); }
+.rt-linktip.why { width: max-content; max-width: 280px; white-space: normal; text-align: center; }
 .rt-linktip small { margin-left: var(--sp-2); color: var(--text-3); font-size: var(--fs-xs); }
 
 /* ---------- Téléphone : une colonne à la fois ---------- */

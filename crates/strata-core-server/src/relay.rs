@@ -209,11 +209,12 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     for k in theirs {
         h.remove(k);
     }
-    if let Some(st) = &station {
-        // Le poste d'où vient la requête et les régies où il a accès à ce plugin : l'antenne n'est permise que là.
-        set(h, "x-strata-station", &st.id);
-        set(h, "x-strata-station-name", &enc(&st.name));
-        set(h, "x-strata-station-rooms", &st.rooms_for(&app.manifest.id).map(enc).collect::<Vec<_>>().join(","));
+    if let Some((id, name, rooms)) = user.and_then(|_| s.stations.told(station.as_ref(), &app.manifest.id)) {
+        // Le poste d'où vient la requête et les régies où il a accès à ce plugin (celles sans poste :
+        // de partout) : l'antenne n'est permise que là.
+        set(h, "x-strata-station", &id);
+        set(h, "x-strata-station-name", &enc(&name));
+        set(h, "x-strata-station-rooms", &rooms.iter().map(|r| enc(r)).collect::<Vec<_>>().join(","));
     }
     if let Some(u) = user {
         identity(s, h, u);

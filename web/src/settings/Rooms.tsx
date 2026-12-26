@@ -212,17 +212,23 @@ export function RoomsPage() {
       toast(friendly(err), 'error');
     }
   };
-  const pickStation = (e: React.MouseEvent) => {
-    if (!cur) return;
+  // Les postes proposés : cet ordinateur et ceux d'une autre régie (un poste qui n'est plus dans
+  // aucune ne l'est plus : il se remet depuis cet ordinateur).
+  const addable = () => {
+    if (!cur) return [];
     const room = cur.id;
     const entries: MenuEntry[] = snap.stations
       .filter((x) => !cur.stations.some((y) => y.id === x.id))
+      .filter((x) => x.id === snap.here || x.rooms.length > 0 || list.some((r) => !!seatOf(r, x.id)))
       .map((x) => ({ label: x.name, side: x.id === snap.here ? t('This computer') : undefined, onClick: () => addSeat(room, x.id) }));
     if (!snap.here) {
       if (entries.length) entries.push('sep');
       entries.push({ label: t('Declare this computer…'), icon: <Plus size={14} />, onClick: () => void declareHere(room) });
     }
-    if (!entries.length) return;
+    return entries;
+  };
+  const pickStation = (e: React.MouseEvent) => {
+    const entries = addable();
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, entries);
   };
@@ -391,7 +397,7 @@ export function RoomsPage() {
       <header>
         <Laptop size={15} />
         <h2>{t('Stations')}</h2>
-        <Button size="sm" variant="ghost" icon={<Plus size={13} />} onClick={pickStation}>
+        <Button size="sm" variant="ghost" icon={<Plus size={13} />} disabled={!addable().length} onClick={pickStation}>
           {t('Station')}
         </Button>
       </header>
@@ -445,7 +451,7 @@ export function RoomsPage() {
             {!seats.length && (
               <tr>
                 <td colSpan={access.length + 2} className="st-muted">
-                  —
+                  {t('All computers')}
                 </td>
               </tr>
             )}

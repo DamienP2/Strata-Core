@@ -3,6 +3,9 @@
 //! cookie secret, le Core n'en garde que l'empreinte (`stations.json`). Un poste est dans une ou
 //! plusieurs régies, et y a accès à un ou plusieurs plugins ; le relais dit à chaque plugin le poste et
 //! les régies où il y a accès (`x-strata-station`, `-name`, `-rooms`).
+//!
+//! Une régie sans poste est ouverte à tous les ordinateurs (les droits de chacun restent). Les noms
+//! des régies viennent des réglages des plugins, qui les gardent (`rooms.json` : les derniers vus).
 use axum::{
     extract::{Path as UrlPath, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -13,7 +16,7 @@ use axum::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
@@ -88,6 +91,9 @@ impl Station {
 pub struct Stations {
     path: PathBuf,
     list: Mutex<Vec<Station>>,
+    /// Les régies de chaque plugin (`rooms.json`).
+    rooms: Mutex<BTreeMap<String, Vec<String>>>,
+    rooms_path: PathBuf,
     seen: Mutex<HashMap<String, u64>>,
 }
 
@@ -130,11 +136,69 @@ fn clean_rooms(v: Vec<RoomAccess>) -> Vec<RoomAccess> {
     out
 }
 
+/// Les noms des régies d'un document de réglages (`None` : il n'en règle pas).
+fn room_names(doc: &Value) -> Option<Vec<String>> {
+    fn walk(v: &Value, out: &mut Option<Vec<String>>) {
+        match v {
+            Value::Object(o) if o.get("type").and_then(Value::as_str) == Some("sets") => {
+                let names = out.get_or_insert_with(Vec::new);
+                for n in o.get("value").and_then(Value::as_array).into_iter().flatten().filter_map(|r| r["name"].as_str()) {
+                    if !n.trim().is_empty() && !names.iter().any(|x| x == n) {
+                        names.push(n.to_string());
+                    }
+                }
+            }
+            Value::Object(o) => o.values().for_each(|x| walk(x, out)),
+            Value::Array(l) => l.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = None;
+    for x in doc["sections"].as_array()?.iter().filter(|x| x["place"] == "newsroom/rooms") {
+        walk(x, &mut out);
+    }
+    out
+}
+
 impl Stations {
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("stations.json");
         let list = strata_core::files::read_json(&path).unwrap_or_default();
-        Stations { path, list: Mutex::new(list), seen: Mutex::new(HashMap::new()) }
+        let rooms_path = data_dir.join("rooms.json");
+        let rooms = strata_core::files::read_json(&rooms_path).unwrap_or_default();
+        Stations { path, list: Mutex::new(list), rooms: Mutex::new(rooms), rooms_path, seen: Mutex::new(HashMap::new()) }
+    }
+
+    /// Les régies d'un plugin, d'après ses réglages (`doc`) : ses champs `sets`.
+    pub fn learn(&self, app: &str, doc: &Value) {
+        let Some(names) = room_names(doc) else { return };
+        let mut rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
+        if rooms.get(app) == Some(&names) {
+            return;
+        }
+        rooms.insert(app.to_string(), names);
+        if let Err(e) = strata_core::files::write_json(&self.rooms_path, &*rooms, false) {
+            tracing::warn!("rooms.json: {e}");
+        }
+    }
+
+    /// Les régies de ce plugin où aucun poste n'est mis : ouvertes à tous les ordinateurs.
+    pub fn open_rooms(&self, app: &str) -> Vec<String> {
+        let list = self.list.lock().unwrap_or_else(|e| e.into_inner());
+        let rooms = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
+        let held = |n: &String| list.iter().any(|s| s.rooms.iter().any(|r| &r.name == n));
+        rooms.get(app).into_iter().flatten().filter(|n| !held(n)).cloned().collect()
+    }
+
+    /// Le poste dit à un plugin (identifiant, nom, régies) : celui de cet ordinateur, plus les
+    /// régies ouvertes ; un ordinateur non déclaré n'a qu'elles, sous leur nom.
+    pub fn told(&self, st: Option<&Station>, app: &str) -> Option<(String, String, Vec<String>)> {
+        let open = self.open_rooms(app);
+        match st {
+            Some(st) => Some((st.id.clone(), st.name.clone(), st.rooms_for(app).map(str::to_string).chain(open).collect())),
+            None if open.is_empty() => None,
+            None => Some(("open".into(), open.join(", "), open)),
+        }
     }
 
     fn save(&self, list: &[Station]) -> Result<(), String> {
@@ -299,6 +363,32 @@ mod tests {
         assert_eq!(back.rooms_for("livecut").collect::<Vec<_>>(), vec!["Régie A"]);
         s.remove(&st.id).unwrap();
         assert!(s.of(&h).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_room_without_a_station_is_open_to_every_computer() {
+        let dir = std::env::temp_dir().join(format!("strata-rooms-{}", strata_core::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Stations::load(&dir);
+        let doc = |names: &[&str]| {
+            let v: Vec<Value> = names.iter().map(|n| json!({"name": n, "items": []})).collect();
+            json!({"sections": [{"place": "newsroom/rooms", "cards": [{"fields": [{"key": "rooms", "type": "sets", "value": v}]}]}]})
+        };
+        // Aucune régie connue : aucun ordinateur n'est un poste.
+        assert_eq!(s.told(None, "sound"), None);
+        s.learn("sound", &doc(&["Régie A", "Régie B"]));
+        assert_eq!(s.told(None, "sound"), Some(("open".into(), "Régie A, Régie B".into(), vec!["Régie A".into(), "Régie B".into()])));
+        assert_eq!(s.told(None, "air"), None);
+        // Un poste dans la régie A, même sans accès à Sound : elle n'est plus qu'à ses postes.
+        let (st, _) = s.declare("Poste 1", vec![RoomAccess { name: "Régie A".into(), apps: vec!["air".into()] }]).unwrap();
+        assert_eq!(s.told(None, "sound").unwrap().2, ["Régie B"]);
+        assert_eq!(s.told(Some(&st), "sound"), Some((st.id.clone(), "Poste 1".into(), vec!["Régie B".into()])));
+        // Des réglages sans régies n'effacent rien ; relu, c'est pareil ; supprimées, plus rien.
+        s.learn("sound", &json!({"sections": [{"cards": []}]}));
+        assert_eq!(Stations::load(&dir).open_rooms("sound"), ["Régie B"]);
+        s.learn("sound", &doc(&[]));
+        assert_eq!(s.told(None, "sound"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

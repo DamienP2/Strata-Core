@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t, tc } from '@strata/ui';
 import { blocksOf, curve, linkClass, loopPath, type DestNode, type SourceNode } from './model';
-import { cls, DstRow, PlugCard, shownPlugins, SrcRow, stLabel, type View } from './columns';
+import { cls, DstRow, PlugCard, shownPlugins, SrcRow, stLabel, whyNot, type View } from './columns';
 
 /** Un port qu'on glisse : d'où il part, où est la souris. */
 export interface Drag {
@@ -60,6 +60,8 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
   const board = useRef<HTMLDivElement>(null);
   const [geo, setGeo] = useState<Geo>({ w: 0, h: 0, links: [] });
   const [tip, setTip] = useState<{ x: number; y: number; key: string } | null>(null);
+  // Le port estompé survolé pendant qu'un autre est sélectionné : pourquoi il ne se relie pas.
+  const [no, setNo] = useState<{ x: number; y: number; port: string } | null>(null);
   const anchors = useRef(new Map<string, HTMLElement>());
   const key = useRef('');
   const frame = useRef(0);
@@ -179,8 +181,15 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
   const rows = B.lanes.length + (lost ? 1 : 0) + 2;
   const shown = tip ? geo.links.find((l) => l.key === tip.key) : undefined;
   const tipLink = shown && !shown.reader ? m.g.links.find((l) => l.to === shown.to) : shown ? m.readers.find((r) => `${r.from}>${r.to}` === shown.key) : undefined;
+  const why = no && v.armed ? whyNot(v, no.port) : '';
+  const overPort = (e: React.MouseEvent) => {
+    const port = v.armed ? (e.target as Element).closest<HTMLElement>('[data-row]')?.dataset.row : undefined;
+    if (!port) return setNo(null);
+    const r = board.current!.getBoundingClientRect();
+    setNo({ port, x: e.clientX - r.left, y: e.clientY - r.top });
+  };
   return (
-    <div ref={board} className="rt-board">
+    <div ref={board} className="rt-board" onMouseMove={overPort} onMouseLeave={() => setNo(null)}>
       {B.direct && (
         <div className="rt-top">
           <section className="st-card rt-col rt-src">
@@ -278,6 +287,11 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
         <div className="rt-linktip" style={{ left: tip.x, top: tip.y }}>
           {m.full(shown.from)} → {m.full(shown.to)}
           {tipLink?.cause ? <small>{tipLink.cause}</small> : tipLink && tipLink.state !== 'active' ? <small>{stLabel(tipLink.state)}</small> : null}
+        </div>
+      )}
+      {no && why && (
+        <div className="rt-linktip why" role="tooltip" style={{ left: no.x, top: no.y }}>
+          {why}
         </div>
       )}
     </div>

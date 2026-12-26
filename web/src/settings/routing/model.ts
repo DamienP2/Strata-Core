@@ -171,24 +171,33 @@ export function pluginOf(port: string): string | null {
 
 /** Peut-on relier ces deux ports (dans un sens ou dans l'autre) ? `routes` : les liens en place (pas
  * de boucle entre plugins). Le serveur a le dernier mot. */
-export function fits(ix: Ix, a: string, b: string, routes?: Routes): boolean {
+export const fits = (ix: Ix, a: string, b: string, routes?: Routes): boolean => refusal(ix, a, b, routes) === null;
+
+/** Pourquoi deux ports ne se relient pas : `side` (deux sources, deux destinations), `self` (le même
+ * plugin), `locked`, `kind` (un type que le plugin n'alimente pas), `sound` (du son seul vers une
+ * sortie qui a une image), `picture` (une entrée qui attend une image), `empty` (rien à envoyer),
+ * `unfed` (un canal qui n'écrit qu'une fois relié à une destination), `loop`. */
+export type Refusal = 'side' | 'self' | 'locked' | 'kind' | 'sound' | 'picture' | 'empty' | 'unfed' | 'loop';
+
+/** Ce qui empêche de relier ces deux ports (null : rien). */
+export function refusal(ix: Ix, a: string, b: string, routes?: Routes): Refusal | null {
   const A = ix.get(a);
   const B = ix.get(b);
-  if (!A || !B || A.emits === B.emits) return false;
+  if (!A || !B || A.emits === B.emits) return 'side';
   const [s, d] = A.emits ? [A, B] : [B, A];
-  if (s.plugin && s.plugin === d.plugin) return false;
-  if (d.locked) return false;
+  if (s.plugin && s.plugin === d.plugin) return 'self';
+  if (d.locked) return 'locked';
   if (d.id.startsWith('d:')) {
     // Un canal : une destination que le plugin alimente, sinon le flux qu'il écrit déjà.
-    if (s.channel) return (feedsKind(s.feeds ?? [], d.kind ?? '') && (!s.audio || !!d.audioOnly)) || !!s.feed;
-    return !!s.feed && (!s.audioOnly || !!d.audioOnly);
+    if (s.channel) return s.feed ? null : !feedsKind(s.feeds ?? [], d.kind ?? '') ? 'kind' : s.audio && !d.audioOnly ? 'sound' : null;
+    return !s.feed ? 'empty' : s.audioOnly && !d.audioOnly ? 'sound' : null;
   }
   // Un canal vers l'entrée d'un plugin : le flux qu'il écrit (il a une destination).
-  if (s.channel && !s.feed) return false;
+  if (s.channel && !s.feed) return 'unfed';
   const k = (d.kinds ?? []).map((x) => x.trim().toLowerCase());
-  if (k.length && !k.includes('audio') && k.includes('video') && (s.kind === 'audio' || s.audio || s.audioOnly)) return false;
-  if (!routes || d.monitor) return true;
-  return !loops(Object.fromEntries(Object.entries(routes).filter(([to]) => !ix.get(to)?.monitor)), s.id, d.id);
+  if (k.length && !k.includes('audio') && k.includes('video') && (s.kind === 'audio' || s.audio || s.audioOnly)) return 'picture';
+  if (!routes || d.monitor) return null;
+  return loops(Object.fromEntries(Object.entries(routes).filter(([to]) => !ix.get(to)?.monitor)), s.id, d.id) ? 'loop' : null;
 }
 
 /** Relier la sortie d'un plugin (`from`) à l'entrée d'un autre (`to`) ferait-il une boucle : l'autre

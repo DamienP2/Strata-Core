@@ -1013,6 +1013,7 @@ pub fn read_settings(s: &Shared, id: &str, who: &crate::access::Who) -> ApiResul
         return Err((StatusCode::BAD_GATEWAY, v["error"].as_str().unwrap_or("the app refused").to_string()));
     }
     crate::profiles::expand_fields(&mut v, &crate::profiles::load(&s.data_dir));
+    s.stations.learn(id, &v);
     Ok(v)
 }
 
@@ -1025,6 +1026,7 @@ pub fn write_settings(s: &Shared, id: &str, who: &crate::access::Who, body: Valu
         return Err((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), msg));
     }
     tracing::info!("{id} : ses propres réglages changés par {}", who.username);
+    s.stations.learn(id, &v);
     Ok(v)
 }
 

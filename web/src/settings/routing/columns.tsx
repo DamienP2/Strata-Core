@@ -7,7 +7,7 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
 import { FlowMark } from '../FlowMark';
-import { portRows, chainOf, DST_KINDS, fits, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
+import { portRows, chainOf, DST_KINDS, fits, refusal, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
 export const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -56,6 +56,37 @@ export function dimmed(v: View, port: string | null, node: string) {
   return false;
 }
 
+/** Pourquoi ce port estompé ne se relie pas au port sélectionné, en une phrase ('' : rien à dire). */
+export function whyNot(v: View, port: string): string {
+  const { ix, routes } = v.m;
+  const why = v.armed && v.armed !== port ? refusal(ix, v.armed, port, routes) : null;
+  const [A, B] = [ix.get(v.armed ?? ''), ix.get(port)];
+  if (!why || !A || !B) return '';
+  const [s, d] = A.emits ? [A, B] : [B, A];
+  const from = s.plugin ? (v.m.plugins.find((p) => p.plugin === s.plugin)?.label ?? s.full) : s.name;
+  const to = d.plugin ? (v.m.plugins.find((p) => p.plugin === d.plugin)?.label ?? d.full) : d.name;
+  switch (why) {
+    case 'side':
+      return A.emits ? t('Two sources cannot be linked') : t('Two destinations cannot be linked');
+    case 'self':
+      return t('{name} cannot feed itself', { name: from });
+    case 'locked':
+      return t('Locked');
+    case 'kind':
+      return t('{name} does not feed {kind} outputs', { name: from, kind: KIND_LABEL[d.kind ?? ''] ?? d.kind ?? '' });
+    case 'sound':
+      return t('{name} only sends sound, this output has a video', { name: from });
+    case 'picture':
+      return t('{name} only sends sound, this input needs a picture', { name: from });
+    case 'empty':
+      return t('{name} sends nothing yet', { name: from });
+    case 'unfed':
+      return t('Link {name} to a destination first', { name: s.full });
+    case 'loop':
+      return t('Loop: {to} already feeds {from}', { to, from });
+  }
+}
+
 /** La couleur d'un port : celle de ses liens (un lien actif d'abord) ; aucun : vide. `to` : le port
  * d'un seul lien direct. */
 function portClass(v: View, id: string, to?: string): string | false {
@@ -88,7 +119,7 @@ function PortBtn({ v, id, to: only }: { v: View; id: string; to?: string }) {
       type="button"
       ref={v.reg(only === undefined ? id : `a:${only || id}`)}
       data-port={id}
-      data-tip={tip}
+      data-tip={v.armed && v.armed !== id && !ok ? undefined : tip}
       aria-label={t('Link it')}
       disabled={P.locked}
       className={cls('rt-port', portClass(v, id, only), v.armed === id && 'arm', ok && 'ok')}

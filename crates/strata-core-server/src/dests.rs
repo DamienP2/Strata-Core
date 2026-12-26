@@ -733,6 +733,7 @@ pub fn channels_of(s: &AppState, app: &str, age: Duration) -> PluginChannels {
     let v = match up.then(|| fetch_channels(a.manifest.port, &path)).flatten() {
         Some(l) => {
             adopt(s, app, &l);
+            follow_rename(s, app, &l);
             note_flows(app, &l);
             PluginChannels::Listed(l)
         }
@@ -786,6 +787,40 @@ fn adopt(s: &AppState, app: &str, channels: &[Channel]) {
         }
         tracing::info!("{app} : les canaux de ses sorties repris");
     }
+}
+
+/// Le seul canal d'un plugin a changé de nom (Sound : sa régie d'office, puis la première du Core ;
+/// une régie renommée) : ses sorties le suivent. Un canal qui est une régie seulement (son nom est
+/// son identifiant).
+fn follow_rename(s: &AppState, app: &str, now: &[Channel]) {
+    let old = match CHANNELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(app)) {
+        Some((_, PluginChannels::Listed(l))) => renamed(l, now),
+        _ => None,
+    };
+    let Some((old, new)) = old else { return };
+    let _g = GIVEN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = given(&s.data_dir);
+    let mut n = 0;
+    for x in g.values_mut().filter(|x| x.plugin == app && x.channel == old) {
+        x.channel = new.clone();
+        n += 1;
+    }
+    if n == 0 {
+        return;
+    }
+    if let Err(e) = save_given(&s.data_dir, &g) {
+        tracing::warn!("{app} : {}", e.1);
+        return;
+    }
+    tracing::info!("{app} : le canal {old:?} est devenu {new:?}, ses sorties le suivent");
+    s.revs.bump("outputs");
+    crate::appconf::notify(s, app);
+}
+
+/// L'ancien et le nouveau nom du seul canal.
+fn renamed(before: &[Channel], now: &[Channel]) -> Option<(String, String)> {
+    let ([a], [b]) = (before, now) else { return None };
+    (a.id != b.id && a.id == a.name && b.id == b.name).then(|| (a.id.clone(), b.id.clone()))
 }
 
 /// La reprise elle-même : une destination réservée à `app`, sans canal, que dit un de ses canaux.
@@ -1197,6 +1232,17 @@ mod tests {
     use super::*;
     use crate::hardware::{ndi_out::NdiOutput, Card, Connector, Flow};
     use crate::streams::OutputCfg;
+
+    #[test]
+    fn the_outputs_follow_the_only_room_renamed() {
+        let ch = |id: &str, name: &str| Channel { id: id.into(), name: name.into(), ..Channel::default() };
+        let one = [ch("Régie", "Régie")];
+        assert_eq!(renamed(&one, &[ch("Régie 1", "Régie 1")]), Some(("Régie".into(), "Régie 1".into())));
+        assert_eq!(renamed(&one, &one), None);
+        // Plusieurs canaux, ou un canal qui n'est pas une régie : rien n'est deviné.
+        assert_eq!(renamed(&one, &[ch("A", "A"), ch("B", "B")]), None);
+        assert_eq!(renamed(&[ch("p1", "Player 1")], &[ch("p2", "Player 2")]), None);
+    }
 
     #[test]
     fn an_ndi_source_keeps_its_name() {

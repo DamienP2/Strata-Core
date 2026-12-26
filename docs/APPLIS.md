@@ -1651,7 +1651,9 @@ ordinateur : un cookie secret), dans une ou plusieurs régies ; dans chacune, il
 plusieurs plugins (tous par défaut). Sur une requête qui passe par le Core avec un utilisateur, le
 Core ajoute `x-strata-station` (identifiant), `x-strata-station-name` (encodé %) et
 `x-strata-station-rooms` (noms encodés %, séparés par des virgules, des seules régies où ce poste a
-accès à **ce** plugin : vide s'il n'y en a aucune) ; rien hors d'un poste. Règle commune : une commande d'antenne n'est permise qu'avec le droit **et** depuis
+accès à **ce** plugin : vide s'il n'y en a aucune) ; rien hors d'un poste. Une régie sans poste est
+ouverte à tous les ordinateurs : son nom est dans `x-strata-station-rooms` partout, et un ordinateur
+non déclaré est dit `x-strata-station: open` (son nom : celui de ces régies). Règle commune : une commande d'antenne n'est permise qu'avec le droit **et** depuis
 un poste d'une régie qui possède la ressource ; ailleurs, préparation seulement. MOS, programmations
 et clés API n'y sont pas soumis.
 
