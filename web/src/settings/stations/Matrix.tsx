@@ -1,14 +1,16 @@
-// Postes, en matrice : les postes en lignes, par régie ; pour chaque plugin, l'accès puis ses flux.
+// Postes, en matrice : les postes en lignes, par régie ; pour chaque plugin, l'accès, puis
+// ses canaux (préparation, antenne) et ses flux.
 // Un clic donne ou retire ; un flux d'un plugin sans accès donne le plugin avec ce seul flux.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Clapperboard, Laptop, LogIn, LogOut } from 'lucide-react';
 import { t } from '@strata/ui';
-import { canPick, hasApp, hasFlow, type AppLite, type Flow } from './model';
+import { canPick, hasApp, hasFlow, levelOf, type AppLite, type Flow, type Port } from './model';
 import { byRoom, Here, Live, Logo, More, type V } from './Stations';
 
 interface Col {
   app: AppLite;
   f?: Flow;
+  p?: Port;
 }
 
 const NAMES = 240;
@@ -19,8 +21,8 @@ export function MatrixView({ v }: { v: V }) {
   const [wide, setWide] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const heads = useRef<HTMLTableRowElement>(null);
-  const cols: Col[] = v.apps.flatMap((app) => [{ app }, ...v.flows[app.id].map((f) => ({ app, f }))]);
-  const names = cols.map((c) => c.f?.name ?? t('Access'));
+  const cols: Col[] = v.apps.flatMap((app) => [{ app }, ...v.ports[app.id].flatMap((p): Col[] => (p.levels ? [{ app, p }] : p.flows.map((f) => ({ app, f }))))]);
+  const names = cols.map((c) => c.p?.name ?? c.f?.name ?? t('Access'));
   const nameKey = names.join('\n');
   useLayoutEffect(() => {
     let h = 0;
@@ -46,6 +48,12 @@ export function MatrixView({ v }: { v: V }) {
     const s = h && stationOf(h.r);
     const c = h && cols[h.c];
     if (!s || !c) return;
+    if (c.p) {
+      const k = (e.target as HTMLElement).closest<HTMLElement>('[data-k]')?.dataset.k as 'p' | 'a' | undefined;
+      const l = levelOf(s, c.app.id, c.p);
+      if (k) v.giveLevel(s.id, c.app, c.p, { ...l, [k]: !l[k] });
+      return;
+    }
     if (!c.f) v.giveApp(s.id, c.app, !hasApp(s, c.app.id));
     else v.giveFlow(s.id, c.app, c.f, !hasFlow(s, c.app.id, c.f.key));
   };
@@ -87,7 +95,7 @@ export function MatrixView({ v }: { v: V }) {
                 <span className="rt-ax rt-ax-dst">{t('Stations')}</span>
               </th>
               {v.apps.map((a) => (
-                <th key={a.id} className="g" colSpan={v.flows[a.id].length + 1} data-tip={a.name}>
+                <th key={a.id} className="g" colSpan={cols.filter((c) => c.app === a).length} data-tip={a.name}>
                   <div>
                     <Logo app={a} size={14} />
                     <span>{a.name}</span>
@@ -97,9 +105,9 @@ export function MatrixView({ v }: { v: V }) {
             </tr>
             <tr ref={heads}>
               {cols.map((c, i) => (
-                <th key={i} data-c={i} className={c.f ? 'v' : 'v first'}>
+                <th key={i} data-c={i} className={c.f || c.p ? 'v' : 'v first'}>
                   <span>{names[i]}</span>
-                  <em data-tip={c.f && (c.f.side === 'inputs' ? t('Source') : t('Destination'))}>{c.f && (c.f.side === 'inputs' ? <LogIn size={12} /> : <LogOut size={12} />)}</em>
+                  <em>{(c.f ?? c.p) && ((c.f ?? c.p)!.side === 'inputs' ? <LogIn size={12} /> : <LogOut size={12} />)}</em>
                 </th>
               ))}
             </tr>
@@ -128,6 +136,18 @@ export function MatrixView({ v }: { v: V }) {
                   </th>
                   {cols.map((c, i) => {
                     const app = hasApp(s, c.app.id);
+                    const l = c.p && levelOf(s, c.app.id, c.p);
+                    if (l)
+                      return (
+                        <td key={i} data-c={i} className={app ? '' : 'pt-na'}>
+                          {app && (
+                            <span className="pt-duo">
+                              <i data-k="p" className={l.p ? 'p' : ''} />
+                              <i data-k="a" className={l.a ? 'a' : ''} />
+                            </span>
+                          )}
+                        </td>
+                      );
                     const on = c.f ? hasFlow(s, c.app.id, c.f.key) : app;
                     return (
                       <td key={i} data-c={i} className={c.f ? (app ? (canPick(c.app, c.f) ? '' : 'pt-fixed') : 'pt-na') : 'first'}>

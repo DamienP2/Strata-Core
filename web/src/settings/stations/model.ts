@@ -4,11 +4,21 @@
 // Un accès est une liste de flux (l'autre bout de chaque lien du Routage) ; `*` : tous, les prochains
 // aussi. Le document de la page les déplie, chacun avec son nom, pour les suivre un par un ; ce qui
 // n'a pas changé repart comme il était, et tout coché redevient `*`.
+//
+// Un plugin qui touche une antenne (`prep`) a deux droits par canal, relié ou non : le préparer, et y
+// passer à l'antenne. Tant qu'ils ne sont pas réglés : tout se prépare, l'antenne suit les flux.
 import type { Graph } from '../routing/model';
 
 /** Tous les plugins, tous les flux ; aussi l'id des « Autres ordinateurs ». */
 export const ALL = '*';
-export type Access = Record<string, string[]>;
+export interface Levels {
+  flows: string[];
+  /** Les canaux (`i:<entrée>`, `o:<canal>`). */
+  prep: string[];
+  air: string[];
+}
+type Grant = string[] | Levels;
+export type Access = Record<string, Grant>;
 type Side = 'inputs' | 'outputs';
 
 /** Ce que rend `GET /api/stations`. */
@@ -26,6 +36,8 @@ export interface AppLite {
   icon: string;
   active?: boolean;
   stations?: Side[];
+  /** Parmi eux, ceux où préparer et passer à l'antenne sont deux droits. */
+  prep?: Side[];
 }
 
 /** Les plugins de la page : ceux activés dans la Bibliothèque. */
@@ -49,6 +61,21 @@ export interface Named {
 }
 export interface AppDoc extends Named {
   flows: Named[];
+  prep: Named[];
+  air: Named[];
+}
+/** Ce qu'un poste peut sur un canal. */
+export interface Level {
+  p: boolean;
+  a: boolean;
+}
+/** Une entrée ou un canal d'un plugin, relié ou non ; `levels` : il a les deux droits. */
+export interface Port {
+  key: string;
+  side: Side;
+  name: string;
+  levels: boolean;
+  flows: Flow[];
 }
 export interface StationDoc extends Named {
   /** L'id de sa régie ('' : aucune). */
@@ -95,32 +122,64 @@ export const allFlows = (g: Graph, apps: AppLite[]): Flows => {
   return Object.fromEntries(apps.map((a) => [a.id, flowsOf(g, a.id, names)]));
 };
 
-/** Ce flux se choisit (le plugin suit ce choix) ; sinon il vient avec l'accès au plugin. */
-export const canPick = (app: AppLite, f: Flow) => !!app.stations?.includes(f.side);
+const split = (app: AppLite, side: Side) => !!app.prep?.includes(side);
+
+/** Les entrées puis les canaux de chaque plugin, dans l'ordre de ses ports. */
+export type Ports = Record<string, Port[]>;
+export function allPorts(g: Graph, apps: AppLite[], flows: Flows): Ports {
+  const of = (app: AppLite): Port[] => {
+    const n = g.nodes.find((x) => x.id === `p:${app.id}`);
+    if (n?.type !== 'plugin') return [];
+    const mk = (side: Side) => (p: { port: string; id: string; name: string }): Port => ({
+      key: `${side === 'inputs' ? 'i' : 'o'}:${p.id}`,
+      side,
+      name: p.name,
+      levels: split(app, side),
+      flows: flows[app.id].filter((f) => f.port === p.port),
+    });
+    return [...n.inputs.map(mk('inputs')), ...n.outputs.filter((o) => o.kind === 'channel').map(mk('outputs'))];
+  };
+  return Object.fromEntries(apps.map((a) => [a.id, of(a)]));
+}
+
+/** Ce flux se choisit seul (le plugin suit ce choix) ; sinon il vient avec l'accès au plugin, ou avec
+ *  les droits de son canal. */
+export const canPick = (app: AppLite, f: Flow) => !!app.stations?.includes(f.side) && !split(app, f.side);
 
 /** Les flux d'un plugin, sans doublon, avec leur nom. */
 const named = (flows: Flow[]): Named[] => [...new Map(flows.map((f) => [f.key, { id: f.key, name: f.name }])).values()];
 
-/** L'accès entier à un plugin. */
-export const whole = (app: AppLite, flows: Flow[]): AppDoc => ({ id: app.id, name: app.name, flows: named(flows) });
+/** Les flux d'un plugin hors des canaux à deux droits. */
+const free = (app: AppLite, flows: Flow[]) => flows.filter((f) => !split(app, f.side));
+/** Les canaux à deux droits d'un plugin, avec leur nom. */
+const channels = (ports: Port[]): Named[] => ports.filter((p) => p.levels).map((p) => ({ id: p.key, name: p.name }));
 
-const listOf = (a: Access, app: string): string[] | undefined => a[app] ?? a[ALL];
+/** L'accès à un plugin : tous ces flux, tout se prépare, rien à l'antenne. */
+export const whole = (app: AppLite, flows: Flow[], ports: Port[]): AppDoc => ({ id: app.id, name: app.name, flows: named(free(app, flows)), prep: channels(ports), air: [] });
 
-function unfold(a: Access, apps: AppLite[], flows: Flows): AppDoc[] {
+const listOf = (a: Access, app: string): Grant | undefined => a[app] ?? a[ALL];
+const flowsIn = (g: Grant) => (Array.isArray(g) ? g : g.flows);
+
+function unfold(a: Access, apps: AppLite[], flows: Flows, ports: Ports): AppDoc[] {
   return shown(apps).flatMap((app) => {
-    const l = listOf(a, app.id);
-    if (!l) return [];
+    const g = listOf(a, app.id);
+    if (!g) return [];
+    const l = flowsIn(g);
     const mine = flows[app.id].filter((f) => l.includes(ALL) || !canPick(app, f) || l.includes(f.key));
-    return [whole(app, mine)];
+    const doc = whole(app, mine, ports[app.id]);
+    const on = (list: string[]) => channels(ports[app.id]).filter((c) => list.includes(ALL) || list.includes(c.id));
+    if (!Array.isArray(g)) return [{ ...doc, prep: on(g.prep), air: on(g.air) }];
+    const reached = ports[app.id].filter((p) => !p.flows.length || p.flows.some((f) => l.includes(f.key))).map((p) => p.key);
+    return [{ ...doc, air: on(l.includes(ALL) ? [ALL] : reached) }];
   });
 }
 
-export function docOf(s: StationsState, apps: AppLite[], flows: Flows, others: string): StationsDoc {
+export function docOf(s: StationsState, apps: AppLite[], flows: Flows, ports: Ports, others: string): StationsDoc {
   return {
     rooms: s.rooms.map((r) => ({ id: r, name: r })),
     stations: [
-      ...s.stations.map((x) => ({ id: x.id, name: x.name, room: s.rooms.includes(x.room) ? x.room : '', access: unfold(x.access, apps, flows) })),
-      { id: ALL, name: others, room: '', access: unfold(s.others, apps, flows) },
+      ...s.stations.map((x) => ({ id: x.id, name: x.name, room: s.rooms.includes(x.room) ? x.room : '', access: unfold(x.access, apps, flows, ports) })),
+      { id: ALL, name: others, room: '', access: unfold(s.others, apps, flows, ports) },
     ],
   };
 }
@@ -130,7 +189,7 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
 
 /** L'accès à écrire : ce qui n'a pas changé (`was`, lu comme `raw`) reste tel quel, comme l'accès aux
  *  plugins arrêtés, absents de la page ; plus aucun accès : aucun, eux compris. */
-export function fold(now: AppDoc[], was: AppDoc[], raw: Access, apps: AppLite[], flows: Flows): Access {
+export function fold(now: AppDoc[], was: AppDoc[], raw: Access, apps: AppLite[], flows: Flows, ports: Ports): Access {
   const out: Access = {};
   if (!now.length && was.length) return out;
   for (const a of apps) {
@@ -142,11 +201,24 @@ export function fold(now: AppDoc[], was: AppDoc[], raw: Access, apps: AppLite[],
     if (!app) continue;
     const before = was.find((x) => x.id === a.id);
     const kept = listOf(raw, a.id);
-    const mine = ids(a.flows);
-    if (before && kept && sameSet(ids(before.flows), mine)) out[a.id] = kept;
-    else out[a.id] = named(flows[a.id]).every((f) => mine.includes(f.id)) ? [ALL] : mine;
+    const still = (k: 'flows' | 'prep' | 'air') => !!before && !!kept && sameSet(ids(before[k]), ids(a[k]));
+    if (kept && still('flows') && still('prep') && still('air')) {
+      out[a.id] = kept;
+      continue;
+    }
+    const all = (l: Named[], of: Named[]) => (of.every((x) => ids(l).includes(x.id)) ? [ALL] : ids(l));
+    const f = still('flows') ? flowsIn(kept!) : all(a.flows, named(free(app, flows[a.id])));
+    if (!app.prep?.length) {
+      out[a.id] = f;
+      continue;
+    }
+    // L'antenne se donne canal par canal : un canal à venir ne l'a que si tout était déjà permis.
+    const levels = kept && !Array.isArray(kept) ? kept : null;
+    const air = still('air') && (levels ? levels.air.includes(ALL) : flowsIn(kept!).includes(ALL)) ? [ALL] : ids(a.air);
+    out[a.id] = { flows: f, prep: still('prep') && levels ? levels.prep : all(a.prep, channels(ports[a.id])), air };
   }
-  return apps.length && apps.every((a) => out[a.id]?.includes(ALL)) ? { [ALL]: [ALL] } : out;
+  const full = (g?: Grant) => Array.isArray(g) && g.includes(ALL);
+  return apps.length && apps.every((a) => full(out[a.id])) ? { [ALL]: [ALL] } : out;
 }
 
 export interface SaveBody {
@@ -157,7 +229,7 @@ export interface SaveBody {
 }
 
 /** Ce qu'envoie « Enregistrer » : les postes changés seulement. `null` : deux régies du même nom. */
-export function bodyOf(next: StationsDoc, base: StationsDoc, s: StationsState, apps: AppLite[], flows: Flows): SaveBody | null {
+export function bodyOf(next: StationsDoc, base: StationsDoc, s: StationsState, apps: AppLite[], flows: Flows, ports: Ports): SaveBody | null {
   const rooms = next.rooms.map((r) => r.name.trim());
   if (rooms.some((n) => !n) || new Set(rooms).size !== rooms.length) return null;
   const roomName = (id: string) => next.rooms.find((r) => r.id === id)?.name.trim() ?? '';
@@ -166,7 +238,7 @@ export function bodyOf(next: StationsDoc, base: StationsDoc, s: StationsState, a
     const was = base.stations.find((y) => y.id === x.id);
     if (!was) continue;
     const raw = x.id === ALL ? s.others : (s.stations.find((y) => y.id === x.id)?.access ?? {});
-    const access = fold(x.access, was.access, raw, apps, flows);
+    const access = fold(x.access, was.access, raw, apps, flows, ports);
     if (x.id === ALL) {
       if (!sameAccess(access, raw)) body.others = access;
     } else {
@@ -177,7 +249,9 @@ export function bodyOf(next: StationsDoc, base: StationsDoc, s: StationsState, a
   return body;
 }
 
-const sameAccess = (a: Access, b: Access) => sameSet(Object.keys(a), Object.keys(b)) && Object.keys(a).every((k) => sameSet(a[k], b[k]));
+const sameGrant = (a: Grant, b: Grant) =>
+  Array.isArray(a) || Array.isArray(b) ? Array.isArray(a) && Array.isArray(b) && sameSet(a, b) : sameSet(a.flows, b.flows) && sameSet(a.prep, b.prep) && sameSet(a.air, b.air);
+const sameAccess = (a: Access, b: Access) => sameSet(Object.keys(a), Object.keys(b)) && Object.keys(a).every((k) => sameGrant(a[k], b[k]));
 
 // ---------- Les gestes ----------
 
@@ -185,21 +259,37 @@ const appOf = (s: StationDoc, app: string) => s.access.find((a) => a.id === app)
 export const hasApp = (s: StationDoc, app: string) => !!appOf(s, app);
 export const hasFlow = (s: StationDoc, app: string, key: string) => !!appOf(s, app)?.flows.some((f) => f.id === key);
 
-/** Donne l'accès entier à un plugin, ou le retire. */
-export function setApp(s: StationDoc, app: AppLite, flows: Flow[], on: boolean) {
+/** Donne l'accès à un plugin (tout se prépare, rien à l'antenne), ou le retire. */
+export function setApp(s: StationDoc, app: AppLite, flows: Flow[], ports: Port[], on: boolean) {
   s.access = s.access.filter((a) => a.id !== app.id);
-  if (on) s.access.push(whole(app, flows));
+  if (on) s.access.push(whole(app, flows, ports));
+}
+
+/** Les droits d'un poste sur un canal. */
+export function levelOf(s: StationDoc, app: string, port: Port): Level {
+  const a = appOf(s, app);
+  const on = (l?: Named[]) => !!l?.some((x) => x.id === port.key);
+  return { p: on(a?.prep), a: on(a?.air) };
+}
+
+/** Change les droits d'un poste sur un canal ; d'un plugin sans accès : le plugin, avec ce seul canal. */
+export function setLevel(s: StationDoc, app: AppLite, flows: Flow[], ports: Port[], port: Port, l: Level) {
+  let a = appOf(s, app.id);
+  if (!a) s.access.push((a = { ...whole(app, flows, ports), prep: [] }));
+  const put = (list: Named[], on: boolean) => channels(ports).filter((x) => (x.id === port.key ? on : list.some((y) => y.id === x.id)));
+  a.prep = put(a.prep, l.p);
+  a.air = put(a.air, l.a);
 }
 
 /** Donne ou retire un flux ; d'un plugin sans accès : le plugin, avec ce seul flux à choisir. */
-export function setFlow(s: StationDoc, app: AppLite, flows: Flow[], f: Flow, on: boolean) {
+export function setFlow(s: StationDoc, app: AppLite, flows: Flow[], ports: Port[], f: Flow, on: boolean) {
   if (!canPick(app, f)) {
-    if (!hasApp(s, app.id)) setApp(s, app, flows, true);
+    if (!hasApp(s, app.id)) setApp(s, app, flows, ports, true);
     return;
   }
   let a = appOf(s, app.id);
-  if (!a) s.access.push((a = whole(app, flows.filter((x) => !canPick(app, x)))));
-  a.flows = named(flows).filter((x) => (x.id === f.key ? on : a.flows.some((y) => y.id === x.id)));
+  if (!a) s.access.push((a = whole(app, flows.filter((x) => !canPick(app, x)), ports)));
+  a.flows = named(free(app, flows)).filter((x) => (x.id === f.key ? on : a.flows.some((y) => y.id === x.id)));
 }
 
 /** Un nom de régie libre (`except` : celle qu'on renomme). */

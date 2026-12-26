@@ -163,6 +163,9 @@ export const VALUES: Record<string, string> = {
   system: 'Ubuntu',
 };
 
+/** Les deux droits d'un poste sur un canal : la même liste de canaux, le droit se dit. */
+const LEVELS: Record<string, string> = { prep: 'Preparation', air: 'Broadcast' };
+
 const ESSENCE: Record<string, string> = { video: 'Video', audio: 'Audio', data: 'ANC' };
 
 /** Le nom lisible d'un objet d'une liste (une essence d'un flux 2110 : avec son genre et son rang). */
@@ -201,7 +204,8 @@ export function where(path: Path, docs: unknown[], tr: (s: string) => string = (
     } else if (seg === '$delete') {
       // Rien : la ligne dit « Supprimé ».
     } else if (typeof path[i + 1] === 'object') {
-      // Une liste dont on nomme l'objet : son nom suffit.
+      // Une liste dont on nomme l'objet : son nom suffit, sauf un droit de poste.
+      if (LEVELS[seg]) out.push(tr(LEVELS[seg]));
     } else out.push(FIELDS[seg] ? tr(FIELDS[seg]) : humanize(seg));
   });
   return out;

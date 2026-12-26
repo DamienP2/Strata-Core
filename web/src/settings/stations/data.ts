@@ -6,7 +6,7 @@ import { api } from '../../api';
 import { plainName } from '../../icons';
 import type { SettingsDoc } from '../AppSettings';
 import type { Graph } from '../routing/model';
-import { allFlows, bodyOf, docOf, setsAfter, type AppLite, type StationsDoc, type StationsState } from './model';
+import { allFlows, allPorts, bodyOf, docOf, setsAfter, type AppLite, type StationsDoc, type StationsState } from './model';
 
 export interface Snap {
   state: StationsState;
@@ -17,7 +17,10 @@ export interface Snap {
 /** Les plugins de la page, par nom. */
 export const appsOf = (l: AppLite[]): AppLite[] => l.map((a) => ({ ...a, name: plainName(a.name) })).sort((a, b) => a.name.localeCompare(b.name));
 
-export const snapDoc = (s: Snap) => docOf(s.state, s.apps, allFlows(s.graph, s.apps), t('Other computers'));
+export function snapDoc(s: Snap) {
+  const flows = allFlows(s.graph, s.apps);
+  return docOf(s.state, s.apps, flows, allPorts(s.graph, s.apps, flows), t('Other computers'));
+}
 
 export async function readStations(): Promise<{ doc: StationsDoc; ctx: Snap }> {
   const [state, apps, graph] = await Promise.all([api<StationsState>('GET', '/api/stations'), api<{ apps: AppLite[] }>('GET', '/api/apps'), api<Graph>('GET', '/api/flows/graph')]);
@@ -47,7 +50,8 @@ async function pushRooms(next: StationsDoc) {
 }
 
 export async function writeStations(next: StationsDoc, base: StationsDoc, s: Snap) {
-  const body = bodyOf(next, base, s.state, s.apps, allFlows(s.graph, s.apps));
+  const flows = allFlows(s.graph, s.apps);
+  const body = bodyOf(next, base, s.state, s.apps, flows, allPorts(s.graph, s.apps, flows));
   if (!body) throw new Error(t('Each control room needs its own name'));
   if (JSON.stringify(next.rooms) !== JSON.stringify(base.rooms)) await pushRooms(next);
   await api('PUT', '/api/stations', body);

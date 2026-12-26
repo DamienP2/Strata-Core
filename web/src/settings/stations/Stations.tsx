@@ -19,7 +19,7 @@ import type { Graph } from '../routing/model';
 import '../routing/routing.css';
 import './stations.css';
 import { appsOf, snapDoc } from './data';
-import { ALL, allFlows, freeRoom, roomId, setApp, setFlow, shown, type AppLite, type Flow, type Flows, type StationDoc, type StationsDoc, type StationsState } from './model';
+import { ALL, allFlows, allPorts, freeRoom, roomId, setApp, setFlow, setLevel, shown, type AppLite, type Flow, type Flows, type Level, type Port, type Ports, type StationDoc, type StationsDoc, type StationsState } from './model';
 import { AccessLegend, LinksView } from './Links';
 import { MatrixView } from './Matrix';
 
@@ -41,10 +41,12 @@ export interface V {
   /** Tous les plugins installés. */
   all: AppLite[];
   flows: Flows;
+  ports: Ports;
   here: string | null;
   live: (id: string) => boolean;
   giveApp: (st: string, app: AppLite, on: boolean) => void;
   giveFlow: (st: string, app: AppLite, f: Flow, on: boolean) => void;
+  giveLevel: (st: string, app: AppLite, p: Port, l: Level) => void;
   move: (st: string, room: string) => void;
   stationMenu: (e: MenuAt, id: string) => void;
   roomMenu: (e: MenuAt, id: string) => void;
@@ -73,6 +75,7 @@ export function StationsPage() {
 
   const apps = useMemo(() => (lib.data ? appsOf(lib.data.apps) : null), [lib.data]);
   const flows = useMemo<Flows>(() => (apps && graph.data ? allFlows(graph.data, apps) : {}), [apps, graph.data]);
+  const ports = useMemo<Ports>(() => (apps && graph.data ? allPorts(graph.data, apps, flows) : {}), [apps, graph.data, flows]);
   const server = useMemo(() => (st.data && apps && graph.data ? snapDoc({ state: st.data, apps, graph: graph.data }) : null), [st.data, apps, graph.data]);
   const p = usePending<StationsDoc>('stations', '', server);
   const { edit } = p;
@@ -176,10 +179,12 @@ export function StationsPage() {
     apps: shown(apps),
     all: apps,
     flows,
+    ports,
     here: state.here,
     live: (id) => Date.now() - (state.stations.find((s) => s.id === id)?.lastSeen ?? 0) < 120000,
-    giveApp: (id, app, on) => onStation(id, (s) => setApp(s, app, flows[app.id], on)),
-    giveFlow: (id, app, f, on) => onStation(id, (s) => setFlow(s, app, flows[app.id], f, on)),
+    giveApp: (id, app, on) => onStation(id, (s) => setApp(s, app, flows[app.id], ports[app.id], on)),
+    giveFlow: (id, app, f, on) => onStation(id, (s) => setFlow(s, app, flows[app.id], ports[app.id], f, on)),
+    giveLevel: (id, app, p, l) => onStation(id, (s) => setLevel(s, app, flows[app.id], ports[app.id], p, l)),
     move: (id, room) => onStation(id, (s) => void (s.room = room)),
     stationMenu,
     roomMenu,
@@ -215,11 +220,9 @@ export function StationsPage() {
         }
       />
       {mode === 'links' ? <LinksView v={v} cur={cur} pick={setSel} /> : <MatrixView v={v} />}
-      {mode === 'links' && (
-        <div className="rt-foot">
-          <AccessLegend />
-        </div>
-      )}
+      <div className="rt-foot">
+        <AccessLegend />
+      </div>
       {declaring && (
         <Declare
           v={v}

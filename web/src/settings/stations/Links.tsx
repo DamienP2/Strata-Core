@@ -1,13 +1,14 @@
 // Postes, en liens : la liste des postes par régie (on glisse un poste dans une autre) ; ce que peut le
-// poste choisi, dessiné comme le Routage. Un lien est vert (autorisé) ou gris en pointillé ; on le
-// change par le trait, son port ou sa ligne.
+// poste choisi, dessiné comme le Routage. Un canal d’un plugin d’antenne a deux témoins, préparation et
+// antenne. Un lien est vert (antenne, autorisé), bleu (préparation) ou gris en pointillé ; on le change
+// par le trait, son port ou sa ligne.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { Laptop } from 'lucide-react';
+import { Laptop, Pencil, RadioTower } from 'lucide-react';
 import { Switch, Tag, t } from '@strata/ui';
 import { FlowMark } from '../FlowMark';
 import { curve } from '../routing/model';
-import { ALL, canPick, hasApp, hasFlow, type AppLite, type Flow, type StationDoc } from './model';
+import { ALL, canPick, hasApp, hasFlow, levelOf, type AppLite, type Flow, type Level, type Port, type StationDoc } from './model';
 import { byRoom, Here, Live, Logo, More, type V } from './Stations';
 
 const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -17,7 +18,8 @@ export function AccessLegend() {
     <div className="rt-legend">
       {(
         [
-          ['ok', t('Allowed')],
+          ['ok', t('Broadcast')],
+          ['pt-prep', t('Preparation')],
           ['off pt-cut', t('Not allowed')],
         ] as const
       ).map(([c, label]) => (
@@ -115,10 +117,22 @@ function List({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: string) => v
   );
 }
 
+interface Row {
+  id: string;
+  app: AppLite;
+  p: Port;
+  f?: Flow;
+  l: Level | null;
+  /** La première ligne de son canal (les suivantes : ses autres destinations). */
+  head: boolean;
+  /** La couleur du lien : à l'antenne, préparation, '' (non autorisé). */
+  on: string;
+}
+
 interface Drawn {
   id: string;
   d: string;
-  on: boolean;
+  on: string;
   pick: boolean;
 }
 
@@ -127,10 +141,21 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
   const [geo, setGeo] = useState<{ w: number; h: number; links: Drawn[] }>({ w: 0, h: 0, links: [] });
   const [hov, setHov] = useState<string | null>(null);
   const key = useRef('');
-  const rows = v.apps.flatMap((app) => (hasApp(cur, app.id) ? v.flows[app.id].map((f) => ({ id: `${app.id}>${f.port}>${f.key}`, app, f, on: hasFlow(cur, app.id, f.key) })) : []));
+  const rows: Row[] = v.apps.flatMap((app) =>
+    !hasApp(cur, app.id)
+      ? []
+      : v.ports[app.id].flatMap((p) => {
+          const l = p.levels ? levelOf(cur, app.id, p) : null;
+          const st = (on: boolean) => (l ? (l.a ? 'ok' : l.p ? 'pt-prep' : '') : on ? 'ok' : '');
+          return p.flows.length
+            ? p.flows.map((f, i): Row => ({ id: `${app.id}>${f.port}>${f.key}`, app, p, f, l, head: !i, on: st(hasFlow(cur, app.id, f.key)) }))
+            : [{ id: `${app.id}>${p.key}`, app, p, l, head: true, on: st(false) }];
+        }),
+  );
   const flip = (id: string) => {
     const r = rows.find((x) => x.id === id);
-    if (r && canPick(r.app, r.f)) v.giveFlow(cur.id, r.app, r.f, !r.on);
+    if (r?.l) v.giveLevel(cur.id, r.app, r.p, { ...r.l, a: !r.l.a });
+    else if (r?.f && canPick(r.app, r.f)) v.giveFlow(cur.id, r.app, r.f, !r.on);
   };
 
   const draw = () => {
@@ -144,8 +169,8 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
     const links = rows.flatMap((r): Drawn[] => {
       const [far, near] = [mid('far', r.id), mid('near', r.id)];
       if (!far || !near) return [];
-      const [A, Z] = r.f.side === 'inputs' ? [far, near] : [near, far];
-      return [{ id: r.id, on: r.on, pick: canPick(r.app, r.f), d: curve(A[0], A[1], Z[0], Z[1]) }];
+      const [A, Z] = r.p.side === 'inputs' ? [far, near] : [near, far];
+      return [{ id: r.id, on: r.on, pick: !!r.l || canPick(r.app, r.f!), d: curve(A[0], A[1], Z[0], Z[1]) }];
     });
     const g = { w: b.width, h: b.height, links };
     const k = JSON.stringify(g);
@@ -164,14 +189,15 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
   }, []);
 
   const count = (side: Flow['side']) => {
-    const l = rows.filter((r) => r.f.side === side);
+    const l = rows.filter((r) => r.f && r.p.side === side);
     return `${l.filter((r) => r.on).length} / ${l.length}`;
   };
   const far = (app: AppLite, side: Flow['side']) =>
     rows
-      .filter((r) => r.app === app && r.f.side === side)
-      .map(({ id, f, on }, i) => {
-        const pick = canPick(app, f);
+      .filter((r) => r.app === app && r.p.side === side)
+      .map(({ id, f, on, l }, i) => {
+        if (!f) return <div key={id} style={{ gridRow: i + 1 }}><div className="rt-row" /></div>;
+        const pick = !!l || canPick(app, f);
         const name = (
           <div className="rt-txt pt-tx">
             <span className="pt-n" data-tip={f.name}>
@@ -180,7 +206,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
           </div>
         );
         const kind = <span className="rt-kind">{f.kind ? <FlowMark kind={f.kind} height={10} /> : <Logo app={v.all.find((a) => a.id === f.plugin)} size={14} />}</span>;
-        const port = <button type="button" className={cls('rt-port', on && 'on l-ok')} data-far={id} disabled={!pick} aria-label={f.name} aria-pressed={on} />;
+        const port = <button type="button" className={cls('rt-port', on && `on l-${on}`)} data-far={id} disabled={!pick} aria-label={f.name} aria-pressed={!!on} />;
         return (
           <div key={id} style={{ gridRow: i + 1 }}>
             <div className={cls('rt-row', !on && 'pt-off', pick && 'pt-pick')} onClick={() => flip(id)} onMouseEnter={() => setHov(id)} onMouseLeave={() => setHov(null)}>
@@ -203,18 +229,29 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
       });
   const near = (app: AppLite, side: Flow['side']) =>
     rows
-      .filter((r) => r.app === app && r.f.side === side)
-      .map(({ id, f, on }, i) => {
-        const port = <span className={cls('rt-port rt-read', on && 'on l-ok')} data-near={id} />;
+      .filter((r) => r.app === app && r.p.side === side)
+      .map(({ id, p, l, head, on }, i) => {
+        const port = <span className={cls('rt-port rt-read', on && `on l-${on}`)} data-near={id} />;
+        const lamps = l && (
+          <span className={cls('pt-lamps', !head && 'pt-hid')}>
+            <button type="button" className={cls('pt-lamp', l.p && 'p')} data-tip={t('Preparation')} aria-label={`${p.name} · ${t('Preparation')}`} aria-pressed={l.p} onClick={() => v.giveLevel(cur.id, app, p, { ...l, p: !l.p })}>
+              <Pencil size={13} />
+            </button>
+            <button type="button" className={cls('pt-lamp', l.a && 'a')} data-tip={t('Broadcast')} aria-label={`${p.name} · ${t('Broadcast')}`} aria-pressed={l.a} onClick={() => v.giveLevel(cur.id, app, p, { ...l, a: !l.a })}>
+              <RadioTower size={13} />
+            </button>
+          </span>
+        );
         const name = (
           <div className="rt-txt">
-            <span className="rt-pname">{f.portName}</span>
+            <span className="rt-pname">{head ? p.name : ''}</span>
           </div>
         );
         return (
           <div key={id} style={{ gridRow: i + 1 }} className={cls('rt-row', side === 'inputs' ? 'pi' : 'po', !on && 'pt-off')}>
             {side === 'inputs' ? port : name}
-            {side === 'inputs' ? name : port}
+            {side === 'inputs' ? name : lamps}
+            {side === 'inputs' ? lamps : port}
           </div>
         );
       });
@@ -241,7 +278,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
             const first = !i && on;
             const at = { gridRow: i + (lift ? 2 : 1), '--i': i } as CSSProperties;
             const lines = cls('rt-lines', on && 'ports', first && 'first');
-            const any = on && v.flows[app.id].length > 0;
+            const any = on && v.ports[app.id].length > 0;
             const inputs = (
               <div key={`${app.id}s`} className={`${lines} rt-src`} style={at}>
                 {far(app, 'inputs')}
@@ -275,7 +312,7 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
         </div>
         <svg className="rt-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} aria-hidden="true">
           {geo.links.map((l) => (
-            <g key={l.id} data-link={l.id} className={cls('rt-lk', l.on ? 'ok' : 'off pt-cut', hov === l.id && 'hi', !l.pick && 'pt-fixed')} onClick={() => flip(l.id)}>
+            <g key={l.id} data-link={l.id} className={cls('rt-lk', l.on || 'off pt-cut', hov === l.id && 'hi', !l.pick && 'pt-fixed')} onClick={() => flip(l.id)}>
               <path className="vis" d={l.d} />
               <path className="hit" d={l.d} />
             </g>

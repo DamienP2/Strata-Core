@@ -1656,6 +1656,7 @@ ce qu'il sait limiter par poste :
 
 ```toml
 stations = ["inputs", "outputs"] # facultatif, Core ≥ 0.5.210 ; absent : tout ou rien
+prep = ["inputs", "outputs"]     # facultatif, Core ≥ 0.5.213 ; ceux où préparer et passer à l'antenne sont deux droits
 ```
 
 Sur une requête qui passe par le Core avec un utilisateur, le Core ajoute :
@@ -1667,6 +1668,8 @@ Sur une requête qui passe par le Core avec un utilisateur, le Core ajoute :
 | `x-strata-station-room` | sa régie, encodée % (vide : aucune) |
 | `x-strata-station-inputs` | les entrées (`[inputs]`) qu'il peut prendre |
 | `x-strata-station-outputs` | les canaux (`[outputs]`) qu'il peut commander |
+| `x-strata-station-prep-inputs` | ceux de ses `prep` : les entrées qu'il peut préparer |
+| `x-strata-station-prep-outputs` | ceux de ses `prep` : les canaux qu'il peut préparer |
 | `x-strata-station-rooms` | pour les plugins d'avant 0.5.210 : les régies où il a accès à ce plugin |
 
 `inputs` et `outputs` : `*` pour tout, sinon des identifiants encodés %, séparés par des virgules. Une
@@ -1676,6 +1679,27 @@ destinations). En-tête absent : un Core d'avant, aucune limite de ce genre. Rè
 commande n'est permise qu'avec le droit de la personne **et** l'accès du poste ; ailleurs,
 préparation seulement. MOS, programmations et clés API n'y sont pas soumis. Quand un accès change, le
 Core appelle `POST /strata/changed`.
+
+**Préparation et antenne** (`prep`, Core ≥ 0.5.213). Pour un plugin qui touche une antenne, chaque
+canal d'un poste porte deux droits séparés, réglés dans *Postes* que le canal soit relié ou non :
+
+- **antenne** (`x-strata-station-inputs`, `-outputs`) : ce qui part ou s'arrête à l'antenne (lecture,
+  stop, envoi, retrait, REC) ;
+- **préparation** (`x-strata-station-prep-inputs`, `-prep-outputs`) : ce qui change le contenu du canal
+  (playlist, valeurs, cartouches, invité). Ce qui n'appartient à aucun canal (une bibliothèque, un
+  modèle) demande la préparation d'un canal au moins ;
+- ni l'un ni l'autre : le canal n'est pas montré sur ce poste. En-tête `prep-` absent (un Core
+  d'avant) : tout se prépare.
+
+**Une seule main à la fois.** Le plugin retient, en mémoire, quel poste commande chaque canal :
+
+- le poste est `x-strata-station` ; pour `open`, chaque personne compte pour un poste, à son nom ;
+- un canal libre est pris par la première commande d'antenne qui vient d'un poste ;
+- tenu par un autre poste, une commande d'antenne est refusée (409, avec le nom de ce poste) ; un poste
+  qui a l'antenne du canal peut « Prendre la main », aussitôt, sans que rien ne change à l'antenne ;
+- chaque page montre le poste qui commande, et le changement arrive en direct ;
+- MOS, programmations, clés API et automatismes ne prennent pas la main et n'y sont pas soumis ; sans
+  en-tête de poste, il n'y a pas de main.
 
 Une section avec `page` (un chemin chez l'appli, `"page": "/outputs?embed=1"`, `cards` vide) est un
 onglet qui montre cette page de l'appli telle quelle (un cadre) : pour un réglage que les champs ne

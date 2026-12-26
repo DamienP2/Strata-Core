@@ -166,6 +166,9 @@ pub struct AppManifest {
     /// Postes fait alors choisir ces flux ; absent : l'accès à l'appli entière seulement.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stations: Vec<String>,
+    /// Parmi eux, ceux où préparer un canal et passer à l'antenne sont deux droits (`inputs`, `outputs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prep: Vec<String>,
     /// Où elle donne la convention d'adressage multicast ST 2110 qu'elle tient (Network) :
     /// `GET` → `{"convention": {…}}`. Le Core la suit pour ses flux envoyés (docs/APPLIS.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]

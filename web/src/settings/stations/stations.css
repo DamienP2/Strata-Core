@@ -31,6 +31,21 @@
 .pt-no .pt-n { color: var(--text-3); }
 .rt-lk.pt-cut .vis { stroke-dasharray: 5 4; opacity: 0.5; }
 
+.rt-board.pt-b { --gut: 44px; }
+.pt-b .rt-lanes { grid-template-columns: minmax(0, 1fr) var(--gut) minmax(0, 1.75fr) var(--gut) minmax(0, 1fr); }
+.pt-lamps { flex: none; display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--surface-2); }
+.pt-hid { visibility: hidden; }
+.pt-lamp { display: grid; place-items: center; width: 26px; height: 22px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-3); opacity: 0.6; cursor: pointer; }
+.pt-lamp:hover { opacity: 1; }
+.pt-lamp.p { background: var(--accent); color: var(--bg); opacity: 1; }
+.pt-lamp.a { background: var(--ok); color: var(--bg); opacity: 1; }
+.rt-lk.pt-prep .vis { stroke: var(--accent); }
+.pt-b .rt-port.l-pt-prep { background: var(--accent); border-color: var(--accent); }
+.pt-m td .pt-duo { display: flex; justify-content: center; gap: 3px; }
+.pt-m td .pt-duo > i { position: static; width: 11px; height: 11px; margin: 0; border-radius: 3px; background: var(--surface-3); }
+.pt-m td .pt-duo > i.p { background: var(--accent); }
+.pt-m td .pt-duo > i.a { background: var(--ok); }
+
 /* La matrice */
 .pt-m .rt-grid tbody th, .pt-m .rt-grid td { height: 40px; }
 .pt-m .rt-grid tr.g :is(th, td) { height: 28px; }

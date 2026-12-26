@@ -683,6 +683,8 @@ export const fr: Record<string, string> = {
   'App {name}': 'Plugin {name}',
   'Black and silence': 'Noir et silence',
   'On air': "À l'antenne",
+  Broadcast: 'Antenne',
+  Preparation: 'Préparation',
   'Black on air': "Noir à l'antenne",
   'Video sent': 'Vidéo envoyée',
   'As the source': 'Comme la source',

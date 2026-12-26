@@ -222,7 +222,7 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     }
     if user.is_some() {
         // Le poste d'où vient la requête, sa régie, et ce qu'il peut commander dans ce plugin.
-        let t = s.stations.told(station.as_ref(), user.is_some_and(|u| u.admin), &app.manifest.id);
+        let t = s.stations.told(station.as_ref(), user.is_some_and(|u| u.admin), &app.manifest);
         let list = |l: &[String]| l.iter().map(|x| enc(x)).collect::<Vec<_>>().join(",");
         let some = |l: &Option<Vec<String>>| l.as_deref().map_or("*".to_string(), list);
         set(h, "x-strata-station", &t.id);
@@ -231,6 +231,9 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
         set(h, "x-strata-station-rooms", &list(&t.rooms));
         set(h, "x-strata-station-inputs", &some(&t.inputs));
         set(h, "x-strata-station-outputs", &some(&t.outputs));
+        for (side, l) in &t.prep {
+            set(h, if *side == "inputs" { "x-strata-station-prep-inputs" } else { "x-strata-station-prep-outputs" }, &some(l));
+        }
     }
     if let Some(u) = user {
         identity(s, h, u);
