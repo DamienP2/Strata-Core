@@ -51,7 +51,7 @@ export function StreamsPage({ only }: { only: 'sources' | 'destinations' }) {
   useAsked('ip', out ? 'out' : 'in', (a) => {
     if (a.yt) setYt(true);
     else if (a.add) {
-      if (out) setEditOut({ id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', url: 'rtmp://', key: '' });
+      if (out) setEditOut({ id: '', name: '', enabled: false, source: '', format: '', videoKbps: 6000, audioKbps: 192, encoder: 'auto', codec: 'h264', url: 'rtmp://', key: '' });
       else setAdding(true);
     } else if (a.id) setOpened(a.id);
   });

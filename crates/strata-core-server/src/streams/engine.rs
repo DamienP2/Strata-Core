@@ -124,7 +124,7 @@ pub struct DestStatus {
 #[serde(rename_all = "camelCase")]
 pub struct OutputStatus {
     pub state: State,
-    /// `nvenc`, `vaapi`, `x264`.
+    /// `nvenc`, `vaapi`, `x264`, `x265`.
     pub encoder: Option<String>,
     /// Le GPU qui encode (son pci).
     pub gpu: Option<String>,
@@ -600,6 +600,19 @@ mod tests {
         assert!(a.contains("scale=1280:720,format=nv12,hwupload -c:v h264_vaapi"));
         let a = encoder_args(&c720, &feed, &target_of(&c720, &feed), "nvenc", Some("1")).join(" ");
         assert!(a.contains("-c:v h264_nvenc -gpu 1 -preset p4"), "{a}");
+        // HEVC : 8 bits comme le H.264, ou 10 bits du flux MXL à l'encodeur.
+        let hevc = |codec: &str, f: &str| OutputCfg { codec: codec.into(), format: f.into(), ..c.clone() };
+        let args = |c: &OutputCfg, e: &str| encoder_args(c, &feed, &target_of(c, &feed), e, Some("1")).join(" ");
+        let a = args(&hevc("hevc", ""), "nvenc");
+        assert!(a.contains("format=yuv420p -c:v hevc_nvenc -gpu 1 -preset p4 -tune ll -rc cbr -profile:v main "), "{a}");
+        let a = args(&hevc("hevc10", ""), "nvenc");
+        assert!(a.contains("format=yuv422p10le,") && a.contains("format=p010le -c:v hevc_nvenc") && a.contains("-profile:v main10 "), "{a}");
+        let a = args(&hevc("hevc10", ""), "vaapi");
+        assert!(a.contains("format=p010le,hwupload -c:v hevc_vaapi -rc_mode CBR -profile:v main10"), "{a}");
+        assert!(args(&hevc("hevc10", ""), "x265").contains("format=yuv420p10le -c:v libx265 -preset ultrafast"));
+        let a = args(&hevc("hevc", "1080p25"), "x265");
+        assert!(a.contains("format=yuv420p -c:v libx265 -preset ") && !a.contains("ultrafast"), "{a}");
+        assert_ne!(output::hub_key(&hevc("hevc", "")), output::hub_key(&c));
         let yt = Destination { url: "rtmp://a.rtmp.youtube.com/live2/".into(), key: "abcd-efgh".into(), ..Default::default() };
         assert_eq!(destination_url(&yt), "rtmp://a.rtmp.youtube.com/live2/abcd-efgh");
         let srt = Destination { url: "srt://cdn.example:9000".into(), key: "live/prog".into(), ..Default::default() };

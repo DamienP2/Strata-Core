@@ -23,6 +23,7 @@ export const fr: Record<string, string> = {
   'Max size': 'Taille max',
   'In use': 'Utilisé',
   'Codec': 'Codec',
+  'HEVC 10-bit': 'HEVC 10 bits',
   'Image': 'Image',
   'New': 'Nouveau',
   'Server administrator': 'Administrateur des serveurs',

@@ -315,7 +315,7 @@ export function cleanStreams(v: Doc): Doc {
   return {
     inputs: ins.map((x) => pick(x, ['id', 'name', 'url', 'enabled', 'format', 'relay', 'relayPort', 'opts'])),
     // Ce qui l'alimente n'est pas là : le serveur le garde (`/api/destinations/feed`).
-    outputs: outs.map((x) => pick(x, ['id', 'name', 'enabled', 'format', 'videoKbps', 'audioKbps', 'encoder', 'url', 'key', 'opts', 'path', 'background'])),
+    outputs: outs.map((x) => pick(x, ['id', 'name', 'enabled', 'format', 'videoKbps', 'audioKbps', 'encoder', 'codec', 'url', 'key', 'opts', 'path', 'background'])),
     youtube: v.youtube ?? null,
   };
 }

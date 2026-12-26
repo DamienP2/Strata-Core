@@ -518,6 +518,7 @@ fn dest_view(s: &Shared, o: &OutputCfg) -> Value {
         "hasKey": !o.key.is_empty(),
         "alpha": false,
         "format": o.format,
+        "codec": o.codec,
         "videoKbps": o.video_kbps,
         "audioKbps": o.audio_kbps,
         "status": s.streams.output_status(&o.id),

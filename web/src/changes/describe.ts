@@ -149,6 +149,9 @@ export const FIELDS: Record<string, string> = {
 
 /** Les valeurs d'un choix (leur code → leur libellé en anglais, traduit par `t`). */
 export const VALUES: Record<string, string> = {
+  h264: 'H.264',
+  hevc: 'HEVC',
+  hevc10: 'HEVC 10-bit',
   balance: 'Balanced',
   first: 'First card',
   shared: 'Shared',

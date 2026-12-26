@@ -224,8 +224,10 @@ pub struct OutputCfg {
     pub format: String,
     pub video_kbps: u32,
     pub audio_kbps: u32,
-    /// `auto` (GPU si possible), `nvenc`, `vaapi`, `x264`.
+    /// `auto` (GPU si possible), `nvenc`, `vaapi`, `x264` (le processeur, quel que soit le codec).
     pub encoder: String,
+    /// `h264`, `hevc` ou `hevc10` (10 bits). HLS et HTML5 : toujours `h264` (les navigateurs).
+    pub codec: String,
     /// `rtmp://a.rtmp.youtube.com/live2`, `srt://cdn:9000`, `udp://239.1.1.1:5000`, `hls`, `html5`.
     pub url: String,
     /// La clé de diffusion (ajoutée à l'URL RTMP, `streamid` en SRT).
@@ -262,6 +264,7 @@ impl Default for OutputCfg {
             video_kbps: 6000,
             audio_kbps: 192,
             encoder: "auto".into(),
+            codec: "h264".into(),
             url: String::new(),
             key: String::new(),
             opts: ProtoOpts::default(),
@@ -275,6 +278,14 @@ impl Default for OutputCfg {
 }
 
 impl OutputCfg {
+    pub fn hevc(&self) -> bool {
+        self.codec.starts_with("hevc")
+    }
+
+    pub fn ten_bits(&self) -> bool {
+        self.codec == "hevc10"
+    }
+
     /// Où elle part, pour le moteur.
     pub fn target(&self) -> Destination {
         Destination { id: "d1".into(), name: self.name.clone(), url: self.url.clone(), key: self.key.clone(), enabled: true, opts: self.opts.clone() }
@@ -458,6 +469,9 @@ impl StreamsConfig {
             o.key = o.key.trim().to_string();
             if !matches!(o.url.as_str(), "hls" | "html5") && !matches!(scheme(&o.url), Some("rtmp" | "rtmps" | "srt" | "udp" | "rtp" | "rist")) {
                 return Err(format!("{}: {} is not a destination (rtmp://, rtmps://, srt://, udp://, rtp://, rist://, hls or html5)", o.name, o.url));
+            }
+            if !["h264", "hevc", "hevc10"].contains(&o.codec.as_str()) || matches!(o.url.as_str(), "hls" | "html5") {
+                o.codec = "h264".into();
             }
             let label = o.name.clone();
             o.opts.check(&label)?;
@@ -721,6 +735,15 @@ mod tests {
         assert!(c.inputs.iter().all(|i| i.relay));
         let o = &c.outputs[0];
         assert_eq!((o.video_kbps, o.encoder.as_str()), (300, "auto"));
+        // HEVC : gardé en SRT, pas pour un navigateur, et un codec inconnu est du H.264.
+        for (url, codec, want) in
+            [("srt://1.2.3.4:9000", "hevc10", "hevc10"), ("hls", "hevc", "h264"), ("html5", "hevc", "h264"), ("udp://239.1.1.1:5000", "av9", "h264")]
+        {
+            let out = OutputCfg { id: "x".into(), url: url.into(), codec: codec.into(), ..Default::default() };
+            let mut c = StreamsConfig { outputs: vec![out], ..Default::default() };
+            c.check().unwrap();
+            assert_eq!(c.outputs[0].codec, want, "{url}");
+        }
         assert_eq!(c.outputs.len(), 2);
         assert_eq!((o.id.as_str(), o.name.as_str(), o.key.as_str(), o.enabled), ("prog", "Prog · RTMP", "abcd", true));
         let w = &c.outputs[1];

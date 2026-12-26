@@ -836,7 +836,8 @@ ffmpeg) : une appli ne parle jamais SRT ou RTMP, elle lit et écrit des flux MXL
   Core (Flux › IP › Destinations) : une appli n'en crée ni n'en retire. Une destination prise par
   une appli est dans `streams.outputs` (avec `app` et ses flux `mxlFlow`, `audioFlow`) : l'appli y
   écrit son image et son son, et la lance (voir « Ses sorties : `[outputs]` ») ; le Core
-  l'encode (NVENC ou VA-API si le serveur a un GPU, sinon x264) et l'envoie. Sans image depuis une
+  l'encode (NVENC ou VA-API si le serveur a un GPU, sinon x264 ou x265), en H.264, ou en HEVC 8 ou 10 bits si la destination le demande
+  (`codec` : `h264`, `hevc`, `hevc10` ; HLS et HTML5 : toujours H.264), et l'envoie. Sans image depuis une
   seconde : du noir et du silence, le flux continue. Le même flux à plusieurs endroits : une
   destination par endroit, toutes lancées avec le même `source` (le flux n'est écrit qu'une fois).
 - Adresses : `rtmp://` et `rtmps://` (la clé s'ajoute à l'adresse), `srt://` (la clé part en
@@ -1606,7 +1607,7 @@ qui les a prises (`channel`, vide : aucun), depuis la machine :
 
 ```
 GET  $STRATA_CORE_URL/api/apps/<id>/destinations
-→ {"destinations": [{id, name, kind, channel, enabled, source, url (sans clé), hasKey, alpha, format, videoKbps, audioKbps, status}]}
+→ {"destinations": [{id, name, kind, channel, enabled, source, url (sans clé), hasKey, alpha, format, codec, videoKbps, audioKbps, status}]}
 POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/start  {"source": "<flux du serveur>", "key": "<clé de ce live>", "alpha": "<flux de la key>"}
 POST $STRATA_CORE_URL/api/apps/<id>/destinations/<dest>/stop
 ```

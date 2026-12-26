@@ -93,6 +93,8 @@ export interface Output {
   videoKbps: number;
   audioKbps: number;
   encoder: 'auto' | 'nvenc' | 'vaapi' | 'x264';
+  /** HLS et HTML5 : toujours `h264`. */
+  codec: 'h264' | 'hevc' | 'hevc10';
   /** Où elle part : `rtmp://…`, `srt://…`, `hls`, `html5`… */
   url: string;
   key: string;

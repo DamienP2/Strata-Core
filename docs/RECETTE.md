@@ -92,7 +92,7 @@ ensemble.
 | | Faire | Attendu |
 | --- | --- | --- |
 | 6.1 | *Système › GPU* | Modèle, pilote, encodage et décodage (NVENC/NVDEC ou VA-API) |
-| 6.2 | Une sortie réseau encodée (H.264, encodeur automatique) | L'encodeur matériel est choisi ; charge du GPU dans *Santé* |
+| 6.2 | Une sortie réseau encodée (H.264 puis HEVC, encodeur automatique) | L'encodeur matériel est choisi ; charge du GPU dans *Santé* |
 
 ## 7. Flux réseau et NDI
 

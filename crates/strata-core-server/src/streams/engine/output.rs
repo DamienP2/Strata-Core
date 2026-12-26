@@ -2,18 +2,19 @@
 use super::*;
 
 /// L'encodeur d'une sortie et son GPU : celui demandé (`nvenc`, `vaapi` : un GPU de cette
-/// interface), ou en `auto` le GPU choisi (son rôle, sa charge), sinon x264. Le GPU est visé par
+/// interface), ou en `auto` le GPU choisi (son rôle, sa charge), sinon x264 ou x265. Le GPU est visé par
 /// `device` : le numéro NVIDIA, ou le nœud de rendu VA-API.
 pub(super) fn encoder_of(c: &OutputCfg, cpu: bool) -> (String, Option<String>, Option<crate::hardware::gpu_tasks::Lease>) {
     use crate::hardware::gpu_tasks::{lease, Work};
+    let soft = if c.hevc() { "x265" } else { "x264" };
     let api = match c.encoder.as_str() {
-        _ if cpu => return ("x264".into(), None, None),
+        _ if cpu => return (soft.into(), None, None),
         "auto" => None,
         "nvenc" => Some("nvenc"),
         "vaapi" => Some("vaapi"),
-        _ => return ("x264".into(), None, None),
+        _ => return (soft.into(), None, None),
     };
-    match lease(Work::Encode, Some("h264"), api, "output", &c.name) {
+    match lease(Work::Encode, Some(codec_of(c)), api, "output", &c.name) {
         Some(l) => {
             let device = if l.pick.api == "nvenc" { l.pick.index.map(|i| i.to_string()) } else { l.pick.node.clone() };
             (l.pick.api.to_string(), device, Some(l))
@@ -21,19 +22,32 @@ pub(super) fn encoder_of(c: &OutputCfg, cpu: bool) -> (String, Option<String>, O
         // Imposé sans GPU pour lui : essayé tel quel (l'erreur dira pourquoi).
         None if api == Some("nvenc") => ("nvenc".into(), None, None),
         None if api == Some("vaapi") => ("vaapi".into(), Some("/dev/dri/renderD128".into()), None),
-        None => ("x264".into(), None, None),
+        None => (soft.into(), None, None),
+    }
+}
+
+/// Le codec, tel que les GPU le nomment.
+fn codec_of(c: &OutputCfg) -> &'static str {
+    if c.hevc() {
+        "hevc"
+    } else {
+        "h264"
     }
 }
 
 /// Les options de l'encodeur : v210 sur stdin et float32 sur le fd 3 (à la cadence `feed`), un
 /// MPEG-TS sur stdout (`target` : ce qui part).
 /// Les fils d'un encodeur : le GPU fait le travail (2 suffisent pour l'alimenter) ; x264 en prend
-/// jusqu'à 6, de quoi tenir du 1080p50, sans dépasser la moitié de la machine.
+/// jusqu'à 6, de quoi tenir du 1080p50, sans dépasser la moitié de la machine ; x265, trois fois
+/// plus lourd, jusqu'à 8 et les trois quarts.
 pub fn encode_threads(encoder: &str) -> usize {
     if encoder == "nvenc" || encoder == "vaapi" {
         return 2;
     }
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    if encoder == "x265" {
+        return (cores * 3 / 4).clamp(2, 8);
+    }
     (cores / 2).clamp(2, 6)
 }
 
@@ -76,8 +90,9 @@ pub fn encoder_args(c: &OutputCfg, feed: &Video, target: &Video, encoder: &str, 
     );
     let rate = format!("{}/{}", target.rate.0, target.rate.1.max(1));
     // Le v210 lu (10 bits) passe tout de suite en 8 bits 4:2:2 : le désentrelacement et la mise à
-    // l'échelle travaillent en 8 bits, comme l'encodeur (H.264 8 bits).
-    let mut vf = vec!["format=yuv422p".to_string()];
+    // l'échelle travaillent en 8 bits, comme l'encodeur (sauf HEVC 10 bits : 10 bits de bout en bout).
+    let ten = c.ten_bits();
+    let mut vf = vec![if ten { "format=yuv422p10le" } else { "format=yuv422p" }.to_string()];
     if feed.interlaced {
         vf.push("setfield=tff".to_string());
         vf.push("bwdif=mode=send_field".to_string());
@@ -88,21 +103,43 @@ pub fn encoder_args(c: &OutputCfg, feed: &Video, target: &Video, encoder: &str, 
     }
     let gop = (2 * target.rate.0 / target.rate.1.max(1)).max(1).to_string();
     let (v, buf) = (format!("{}k", c.video_kbps), format!("{}k", c.video_kbps * 2));
+    let profile = match (c.hevc(), ten) {
+        (false, _) => "high",
+        (true, false) => "main",
+        (true, true) => "main10",
+    };
     match encoder {
         "nvenc" => {
-            vf.push("format=yuv420p".into());
+            vf.push(if ten { "format=p010le" } else { "format=yuv420p" }.into());
             a.extend(["-vf".into(), vf.join(",")]);
-            a.extend(["-c:v", "h264_nvenc"].map(String::from));
+            a.extend(["-c:v".into(), format!("{}_nvenc", codec_of(c))]);
             if let Some(n) = node {
                 a.extend(["-gpu".into(), n.to_string()]);
             }
-            a.extend(["-preset", "p4", "-tune", "ll", "-rc", "cbr", "-profile:v", "high"].map(String::from));
+            a.extend(["-preset", "p4", "-tune", "ll", "-rc", "cbr", "-profile:v", profile].map(String::from));
         }
         "vaapi" => {
-            vf.push("format=nv12".into());
+            vf.push(if ten { "format=p010le" } else { "format=nv12" }.into());
             vf.push("hwupload".into());
             a.extend(["-vf".into(), vf.join(",")]);
-            a.extend(["-c:v", "h264_vaapi", "-rc_mode", "CBR", "-profile:v", "high"].map(String::from));
+            a.extend(["-c:v".into(), format!("{}_vaapi", codec_of(c))]);
+            a.extend(["-rc_mode", "CBR", "-profile:v", profile].map(String::from));
+        }
+        "x265" => {
+            vf.push(if ten { "format=yuv420p10le" } else { "format=yuv420p" }.into());
+            a.extend(["-vf".into(), vf.join(",")]);
+            // Au-delà du 1080p30, le réglage le plus léger : le direct passe avant. À débit égal,
+            // x265 ne rattrape x264 qu'à partir de `veryfast` : le gain du HEVC vient du GPU.
+            let heavy = target.width as u64 * target.height as u64 * target.rate.0 as u64 > 1920 * 1080 * 30 * target.rate.1.max(1) as u64;
+            let preset = match (heavy, encode_threads(encoder)) {
+                (true, _) => "ultrafast",
+                (_, 6..) => "veryfast",
+                _ => "superfast",
+            };
+            a.extend(["-c:v", "libx265", "-preset", preset, "-tune", "zerolatency", "-profile:v", profile].map(String::from));
+            // x265 a ses propres fils ; chaque image clé se décode seule (une destination peut
+            // prendre le flux en route).
+            a.extend(["-x265-params".into(), format!("log-level=error:open-gop=0:scenecut=0:pools={}", encode_threads(encoder))]);
         }
         _ => {
             vf.push("format=yuv420p".into());
@@ -152,10 +189,10 @@ pub(super) fn black_v210(v: &Video) -> Vec<u8> {
 /// Ce qui fait qu'un encodeur donne le même flux : la source, la forme et les débits demandés, le
 /// choix d'encodeur. Les sorties qui s'accordent là-dessus (le même programme vers plusieurs
 /// plateformes) partagent un encodeur : chacune n'a plus que son envoi.
-pub(super) type HubKey = (String, String, u32, u32, String);
+pub(super) type HubKey = (String, String, u32, u32, String, String);
 
 pub(super) fn hub_key(c: &OutputCfg) -> HubKey {
-    (source_of(c), c.format.clone(), c.video_kbps, c.audio_kbps, c.encoder.clone())
+    (source_of(c), c.format.clone(), c.video_kbps, c.audio_kbps, c.encoder.clone(), c.codec.clone())
 }
 
 /// Le canal d'une sortie : le TS de l'encodeur, par morceaux.
@@ -286,7 +323,7 @@ pub(super) fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
     // Par `sources::flow_of` : un flux d'appli (`uuid:<id>`) est lu par son identifiant.
     let vid = crate::sources::flow_of(&src);
     let aids: Vec<strata_mxl::Uuid> = env.sounds_of(&src).iter().map(|a| crate::sources::flow_of(a)).collect();
-    // Le GPU a refusé (en `auto`) : x264 pour la vie de cet encodeur.
+    // Le GPU a refusé (en `auto`) : le processeur pour la vie de cet encodeur.
     let mut cpu = false;
     let mut failures = 0u32;
     loop {
@@ -325,9 +362,9 @@ pub(super) fn run_hub(hub: &Arc<Hub>, c: &OutputCfg, env: &Env) {
             // La source a changé de forme : on reprend aussitôt.
             Ok(()) => failures = 0,
             Err(e) => {
-                // Le GPU n'encode pas (pilote, session refusée) : x264 en `auto`.
-                if c.encoder == "auto" && encoder != "x264" && started.elapsed() < Duration::from_secs(5) {
-                    tracing::warn!("sortie réseau {} : {encoder} en échec ({e}), x264", c.name);
+                // Le GPU n'encode pas (pilote, session refusée) : le processeur en `auto`.
+                if c.encoder == "auto" && !encoder.starts_with('x') && started.elapsed() < Duration::from_secs(5) {
+                    tracing::warn!("sortie réseau {} : {encoder} en échec ({e}), encodée par le processeur", c.name);
                     if let Some(l) = &lease {
                         l.fallback();
                     }
@@ -362,7 +399,7 @@ pub(super) fn feed_encoder(
     let mut p = ffmpeg::spawn(&encoder_args(c, feed, target, encoder, node), true, true, ffmpeg::Fd3::Write)?;
     if let Some(l) = lease {
         l.pid(p.child.id());
-        l.detail(Some("h264"), Some(&format_name(target)), Some(c.video_kbps));
+        l.detail(Some(codec_of(c)), Some(&format_name(target)), Some(c.video_kbps));
     }
     let stdin = p.child.stdin.take().ok_or("no encoder input")?;
     let audio_out = p.fd3.take().ok_or("no encoder audio input")?;

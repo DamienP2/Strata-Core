@@ -1,7 +1,7 @@
 // Les flux IP : la fenêtre d'une source, celle d'une destination, et « Nouvelle sortie ».
 import { useState } from 'react';
 import { ArrowUpFromLine, Copy, ExternalLink } from 'lucide-react';
-import { Dropdown, Field, FieldGrid, formatNumber, Modal, NumberField, Segmented, Switch, t } from '@strata/ui';
+import { Dropdown, Field, FieldGrid, formatNumber, Modal, NumberField, Switch, t } from '@strata/ui';
 import { friendly } from '../../errors';
 import { Preview } from '../hardware/Inputs';
 import { FlowLine } from '../FlowCard';
@@ -15,6 +15,8 @@ import { codec, settling, stateOf, type Input, type Output, type ProtoOpts } fro
 
 const IN_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'rtsp', 'https', 'youtube', 'udp', 'rtp', 'rist'];
 const OUT_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'udp', 'rtp', 'rist', 'hls', 'html5'];
+const codecName = (c: unknown) => (c === 'hevc' ? 'HEVC' : c === 'hevc10' ? t('HEVC 10-bit') : 'H.264');
+const encoderName = (e: unknown, hevc: boolean) => (e === 'auto' ? t('Auto (GPU)') : e === 'nvenc' ? 'NVENC' : e === 'vaapi' ? 'VA-API' : hevc ? 'x265' : 'x264');
 const OUT_FORMATS = ['1080p25', '1080p50', '1080p59.94', '720p50', '720p59.94', '2160p25', '2160p50'];
 
 /** L'identifiant que prendra une destination nommée ainsi (sans les autres) : l'adresse proposée. */
@@ -108,7 +110,7 @@ function outView(o: Output, on: boolean) {
   const state = !on ? { text: t('Cut') } : ds && ds.state !== 'running' ? stateOf(ds.state, '') : stateOf(st?.state, st?.live ? (ds && ds.kbps > 0 ? `${t('On air')} · ${Math.round(ds.kbps)} kb/s` : t('On air')) : t('Black on air'));
   const pic = <Preview src={`/api/streams/outputs/${enc(o.id)}/preview.jpg`} on={!!st?.live} empty={st && !st.live ? t('Black and silence') : on ? t('No picture') : t('Cut')} />;
   const addr = o.servedUrl ? full(o.servedUrl) : o.url;
-  const video = [st?.encoder?.toUpperCase(), o.format || st?.format, `${formatNumber(o.videoKbps / 1000, undefined, 1)} Mb/s`].filter(Boolean).join(' · ');
+  const video = [codecName(o.codec), st?.encoder?.toUpperCase(), o.format || st?.format, `${formatNumber(o.videoKbps / 1000, undefined, 1)} Mb/s`].filter(Boolean).join(' · ');
   const audio = `${o.audioKbps} kb/s`;
   const error = on ? (ds?.error ? friendly(ds.error) : st?.error ? friendly(st.error) : null) : null;
   return { st, state, pic, addr, video, audio, error };
@@ -203,6 +205,9 @@ const outValid = (v: Output) => {
 function OutFields({ v, setV, value, base }: { v: Output; setV: React.Dispatch<React.SetStateAction<Output>>; value: Output; base?: Output }) {
   const set = <K extends keyof Output>(k: K, x: Output[K]) => setV((cur) => ({ ...cur, [k]: x }));
   const ch = windowMarks<Output>(v, base, set);
+  // HLS et HTML5 : lus par un navigateur, en H.264.
+  const served = SERVED.includes(kindOf(v.url) as Kind);
+  const hevc = !served && !!v.codec?.startsWith('hevc');
   return (
     <>
         <Field label={t('Name')} changed={ch('name')}>
@@ -243,23 +248,19 @@ function OutFields({ v, setV, value, base }: { v: Output; setV: React.Dispatch<R
           }
         />
         <FieldGrid two>
-          <Field label={t('Video sent')} group changed={ch('format', (f) => f || t('As the source'))}>
-            <Dropdown value={v.format} options={[{ value: '', label: t('As the source') }, ...OUT_FORMATS.map((x) => ({ value: x, label: x }))]} onChange={(x) => set('format', x)} />
+          {!served && (
+            <Field label={t('Codec')} group changed={ch('codec', codecName)}>
+              <Dropdown value={v.codec ?? 'h264'} options={(['h264', 'hevc', 'hevc10'] as const).map((x) => ({ value: x, label: codecName(x) }))} onChange={(x) => set('codec', x as Output['codec'])} />
+            </Field>
+          )}
+          <Field label={t('Encoder')} group changed={ch('encoder', (e) => encoderName(e, hevc))}>
+            <Dropdown value={v.encoder} options={(['auto', 'nvenc', 'vaapi', 'x264'] as const).map((x) => ({ value: x, label: encoderName(x, hevc) }))} onChange={(x) => set('encoder', x as Output['encoder'])} />
           </Field>
-          <Field label={t('Encoder')} group changed={ch('encoder', (e) => (e === 'auto' ? t('Auto (GPU)') : e === 'nvenc' ? 'NVENC' : e === 'vaapi' ? 'VA-API' : String(e)))}>
-            <Segmented<Output['encoder']>
-              value={v.encoder}
-              onChange={(x) => set('encoder', x)}
-              options={[
-                { value: 'auto', label: t('Auto (GPU)') },
-                { value: 'nvenc', label: 'NVENC' },
-                { value: 'vaapi', label: 'VA-API' },
-                { value: 'x264', label: 'x264' },
-              ]}
-            />
-          </Field>
-        </FieldGrid>
-        <FieldGrid two>
+          <div className={served ? undefined : 'core-wide'}>
+            <Field label={t('Video sent')} group changed={ch('format', (f) => f || t('As the source'))}>
+              <Dropdown value={v.format} options={[{ value: '', label: t('As the source') }, ...OUT_FORMATS.map((x) => ({ value: x, label: x }))]} onChange={(x) => set('format', x)} />
+            </Field>
+          </div>
           <Marked changed={ch('videoKbps', (n) => `${n} kb/s`)}>
             <NumberField label={t('Video bitrate')} value={v.videoKbps} onChange={(x) => set('videoKbps', x)} step={500} min={300} max={100000} suffix="kb/s" />
           </Marked>
