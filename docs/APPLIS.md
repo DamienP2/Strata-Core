@@ -190,7 +190,7 @@ GET $STRATA_CORE_URL/api/hardware/shared
 | --- | --- |
 | `sdi` | les cartes DeckLink : nom, modèle, présente ou non, genlock ; pour chaque connecteur (`number` = SDI n, numéro logiciel), son nom, sa fonction (`input`, `output`, `unused`), l'appareil Desktop Video (`device`) et le fichier partagé (`share`) : à lire pour une entrée captée, à écrire pour une sortie |
 | `network` | les interfaces et leur adresse : `management`, `ndi`, `media1`, `media2`, `ptp` ; `mediaMode` : `redundant` (SMPTE 2022-7 : `media1` rouge, `media2` bleu) ou `separate` (deux ports indépendants) |
-| `flows` | les flux ST 2110 : identifiant (`id`), nom, sens, essence, `red` (et `blue` en 2022-7), `port` (1 ou 2, ports indépendants ; pour un flux envoyé sur un seul réseau, 2 : le réseau B) ; un flux envoyé a toujours une vidéo, deux sons et une ANC (`unused` : l'ANC coupée) ; pour un flux envoyé, le fichier où publier ses images (`share`) |
+| `flows` | les flux ST 2110 : identifiant (`id`), nom, sens, essence, `red` (et `blue` en 2022-7), `port` (1 ou 2, ports indépendants ; pour un flux envoyé sur un seul réseau, 2 : le réseau B) ; un flux envoyé a les essences qu'on lui donne : une vidéo et une ANC au plus (`unused` : l'ANC coupée), des sons ; sans vidéo, c'est une destination son seul ; pour un flux envoyé, le fichier où publier ses images (`share`) |
 | `ndi` | le dossier des réglages NDI (`configDir`), le serveur de découverte, le nom de machine |
 | `ndiOutputs` | les destinations NDI prises par un plugin (Réglages › le plugin › Flux) : `id`, `name` (la source NDI), `app` (le plugin), `mxlFlow` (l'image, v210) et `audioFlow` (le son, float32 48 kHz) à écrire, `connections` (récepteurs branchés) |
 | `ptp` | le domaine PTP, le décalage TAI − UTC |
@@ -222,8 +222,8 @@ Une adresse : `{préfixe}.{E}{R}.{ID}.{F}`, et un port par norme.
 - **R** (unité du 2e octet) : le réseau, 1 pour A (rouge), 2 pour B (bleu, SMPTE 2022-7).
 - **ID** (3e octet) : l'équipement qui envoie, de 1 à 254, le même sur A et B. Celui du Core est
   `core` ; ceux des autres équipements sont rangés par Network dans la plage `ids`.
-- **F** (4e octet) : le n° du flux. Un flux est une vidéo, deux sons et une ANC : vidéo et ANC `n`,
-  son 1 `2n − 1`, son 2 `2n`. Au-delà de 254, l'ID suivant (réservé au même équipement) : le flux
+- **F** (4e octet) : le n° du flux. Pour le flux `n` : vidéo et ANC `n`,
+  son 1 `2n − 1`, son 2 `2n` (les sons suivants s'adressent à la main). Au-delà de 254, l'ID suivant (réservé au même équipement) : le flux
   300 de l'ID 30 a sa vidéo en `239.21.31.46`, ses sons en `239.31.32.91` et `239.31.32.92`.
 - **Port** : celui de la norme de l'essence (par défaut, la norme × 1000 : 20000, 22000, 30000…),
   toujours pair.

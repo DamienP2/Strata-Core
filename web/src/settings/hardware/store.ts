@@ -133,7 +133,7 @@ export interface Flow {
   feed?: string;
   /** Envoyé : le plugin à qui le flux est réservé (le même pour toutes ses essences). */
   plugin?: string;
-  /** Envoyé : l'ANC du flux coupée (un flux envoyé a toujours ses 4 essences). */
+  /** Envoyé : l'ANC du flux coupée. */
   unused?: boolean;
   /** Envoyé : son n° dans la convention multicast (F), le même sur ses essences. */
   num?: number;

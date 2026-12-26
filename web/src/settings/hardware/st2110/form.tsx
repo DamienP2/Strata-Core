@@ -1,6 +1,6 @@
 // Flux › 2110 : le formulaire d'un flux (ses essences, leurs adresses, un SDP collé), dans sa fenêtre.
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { ChevronDown, FileText, Plus } from 'lucide-react';
+import { ChevronDown, FileText, Plus, X } from 'lucide-react';
 import { ChangeTag, Dot, Dropdown, Field, FieldGrid, Segmented, Switch, t, tn, toast, Was, type FieldChange } from '@strata/ui';
 import { differs, Marked } from '../../../changes/Marks';
 import { ApiError } from '../../../api';
@@ -254,6 +254,10 @@ export function useFlowForm({ dir, draft, nics, group, redundant, house }: FormA
   const setEss = (i: number, p: Partial<Ess>) => setList(list.map((e, k) => (k === i ? { ...e, ...p } : e)));
   const addEss = (e: Flow['essence']) => {
     const n = blankEss(e);
+    // Envoyé : à la première place libre de la convention (le deuxième son si le premier est là).
+    const slots: Slot[] = input ? [] : e === 'video' ? ['video'] : e === 'data' ? ['anc'] : ['audio1', 'audio2'];
+    const at = slots.map((s) => legsFor(conv, s, partOf(e, codec), net, num)).find((x) => x.red && !list.some((y) => leg(y.red) === x.red));
+    if (at) Object.assign(n, { red: legOf(at.red), blue: legOf(at.blue) });
     const l = [...list, n].sort((a, b) => ORDER[a.essence] - ORDER[b.essence]);
     setList(l);
     setOpen(l.indexOf(n));
@@ -450,6 +454,18 @@ export function useFlowForm({ dir, draft, nics, group, redundant, house }: FormA
     </Field>
   );
 
+  /** Ajouter une essence : la vidéo et l'ANC, une seule ; des sons, autant qu'on veut. */
+  const addTools = (
+    <div className="core-ess-tools core-es-add">
+      {(['video', 'audio', 'data'] as const)
+        .filter((k) => k === 'audio' || !list.some((e) => e.essence === k))
+        .map((k) => (
+          <button key={k} type="button" className="st-btn small" onClick={() => addEss(k)}>
+            <Plus size={13} /> {k === 'video' ? t('Video') : k === 'audio' ? t('Audio') : 'ANC'}
+          </button>
+        ))}
+    </div>
+  );
   /** Reçu : une ligne par essence, indépendante des autres ; ouverte, ses réglages. */
   const essences = (flows: Flow[], ioOf: (id: string) => FlowIo | null) => {
     const B = shown === 'b';
@@ -608,15 +624,7 @@ export function useFlowForm({ dir, draft, nics, group, redundant, house }: FormA
             </div>
           );
         })}
-        <div className="core-ess-tools core-es-add">
-          {(['video', 'audio', 'data'] as const)
-            .filter((k) => k === 'audio' || !list.some((e) => e.essence === k))
-            .map((k) => (
-              <button key={k} type="button" className="st-btn small" onClick={() => addEss(k)}>
-                <Plus size={13} /> {k === 'video' ? t('Video') : k === 'audio' ? t('Audio') : 'ANC'}
-              </button>
-            ))}
-        </div>
+        {addTools}
       </>
     );
   };
@@ -642,11 +650,13 @@ export function useFlowForm({ dir, draft, nics, group, redundant, house }: FormA
           </Field>
         )}
       </FieldGrid>
-      <FieldGrid two>
-        <Field label={t('Video format')}>
-          <input value={format ? t('{format} · follows what is sent', { format }) : t('Follows what is sent')} readOnly disabled />
-        </Field>
-      </FieldGrid>
+      {videos > 0 && (
+        <FieldGrid two>
+          <Field label={t('Video format')}>
+            <input value={format ? t('{format} · follows what is sent', { format }) : t('Follows what is sent')} readOnly disabled />
+          </Field>
+        </FieldGrid>
+      )}
       {videos > 0 && jpegxsOffered && <FieldGrid two>{jpegxs}</FieldGrid>}
       <div className="core-ess">
         <div className={`core-ess-row head ${twoNets ? '' : 'one'}`}>
@@ -684,11 +694,12 @@ export function useFlowForm({ dir, draft, nics, group, redundant, house }: FormA
                 <input className="st-mono" value={e.blue.port} onChange={(x) => setEss(i, { blue: { ...e.blue, port: x.target.value.replace(/\D/g, '') } })} placeholder="5004" aria-label={t('Port')} />
               </span>
             )}
-            {e.essence === 'data' ? (
-              <Switch checked={e.on} title={e.on ? t('Sent') : t('Cut')} onChange={(on) => setEss(i, { on })} />
-            ) : (
-              <span />
-            )}
+            <span className="core-ess-act">
+              {e.essence === 'data' && <Switch checked={e.on} title={e.on ? t('Sent') : t('Cut')} onChange={(on) => setEss(i, { on })} />}
+              <button type="button" className="st-icon-btn ghost" title={t('Remove')} aria-label={t('Remove')} disabled={list.length === 1} onClick={() => setList(list.filter((_, k) => k !== i))}>
+                <X size={14} />
+              </button>
+            </span>
             {ch && (
               <span className="core-ess-was">
                 <Was {...ch} />
@@ -698,6 +709,7 @@ export function useFlowForm({ dir, draft, nics, group, redundant, house }: FormA
           );
         })}
       </div>
+      {addTools}
       <Marked changed={nmosWas}>
         <Switch checked={nmosAddresses} onChange={setNmosAddresses} label={t('Let the NMOS controller choose the addresses (address plan of the orchestrator)')} />
       </Marked>

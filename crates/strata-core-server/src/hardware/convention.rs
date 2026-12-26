@@ -263,17 +263,6 @@ fn on_nets(c: &Convention, slot: Slot, part: u32, like: &Flow, n: u32) -> (Optio
     }
 }
 
-/// Une essence ajoutée à un flux envoyé (réseaux de `like`) : `red` et `blue` de la convention ;
-/// None : hors de la convention.
-pub fn legs(c: &Convention, slot: Slot, part: u32, like: &Flow, n: u32) -> Option<(SocketAddrV4, Option<SocketAddrV4>)> {
-    let (red, blue) = on_nets(c, slot, part, like, n);
-    let red = red?;
-    if like.blue.is_some() && blue.is_none() {
-        return None;
-    }
-    Some((red, blue))
-}
-
 /// Ce qu'une réattribution change pour un flux envoyé.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

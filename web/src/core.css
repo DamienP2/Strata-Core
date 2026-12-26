@@ -158,8 +158,8 @@
 .core-diag-scroll { overflow-x: auto; }
 .core-diag-table td, .core-diag-table th { white-space: nowrap; font-size: var(--fs-sm); }
 /* La fenêtre d'un flux 2110 reçu : les réglages d'une essence passent sous ses adresses. */
-.core-fm-set .core-ess-row { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr) 30px; grid-template-areas: "k r b x" "s s s s"; row-gap: var(--sp-2); }
-.core-fm-set .core-ess-row.one { grid-template-columns: 88px minmax(0, 1fr) 30px; grid-template-areas: "k r x" "s s s"; }
+.core-fm-set .core-ess-row { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1fr) 68px; grid-template-areas: "k r b x" "s s s s"; row-gap: var(--sp-2); }
+.core-fm-set .core-ess-row.one { grid-template-columns: 88px minmax(0, 1fr) 68px; grid-template-areas: "k r x" "s s s"; }
 .core-fm-set .core-ess-row > :nth-child(1) { grid-area: k; }
 .core-fm-set .core-ess-row > :nth-child(2) { grid-area: s; }
 .core-fm-set .core-ess-row > :nth-child(3) { grid-area: r; }
@@ -247,8 +247,10 @@
 .core-es-new { margin-top: var(--sp-2); }
 .core-es-new .core-es { display: grid; grid-template-columns: 8px minmax(0, 1fr) 130px 30px; gap: var(--sp-3); align-items: center; min-height: 48px; padding: 0 var(--sp-2); }
 .core-ess { border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-1) var(--sp-3) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); }
-.core-ess-row { display: grid; grid-template-columns: 96px minmax(330px, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 30px; gap: var(--sp-3); align-items: center; padding: var(--sp-2) 0; border-top: 1px solid var(--line); }
-.core-ess-row.one { grid-template-columns: 96px minmax(330px, 1.2fr) minmax(0, 1fr) 30px; }
+.core-ess-row { display: grid; grid-template-columns: 96px minmax(368px, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 68px; gap: var(--sp-3); align-items: center; padding: var(--sp-2) 0; border-top: 1px solid var(--line); }
+.core-ess-row.one { grid-template-columns: 96px minmax(368px, 1.2fr) minmax(0, 1fr) 68px; }
+.core-ess-act { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
+.core-ess + .core-es-add { border-top: 0; padding-top: 0; }
 .core-ess-row.head { border-top: 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }
 .core-ess-ipp { display: grid; grid-template-columns: minmax(0, 1fr) 70px; gap: var(--sp-2); }
 .core-ess-set { display: flex; gap: var(--sp-2); align-items: center; min-width: 0; }

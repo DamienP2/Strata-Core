@@ -29,7 +29,6 @@ impl HardwareConfig {
         if !path.exists() {
             cfg.ndi_inputs = Some(Vec::new());
         }
-        // Les flux envoyés d'avant (son seul, un son…) : vus complets (vidéo, deux sons, ANC).
         cfg.ensure_ids();
         cfg.normalize_senders();
         cfg.adopt_convention();
@@ -70,10 +69,9 @@ impl HardwareConfig {
         found
     }
 
-    /// Chaque flux envoyé est une vidéo (2110-20 ou -22), deux sons (2110-30) et une ANC (2110-40),
-    /// allumée ou non (`unused`). Les réglages d'avant (son seul, un son, plusieurs ANC…) sont
-    /// complétés ou réduits, toujours de la même façon (identifiants, adresses de la convention multicast)
-    /// : relus deux fois, ils donnent les mêmes flux. Vrai si quelque chose a changé.
+    /// Un flux envoyé a les essences qu'on lui donne : une vidéo et une ANC au plus, autant de sons
+    /// qu'on veut (son seul : sans vidéo). Ce qui est en trop est retiré, chaque essence porte son
+    /// groupe, et elles se suivent (vidéo, sons, ANC). Vrai si quelque chose a changé.
     pub fn normalize_senders(&mut self) -> bool {
         let out = |f: &Flow| f.direction == Direction::Output;
         let mut groups: Vec<String> = Vec::new();
@@ -83,96 +81,21 @@ impl HardwareConfig {
             }
         }
         let mut changed = false;
-        // Les essences ajoutées prennent les adresses de la convention (sans elle, des réglages
-        // d'avant : les adresses libres suivantes, que `adopt_convention` remplace ensuite).
-        let conv = (self.convention.prefix != 0).then(|| self.convention.clone());
-        let nums = convention::numbers(self);
         for g in groups {
             let at = self.flows.iter().position(|f| out(f) && f.group_key() == g).unwrap_or(0);
             let members: Vec<Flow> = self.flows.iter().filter(|f| out(f) && f.group_key() == g).cloned().collect();
-            let pick = |e: Essence, n: usize| members.iter().filter(|f| f.essence == e).take(n).cloned().collect::<Vec<_>>();
-            let (video, audio, data) = (pick(Essence::Video, 1), pick(Essence::Audio, 2), pick(Essence::Data, 1));
-            if video.len() == 1 && audio.len() == 2 && data.len() == 1 && members.len() == 4 && members.iter().all(|f| f.group == g) {
-                continue;
-            }
-            changed = true;
-            let first = members[0].clone();
-            let mut ids: HashSet<String> = self.flows.iter().map(|f| f.id.clone()).collect();
-            let mut fresh = |stem: String| {
-                let mut id = stem.clone();
-                let mut n = 2;
-                while ids.contains(&id) {
-                    id = format!("{stem}{n}");
-                    n += 1;
-                }
-                ids.insert(id.clone());
-                id
-            };
-            // Les adresses libres suivantes, après la dernière du flux.
-            let mut taken: HashSet<Ipv4Addr> = self.flows.iter().flat_map(|f| [Some(*f.red.ip()), f.blue.map(|b| *b.ip())]).flatten().collect();
-            let mut red = members.iter().map(|f| *f.red.ip()).max().unwrap_or(Ipv4Addr::new(239, 30, 0, 0));
-            let mut blue = members.iter().filter_map(|f| f.blue.map(|b| *b.ip())).max().unwrap_or(Ipv4Addr::new(239, 40, 0, 0));
-            let port = first.red.port();
-            let n = nums.get(&g).copied().unwrap_or(0);
-            let mut next = |essence: Essence, slot: convention::Slot, id: String| {
-                let planned = conv.as_ref().and_then(|c| convention::legs(c, slot, convention::part_of(&Flow { essence, ..Flow::default() }), &first, n));
-                let (r, b) = match planned {
-                    Some(p) => p,
-                    None => {
-                        red = next_free(red, &taken);
-                        taken.insert(red);
-                        let b = first.blue.is_some().then(|| {
-                            blue = next_free(blue, &taken);
-                            taken.insert(blue);
-                            SocketAddrV4::new(blue, port)
-                        });
-                        (SocketAddrV4::new(red, port), b)
-                    }
-                };
-                Flow {
-                    id,
-                    essence,
-                    red: r,
-                    blue: b,
-                    label: String::new(),
-                    format: if essence == Essence::Audio { String::new() } else { first.format.clone() },
-                    payload_type: 0,
-                    pacing: String::new(),
-                    codec: String::new(),
-                    bpp: 0.0,
-                    unused: false,
-                    ..first.clone()
-                }
-            };
-            let mut video = video;
-            if video.is_empty() {
-                let mut v = next(Essence::Video, convention::Slot::Video, fresh(format!("{g}-video")));
-                v.format = String::new();
-                video.push(v);
-            }
-            let mut audio = audio;
-            while audio.len() < 2 {
-                let stem = if audio.is_empty() { format!("{g}-audio") } else { format!("{g}-audio2") };
-                let slot = if audio.is_empty() { convention::Slot::Audio1 } else { convention::Slot::Audio2 };
-                let mut a = next(Essence::Audio, slot, fresh(stem));
-                if let Some(o) = audio.first() {
-                    (a.channels, a.bits, a.ptime_us) = (o.channels, o.bits, o.ptime_us);
-                }
-                audio.push(a);
-            }
-            let mut data = data;
-            if data.is_empty() {
-                let mut d = next(Essence::Data, convention::Slot::Anc, fresh(format!("{g}-anc")));
-                d.unused = true;
-                data.push(d);
-            }
-            let mut set: Vec<Flow> = video.into_iter().chain(audio).chain(data).collect();
+            let pick = |e: Essence, n: usize| members.iter().filter(move |f| f.essence == e).take(n).cloned();
+            let mut set: Vec<Flow> = pick(Essence::Video, 1).chain(pick(Essence::Audio, usize::MAX)).chain(pick(Essence::Data, 1)).collect();
             for f in &mut set {
                 f.group = g.clone();
                 if f.essence != Essence::Data {
                     f.unused = false;
                 }
             }
+            if set == members {
+                continue;
+            }
+            changed = true;
             self.flows.retain(|f| !(out(f) && f.group_key() == g));
             let at = at.min(self.flows.len());
             self.flows.splice(at..at, set);
@@ -365,23 +288,6 @@ impl HardwareConfig {
         self.clock.check()?;
         Ok(())
     }
-}
-
-/// L'adresse multicast libre suivante après `ip` (dernier octet + 1, puis l'avant-dernier).
-pub(super) fn next_free(ip: Ipv4Addr, taken: &HashSet<Ipv4Addr>) -> Ipv4Addr {
-    let mut p = ip.octets();
-    for _ in 0..4096 {
-        p[3] = p[3].wrapping_add(1);
-        if p[3] == 0 || p[3] == 255 {
-            p[3] = 1;
-            p[2] = p[2].wrapping_add(1);
-        }
-        let a = Ipv4Addr::from(p);
-        if !taken.contains(&a) {
-            return a;
-        }
-    }
-    ip
 }
 
 /// Les endroits où Desktop Video installe sa bibliothèque.

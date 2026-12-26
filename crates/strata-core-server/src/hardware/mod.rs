@@ -483,8 +483,7 @@ mod tests {
         };
         hw.check(&cards).unwrap();
         assert_eq!(hw.cards[0].name, "Plateau");
-        // Chaque flux envoyé complété : vidéo, deux sons, ANC.
-        assert_eq!(hw.flows.iter().map(|f| f.id.as_str()).collect::<Vec<_>>()[..5], ["flow-1", "flow-1-audio", "flow-1-audio2", "flow-1-anc", "flow-2"]);
+        assert_eq!(hw.flows.iter().map(|f| f.id.as_str()).collect::<Vec<_>>()[..], ["flow-1", "flow-2"]);
 
         // Une Mini Monitor ne fait que sortir.
         let mut bad = hw.clone();
@@ -508,13 +507,13 @@ mod tests {
         bad.network = NetworkRoles { media1: "ens2f0".into(), media2: "ens2f0".into(), ..NetworkRoles::default() };
         assert!(bad.check(&cards).is_err());
         // Un flux envoyé choisit ses réseaux : A + B (2022-7), A seul, ou B seul (port 2, son
-        // adresse dans `red`) ; ses essences ajoutées suivent.
+        // adresse dans `red`).
         let mut one = hw.clone();
         one.flows.push(flow("Seul", "239.1.0.9:5004", None));
         one.flows.push(Flow { port: 2, ..flow("Bleu", "239.2.0.9:5004", None) });
         one.check(&cards).unwrap();
         let ports = |name: &str| one.flows.iter().filter(|f| f.name == name).map(|f| (f.ports(MediaMode::Redundant), f.blue.is_some())).collect::<Vec<_>>();
-        assert!(ports("Seul").iter().all(|p| *p == (vec![0], false)) && ports("Seul").len() == 4);
+        assert!(ports("Seul").iter().all(|p| *p == (vec![0], false)) && ports("Seul").len() == 1);
         assert!(ports("Bleu").iter().all(|p| *p == (vec![1], false)));
         assert!(ports("Régie").iter().all(|p| *p == (vec![0, 1], true)));
         // Deux ports indépendants : un récepteur écoute une seule adresse, par le port choisi ; un flux
@@ -548,63 +547,46 @@ mod tests {
         assert!(bad.check(&cards).is_err());
     }
 
-    /// Un flux envoyé est toujours une vidéo, deux sons et une ANC (allumée ou non) : les réglages
-    /// d'avant sont complétés ou réduits, toujours de la même façon, adresses de la convention.
+    /// Un flux envoyé garde les essences qu'on lui donne (rien n'est ajouté) : une vidéo et une ANC
+    /// au plus, des sons autant qu'on veut, dans cet ordre.
     #[test]
-    fn a_sent_flow_is_one_video_two_sounds_and_an_anc() {
-        let ess = |id: &str, essence: Essence, red: &str, blue: &str| Flow {
+    fn a_sent_flow_keeps_its_own_essences() {
+        let ess = |id: &str, group: &str, essence: Essence, n: u8| Flow {
             id: id.into(),
             name: "PGM".into(),
-            group: "pgm".into(),
+            group: group.into(),
             direction: Direction::Output,
             essence,
-            red: red.parse().unwrap(),
-            blue: Some(blue.parse().unwrap()),
-            channels: 8,
+            red: format!("239.30.0.{n}:5004").parse().unwrap(),
             ..Flow::default()
         };
-        // Une image et un son (d'avant), et un vieux flux sans groupe à trois sons.
         let mut hw = HardwareConfig {
             flows: vec![
-                ess("pgm", Essence::Video, "239.30.0.1:5004", "239.40.0.1:5004"),
-                ess("pgm-audio", Essence::Audio, "239.30.0.2:5004", "239.40.0.2:5004"),
-                Flow { group: String::new(), ..ess("old", Essence::Video, "239.30.1.1:5004", "239.40.1.1:5004") },
-                Flow { group: String::new(), ..ess("old-a", Essence::Audio, "239.30.1.2:5004", "239.40.1.2:5004") },
+                ess("snd", "snd", Essence::Audio, 1),
+                ess("pgm-anc", "pgm", Essence::Data, 2),
+                ess("pgm", "pgm", Essence::Video, 3),
+                ess("pgm-a1", "pgm", Essence::Audio, 4),
+                ess("pgm-a2", "pgm", Essence::Audio, 5),
+                ess("pgm-a3", "pgm", Essence::Audio, 6),
+                ess("pgm-v2", "pgm", Essence::Video, 7),
+                ess("old", "", Essence::Video, 8),
             ],
             ..HardwareConfig::default()
         };
-        // Les sons sans groupe d'avant sont chacun un flux : le groupe « old-a » aussi.
         hw.check(&[]).unwrap();
-        let pgm: Vec<_> = hw.flows.iter().filter(|f| f.group == "pgm").collect();
-        assert_eq!(pgm.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["pgm", "pgm-audio", "pgm-audio2", "pgm-anc"]);
-        // Le second son comme le premier, aux adresses de la convention (flux 1, son 2 : F 2, sur
-        // A et B) ; l'ANC présente mais coupée.
-        assert_eq!(
-            (pgm[2].channels, pgm[2].red.to_string(), pgm[2].blue.map(|b| b.to_string())),
-            (8, "239.31.1.2:30000".into(), Some("239.32.1.2:30000".into()))
-        );
-        assert_eq!(pgm[3].red.to_string(), "239.41.1.1:40000");
-        assert!(pgm[3].unused && pgm[3].essence == Essence::Data && pgm[3].enabled);
-        assert!(hw.flows.iter().filter(|f| f.group == "old").count() == 4);
-        // Relu, rien ne bouge (les mêmes identifiants et adresses) ; NMOS n'annonce pas l'ANC coupée.
-        let again = {
-            let mut h = hw.clone();
-            assert!(!h.normalize_senders());
-            h
-        };
-        assert_eq!(again.flows, hw.flows);
-        let ends = crate::nmos::ends(&hw, uuid::Uuid::nil());
-        assert!(!ends.iter().any(|e| e.flow.unused));
-        assert_eq!(ends.iter().filter(|e| e.flow.group == "pgm").count(), 3);
-        // Trop de sons : les deux premiers gardés.
-        hw.flows.push(Flow { id: "pgm-audio3".into(), ..ess("x", Essence::Audio, "239.30.9.9:5004", "239.40.9.9:5004") });
+        assert_eq!(hw.flows.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["snd", "pgm", "pgm-a1", "pgm-a2", "pgm-a3", "pgm-anc", "old"]);
+        assert_eq!(hw.flows[6].group, "old");
+        // Le son seul est une destination sans image : un plugin de son peut l'alimenter.
+        let d = crate::dests::list_of(&Default::default(), &hw);
+        assert_eq!(d.iter().map(|d| (d.id.as_str(), d.audio_only)).collect::<Vec<_>>(), [("2110:snd", true), ("2110:pgm", false), ("2110:old", false)]);
+        // Relu, rien ne bouge.
+        assert!(!hw.normalize_senders());
+        // Une ANC coupée n'est pas annoncée ; allumée, si.
+        let told = |hw: &HardwareConfig| crate::nmos::ends(hw, uuid::Uuid::nil()).iter().any(|e| e.flow.id == "pgm-anc");
+        assert!(told(&hw));
+        hw.flows[5].unused = true;
         hw.check(&[]).unwrap();
-        assert_eq!(hw.flows.iter().filter(|f| f.group == "pgm" && f.essence == Essence::Audio).count(), 2);
-        // Allumée, l'ANC est envoyée et annoncée.
-        let anc = hw.flows.iter_mut().find(|f| f.id == "pgm-anc").unwrap();
-        anc.unused = false;
-        hw.check(&[]).unwrap();
-        assert!(crate::nmos::ends(&hw, uuid::Uuid::nil()).iter().any(|e| e.flow.id == "pgm-anc"));
+        assert!(!told(&hw));
     }
 
     /// Un flux sans image (son seul), reçu et envoyé : enregistré, tenu par le Core, envoyé par
@@ -633,16 +615,10 @@ mod tests {
         hw.network.media_io = MediaIo::Kernel;
         hw.check(&[]).unwrap();
         assert!(hw.flows.iter().all(|f| f.enabled && (f.essence != Essence::Audio || f.format.is_empty())));
-        // Reçu : un son seul reste un son seul ; envoyé : toujours une image (du noir sans elle),
-        // deux sons et une ANC (coupée).
-        assert_eq!(hw.flows.iter().filter(|f| f.group == "odin").count(), 1);
-        let snd: Vec<(&str, Essence, bool)> = hw.flows.iter().filter(|f| f.group == "snd").map(|f| (f.id.as_str(), f.essence, f.unused)).collect();
-        assert_eq!(
-            snd,
-            [("snd-video", Essence::Video, false), ("snd", Essence::Audio, false), ("snd-audio2", Essence::Audio, false), ("snd-anc", Essence::Data, true)]
-        );
-        // La base, et l'image du flux envoyé.
-        assert_eq!(media::wanted(&hw).hugepages, 1024 + 256);
+        // Reçu ou envoyé, un son seul reste un son seul.
+        assert_eq!(hw.flows.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["odin", "snd", "snd-audio2"]);
+        // La base : aucune image envoyée.
+        assert_eq!(media::wanted(&hw).hugepages, 1024);
         // Aucun flux en marche : rien de réservé (les hugepages rendues au système).
         let mut off = hw.clone();
         off.flows.iter_mut().for_each(|f| f.enabled = false);
