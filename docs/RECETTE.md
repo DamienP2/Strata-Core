@@ -73,7 +73,7 @@ ensemble.
 | 4.9 | Couper un flux, en ajouter un | Les autres flux ne bougent pas (pas d'image perdue) |
 | 4.10 | Flux vidéo envoyé (DPDK) reçu par un récepteur 2110 (mélangeur, moniteur) ; l'appli source arrêtée puis relancée | Image stable, sans saut ; source arrêtée : dernière image répétée à la même cadence ; `sourceLate` monte, `missedSlots` et `mtlTx.dropped` restent à 0 |
 | 4.11 | Flux envoyé : réseau A seul, B seul, puis A + B ; lire le SDP | Le flux sort sur le ou les ports choisis ; SDP à une patte, ou deux avec `a=group:DUP` |
-| 4.12 | Créer un flux envoyé | Une vidéo, deux sons, une ANC (coupée au départ, activable) |
+| 4.12 | Créer un flux envoyé | Préconfiguration (Complet : une vidéo, deux sons, une ANC ; Vidéo + audio ; Vidéo ; Audio), essences ajustables ; coupé au départ |
 | 4.13 | Créer 6 flux reçus complets en 2022-7 (DPDK), redémarrer le Core si demandé | Tous reçus ; *Système › Réseau › ST 2110* montre les files prises et la place restante ; au-delà de la carte, la page le dit |
 | 4.14 | Sortie SDI dont la source est un flux 2110 reçu (vidéo + deux sons) | Le son des deux essences sur la sortie SDI (canaux 1-2 puis 3-4) |
 

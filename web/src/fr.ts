@@ -1826,7 +1826,6 @@ export const fr: Record<string, string> = {
   'Secret': 'Secret',
   'Segments': 'Segments',
   'Name of the flow': 'Nom du flux',
-  '2 × {n} channels': '2 × {n} canaux',
   'Bandwidth': 'Bande passante',
   'Low': 'Basse',
   'Reference': 'Référence',
