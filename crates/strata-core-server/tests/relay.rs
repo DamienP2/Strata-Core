@@ -63,7 +63,7 @@ fn install(dir: &std::path::Path, id: &str, name: &str, port: u16, extra: &str) 
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(
         d.join("strata-app.toml"),
-        format!("id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nport = {port}\n\n[requires]\ncore = \">=0.1\"\n{extra}"),
+        format!("id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nport = {port}\nprep = [\"outputs\"]\n\n[requires]\ncore = \">=0.1\"\n{extra}"),
     )
     .unwrap();
 }
@@ -107,7 +107,6 @@ async fn env() -> (Env, u16) {
     let dir = std::env::temp_dir().join(format!("strata-relay-{}", strata_core::new_id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), r#"{"name":"Régie A","dnsName":"strata.test","scheme":"http"}"#).unwrap();
-    std::fs::write(dir.join("stations.json"), r#"{"undeclared":{"*":["*"]}}"#).unwrap();
     let app_port = fake_app().await;
     install(&dir, "demo", "Démo", app_port, "\n[relay]\npublic = [\"/output/\"]\n");
     let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
@@ -138,39 +137,36 @@ async fn env() -> (Env, u16) {
     (Env { dir, core, token, client }, app_port)
 }
 
-/// Les plugins d'un poste : un autre plugin est refusé ; ce que le poste commande est dit à l'appli.
+/// L'antenne vient du poste ; tout s'ouvre et se prépare de partout.
 #[tokio::test]
-async fn a_station_opens_its_apps_only() {
+async fn only_a_station_goes_on_air() {
     let (e, _) = env().await;
-    let (demo, cookie) = ("demo.strata.test", e.cookie());
+    let demo = "demo.strata.test";
     let heads = |body: &str| serde_json::from_str::<Value>(body).unwrap()["headers"].clone();
-    // Un ordinateur non déclaré à qui tout est ouvert ; un en-tête du navigateur ne compte pas.
-    let (st, _, body) = e.get(demo, "/echo", &[("cookie", &cookie), ("x-strata-station-outputs", "x")]).await;
-    let h = heads(&body);
-    assert_eq!((st, &h["x-strata-station"], &h["x-strata-station-outputs"]), (StatusCode::OK, &json!("open"), &json!("*")));
-    // Par défaut (`others` ne se lit plus), un ordinateur non déclaré n'ouvre rien ; ce poste, si, avec un seul flux.
     let doc = json!({
-        "rooms": ["Régie A"], "others": {"*": ["*"]},
-        "stations": [{"id": "1", "name": "Poste 1", "hash": HASH, "room": "Régie A", "access": {"demo": ["d:x"]}, "createdAt": 1}],
+        "rooms": ["Régie A"], "undeclared": {"*": ["*"]},
+        "stations": [{"id": "1", "name": "Poste 1", "hash": HASH, "room": "Régie A", "access": {"demo": {"air": ["o:x"]}}, "createdAt": 1}],
     });
     std::fs::write(e.dir.join("stations.json"), doc.to_string()).unwrap();
     let (e, cookie) = again(e).await;
-    let (st, _, body) = e.get(demo, "/echo", &[("cookie", &cookie), PAGE]).await;
-    assert_eq!(st, StatusCode::FORBIDDEN);
-    assert!(body.contains("Cet ordinateur n’est pas un poste déclaré."), "{body}");
+    // Un ordinateur non déclaré (`undeclared` ne se lit plus) ; un en-tête du navigateur ne compte pas.
+    let (st, _, body) = e.get(demo, "/echo", &[("cookie", &cookie), ("x-strata-station-outputs", "x")]).await;
+    let h = heads(&body);
+    assert_eq!((st, &h["x-strata-station"], &h["x-strata-station-outputs"]), (StatusCode::OK, &json!("open"), &json!("")));
+    assert_eq!((&h["x-strata-station-inputs"], &h["x-strata-station-prep-outputs"]), (&json!("*"), &json!("*")));
     let here = format!("{cookie}; strata_station=secret");
     let (st, _, body) = e.get(demo, "/echo", &[("cookie", &here)]).await;
     let h = heads(&body);
     assert_eq!((st, &h["x-strata-station"], &h["x-strata-station-name"]), (StatusCode::OK, &json!("1"), &json!("Poste%201")));
-    assert_eq!((&h["x-strata-station-room"], &h["x-strata-station-outputs"]), (&json!("R%C3%A9gie%20A"), &json!("")));
-    // Le lanceur : les plugins de ce poste.
+    assert_eq!((&h["x-strata-station-room"], &h["x-strata-station-outputs"]), (&json!("R%C3%A9gie%20A"), &json!("x")));
+    assert_eq!(h["x-strata-station-prep-outputs"], json!("*"));
+    // Le lanceur : les mêmes plugins de partout.
     let ids = |body: &str| {
         serde_json::from_str::<Value>(body).unwrap()["apps"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
     };
     let (_, _, body) = e.get("strata.test", "/api/cockpit", &[("cookie", &here)]).await;
-    assert_eq!(ids(&body), ["demo"]);
-    let (_, _, body) = e.get("strata.test", "/api/cockpit", &[("cookie", &cookie)]).await;
-    assert!(ids(&body).is_empty());
+    let (_, _, other) = e.get("strata.test", "/api/cockpit", &[("cookie", &cookie)]).await;
+    assert!(ids(&body).contains(&"demo".into()) && ids(&body) == ids(&other));
 }
 
 /// SHA-256 de `secret`.

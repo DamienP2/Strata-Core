@@ -26,7 +26,7 @@ assert.deepEqual(gone.where, ['« CAM 2 »']);
 // Une essence d'un flux 2110 : son genre et son rang.
 assert.deepEqual(where([{ id: 'x-audio2' }], [[{ id: 'x-audio2', name: 'X', essence: 'audio' }]]), ['« X · Audio 2 »']);
 // Le droit d'un poste sur un canal se nomme.
-assert.deepEqual(where(['stations', { id: '1' }, 'access', { id: 'air' }, 'prep', { id: 'o:1' }], []), ['« 1 »', '« air »', 'Preparation', '« o:1 »']);
+assert.deepEqual(where(['stations', { id: '1' }, 'access', { id: 'air' }, 'air', { id: 'o:1' }], []), ['« 1 »', '« air »', 'Broadcast', '« o:1 »']);
 // Un champ inconnu : son nom lisible.
 assert.deepEqual(where(['logSyncRate'], []), ['log sync rate']);
 // Supprimé : la ligne le dit, sans valeurs.

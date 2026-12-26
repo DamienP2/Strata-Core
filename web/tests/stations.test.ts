@@ -1,6 +1,6 @@
-// Exploitation › Postes : les flux d'un plugin, les accès dépliés puis repliés, les régies.
+// Exploitation › Postes : les canaux d'antenne d'un plugin, les accès dépliés puis repliés, les régies.
 import assert from 'node:assert/strict';
-import { ALL, allFlows, allPorts, bodyOf, docOf, fold, freeRoom, roomId, setApp, setFlow, setLevel, levelOf, setsAfter, type AppLite, type StationsState } from '../src/settings/stations/model.ts';
+import { ALL, allFlows, allPorts, bodyOf, docOf, freeRoom, hasAir, roomId, setAir, setsAfter, shown, type AppLite, type StationsState } from '../src/settings/stations/model.ts';
 import type { Graph } from '../src/settings/routing/model.ts';
 
 const plugin = (plugin: string, inputs: string[], outputs: string[]) => ({
@@ -26,9 +26,9 @@ const g = {
   ],
 } as unknown as Graph;
 const apps: AppLite[] = [
-  { id: 'Air', name: 'Air', icon: '', stations: ['inputs', 'outputs'] },
-  { id: 'Old', name: 'Old', icon: '' },
-  { id: 'Probe', name: 'Probe', icon: '', stations: ['inputs'] },
+  { id: 'Air', name: 'Air', icon: '', prep: ['inputs', 'outputs'] },
+  { id: 'Old', name: 'Old', icon: '', prep: ['outputs'] },
+  { id: 'Probe', name: 'Probe', icon: '' },
 ];
 const flows = allFlows(g, apps);
 const ports = allPorts(g, apps, flows);
@@ -45,53 +45,42 @@ const state: StationsState = {
   stations: [
     { id: '1', name: 'Un', room: 'A', access: { [ALL]: [ALL] }, lastSeen: null },
     { id: '2', name: 'Deux', room: 'gone', access: { Air: ['d:pgm', 'd:old'] }, lastSeen: null },
+    { id: '3', name: 'Trois', room: 'B', access: { Air: { air: ['o:C'] }, Probe: ['x'] }, lastSeen: null },
   ],
-  others: { Old: [ALL] },
   here: null,
 };
-const base = docOf(state, apps, flows, ports, 'Autres');
-assert.deepEqual(base.stations.map((s) => [s.id, s.room, s.access.map((a) => [a.id, a.flows.length])]), [
-  ['1', 'A', [['Air', 4], ['Old', 0], ['Probe', 1]]],
-  ['2', '', [['Air', 1]]],
-  [ALL, '', [['Old', 0]]],
+// Les plugins sans antenne ou arrêtés ne sont pas sur la page.
+assert.deepEqual([shown(apps), shown(apps.map((a) => ({ ...a, active: a.id !== 'Old' })))].map((l) => l.map((a) => a.id)), [['Air', 'Old'], ['Air']]);
+assert.deepEqual(ports.Air.map((x) => [x.key, x.flows.length]), [['i:1', 1], ['o:A', 1], ['o:B', 2], ['o:C', 0]]);
+assert.deepEqual(ports.Probe, []);
+const base = docOf(state, apps, ports);
+// D'avant : tout, ou l'antenne là où passent ses flux (C, que rien ne relie, aussi) ; puis canal par canal.
+assert.deepEqual(base.stations.map((s) => [s.id, s.room, s.access.map((a) => [a.id, a.air.map((x) => x.id).join(' ')])]), [
+  ['1', 'A', [['Air', 'i:1 o:A o:B o:C'], ['Old', 'o:x']]],
+  ['2', '', [['Air', 'o:A o:C'], ['Old', '']]],
+  ['3', 'B', [['Air', 'o:C'], ['Old', '']]],
 ]);
 const change = (fn: (d: typeof base) => void) => {
   const d = structuredClone(base);
   fn(d);
-  return bodyOf(d, base, state, apps, flows, ports);
+  return bodyOf(d, base, state, apps);
 };
 // Rien de changé : rien d'envoyé.
 assert.deepEqual(change(() => undefined), { rooms: ['A', 'B'], stations: [], remove: [] });
-// Un flux retiré : la liste de ce plugin ; les autres plugins restent entiers.
-const [air, old, probe] = apps;
-const pgm = flows.Air[1];
-assert.deepEqual(change((d) => setFlow(d.stations[0], air, flows.Air, ports.Air, pgm, false))?.stations[0].access, { Air: ['s:cam', 'd:aux', 'i:Probe/r'], Old: [ALL], Probe: [ALL] });
+const [inp, a, b2] = ports.Air;
+const set = (d: typeof base, i: number, p: typeof a, on: boolean) => setAir(d.stations[i], 'Air', ports.Air, p, on);
+// Un canal retiré : la liste de ce plugin ; les autres restent entiers.
+assert.deepEqual(change((d) => set(d, 0, a, false))?.stations[0].access, { Air: { air: ['i:1', 'o:B', 'o:C'] }, Old: [ALL], Probe: [ALL] });
 // Retiré puis remis : comme avant.
-assert.deepEqual(change((d) => (setFlow(d.stations[0], air, flows.Air, ports.Air, pgm, false), setFlow(d.stations[0], air, flows.Air, ports.Air, pgm, true)))?.stations, []);
-// Tout coché : tout, les prochains aussi.
-assert.deepEqual(change((d) => flows.Air.forEach((f) => setFlow(d.stations[1], air, flows.Air, ports.Air, f, true)))?.stations[0].access, { Air: [ALL] });
-assert.deepEqual(change((d) => apps.forEach((a) => setApp(d.stations[1], a, flows[a.id], ports[a.id], true)))?.stations[0].access, { [ALL]: [ALL] });
-// Un flux d'un plugin sans accès : le plugin, avec ce seul flux.
-assert.deepEqual(change((d) => setFlow(d.stations[2], air, flows.Air, ports.Air, pgm, true))?.others, { Old: [ALL], Air: ['d:pgm'] });
-// Un plugin qui ne suit pas les flux : tout ou rien.
-assert.deepEqual(change((d) => setApp(d.stations[1], old, flows.Old, ports.Old, true))?.stations[0].access, { Air: ['d:pgm', 'd:old'], Old: [ALL] });
-assert.deepEqual(fold([], base.stations[0].access, { [ALL]: [ALL] }, apps, flows, ports), {});
-// Un plugin arrêté n'est pas sur la page ; l'accès qu'on y a reste, sauf si l'on retire tout.
-const idle = apps.map((a) => ({ ...a, active: a.id !== 'Old' }));
-const seen = docOf(state, idle, flows, ports, 'Autres');
-assert.deepEqual(seen.stations.map((s) => s.access.map((a) => a.id)), [['Air', 'Probe'], ['Air'], []]);
-const quiet = (fn: (d: typeof seen) => void) => {
-  const d = structuredClone(seen);
-  fn(d);
-  return bodyOf(d, seen, state, idle, flows, ports);
-};
-assert.deepEqual(quiet(() => undefined), { rooms: ['A', 'B'], stations: [], remove: [] });
-assert.deepEqual(quiet((d) => setApp(d.stations[0], air, flows.Air, ports.Air, false))?.stations[0].access, { Old: [ALL], Probe: [ALL] });
-assert.deepEqual(quiet((d) => idle.slice(0, 1).concat(idle[2]).forEach((a) => setApp(d.stations[1], a, flows[a.id], ports[a.id], true)))?.stations[0].access, { Air: [ALL], Probe: [ALL] });
-assert.deepEqual(quiet((d) => void (d.stations[0].access = []))?.stations[0].access, {});
+assert.deepEqual(change((d) => (set(d, 0, a, false), set(d, 0, a, true)))?.stations, []);
+// Donné : canal par canal, sans jamais ouvrir ceux à venir ; le plugin absent de la page garde son accès.
+assert.deepEqual(change((d) => [inp, a, b2].forEach((p) => set(d, 2, p, true)))?.stations[0].access, { Air: { air: ['i:1', 'o:A', 'o:B', 'o:C'] }, Probe: ['x'] });
+assert.deepEqual(change((d) => setAir(d.stations[1], 'Old', ports.Old, ports.Old[0], true))?.stations[0].access, { Air: ['d:pgm', 'd:old'], Old: { air: ['o:x'] } });
+// Tout retiré.
+assert.deepEqual(change((d) => d.stations[1].access.forEach((x) => (x.air = [])))?.stations[0].access, { Air: { air: [] } });
+assert.deepEqual([hasAir(base.stations[1], 'Air'), hasAir(base.stations[1], 'Old'), hasAir(base.stations[1], 'Air', b2)], [true, false, false]);
 // Un poste supprimé.
 assert.deepEqual(change((d) => void d.stations.splice(1, 1))?.remove, ['2']);
-assert.ok(probe);
 
 // Les régies : renommée, une nouvelle qui reprend l'ancien nom, deux du même nom refusées.
 const moved = structuredClone(base);
@@ -99,39 +88,9 @@ moved.rooms[0].name = 'Z';
 assert.ok(freeRoom(moved, 'A') && !freeRoom(moved, ' Z ') && freeRoom(moved, 'Z', 'A') && !freeRoom(moved, ' '));
 moved.rooms.push({ id: roomId(moved, 'A'), name: 'A' });
 moved.rooms.splice(1, 1);
-const b = bodyOf(moved, base, state, apps, flows, ports);
-assert.deepEqual([b?.rooms, b?.stations.map((s) => [s.id, s.room])], [['Z', 'A'], [['1', 'Z']]]);
+const b = bodyOf(moved, base, state, apps);
+assert.deepEqual([b?.rooms, b?.stations.map((s) => [s.id, s.room])], [['Z', 'A'], [['1', 'Z'], ['3', '']]]);
 assert.deepEqual(setsAfter([{ name: 'A', items: ['x'] }, { name: 'B', items: ['y'] }], moved), [{ name: 'Z', items: ['x'] }, { name: 'A', items: ['x'] }]);
 moved.rooms[1].name = 'Z';
-assert.equal(bodyOf(moved, base, state, apps, flows, ports), null);
+assert.equal(bodyOf(moved, base, state, apps), null);
 console.log('stations ok');
-
-// Préparation et antenne : deux droits par canal, relié ou non.
-{
-  const lamps = apps.map((a) => (a.id === 'Air' ? { ...a, prep: ['outputs' as const] } : a));
-  const p = allPorts(g, lamps, flows);
-  assert.deepEqual(p.Air.map((x) => [x.key, x.levels, x.flows.length]), [['i:1', false, 1], ['o:A', true, 1], ['o:B', true, 2], ['o:C', true, 0]]);
-  const st: StationsState = { ...state, others: {} };
-  const was = docOf(st, lamps, flows, p, 'Autres');
-  const at = (d: typeof was, i: number) => p.Air.slice(1).map((x) => levelOf(d.stations[i], 'Air', x)).map((l) => `${l.p ? 'p' : ''}${l.a ? 'a' : ''}`);
-  // Pas encore réglé : tout se prépare, l'antenne suit les flux (C, que rien ne relie, aussi).
-  assert.deepEqual([at(was, 0), at(was, 1)], [['pa', 'pa', 'pa'], ['pa', 'p', 'pa']]);
-  assert.deepEqual(was.stations[0].access[0].flows.map((f) => f.id), ['s:cam']);
-  const go = (fn: (d: typeof was) => void) => {
-    const d = structuredClone(was);
-    fn(d);
-    return bodyOf(d, was, st, lamps, flows, p);
-  };
-  const air = lamps[0];
-  const set = (d: typeof was, i: number, port: number, l: { p: boolean; a: boolean }) => setLevel(d.stations[i], air, flows.Air, p.Air, p.Air[port], l);
-  assert.deepEqual(go(() => undefined)?.stations, []);
-  // Un droit retiré puis remis : rien à écrire.
-  assert.deepEqual(go((d) => (set(d, 0, 1, { p: true, a: false }), set(d, 0, 1, { p: true, a: true })))?.stations, []);
-  // L'antenne s'écrit canal par canal ; ce qui n'a pas bougé reste entier.
-  assert.deepEqual(go((d) => set(d, 0, 1, { p: true, a: false }))?.stations[0].access.Air, { flows: [ALL], prep: [ALL], air: ['o:B', 'o:C'] });
-  assert.deepEqual(go((d) => set(d, 0, 1, { p: false, a: true }))?.stations[0].access.Air, { flows: [ALL], prep: ['o:B', 'o:C'], air: [ALL] });
-  assert.deepEqual(go((d) => set(d, 1, 2, { p: true, a: true }))?.stations[0].access.Air, { flows: ['d:pgm', 'd:old'], prep: [ALL], air: ['o:A', 'o:B', 'o:C'] });
-  // Un plugin donné : tout se prépare, rien à l'antenne. Un canal d'un plugin sans accès : lui seul.
-  assert.deepEqual(go((d) => setApp(d.stations[2], air, flows.Air, p.Air, true))?.others, { Air: { flows: [ALL], prep: [ALL], air: [] } });
-  assert.deepEqual(go((d) => set(d, 2, 3, { p: false, a: true }))?.others, { Air: { flows: [ALL], prep: [], air: ['o:C'] } });
-}

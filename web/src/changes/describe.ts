@@ -163,8 +163,8 @@ export const VALUES: Record<string, string> = {
   system: 'Ubuntu',
 };
 
-/** Les deux droits d'un poste sur un canal : la même liste de canaux, le droit se dit. */
-const LEVELS: Record<string, string> = { prep: 'Preparation', air: 'Broadcast' };
+/** L'antenne d'un poste sur un canal : ce que porte la liste se dit. */
+const LEVELS: Record<string, string> = { air: 'Broadcast' };
 
 const ESSENCE: Record<string, string> = { video: 'Video', audio: 'Audio', data: 'ANC' };
 

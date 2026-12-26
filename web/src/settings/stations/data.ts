@@ -18,8 +18,7 @@ export interface Snap {
 export const appsOf = (l: AppLite[]): AppLite[] => l.map((a) => ({ ...a, name: plainName(a.name) })).sort((a, b) => a.name.localeCompare(b.name));
 
 export function snapDoc(s: Snap) {
-  const flows = allFlows(s.graph, s.apps);
-  return docOf(s.state, s.apps, flows, allPorts(s.graph, s.apps, flows), t('Other computers'));
+  return docOf(s.state, s.apps, allPorts(s.graph, s.apps, allFlows(s.graph, s.apps)));
 }
 
 export async function readStations(): Promise<{ doc: StationsDoc; ctx: Snap }> {
@@ -50,8 +49,7 @@ async function pushRooms(next: StationsDoc) {
 }
 
 export async function writeStations(next: StationsDoc, base: StationsDoc, s: Snap) {
-  const flows = allFlows(s.graph, s.apps);
-  const body = bodyOf(next, base, s.state, s.apps, flows, allPorts(s.graph, s.apps, flows));
+  const body = bodyOf(next, base, s.state, s.apps);
   if (!body) throw new Error(t('Each control room needs its own name'));
   if (JSON.stringify(next.rooms) !== JSON.stringify(base.rooms)) await pushRooms(next);
   await api('PUT', '/api/stations', body);

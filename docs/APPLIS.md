@@ -1648,15 +1648,14 @@ comme le reste de la page). Icônes : `monitor-play`, `gauge`, `cast`, `activity
 `scissors`, `key-round`, `upload`, `settings`, `sliders-horizontal`.
 
 **Postes de travail** (Core ≥ 0.5.210). Un poste est un ordinateur déclaré dans *Exploitation ›
-Postes* (depuis cet ordinateur : un cookie secret). Sa régie ne fait que le situer ; ce sont ses
-accès qui comptent : les plugins qu'il ouvre et, dans chacun, les flux qu'il peut y prendre ou y
-envoyer, parmi ceux que le Routage relie à ce plugin. *Autres ordinateurs* règle ceux qui ne sont pas
-déclarés : par défaut (Core ≥ 0.5.212) ils n'ouvrent aucun plugin, sauf pour un administrateur. Un plugin sans accès n'est pas dans le lanceur et son adresse répond 403. Le plugin dit
-ce qu'il sait limiter par poste :
+Postes* (depuis cet ordinateur : un cookie secret). Sa régie ne fait que le situer. Depuis le Core
+0.5.215, il ne règle plus que l'antenne, canal par canal : de n'importe quel ordinateur, chacun ouvre
+et prépare ce que ses droits permettent, mais seul un poste déclaré passe à l'antenne, sur ses canaux.
+Un administrateur y passe de partout. Le plugin dit ce qu'il sait limiter par poste :
 
 ```toml
-stations = ["inputs", "outputs"] # facultatif, Core ≥ 0.5.210 ; absent : tout ou rien
-prep = ["inputs", "outputs"]     # facultatif, Core ≥ 0.5.213 ; ceux où préparer et passer à l'antenne sont deux droits
+stations = ["inputs", "outputs"] # facultatif, Core ≥ 0.5.210 ; absent : aucune limite
+prep = ["inputs", "outputs"]     # facultatif, Core ≥ 0.5.213 ; ceux qui touchent une antenne : seuls réglés dans Postes
 ```
 
 Sur une requête qui passe par le Core avec un utilisateur, le Core ajoute :
@@ -1666,22 +1665,20 @@ Sur une requête qui passe par le Core avec un utilisateur, le Core ajoute :
 | `x-strata-station` | l'identifiant du poste, `open` sur un ordinateur non déclaré |
 | `x-strata-station-name` | son nom, encodé % (vide : `open`) |
 | `x-strata-station-room` | sa régie, encodée % (vide : aucune) |
-| `x-strata-station-inputs` | les entrées (`[inputs]`) qu'il peut prendre |
-| `x-strata-station-outputs` | les canaux (`[outputs]`) qu'il peut commander |
-| `x-strata-station-prep-inputs` | ceux de ses `prep` : les entrées qu'il peut préparer |
-| `x-strata-station-prep-outputs` | ceux de ses `prep` : les canaux qu'il peut préparer |
+| `x-strata-station-inputs` | les entrées (`[inputs]`) où il passe à l'antenne |
+| `x-strata-station-outputs` | les canaux (`[outputs]`) où il passe à l'antenne |
+| `x-strata-station-prep-inputs` | ceux de ses `prep` : les entrées qu'il peut préparer (`*` depuis 0.5.215) |
+| `x-strata-station-prep-outputs` | ceux de ses `prep` : les canaux qu'il peut préparer (`*` depuis 0.5.215) |
 | `x-strata-station-rooms` | pour les plugins d'avant 0.5.210 : les régies où il a accès à ce plugin |
 
-`inputs` et `outputs` : `*` pour tout, sinon des identifiants encodés %, séparés par des virgules. Une
-entrée ou un canal que rien ne relie y est toujours ; un canal dont tous les flux sont refusés n'y
-est pas, un canal dont un seul l'est encore y est (ce qu'il envoie part vers toutes ses
-destinations). En-tête absent : un Core d'avant, aucune limite de ce genre. Règle commune : une
+`inputs` et `outputs` : `*` pour tout, sinon des identifiants encodés %, séparés par des virgules. Un
+côté hors de `prep` est toujours `*`. En-tête absent : un Core d'avant, aucune limite de ce genre. Règle commune : une
 commande n'est permise qu'avec le droit de la personne **et** l'accès du poste ; ailleurs,
 préparation seulement. MOS, programmations et clés API n'y sont pas soumis. Quand un accès change, le
 Core appelle `POST /strata/changed`.
 
-**Préparation et antenne** (`prep`, Core ≥ 0.5.213). Pour un plugin qui touche une antenne, chaque
-canal d'un poste porte deux droits séparés, réglés dans *Postes* que le canal soit relié ou non :
+**Préparation et antenne** (`prep`, Core ≥ 0.5.213). Pour un plugin qui touche une antenne, les
+en-têtes portent deux droits séparés, que le canal soit relié ou non :
 
 - **antenne** (`x-strata-station-inputs`, `-outputs`) : ce qui part ou s'arrête à l'antenne (lecture,
   stop, envoi, retrait, REC) ;

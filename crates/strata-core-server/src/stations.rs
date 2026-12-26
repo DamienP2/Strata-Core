@@ -1,14 +1,12 @@
 //! Les postes de travail (Réglages › Exploitation › Postes) : les ordinateurs d'où l'on travaille. Un
 //! administrateur déclare un poste depuis ce poste : son navigateur reçoit un cookie secret, le Core
 //! n'en garde que l'empreinte (`stations.json`). Un poste est dans une régie, qui sert seulement à le
-//! situer. Il a accès à des plugins et, dans chacun, à des flux : les sources et les destinations
-//! reliées à ce plugin dans le Routage. « Autres ordinateurs » dit ce que peut un ordinateur non déclaré.
+//! situer.
 //!
-//! Le relais refuse un plugin où le poste n'a pas accès, et dit à chaque plugin les entrées et les
-//! canaux que le poste peut commander (`x-strata-station-inputs`, `-outputs` : `*`, tous) : ceux dont
-//! un flux au moins est autorisé, et ceux que rien ne relie. Un plugin qui touche une antenne (`prep`
-//! de sa fiche) a deux droits par canal, relié ou non : le préparer (`-prep-inputs`, `-prep-outputs`)
-//! et passer à l'antenne (`-inputs`, `-outputs`).
+//! Le poste compte pour l'antenne, la personne pour le reste : partout, chacun ouvre et prépare ce que
+//! ses droits permettent ; un plugin qui touche une antenne (`prep` de sa fiche) n'y passe que depuis un
+//! poste déclaré, sur les canaux donnés à ce poste. Un administrateur y passe de partout. Le relais dit
+//! ces canaux à chaque plugin (`x-strata-station-inputs`, `-outputs` : `*`, tous).
 //!
 //! Les régies d'avant (des postes dans plusieurs régies, les canaux de chacune réglés dans les plugins)
 //! sont reprises au premier démarrage, dès que les plugins répondent ([`Stations::adopt`]).
@@ -38,69 +36,35 @@ use crate::{
 
 /// Le cookie qui porte le secret du poste.
 pub const COOKIE: &str = "strata_station";
-/// Tout : tous les plugins (la clé), tous les flux d'un plugin (la valeur).
+/// Tout : tous les plugins (la clé), tous les canaux d'un plugin (la valeur).
 const ALL: &str = "*";
 
-/// Les plugins d'un poste et ce qu'il peut dans chacun.
+/// Les canaux où un poste passe à l'antenne, par plugin.
 pub type Access = BTreeMap<String, Grant>;
 
-/// Ce qu'un poste peut dans un plugin.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Grant {
-    /// Les flux : l'autre bout de chaque lien du Routage (`s:<source>`, `d:<destination>`, un port d'un
-    /// autre plugin) ; `*` : tous, les prochains aussi.
-    flows: Vec<String>,
-    /// Les canaux d'un plugin à préparation et antenne ; `None` : pas encore réglés un par un (il
-    /// prépare tout, et passe à l'antenne là où ses flux le permettent).
-    levels: Option<Levels>,
-}
-
-/// Les canaux (`i:<entrée>`, `o:<canal>` ; `*` : tous, les prochains aussi) que le poste prépare et ceux
-/// où il passe à l'antenne.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Levels {
-    prep: Vec<String>,
-    air: Vec<String>,
-}
-
-/// Écrit : la liste des flux, ou `{flows, prep, air}`.
-#[derive(Serialize, Deserialize)]
+/// Ce qu'un poste a dans un plugin.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
-enum RawGrant {
+pub enum Grant {
+    /// D'avant : des flux (l'autre bout de chaque lien du Routage ; `*` : tous), et l'antenne là où ils
+    /// passent, tant que ce plugin n'est pas réglé canal par canal.
     Flows(Vec<String>),
-    Levels {
-        #[serde(default)]
-        flows: Vec<String>,
-        #[serde(default)]
-        prep: Vec<String>,
-        #[serde(default)]
-        air: Vec<String>,
-    },
+    /// Ses canaux (`i:<entrée>`, `o:<canal>` ; `*` : tous, les prochains aussi).
+    Channels { air: Vec<String> },
 }
 
 impl Serialize for Grant {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let flows = self.flows.clone();
-        match self.levels.clone() {
-            None => RawGrant::Flows(flows),
-            Some(Levels { prep, air }) => RawGrant::Levels { flows, prep, air },
+        match self {
+            Grant::Flows(l) => l.serialize(s),
+            Grant::Channels { air } => json!({"air": air}).serialize(s),
         }
-        .serialize(s)
-    }
-}
-
-impl<'de> Deserialize<'de> for Grant {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(match RawGrant::deserialize(d)? {
-            RawGrant::Flows(flows) => flows.into(),
-            RawGrant::Levels { flows, prep, air } => Grant { flows, levels: Some(Levels { prep, air }) },
-        })
     }
 }
 
 impl From<Vec<String>> for Grant {
     fn from(flows: Vec<String>) -> Self {
-        Grant { flows, levels: None }
+        Grant::Flows(flows)
     }
 }
 
@@ -108,7 +72,7 @@ fn everything() -> Access {
     BTreeMap::from([(ALL.to_string(), every_app().into())])
 }
 
-/// Ce qui est permis d'un plugin ; `None` : pas d'accès à ce plugin.
+/// Ce que le poste a dans un plugin ; `None` : rien.
 fn grant<'a>(a: &'a Access, app: &str) -> Option<&'a Grant> {
     a.get(app).or_else(|| a.get(ALL))
 }
@@ -178,10 +142,6 @@ struct Doc {
     /// Les régies, dans l'ordre de la page.
     rooms: Vec<String>,
     stations: Vec<Station>,
-    /// Ce que peut un ordinateur non déclaré ; par défaut rien (un administrateur y a tout). Le champ
-    /// `others` d'avant 0.5.212, où tout était permis par défaut, n'est plus lu.
-    #[serde(rename = "undeclared")]
-    others: Access,
     /// Les régies d'avant attendent encore d'être reprises.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     before: bool,
@@ -203,12 +163,9 @@ pub struct Told {
     pub room: String,
     /// Pour les plugins d'avant les accès par flux : les régies où il passe à l'antenne.
     pub rooms: Vec<String>,
-    /// Les entrées et les canaux qu'il peut commander ; `None` : tous.
+    /// Les entrées et les canaux où il passe à l'antenne ; `None` : tous.
     pub inputs: Option<Vec<String>>,
     pub outputs: Option<Vec<String>>,
-    /// Pour chaque côté où le plugin sépare la préparation de l'antenne : les canaux qu'il prépare
-    /// (`None` : tous).
-    pub prep: Vec<(&'static str, Option<Vec<String>>)>,
 }
 
 pub struct Stations {
@@ -245,7 +202,13 @@ fn clean_access(a: Access) -> Access {
         }
     };
     a.into_iter()
-        .map(|(app, g)| (short(&app, 60), Grant { flows: tidy(g.flows), levels: g.levels.map(|l| Levels { prep: tidy(l.prep), air: tidy(l.air) }) }))
+        .map(|(app, g)| {
+            let g = match g {
+                Grant::Flows(l) => Grant::Flows(tidy(l)),
+                Grant::Channels { air } => Grant::Channels { air: tidy(air) },
+            };
+            (short(&app, 60), g)
+        })
         .filter(|x| !x.0.is_empty())
         .collect()
 }
@@ -338,7 +301,7 @@ impl Stations {
                 let stations = if let Some(Raw::Before(l)) = before { l } else { Vec::new() };
                 let named = stations.iter().flat_map(|s| s.rooms.iter().map(|r| r.name.clone()));
                 let names = clean_names(rooms.values().flatten().cloned().chain(named).collect());
-                Doc { before: !stations.is_empty(), rooms: names, stations, others: Access::new() }
+                Doc { before: !stations.is_empty(), rooms: names, stations }
             }
         };
         Stations { path, doc: Mutex::new(doc), rooms: Mutex::new(rooms), rooms_path, seen: Mutex::default(), asked: Mutex::default(), links: Mutex::default() }
@@ -389,60 +352,38 @@ impl Stations {
         self.links.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Des postes n'ont-ils qu'une partie des flux de ce plugin (ses liens les concernent) ?
+    /// Des postes passent-ils à l'antenne dans ce plugin d'après une partie de ses flux (ses liens les
+    /// concernent) ?
     pub fn partial(&self, app: &str) -> bool {
-        let doc = self.doc();
-        let part = |a: &Access| grant(a, app).is_some_and(|g| !whole(&g.flows));
-        doc.stations.iter().any(|s| part(&s.access)) || part(&doc.others)
-    }
-
-    /// Ce poste (aucun : un autre ordinateur, où un administrateur a tout) a-t-il accès à ce plugin ?
-    pub fn allows(&self, st: Option<&Station>, admin: bool, app: &str) -> bool {
-        let doc = self.doc();
-        if doc.before {
-            return true;
-        }
-        match st {
-            Some(s) => grant(&s.access, app).is_some(),
-            None => admin || grant(&doc.others, app).is_some(),
-        }
+        self.doc().stations.iter().any(|s| matches!(grant(&s.access, app), Some(Grant::Flows(l)) if !whole(l)))
     }
 
     /// Le poste dit à un plugin ; un ordinateur non déclaré est dit `open`, sans nom.
     pub fn told(&self, st: Option<&Station>, admin: bool, m: &AppManifest) -> Told {
         let app = m.id.as_str();
-        let (access, before, held) = {
+        let (before, held) = {
             let doc = self.doc();
-            let held: BTreeSet<String> = doc.stations.iter().map(|s| s.room.clone()).collect();
-            let access = match st {
-                Some(s) => s.access.clone(),
-                None if admin => everything(),
-                None => doc.others.clone(),
-            };
-            (access, doc.before, held)
+            (doc.before, doc.stations.iter().map(|s| s.room.clone()).collect::<BTreeSet<String>>())
         };
         let (id, name, room) = st.map_or(("open".into(), String::new(), String::new()), |s| (s.id.clone(), s.name.clone(), s.room.clone()));
-        let nothing = Grant::from(Vec::new());
-        let g = grant(&access, app).unwrap_or(&nothing);
-        let sides = [("inputs", "i:"), ("outputs", "o:")].into_iter().filter(|x| m.prep.iter().any(|p| p == x.0));
-        let levels = g.levels.as_ref().filter(|_| !before);
-        let prep = sides.map(|(side, p)| (side, levels.and_then(|l| channels(&l.prep, p)))).collect::<Vec<_>>();
-        let l = &g.flows;
-        if before || (whole(l) && levels.is_none()) {
-            return Told { id, name, room, rooms: self.rooms_of(app), inputs: None, outputs: None, prep };
-        }
+        let every = Grant::from(every_app());
+        let g = if admin || before { Some(&every) } else { st.and_then(|s| grant(&s.access, app)) };
         let links = self.links();
-        let none = Vec::new();
-        let ports = links.get(app).unwrap_or(&none);
-        // Un plugin d'avant : la régie du poste et celles qui n'en ont aucun, comme avant.
-        let rooms = self.rooms_of(app).into_iter().filter(|r| *r == room || !held.contains(r)).collect();
-        // L'antenne : les canaux réglés un par un, sinon ceux des flux.
-        let air = |side: &str, p: &str| match levels {
-            Some(v) if m.prep.iter().any(|x| x == side) => channels(&v.air, p),
-            _ if whole(l) => None,
-            _ => Some(granted(ports, p, l)),
+        let air = |side: &str, p: &str| {
+            if !m.prep.iter().any(|x| x == side) {
+                return None;
+            }
+            match g {
+                None => Some(Vec::new()),
+                Some(Grant::Channels { air }) => channels(air, p),
+                Some(Grant::Flows(l)) if whole(l) => None,
+                Some(Grant::Flows(l)) => Some(links.get(app).map_or(Vec::new(), |x| granted(x, p, l))),
+            }
         };
-        Told { id, name, room, rooms, inputs: air("inputs", "i:"), outputs: air("outputs", "o:"), prep }
+        // Un plugin d'avant : la régie du poste et celles qui n'en ont aucun, comme avant.
+        let all = matches!(g, Some(Grant::Flows(l)) if whole(l));
+        let rooms = self.rooms_of(app).into_iter().filter(|r| all || *r == room || !held.contains(r)).collect();
+        Told { id, name, room, rooms, inputs: air("inputs", "i:"), outputs: air("outputs", "o:") }
     }
 
     /// Des régies d'avant attendent-elles d'être reprises ?
@@ -466,7 +407,7 @@ impl Stations {
                 }
                 None => Grant::from(every_app()),
             };
-            let tidy = |a: Access| if apps.iter().all(|x| a.get(x).is_some_and(|g| whole(&g.flows))) { everything() } else { a };
+            let tidy = |a: Access| if apps.iter().all(|x| matches!(a.get(x), Some(Grant::Flows(l)) if whole(l))) { everything() } else { a };
             for s in &mut doc.stations {
                 let rooms = std::mem::take(&mut s.rooms);
                 s.room = rooms.first().map(|r| r.name.clone()).unwrap_or_default();
@@ -526,8 +467,8 @@ impl Stations {
         Ok((st, secret))
     }
 
-    /// Enregistre la page : les régies, les postes changés, les postes supprimés, les autres
-    /// ordinateurs. Un poste supprimé entre-temps est laissé de côté.
+    /// Enregistre la page : les régies, les postes changés, les postes supprimés. Un poste supprimé
+    /// entre-temps est laissé de côté.
     fn save(&self, b: Save) -> Result<(), String> {
         self.update(|doc| {
             doc.rooms = clean_names(b.rooms);
@@ -541,9 +482,6 @@ impl Stations {
                 s.room = short(&x.room, 60);
                 s.access = clean_access(x.access);
                 s.rooms.clear();
-            }
-            if let Some(o) = b.others {
-                doc.others = clean_access(o);
             }
             doc.before = false;
             Ok(())
@@ -622,13 +560,10 @@ async fn this_station(State(s): State<Shared>, CurrentUser(_me): CurrentUser, he
 async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let here = s.stations.of(&headers).map(|st| st.id);
-    let (mut l, others) = {
-        let doc = s.stations.doc();
-        (doc.stations.clone(), doc.others.clone())
-    };
+    let mut l = s.stations.doc().stations.clone();
     l.sort_by_key(|st| st.name.to_lowercase());
     let stations: Vec<Value> = l.iter().map(|st| s.stations.view(st)).collect();
-    Ok(Json(json!({"rooms": s.stations.room_names(), "stations": stations, "others": others, "here": here})))
+    Ok(Json(json!({"rooms": s.stations.room_names(), "stations": stations, "here": here})))
 }
 
 #[derive(Deserialize, Default)]
@@ -645,7 +580,6 @@ struct Save {
     rooms: Vec<String>,
     stations: Vec<Edit>,
     remove: Vec<String>,
-    others: Option<Access>,
 }
 
 #[derive(Deserialize, Default)]
@@ -735,28 +669,28 @@ mod tests {
         let d = dir();
         let s = Stations::load(&d);
         s.set_links(links());
-        // Rien de réglé : un ordinateur non déclaré n'ouvre rien, sauf pour un administrateur.
-        assert!(!s.allows(None, false, "air"));
-        let t = s.told(None, true, &app("air", &[]));
+        let air = app("air", &["inputs", "outputs"]);
+        let sound = app("sound", &["outputs"]);
+        // Un ordinateur non déclaré : pas d'antenne, sauf pour un administrateur.
+        let t = s.told(None, false, &air);
+        assert_eq!((t.id.as_str(), t.inputs, t.outputs), ("open", Some(vec![]), Some(vec![])));
+        let t = s.told(None, true, &air);
         assert_eq!((t.id.as_str(), t.inputs, t.outputs), ("open", None, None));
-        assert!(s.allows(None, true, "air") && !s.partial("air"));
         let mk = |a: Value| s.declare(Declare { name: "P".into(), room: "Régie A".into(), access: acc(a) }, None).unwrap().0;
-        // Une destination sur deux, un canal que rien ne relie, pas la source du recorder.
+        // D'avant : une destination sur deux, un canal que rien ne relie, pas la source du recorder.
         let st = mk(json!({"air": ["i:probe/return"], "sound": ["d:son-b"]}));
-        let t = s.told(Some(&st), false, &app("air", &[]));
+        let t = s.told(Some(&st), false, &air);
         assert_eq!((t.room.as_str(), t.outputs, t.inputs), ("Régie A", Some(l(&["B", "C"])), Some(vec![])));
-        assert_eq!(s.told(Some(&st), false, &app("sound", &[])).outputs, Some(l(&["Régie B"])));
-        assert!(s.allows(Some(&st), false, "air") && !s.allows(Some(&st), false, "call") && s.partial("air") && !s.partial("call"));
-        // Un administrateur y est limité comme les autres.
-        assert!(!s.allows(Some(&st), true, "call") && s.told(Some(&st), true, &app("air", &[])).inputs == Some(vec![]));
-        // Tout : les plugins et les flux à venir aussi.
-        let st = mk(json!({"*": ["*"]}));
-        assert!(s.allows(Some(&st), false, "new") && s.told(Some(&st), false, &app("new", &[])).outputs.is_none());
-        // Les autres ordinateurs : réglés, puis tout ; relu.
-        s.save(Save { others: Some(acc(json!({"probe": ["*"]}))), ..Save::default() }).unwrap();
-        assert!(!s.allows(None, false, "air") && s.allows(None, false, "probe"));
-        s.save(Save { others: Some(everything()), ..Save::default() }).unwrap();
-        assert!(Stations::load(&d).allows(None, false, "air"));
+        assert_eq!(s.told(Some(&st), false, &sound).outputs, Some(l(&["Régie B"])));
+        assert!(s.partial("air") && !s.partial("call"));
+        // Un plugin sans rien de réglé : pas d'antenne ; un plugin sans antenne : aucune limite.
+        assert_eq!(s.told(Some(&st), false, &app("call", &["outputs"])).outputs, Some(vec![]));
+        assert_eq!(s.told(Some(&st), false, &app("probe", &[])).outputs, None);
+        // Un administrateur passe à l'antenne de partout, au nom de ce poste.
+        let t = s.told(Some(&st), true, &air);
+        assert_eq!((t.id, t.inputs, t.outputs), (st.id, None, None));
+        // Tout, d'avant : les plugins et les canaux à venir aussi.
+        assert!(s.told(Some(&mk(json!({"*": ["*"]}))), false, &app("new", &["outputs"])).outputs.is_none());
         // Seuls les plugins dont les liens changent sont rendus.
         let mut n = links();
         n.get_mut("sound").unwrap().pop();
@@ -766,32 +700,24 @@ mod tests {
     }
 
     #[test]
-    fn preparing_and_going_on_air_are_two_rights() {
+    fn a_station_goes_on_air_channel_by_channel() {
         let d = dir();
         let s = Stations::load(&d);
         s.set_links(links());
         let mk = |a: Value| s.declare(Declare { name: "P".into(), access: acc(a), ..Declare::default() }, None).unwrap().0;
         let air = app("air", &["inputs", "outputs"]);
-        let told = |st: &Station| s.told(Some(st), true, &air);
-        // Réglé canal par canal, relié (B) ou non (C) ; l'entrée R seulement à préparer.
-        let st = mk(json!({"air": {"flows": ["*"], "prep": ["i:R", "o:C"], "air": ["o:B", "o:B"]}}));
-        let t = told(&st);
-        assert_eq!((t.inputs, t.outputs), (Some(vec![]), Some(l(&["B"]))));
-        assert_eq!(t.prep, vec![("inputs", Some(l(&["R"]))), ("outputs", Some(l(&["C"])))]);
-        // Tout préparer, les prochains canaux aussi ; rien à l'antenne.
-        let t = told(&mk(json!({"air": {"flows": ["*"], "prep": ["*"], "air": []}})));
-        assert_eq!((t.inputs, t.outputs, t.prep), (Some(vec![]), Some(vec![]), vec![("inputs", None), ("outputs", None)]));
-        // Pas encore réglé : l'antenne suit les flux, comme avant, et tout se prépare.
-        let t = told(&mk(json!({"air": ["d:pgm"]})));
-        assert_eq!((t.outputs, t.prep[1].clone()), (Some(l(&["A", "C"])), ("outputs", None)));
-        assert_eq!(told(&mk(json!({"*": ["*"]}))).outputs, None);
-        // Un seul côté séparé : l'autre suit les flux.
-        let call = AppManifest { prep: l(&["outputs"]), ..air.clone() };
-        let t = s.told(Some(&mk(json!({"air": {"flows": ["s:2110in/cam"], "air": ["o:A"]}}))), false, &call);
-        assert_eq!((t.inputs, t.outputs, t.prep), (Some(l(&["R"])), Some(l(&["A"])), vec![("outputs", Some(vec![]))]));
+        // Relié (B) ou non (C) ; ce qui réglait la préparation (0.5.213) n'est plus lu.
+        let st = mk(json!({"air": {"flows": ["*"], "prep": ["i:R"], "air": ["o:C", "o:B", "o:B"]}}));
+        let t = s.told(Some(&st), false, &air);
+        assert_eq!((t.inputs, t.outputs), (Some(vec![]), Some(l(&["B", "C"]))));
+        assert_eq!(s.told(Some(&mk(json!({"air": {"air": ["*"]}}))), false, &air).outputs, None);
+        assert!(!s.partial("air"));
+        // Un seul côté à l'antenne : l'autre est à tous.
+        let t = s.told(Some(&st), false, &app("air", &["outputs"]));
+        assert_eq!((t.inputs, t.outputs), (None, Some(l(&["B", "C"]))));
         // Relu comme écrit.
         let doc = serde_json::to_value(&Stations::load(&d).doc().stations[0].access).unwrap();
-        assert_eq!(doc, json!({"air": {"flows": ["*"], "prep": ["i:R", "o:C"], "air": ["o:B"]}}));
+        assert_eq!(doc, json!({"air": {"air": ["o:B", "o:C"]}}));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -808,7 +734,7 @@ mod tests {
         let s = Stations::load(&d);
         s.set_links(links());
         // Pas encore reprises : rien n'est fermé.
-        assert!(s.waiting() && s.allows(None, false, "air") && s.told(None, false, &app("air", &[])).outputs.is_none());
+        assert!(s.waiting() && s.told(None, false, &app("air", &["outputs"])).outputs.is_none());
         let docs = HashMap::from([
             ("air".to_string(), vec![("Régie A".to_string(), l(&["A", "R"])), ("Régie B".into(), l(&["aux"])), ("Régie C".into(), vec![])]),
             ("sound".into(), vec![("Régie A".into(), vec![]), ("Régie B".into(), vec![])]),
@@ -822,7 +748,6 @@ mod tests {
         assert_eq!(of(0), ("Régie A", acc(json!({"air": ["d:pgm", "s:2110in/cam"], "sound": ["d:son-a"], "call": ["*"]}))));
         assert_eq!(of(1), ("Régie B", acc(json!({"air": ["d:aux"], "call": ["*"]}))));
         assert_eq!(of(2), ("", Access::new()));
-        assert!(doc.others.is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

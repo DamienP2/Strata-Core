@@ -1,7 +1,7 @@
-// Exploitation › Postes : les ordinateurs d'où l'on travaille, rangés par régie, et ce que chacun peut
-// ouvrir et commander. Liens : le poste choisi à gauche ; à droite ses plugins et, comme dans le
-// Routage, les sources et les destinations reliées à chacun : le lien se clique. Matrice : tous les postes, une
-// colonne par plugin et par flux. La page ne change jamais le Routage.
+// Exploitation › Postes : les ordinateurs d'où l'on travaille, rangés par régie, et les canaux où chacun
+// passe à l'antenne. Liens : le poste choisi à gauche ; à droite les plugins d'antenne et, comme dans le
+// Routage, les sources et les destinations reliées à chacun. Matrice : tous les postes, une colonne par
+// canal. La page ne change jamais le Routage.
 //
 // Rien n'est écrit tout de suite : chaque changement attend l'« Enregistrer » du Core (le réglage
 // `stations`, changes/kinds.ts). Seul un poste déclaré l'est aussitôt (le navigateur reçoit son cookie).
@@ -19,7 +19,7 @@ import type { Graph } from '../routing/model';
 import '../routing/routing.css';
 import './stations.css';
 import { appsOf, snapDoc } from './data';
-import { ALL, allFlows, allPorts, freeRoom, roomId, setApp, setFlow, setLevel, shown, type AppLite, type Flow, type Flows, type Level, type Port, type Ports, type StationDoc, type StationsDoc, type StationsState } from './model';
+import { allFlows, allPorts, freeRoom, roomId, setAir, shown, type AppLite, type Port, type Ports, type StationDoc, type StationsDoc, type StationsState } from './model';
 import { AccessLegend, LinksView } from './Links';
 import { MatrixView } from './Matrix';
 
@@ -36,27 +36,24 @@ export function Logo({ app, size = 16 }: { app?: AppLite; size?: number }) {
 /** Ce que les deux vues montrent et font. */
 export interface V {
   doc: StationsDoc;
-  /** Les plugins activés. */
+  /** Les plugins activés qui touchent une antenne. */
   apps: AppLite[];
   /** Tous les plugins installés. */
   all: AppLite[];
-  flows: Flows;
   ports: Ports;
   here: string | null;
   live: (id: string) => boolean;
-  giveApp: (st: string, app: AppLite, on: boolean) => void;
-  giveFlow: (st: string, app: AppLite, f: Flow, on: boolean) => void;
-  giveLevel: (st: string, app: AppLite, p: Port, l: Level) => void;
+  giveAir: (st: string, app: AppLite, p: Port, on: boolean) => void;
   move: (st: string, room: string) => void;
   stationMenu: (e: MenuAt, id: string) => void;
   roomMenu: (e: MenuAt, id: string) => void;
 }
 type MenuAt = Parameters<typeof openContextMenu>[0];
 
-/** Les postes par régie, puis ceux qui n'en ont pas (et les autres ordinateurs). */
+/** Les postes par régie, puis ceux qui n'en ont pas. */
 export const byRoom = (d: StationsDoc) => [...d.rooms, { id: '', name: t('No room') }].map((r) => ({ room: r, stations: d.stations.filter((s) => s.room === r.id) })).filter((x) => x.room.id || x.stations.length);
 
-export const Live = ({ v, id }: { v: V; id: string }) => (id === ALL ? null : <span className={`st-dot${v.live(id) ? ' ok' : ''}`} data-tip={v.live(id) ? t('Online') : t('Offline')} />);
+export const Live = ({ v, id }: { v: V; id: string }) => <span className={`st-dot${v.live(id) ? ' ok' : ''}`} data-tip={v.live(id) ? t('Online') : t('Offline')} />;
 export const Here = ({ v, id }: { v: V; id: string }) =>
   v.here === id ? (
     <span className="rf-here" data-tip={t('This computer')} aria-label={t('This computer')}>
@@ -74,8 +71,7 @@ export function StationsPage() {
   const [declaring, setDeclaring] = useState(false);
 
   const apps = useMemo(() => (lib.data ? appsOf(lib.data.apps) : null), [lib.data]);
-  const flows = useMemo<Flows>(() => (apps && graph.data ? allFlows(graph.data, apps) : {}), [apps, graph.data]);
-  const ports = useMemo<Ports>(() => (apps && graph.data ? allPorts(graph.data, apps, flows) : {}), [apps, graph.data, flows]);
+  const ports = useMemo<Ports>(() => (apps && graph.data ? allPorts(graph.data, apps, allFlows(graph.data, apps)) : {}), [apps, graph.data]);
   const server = useMemo(() => (st.data && apps && graph.data ? snapDoc({ state: st.data, apps, graph: graph.data }) : null), [st.data, apps, graph.data]);
   const p = usePending<StationsDoc>('stations', '', server);
   const { edit } = p;
@@ -145,12 +141,11 @@ export function StationsPage() {
     const at = e.type === 'click' && e.currentTarget instanceof HTMLElement ? e.currentTarget.getBoundingClientRect() : null;
     const again = { clientX: at ? at.left : e.clientX, clientY: at ? at.bottom + 4 : e.clientY };
     const then = (items: MenuEntry[]) => () => void setTimeout(() => openContextMenu(again, items));
-    const others = doc.stations.filter((x) => x.id !== id && x.id !== ALL);
+    const others = doc.stations.filter((x) => x.id !== id);
     const items: MenuEntry[] = [];
     if (others.length) items.push({ label: t('Copy access from…'), icon: <Copy size={14} />, onClick: then(others.map((o) => ({ label: o.name, onClick: () => onStation(id, (x) => void (x.access = structuredClone(o.access))) }))) });
-    items.push({ label: t('Remove all access'), icon: <Unlink size={14} />, onClick: () => onStation(id, (x) => void (x.access = [])) });
-    if (id !== ALL)
-      items.push(
+    items.push({ label: t('Remove all access'), icon: <Unlink size={14} />, onClick: () => onStation(id, (x) => x.access.forEach((a) => (a.air = []))) });
+    items.push(
         'sep',
         { label: t('Change room…'), icon: <Clapperboard size={14} />, onClick: then([...doc.rooms, { id: '', name: t('No room') }].filter((r) => r.id !== s.room).map((r) => ({ label: r.name, onClick: () => onStation(id, (x) => void (x.room = r.id)) }))) },
         {
@@ -178,13 +173,10 @@ export function StationsPage() {
     doc,
     apps: shown(apps),
     all: apps,
-    flows,
     ports,
     here: state.here,
     live: (id) => Date.now() - (state.stations.find((s) => s.id === id)?.lastSeen ?? 0) < 120000,
-    giveApp: (id, app, on) => onStation(id, (s) => setApp(s, app, flows[app.id], ports[app.id], on)),
-    giveFlow: (id, app, f, on) => onStation(id, (s) => setFlow(s, app, flows[app.id], ports[app.id], f, on)),
-    giveLevel: (id, app, p, l) => onStation(id, (s) => setLevel(s, app, flows[app.id], ports[app.id], p, l)),
+    giveAir: (id, app, p, on) => onStation(id, (s) => setAir(s, app.id, ports[app.id], p, on)),
     move: (id, room) => onStation(id, (s) => void (s.room = room)),
     stationMenu,
     roomMenu,
@@ -279,7 +271,7 @@ function Declare({ v, onClose, onDone }: { v: V; onClose: () => void; onDone: (n
         <Dropdown value={room} onChange={setRoom} options={[...v.doc.rooms.map((r) => ({ value: r.id, label: r.name })), { value: '', label: t('No room') }]} />
       </Field>
       <Field label={t('Access')}>
-        <Dropdown value={like} onChange={setLike} options={[{ value: '', label: t('None') }, ...v.doc.stations.filter((s) => s.id !== ALL).map((s) => ({ value: s.id, label: t('Same as {name}', { name: s.name }) }))]} />
+        <Dropdown value={like} onChange={setLike} options={[{ value: '', label: t('None') }, ...v.doc.stations.map((s) => ({ value: s.id, label: t('Same as {name}', { name: s.name }) }))]} />
       </Field>
     </Modal>
   );

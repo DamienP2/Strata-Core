@@ -95,17 +95,6 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
             let text = if fr { "Cette appli ne vous est pas ouverte." } else { "This app is not open to you." };
             return answer(&req, StatusCode::FORBIDDEN, fr, &id, text, &back, false);
         }
-        // Les plugins de ce poste (Réglages › Postes).
-        let station = s.stations.of(req.headers());
-        if !s.stations.allows(station.as_ref(), u.admin, &id) {
-            let text = match (station.is_some(), fr) {
-                (true, true) => "Ce poste n’a pas accès à cette appli.",
-                (true, false) => "This station has no access to this app.",
-                (false, true) => "Cet ordinateur n’est pas un poste déclaré.",
-                (false, false) => "This computer is not a declared station.",
-            };
-            return answer(&req, StatusCode::FORBIDDEN, fr, &app.manifest.name, text, &back, false);
-        }
     }
     forward(&s, &app, user.as_ref(), core_token, req, fr, &back).await
 }
@@ -221,7 +210,8 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
         h.remove(k);
     }
     if user.is_some() {
-        // Le poste d'où vient la requête, sa régie, et ce qu'il peut commander dans ce plugin.
+        // Le poste d'où vient la requête, sa régie, et où il passe à l'antenne dans ce plugin. Tout se
+        // prépare de partout, selon les droits de la personne.
         let t = s.stations.told(station.as_ref(), user.is_some_and(|u| u.admin), &app.manifest);
         let list = |l: &[String]| l.iter().map(|x| enc(x)).collect::<Vec<_>>().join(",");
         let some = |l: &Option<Vec<String>>| l.as_deref().map_or("*".to_string(), list);
@@ -231,8 +221,8 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
         set(h, "x-strata-station-rooms", &list(&t.rooms));
         set(h, "x-strata-station-inputs", &some(&t.inputs));
         set(h, "x-strata-station-outputs", &some(&t.outputs));
-        for (side, l) in &t.prep {
-            set(h, if *side == "inputs" { "x-strata-station-prep-inputs" } else { "x-strata-station-prep-outputs" }, &some(l));
+        for side in &app.manifest.prep {
+            set(h, if side == "inputs" { "x-strata-station-prep-inputs" } else { "x-strata-station-prep-outputs" }, "*");
         }
     }
     if let Some(u) = user {

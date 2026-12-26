@@ -1,16 +1,14 @@
-// Postes, en matrice : les postes en lignes, par régie ; pour chaque plugin, l'accès, puis
-// ses canaux (préparation, antenne) et ses flux.
-// Un clic donne ou retire ; un flux d'un plugin sans accès donne le plugin avec ce seul flux.
+// Postes, en matrice : les postes en lignes, par régie ; une colonne par canal d'antenne de chaque
+// plugin. Un clic donne ou retire l'antenne.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Clapperboard, Laptop, LogIn, LogOut } from 'lucide-react';
 import { t } from '@strata/ui';
-import { canPick, hasApp, hasFlow, levelOf, type AppLite, type Flow, type Port } from './model';
+import { hasAir, type AppLite, type Port } from './model';
 import { byRoom, Here, Live, Logo, More, type V } from './Stations';
 
 interface Col {
   app: AppLite;
-  f?: Flow;
-  p?: Port;
+  p: Port;
 }
 
 const NAMES = 240;
@@ -21,8 +19,9 @@ export function MatrixView({ v }: { v: V }) {
   const [wide, setWide] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const heads = useRef<HTMLTableRowElement>(null);
-  const cols: Col[] = v.apps.flatMap((app) => [{ app }, ...v.ports[app.id].flatMap((p): Col[] => (p.levels ? [{ app, p }] : p.flows.map((f) => ({ app, f }))))]);
-  const names = cols.map((c) => c.p?.name ?? c.f?.name ?? t('Access'));
+  const cols: Col[] = v.apps.flatMap((app) => v.ports[app.id].map((p) => ({ app, p })));
+  const names = cols.map((c) => c.p.name);
+  const first = (i: number) => cols[i].app !== cols[i - 1]?.app;
   const nameKey = names.join('\n');
   useLayoutEffect(() => {
     let h = 0;
@@ -35,7 +34,7 @@ export function MatrixView({ v }: { v: V }) {
     return () => ro.disconnect();
   }, []);
   // Les colonnes prennent la largeur de la carte.
-  const cw = Math.max(32, Math.min(90, (wide - NAMES - 3) / Math.max(1, cols.length)));
+  const cw = Math.max(32, Math.min(160, (wide - NAMES - 3) / Math.max(1, cols.length)));
 
   const at = (e: React.MouseEvent) => {
     const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-c]');
@@ -47,15 +46,7 @@ export function MatrixView({ v }: { v: V }) {
     const h = at(e);
     const s = h && stationOf(h.r);
     const c = h && cols[h.c];
-    if (!s || !c) return;
-    if (c.p) {
-      const k = (e.target as HTMLElement).closest<HTMLElement>('[data-k]')?.dataset.k as 'p' | 'a' | undefined;
-      const l = levelOf(s, c.app.id, c.p);
-      if (k) v.giveLevel(s.id, c.app, c.p, { ...l, [k]: !l[k] });
-      return;
-    }
-    if (!c.f) v.giveApp(s.id, c.app, !hasApp(s, c.app.id));
-    else v.giveFlow(s.id, c.app, c.f, !hasFlow(s, c.app.id, c.f.key));
+    if (s && c) v.giveAir(s.id, c.app, c.p, !hasAir(s, c.app.id, c.p));
   };
   const hs = hov && stationOf(hov.r);
   const hc = hov && cols[hov.c];
@@ -67,11 +58,7 @@ export function MatrixView({ v }: { v: V }) {
             <b>{hs.name}</b>
             <ArrowRight size={13} />
             <b>{hc.app.name}</b>
-            {hc.f && (
-              <span>
-                · {hc.f.portName} {hc.f.side === 'inputs' ? '←' : '→'} {hc.f.name}
-              </span>
-            )}
+            <span>· {hc.p.name}</span>
           </>
         )}
       </div>
@@ -94,7 +81,7 @@ export function MatrixView({ v }: { v: V }) {
                 <span className="rt-ax rt-ax-src">{t('Plugins')}</span>
                 <span className="rt-ax rt-ax-dst">{t('Stations')}</span>
               </th>
-              {v.apps.map((a) => (
+              {v.apps.filter((a) => v.ports[a.id].length).map((a) => (
                 <th key={a.id} className="g" colSpan={cols.filter((c) => c.app === a).length} data-tip={a.name}>
                   <div>
                     <Logo app={a} size={14} />
@@ -105,9 +92,9 @@ export function MatrixView({ v }: { v: V }) {
             </tr>
             <tr ref={heads}>
               {cols.map((c, i) => (
-                <th key={i} data-c={i} className={c.f || c.p ? 'v' : 'v first'}>
+                <th key={i} data-c={i} className={first(i) ? 'v first' : 'v'}>
                   <span>{names[i]}</span>
-                  <em>{(c.f ?? c.p) && ((c.f ?? c.p)!.side === 'inputs' ? <LogIn size={12} /> : <LogOut size={12} />)}</em>
+                  <em>{c.p.side === 'inputs' ? <LogIn size={12} /> : <LogOut size={12} />}</em>
                 </th>
               ))}
             </tr>
@@ -134,27 +121,11 @@ export function MatrixView({ v }: { v: V }) {
                       <More onClick={(e) => v.stationMenu(e, s.id)} />
                     </div>
                   </th>
-                  {cols.map((c, i) => {
-                    const app = hasApp(s, c.app.id);
-                    const l = c.p && levelOf(s, c.app.id, c.p);
-                    if (l)
-                      return (
-                        <td key={i} data-c={i} className={app ? '' : 'pt-na'}>
-                          {app && (
-                            <span className="pt-duo">
-                              <i data-k="p" className={l.p ? 'p' : ''} />
-                              <i data-k="a" className={l.a ? 'a' : ''} />
-                            </span>
-                          )}
-                        </td>
-                      );
-                    const on = c.f ? hasFlow(s, c.app.id, c.f.key) : app;
-                    return (
-                      <td key={i} data-c={i} className={c.f ? (app ? (canPick(c.app, c.f) ? '' : 'pt-fixed') : 'pt-na') : 'first'}>
-                        {on && <i className={c.f ? 'ok' : 'pt-all'} />}
-                      </td>
-                    );
-                  })}
+                  {cols.map((c, i) => (
+                    <td key={i} data-c={i} className={first(i) ? 'first' : ''}>
+                      {hasAir(s, c.app.id, c.p) && <i className="pt-on" />}
+                    </td>
+                  ))}
                 </tr>
               )),
             ])}
