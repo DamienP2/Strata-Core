@@ -315,6 +315,9 @@ pub(crate) fn asset_url(api: &str, repo: &str, id: u64) -> String {
 /// Une release qui n'accepte pas ce Core : sa version, ce qu'elle demande.
 pub(crate) type Refused = (Version, VersionReq);
 
+/// Ce qu'on trouve dans un dépôt : la release à installer, et celle qui n'accepte pas ce Core.
+pub(crate) type Looked = (Option<(GhRelease, ReleaseFile)>, Option<Refused>);
+
 /// La release à installer : la plus récente (hors brouillons et préversions) dont la fiche accepte ce
 /// Core.
 pub(crate) fn pick(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Result<(GhRelease, ReleaseFile), String> {
@@ -327,7 +330,7 @@ pub(crate) fn pick(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Res
 
 /// La release à installer, et la plus récente de celles qui n'acceptent pas ce Core (plus récente
 /// qu'elle).
-pub(crate) fn look(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Result<(Option<(GhRelease, ReleaseFile)>, Option<Refused>), String> {
+pub(crate) fn look(agent: &ureq::Agent, api: &str, repo: &str, key: &str) -> Result<Looked, String> {
     let core = Version::parse(strata_core::VERSION).expect("the Core's version");
     let mut res = gh_get(agent, &format!("{api}/repos/{repo}/releases?per_page=30"), repo, key, "application/vnd.github+json")?;
     let bytes = res.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| format!("GitHub's answer is unreadable: {e}"))?;
