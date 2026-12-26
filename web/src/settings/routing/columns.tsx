@@ -7,7 +7,7 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
 import { FlowMark } from '../FlowMark';
-import { portRows, chainOf, DST_KINDS, fits, refusal, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
+import { portRows, chainOf, DST_KINDS, fits, refusal, KIND_LABEL, kindsOf, linkClass, onlyOf, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
 export const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -78,6 +78,8 @@ export function whyNot(v: View, port: string): string {
       return t('{name} only sends sound, this output has a video', { name: from });
     case 'picture':
       return t('{name} only sends sound, this input needs a picture', { name: from });
+    case 'only':
+      return t('{name} only takes {kind}', { name: d.name, kind: onlyOf(d).map((k) => KIND_LABEL[k] ?? k).join(', ') });
     case 'empty':
       return t('{name} sends nothing yet', { name: from });
     case 'unfed':

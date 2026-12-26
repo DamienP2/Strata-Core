@@ -175,9 +175,10 @@ export const fits = (ix: Ix, a: string, b: string, routes?: Routes): boolean => 
 
 /** Pourquoi deux ports ne se relient pas : `side` (deux sources, deux destinations), `self` (le même
  * plugin), `locked`, `kind` (un type que le plugin n'alimente pas), `sound` (du son seul vers une
- * sortie qui a une image), `picture` (une entrée qui attend une image), `empty` (rien à envoyer),
+ * sortie qui a une image), `picture` (une entrée qui attend une image), `only` (une entrée qui ne prend
+ * que certains types), `empty` (rien à envoyer),
  * `unfed` (un canal qui n'écrit qu'une fois relié à une destination), `loop`. */
-export type Refusal = 'side' | 'self' | 'locked' | 'kind' | 'sound' | 'picture' | 'empty' | 'unfed' | 'loop';
+export type Refusal = 'side' | 'self' | 'locked' | 'kind' | 'sound' | 'picture' | 'only' | 'empty' | 'unfed' | 'loop';
 
 /** Ce qui empêche de relier ces deux ports (null : rien). */
 export function refusal(ix: Ix, a: string, b: string, routes?: Routes): Refusal | null {
@@ -201,9 +202,16 @@ export function refusal(ix: Ix, a: string, b: string, routes?: Routes): Refusal 
   if (s.channel && !s.feed) return 'unfed';
   const k = (d.kinds ?? []).map((x) => x.trim().toLowerCase());
   if (k.length && !k.includes('audio') && k.includes('video') && (s.kind === 'audio' || s.audio || s.audioOnly)) return 'picture';
+  if (onlyOf(d).length && !onlyOf(d).includes(transportOf(s))) return 'only';
   if (!routes || d.monitor) return null;
   return loops(Object.fromEntries(Object.entries(routes).filter(([to]) => !ix.get(to)?.monitor)), s.id, d.id) ? 'loop' : null;
 }
+
+/** Les types qu'une entrée est seule à prendre (vide : tous). */
+export const onlyOf = (d: Port): string[] => (d.kinds ?? []).map((x) => x.trim().toLowerCase()).map((x) => (x === 'stream' ? 'ip' : x)).filter((x) => ['2110', 'sdi', 'ndi', 'ip'].includes(x));
+
+/** Par où une source arrive : une entrée 2110 sans image est rangée avec le son. */
+const transportOf = (s: Port): string => (s.id.startsWith('s:2110in/') ? '2110' : (s.kind ?? ''));
 
 /** Relier la sortie d'un plugin (`from`) à l'entrée d'un autre (`to`) ferait-il une boucle : l'autre
  * l'alimente déjà, directement ou en chaîne ? */

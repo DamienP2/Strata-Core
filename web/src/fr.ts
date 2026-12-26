@@ -1531,6 +1531,7 @@ export const fr: Record<string, string> = {
   '{name} cannot feed itself': '{name} ne peut pas s’alimenter lui-même',
   '{name} does not feed {kind} outputs': '{name} n’alimente pas les sorties {kind}',
   '{name} only sends sound, this output has a video': '{name} n’envoie que du son, cette sortie a une vidéo',
+  '{name} only takes {kind}': '{name} ne prend que du {kind}',
   '{name} only sends sound, this input needs a picture': '{name} n’envoie que du son, cette entrée attend une image',
   '{name} sends nothing yet': '{name} n’envoie rien pour l’instant',
   'Link {name} to a destination first': 'Relier d’abord {name} à une destination',

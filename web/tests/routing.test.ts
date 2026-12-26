@@ -53,6 +53,11 @@ assert.deepEqual(
 const snd = new Map(ix);
 snd.set('o:snd/ch:A', { ...ix.get('o:gfx/ch:pgm')!, id: 'o:snd/ch:A', plugin: 'snd', feeds: ['2110'], audio: true, feed: 'snd/a' });
 assert.deepEqual(['d:2110:snd', 'd:yt', 'i:mv/1'].map((d) => refusal(snd, 'o:snd/ch:A', d)), [null, 'kind', refusal(snd, 's:aes67/a', 'i:mv/1')], 'sound only');
+// Une entrée qui ne prend que du son 2110 (un port d'Intercom).
+const rx = new Map(ix);
+rx.set('i:ic/rx', { ...ix.get('i:mv/1')!, id: 'i:ic/rx', plugin: 'ic', node: 'p:ic', kinds: ['audio', '2110'] });
+rx.set('s:2110in/odin', { ...ix.get('s:aes67/a')!, id: 's:2110in/odin' });
+assert.deepEqual(['s:2110in/cam1', 's:2110in/odin', 's:aes67/a', 's:ndi-in/GFX', 'o:gfx/ch:ndi'].map((s) => refusal(rx, s, 'i:ic/rx')), [null, null, 'only', 'only', 'only'], '2110 only');
 // La sortie NDI d'un plugin vers une destination qu'il n'alimente pas : son flux ; sans flux, non.
 assert.ok(fits(ix, 'o:gfx/ch:ndi', 'd:sdi:c0/1'), 'its flow');
 assert.ok(!fits(ix, 'o:gfx/ch:key', 'd:yt'), 'no flow yet: only what the plugin feeds itself');

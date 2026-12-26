@@ -17,7 +17,8 @@
 //! ```
 //!
 //! Les deux avec l'identité de l'administrateur (`X-Strata-*`, comme `settings`). `kinds` : ce
-//! qu'elle prend (`video`, `audio` ; vide : tout) ; `relay` : une source encodée par le Core
+//! qu'elle prend (`video`, `audio` ; vide : tout), et par où (`2110`, `sdi`, `ndi`, `stream` ;
+//! aucun : tous) ; `relay` : une source encodée par le Core
 //! (son relais) ; `busy` : elle s'en sert (elle enregistre, elle est à l'antenne) : la changer est
 //! demandé d'abord, puis envoyé avec `force` ; `locked` : elle ne peut pas changer maintenant ;
 //! `monitor` : elle ne fait que la mesurer, rien n'en repart (pas de boucle par elle).
@@ -93,13 +94,27 @@ pub fn multiple(a: &Installed) -> bool {
 pub fn fits(i: &Input, s: &Source) -> bool {
     let video = s.video.is_some();
     let audio = !s.audio.is_empty();
-    let kind = i.kinds.is_empty()
-        || i.kinds.iter().any(|k| match k.trim().to_ascii_lowercase().as_str() {
+    let kinds: Vec<String> = i.kinds.iter().map(|k| k.trim().to_ascii_lowercase()).collect();
+    let (way, what): (Vec<&str>, Vec<&str>) = kinds.iter().map(String::as_str).partition(|k| TRANSPORTS.contains(k));
+    let kind = what.is_empty()
+        || what.iter().any(|k| match *k {
             "video" => video,
             "audio" => audio,
             _ => false,
         });
-    kind && (!i.relay || s.relay.is_some())
+    kind && (way.is_empty() || way.contains(&transport(s))) && (!i.relay || s.relay.is_some())
+}
+
+/// Par où une source arrive, dans les `kinds` d'une entrée.
+const TRANSPORTS: [&str; 4] = ["2110", "sdi", "ndi", "stream"];
+
+/// Une entrée ST 2110 sans image est du type `audio` : c'est sa clé qui dit d'où elle vient.
+fn transport(s: &Source) -> &str {
+    if s.key.starts_with("2110in/") {
+        "2110"
+    } else {
+        s.kind
+    }
 }
 
 /// Le plugin (son id) qui écrit cette source : la sortie d'un plugin (`plugin/<plugin>/<canal>`),
@@ -542,6 +557,12 @@ mod tests {
         assert!(fits(&video, &src(true, false, false)) && !fits(&video, &src(false, true, false)));
         let sound = Input { kinds: vec!["Audio".into()], ..Default::default() };
         assert!(fits(&sound, &src(true, true, false)) && !fits(&sound, &src(true, false, false)));
+        let port = Input { kinds: vec!["audio".into(), "2110".into()], ..Default::default() };
+        let odin = Source { key: "2110in/odin".into(), kind: "audio", ..src(false, true, false) };
+        let aes67 = Source { key: "aes67/239.1.1.1:5004".into(), kind: "audio", ..src(false, true, false) };
+        assert!(fits(&port, &odin) && fits(&port, &Source { kind: "2110", ..src(true, true, false) }), "ST 2110, with or without a picture");
+        assert!(!fits(&port, &aes67) && !fits(&port, &src(true, true, false)), "nothing else");
+        assert!(!fits(&port, &Source { kind: "2110", ..src(true, false, false) }), "and with sound");
         let rec = Input { relay: true, ..Default::default() };
         assert!(!fits(&rec, &src(true, true, false)) && fits(&rec, &src(true, true, true)));
         assert_eq!(segment("rec 1/é"), "rec%201%2F%C3%A9");

@@ -1403,7 +1403,8 @@ PUT <port><path>/<id>   {"source": "sdi/c0/2", "force": false}     ("" : aucune)
 
 `id` : 64 caractères au plus, stable ; `name` : le nom montré (dans la langue de `X-Strata-Lang`) ;
 `source` : la clé de la source dans `/api/sources` (vide : aucune) ; `kinds` (facultatif) : ce
-qu'elle prend, `video` (une source avec image), `audio` (avec du son), vide : tout ; `relay`
+qu'elle prend, `video` (une source avec image), `audio` (avec du son), et par où, `2110`, `sdi`,
+`ndi`, `stream` (`["audio", "2110"]` : du son ST 2110 seulement), vide : tout ; `relay`
 (facultatif) : seulement une source que le Core encode (son relais, pour l'enregistrer sans
 réencoder) ; `busy` (facultatif) : elle s'en sert (elle enregistre, elle est à l'antenne) : la
 changer est demandé d'abord, puis envoyé avec `force: true` (sans `force`, l'appli peut répondre
