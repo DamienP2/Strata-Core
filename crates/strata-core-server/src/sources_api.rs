@@ -102,6 +102,23 @@ fn protocol_of(url: &str) -> Option<&'static str> {
     crate::streams::scheme(url.trim()).map(|p| if p.starts_with("http") { "hls" } else { p })
 }
 
+/// Où chaque appli en marche dit ce qui passe sur ses canaux (`[outputs] live`).
+fn lives(apps: &[crate::apps::Installed]) -> std::collections::HashMap<String, String> {
+    apps.iter()
+        .filter(|a| a.active)
+        .filter_map(|a| {
+            let path = a.manifest.outputs.as_ref()?.live.as_ref()?;
+            Some((a.manifest.id.clone(), format!("http://127.0.0.1:{}{path}", a.manifest.port)))
+        })
+        .collect()
+}
+
+/// L'adresse et le canal d'une source de plugin.
+fn live_of<'a>(live: &'a std::collections::HashMap<String, String>, key: &'a str) -> Option<(&'a str, &'a str)> {
+    let (plugin, channel) = sources::output_of_key(key)?;
+    Some((live.get(plugin)?.as_str(), channel))
+}
+
 async fn list(
     State(s): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -119,10 +136,14 @@ async fn list(
         let (visible, decisions) = visible(&s2, all);
         let mxl = crate::hardware::mxl_of(&s2);
         let streams = crate::streams::StreamsConfig::load(&s2.data_dir);
+        let live = lives(&s2.apps.all());
         let list: Vec<Value> = visible
             .into_iter()
             .map(|src| {
                 let mut v = json!(src);
+                if let Some((url, channel)) = live_of(&live, &src.key) {
+                    v["live"] = json!({ "url": url, "channel": channel });
+                }
                 v["onDemand"] = json!(on_demand(&src.key));
                 // Débranchée par NMOS : offerte aux applis, sans signal.
                 if src.disconnected && !(admin && all) {

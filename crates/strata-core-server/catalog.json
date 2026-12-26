@@ -1,7 +1,7 @@
 [
   { "repo": "DamienP2/Strata-Cut", "name": "LiveCut", "icon": "scissors", "summary": "Clips from live sources: cut, export, send" },
   { "repo": "DamienP2/Strata-Studio", "name": "Studio", "icon": "clapperboard", "summary": "" },
-  { "repo": "DamienP2/Strata-Multiview", "name": "Multiview", "icon": "layout-grid", "summary": "" },
+  { "repo": "DamienP2/StrataApp-Multiview", "name": "Multiview", "icon": "layout-grid", "summary": "" },
   { "repo": "DamienP2/StrataApp-Network", "name": "Network", "icon": "network", "summary": "" },
   { "repo": "DamienP2/StrataMedia", "name": "Media", "icon": "film", "summary": "" },
   { "repo": "DamienP2/StrataApp-Call", "name": "Call", "icon": "phone", "summary": "" },

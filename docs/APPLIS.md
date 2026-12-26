@@ -1501,6 +1501,7 @@ name = "Sorties"
 kinds = ["stream", "ndi"] # facultatif : celles qu'elle sait alimenter (stream, ndi, sdi, 2110) ; rien : toutes
 audio = false             # facultatif : true, elle n'envoie que du son (aucune sortie vidéo)
 channels = "/strata/outputs" # facultatif : ses canaux, à qui le Core donne leurs sorties
+live = "/strata/live"     # facultatif (Core ≥ 0.5.218) : ce qui passe sur ses canaux en ce moment
 ```
 
 Les sorties se créent et se règlent dans le Core, jamais par une appli : les flux réseau (adresse,
@@ -1531,6 +1532,20 @@ une entrée l'a déjà prise ; le canal, lui, reste dans le Routage ; `group`
 (facultatif, Core ≥ 0.5.204) : celui de ses entrées (`/strata/inputs`), en face d'elles. Sans `channels`, l'appli a une seule ligne : ses sorties,
 sans canal. Un canal qui a une sortie ou annonce son `flow` est aussi une source pour les entrées des autres applis
 (`plugin/<appli>/<canal>`, voir « La sortie d'une autre appli »).
+
+**Ce qui y passe.** Une appli qui sait ce qui est à l'antenne sur ses canaux le dit à l'adresse
+`live` (depuis la machine, sans identité ; plusieurs fois par seconde : réponse prête d'avance) :
+
+```
+GET <port><live>
+→ {"channels": [{"id": "a", "tally": "pgm", "title": "Reportage", "next": "Plateau",
+                 "leftMs": 12400, "totalMs": 90000, "endMs": 512000, "running": true}]}
+```
+
+`id` : celui du canal ; `tally` : `pgm` (à l'antenne), `pvw` (prêt) ou `""` ; le reste est facultatif :
+le sujet, le suivant, ce qui reste du sujet, sa durée, ce qui reste jusqu'à la fin du conducteur,
+et si le temps avance. Le Core joint cette adresse aux sources de l'appli dans `/api/sources`
+(`"live": {"url", "channel"}`) ; Multiview y lit son tally et ses comptes à rebours.
 
 **Qui prend une sortie** se choisit seulement dans **Flux › Routage** : le canal est un port sur le
 bord droit de la carte de l'appli (« Player A »), relié aux sorties que l'appli sait alimenter (un

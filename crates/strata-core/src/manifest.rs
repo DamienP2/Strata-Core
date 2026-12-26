@@ -37,6 +37,7 @@
 //! kinds = ["sdi", "ndi", "2110", "ip"]   # celles qu'elle sait alimenter (vide : toutes)
 //! audio = false       # true : du son seulement (un flux ST 2110 son seul)
 //! channels = "/strata/outputs"   # ses canaux, à qui le Core donne leurs sorties
+//! live = "/strata/live"   # ce qui passe sur ses canaux en ce moment (tally, titre, temps restant)
 //!
 //! [inputs]            # facultatif : ses entrées, à qui le Core donne leur source
 //! path = "/strata/inputs"   # GET : ses entrées ; PUT <path>/<id> : la source d'une entrée
@@ -444,6 +445,11 @@ pub struct OutputsDecl {
     /// Core donne à chacun ses sorties (Réglages › l'appli). Absent : ses sorties, sans canal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<String>,
+    /// Où elle dit ce qui passe sur ses canaux (`GET`, `{"channels": [{"id", "tally", "title",
+    /// "next", "leftMs", "totalMs", "endMs", "running"}]}`) : les autres applis (Multiview) l'y
+    /// lisent, à l'adresse que le Core joint à chacune de ses sources (`live`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<String>,
 }
 
 impl OutputsDecl {
@@ -694,6 +700,9 @@ impl AppManifest {
             if o.channels.as_deref().is_some_and(|p| !valid_path(p)) {
                 return Err("[outputs] channels must be a path (/strata/outputs)".into());
             }
+            if o.live.as_deref().is_some_and(|p| !valid_path(p)) {
+                return Err("[outputs] live must be a path (/strata/live)".into());
+            }
         }
         if self.inputs.as_ref().is_some_and(|i| !valid_path(&i.path)) {
             return Err("[inputs] path must be a path (/strata/inputs)".into());
@@ -855,6 +864,9 @@ core = ">=0.1, <1"
         let o = AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nchannels = \"/strata/outputs\"\n"), "t").unwrap().outputs.unwrap();
         assert_eq!(o.channels.as_deref(), Some("/strata/outputs"));
         assert!(AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nchannels = \"outputs\"\n"), "t").is_err());
+        let o = AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nlive = \"/strata/live\"\n"), "t").unwrap().outputs.unwrap();
+        assert_eq!(o.live.as_deref(), Some("/strata/live"));
+        assert!(AppManifest::parse(&format!("{LIVECUT}[outputs]\nname = \"S\"\nlive = \"http://x\"\n"), "t").is_err());
     }
 
     #[test]
