@@ -96,8 +96,14 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
             return answer(&req, StatusCode::FORBIDDEN, fr, &id, text, &back, false);
         }
         // Les plugins de ce poste (Réglages › Postes).
-        if !s.stations.allows(s.stations.of(req.headers()).as_ref(), &id) {
-            let text = if fr { "Ce poste n’a pas accès à cette appli." } else { "This station has no access to this app." };
+        let station = s.stations.of(req.headers());
+        if !s.stations.allows(station.as_ref(), u.admin, &id) {
+            let text = match (station.is_some(), fr) {
+                (true, true) => "Ce poste n’a pas accès à cette appli.",
+                (true, false) => "This station has no access to this app.",
+                (false, true) => "Cet ordinateur n’est pas un poste déclaré.",
+                (false, false) => "This computer is not a declared station.",
+            };
             return answer(&req, StatusCode::FORBIDDEN, fr, &app.manifest.name, text, &back, false);
         }
     }
@@ -216,7 +222,7 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     }
     if user.is_some() {
         // Le poste d'où vient la requête, sa régie, et ce qu'il peut commander dans ce plugin.
-        let t = s.stations.told(station.as_ref(), &app.manifest.id);
+        let t = s.stations.told(station.as_ref(), user.is_some_and(|u| u.admin), &app.manifest.id);
         let list = |l: &[String]| l.iter().map(|x| enc(x)).collect::<Vec<_>>().join(",");
         let some = |l: &Option<Vec<String>>| l.as_deref().map_or("*".to_string(), list);
         set(h, "x-strata-station", &t.id);

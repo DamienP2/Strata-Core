@@ -94,7 +94,7 @@ function List({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: string) => v
                 <Live v={v} id={s.id} />
                 <span className="ppl-txt">
                   <b>{s.name}</b>
-                  <span className="pt-lg">{s.access.length ? v.apps.filter((a) => hasApp(s, a.id)).map((a) => <Logo key={a.id} app={a} size={14} />) : <small>—</small>}</span>
+                  <span className="pt-lg">{s.access.length ? v.apps.filter((a) => hasApp(s, a.id)).map((a) => <Logo key={a.id} app={a} size={14} />) : <small>{s.id === ALL ? t('Admins') : '—'}</small>}</span>
                 </span>
                 <Here v={v} id={s.id} />
                 <More onClick={(e) => v.stationMenu(e, s.id)} />

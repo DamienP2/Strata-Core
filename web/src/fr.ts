@@ -395,6 +395,7 @@ export const fr: Record<string, string> = {
   'Local accounts': 'Comptes locaux',
   'None': 'Aucun',
   'Administrators': 'Administrateurs',
+  'Admins': 'Admin',
   'Always': 'Toujours',
   'All': 'Tous',
   'Accept accounts in no known group': 'Accepter les comptes sans groupe connu',

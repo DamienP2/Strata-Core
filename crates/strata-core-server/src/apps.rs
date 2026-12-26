@@ -400,7 +400,7 @@ async fn cockpit(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
     let who = crate::access::Who::of(&s, &me);
     // Seulement les plugins de ce poste.
     let station = s.stations.of(&headers);
-    let open = |a: &Installed| a.active && a.compatible && s.stations.allows(station.as_ref(), &a.manifest.id);
+    let open = |a: &Installed| a.active && a.compatible && s.stations.allows(station.as_ref(), me.admin, &a.manifest.id);
     let local: Vec<Installed> = s.apps.list().into_iter().filter(open).collect();
     let (local, permitted) = tokio::join!(crate::access::filter(&s.data_dir, local, &who), crate::cluster::members_access(&s, &who));
     let mut apps: Vec<Value> = local.iter().map(|a| json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon})).collect();

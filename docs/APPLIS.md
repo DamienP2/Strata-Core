@@ -1651,7 +1651,7 @@ comme le reste de la page). Icônes : `monitor-play`, `gauge`, `cast`, `activity
 Postes* (depuis cet ordinateur : un cookie secret). Sa régie ne fait que le situer ; ce sont ses
 accès qui comptent : les plugins qu'il ouvre et, dans chacun, les flux qu'il peut y prendre ou y
 envoyer, parmi ceux que le Routage relie à ce plugin. *Autres ordinateurs* règle ceux qui ne sont pas
-déclarés. Un plugin sans accès n'est pas dans le lanceur et son adresse répond 403. Le plugin dit
+déclarés : par défaut (Core ≥ 0.5.212) ils n'ouvrent aucun plugin, sauf pour un administrateur. Un plugin sans accès n'est pas dans le lanceur et son adresse répond 403. Le plugin dit
 ce qu'il sait limiter par poste :
 
 ```toml

@@ -115,9 +115,10 @@ struct Doc {
     /// Les régies, dans l'ordre de la page.
     rooms: Vec<String>,
     stations: Vec<Station>,
-    /// Ce que peut un ordinateur non déclaré ; absent : tout.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    others: Option<Access>,
+    /// Ce que peut un ordinateur non déclaré ; par défaut rien (un administrateur y a tout). Le champ
+    /// `others` d'avant 0.5.212, où tout était permis par défaut, n'est plus lu.
+    #[serde(rename = "undeclared")]
+    others: Access,
     /// Les régies d'avant attendent encore d'être reprises.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     before: bool,
@@ -264,7 +265,7 @@ impl Stations {
                 let stations = if let Some(Raw::Before(l)) = before { l } else { Vec::new() };
                 let named = stations.iter().flat_map(|s| s.rooms.iter().map(|r| r.name.clone()));
                 let names = clean_names(rooms.values().flatten().cloned().chain(named).collect());
-                Doc { before: !stations.is_empty(), rooms: names, stations, others: None }
+                Doc { before: !stations.is_empty(), rooms: names, stations, others: Access::new() }
             }
         };
         Stations { path, doc: Mutex::new(doc), rooms: Mutex::new(rooms), rooms_path, seen: Mutex::default(), asked: Mutex::default(), links: Mutex::default() }
@@ -319,27 +320,32 @@ impl Stations {
     pub fn partial(&self, app: &str) -> bool {
         let doc = self.doc();
         let part = |a: &Access| flows(a, app).is_some_and(|f| !whole(f));
-        doc.stations.iter().any(|s| part(&s.access)) || doc.others.as_ref().is_some_and(part)
+        doc.stations.iter().any(|s| part(&s.access)) || part(&doc.others)
     }
 
-    /// Ce poste (aucun : un autre ordinateur) a-t-il accès à ce plugin ?
-    pub fn allows(&self, st: Option<&Station>, app: &str) -> bool {
+    /// Ce poste (aucun : un autre ordinateur, où un administrateur a tout) a-t-il accès à ce plugin ?
+    pub fn allows(&self, st: Option<&Station>, admin: bool, app: &str) -> bool {
         let doc = self.doc();
         if doc.before {
             return true;
         }
         match st {
             Some(s) => flows(&s.access, app).is_some(),
-            None => doc.others.as_ref().is_none_or(|a| flows(a, app).is_some()),
+            None => admin || flows(&doc.others, app).is_some(),
         }
     }
 
     /// Le poste dit à un plugin ; un ordinateur non déclaré est dit `open`, sans nom.
-    pub fn told(&self, st: Option<&Station>, app: &str) -> Told {
+    pub fn told(&self, st: Option<&Station>, admin: bool, app: &str) -> Told {
         let (access, before, held) = {
             let doc = self.doc();
             let held: BTreeSet<String> = doc.stations.iter().map(|s| s.room.clone()).collect();
-            (st.map(|s| s.access.clone()).or_else(|| doc.others.clone()).unwrap_or_else(everything), doc.before, held)
+            let access = match st {
+                Some(s) => s.access.clone(),
+                None if admin => everything(),
+                None => doc.others.clone(),
+            };
+            (access, doc.before, held)
         };
         let (id, name, room) = st.map_or(("open".into(), String::new(), String::new()), |s| (s.id.clone(), s.name.clone(), s.room.clone()));
         let l = flows(&access, app).unwrap_or_default();
@@ -360,8 +366,7 @@ impl Stations {
     }
 
     /// Reprend les régies d'avant : chaque poste va dans sa première régie, avec les plugins qu'il y
-    /// avait et les flux des canaux de ses régies ; un ordinateur non déclaré garde ceux des régies
-    /// sans poste. `apps` : les plugins installés ; `docs` : les régies de chacun et leurs canaux.
+    /// avait et les flux des canaux de ses régies. `apps` : les plugins installés ; `docs` : les régies de chacun et leurs canaux.
     fn adopt(&self, apps: &[String], docs: &HashMap<String, Rooms>) -> Result<(), String> {
         let links = self.links();
         let none = Vec::new();
@@ -387,8 +392,6 @@ impl Stations {
                         .collect(),
                 );
             }
-            let others = tidy(apps.iter().map(|a| (a.clone(), of(a, &|_| false))).collect());
-            doc.others = Some(others).filter(|a| *a != everything());
             doc.before = false;
             Ok(())
         })
@@ -455,7 +458,7 @@ impl Stations {
                 s.rooms.clear();
             }
             if let Some(o) = b.others {
-                doc.others = Some(clean_access(o)).filter(|a| *a != everything());
+                doc.others = clean_access(o);
             }
             doc.before = false;
             Ok(())
@@ -536,7 +539,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     let here = s.stations.of(&headers).map(|st| st.id);
     let (mut l, others) = {
         let doc = s.stations.doc();
-        (doc.stations.clone(), doc.others.clone().unwrap_or_else(everything))
+        (doc.stations.clone(), doc.others.clone())
     };
     l.sort_by_key(|st| st.name.to_lowercase());
     let stations: Vec<Value> = l.iter().map(|st| s.stations.view(st)).collect();
@@ -643,25 +646,28 @@ mod tests {
         let d = dir();
         let s = Stations::load(&d);
         s.set_links(links());
-        // Rien de réglé : tout, de partout.
-        let t = s.told(None, "air");
+        // Rien de réglé : un ordinateur non déclaré n'ouvre rien, sauf pour un administrateur.
+        assert!(!s.allows(None, false, "air"));
+        let t = s.told(None, true, "air");
         assert_eq!((t.id.as_str(), t.inputs, t.outputs), ("open", None, None));
-        assert!(s.allows(None, "air") && !s.partial("air"));
+        assert!(s.allows(None, true, "air") && !s.partial("air"));
         let mk = |a: Value| s.declare(Declare { name: "P".into(), room: "Régie A".into(), access: acc(a) }, None).unwrap().0;
         // Une destination sur deux, un canal que rien ne relie, pas la source du recorder.
         let st = mk(json!({"air": ["i:probe/return"], "sound": ["d:son-b"]}));
-        let t = s.told(Some(&st), "air");
+        let t = s.told(Some(&st), false, "air");
         assert_eq!((t.room.as_str(), t.outputs, t.inputs), ("Régie A", Some(l(&["B", "C"])), Some(vec![])));
-        assert_eq!(s.told(Some(&st), "sound").outputs, Some(l(&["Régie B"])));
-        assert!(s.allows(Some(&st), "air") && !s.allows(Some(&st), "call") && s.partial("air") && !s.partial("call"));
+        assert_eq!(s.told(Some(&st), false, "sound").outputs, Some(l(&["Régie B"])));
+        assert!(s.allows(Some(&st), false, "air") && !s.allows(Some(&st), false, "call") && s.partial("air") && !s.partial("call"));
+        // Un administrateur y est limité comme les autres.
+        assert!(!s.allows(Some(&st), true, "call") && s.told(Some(&st), true, "air").inputs == Some(vec![]));
         // Tout : les plugins et les flux à venir aussi.
         let st = mk(json!({"*": ["*"]}));
-        assert!(s.allows(Some(&st), "new") && s.told(Some(&st), "new").outputs.is_none());
-        // Les autres ordinateurs : réglés, puis tout à nouveau.
+        assert!(s.allows(Some(&st), false, "new") && s.told(Some(&st), false, "new").outputs.is_none());
+        // Les autres ordinateurs : réglés, puis tout ; relu.
         s.save(Save { others: Some(acc(json!({"probe": ["*"]}))), ..Save::default() }).unwrap();
-        assert!(!s.allows(None, "air") && s.allows(None, "probe"));
+        assert!(!s.allows(None, false, "air") && s.allows(None, false, "probe"));
         s.save(Save { others: Some(everything()), ..Save::default() }).unwrap();
-        assert!(s.allows(None, "air") && s.doc().others.is_none());
+        assert!(Stations::load(&d).allows(None, false, "air"));
         // Seuls les plugins dont les liens changent sont rendus.
         let mut n = links();
         n.get_mut("sound").unwrap().pop();
@@ -683,7 +689,7 @@ mod tests {
         let s = Stations::load(&d);
         s.set_links(links());
         // Pas encore reprises : rien n'est fermé.
-        assert!(s.waiting() && s.allows(None, "air") && s.told(None, "air").outputs.is_none());
+        assert!(s.waiting() && s.allows(None, false, "air") && s.told(None, false, "air").outputs.is_none());
         let docs = HashMap::from([
             ("air".to_string(), vec![("Régie A".to_string(), l(&["A", "R"])), ("Régie B".into(), l(&["aux"])), ("Régie C".into(), vec![])]),
             ("sound".into(), vec![("Régie A".into(), vec![]), ("Régie B".into(), vec![])]),
@@ -697,8 +703,7 @@ mod tests {
         assert_eq!(of(0), ("Régie A", acc(json!({"air": ["d:pgm", "s:2110in/cam"], "sound": ["d:son-a"], "call": ["*"]}))));
         assert_eq!(of(1), ("Régie B", acc(json!({"air": ["d:aux"], "call": ["*"]}))));
         assert_eq!(of(2), ("", Access::new()));
-        // Un ordinateur non déclaré n'avait que la régie sans poste, sans canal.
-        assert_eq!(doc.others, Some(acc(json!({"air": [], "sound": [], "call": ["*"]}))));
+        assert!(doc.others.is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -107,6 +107,7 @@ async fn env() -> (Env, u16) {
     let dir = std::env::temp_dir().join(format!("strata-relay-{}", strata_core::new_id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), r#"{"name":"Régie A","dnsName":"strata.test","scheme":"http"}"#).unwrap();
+    std::fs::write(dir.join("stations.json"), r#"{"undeclared":{"*":["*"]}}"#).unwrap();
     let app_port = fake_app().await;
     install(&dir, "demo", "Démo", app_port, "\n[relay]\npublic = [\"/output/\"]\n");
     let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
@@ -143,20 +144,20 @@ async fn a_station_opens_its_apps_only() {
     let (e, _) = env().await;
     let (demo, cookie) = ("demo.strata.test", e.cookie());
     let heads = |body: &str| serde_json::from_str::<Value>(body).unwrap()["headers"].clone();
-    // Rien de réglé : tout est ouvert, et un en-tête du navigateur ne compte pas.
+    // Un ordinateur non déclaré à qui tout est ouvert ; un en-tête du navigateur ne compte pas.
     let (st, _, body) = e.get(demo, "/echo", &[("cookie", &cookie), ("x-strata-station-outputs", "x")]).await;
     let h = heads(&body);
     assert_eq!((st, &h["x-strata-station"], &h["x-strata-station-outputs"]), (StatusCode::OK, &json!("open"), &json!("*")));
-    // Les autres ordinateurs n'ont pas Démo ; ce poste, si, avec un seul flux.
+    // Par défaut (`others` ne se lit plus), un ordinateur non déclaré n'ouvre rien ; ce poste, si, avec un seul flux.
     let doc = json!({
-        "rooms": ["Régie A"], "others": {},
+        "rooms": ["Régie A"], "others": {"*": ["*"]},
         "stations": [{"id": "1", "name": "Poste 1", "hash": HASH, "room": "Régie A", "access": {"demo": ["d:x"]}, "createdAt": 1}],
     });
     std::fs::write(e.dir.join("stations.json"), doc.to_string()).unwrap();
     let (e, cookie) = again(e).await;
     let (st, _, body) = e.get(demo, "/echo", &[("cookie", &cookie), PAGE]).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
-    assert!(body.contains("Ce poste n’a pas accès à cette appli."), "{body}");
+    assert!(body.contains("Cet ordinateur n’est pas un poste déclaré."), "{body}");
     let here = format!("{cookie}; strata_station=secret");
     let (st, _, body) = e.get(demo, "/echo", &[("cookie", &here)]).await;
     let h = heads(&body);
