@@ -250,8 +250,8 @@ export function LinksView({ v, cur, pick }: { v: V; cur: StationDoc; pick: (id: 
         return (
           <div key={id} style={{ gridRow: i + 1 }} className={cls('rt-row', side === 'inputs' ? 'pi' : 'po', !on && 'pt-off')}>
             {side === 'inputs' ? port : name}
-            {side === 'inputs' ? name : lamps}
-            {side === 'inputs' ? lamps : port}
+            {lamps}
+            {side === 'inputs' ? name : port}
           </div>
         );
       });
