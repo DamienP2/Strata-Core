@@ -1539,12 +1539,14 @@ sans canal. Un canal qui a une sortie ou annonce son `flow` est aussi une source
 ```
 GET <port><live>
 → {"channels": [{"id": "a", "tally": "pgm", "title": "Reportage", "next": "Plateau",
-                 "leftMs": 12400, "totalMs": 90000, "endMs": 512000, "running": true}]}
+                 "leftMs": 12400, "totalMs": 90000, "endMs": 512000, "running": true,
+                 "after": [{"name": "Plateau", "inMs": 12400, "ms": 180000}]}]}
 ```
 
 `id` : celui du canal ; `tally` : `pgm` (à l'antenne), `pvw` (prêt) ou `""` ; le reste est facultatif :
 le sujet, le suivant, ce qui reste du sujet, sa durée, ce qui reste jusqu'à la fin du conducteur,
-et si le temps avance. Le Core joint cette adresse aux sources de l'appli dans `/api/sources`
+si le temps avance, et les huit suivants (`inMs` : dans combien de temps, `ms` : sa durée ; `null` :
+inconnu). Le Core joint cette adresse aux sources de l'appli dans `/api/sources`
 (`"live": {"url", "channel"}`) ; Multiview y lit son tally et ses comptes à rebours.
 
 **Qui prend une sortie** se choisit seulement dans **Flux › Routage** : le canal est un port sur le
