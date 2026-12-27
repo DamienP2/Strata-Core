@@ -3,7 +3,7 @@
 // chaque changement attend l'« Enregistrer » du Core (le réglage `studios`), sauf dans Flux, qui est le
 // Routage.
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
-import { ArrowLeft, ArrowRight, Bookmark, Check, Copy, Ellipsis, Grid2x2, Mic, Minus, Monitor, Move3d, Plus, RotateCcw, Square, Tablet, Trash2, Users, Video, Zap } from 'lucide-react';
+import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, Grid2x2, Mic, Minus, Monitor, Move3d, Plus, Radio, RotateCcw, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
 import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, t, tn, toast } from '@strata/ui';
 import { copyText } from '../../copy';
 import { usePending } from '../../changes/store';
@@ -375,8 +375,8 @@ function Deck({ s, step }: { s: StudioDoc; step: Step }) {
   const pad = (l: Key[], n: number) => [...l, ...Array<Key>(Math.max(0, n - l.length)).fill(null)].slice(0, n);
   const keys: Key[] =
     step === 'test'
-      ? [[Zap, t('Show')], [Users, t('Guests')], [Check, 'Test', 'on'], [Video, t('Shoot')], null, ...pad(cams.map((c, i): Key => [Mic, c.name, i === 0 ? 'ok' : i === 1 ? 'now' : '']), 5), [ArrowLeft, t('Back')], null, null, null, [ArrowRight, t('Next'), 'main']]
-      : [...pad(cams.map((c, i): Key => [Video, c.name, i === 0 ? 'now' : '']), 4), [Zap, t('Auto'), 'on'], null, null, null, null, null, [RotateCcw, t('Do it again')], [Bookmark, t('Good moment')], null, null, [Square, t('Finish'), 'rec']];
+      ? [[Clapperboard, t('Show')], ...pad(cams.map((c, i): Key => [Mic, c.name, i === 0 ? 'ok' : i === 1 ? 'now' : '']), 9), null, null, [Zap, t('Take now')], [Radio, t('Go live')], [Circle, t('Begin'), 'rec']]
+      : [[Clock, '44:50'], ...pad(cams.map((c, i): Key => [Video, c.name, i === 0 ? 'now' : '']), 9), null, [Zap, t('Auto'), 'on'], [Bookmark, t('Good moment')], [RotateCcw, t('Do it again')], [Square, t('Finish'), 'rec']];
   return (
     <div className="sd-deck" aria-hidden="true">
       <div>
@@ -428,19 +428,19 @@ function Return({ s, step, pic }: { s: StudioDoc; step: Step; pic?: string | nul
       <Pic src={pic} />
       {step === 'test' ? (
         <div className="sd-say">
-          <small>{t('Test {n} of {total}', { n: 1, total: Math.max(1, s.cameras.length) })}</small>
-          <b>{t('{name}, say a few words', { name: s.cameras[0]?.name ?? '' })}</b>
-          <span className="sd-vu">
-            <i style={{ width: '38%' }} />
-          </span>
+          <small>{s.cameras[0]?.name ?? ''}</small>
+          <b>{t('Say your name and your role')}</b>
         </div>
       ) : (
         <>
           <span className="sd-rec">
             <i />
-            00:10
+            {t('Shoot')}
           </span>
-          <span className="sd-left">{t('{n} min left', { n: 44 })}</span>
+          <span className="sd-left">
+            <b>00:10</b>
+            <b>44:50</b>
+          </span>
         </>
       )}
     </div>

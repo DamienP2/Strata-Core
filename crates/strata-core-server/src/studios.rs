@@ -24,7 +24,7 @@ use std::{
 
 use axum::{
     extract::{ConnectInfo, State},
-    http::HeaderMap,
+    http::{header, HeaderMap},
     routing::get,
     Json, Router,
 };
@@ -289,11 +289,20 @@ async fn list(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr
 }
 
 /// Ce qui est branché, dit par le plugin (vide : il ne répond pas).
-async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiResult<Json<Value>> {
+async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap) -> ApiResult<Json<Value>> {
     require(me.admin)?;
+    let at = headers.get(header::HOST).and_then(|h| h.to_str().ok()).map(str::to_string);
     blocking(move || {
-        let v = app_of(&s).filter(|(a, _)| a.active).and_then(|(a, p)| ask(&a, &p, None));
-        Json(v.filter(Value::is_object).unwrap_or_else(|| json!({ "studios": {} })))
+        let Some((a, p)) = app_of(&s).filter(|(a, _)| a.active) else { return Json(json!({ "studios": {} })) };
+        let mut v = ask(&a, &p, None).filter(Value::is_object).unwrap_or_else(|| json!({ "studios": {} }));
+        // Le plugin ne connaît que le chemin de son écran de retour.
+        let base = s.config.load().app_url_at(&a.manifest.id, a.manifest.port, at.as_deref());
+        for x in v["studios"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
+            if let Some(u) = x["screen"]["url"].as_str().and_then(|u| u.strip_prefix('/')) {
+                x["screen"]["url"] = json!(format!("{}/{u}", base.trim_end_matches('/')));
+            }
+        }
+        Json(v)
     })
     .await
 }
