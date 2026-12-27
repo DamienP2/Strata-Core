@@ -32,6 +32,8 @@ export interface AuthState {
   version: string;
   /** Le nom du bouton de connexion par l'annuaire (« Okta »), ou rien. */
   sso: string | null;
+  /** Personne n'est connecté : la page sans connexion de l'appli qui sert d'accueil (Dashboard). */
+  home?: string | null;
   /** Qui peut encore utiliser un compte local. */
   localAccounts: 'none' | 'adminOnly' | 'all';
   /** Membre d'un cockpit : la connexion passe par le maître. */

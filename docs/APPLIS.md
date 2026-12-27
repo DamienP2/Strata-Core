@@ -22,6 +22,7 @@ version = "0.3.0"
 icon = "scissors"       # une icône lucide ; le Core montre à sa place le logo du plugin (web/src/logos)
 port = 8101             # son port interne, unique sur le serveur, 1024 ou plus
 access = "/strata/access"  # facultatif : où elle dit si quelqu'un y a accès (voir plus bas)
+home = "/strata/home"      # facultatif : elle sert d'accueil au serveur (voir plus bas ; Dashboard)
 
 [requires]
 core = ">=0.3, <1"      # les versions du Core acceptées (semver)
@@ -1643,6 +1644,31 @@ celles qu'elle alimente et celles à qui le Core donne le flux du canal, avec l'
 NDI l'envoie en alpha (UYVA) ; une sortie SDI l'envoie sur le connecteur suivant (fill + key pour
 un keyer externe), les deux sorties envoyant toujours la même image. Ignorée sinon : un flux ST 2110
 (`alpha: false`) n'envoie que l'image, sans key.
+
+### L'accueil du serveur : `home`
+
+`home = "/strata/home"` (en haut de la fiche, avant les tables) : l'appli remplace la page du Core
+(Dashboard). Tant qu'elle est activée et répond, `/` du Core y mène, pour qui y a accès ; `/?cockpit`
+garde la page du Core. Sans session, le Core appelle ce chemin (sans identité, une seconde au plus) :
+
+- `{"public": "/p/"}` : il mène à cette page. Elle doit être dans `[relay] public` ;
+- `{}` : il montre sa page de connexion.
+
+Pour la remplir, depuis la machine seulement :
+
+```
+GET $STRATA_CORE_URL/api/people/<id>/cockpit?host=<hôte par lequel la personne voit le Core>
+```
+
+rend ce que montre la page du Core à cette personne : `apps` (`id`, `name`, `icon` en `data:` quand elle
+a un logo), `servers`, `instances` (`app`, `server`, `url`, `up`). Et
+
+```
+GET $STRATA_CORE_URL/api/health/brief
+```
+
+rend l'état de la machine : `{"cpu": 12, "mem": 41.5, "disk": 73.1, "problems": 0}` (en %, `null` :
+inconnu ; `disk` : le volume des données).
 
 ### Ses réglages propres : `settings`
 

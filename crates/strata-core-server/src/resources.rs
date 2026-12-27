@@ -4,11 +4,17 @@
 //! prend des GPU, par un autre (nvidia-smi met une seconde à mesurer).
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    net::SocketAddr,
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
-use axum::{extract::State, routing::get, Json, Router};
+use axum::{
+    extract::{ConnectInfo, State},
+    http::HeaderMap,
+    routing::get,
+    Json, Router,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sysinfo::{Disks, Networks, Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -646,8 +652,23 @@ async fn gauges(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> ApiRes
     Ok(Json(v))
 }
 
+/// L'état de la machine en trois chiffres (%), pour les applis du serveur (depuis la machine) :
+/// processeurs, mémoire, disque des données ; et le nombre de problèmes en cours.
+async fn brief(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    require(crate::guard::this_machine(peer, &headers))?;
+    let now = s.resources.now();
+    let part = |used: u64, total: u64| (total > 0).then(|| (used as f64 * 1000.0 / total as f64).round() / 10.0);
+    let disk = now.as_ref().and_then(|n| n.disks.iter().find(|d| d.data)).and_then(|d| part(d.total.saturating_sub(d.free), d.total));
+    Ok(Json(json!({
+        "cpu": now.as_ref().map(|n| n.cpu),
+        "mem": now.as_ref().and_then(|n| part(n.mem_used, n.mem_total)),
+        "disk": disk,
+        "problems": crate::alerts::current(&s).len(),
+    })))
+}
+
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/health/resources", get(resources)).route("/api/health/gauges", get(gauges))
+    Router::new().route("/api/health/brief", get(brief)).route("/api/health/resources", get(resources)).route("/api/health/gauges", get(gauges))
 }
 
 #[cfg(test)]

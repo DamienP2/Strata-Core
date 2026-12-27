@@ -651,8 +651,10 @@ pub fn signed_in(s: &Shared, user: &User, headers: &HeaderMap) -> Response {
     res
 }
 
-async fn state(State(s): State<Shared>, MaybeUser(user): MaybeUser) -> Json<serde_json::Value> {
+async fn state(State(s): State<Shared>, MaybeUser(user): MaybeUser, headers: HeaderMap) -> Json<serde_json::Value> {
     let cfg = s.config.load();
+    // Personne n'est connecté : la page sans connexion de l'accueil (Dashboard), s'il y en a une.
+    let home = if user.is_none() && !s.auth.needs_setup() { crate::apps::public_home(&s, host(&headers)).await } else { None };
     Json(json!({
         "needsSetup": s.auth.needs_setup(),
         "user": user.as_ref().map(|u| u.public(&s.groups)),
@@ -660,6 +662,7 @@ async fn state(State(s): State<Shared>, MaybeUser(user): MaybeUser) -> Json<serd
         "timezone": cfg.timezone,
         "version": strata_core::VERSION,
         "sso": cfg.sso.active().then(|| cfg.sso.button_name()),
+        "home": home,
         "localAccounts": cfg.sso.local_accounts_now(),
         // Membre d'un cockpit : la connexion passe par le maître (s'il répond).
         "cluster": s.cluster.master().map(|m| json!({"masterName": m.name, "masterUrl": m.url, "masterUp": s.cluster.master_up()})),

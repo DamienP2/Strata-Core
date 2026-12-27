@@ -4,7 +4,7 @@
 //! `<données>/apps.json` dit lesquelles sont actives. Le cockpit montre les applis actives,
 //! compatibles avec ce Core, une tuile par appli.
 use axum::{
-    extract::{Path as UrlPath, State},
+    extract::{ConnectInfo, Path as UrlPath, Query, State},
     http::{HeaderMap, StatusCode},
     routing::{get, patch, post},
     Json, Router,
@@ -13,6 +13,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -21,7 +22,7 @@ use strata_core::manifest::AppManifest;
 
 use crate::{
     api::{bad, blocking, require, ApiResult},
-    auth::{host, CurrentUser},
+    auth::{host, CurrentUser, User},
     config::{hostname, ServerConfig},
     state::Shared,
     supervisor::{answers, Launch, RunState},
@@ -252,6 +253,7 @@ pub async fn reconcile(s: &Shared) {
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/cockpit", get(cockpit))
+        .route("/api/people/{id}/cockpit", get(cockpit_for))
         .route("/api/apps", get(list))
         .route("/api/apps/{id}", patch(update))
         .route("/api/apps/{id}/restart", post(restart))
@@ -396,19 +398,101 @@ async fn log(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id):
 /// Les droits sont gérés dans chaque appli : le Core leur demande « cette personne a-t-elle accès ? »
 /// (leur point `access`), ici et sur les membres ; une appli qui ne sait pas le dire est montrée.
 async fn cockpit(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap) -> Json<Value> {
+    Json(cockpit_of(&s, &me, host(&headers)).await)
+}
+
+#[derive(Deserialize)]
+struct SeenAt {
+    #[serde(default)]
+    host: String,
+}
+
+/// Le cockpit d'une personne, pour l'appli qui sert d'accueil (depuis la machine seulement) ; `host` :
+/// l'adresse par laquelle elle voit le Core (les applis sont données à la même).
+async fn cockpit_for(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<SeenAt>,
+) -> ApiResult<Json<Value>> {
+    if !crate::guard::this_machine(peer, &headers) {
+        return Err((StatusCode::FORBIDDEN, "only the apps of this server".into()));
+    }
+    let user = s.auth.users().into_iter().find(|u| u.id == id && !u.disabled).ok_or_else(|| not_found("no such user".into()))?;
+    let mut said = cockpit_of(&s, &user, (!q.host.is_empty()).then_some(q.host.as_str())).await;
+    // Les logos que la page du Core dessine elle-même : l'appli ne les a pas.
+    for a in said["apps"].as_array_mut().into_iter().flatten() {
+        if let Some(l) = a["icon"].as_str().and_then(logo) {
+            a["icon"] = json!(l);
+        }
+    }
+    Ok(Json(said))
+}
+
+/// Le logo du Core pour un nom d'icône (les mêmes que `web/src/icons.ts`), en adresse `data:`.
+fn logo(icon: &str) -> Option<String> {
+    macro_rules! svg {
+        ($f:literal) => {
+            include_bytes!(concat!("../../../web/src/logos/", $f, ".svg"))
+        };
+    }
+    let svg: &[u8] = match icon {
+        "scissors" => svg!("livecut"),
+        "layers" => svg!("graphics"),
+        "layout-grid" => svg!("multiview"),
+        "network" => svg!("network"),
+        "film" => svg!("media"),
+        "phone" => svg!("call"),
+        "newspaper" => svg!("newsroom"),
+        "activity" => svg!("probe"),
+        "radio" => svg!("restream"),
+        "recplay" => svg!("recplay"),
+        "audio-lines" => svg!("sound"),
+        "headset" => svg!("intercom"),
+        _ => return None,
+    };
+    use base64::Engine;
+    Some(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)))
+}
+
+/// La page sans connexion de l'appli qui sert d'accueil, pour qui arrive par `host` : son adresse, si
+/// elle en montre une.
+pub async fn public_home(s: &Shared, host: Option<&str>) -> Option<String> {
+    let app = s.apps.list().into_iter().find(|a| a.active && a.compatible && a.manifest.home.is_some())?;
+    let (port, path) = (app.manifest.port, app.manifest.home.clone()?);
+    let said = blocking(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(1000))).build().into();
+        let mut r = agent.get(&format!("http://127.0.0.1:{port}{path}")).call().ok()?;
+        serde_json::from_str::<Value>(&r.body_mut().read_to_string().ok()?).ok()
+    })
+    .await
+    .ok()??;
+    let page = said["public"].as_str().filter(|p| app.manifest.relay.is_public(p))?;
+    let url = s.config.load().app_url_at(&app.manifest.id, port, host);
+    Some(format!("{}{page}", url.trim_end_matches('/')))
+}
+
+async fn cockpit_of(s: &Shared, me: &User, host: Option<&str>) -> Value {
     let cfg = s.config.load();
     let me_id = s.cluster.id.clone();
-    let who = crate::access::Who::of(&s, &me);
+    let who = crate::access::Who::of(s, me);
     let local: Vec<Installed> = s.apps.list().into_iter().filter(|a| a.active && a.compatible).collect();
-    let (local, permitted) = tokio::join!(crate::access::filter(&s.data_dir, local, &who), crate::cluster::members_access(&s, &who));
+    let (local, permitted) = tokio::join!(crate::access::filter(&s.data_dir, local, &who), crate::cluster::members_access(s, &who));
     let mut apps: Vec<Value> = local.iter().map(|a| json!({"id": a.manifest.id, "name": a.manifest.name, "icon": a.manifest.icon})).collect();
     let mut instances = Vec::new();
+    // L'appli qui sert d'accueil, si elle répond.
+    let mut home = None;
     for a in &local {
         let up = answers(a.manifest.port).await;
-        instances.push(json!({"app": a.manifest.id, "server": me_id, "url": cfg.app_url_at(&a.manifest.id, a.manifest.port, host(&headers)), "up": up}));
+        let url = cfg.app_url_at(&a.manifest.id, a.manifest.port, host);
+        if up && a.manifest.home.is_some() && home.is_none() {
+            home = Some(url.clone());
+        }
+        instances.push(json!({"app": a.manifest.id, "server": me_id, "url": url, "up": up}));
     }
     let mut servers = vec![
-        json!({"id": me_id, "name": cfg.name, "host": hostname(), "up": true, "alerts": s.alerts.active().len(), "master": true, "url": cfg.core_url_at(host(&headers))}),
+        json!({"id": me_id, "name": cfg.name, "host": hostname(), "up": true, "alerts": s.alerts.active().len(), "master": true, "url": cfg.core_url_at(host)}),
     ];
     // Les membres : leurs applis, d'après leur dernier battement.
     for (m, beat) in s.cluster.live_members() {
@@ -425,12 +509,13 @@ async fn cockpit(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers:
             instances.push(json!({"app": a.id, "server": m.id, "url": a.url, "up": a.up}));
         }
     }
-    Json(json!({
+    json!({
         "admin": me.admin,
         "apps": apps,
         "servers": servers,
         "instances": instances,
-    }))
+        "home": home,
+    })
 }
 
 #[cfg(test)]

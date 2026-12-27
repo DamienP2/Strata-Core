@@ -51,6 +51,7 @@ async fn fake_app() -> u16 {
         .route("/echo", any(echo))
         .route("/output/echo", any(echo))
         .route("/output/pgm", get(|| async { ([("content-security-policy", "default-src 'none'")], "program output").into_response() }))
+        .route("/strata/home", get(|| async { Json(json!({"public": "/output/pgm"})) }))
         .route("/raw", get(raw));
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
@@ -63,7 +64,7 @@ fn install(dir: &std::path::Path, id: &str, name: &str, port: u16, extra: &str) 
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(
         d.join("strata-app.toml"),
-        format!("id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nport = {port}\nprep = [\"outputs\"]\n\n[requires]\ncore = \">=0.1\"\n{extra}"),
+        format!("id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nport = {port}\nicon = \"radio\"\nhome = \"/strata/home\"\nprep = [\"outputs\"]\n\n[requires]\ncore = \">=0.1\"\n{extra}"),
     )
     .unwrap();
 }
@@ -317,4 +318,31 @@ async fn unavailable_apps_and_cockpit() {
     assert_eq!(demo["up"], true);
     assert_eq!(demo["url"], format!("http://demo.strata.test:{}/", e.core));
     assert_eq!(inst.iter().find(|i| i["app"] == "off").unwrap()["up"], false);
+}
+
+/// Une appli qui sert d'accueil : sa page sans connexion, ou elle-même ; et ce qu'elle lit au Core.
+#[tokio::test]
+async fn the_home_of_the_server() {
+    let (e, _) = env().await;
+    let json = |t: &str| serde_json::from_str::<Value>(t).unwrap();
+    let demo = format!("http://demo.strata.test:{}", e.core);
+    // Sans session : la page publique qu'elle annonce.
+    let (_, _, t) = e.get("strata.test", "/api/auth/state", &[]).await;
+    assert_eq!(json(&t)["home"], format!("{demo}/output/pgm"), "{t}");
+    let cookie = e.cookie();
+    let (_, _, t) = e.get("strata.test", "/api/auth/state", &[("cookie", &cookie)]).await;
+    assert!(json(&t)["home"].is_null(), "{t}");
+    let (_, _, t) = e.get("strata.test", "/api/cockpit", &[("cookie", &cookie)]).await;
+    assert_eq!(json(&t)["home"].as_str().map(|h| h.trim_end_matches('/')), Some(demo.as_str()), "{t}");
+    // Depuis la machine : les applis d'une personne, avec leurs logos.
+    let ann = json(&e.get("strata.test", "/api/auth/state", &[("cookie", &cookie)]).await.2)["user"]["id"].as_str().unwrap().to_string();
+    let (code, _, t) = e.get("127.0.0.1", &format!("/api/people/{ann}/cockpit?host=strata.test:{}", e.core), &[]).await;
+    assert_eq!(code, StatusCode::OK, "{t}");
+    assert!(json(&t)["apps"][0]["icon"].as_str().unwrap().starts_with("data:image/svg+xml;base64,"), "{t}");
+    assert_eq!(e.get("127.0.0.1", "/api/people/nobody/cockpit", &[]).await.0, StatusCode::BAD_REQUEST);
+    assert!(json(&e.get("127.0.0.1", "/api/health/brief", &[]).await.2)["problems"].is_number());
+    // D'un navigateur : refusé, même avec une session.
+    for path in [format!("/api/people/{ann}/cockpit"), "/api/health/brief".to_string()] {
+        assert_eq!(e.get("strata.test", &path, &[("cookie", &cookie)]).await.0, StatusCode::FORBIDDEN, "{path}");
+    }
 }

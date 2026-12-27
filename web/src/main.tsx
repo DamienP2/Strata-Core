@@ -28,7 +28,12 @@ nameTab('cockpit');
 
 interface CockpitWire extends Omit<CockpitData, 'apps'> {
   apps: { id: string; name: string; icon: string }[];
+  /** L'appli qui sert d'accueil (Dashboard), quand elle répond : la page du Core y mène. */
+  home?: string | null;
 }
+
+/** `?cockpit` : le cockpit du Core lui-même, même quand une appli sert d'accueil. */
+const ownCockpit = new URLSearchParams(location.search).has('cockpit');
 
 /** Relit l'état de la connexion, et applique les choix de l'utilisateur (langue, thème, fuseau). */
 async function loadAuth() {
@@ -422,7 +427,7 @@ function DownOverlay() {
 
 /** Le cockpit, relu toutes les 15 s ; la page n'est redessinée que s'il a changé. */
 function useCockpit(signedIn: boolean) {
-  const [data, setData] = useState<CockpitData | null>(null);
+  const [data, setData] = useState<(CockpitData & { home?: string | null }) | null>(null);
   const last = useRef('');
   // Relu quand les accès ou les applis changent (aussitôt), et toutes les 15 s (leur état).
   const rev = useApp((s) => `${s.revs.access ?? 0}-${s.revs.apps ?? 0}-${s.revs.servers ?? 0}`);
@@ -514,7 +519,14 @@ function App() {
     else if (user && path === '/' && !back) location.replace(cluster.masterUrl);
   }, [cluster, viaMaster, user, path, back, auth?.needsSetup]);
 
+  // L'accueil du serveur est une appli (Dashboard) : la page du Core y mène, connecté ou non.
+  const home = ownCockpit || cluster || nextParam || path !== '/' ? null : user ? data?.home : auth?.home;
+  useEffect(() => {
+    if (home) location.replace(home);
+  }, [home]);
+
   if (!auth) return null;
+  if (home) return null;
   if (user && back && 'app' in back) return null;
   if (cluster && viaMaster && (!user || path === '/')) return null;
   if (!user)

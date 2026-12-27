@@ -147,6 +147,10 @@ pub struct AppManifest {
     /// et leurs valeurs ; `PUT` les valeurs changées. Le Core les affiche dans ses réglages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<String>,
+    /// Elle est l'accueil du serveur (`/strata/home`) : une fois active, la page du Core y mène.
+    /// `GET` → `{"public": "/p/"}`, sa page sans connexion (un chemin public), ou `{}` : aucune.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
     /// Les espaces où elle écrit : le Core crée leur dossier, en choisit la place et la limite.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub storage: Vec<StorageDecl>,
@@ -678,6 +682,9 @@ impl AppManifest {
         if self.settings.as_deref().is_some_and(|p| !valid_path(p)) {
             return Err("settings must be a path (/strata/settings)".into());
         }
+        if self.home.as_deref().is_some_and(|p| !valid_path(p)) {
+            return Err("home must be a path (/strata/home)".into());
+        }
         if let Some(m) = &self.mos {
             if !m.objects.is_empty() && !valid_path(&m.objects) {
                 return Err("[mos] objects must be a path (/strata/mos/objects)".into());
@@ -844,6 +851,8 @@ core = ">=0.1, <1"
         let t = m.tests.unwrap();
         assert_eq!((t.path.as_str(), t.units[0].id.as_str(), t.units[0].name.as_str()), ("/strata/test", "channel", "canal 1080p50"));
         assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"x\"\n"), "t").is_err());
+        assert_eq!(AppManifest::parse(&format!("home = \"/strata/home\"\n{LIVECUT}"), "t").unwrap().home.as_deref(), Some("/strata/home"));
+        assert!(AppManifest::parse(&format!("home = \"home\"\n{LIVECUT}"), "t").is_err());
         assert!(AppManifest::parse(&format!("{LIVECUT}[tests]\npath = \"/t\"\n[[tests.units]]\nid = \"A\"\nname = \"a\"\n"), "t").is_err());
     }
 
