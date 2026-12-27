@@ -77,7 +77,7 @@ function List({ v, cur, pick }: { v: V; cur?: StationDoc; pick: (id: string) => 
           <div key={room.id} className={cls('pt-sec', drag && drag.over === room.id && drag.s.room !== room.id && 'pt-over')} data-room={room.id}>
             <div className="pt-h">
               <span>{room.name}</span>
-              {room.id && <More onClick={(e) => v.roomMenu(e, room.id)} />}
+              {room.id && !v.studio(room.id) && <More onClick={(e) => v.roomMenu(e, room.id)} />}
             </div>
             {stations.map((s) => (
               <div

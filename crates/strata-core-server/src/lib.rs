@@ -62,6 +62,7 @@ pub mod storage;
 pub mod storagespeed;
 pub mod storehealth;
 pub mod streams;
+pub mod studios;
 pub mod supervisor;
 pub mod sysfiles;
 pub mod sysupdate;

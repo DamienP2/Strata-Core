@@ -47,6 +47,8 @@ export interface V {
   move: (st: string, room: string) => void;
   stationMenu: (e: MenuAt, id: string) => void;
   roomMenu: (e: MenuAt, id: string) => void;
+  /** Une régie qui est un studio : elle se règle dans la page Studios. */
+  studio: (id: string) => boolean;
 }
 type MenuAt = Parameters<typeof openContextMenu>[0];
 
@@ -180,6 +182,7 @@ export function StationsPage() {
     move: (id, room) => onStation(id, (s) => void (s.room = room)),
     stationMenu,
     roomMenu,
+    studio: (id) => !!state.studios?.includes(id),
   };
   const known = !!state.here;
   return (

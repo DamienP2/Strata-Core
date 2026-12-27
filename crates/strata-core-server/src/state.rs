@@ -20,6 +20,7 @@ pub struct AppState {
     pub apps: Apps,
     pub groups: Groups,
     pub stations: crate::stations::Stations,
+    pub studios: crate::studios::Studios,
     /// Les applis lancées par le Core.
     pub supervisor: Supervisor,
     /// Les installations et mises à jour d'applis.
@@ -110,6 +111,7 @@ impl AppState {
             apps: Apps::new(&data_dir),
             groups: Groups::load(&data_dir),
             stations: crate::stations::Stations::load(&data_dir),
+            studios: crate::studios::Studios::load(&data_dir),
             supervisor: Supervisor::default(),
             installer: Installer::new(&data_dir),
             relay: relay::client(),

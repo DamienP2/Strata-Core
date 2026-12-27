@@ -5,7 +5,7 @@
 // Un poste ne règle que l'antenne, canal par canal, relié ou non : tout se prépare de partout, selon les
 // droits de la personne, et un administrateur passe à l'antenne de partout. Seuls les plugins qui
 // touchent une antenne (`prep` de leur fiche) sont donc sur la page.
-import type { Graph } from '../routing/model';
+import type { Graph, PluginNode } from '../routing/model';
 
 /** Tous les plugins, tous les canaux. */
 export const ALL = '*';
@@ -17,6 +17,8 @@ type Side = 'inputs' | 'outputs';
 /** Ce que rend `GET /api/stations`. */
 export interface StationsState {
   rooms: string[];
+  /** Les régies qui sont des studios : leur nom se règle dans la page Studios. */
+  studios?: string[];
   stations: { id: string; name: string; room: string; access: Access; lastSeen: number | null }[];
   here: string | null;
 }
@@ -71,11 +73,19 @@ export interface StationsDoc {
   stations: StationDoc[];
 }
 
+/** Les ports d'un plugin, toutes ses cartes réunies : en blocs (des studios), chacun dit le sien. */
+function nodeOf(g: Graph, app: string): Pick<PluginNode, 'inputs' | 'outputs'> | null {
+  const l = g.nodes.filter((n): n is PluginNode => n.type === 'plugin' && n.plugin === app);
+  if (!l.length) return null;
+  const named = <P extends { name: string }>(p: P, n: PluginNode): P => (l.length > 1 ? { ...p, name: `${n.label} · ${p.name}` } : p);
+  return { inputs: l.flatMap((n) => n.inputs.filter((i) => !i.add || !n.block).map((i) => named(i, n))), outputs: l.flatMap((n) => n.outputs.map((o) => named(o, n))) };
+}
+
 /** Les flux de ce plugin : ses entrées reliées, puis ses canaux reliés, dans l'ordre de ses ports. */
 export function flowsOf(g: Graph, app: string, names: Record<string, string> = {}): Flow[] {
   const nodes = new Map(g.nodes.map((n) => [n.id, n]));
-  const node = nodes.get(`p:${app}`);
-  if (node?.type !== 'plugin') return [];
+  const node = nodeOf(g, app);
+  if (!node) return [];
   const far = (key: string): Pick<Flow, 'name' | 'kind' | 'plugin'> | null => {
     const n = nodes.get(key);
     if (n && n.type !== 'plugin') return { name: n.label, kind: n.kind };
@@ -108,8 +118,8 @@ export const allFlows = (g: Graph, apps: AppLite[]): Flows => {
 export type Ports = Record<string, Port[]>;
 export function allPorts(g: Graph, apps: AppLite[], flows: Flows): Ports {
   const of = (app: AppLite): Port[] => {
-    const n = g.nodes.find((x) => x.id === `p:${app.id}`);
-    if (n?.type !== 'plugin') return [];
+    const n = nodeOf(g, app.id);
+    if (!n) return [];
     const mk = (side: Side) => (p: { port: string; id: string; name: string }): Port => ({
       key: `${side === 'inputs' ? 'i' : 'o'}:${p.id}`,
       side,

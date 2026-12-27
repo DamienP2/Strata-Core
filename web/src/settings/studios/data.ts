@@ -1,0 +1,50 @@
+// Exploitation › Studios : lire et écrire (le réglage `studios`, changes/kinds.ts). La source d'une
+// caméra et la sortie de l'écran de retour sont des liens du Routage : faits juste après.
+import { t } from '@strata/ui';
+import { api } from '../../api';
+import type { Graph } from '../routing/model';
+import { bodyOf, docOf, linksOf, screenPort, wrong, type StudiosDoc, type StudiosState } from './model';
+
+export interface Snap {
+  state: StudiosState;
+  graph: Graph;
+}
+
+/** Le nom de ce que désigne un port ou un poste, pour le récapitulatif. */
+const names = new Map<string, string>();
+export const noteNames = (l: Iterable<readonly [string, string]>) => {
+  for (const [k, v] of l) names.set(k, v);
+};
+export const nameOf = (v: unknown) => (typeof v === 'string' && names.get(v)) || v;
+
+export function snapDoc(s: Snap): StudiosDoc {
+  noteNames(s.graph.nodes.flatMap((n) => (n.type === 'plugin' ? n.outputs.map((o) => [o.port, `${n.label} · ${o.name}`] as const) : [[n.id, n.label] as const])));
+  return docOf(s.state, s.graph);
+}
+
+export async function readStudios(): Promise<{ doc: StudiosDoc; ctx: Snap }> {
+  const [state, graph] = await Promise.all([api<StudiosState>('GET', '/api/studios'), api<Graph>('GET', '/api/flows/graph')]);
+  const ctx = { state, graph };
+  return { doc: snapDoc(ctx), ctx };
+}
+
+export const whyWrong = (d: StudiosDoc): string | null => {
+  const w = wrong(d);
+  return w && { number: t('A studio number goes from 1 to 999'), numbers: t('Each studio needs its own number'), name: t('A name is missing'), names: t('Each studio needs its own name') }[w];
+};
+
+export async function writeStudios(next: StudiosDoc, base: StudiosDoc, s: Snap) {
+  const why = whyWrong(next);
+  if (why) throw new Error(why);
+  const app = s.state.app ?? '';
+  await api('PUT', '/api/studios', { studios: bodyOf(next) });
+  const wanted = linksOf(next, base, app, () => '');
+  if (!wanted.length) return;
+  // Relu : un studio nouveau a maintenant son canal.
+  const graph = await api<Graph>('GET', '/api/flows/graph');
+  for (const l of linksOf(next, base, app, (id) => screenPort(graph, app, id))) {
+    // Une sortie du serveur pas encore là : rien à relier.
+    if (l.to.startsWith('d:') && !l.from && !base.studios.some((x) => x.output === l.to)) continue;
+    await api('POST', '/api/flows/link', { ...l, force: true });
+  }
+}

@@ -14,18 +14,19 @@ import { useModel } from './routing/useModel';
 import { useView } from './routing/useView';
 import type { AppInfo } from './Library';
 
-export function FlowsTab({ app }: { app: AppInfo }) {
+/** `block` : un seul de ses blocs (un studio). */
+export function FlowsTab({ app, block }: { app: Pick<AppInfo, 'id' | 'name'>; block?: string }) {
   const real = useModel();
-  const linkAll = useLinkAll(real, app.id);
+  const linkAll = useLinkAll(real, block === undefined ? app.id : `p:${app.id}/${block}`);
   const m = linkAll?.m ?? real;
   const phone = useNarrow(600);
   const [mode, setMode] = useRememberedTab<'links' | 'grid'>('plugin.flux', 'links', ['links', 'grid']);
   const [pick, setSide] = useState<'in' | 'out'>('in');
   const [col, setCol] = useState(1);
-  const b = useMemo(() => scopeTo(m, app.id), [m.ix, m.sources, m.plugins, m.dests, m.routes, m.readers, app.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const b = useMemo(() => scopeTo(m, app.id, block), [m.ix, m.sources, m.plugins, m.dests, m.routes, m.readers, app.id, block]); // eslint-disable-line react-hooks/exhaustive-deps
   const me = b.plugins[0];
-  const ins = me?.inputs.length ?? 0;
-  const outs = me?.outputs.length ?? 0;
+  const ins = b.plugins.reduce((n, p) => n + p.inputs.length, 0);
+  const outs = b.plugins.reduce((n, p) => n + p.outputs.length, 0);
   const side = !ins ? 'out' : !outs ? 'in' : pick;
   const { v: view, drag } = useView(m, b, phone, { srcType: 'all', dstType: 'all', setType: () => undefined, side: linkAll ? 'in' : side });
   const v = allView(view, linkAll);

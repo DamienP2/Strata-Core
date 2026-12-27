@@ -30,6 +30,8 @@ export interface AppInfo {
   run: RunInfo;
   /** Son dépôt GitHub (et s'il a une clé), ou rien : installée depuis une archive, ou à la main. */
   source: { repo: string; key: boolean } | null;
+  /** Elle fait tourner les studios (page Studios). */
+  studios?: boolean;
 }
 
 /** Le service de l'appli : lancé par le Core (`managed`) ou à part ; `answers` : son port répond. */

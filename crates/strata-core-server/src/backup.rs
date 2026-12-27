@@ -55,6 +55,7 @@ const SETTINGS: &[&str] = &[
 const SETTINGS_2: &[&str] = &[
     "app-config.json",
     "stations.json",
+    "studios.json",
     "features.json",
     "licenses",
     "ai.json",

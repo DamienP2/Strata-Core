@@ -319,6 +319,7 @@ pub async fn app_json(s: &Shared, a: &Installed, cfg: &ServerConfig, at: Option<
         "public": m.relay.public,
         "stations": m.stations,
         "prep": m.prep,
+        "studios": m.studios.is_some(),
         "run": run,
         // D'où elle vient (sans sa clé, jamais envoyée au navigateur).
         "source": s.installer.source(&m.id).map(|x| json!({"repo": x.repo, "key": !x.key.is_empty()})),

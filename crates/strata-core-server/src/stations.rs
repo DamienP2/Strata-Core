@@ -178,6 +178,8 @@ pub struct Stations {
     /// Les plugins dont les régies ont été lues depuis le démarrage.
     asked: Mutex<BTreeSet<String>>,
     links: Mutex<Arc<Links>>,
+    /// Les régies qui sont des studios : leur nom se règle dans la page Studios.
+    studios: Mutex<Vec<String>>,
 }
 
 fn now_ms() -> u64 {
@@ -304,7 +306,16 @@ impl Stations {
                 Doc { before: !stations.is_empty(), rooms: names, stations }
             }
         };
-        Stations { path, doc: Mutex::new(doc), rooms: Mutex::new(rooms), rooms_path, seen: Mutex::default(), asked: Mutex::default(), links: Mutex::default() }
+        Stations {
+            path,
+            doc: Mutex::new(doc),
+            rooms: Mutex::new(rooms),
+            rooms_path,
+            seen: Mutex::default(),
+            asked: Mutex::default(),
+            links: Mutex::default(),
+            studios: Mutex::default(),
+        }
     }
 
     fn doc(&self) -> std::sync::MutexGuard<'_, Doc> {
@@ -441,11 +452,55 @@ impl Stations {
         json!({"id": s.id, "name": s.name, "room": s.room, "access": s.access, "createdAt": s.created_at, "lastSeen": self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(&s.id)})
     }
 
-    /// Les régies : celles de la page, puis celles que seuls des plugins connaissent.
+    /// Les studios, qui sont aussi des régies.
+    pub fn set_studios(&self, names: Vec<String>) {
+        *self.studios.lock().unwrap_or_else(|e| e.into_inner()) = names;
+    }
+
+    fn studio_names(&self) -> Vec<String> {
+        self.studios.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Un studio renommé (`to` vide : supprimé) : ses postes le suivent.
+    pub fn rename_room(&self, from: &str, to: &str) -> Result<(), String> {
+        if !self.doc().stations.iter().any(|s| s.room == from) {
+            return Ok(());
+        }
+        self.update(|doc| {
+            doc.stations.iter_mut().filter(|s| s.room == from).for_each(|s| s.room = to.to_string());
+            Ok(())
+        })
+    }
+
+    /// Range un poste dans une régie (`None` : où il est), lui donne et lui retire l'antenne de ces
+    /// canaux d'un plugin. Un poste qui a déjà tout le garde.
+    pub fn give(&self, id: &str, room: Option<&str>, app: &str, on: &[String], off: &[String]) -> Result<(), String> {
+        let links = self.links();
+        self.update(|doc| {
+            let Some(s) = doc.stations.iter_mut().find(|s| s.id == id) else { return Ok(()) };
+            if let Some(r) = room {
+                s.room = r.to_string();
+            }
+            let mut air = match grant(&s.access, app) {
+                Some(Grant::Flows(l)) if whole(l) => return Ok(()),
+                Some(Grant::Channels { air }) if whole(air) => return Ok(()),
+                Some(Grant::Channels { air }) => air.clone(),
+                Some(Grant::Flows(l)) => links.get(app).map_or(Vec::new(), |p| granted(p, "o:", l).iter().map(|c| format!("o:{c}")).collect()),
+                None => Vec::new(),
+            };
+            air.retain(|c| !off.contains(c));
+            air.extend(on.iter().cloned());
+            s.access.insert(app.to_string(), Grant::Channels { air });
+            s.access = clean_access(std::mem::take(&mut s.access));
+            Ok(())
+        })
+    }
+
+    /// Les régies : les studios, celles de la page, puis celles que seuls des plugins connaissent.
     fn room_names(&self) -> Vec<String> {
-        let mine = self.doc().rooms.clone();
+        let mine = self.studio_names().into_iter().chain(self.doc().rooms.clone());
         let theirs = self.rooms.lock().unwrap_or_else(|e| e.into_inner());
-        clean_names(mine.into_iter().chain(theirs.values().flatten().cloned()).collect())
+        clean_names(mine.chain(theirs.values().flatten().cloned()).collect())
     }
 
     /// Déclare un poste (à la place de `old`, celui qu'était cet ordinateur).
@@ -475,8 +530,9 @@ impl Stations {
     /// Enregistre la page : les régies, les postes changés, les postes supprimés. Un poste supprimé
     /// entre-temps est laissé de côté.
     fn save(&self, b: Save) -> Result<(), String> {
+        let studios = self.studio_names();
         self.update(|doc| {
-            doc.rooms = clean_names(b.rooms);
+            doc.rooms = clean_names(b.rooms).into_iter().filter(|r| !studios.contains(r)).collect();
             doc.stations.retain(|s| !b.remove.contains(&s.id));
             for x in b.stations {
                 let Some(s) = doc.stations.iter_mut().find(|s| s.id == x.id) else { continue };
@@ -498,6 +554,7 @@ impl Stations {
 /// n'ont qu'une partie prévenus s'ils ont changé ; les régies d'avant reprises dès que les plugins qui
 /// en règlent ont répondu (au plus tard deux minutes après le démarrage).
 pub fn refresh(s: &Shared) {
+    s.stations.set_studios(crate::studios::rooms(s));
     for app in s.stations.set_links(crate::flows::graph::ports(s)) {
         if s.stations.partial(&app) {
             crate::appconf::notify(s, &app);
@@ -568,7 +625,7 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     let mut l = s.stations.doc().stations.clone();
     l.sort_by_key(|st| st.name.to_lowercase());
     let stations: Vec<Value> = l.iter().map(|st| s.stations.view(st)).collect();
-    Ok(Json(json!({"rooms": s.stations.room_names(), "stations": stations, "here": here})))
+    Ok(Json(json!({"rooms": s.stations.room_names(), "studios": s.stations.studio_names(), "stations": stations, "here": here})))
 }
 
 #[derive(Deserialize, Default)]
@@ -723,6 +780,29 @@ mod tests {
         // Relu comme écrit.
         let doc = serde_json::to_value(&Stations::load(&d).doc().stations[0].access).unwrap();
         assert_eq!(doc, json!({"air": {"air": ["o:B", "o:C"]}}));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_station_follows_its_studio() {
+        let d = dir();
+        let s = Stations::load(&d);
+        s.set_studios(l(&["Plateau"]));
+        let st = s.declare(Declare { name: "Tablette".into(), ..Declare::default() }, None).unwrap().0;
+        let out = |s: &Stations| s.told(s.get(&st.id).as_ref(), false, &app("studio", &["outputs"])).outputs;
+        s.give(&st.id, Some("Plateau"), "studio", &l(&["o:pgm", "o:clean"]), &[]).unwrap();
+        assert_eq!((s.get(&st.id).unwrap().room, out(&s)), ("Plateau".into(), Some(l(&["clean", "pgm"]))));
+        // La page Postes ne garde pas le nom d'un studio : renommé, il n'en reste rien.
+        s.save(Save { rooms: l(&["Plateau", "Régie A"]), ..Save::default() }).unwrap();
+        s.set_studios(l(&["Grand plateau"]));
+        s.rename_room("Plateau", "Grand plateau").unwrap();
+        assert_eq!((s.get(&st.id).unwrap().room, s.room_names()), ("Grand plateau".into(), l(&["Grand plateau", "Régie A"])));
+        s.give(&st.id, None, "studio", &[], &l(&["o:pgm", "o:clean"])).unwrap();
+        assert_eq!(out(&s), Some(vec![]));
+        // Un poste qui a tout le garde.
+        let all = s.declare(Declare { name: "Tout".into(), access: everything(), ..Declare::default() }, None).unwrap().0;
+        s.give(&all.id, None, "studio", &[], &l(&["o:pgm"])).unwrap();
+        assert_eq!(s.get(&all.id).unwrap().access, everything());
         let _ = std::fs::remove_dir_all(&d);
     }
 

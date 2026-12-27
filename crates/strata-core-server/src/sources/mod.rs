@@ -649,6 +649,7 @@ pub fn keep_active(app: &Shared) {
         crate::dests::refresh_flows(&a);
         // Les flux de chaque plugin, pour les accès des postes.
         crate::stations::refresh(&a);
+        crate::studios::adopt(&a);
         let all = sources(&a);
         for src in all.iter().filter(|x| x.enabled && discovered(&x.key)) {
             keep_receiving(&a, src);

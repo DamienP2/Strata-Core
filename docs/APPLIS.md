@@ -1510,6 +1510,48 @@ POST   /api/flows/link                 {"to": "i:<id>/+", "from": "s:<clé>"}
 Sans `multiple`, rien ne change : pas de port **+**, `POST` refusé (400), couper une entrée la
 garde, sans source.
 
+**Par blocs.** Une appli en plusieurs blocs (les studios, voir « Les studios : `[studios]` » ; Core
+≥ 0.5.225) a une carte par bloc dans le Routage : ses entrées et ses canaux disent le leur, `block`
+(inconnu ou absent : le premier). Le `+` d'une carte crée l'entrée dans son bloc : la création envoie
+`{"source": "…", "block": "<bloc>"}`.
+
+### Les studios : `[studios]`
+
+```toml
+[studios]                  # elle fait tourner les studios du Core (Core ≥ 0.5.225 ; Strata Studio)
+path = "/strata/studios"   # POST : la liste ; GET : ce qui est branché
+```
+
+Les studios se règlent dans le Core (Réglages › Exploitation › Studios) : le numéro, le nom, les
+caméras, ce qui commande le studio (tablette, écran tactile, Stream Deck) et l'écran de retour. La
+page n'est montrée qu'avec une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
+changement, et elle les relit à son démarrage et à chaque `/strata/changed` :
+
+```
+GET /api/studios                     (administrateur, ou l'appli elle-même : X-Strata-App)
+→ {"app": "studio", "studios": [{"id": "studio", "number": 1, "name": "Studio 1",
+     "cameras": [{"id": "c-…", "kind": "ptz" | "fixed", "name": "Claire", "address": "10.0.0.20"}],
+     "controls": [{"id": "d-…", "kind": "tablet" | "touch" | "deck", "name": "…", "station": "<poste>", "address": "10.0.0.30"}],
+     "screen": "web" | "output"}]}
+POST <port><path>   {"studios": […]}         → 2xx
+GET  <port><path>
+→ {"studios": {"<studio>": {
+     "cameras":  {"<caméra>": {"online": true, "detail": "Sony FR7", "error": "…"}},
+     "controls": {"<appareil>": {"online": true, "detail": "15 touches", "error": "…"}},
+     "screen":   {"online": true, "url": "http://…"}}}}
+```
+
+Ce que l'appli tient :
+
+- une entrée par caméra, toujours là, de même `id` que la caméra (son `block` : le studio). La source
+  se choisit dans la page Studios ou dans le Routage : c'est le même lien. La retirer vide l'entrée ;
+- ses canaux par studio (`block`). Le studio de départ s'appelle `studio` ; à sa première lecture, le
+  Core reprend les entrées vidéo déjà là comme caméras fixes, sans changer leur `id` ;
+- l'écran de retour : un canal `screen` (`<studio>.screen` ailleurs que dans le premier).
+
+Un studio est aussi une régie de la page Postes, au même nom : une tablette ou un écran tactile y est
+rangé avec son poste, qui passe à l'antenne sur les canaux du studio.
+
 ### Ses sorties : `[outputs]`
 
 ```toml

@@ -106,7 +106,7 @@ export function MatrixView({ v }: { v: V }) {
                   {room.id ? <Clapperboard size={13} /> : <Laptop size={13} />}
                   <span>{room.name}</span>
                   <b className="pt-grow" />
-                  {room.id && <More onClick={(e) => v.roomMenu(e, room.id)} />}
+                  {room.id && !v.studio(room.id) && <More onClick={(e) => v.roomMenu(e, room.id)} />}
                 </th>
                 <td colSpan={cols.length} />
               </tr>,

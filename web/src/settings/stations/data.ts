@@ -30,7 +30,7 @@ export async function readStations(): Promise<{ doc: StationsDoc; ctx: Snap }> {
 type Sets = { name: string; items?: string[] }[];
 
 /** Donne aux plugins les régies de la page (chacun garde ses choix). */
-async function pushRooms(next: StationsDoc) {
+async function pushRooms(next: StationsDoc, studios: string[]) {
   const mos = await api<{ settingsOf?: string[] }>('GET', '/api/mos');
   const docs = await Promise.all((mos.settingsOf ?? []).map(async (id) => ['', id, await api<SettingsDoc>('GET', `/api/apps/${id}/settings`).catch(() => null)] as const));
   const far = await api<{ servers: { server: { id: string }; docs?: Record<string, SettingsDoc> }[] }>('GET', '/api/cluster/rooms').catch(() => ({ servers: [] }));
@@ -40,7 +40,8 @@ async function pushRooms(next: StationsDoc) {
     const values: Record<string, unknown> = {};
     for (const f of fields) {
       const was = (Array.isArray(f.value) ? f.value : []) as Sets;
-      const v = setsAfter(was, next);
+      // Un studio n'est pas une régie de Sound ou de Newsroom, sauf s'il y est déjà.
+      const v = setsAfter(was, { ...next, rooms: next.rooms.filter((r) => !studios.includes(r.id) || was.some((x) => x.name === r.id)) });
       if (JSON.stringify(v) !== JSON.stringify(was.map((r) => ({ name: r.name, items: r.items ?? [] })))) values[f.key] = v;
     }
     if (!Object.keys(values).length) continue;
@@ -51,6 +52,6 @@ async function pushRooms(next: StationsDoc) {
 export async function writeStations(next: StationsDoc, base: StationsDoc, s: Snap) {
   const body = bodyOf(next, base, s.state, s.apps);
   if (!body) throw new Error(t('Each control room needs its own name'));
-  if (JSON.stringify(next.rooms) !== JSON.stringify(base.rooms)) await pushRooms(next);
+  if (JSON.stringify(next.rooms) !== JSON.stringify(base.rooms)) await pushRooms(next, s.state.studios ?? []);
   await api('PUT', '/api/stations', body);
 }

@@ -7,7 +7,7 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
 import { FlowMark } from '../FlowMark';
-import { APP_KIND, nodeOf, portRows, chainOf, DST_KINDS, cutsOf, fits, refusal, KIND_LABEL, kindsOf, linkClass, onlyOf, SRC_KINDS, type DestNode, type PluginNode, type Scope, type SourceNode, type St } from './model';
+import { APP_KIND, cardOf, nodeOf, portRows, chainOf, DST_KINDS, cutsOf, fits, refusal, KIND_LABEL, kindsOf, linkClass, onlyOf, SRC_KINDS, type DestNode, type PluginNode, type Scope, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
 export const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -67,8 +67,8 @@ export function whyNot(v: View, port: string): string {
   const [A, B] = [ix.get(v.armed ?? ''), ix.get(port)];
   if (!why || !A || !B) return '';
   const [s, d] = A.emits ? [A, B] : [B, A];
-  const from = s.plugin ? (v.m.plugins.find((p) => p.plugin === s.plugin)?.label ?? s.full) : s.name;
-  const to = d.plugin ? (v.m.plugins.find((p) => p.plugin === d.plugin)?.label ?? d.full) : d.name;
+  const from = s.plugin ? (v.m.plugins.find((p) => p.id === s.node)?.label ?? s.full) : s.name;
+  const to = d.plugin ? (v.m.plugins.find((p) => p.id === d.node)?.label ?? d.full) : d.name;
   switch (why) {
     case 'side':
       return A.emits ? t('Two sources cannot be linked') : t('Two destinations cannot be linked');
@@ -289,7 +289,7 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
   const node = p.id;
   const ins = p.inputs;
   const outs = p.outputs;
-  const closed = v.closed.has(`P:${p.plugin}`);
+  const closed = v.closed.has(`P:${cardOf(p.id)}`);
   const at = portRows(p);
   // Ce qu'il lit sans rien en envoyer : un port à part, après ses entrées.
   const readers = v.b.readers.filter((r) => r.to === node);
@@ -297,7 +297,7 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
     <div data-plug={node} className={cls('rt-pcard', first && 'first', dimmed(v, null, node) && 'rt-dim')}>
       <div
         className={cls('rt-plug-h', (v.focus === node || v.hov === node) && 'lit')}
-        ref={v.reg(`h:${p.plugin}`)}
+        ref={v.reg(`h:${cardOf(p.id)}`)}
         onMouseEnter={() => v.setHov(node)}
         onMouseLeave={() => v.setHov(null)}
       >
@@ -309,7 +309,7 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
         </div>
         <More onClick={(e) => nodeMenu(v, e, node, portsOf(p), p.label)} />
         {(ins.length > 0 || outs.length > 0 || readers.length > 0) && (
-          <button type="button" className={cls('rt-chev', closed && 'shut')} onClick={() => v.toggle(`P:${p.plugin}`)} aria-expanded={!closed} aria-label={p.label}>
+          <button type="button" className={cls('rt-chev', closed && 'shut')} onClick={() => v.toggle(`P:${cardOf(p.id)}`)} aria-expanded={!closed} aria-label={p.label}>
             {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
           </button>
         )}
@@ -332,7 +332,7 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
           ))}
           {readers.length > 0 && (
             <div style={{ gridRow: at.read + 1 }} className={cls('rt-row pi', v.armed && 'rt-dim')}>
-              <span ref={v.reg(`r:${p.plugin}`)} className={cls('rt-port rt-read on', readers.some((r) => r.state === 'fault') && 'l-bad')} data-tip={`← ${readers.map((r) => v.m.full(r.from)).join(', ')}`} />
+              <span ref={v.reg(`r:${cardOf(p.id)}`)} className={cls('rt-port rt-read on', readers.some((r) => r.state === 'fault') && 'l-bad')} data-tip={`← ${readers.map((r) => v.m.full(r.from)).join(', ')}`} />
               <div className="rt-txt">
                 <span className="rt-pname">{t('Probe')}</span>
               </div>

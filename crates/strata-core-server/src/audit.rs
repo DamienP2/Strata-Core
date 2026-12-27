@@ -391,6 +391,7 @@ const FILES: &[(&str, &[&str])] = &[
     ("/api/sso", &["config.json"]),
     ("/api/stations", &["stations.json"]),
     ("/api/station", &["stations.json"]),
+    ("/api/studios", &["studios.json", "stations.json"]),
     ("/api/cluster/rooms", &["stations.json"]),
     ("/api/cluster", &["cluster.json"]),
     ("/api/apps", &["apps.json", "app-config.json"]),

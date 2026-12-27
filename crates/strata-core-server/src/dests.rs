@@ -615,6 +615,9 @@ pub struct Channel {
     /// Ce qui va ensemble : en face des entrées du même groupe (`inputs::Input`).
     #[serde(skip_serializing)]
     pub group: String,
+    /// Son bloc dans le Routage (un studio, `studios::blocks_of`) ; vide : le premier.
+    #[serde(skip_serializing)]
+    pub block: String,
 }
 
 #[derive(Deserialize, Default)]

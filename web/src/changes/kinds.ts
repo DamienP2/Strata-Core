@@ -9,8 +9,10 @@ import { refreshSources } from '../settings/SourceIdentity';
 import { loadHw } from '../settings/hardware/store';
 import { readStations, writeStations, type Snap } from '../settings/stations/data';
 import type { StationsDoc } from '../settings/stations/model';
+import { nameOf as studioName, readStudios, writeStudios, type Snap as StudiosSnap } from '../settings/studios/data';
+import type { StudiosDoc } from '../settings/studios/model';
 import { readGroupRights, writeGroupRights, type GroupRights } from '../settings/groupRights';
-import type { Line } from './describe';
+import { linesOf, type Line } from './describe';
 import type { Edit } from '../edits';
 
 const sources = () => void refreshSources();
@@ -230,6 +232,18 @@ export const KINDS: Record<string, KindDef> = {
       return { doc: doc as unknown as Doc, ctx };
     },
     write: (_k, d, r) => writeStations(d as unknown as StationsDoc, r.doc as unknown as StationsDoc, r.ctx as Snap),
+  },
+  // Les studios (settings/studios) : leurs caméras, leurs appareils ; les liens du Routage ensuite.
+  studios: {
+    order: 63,
+    read: async () => {
+      const { doc, ctx } = await readStudios();
+      return { doc: doc as unknown as Doc, ctx };
+    },
+    write: (_k, d, r) => writeStudios(d as unknown as StudiosDoc, r.doc as unknown as StudiosDoc, r.ctx as StudiosSnap),
+    after: sources,
+    // Une source, une sortie, un poste : leur nom, pas leur clé.
+    lines: (edits, docs, tr) => linesOf(edits.map((e) => ({ ...e, base: studioName(e.base), value: studioName(e.value) })), docs, tr),
   },
   'updates.daily': {
     order: 70,

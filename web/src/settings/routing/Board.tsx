@@ -2,7 +2,7 @@
 // les liens dessinés entre leurs ports. La page défile d'un bloc : tout lien reste entier.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t, tc } from '@strata/ui';
-import { blocksOf, curve, linkClass, loopPath, type DestNode, type SourceNode } from './model';
+import { blocksOf, cardOf, curve, linkClass, loopPath, type DestNode, type SourceNode } from './model';
 import { cls, DstRow, PlugCard, shownPlugins, SrcRow, stLabel, whyNot, type View } from './columns';
 
 /** Un port qu'on glisse : d'où il part, où est la souris. */
@@ -88,7 +88,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
       if (own) return box(own);
       const read = p.startsWith('p:') && els.get(`r:${p.slice(2)}`);
       if (read) return box(read);
-      const plug = p.startsWith('p:') ? p.slice(2) : m.ix.get(p)?.plugin;
+      const plug = p.startsWith('p:') ? p.slice(2) : m.ix.get(p)?.plugin && m.ix.get(p)!.node.slice(2);
       const head = plug ? els.get(`h:${plug}`) : undefined;
       if (!head) return null;
       const r = box(head);
@@ -109,7 +109,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
       let d = curve(A.x, A.mid, Z.x, Z.mid);
       if (n >= 0) {
         // Entre la carte visée et celle du dessus, puis chaque lien à côté de l'autre.
-        const plug = l.to.startsWith('p:') ? l.to.slice(2) : m.ix.get(l.to)!.plugin!;
+        const plug = l.to.startsWith('p:') ? l.to.slice(2) : m.ix.get(l.to)!.node.slice(2);
         const card = box(els.get(`h:${plug}`)!);
         d = loopPath(A.x, A.mid, Z.x, Z.mid, card.top - 3 - gapY * (n + 1), card.left - 22 - gap * n, card.right + 28 + gap * n);
       }
@@ -226,7 +226,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
         </section>
         {B.lanes.map(({ plugin: p, srcs, dsts }, i) => {
           // En face des ports ; d'une carte repliée ou sans port, en face de son en-tête.
-          const flat = v.closed.has(`P:${p.plugin}`) || (p.inputs.length + p.outputs.length === 0 && !m.readers.some((r) => r.to === p.id));
+          const flat = v.closed.has(`P:${cardOf(p.id)}`) || (p.inputs.length + p.outputs.length === 0 && !m.readers.some((r) => r.to === p.id));
           const cell = cls('rt-lines', !flat && 'ports', i === 0 && 'first');
           const row = (n: number, k: number) => at(flat ? k : n);
           return [

@@ -11,7 +11,7 @@ import type { View } from './columns';
 import { APP_KIND, KIND_LABEL, kindsOf, linkPlan, planned, scopeTo, SRC_KINDS, unlinkedSources, type PluginNode } from './model';
 import type { Model } from './useModel';
 
-/** Le plugin visé et les sources choisies (null : toutes celles qui ont une place). */
+/** Le plugin visé (ou l'un de ses blocs : la carte `p:…`) et les sources choisies (null : toutes celles qui ont une place). */
 const useAll = create<{ plugin: string | null; pick: string[] | null; kind: string }>(() => ({ plugin: null, pick: null, kind: 'all' }));
 const stop = () => useAll.setState({ plugin: null, pick: null, kind: 'all' });
 const start = (plugin: string) => useAll.setState({ plugin, pick: null, kind: 'all' });
@@ -23,7 +23,7 @@ export function LinkAllButton({ plugin, targets }: { plugin?: string; targets?: 
     if (plugin) return start(plugin);
     const list = (targets ?? []).filter((p) => p.inputs.some((i) => !i.locked));
     if (!list.length) return toast(t('No free input'), 'info');
-    openContextMenu(e, list.map((p) => ({ label: p.label, icon: <PluginIcon icon={p.icon} />, onClick: () => start(p.plugin) })));
+    openContextMenu(e, list.map((p) => ({ label: p.label, icon: <PluginIcon icon={p.icon} />, onClick: () => start(p.id) })));
   };
   return (
     <button type="button" className="st-btn" disabled={on} onClick={open}>
@@ -48,10 +48,10 @@ export interface LinkAll {
 /** Les liens à faire, quand « Tout relier » est ouvert (sinon null). `only` : la page d'un plugin. */
 export function useLinkAll(m: Model, only?: string): LinkAll | null {
   const { plugin, pick, kind } = useAll();
-  const p = plugin && (!only || only === plugin) ? m.plugins.find((x) => x.plugin === plugin) : undefined;
+  const p = plugin ? m.plugins.find((x) => (x.id === plugin || x.plugin === plugin) && (!only || only === x.id || only === x.plugin)) : undefined;
   const x = useMemo(() => {
     if (!p) return null;
-    const list = unlinkedSources(m.ix, scopeTo(m, p.plugin));
+    const list = unlinkedSources(m.ix, scopeTo(m, p.plugin, p.block));
     const ids = kindsOf(list, SRC_KINDS).flatMap((k) => list.filter((s) => s.kind === k));
     const wanted = ids.filter((s) => (pick ? pick.includes(s.id) : kind === 'all' || s.kind === kind)).map((s) => s.id);
     const plan = linkPlan(m.ix, m.routes, p, wanted);

@@ -4,7 +4,7 @@
 // Annuaire) ; Système (Serveur, Réseau, Synchro, Cartes vidéo, Stockage, GPU, Profils d'encodage,
 // Fonctions, IA, Capacités, Mises à jour, Sauvegardes, Cluster). Chaque réglage n'a qu'une page ; les
 // anciennes adresses (les pages par type de flux, Gestion des flux…) y mènent (nav.ts).
-import { Archive, AudioWaveform, BellRing, BrainCircuit, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LogIn, LogOut, Mail, Newspaper, Clapperboard, FileCog, ToggleRight, UserRound, Users as UsersIcon, Waves, Waypoints } from 'lucide-react';
+import { Archive, AudioWaveform, BellRing, BrainCircuit, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LogIn, LogOut, Mail, Newspaper, MonitorPlay, Clapperboard, FileCog, ToggleRight, UserRound, Users as UsersIcon, Waves, Waypoints } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
@@ -52,6 +52,7 @@ import { api } from '../api';
 import { useRevs } from '../resource';
 import { useRepeat } from '../poll';
 import { recall, remember } from '../remember';
+import { StudiosPage } from './studios/Studios';
 import { usePendingAt } from '../changes/store';
 
 /** `path` : ce qui suit /reglages/ (« serveur », « entrees/sdi », « bibliotheque », « applis/livecut »…). */
@@ -59,6 +60,8 @@ export function Settings({ path }: { path: string }) {
   const { apps, core, jobs, reload, setActive, restart, dismiss } = useApps();
   // Le nombre de mises à jour qui attendent (dernière recherche).
   const [pending, setPending] = useState(0);
+  // La page Studios : seulement avec le plugin qui les fait tourner.
+  const studios = !!apps?.some((a) => a.studios);
   // Les alertes en cours.
   const [problems, setProblems] = useState(0);
   const pluginUpdates = usePluginUpdates();
@@ -148,6 +151,7 @@ export function Settings({ path }: { path: string }) {
         {page1(AudioWaveform, t('Test patterns'), lastList('gen'), list?.side === 'gen', { pending: P('generateur') })}
         {page1(Waypoints, t('Routing'), ROUTING, path === 'flux/routage')}
         {page1(Clapperboard, t('Stations'), '/reglages/postes', path === 'postes', { pending: P('postes') })}
+        {studios && page1(MonitorPlay, 'Studios', '/reglages/studios', path === 'studios', { pending: P('studios') })}
         {page1(Newspaper, 'MOS', '/reglages/mos', path === 'mos', { pending: P('mos') })}
       </div>
       <div>
@@ -223,6 +227,7 @@ export function Settings({ path }: { path: string }) {
   else if (profileTab) page = <ProfilesPage tab={profileTab} />;
   else if (path === 'profils' || path.startsWith('profils/')) redirect = `/reglages/profils/${PROFILE_SLUGS.find((x) => x === recall('profils', '')) ?? 'video'}`;
   else if (path === 'serveurs-stockage') page = <StorageServersPage />;
+  else if (path === 'studios') page = <StudiosPage />;
   else if (path === 'postes') page = <StationsPage />;
   else if (path === 'mises-a-jour') page = <Updates apps={apps} jobs={jobs} reloadApps={reload} onCount={setPending} />;
   else if (path === 'sauvegardes') page = <Backups />;
@@ -257,5 +262,5 @@ function Redirect({ to }: { to: string }) {
 /** Les pages qui ne sont pas celles d'un plugin (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
   if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties|generateur|reseau)(\/|$)/.test(path)) return true;
-  return ['postes', 'regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  return ['postes', 'studios', 'regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

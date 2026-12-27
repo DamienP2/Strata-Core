@@ -11,6 +11,7 @@ const JOURNAL_TABS: Record<string, string> = { direct: 'Live', actions: 'Actions
 const SETTINGS: Record<string, () => string[]> = {
   serveur: () => [t('Overview')],
   postes: () => [t('Stations')],
+  studios: () => ['Studios'],
   mos: () => ['MOS'],
   'serveurs-stockage': () => [t('Storage'), t('File servers')],
   bibliotheque: () => [t('Plugins'), t('Library')],

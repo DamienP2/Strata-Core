@@ -252,6 +252,10 @@ pub struct PluginInfo {
     pub channels: Option<Vec<(String, String, bool)>>,
     /// Le groupe d'un canal (par son id), s'il en a un.
     pub groups: HashMap<String, String>,
+    /// Ses blocs (id, nom), un par studio : une carte chacun. Vide : une seule carte.
+    pub blocks: Vec<(String, String)>,
+    /// Le bloc d'un canal (par son id).
+    pub in_block: HashMap<String, String>,
     /// Les types de destinations qu'il alimente lui-même (`[outputs]` : vide, tous) ; `audio` : du
     /// son seulement.
     pub kinds: Vec<String>,
@@ -371,13 +375,18 @@ pub fn build(w: &World) -> Value {
             .filter(|(pid, _)| *pid == p.id)
             .map(|(_, i)| {
                 let name = if i.name.trim().is_empty() { &i.id } else { &i.name };
-                json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked, "monitor": i.monitor, "group": i.group })
+                json!({ "port": format!("i:{}/{}", p.id, i.id), "id": i.id, "name": name, "kinds": i.kinds, "busy": i.busy, "locked": i.locked, "monitor": i.monitor, "group": i.group, "block": i.block })
             })
             .collect();
         // Entrées multiples : le port « + », toujours libre ; y relier une source crée une entrée.
         if p.multiple && p.service != crate::apps::Service::Inactive {
             let add = crate::inputs::ADD;
-            inputs.push(json!({ "port": format!("i:{}/{add}", p.id), "id": add, "name": add, "kinds": [], "busy": false, "locked": false, "add": true }));
+            let one = (String::new(), String::new());
+            for (block, _) in if p.blocks.is_empty() { std::slice::from_ref(&one) } else { &p.blocks[..] } {
+                inputs.push(
+                    json!({ "port": format!("i:{}/{add}{block}", p.id), "id": format!("{add}{block}"), "name": add, "kinds": [], "busy": false, "locked": false, "add": true, "block": block }),
+                );
+            }
         }
         let mut outputs: Vec<Value> = Vec::new();
         if let Some(ch) = &p.channels {
@@ -394,7 +403,7 @@ pub fn build(w: &World) -> Value {
             outputs.extend(ch.iter().map(|(id, name, many)| {
                 json!({
                     "port": format!("o:{}/ch:{id}", p.id), "kind": "channel", "id": id, "name": name, "many": many,
-                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &w.flows, &p.id, id), "group": p.groups.get(id).map_or("", String::as_str),
+                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &w.flows, &p.id, id), "group": p.groups.get(id).map_or("", String::as_str), "block": p.in_block.get(id).map_or("", String::as_str),
                 })
             }));
         }
@@ -409,10 +418,25 @@ pub fn build(w: &World) -> Value {
             continue;
         }
         shown.insert(p.id.as_str());
-        nodes.push(json!({
-            "id": format!("p:{}", p.id), "type": "plugin", "plugin": p.id, "label": p.name, "icon": p.icon,
-            "state": st, "cause": cause, "inputs": inputs, "outputs": outputs, "multiple": p.multiple,
-        }));
+        if p.blocks.is_empty() {
+            nodes.push(json!({
+                "id": format!("p:{}", p.id), "type": "plugin", "plugin": p.id, "label": p.name, "icon": p.icon,
+                "state": st, "cause": cause, "inputs": inputs, "outputs": outputs, "multiple": p.multiple,
+            }));
+            continue;
+        }
+        // Une carte par bloc ; ce qui n'en dit pas (ou un disparu) est au premier.
+        for (n, (block, label)) in p.blocks.iter().enumerate() {
+            let mine = |x: &&Value| {
+                let b = x["block"].as_str().unwrap_or("");
+                b == block || (n == 0 && !p.blocks.iter().any(|(id, _)| id == b))
+            };
+            nodes.push(json!({
+                "id": block_node(&p.id, block), "type": "plugin", "plugin": p.id, "block": block, "label": label, "icon": p.icon,
+                "state": st, "cause": cause, "inputs": inputs.iter().filter(mine).collect::<Vec<_>>(), "outputs": outputs.iter().filter(mine).collect::<Vec<_>>(),
+                "multiple": p.multiple,
+            }));
+        }
     }
     for d in &w.dests {
         let black = w.black.contains(&d.id);
@@ -472,9 +496,17 @@ pub fn build(w: &World) -> Value {
         }
         let to_st = plug_st.get(p.as_str()).copied().unwrap_or(St::Off);
         let state = if to_st == St::Off { St::Standby } else { link_state(to_st, src_st.get(&from).copied().unwrap_or(St::Active)) };
-        links.push(json!({ "from": from, "to": format!("p:{p}"), "kind": "reader", "state": state }));
+        // En blocs : sur le premier.
+        let first = w.plugins.iter().find(|x| x.id == *p).and_then(|x| x.blocks.first());
+        let to = first.map_or_else(|| format!("p:{p}"), |(b, _)| block_node(p, b));
+        links.push(json!({ "from": from, "to": to, "kind": "reader", "state": state }));
     }
     json!({ "nodes": nodes, "links": links })
+}
+
+/// La carte d'un bloc d'un plugin.
+fn block_node(plugin: &str, block: &str) -> String {
+    format!("p:{plugin}/{block}")
 }
 
 /// L'état d'un plugin dans le graphe : son service (`apps::service`), comme dans la Bibliothèque.
@@ -500,9 +532,11 @@ fn plugins_of(s: &AppState, services: &HashMap<String, crate::apps::Service>) ->
             let id = a.manifest.id.clone();
             let service = services.get(&id).copied().unwrap_or_default();
             let mut groups = HashMap::new();
+            let mut in_block = HashMap::new();
             let channels = a.manifest.outputs.as_ref().map(|_| match crate::dests::channels_of(s, &id, std::time::Duration::from_secs(10)) {
                 crate::dests::PluginChannels::Listed(l) => {
                     groups = l.iter().map(|c| (c.id.clone(), c.group.clone())).collect();
+                    in_block = l.iter().map(|c| (c.id.clone(), c.block.clone())).collect();
                     l.into_iter().map(|c| (c.id, c.name, c.many)).collect()
                 }
                 _ => Vec::new(),
@@ -510,7 +544,20 @@ fn plugins_of(s: &AppState, services: &HashMap<String, crate::apps::Service>) ->
             let (kinds, audio) = a.manifest.outputs.as_ref().map_or((Vec::new(), false), |o| (o.kinds.clone(), o.audio));
             let multiple = crate::inputs::multiple(a);
             let takes = a.manifest.inputs.is_some();
-            PluginInfo { id, name: a.manifest.name.clone(), icon: a.manifest.icon.clone(), service, channels, groups, kinds, audio, multiple, takes }
+            PluginInfo {
+                id,
+                name: a.manifest.name.clone(),
+                icon: a.manifest.icon.clone(),
+                service,
+                channels,
+                groups,
+                blocks: crate::studios::blocks_of(s, a),
+                in_block,
+                kinds,
+                audio,
+                multiple,
+                takes,
+            }
         })
         .collect()
 }
@@ -696,7 +743,7 @@ fn current_from(s: &AppState, who: &Who, to: &str) -> Result<String, (StatusCode
     }
     if let Some((p, i)) = to.strip_prefix("i:").and_then(|x| x.split_once('/')) {
         let multiple = plugins.iter().any(|x| x.id == p && x.multiple);
-        if multiple && i == crate::inputs::ADD {
+        if multiple && crate::inputs::add_to(i).is_some() {
             return Ok(String::new());
         }
         let taken = crate::inputs::taken(s, who);
@@ -838,9 +885,9 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
         }
         // Entrées multiples : relier au « + » (ou à une entrée retirée entre-temps) en crée une.
         let multiple = s.apps.get(p).is_some_and(|a| crate::inputs::multiple(&a));
-        let fresh = multiple && (i == crate::inputs::ADD || !crate::inputs::taken(s, who).iter().any(|(pid, x)| pid == p && x.id == i));
+        let fresh = multiple && (crate::inputs::add_to(i).is_some() || !crate::inputs::taken(s, who).iter().any(|(pid, x)| pid == p && x.id == i));
         if fresh && !key.is_empty() {
-            let (id, made) = crate::inputs::add_input(s, p, who, key)?;
+            let (id, made) = crate::inputs::add_input(s, p, who, key, &crate::inputs::block_for(i))?;
             to = format!("i:{p}/{id}");
             if !made {
                 // Déjà reliée : rien à annuler.
@@ -1086,6 +1133,42 @@ mod tests {
         assert_eq!(find(&g, "nodes", |n| n["id"] == "p:probe")["inputs"].as_array().unwrap().len(), 1);
         // Un plugin à entrées fixes n'en a pas.
         assert!(find(&g, "nodes", |n| n["id"] == "p:graphics")["inputs"].as_array().unwrap().iter().all(|i| i["add"].is_null()));
+    }
+
+    #[test]
+    fn a_plugin_in_blocks_has_a_card_for_each() {
+        let mut w = world();
+        let i =
+            |id: &str, block: &str| ("studio".to_string(), crate::inputs::Input { id: id.into(), name: id.into(), block: block.into(), ..Default::default() });
+        w.plugins.push(PluginInfo {
+            id: "studio".into(),
+            name: "Studio".into(),
+            service: crate::apps::Service::Running,
+            multiple: true,
+            takes: true,
+            channels: Some(vec![("pgm".into(), "Programme".into(), true), ("b.pgm".into(), "Programme".into(), true)]),
+            blocks: vec![("a".into(), "Plateau".into()), ("b".into(), "Podcast".into())],
+            in_block: HashMap::from([("b.pgm".to_string(), "b".to_string())]),
+            ..Default::default()
+        });
+        w.inputs.extend([i("1", "a"), i("2", "b"), i("3", "gone")]);
+        w.readers.insert("ndi-in/GFX".into(), vec!["studio".into()]);
+        let g = build(&w);
+        let ports = |id: &str, side: &str| -> Vec<String> {
+            find(&g, "nodes", |n| n["id"] == id)[side].as_array().unwrap().iter().map(|x| x["port"].as_str().unwrap().to_string()).collect()
+        };
+        // Ce qui ne dit pas de studio connu est au premier ; un « + » chacun.
+        assert_eq!(ports("p:studio/a", "inputs"), ["i:studio/1", "i:studio/3", "i:studio/+a"]);
+        assert_eq!(ports("p:studio/b", "inputs"), ["i:studio/2", "i:studio/+b"]);
+        assert_eq!(
+            (ports("p:studio/a", "outputs"), ports("p:studio/b", "outputs")),
+            (vec!["o:studio/ch:pgm".to_string()], vec!["o:studio/ch:b.pgm".to_string()])
+        );
+        let b = find(&g, "nodes", |n| n["id"] == "p:studio/b");
+        assert_eq!((b["plugin"].as_str(), b["block"].as_str(), b["label"].as_str()), (Some("studio"), Some("b"), Some("Podcast")));
+        assert!(!g["nodes"].as_array().unwrap().iter().any(|n| n["id"] == "p:studio"));
+        assert_eq!(find(&g, "links", |l| l["to"] == "p:studio/a")["kind"], "reader");
+        assert_eq!((crate::inputs::add_to("+b"), crate::inputs::add_to("2")), (Some("b"), None));
     }
 
     #[test]

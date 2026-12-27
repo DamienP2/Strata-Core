@@ -68,6 +68,9 @@ pub struct Input {
     /// face dans le Routage, séparés des autres.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub group: String,
+    /// Son bloc dans le Routage (un studio, `studios::blocks_of`) ; vide : le premier.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub block: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -77,12 +80,29 @@ struct Inputs {
 }
 
 /// Le port « + » d'un plugin à entrées multiples (`i:<plugin>/+`) : y relier une source lui crée
-/// une entrée. Jamais l'identifiant d'une entrée.
+/// une entrée ; `+<bloc>` : dans ce bloc. Jamais l'identifiant d'une entrée.
 pub const ADD: &str = "+";
+
+/// Le bloc d'un port « + » (vide : le plugin n'en a pas) ; `None` : une entrée.
+pub fn add_to(id: &str) -> Option<&str> {
+    id.strip_prefix(ADD)
+}
+
+/// Le bloc des entrées retirées : annuler les y remet.
+static GONE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn gone_block(id: &str) -> String {
+    GONE.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|x| x.0 == id).map(|x| x.1.clone()).unwrap_or_default()
+}
+
+/// Le bloc où créer l'entrée qu'on relie : celui du « + », celui de l'entrée retirée entre-temps.
+pub fn block_for(id: &str) -> String {
+    add_to(id).map_or_else(|| gone_block(id), str::to_string)
+}
 
 /// Un identifiant d'entrée : court, sans caractère de contrôle.
 fn valid_id(id: &str) -> bool {
-    !id.trim().is_empty() && id != ADD && id.len() <= 64 && !id.chars().any(char::is_control)
+    !id.trim().is_empty() && !id.starts_with(ADD) && id.len() <= 64 && !id.chars().any(char::is_control)
 }
 
 /// Un plugin qui prend autant d'entrées qu'on relie de sources (`[inputs] multiple = true`).
@@ -235,6 +255,11 @@ type Last = Option<(std::time::Instant, std::path::PathBuf, Vec<(String, Input)>
 /// La dernière lecture de `taken`, oubliée quand une entrée change (`set`).
 static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
 
+/// Les entrées ont changé : la prochaine lecture les redemande aux plugins.
+pub fn forget() {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Les entrées de tous les plugins qui en déclarent (`[inputs]`), tournent et répondent :
 /// (plugin, entrée). Pour Flux › Gestion des flux (qui s'en sert) : lues chez eux tous en même
 /// temps, au plus une fois toutes les 5 s (aussitôt après un changement fait ici).
@@ -375,11 +400,11 @@ fn many(s: &AppState, app: &str) -> Result<(Installed, String), (StatusCode, Str
 /// Relie la source `source` à un plugin à entrées multiples : il lui crée une entrée (`POST`), rendue
 /// avec `true` (déjà reliée : son entrée et `false`, rien de créé). La source est réveillée (règle
 /// d'activation).
-pub(crate) fn add_input(s: &crate::state::Shared, app: &str, who: &Who, source: &str) -> Result<(String, bool), (StatusCode, String)> {
+pub(crate) fn add_input(s: &crate::state::Shared, app: &str, who: &Who, source: &str, block: &str) -> Result<(String, bool), (StatusCode, String)> {
     let (a, path) = many(s, app)?;
     let source = source.trim();
     let list = fetch(&a, &path, who).ok_or_else(|| (StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name)))?;
-    if let Some(i) = list.iter().find(|i| i.source == source) {
+    if let Some(i) = list.iter().find(|i| i.source == source && (block.is_empty() || i.block == block)) {
         return Ok((i.id.clone(), false));
     }
     refuse_loop(s, app, false, source)?;
@@ -391,7 +416,8 @@ pub(crate) fn add_input(s: &crate::state::Shared, app: &str, who: &Who, source: 
     for (k, v) in who.headers() {
         req = req.header(k, v);
     }
-    let body = serde_json::to_vec(&json!({ "source": src.key })).unwrap_or_default();
+    let body =
+        serde_json::to_vec(&if block.is_empty() { json!({ "source": src.key }) } else { json!({ "source": src.key, "block": block }) }).unwrap_or_default();
     let mut res = req.send(body.as_slice()).map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, format!("the plugin {} does not answer", a.manifest.name)))?;
     let body = answer(&mut res)?;
     let id = serde_json::from_slice::<Value>(&body).ok().and_then(|v| v["id"].as_str().map(str::to_string)).filter(|x| valid_id(x));
@@ -405,7 +431,14 @@ pub(crate) fn add_input(s: &crate::state::Shared, app: &str, who: &Who, source: 
 /// Retire l'entrée `input` d'un plugin à entrées multiples (`DELETE`) ; rend la source qu'elle avait.
 pub(crate) fn remove_input(s: &crate::state::Shared, app: &str, input: &str, who: &Who) -> Result<String, (StatusCode, String)> {
     let (a, path) = many(s, app)?;
-    let before = taken(s, who).into_iter().find(|(p, i)| p == app && i.id == input).map(|(_, i)| i.source).unwrap_or_default();
+    let was = taken(s, who).into_iter().find(|(p, i)| p == app && i.id == input).map(|(_, i)| i).unwrap_or_default();
+    if !was.block.is_empty() {
+        let mut g = GONE.lock().unwrap_or_else(|e| e.into_inner());
+        g.push((was.id, was.block));
+        let n = g.len().saturating_sub(100);
+        g.drain(..n);
+    }
+    let before = was.source;
     let mut req = agent().delete(&format!("http://127.0.0.1:{}{path}/{}", a.manifest.port, segment(input)));
     for (k, v) in who.headers() {
         req = req.header(k, v);
@@ -491,14 +524,17 @@ async fn all_inputs(State(s): State<Shared>, CurrentUser(me): CurrentUser) -> Ap
 #[derive(Deserialize)]
 struct Add {
     source: String,
+    /// Son bloc dans le Routage (un studio) ; vide : le premier.
+    #[serde(default)]
+    block: String,
 }
 
 /// Un plugin à entrées multiples : une entrée de plus, sur cette source.
 async fn post(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(app): UrlPath<String>, Json(b): Json<Add>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let who = Who::of(&s, &me);
-    let (s2, a2, src) = (s.clone(), app.clone(), b.source.clone());
-    let (id, _) = blocking(move || add_input(&s2, &a2, &who, &src)).await??;
+    let (s2, a2, src, block) = (s.clone(), app.clone(), b.source.clone(), b.block.clone());
+    let (id, _) = blocking(move || add_input(&s2, &a2, &who, &src, &block)).await??;
     crate::access::changed(&s);
     tracing::info!("{app} : entrée {id:?} ← {:?} (par {})", b.source, me.username);
     Ok(Json(json!({ "ok": true, "id": id })))

@@ -41,6 +41,9 @@
 //!
 //! [inputs]            # facultatif : ses entrées, à qui le Core donne leur source
 //! path = "/strata/inputs"   # GET : ses entrées ; PUT <path>/<id> : la source d'une entrée
+//!
+//! [studios]           # facultatif : elle fait tourner les studios du Core
+//! path = "/strata/studios"  # POST : les studios ; GET : ce qui est branché
 //! multiple = true     # facultatif : autant d'entrées qu'on relie de sources (POST, DELETE)
 //!
 //! [[rights]]          # facultatif : ses droits, donnés aux groupes du Core dans ses réglages
@@ -167,6 +170,9 @@ pub struct AppManifest {
     /// Ses entrées (un recorder, une caméra…) : chacune prend une source du Core.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<InputsDecl>,
+    /// Elle fait tourner les studios (page Studios du Core).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studios: Option<StudiosDecl>,
     /// Ce qu'elle sait limiter par poste (`inputs`, `outputs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stations: Vec<String>,
@@ -480,6 +486,14 @@ pub struct InputsDecl {
     pub multiple: bool,
 }
 
+/// `[studios]` : elle fait tourner les studios réglés dans le Core (Exploitation › Studios). Chacun est un
+/// bloc de sa carte dans le Routage : ses entrées et ses canaux disent leur studio (`block`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct StudiosDecl {
+    /// `POST` `{"studios": [...]}` à chaque changement ; `GET` : ce qui est branché.
+    pub path: String,
+}
+
 /// Un droit de l'appli (`[[rights]]`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct RightDecl {
@@ -718,6 +732,9 @@ impl AppManifest {
         }
         if self.inputs.as_ref().is_some_and(|i| !valid_path(&i.path)) {
             return Err("[inputs] path must be a path (/strata/inputs)".into());
+        }
+        if self.studios.as_ref().is_some_and(|i| !valid_path(&i.path)) {
+            return Err("[studios] path must be a path (/strata/studios)".into());
         }
         if let Some(c) = &self.control {
             if [c.osc, c.tcp, c.tsl].into_iter().flatten().any(|p| p < 1024) {

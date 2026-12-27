@@ -51,10 +51,12 @@ export type PluginOut = { group?: string } & (
   | { port: string; kind: 'channel'; id: string; name: string; many: boolean; kinds?: string[]; audio?: boolean; feed?: string | null }
   | { port: string; kind: 'flow'; id: string; name: string; feed: string | null });
 
+/** Une carte : un plugin (`p:<plugin>`), ou un de ses blocs (un studio : `p:<plugin>/<bloc>`). */
 export interface PluginNode {
   id: string;
   type: 'plugin';
   plugin: string;
+  block?: string;
   label: string;
   icon: string;
   state: St;
@@ -151,7 +153,7 @@ export function indexGraph(g: Graph): Ix {
     if (n.type === 'source') ix.set(n.id, { id: n.id, emits: true, col: 0, name: n.label, full: n.label, group: `S:${n.kind}`, node: n.id, kind: n.kind, feed: n.feed, audioOnly: !!n.audioOnly });
     else if (n.type === 'destination') ix.set(n.id, { id: n.id, emits: false, col: 2, name: n.label, full: n.label, group: `D:${n.kind}`, node: n.id, kind: n.kind, audioOnly: n.audioOnly });
     else {
-      const base = { col: 1 as const, group: `P:${n.plugin}`, node: n.id, plugin: n.plugin };
+      const base = { col: 1 as const, group: `P:${cardOf(n.id)}`, node: n.id, plugin: n.plugin };
       for (const i of n.inputs) ix.set(i.port, { ...base, id: i.port, emits: false, name: i.name, full: i.add ? n.label : `${n.label} · ${i.name}`, kinds: i.kinds, busy: i.busy, locked: i.locked, ...(i.monitor ? { monitor: true } : {}), ...(i.add ? { add: true } : {}) });
       for (const o of n.outputs)
         ix.set(o.port, {
@@ -166,6 +168,9 @@ export function indexGraph(g: Graph): Ix {
   }
   return ix;
 }
+
+/** La carte d'un nœud `p:…` : « air », « studio/<studio> ». */
+export const cardOf = (node: string) => node.slice(2);
 
 /** Le plugin d'un port `i:`, `o:` ou `p:`. */
 export function pluginOf(port: string): string | null {
@@ -268,7 +273,7 @@ export function routesOf(g: Graph): Routes {
 /** Relier `from` au « + » d'un plugin (`to`) ne ferait rien : il prend déjà cette source. */
 export function alreadyIn(ix: Ix, routes: Routes, to: string, from: string): boolean {
   const T = ix.get(to);
-  return !!T?.add && Object.entries(routes).some(([k, f]) => f === from && k !== to && pluginOf(k) === T.plugin);
+  return !!T?.add && Object.entries(routes).some(([k, f]) => f === from && k !== to && ix.get(k)?.node === T.node);
 }
 
 /** Les ports qui reçoivent ce port (ce qu'il alimente). */
@@ -315,30 +320,33 @@ export const APP_KIND = 'app';
 /**
  * Le routage réduit à un plugin : lui seul au milieu ; à gauche ce qui l'alimente et ce qui pourrait
  * (les sorties des autres plugins comprises), à droite ce qu'il alimente et ce qu'il pourrait ; ses
- * liens seulement.
+ * liens seulement. `block` : un seul de ses blocs (un studio) ; sinon tous.
  */
-export function scopeTo(x: { ix: Ix; sources: SourceNode[]; plugins: PluginNode[]; dests: DestNode[]; routes: Routes; readers: GLink[] }, plugin: string): Scope {
-  const me = x.plugins.find((p) => p.plugin === plugin);
+export function scopeTo(x: { ix: Ix; sources: SourceNode[]; plugins: PluginNode[]; dests: DestNode[]; routes: Routes; readers: GLink[] }, plugin: string, block?: string): Scope {
+  const mes = x.plugins.filter((p) => p.plugin === plugin && (block === undefined || p.block === block));
   const none: Scope = { plugin, sources: [], plugins: [], dests: [], routes: {}, readers: [] };
-  if (!me) return none;
-  const routes = Object.fromEntries(Object.entries(x.routes).filter(([to, from]) => pluginOf(to) === plugin || pluginOf(from) === plugin));
-  const readers = x.readers.filter((r) => r.to === me.id);
+  if (!mes.length) return none;
+  const inputs = mes.flatMap((p) => p.inputs);
+  const outputs = mes.flatMap((p) => p.outputs);
+  const mine = new Set([...mes.map((p) => p.id), ...[...inputs, ...outputs].map((p) => p.port)]);
+  const routes = Object.fromEntries(Object.entries(x.routes).filter(([to, from]) => mine.has(to) || mine.has(from)));
+  const readers = x.readers.filter((r) => mine.has(r.to));
   const feeds = new Set([...Object.values(routes), ...readers.map((r) => r.from)]);
-  const others = x.plugins.filter((p) => p !== me);
+  const others = x.plugins.filter((p) => p.plugin !== plugin);
   const base = { cause: '', nmos: false, kind: APP_KIND };
   const outs = others.flatMap((p) => p.outputs.map((o): SourceNode => ({ ...base, id: o.port, type: 'source', key: o.port, label: `${p.label} · ${o.name}`, name: o.name, state: p.state, feed: o.feed ?? null, owner: p })));
   const ins = others.flatMap((p) => p.inputs.map((i): DestNode => ({ ...base, id: i.port, type: 'destination', dest: i.port, label: i.add ? p.label : `${p.label} · ${i.name}`, state: p.state, enabled: true, audioOnly: false, owner: p })));
-  const takes = (id: string) => feeds.has(id) || me.inputs.some((i) => fits(x.ix, i.port, id, x.routes));
+  const takes = (id: string) => feeds.has(id) || inputs.some((i) => fits(x.ix, i.port, id, x.routes));
   // L'entrée déjà prise d'un plugin qui en crée une par source : c'est à son « + » qu'on relie.
   const taken = (d: DestNode) => !!d.owner?.multiple && d.id in x.routes && !(d.id in routes);
-  const gives = (id: string) => id in routes || me.outputs.some((o) => fits(x.ix, o.port, id, x.routes));
-  return { plugin, sources: [...x.sources, ...outs].filter((s) => takes(s.id)), plugins: [me], dests: [...x.dests, ...ins].filter((d) => gives(d.id) && !taken(d)), routes, readers };
+  const gives = (id: string) => id in routes || outputs.some((o) => fits(x.ix, o.port, id, x.routes));
+  return { plugin, sources: [...x.sources, ...outs].filter((s) => takes(s.id)), plugins: mes, dests: [...x.dests, ...ins].filter((d) => gives(d.id) && !taken(d)), routes, readers };
 }
 
 /** Les sources qu'un plugin ne prend pas encore et pourrait prendre (pas celles qui sont coupées). */
 export function unlinkedSources(ix: Ix, scope: Scope): SourceNode[] {
-  const has = new Set(Object.entries(scope.routes).filter(([to]) => pluginOf(to) === scope.plugin).map(([, from]) => from));
   const ins = scope.plugins[0]?.inputs ?? [];
+  const has = new Set(ins.map((i) => scope.routes[i.port]).filter(Boolean));
   return scope.sources.filter((s) => !has.has(s.id) && s.enabled !== false && ins.some((i) => fits(ix, i.port, s.id, scope.routes)));
 }
 
