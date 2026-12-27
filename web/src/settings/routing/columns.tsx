@@ -294,7 +294,7 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
   // Ce qu'il lit sans rien en envoyer : un port à part, après ses entrées.
   const readers = v.b.readers.filter((r) => r.to === node);
   return (
-    <div className={cls('rt-pcard', first && 'first', dimmed(v, null, node) && 'rt-dim')}>
+    <div data-plug={node} className={cls('rt-pcard', first && 'first', dimmed(v, null, node) && 'rt-dim')}>
       <div
         className={cls('rt-plug-h', (v.focus === node || v.hov === node) && 'lit')}
         ref={v.reg(`h:${p.plugin}`)}

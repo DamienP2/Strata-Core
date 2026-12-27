@@ -1,111 +1,134 @@
-// « Tout relier » : relier d'un coup les sources à un plugin (celui de la page, ou choisi dans
-// Flux › Routage). Toutes sont cochées, sauf sans entrée libre pour elles ; rien n'est remplacé, un seul
-// « Annuler ». Un plugin à entrées multiples en crée une par source.
-import { useState } from 'react';
+// « Tout relier » : les liens à faire vers un plugin se montrent dans le tableau lui-même, en
+// pointillé comme un lien qui démarre. Un clic sur un port ou sur un lien en retire ou en remet un, les
+// types en bas en gardent un seul ; « Relier » les fait d'un coup (un seul « Annuler »), Échap sort.
+// Rien n'est remplacé : une entrée libre chacune, ou une entrée créée par source.
+import { useEffect, useMemo } from 'react';
 import { ArrowRight, Waypoints } from 'lucide-react';
-import { Checkbox, Dropdown, Empty, Field, Modal, t, tn } from '@strata/ui';
-import { FlowMark } from '../FlowMark';
-import { APP_KIND, kindsOf, linkPlan, scopeTo, SRC_KINDS, unlinkedSources } from './model';
-import { useModel } from './useModel';
+import { create } from 'zustand';
+import { openContextMenu, t, Tabs, tn, toast } from '@strata/ui';
+import { PluginIcon } from '../hardware/Dest';
+import type { View } from './columns';
+import { APP_KIND, KIND_LABEL, kindsOf, linkPlan, planned, scopeTo, SRC_KINDS, unlinkedSources, type PluginNode } from './model';
+import type { Model } from './useModel';
 
-export function LinkAllButton({ plugin }: { plugin?: string }) {
-  const [open, setOpen] = useState(false);
+/** Le plugin visé et les sources choisies (null : toutes celles qui ont une place). */
+const useAll = create<{ plugin: string | null; pick: string[] | null; kind: string }>(() => ({ plugin: null, pick: null, kind: 'all' }));
+const stop = () => useAll.setState({ plugin: null, pick: null, kind: 'all' });
+const start = (plugin: string) => useAll.setState({ plugin, pick: null, kind: 'all' });
+
+/** Le bouton ; `targets` : les plugins à choisir (Flux › Routage), sinon `plugin`. */
+export function LinkAllButton({ plugin, targets }: { plugin?: string; targets?: PluginNode[] }) {
+  const on = useAll((s) => !!s.plugin);
+  const open = (e: React.MouseEvent) => {
+    if (plugin) return start(plugin);
+    const list = (targets ?? []).filter((p) => p.inputs.some((i) => !i.locked));
+    if (!list.length) return toast(t('No free input'), 'info');
+    openContextMenu(e, list.map((p) => ({ label: p.label, icon: <PluginIcon icon={p.icon} />, onClick: () => start(p.plugin) })));
+  };
   return (
-    <>
-      <button type="button" className="st-btn" onClick={() => setOpen(true)}>
-        <Waypoints size={14} /> {t('Link all')}
-      </button>
-      {open && <LinkAll plugin={plugin} onClose={() => setOpen(false)} />}
-    </>
+    <button type="button" className="st-btn" disabled={on} onClick={open}>
+      <Waypoints size={14} /> {t('Link all')}
+    </button>
   );
 }
 
-function LinkAll({ plugin, onClose }: { plugin?: string; onClose: () => void }) {
-  const m = useModel();
-  const [pick, setPick] = useState<string | null>(plugin ?? null);
-  // Ce qu'on a décoché ou coché ; sinon, coché tant qu'il reste une entrée.
-  const [set, setSet] = useState<Record<string, boolean>>({});
-  const targets = m.plugins.filter((p) => p.inputs.some((i) => !i.locked));
-  const p = targets.find((x) => x.plugin === pick) ?? (plugin ? undefined : targets[0]);
-  const scope = p && scopeTo(m, p.plugin);
-  const list = scope ? unlinkedSources(m.ix, scope) : [];
-  const kinds = kindsOf(list, SRC_KINDS);
-  const rows = kinds.flatMap((k) => list.filter((s) => s.kind === k));
-  const first = p ? new Set(linkPlan(m.ix, m.routes, p, rows.filter((s) => set[s.id] !== false).map((s) => s.id)).map((l) => l.from)) : new Set<string>();
-  const on = (id: string) => set[id] ?? first.has(id);
-  const plan = p ? linkPlan(m.ix, m.routes, p, rows.filter((s) => on(s.id)).map((s) => s.id)) : [];
-  const to = new Map(plan.map((l) => [l.from, l.to]));
-  const room = first.size > 0 || plan.length > 0 || Object.values(set).includes(false);
-  const check = (ids: string[], v: boolean) => setSet((s) => ({ ...s, ...Object.fromEntries(ids.map((id) => [id, v])) }));
-  const go = () => {
-    if (!p || !plan.length) return;
-    onClose();
-    void m.linkMany(plan, `${tn(plan.length, '{n} source', '{n} sources')} → ${p.label}`);
+export interface LinkAll {
+  /** Le graphe avec les liens à faire. */
+  m: Model;
+  plugin: PluginNode;
+  kinds: { id: string; n: number }[];
+  kind: string;
+  n: number;
+  setKind: (k: string) => void;
+  /** Retire ou remet la source de ce port. */
+  toggle: (port: string) => void;
+  go: () => void;
+}
+
+/** Les liens à faire, quand « Tout relier » est ouvert (sinon null). `only` : la page d'un plugin. */
+export function useLinkAll(m: Model, only?: string): LinkAll | null {
+  const { plugin, pick, kind } = useAll();
+  const p = plugin && (!only || only === plugin) ? m.plugins.find((x) => x.plugin === plugin) : undefined;
+  const x = useMemo(() => {
+    if (!p) return null;
+    const list = unlinkedSources(m.ix, scopeTo(m, p.plugin));
+    const ids = kindsOf(list, SRC_KINDS).flatMap((k) => list.filter((s) => s.kind === k));
+    const wanted = ids.filter((s) => (pick ? pick.includes(s.id) : kind === 'all' || s.kind === kind)).map((s) => s.id);
+    const plan = linkPlan(m.ix, m.routes, p, wanted);
+    return { ids, plan, ...planned(m, p, plan) };
+  }, [m.ix, m.routes, m.plugins, p, pick, kind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => stop, []);
+  // Rien à relier : le dire, sans rien ouvrir.
+  const none = !x || !p ? '' : !x.ids.length ? t('No source left to link') : !x.plan.length && !pick && kind === 'all' ? t('No free input') : '';
+  useEffect(() => {
+    if (!none) return;
+    toast(none, 'info');
+    stop();
+  }, [none]);
+  const on = !!x && !none;
+  useEffect(() => {
+    if (!on) return;
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.st-modal-back, .st-menu') && stop();
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, [on]);
+  if (!x || !p || none) return null;
+
+  const now = x.plan.map((l) => l.from);
+  const toggle = (port: string) => {
+    const from = x.from.get(port) ?? port;
+    if (now.includes(from)) return useAll.setState({ pick: now.filter((f) => f !== from) });
+    if (!x.ids.some((s) => s.id === from)) return;
+    if (!linkPlan(m.ix, m.routes, p, [...now, from]).some((l) => l.from === from)) return toast(t('No free input'), 'info');
+    useAll.setState({ pick: [...now, from] });
   };
-  const state = (ids: string[]) => {
-    const n = ids.filter(on).length;
-    return { checked: n === ids.length, mixed: n > 0 && n < ids.length };
+  const usersOf = (id: string) => [...Object.keys(x.routes).filter((to) => x.routes[to] === id), ...m.readers.filter((r) => r.from === id).map((r) => r.to)];
+  return {
+    m: {
+      ...m,
+      ix: x.ix,
+      plugins: x.plugins,
+      routes: x.routes,
+      usersOf,
+      linked: (id) => !!x.routes[id] || usersOf(id).length > 0,
+      full: (id) => x.ix.get(id)?.full ?? m.full(id),
+      linkSt: (to) => (x.from.has(to) ? 'warming' : m.linkSt(to)),
+      link: async (_, from) => void toggle(from),
+      connect: () => undefined,
+      linkMenu: (_, to) => toggle(to),
+    },
+    plugin: p,
+    kinds: [{ id: 'all', n: x.ids.length }, ...kindsOf(x.ids, SRC_KINDS).map((k) => ({ id: k, n: x.ids.filter((s) => s.kind === k).length }))],
+    kind,
+    n: x.plan.length,
+    setKind: (k) => useAll.setState({ kind: k, pick: null }),
+    toggle,
+    go: () => {
+      stop();
+      void m.linkMany(x.plan, `${tn(x.plan.length, '{n} source', '{n} sources')} → ${p.label}`);
+    },
   };
+}
+
+/** Le tableau pendant « Tout relier » : un clic sur un port retire ou remet son lien. */
+export const allView = (v: View, all: LinkAll | null): View => (all ? { ...v, onPort: all.toggle, onPortDown: () => undefined } : v);
+
+/** La barre du bas, à la place de la légende : les types, puis Annuler et Relier. */
+export function LinkAllBar({ all }: { all: LinkAll }) {
   return (
-    <Modal
-      size="m"
-      title={plugin && p ? t('Link the sources to {name}', { name: p.label }) : t('Link the sources')}
-      onClose={onClose}
-      onSubmit={go}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary" disabled={!plan.length}>
-            {plan.length ? tn(plan.length, 'Link {n} source', 'Link {n} sources') : t('Link it')}
-          </button>
-        </>
-      }
-    >
-      {!plugin && targets.length > 0 && (
-        <Field label={t('To the plugin')}>
-          <Dropdown
-            value={p?.plugin ?? ''}
-            options={targets.map((x) => ({ value: x.plugin, label: x.label }))}
-            onChange={(x) => {
-              setPick(x);
-              setSet({});
-            }}
-          />
-        </Field>
-      )}
-      {!m.loaded ? null : !rows.length || !room ? (
-        <Empty text={!rows.length ? t('No source left to link') : t('No free input')} />
-      ) : (
-        <div className="rt-all">
-          {kinds.map((k) => {
-            const of = rows.filter((s) => s.kind === k);
-            const ids = of.map((s) => s.id);
-            return (
-              <section key={k}>
-                <Checkbox className="rt-all-g" {...state(ids)} onChange={(v) => check(ids, v)} label={k === APP_KIND ? t('Plugins') : <FlowMark kind={k} height={12} />} />
-                {of.map((s) => {
-                  const port = to.get(s.id);
-                  const inp = port ? m.ix.get(port) : undefined;
-                  return (
-                    <div key={s.id} className="rt-all-r">
-                      <Checkbox checked={on(s.id)} onChange={(v) => check([s.id], v)} label={s.label} />
-                      {inp && !inp.add ? (
-                        <span className="rt-all-to">
-                          <ArrowRight size={12} /> {inp.name}
-                        </span>
-                      ) : (
-                        on(s.id) && !port && <span className="rt-all-to">{t('No free input')}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </section>
-            );
-          })}
-        </div>
-      )}
-    </Modal>
+    <div className="rt-foot">
+      <div className="rt-fg">
+        <Tabs pos="bottom" label={t('Sources')} value={all.kind} onChange={all.setKind} items={all.kinds.map((k) => ({ id: k.id, label: k.id === 'all' ? t('All') : k.id === APP_KIND ? t('Plugins') : (KIND_LABEL[k.id] ?? k.id), count: k.n }))} />
+      </div>
+      <div className="rt-fg rt-go">
+        <button type="button" className="st-btn small ghost" onClick={stop}>
+          {t('Cancel')}
+        </button>
+        <button type="button" className="st-btn small primary" disabled={!all.n} onClick={all.go}>
+          <ArrowRight size={14} /> {tn(all.n, 'Link {n} source', 'Link {n} sources')}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -356,6 +356,29 @@ export function linkPlan(ix: Ix, routes: Routes, plugin: PluginNode, from: strin
   return out;
 }
 
+/** Le graphe avec ces liens à faire : chacun sur son entrée, celles du « + » déjà là, au nom de leur
+ * source. `from` : la source de chaque lien à faire, par son port. */
+export function planned(x: { ix: Ix; routes: Routes; plugins: PluginNode[] }, plugin: PluginNode, plan: LinkBody[]) {
+  const ix: Ix = new Map(x.ix);
+  const routes = { ...x.routes };
+  const from = new Map<string, string>();
+  const fresh: PluginIn[] = [];
+  for (const l of plan) {
+    const T = x.ix.get(l.to);
+    let to = l.to;
+    if (T?.add) {
+      const name = x.ix.get(l.from)?.full ?? l.from;
+      to = `i:${plugin.plugin}/~${l.from}`;
+      ix.set(to, { ...T, id: to, name, full: `${plugin.label} · ${name}`, add: false });
+      fresh.push({ port: to, id: to, name, kinds: [], busy: false, locked: false, group: '' });
+    }
+    routes[to] = l.from;
+    from.set(to, l.from);
+  }
+  const inputs = [...plugin.inputs.filter((i) => !i.add), ...fresh, ...plugin.inputs.filter((i) => i.add)];
+  return { ix, routes, from, plugins: x.plugins.map((p) => (p === plugin ? { ...p, inputs } : p)) };
+}
+
 // ---------- La chaîne d'un flux ----------
 
 /** Le nœud d'un port (un plugin est un nœud). */

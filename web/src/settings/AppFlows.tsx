@@ -7,6 +7,7 @@ import { plainName } from '../icons';
 import { useRememberedTab } from '../remember';
 import { Board, Legend } from './routing/Board';
 import { GridView } from './routing/Grid';
+import { allView, LinkAllBar, useLinkAll } from './routing/LinkAll';
 import { scopeTo } from './routing/model';
 import { PhoneView, useNarrow } from './routing/Routing';
 import { useModel } from './routing/useModel';
@@ -14,7 +15,9 @@ import { useView } from './routing/useView';
 import type { AppInfo } from './Library';
 
 export function FlowsTab({ app }: { app: AppInfo }) {
-  const m = useModel();
+  const real = useModel();
+  const linkAll = useLinkAll(real, app.id);
+  const m = linkAll?.m ?? real;
   const phone = useNarrow(600);
   const [mode, setMode] = useRememberedTab<'links' | 'grid'>('plugin.flux', 'links', ['links', 'grid']);
   const [pick, setSide] = useState<'in' | 'out'>('in');
@@ -24,28 +27,33 @@ export function FlowsTab({ app }: { app: AppInfo }) {
   const ins = me?.inputs.length ?? 0;
   const outs = me?.outputs.length ?? 0;
   const side = !ins ? 'out' : !outs ? 'in' : pick;
-  const { v, drag } = useView(m, b, phone, { srcType: 'all', dstType: 'all', setType: () => undefined, side });
+  const { v: view, drag } = useView(m, b, phone, { srcType: 'all', dstType: 'all', setType: () => undefined, side: linkAll ? 'in' : side });
+  const v = allView(view, linkAll);
   if (!m.loaded) return null;
   if (!me) return <Empty text={t('{app} does not answer', { app: plainName(app.name) })} />;
   const grid = mode === 'grid';
   return (
     <>
       {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={col} setCol={setCol} /> : <Board v={v} drag={drag} />}
-      <div className="rt-foot">
-        <div className="rt-fg">
-          <Tabs pos="bottom" label={t('Routing')} value={mode} onChange={setMode} items={[{ id: 'links', label: t('Links') }, { id: 'grid', label: t('Matrix') }]} />
+      {linkAll ? (
+        <LinkAllBar all={linkAll} />
+      ) : (
+        <div className="rt-foot">
+          <div className="rt-fg">
+            <Tabs pos="bottom" label={t('Routing')} value={mode} onChange={setMode} items={[{ id: 'links', label: t('Links') }, { id: 'grid', label: t('Matrix') }]} />
+          </div>
+          {grid && ins > 0 && outs > 0 && (
+            <div className="rt-fg">
+              <Tabs pos="bottom" label={t('Side')} value={side} onChange={setSide} items={[{ id: 'in', label: t('Inputs') }, { id: 'out', label: t('Outputs') }]} />
+            </div>
+          )}
+          {!grid && !phone && (
+            <div className="rt-fg">
+              <Legend />
+            </div>
+          )}
         </div>
-        {grid && ins > 0 && outs > 0 && (
-          <div className="rt-fg">
-            <Tabs pos="bottom" label={t('Side')} value={side} onChange={setSide} items={[{ id: 'in', label: t('Inputs') }, { id: 'out', label: t('Outputs') }]} />
-          </div>
-        )}
-        {!grid && !phone && (
-          <div className="rt-fg">
-            <Legend />
-          </div>
-        )}
-      </div>
+      )}
     </>
   );
 }

@@ -21,7 +21,7 @@ import { cls, DstList, PlugCards, SrcList, TypeTabs, type View } from './columns
 import { useModel } from './useModel';
 import { GridView } from './Grid';
 import { Board, Legend } from './Board';
-import { LinkAllButton } from './LinkAll';
+import { allView, LinkAllBar, LinkAllButton, useLinkAll } from './LinkAll';
 import { useView } from './useView';
 import './routing.css';
 
@@ -64,7 +64,9 @@ export function useNarrow(px: number) {
 }
 
 export function RoutingPage() {
-  const m = useModel();
+  const real = useModel();
+  const linkAll = useLinkAll(real);
+  const m = linkAll?.m ?? real;
   const phone = useNarrow(600);
   const [mode, setMode] = useRememberedTab<'links' | 'grid'>('routage', 'links', ['links', 'grid']);
   const grid = mode === 'grid';
@@ -74,7 +76,14 @@ export function RoutingPage() {
   const dstType = kindOr(dstPick, kindsOf(m.dests, DST_KINDS));
   const [phoneCol, setPhoneCol] = useState(0);
   const all = useMemo<Scope>(() => ({ sources: m.sources, plugins: m.plugins, dests: m.dests, routes: m.routes, readers: m.readers }), [m.sources, m.plugins, m.dests, m.routes, m.readers]);
-  const { v, drag, setArmed, setClosed } = useView(m, all, phone, { srcType, dstType, setType: (side, k) => (side === 'src' ? setSrcPick(k) : setDstPick(k)) });
+  const { v: view, drag, setArmed, setClosed } = useView(m, all, phone, { srcType, dstType, setType: (side, k) => (side === 'src' ? setSrcPick(k) : setDstPick(k)) });
+
+  const v = allView(view, linkAll);
+  // « Tout relier » : le plugin visé, à l'écran.
+  const aim = linkAll?.plugin.id;
+  useEffect(() => {
+    if (aim) requestAnimationFrame(() => document.querySelector(`[data-plug="${CSS.escape(aim)}"]`)?.scrollIntoView({ block: 'center' }));
+  }, [aim]);
 
   // Une adresse ou un lien d'une autre page : le port sélectionné, sa colonne et son groupe ouverts.
   const target = useRoutingTarget((s) => s.port);
@@ -108,15 +117,16 @@ export function RoutingPage() {
         ]}
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
-        actions={<LinkAllButton />}
+        actions={<LinkAllButton targets={real.plugins} />}
       />
       {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} drag={drag} />}
-      {!grid && !phone && (
+      {linkAll && <LinkAllBar all={linkAll} />}
+      {!linkAll && !grid && !phone && (
         <div className="rt-foot">
           <Legend />
         </div>
       )}
-      {grid && (
+      {!linkAll && grid && (
         <div className="rt-foot">
           {(['src', 'dst'] as const).map((side) => (
             <div key={side} className="rt-fg">

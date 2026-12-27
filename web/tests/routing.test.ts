@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  linkPlan, scopeTo, unlinkedSources, DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, portRows, refusal, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
+  linkPlan, planned, scopeTo, unlinkedSources, DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, portRows, refusal, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -218,6 +218,13 @@ assert.deepEqual((['active', 'warming', 'fault', 'off', 'standby'] as const).map
   };
   assert.deepEqual(plan([inp('1'), inp('2', { locked: true }), inp('3', { busy: true }), inp('4')], { 'i:rec/1': 's:2110in/cam1' }), ['s:ndi-in/GFX i:rec/4']);
   const many = plan([inp('+', { add: true })], {});
+  // Les liens à faire, montrés avant : une entrée au nom de chaque source, le « + » en dernier.
+  const p = rec([inp('+', { add: true })]);
+  const g3: Graph = { nodes: [...g.nodes, p], links: [] };
+  const see = planned({ ix: indexGraph(g3), routes: {}, plugins: [p] }, p, [{ to: 'i:rec/+', from: 's:2110in/cam1' }, { to: 'i:rec/+', from: 's:ndi-in/GFX' }]);
+  assert.deepEqual(see.plugins[0].inputs.map((i) => i.name), ['CAM 1', 'GFX', '+']);
+  assert.deepEqual(Object.values(see.routes), ['s:2110in/cam1', 's:ndi-in/GFX']);
+  assert.equal(p.inputs.length, 1, 'the real one is left as it was');
   assert.ok(many.length >= 3 && many.every((x) => x.endsWith(' i:rec/+')));
 }
 
