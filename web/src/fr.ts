@@ -1915,7 +1915,6 @@ export const fr: Record<string, string> = {
   'a system update is already running': 'Une mise à jour du système est déjà en cours',
   // Sorties des plugins (Réglages › un plugin › Flux, Flux › Routage)
   Use: 'Utilisation',
-  'No channel': 'Aucun canal',
   '{app} does not answer': '{app} ne répond pas',
   Streams: 'Flux',
   'on air': 'À l’antenne',
@@ -1931,7 +1930,6 @@ export const fr: Record<string, string> = {
   'No input': 'Aucune entrée',
   // Exploitation › Générateur de signaux
   'New signal': 'Nouveau signal',
-  'Taken now': 'En cours',
   // Le routage (Flux › Routage)
   '{dest} already receives {source}': '{dest} reçoit déjà {source}',
   'Replace with {source}?': 'Remplacer par {source} ?',
@@ -2125,6 +2123,18 @@ export const fr: Record<string, string> = {
   // Flux › Routage
   Routing: 'Routage',
   Links: 'Liens',
+  'flows|Available': 'Disponibles',
+  'Used elsewhere': 'Reliées ailleurs',
+  'Link all': 'Tout relier',
+  'Link the sources': 'Relier les sources',
+  'Link the sources to {name}': 'Relier les sources à {name}',
+  'To the plugin': 'Au plugin',
+  'Link {n} source': 'Relier {n} source',
+  'Link {n} sources': 'Relier {n} sources',
+  'No source left to link': 'Plus aucune source à relier',
+  'No free input': 'Aucune entrée libre',
+  '{n} source': '{n} source',
+  Side: 'Côté',
   Matrix: 'Matrice',
   receives: 'reçoit',
   'In standby': 'En veille',

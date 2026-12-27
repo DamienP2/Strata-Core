@@ -1,7 +1,7 @@
 // Les réglages en deux niveaux : un sélecteur en tête du menu passe du Core (Réglages du serveur) à
 // un plugin installé. Ses onglets : ceux de tous (Aperçu, Droits, Fichiers s'il a des espaces, des
-// serveurs où il lit ou où il envoie), Flux (s'il a des entrées ou des sorties : la source de chaque entrée, les sorties de
-// chaque canal), puis ses sections à lui
+// serveurs où il lit ou où il envoie), Flux (s'il a des entrées ou des sorties : le Routage réduit à lui),
+// puis ses sections à lui
 // (qu'il décrit et que le Core affiche).
 import { Suspense, useEffect } from 'react';
 import { ArrowUpRight } from 'lucide-react';
@@ -17,6 +17,7 @@ import { PageGuard } from './PageGuard';
 import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
 import { ControlPage, hasApi, hasControl, useControl } from './AppControl';
 import { FlowsTab } from './AppFlows';
+import { LinkAllButton } from './routing/LinkAll';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -79,9 +80,12 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
         sub={`${app.version} · ${app.url}`}
         actions={
           app.active && (
-            <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
-              <ArrowUpRight size={14} /> {t('Open')}
-            </button>
+            <>
+              {section === 'flux' && !!m?.inputs && <LinkAllButton plugin={app.id} />}
+              <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
+                <ArrowUpRight size={14} /> {t('Open')}
+              </button>
+            </>
           )
         }
         tabs={tabs}
@@ -98,7 +102,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'fichiers') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} doc={doc} setDoc={setDoc} />;
-  else if (section === 'flux') page = <FlowsTab app={app} inputs={!!m?.inputs} outputs={!!m?.outputs} />;
+  else if (section === 'flux') page = <FlowsTab key={app.id} app={app} />;
   else if (section === 'reglages') page = doc ? <SettingsTab id={app.id} doc={doc} setDoc={setDoc} sources={view?.sources} /> : null;
   else if (section === 'controle') page = control.view ? <ControlPage app={app} view={control.view} apply={control.apply} reload={control.reload} control={ctl} api={apiOn} /> : null;
   else {

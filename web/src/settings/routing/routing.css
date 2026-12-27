@@ -10,7 +10,7 @@
  * défilent sur téléphone. */
 .rt-foot { position: sticky; bottom: 0; z-index: var(--z-sticky); flex: none; display: flex; column-gap: var(--sp-6); margin: 0 calc(-1 * var(--pad-x)); padding: 0 var(--sp-3); background: var(--surface); border-top: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .rt-foot::-webkit-scrollbar { display: none; }
-.rt-fg:last-child { margin-left: auto; }
+.rt-fg:last-child:not(:first-child) { margin-left: auto; }
 .rt-fg { flex: none; display: flex; align-items: stretch; gap: var(--sp-1); }
 .rt-fg > .st-ltabs { overflow: visible; }
 .rt-fg > .st-ltabs > button { padding: 0 var(--sp-3); }
@@ -219,3 +219,10 @@ table.rt-grid { border-collapse: separate; border-spacing: 0; font-size: var(--f
 
 /* Les messages (« Annuler ») au-dessus de la barre du bas. */
 body:has(.rt-foot) .st-toasts { bottom: calc(var(--h-tabs) + var(--sp-3)); }
+
+/* ---------- « Tout relier » : les sources par type, cochées ---------- */
+.rt-all { display: flex; flex-direction: column; gap: var(--sp-4); }
+.rt-all-g { margin-bottom: var(--sp-1); color: var(--text-2); font-weight: var(--fw-semibold); }
+.rt-all-r { display: flex; align-items: center; gap: var(--sp-2); min-height: 30px; padding-left: var(--sp-5); }
+.rt-all-r > .st-check { flex: 1; min-width: 0; }
+.rt-all-to { flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text-3); font-size: var(--fs-sm); }

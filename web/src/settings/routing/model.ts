@@ -26,6 +26,8 @@ export interface SourceNode {
   feed: string | null;
   /** Sans image (AES67, un flux ST 2110 son seul) : seulement vers une destination sans image. */
   audioOnly?: boolean;
+  /** Dans le routage d'un plugin : la sortie d'un autre plugin, celui-ci. */
+  owner?: PluginNode;
 }
 
 export interface PluginIn {
@@ -80,6 +82,8 @@ export interface DestNode {
   preview?: string | null;
   audioOnly: boolean;
   nmos: boolean;
+  /** Dans le routage d'un plugin : l'entrée d'un autre plugin, celui-ci. */
+  owner?: PluginNode;
 }
 
 export type GNode = SourceNode | PluginNode | DestNode;
@@ -290,6 +294,66 @@ export function cutsOf(routes: Routes, ports: string[]): string[] {
     for (const u of usersOf(routes, p)) out.add(u);
   }
   return [...out];
+}
+
+// ---------- Le routage d'un seul plugin ----------
+
+/** Ce que montre le tableau : tout (Flux › Routage), ou ce qui touche un plugin (`plugin`, son onglet
+ * Flux). */
+export interface Scope {
+  plugin?: string;
+  sources: SourceNode[];
+  plugins: PluginNode[];
+  dests: DestNode[];
+  routes: Routes;
+  readers: GLink[];
+}
+
+/** Le type donné aux ports des autres plugins, rangés avec les sources et les destinations. */
+export const APP_KIND = 'app';
+
+/**
+ * Le routage réduit à un plugin : lui seul au milieu ; à gauche ce qui l'alimente et ce qui pourrait
+ * (les sorties des autres plugins comprises), à droite ce qu'il alimente et ce qu'il pourrait ; ses
+ * liens seulement.
+ */
+export function scopeTo(x: { ix: Ix; sources: SourceNode[]; plugins: PluginNode[]; dests: DestNode[]; routes: Routes; readers: GLink[] }, plugin: string): Scope {
+  const me = x.plugins.find((p) => p.plugin === plugin);
+  const none: Scope = { plugin, sources: [], plugins: [], dests: [], routes: {}, readers: [] };
+  if (!me) return none;
+  const routes = Object.fromEntries(Object.entries(x.routes).filter(([to, from]) => pluginOf(to) === plugin || pluginOf(from) === plugin));
+  const readers = x.readers.filter((r) => r.to === me.id);
+  const feeds = new Set([...Object.values(routes), ...readers.map((r) => r.from)]);
+  const others = x.plugins.filter((p) => p !== me);
+  const base = { cause: '', nmos: false, kind: APP_KIND };
+  const outs = others.flatMap((p) => p.outputs.map((o): SourceNode => ({ ...base, id: o.port, type: 'source', key: o.port, label: `${p.label} · ${o.name}`, name: o.name, state: p.state, feed: o.feed ?? null, owner: p })));
+  const ins = others.flatMap((p) => p.inputs.map((i): DestNode => ({ ...base, id: i.port, type: 'destination', dest: i.port, label: i.add ? p.label : `${p.label} · ${i.name}`, state: p.state, enabled: true, audioOnly: false, owner: p })));
+  const takes = (id: string) => feeds.has(id) || me.inputs.some((i) => fits(x.ix, i.port, id, x.routes));
+  // L'entrée déjà prise d'un plugin qui en crée une par source : c'est à son « + » qu'on relie.
+  const taken = (d: DestNode) => !!d.owner?.multiple && d.id in x.routes && !(d.id in routes);
+  const gives = (id: string) => id in routes || me.outputs.some((o) => fits(x.ix, o.port, id, x.routes));
+  return { plugin, sources: [...x.sources, ...outs].filter((s) => takes(s.id)), plugins: [me], dests: [...x.dests, ...ins].filter((d) => gives(d.id) && !taken(d)), routes, readers };
+}
+
+/** Les sources qu'un plugin ne prend pas encore et pourrait prendre (pas celles qui sont coupées). */
+export function unlinkedSources(ix: Ix, scope: Scope): SourceNode[] {
+  const has = new Set(Object.entries(scope.routes).filter(([to]) => pluginOf(to) === scope.plugin).map(([, from]) => from));
+  const ins = scope.plugins[0]?.inputs ?? [];
+  return scope.sources.filter((s) => !has.has(s.id) && s.enabled !== false && ins.some((i) => fits(ix, i.port, s.id, scope.routes)));
+}
+
+/** Relier ces sources à un plugin, dans l'ordre : chacune sur une entrée libre qui la prend, ou sur
+ * le « + » d'un plugin à entrées multiples. Rien n'est remplacé ; sans place, une source n'y est pas. */
+export function linkPlan(ix: Ix, routes: Routes, plugin: PluginNode, from: string[]): LinkBody[] {
+  const now = { ...routes };
+  const out: LinkBody[] = [];
+  for (const f of from) {
+    const i = plugin.inputs.find((p) => (p.add || (!now[p.port] && !p.busy)) && fits(ix, p.port, f, now));
+    if (!i) continue;
+    out.push({ to: i.port, from: f });
+    if (!i.add) now[i.port] = f;
+  }
+  return out;
 }
 
 // ---------- La chaîne d'un flux ----------

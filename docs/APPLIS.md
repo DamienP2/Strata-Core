@@ -1419,8 +1419,10 @@ les groupes d'un trait.
 La source d'une entrée se choisit dans **Flux › Routage** : un port sur le bord gauche de la carte
 de l'appli (les sources du Core, les flux et les canaux des autres applis s'y relient, celles qu'elle prend :
 `kinds` ; pas celles qu'elle écrit elle-même) ; grisé quand elle est `locked`. Elle `busy`, la
-prendre est demandé d'abord, puis envoyé avec `force: true`. Dans **Réglages › l'appli › Flux**, la
-source de chaque entrée se lit (relue toutes les 2 s), un lien vers son port.
+prendre est demandé d'abord, puis envoyé avec `force: true`. **Réglages › l'appli › Flux** est ce même
+Routage réduit à l'appli, en liens ou en matrice. « Tout relier » (là et dans Flux › Routage) relie
+d'un coup les sources choisies : sur ses entrées libres, ou une entrée créée par source avec
+`multiple = true` ; rien n'est remplacé.
 
 ```
 GET /api/apps/<id>/inputs            (administrateur, ou l'appli elle-même : Core ≥ 0.5.203)
@@ -1554,8 +1556,8 @@ inconnu). Le Core joint cette adresse aux sources de l'appli dans `/api/sources`
 bord droit de la carte de l'appli (« Player A »), relié aux sorties que l'appli sait alimenter (un
 canal `many: false` n'en prend qu'une). Une sortie que l'appli n'alimente pas elle-même (ou une de
 plus sur un canal `many: false`) reçoit le flux que le canal écrit déjà (la sortie NDI d'une appli
-vers une sortie SDI, par exemple) : elle n'est pas réservée à l'appli. **Réglages › l'appli › Flux** montre les sorties de chaque
-canal, en lecture (un lien vers leur port). La prendre la **réserve** à l'appli (une seule à la fois, elle seule la lance et
+vers une sortie SDI, par exemple) : elle n'est pas réservée à l'appli. **Réglages › l'appli › Flux** montre les
+sorties de chaque canal et les y relie. La prendre la **réserve** à l'appli (une seule à la fois, elle seule la lance et
 l'arrête) ; « — » la libère (rien n'y part plus) ; choisir une source du serveur ou un autre canal la
 reprend (demandé d'abord). Le plugin et le canal sont portés par la sortie (`plugin` dans ses
 réglages, son canal dans `<données>/dest-channels.json`) ; la fenêtre du flux les montre, en lecture. La carte des régies ne montre pas les sorties : elles suivent le

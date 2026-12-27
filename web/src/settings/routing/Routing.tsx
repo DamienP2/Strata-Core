@@ -11,19 +11,21 @@
 // qui tournent sont montrés. Un plugin à entrées multiples a toujours un port « + » : y relier une
 // source lui crée une entrée, couper une entrée la retire. Une ancienne adresse ou un lien d'une autre
 // page ouvre la page, le port sélectionné (`#<port>`).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { t, Tabs } from '@strata/ui';
-import { recall, remember, useRememberedTab } from '../../remember';
+import { useRememberedTab } from '../../remember';
 import { PageHero } from '../PageHero';
 import { useRoutingTarget } from '../flowLinks';
-import { chainOf, DST_KINDS, fits, kindOr, kindsOf, portOfHash, SRC_KINDS } from './model';
+import { DST_KINDS, kindOr, kindsOf, portOfHash, SRC_KINDS, type Scope } from './model';
 import { cls, DstList, PlugCards, SrcList, TypeTabs, type View } from './columns';
 import { useModel } from './useModel';
 import { GridView } from './Grid';
-import { Board, Legend, type Drag } from './Board';
+import { Board, Legend } from './Board';
+import { LinkAllButton } from './LinkAll';
+import { useView } from './useView';
 import './routing.css';
 
-function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: number) => void }) {
+export function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: number) => void }) {
   const body = col === 0 ? <SrcList v={v} /> : col === 1 ? <PlugCards v={v} /> : <DstList v={v} />;
   return (
     <div className="rt-phone rt-fill">
@@ -35,9 +37,9 @@ function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: numbe
             value={String(col)}
             onChange={(x) => setCol(Number(x))}
             items={[
-              { id: '0', label: t('Sources'), count: v.m.sources.length },
-              { id: '1', label: t('Plugins'), count: v.m.plugins.length },
-              { id: '2', label: t('Destinations'), count: v.m.dests.length },
+              { id: '0', label: t('Sources'), count: v.b.sources.length },
+              { id: '1', label: t('Plugins'), count: v.b.plugins.length },
+              { id: '2', label: t('Destinations'), count: v.b.dests.length },
             ]}
           />
         </header>
@@ -49,7 +51,7 @@ function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: numbe
   );
 }
 
-function useNarrow(px: number) {
+export function useNarrow(px: number) {
   const q = `(max-width: ${px}px)`;
   const [on, setOn] = useState(() => matchMedia(q).matches);
   useEffect(() => {
@@ -61,12 +63,6 @@ function useNarrow(px: number) {
   return on;
 }
 
-/** Ce qui n'est pas « à côté » : un contrôle, un port, un lien, une vignette. */
-const AWAY_SKIP = 'button, a, input, label, select, textarea, [role="tab"], [data-port], .rt-lk, .core-input-pic';
-
-const toggled = (s: Set<string>, g: string) => (s.has(g) ? new Set([...s].filter((x) => x !== g)) : new Set([...s, g]));
-const readSet = (k: string) => new Set(recall(k, '').split('|').filter(Boolean));
-
 export function RoutingPage() {
   const m = useModel();
   const phone = useNarrow(600);
@@ -76,22 +72,9 @@ export function RoutingPage() {
   const [dstPick, setDstPick] = useRememberedTab<string>('routage.destinations', 'all');
   const srcType = kindOr(srcPick, kindsOf(m.sources, SRC_KINDS));
   const dstType = kindOr(dstPick, kindsOf(m.dests, DST_KINDS));
-  const [focus, setFocus] = useState<string | null>(null);
-  const [armed, setArmed] = useState<string | null>(null);
-  const [closed, setClosed] = useState<Set<string>>(() => readSet('routage.replies'));
   const [phoneCol, setPhoneCol] = useState(0);
-  const [peek, setPeek] = useState<Record<string, boolean>>({});
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const [hov, setHov] = useState<string | null>(null);
-  const dragged = useRef(0);
-  const chain = useMemo(() => chainOf(m.ix, m.routes, m.readers, focus), [m.ix, m.routes, m.readers, focus]);
-  const toggle = (g: string) =>
-    setClosed((s) => {
-      const n = toggled(s, g);
-      remember('routage.replies', [...n].join('|'));
-      return n;
-    });
-  const disarm = () => setArmed(null);
+  const all = useMemo<Scope>(() => ({ sources: m.sources, plugins: m.plugins, dests: m.dests, routes: m.routes, readers: m.readers }), [m.sources, m.plugins, m.dests, m.routes, m.readers]);
+  const { v, drag, setArmed, setClosed } = useView(m, all, phone, { srcType, dstType, setType: (side, k) => (side === 'src' ? setSrcPick(k) : setDstPick(k)) });
 
   // Une adresse ou un lien d'une autre page : le port sélectionné, sa colonne et son groupe ouverts.
   const target = useRoutingTarget((s) => s.port);
@@ -115,91 +98,6 @@ export function RoutingPage() {
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(`[data-row="${CSS.escape(P.id)}"]`)?.scrollIntoView({ block: 'center' })));
   }, [want, m.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Hors d'un port (et hors des onglets du téléphone, pour aller à la cible) : le port sélectionné
-  // l'est plus. Un clic à côté (hors d'un bouton, d'un lien, d'un menu) quitte aussi le flux suivi.
-  // Échap aussi.
-  useEffect(() => {
-    const away = (e: PointerEvent) => {
-      const el = e.target as Element;
-      if (el.closest('.st-menu, .st-modal-back, .st-toasts')) return;
-      if (!el.closest(AWAY_SKIP)) setFocus(null);
-      if (el.closest('[data-port], .st-ltabs')) return;
-      if (armed) disarm();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || document.querySelector('.st-modal-back, .st-menu')) return;
-      if (armed) disarm();
-      else setFocus(null);
-    };
-    document.addEventListener('pointerdown', away, true);
-    addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('pointerdown', away, true);
-      removeEventListener('keydown', key);
-    };
-  }, [armed]);
-
-  const v: View = {
-    m,
-    setType: (side, k) => (side === 'src' ? setSrcPick(k) : setDstPick(k)),
-    srcType,
-    dstType,
-    focus,
-    setFocus,
-    chain,
-    armed,
-    closed,
-    toggle,
-    hov,
-    setHov,
-    phone,
-    peek,
-    doPeek: (id) => {
-      setPeek((p) => ({ ...p, [id]: true }));
-      setTimeout(() => setPeek((p) => Object.fromEntries(Object.entries(p).filter(([k]) => k !== id))), 20000);
-    },
-    // Un clic sur un port le sélectionne ; un clic ensuite sur une cible compatible relie.
-    onPort: (id) => {
-      if (Date.now() - dragged.current < 300) return;
-      if (armed && armed !== id && fits(m.ix, armed, id, m.routes)) {
-        disarm();
-        m.connect(armed, id);
-        return;
-      }
-      if (armed === id) return disarm();
-      setArmed(id);
-    },
-    // Sur ordinateur, glisser d'un port à l'autre relie aussi.
-    onPortDown: (id, e) => {
-      if (phone || e.pointerType !== 'mouse' || e.button !== 0) return;
-      const x0 = e.clientX;
-      const y0 = e.clientY;
-      const el = e.currentTarget as HTMLElement;
-      let on = false;
-      const move = (ev: PointerEvent) => {
-        if (!on && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
-        if (!on) {
-          on = true;
-          setArmed(id);
-        }
-        setDrag({ id, el, x: ev.clientX, y: ev.clientY });
-      };
-      const up = (ev: PointerEvent) => {
-        removeEventListener('pointermove', move);
-        removeEventListener('pointerup', up);
-        if (!on) return;
-        dragged.current = Date.now();
-        setDrag(null);
-        setArmed(null);
-        const to = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-port]')?.dataset.port;
-        if (to && fits(m.ix, id, to, m.routes)) m.connect(id, to);
-      };
-      addEventListener('pointermove', move);
-      addEventListener('pointerup', up);
-    },
-    reg: () => () => undefined,
-  };
-
   return (
     <>
       <PageHero
@@ -210,6 +108,7 @@ export function RoutingPage() {
         ]}
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
+        actions={<LinkAllButton />}
       />
       {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} drag={drag} />}
       {!grid && !phone && (

@@ -72,14 +72,3 @@ export function RouteLink({ dest, v, extra }: { dest: string; v: string; extra?:
     </a>
   );
 }
-
-/** Une destination, en lien vers elle dans le Routage. */
-export function DestLink({ dest, text, extra }: { dest: string; text: string; extra?: ReactNode }) {
-  return (
-    <a className="core-so-plug" href={destPath(dest)} onClick={(e) => (e.preventDefault(), goToDest(dest))}>
-      {text}
-      {extra}
-      <ArrowUpRight size={13} />
-    </a>
-  );
-}

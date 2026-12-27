@@ -1,89 +1,51 @@
-// Réglages › un plugin › Flux : ses entrées en haut (`[inputs]` : un recorder, une caméra… chacune
-// prend une source du Core, `/api/apps/<id>/inputs`), ses sorties dessous (`[outputs]`, voir
-// AppOutputs). En lecture : la source de chaque entrée se choisit dans Flux › Routage, où mène son
-// lien.
-import { Empty, t, Table } from '@strata/ui';
+// Réglages › un plugin › Flux : le Routage réduit à ce plugin, en liens ou en matrice (les mêmes
+// composants et les mêmes gestes que Flux › Routage). À gauche ce qui l'alimente et ce qu'il peut
+// prendre, à droite ce qu'il alimente et ce qu'il peut alimenter, les autres plugins compris.
+import { useMemo, useState } from 'react';
+import { Empty, t, Tabs } from '@strata/ui';
 import { plainName } from '../icons';
-import { useResource } from '../resource';
-import { OutputsTab } from './AppOutputs';
-import { RouteLink, sourceValue } from './flowLinks';
+import { useRememberedTab } from '../remember';
+import { Board, Legend } from './routing/Board';
+import { GridView } from './routing/Grid';
+import { scopeTo } from './routing/model';
+import { PhoneView, useNarrow } from './routing/Routing';
+import { useModel } from './routing/useModel';
+import { useView } from './routing/useView';
 import type { AppInfo } from './Library';
 
-interface Input {
-  id: string;
-  name: string;
-  source: string;
-  kinds: string[];
-  relay: boolean;
-  busy: boolean;
-  locked: boolean;
-}
-
-interface View {
-  answers: boolean;
-  inputs: Input[];
-}
-
-/** Une entrée : sa source en lecture, un lien vers elle dans le Routage. */
-function InputRow({ app, i }: { app: AppInfo; i: Input }) {
-  const id = `in:${app.id}/${i.id}`;
-  const v = sourceValue(i.source);
-  return (
-    <tr>
-      <td className="core-ao-ch">{i.name || i.id}</td>
-      <td>
-        <div className="core-so-route">
-          <RouteLink dest={id} v={v} />
-          {(i.busy || i.locked) && <span className="core-ao-kind">{t('Taken now')}</span>}
-        </div>
-      </td>
-    </tr>
-  );
-}
-
-function InputsCard({ app }: { app: AppInfo }) {
-  const res = useResource<View>(`/api/apps/${encodeURIComponent(app.id)}/inputs`, ['apps', 'sources'], { ms: 2000 });
-  const v = res.data;
-  if (!v) return null;
-  return (
-    <section className="st-card">
-      {v.inputs.length ? (
-        <Table className="core-ao-table">
-          <thead>
-            <tr>
-              <th>{t('Input')}</th>
-              <th>{t('Source')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {v.inputs.map((i) => (
-              <InputRow key={i.id} app={app} i={i} />
-            ))}
-          </tbody>
-        </Table>
-      ) : (
-        <Empty text={v.answers ? t('No input') : t('{app} does not answer', { app: plainName(app.name) })} />
-      )}
-    </section>
-  );
-}
-
-/** L'onglet Flux : ses entrées, puis ses sorties (chacune s'il en déclare). */
-export function FlowsTab({ app, inputs, outputs }: { app: AppInfo; inputs: boolean; outputs: boolean }) {
+export function FlowsTab({ app }: { app: AppInfo }) {
+  const m = useModel();
+  const phone = useNarrow(600);
+  const [mode, setMode] = useRememberedTab<'links' | 'grid'>('plugin.flux', 'links', ['links', 'grid']);
+  const [pick, setSide] = useState<'in' | 'out'>('in');
+  const [col, setCol] = useState(1);
+  const b = useMemo(() => scopeTo(m, app.id), [m.ix, m.sources, m.plugins, m.dests, m.routes, m.readers, app.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const me = b.plugins[0];
+  const ins = me?.inputs.length ?? 0;
+  const outs = me?.outputs.length ?? 0;
+  const side = !ins ? 'out' : !outs ? 'in' : pick;
+  const { v, drag } = useView(m, b, phone, { srcType: 'all', dstType: 'all', setType: () => undefined, side });
+  if (!m.loaded) return null;
+  if (!me) return <Empty text={t('{app} does not answer', { app: plainName(app.name) })} />;
+  const grid = mode === 'grid';
   return (
     <>
-      {inputs && (
-        <>
-          <h3 className="ctl-h">{t('Inputs')}</h3>
-          <InputsCard app={app} />
-        </>
-      )}
-      {outputs && (
-        <>
-          <h3 className="ctl-h">{t('Outputs')}</h3>
-          <OutputsTab app={app} />
-        </>
-      )}
+      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={col} setCol={setCol} /> : <Board v={v} drag={drag} />}
+      <div className="rt-foot">
+        <div className="rt-fg">
+          <Tabs pos="bottom" label={t('Routing')} value={mode} onChange={setMode} items={[{ id: 'links', label: t('Links') }, { id: 'grid', label: t('Matrix') }]} />
+        </div>
+        {grid && ins > 0 && outs > 0 && (
+          <div className="rt-fg">
+            <Tabs pos="bottom" label={t('Side')} value={side} onChange={setSide} items={[{ id: 'in', label: t('Inputs') }, { id: 'out', label: t('Outputs') }]} />
+          </div>
+        )}
+        {!grid && !phone && (
+          <div className="rt-fg">
+            <Legend />
+          </div>
+        )}
+      </div>
     </>
   );
 }

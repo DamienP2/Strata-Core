@@ -65,13 +65,13 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
   const anchors = useRef(new Map<string, HTMLElement>());
   const key = useRef('');
   const frame = useRef(0);
-  const { m } = v;
+  const { m, b: S } = v;
   const plugins = shownPlugins(v);
-  const B = blocksOf({ sources: m.sources, plugins, dests: m.dests, routes: m.routes, readers: m.readers });
+  const B = blocksOf({ sources: S.sources, plugins, dests: S.dests, routes: S.routes, readers: S.readers });
 
   const all = [
-    ...Object.entries(m.routes).map(([to, from]) => ({ key: to, to, from, reader: false })),
-    ...m.readers.map((r) => ({ key: `${r.from}>${r.to}`, to: r.to, from: r.from, reader: true })),
+    ...Object.entries(S.routes).map(([to, from]) => ({ key: to, to, from, reader: false })),
+    ...S.readers.map((r) => ({ key: `${r.from}>${r.to}`, to: r.to, from: r.from, reader: true })),
   ];
 
   const draw = () => {
@@ -95,7 +95,8 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
       return { ...r, x: m.ix.get(p)?.emits ? r.right : r.left };
     };
     const links: DrawnLink[] = [];
-    const loops = all.filter((l) => m.ix.get(l.from)?.col === 1 && !l.to.startsWith('d:') && pt(l.from) && pt(l.to));
+    // Dans le routage d'un plugin, les ports des autres sont dans les colonnes : pas de détour.
+    const loops = S.plugin ? [] : all.filter((l) => m.ix.get(l.from)?.col === 1 && !l.to.startsWith('d:') && pt(l.from) && pt(l.to));
     const gap = Math.min(5, 36 / Math.max(1, loops.length));
     const gapY = Math.min(5, 14 / Math.max(1, loops.length));
     for (const l of all) {
@@ -158,11 +159,11 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
       <h2 className="rt-ax">{side === 'src' ? t('Sources') : t('Destinations')}</h2>
     </header>
   );
-  const free = (rows: (SourceNode | DestNode)[], row: (n: never) => ReactNode) =>
+  const free = (rows: (SourceNode | DestNode)[], row: (n: never) => ReactNode, title = S.plugin ? tc('flows', 'Available') : t('Unlinked')) =>
     rows.length > 0 && (
       <>
         <div className="rt-free">
-          {t('Unlinked')} <span className="st-count">{rows.length}</span>
+          {title} <span className="st-count">{rows.length}</span>
         </div>
         {rows.map((n) => row(n as never))}
       </>
@@ -262,7 +263,8 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
           {free(B.freeS, src)}
         </div>
         <div className="rt-dst" style={{ gridRow: rows }}>
-          {free(B.freeD, dst)}
+          {free(B.freeD.filter((d) => !m.routes[d.id]), dst)}
+          {free(B.freeD.filter((d) => m.routes[d.id]), dst, t('Used elsewhere'))}
         </div>
       </div>
       <svg className="rt-links" viewBox={`0 0 ${geo.w || 1} ${geo.h || 1}`} preserveAspectRatio="none">

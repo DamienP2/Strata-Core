@@ -1243,14 +1243,11 @@
 /* ---------- Ce qui alimente une destination, en lien vers le Routage ; Réglages › un plugin › Flux ---------- */
 .core-so-tag { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); background: var(--surface-3); border-radius: var(--r-sm); padding: 1px var(--sp-1); }
 .core-gf-none { color: var(--text-3); }
-.core-so-route { display: flex; align-items: center; gap: var(--sp-1); }
 .core-so-plug { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-2); white-space: nowrap; text-decoration: none; padding: var(--sp-1) var(--sp-2); margin-left: calc(-1 * var(--sp-2)); border-radius: var(--r-md); }
 .core-so-plug > svg { color: var(--text-3); opacity: 0; transition: opacity var(--dur); }
 .core-so-plug:hover { background: var(--surface-3); color: var(--text); }
 .core-so-plug:hover > svg { opacity: 1; }
 .core-so-plug .core-src-logo { flex: none; }
-.core-ao-table .core-ao-ch { width: 30%; font-weight: var(--fw-medium); white-space: nowrap; }
-.core-ao-many { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
 /* Flux › 2110 : une adresse saisie à la main, hors de la convention multicast */
 .core-hand { display: inline-grid; place-items: center; margin-left: var(--sp-1); color: var(--text-3); vertical-align: middle; cursor: help; }
@@ -1465,4 +1462,3 @@ td.num small.rf-show-m { font-size: var(--fs-xs); color: var(--text-2); font-var
 .core-ndi-name :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-ndi-name b { font-size: var(--fs-md); font-weight: var(--fw-medium); }
 .core-ndi-name small { color: var(--text-3); font-size: var(--fs-xs); }
-.core-ao-kind { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-3); }

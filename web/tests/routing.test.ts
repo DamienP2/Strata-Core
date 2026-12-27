@@ -1,7 +1,7 @@
 // Flux › Routage, sa logique sans React (src/settings/routing/model.ts) : `npm test`.
 import assert from 'node:assert';
 import {
-  DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, portRows, refusal, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
+  linkPlan, scopeTo, unlinkedSources, DST_KINDS, SRC_KINDS, alreadyIn, blocksOf, chainOf, curve, cutsOf, fits, indexGraph, kindOr, kindsOf, legacyRouting, linkClass, livePlugins, loopPath, loops, overlay, portOfDest, portOfHash, portRows, refusal, rounded, routesOf, routingPath, undoOf, usersOf, type DestNode, type Graph, type SourceNode,
 } from '../src/settings/routing/model.ts';
 
 const g: Graph = {
@@ -189,6 +189,36 @@ assert.deepEqual((['active', 'warming', 'fault', 'off', 'standby'] as const).map
   const flat = portRows({ ...p, inputs: [inp('1')], outputs: [out('a'), out('b'), out('c')] });
   assert.deepEqual([flat.starts, flat.read, flat.rows.get('o:call/ch:c')], [[0], 1, 2], 'no groups: read right after the inputs');
   assert.deepEqual(portRows({ ...p, inputs: [], outputs: [] }).read, 0);
+}
+
+// Le routage d'un seul plugin : ses liens, ce qui l'alimente ou pourrait, les autres plugins rangés
+// avec les sources et les destinations.
+{
+  const w = { ix, sources: g.nodes.filter((n) => n.type === 'source'), plugins: livePlugins(g), dests: g.nodes.filter((n) => n.type === 'destination'), routes: routesOf(g), readers: g.links.filter((l) => l.kind === 'reader') };
+  const mv = scopeTo(w, 'mv');
+  assert.deepEqual(mv.plugins.map((p) => p.plugin), ['mv']);
+  assert.deepEqual(mv.routes, { 'i:mv/1': 'o:gfx/src:mxl/x' }, 'its links only');
+  assert.ok(mv.sources.some((s) => s.id === 'o:gfx/src:mxl/x' && s.owner?.plugin === 'gfx' && s.label === 'Graphics · Fill'), 'the output of another plugin');
+  assert.ok(!mv.sources.some((s) => s.id === 'o:gfx/ch:key'), 'a channel that writes nothing yet');
+  assert.equal(mv.readers.length, 1);
+  const gfx = scopeTo(w, 'gfx');
+  assert.ok(gfx.dests.some((d) => d.id === 'i:mv/1' && d.owner?.plugin === 'mv') && !gfx.sources.some((s) => s.owner));
+  assert.ok(!gfx.sources.some((s) => s.id === 's:aes67/a'), 'sound only: its input wants a picture');
+  assert.deepEqual(scopeTo(w, 'nope').plugins, []);
+
+  // Tout relier : une entrée libre chacune, rien de remplacé ; un « + » les prend toutes.
+  const inp = (id: string, more = {}) => ({ port: `i:rec/${id}`, id, name: id, kinds: [], busy: false, locked: false, ...more });
+  const rec = (inputs: ReturnType<typeof inp>[]) => ({ id: 'p:rec', type: 'plugin' as const, plugin: 'rec', label: 'Rec', icon: '', state: 'active' as const, cause: '', inputs, outputs: [] });
+  const plan = (inputs: ReturnType<typeof inp>[], routes: Record<string, string>) => {
+    const p = rec(inputs);
+    const g2: Graph = { nodes: [...g.nodes, p], links: [] };
+    const i2 = indexGraph(g2);
+    const s2 = scopeTo({ ...w, ix: i2, plugins: livePlugins(g2), routes }, 'rec');
+    return linkPlan(i2, routes, p, unlinkedSources(i2, s2).map((s) => s.id).filter((x) => x.startsWith('s:'))).map((l) => `${l.from} ${l.to}`);
+  };
+  assert.deepEqual(plan([inp('1'), inp('2', { locked: true }), inp('3', { busy: true }), inp('4')], { 'i:rec/1': 's:2110in/cam1' }), ['s:ndi-in/GFX i:rec/4']);
+  const many = plan([inp('+', { add: true })], {});
+  assert.ok(many.length >= 3 && many.every((x) => x.endsWith(' i:rec/+')));
 }
 
 // Les traits : droit à la même hauteur, sinon courbe ; d'un plugin à un autre, entre les cartes.

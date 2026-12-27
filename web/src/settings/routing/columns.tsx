@@ -7,7 +7,7 @@ import { PluginIcon } from '../hardware/Dest';
 import { Preview } from '../hardware/Inputs';
 import { FlowPill } from '../flowState';
 import { FlowMark } from '../FlowMark';
-import { portRows, chainOf, DST_KINDS, fits, refusal, KIND_LABEL, kindsOf, linkClass, onlyOf, SRC_KINDS, type DestNode, type PluginNode, type SourceNode, type St } from './model';
+import { APP_KIND, nodeOf, portRows, chainOf, DST_KINDS, cutsOf, fits, refusal, KIND_LABEL, kindsOf, linkClass, onlyOf, SRC_KINDS, type DestNode, type PluginNode, type Scope, type SourceNode, type St } from './model';
 import type { Model } from './useModel';
 
 export const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -20,10 +20,14 @@ export const Dot = ({ st, cause, plugin }: { st: St; cause?: string; plugin?: bo
 
 export interface View {
   m: Model;
+  /** Ce que montre le tableau : tout, ou un seul plugin. */
+  b: Scope;
   setType: (side: 'src' | 'dst', k: string) => void;
   /** Le type montré de chaque côté dans la Matrice (`all` : tous). */
   srcType: string;
   dstType: string;
+  /** Dans la Matrice d'un plugin : ses entrées ou ses sorties. */
+  side?: 'in' | 'out';
   focus: string | null;
   setFocus: (n: string | null) => void;
   chain: ReturnType<typeof chainOf>;
@@ -51,7 +55,7 @@ const portsOf = (p: PluginNode) => [...p.inputs.map((x) => x.port), ...p.outputs
 
 /** Estompé : hors de la chaîne suivie, ou pas reliable au port sélectionné. */
 export function dimmed(v: View, port: string | null, node: string) {
-  if (v.chain && !(v.chain.nodes.has(node) && (!port || port.startsWith('s:') || port.startsWith('d:') || v.chain.ports.has(port) || v.focus === node))) return true;
+  if (v.chain && !(v.chain.nodes.has(nodeOf(v.m.ix, node)) && (!port || port.startsWith('s:') || port.startsWith('d:') || v.chain.ports.has(port) || v.focus === node))) return true;
   if (v.armed && port && v.armed !== port && !fits(v.m.ix, v.armed, port, v.m.routes)) return true;
   return false;
 }
@@ -94,7 +98,9 @@ export function whyNot(v: View, port: string): string {
 function portClass(v: View, id: string, to?: string): string | false {
   const { m } = v;
   const P = m.ix.get(id);
-  const users = P?.emits ? m.usersOf(id) : m.routes[id] ? [id] : [];
+  // Dans le routage d'un plugin, un port n'a que la couleur des liens qu'on y voit.
+  const here = (u: string) => !v.b.plugin || u in v.b.routes || v.b.readers.some((r) => r.from === id && r.to === u);
+  const users = P?.emits ? m.usersOf(id).filter(here) : m.routes[id] ? [id] : [];
   // Une source reliée aussi à une sortie a sa ligne en haut : ici, ses autres liens.
   const rest = v.phone || !id.startsWith('s:') ? users : users.filter((u) => !u.startsWith('d:'));
   const tos = to ? [to] : rest.length ? rest : users;
@@ -163,7 +169,7 @@ function Peers({ v, port }: { v: View; port: string }) {
 function nodeMenu(v: View, e: React.MouseEvent, node: string, ports: string[], name: string) {
   const items: MenuEntry[] = [];
   items.push({ label: t('Follow the flow'), icon: <Spline size={14} />, onClick: () => v.setFocus(v.focus === node ? null : node) });
-  if (ports.some((p) => v.m.routes[p] || v.m.usersOf(p).some((u) => !u.startsWith('p:')))) items.push({ label: t('Cut it'), icon: <Unlink size={14} />, onClick: () => void v.m.cutAll(ports, name) });
+  if (cutsOf(v.b.routes, ports).length) items.push({ label: t('Cut it'), icon: <Unlink size={14} />, onClick: () => void v.m.cutAll(ports, name, v.b.routes) });
   openContextMenu(e, items);
 }
 
@@ -177,7 +183,7 @@ function Group({ v, gkey, label, kind, n, children }: { v: View; gkey: string; l
           {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
         </button>
         <button type="button" className="rt-glabel" onClick={() => v.toggle(gkey)}>
-          <FlowMark kind={kind} height={11} />
+          {kind === APP_KIND ? label : <FlowMark kind={kind} height={11} />}
         </button>
         <span className="st-count">{n}</span>
       </div>
@@ -187,7 +193,8 @@ function Group({ v, gkey, label, kind, n, children }: { v: View; gkey: string; l
 }
 
 /** Le logo du type de flux, à côté du port ; sur téléphone, l'en-tête du groupe le montre. */
-const Kind = ({ v, kind }: { v: View; kind: string }) => (v.phone ? null : <span className="rt-kind"><FlowMark kind={kind} height={10} /></span>);
+const Kind = ({ v, kind, owner }: { v: View; kind: string; owner?: PluginNode }) =>
+  v.phone ? null : <span className="rt-kind">{owner ? <PluginIcon icon={owner.icon} size={14} /> : <FlowMark kind={kind} height={10} />}</span>;
 
 /** Une source ; `tos` : ses destinations directes, un port chacune, face à elles. */
 export function SrcRow({ v, s, tos }: { v: View; s: SourceNode; tos?: string[] }) {
@@ -204,7 +211,7 @@ export function SrcRow({ v, s, tos }: { v: View; s: SourceNode; tos?: string[] }
       {s.nmos && <span className="rt-note">NMOS</span>}
       <More onClick={(e) => nodeMenu(v, e, port, [port], s.label)} />
       <FlowPill s={s.state} cause={s.cause} />
-      <Kind v={v} kind={s.kind} />
+      <Kind v={v} kind={s.kind} owner={s.owner} />
       {tos?.length ? (
         <span className="rt-ports">
           {tos.map((to) => (
@@ -223,7 +230,7 @@ export function DstRow({ v, d }: { v: View; d: DestNode }) {
   return (
     <div className={cls('rt-row', dimmed(v, port, port) && 'rt-dim', v.armed === port && 'rt-hit')} data-row={port}>
       <PortBtn v={v} id={port} />
-      <Kind v={v} kind={d.kind} />
+      <Kind v={v} kind={d.kind} owner={d.owner} />
       <Thumb v={v} src={d.preview} live={!!d.preview} />
       <div className="rt-txt">
         <button type="button" className={cls('rt-name', v.focus === port && 'on')} onClick={() => v.setFocus(v.focus === port ? null : port)}>
@@ -240,14 +247,14 @@ export function DstRow({ v, d }: { v: View; d: DestNode }) {
 
 /** Sur téléphone : les sources, puis les destinations, par type. */
 export function SrcList({ v }: { v: View }) {
-  const kinds = kindsOf(v.m.sources, SRC_KINDS);
+  const kinds = kindsOf(v.b.sources, SRC_KINDS);
   return (
     <>
       {kinds.map((k) => {
-        const rows = v.m.sources.filter((s) => s.kind === k);
+        const rows = v.b.sources.filter((s) => s.kind === k);
         if (!rows.length) return null;
         return (
-          <Group key={k} v={v} gkey={`S:${k}`} label={KIND_LABEL[k] ?? k} kind={k} n={rows.length}>
+          <Group key={k} v={v} gkey={`S:${k}`} label={k === APP_KIND ? t('Plugins') : (KIND_LABEL[k] ?? k)} kind={k} n={rows.length}>
             {rows.map((s) => (
               <SrcRow key={s.id} v={v} s={s} />
             ))}
@@ -261,11 +268,11 @@ export function SrcList({ v }: { v: View }) {
 export function DstList({ v }: { v: View }) {
   return (
     <>
-      {DST_KINDS.map((k) => {
-        const rows = v.m.dests.filter((d) => d.kind === k);
+      {kindsOf(v.b.dests, DST_KINDS).map((k) => {
+        const rows = v.b.dests.filter((d) => d.kind === k);
         if (!rows.length) return null;
         return (
-          <Group key={k} v={v} gkey={`D:${k}`} label={KIND_LABEL[k]} kind={k} n={rows.length}>
+          <Group key={k} v={v} gkey={`D:${k}`} label={k === APP_KIND ? t('Plugins') : (KIND_LABEL[k] ?? k)} kind={k} n={rows.length}>
             {rows.map((d) => (
               <DstRow key={d.id} v={v} d={d} />
             ))}
@@ -285,7 +292,7 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
   const closed = v.closed.has(`P:${p.plugin}`);
   const at = portRows(p);
   // Ce qu'il lit sans rien en envoyer : un port à part, après ses entrées.
-  const readers = v.m.readers.filter((r) => r.to === node);
+  const readers = v.b.readers.filter((r) => r.to === node);
   return (
     <div className={cls('rt-pcard', first && 'first', dimmed(v, null, node) && 'rt-dim')}>
       <div
@@ -347,7 +354,7 @@ export function PlugCard({ v, p, first }: { v: View; p: PluginNode; first?: bool
 }
 
 /** Une carte vide (ni entrée, ni sortie, ni lecture) n'est pas montrée. */
-export const shownPlugins = (v: View) => v.m.plugins.filter((p) => p.inputs.length > 0 || p.outputs.length > 0 || v.m.readers.some((r) => r.to === p.id));
+export const shownPlugins = (v: View) => v.b.plugins.filter((p) => !!v.b.plugin || p.inputs.length > 0 || p.outputs.length > 0 || v.m.readers.some((r) => r.to === p.id));
 
 export function PlugCards({ v }: { v: View }) {
   return (

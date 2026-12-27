@@ -1,5 +1,6 @@
 // Flux › Routage : le graphe (lu, suivi) et les gestes (relier, couper, allumer, annuler).
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { create } from 'zustand';
 import { ArrowRight, Power, PowerOff, Undo2, Unlink } from 'lucide-react';
 import { confirmDialog, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api, ApiError } from '../../api';
@@ -10,9 +11,19 @@ import { alreadyIn, cutsOf, indexGraph, livePlugins, overlay, routesOf, undoOf, 
 
 const EMPTY: Graph = { nodes: [], links: [] };
 
+/** Un lien fait depuis une fenêtre (« Tout relier ») : le tableau derrière se relit aussitôt. */
+const useChanged = create<{ n: number }>(() => ({ n: 0 }));
+
 export function useModel() {
   const res = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns'], { ms: 2000 });
   useGraphFrom(res.data);
+  const changed = useChanged((s) => s.n);
+  const seen = useRef(changed);
+  useEffect(() => {
+    if (seen.current === changed) return;
+    seen.current = changed;
+    res.reload().catch(() => undefined);
+  }, [changed]); // eslint-disable-line react-hooks/exhaustive-deps
   const g = res.data ?? EMPTY;
   const [pending, setPending] = useState<Routes>({});
   const ix = useMemo(() => indexGraph(g), [g]);
@@ -56,6 +67,8 @@ export function useModel() {
       /* relu au tour suivant */
     }
     setPending((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !keys.includes(k))));
+    seen.current = useChanged.getState().n + 1;
+    useChanged.setState({ n: seen.current });
   };
 
   /** Un lien ; 409 (un plugin s'en sert) : forcer, demandé d'abord. Rend l'état d'avant (null : abandonné). */
@@ -78,14 +91,17 @@ export function useModel() {
     const keys = bodies.map((b) => b.to);
     setPending((p) => ({ ...p, ...Object.fromEntries(bodies.map((b) => [b.to, b.from])) }));
     const done: Previous[] = [];
-    try {
-      for (const b of bodies) {
+    // Un refus n'arrête pas les autres ; la même cause n'est dite qu'une fois.
+    const failed = new Set<string>();
+    for (const b of bodies) {
+      try {
         const prev = await post(b);
         if (prev && prev.from !== b.from) done.push(prev);
+      } catch (e) {
+        failed.add(friendly(e));
       }
-    } catch (e) {
-      toast(friendly(e), 'error');
     }
+    failed.forEach((x) => toast(x, 'error'));
     await refresh(keys);
     if (done.length) toast(text, 'info', { icon, action: { label: t('Undo it'), icon: <Undo2 size={13} />, run: () => void undo(done) } });
   };
@@ -131,6 +147,8 @@ export function useModel() {
     if (force === null) return;
     await apply([{ to, from, force }], `${full(from)} → ${full(to)}`, <ArrowRight size={14} />);
   };
+  /** Plusieurs liens d'un coup, vers des entrées libres : un seul « Annuler ». */
+  const linkMany = (bodies: LinkBody[], text: string) => apply(bodies, text, <ArrowRight size={14} />);
   const connect = (a: string, b: string) => {
     const A = ix.get(a);
     if (A) void (A.emits ? link(b, a) : link(a, b));
@@ -140,8 +158,8 @@ export function useModel() {
     const force = await takeUsed([to]);
     if (force !== null) await apply([{ to, from: '', force }], `${full(routes[to])} → ${full(to)}`, <Unlink size={14} />);
   };
-  const cutAll = async (ports: string[], name: string) => {
-    const tos = cutsOf(routes, ports);
+  const cutAll = async (ports: string[], name: string, among: Routes = routes) => {
+    const tos = cutsOf(among, ports);
     if (!tos.length) return;
     const force = await takeUsed(tos);
     if (force !== null) await apply(tos.map((to) => ({ to, from: '', force })), name, <Unlink size={14} />);
@@ -178,7 +196,7 @@ export function useModel() {
     items.push({ label: t('Cut it'), icon: <Unlink size={14} />, onClick: () => void cut(to) });
     openContextMenu(e, items);
   };
-  return { loaded: !!res.data, g, ix, nodes, routes, readers, sources, plugins, dests, usersOf, linked, full, stOf, linkSt, link, connect, cut, cutAll, switchable, enable, linkMenu };
+  return { loaded: !!res.data, g, ix, nodes, routes, readers, sources, plugins, dests, usersOf, linked, full, stOf, linkSt, link, linkMany, connect, cut, cutAll, switchable, enable, linkMenu };
 }
 
 export type Model = ReturnType<typeof useModel>;
