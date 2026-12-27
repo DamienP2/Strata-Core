@@ -20,7 +20,7 @@ use hyper_util::{
     rt::{TokioExecutor, TokioIo},
 };
 use std::{net::SocketAddr, time::Duration};
-use strata_core::manifest::valid_id;
+use strata_core::manifest::{valid_id, AppManifest};
 
 use crate::{
     apps::Installed,
@@ -169,7 +169,7 @@ fn without_core_cookie(h: &mut HeaderMap) {
     }
 }
 
-fn set(h: &mut HeaderMap, name: &'static str, value: &str) {
+pub fn set(h: &mut HeaderMap, name: &'static str, value: &str) {
     if let Ok(v) = HeaderValue::from_str(value) {
         h.insert(name, v);
     }
@@ -185,6 +185,31 @@ fn identity(s: &Shared, h: &mut HeaderMap, u: &User) {
     set(h, "x-strata-group-names", &s.groups.names_of(&u.groups).iter().map(|n| enc(n)).collect::<Vec<_>>().join(","));
     set(h, "x-strata-lang", &u.lang);
     set(h, "x-strata-theme", &u.theme);
+}
+
+/// Le poste d'où vient la requête, sa régie, et où il passe à l'antenne dans ce plugin. Tout se
+/// prépare de partout, selon les droits de la personne.
+pub fn station(s: &Shared, h: &mut HeaderMap, st: Option<&crate::stations::Station>, admin: bool, m: &AppManifest) {
+    let t = s.stations.told(st, admin, m);
+    let list = |l: &[String]| l.iter().map(|x| enc(x)).collect::<Vec<_>>().join(",");
+    let some = |l: &Option<Vec<String>>| l.as_deref().map_or("*".to_string(), list);
+    set(h, "x-strata-station", &t.id);
+    set(h, "x-strata-station-name", &enc(&t.name));
+    set(h, "x-strata-station-room", &enc(&t.room));
+    set(h, "x-strata-station-rooms", &list(&t.rooms));
+    set(h, "x-strata-station-inputs", &some(&t.inputs));
+    set(h, "x-strata-station-outputs", &some(&t.outputs));
+    for side in &m.prep {
+        set(h, if side == "inputs" { "x-strata-station-prep-inputs" } else { "x-strata-station-prep-outputs" }, "*");
+    }
+}
+
+/// La personne et ses droits dans cette appli (réglés dans le Core).
+pub fn person(s: &Shared, h: &mut HeaderMap, m: &AppManifest, u: &User) {
+    identity(s, h, u);
+    for (k, v) in crate::appconf::headers_for(&s.data_dir, m, u) {
+        set(h, k, &v);
+    }
 }
 
 async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option<&str>, mut req: Request, fr: bool, back: &str) -> Response {
@@ -209,28 +234,9 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     for k in theirs {
         h.remove(k);
     }
-    if user.is_some() {
-        // Le poste d'où vient la requête, sa régie, et où il passe à l'antenne dans ce plugin. Tout se
-        // prépare de partout, selon les droits de la personne.
-        let t = s.stations.told(station.as_ref(), user.is_some_and(|u| u.admin), &app.manifest);
-        let list = |l: &[String]| l.iter().map(|x| enc(x)).collect::<Vec<_>>().join(",");
-        let some = |l: &Option<Vec<String>>| l.as_deref().map_or("*".to_string(), list);
-        set(h, "x-strata-station", &t.id);
-        set(h, "x-strata-station-name", &enc(&t.name));
-        set(h, "x-strata-station-room", &enc(&t.room));
-        set(h, "x-strata-station-rooms", &list(&t.rooms));
-        set(h, "x-strata-station-inputs", &some(&t.inputs));
-        set(h, "x-strata-station-outputs", &some(&t.outputs));
-        for side in &app.manifest.prep {
-            set(h, if side == "inputs" { "x-strata-station-prep-inputs" } else { "x-strata-station-prep-outputs" }, "*");
-        }
-    }
     if let Some(u) = user {
-        identity(s, h, u);
-        // Ses droits dans cette appli (réglés dans le Core).
-        for (k, v) in crate::appconf::headers_for(&s.data_dir, &app.manifest, u) {
-            set(h, k, &v);
-        }
+        self::station(s, h, station.as_ref(), u.admin, &app.manifest);
+        person(s, h, &app.manifest, u);
     }
     // Le cockpit, pour un lien « Retour » ou « Se déconnecter » de l'appli.
     set(h, "x-strata-cockpit", back);

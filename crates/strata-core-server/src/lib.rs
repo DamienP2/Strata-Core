@@ -16,6 +16,7 @@ pub mod appsend;
 pub mod audit;
 pub mod auth;
 pub mod backup;
+pub mod behalf;
 pub mod cached;
 pub mod catalog;
 pub mod changes;

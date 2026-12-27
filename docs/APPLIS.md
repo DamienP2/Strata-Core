@@ -1901,6 +1901,22 @@ variables), pas encore un fichier d'import de Bitfocus Buttons.
 périphériques vus, clé masquée, état vivant ; `PUT` prend `{enabled, protocols, devices}`),
 `GET /api/control/<id>/key` (la clé, pour la copier), `POST /api/control/<id>/key` (une nouvelle).
 
+### Commander un autre plugin au nom d'une personne
+
+Un plugin qui en pilote d'autres (Control : un bouton lance un player d'Air) passe par le Core, depuis la
+machine : `POST $STRATA_CORE_URL/api/apps/<autre>/ask` avec `X-Strata-App: <le sien>` et
+
+```json
+{"method": "POST", "path": "/api/channels/A/cmd", "body": {"cmd": "play"},
+ "user": "<X-Strata-User-Id reçu>", "station": "<X-Strata-Station reçu>"}
+```
+
+L'autre plugin reçoit la demande comme si la personne la faisait elle-même : son identité, ses droits
+**dans ce plugin** (`X-Strata-Rights`) et ce que son poste met à l'antenne. Sa réponse est rendue telle
+quelle (statut et corps, 16 Mo au plus ; `502` s'il ne répond pas dans les 10 s, `404` s'il n'est pas
+actif, `403` si la personne ne le voit pas). Sans `user`, la demande est celle du Core : `GET` seulement,
+pour suivre un état. Jamais `/strata/…` au nom de quelqu'un.
+
 ### Le garde-fou des ressources
 
 Le même pour toutes les applis (Santé › Ressources). Avant de lancer à la main quelque chose de lourd

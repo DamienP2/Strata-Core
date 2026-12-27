@@ -432,6 +432,11 @@ impl Stations {
         Some(st)
     }
 
+    /// Un poste, par son id.
+    pub fn get(&self, id: &str) -> Option<Station> {
+        self.doc().stations.iter().find(|s| s.id == id).cloned()
+    }
+
     fn view(&self, s: &Station) -> Value {
         json!({"id": s.id, "name": s.name, "room": s.room, "access": s.access, "createdAt": s.created_at, "lastSeen": self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(&s.id)})
     }

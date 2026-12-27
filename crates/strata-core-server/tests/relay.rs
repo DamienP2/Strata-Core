@@ -170,6 +170,57 @@ async fn only_a_station_goes_on_air() {
     assert!(ids(&body).contains(&"demo".into()) && ids(&body) == ids(&other));
 }
 
+/// Un plugin en commande un autre au nom d'une personne : ses droits, son poste ; rien sans elle.
+#[tokio::test]
+async fn a_plugin_asks_another_for_a_person() {
+    let (e, _) = env().await;
+    let doc = json!({"rooms": [], "stations": [{"id": "1", "name": "Poste 1", "hash": HASH, "room": "", "access": {"demo": ["*"]}, "createdAt": 1}]});
+    std::fs::write(e.dir.join("stations.json"), doc.to_string()).unwrap();
+    let ann = AppState::new(e.dir.clone()).auth.users().into_iter().find(|u| u.username == "ann").unwrap().id;
+    let (e, cookie) = again(e).await;
+    let ask = |app: &'static str, by: &'static str, body: Value| {
+        let mut b = Request::builder().method("POST").uri(format!("http://127.0.0.1:{}/api/apps/{app}/ask", e.core)).header("content-type", "application/json");
+        if !by.is_empty() {
+            b = b.header("x-strata-app", by);
+        }
+        let req = b.body(Body::from(body.to_string())).unwrap();
+        let client = e.client.clone();
+        async move {
+            let res = client.request(req).await.unwrap();
+            let st = res.status();
+            let t = res.into_body().collect().await.unwrap().to_bytes();
+            (st, serde_json::from_slice::<Value>(&t).unwrap_or(Value::Null))
+        }
+    };
+    let press = json!({"method": "POST", "path": "/echo", "body": {}, "user": ann, "station": "1"});
+    let (st, v) = ask("demo", "demo", press.clone()).await;
+    let h = &v["headers"];
+    assert_eq!((st, &v["method"], &h["x-strata-user"], &h["x-strata-admin"]), (StatusCode::OK, &json!("POST"), &json!("ann"), &json!("0")));
+    assert_eq!((&h["x-strata-station"], &h["x-strata-station-outputs"]), (&json!("1"), &json!("*")));
+    // Un poste inconnu ne passe rien à l'antenne.
+    let (_, v) = ask("demo", "demo", json!({"path": "/echo", "user": ann, "station": "zz"})).await;
+    assert_eq!((&v["headers"]["x-strata-station"], &v["headers"]["x-strata-station-outputs"]), (&json!("open"), &json!("")));
+    // Sans personne : lire seulement.
+    let (st, v) = ask("demo", "demo", json!({"path": "/echo"})).await;
+    assert_eq!((st, &v["headers"]["x-strata-user-id"]), (StatusCode::OK, &json!("strata-core")));
+    for (app, by, body, want) in [
+        ("demo", "demo", json!({"method": "POST", "path": "/echo"}), StatusCode::FORBIDDEN),
+        ("demo", "demo", json!({"path": "/echo", "user": "personne"}), StatusCode::FORBIDDEN),
+        ("demo", "demo", json!({"path": "/strata/home", "user": ann}), StatusCode::FORBIDDEN),
+        ("demo", "demo", json!({"path": "@ailleurs/"}), StatusCode::BAD_REQUEST),
+        ("sleepy", "demo", press.clone(), StatusCode::NOT_FOUND),
+        ("off", "demo", press.clone(), StatusCode::BAD_GATEWAY),
+        ("demo", "", press.clone(), StatusCode::BAD_REQUEST),
+        ("demo", "sleepy", press, StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(ask(app, by, body.clone()).await.0, want, "{app} {by} {body}");
+    }
+    // Pas depuis un navigateur.
+    let (st, _, _) =
+        e.send("POST", "strata.test", "/api/apps/demo/ask", &[("cookie", &cookie), ("x-strata-app", "demo"), ("content-type", "application/json")]).await;
+    assert_ne!(st, StatusCode::OK);
+}
+
 /// SHA-256 de `secret`.
 const HASH: &str = "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b";
 
