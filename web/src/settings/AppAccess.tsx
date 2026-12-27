@@ -6,7 +6,7 @@
 //   interrupteur, ou implicite quand il n'y en a qu'une).
 // - Fichiers : les serveurs de fichiers où il lit (`[reads]`) et ceux où il envoie (`[sends]`), deux
 //   listes. Toutes les applis voient toutes les sources ; un plugin prend ses sorties dans son onglet Flux.
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Copy, HardDrive, Users } from 'lucide-react';
 import { ChangeTag, Dropdown, Empty, Switch, t, toast, Table } from '@strata/ui';
 import { api, revOf } from '../api';
@@ -14,7 +14,8 @@ import { friendly } from '../errors';
 import { navigate } from '../router';
 import { usePending } from '../changes/store';
 import { type AppConf, type ConfView, type RightDecl } from './AppSettings';
-import { rubricsOf, seesOf, withSees } from './groupRights';
+import { seesOf, withSees } from './groupRights';
+import { rubricsOf } from './rubrics';
 import { Tile } from './Bento';
 
 type Reload = () => Promise<ConfView | void>;
@@ -105,6 +106,79 @@ function NoGroups() {
 
 // ---------- Droits ----------
 
+/** Les droits d'un groupe dans un plugin, par rubrique (aussi dans Accès › Groupes). `copy` : les
+ * autres groupes, et leurs droits dans ce plugin. */
+export function RightsDetail({ title, icon, rights, mine, off, dim, set, copy }: {
+  title: string;
+  icon?: ReactNode;
+  rights: RightDecl[];
+  mine: string[];
+  off: boolean;
+  dim: boolean;
+  set: (list: string[]) => void;
+  copy: { id: string; name: string; rights: string[] }[];
+}) {
+  const rubrics = useMemo(() => rubricsOf(rights), [rights]);
+  const one = (id: string, on: boolean) => set(on ? [...mine, id] : mine.filter((x) => x !== id));
+  const line = (r: RightDecl, closed = false) => (
+    <label key={r.id} className={`acc-line${closed ? ' off' : ''}`}>
+      <span>{r.name}</span>
+      <Switch checked={mine.includes(r.id)} disabled={off || closed} onChange={(on) => one(r.id, on)} />
+    </label>
+  );
+  return (
+    <section className="acc-detail">
+      <header className="acc-head">
+        {icon}
+        <h2>{title}</h2>
+        <span className="st-spacer" />
+        <button type="button" className="st-btn small" disabled={off} onClick={() => set(rights.map((r) => r.id))}>
+          {t('All')}
+        </button>
+        <button type="button" className="st-btn small" disabled={off} onClick={() => set([])}>
+          {t('None')}
+        </button>
+        {copy.length > 0 && (
+          <Dropdown<string>
+            className="acc-copy"
+            value=""
+            disabled={off}
+            placeholder={t('Copy from…')}
+            options={copy.map((g) => ({ value: g.id, label: g.name, icon: <Copy size={13} /> }))}
+            onChange={(from) => set(copy.find((g) => g.id === from)?.rights ?? [])}
+          />
+        )}
+      </header>
+      <div className={`acc-rubrics${dim ? ' dim' : ''}`}>
+        {rubrics.length === 1 ? (
+          <div className="acc-rubric">{rubrics[0].list.map((r) => line(r))}</div>
+        ) : (
+          rubrics.map((rb) => {
+            const acc = rb.access;
+            const open = !acc || mine.includes(acc.id);
+            const ids = rb.list.map((r) => r.id);
+            const all = ids.every((r) => mine.includes(r));
+            return (
+              <div key={rb.name || '-'} className="acc-rubric">
+                <div className="acc-rubric-head">
+                  <b>{rb.name || t('Rights')}</b>
+                  <span className="st-spacer" />
+                  {acc ? (
+                    <Switch checked={open} disabled={off} title={t('Access')} onChange={(on) => one(acc.id, on)} />
+                  ) : (
+                    <Switch checked={all} disabled={off} title={t('All')} onChange={(on) => set(on ? [...mine, ...ids] : mine.filter((x) => !ids.includes(x)))} />
+                  )}
+                </div>
+                {rb.list.map((r) => line(r, !open))}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function RightsPage({ id, view, reload }: { id: string; appName: string; view: ConfView; reload: Reload }) {
   const { conf, busy, apply } = useConfApply(id, view, reload);
   const rights = view.manifest.rights ?? [];
@@ -136,67 +210,18 @@ export function RightsPage({ id, view, reload }: { id: string; appName: string; 
   const mine = given(group.id);
   const others = view.groups.filter((g) => g.id !== group.id);
   const off = !sees(group.id) || busy;
-  const line = (r: RightDecl, closed = false) => (
-    <label key={r.id} className={`acc-line${closed ? ' off' : ''}`}>
-      <span>{r.name}</span>
-      <Switch checked={mine.includes(r.id)} disabled={off || closed} onChange={(on) => setGiven(group.id, on ? [...mine, r.id] : mine.filter((x) => x !== r.id))} />
-    </label>
-  );
   return (
     <div className="acc">
       {list(setSel, group.id)}
-      <section className="acc-detail">
-        <header className="acc-head">
-          <h2>{group.name}</h2>
-          <span className="st-spacer" />
-          <button type="button" className="st-btn small" disabled={off} onClick={() => setGiven(group.id, rights.map((r) => r.id))}>
-            {t('All')}
-          </button>
-          <button type="button" className="st-btn small" disabled={off} onClick={() => setGiven(group.id, [])}>
-            {t('None')}
-          </button>
-          {others.length > 0 && (
-            <Dropdown<string>
-              className="acc-copy"
-              value=""
-              disabled={off}
-              placeholder={t('Copy from…')}
-              options={others.map((g) => ({ value: g.id, label: g.name, icon: <Copy size={13} /> }))}
-              onChange={(from) => setGiven(group.id, given(from))}
-            />
-          )}
-        </header>
-        <div className={`acc-rubrics${sees(group.id) ? '' : ' dim'}`}>
-          {single ? (
-            <div className="acc-rubric">{shown.map((r) => line(r))}</div>
-          ) : (
-            rubrics.map((rb) => {
-              const acc = rb.access;
-              const open = !acc || mine.includes(acc.id);
-              const all = rb.list.every((r) => mine.includes(r.id));
-              return (
-                <div key={rb.name || '-'} className="acc-rubric">
-                  <div className="acc-rubric-head">
-                    <b>{rb.name || t('Rights')}</b>
-                    <span className="st-spacer" />
-                    {acc ? (
-                      <Switch checked={open} disabled={off} title={t('Access')} onChange={(on) => setGiven(group.id, on ? [...mine, acc.id] : mine.filter((x) => x !== acc.id))} />
-                    ) : (
-                      <Switch
-                        checked={all}
-                        disabled={off}
-                        title={t('All')}
-                        onChange={(on) => setGiven(group.id, on ? [...mine, ...rb.list.map((r) => r.id)] : mine.filter((x) => !rb.list.some((r) => r.id === x)))}
-                      />
-                    )}
-                  </div>
-                  {rb.list.map((r) => line(r, !open))}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
+      <RightsDetail
+        title={group.name}
+        rights={rights}
+        mine={mine}
+        off={off}
+        dim={!sees(group.id)}
+        set={(l) => setGiven(group.id, l)}
+        copy={others.map((g) => ({ id: g.id, name: g.name, rights: given(g.id) }))}
+      />
     </div>
   );
 }

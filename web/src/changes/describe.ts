@@ -141,6 +141,7 @@ export const FIELDS: Record<string, string> = {
   gop: 'GOP',
   access: 'Access',
   rights: 'Rights',
+  given: 'Allowed',
   addresses: 'Addresses',
   gateway: 'Gateway',
   dns: 'DNS servers',

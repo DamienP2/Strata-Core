@@ -488,6 +488,11 @@ pub struct RightDecl {
     /// Donné à tous les groupes tant qu'on n'a rien réglé.
     #[serde(default)]
     pub default: bool,
+    /// D'où il vient, quand un droit plus large est séparé en plusieurs : le groupe qui avait l'un de
+    /// ces droits le reçoit, une seule fois, à la mise à jour de l'appli. `"*"` : l'action était
+    /// ouverte à tous ceux qui ont l'accès. Ne change plus une fois publié (il serait repris encore).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub was: Vec<String>,
 }
 
 /// `[scopes]` : ce par quoi ses droits peuvent être limités.
@@ -777,6 +782,9 @@ impl AppManifest {
             }
             if r.name.trim().is_empty() {
                 return Err(format!("[[rights]] {} needs a name", r.id));
+            }
+            if let Some(w) = r.was.iter().find(|w| *w != "*" && !valid_key(w, ".-_")) {
+                return Err(format!("[[rights]] {}: was lists the ids of older rights, or \"*\": {w:?}", r.id));
             }
         }
         Ok(())

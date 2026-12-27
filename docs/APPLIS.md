@@ -1227,6 +1227,7 @@ id = "clips.create"     # minuscules, chiffres, . - _
 group = "Clips"         # le groupe de droits où il est rangé à l'écran
 name = "Créer des clips"
 default = true          # donné à tous les groupes tant qu'on n'a rien réglé
+was = ["clips.manage"]  # facultatif : séparé de ces droits plus larges (voir plus bas)
 
 [scopes]
 sources = true          # elle reçoit X-Strata-Sources (toujours `*`) sur chaque requête
@@ -1240,7 +1241,19 @@ nommé « Accès ») :
   a accès à l'appli (et le retire sinon) ; l'appli continue de le vérifier sans rien changer ;
 - plusieurs rubriques : il **commande sa rubrique** (l'interrupteur de son en-tête) ; coupé, les autres
   droits de la rubrique restent réglés mais ne sont pas donnés. Une rubrique sans droit d'accès a ses
-  droits seuls.
+  droits seuls ;
+- un droit d'accès **sans rubrique** (`group` absent) dans une appli qui en a : celui de l'appli
+  entière, implicite lui aussi. C'est la forme à prendre pour une appli à plusieurs rubriques.
+
+**Séparer un droit trop large.** Les nouveaux droits disent d'où ils viennent (`was`) : à la mise à
+jour de l'appli, un groupe qui avait l'un de ces droits reçoit les nouveaux, une seule fois ; ce qu'on
+lui retire ensuite ne revient pas. `was = ["*"]` : l'action était ouverte à tous ceux qui ont l'accès,
+les groupes qui l'ont la gardent. L'ancien droit peut rester dans la fiche (plus étroit) ou en
+disparaître. `was` ne change plus une fois publié. Il faut `core = ">=0.5.222"`.
+
+Un droit par geste qu'on voudrait donner sans l'autre : lancer et supprimer, les siens et ceux des
+autres, préparer et piloter l'antenne. L'appli vérifie chacun **sur son serveur** (403), et cache ou
+grise ce que la personne ne peut pas faire.
 
 Un groupe qui n'a pas accès à l'appli ne donne aucun droit. Il n'y a plus de choix des sources (ni
 par groupe, ni par appli) : chaque source est déjà reçue une fois par le Core et partagée, toutes

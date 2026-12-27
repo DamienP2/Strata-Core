@@ -64,6 +64,10 @@ pub struct AppConf {
     pub denied: Vec<String>,
     /// Les droits donnés, par groupe ; un groupe absent a les droits `default` de la fiche.
     pub rights: BTreeMap<String, Vec<String>>,
+    /// Les droits séparés d'un droit plus large (`was` de la fiche) déjà repris dans `rights`
+    /// (`settled`) : après, seul ce qui est réglé compte.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<String>,
     /// Ancien : les sources permises par groupe. Ignoré, vidé au démarrage (`migrate_sources`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, Vec<String>>,
@@ -194,15 +198,55 @@ fn rubrics(m: &AppManifest) -> Vec<&str> {
     out
 }
 
+/// L'accès à l'appli entière, dans une appli à plusieurs rubriques : un droit d'accès sans rubrique.
+/// Il n'est pas réglé, il suit l'accès du groupe à l'appli.
+fn is_app_access(r: &RightDecl) -> bool {
+    r.group.is_empty() && is_access(r)
+}
+
+/// Un droit repris d'un plus large, tel que `taken` le garde (avec ses origines : le même id repris
+/// d'un autre droit plus tard l'est à nouveau).
+fn taken_key(r: &RightDecl) -> String {
+    format!("{}<{}", r.id, r.was.join("+"))
+}
+
+/// Les réglages avec les droits séparés d'un plus large (`was`) donnés aux groupes qui l'avaient.
+/// Calculé à chaque lecture tant que les réglages ne sont pas enregistrés ; ensuite `taken` retient
+/// ce qui est repris, et un droit retiré depuis ne revient pas.
+pub fn settled(m: &AppManifest, conf: &AppConf, groups: &[String]) -> AppConf {
+    let mut c = conf.clone();
+    let fresh: Vec<&RightDecl> = m.rights.iter().filter(|r| !r.was.is_empty() && !conf.taken.contains(&taken_key(r))).collect();
+    if !fresh.is_empty() {
+        let defaults: Vec<String> = m.rights.iter().filter(|r| r.default).map(|r| r.id.clone()).collect();
+        for g in groups {
+            let had = conf.rights.get(g).unwrap_or(&defaults);
+            let sees = visible_to(conf, false, std::slice::from_ref(g));
+            let more: Vec<String> = fresh
+                .iter()
+                .filter(|r| !had.contains(&r.id) && r.was.iter().any(|w| if w == "*" { sees } else { had.contains(w) }))
+                .map(|r| r.id.clone())
+                .collect();
+            if !more.is_empty() {
+                let list = had.iter().cloned().chain(more).collect();
+                c.rights.insert(g.clone(), list);
+            }
+        }
+    }
+    c.taken = m.rights.iter().filter(|r| !r.was.is_empty()).map(taken_key).collect();
+    c
+}
+
 /// Les droits d'une personne dans une appli : tous pour un administrateur ; sinon ceux de ses groupes
 /// qui ont accès à l'appli (les droits `default` pour un groupe jamais réglé).
 /// - Une seule rubrique : son droit d'accès n'est pas réglé, il suit l'accès du groupe à l'appli.
 /// - Plusieurs : le droit d'accès d'une rubrique la commande ; sans lui, le groupe n'en a aucun droit
-///   (ils restent réglés, pour quand l'accès revient).
+///   (ils restent réglés, pour quand l'accès revient). Un droit d'accès sans rubrique est celui de
+///   l'appli : il suit l'accès du groupe.
 pub fn rights_of(m: &AppManifest, conf: &AppConf, admin: bool, groups: &[String]) -> Vec<String> {
     if admin {
         return m.rights.iter().map(|r| r.id.clone()).collect();
     }
+    let conf = &settled(m, conf, groups);
     let defaults: Vec<String> = m.rights.iter().filter(|r| r.default).map(|r| r.id.clone()).collect();
     let single = rubrics(m).len() == 1;
     let mut out: Vec<String> = Vec::new();
@@ -211,7 +255,7 @@ pub fn rights_of(m: &AppManifest, conf: &AppConf, admin: bool, groups: &[String]
             continue;
         }
         let given = conf.rights.get(g).unwrap_or(&defaults);
-        let has = |r: &RightDecl| (single && is_access(r)) || given.contains(&r.id);
+        let has = |r: &RightDecl| (single && is_access(r)) || is_app_access(r) || given.contains(&r.id);
         for r in &m.rights {
             // Plusieurs rubriques : le droit d'accès de la sienne d'abord, s'il y en a un.
             let open = single || is_access(r) || m.rights.iter().filter(|a| a.group == r.group && is_access(a)).all(has);
@@ -246,8 +290,10 @@ pub fn visible_to(conf: &AppConf, admin: bool, groups: &[String]) -> bool {
 /// Ce que devient le réglage d'une appli quand le groupe `group` est créé : ouverte à tous, elle
 /// ne lui est pas ouverte ; et il n'a aucun de ses droits par défaut (`default` de la fiche), même
 /// quand l'accès lui sera donné.
-pub fn closed_to(conf: &AppConf, m: &AppManifest, group: &str) -> AppConf {
-    let mut c = conf.clone();
+///
+/// `groups` : ceux d'avant, qui gardent ce qu'ils ont (`settled`).
+pub fn closed_to(conf: &AppConf, m: &AppManifest, groups: &[String], group: &str) -> AppConf {
+    let mut c = settled(m, conf, groups);
     if !c.restricted && c.visible.is_empty() && !c.denied.iter().any(|g| g == group) {
         c.denied.push(group.to_string());
     }
@@ -260,8 +306,9 @@ pub fn closed_to(conf: &AppConf, m: &AppManifest, group: &str) -> AppConf {
 /// Un groupe vient d'être créé : il n'a accès à aucune appli (`closed_to`), jusqu'à ce qu'on le lui
 /// donne (Accès › Groupes, ou l'onglet Droits de l'appli).
 pub fn close_to_new_group(s: &crate::state::AppState, group: &str) {
+    let others: Vec<String> = s.groups.list().into_iter().map(|g| g.id).filter(|g| g != group).collect();
     for a in s.apps.list() {
-        if let Err(e) = edit(&s.data_dir, &a.manifest.id, |c| *c = closed_to(c, &a.manifest, group)) {
+        if let Err(e) = edit(&s.data_dir, &a.manifest.id, |c| *c = closed_to(c, &a.manifest, &others, group)) {
             tracing::warn!("{} : {e}", a.manifest.id);
         }
     }
@@ -738,7 +785,8 @@ async fn conf_api(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath
     let who = crate::access::Who::of(&s, &me);
     let out = blocking(move || {
         let m = &a.manifest;
-        let mut conf = get(&s2.data_dir, &m.id);
+        let groups: Vec<String> = s2.groups.list().into_iter().map(|g| g.id).collect();
+        let mut conf = settled(m, &get(&s2.data_dir, &m.id), &groups);
         // Les deux listes, toujours (une liste de lecture pas encore réglée : celle des envois).
         conf.reads = Some(conf.reads().to_vec());
         let (volumes, servers) = places(&s2);
@@ -868,6 +916,8 @@ fn clean(s: &Shared, m: &AppManifest, b: &mut AppConf) -> Result<(), String> {
         b.denied.clear();
     }
     b.rights.retain(|g, _| groups.contains(g));
+    // Avant de retirer les droits que la fiche n'a plus : ce qui en vient est donné.
+    *b = settled(m, b, &groups);
     for list in b.rights.values_mut() {
         list.retain(|r| m.rights.iter().any(|d| d.id == *r));
         list.sort();
@@ -1174,7 +1224,8 @@ mod tests {
     fn a_new_group_has_no_access_and_no_right() {
         let m = parse(&[("cut.access", "Extraction", "Accès", true), ("cut.make", "Extraction", "Créer des clips", true)]);
         let open = AppConf::default();
-        let c = closed_to(&open, &m, "g9");
+        let old = vec!["g1".to_string()];
+        let c = closed_to(&open, &m, &old, "g9");
         assert!(!visible_to(&c, false, &["g9".into()]), "not open to the new group");
         assert!(visible_to(&c, false, &["g1".into()]), "still open to the other groups");
         assert!(visible_to(&c, false, &[]), "and to the accounts without group");
@@ -1187,13 +1238,60 @@ mod tests {
         assert_eq!(rights_of(&m, &given, false, &["g1".into()]), vec!["cut.access", "cut.make"], "the others keep the defaults");
         // Une appli réservée à des groupes : le nouveau n'y est pas, rien à retenir de plus.
         let shut = AppConf { visible: vec!["g1".into()], restricted: true, ..AppConf::default() };
-        let c = closed_to(&shut, &m, "g9");
+        let c = closed_to(&shut, &m, &old, "g9");
         assert!(c.denied.is_empty() && !visible_to(&c, false, &["g9".into()]));
         // Sans droits déclarés : rien d'écrit pour eux.
         let bare = parse(&[]);
-        assert!(closed_to(&open, &bare, "g9").rights.is_empty());
+        assert!(closed_to(&open, &bare, &old, "g9").rights.is_empty());
         // Deux fois : pareil.
-        assert_eq!(closed_to(&closed_to(&open, &m, "g9"), &m, "g9"), closed_to(&open, &m, "g9"));
+        assert_eq!(closed_to(&closed_to(&open, &m, &old, "g9"), &m, &old, "g9"), closed_to(&open, &m, &old, "g9"));
+    }
+
+    /// Un droit large séparé en plusieurs : les groupes gardent ce qu'ils pouvaient faire, et ce qu'on
+    /// leur retire ensuite ne revient pas.
+    #[test]
+    fn a_split_right_keeps_what_the_groups_had() {
+        let head = "id = \"tt\"\nname = \"T\"\nversion = \"0.1.0\"\nport = 8101\n[requires]\ncore = \">=0.1\"\n";
+        let new = AppManifest::parse(
+            &format!(
+                "{head}[[rights]]\nid = \"s.access\"\nname = \"Accès\"\ndefault = true\n\
+                 [[rights]]\nid = \"s.play\"\ngroup = \"Antenne\"\nname = \"Lancer\"\n\
+                 [[rights]]\nid = \"s.lib\"\ngroup = \"Sons\"\nname = \"Importer\"\nwas = [\"s.edit\"]\n\
+                 [[rights]]\nid = \"s.lib.delete\"\ngroup = \"Sons\"\nname = \"Supprimer\"\nwas = [\"s.edit\", \"s.admin\"]\n\
+                 [[rights]]\nid = \"s.log\"\ngroup = \"Sons\"\nname = \"Journal\"\nwas = [\"*\"]\n"
+            ),
+            "t",
+        )
+        .unwrap();
+        let groups: Vec<String> = ["edit", "play", "shut", "unset"].map(String::from).to_vec();
+        let mut conf = AppConf { denied: vec!["shut".into()], ..AppConf::default() };
+        conf.rights.insert("edit".into(), vec!["s.access".into(), "s.edit".into()]);
+        conf.rights.insert("play".into(), vec!["s.play".into()]);
+        conf.rights.insert("shut".into(), vec!["s.edit".into()]);
+        let of = |c: &AppConf, g: &str| rights_of(&new, c, false, &[g.to_string()]);
+        // Avant tout enregistrement ; l'accès sans rubrique suit celui de l'appli.
+        assert_eq!(of(&conf, "edit"), vec!["s.access", "s.lib", "s.lib.delete", "s.log"]);
+        assert_eq!(of(&conf, "play"), vec!["s.access", "s.log", "s.play"]);
+        assert_eq!(of(&conf, "unset"), vec!["s.access", "s.log"]);
+        assert!(of(&conf, "shut").is_empty());
+        // Enregistré : pareil, et un groupe fermé ne reçoit pas ce qui était ouvert à tous.
+        let mut c = settled(&new, &conf, &groups);
+        assert_eq!(c.taken.len(), 3);
+        for g in ["edit", "play", "unset"] {
+            assert_eq!(of(&c, g), of(&conf, g), "{g}");
+        }
+        assert!(!c.rights["shut"].contains(&"s.log".to_string()) && c.rights["shut"].contains(&"s.lib".to_string()));
+        // Retiré ensuite : ne revient pas, même avec l'ancien droit encore dans la liste.
+        c.rights.insert("edit".into(), vec!["s.edit".into(), "s.lib".into()]);
+        assert_eq!(of(&c, "edit"), vec!["s.access", "s.lib"]);
+        assert_eq!(settled(&new, &c, &groups), c);
+        // Un nouveau groupe n'a rien, les autres gardent tout.
+        let n = closed_to(&conf, &new, &groups, "g9");
+        assert_eq!(of(&n, "edit"), of(&conf, "edit"));
+        let mut n = n;
+        n.denied.clear();
+        assert_eq!(of(&n, "g9"), vec!["s.access"]);
+        assert!(AppManifest::parse(&format!("{head}[[rights]]\nid = \"a\"\nname = \"A\"\nwas = [\"B c\"]\n"), "t").is_err());
     }
 
     #[test]

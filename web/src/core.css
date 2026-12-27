@@ -597,7 +597,7 @@
 .ppl-row:hover { background: var(--surface-2); }
 .ppl-row.on { background: var(--surface-3); }
 .ppl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ppl-row.off .ppl-txt, .ppl-row.off .ppl-av, .ppl-member.off .ppl-txt { opacity: .55; }
+.ppl-row.off .ppl-txt, .ppl-row.off .ppl-av, .grp-member.off .ppl-txt { opacity: .55; }
 .ppl-av { width: var(--h-md); height: var(--h-md); border-radius: var(--r-full); display: grid; place-items: center; flex: none; background: var(--surface-3); color: var(--accent-strong); font-weight: var(--fw-semibold); font-size: var(--fs-sm); }
 .ppl-av.sq { border-radius: var(--r-md); }
 .ppl-av.sm { width: 24px; height: 24px; margin: calc(-1 * var(--sp-1)) 0; font-size: var(--fs-xs); }
@@ -616,9 +616,6 @@
 .ppl-chip.on { background: var(--surface-3); border-color: var(--line); }
 .ppl-chip:disabled { cursor: default; opacity: .75; }
 .ppl-chip .core-chk { pointer-events: none; }
-.ppl-members { display: flex; flex-direction: column; }
-.ppl-member { display: flex; align-items: center; gap: var(--sp-3); min-height: 52px; border-top: 1px solid var(--line); }
-.ppl-member:first-child { border-top: 0; }
 /* Annuaire */
 .dir-oidc { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-4); }
 .dir-oidc > .dir-2 { grid-column: span 2; }
@@ -1404,14 +1401,6 @@ tr.rf-off .rf-logo { filter: grayscale(1); opacity: .55; }
 .ppl-row.rf-fixed:hover { background: none; }
 .ppl-row.rf-fixed .ppl-txt b { color: var(--text-2); }
 .rf-members { padding-top: 0; padding-bottom: 0; }
-.rf-rights { display: flex; flex-direction: column; }
-.rf-right { border-top: 1px solid var(--line); }
-.rf-right:first-child { border-top: 0; }
-.rf-right-h { display: flex; align-items: center; gap: var(--sp-3); min-height: 56px; padding: 0 var(--sp-4); }
-.rf-right-h > b { font-weight: var(--fw-semibold); font-size: var(--fs-card); white-space: nowrap; }
-.rf-right-h .st-spacer { flex: 1; }
-.rf-right.off .rf-right-h > b { color: var(--text-3); }
-.rf-right.off .rf-logo { filter: grayscale(1); opacity: .55; }
 .rf-count { font-size: var(--fs-sm); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .rf-rubrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-3) var(--sp-5); padding: 0 var(--sp-4) var(--sp-4) 52px; }
 .rf-rubric { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
@@ -1437,8 +1426,7 @@ td.num small.rf-show-m { font-size: var(--fs-xs); color: var(--text-2); font-var
   .rf-show-m { display: block; }
   .st-icon-btn.rf-show-m { display: inline-grid; }
   .rf-rubrics { padding-left: var(--sp-4); }
-  .rf-right-h { flex-wrap: wrap; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
-  .rf-block-end { margin-left: 0; }
+    .rf-block-end { margin-left: 0; }
   .core-tile-body > .st-table-wrap, .st-card-body > .st-table-wrap { overflow-x: auto; }
   .rf-net .st-num { min-width: 0; }
   .rf-net .core-meter.mini, .rf-use .core-meter.mini { display: none; }
@@ -1462,3 +1450,16 @@ td.num small.rf-show-m { font-size: var(--fs-xs); color: var(--text-2); font-var
 .core-ndi-name :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .core-ndi-name b { font-size: var(--fs-md); font-weight: var(--fw-medium); }
 .core-ndi-name small { color: var(--text-3); font-size: var(--fs-xs); }
+
+/* Accès › Groupes : les groupes, puis le groupe choisi (Général, ou ses plugins et leurs droits). */
+.acc.grp { grid-template-columns: 220px minmax(0, 1fr); align-items: stretch; }
+.grp-rights { display: grid; grid-template-columns: 230px minmax(0, 1fr); min-width: 0; }
+.grp-rights .acc-group { padding-block: var(--sp-2); min-height: 48px; }
+.grp-rights .acc-rubrics { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.grp-general { gap: var(--sp-5); }
+.grp-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
+.grp-member { justify-content: flex-start; }
+.grp-member .ppl-txt { flex: 1; }
+.grp-member > .ppl-av { display: grid; }
+@media (max-width: 1100px) { .grp-rights { grid-template-columns: minmax(0, 1fr); } .grp-rights > .acc-groups { border-right: 0; border-bottom: 1px solid var(--line); } }
+@media (max-width: 900px) { .acc.grp, .grp-form { grid-template-columns: minmax(0, 1fr); } .acc > .acc-groups, .grp-rights > .acc-groups { max-height: 240px; } .acc-groups > * { flex: none; } }

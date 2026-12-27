@@ -44,6 +44,8 @@ export interface RightDecl {
   name: string;
   group?: string;
   default?: boolean;
+  /** Séparé de ces droits plus larges (repris par le Core). */
+  was?: string[];
 }
 interface Manifest {
   id: string;

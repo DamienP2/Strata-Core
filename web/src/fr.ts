@@ -1284,6 +1284,7 @@ export const fr: Record<string, string> = {
   'Synchronous with the REF': 'Synchrone de la REF',
   'Not synchronous · {d} ppm': 'Pas synchrone · {d} ppm',
   'Copy from…': 'Copier depuis…',
+  'No member': 'Aucun membre',
   'No access': 'Pas d\u2019accès',
   '{n} sources': '{n} sources',
   'All the sources': 'Toutes les sources',

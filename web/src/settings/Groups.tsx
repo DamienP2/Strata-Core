@@ -5,8 +5,8 @@
 // du Core (les réglages `group` et `group.rights`, changes/kinds.ts) ; seul un nouveau groupe est
 // créé aussitôt (le serveur donne son id), sans accès à rien.
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import { KeyRound, Plus, Trash2, Undo2, UserMinus, UserPlus, Users as UsersIcon, UsersRound } from 'lucide-react';
-import { Badge, Button, ChangeTag, Checkbox, Empty, Field, IconButton, Switch, Tag, confirmDialog, initial, openContextMenu, promptDialog, t, tn, toast, type MenuEntry } from '@strata/ui';
+import { KeyRound, Plus, Trash2, Undo2, UserMinus, UserPlus, UsersRound } from 'lucide-react';
+import { Badge, Button, ChangeTag, Empty, Field, IconButton, Switch, Tag, confirmDialog, initial, openContextMenu, promptDialog, t, tn, toast, type MenuEntry } from '@strata/ui';
 import { api, type PublicUser } from '../api';
 import { friendly } from '../errors';
 import { usePending, usePendingStore } from '../changes/store';
@@ -14,8 +14,10 @@ import { useResource, useRevs } from '../resource';
 import { appIcon } from '../icons';
 import { TagInput } from './TagInput';
 import { PageHero } from './PageHero';
-import { groupAppOf, readConfs, rubricsOf, type GroupApp, type GroupRights } from './groupRights';
-import type { ConfView, RightDecl } from './AppSettings';
+import { givenOf, groupAppOf, readConfs, type GroupApp, type GroupRights } from './groupRights';
+import { rubricsOf } from './rubrics';
+import { RightsDetail } from './AppAccess';
+import type { ConfView } from './AppSettings';
 
 export interface GroupInfo {
   id: string;
@@ -35,6 +37,8 @@ export function useGroups() {
 export function PeopleHero({ which, actions, narrow }: { which: 'users' | 'groups'; users?: number; groups?: number; actions?: ReactNode; narrow?: ReactNode }) {
   return <PageHero title={which === 'users' ? t('Users') : t('Groups')} actions={actions} narrow={narrow} />;
 }
+
+type GroupTab = 'general' | 'rights';
 
 type Conf = { app: { id: string; name: string; icon?: string }; view: ConfView };
 
@@ -57,68 +61,7 @@ function useConfs() {
 /** Le groupe en attente : son nom, ses groupes de l'annuaire, ses membres (supprimé : `$delete`). */
 type GroupForm = { name: string; directory: string[]; members: string[]; $delete?: boolean };
 
-/** Un plugin dans les droits d'un groupe : son accès, « Tous » / « Aucun », ses droits par rubrique. */
-function PluginRights({ app, decl, entry, was, set }: { app: Conf['app']; decl: RightDecl[]; entry: GroupApp; was?: GroupApp; set: (fn: (a: GroupApp) => void) => void }) {
-  const on = entry.access;
-  const mine = entry.rights;
-  const rubrics = rubricsOf(decl);
-  const real = rubrics.flatMap((r) => r.list);
-  const given = real.filter((r) => mine.includes(r.id)).length;
-  const all = given === real.length && rubrics.every((r) => !r.access || mine.includes(r.access.id));
-  const put = (ids: string[]) => set((a) => void (a.rights = [...new Set(ids)]));
-  const toggle = (id: string, v: boolean) => put(v ? [...mine, id] : mine.filter((x) => x !== id));
-  const Icon = appIcon(app.icon ?? '');
-  const changed = !!was && (was.access !== on || JSON.stringify([...was.rights].sort()) !== JSON.stringify([...mine].sort()));
-  const box = (r: RightDecl, disabled = false) => <Checkbox key={r.id} checked={mine.includes(r.id)} disabled={disabled} label={r.name} onChange={(v) => toggle(r.id, v)} />;
-  return (
-    <div className={`rf-right${on ? '' : ' off'}`}>
-      <div className="rf-right-h">
-        <span className="rf-logo" style={{ width: 24, height: 24 }}>
-          <Icon size={24} />
-        </span>
-        <b>{entry.name}</b>
-        {on && real.length > 0 && (
-          <span className="rf-count">
-            {given} / {real.length}
-          </span>
-        )}
-        {changed && <ChangeTag kind="changed" />}
-        <span className="st-spacer" />
-        {on && real.length > 0 && (
-          <div className="st-segmented rf-bulk" role="group" aria-label={entry.name}>
-            <button type="button" className={all ? 'on' : ''} onClick={() => put(decl.map((r) => r.id))}>
-              {t('All')}
-            </button>
-            <button type="button" className={given === 0 ? 'on' : ''} onClick={() => put(rubrics.flatMap((r) => (r.access && mine.includes(r.access.id) ? [r.access.id] : [])))}>
-              {t('None')}
-            </button>
-          </div>
-        )}
-        <Switch checked={on} title={t('Access')} onChange={(v) => set((a) => void (a.access = v))} />
-      </div>
-      {on && real.length > 0 && rubrics.length === 1 && <div className="rf-rubrics">{rubrics[0].list.map((r) => box(r))}</div>}
-      {on && real.length > 0 && rubrics.length > 1 && (
-        <div className="rf-rubrics">
-          {rubrics.map((rb) => {
-            const open = !rb.access || mine.includes(rb.access.id);
-            const acc = rb.access;
-            return (
-              <div key={rb.name || '-'} className={`rf-rubric${open ? '' : ' off'}`}>
-                <div className="rf-rubric-h">
-                  <span>{rb.name || entry.name}</span>
-                  {acc && <Switch checked={open} title={t('Access')} onChange={(v) => toggle(acc.id, v)} />}
-                </div>
-                {rb.list.map((r) => box(r, !open))}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function GroupDetail({ group, users, confs }: { group: GroupInfo; users: PublicUser[]; confs: Conf[] }) {
+function GroupDetail({ group, groups, users, confs, tab, plug, setPlug }: { group: GroupInfo; groups: GroupInfo[]; users: PublicUser[]; confs: Conf[]; tab: GroupTab; plug: string; setPlug: (id: string) => void }) {
   const base = useMemo<GroupForm>(
     () => ({ name: group.name, directory: group.directory, members: users.filter((u) => u.groups.includes(group.id)).map((u) => u.id).sort() }),
     [group, users],
@@ -143,104 +86,109 @@ function GroupDetail({ group, users, confs }: { group: GroupInfo; users: PublicU
     const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
     openContextMenu({ clientX: b.left, clientY: b.bottom + 4 }, entries);
   };
-  const withAccess = rights.apps.filter((a) => a.access).length;
-  return (
-    <div className="rf-stack">
-      <div className="rf-grid2">
-        <section className="st-card rf-block">
-          <header>
-            <span className="ppl-av sm sq">{initial(group.name)}</span>
-            <h2>{t('Group')}</h2>
-          </header>
-          <div className="st-card-body rf-block-body">
-            <Field label={t('Name')} className="rf-name" changed={d.mark('name').changed}>
-              <input value={name} disabled={gone} onChange={(e) => d.set({ name: e.target.value })} />
-            </Field>
-            <Field label={t('Directory groups')} group changed={d.mark('directory').changed}>
-              <TagInput value={directory} onChange={(v) => d.set({ directory: v })} placeholder="/Realisateurs" />
-            </Field>
-            <div className="rf-block-end">
-              {gone ? (
-                <Button className="core-dirty" icon={<Undo2 size={14} />} onClick={() => void remove()}>
-                  {t('Keep')}
-                </Button>
-              ) : (
-                <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => void remove()}>
-                  {t('Delete')}
-                </Button>
-              )}
-            </div>
-          </div>
-        </section>
-        <section className="st-card">
-          <header>
-            <UsersIcon size={15} />
-            <h2>{t('Members')}</h2>
-            <Tag>{members.length}</Tag>
-            <Button size="sm" variant="ghost" icon={<UserPlus size={13} />} onClick={addMember}>
-              {t('Add')}
-            </Button>
-          </header>
-          <div className="st-card-body rf-members">
-            {members.length === 0 ? (
-              <span className="st-muted">—</span>
-            ) : (
-              <div className="ppl-members">
-                {members.map((u) => (
-                  <div key={u.id} className={`ppl-member${u.disabled ? ' off' : ''}`}>
-                    <span className="ppl-av">{initial(u.displayName)}</span>
-                    <span className="ppl-txt">
-                      <b>{u.displayName}</b>
-                      <small className="st-mono">{u.username}</small>
-                    </span>
-                    <span className="ppl-badges">
-                      {!base.members.includes(u.id) && <ChangeTag kind="new" />}
-                      {u.admin && <Badge>{t('Administrator')}</Badge>}
-                      {u.sso ? (
-                        <Badge>{t('Directory')}</Badge>
-                      ) : (
-                        <IconButton tip={t('Take out of the group')} ghost icon={<UserMinus size={14} />} onClick={() => setMembers(ids.filter((x) => x !== u.id))} />
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
-      <section className="st-card">
-        <header>
-          <KeyRound size={15} />
-          <h2>{t('Rights')}</h2>
-          <Tag>
-            {withAccess} / {rights.apps.length}
-          </Tag>
-        </header>
-        <div className="st-card-body flush rf-rights">
-          {confs.length === 0 && <div className="rf-right-h st-muted">{t('No plugin installed')}</div>}
-          {confs.map(({ app, view }) => {
-            const entry = rights.apps.find((a) => a.id === app.id);
-            if (!entry) return null;
+  const app = confs.find((c) => c.app.id === plug) ?? confs[0];
+  const entry = (id: string) => rights.apps.find((a) => a.id === id);
+  const edit = (id: string, fn: (a: GroupApp) => void) =>
+    r.edit((doc) => {
+      const a = doc.apps.find((x) => x.id === id);
+      if (a) fn(a);
+    });
+  if (tab === 'rights') {
+    if (!app) return <Empty icon={KeyRound} text={t('No plugin installed')} />;
+    const cur = entry(app.app.id);
+    const Logo = appIcon(app.app.icon ?? '');
+    const decl = app.view.manifest.rights ?? [];
+    return (
+      <div className="grp-rights">
+        <nav className="acc-groups" aria-label={t('Plugins')}>
+          {confs.map(({ app: x, view }) => {
+            const a = entry(x.id);
+            if (!a) return null;
+            const Icon = appIcon(x.icon ?? '');
+            const real = rubricsOf(view.manifest.rights ?? []).flatMap((q) => q.list);
+            const was = rightsBase.apps.find((q) => q.id === x.id);
+            const changed = !!was && (was.access !== a.access || a.can.some((q) => q.given !== !!was.can.find((y) => y.id === q.id)?.given));
             return (
-              <PluginRights
-                key={app.id}
-                app={app}
-                decl={view.manifest.rights ?? []}
-                entry={entry}
-                was={rightsBase.apps.find((a) => a.id === app.id)}
-                set={(fn) =>
-                  r.edit((doc) => {
-                    const a = doc.apps.find((x) => x.id === app.id);
-                    if (a) fn(a);
-                  })
-                }
-              />
+              <div key={x.id} role="button" tabIndex={0} className={`acc-group${x.id === app.app.id ? ' on' : ''}${a.access ? '' : ' noacc'}`} onClick={() => setPlug(x.id)} onKeyDown={(e) => e.key === 'Enter' && setPlug(x.id)}>
+                <span className={`rf-logo${a.access ? '' : ' off'}`} style={{ width: 28, height: 28 }}>
+                  <Icon size={28} />
+                </span>
+                <span className="acc-group-txt">
+                  <b>{a.name}</b>
+                  <small>{!a.access ? t('No access') : real.length ? `${real.filter((q) => givenOf(a).includes(q.id)).length} / ${real.length}` : t('Access')}</small>
+                </span>
+                {changed && <ChangeTag kind="changed" />}
+                <span onClick={(e) => e.stopPropagation()}>
+                  <Switch checked={a.access} disabled={gone} title={t('Access')} onChange={(v) => edit(x.id, (q) => void (q.access = v))} />
+                </span>
+              </div>
             );
           })}
+        </nav>
+        {cur && (
+          <RightsDetail
+            title={cur.name}
+            icon={
+              <span className="rf-logo" style={{ width: 24, height: 24 }}>
+                <Logo size={24} />
+              </span>
+            }
+            rights={decl}
+            mine={givenOf(cur)}
+            off={gone || !cur.access}
+            dim={!cur.access}
+            set={(l) => edit(app.app.id, (a) => a.can.forEach((q) => void (q.given = l.includes(q.id))))}
+            copy={groups.filter((g) => g.id !== group.id).map((g) => ({ id: g.id, name: g.name, rights: givenOf(groupAppOf(app.app, app.view, g.id)) }))}
+          />
+        )}
+      </div>
+    );
+  }
+  return (
+    <section className="acc-detail grp-general">
+      <div className="grp-form">
+        <Field label={t('Name')} changed={d.mark('name').changed}>
+          <input value={name} disabled={gone} onChange={(e) => d.set({ name: e.target.value })} />
+        </Field>
+        <Field label={t('Directory groups')} group changed={d.mark('directory').changed}>
+          <TagInput value={directory} onChange={(v) => d.set({ directory: v })} placeholder="/Realisateurs" />
+        </Field>
+      </div>
+      <div className="acc-rubric">
+        <div className="acc-rubric-head">
+          <b>{t('Members')}</b>
+          <Tag>{members.length}</Tag>
+          <span className="st-spacer" />
+          <Button size="sm" variant="ghost" icon={<UserPlus size={13} />} onClick={addMember}>
+            {t('Add')}
+          </Button>
         </div>
-      </section>
-    </div>
+        {members.map((u) => (
+          <div key={u.id} className={`acc-line grp-member${u.disabled ? ' off' : ''}`}>
+            <span className="ppl-av">{initial(u.displayName)}</span>
+            <span className="ppl-txt">
+              <b>{u.displayName}</b>
+              <small className="st-mono">{u.username}</small>
+            </span>
+            {!base.members.includes(u.id) && <ChangeTag kind="new" />}
+            {u.admin && <Badge>{t('Administrator')}</Badge>}
+            {u.sso ? <Badge>{t('Directory')}</Badge> : <IconButton tip={t('Take out of the group')} ghost icon={<UserMinus size={14} />} onClick={() => setMembers(ids.filter((x) => x !== u.id))} />}
+          </div>
+        ))}
+        {members.length === 0 && <div className="acc-line st-muted">{t('No member')}</div>}
+      </div>
+      <div>
+        {gone ? (
+          <Button className="core-dirty" icon={<Undo2 size={14} />} onClick={() => void remove()}>
+            {t('Keep')}
+          </Button>
+        ) : (
+          <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => void remove()}>
+            {t('Delete')}
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -250,6 +198,8 @@ export function Groups() {
   const users = usersRes.data?.users ?? null;
   const confs = useConfs();
   const [sel, setSel] = useState('');
+  const [tab, setTab] = useState<GroupTab>('rights');
+  const [plug, setPlug] = useState('');
   const pending = usePendingStore((s) => s.list);
   const create = async () => {
     const name = (await promptDialog({ title: t('New group'), label: t('Name'), placeholder: t('Direction, Editing, Engineering…'), confirm: t('Create') }))?.trim();
@@ -275,26 +225,33 @@ export function Groups() {
   const deleted = (id: string) => pending.some((c) => c.kind === 'group' && c.key === id && c.edits.some((e) => e.path[e.path.length - 1] === '$delete'));
   return (
     <>
-      <PeopleHero which="groups" actions={newGroup} narrow={narrow} />
-      <div className="rf-split">
-        <section className="st-card rf-list">
-          <header>
-            <UsersIcon size={15} />
-            <h2>{t('Groups')}</h2>
-            <Tag>{groups.length}</Tag>
-          </header>
-          <nav className="rf-list-body" aria-label={t('Groups')}>
-            <div className="ppl-row rf-fixed" aria-disabled="true">
-              <span className="ppl-av sq">A</span>
-              <span className="ppl-txt">
+      <PageHero
+        title={t('Groups')}
+        tabs={[
+          { id: 'general', label: t('General') },
+          { id: 'rights', label: t('Rights') },
+        ]}
+        value={tab}
+        onTab={(x) => setTab(x as GroupTab)}
+        actions={newGroup}
+        narrow={narrow}
+      />
+      {!group ? (
+        <Empty icon={UsersRound} text={t('No group yet')} />
+      ) : (
+        <div className="acc grp">
+          <nav className="acc-groups" aria-label={t('Groups')}>
+            <div className="acc-group fixed" aria-disabled="true">
+              <span className="acc-group-av">A</span>
+              <span className="acc-group-txt">
                 <b>{t('Administrators')}</b>
                 <small>{t('Everything')}</small>
               </span>
             </div>
             {groups.map((g) => (
-              <div key={g.id} role="button" tabIndex={0} className={`ppl-row${g.id === group?.id ? ' on' : ''}${deleted(g.id) ? ' off' : ''}`} onClick={() => setSel(g.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(g.id)}>
-                <span className="ppl-av sq">{initial(g.name)}</span>
-                <span className="ppl-txt">
+              <div key={g.id} role="button" tabIndex={0} className={`acc-group${g.id === group.id ? ' on' : ''}`} onClick={() => setSel(g.id)} onKeyDown={(e) => e.key === 'Enter' && setSel(g.id)}>
+                <span className="acc-group-av">{initial(g.name)}</span>
+                <span className="acc-group-txt">
                   <b>{g.name}</b>
                   <small>{deleted(g.id) ? t('Deleted') : tn(g.members, '{n} member', '{n} members')}</small>
                 </span>
@@ -302,17 +259,9 @@ export function Groups() {
               </div>
             ))}
           </nav>
-        </section>
-        {group ? (
-          confs ? (
-            <GroupDetail key={group.id} group={group} users={users} confs={confs} />
-          ) : (
-            <span />
-          )
-        ) : (
-          <Empty icon={UsersRound} text={t('No group yet')} />
-        )}
-      </div>
+          {confs && <GroupDetail key={group.id} group={group} groups={groups} users={users} confs={confs} tab={tab} plug={plug} setPlug={setPlug} />}
+        </div>
+      )}
     </>
   );
 }
