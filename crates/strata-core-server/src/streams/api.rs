@@ -40,6 +40,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/streams/hls-variants", get(hls_variants))
         .route("/api/apps/{app}/destinations", get(dest_list))
         .route("/api/apps/{app}/destinations/{id}/start", post(dest_start))
+        .route("/api/apps/{app}/sent", get(sent))
         .route("/api/apps/{app}/destinations/{id}/stop", post(dest_stop))
         .route("/hls/{id}/{file}", get(hls))
         .route("/output/{*path}", get(output_page))
@@ -48,7 +49,7 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// L'adresse d'une destination servie par le Core (HLS, HTML5).
-fn served_url(o: &OutputCfg) -> Value {
+pub(crate) fn served_url(o: &OutputCfg) -> Value {
     match o.url.as_str() {
         "hls" => json!(format!("/hls/{}/index.m3u8", o.id)),
         "html5" => json!(format!("/output/{}", if o.path.is_empty() { &o.id } else { &o.path })),
@@ -549,6 +550,19 @@ async fn dest_list(
     // Ce que ses canaux envoient déjà est repris peu après (une fois ses canaux relus).
     crate::dests::refresh_soon(&s, &app);
     Ok(Json(json!({ "destinations": list })))
+}
+
+/// Les destinations qui envoient ce qu'écrit l'appli, par canal, avec leur état : celles qu'elle
+/// alimente elle-même, et celles à qui le Core donne son flux.
+async fn sent(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(user): MaybeUser,
+    UrlPath(app): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    dest_allowed(&s, peer, &headers, user.is_some_and(|u| u.admin), &app, None)?;
+    blocking(move || Json(json!({ "destinations": crate::flows::graph::sent_by(&s, &app) }))).await
 }
 
 #[derive(Deserialize)]

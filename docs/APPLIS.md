@@ -1617,6 +1617,12 @@ clé réglée dans le Core (une clé donnée à chaque live). Une appli qui déc
 sur chaque sortie le flux du canal qui l'a prise (`channel`), relu après `POST /strata/changed`
 (ou à chaque lecture), et rend celles qu'elle n'a plus.
 
+`GET $STRATA_CORE_URL/api/apps/<id>/sent` : toutes les destinations qui envoient un de ses canaux,
+celles qu'elle alimente et celles à qui le Core donne le flux du canal, avec l'état du Routage
+(`state` : `active`, `standby`, `warming`, `fault`, `off` ; `cause`) :
+`{"destinations": [{id, channel, kind, name, state, cause, format, proto, kbps, page}]}`. `proto`,
+`kbps` et `page` : d'un flux réseau ; `page` : l'adresse servie par le Core (HTML5 `/output/…`, HLS).
+
 `alpha` (facultatif) : la key de l'image, un flux MXL v210 écrit par l'appli au même grain que
 `source` (alpha en luma, plage légale). Quand la destination la prend (`alpha: true`) : une sortie
 NDI l'envoie en alpha (UYVA) ; une sortie SDI l'envoie sur le connecteur suivant (fill + key pour

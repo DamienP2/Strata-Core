@@ -274,6 +274,36 @@ pub fn mirror_of(all: &[Dest], flows: &[ChannelFlow], plugin: &str, channel: &st
     Some(if d.source.is_empty() { d.own.clone() } else { d.source.clone() }).filter(|x| !x.is_empty())
 }
 
+/// Ce qu'envoie chaque destination qu'alimente un plugin (`w`, `app`), avec l'état que montre le
+/// Routage. `details` : ce qu'on sait en plus d'un flux réseau (son protocole, son débit, son adresse).
+fn sent_of(w: &World, app: &str, details: impl Fn(&str) -> Value) -> Vec<Value> {
+    let one = |d: &Dest| {
+        let from = from_of_dest(d, &w.dests, &w.sources, &w.plugins);
+        let channel = from.strip_prefix(&format!("o:{app}/ch:"))?.to_string();
+        let run = w.dest_runs.get(&d.id).cloned().unwrap_or_default();
+        let (st, cause) = dest_state(d, w.black.contains(&d.id), &run);
+        let mut v = json!({
+            "id": d.id, "channel": channel, "kind": dest_kind(d), "name": d.name, "state": st, "cause": cause,
+            "format": run.format.filter(|_| st == St::Active),
+        });
+        if let (Some(v), Value::Object(more)) = (v.as_object_mut(), details(&d.id)) {
+            v.extend(more);
+        }
+        Some(v)
+    };
+    w.dests.iter().filter_map(one).collect()
+}
+
+/// Les destinations qu'alimente un plugin (`GET /api/apps/<id>/sent`).
+pub fn sent_by(s: &AppState, app: &str) -> Vec<Value> {
+    let streams = crate::streams::StreamsConfig::load(&s.data_dir);
+    sent_of(&world(s, &Who::core(), &HashMap::new()), app, |id| {
+        let Some(o) = streams.outputs.iter().find(|o| o.id == id) else { return Value::Null };
+        let proto = o.url.split_once("://").map_or(o.url.as_str(), |x| x.0);
+        json!({ "proto": proto, "kbps": o.video_kbps, "page": crate::streams::api::served_url(o) })
+    })
+}
+
 /// Ce qu'il faut pour dessiner le graphe, déjà lu.
 #[derive(Default)]
 pub struct World {
@@ -1217,6 +1247,14 @@ mod tests {
         assert_eq!(from_of_dest(&all[2], &all, &[], &[]), "o:graphics/ch:pgm");
         let mut w = world();
         w.dests = all;
+        w.dest_runs = [("sdi:c0/1".to_string(), DestRun { sending: true, live: true, format: Some("1080i50".into()), ..Default::default() })].into();
+        // Le plugin sait où part son canal : ce qu'il alimente, et ce que le Core lui prend.
+        let l = sent_of(&w, "graphics", |_| Value::Null);
+        assert_eq!(l.len(), 3);
+        assert_eq!((l[2]["id"].as_str(), l[2]["channel"].as_str(), l[2]["state"].as_str()), (Some("sdi:c0/1"), Some("pgm"), Some("active")));
+        assert_eq!((l[2]["format"].as_str(), l[0]["state"].as_str()), (Some("1080i50"), Some("standby")));
+        assert_eq!(sent_of(&w, "graphics", |_| json!({ "page": "/output/x" }))[0]["page"], "/output/x");
+        assert!(sent_of(&w, "graph", |_| Value::Null).is_empty(), "another plugin");
         w.plugins[0].kinds = vec!["ndi".into(), "2110".into()];
         let g = build(&w);
         let out = &find(&g, "nodes", |n| n["id"] == "p:graphics")["outputs"][0];
