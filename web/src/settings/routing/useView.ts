@@ -14,7 +14,7 @@ const toggled = (s: Set<string>, g: string) => (s.has(g) ? new Set([...s].filter
 const readSet = (k: string) => new Set(recall(k, '').split('|').filter(Boolean));
 
 /** `b` : ce que montre le tableau ; `types` : le type choisi de chaque côté de la Matrice. */
-export function useView(m: Model, b: Scope, phone: boolean, types: Pick<View, 'srcType' | 'dstType' | 'setType' | 'side'>) {
+export function useView(m: Model, b: Scope, phone: boolean, types: Pick<View, 'srcType' | 'dstType' | 'setType'>) {
   const [focus, setFocus] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [closed, setClosed] = useState<Set<string>>(() => (b.plugin ? new Set() : readSet('routage.replies')));

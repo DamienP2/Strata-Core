@@ -1434,7 +1434,7 @@ La source d'une entrée se choisit dans **Flux › Routage** : un port sur le bo
 de l'appli (les sources du Core, les flux et les canaux des autres applis s'y relient, celles qu'elle prend :
 `kinds` ; pas celles qu'elle écrit elle-même) ; grisé quand elle est `locked`. Elle `busy`, la
 prendre est demandé d'abord, puis envoyé avec `force: true`. **Réglages › l'appli › Flux** est ce même
-Routage réduit à l'appli, en liens ou en matrice. « Tout relier » (là et dans Flux › Routage)
+Routage réduit à l'appli, en liens. « Tout relier » (là et dans Flux › Routage)
 montre les liens à faire dans le tableau, en pointillé, puis les fait d'un coup : sur ses entrées libres, ou une entrée créée par source avec
 `multiple = true` ; rien n'est remplacé.
 

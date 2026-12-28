@@ -9,7 +9,7 @@ import { ArrowRight, Plus } from 'lucide-react';
 import { Empty, t } from '@strata/ui';
 import { PluginIcon } from '../hardware/Dest';
 import { FlowMark } from '../FlowMark';
-import { alreadyIn, APP_KIND, cardOf, DST_KINDS, fits, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type DestNode, type PluginNode, type SourceNode } from './model';
+import { alreadyIn, cardOf, DST_KINDS, fits, KIND_LABEL, kindsOf, linkClass, SRC_KINDS, type PluginNode } from './model';
 import { cls, Dot, showDst, showSrc, type View } from './columns';
 
 type MxGroup = { key: string; label: string; kind?: string; plug?: PluginNode; ports: string[] };
@@ -35,22 +35,14 @@ export function GridView({ v, action }: { v: View; action?: ReactNode }) {
     };
   }, [hov]);
   const heads = useRef<HTMLTableRowElement>(null);
-  // Le routage d'un plugin : ses entrées (une ligne chacune), ou ses sorties (une colonne chacune).
-  const S = v.b;
-  const near = (side: string, list: (SourceNode | DestNode)[], order: readonly string[]): MxGroup[] => [
-    ...kindsOf(list, order).filter((k) => k !== APP_KIND).map((k) => ({ key: `${side}:${k}`, label: KIND_LABEL[k] ?? k, kind: k, ports: list.filter((x) => x.kind === k).map((x) => x.id) })),
-    ...m.plugins.map((p) => ({ key: `${side}:p:${cardOf(p.id)}`, label: p.label, plug: p, ports: list.filter((x) => x.owner === p).map((x) => x.id) })),
-  ];
-  const mine = (ports: (p: PluginNode) => { port: string }[]): MxGroup[] => (S.plugin ? S.plugins.map((p) => ({ key: `P:${cardOf(p.id)}`, label: p.label, plug: p, ports: ports(p).map((x) => x.port) })) : []);
-  const outs = !!S.plugin && v.side === 'out';
-  const colGroups: MxGroup[] = (S.plugin ? (outs ? mine((p) => p.outputs) : near('S', S.sources, SRC_KINDS)) : [
+  const colGroups: MxGroup[] = [
     ...kindsOf(m.sources, SRC_KINDS).map((k) => ({ key: `S:${k}`, label: KIND_LABEL[k] ?? k, kind: k, ports: m.sources.filter((s) => s.kind === k && showSrc(v, s)).map((s) => s.id) })),
     ...(v.srcType === 'all' ? m.plugins.map((p) => ({ key: `O:${cardOf(p.id)}`, label: p.label, plug: p, ports: p.outputs.map((x) => x.port) })) : []),
-  ]).filter((g) => g.ports.length);
-  const rowGroups: MxGroup[] = (S.plugin ? (outs ? near('D', S.dests, DST_KINDS) : mine((p) => p.inputs)) : [
+  ].filter((g) => g.ports.length);
+  const rowGroups: MxGroup[] = [
     ...kindsOf(m.dests, DST_KINDS).map((k) => ({ key: `D:${k}`, label: KIND_LABEL[k] ?? k, kind: k, ports: m.dests.filter((d) => d.kind === k && showDst(v, d)).map((d) => d.id) })),
     ...(v.dstType === 'all' ? m.plugins.map((p) => ({ key: `I:${cardOf(p.id)}`, label: p.label, plug: p, ports: p.inputs.map((x) => x.port) })) : []),
-  ]).filter((g) => g.ports.length);
+  ].filter((g) => g.ports.length);
   const cols = colGroups.flatMap((g) => g.ports.map((port, i) => ({ port, group: g, first: i === 0 })));
   const names = cols.map((c) => m.ix.get(c.port)?.name ?? c.port);
   const nameKey = names.join('\n');
@@ -123,7 +115,7 @@ export function GridView({ v, action }: { v: View; action?: ReactNode }) {
           );
         }),
       ]),
-    [m.routes, m.g, v.srcType, v.dstType, S.plugin, v.side], // eslint-disable-line react-hooks/exhaustive-deps
+    [m.routes, m.g, v.srcType, v.dstType], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const hc = hov ? cols[hov.c] : undefined;
   const now = hov ? m.routes[hov.r] : undefined;
@@ -155,8 +147,8 @@ export function GridView({ v, action }: { v: View; action?: ReactNode }) {
             <thead>
               <tr>
                 <th className="corner" rowSpan={2}>
-                  <span className="rt-ax rt-ax-src">{outs ? t('Outputs') : t('Sources')}</span>
-                  <span className="rt-ax rt-ax-dst">{S.plugin && !outs ? t('Inputs') : t('Destinations')}</span>
+                  <span className="rt-ax rt-ax-src">{t('Sources')}</span>
+                  <span className="rt-ax rt-ax-dst">{t('Destinations')}</span>
                 </th>
                 {colGroups.map((g) => (
                   <th key={g.key} className="g" colSpan={g.ports.length} data-tip={g.label}>

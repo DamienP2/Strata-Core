@@ -26,8 +26,6 @@ export interface View {
   /** Le type montré de chaque côté dans la Matrice (`all` : tous). */
   srcType: string;
   dstType: string;
-  /** Dans la Matrice d'un plugin : ses entrées ou ses sorties. */
-  side?: 'in' | 'out';
   focus: string | null;
   setFocus: (n: string | null) => void;
   chain: ReturnType<typeof chainOf>;
