@@ -56,13 +56,13 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   // Les pages de l'appli, en onglets : les communes, puis les siennes.
   const tabs: { id: string; label: string; pending?: number }[] = [
     { id: '', label: t('General') },
-    ...(studios ? [{ id: 'studios', label: 'Studios', pending: P('studios') }] : []),
     { id: 'droits', label: t('Rights') },
     ...(hasStorage ? [{ id: 'fichiers', label: t('Files') }] : []),
     ...(hasFlows ? [{ id: 'flux', label: t('Flows') }] : []),
     ...(fields.length ? [{ id: 'reglages', label: t('Settings') }] : []),
     ...pages.map((x) => ({ id: x.id, label: x.name })),
     // Un seul onglet pour les ports (`[control]`) et l'API (`[api]`).
+    ...(studios ? [{ id: 'studios', label: 'Studios', pending: P('studios') }] : []),
     ...(ctl || apiOn ? [{ id: 'controle', label: t('Control') }] : []),
   ];
   // Un lien gardé vers une section rangée ailleurs depuis (Rédaction) : l'aperçu ; vers l'ancien
