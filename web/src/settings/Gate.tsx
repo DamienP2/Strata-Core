@@ -52,7 +52,7 @@ export function GatePage() {
           <h3>{t('Open Call, the intercom and the external sources to the Internet, from a server in the DMZ')}</h3>
           <ol>
             <li>
-              {t('On the server of the DMZ (Ubuntu):')}
+              {t('On the server of the DMZ (Ubuntu or Mac):')}
               <CopyValue value={INSTALL} />
             </li>
             <li>{t('It shows a code at the end: add it here.')}</li>

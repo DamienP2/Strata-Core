@@ -41,6 +41,9 @@ pub enum ToCore {
     Welcome {
         v: u32,
         version: String,
+        /// Le programme qu'il lui faut (`linux-x86_64`, `macos-universal`) ; vide : Linux.
+        #[serde(default)]
+        system: String,
         proof: Option<String>,
     },
     /// `code` (faux ou périmé), `unknown` (pas appairé), `version`.

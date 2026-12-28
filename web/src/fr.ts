@@ -2385,7 +2385,7 @@ export const fr: Record<string, string> = {
   'In progress': 'En cours',
   'Permissions': 'Autorisations',
   'Open Call, the intercom and the external sources to the Internet, from a server in the DMZ': 'Ouvrez Call, l’intercom et les sources externes à Internet, depuis un serveur dans la DMZ',
-  'On the server of the DMZ (Ubuntu):': 'Sur le serveur de la DMZ (Ubuntu) :',
+  'On the server of the DMZ (Ubuntu or Mac):': 'Sur le serveur de la DMZ (Ubuntu ou Mac) :',
   'It shows a code at the end: add it here.': 'Il affiche un code à la fin : ajoutez-le ici.',
   'Add a Gate': 'Ajouter un Gate',
   'Nothing will go through it any more. Adding it again needs a new code.': 'Plus rien ne passera par lui. Pour l’ajouter de nouveau, il faudra un nouveau code.',

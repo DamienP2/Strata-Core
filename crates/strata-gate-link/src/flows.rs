@@ -224,8 +224,17 @@ pub fn bind(at: SocketAddr) -> std::io::Result<UdpSocket> {
     if at.is_ipv6() {
         let _ = s.set_only_v6(false);
     }
-    let _ = s.set_recv_buffer_size(8 << 20);
-    let _ = s.set_send_buffer_size(8 << 20);
+    // Le plus grand que le système accepte : Linux rogne, macOS refuse ce qui dépasse.
+    for mb in [8, 6, 4, 2] {
+        if s.set_recv_buffer_size(mb << 20).is_ok() {
+            break;
+        }
+    }
+    for mb in [8, 6, 4, 2] {
+        if s.set_send_buffer_size(mb << 20).is_ok() {
+            break;
+        }
+    }
     s.set_nonblocking(true)?;
     s.bind(&at.into())?;
     UdpSocket::from_std(s.into())

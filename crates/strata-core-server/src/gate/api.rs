@@ -281,8 +281,8 @@ async fn pause(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id
 async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let link = s.gates.link(&id).ok_or_else(|| bad("Gate is not connected"))?;
-    let (s2, has) = (s.clone(), link.version.clone());
-    let got = blocking(move || fetch(&s2, &has)).await?.map_err(bad)?;
+    let (s2, has, l2) = (s.clone(), link.version.clone(), link.clone());
+    let got = blocking(move || fetch(&s2, &has, &l2.system)).await?.map_err(bad)?;
     let version = match got {
         Some((version, bytes, sum)) => {
             link.program(&version, &bytes, &sum).await.map_err(bad)?;
@@ -297,14 +297,15 @@ async fn update(State(s): State<Shared>, CurrentUser(me): CurrentUser, UrlPath(i
 type Program = (String, Vec<u8>, String);
 
 /// Le programme de la dernière release ; rien : `has` l'est déjà.
-fn fetch(s: &Shared, has: &str) -> Result<Option<Program>, String> {
+fn fetch(s: &Shared, has: &str, system: &str) -> Result<Option<Program>, String> {
     let (agent, api, key) = (install::agent(), s.installer.api(), s.installer.core_key());
     let (release, f) = install::pick(&agent, &api, REPO, &key)?;
     *lock(&s.gates.latest) = Some(f.version.to_string());
     if semver::Version::parse(has).is_ok_and(|h| h >= f.version) {
         return Ok(None);
     }
-    let a = f.assets.iter().find(|a| a.kind == "gate-linux-x86_64").ok_or("this release has no program")?;
+    let kind = format!("gate-{}", if system.is_empty() { "linux-x86_64" } else { system });
+    let a = f.assets.iter().find(|a| a.kind == kind).ok_or("this release has no program")?;
     let asset = release.assets.iter().find(|x| x.name == a.name).ok_or("this release has no program")?;
     let tmp = install::TempFile(s.data_dir.join(format!(".core-gate-{}", strata_core::new_id())));
     let sum = install::download(&agent, &install::asset_url(&api, REPO, asset.id), REPO, &key, &tmp.0, |_, _| {})?;

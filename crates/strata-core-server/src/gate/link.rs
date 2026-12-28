@@ -50,6 +50,8 @@ pub struct Link {
     flows: Arc<Flows>,
     state: Mutex<State>,
     pub version: String,
+    /// Son système (« linux-x86_64 ») ; vide : un Gate d'avant, sous Linux.
+    pub system: String,
     uses: Mutex<HashMap<u64, Use>>,
     next_use: AtomicU64,
     /// Les flux ouverts par le Core ont un numéro impair.
@@ -206,7 +208,7 @@ async fn address(host: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("{name}: unknown address"))
 }
 
-type Joined = (quinn::Connection, quinn::SendStream, quinn::RecvStream, String);
+type Joined = (quinn::Connection, quinn::SendStream, quinn::RecvStream, (String, String));
 
 /// Ouvre la liaison ; avec un code, l'appairage. Rend l'empreinte de Gate avec elle.
 async fn open(id: &tls::Identity, name: &str, host: &str, pin: Option<String>, code: Option<&str>) -> Result<(Joined, String), String> {
@@ -232,13 +234,13 @@ async fn open(id: &tls::Identity, name: &str, host: &str, pin: Option<String>, c
         };
         write(&mut w, &ToGate::Hello { v: VERSION, name: name.into(), proof }).await.map_err(lost)?;
         match read::<ToCore>(&mut r).await.map_err(lost)? {
-            ToCore::Welcome { version, proof, .. } => {
+            ToCore::Welcome { version, system, proof, .. } => {
                 if let Some(k) = code {
                     if !proof.is_some_and(|p| tls::proven(&conn, k, tls::Side::Gate, &p)) {
                         return Err("this server is not the one that gave the code".into());
                     }
                 }
-                Ok((w, r, version))
+                Ok((w, r, (version, system)))
             }
             ToCore::Refused { why } => Err(match why.as_str() {
                 "code" => "the code is wrong or expired: ask for another with `sudo strata-gate code`".to_string(),
@@ -286,7 +288,8 @@ pub async fn keep(s: Shared, id: String, seen: Arc<Seen>) {
         match r {
             Ok((j, _)) => {
                 wait = 1;
-                tracing::info!("Gate {} relié ({})", g.name, j.3);
+                let (version, _) = &j.3;
+                tracing::info!("Gate {} relié ({version})", g.name);
                 *lock(&seen.error) = None;
                 serve(&s, &id, j, &seen).await;
                 *lock(&seen.link) = None;
@@ -305,7 +308,7 @@ pub async fn keep(s: Shared, id: String, seen: Arc<Seen>) {
     }
 }
 
-async fn serve(s: &Shared, id: &str, (conn, mut w, mut r, version): Joined, seen: &Arc<Seen>) {
+async fn serve(s: &Shared, id: &str, (conn, mut w, mut r, (version, system)): Joined, seen: &Arc<Seen>) {
     let (tx, mut rx) = mpsc::unbounded_channel::<ToGate>();
     let link = Arc::new(Link {
         conn: conn.clone(),
@@ -313,6 +316,7 @@ async fn serve(s: &Shared, id: &str, (conn, mut w, mut r, version): Joined, seen
         flows: Default::default(),
         state: Default::default(),
         version,
+        system,
         uses: Default::default(),
         next_use: Default::default(),
         next_flow: AtomicU32::new(1),
