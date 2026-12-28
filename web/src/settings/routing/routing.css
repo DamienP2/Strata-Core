@@ -44,7 +44,8 @@
 .rt-src .rt-kind { justify-content: flex-end; }
 .rt-free { display: flex; align-items: center; gap: var(--sp-1); height: 30px; padding: 0 var(--sp-3); color: var(--text-3); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: 0.06em; text-transform: uppercase; }
 /* La légende des traits, en bas de la page. */
-.rt-foot > .rt-legend { height: var(--h-tabs); }
+/* La légende, en bas à droite. */
+.rt-foot > .rt-legend { height: var(--h-tabs); margin-left: auto; }
 .core-settings .st-page-inner:has(> .rt-board):has(> .rt-foot) { padding-bottom: 0; }
 .rt-board:has(+ .rt-foot) { margin-bottom: var(--sp-4); }
 .rt-legend { display: flex; align-items: center; gap: var(--sp-4); color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; }

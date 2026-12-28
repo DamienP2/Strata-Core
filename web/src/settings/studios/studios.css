@@ -228,3 +228,8 @@
 .pl3-sl input[type='range'] { grid-column: 1 / -1; }
 .pl3-sl input[type='color'] { width: 44px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; }
 @media (max-width: 900px) { .pl3 { grid-template-columns: minmax(0, 1fr); grid-template-rows: 360px auto; } .pl3 > aside { border-left: 0; border-top: 1px solid var(--line); } }
+
+/* Flux : les blocs vont jusqu'en bas, la légende ferme la fiche. */
+.sd .acc-detail:has(> .rt-foot) { padding-bottom: 0; }
+.sd .acc-detail > .rt-board { flex: 1 0 auto; }
+.sd .acc-detail > .rt-foot { margin: 0 calc(-1 * var(--sp-5)); padding: 0 var(--sp-5); }
