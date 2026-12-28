@@ -1540,6 +1540,7 @@ export const fr: Record<string, string> = {
   'Its recordings stay on the server.': 'Ses enregistrements restent sur le serveur.',
   'Motorized': 'Motorisées',
   'New studio': 'Nouveau studio',
+  'Save the studio to see its flows.': 'Enregistrez le studio pour voir ses flux.',
   'No declared station': 'Aucun poste déclaré',
   'No source': 'Aucune source',
   'Number': 'Numéro',

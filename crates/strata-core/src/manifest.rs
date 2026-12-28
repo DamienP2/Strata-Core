@@ -170,7 +170,7 @@ pub struct AppManifest {
     /// Ses entrées (un recorder, une caméra…) : chacune prend une source du Core.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<InputsDecl>,
-    /// Elle fait tourner les studios (ses onglets Studios et Appareils).
+    /// Elle fait tourner les studios (son onglet Studios).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub studios: Option<StudiosDecl>,
     /// Ce qu'elle sait limiter par poste (`inputs`, `outputs`).

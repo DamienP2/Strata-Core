@@ -30,7 +30,7 @@ export interface AppInfo {
   run: RunInfo;
   /** Son dépôt GitHub (et s'il a une clé), ou rien : installée depuis une archive, ou à la main. */
   source: { repo: string; key: boolean } | null;
-  /** Elle fait tourner les studios (ses onglets Studios et Appareils). */
+  /** Elle fait tourner les studios (son onglet Studios). */
   studios?: boolean;
 }
 

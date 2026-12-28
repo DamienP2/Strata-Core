@@ -1,12 +1,13 @@
-// Les onglets Studios, Appareils et Flux du plugin qui fait tourner les studios (`[studios]`) : le numéro,
-// le nom et les caméras de chaque studio ; ce qui le commande et son écran de retour ; son bloc du Routage. Rien n'est écrit tout de suite :
+// L'onglet Studios du plugin qui les fait tourner (`[studios]`). Chaque studio a ses réglages (son numéro,
+// son nom, ses caméras), ses appareils (ce qui le commande, son écran de retour) et ses flux (son bloc du Routage). Rien n'est écrit tout de suite :
 // chaque changement attend l'« Enregistrer » du Core (le réglage `studios`), sauf dans Flux, qui est le
 // Routage.
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, Grid2x2, Mic, Minus, Monitor, Move3d, Plus, Radio, RotateCcw, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
-import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, t, tn, toast } from '@strata/ui';
+import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, t, Tabs, tn, toast } from '@strata/ui';
 import { copyText } from '../../copy';
 import { usePending } from '../../changes/store';
+import { useRememberedTab } from '../../remember';
 import { useResource } from '../../resource';
 import { FlowsTab } from '../AppFlows';
 import { FlowPill } from '../flowState';
@@ -14,34 +15,34 @@ import { Preview } from '../hardware/Inputs';
 import type { AppInfo } from '../Library';
 import { LivePreview } from '../live';
 import { KIND_LABEL, SRC_KINDS, DST_KINDS, kindsOf, type DestNode, type Graph, type SourceNode } from '../routing/model';
+import { LinkAllButton } from '../routing/LinkAll';
 import type { StationsState } from '../stations/model';
 import { noteNames, snapDoc } from './data';
 import { freeNumber, newId, type CameraDoc, type CamKind, type Control, type ControlKind, type Live, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
 import './studios.css';
 
 type Icon = ComponentType<{ size?: number }>;
-/** Les sections du plugin (`/reglages/applis/<id>/<section>`). */
-export type StudioTab = 'studios' | 'appareils' | 'flux';
+const TABS = ['reglages', 'appareils', 'flux'] as const;
+type StudioTab = (typeof TABS)[number];
+/** L'onglet gardé d'un studio. */
+export const STUDIO_TAB = 'studios.tab';
 type Edit = (fn: (s: StudioDoc) => void) => void;
 type Pend = ReturnType<typeof usePending<StudiosDoc>>;
 
-/** `sel` : le studio choisi, le même d'un onglet à l'autre. */
-export function StudiosPage({ app, tab, sel, setSel }: { app: Pick<AppInfo, 'id' | 'name'>; tab: StudioTab; sel: string; setSel: (id: string) => void }) {
+export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
+  const [tab, setTab] = useRememberedTab<StudioTab>(STUDIO_TAB, 'reglages', TABS);
+  const [sel, setSel] = useRememberedTab<string>('studios.sel', '');
   const st = useResource<StudiosState>('/api/studios', 'studios');
   const graph = useResource<Graph>('/api/flows/graph', ['outputs', 'sources', 'apps', 'hardware', 'streams', 'patterns', 'studios'], { ms: 5000 });
   const live = useResource<Live>('/api/studios/live', 'studios', { ms: 3000 });
   const server = useMemo(() => (st.data && graph.data ? snapDoc({ state: st.data, graph: graph.data }) : null), [st.data, graph.data]);
   const p = usePending<StudiosDoc>('studios', '', server);
   const doc = p.view;
-  // Dans Flux, ceux que le Routage connaît : un studio nouveau y vient une fois enregistré.
-  const known = (x: StudioDoc) => tab !== 'flux' || !!st.data?.studios.some((y) => y.id === x.id);
-  const list = [...(doc?.studios ?? [])].filter(known).sort((a, b) => a.number - b.number);
-  const s = list.find((x) => x.id === sel) ?? list[0];
-  const now = s?.id;
-  useEffect(() => {
-    if (now && now !== sel) setSel(now);
-  }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!doc || !graph.data || !st.data) return null;
+  const list = [...doc.studios].sort((a, b) => a.number - b.number);
+  const s = list.find((x) => x.id === sel) ?? list[0];
+  // Le Routage ne connaît un studio nouveau qu'une fois enregistré.
+  const saved = !!s && st.data.studios.some((x) => x.id === s.id);
 
   const edit: Edit = (fn) => p.edit((d) => void d.studios.filter((x) => x.id === s?.id).forEach(fn));
   const add = () => {
@@ -49,6 +50,7 @@ export function StudiosPage({ app, tab, sel, setSel }: { app: Pick<AppInfo, 'id'
     const id = newId('s');
     p.edit((d) => void d.studios.push({ id, number, name: `Studio ${number}`, cameras: [], controls: [], screen: 'web', output: '' }));
     setSel(id);
+    setTab('reglages');
   };
   const menu = (e: React.MouseEvent, x: StudioDoc) =>
     openContextMenu(e, [
@@ -65,31 +67,42 @@ export function StudiosPage({ app, tab, sel, setSel }: { app: Pick<AppInfo, 'id'
     <div className={`acc grp sd ${tab}`}>
       <nav className="acc-groups" aria-label="Studios">
         {list.map((x) => (
-          <div key={x.id} role="button" tabIndex={0} className={`acc-group${x === s ? ' on' : ''}`} onClick={() => setSel(x.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setSel(x.id)} onContextMenu={(e) => tab === 'studios' && menu(e, x)}>
+          <div key={x.id} role="button" tabIndex={0} className={`acc-group${x === s ? ' on' : ''}`} onClick={() => setSel(x.id)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setSel(x.id)} onContextMenu={(e) => menu(e, x)}>
             <span className="acc-group-av">{x.number}</span>
             <span className="acc-group-txt">
               <b>{x.name}</b>
               <small>{tn(x.cameras.length, '{n} camera', '{n} cameras')}</small>
             </span>
-            {tab === 'studios' && <IconButton tip={t('More')} ghost icon={<Ellipsis size={14} />} onClick={(e: React.MouseEvent) => (e.stopPropagation(), menu(e, x))} />}
+            <IconButton tip={t('More')} ghost icon={<Ellipsis size={14} />} onClick={(e: React.MouseEvent) => (e.stopPropagation(), menu(e, x))} />
           </div>
         ))}
-        {tab === 'studios' && (
-          <button type="button" className="acc-group sd-new" onClick={add}>
-            <span className="acc-group-av">
-              <Plus size={14} />
-            </span>
-            <span className="acc-group-txt">
-              <b>{t('New studio')}</b>
-            </span>
-          </button>
-        )}
+        <button type="button" className="acc-group sd-new" onClick={add}>
+          <span className="acc-group-av">
+            <Plus size={14} />
+          </span>
+          <span className="acc-group-txt">
+            <b>{t('New studio')}</b>
+          </span>
+        </button>
       </nav>
       {s && (
         <section className="acc-detail" key={s.id}>
-          {tab === 'studios' && <Cameras s={s} p={p} edit={edit} g={graph.data} live={live.data} />}
+          <div className="sd-tabs">
+            <Tabs
+              label={s.name}
+              value={tab}
+              onChange={setTab}
+              items={[
+                { id: 'reglages', label: t('Settings') },
+                { id: 'appareils', label: t('Devices') },
+                { id: 'flux', label: t('Flows') },
+              ]}
+            />
+            {tab === 'flux' && saved && <LinkAllButton plugin={`p:${app.id}/${s.id}`} />}
+          </div>
+          {tab === 'reglages' && <Cameras s={s} p={p} edit={edit} g={graph.data} live={live.data} />}
           {tab === 'appareils' && <Devices s={s} edit={edit} g={graph.data} live={live.data} app={app.id} />}
-          {tab === 'flux' && <FlowsTab app={app} block={s.id} />}
+          {tab === 'flux' && (saved ? <FlowsTab app={app} block={s.id} /> : <p className="st-muted">{t('Save the studio to see its flows.')}</p>)}
         </section>
       )}
     </div>

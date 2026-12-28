@@ -1522,10 +1522,10 @@ garde, sans source.
 path = "/strata/studios"   # POST : la liste ; GET : ce qui est branché
 ```
 
-Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio, onglets Studios et
-Appareils ; l'onglet Flux y est studio par studio) : le numéro, le nom, les
-caméras, ce qui commande le studio (tablette, écran tactile, Stream Deck) et l'écran de retour. Ces
-onglets sont ceux d'une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
+Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio, onglet
+Studios ; chaque studio y a ses réglages, ses appareils et ses flux) : le numéro, le nom, les
+caméras, ce qui commande le studio (tablette, écran tactile, Stream Deck) et l'écran de retour. Cet
+onglet est celui d'une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
 changement, et elle les relit à son démarrage et à chaque `/strata/changed` :
 
 ```

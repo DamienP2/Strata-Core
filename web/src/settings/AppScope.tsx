@@ -8,7 +8,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { SidePage, t } from '@strata/ui';
 import { plainName } from '../icons';
 import { navigate } from '../router';
-import { remember, useRememberedTab } from '../remember';
+import { remember } from '../remember';
 import { usePendingAt } from '../changes/store';
 import { ActiveSwitch, AppPage, open as openApp, type AppInfo } from './Library';
 import type { Job } from './Install';
@@ -19,7 +19,7 @@ import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSection
 import { ControlPage, hasApi, hasControl, useControl } from './AppControl';
 import { FlowsTab } from './AppFlows';
 import { LinkAllButton } from './routing/LinkAll';
-import { StudiosPage } from './studios/Studios';
+import { STUDIO_TAB, StudiosPage } from './studios/Studios';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
 export function AppScope({ app, section, nav, core, job, setActive, restart, reload }: {
@@ -43,12 +43,11 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const apiOn = hasApi(m?.api);
   const control = useControl(app.id, ctl || apiOn);
   const hasStorage = !!m && ((m.storage?.length ?? 0) > 0 || !!m.sends || !!m.reads);
+  // Le plugin qui fait tourner les studios (`[studios]`) les règle ici ; ses flux sont dans chaque studio.
+  const studios = app.active && !!app.studios;
   // Une page de l'appli qui règle ses entrées et ses sorties (`flows`) : pas d'onglet Flux.
   const flowsPage = pages.find((x) => x.flows);
-  const hasFlows = !!m && (!!m.inputs || !!m.outputs) && !flowsPage;
-  // Le plugin qui fait tourner les studios (`[studios]`) les règle ici ; son onglet Flux est studio par studio.
-  const studios = app.active && !!app.studios;
-  const [studio, setStudio] = useRememberedTab<string>('studios.sel', '');
+  const hasFlows = !!m && (!!m.inputs || !!m.outputs) && !flowsPage && !studios;
   const waiting = usePendingAt();
   const P = (s: string) => waiting(`/reglages/applis/${app.id}/${s}`);
   const to = (s: string) => {
@@ -58,12 +57,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   // Les pages de l'appli, en onglets : les communes, puis les siennes.
   const tabs: { id: string; label: string; pending?: number }[] = [
     { id: '', label: t('General') },
-    ...(studios
-      ? [
-          { id: 'studios', label: 'Studios', pending: P('studios') },
-          { id: 'appareils', label: t('Devices'), pending: P('appareils') },
-        ]
-      : []),
+    ...(studios ? [{ id: 'studios', label: 'Studios', pending: P('studios') }] : []),
     { id: 'droits', label: t('Rights') },
     ...(hasStorage ? [{ id: 'fichiers', label: t('Files') }] : []),
     ...(hasFlows ? [{ id: 'flux', label: t('Flows') }] : []),
@@ -77,6 +71,11 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   const lost = !!doc && !!view && section !== '' && !tabs.some((x) => x.id === section);
   useEffect(() => {
     if ((section === 'acces' || section === 'stockage') && view) to(hasStorage ? 'fichiers' : '');
+    // Les flux d'un studio : dans Studios.
+    else if (studios && section === 'flux') {
+      remember(STUDIO_TAB, 'flux');
+      to('studios');
+    }
     // L'ancien onglet Sorties : Flux.
     else if ((section === 'outputs' || (section === 'flux' && flowsPage)) && m) to(hasFlows ? 'flux' : (flowsPage?.id ?? ''));
     // L'ancien onglet API : dans Contrôle.
@@ -94,7 +93,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
         actions={
           app.active && (
             <>
-              {section === 'flux' && !!m?.inputs && <LinkAllButton plugin={studios ? `p:${app.id}/${studio}` : app.id} />}
+              {section === 'flux' && !!m?.inputs && <LinkAllButton plugin={app.id} />}
               <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
                 <ArrowUpRight size={14} /> {t('Open')}
               </button>
@@ -115,7 +114,7 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
   else if (!view) page = confError ? <p className="st-muted">{confError}</p> : null;
   else if (section === 'droits') page = <RightsPage id={app.id} appName={plainName(app.name)} view={view} reload={reloadConf} />;
   else if (section === 'fichiers') page = <StoragePageOfApp id={app.id} appName={plainName(app.name)} view={view} doc={doc} setDoc={setDoc} />;
-  else if (studios && (section === 'studios' || section === 'appareils' || section === 'flux')) page = <StudiosPage app={app} tab={section} sel={studio} setSel={setStudio} />;
+  else if (studios && section === 'studios') page = <StudiosPage app={app} />;
   else if (section === 'flux') page = <FlowsTab key={app.id} app={app} />;
   else if (section === 'reglages') page = doc ? <SettingsTab id={app.id} doc={doc} setDoc={setDoc} sources={view?.sources} /> : null;
   else if (section === 'controle') page = control.view ? <ControlPage app={app} view={control.view} apply={control.apply} reload={control.reload} control={ctl} api={apiOn} /> : null;
