@@ -492,7 +492,7 @@ mod tests {
         assert_eq!(next[0].cameras.iter().map(|c| c.password.as_str()).collect::<Vec<_>>(), ["un", "neuf", ""]);
         // Une liste d'avant ces réglages.
         let old: Studio = serde_json::from_value(json!({ "id": "a", "number": 1, "name": "A" })).unwrap();
-        assert!(old.power.auto && old.power.off.lights == "off" && old.store.records == RECORDS[..5]);
+        assert!(old.power.auto && old.power.off.lights == "off" && old.store.records == devices::RECORDS[..5]);
     }
 
     #[test]
