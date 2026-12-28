@@ -97,7 +97,7 @@ export function StreamsPage({ only }: { only: 'sources' | 'destinations' }) {
           x={openIn}
           base={(server?.inputs as Input[] | undefined)?.find((y) => y.id === openIn.id)}
           onClose={() => setOpened(null)}
-          onSave={(v) => save((cur) => ({ ...cur, inputs: cur.inputs.map((y) => (y.id === v.id ? { ...y, url: v.url, opts: v.opts } : y)) }))}
+          onSave={(v) => save((cur) => ({ ...cur, inputs: cur.inputs.map((y) => (y.id === v.id ? { ...y, url: v.url, opts: v.opts, gate: v.gate } : y)) }))}
           onDelete={() => remove('inputs', openIn.id)}
           onDuplicate={async () => {
             let id = '';

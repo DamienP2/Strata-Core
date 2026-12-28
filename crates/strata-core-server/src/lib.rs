@@ -30,6 +30,7 @@ pub mod disks;
 pub mod features;
 pub mod flows;
 pub mod fullness;
+pub mod gate;
 pub mod groups;
 pub mod guard;
 pub mod hardware;
@@ -413,6 +414,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     mos::start(&s);
     nmos::apply(&s).await;
     cluster::start(&s);
+    gate::start(&s);
     backup::start(&s);
     storehealth::start(&s);
     sysupdate::start(&s);
@@ -462,6 +464,7 @@ pub async fn serve_on(s: Shared, listener: tokio::net::TcpListener, web_dir: Opt
     };
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(stop(s.clone())).await?;
     keeper.abort();
+    s.gates.stop_all();
     s.app_ports.stop_all();
     s.supervisor.stop_all().await;
     let s2 = s.clone();

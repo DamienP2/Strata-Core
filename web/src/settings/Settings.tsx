@@ -4,7 +4,7 @@
 // Annuaire) ; Système (Serveur, Réseau, Synchro, Cartes vidéo, Stockage, GPU, Profils d'encodage,
 // Fonctions, IA, Capacités, Mises à jour, Sauvegardes, Cluster). Chaque réglage n'a qu'une page ; les
 // anciennes adresses (les pages par type de flux, Gestion des flux…) y mènent (nav.ts).
-import { Archive, AudioWaveform, BellRing, BrainCircuit, Clock, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LogIn, LogOut, Mail, Newspaper, Clapperboard, FileCog, ToggleRight, UserRound, Users as UsersIcon, Waves, Waypoints } from 'lucide-react';
+import { Archive, AudioWaveform, BellRing, BrainCircuit, Clock, DoorOpen, Gpu as GpuIcon, Server as ServersIcon, CloudDownload, ScrollText, EthernetPort as Ethernet, Gauge, Globe, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, LogIn, LogOut, Mail, Newspaper, Clapperboard, FileCog, ToggleRight, UserRound, Users as UsersIcon, Waves, Waypoints } from 'lucide-react';
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { NavItem, NavSection, SidePage, t } from '@strata/ui';
 import { HeroTabs } from './PageHero';
@@ -20,6 +20,7 @@ import { Addresses, Https } from './Server';
 import { Updates, updateCount, type UpdatesInfo } from './Updates';
 import { Backups } from './Backups';
 import { StoragePage } from './Disks';
+import { GatePage } from './Gate';
 import { StorageServersPage } from './Storage';
 import { Servers } from './Servers';
 import { FeaturesPage, loadFeatures } from './Features';
@@ -170,9 +171,10 @@ export function Settings({ path }: { path: string }) {
         {page1(KeyRound, t('Directory'), '/reglages/annuaire', path === 'annuaire', { pending: P('annuaire') })}
       </div>
       <div>
-        <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'reseau', 'cartes', 'gpu', 'horloge', 'profils', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'serveurs-stockage')} />
+        <NavSection title={t('System')} pending={P('adresses', 'https', 'serveurs', 'reseau', 'gate', 'cartes', 'gpu', 'horloge', 'profils', 'fonctions', 'ia', 'tests', 'mises-a-jour', 'sauvegardes', 'stockage', 'serveurs-stockage')} />
         {item('server', Globe, t('Server'))}
         {page1(Ethernet, t('Network'), '/reglages/reseau', netTab !== null, { pending: P('reseau') })}
+        {page1(DoorOpen, 'Gate', '/reglages/gate', path === 'gate', { pending: P('gate') })}
         {page1(Clock, t('Synchro'), '/reglages/horloge', path === 'horloge', { pending: P('horloge') })}
         {page1(FLOW_ICON.sdi, t('Video cards'), '/reglages/cartes', path === 'cartes', { pending: P('cartes') })}
         {item('storage', HardDrive, t('Storage'))}
@@ -213,6 +215,7 @@ export function Settings({ path }: { path: string }) {
   else if (path.startsWith('generateur/')) redirect = GEN_PATH;
   else if (netTab) page = <NetworkPage tab={netTab} />;
   else if (path.startsWith('reseau/')) redirect = '/reglages/reseau';
+  else if (path === 'gate') page = <GatePage />;
   else if (path === 'horloge') page = <ClockPage />;
   else if (path === 'cartes') page = <SdiPage only="settings" />;
   else if (path === 'gpu') page = <GpuPage />;
@@ -259,5 +262,5 @@ function Redirect({ to }: { to: string }) {
 /** Les pages qui ne sont pas celles d'un plugin (le reste mène à la Bibliothèque). */
 function isFixed(path: string): boolean {
   if (/^(flux|sources|destinations|redaction|mos|profils|journal|entrees|sorties|generateur|reseau)(\/|$)/.test(path)) return true;
-  return ['postes', 'studios', 'regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
+  return ['postes', 'studios', 'regies', 'sdi', 'ndi', 'dante', 'st2110', 'reseau', 'gate', 'gpu', 'horloge', 'cartes', 'ressources', 'alertes', 'envoi-alertes', 'snmp', 'serveurs', 'serveurs-stockage', 'fonctions', 'ia', 'tests', 'serveur', 'adresses', 'https', 'mises-a-jour', 'sauvegardes', 'stockage', 'disques', 'utilisateurs', 'groupes', 'annuaire'].includes(path);
 }

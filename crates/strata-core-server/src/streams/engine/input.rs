@@ -166,6 +166,17 @@ pub fn input_args(c: &InputCfg, v: &Video, audio: bool, hw: Option<&HwDecode>, p
     let mut a: Vec<String> = Vec::new();
     let sch = scheme(&c.url).unwrap_or("");
     a.extend(proto_args(&c.url, &c.opts, false));
+    // Par Gate : le relais web local, ou l'adresse d'origine d'un RTMP.
+    if let (false, Some(k)) = (
+        c.via.is_empty(),
+        match sch {
+            "rtmp" => Some("-rtmp_tcurl"),
+            "http" | "https" => Some("-http_proxy"),
+            _ => None,
+        },
+    ) {
+        a.extend([k.to_string(), c.via.clone()]);
+    }
     let url = if sch == "rtmp" { c.url.replacen("rtmp://@", "rtmp://0.0.0.0", 1) } else { c.url.clone() };
     // Décodé par le GPU quand il y en a un (les images reviennent en mémoire pour la suite).
     match hw {
@@ -514,7 +525,7 @@ pub(super) fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mut
         // Un flux HLS à plusieurs variantes : celle choisie, sinon celle au plus haut débit
         // (le playlist relu à chaque départ : la source peut n'être apparue qu'après).
         let program = if hls {
-            match crate::streams::hls::variants(&c.url) {
+            match crate::streams::hls::variants(&c.url, &c.via) {
                 Ok(list) => crate::streams::hls::pick(&list, &c.opts.hls_variant),
                 Err(e) => {
                     tracing::info!("entrée réseau {} : impossible de lire la playlist HLS ({e}) : première variante", c.name);
@@ -542,7 +553,10 @@ pub(super) fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mut
         let mut piped: Option<std::process::Child> = None;
         // Une source en segments : téléchargée à part, en avance (voir `reserve`). Ce qu'il faut
         // à ffmpeg avant `-i`, et l'adresse du playlist.
-        let mut fetch: Option<(Vec<String>, String)> = hls.then(|| (Vec::new(), c.url.clone()));
+        let mut fetch: Option<(Vec<String>, String)> = hls.then(|| {
+            let proxy = if c.via.is_empty() { Vec::new() } else { vec!["-http_proxy".to_string(), c.via.clone()] };
+            (proxy, c.url.clone())
+        });
         if page {
             let y = crate::streams::StreamsConfig::load(&data_dir).youtube;
             match crate::streams::web::resolve(&data_dir, &c.url, &y, stop) {
@@ -1098,6 +1112,8 @@ pub(super) fn run_input(c: &InputCfg, env: &Env, stop: &AtomicBool, status: &Mut
         for t in pipe_threads {
             let _ = t.join();
         }
+        // Le lecteur attend peut-être de rendre une image que plus personne ne prend.
+        drop(rx);
         let _ = reader.join();
         if let Some(t) = audio_thread {
             let _ = t.join();

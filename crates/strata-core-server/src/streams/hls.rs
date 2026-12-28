@@ -55,10 +55,15 @@ pub fn parse(text: &str) -> Vec<Variant> {
     out
 }
 
-/// Lit le playlist à `url` (5 s au plus).
-pub fn variants(url: &str) -> Result<Vec<Variant>, String> {
-    let agent: ureq::Agent =
-        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).user_agent(format!("strata-core/{}", strata_core::VERSION)).build().into();
+/// Lit le playlist à `url` (5 s au plus), par le relais `via` s'il y en a un (Strata Gate).
+pub fn variants(url: &str, via: &str) -> Result<Vec<Variant>, String> {
+    let proxy = if via.is_empty() { ureq::Proxy::try_from_env() } else { Some(ureq::Proxy::new(via).map_err(|e| e.to_string())?) };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(proxy)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .user_agent(format!("strata-core/{}", strata_core::VERSION))
+        .build()
+        .into();
     let res = agent.get(url).call().map_err(|e| e.to_string())?;
     let body = res.into_body().with_config().limit(2 << 20).read_to_string().map_err(|e| e.to_string())?;
     if !body.trim_start().starts_with("#EXTM3U") {

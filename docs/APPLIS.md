@@ -33,6 +33,10 @@ args = ["serve"]
 
 [relay]
 public = ["/output/"]   # débuts de chemin servis SANS connexion (sorties pour un mélangeur, OBS…)
+
+[gate]                  # facultatif : joignable de dehors par Strata Gate (voir « Gate »)
+path = "/strata/gate"
+text = "Les invités, par leur lien"
 ```
 
 - Sans `[run]`, le Core ne lance pas l'appli : elle est démarrée à part (pratique en développement,
@@ -177,6 +181,26 @@ Garanties du Core :
 - Les réponses de l'appli sont rendues **telles quelles** : ses en-têtes de sécurité (CSP…) sont les
   siens.
 - Appli éteinte ou qui démarre : le Core répond `502` avec une page qui se recharge toute seule.
+
+## Gate : une appli jointe de dehors
+
+[Strata Gate](https://github.com/DamienP2/Strata-Gate) est un relais en DMZ. Le Core ouvre la
+liaison vers lui (UDP 7443, chiffrée, chacun reconnaît l'autre à son empreinte) ; Gate n'ouvre rien
+vers le Core. Une appli avec `[gate]` paraît dans *Système › Gate › Autorisations* ; autorisée, elle
+répond à `https://<son id>.<domaine de Gate>`.
+
+- Dehors, **seuls ses chemins `[relay] public` passent** ; le reste est refusé (`404`). Ces requêtes
+  arrivent de la boucle locale avec `X-Strata-Gate: 1` et l'adresse de la personne dans
+  `X-Forwarded-For`. Le Core retire un `X-Strata-Gate` envoyé par un navigateur.
+- `GET /api/app/gate` (avec `X-Strata-App`) : l'adresse à donner dehors,
+  `{url, host, turn, https, connected}`, ou `null` si elle n'est autorisée sur aucun Gate. `turn` : le
+  port UDP public tenu pour son relais TURN. À redemander de temps en temps : un Gate de secours a son
+  propre domaine.
+- `GET <path>` (du Core seulement : boucle locale, sans `X-Strata-User-Id`, `X-Strata-Gate` ni
+  `X-Forwarded-*`) : `{"udp": "127.0.0.1:<port>", "tcp": <idem>, "sessions": [{"id",
+  "name", "since" (secondes, 1970), "kbps", "ms"}]}` ; ce sont les lignes de *En cours*. `udp` et
+  `tcp` (où relier le port public de son relais TURN) sont facultatifs.
+- `POST <path>/cut` `{"id"}` : couper cette personne ; `204`, ou `404` si elle n'est plus là.
 
 ## Le matériel du serveur
 

@@ -141,6 +141,9 @@ pub struct AppManifest {
     pub run: Option<Run>,
     #[serde(default)]
     pub relay: Relay,
+    /// Ses pages publiques peuvent passer par Strata Gate, vers Internet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<GateDecl>,
     /// Le chemin où l'appli dit si quelqu'un y a accès (`/strata/access`) ; absent : tout le monde.
     /// Le Core l'appelle avec les en-têtes `X-Strata-*` de la personne ; l'appli répond
     /// `{"access": true|false}` (ou 403). Le cockpit ne montre que les applis permises.
@@ -608,6 +611,17 @@ pub struct Run {
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
+}
+
+/// Ce qu'une appli ouvre par Strata Gate (ses chemins `[relay] public`, à `<appli>.<domaine de Gate>`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct GateDecl {
+    /// `GET` → `{"udp": "ip:port", "tcp": "ip:port", "sessions": [{"id", "name", "since", "kbps", "ms"}]}` :
+    /// où porter son TURN, et qui est là. `POST <path>/cut` `{"id"}` : raccrocher.
+    pub path: String,
+    /// Qui passe par là, en quelques mots.
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

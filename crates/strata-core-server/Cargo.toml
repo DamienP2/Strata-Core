@@ -67,6 +67,9 @@ png = "0.18"
 strata-share.workspace = true
 strata-mxl.workspace = true
 strata-mtl.workspace = true
+# La liaison avec Strata Gate (QUIC).
+strata-gate-link.workspace = true
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk", "network"] }
 jiff = "1"
 rustls-platform-verifier = "0.7"

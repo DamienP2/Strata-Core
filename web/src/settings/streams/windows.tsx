@@ -11,7 +11,10 @@ import { DestSwitch, FeedBlock } from '../hardware/Dest';
 import { differs, hidden, Marked, windowMarks } from '../../changes/Marks';
 import { FluidityLine } from '../hardware/Fluidity';
 import { enc, full, HlsVariant, kindOf, MASK, proto, ProtoFields, SERVED, type Kind } from './proto';
-import { codec, settling, stateOf, type Input, type Output, type ProtoOpts } from './model';
+import { useResource } from '../../resource';
+import type { GatesView } from '../gateDoc';
+import { CopyValue } from '../NewFlow';
+import { closings, codec, settling, stateOf, toGive, type Input, type Output, type ProtoOpts } from './model';
 
 const IN_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'rtsp', 'https', 'youtube', 'udp', 'rtp', 'rist'];
 const OUT_KINDS: Kind[] = ['srt', 'rtmp', 'rtmps', 'udp', 'rtp', 'rist', 'hls', 'html5'];
@@ -60,15 +63,18 @@ function inView(x: Input) {
 }
 
 /** La fenêtre d'une source IP : son adresse et les réglages de son protocole, directement. */
-export function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { x: Input; base?: { url: string; opts?: ProtoOpts }; onClose: () => void; onSave: (v: Input) => Promise<boolean>; onDelete: () => Promise<unknown> | void; onDuplicate: () => void }) {
+export function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { x: Input; base?: { url: string; opts?: ProtoOpts; gate?: Input['gate'] }; onClose: () => void; onSave: (v: Input) => Promise<boolean>; onDelete: () => Promise<unknown> | void; onDuplicate: () => void }) {
   const v = inView(x);
   const [d, setD] = useState<Input>(x);
+  const gates = useResource<GatesView>(x.gate ? '/api/gates' : null, 'gates', { quiet: true }).data?.gates;
+  const by = x.gate && gates?.find((g) => g.id === x.gate?.id);
+  const give = by && toGive(x, by.domain || by.host);
   const set = <K extends keyof Input>(k: K, val: Input[K]) => setD((cur) => ({ ...cur, [k]: val }));
   return (
     <SourceWindow
       k={`stream-in/${x.id}`}
       name={x.name}
-      tag={`IP · ${proto(x.url)}`}
+      tag={[`IP · ${proto(x.url)}`, by?.name].filter(Boolean).join(' · ')}
       tone={v.state.tone}
       state={v.state.text}
       media={inPic(x)}
@@ -81,7 +87,25 @@ export function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { 
               <span className="st-mono">{x.relayUrl}</span>
             </FlowLine>
           )}
-          {x.enabled && v.st?.error && <p className="core-warn core-fm-err">{friendly(v.st.error)}</p>}
+          {give && (
+            <>
+              <FlowLine label={t('To give')}>
+                <CopyValue value={give.address} />
+              </FlowLine>
+              {give.key && (
+                <FlowLine label={t('Key')}>
+                  <CopyValue value={give.key} />
+                </FlowLine>
+              )}
+              {give.password && (
+                <FlowLine label={t('Password')}>
+                  <CopyValue value={give.password} />
+                </FlowLine>
+              )}
+            </>
+          )}
+          {x.enabled && x.closesAt ? <FlowLine label={t('Closes')}>{new Date(x.closesAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</FlowLine> : null}
+          {x.enabled && (x.gateError || v.st?.error) && <p className="core-warn core-fm-err">{friendly(x.gateError || v.st?.error || '')}</p>}
         </>
       }
       limits="stream"
@@ -99,6 +123,11 @@ export function InWindow({ x, base, onClose, onSave, onDelete, onDuplicate }: { 
           onChange={(h) => set('opts', { ...(d.opts ?? {}), hlsVariant: h })}
           changed={base ? differs(d.opts?.hlsVariant ?? '', base.opts?.hlsVariant ?? '', (h) => set('opts', { ...(d.opts ?? {}), hlsVariant: h }), (h) => (h ? t('Variant {n}', { n: Number(h) + 1 }) : t('The best (highest bit rate)'))) : undefined}
         />
+      )}
+      {d.gate && (
+        <Field label={t('Closes')} group changed={base ? differs(d.gate.hours, base.gate?.hours ?? d.gate.hours, (hours) => set('gate', { ...d.gate!, hours }), (h) => closings().find((c) => c.value === String(h))?.label ?? '') : undefined}>
+          <Dropdown value={String(d.gate.hours)} options={closings()} onChange={(h) => set('gate', { ...d.gate!, hours: Number(h) })} />
+        </Field>
       )}
     </SourceWindow>
   );

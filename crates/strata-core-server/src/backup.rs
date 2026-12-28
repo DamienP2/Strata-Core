@@ -56,6 +56,7 @@ const SETTINGS_2: &[&str] = &[
     "app-config.json",
     "stations.json",
     "studios.json",
+    "gates.json",
     "features.json",
     "licenses",
     "ai.json",
@@ -72,7 +73,7 @@ const SETTINGS_2: &[&str] = &[
 const APPS: &[&str] = &["apps.json", "app-control.json", "app-keys.json", "sources.json", "apps", "app-data"];
 /// L'identité du serveur (sa clé, son rattachement au cockpit) : restaurée seulement si on le
 /// demande (sur un autre serveur, ce serait deux serveurs avec la même identité).
-const IDENTITY: &[&str] = &["server-key.pk8", "cluster.json"];
+const IDENTITY: &[&str] = &["server-key.pk8", "cluster.json", "gate.pem"];
 
 const MANIFEST: &str = "strata-backup.json";
 const FORMAT: u32 = 2;

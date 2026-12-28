@@ -102,6 +102,14 @@ const SHAPED: [RegExp, string, string[]][] = [
   [/^(.+) is used by two flows$/, '{address} is used by two flows', ['address']],
   [/^(.+): in SMPTE 2022-7, a flow has an address on each network \(red and blue\)$/, '{flow}: in SMPTE 2022-7, a flow has an address on each network (red and blue)', ['flow']],
   [/^(.+): the media port is 1 or 2$/, '{flow}: the media port is 1 or 2', ['flow']],
+  // Gate
+  [/^(.+): not connected$/, '{gate}: not connected', ['gate']],
+  [/^(.+): everything is cut$/, '{gate}: everything is cut', ['gate']],
+  [/^(.+): external sources are not allowed$/, '{gate}: external sources are not allowed (Settings › Gate › Permissions)', ['gate']],
+  [/^no answer from (.+) \(UDP\)$/, 'No answer from {address} (UDP): is Gate started, and this port open?', ['address']],
+  [/^(\S+): unknown address$/, '{address}: unknown address', ['address']],
+  [/^(.+): this is not a domain name$/, '{name}: this is not a domain name', ['name']],
+  [/^(.+): (through Gate, .+|SRT rendezvous does not go through Gate|this type does not go through Gate|the port is missing|this key is already used|this address is not valid|no answer|unknown name|private address refused|no answer from the DNS)$/, '{name}: {why}', ['name', '~why']],
   // Flux réseau
   [/^ffmpeg is missing \((.+)\): run the installer again and choose Repair, or sudo apt install ffmpeg$/, 'ffmpeg is missing ({why}): run the installer again and choose Repair, or sudo apt install ffmpeg', ['why']],
   [/^MXL cannot open its folder \((.+)\): run the installer again and choose Repair, then restart the Core$/, 'MXL cannot open its folder ({why}): run the installer again and choose Repair, then restart the Core', ['why']],

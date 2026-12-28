@@ -68,12 +68,20 @@ fn view(s: &Shared, cfg: &StreamsConfig) -> Value {
         .iter()
         .map(|i| {
             let mut shown = i.clone();
-            shown.opts.mask(MASK);
+            // Reçue par Gate : le mot de passe est celui que l'on donne à l'émetteur, montré à côté
+            // de l'adresse. Cherchée : c'est celui du partenaire, masqué.
+            if !crate::gate::received(i) {
+                shown.opts.mask(MASK);
+            }
             let mut v = serde_json::to_value(&shown).unwrap_or_default();
             v["mxlFlow"] = json!(mxl_id(&input_flow(&i.id)));
             v["audioFlow"] = json!(mxl_id(&audio_of(&input_flow(&i.id))));
             v["relayUrl"] = if i.relay && i.relay_port != 0 { json!(format!("tcp://127.0.0.1:{}", i.relay_port)) } else { Value::Null };
             v["status"] = json!(s.streams.input_status(&i.id));
+            if i.gate.is_some() && i.enabled {
+                v["gateError"] = json!(s.gates.problem(i));
+                v["closesAt"] = json!(s.gates.until(&i.id));
+            }
             v
         })
         .collect();
@@ -285,7 +293,7 @@ async fn hls_variants(CurrentUser(me): CurrentUser, Query(q): Query<UrlQuery>) -
     if !q.url.starts_with("http://") && !q.url.starts_with("https://") {
         return Err(bad("an http(s) address"));
     }
-    let list = blocking(move || super::hls::variants(&q.url)).await?.map_err(bad)?;
+    let list = blocking(move || super::hls::variants(&q.url, "")).await?.map_err(bad)?;
     Ok(Json(json!({ "variants": list })))
 }
 

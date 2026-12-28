@@ -21,6 +21,8 @@ pub struct AppState {
     pub groups: Groups,
     pub stations: crate::stations::Stations,
     pub studios: crate::studios::Studios,
+    /// Les relais de la DMZ (Strata Gate).
+    pub gates: crate::gate::Gates,
     /// Les applis lancées par le Core.
     pub supervisor: Supervisor,
     /// Les installations et mises à jour d'applis.
@@ -112,6 +114,7 @@ impl AppState {
             groups: Groups::load(&data_dir),
             stations: crate::stations::Stations::load(&data_dir),
             studios: crate::studios::Studios::load(&data_dir),
+            gates: crate::gate::Gates::load(&data_dir),
             supervisor: Supervisor::default(),
             installer: Installer::new(&data_dir),
             relay: relay::client(),

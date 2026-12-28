@@ -14,6 +14,7 @@ import type { StudiosDoc } from '../settings/studios/model';
 import { readGroupRights, writeGroupRights, type GroupRights } from '../settings/groupRights';
 import { linesOf, type Line } from './describe';
 import type { Edit } from '../edits';
+import { gateDoc, type GatesView } from '../settings/gateDoc';
 
 const sources = () => void refreshSources();
 import { same } from '../edits';
@@ -54,6 +55,10 @@ function doc(path: string, opts: { at?: string; put?: string; method?: string; w
     write: (_k, d, r) => api(opts.method ?? 'PUT', opts.put ?? path, opts.wrap ? { [opts.wrap]: d } : d, { rev: typeof r.rev === 'number' ? r.rev : undefined }),
   };
 }
+
+const gone = (): never => {
+  throw new Error('it no longer exists');
+};
 
 /** Une liste lue à `path` (sous `at`), l'objet `key` (par son `id`). */
 async function one(path: string, at: string, key: string): Promise<{ v: Doc; rev?: number }> {
@@ -233,6 +238,12 @@ export const KINDS: Record<string, KindDef> = {
     },
     write: (_k, d, r) => writeStations(d as unknown as StationsDoc, r.doc as unknown as StationsDoc, r.ctx as Snap),
   },
+  // Un relais de la DMZ (settings/Gate).
+  gate: {
+    order: 9,
+    read: async (key) => ({ doc: gateDoc((await api<GatesView>('GET', '/api/gates')).gates.find((g) => g.id === key) ?? gone()) as unknown as Doc }),
+    write: (key, d) => api('PUT', `/api/gates/${enc(key)}`, d),
+  },
   // Les studios (settings/studios) : leurs caméras, leurs appareils ; les liens du Routage ensuite.
   studios: {
     order: 63,
@@ -336,7 +347,7 @@ export function cleanStreams(v: Doc): Doc {
   const ins = (v.inputs as O[]) ?? [];
   const outs = (v.outputs as O[]) ?? [];
   return {
-    inputs: ins.map((x) => pick(x, ['id', 'name', 'url', 'enabled', 'format', 'relay', 'relayPort', 'opts'])),
+    inputs: ins.map((x) => pick(x, ['id', 'name', 'url', 'enabled', 'format', 'relay', 'relayPort', 'opts', 'gate'])),
     // Ce qui l'alimente n'est pas là : le serveur le garde (`/api/destinations/feed`).
     outputs: outs.map((x) => pick(x, ['id', 'name', 'enabled', 'format', 'videoKbps', 'audioKbps', 'encoder', 'codec', 'url', 'key', 'opts', 'path', 'background'])),
     youtube: v.youtube ?? null,

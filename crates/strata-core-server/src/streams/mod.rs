@@ -59,6 +59,20 @@ pub struct InputCfg {
     /// accord ; un changement relance la réception.
     #[serde(skip)]
     pub limits: crate::sources::meta::Limits,
+    /// Elle passe par Strata Gate (l'adresse et le port sont alors ceux de Gate).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<ByGate>,
+    /// Par Gate (`gate::local`) : le relais web local, ou l'adresse RTMP d'origine.
+    #[serde(skip)]
+    pub via: String,
+}
+
+/// Une entrée par Gate : lequel, et au bout de combien d'heures elle se ferme (0 : jamais).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ByGate {
+    pub id: String,
+    pub hours: u32,
 }
 
 /// Les réglages propres à chaque protocole (passés à ffmpeg en options, jamais dans l'adresse).
@@ -447,6 +461,7 @@ impl StreamsConfig {
                 return Err(format!("{}: relay port {} is already used", i.name, i.relay_port));
             }
         }
+        crate::gate::check(&self.inputs)?;
         let mut paths = std::collections::HashSet::new();
         for o in &mut self.outputs {
             o.id = o.id.trim().to_ascii_lowercase();
@@ -532,6 +547,8 @@ pub fn reconcile(s: &crate::state::AppState) {
         // Son aperçu, à côté de son relais (les applis le recopient au lieu de refaire le leur).
         i.proxy_port = if i.relay && i.relay_port != 0 { s.relays.proxy_port(&s.data_dir, &format!("stream-in/{}", i.id)).unwrap_or(0) } else { 0 };
     }
+    // Celles qui passent par Gate : une adresse locale, que la liaison porte.
+    crate::gate::local(s, &mut cfg.inputs);
     // Les entrées SRT reçues par le Core (libsrt), ffmpeg les lit sur un port local.
     let srt_inputs: Vec<(String, srt::Params, String, String)> = if srt::available() {
         cfg.inputs

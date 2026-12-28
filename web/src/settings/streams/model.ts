@@ -1,5 +1,5 @@
 // Les flux IP : leurs réglages et ce que le Core dit de chacun (`GET /api/streams`).
-import { t } from '@strata/ui';
+import { t, tn } from '@strata/ui';
 import type { Fluidity } from '../hardware/fluidity';
 
 type State = 'starting' | 'running' | 'waiting' | 'error';
@@ -34,6 +34,11 @@ export interface Input {
   relay: boolean;
   relayPort: number;
   opts?: ProtoOpts;
+  /** Elle passe par Strata Gate : lequel, et au bout de combien d'heures elle se ferme (0 : jamais). */
+  gate?: { id: string; hours: number };
+  /** Ce qui l'empêche d'arriver par Gate ; quand elle se ferme (secondes Unix). */
+  gateError?: string | null;
+  closesAt?: number | null;
   mxlFlow?: string;
   relayUrl?: string | null;
   status?: InputStatus | null;
@@ -126,6 +131,25 @@ export interface StreamsView {
   youtube?: YoutubeCfg;
   inputs: Input[];
   outputs: Output[];
+}
+
+/** Quand se ferme une entrée par Gate, en heures (0 : quand on la coupe). */
+export const closings = () => [
+  ...[1, 4, 12, 24].map((n) => ({ value: String(n), label: tn(n, 'After {n} hour', 'After {n} hours') })),
+  { value: '0', label: t('When I cut it') },
+];
+
+/** Ce qu'on donne à qui envoie une source par Gate : l'adresse, puis la clé ou le mot de passe. */
+export function toGive(x: Input, host: string): { address: string; key?: string; password?: string } | null {
+  const m = /^([a-z]+):\/\/(?:@|0\.0\.0\.0)?(?::(\d+))?(\/[^?]*)?/i.exec(x.url);
+  if (!m) return null;
+  const o = x.opts ?? {};
+  if (m[1] === 'rtmp' && (o.rtmpListen || x.url.startsWith('rtmp://0.0.0.0'))) {
+    const [app, key] = (m[3] ?? '').split('/').filter(Boolean);
+    return { address: `rtmp://${host}/${app ?? ''}`, key };
+  }
+  if ((m[1] === 'srt' && o.srtMode === 'listener' && m[2]) || (m[1] === 'rist' && m[2])) return { address: `${m[1]}://${host}:${m[2]}`, password: m[1] === 'srt' ? o.srtPassphrase : o.ristSecret };
+  return null;
 }
 
 type Tone = 'ok' | 'warn' | 'bad';

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/strata-core", "crates/strata-core-server", "crates/strata-decklink", "crates/strata-share", "crates/strata-mxl", "crates/strata-mtl", "crates/strata-install"]
+members = ["crates/strata-core", "crates/strata-core-server", "crates/strata-decklink", "crates/strata-share", "crates/strata-mxl", "crates/strata-mtl", "crates/strata-install", "crates/strata-gate-link"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,6 +22,7 @@ strata-decklink = { path = "crates/strata-decklink" }
 strata-share = { path = "crates/strata-share" }
 strata-mxl = { path = "crates/strata-mxl" }
 strata-mtl = { path = "crates/strata-mtl" }
+strata-gate-link = { path = "crates/strata-gate-link" }
 # MXL (EBU DMF Media eXchange Layer) : la bibliothèque chargée au lancement (libmxl.so).
 mxl = { git = "https://github.com/dmf-mxl/mxl", rev = "ce5ac2bffa5d", features = ["mxl-not-built"] }
 

@@ -99,6 +99,34 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
     forward(&s, &app, user.as_ref(), core_token, req, fr, &back).await
 }
 
+/// Arrivée par Strata Gate, donc d'Internet : seulement les chemins publics de l'appli ; tout le
+/// reste n'existe pas (ni connexion, ni nom du serveur, ni page du Core).
+pub async fn from_gate(s: &Shared, id: &str, mut req: Request) -> Response {
+    let nothing = || (StatusCode::NOT_FOUND, "not found").into_response();
+    let Some(app) = s.apps.get(id).filter(|a| a.active && a.compatible) else { return nothing() };
+    let path = req.uri().path();
+    if path.starts_with("/strata/") || !app.manifest.relay.is_public(path) {
+        return nothing();
+    }
+    if (req.headers().contains_key(header::UPGRADE) || guard::needs_check(req.method(), req.headers())) && guard::other_site(req.headers(), &[]) {
+        return (StatusCode::FORBIDDEN, "request sent by another site refused").into_response();
+    }
+    let h = req.headers_mut();
+    for k in ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"] {
+        h.remove(k);
+    }
+    set(h, "x-forwarded-proto", "https");
+    req.extensions_mut().insert(FromGate);
+    let fr = speaks_french(None, req.headers());
+    let mut res = forward(s, &app, None, None, req, fr, "").await;
+    res.headers_mut().insert("strict-transport-security", HeaderValue::from_static("max-age=31536000"));
+    res
+}
+
+/// La requête vient de Gate : dit à l'appli par `X-Strata-Gate`.
+#[derive(Clone, Copy)]
+struct FromGate;
+
 /// Sans session : une page renvoie à la connexion du cockpit (qui ramène ici), le reste reçoit 401.
 fn sign_in_first(cfg: &ServerConfig, req: &Request, cockpit: Option<&str>) -> Response {
     if !wants_page(req) {
@@ -216,6 +244,7 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     let port = app.manifest.port;
     let page = wants_page(&req);
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let by_gate = req.extensions().get::<FromGate>().is_some();
     let upgrade = req.headers().get(header::UPGRADE).cloned();
     let client_side = upgrade.is_some().then(|| hyper::upgrade::on(&mut req));
     let (mut parts, body) = req.into_parts();
@@ -238,8 +267,12 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
         self::station(s, h, station.as_ref(), u.admin, &app.manifest);
         person(s, h, &app.manifest, u);
     }
-    // Le cockpit, pour un lien « Retour » ou « Se déconnecter » de l'appli.
-    set(h, "x-strata-cockpit", back);
+    if by_gate {
+        set(h, "x-strata-gate", "1");
+    } else {
+        // Le cockpit, pour un lien « Retour » ou « Se déconnecter » de l'appli.
+        set(h, "x-strata-cockpit", back);
+    }
     if let Some(peer) = peer {
         let ip = guard::plain_ip(peer.ip()).to_string();
         // Derrière un relais de cette machine, la chaîne qu'il a commencée continue.
