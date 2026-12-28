@@ -56,7 +56,8 @@ export function Legend() {
 
 const at = (row: number, span = 1): CSSProperties => ({ gridRow: `${row + 1} / span ${span}` });
 
-export function Board({ v, drag }: { v: View; drag: Drag | null }) {
+/** `action` : à droite dans l'en-tête des Sources, face aux plugins (« Tout relier »). */
+export function Board({ v, drag, action }: { v: View; drag: Drag | null; action?: ReactNode }) {
   const board = useRef<HTMLDivElement>(null);
   const [geo, setGeo] = useState<Geo>({ w: 0, h: 0, links: [] });
   const [tip, setTip] = useState<{ x: number; y: number; key: string } | null>(null);
@@ -154,9 +155,10 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
     };
   }, [schedule]);
 
-  const head = (side: 'src' | 'dst') => (
+  const head = (side: 'src' | 'dst', more?: ReactNode) => (
     <header>
       <h2 className="rt-ax">{side === 'src' ? t('Sources') : t('Destinations')}</h2>
+      {more && <span className="rt-act">{more}</span>}
     </header>
   );
   const free = (rows: (SourceNode | DestNode)[], row: (n: never) => ReactNode, title = S.plugin ? tc('flows', 'Available') : t('Unlinked')) =>
@@ -219,7 +221,7 @@ export function Board({ v, drag }: { v: View; drag: Drag | null }) {
       )}
       <div className="rt-lanes" style={{ gridTemplateRows: `42px ${'auto '.repeat(rows - 2)}1fr` }}>
         <section className="st-card rt-col rt-src" style={{ gridRow: `1 / ${rows + 1}` }}>
-          {head('src')}
+          {head('src', action)}
         </section>
         <section className="st-card rt-col rt-dst" style={{ gridRow: `1 / ${rows + 1}` }}>
           {head('dst')}

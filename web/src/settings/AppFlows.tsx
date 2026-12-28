@@ -7,7 +7,7 @@ import { plainName } from '../icons';
 import { useRememberedTab } from '../remember';
 import { Board, Legend } from './routing/Board';
 import { GridView } from './routing/Grid';
-import { allView, LinkAllBar, useLinkAll } from './routing/LinkAll';
+import { allView, LinkAllBar, LinkAllButton, useLinkAll } from './routing/LinkAll';
 import { scopeTo } from './routing/model';
 import { PhoneView, useNarrow } from './routing/Routing';
 import { useModel } from './routing/useModel';
@@ -17,7 +17,8 @@ import type { AppInfo } from './Library';
 /** `block` : un seul de ses blocs (un studio). */
 export function FlowsTab({ app, block }: { app: Pick<AppInfo, 'id' | 'name'>; block?: string }) {
   const real = useModel();
-  const linkAll = useLinkAll(real, block === undefined ? app.id : `p:${app.id}/${block}`);
+  const mine = block === undefined ? app.id : `p:${app.id}/${block}`;
+  const linkAll = useLinkAll(real, mine);
   const m = linkAll?.m ?? real;
   const phone = useNarrow(600);
   const [mode, setMode] = useRememberedTab<'links' | 'grid'>('plugin.flux', 'links', ['links', 'grid']);
@@ -33,9 +34,10 @@ export function FlowsTab({ app, block }: { app: Pick<AppInfo, 'id' | 'name'>; bl
   if (!m.loaded) return null;
   if (!me) return <Empty text={t('{app} does not answer', { app: plainName(app.name) })} />;
   const grid = mode === 'grid';
+  const action = ins > 0 && <LinkAllButton plugin={mine} />;
   return (
     <>
-      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={col} setCol={setCol} /> : <Board v={v} drag={drag} />}
+      {grid ? <GridView v={v} action={action} /> : phone ? <PhoneView v={v} col={col} setCol={setCol} action={action} /> : <Board v={v} drag={drag} action={action} />}
       {linkAll ? (
         <LinkAllBar all={linkAll} />
       ) : (

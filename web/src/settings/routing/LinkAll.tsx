@@ -26,8 +26,8 @@ export function LinkAllButton({ plugin, targets }: { plugin?: string; targets?: 
     openContextMenu(e, list.map((p) => ({ label: p.label, icon: <PluginIcon icon={p.icon} />, onClick: () => start(p.id) })));
   };
   return (
-    <button type="button" className="st-btn" disabled={on} onClick={open}>
-      <Waypoints size={14} /> {t('Link all')}
+    <button type="button" className="st-btn sm" disabled={on} onClick={open}>
+      <Waypoints size={13} /> {t('Link all')}
     </button>
   );
 }

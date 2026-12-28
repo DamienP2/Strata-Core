@@ -18,7 +18,6 @@ import { PageGuard } from './PageGuard';
 import { AppFramePage, SettingsTab, StoragePageOfApp, fieldSections, pageSections, useConf, useOwnSettings } from './AppSettings';
 import { ControlPage, hasApi, hasControl, useControl } from './AppControl';
 import { FlowsTab } from './AppFlows';
-import { LinkAllButton } from './routing/LinkAll';
 import { STUDIO_TAB, StudiosPage } from './studios/Studios';
 
 /** Les réglages d'une appli : son menu et la page choisie. */
@@ -92,12 +91,9 @@ export function AppScope({ app, section, nav, core, job, setActive, restart, rel
         sub={`${app.version} · ${app.url}`}
         actions={
           app.active && (
-            <>
-              {section === 'flux' && !!m?.inputs && <LinkAllButton plugin={app.id} />}
-              <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
-                <ArrowUpRight size={14} /> {t('Open')}
-              </button>
-            </>
+            <button type="button" className="st-btn primary" disabled={!app.run.answers} onClick={() => openApp(app)}>
+              <ArrowUpRight size={14} /> {t('Open')}
+            </button>
           )
         }
         tabs={tabs}

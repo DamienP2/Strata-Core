@@ -222,3 +222,6 @@ body:has(.rt-foot) .st-toasts { bottom: calc(var(--h-tabs) + var(--sp-3)); }
 
 /* « Tout relier », la barre du bas : Annuler et Relier. */
 .rt-go { align-items: center; gap: var(--sp-2); }
+/* « Tout relier », à droite de l'en-tête des Sources. */
+.rt-act { flex: none; margin-left: auto; }
+.rt-phone .rt-act { padding: var(--sp-2) var(--sp-3) 0; }

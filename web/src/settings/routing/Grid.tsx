@@ -4,7 +4,7 @@
 // colonnes sont à la verticale, jamais coupés : la hauteur de l'en-tête suit le plus long. Au
 // survol, la ligne au-dessus dit « Source → Destination · reçoit … ». Les types se choisissent en
 // bas de la carte, côté Sources puis côté Destinations.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import { Empty, t } from '@strata/ui';
 import { PluginIcon } from '../hardware/Dest';
@@ -14,7 +14,7 @@ import { cls, Dot, showDst, showSrc, type View } from './columns';
 
 type MxGroup = { key: string; label: string; kind?: string; plug?: PluginNode; ports: string[] };
 
-export function GridView({ v }: { v: View }) {
+export function GridView({ v, action }: { v: View; action?: ReactNode }) {
   const { m } = v;
   const [hov, setHov] = useState<{ r: string; c: number } | null>(null);
   const [tall, setTall] = useState(0);
@@ -142,6 +142,7 @@ export function GridView({ v }: { v: View }) {
             )}
           </>
         ) : null}
+        {action && <div className="rt-act">{action}</div>}
       </div>
       <div className="rt-mxscroll" onMouseLeave={() => setHov(null)}>
         {hov && (

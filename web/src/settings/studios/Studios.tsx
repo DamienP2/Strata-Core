@@ -15,7 +15,6 @@ import { Preview } from '../hardware/Inputs';
 import type { AppInfo } from '../Library';
 import { LivePreview } from '../live';
 import { KIND_LABEL, SRC_KINDS, DST_KINDS, kindsOf, type DestNode, type Graph, type SourceNode } from '../routing/model';
-import { LinkAllButton } from '../routing/LinkAll';
 import type { StationsState } from '../stations/model';
 import { noteNames, snapDoc } from './data';
 import { freeNumber, newId, type CameraDoc, type CamKind, type Control, type ControlKind, type Live, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
@@ -98,7 +97,6 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
                 { id: 'flux', label: t('Flows') },
               ]}
             />
-            {tab === 'flux' && saved && <LinkAllButton plugin={`p:${app.id}/${s.id}`} />}
           </div>
           {tab === 'reglages' && <Cameras s={s} p={p} edit={edit} g={graph.data} live={live.data} />}
           {tab === 'appareils' && <Devices s={s} edit={edit} g={graph.data} live={live.data} app={app.id} />}

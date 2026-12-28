@@ -11,7 +11,7 @@
 // qui tournent sont montrés. Un plugin à entrées multiples a toujours un port « + » : y relier une
 // source lui crée une entrée, couper une entrée la retire. Une ancienne adresse ou un lien d'une autre
 // page ouvre la page, le port sélectionné (`#<port>`).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { t, Tabs } from '@strata/ui';
 import { useRememberedTab } from '../../remember';
 import { PageHero } from '../PageHero';
@@ -25,7 +25,7 @@ import { allView, LinkAllBar, LinkAllButton, useLinkAll } from './LinkAll';
 import { useView } from './useView';
 import './routing.css';
 
-export function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c: number) => void }) {
+export function PhoneView({ v, col, setCol, action }: { v: View; col: number; setCol: (c: number) => void; action?: ReactNode }) {
   const body = col === 0 ? <SrcList v={v} /> : col === 1 ? <PlugCards v={v} /> : <DstList v={v} />;
   return (
     <div className="rt-phone rt-fill">
@@ -43,6 +43,7 @@ export function PhoneView({ v, col, setCol }: { v: View; col: number; setCol: (c
             ]}
           />
         </header>
+        {col === 0 && action && <div className="rt-act">{action}</div>}
         <div className="rt-wrap">
           <div className="rt-list">{body}</div>
         </div>
@@ -107,6 +108,7 @@ export function RoutingPage() {
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(`[data-row="${CSS.escape(P.id)}"]`)?.scrollIntoView({ block: 'center' })));
   }, [want, m.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const linkBtn = <LinkAllButton targets={real.plugins} />;
   return (
     <>
       <PageHero
@@ -117,9 +119,8 @@ export function RoutingPage() {
         ]}
         value={mode}
         onTab={(x) => setMode(x as 'links' | 'grid')}
-        actions={<LinkAllButton targets={real.plugins} />}
       />
-      {grid ? <GridView v={v} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} /> : <Board v={v} drag={drag} />}
+      {grid ? <GridView v={v} action={linkBtn} /> : phone ? <PhoneView v={v} col={phoneCol} setCol={setPhoneCol} action={linkBtn} /> : <Board v={v} drag={drag} action={linkBtn} />}
       {linkAll && <LinkAllBar all={linkAll} />}
       {!linkAll && !grid && !phone && (
         <div className="rt-foot">
