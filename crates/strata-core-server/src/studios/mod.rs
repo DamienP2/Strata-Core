@@ -6,6 +6,7 @@
 //! GET  /api/studios        → {"studios": [Studio], "app": "<plugin>" | null}
 //! PUT  /api/studios        {"studios": [Studio]}
 //! POST /api/studios/lights {"studio": "<id>", "lights": {…}, "do": "scene" | "look" | "locate" | "stop", "id": "…"}
+//! POST /api/studios/decor?name=…  un fichier GLB → {"file", "name", "size"} ; GET /api/studios/decor/{file}
 //! GET  /api/studios/live   → {"studios": {"<id>": {"cameras": {…}, "controls": {…}, "screen": {…}}}}
 //! ```
 //!
@@ -24,23 +25,27 @@ use std::{
 };
 
 use axum::{
-    extract::{ConnectInfo, State},
-    http::{header, HeaderMap},
+    body::Body,
+    extract::{ConnectInfo, DefaultBodyLimit, Path as UrlPath, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
+use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
     access::Who,
-    api::{bad, blocking, require, ApiResult},
+    api::{bad, blocking, internal, require, ApiResult},
     apps::Installed,
     auth::{CurrentUser, MaybeUser},
     state::{AppState, Shared},
 };
 
 mod devices;
+mod set;
 use devices::{Lights, Mixer, Power, Recorder, Store, MASK};
 
 /// Le studio de départ : celui du plugin d'avant les studios (ses flux gardent leurs noms).
@@ -60,6 +65,10 @@ pub struct Camera {
     /// Son compte (celui de sa page web).
     pub user: String,
     pub password: String,
+    /// Où elle est sur le plateau (mètres), et sa hauteur (0 : pas placée).
+    pub x: f64,
+    pub z: f64,
+    pub h: f64,
 }
 
 /// Ce qui commande le studio.
@@ -93,6 +102,7 @@ pub struct Studio {
     pub recorders: Vec<Recorder>,
     pub lights: Lights,
     pub power: Power,
+    pub set: set::Set,
 }
 
 /// Un mot de passe gardé ne sort pas du serveur ; renvoyé tel quel, c'est celui d'avant.
@@ -199,12 +209,13 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
                 return Err(format!("{n}: a camera has its own id"));
             }
             let name = name(&c.name)?;
+            let (x, z, h) = (set::at(c.x), set::at(c.z), set::high(c.h));
             cameras.push(if c.kind == "ptz" {
                 let (address, port) = split(address(&c.address)?, c.port);
                 let password = c.password.chars().filter(|c| !c.is_control()).take(128).collect();
-                Camera { name, address, port, user: devices::line(&c.user, 128), password, ..c }
+                Camera { name, address, port, user: devices::line(&c.user, 128), password, x, z, h, ..c }
             } else {
-                Camera { id: c.id, kind: "fixed".into(), name, ..Camera::default() }
+                Camera { id: c.id, kind: "fixed".into(), name, x, z, h, ..Camera::default() }
             });
         }
         let mut own = std::collections::HashSet::new();
@@ -235,6 +246,7 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
             recorders: devices::recorders(s.recorders, &ids, &mixer).map_err(of)?,
             store: devices::store(s.store),
             power: devices::power(s.power, &lights),
+            set: set::clean(s.set).map_err(of)?,
             id: s.id,
             number: s.number,
             computer: s.computer,
@@ -337,7 +349,12 @@ pub fn adopt(s: &AppState) {
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/studios", get(list).put(put)).route("/api/studios/live", get(live)).route("/api/studios/lights", post(lights))
+    Router::new()
+        .route("/api/studios", get(list).put(put))
+        .route("/api/studios/live", get(live))
+        .route("/api/studios/lights", post(lights))
+        .route("/api/studios/decor", post(add_decor).layer(DefaultBodyLimit::disable()))
+        .route("/api/studios/decor/{file}", get(decor))
 }
 
 async fn list(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, MaybeUser(me): MaybeUser) -> ApiResult<Json<Value>> {
@@ -369,6 +386,58 @@ async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
         Json(v)
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct Named {
+    #[serde(default)]
+    name: String,
+}
+
+/// Un décor : gardé tout de suite, pris par un studio quand la page est enregistrée.
+async fn add_decor(State(s): State<Shared>, CurrentUser(me): CurrentUser, Query(q): Query<Named>, mut b: Body) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    let mut all = Vec::new();
+    while let Some(f) = b.frame().await {
+        let f = f.map_err(|e| bad(format!("the upload was cut: {e}")))?;
+        if let Ok(d) = f.into_data() {
+            if (all.len() + d.len()) as u64 > set::MOST {
+                return Err((StatusCode::PAYLOAD_TOO_LARGE, "this file is too big: 60 MB at most".into()));
+            }
+            all.extend_from_slice(&d);
+        }
+    }
+    blocking(move || {
+        set::check(&all).map_err(bad)?;
+        let dir = set::dir(&s.data_dir);
+        std::fs::create_dir_all(&dir).map_err(internal)?;
+        let file = format!("{}.glb", strata_core::new_id());
+        strata_core::files::write_atomic(&dir.join(&file), &all, false).map_err(internal)?;
+        tracing::info!("studios : décor ajouté par {}", me.username);
+        Ok(Json(json!({ "file": file, "name": devices::line(&q.name, 120), "size": all.len() })))
+    })
+    .await?
+}
+
+/// Le fichier d'un décor, pour la page des studios et pour le plugin qui les fait tourner.
+async fn decor(
+    State(s): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    MaybeUser(me): MaybeUser,
+    UrlPath(file): UrlPath<String>,
+) -> ApiResult<impl IntoResponse> {
+    if !me.as_ref().is_some_and(|u| u.admin) {
+        let app = app_of(&s).map(|(a, _)| a.manifest.id);
+        crate::dests::owner(&s, peer, &headers, me, app.as_deref().unwrap_or(""))?;
+    }
+    let none = || (StatusCode::NOT_FOUND, "this set file does not exist".to_string());
+    if !set::valid_file(&file) {
+        return Err(none());
+    }
+    let b = tokio::fs::read(set::dir(&s.data_dir).join(&file)).await.map_err(|_| none())?;
+    // Un décor changé porte un autre nom.
+    Ok(([(header::CONTENT_TYPE, "model/gltf-binary"), (header::CACHE_CONTROL, "private, max-age=31536000, immutable")], b))
 }
 
 /// Essaye des lumières, même pas encore enregistrées : une ambiance, un projecteur qui clignote.
@@ -428,6 +497,7 @@ async fn put(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Jso
             crate::inputs::forget();
             follow_stations(&s2, &id, &was, &next);
         }
+        set::sweep(&s2.data_dir, &next);
         s2.revs.bump("studios");
         s2.revs.bump("outputs");
         s2.revs.bump("rooms");
@@ -484,12 +554,22 @@ mod tests {
 
     #[test]
     fn studios_are_checked_and_kept_in_order() {
-        let cam = |id: &str, kind: &str, a: &str| Camera { id: id.into(), kind: kind.into(), name: format!(" {id} "), address: a.into(), ..Camera::default() };
+        let cam = |id: &str, kind: &str, a: &str| Camera {
+            id: id.into(),
+            kind: kind.into(),
+            name: format!(" {id} "),
+            address: a.into(),
+            x: 2.0,
+            z: 99.0,
+            h: 1.4,
+            ..Camera::default()
+        };
         let mut a = studio("a", 2, " Podcast ");
         a.cameras = vec![cam("c1", "ptz", " 10.1.20.11 "), cam("c2", "fixed", "10.1.20.12")];
         a.controls = vec![Control { id: "d".into(), kind: "deck".into(), name: "Deck".into(), station: "x".into(), address: "deck.lan:5343".into() }];
         let l = clean(vec![a.clone(), studio("b", 1, "Plateau")]).unwrap();
         assert_eq!(l.iter().map(|x| (x.number, x.name.as_str())).collect::<Vec<_>>(), [(1, "Plateau"), (2, "Podcast")]);
+        assert!(l[1].cameras.iter().all(|c| (c.x, c.z, c.h) == (2.0, 30.0, 1.4)));
         // Une caméra fixe n'a pas d'adresse, un Stream Deck pas de poste.
         assert_eq!(l[1].cameras.iter().map(|c| (c.name.as_str(), c.address.as_str())).collect::<Vec<_>>(), [("c1", "10.1.20.11"), ("c2", "")]);
         assert_eq!((l[1].controls[0].station.as_str(), l[1].controls[0].address.as_str(), l[1].screen.as_str()), ("", "deck.lan:5343", "web"));

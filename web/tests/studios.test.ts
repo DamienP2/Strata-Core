@@ -4,6 +4,7 @@ import type { Graph } from '../src/settings/routing/model.ts';
 import { indexGraph, scopeTo } from '../src/settings/routing/model.ts';
 import { allPorts, allFlows } from '../src/settings/stations/model.ts';
 import { blank, bodyOf, carry, docOf, extraPort, freeNumber, linksOf, screenPort, wrong, type Fixture, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
+import { angleOf, around, lampKind, lampSpot, modelOf, moodOf, placedLamps, shade, spread } from '../src/settings/studios/plateau/set.ts';
 import { misplaced, MODELS, pieces, room } from '../src/settings/studios/fixtures.ts';
 
 const inp = (id: string, add = false) => ({ port: `i:studio/${id}`, id, name: id, kinds: [], busy: false, locked: false, ...(add ? { add } : {}) });
@@ -85,7 +86,7 @@ assert.deepEqual(allPorts(g, apps, allFlows(g, apps)).studio.map((p) => p.name),
 console.log('studios: ok');
 
 // Le plan d'adressage : les places libres, les chevauchements, la grille.
-const fx = (id: string, address: number, n: number, universe = 1): Fixture => ({ id, name: id, model: '', universe, address, channels: Array(n).fill('dim'), white: [2700, 6500] });
+const fx = (id: string, address: number, n: number, universe = 1): Fixture => ({ id, name: id, model: '', universe, address, channels: Array(n).fill('dim'), white: [2700, 6500], shape: '', x: 0, y: 0, z: 0, aim: '' });
 const plan = [fx('a', 1, 7), fx('b', 20, 2), fx('c', 1, 1, 2)];
 assert.deepEqual([room(plan, 1, 7), room(plan, 1, 13), room(plan, 2, 512), room(plan, 3, 512)], [8, 22, 0, 1]);
 assert.deepEqual([misplaced(fx('d', 7, 1), plan), misplaced(fx('d', 8, 12), plan), misplaced(fx('d', 510, 4), plan), misplaced(fx('d', 1, 1, 3), plan)], [true, false, true, false]);
@@ -98,3 +99,20 @@ lit.studios[0].lights.fixtures = [...plan, fx('d', 3, 1)];
 assert.equal(wrong(lit), 'channels');
 lit.studios[0].lights = { ...lit.studios[0].lights, kind: 'cuecore', scenes: [{ id: 'x', name: 'Débat', sequence: 1, cue: '', fade: 0, looks: [] }] };
 assert.equal(wrong(lit), 'cue');
+
+// Le plateau : la place de chacun, celle qu'on n'a pas encore donnée, ce que donne une ambiance.
+const table = { shape: 'round' as const, size: 2, depth: 1 };
+const near = (p: { x: number; z: number }) => [p.x, p.z].map((v) => Math.round(v * 100) / 100 + 0);
+assert.deepEqual([near(around(table, 0, 0.5)), near(around(table, 90, 0)), near(around({ ...table, shape: 'rect' }, 90, 0.5))], [[1.5, 0], [0, 1], [0, 1]]);
+assert.deepEqual([angleOf(0, -2), angleOf(1, 0)], [270, 0]);
+assert.deepEqual([spread(1), spread(4)], [[214], [139, 189, 239, 289]]);
+assert.ok(new Set(spread(12)).size === 12 && spread(12).every((a) => a >= 0 && a < 360));
+assert.deepEqual([lampKind('ARRI SkyPanel (mode 2, CCT)'), lampKind('Aputure LS 600x Pro'), lampKind('Astera Titan / Helios / Nyx (Dim RGB)')], ['panel', 'spot', 'tube']);
+const st = blank('s', 9, 'Neuf');
+const bare = modelOf(st, [], {}, (f) => f);
+assert.ok(bare.lamps.length > 4 && bare.lamps.every((l) => l.ghost) && bare.decor === null);
+st.lights = { ...st.lights, kind: 'node', fixtures: [{ ...fx('p', 1, 1), model: 'ARRI SkyPanel (mode 2, CCT)' }, { ...fx('q', 2, 1), x: 1, y: 2, z: 3, aim: 'left' }] };
+const [free, set] = placedLamps(st);
+assert.deepEqual([[free.x, free.y, free.z], [set.x, set.y, set.z, set.to]], [Object.values(lampSpot('panel', 0)), [1, 2, 3, [-3.4, 1.2, 3]]]);
+assert.deepEqual(moodOf(st, [{ fixture: 'q', level: 50, white: 6600, color: '#ff0000' }]).q, { v: 0.5, c: shade({ channels: ['dim'] }, { color: '', white: 0 }) });
+console.log('plateau: ok');

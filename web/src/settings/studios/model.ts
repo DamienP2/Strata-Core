@@ -3,6 +3,7 @@
 // Routage) et ce qu'« Enregistrer » envoie.
 import type { Graph, LinkBody } from '../routing/model';
 import { misplaced } from './fixtures.ts';
+import type { FixtureDoc, SetDoc } from './plateau/set';
 
 export type CamKind = 'ptz' | 'fixed';
 export type ControlKind = 'tablet' | 'touch' | 'deck';
@@ -17,6 +18,10 @@ export interface Camera {
   /** Son compte. Le mot de passe gardé revient masqué. */
   user: string;
   password: string;
+  /** Où elle est sur le plateau ; `h` 0 : pas placée. */
+  x: number;
+  z: number;
+  h: number;
 }
 /** Une entrée du mélangeur : une caméra (son id), `pc`, `studio`, `mics`, `call:<n>`. */
 export interface MixerPlug {
@@ -66,14 +71,12 @@ export interface Look {
   color: string;
 }
 /** Un projecteur du plan d'adressage. */
-export interface Fixture {
-  id: string;
+export interface Fixture extends FixtureDoc {
   name: string;
-  model: string;
   universe: number;
   address: number;
-  /** Ce que commande chacun de ses canaux : `dim`, `cct`, `gm`, `x`, `r`, `g`, `b`, `w`, ou une valeur fixe. */
-  channels: string[];
+  /** `channels` : ce que commande chacun de ses canaux (`dim`, `cct`, `gm`, `x`, `r`, `g`, `b`, `w`, ou une valeur
+   *  fixe) ; les kelvins de `cct`, à 0 et à 255. */
   white: [number, number];
 }
 export interface Lights {
@@ -127,6 +130,7 @@ export interface Studio {
   recorders: Recorder[];
   lights: Lights;
   power: Power;
+  set: SetDoc;
 }
 /** Ce qui arrive au studio en plus de ses caméras : l'ordinateur, les retours du mélangeur. */
 export const EXTRAS = ['pc', 'mpgm', 'mclean'] as const;
@@ -182,6 +186,7 @@ export const extraPort = (app: string, studio: string, k: Extra) => camPort(app,
 /** Le studio a cette entrée. */
 const has = (x: Studio | StudioDoc, k: Extra) => (k === 'pc' ? x.computer : !!x.mixer.kind);
 
+export const noDecor = (): SetDoc['decor'] => ({ file: '', name: '', size: 0, x: 0, z: 0, turn: 0 });
 /** Un studio neuf. */
 export const blank = (id: string, number: number, name: string): StudioDoc => ({
   id,
@@ -201,6 +206,7 @@ export const blank = (id: string, number: number, name: string): StudioDoc => ({
     auto: true,
     minutes: 30,
   },
+  set: { decor: noDecor(), table: { shape: 'round', size: 2.36, depth: 1.2, places: [139, 189, 239, 289], host: 0 }, screens: [] },
   output: '',
   extra: { pc: '', mpgm: '', mclean: '' },
 });
@@ -243,7 +249,7 @@ export function wrong(d: StudiosDoc): 'number' | 'numbers' | 'name' | 'names' | 
   const l = d.studios;
   if (l.some((x) => !Number.isInteger(x.number) || x.number < 1 || x.number > 999)) return 'number';
   if (new Set(l.map((x) => x.number)).size !== l.length) return 'numbers';
-  if (l.some((x) => !x.name.trim() || [...x.cameras, ...x.controls, ...x.recorders, ...x.lights.fixtures, ...x.lights.scenes].some((c) => !c.name.trim()))) return 'name';
+  if (l.some((x) => !x.name.trim() || [...x.cameras, ...x.controls, ...x.recorders, ...x.lights.fixtures, ...x.lights.scenes, ...x.set.screens].some((c) => !c.name.trim()))) return 'name';
   if (new Set(l.map((x) => x.name.trim().toLowerCase())).size !== l.length) return 'names';
   if (l.some((x) => x.lights.kind === 'node' && x.lights.fixtures.some((f) => misplaced(f, x.lights.fixtures)))) return 'channels';
   if (l.some((x) => ['ma3', 'cuecore'].includes(x.lights.kind) && x.lights.scenes.some((c) => !c.cue || !c.sequence))) return 'cue';

@@ -2,7 +2,7 @@
 //! passe quand on l'allume et quand on l'éteint. Le Core les garde ; c'est le plugin qui leur parle.
 use serde::{Deserialize, Serialize};
 
-use super::{address, name, valid_id};
+use super::{address, name, set, valid_id};
 
 /// Ce que montre l'administrateur à la place d'un mot de passe gardé ; renvoyé tel quel, il ne change pas.
 pub const MASK: &str = "••••••••";
@@ -76,6 +76,14 @@ pub struct Fixture {
     pub channels: Vec<String>,
     /// Les kelvins de son canal `cct`, à 0 et à 255.
     pub white: [u16; 2],
+    /// Sur le plateau : `panel`, `spot`, `tube` ; vide : d'après son modèle.
+    pub shape: String,
+    /// Où il est (mètres), et sa hauteur (0 : pas placé).
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    /// Ce qu'il éclaire : une place (son rang, « 1 »), `left`, `back` (les murs) ; vide : la table.
+    pub aim: String,
 }
 
 /// `dim` intensité, `cct` température, `gm` vert-magenta, `x` passage du blanc à la couleur, puis les couleurs.
@@ -319,7 +327,19 @@ fn fixtures(l: Vec<Fixture>) -> Result<Vec<Fixture>, String> {
         if let Some(x) = out.iter().find(|x| x.universe == f.universe && (x.address as usize) < end(&f) && (f.address as usize) < end(x)) {
             return Err(format!("{n} and {} use the same channels", x.name));
         }
-        out.push(Fixture { name: n, model: line(&f.model, 80), white: f.white.map(|k| k.clamp(1000, 20_000)), ..f });
+        let one = |v: &str, l: &[&str]| if l.contains(&v) { v.to_string() } else { String::new() };
+        let place = f.aim.parse::<u8>().is_ok_and(|n| (1..=16).contains(&n));
+        out.push(Fixture {
+            name: n,
+            model: line(&f.model, 80),
+            white: f.white.map(|k| k.clamp(1000, 20_000)),
+            shape: one(&f.shape, &["panel", "spot", "tube"]),
+            aim: if place { f.aim } else { one(&f.aim, &["left", "back"]) },
+            x: set::at(f.x),
+            y: set::high(f.y),
+            z: set::at(f.z),
+            ..f
+        });
     }
     Ok(out)
 }

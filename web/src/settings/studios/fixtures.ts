@@ -3,6 +3,7 @@
 //
 // Les canaux ARRI, Aputure, Astera et ETC : la notice de chacun, et l'Open Fixture Library (MIT).
 import type { Fixture, Lights, Look } from './model';
+export { shade, tint } from './plateau/set.ts';
 
 export interface Model {
   name: string;
@@ -35,9 +36,8 @@ export const MODELS: Record<string, Model[]> = {
 };
 export const modelOf = (name: string) => Object.values(MODELS).flat().find((x) => x.name === name);
 
-/** La couleur proposée, et la teinte d'une lampe qu'on ne règle pas. */
+/** La couleur proposée. */
 export const COLOR = '#5f6dff';
-const LAMP = '#ffedd2';
 
 const has = (f: Fixture, c: string) => f.channels.includes(c);
 export const canWhite = (f: Fixture) => has(f, 'cct') || has(f, 'r');
@@ -73,16 +73,6 @@ export function pieces(f: Fixture, cols: number): { row: number; col: number; n:
 }
 
 export const lookOf = (l: Look[], f: Fixture): Look => l.find((x) => x.fixture === f.id) ?? { fixture: f.id, level: 0, white: Math.min(range(f)[1], Math.max(range(f)[0], 4300)), color: canColor(f) && !has(f, 'cct') ? COLOR : '' };
-
-/** La teinte d'un blanc, pour l'écran. */
-export function tint(k: number): string {
-  const t = Math.min(200, Math.max(10, k / 100));
-  const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332;
-  const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.12 * (t - 60) ** -0.0755;
-  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
-  return `#${[r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`;
-}
-export const shade = (f: Fixture, x: Look) => (x.color && canColor(f) ? x.color : canWhite(f) ? tint(x.white) : LAMP);
 
 export const universes = (l: Fixture[], also: number) => [...new Set([...l.map((f) => f.universe), also])].filter((n) => n > 0).sort((a, b) => a - b);
 

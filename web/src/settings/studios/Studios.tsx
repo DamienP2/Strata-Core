@@ -21,12 +21,13 @@ import { noteNames, snapDoc } from './data';
 import { MixerCard, Password, RecordersCard, Seen } from './Gear';
 import { blank, freeNumber, newId, type CameraDoc, type CamKind, type Control, type ControlKind, type Live, type Plug, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
 import { LightsTab } from './Lights';
+import { SetTab } from './Set';
 import { PowerTab } from './Power';
 import { sourceOptions } from './sources';
 import './studios.css';
 
 type Icon = ComponentType<{ size?: number }>;
-const TABS = ['reglages', 'appareils', 'lumieres', 'flux', 'allumage'] as const;
+const TABS = ['reglages', 'plateau', 'appareils', 'lumieres', 'flux', 'allumage'] as const;
 type StudioTab = (typeof TABS)[number];
 /** L'onglet gardé d'un studio. */
 export const STUDIO_TAB = 'studios.tab';
@@ -98,6 +99,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
               onChange={setTab}
               items={[
                 { id: 'reglages', label: t('Settings') },
+                { id: 'plateau', label: t('Set') },
                 { id: 'appareils', label: t('Devices') },
                 { id: 'lumieres', label: t('Lights') },
                 { id: 'flux', label: t('Flows') },
@@ -106,6 +108,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
             />
           </div>
           {tab === 'reglages' && <Cameras s={s} p={p} edit={edit} g={graph.data} live={live.data} />}
+          {tab === 'plateau' && <SetTab s={s} edit={edit} />}
           {tab === 'appareils' && <Devices s={s} edit={edit} g={graph.data} live={live.data} app={app.id} />}
           {tab === 'lumieres' && <LightsTab s={s} edit={edit} live={live.data} />}
           {tab === 'allumage' && <PowerTab s={s} edit={edit} live={live.data} />}
@@ -136,7 +139,7 @@ function Cameras({ s, p, edit, g, live }: { s: StudioDoc; p: Pend; edit: Edit; g
     edit((x) => {
       let n = 1;
       while (x.cameras.some((c) => c.name === t('Camera {n}', { n }))) n++;
-      x.cameras.push({ id: newId('c'), kind, name: t('Camera {n}', { n }), address: '', port: 0, user: '', password: '', source: '' });
+      x.cameras.push({ id: newId('c'), kind, name: t('Camera {n}', { n }), address: '', port: 0, user: '', password: '', x: 0, z: 0, h: 0, source: '' });
     });
   return (
     <LivePreview.Provider value>

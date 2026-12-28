@@ -1547,12 +1547,18 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
                             "looks": [{"fixture": "f-…", "level": 75, "white": 4300, "color": ""}]}],
                 "protocol": "sacn" | "artnet", "multicast": false, "priority": 90,
                 "fixtures": [{"id": "f-…", "name": "Face Claire", "model": "…", "universe": 1, "address": 1,
-                              "channels": ["dim", "cct", "gm", "0"], "white": [2800, 10000]}]},
+                              "channels": ["dim", "cct", "gm", "0"], "white": [2800, 10000],
+                              "shape": "" | "panel" | "spot" | "tube", "x": 1.9, "y": 2.75, "z": 1.4, "aim": "2"}]},
      "power": {"on":  {"lights": "" | "show" | "<ambiance>", "cameras": "" | "on", "mixer": "<preset ou macro>",
                        "mics": "" | "open", "recorders": "" | "check", "screen": "" | "on"},
                "off": {"lights": "" | "off" | "<ambiance>", "cameras": "" | "standby" | "home", "mixer": "…",
                        "mics": "" | "cut", "recorders": "" | "copy" | "stop", "screen": "" | "off"},
-               "auto": true, "minutes": 30}}]}
+               "auto": true, "minutes": 30},
+     (depuis le Core 0.5.229 ; et "x", "z", "h" pour chaque caméra, "shape", "x", "y", "z", "aim" pour chaque projecteur :)
+     "set": {"decor": {"file": "<id>.glb" | "", "name": "studio.glb", "size": 8400000, "x": 0, "z": 0, "turn": 0},
+             "table": {"shape": "round" | "rect" | "none", "size": 2.36, "depth": 1.2, "places": [139, 189, 239, 289], "host": 0},
+             "screens": [{"id": "e-…", "name": "Mur", "tall": false, "width": 2.7, "x": 0.35, "y": 1.68, "z": -3.3,
+                          "turn": 0, "stand": false, "back": "" | "black"}]}}]}
 POST <port><path>   {"studios": […]}         → 2xx
 GET  <port><path>
 → {"studios": {"<studio>": {
@@ -1583,6 +1589,14 @@ POST <port><path>/lights   {"studio": "<id>", "lights": {…}, "do": "…", "id"
 → 204, ou ce qui ne va pas, en texte
 ```
 
+**Le plateau** (Core ≥ 0.5.229). Tout est en mètres, le centre de la table à l'origine : `x` et `z` au sol (les
+murs de fond du décor d'usage sont à `x` = -3,5 et à `z` = -3,5), `y` et `h` en hauteur ; une hauteur à 0 veut dire
+« pas placé », les pages lui donnent une place d'usage. Un angle est en degrés : une place, autour de la table ;
+`turn`, vers où regarde un écran (0 : vers les `z` positifs). `aim` : ce qu'éclaire un projecteur, une place
+(« 1 »…), `left` ou `back` (les murs), rien pour la table. `back` : ce que montre un écran au repos, le fond de
+l'émission ou du noir. L'administrateur envoie un décor par `POST /api/studios/decor?name=…` (un GLB complet, sans
+compression Draco ni Meshopt, 60 Mo au plus) ; l'appli le lit par `GET /api/studios/decor/<file>`.
+
 Les mots de passe ne sont donnés qu'à l'appli ; un administrateur les lit masqués (`••••••••`), et les
 renvoie tels quels sans les changer.
 
@@ -1594,7 +1608,8 @@ Ce que l'appli tient :
   CLEAN du mélangeur) quand il y en a un ; `<studio>-pc`… ailleurs que dans le premier ;
 - ses canaux par studio (`block`). Le studio de départ s'appelle `studio` ; à sa première lecture, le
   Core reprend les entrées vidéo déjà là comme caméras fixes, sans changer leur `id` ;
-- l'écran de retour : un canal `screen` (`<studio>.screen` ailleurs que dans le premier).
+- l'écran de retour : un canal `screen` (`<studio>.screen` ailleurs que dans le premier) ;
+- un canal par écran du plateau : `set-<id>` (`<studio>.set-<id>` ailleurs que dans le premier).
 
 Un studio est aussi une régie de la page Postes, au même nom : une tablette ou un écran tactile y est
 rangé avec son poste, qui passe à l'antenne sur les canaux du studio.

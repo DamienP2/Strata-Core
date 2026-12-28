@@ -7,9 +7,9 @@ import { join, relative } from 'node:path';
 
 const root = join(import.meta.dirname, '..', '..');
 const dirs = ['web/src', 'packages/ui/src'];
-const skip = new Set(['packages/ui/src/styles/tokens.css', 'web/src/settings/hardware/render3d.ts']);
+const skip = new Set(['packages/ui/src/styles/tokens.css', 'web/src/settings/hardware/render3d.ts', 'web/src/settings/studios/plateau/plateau.ts']);
 // Des données, pas du style : la couleur proposée pour une nouvelle mire, le fond noir par défaut, une lampe.
-const allowed = new Set(["web/src/settings/Patterns.tsx:'#336699'", "web/src/settings/streams/windows.tsx:'#000000'", "web/src/settings/studios/fixtures.ts:'#5f6dff'", "web/src/settings/studios/fixtures.ts:'#ffedd2'"]);
+const allowed = new Set(["web/src/settings/Patterns.tsx:'#336699'", "web/src/settings/streams/windows.tsx:'#000000'", "web/src/settings/studios/fixtures.ts:'#5f6dff'", "web/src/settings/studios/plateau/set.ts:'#ffedd2'", "web/src/settings/studios/plateau/set.ts:'#ffe2c4'"]);
 
 const css = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|lab|lch)\(/g;
 const code = /['"`]#[0-9a-fA-F]{3,8}['"`]|\b(?:rgba?|hsla?)\(/g;

@@ -64,6 +64,7 @@ const SETTINGS_2: &[&str] = &[
     "dest-pins.json",
     "dest-channels.json",
     "patterns-images",
+    "decors",
     "mos",
     "tests",
 ];
