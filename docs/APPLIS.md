@@ -1524,28 +1524,51 @@ path = "/strata/studios"   # POST : la liste ; GET : ce qui est branché
 
 Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio, onglet
 Studios ; chaque studio y a ses réglages, ses appareils et ses flux) : le numéro, le nom, les
-caméras, ce qui commande le studio (tablette, écran tactile, Stream Deck) et l'écran de retour. Cet
-onglet est celui d'une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
+caméras (et leur compte), l'ordinateur, le mélangeur (vMix, ATEM), les enregistreurs, ce qui commande
+le studio (tablette, écran tactile, Stream Deck), l'écran de contrôle, et ce qui se passe à
+l'allumage et à la fin. Cet onglet est celui d'une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
 changement, et elle les relit à son démarrage et à chaque `/strata/changed` :
 
 ```
 GET /api/studios                     (administrateur, ou l'appli elle-même : X-Strata-App)
 → {"app": "studio", "studios": [{"id": "studio", "number": 1, "name": "Studio 1",
-     "cameras": [{"id": "c-…", "kind": "ptz" | "fixed", "name": "Claire", "address": "10.0.0.20"}],
+     "cameras": [{"id": "c-…", "kind": "ptz" | "fixed", "name": "Claire", "address": "10.0.0.20",
+                  "port": 0, "user": "admin", "password": "…"}],      (port 0 : 52381)
      "controls": [{"id": "d-…", "kind": "tablet" | "touch" | "deck", "name": "…", "station": "<poste>", "address": "10.0.0.30"}],
-     "screen": "web" | "output"}]}
+     "screen": "web" | "output", "computer": true,
+     (depuis le Core 0.5.227 :)
+     "mixer": {"kind": "" | "vmix" | "atem", "address": "…", "inputs": [{"n": 1, "key": "<GUID vMix>",
+               "what": "<caméra>" | "pc" | "studio" | "mics" | "call:1"}]},
+     "store": {"server": "<serveur de fichiers>", "dir": "…", "records": ["pgm", "clean", "cams", "mics", "vertical"]},
+     "recorders": [{"id": "r-…", "kind": "hyperdeck" | "mixer", "name": "…", "address": "…", "user": "", "password": "",
+                    "records": "pgm" | "clean" | "<caméra>" | "iso"}],
+     "lights": {"kind": "" | "ma3", "address": "…", "port": 0, "scenes": [{"id": "…", "name": "Débat", "sequence": 5, "cue": "1"}]},
+     "power": {"on":  {"lights": "" | "show" | "<ambiance>", "cameras": "" | "on", "mixer": "<preset ou macro>",
+                       "mics": "" | "open", "recorders": "" | "check", "screen": "" | "on"},
+               "off": {"lights": "" | "off" | "<ambiance>", "cameras": "" | "standby" | "home", "mixer": "…",
+                       "mics": "" | "cut", "recorders": "" | "copy" | "stop", "screen": "" | "off"},
+               "auto": true, "minutes": 30}}]}
 POST <port><path>   {"studios": […]}         → 2xx
 GET  <port><path>
 → {"studios": {"<studio>": {
      "cameras":  {"<caméra>": {"online": true, "detail": "Sony FR7", "error": "…"}},
      "controls": {"<appareil>": {"online": true, "detail": "15 touches", "error": "…"}},
+     "mixer":    {"online": true, "detail": "ATEM Mini Pro", "inputs": [{"n": 1, "key": "…", "name": "Cam 1"}],
+                  "macros": [{"n": 0, "name": "Base"}]},
+     "recorders": {"<enregistreur>": {"online": true, "detail": "…", "auth": false}},
+     "lights":   {"online": true},
      "screen":   {"online": true, "url": "http://…"}}}}
 ```
+
+Les mots de passe ne sont donnés qu'à l'appli ; un administrateur les lit masqués (`••••••••`), et les
+renvoie tels quels sans les changer.
 
 Ce que l'appli tient :
 
 - une entrée par caméra, toujours là, de même `id` que la caméra (son `block` : le studio). La source
   se choisit dans l'onglet Studios ou dans le Routage : c'est le même lien. La retirer vide l'entrée ;
+- l'entrée `pc` (l'ordinateur) quand `computer` est vrai, et `mpgm` et `mclean` (les retours PGM et
+  CLEAN du mélangeur) quand il y en a un ; `<studio>-pc`… ailleurs que dans le premier ;
 - ses canaux par studio (`block`). Le studio de départ s'appelle `studio` ; à sa première lecture, le
   Core reprend les entrées vidéo déjà là comme caméras fixes, sans changer leur `id` ;
 - l'écran de retour : un canal `screen` (`<studio>.screen` ailleurs que dans le premier).

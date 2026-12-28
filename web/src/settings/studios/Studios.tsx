@@ -1,10 +1,11 @@
 // L'onglet Studios du plugin qui les fait tourner (`[studios]`). Chaque studio a ses réglages (son numéro,
-// son nom, ses caméras), ses appareils (ce qui le commande, son écran de retour) et ses flux (son bloc du Routage). Rien n'est écrit tout de suite :
+// son nom, ses caméras), ses appareils (son mélangeur, ce qui enregistre, ce qui le commande, son écran de contrôle),
+// ses flux (son bloc du Routage), et ce qui se passe quand on l'allume et l'éteint. Rien n'est écrit tout de suite :
 // chaque changement attend l'« Enregistrer » du Core (le réglage `studios`), sauf dans Flux, qui est le
 // Routage.
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, Grid2x2, Mic, Minus, Monitor, Move3d, Plus, Radio, RotateCcw, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
-import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, t, Tabs, tn, toast } from '@strata/ui';
+import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, Grid2x2, Laptop, Mic, Minus, Monitor, Move3d, Plus, Radio, RotateCcw, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
+import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, Switch, t, Tabs, tn, toast } from '@strata/ui';
 import { copyText } from '../../copy';
 import { usePending } from '../../changes/store';
 import { useRememberedTab } from '../../remember';
@@ -14,14 +15,17 @@ import { FlowPill } from '../flowState';
 import { Preview } from '../hardware/Inputs';
 import type { AppInfo } from '../Library';
 import { LivePreview } from '../live';
-import { KIND_LABEL, SRC_KINDS, DST_KINDS, kindsOf, type DestNode, type Graph, type SourceNode } from '../routing/model';
+import { KIND_LABEL, DST_KINDS, kindsOf, type DestNode, type Graph } from '../routing/model';
 import type { StationsState } from '../stations/model';
 import { noteNames, snapDoc } from './data';
-import { freeNumber, newId, type CameraDoc, type CamKind, type Control, type ControlKind, type Live, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
+import { MixerCard, Password, RecordersCard, Seen } from './Gear';
+import { blank, freeNumber, newId, type CameraDoc, type CamKind, type Control, type ControlKind, type Live, type Plug, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
+import { PowerTab } from './Power';
+import { sourceOptions } from './sources';
 import './studios.css';
 
 type Icon = ComponentType<{ size?: number }>;
-const TABS = ['reglages', 'appareils', 'flux'] as const;
+const TABS = ['reglages', 'appareils', 'flux', 'allumage'] as const;
 type StudioTab = (typeof TABS)[number];
 /** L'onglet gardé d'un studio. */
 export const STUDIO_TAB = 'studios.tab';
@@ -47,7 +51,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
   const add = () => {
     const number = freeNumber(doc);
     const id = newId('s');
-    p.edit((d) => void d.studios.push({ id, number, name: `Studio ${number}`, cameras: [], controls: [], screen: 'web', output: '' }));
+    p.edit((d) => void d.studios.push(blank(id, number, `Studio ${number}`)));
     setSel(id);
     setTab('reglages');
   };
@@ -95,11 +99,13 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
                 { id: 'reglages', label: t('Settings') },
                 { id: 'appareils', label: t('Devices') },
                 { id: 'flux', label: t('Flows') },
+                { id: 'allumage', label: t('Start and end') },
               ]}
             />
           </div>
           {tab === 'reglages' && <Cameras s={s} p={p} edit={edit} g={graph.data} live={live.data} />}
           {tab === 'appareils' && <Devices s={s} edit={edit} g={graph.data} live={live.data} app={app.id} />}
+          {tab === 'allumage' && <PowerTab s={s} edit={edit} live={live.data} />}
           {tab === 'flux' && (saved ? <FlowsTab app={app} block={s.id} /> : <p className="st-muted">{t('Save the studio to see its flows.')}</p>)}
         </section>
       )}
@@ -127,7 +133,7 @@ function Cameras({ s, p, edit, g, live }: { s: StudioDoc; p: Pend; edit: Edit; g
     edit((x) => {
       let n = 1;
       while (x.cameras.some((c) => c.name === t('Camera {n}', { n }))) n++;
-      x.cameras.push({ id: newId('c'), kind, name: t('Camera {n}', { n }), address: '', source: '' });
+      x.cameras.push({ id: newId('c'), kind, name: t('Camera {n}', { n }), address: '', port: 0, user: '', password: '', source: '' });
     });
   return (
     <LivePreview.Provider value>
@@ -177,54 +183,74 @@ function Cameras({ s, p, edit, g, live }: { s: StudioDoc; p: Pend; edit: Edit; g
           </section>
         );
       })}
+      <section className="sd-cams">
+        <header>
+          <Laptop size={16} />
+          <b>{t('Computer')}</b>
+          <Switch checked={s.computer} title={t('Computer')} onChange={(on) => edit((x) => ((x.computer = on), on || ((x.extra = { ...x.extra, pc: '' }), (x.mixer.inputs = x.mixer.inputs.filter((i) => i.what !== 'pc')))))} />
+        </header>
+        {s.computer && (
+          <div className="sd-grid">
+            <article className="sd-cam">
+              <Picture g={g} source={s.extra.pc} icon={Laptop} />
+              <Dropdown value={s.extra.pc} placeholder={t('Choose a source')} options={sourceOptions(g, s.extra.pc)} onChange={(v) => edit((x) => void (x.extra.pc = v))} />
+            </article>
+          </div>
+        )}
+      </section>
     </LivePreview.Provider>
   );
 }
 
-/** Les sources qui ont une image, par type ; celle déjà prise reste dans la liste même disparue. */
-function sourceOptions(g: Graph, now: string) {
-  const l = g.nodes.filter((n): n is SourceNode => n.type === 'source' && !n.audioOnly && (n.enabled !== false || n.id === now));
-  const out = kindsOf(l, SRC_KINDS).flatMap((k) => l.filter((n) => n.kind === k).map((n) => ({ value: n.id, label: n.label, sub: KIND_LABEL[k] ?? k })));
-  if (now && !out.some((o) => o.value === now)) out.unshift({ value: now, label: portName(g, now), sub: '' });
-  return [{ value: '', label: t('No source'), sub: '' }, ...out];
-}
-function portName(g: Graph, port: string): string {
-  for (const n of g.nodes) if (n.type === 'plugin') {
-    const o = n.outputs.find((x) => x.port === port);
-    if (o) return `${n.label} · ${o.name}`;
-  }
-  return port.replace(/^[^:]+:/, '');
+/** L'image d'une source. */
+function Picture({ g, source, icon: I }: { g: Graph; source: string; icon: Icon }) {
+  const src = g.nodes.find((n) => n.id === source);
+  const pic = src?.type === 'source' ? src.preview : null;
+  return pic ? (
+    <Preview src={pic} on empty="" />
+  ) : (
+    <span className="sd-pic">
+      <I size={22} />
+    </span>
+  );
 }
 
-function Cam({ c, g, plug, set, remove }: { c: CameraDoc; g: Graph; plug?: { online: boolean; error?: string; detail?: string }; set: (fn: (c: CameraDoc) => void) => void; remove: () => void }) {
-  const src = g.nodes.find((n) => n.id === c.source);
-  const pic = src?.type === 'source' ? src.preview : null;
+function Cam({ c, g, plug, set, remove }: { c: CameraDoc; g: Graph; plug?: Plug; set: (fn: (c: CameraDoc) => void) => void; remove: () => void }) {
   return (
     <article className="sd-cam">
-      {pic ? (
-        <Preview src={pic} on empty="" />
-      ) : (
-        <span className="sd-pic">
-          <Video size={22} />
-        </span>
-      )}
+      <Picture g={g} source={c.source} icon={Video} />
       <div className="sd-row">
         <input aria-label={t('Name')} value={c.name} maxLength={60} onChange={(e) => set((x) => void (x.name = e.target.value))} />
+        {c.kind === 'ptz' && c.address && <Seen plug={plug} />}
         <IconButton tip={t('Remove')} ghost icon={<Trash2 size={14} />} onClick={remove} />
       </div>
-      <Dropdown value={c.source} placeholder={t('Choose a source')} options={sourceOptions(g, c.source)} onChange={(v) => set((x) => void (x.source = v))} />
+      <Field label={t('Picture')}>
+        <Dropdown value={c.source} placeholder={t('Choose a source')} options={sourceOptions(g, c.source)} onChange={(v) => set((x) => void (x.source = v))} />
+      </Field>
       {c.kind === 'ptz' && (
         <>
-          <label className="sd-addr">
-            {t('Remote')}
-            <input className="st-mono" placeholder="10.0.0.20" value={c.address} onChange={(e) => set((x) => void (x.address = e.target.value.trim()))} />
-          </label>
-          {c.address && plug && (
-            <span className="sd-plug">
-              <FlowPill s={plug.online ? 'active' : 'fault'} cause={plug.online ? '' : t('no answer')} />
-              <small>{plug.online ? plug.detail : (plug.error ?? '')}</small>
-            </span>
-          )}
+          <h4>
+            {t('VISCA control')}
+            <span>{plug?.online ? plug.detail : ''}</span>
+          </h4>
+          <div className="sd-two port">
+            <Field label={t('Address')}>
+              <input className="st-mono" placeholder="10.0.0.20" value={c.address} onChange={(e) => set((x) => void (x.address = e.target.value.trim()))} />
+            </Field>
+            <Field label={t('Port')}>
+              <input className="st-mono" inputMode="numeric" placeholder="52381" maxLength={5} value={c.port || ''} onChange={(e) => set((x) => void (x.port = Math.min(65535, Number(e.target.value.replace(/\D/g, '')))))} />
+            </Field>
+          </div>
+          <h4>{t('Account of the camera')}</h4>
+          <div className="sd-two">
+            <Field label={t('User')}>
+              <input placeholder="admin" value={c.user} autoComplete="off" maxLength={128} onChange={(e) => set((x) => void (x.user = e.target.value))} />
+            </Field>
+            <Field label={t('Password')}>
+              <Password value={c.password} onChange={(v) => set((x) => void (x.password = v))} />
+            </Field>
+          </div>
+          {c.address && plug?.error && <small className="sd-err">{plug.error}</small>}
         </>
       )}
     </article>
@@ -265,6 +291,10 @@ function Devices({ s, edit, g, live, app }: { s: StudioDoc; edit: Edit; g: Graph
   const url = now?.screen?.url ?? '';
   return (
     <LivePreview.Provider value>
+      <div className="sd-hw">
+        <MixerCard s={s} edit={edit} g={g} live={live} />
+        <RecordersCard s={s} edit={edit} live={live} app={app} />
+      </div>
       <div className="sd-step">
         <Segmented
           value={step}
@@ -332,7 +362,7 @@ function Devices({ s, edit, g, live, app }: { s: StudioDoc; edit: Edit; g: Graph
             </div>
             <footer>
               <span className="sd-name">
-                <b>{step === 'test' ? t('Picture of the person tested') : t('Programme')}</b>
+                <b>{step === 'test' ? t('Picture of the person tested') : 'PGM'}</b>
               </span>
               {s.screen === 'web' && <FlowPill s={now?.screen?.online ? 'active' : 'off'} cause={now?.screen?.online ? '' : t('Offline')} />}
             </footer>
@@ -427,7 +457,7 @@ function Guide({ s, step, pic, touch }: { s: StudioDoc; step: Step; pic?: string
   );
 }
 
-/** L'écran de retour. */
+/** L'écran de contrôle. */
 function Return({ s, step, pic }: { s: StudioDoc; step: Step; pic?: string | null }) {
   return (
     <div className="sd-ret" aria-hidden="true">

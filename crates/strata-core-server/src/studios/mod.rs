@@ -1,5 +1,5 @@
 //! Les studios (Réglages › Strata Studio) : le numéro et le nom de chacun, ses caméras, ce qui
-//! le commande (tablette, écran tactile, Stream Deck) et son écran de retour. Le Core les garde
+//! le commande (tablette, écran tactile, Stream Deck) et son écran de contrôle. Le Core les garde
 //! (`studios.json`) ; le plugin qui déclare `[studios]` dans sa fiche les fait tourner.
 //!
 //! ```text
@@ -9,7 +9,7 @@
 //! ```
 //!
 //! Chez le plugin (`path` de `[studios]`) : `POST` la liste à chaque changement, `GET` ce qui est
-//! branché. Il la relit aussi lui-même (`GET /api/studios`, `X-Strata-App`) à son démarrage et à chaque
+//! branché. Les mots de passe ne sont donnés qu'à lui. Il la relit aussi lui-même (`GET /api/studios`, `X-Strata-App`) à son démarrage et à chaque
 //! `POST /strata/changed`.
 //!
 //! La source d'une caméra n'est pas ici : c'est le lien du Routage vers l'entrée du plugin qui porte
@@ -39,6 +39,9 @@ use crate::{
     state::{AppState, Shared},
 };
 
+mod devices;
+use devices::{Lights, Mixer, Power, Recorder, Store, MASK};
+
 /// Le studio de départ : celui du plugin d'avant les studios (ses flux gardent leurs noms).
 pub const HOME: &str = "studio";
 
@@ -50,8 +53,12 @@ pub struct Camera {
     /// `ptz` (motorisée) ou `fixed`.
     pub kind: String,
     pub name: String,
-    /// Où la commander (motorisée) : une adresse, avec son port s'il n'est pas celui d'usage.
+    /// Où la commander (motorisée), et le port de VISCA (0 : celui d'usage, 52381).
     pub address: String,
+    pub port: u16,
+    /// Son compte (celui de sa page web).
+    pub user: String,
+    pub password: String,
 }
 
 /// Ce qui commande le studio.
@@ -76,8 +83,35 @@ pub struct Studio {
     pub name: String,
     pub cameras: Vec<Camera>,
     pub controls: Vec<Control>,
-    /// L'écran de retour : `web` (une adresse à ouvrir) ou `output` (une sortie du serveur).
+    /// L'écran de contrôle : `web` (une adresse à ouvrir) ou `output` (une sortie du serveur).
     pub screen: String,
+    /// Un ordinateur ou un document peut se montrer : il a son entrée (`pc`).
+    pub computer: bool,
+    pub mixer: Mixer,
+    pub store: Store,
+    pub recorders: Vec<Recorder>,
+    pub lights: Lights,
+    pub power: Power,
+}
+
+/// Un mot de passe gardé ne sort pas du serveur ; renvoyé tel quel, c'est celui d'avant.
+fn hide(mut l: Vec<Studio>) -> Vec<Studio> {
+    l.iter_mut().flat_map(passwords).filter(|(_, p)| !p.is_empty()).for_each(|(_, p)| *p = MASK.into());
+    l
+}
+
+fn unhide(mut l: Vec<Studio>, was: &[Studio]) -> Vec<Studio> {
+    let mut old = was.to_vec();
+    let kept: std::collections::HashMap<String, String> = old.iter_mut().flat_map(passwords).map(|(id, p)| (id, p.clone())).collect();
+    l.iter_mut().flat_map(passwords).filter(|(_, p)| *p == MASK).for_each(|(id, p)| *p = kept.get(&id).cloned().unwrap_or_default());
+    l
+}
+
+/// Ses mots de passe, chacun avec de quoi le retrouver.
+fn passwords(s: &mut Studio) -> Vec<(String, &mut String)> {
+    let of = s.id.clone();
+    let cams = s.cameras.iter_mut().map(|c| (c.id.clone(), &mut c.password));
+    cams.chain(s.recorders.iter_mut().map(|r| (format!("{of}/{}", r.id), &mut r.password))).collect()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -126,6 +160,14 @@ fn address(s: &str) -> Result<String, String> {
     }
 }
 
+/// L'adresse et son port, quand ils sont écrits ensemble.
+fn split(a: String, port: u16) -> (String, u16) {
+    match a.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') => (h.to_string(), p.parse().unwrap_or(port)),
+        _ => (a, port),
+    }
+}
+
 /// Remet la liste au propre, ou dit ce qui ne va pas.
 fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
     let mut ids = std::collections::HashSet::new();
@@ -155,12 +197,13 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
             if !valid_id(&c.id) || !cams.insert(c.id.clone()) {
                 return Err(format!("{n}: a camera has its own id"));
             }
-            let kind = if c.kind == "ptz" { "ptz" } else { "fixed" };
-            cameras.push(Camera {
-                kind: kind.into(),
-                name: name(&c.name)?,
-                address: if kind == "ptz" { address(&c.address)? } else { String::new() },
-                id: c.id,
+            let name = name(&c.name)?;
+            cameras.push(if c.kind == "ptz" {
+                let (address, port) = split(address(&c.address)?, c.port);
+                let password = c.password.chars().filter(|c| !c.is_control()).take(128).collect();
+                Camera { name, address, port, user: devices::line(&c.user, 128), password, ..c }
+            } else {
+                Camera { id: c.id, kind: "fixed".into(), name, ..Camera::default() }
             });
         }
         let mut own = std::collections::HashSet::new();
@@ -183,7 +226,24 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
             });
         }
         let screen = if s.screen == "output" { "output" } else { "web" };
-        out.push(Studio { id: s.id, number: s.number, name: n, cameras, controls, screen: screen.into() });
+        let ids: Vec<String> = cameras.iter().map(|c| c.id.clone()).collect();
+        let of = |e: String| format!("{n}: {e}");
+        let mixer = devices::mixer(s.mixer, &ids).map_err(of)?;
+        let lights = devices::lights(s.lights).map_err(of)?;
+        out.push(Studio {
+            recorders: devices::recorders(s.recorders, &ids, &mixer).map_err(of)?,
+            store: devices::store(s.store),
+            power: devices::power(s.power, &lights),
+            id: s.id,
+            number: s.number,
+            computer: s.computer,
+            screen: screen.into(),
+            name: n,
+            cameras,
+            controls,
+            mixer,
+            lights,
+        });
     }
     out.sort_by_key(|s| s.number);
     Ok(out)
@@ -204,7 +264,7 @@ impl Studios {
     fn save(&self, list: Vec<Studio>) -> Result<(), String> {
         let next = Doc { studios: list };
         let mut doc = self.doc.lock().unwrap_or_else(|e| e.into_inner());
-        strata_core::files::write_json(&self.path, &next, false).map_err(|e| format!("cannot save the studios: {e}"))?;
+        strata_core::files::write_json(&self.path, &next, true).map_err(|e| format!("cannot save the studios: {e}"))?;
         *doc = next;
         *self.fresh.lock().unwrap_or_else(|e| e.into_inner()) = false;
         Ok(())
@@ -259,7 +319,7 @@ pub fn adopt(s: &AppState) {
     for (_, i) in crate::inputs::taken(s, &Who::core()).iter().filter(|(p, i)| *p == a.manifest.id && valid_id(&i.id)) {
         if sources.iter().any(|x| x.key == i.source && x.video.is_some() && x.way == "in") {
             let name = if i.name.trim().is_empty() { format!("Caméra {}", st.cameras.len() + 1) } else { i.name.clone() };
-            st.cameras.push(Camera { id: i.id.clone(), kind: "fixed".into(), name, address: String::new() });
+            st.cameras.push(Camera { id: i.id.clone(), kind: "fixed".into(), name, ..Camera::default() });
         }
     }
     if st.cameras.is_empty() {
@@ -281,11 +341,14 @@ pub fn routes() -> Router<Shared> {
 
 async fn list(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, MaybeUser(me): MaybeUser) -> ApiResult<Json<Value>> {
     let app = app_of(&s).map(|(a, _)| a.manifest.id);
-    if !me.as_ref().is_some_and(|u| u.admin) {
+    let mut l = s.studios.all();
+    if me.as_ref().is_some_and(|u| u.admin) {
+        l = hide(l);
+    } else {
         // Le plugin qui les fait tourner, depuis la machine.
         crate::dests::owner(&s, peer, &headers, me, app.as_deref().unwrap_or(""))?;
     }
-    Ok(Json(json!({ "studios": s.studios.all(), "app": app })))
+    Ok(Json(json!({ "studios": l, "app": app })))
 }
 
 /// Ce qui est branché, dit par le plugin (vide : il ne répond pas).
@@ -295,7 +358,7 @@ async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     blocking(move || {
         let Some((a, p)) = app_of(&s).filter(|(a, _)| a.active) else { return Json(json!({ "studios": {} })) };
         let mut v = ask(&a, &p, None).filter(Value::is_object).unwrap_or_else(|| json!({ "studios": {} }));
-        // Le plugin ne connaît que le chemin de son écran de retour.
+        // Le plugin ne connaît que le chemin de son écran de contrôle.
         let base = s.config.load().app_url_at(&a.manifest.id, a.manifest.port, at.as_deref());
         for x in v["studios"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
             if let Some(u) = x["screen"]["url"].as_str().and_then(|u| u.strip_prefix('/')) {
@@ -314,8 +377,8 @@ struct Put {
 
 async fn put(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<Put>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
-    let next = clean(b.studios).map_err(bad)?;
     let was = s.studios.all();
+    let next = clean(unhide(b.studios, &was)).map_err(bad)?;
     s.studios.save(next.clone()).map_err(bad)?;
     tracing::info!("studios enregistrés par {}", me.username);
     s.stations.set_studios(rooms(&s));
@@ -337,7 +400,7 @@ async fn put(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Jso
         crate::access::changed(&s2);
     })
     .await?;
-    Ok(Json(json!({ "ok": true, "studios": s.studios.all() })))
+    Ok(Json(json!({ "ok": true, "studios": hide(s.studios.all()) })))
 }
 
 /// Les tablettes et écrans tactiles ajoutés sont rangés dans leur studio et y ont l'antenne ; ceux
@@ -386,7 +449,7 @@ mod tests {
 
     #[test]
     fn studios_are_checked_and_kept_in_order() {
-        let cam = |id: &str, kind: &str, a: &str| Camera { id: id.into(), kind: kind.into(), name: format!(" {id} "), address: a.into() };
+        let cam = |id: &str, kind: &str, a: &str| Camera { id: id.into(), kind: kind.into(), name: format!(" {id} "), address: a.into(), ..Camera::default() };
         let mut a = studio("a", 2, " Podcast ");
         a.cameras = vec![cam("c1", "ptz", " 10.1.20.11 "), cam("c2", "fixed", "10.1.20.12")];
         a.controls = vec![Control { id: "d".into(), kind: "deck".into(), name: "Deck".into(), station: "x".into(), address: "deck.lan:5343".into() }];
@@ -403,10 +466,33 @@ mod tests {
         let mut b = studio("b", 1, "Plateau");
         b.cameras = vec![cam("c1", "fixed", "")];
         assert!(clean(vec![a.clone(), b]).is_err());
+        a.cameras[0].address = "10.0.0.9:52400".into();
+        let c = &clean(vec![a.clone()]).unwrap()[0].cameras[0];
+        assert_eq!((c.address.as_str(), c.port), ("10.0.0.9", 52400));
         for bad in ["http://x", "10.0.0.1:0", "a b", ":5"] {
             a.cameras[0].address = bad.into();
             assert!(clean(vec![a.clone()]).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_password_stays_on_the_server() {
+        let mut a = studio("a", 1, "Plateau");
+        let c =
+            |id: &str, p: &str| Camera { id: id.into(), kind: "ptz".into(), name: id.into(), user: "admin".into(), password: p.into(), ..Camera::default() };
+        a.cameras = vec![c("c1", "un"), c("c2", "")];
+        a.recorders = vec![Recorder { id: "r".into(), kind: "hyperdeck".into(), name: "Deck".into(), password: "deux".into(), ..Recorder::default() }];
+        let was = clean(vec![a]).unwrap();
+        let mut shown = hide(was.clone());
+        assert_eq!((shown[0].cameras[0].password.as_str(), shown[0].cameras[1].password.as_str(), shown[0].recorders[0].password.as_str()), (MASK, "", MASK));
+        assert_eq!(unhide(shown.clone(), &was), was);
+        shown[0].cameras[1].password = "neuf".into();
+        shown[0].cameras.push(c("c3", MASK));
+        let next = unhide(shown, &was);
+        assert_eq!(next[0].cameras.iter().map(|c| c.password.as_str()).collect::<Vec<_>>(), ["un", "neuf", ""]);
+        // Une liste d'avant ces réglages.
+        let old: Studio = serde_json::from_value(json!({ "id": "a", "number": 1, "name": "A" })).unwrap();
+        assert!(old.power.auto && old.power.off.lights == "off" && old.store.records.len() == 4);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 .sd-count button:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .sd-count button:disabled { opacity: .35; cursor: default; }
 .sd-count b { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
-.sd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--sp-4); }
+.sd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--sp-5); }
 .sd-cam { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .sd-pic { aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
 .sd-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -50,11 +50,7 @@
 .sd-left { position: absolute; inset: auto 0 0; padding: 40px 18px 12px; display: flex; justify-content: space-between; background: linear-gradient(transparent, color-mix(in srgb, var(--media-bg) 88%, transparent)); font-size: 22px; font-variant-numeric: tabular-nums; }
 .sd-out { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); padding: 0 var(--sp-4) var(--sp-4); }
 @media (max-width: 1250px) { .sd-hw { grid-template-columns: minmax(0, 1fr); } }
-.sd-addr { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-sm); }
-.sd-addr input { flex: 1; min-width: 0; }
 .sd-cam > .core-input-pic { width: 100%; }
-.sd-plug { display: flex; align-items: center; gap: var(--sp-2); }
-.sd-plug small { color: var(--text-3); font-size: var(--fs-sm); }
 .sd-name { flex: 1; min-width: 0; }
 .sd-name input { width: 100%; font-weight: 600; }
 .sd-out { grid-template-columns: minmax(0, 1fr); }
@@ -87,3 +83,30 @@
   .sd.flux .sd-tabs { margin-inline: calc(-1 * var(--sp-3)); padding-inline: var(--sp-3); }
 }
 @media (max-width: 600px) { .sd-tabs { flex-wrap: wrap; padding-block: 0 var(--sp-2); } .sd-tabs > .st-ltabs { min-height: 48px; } }
+.sd h4 { display: flex; justify-content: space-between; gap: var(--sp-2); margin: var(--sp-2) 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.sd h4 span { font-weight: 400; color: var(--text-3); }
+.sd-err { color: var(--err); font-size: var(--fs-sm); }
+.sd-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); align-items: start; }
+.sd-two.port { grid-template-columns: minmax(0, 1fr) 84px; }
+.sd-two > :only-child { grid-column: 1 / -1; }
+.sd-box { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
+.sd-line { display: flex; align-items: center; gap: var(--sp-2); min-height: 30px; }
+.sd-line > svg { flex: none; color: var(--text-3); }
+.sd-line > b, .sd-line > input { flex: 1; min-width: 0; font-weight: 600; }
+.sd-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--sp-2) var(--sp-4); }
+.sd-map > div { display: grid; grid-template-columns: 30px minmax(0, 1fr) 132px; align-items: center; gap: var(--sp-2); }
+.sd-map i { font-style: normal; font-weight: 600; text-align: right; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.sd-map span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.sd-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.sd-chips button { height: 30px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: none; color: var(--text-3); font: inherit; font-weight: 600; cursor: pointer; }
+.sd-chips button:hover { color: var(--text); }
+.sd-chips .on { background: var(--accent-soft); color: var(--accent-strong); }
+.sd-power { display: flex; flex-direction: column; max-width: 940px; }
+.sd-power > div { display: grid; grid-template-columns: minmax(150px, .7fr) minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); }
+.sd-power svg { flex: none; color: var(--text-3); }
+.sd-power > div > span, .sd-power-h b { display: flex; align-items: center; gap: var(--sp-2); }
+.sd-power-h { color: var(--text-2); }
+.sd-power > .sd-auto { grid-template-columns: auto minmax(0, 1fr) 190px; margin-top: var(--sp-4); border-bottom: 0; }
+.sd-power > .sd-auto > span { flex-direction: column; align-items: flex-start; gap: 2px; }
+.sd-auto small { color: var(--text-3); }
+@media (max-width: 700px) { .sd-power > div { grid-template-columns: 1fr 1fr; } .sd-power > div > span { grid-column: 1 / -1; } .sd-power-h > span { display: none !important; } }

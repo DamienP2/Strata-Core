@@ -243,7 +243,16 @@ export const KINDS: Record<string, KindDef> = {
     write: (_k, d, r) => writeStudios(d as unknown as StudiosDoc, r.doc as unknown as StudiosDoc, r.ctx as StudiosSnap),
     after: sources,
     // Une source, une sortie, un poste : leur nom, pas leur clé.
-    lines: (edits, docs, tr) => linesOf(edits.map((e) => ({ ...e, base: studioName(e.base), value: studioName(e.value) })), docs, tr),
+    lines: (edits, docs, tr) =>
+      linesOf(
+        edits.map((e) => {
+          const secret = e.path[e.path.length - 1] === 'password';
+          const said = (v: unknown) => (secret ? v && '••••••' : studioName(v));
+          return { ...e, base: said(e.base), value: said(e.value) };
+        }),
+        docs,
+        tr,
+      ),
   },
   'updates.daily': {
     order: 70,

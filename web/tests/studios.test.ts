@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import type { Graph } from '../src/settings/routing/model.ts';
 import { indexGraph, scopeTo } from '../src/settings/routing/model.ts';
 import { allPorts, allFlows } from '../src/settings/stations/model.ts';
-import { bodyOf, docOf, freeNumber, linksOf, screenPort, wrong, type StudiosState } from '../src/settings/studios/model.ts';
+import { blank, bodyOf, carry, docOf, extraPort, freeNumber, linksOf, screenPort, wrong, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
 
 const inp = (id: string, add = false) => ({ port: `i:studio/${id}`, id, name: id, kinds: [], busy: false, locked: false, ...(add ? { add } : {}) });
 const out = (id: string) => ({ port: `o:studio/ch:${id}`, kind: 'channel' as const, id, name: id, many: true, feed: 'x' });
@@ -20,11 +20,16 @@ const g = {
     { from: 'o:studio/ch:b.screen', to: 'd:o1', kind: 'plugin', state: 'active' },
   ],
 } as unknown as Graph;
+const none = { port: 0, user: '', password: '' };
+const core = (id: string, n: number, name: string): Studio => {
+  const { output: _o, extra: _e, cameras: _c, ...x } = blank(id, n, name);
+  return { ...x, cameras: [] };
+};
 const state: StudiosState = {
   app: 'studio',
   studios: [
-    { id: 'studio', number: 1, name: 'Plateau', cameras: [{ id: 'c1', kind: 'ptz', name: 'Claire', address: '10.0.0.1' }], controls: [], screen: 'web' },
-    { id: 'b', number: 2, name: 'Podcast', cameras: [{ id: 'c2', kind: 'fixed', name: 'Large', address: '' }], controls: [], screen: 'output' },
+    { ...core('studio', 1, 'Plateau'), computer: true, cameras: [{ id: 'c1', kind: 'ptz', name: 'Claire', address: '10.0.0.1', ...none }], screen: 'web' },
+    { ...core('b', 2, 'Podcast'), mixer: { kind: 'atem', address: '10.0.0.9', inputs: [] }, cameras: [{ id: 'c2', kind: 'fixed', name: 'Large', address: '', ...none }], screen: 'output' },
   ],
 };
 const doc = docOf(state, g);
@@ -44,6 +49,18 @@ assert.deepEqual(linksOf(next, doc, 'studio', (id) => screenPort(g, 'studio', id
   { to: 'i:studio/c2', from: 's:sdi/1' },
   { to: 'd:o1', from: '' },
 ]);
+// L'ordinateur, les retours du mélangeur : leurs entrées sont celles du studio, tant qu'il les a.
+const more = structuredClone(doc);
+more.studios[0].extra = { pc: 's:sdi/1', mpgm: 's:sdi/2', mclean: '' };
+more.studios[1].extra = { pc: 's:sdi/1', mpgm: '', mclean: 's:sdi/3' };
+assert.deepEqual(linksOf(more, doc, 'studio', () => ''), [
+  { to: 'i:studio/pc', from: 's:sdi/1' },
+  { to: 'i:studio/b-mclean', from: 's:sdi/3' },
+]);
+assert.equal(extraPort('studio', 'b', 'pc'), 'i:studio/b-pc');
+const mixer = structuredClone(doc.studios[1].mixer);
+for (const [n, w] of [[2, 'c2'], [1, 'c2'], [9, 'mics'], [8, 'mics'], [3, 'pc'], [3, '']] as [number, string][]) carry(mixer, n, '', w);
+assert.deepEqual(mixer.inputs.map((p) => [p.n, p.what]), [[1, 'c2'], [8, 'mics'], [9, 'mics']]);
 assert.deepEqual(linksOf(doc, doc, 'studio', () => ''), []);
 assert.equal(freeNumber(doc), 3);
 assert.equal(wrong(doc), null);

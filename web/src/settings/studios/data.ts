@@ -1,5 +1,5 @@
 // Les studios (réglages du plugin) : lire et écrire (le réglage `studios`, changes/kinds.ts). La source d'une
-// caméra et la sortie de l'écran de retour sont des liens du Routage : faits juste après.
+// caméra et la sortie de l'écran de contrôle sont des liens du Routage : faits juste après.
 import { t } from '@strata/ui';
 import { api } from '../../api';
 import type { Graph } from '../routing/model';
@@ -15,7 +15,21 @@ const names = new Map<string, string>();
 export const noteNames = (l: Iterable<readonly [string, string]>) => {
   for (const [k, v] of l) names.set(k, v);
 };
-export const nameOf = (v: unknown) => (typeof v === 'string' && names.get(v)) || v;
+export const nameOf = (v: unknown) => (typeof v === 'string' && (names.get(v) || CHOICES[v]?.())) || v;
+/** Les choix de l'onglet « Allumage et fin ». */
+export const CHOICES: Record<string, () => string> = {
+  show: () => t('The ambiance of the show'),
+  on: () => t('Switched on'),
+  off: () => t('Switched off'),
+  standby: () => t('Back in place, on standby'),
+  home: () => t('Back in place'),
+  'cameras.on': () => t('On, at the framing of the show'),
+  open: () => t('Not muted'),
+  cut: () => t('Muted'),
+  check: () => t('Free space checked'),
+  copy: () => t('Stopped, files copied'),
+  stop: () => t('Stopped'),
+};
 
 export function snapDoc(s: Snap): StudiosDoc {
   noteNames(s.graph.nodes.flatMap((n) => (n.type === 'plugin' ? n.outputs.map((o) => [o.port, `${n.label} · ${o.name}`] as const) : [[n.id, n.label] as const])));
