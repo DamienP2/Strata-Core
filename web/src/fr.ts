@@ -1551,7 +1551,6 @@ export const fr: Record<string, string> = {
   'Remote': 'Commande',
   'Return screen': 'Écran de retour',
   'Say your name and your role': 'Dites votre nom et votre fonction',
-  'Save the studio to see its flows.': 'Enregistrez le studio pour voir ses flux.',
   'Shoot': 'Tournage',
   'Show': 'Émission',
   'Station': 'Poste',

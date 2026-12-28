@@ -1522,9 +1522,10 @@ garde, sans source.
 path = "/strata/studios"   # POST : la liste ; GET : ce qui est branché
 ```
 
-Les studios se règlent dans le Core (Réglages › Exploitation › Studios) : le numéro, le nom, les
-caméras, ce qui commande le studio (tablette, écran tactile, Stream Deck) et l'écran de retour. La
-page n'est montrée qu'avec une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
+Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio, onglets Studios et
+Appareils ; l'onglet Flux y est studio par studio) : le numéro, le nom, les
+caméras, ce qui commande le studio (tablette, écran tactile, Stream Deck) et l'écran de retour. Ces
+onglets sont ceux d'une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
 changement, et elle les relit à son démarrage et à chaque `/strata/changed` :
 
 ```
@@ -1544,7 +1545,7 @@ GET  <port><path>
 Ce que l'appli tient :
 
 - une entrée par caméra, toujours là, de même `id` que la caméra (son `block` : le studio). La source
-  se choisit dans la page Studios ou dans le Routage : c'est le même lien. La retirer vide l'entrée ;
+  se choisit dans l'onglet Studios ou dans le Routage : c'est le même lien. La retirer vide l'entrée ;
 - ses canaux par studio (`block`). Le studio de départ s'appelle `studio` ; à sa première lecture, le
   Core reprend les entrées vidéo déjà là comme caméras fixes, sans changer leur `id` ;
 - l'écran de retour : un canal `screen` (`<studio>.screen` ailleurs que dans le premier).

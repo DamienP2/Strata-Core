@@ -17,7 +17,7 @@ type Side = 'inputs' | 'outputs';
 /** Ce que rend `GET /api/stations`. */
 export interface StationsState {
   rooms: string[];
-  /** Les régies qui sont des studios : leur nom se règle dans la page Studios. */
+  /** Les régies qui sont des studios : leur nom se règle dans le plugin Studio. */
   studios?: string[];
   stations: { id: string; name: string; room: string; access: Access; lastSeen: number | null }[];
   here: string | null;

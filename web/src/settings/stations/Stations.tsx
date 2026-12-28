@@ -47,7 +47,7 @@ export interface V {
   move: (st: string, room: string) => void;
   stationMenu: (e: MenuAt, id: string) => void;
   roomMenu: (e: MenuAt, id: string) => void;
-  /** Une régie qui est un studio : elle se règle dans la page Studios. */
+  /** Une régie qui est un studio : elle se règle dans le plugin Studio. */
   studio: (id: string) => boolean;
 }
 type MenuAt = Parameters<typeof openContextMenu>[0];

@@ -78,3 +78,6 @@
 .sd-gd-row .on { background: var(--accent); color: var(--on-accent); }
 .sd-deck em { max-width: 52px; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) { .acc.sd.flux { grid-template-columns: minmax(0, 1fr); } .sd.flux .acc-group-txt { display: flex; } }
+.sd-new { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text-2); font: inherit; text-align: left; }
+.sd-new:hover { color: var(--text); }
+.sd-new .acc-group-av { background: var(--surface-3); color: inherit; }

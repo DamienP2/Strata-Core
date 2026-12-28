@@ -178,7 +178,7 @@ pub struct Stations {
     /// Les plugins dont les régies ont été lues depuis le démarrage.
     asked: Mutex<BTreeSet<String>>,
     links: Mutex<Arc<Links>>,
-    /// Les régies qui sont des studios : leur nom se règle dans la page Studios.
+    /// Les régies qui sont des studios : leur nom se règle dans le plugin Studio.
     studios: Mutex<Vec<String>>,
 }
 

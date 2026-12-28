@@ -1,4 +1,4 @@
-// Exploitation › Studios, sans React (testé par `npm test`) : le document de la page (les studios du
+// Les studios (réglages du plugin), sans React (testé par `npm test`) : le document de la page (les studios du
 // Core, avec la source de chaque caméra et la sortie de l'écran de retour, qui sont des liens du
 // Routage) et ce qu'« Enregistrer » envoie.
 import type { Graph, LinkBody } from '../routing/model';

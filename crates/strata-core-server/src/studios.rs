@@ -1,4 +1,4 @@
-//! Les studios (Réglages › Exploitation › Studios) : le numéro et le nom de chacun, ses caméras, ce qui
+//! Les studios (Réglages › Strata Studio) : le numéro et le nom de chacun, ses caméras, ce qui
 //! le commande (tablette, écran tactile, Stream Deck) et son écran de retour. Le Core les garde
 //! (`studios.json`) ; le plugin qui déclare `[studios]` dans sa fiche les fait tourner.
 //!

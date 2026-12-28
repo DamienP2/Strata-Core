@@ -1,4 +1,4 @@
-// Exploitation › Studios : lire et écrire (le réglage `studios`, changes/kinds.ts). La source d'une
+// Les studios (réglages du plugin) : lire et écrire (le réglage `studios`, changes/kinds.ts). La source d'une
 // caméra et la sortie de l'écran de retour sont des liens du Routage : faits juste après.
 import { t } from '@strata/ui';
 import { api } from '../../api';

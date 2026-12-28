@@ -170,7 +170,7 @@ pub struct AppManifest {
     /// Ses entrées (un recorder, une caméra…) : chacune prend une source du Core.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<InputsDecl>,
-    /// Elle fait tourner les studios (page Studios du Core).
+    /// Elle fait tourner les studios (ses onglets Studios et Appareils).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub studios: Option<StudiosDecl>,
     /// Ce qu'elle sait limiter par poste (`inputs`, `outputs`).
@@ -486,7 +486,7 @@ pub struct InputsDecl {
     pub multiple: bool,
 }
 
-/// `[studios]` : elle fait tourner les studios réglés dans le Core (Exploitation › Studios). Chacun est un
+/// `[studios]` : elle fait tourner les studios réglés dans le Core (Réglages › Strata Studio). Chacun est un
 /// bloc de sa carte dans le Routage : ses entrées et ses canaux disent leur studio (`block`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct StudiosDecl {
