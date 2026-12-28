@@ -133,6 +133,10 @@ export const FIELDS: Record<string, string> = {
   quality: 'Quality',
   max: 'Max size',
   size: 'Resolution',
+  // Un même champ se dit autrement dans un décor, dans une table.
+  'decor.file': 'File',
+  'decor.size': 'Size',
+  'table.size': 'Size',
   fps: 'Frame rate',
   rate: 'Bitrate',
   container: 'Container',
@@ -270,7 +274,10 @@ export function where(path: Path, docs: unknown[], tr: (s: string) => string = (
     } else if (typeof path[i + 1] === 'object') {
       // Une liste dont on nomme l'objet : son nom suffit, sauf un droit de poste.
       if (LEVELS[seg]) out.push(tr(LEVELS[seg]));
-    } else out.push(FIELDS[seg] ? tr(FIELDS[seg]) : humanize(seg));
+    } else {
+      const label = FIELDS[`${path[i - 1]}.${seg}`] ?? FIELDS[seg];
+      out.push(label ? tr(label) : humanize(seg));
+    }
   });
   return out;
 }
