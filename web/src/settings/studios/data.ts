@@ -44,7 +44,7 @@ export async function readStudios(): Promise<{ doc: StudiosDoc; ctx: Snap }> {
 
 export const whyWrong = (d: StudiosDoc): string | null => {
   const w = wrong(d);
-  return w && { number: t('A studio number goes from 1 to 999'), numbers: t('Each studio needs its own number'), name: t('A name is missing'), names: t('Each studio needs its own name') }[w];
+  return w && { number: t('A studio number goes from 1 to 999'), numbers: t('Each studio needs its own number'), name: t('A name is missing'), names: t('Each studio needs its own name'), channels: t('Two fixtures use the same channels, or one goes past 512'), cue: t('An ambiance has no cue') }[w];
 };
 
 export async function writeStudios(next: StudiosDoc, base: StudiosDoc, s: Snap) {

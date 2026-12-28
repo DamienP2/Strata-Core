@@ -1542,7 +1542,12 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
      "store": {"server": "<serveur de fichiers>", "dir": "…", "records": ["pgm", "mp3", "clean", "cams", "mics", "vertical"]},
      "recorders": [{"id": "r-…", "kind": "hyperdeck" | "mixer", "name": "…", "address": "…", "user": "", "password": "",
                     "records": "pgm" | "clean" | "<caméra>" | "iso"}],
-     "lights": {"kind": "" | "ma3", "address": "…", "port": 0, "scenes": [{"id": "…", "name": "Débat", "sequence": 5, "cue": "1"}]},
+     "lights": {"kind": "" | "ma3" | "node" | "cuecore", "address": "…", "port": 0, "off": "",
+                "scenes": [{"id": "…", "name": "Débat", "sequence": 5, "cue": "1", "fade": 2000,
+                            "looks": [{"fixture": "f-…", "level": 75, "white": 4300, "color": ""}]}],
+                "protocol": "sacn" | "artnet", "multicast": false, "priority": 90,
+                "fixtures": [{"id": "f-…", "name": "Face Claire", "model": "…", "universe": 1, "address": 1,
+                              "channels": ["dim", "cct", "gm", "0"], "white": [2800, 10000]}]},
      "power": {"on":  {"lights": "" | "show" | "<ambiance>", "cameras": "" | "on", "mixer": "<preset ou macro>",
                        "mics": "" | "open", "recorders": "" | "check", "screen": "" | "on"},
                "off": {"lights": "" | "off" | "<ambiance>", "cameras": "" | "standby" | "home", "mixer": "…",
@@ -1558,6 +1563,24 @@ GET  <port><path>
      "recorders": {"<enregistreur>": {"online": true, "detail": "…", "auth": false}},
      "lights":   {"online": true},
      "screen":   {"online": true, "url": "http://…"}}}}
+```
+
+**Les lumières** (`node` et `cuecore` : Core ≥ 0.5.228). `ma3` : grandMA3 onPC ou console, par OSC ;
+une ambiance est la cue `cue` de la séquence `sequence`, `off` la commande qui éteint (vide : les
+séquences des ambiances s'arrêtent). `cuecore` : CueCore 2 ou 3, `sequence` est le playback, `off`
+vaut `all` (tous les playbacks) ou rien. `node` : l'appli envoie elle-même le DMX au node, en sACN ou
+en Art-Net (l'univers 1 est le premier du node). `channels` dit ce que commande chaque canal d'un
+projecteur : `dim`, `cct` (de `white[0]` à `white[1]` kelvins), `gm` (128 : neutre), `x` (du blanc à la
+couleur), `r`, `g`, `b`, `w`, ou une valeur fixe. Un projecteur absent de `looks` est éteint ; `fade` est en
+millisecondes.
+
+Ce que l'administrateur règle s'essaye avant d'être enregistré ; l'appli refuse pendant un tournage :
+
+```
+POST <port><path>/lights   {"studio": "<id>", "lights": {…}, "do": "…", "id": "…"}
+     "scene" : l'ambiance `id` ; "look" : la même, redemandée toutes les 4 s tant que la page la montre
+     (10 s sans nouvelle : les lumières reviennent) ; "locate" : le projecteur `id` clignote ; "stop"
+→ 204, ou ce qui ne va pas, en texte
 ```
 
 Les mots de passe ne sont donnés qu'à l'appli ; un administrateur les lit masqués (`••••••••`), et les

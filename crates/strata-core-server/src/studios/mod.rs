@@ -5,6 +5,7 @@
 //! ```text
 //! GET  /api/studios        → {"studios": [Studio], "app": "<plugin>" | null}
 //! PUT  /api/studios        {"studios": [Studio]}
+//! POST /api/studios/lights {"studio": "<id>", "lights": {…}, "do": "scene" | "look" | "locate" | "stop", "id": "…"}
 //! GET  /api/studios/live   → {"studios": {"<id>": {"cameras": {…}, "controls": {…}, "screen": {…}}}}
 //! ```
 //!
@@ -25,7 +26,7 @@ use std::{
 use axum::{
     extract::{ConnectInfo, State},
     http::{header, HeaderMap},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -336,7 +337,7 @@ pub fn adopt(s: &AppState) {
 }
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/studios", get(list).put(put)).route("/api/studios/live", get(live))
+    Router::new().route("/api/studios", get(list).put(put)).route("/api/studios/live", get(live)).route("/api/studios/lights", post(lights))
 }
 
 async fn list(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, MaybeUser(me): MaybeUser) -> ApiResult<Json<Value>> {
@@ -368,6 +369,40 @@ async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
         Json(v)
     })
     .await
+}
+
+/// Essaye des lumières, même pas encore enregistrées : une ambiance, un projecteur qui clignote.
+#[derive(Serialize, Deserialize)]
+struct Try {
+    studio: String,
+    lights: Lights,
+    /// `scene` : l'ambiance `id` ; `look` : la même, le temps que la page reste ouverte ; `locate` : le projecteur
+    /// `id` clignote ; `stop` : les lumières reviennent.
+    #[serde(rename = "do")]
+    what: String,
+    #[serde(default)]
+    id: String,
+}
+
+async fn lights(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut b): Json<Try>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
+    b.lights = devices::lights(b.lights).map_err(bad)?;
+    blocking(move || {
+        let (a, p) = app_of(&s).filter(|(a, _)| a.active).ok_or_else(|| bad("the plugin is not running"))?;
+        let url = format!("http://127.0.0.1:{}{p}/lights", a.manifest.port);
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).http_status_as_error(false).build().into();
+        let mut r = agent
+            .post(&url)
+            .header("content-type", "application/json")
+            .send(serde_json::to_vec(&b).map_err(bad)?.as_slice())
+            .map_err(|_| bad(format!("{} does not answer", a.manifest.name)))?;
+        if r.status().is_success() {
+            return Ok(Json(json!({ "ok": true })));
+        }
+        let why = r.body_mut().with_config().limit(1000).read_to_string().unwrap_or_default();
+        Err(bad(if r.status() == 404 || why.trim().is_empty() { format!("{} does not know how to do this yet", a.manifest.name) } else { why }))
+    })
+    .await?
 }
 
 #[derive(Deserialize)]

@@ -3,7 +3,8 @@ import assert from 'node:assert';
 import type { Graph } from '../src/settings/routing/model.ts';
 import { indexGraph, scopeTo } from '../src/settings/routing/model.ts';
 import { allPorts, allFlows } from '../src/settings/stations/model.ts';
-import { blank, bodyOf, carry, docOf, extraPort, freeNumber, linksOf, screenPort, wrong, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
+import { blank, bodyOf, carry, docOf, extraPort, freeNumber, linksOf, screenPort, wrong, type Fixture, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
+import { misplaced, MODELS, pieces, room } from '../src/settings/studios/fixtures.ts';
 
 const inp = (id: string, add = false) => ({ port: `i:studio/${id}`, id, name: id, kinds: [], busy: false, locked: false, ...(add ? { add } : {}) });
 const out = (id: string) => ({ port: `o:studio/ch:${id}`, kind: 'channel' as const, id, name: id, many: true, feed: 'x' });
@@ -82,3 +83,18 @@ assert.equal(ix.get('o:studio/ch:b.pgm')?.full, 'Podcast · b.pgm');
 const apps = [{ id: 'studio', name: 'Studio', icon: '', prep: ['outputs' as const] }];
 assert.deepEqual(allPorts(g, apps, allFlows(g, apps)).studio.map((p) => p.name), ['Plateau · pgm', 'Plateau · screen', 'Podcast · b.pgm', 'Podcast · b.screen']);
 console.log('studios: ok');
+
+// Le plan d'adressage : les places libres, les chevauchements, la grille.
+const fx = (id: string, address: number, n: number, universe = 1): Fixture => ({ id, name: id, model: '', universe, address, channels: Array(n).fill('dim'), white: [2700, 6500] });
+const plan = [fx('a', 1, 7), fx('b', 20, 2), fx('c', 1, 1, 2)];
+assert.deepEqual([room(plan, 1, 7), room(plan, 1, 13), room(plan, 2, 512), room(plan, 3, 512)], [8, 22, 0, 1]);
+assert.deepEqual([misplaced(fx('d', 7, 1), plan), misplaced(fx('d', 8, 12), plan), misplaced(fx('d', 510, 4), plan), misplaced(fx('d', 1, 1, 3), plan)], [true, false, true, false]);
+assert.deepEqual(pieces(fx('d', 31, 4), 32), [{ row: 0, col: 30, n: 2 }, { row: 1, col: 0, n: 2 }]);
+assert.ok(Object.values(MODELS).flat().every((x) => x.channels.every((c) => /^(dim|cct|gm|x|r|g|b|w|\d+)$/.test(c)) && (!x.channels.includes('cct') || x.white)));
+const lit = structuredClone(doc);
+lit.studios[0].lights = { ...lit.studios[0].lights, kind: 'node', fixtures: plan };
+assert.equal(wrong(lit), null);
+lit.studios[0].lights.fixtures = [...plan, fx('d', 3, 1)];
+assert.equal(wrong(lit), 'channels');
+lit.studios[0].lights = { ...lit.studios[0].lights, kind: 'cuecore', scenes: [{ id: 'x', name: 'Débat', sequence: 1, cue: '', fade: 0, looks: [] }] };
+assert.equal(wrong(lit), 'cue');

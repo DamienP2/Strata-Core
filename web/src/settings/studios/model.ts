@@ -2,6 +2,7 @@
 // Core, avec la source de chaque caméra et la sortie de l'écran de contrôle, qui sont des liens du
 // Routage) et ce qu'« Enregistrer » envoie.
 import type { Graph, LinkBody } from '../routing/model';
+import { misplaced } from './fixtures.ts';
 
 export type CamKind = 'ptz' | 'fixed';
 export type ControlKind = 'tablet' | 'touch' | 'deck';
@@ -48,13 +49,43 @@ export interface Store {
 export interface Scene {
   id: string;
   name: string;
+  /** La séquence de grandMA3, ou le playback de CueCore. */
   sequence: number;
   cue: string;
+  /** Avec un node : le fondu (ms), et ce que donne chaque projecteur (absent : éteint). */
+  fade: number;
+  looks: Look[];
+}
+export interface Look {
+  fixture: string;
+  /** 0 à 100. */
+  level: number;
+  /** En kelvins. */
+  white: number;
+  /** « #rrggbb » ; '' : du blanc. */
+  color: string;
+}
+/** Un projecteur du plan d'adressage. */
+export interface Fixture {
+  id: string;
+  name: string;
+  model: string;
+  universe: number;
+  address: number;
+  /** Ce que commande chacun de ses canaux : `dim`, `cct`, `gm`, `x`, `r`, `g`, `b`, `w`, ou une valeur fixe. */
+  channels: string[];
+  white: [number, number];
 }
 export interface Lights {
-  kind: '' | 'ma3';
+  kind: '' | 'ma3' | 'node' | 'cuecore';
   address: string;
   port: number;
+  protocol: '' | 'sacn' | 'artnet';
+  multicast: boolean;
+  priority: number;
+  fixtures: Fixture[];
+  /** Pour éteindre : une commande de grandMA3 ; `all` : tous les playbacks de CueCore. */
+  off: string;
   scenes: Scene[];
 }
 /** Ce que fait chaque appareil à l'allumage ou à la fin ('' : rien). */
@@ -163,7 +194,7 @@ export const blank = (id: string, number: number, name: string): StudioDoc => ({
   mixer: { kind: '', address: '', inputs: [] },
   store: { server: '', dir: '', records: ['pgm', 'mp3', 'clean', 'cams', 'mics'] },
   recorders: [],
-  lights: { kind: '', address: '', port: 0, scenes: [] },
+  lights: { kind: '', address: '', port: 0, protocol: '', multicast: false, priority: 0, fixtures: [], off: '', scenes: [] },
   power: {
     on: { lights: 'show', cameras: 'on', mixer: '', mics: 'open', recorders: 'check', screen: 'on' },
     off: { lights: 'off', cameras: 'standby', mixer: '', mics: 'cut', recorders: 'copy', screen: 'off' },
@@ -208,12 +239,14 @@ export const bodyOf = (d: StudiosDoc): Studio[] =>
   d.studios.map(({ output: _o, extra: _e, cameras, ...x }) => ({ ...x, name: x.name.trim(), cameras: cameras.map(({ source: _s, ...c }) => ({ ...c, name: c.name.trim() })) }));
 
 /** Ce qui manque avant d'enregistrer (null : rien). */
-export function wrong(d: StudiosDoc): 'number' | 'numbers' | 'name' | 'names' | null {
+export function wrong(d: StudiosDoc): 'number' | 'numbers' | 'name' | 'names' | 'channels' | 'cue' | null {
   const l = d.studios;
   if (l.some((x) => !Number.isInteger(x.number) || x.number < 1 || x.number > 999)) return 'number';
   if (new Set(l.map((x) => x.number)).size !== l.length) return 'numbers';
-  if (l.some((x) => !x.name.trim() || [...x.cameras, ...x.controls, ...x.recorders, ...x.lights.scenes].some((c) => !c.name.trim()))) return 'name';
+  if (l.some((x) => !x.name.trim() || [...x.cameras, ...x.controls, ...x.recorders, ...x.lights.fixtures, ...x.lights.scenes].some((c) => !c.name.trim()))) return 'name';
   if (new Set(l.map((x) => x.name.trim().toLowerCase())).size !== l.length) return 'names';
+  if (l.some((x) => x.lights.kind === 'node' && x.lights.fixtures.some((f) => misplaced(f, x.lights.fixtures)))) return 'channels';
+  if (l.some((x) => ['ma3', 'cuecore'].includes(x.lights.kind) && x.lights.scenes.some((c) => !c.cue || !c.sequence))) return 'cue';
   return null;
 }
 

@@ -61,25 +61,71 @@ impl Default for Store {
     }
 }
 
-/// Une ambiance : une cue d'une séquence de grandMA3.
+/// Un projecteur du plan d'adressage.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Fixture {
+    pub id: String,
+    pub name: String,
+    /// Son modèle, tel que la page le propose ; ce qui compte est `channels`.
+    pub model: String,
+    pub universe: u16,
+    /// Son premier canal, 1 à 512.
+    pub address: u16,
+    /// Ce que commande chacun de ses canaux, dans l'ordre ([`CHANNELS`], ou une valeur fixe : « 0 », « 128 »).
+    pub channels: Vec<String>,
+    /// Les kelvins de son canal `cct`, à 0 et à 255.
+    pub white: [u16; 2],
+}
+
+/// `dim` intensité, `cct` température, `gm` vert-magenta, `x` passage du blanc à la couleur, puis les couleurs.
+pub const CHANNELS: [&str; 8] = ["dim", "cct", "gm", "x", "r", "g", "b", "w"];
+
+/// Un projecteur dans une ambiance. Absent : éteint.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Look {
+    pub fixture: String,
+    /// 0 à 100.
+    pub level: u8,
+    /// En kelvins.
+    pub white: u16,
+    /// « #rrggbb » ; vide : du blanc.
+    pub color: String,
+}
+
+/// Une ambiance : une cue d'une séquence (grandMA3) ou d'un playback (CueCore), ou ce que donne chaque projecteur (node).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Scene {
     pub id: String,
     pub name: String,
+    /// La séquence, ou le playback.
     pub sequence: u32,
     /// « 3 », « 3.5 ».
     pub cue: String,
+    /// Le fondu, en millisecondes (node).
+    pub fade: u32,
+    pub looks: Vec<Look>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Lights {
-    /// `ma3` (grandMA3 onPC ou console) ; vide : aucune.
+    /// `ma3` (grandMA3 onPC ou console), `node` (le plugin envoie le DMX), `cuecore` ; vide : aucune.
     pub kind: String,
     pub address: String,
-    /// 0 : celui d'usage, 8000.
+    /// 0 : celui d'usage (8000 pour grandMA3, 7000 pour CueCore).
     pub port: u16,
+    /// node : `sacn` ou `artnet`.
+    pub protocol: String,
+    /// sACN en multicast ; l'adresse ne sert plus qu'à choisir la carte réseau.
+    pub multicast: bool,
+    /// sACN, 1 à 200.
+    pub priority: u8,
+    pub fixtures: Vec<Fixture>,
+    /// Pour éteindre : une commande de grandMA3 (vide : les séquences des ambiances) ; `all` : tous les playbacks de CueCore.
+    pub off: String,
     pub scenes: Vec<Scene>,
 }
 
@@ -198,25 +244,84 @@ pub fn store(s: Store) -> Store {
 }
 
 pub fn lights(l: Lights) -> Result<Lights, String> {
-    match l.kind.as_str() {
-        "" => return Ok(Lights::default()),
-        "ma3" => {}
-        k => return Err(format!("not lights: {k}")),
-    }
     let mut ids = std::collections::HashSet::new();
     let mut scenes = Vec::new();
     for s in l.scenes.into_iter().take(40) {
         if !valid_id(&s.id) || ["show", "off"].contains(&s.id.as_str()) || !ids.insert(s.id.clone()) {
             return Err("an ambiance has its own id".into());
         }
-        let cue = s.cue.trim().to_string();
-        let number = !cue.is_empty() && cue.len() <= 8 && cue.bytes().all(|b| b.is_ascii_digit() || b == b'.') && cue.parse::<f64>().is_ok();
-        if !(1..=9999).contains(&s.sequence) || !number {
-            return Err(format!("{}: a sequence and a cue are numbers", s.name.trim()));
-        }
-        scenes.push(Scene { name: name(&s.name)?, cue, ..s });
+        scenes.push(Scene { name: name(&s.name)?, ..s });
     }
-    Ok(Lights { kind: l.kind, address: address(&l.address)?, port: l.port, scenes })
+    let base = Lights { kind: l.kind, address: address(&l.address)?, port: l.port, ..Lights::default() };
+    match base.kind.as_str() {
+        "" => Ok(Lights::default()),
+        k @ ("ma3" | "cuecore") => {
+            let core = k == "cuecore";
+            for s in &mut scenes {
+                s.cue = s.cue.trim().to_string();
+                let cue =
+                    !s.cue.is_empty() && s.cue.len() <= 8 && s.cue.bytes().all(|b| b.is_ascii_digit() || (b == b'.' && !core)) && s.cue.parse::<f64>().is_ok();
+                if !(1..=if core { 16 } else { 9999 }).contains(&s.sequence) || !cue {
+                    return Err(format!("{}: a {} and a cue are numbers", s.name, if core { "playback" } else { "sequence" }));
+                }
+                (s.fade, s.looks) = (0, Vec::new());
+            }
+            let off = if core {
+                if l.off == "all" {
+                    l.off
+                } else {
+                    String::new()
+                }
+            } else {
+                line(&l.off, 200)
+            };
+            Ok(Lights { off, scenes, ..base })
+        }
+        "node" => {
+            let fixtures = fixtures(l.fixtures)?;
+            for s in &mut scenes {
+                (s.sequence, s.cue, s.fade) = (0, String::new(), s.fade.min(60_000));
+                let mut seen = std::collections::HashSet::new();
+                s.looks.retain(|x| fixtures.iter().any(|f| f.id == x.fixture) && seen.insert(x.fixture.clone()));
+                for x in &mut s.looks {
+                    let hex = x.color.len() == 7 && x.color.starts_with('#') && x.color[1..].bytes().all(|b| b.is_ascii_hexdigit());
+                    x.color = if hex { x.color.to_ascii_lowercase() } else { String::new() };
+                    (x.level, x.white) = (x.level.min(100), x.white.clamp(1000, 20_000));
+                }
+            }
+            let artnet = l.protocol == "artnet";
+            let protocol = if artnet { "artnet" } else { "sacn" }.to_string();
+            let priority = if l.priority == 0 { 90 } else { l.priority.min(200) };
+            Ok(Lights { protocol, multicast: l.multicast && !artnet, priority, fixtures, scenes, port: 0, ..base })
+        }
+        k => Err(format!("not lights: {k}")),
+    }
+}
+
+/// Le plan d'adressage : chaque projecteur dans son univers, sans en chevaucher un autre.
+fn fixtures(l: Vec<Fixture>) -> Result<Vec<Fixture>, String> {
+    if l.len() > 200 {
+        return Err("200 fixtures at most".into());
+    }
+    let mut out: Vec<Fixture> = Vec::new();
+    for f in l {
+        if !valid_id(&f.id) || out.iter().any(|x| x.id == f.id) {
+            return Err("a fixture has its own id".into());
+        }
+        let n = name(&f.name)?;
+        if f.channels.is_empty() || f.channels.len() > 64 || !f.channels.iter().all(|c| CHANNELS.contains(&c.as_str()) || c.parse::<u8>().is_ok()) {
+            return Err(format!("{n}: its channels are not known"));
+        }
+        let end = |x: &Fixture| x.address as usize + x.channels.len();
+        if f.address == 0 || end(&f) > 513 || !(1..=63_999).contains(&f.universe) {
+            return Err(format!("{n} goes past the 512 channels"));
+        }
+        if let Some(x) = out.iter().find(|x| x.universe == f.universe && (x.address as usize) < end(&f) && (f.address as usize) < end(x)) {
+            return Err(format!("{n} and {} use the same channels", x.name));
+        }
+        out.push(Fixture { name: n, model: line(&f.model, 80), white: f.white.map(|k| k.clamp(1000, 20_000)), ..f });
+    }
+    Ok(out)
 }
 
 pub fn power(p: Power, lights: &Lights) -> Power {
@@ -273,8 +378,8 @@ mod tests {
 
     #[test]
     fn lights_and_what_the_power_does() {
-        let s = |id: &str, sequence, cue: &str| Scene { id: id.into(), name: "Débat".into(), sequence, cue: cue.into() };
-        let l = |scenes| Lights { kind: "ma3".into(), address: "10.0.0.7".into(), port: 0, scenes };
+        let s = |id: &str, sequence, cue: &str| Scene { id: id.into(), name: "Débat".into(), sequence, cue: cue.into(), ..Scene::default() };
+        let l = |scenes| Lights { kind: "ma3".into(), address: "10.0.0.7".into(), scenes, ..Lights::default() };
         let ok = lights(l(vec![s("a", 5, " 3.5 ")])).unwrap();
         assert_eq!(ok.scenes[0].cue, "3.5");
         for bad in [s("a", 0, "1"), s("a", 5, "1 ; Off"), s("a", 5, ""), s("off", 5, "1")] {
@@ -289,5 +394,52 @@ mod tests {
         assert!(Power::default().auto && Power::default().minutes == 30);
         let s = store(Store { dir: "/Montage/../Studio 1/".into(), records: vec!["cams".into(), "x".into(), "pgm".into()], ..Store::default() });
         assert_eq!((s.dir.as_str(), s.records), ("Montage/Studio 1", vec!["pgm".to_string(), "cams".into()]));
+    }
+
+    #[test]
+    fn a_node_and_its_fixtures() {
+        let f = |id: &str, address, channels: &[&str]| Fixture {
+            id: id.into(),
+            name: id.into(),
+            universe: 1,
+            address,
+            channels: channels.iter().map(|c| c.to_string()).collect(),
+            white: [2700, 6500],
+            ..Fixture::default()
+        };
+        let look = |id: &str, color: &str| Look { fixture: id.into(), level: 140, white: 4300, color: color.into() };
+        let l = |fixtures| Lights {
+            kind: "node".into(),
+            address: "10.0.0.8".into(),
+            fixtures,
+            scenes: vec![Scene {
+                id: "a".into(),
+                name: "Débat".into(),
+                looks: vec![look("f1", "#FF00aa"), look("gone", ""), look("f2", "rouge")],
+                ..Scene::default()
+            }],
+            ..Lights::default()
+        };
+        let ok = lights(l(vec![f("f1", 1, &["dim", "cct", "128"]), f("f2", 4, &["dim"])])).unwrap();
+        assert_eq!((ok.protocol.as_str(), ok.priority, ok.scenes[0].looks.len()), ("sacn", 90, 2));
+        assert_eq!((ok.scenes[0].looks[0].level, ok.scenes[0].looks[0].color.as_str(), ok.scenes[0].looks[1].color.as_str()), (100, "#ff00aa", ""));
+        for bad in [
+            vec![f("f1", 1, &["dim", "cct"]), f("f2", 2, &["dim"])],
+            vec![f("f1", 512, &["dim", "cct"])],
+            vec![f("f1", 0, &["dim"])],
+            vec![f("f1", 1, &["pan"])],
+            vec![f("f1", 1, &[])],
+        ] {
+            assert!(lights(l(bad)).is_err());
+        }
+        assert!(lights(l(vec![f("f1", 512, &["dim"])])).is_ok());
+        let c = |sequence, cue: &str| Lights {
+            kind: "cuecore".into(),
+            off: "all".into(),
+            scenes: vec![Scene { id: "a".into(), name: "A".into(), sequence, cue: cue.into(), ..Scene::default() }],
+            ..Lights::default()
+        };
+        assert_eq!(lights(c(16, "64")).unwrap().off, "all");
+        assert!(lights(c(17, "1")).is_err() && lights(c(1, "1.5")).is_err());
     }
 }
