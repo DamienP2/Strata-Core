@@ -23,7 +23,8 @@ export interface Camera {
   z: number;
   h: number;
 }
-/** Une entrée du mélangeur : une caméra (son id), `pc`, `studio`, `mics`, `call:<n>`. */
+/** Une entrée du mélangeur : une caméra (son id), une autre source du studio (`in:<son entrée>`), `studio`, `mics`,
+ * `call:<n>`. */
 export interface MixerPlug {
   n: number;
   key: string;
@@ -123,8 +124,8 @@ export interface Studio {
   cameras: Camera[];
   controls: Control[];
   screen: 'web' | 'output';
-  /** Un ordinateur ou un document peut se montrer. */
-  computer: boolean;
+  /** Avant la 0.5.233, gardé pour un plugin pas encore à jour. */
+  computer?: boolean;
   mixer: Mixer;
   store: Store;
   recorders: Recorder[];
@@ -132,8 +133,8 @@ export interface Studio {
   power: Power;
   set: SetDoc;
 }
-/** Ce qui arrive au studio en plus de ses caméras : l'ordinateur, les retours du mélangeur. */
-export const EXTRAS = ['pc', 'mpgm', 'mclean'] as const;
+/** Ce qui arrive au studio en plus de ses caméras et de ses sources : les retours du mélangeur. */
+export const EXTRAS = ['mpgm', 'mclean'] as const;
 export type Extra = (typeof EXTRAS)[number];
 export interface CameraDoc extends Camera {
   /** Le port du Routage qui l'alimente ('' : rien). */
@@ -167,6 +168,8 @@ export interface Live {
       mixer?: Plug & { inputs?: { n: number; key?: string; name: string; sound?: boolean }[]; macros?: { n: number; name: string }[] };
       lights?: Plug;
       screen?: { online?: boolean; url?: string };
+      /** La page de la tablette. */
+      page?: { online?: boolean; url?: string };
     }
   >;
 }
@@ -181,10 +184,10 @@ export interface Plug {
 export const camPort = (app: string, cam: string) => `i:${app}/${cam}`;
 
 const HOME = 'studio';
-/** Le port de l'ordinateur ou d'un retour du mélangeur. */
+/** Le port d'un retour du mélangeur. */
 export const extraPort = (app: string, studio: string, k: Extra) => camPort(app, studio === HOME ? k : `${studio}-${k}`);
-/** Le studio a cette entrée. */
-const has = (x: Studio | StudioDoc, k: Extra) => (k === 'pc' ? x.computer : !!x.mixer.kind);
+/** Le studio a ces entrées. */
+const has = (x: Studio | StudioDoc) => !!x.mixer.kind;
 
 export const noDecor = (): SetDoc['decor'] => ({ file: '', name: '', size: 0, x: 0, z: 0, turn: 0 });
 /** Un studio neuf. */
@@ -195,7 +198,6 @@ export const blank = (id: string, number: number, name: string): StudioDoc => ({
   cameras: [],
   controls: [],
   screen: 'web',
-  computer: false,
   mixer: { kind: '', address: '', inputs: [] },
   store: { server: '', dir: '', records: ['pgm', 'mp3', 'clean', 'cams', 'mics'] },
   recorders: [],
@@ -208,7 +210,7 @@ export const blank = (id: string, number: number, name: string): StudioDoc => ({
   },
   set: { decor: noDecor(), table: { shape: 'round', size: 2.36, depth: 1.2, places: [139, 189, 239, 289], host: 0 }, screens: [] },
   output: '',
-  extra: { pc: '', mpgm: '', mclean: '' },
+  extra: { mpgm: '', mclean: '' },
 });
 
 /** Donne cette place à une entrée du mélangeur : ce qu'elle porte n'est plus ailleurs, sauf les micros. */
@@ -224,6 +226,20 @@ export function screenPort(g: Graph, app: string, studio: string): string {
   return (n?.type === 'plugin' && n.outputs.find((o) => /(^|\.)screen$/.test(o.id))?.port) || '';
 }
 
+/** Les autres sources reliées à un studio : ni ses caméras, ni les retours de son mélangeur, ni un invité de Call, ni
+ * l'habillage. */
+export function othersOf(g: Graph, app: string, s: StudioDoc): { id: string; name: string }[] {
+  const n = g.nodes.find((x) => x.type === 'plugin' && x.plugin === app && x.block === s.id);
+  if (n?.type !== 'plugin') return [];
+  const own = new Set([...s.cameras.map((c) => camPort(app, c.id)), ...EXTRAS.map((k) => extraPort(app, s.id, k))]);
+  return n.inputs.flatMap((i) => {
+    const from = !i.add && !own.has(i.port) && g.links.find((l) => l.to === i.port && l.kind !== 'reader')?.from;
+    if (!from || /^o:(call|graphics)\//.test(from)) return [];
+    const src = g.nodes.find((x) => x.id === from);
+    return src?.type === 'source' && src.audioOnly ? [] : [{ id: i.port.slice(camPort(app, '').length), name: i.name }];
+  });
+}
+
 export function docOf(s: StudiosState, g: Graph): StudiosDoc {
   const app = s.app ?? '';
   const from = (to: string) => g.links.find((l) => l.to === to && l.kind !== 'reader')?.from ?? '';
@@ -233,7 +249,9 @@ export function docOf(s: StudiosState, g: Graph): StudiosDoc {
       return {
         ...x,
         cameras: x.cameras.map((c) => ({ ...c, source: from(camPort(app, c.id)) })),
-        extra: Object.fromEntries(EXTRAS.map((k) => [k, has(x, k) ? from(extraPort(app, x.id, k)) : ''])) as Record<Extra, string>,
+        // L'ordinateur d'avant est l'entrée `pc`, une source comme une autre.
+        mixer: { ...x.mixer, inputs: x.mixer.inputs.map((p) => (p.what === 'pc' ? { ...p, what: `in:${x.id === HOME ? '' : `${x.id}-`}pc` } : p)) },
+        extra: Object.fromEntries(EXTRAS.map((k) => [k, has(x) ? from(extraPort(app, x.id, k)) : ''])) as Record<Extra, string>,
         output: (out && g.links.find((l) => l.from === out && l.to.startsWith('d:'))?.to) || '',
       };
     }),
@@ -263,7 +281,7 @@ export function linksOf(next: StudiosDoc, base: StudiosDoc, app: string, screen:
   for (const x of next.studios) {
     for (const c of x.cameras) if (c.source !== (was.get(c.id) ?? '')) out.push({ to: camPort(app, c.id), from: c.source });
     const before = base.studios.find((y) => y.id === x.id);
-    for (const k of EXTRAS) if (has(x, k) && x.extra[k] !== (before?.extra[k] ?? '')) out.push({ to: extraPort(app, x.id, k), from: x.extra[k] });
+    for (const k of EXTRAS) if (has(x) && x.extra[k] !== (before?.extra[k] ?? '')) out.push({ to: extraPort(app, x.id, k), from: x.extra[k] });
     const old = before?.output ?? '';
     const now = x.screen === 'output' ? x.output : '';
     if (old === now) continue;

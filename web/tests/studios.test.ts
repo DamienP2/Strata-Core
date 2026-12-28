@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import type { Graph } from '../src/settings/routing/model.ts';
 import { indexGraph, scopeTo } from '../src/settings/routing/model.ts';
 import { allPorts, allFlows } from '../src/settings/stations/model.ts';
-import { blank, bodyOf, carry, docOf, extraPort, freeNumber, linksOf, screenPort, wrong, type Fixture, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
+import { blank, bodyOf, carry, docOf, extraPort, freeNumber, linksOf, othersOf, screenPort, wrong, type Fixture, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
 import { angleOf, around, lampKind, lampSpot, modelOf, moodOf, placedLamps, shade, spread } from '../src/settings/studios/plateau/set.ts';
 import { misplaced, MODELS, pieces, room } from '../src/settings/studios/fixtures.ts';
 
@@ -51,19 +51,28 @@ assert.deepEqual(linksOf(next, doc, 'studio', (id) => screenPort(g, 'studio', id
   { to: 'i:studio/c2', from: 's:sdi/1' },
   { to: 'd:o1', from: '' },
 ]);
-// L'ordinateur, les retours du mélangeur : leurs entrées sont celles du studio, tant qu'il les a.
+// Les retours du mélangeur : leurs entrées sont celles du studio, tant qu'il en a un.
 const more = structuredClone(doc);
-more.studios[0].extra = { pc: 's:sdi/1', mpgm: 's:sdi/2', mclean: '' };
-more.studios[1].extra = { pc: 's:sdi/1', mpgm: '', mclean: 's:sdi/3' };
+more.studios[0].extra = { mpgm: 's:sdi/2', mclean: '' };
+more.studios[1].extra = { mpgm: '', mclean: 's:sdi/3' };
 assert.deepEqual(linksOf(more, doc, 'studio', () => ''), [
-  { to: 'i:studio/pc', from: 's:sdi/1' },
   { to: 'i:studio/b-mclean', from: 's:sdi/3' },
 ]);
-assert.equal(extraPort('studio', 'b', 'pc'), 'i:studio/b-pc');
+assert.equal(extraPort('studio', 'b', 'mpgm'), 'i:studio/b-mpgm');
 const mixer = structuredClone(doc.studios[1].mixer);
-for (const [n, w] of [[2, 'c2'], [1, 'c2'], [9, 'mics'], [8, 'mics'], [3, 'pc'], [3, '']] as [number, string][]) carry(mixer, n, '', w);
+for (const [n, w] of [[2, 'c2'], [1, 'c2'], [9, 'mics'], [8, 'mics'], [3, 'in:pc'], [3, '']] as [number, string][]) carry(mixer, n, '', w);
 assert.deepEqual(mixer.inputs.map((p) => [p.n, p.what]), [[1, 'c2'], [8, 'mics'], [9, 'mics']]);
 assert.deepEqual(linksOf(doc, doc, 'studio', () => ''), []);
+// L'ordinateur d'avant est une source comme une autre ; celles d'un studio, sans ses caméras, ses retours ni les invités.
+const old = structuredClone(state);
+old.studios[1].mixer.inputs = [{ n: 4, key: '', what: 'pc' }];
+assert.equal(docOf(old, g).studios[1].mixer.inputs[0].what, 'in:b-pc');
+const port = (id: string) => ({ port: `i:studio/${id}`, id, name: id, kinds: [], busy: false, locked: false });
+const wired = {
+  nodes: [{ id: 'p:studio/b', type: 'plugin', plugin: 'studio', block: 'b', inputs: ['c2', 'b-pc', 'b-mpgm', 'x', 'free', 'guest', 'desk'].map(port), outputs: [] }, { id: 's:desk', type: 'source', audioOnly: true }],
+  links: [['c2', 's:1'], ['b-pc', 's:2'], ['b-mpgm', 's:3'], ['x', 's:4'], ['guest', 'o:call/ch:1'], ['desk', 's:desk']].map(([to, from]) => ({ from, to: `i:studio/${to}`, kind: 'input' })),
+} as unknown as Graph;
+assert.deepEqual(othersOf(wired, 'studio', doc.studios[1]).map((o) => o.id), ['b-pc', 'x']);
 assert.equal(freeNumber(doc), 3);
 assert.equal(wrong(doc), null);
 for (const [fn, w] of [[(d) => (d.studios[1].number = 1), 'numbers'], [(d) => (d.studios[1].number = 0), 'number'], [(d) => (d.studios[1].name = ' plateau'), 'names'], [(d) => (d.studios[0].cameras[0].name = ''), 'name']] as [(d: typeof doc) => unknown, string][]) {

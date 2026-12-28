@@ -191,7 +191,11 @@ pub fn mixer(m: Mixer, cams: &[String]) -> Result<Mixer, String> {
         k => return Err(format!("not a mixer: {k}")),
     };
     let known = |w: &str| {
-        ["pc", "studio", "mics"].contains(&w) || cams.iter().any(|c| c == w) || w.strip_prefix("call:").is_some_and(|n| n.parse::<u8>().is_ok_and(|n| n > 0))
+        ["pc", "studio", "mics"].contains(&w)
+            || cams.iter().any(|c| c == w)
+            || w.strip_prefix("call:").is_some_and(|n| n.parse::<u8>().is_ok_and(|n| n > 0))
+            // Une autre source du studio, par l'identifiant de son entrée chez le plugin.
+            || w.strip_prefix("in:").is_some_and(valid_id)
     };
     let mut seen = std::collections::HashSet::new();
     let mut inputs: Vec<Plug> = Vec::new();

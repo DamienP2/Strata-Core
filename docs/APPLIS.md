@@ -1547,8 +1547,8 @@ path = "/strata/studios"   # POST : la liste ; GET : ce qui est branché
 ```
 
 Les studios se règlent dans les réglages du plugin (Réglages › Strata Studio, onglet
-Studios ; chaque studio y a ses réglages, ses appareils et ses flux) : le numéro, le nom, les
-caméras (et leur compte), l'ordinateur, le mélangeur (vMix, ATEM), les enregistreurs, ce qui commande
+Studios ; chaque studio y a ses réglages, ses caméras, ses appareils et ses flux) : le numéro, le nom, les
+caméras (et leur compte), le mélangeur (vMix, ATEM), les enregistreurs, ce qui commande
 le studio (tablette, écran tactile, Stream Deck), l'écran de contrôle, et ce qui se passe à
 l'allumage et à la fin. Cet onglet est celui d'une appli active qui déclare `[studios]`. Le Core les lui donne à chaque
 changement, et elle les relit à son démarrage et à chaque `/strata/changed` :
@@ -1559,10 +1559,10 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
      "cameras": [{"id": "c-…", "kind": "ptz" | "fixed", "name": "Claire", "address": "10.0.0.20",
                   "port": 0, "user": "admin", "password": "…"}],      (port 0 : 52381)
      "controls": [{"id": "d-…", "kind": "tablet" | "touch" | "deck", "name": "…", "station": "<poste>", "address": "10.0.0.30"}],
-     "screen": "web" | "output", "computer": true,
+     "screen": "web" | "output",
      (depuis le Core 0.5.227 :)
      "mixer": {"kind": "" | "vmix" | "atem", "address": "…", "inputs": [{"n": 1, "key": "<GUID vMix>",
-               "what": "<caméra>" | "pc" | "studio" | "mics" | "call:1"}]},
+               "what": "<caméra>" | "in:<entrée>" | "studio" | "mics" | "call:1"}]},
      "store": {"server": "<serveur de fichiers>", "dir": "…", "records": ["pgm", "mp3", "clean", "cams", "mics", "vertical"]},
      "recorders": [{"id": "r-…", "kind": "hyperdeck" | "mixer", "name": "…", "address": "…", "user": "", "password": "",
                     "records": "pgm" | "clean" | "<caméra>" | "iso"}],
@@ -1592,8 +1592,14 @@ GET  <port><path>
                   "macros": [{"n": 0, "name": "Base"}]},
      "recorders": {"<enregistreur>": {"online": true, "detail": "…", "auth": false}},
      "lights":   {"online": true},
-     "screen":   {"online": true, "url": "http://…"}}}}
+     "screen":   {"online": true, "url": "/ecran/voltaire-7k2pqa"},
+     "page":     {"online": true, "url": "/studio/voltaire"}}}}
+POST <port><path>/screen   {"studio": "<id>"}   → l'écran de contrôle change d'adresse (Core ≥ 0.5.233)
 ```
+
+`url` : un chemin chez l'appli, que le Core complète ; l'écran de contrôle s'ouvre sans compte, à une adresse qui ne se
+devine pas ; `page` est la page de la tablette, avec un compte. `in:<entrée>` : une autre source reliée au studio, par
+l'`id` de son entrée (Core ≥ 0.5.233 ; `pc`, l'ordinateur d'avant, est toujours accepté).
 
 **Les lumières** (`node` et `cuecore` : Core ≥ 0.5.228). `ma3` : grandMA3 onPC ou console, par OSC ;
 une ambiance est la cue `cue` de la séquence `sequence`, `off` la commande qui éteint (vide : les
@@ -1628,8 +1634,9 @@ Ce que l'appli tient :
 
 - une entrée par caméra, toujours là, de même `id` que la caméra (son `block` : le studio). La source
   se choisit dans l'onglet Studios ou dans le Routage : c'est le même lien. La retirer vide l'entrée ;
-- l'entrée `pc` (l'ordinateur) quand `computer` est vrai, et `mpgm` et `mclean` (les retours PGM et
-  CLEAN du mélangeur) quand il y en a un ; `<studio>-pc`… ailleurs que dans le premier ;
+- les entrées `mpgm` et `mclean` (les retours PGM et CLEAN du mélangeur) quand il y en a un ;
+  `<studio>-mpgm`… ailleurs que dans le premier ;
+- une entrée par autre source qu'on lui relie (un ordinateur, un document, un média) : l'émission dit si elle s'en sert ;
 - ses canaux par studio (`block`). Le studio de départ s'appelle `studio` ; à sa première lecture, le
   Core reprend les entrées vidéo déjà là comme caméras fixes, sans changer leur `id` ;
 - l'écran de retour : un canal `screen` (`<studio>.screen` ailleurs que dans le premier) ;

@@ -1,12 +1,14 @@
-// L'onglet Studios du plugin qui les fait tourner (`[studios]`). Chaque studio a ses réglages (son numéro,
-// son nom, ses caméras), ses appareils (son mélangeur, ce qui enregistre, ce qui le commande, son écran de contrôle),
+// L'onglet Studios du plugin qui les fait tourner (`[studios]`). Chaque studio est un lieu : ses réglages (son nom,
+// son numéro, ses places, les adresses de sa tablette et de son écran), ses caméras, ses appareils (son mélangeur, ce qui enregistre, ce qui le commande, son écran de contrôle),
 // ses flux (son bloc du Routage), et ce qui se passe quand on l'allume et l'éteint. Rien n'est écrit tout de suite :
 // chaque changement attend l'« Enregistrer » du Core (le réglage `studios`), sauf dans Flux, qui est le
 // Routage.
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, Grid2x2, Laptop, Mic, Minus, Monitor, Move3d, Plus, Radio, RotateCcw, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
-import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, Switch, t, Tabs, tn, toast } from '@strata/ui';
+import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, ExternalLink, Grid2x2, Mic, Monitor, Plus, Radio, RefreshCw, RotateCcw, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
+import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, t, Tabs, tn, toast } from '@strata/ui';
+import { api } from '../../api';
 import { copyText } from '../../copy';
+import { friendly } from '../../errors';
 import { usePending } from '../../changes/store';
 import { useRememberedTab } from '../../remember';
 import { useResource } from '../../resource';
@@ -19,15 +21,15 @@ import { KIND_LABEL, DST_KINDS, kindsOf, type DestNode, type Graph } from '../ro
 import type { StationsState } from '../stations/model';
 import { noteNames, snapDoc } from './data';
 import { MixerCard, Password, RecordersCard, Seen } from './Gear';
-import { blank, freeNumber, newId, type CameraDoc, type CamKind, type Control, type ControlKind, type Live, type Plug, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
+import { blank, freeNumber, newId, type CameraDoc, type Control, type ControlKind, type Live, type Plug, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
 import { LightsTab } from './Lights';
-import { SetTab } from './Set';
+import { setPlaces, SetTab } from './Set';
 import { PowerTab } from './Power';
 import { sourceOptions } from './sources';
 import './studios.css';
 
 type Icon = ComponentType<{ size?: number }>;
-const TABS = ['reglages', 'plateau', 'appareils', 'lumieres', 'flux', 'allumage'] as const;
+const TABS = ['reglages', 'cameras', 'plateau', 'appareils', 'lumieres', 'flux', 'allumage'] as const;
 type StudioTab = (typeof TABS)[number];
 /** L'onglet gardé d'un studio. */
 export const STUDIO_TAB = 'studios.tab';
@@ -99,6 +101,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
               onChange={setTab}
               items={[
                 { id: 'reglages', label: t('Settings') },
+                { id: 'cameras', label: t('Cameras') },
                 { id: 'plateau', label: t('Set') },
                 { id: 'appareils', label: t('Devices') },
                 { id: 'lumieres', label: t('Lights') },
@@ -107,7 +110,8 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
               ]}
             />
           </div>
-          {tab === 'reglages' && <Cameras s={s} p={p} edit={edit} g={graph.data} live={live.data} />}
+          {tab === 'reglages' && <Place s={s} p={p} edit={edit} live={live.data} saved={saved} />}
+          {tab === 'cameras' && <Cameras s={s} edit={edit} g={graph.data} live={live.data} />}
           {tab === 'plateau' && <SetTab s={s} edit={edit} />}
           {tab === 'appareils' && <Devices s={s} edit={edit} g={graph.data} live={live.data} app={app.id} />}
           {tab === 'lumieres' && <LightsTab s={s} edit={edit} live={live.data} />}
@@ -119,91 +123,102 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
   );
 }
 
-// ---------- Studio : ses caméras ----------
+// ---------- Le lieu ----------
 
-const CAMS: { id: CamKind; icon: Icon }[] = [
-  { id: 'ptz', icon: Move3d },
-  { id: 'fixed', icon: Video },
-];
+/** Un nombre qu'on tape : le champ peut rester vide un instant. */
+function Count({ value, most, onChange }: { value: number; most: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  return (
+    <input
+      value={text}
+      inputMode="numeric"
+      maxLength={3}
+      onChange={(e) => {
+        const v = e.target.value.replace(/\D/g, '');
+        setText(v);
+        if (Number(v) > 0 && Number(v) <= most) onChange(Number(v));
+      }}
+      onBlur={() => setText(String(value))}
+    />
+  );
+}
 
-function Cameras({ s, p, edit, g, live }: { s: StudioDoc; p: Pend; edit: Edit; g: Graph; live: Live | null }) {
+function Place({ s, p, edit, live, saved }: { s: StudioDoc; p: Pend; edit: Edit; live: Live | null; saved: boolean }) {
   const at = (...path: (string | { id: string })[]) => ['studios', { id: s.id }, ...path];
-  // Un numéro qu'on tape : le champ peut rester vide un instant.
-  const [num, setNum] = useState(String(s.number));
-  useEffect(() => setNum(String(s.number)), [s.number]);
+  const now = live?.studios[s.id];
+  const renew = async () => {
+    if (!(await confirmDialog({ title: t('Change the address of the control screen?'), message: t('The current address stops working: the screen has to be opened again at the new one.'), confirm: t('Change'), danger: true }))) return;
+    await api('POST', '/api/studios/screen', { studio: s.id }).then(() => toast(t('New address')), (e) => toast(friendly(e), 'error'));
+  };
+  const row = (I: Icon, name: string, x: { online?: boolean; url?: string } | undefined, change?: () => void) => (
+    <div className="sd-url">
+      <I size={18} />
+      <span>
+        <b>{name}</b>
+        {x?.url && <small className={x.online ? 'ok' : ''}>{x.online ? t('studios|Open') : t('studios|Closed')}</small>}
+      </span>
+      <code>{x?.url || (saved ? t('The plugin does not answer') : t('After saving'))}</code>
+      <IconButton tip={t('Copy')} ghost disabled={!x?.url} icon={<Copy size={15} />} onClick={() => void copyText(x!.url!).then(() => toast(t('Copied')))} />
+      <IconButton tip={t('Open')} ghost disabled={!x?.url} icon={<ExternalLink size={15} />} onClick={() => window.open(x!.url, '_blank', 'noopener')} />
+      {change ? <IconButton tip={t('Change the address')} ghost disabled={!x?.url} icon={<RefreshCw size={15} />} onClick={change} /> : <span className="sd-gap" />}
+    </div>
+  );
+  return (
+    <>
+      <section>
+        <h3 className="sd-h">{t('The place')}</h3>
+        <div className="sd-id">
+          <Field label={t('Name')} {...p.mark(at('name'))}>
+            <input value={s.name} maxLength={60} onChange={(e) => edit((x) => void (x.name = e.target.value))} />
+          </Field>
+          <Field label={t('Number')} {...p.mark(at('number'))}>
+            <Count value={s.number} most={999} onChange={(n) => edit((x) => void (x.number = n))} />
+          </Field>
+          <Field label={t('Places at the table')} {...p.mark(at('set', 'table', 'places'))}>
+            <Count value={s.set.table.places.length} most={12} onChange={(n) => edit((x) => setPlaces(x, n))} />
+          </Field>
+        </div>
+      </section>
+      <section>
+        <h3 className="sd-h">{t('Its addresses')}</h3>
+        {row(Tablet, t('Tablet'), now?.page)}
+        {row(Monitor, t('Return screen'), now?.screen, () => void renew())}
+      </section>
+    </>
+  );
+}
+
+// ---------- Ses caméras ----------
+
+function Cameras({ s, edit, g, live }: { s: StudioDoc; edit: Edit; g: Graph; live: Live | null }) {
   const remove = async (c: CameraDoc) => {
-    if (c.source && !(await confirmDialog({ title: t('Remove {name}?', { name: c.name }), confirm: t('Remove'), danger: true }))) return;
+    if (!(await confirmDialog({ title: t('Remove {name}?', { name: c.name }), confirm: t('Remove'), danger: true }))) return;
     edit((x) => void (x.cameras = x.cameras.filter((y) => y.id !== c.id)));
   };
-  const add = (kind: CamKind) =>
+  const add = () =>
     edit((x) => {
       let n = 1;
       while (x.cameras.some((c) => c.name === t('Camera {n}', { n }))) n++;
-      x.cameras.push({ id: newId('c'), kind, name: t('Camera {n}', { n }), address: '', port: 0, user: '', password: '', x: 0, z: 0, h: 0, source: '' });
+      x.cameras.push({ id: newId('c'), kind: 'ptz', name: t('Camera {n}', { n }), address: '', port: 0, user: '', password: '', x: 0, z: 0, h: 0, source: '' });
     });
   return (
     <LivePreview.Provider value>
-      <div className="sd-id">
-        <Field label={t('Number')} {...p.mark(at('number'))}>
-          <input
-            value={num}
-            inputMode="numeric"
-            maxLength={3}
-            onChange={(e) => {
-              const v = e.target.value.replace(/\D/g, '');
-              setNum(v);
-              if (Number(v) > 0) edit((x) => void (x.number = Number(v)));
-            }}
-            onBlur={() => setNum(String(s.number))}
-          />
-        </Field>
-        <Field label={t('Name')} {...p.mark(at('name'))}>
-          <input value={s.name} maxLength={60} onChange={(e) => edit((x) => void (x.name = e.target.value))} />
-        </Field>
+      <div className="sd-bar">
+        <span className="st-spacer" />
+        <Button variant="primary" icon={<Plus size={14} />} disabled={s.cameras.length >= 32} onClick={add}>
+          {t('Add a camera')}
+        </Button>
       </div>
-      <h3 className="sd-h">{t('Cameras')}</h3>
-      {CAMS.map((k) => {
-        const l = s.cameras.filter((c) => c.kind === k.id);
-        return (
-          <section key={k.id} className="sd-cams">
-            <header>
-              <k.icon size={16} />
-              <b>{k.id === 'ptz' ? t('Motorized') : t('Fixed cameras')}</b>
-              <span className="sd-count">
-                <button type="button" aria-label={t('One less')} disabled={!l.length} onClick={() => void remove(l[l.length - 1])}>
-                  <Minus size={13} />
-                </button>
-                <b>{l.length}</b>
-                <button type="button" aria-label={t('One more')} onClick={() => add(k.id)}>
-                  <Plus size={13} />
-                </button>
-              </span>
-            </header>
-            {l.length > 0 && (
-              <div className="sd-grid">
-                {l.map((c) => (
-                  <Cam key={c.id} c={c} g={g} plug={live?.studios[s.id]?.cameras?.[c.id]} set={(fn) => edit((x) => void x.cameras.filter((y) => y.id === c.id).forEach(fn))} remove={() => void remove(c)} />
-                ))}
-              </div>
-            )}
-          </section>
-        );
-      })}
-      <section className="sd-cams">
-        <header>
-          <Laptop size={16} />
-          <b>{t('Computer')}</b>
-          <Switch checked={s.computer} title={t('Computer')} onChange={(on) => edit((x) => ((x.computer = on), on || ((x.extra = { ...x.extra, pc: '' }), (x.mixer.inputs = x.mixer.inputs.filter((i) => i.what !== 'pc')))))} />
-        </header>
-        {s.computer && (
-          <div className="sd-grid">
-            <article className="sd-cam">
-              <Picture g={g} source={s.extra.pc} icon={Laptop} />
-              <Dropdown value={s.extra.pc} placeholder={t('Choose a source')} options={sourceOptions(g, s.extra.pc)} onChange={(v) => edit((x) => void (x.extra.pc = v))} />
-            </article>
-          </div>
-        )}
-      </section>
+      {s.cameras.length ? (
+        <div className="sd-grid">
+          {s.cameras.map((c) => (
+            <Cam key={c.id} c={c} g={g} plug={live?.studios[s.id]?.cameras?.[c.id]} set={(fn) => edit((x) => void x.cameras.filter((y) => y.id === c.id).forEach(fn))} remove={() => void remove(c)} />
+          ))}
+        </div>
+      ) : (
+        <p className="st-muted">{t('No camera in this studio yet.')}</p>
+      )}
     </LivePreview.Provider>
   );
 }
@@ -230,6 +245,14 @@ function Cam({ c, g, plug, set, remove }: { c: CameraDoc; g: Graph; plug?: Plug;
         {c.kind === 'ptz' && c.address && <Seen plug={plug} />}
         <IconButton tip={t('Remove')} ghost icon={<Trash2 size={14} />} onClick={remove} />
       </div>
+      <Segmented
+        value={c.kind}
+        options={[
+          { value: 'ptz', label: t('Motorized') },
+          { value: 'fixed', label: t('Fixed') },
+        ]}
+        onChange={(v) => set((x) => void (x.kind = v))}
+      />
       <Field label={t('Picture')}>
         <Dropdown value={c.source} placeholder={t('Choose a source')} options={sourceOptions(g, c.source)} onChange={(v) => set((x) => void (x.source = v))} />
       </Field>
@@ -294,11 +317,10 @@ function Devices({ s, edit, g, live, app }: { s: StudioDoc; edit: Edit; g: Graph
     if (c.kind === 'deck') return now?.controls?.[c.id]?.online ?? false;
     return Date.now() - (posts.find((x) => x.id === c.station)?.lastSeen ?? 0) < 120000;
   };
-  const url = now?.screen?.url ?? '';
   return (
     <LivePreview.Provider value>
       <div className="sd-hw">
-        <MixerCard s={s} edit={edit} g={g} live={live} />
+        <MixerCard s={s} edit={edit} g={g} live={live} app={app} />
         <RecordersCard s={s} edit={edit} live={live} app={app} />
       </div>
       <div className="sd-step">
@@ -383,14 +405,7 @@ function Devices({ s, edit, g, live, app }: { s: StudioDoc; edit: Edit; g: Graph
                   onChange={(v) => edit((x) => void (x.screen = v as StudioDoc['screen']))}
                 />
               </Field>
-              {s.screen === 'web' ? (
-                <Field label={t('Address')}>
-                  <span className="sd-copy">
-                    <input readOnly className="st-mono" value={url} placeholder={app ? t('After saving') : ''} />
-                    <IconButton tip={t('Copy')} ghost disabled={!url} icon={<Copy size={14} />} onClick={() => void copyText(url).then(() => toast(t('Copied')))} />
-                  </span>
-                </Field>
-              ) : (
+              {s.screen === 'output' && (
                 <Field label={t('Output')}>
                   <Dropdown value={s.output} placeholder={t('Choose an output')} options={destOptions(g, s.output)} onChange={(v) => edit((x) => void (x.output = v))} />
                 </Field>
@@ -445,7 +460,7 @@ function Guide({ s, step, pic, touch }: { s: StudioDoc; step: Step; pic?: string
   return (
     <span className={`sd-tab${touch ? ' touch' : ''}`} aria-hidden="true">
       <span className="sd-gd">
-        <span className="sd-gd-steps">{[0, 1, 2, 3].map((i) => <i key={i} className={i < (step === 'test' ? 2 : 3) ? 'ok' : i === (step === 'test' ? 2 : 3) ? 'on' : ''} />)}</span>
+        <span className="sd-gd-steps">{[0, 1, 2, 3, 4, 5].map((i) => <i key={i} className={i < (step === 'test' ? 4 : 5) ? 'ok' : i === (step === 'test' ? 4 : 5) ? 'on' : ''} />)}</span>
         <span className="sd-gd-pic">
           <Pic src={pic} />
           {step === 'rec' && <em className="sd-rec"><i />00:10</em>}

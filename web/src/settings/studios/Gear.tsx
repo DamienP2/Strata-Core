@@ -7,7 +7,7 @@ import type { ConfView } from '../AppSettings';
 import { FlowPill } from '../flowState';
 import type { Graph } from '../routing/model';
 import { noteNames } from './data';
-import { carry, newId, type Extra, type Live, type Mixer, type Plug, type Recorder, type StudioDoc, type What } from './model';
+import { carry, newId, othersOf, type Extra, type Live, type Mixer, type Plug, type Recorder, type StudioDoc, type What } from './model';
 import { sourceOptions } from './sources';
 
 type Edit = (fn: (s: StudioDoc) => void) => void;
@@ -29,18 +29,18 @@ export function Password({ value, onChange }: { value: string; onChange: (v: str
 }
 
 /** Ce qu'une entrée du mélangeur peut porter. */
-function carried(s: StudioDoc) {
+function carried(s: StudioDoc, others: { id: string; name: string }[]) {
   return [
     { value: '', label: t('Free') },
     ...s.cameras.map((c) => ({ value: c.id, label: c.name })),
-    ...(s.computer ? [{ value: 'pc', label: t('Computer') }] : []),
+    ...others.map((o) => ({ value: `in:${o.id}`, label: o.name })),
     { value: 'studio', label: 'Studio', sub: t('Jingles, hold picture') },
     { value: 'mics', label: t('Microphones') },
     ...[1, 2, 3, 4].map((n) => ({ value: `call:${n}`, label: `Call ${n}` })),
   ];
 }
 
-export function MixerCard({ s, edit, g, live }: Props) {
+export function MixerCard({ s, edit, g, live, app }: Props & { app: string }) {
   const m = s.mixer;
   const now = m.address ? live?.studios[s.id]?.mixer : undefined;
   const set = (fn: (m: Mixer) => void) => edit((x) => fn(x.mixer));
@@ -48,7 +48,9 @@ export function MixerCard({ s, edit, g, live }: Props) {
   const most = Math.max(8, ...m.inputs.filter((p) => p.n < 1000).map((p) => p.n));
   const rows = now?.inputs?.length ? now.inputs : Array.from({ length: most }, (_, i) => ({ n: i + 1, name: '' }));
   const extra = m.inputs.filter((p) => !rows.some((r) => r.n === p.n)).map((p) => ({ n: p.n, name: '' }));
-  const options = carried(s);
+  const options = carried(s, othersOf(g, app, s));
+  // Une source qui n'est plus reliée garde sa place, et se voit.
+  const listed = (v: string) => (!v || options.some((o) => o.value === v) ? options : [...options, { value: v, label: t('No source') }]);
   const back = (k: Extra, label: string) => (
     <Field label={label}>
       <Dropdown value={s.extra[k]} placeholder={t('Choose a source')} options={sourceOptions(g, s.extra[k])} onChange={(v) => edit((x) => void (x.extra[k] = v))} />
@@ -98,7 +100,7 @@ export function MixerCard({ s, edit, g, live }: Props) {
                   <div key={r.n}>
                     <i>{r.n}</i>
                     <span title={r.name}>{r.name}</span>
-                    <Dropdown value={at?.what ?? ''} options={options} onChange={(v) => set((x) => carry(x, r.n, key, v))} />
+                    <Dropdown value={at?.what ?? ''} options={listed(at?.what ?? '')} onChange={(v) => set((x) => carry(x, r.n, key, v))} />
                   </div>
                 );
               })}

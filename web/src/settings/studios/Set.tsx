@@ -59,6 +59,14 @@ export function put(x: StudioDoc, h: Hit, px: number, pz: number) {
   }
 }
 
+/** Donne `n` places à la table ; celles qu'on a déplacées restent où elles sont. */
+export function setPlaces(x: StudioDoc, n: number) {
+  const l = x.set.table.places;
+  const usual = String(l) === String(spread(l.length));
+  x.set.table.places = usual ? spread(n) : n < l.length ? l.slice(0, n) : [...l, ...Array.from({ length: n - l.length }, (_, i) => (l[l.length - 1] + 45 * (i + 1)) % 360)];
+  x.set.table.host = Math.min(x.set.table.host, n - 1);
+}
+
 export function SetTab({ s, edit }: { s: StudioDoc; edit: Edit }) {
   const [sel, setSel] = useState<Hit | null>(s.set.screens[0] ? { kind: 'screen', id: s.set.screens[0].id } : null);
   const [drag, setDrag] = useState<{ h: Hit; x: number; z: number } | null>(null);
@@ -72,13 +80,7 @@ export function SetTab({ s, edit }: { s: StudioDoc; edit: Edit }) {
   const seats = extras(now);
   const is = (kind: Hit['kind'], id: string) => sel?.kind === kind && sel.id === id;
   const setScreen = (id: string, fn: (x: ScreenDoc) => void) => edit((x) => x.set.screens.filter((y) => y.id === id).forEach(fn));
-  const places = (n: number) =>
-    edit((x) => {
-      const l = x.set.table.places;
-      const usual = String(l) === String(spread(l.length));
-      x.set.table.places = usual ? spread(n) : n < l.length ? l.slice(0, n) : [...l, ...Array.from({ length: n - l.length }, (_, i) => (l[l.length - 1] + 45 * (i + 1)) % 360)];
-      x.set.table.host = Math.min(x.set.table.host, n - 1);
-    });
+  const places = (n: number) => edit((x) => setPlaces(x, n));
   const send = async (f: File | undefined) => {
     if (!f) return;
     if (!/\.glb$/i.test(f.name)) return toast(t('Choose a GLB file'), 'error');

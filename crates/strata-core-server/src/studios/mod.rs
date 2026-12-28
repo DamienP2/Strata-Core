@@ -7,7 +7,8 @@
 //! PUT  /api/studios        {"studios": [Studio]}
 //! POST /api/studios/lights {"studio": "<id>", "lights": {…}, "do": "scene" | "look" | "locate" | "stop", "id": "…"}
 //! POST /api/studios/decor?name=…  un fichier GLB → {"file", "name", "size"} ; GET /api/studios/decor/{file}
-//! GET  /api/studios/live   → {"studios": {"<id>": {"cameras": {…}, "controls": {…}, "screen": {…}}}}
+//! POST /api/studios/screen {"studio": "<id>"} : l'écran de contrôle change d'adresse
+//! GET  /api/studios/live   → {"studios": {"<id>": {"cameras": {…}, "controls": {…}, "screen": {…}, "page": {…}}}}
 //! ```
 //!
 //! Chez le plugin (`path` de `[studios]`) : `POST` la liste à chaque changement, `GET` ce qui est
@@ -95,7 +96,9 @@ pub struct Studio {
     pub controls: Vec<Control>,
     /// L'écran de contrôle : `web` (une adresse à ouvrir) ou `output` (une sortie du serveur).
     pub screen: String,
-    /// Un ordinateur ou un document peut se montrer : il a son entrée (`pc`).
+    /// Avant le Core 0.5.233 : l'ordinateur avait son entrée (`pc`). C'est maintenant une source comme une autre ; gardé
+    /// pour un plugin pas encore à jour.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub computer: bool,
     pub mixer: Mixer,
     pub store: Store,
@@ -353,6 +356,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/studios", get(list).put(put))
         .route("/api/studios/live", get(live))
         .route("/api/studios/lights", post(lights))
+        .route("/api/studios/screen", post(renew))
         .route("/api/studios/decor", post(add_decor).layer(DefaultBodyLimit::disable()))
         .route("/api/studios/decor/{file}", get(decor))
 }
@@ -376,11 +380,13 @@ async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
     blocking(move || {
         let Some((a, p)) = app_of(&s).filter(|(a, _)| a.active) else { return Json(json!({ "studios": {} })) };
         let mut v = ask(&a, &p, None).filter(Value::is_object).unwrap_or_else(|| json!({ "studios": {} }));
-        // Le plugin ne connaît que le chemin de son écran de contrôle.
+        // Le plugin ne connaît que le chemin de ses pages.
         let base = s.config.load().app_url_at(&a.manifest.id, a.manifest.port, at.as_deref());
         for x in v["studios"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
-            if let Some(u) = x["screen"]["url"].as_str().and_then(|u| u.strip_prefix('/')) {
-                x["screen"]["url"] = json!(format!("{}/{u}", base.trim_end_matches('/')));
+            for k in ["screen", "page"] {
+                if let Some(u) = x[k]["url"].as_str().and_then(|u| u.strip_prefix('/')) {
+                    x[k]["url"] = json!(format!("{}/{u}", base.trim_end_matches('/')));
+                }
             }
         }
         Json(v)
@@ -456,22 +462,45 @@ struct Try {
 async fn lights(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(mut b): Json<Try>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     b.lights = devices::lights(b.lights).map_err(bad)?;
+    blocking(move || tell(&s, "lights", &b)).await?
+}
+
+#[derive(Serialize, Deserialize)]
+struct Renew {
+    studio: String,
+}
+
+/// L'écran de contrôle d'un studio change d'adresse : l'ancienne ne marche plus.
+async fn renew(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<Renew>) -> ApiResult<Json<Value>> {
+    require(me.admin)?;
     blocking(move || {
-        let (a, p) = app_of(&s).filter(|(a, _)| a.active).ok_or_else(|| bad("the plugin is not running"))?;
-        let url = format!("http://127.0.0.1:{}{p}/lights", a.manifest.port);
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).http_status_as_error(false).build().into();
-        let mut r = agent
-            .post(&url)
-            .header("content-type", "application/json")
-            .send(serde_json::to_vec(&b).map_err(bad)?.as_slice())
-            .map_err(|_| bad(format!("{} does not answer", a.manifest.name)))?;
-        if r.status().is_success() {
-            return Ok(Json(json!({ "ok": true })));
-        }
-        let why = r.body_mut().with_config().limit(1000).read_to_string().unwrap_or_default();
-        Err(bad(if r.status() == 404 || why.trim().is_empty() { format!("{} does not know how to do this yet", a.manifest.name) } else { why }))
+        let r = tell(&s, "screen", &b)?;
+        tracing::info!("studios : nouvelle adresse d'écran de contrôle, par {}", me.username);
+        s.revs.bump("studios");
+        Ok(r)
     })
     .await?
+}
+
+/// Demande au plugin (`<path>/<what>`), et rend ce qui n'a pas marché.
+fn tell(s: &AppState, what: &str, b: &impl Serialize) -> ApiResult<Json<Value>> {
+    let (a, p) = app_of(s).filter(|(a, _)| a.active).ok_or_else(|| bad("the plugin is not running"))?;
+    let url = format!("http://127.0.0.1:{}{p}/{what}", a.manifest.port);
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).http_status_as_error(false).build().into();
+    let mut r = agent
+        .post(&url)
+        .header("content-type", "application/json")
+        .send(serde_json::to_vec(b).map_err(bad)?.as_slice())
+        .map_err(|_| bad(format!("{} does not answer", a.manifest.name)))?;
+    if r.status().is_success() {
+        return Ok(Json(json!({ "ok": true })));
+    }
+    let why = r.body_mut().with_config().limit(1000).read_to_string().unwrap_or_default();
+    Err(bad(if [404, 405].contains(&r.status().as_u16()) || why.trim().is_empty() {
+        format!("{} does not know how to do this yet", a.manifest.name)
+    } else {
+        why
+    }))
 }
 
 #[derive(Deserialize)]
@@ -608,6 +637,22 @@ mod tests {
         // Une liste d'avant ces réglages.
         let old: Studio = serde_json::from_value(json!({ "id": "a", "number": 1, "name": "A" })).unwrap();
         assert!(old.power.auto && old.power.off.lights == "off" && old.store.records == devices::RECORDS[..5]);
+    }
+
+    #[test]
+    fn the_mixer_carries_any_source_of_the_studio() {
+        let mut a = studio("a", 1, "Plateau");
+        let plug = |n: u32, what: &str| json!({ "n": n, "what": what });
+        a.mixer = serde_json::from_value(
+            json!({ "kind": "atem", "inputs": [plug(1, "in:b-pc"), plug(2, "pc"), plug(3, "in:"), plug(4, "in:a b"), plug(5, "gone")] }),
+        )
+        .unwrap();
+        let l = clean(vec![a.clone()]).unwrap();
+        assert_eq!(l[0].mixer.inputs.iter().map(|p| p.what.as_str()).collect::<Vec<_>>(), ["in:b-pc", "pc"]);
+        // L'ordinateur d'avant n'est redit qu'au studio qui l'avait.
+        assert!(serde_json::to_value(&l[0]).unwrap().get("computer").is_none());
+        a.computer = true;
+        assert_eq!(serde_json::to_value(&clean(vec![a]).unwrap()[0]).unwrap()["computer"], json!(true));
     }
 
     #[test]
