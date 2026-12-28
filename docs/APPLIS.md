@@ -1539,7 +1539,7 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
      (depuis le Core 0.5.227 :)
      "mixer": {"kind": "" | "vmix" | "atem", "address": "…", "inputs": [{"n": 1, "key": "<GUID vMix>",
                "what": "<caméra>" | "pc" | "studio" | "mics" | "call:1"}]},
-     "store": {"server": "<serveur de fichiers>", "dir": "…", "records": ["pgm", "clean", "cams", "mics", "vertical"]},
+     "store": {"server": "<serveur de fichiers>", "dir": "…", "records": ["pgm", "mp3", "clean", "cams", "mics", "vertical"]},
      "recorders": [{"id": "r-…", "kind": "hyperdeck" | "mixer", "name": "…", "address": "…", "user": "", "password": "",
                     "records": "pgm" | "clean" | "<caméra>" | "iso"}],
      "lights": {"kind": "" | "ma3", "address": "…", "port": 0, "scenes": [{"id": "…", "name": "Débat", "sequence": 5, "cue": "1"}]},

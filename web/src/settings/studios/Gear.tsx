@@ -69,6 +69,8 @@ export function MixerCard({ s, edit, g, live }: Props) {
           ]}
           onChange={(v) =>
             edit((x) => {
+              // Une macro de l'ATEM et un preset de vMix n'ont rien de commun.
+              if (v !== x.mixer.kind) x.power.on.mixer = x.power.off.mixer = '';
               x.mixer = { ...x.mixer, kind: v === 'none' ? '' : (v as Mixer['kind']), inputs: v === x.mixer.kind ? x.mixer.inputs : [] };
               if (v !== 'none') return;
               x.recorders = x.recorders.filter((r) => r.kind !== 'mixer');
@@ -115,6 +117,7 @@ export function MixerCard({ s, edit, g, live }: Props) {
 
 const RECS: { id: What; label: () => string }[] = [
   { id: 'pgm', label: () => 'PGM' },
+  { id: 'mp3', label: () => 'MP3' },
   { id: 'clean', label: () => 'CLEAN' },
   { id: 'cams', label: () => t('ISO of the cameras') },
   { id: 'mics', label: () => t('Microphones') },

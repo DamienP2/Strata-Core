@@ -52,11 +52,11 @@ pub struct Store {
     pub records: Vec<String>,
 }
 
-pub const RECORDS: [&str; 5] = ["pgm", "clean", "cams", "mics", "vertical"];
+pub const RECORDS: [&str; 6] = ["pgm", "mp3", "clean", "cams", "mics", "vertical"];
 
 impl Default for Store {
     fn default() -> Store {
-        let records = RECORDS[..4].iter().map(|r| r.to_string()).collect();
+        let records = RECORDS[..5].iter().map(|r| r.to_string()).collect();
         Store { server: String::new(), dir: String::new(), records }
     }
 }

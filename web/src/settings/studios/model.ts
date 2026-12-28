@@ -39,7 +39,7 @@ export interface Recorder {
   /** `pgm`, `clean`, une caméra ; `iso` : toutes les entrées du mélangeur. */
   records: string;
 }
-export type What = 'pgm' | 'clean' | 'cams' | 'mics' | 'vertical';
+export type What = 'pgm' | 'mp3' | 'clean' | 'cams' | 'mics' | 'vertical';
 export interface Store {
   server: string;
   dir: string;
@@ -161,7 +161,7 @@ export const blank = (id: string, number: number, name: string): StudioDoc => ({
   screen: 'web',
   computer: false,
   mixer: { kind: '', address: '', inputs: [] },
-  store: { server: '', dir: '', records: ['pgm', 'clean', 'cams', 'mics'] },
+  store: { server: '', dir: '', records: ['pgm', 'mp3', 'clean', 'cams', 'mics'] },
   recorders: [],
   lights: { kind: '', address: '', port: 0, scenes: [] },
   power: {
