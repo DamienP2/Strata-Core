@@ -76,8 +76,18 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
     let public = app.manifest.relay.is_public(req.uri().path());
+    // Personne de connecté : un poste déclaré ouvre seul ce que l'appli lui ouvre (`[alone]`).
+    let mut alone = None;
     if user.is_none() && !public {
-        return sign_in_first(&cfg, &req, cockpit.as_deref());
+        if app.manifest.alone.as_ref().is_some_and(|a| a.opens(req.uri().path())) {
+            alone = s.stations.of(req.headers());
+            if alone.is_none() && wants_page(&req) {
+                return knock(&s, &cfg, &req, cockpit.as_deref(), fr, &app.manifest.name);
+            }
+        }
+        if alone.is_none() {
+            return sign_in_first(&cfg, &req, cockpit.as_deref());
+        }
     }
     // Tout changement de protocole est vérifié comme un WebSocket.
     let upgrading =
@@ -96,7 +106,16 @@ pub async fn relay(State(s): State<Shared>, req: Request, next: Next) -> Respons
             return answer(&req, StatusCode::FORBIDDEN, fr, &id, text, &back, false);
         }
     }
-    forward(&s, &app, user.as_ref(), core_token, req, fr, &back).await
+    let by = user.as_ref().map(By::Person).or(alone.as_ref().map(By::Station));
+    forward(&s, &app, by, core_token, req, fr, &back).await
+}
+
+/// Au nom de qui passe une requête.
+#[derive(Clone, Copy)]
+enum By<'a> {
+    Person(&'a User),
+    /// Un poste déclaré, sans personne connectée.
+    Station(&'a crate::stations::Station),
 }
 
 /// Arrivée par Strata Gate, donc d'Internet : seulement les chemins publics de l'appli ; tout le
@@ -140,6 +159,40 @@ fn sign_in_first(cfg: &ServerConfig, req: &Request, cockpit: Option<&str>) -> Re
         return Redirect::to(&format!("{core}api/cluster/login?next={}", enc(&here))).into_response();
     }
     Redirect::to(&format!("{core}?next={}", enc(&here))).into_response()
+}
+
+/// Un ordinateur inconnu devant une page ouverte aux postes : son code, à donner à un administrateur.
+/// La page s'ouvre toute seule dès que le poste est ajouté.
+fn knock(s: &Shared, cfg: &ServerConfig, req: &Request, cockpit: Option<&str>, fr: bool, app: &str) -> Response {
+    let ip = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| guard::client_ip(c.0, req.headers()).to_string()).unwrap_or_default();
+    let (code, cookie) = s.stations.knock(req.headers(), &ip);
+    let host = auth::host(req.headers()).unwrap_or_default();
+    let here = format!("{}://{host}{}", cfg.scheme(), req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/"));
+    let core = cockpit.map(str::to_string).unwrap_or_else(|| cfg.core_url_at(Some(host)));
+    let sign = format!("{core}?next={}", enc(&here));
+    let (lang, title, text, link) = if fr {
+        ("fr", "Ce poste n’est pas enregistré", "Demandez à un administrateur de l’ajouter dans Strata, page Postes, avec ce code.", "Se connecter")
+    } else {
+        ("en", "This station is not registered", "Ask an administrator to add it in Strata, on the Stations page, with this code.", "Sign in")
+    };
+    let html = format!(
+        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{app}</title><style>
+:root{{color-scheme:dark}}body{{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#0b0b0c;color:#f3f2ef;font:18px/1.5 Inter,system-ui,sans-serif}}
+main{{padding:32px;max-width:620px;text-align:center}}h1{{font-size:clamp(26px,4vw,40px);font-weight:600;letter-spacing:-.02em;margin:0 0 12px}}p{{margin:0;color:#a3a19b}}
+b{{display:block;margin:44px 0;font:600 clamp(44px,9vw,88px)/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.06em}}a{{color:#a3a19b;font-size:15px}}
+</style></head><body><main><h1>{title}</h1><p>{text}</p><b>{code}</b><a href="{sign}">{link}</a></main>
+<script>setInterval(()=>fetch(location.href,{{headers:{{accept:'text/html'}},redirect:'manual'}}).then(r=>r.status!==403&&location.reload(),()=>{{}}),3000)</script></body></html>"#,
+        app = esc(app),
+        sign = esc(&sign),
+    );
+    let mut res = (StatusCode::FORBIDDEN, html).into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(secret) = cookie {
+        h.insert(header::SET_COOKIE, crate::stations::station_cookie(s, req.headers(), &secret));
+    }
+    res
 }
 
 /// Une page demandée par le navigateur (et pas une requête de son code ou un WebSocket) ?
@@ -232,6 +285,14 @@ pub fn station(s: &Shared, h: &mut HeaderMap, st: Option<&crate::stations::Stati
     }
 }
 
+/// Un poste seul, dit comme une personne : son nom, les droits que l'appli lui donne, jamais administrateur.
+pub fn alone(h: &mut HeaderMap, st: &crate::stations::Station, rights: &[String]) {
+    for (k, v) in crate::access::Who::station(st).headers() {
+        set(h, k, &v);
+    }
+    set(h, "x-strata-rights", &rights.join(","));
+}
+
 /// La personne et ses droits dans cette appli (réglés dans le Core).
 pub fn person(s: &Shared, h: &mut HeaderMap, m: &AppManifest, u: &User) {
     identity(s, h, u);
@@ -240,7 +301,7 @@ pub fn person(s: &Shared, h: &mut HeaderMap, m: &AppManifest, u: &User) {
     }
 }
 
-async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option<&str>, mut req: Request, fr: bool, back: &str) -> Response {
+async fn forward(s: &Shared, app: &Installed, by: Option<By<'_>>, token: Option<&str>, mut req: Request, fr: bool, back: &str) -> Response {
     let port = app.manifest.port;
     let page = wants_page(&req);
     let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
@@ -252,7 +313,7 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     let proto = if auth::is_https(h) { "https" } else { "http" };
     let host = auth::host(h).map(str::to_string);
     drop_hop_headers(h);
-    let station = user.and_then(|_| s.stations.of(h));
+    let station = by.and_then(|_| s.stations.of(h));
     without_core_cookie(h);
     if let Some(t) = token {
         if h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).is_some_and(|v| v.strip_prefix("Bearer ").is_some_and(|b| b.trim() == t)) {
@@ -263,9 +324,16 @@ async fn forward(s: &Shared, app: &Installed, user: Option<&User>, token: Option
     for k in theirs {
         h.remove(k);
     }
-    if let Some(u) = user {
-        self::station(s, h, station.as_ref(), u.admin, &app.manifest);
-        person(s, h, &app.manifest, u);
+    match by {
+        Some(By::Person(u)) => {
+            self::station(s, h, station.as_ref(), u.admin, &app.manifest);
+            person(s, h, &app.manifest, u);
+        }
+        Some(By::Station(st)) => {
+            self::station(s, h, Some(st), false, &app.manifest);
+            alone(h, st, app.manifest.alone.as_ref().map_or(&[], |a| &a.rights));
+        }
+        None => {}
     }
     if by_gate {
         set(h, "x-strata-gate", "1");

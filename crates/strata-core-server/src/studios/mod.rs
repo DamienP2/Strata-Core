@@ -383,7 +383,7 @@ async fn live(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
         // Le plugin ne connaît que le chemin de ses pages.
         let base = s.config.load().app_url_at(&a.manifest.id, a.manifest.port, at.as_deref());
         for x in v["studios"].as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
-            for k in ["screen", "page"] {
+            for k in ["screen", "page", "desk"] {
                 if let Some(u) = x[k]["url"].as_str().and_then(|u| u.strip_prefix('/')) {
                     x[k]["url"] = json!(format!("{}/{u}", base.trim_end_matches('/')));
                 }
@@ -537,17 +537,29 @@ async fn put(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Jso
     Ok(Json(json!({ "ok": true, "studios": hide(s.studios.all()) })))
 }
 
-/// Les tablettes et écrans tactiles ajoutés sont rangés dans leur studio et y ont l'antenne ; ceux
-/// retirés ne l'ont plus. Un studio renommé garde ses postes, un studio supprimé les laisse sans régie.
-fn follow_stations(s: &AppState, app: &str, was: &[Studio], next: &[Studio]) {
+/// Les canaux de chaque studio, tels qu'un poste les a.
+fn outputs_of(s: &AppState, app: &str, l: &[Studio]) -> impl Fn(&str) -> Vec<String> + use<> {
     let channels = match crate::dests::channels_of(s, app, Duration::ZERO) {
         crate::dests::PluginChannels::Listed(l) => l,
         _ => Vec::new(),
     };
     // Un canal sans studio est celui du premier.
-    let first = next.first().map(|x| x.id.clone()).unwrap_or_default();
-    let of =
-        |id: &str| -> Vec<String> { channels.iter().filter(|c| c.block == id || (c.block.is_empty() && id == first)).map(|c| format!("o:{}", c.id)).collect() };
+    let first = l.first().map(|x| x.id.clone()).unwrap_or_default();
+    move |id| channels.iter().filter(|c| c.block == id || (c.block.is_empty() && id == first)).map(|c| format!("o:{}", c.id)).collect()
+}
+
+/// Un poste ajouté dans la régie d'un studio y a l'antenne.
+pub fn welcome(s: &AppState, station: &str, room: &str) {
+    let l = s.studios.all();
+    let Some((x, (a, _))) = l.iter().find(|x| x.name == room).zip(app_of(s)) else { return };
+    let id = &a.manifest.id;
+    log(s.stations.give(station, None, id, &outputs_of(s, id, &l)(&x.id), &[]));
+}
+
+/// Les tablettes et écrans tactiles ajoutés sont rangés dans leur studio et y ont l'antenne ; ceux
+/// retirés ne l'ont plus. Un studio renommé garde ses postes, un studio supprimé les laisse sans régie.
+fn follow_stations(s: &AppState, app: &str, was: &[Studio], next: &[Studio]) {
+    let of = outputs_of(s, app, next);
     let held = |l: &[Studio]| -> Vec<(String, String)> {
         l.iter().flat_map(|x| x.controls.iter().filter(|c| !c.station.is_empty()).map(|c| (x.id.clone(), c.station.clone()))).collect()
     };

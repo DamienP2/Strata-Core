@@ -1,14 +1,12 @@
 // L'onglet Studios du plugin qui les fait tourner (`[studios]`). Chaque studio est un lieu : ses réglages (son nom,
-// son numéro, ses places, les adresses de sa tablette et de son écran), ses caméras, ses appareils (son mélangeur, ce qui enregistre, ce qui le commande, son écran de contrôle),
+// son numéro, ses places, les adresses de ses trois pages), ses caméras, ses appareils (son mélangeur, ce qui enregistre, ce qui le commande, son écran de contrôle),
 // ses flux (son bloc du Routage), et ce qui se passe quand on l'allume et l'éteint. Rien n'est écrit tout de suite :
 // chaque changement attend l'« Enregistrer » du Core (le réglage `studios`), sauf dans Flux, qui est le
 // Routage.
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, ExternalLink, Grid2x2, Mic, Monitor, Plus, Radio, RefreshCw, RotateCcw, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
+import { Bookmark, Circle, Clapperboard, Clock, Copy, Ellipsis, ExternalLink, Grid2x2, Mic, Monitor, Plus, Radio, RotateCcw, SlidersHorizontal, Square, Tablet, Trash2, Video, Zap } from 'lucide-react';
 import { Button, confirmDialog, Dropdown, Field, IconButton, openContextMenu, Segmented, t, Tabs, tn, toast } from '@strata/ui';
-import { api } from '../../api';
 import { copyText } from '../../copy';
-import { friendly } from '../../errors';
 import { usePending } from '../../changes/store';
 import { useRememberedTab } from '../../remember';
 import { useResource } from '../../resource';
@@ -147,11 +145,7 @@ function Count({ value, most, onChange }: { value: number; most: number; onChang
 function Place({ s, p, edit, live, saved }: { s: StudioDoc; p: Pend; edit: Edit; live: Live | null; saved: boolean }) {
   const at = (...path: (string | { id: string })[]) => ['studios', { id: s.id }, ...path];
   const now = live?.studios[s.id];
-  const renew = async () => {
-    if (!(await confirmDialog({ title: t('Change the address of the control screen?'), message: t('The current address stops working: the screen has to be opened again at the new one.'), confirm: t('Change'), danger: true }))) return;
-    await api('POST', '/api/studios/screen', { studio: s.id }).then(() => toast(t('New address')), (e) => toast(friendly(e), 'error'));
-  };
-  const row = (I: Icon, name: string, x: { online?: boolean; url?: string } | undefined, change?: () => void) => (
+  const row = (I: Icon, name: string, x: { online?: boolean; url?: string } | undefined) => (
     <div className="sd-url">
       <I size={18} />
       <span>
@@ -161,7 +155,6 @@ function Place({ s, p, edit, live, saved }: { s: StudioDoc; p: Pend; edit: Edit;
       <code>{x?.url || (saved ? t('The plugin does not answer') : t('After saving'))}</code>
       <IconButton tip={t('Copy')} ghost disabled={!x?.url} icon={<Copy size={15} />} onClick={() => void copyText(x!.url!).then(() => toast(t('Copied')))} />
       <IconButton tip={t('Open')} ghost disabled={!x?.url} icon={<ExternalLink size={15} />} onClick={() => window.open(x!.url, '_blank', 'noopener')} />
-      {change ? <IconButton tip={t('Change the address')} ghost disabled={!x?.url} icon={<RefreshCw size={15} />} onClick={change} /> : <span className="sd-gap" />}
     </div>
   );
   return (
@@ -182,8 +175,10 @@ function Place({ s, p, edit, live, saved }: { s: StudioDoc; p: Pend; edit: Edit;
       </section>
       <section>
         <h3 className="sd-h">{t('Its addresses')}</h3>
-        {row(Tablet, t('Tablet'), now?.page)}
-        {row(Monitor, t('Return screen'), now?.screen, () => void renew())}
+        {row(SlidersHorizontal, t('studios|Control room'), now?.desk)}
+        {row(Tablet, t('studios|Control'), now?.page)}
+        {row(Monitor, t('Return screen'), now?.screen)}
+        <p className="sd-note">{t('They open without signing in on a registered station (Operation › Stations).')}</p>
       </section>
     </>
   );

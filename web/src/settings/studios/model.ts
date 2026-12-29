@@ -170,6 +170,7 @@ export interface Live {
       screen?: { online?: boolean; url?: string };
       /** La page de la tablette. */
       page?: { online?: boolean; url?: string };
+      desk?: { online?: boolean; url?: string };
     }
   >;
 }

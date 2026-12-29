@@ -4,13 +4,13 @@
 .sd-url { display: flex; align-items: center; gap: var(--sp-3); min-height: 58px; max-width: 900px; }
 .sd-url + .sd-url { border-top: 1px solid var(--line); }
 .sd-url > svg { flex: none; color: var(--text-3); }
-.sd-url > span:not(.sd-gap) { flex: none; width: 170px; }
+.sd-url > span { flex: none; width: 170px; }
 .sd-url b, .sd-url small { display: block; }
 .sd-url b { font-weight: 600; }
 .sd-url small { color: var(--text-3); font-size: var(--fs-sm); }
 .sd-url .ok { color: var(--ok); }
 .sd-url code { flex: 1; min-width: 0; font: 500 var(--fs-md) var(--mono, monospace); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sd-gap { flex: none; width: 28px; }
+.sd-note { margin: var(--sp-3) 0 0; color: var(--text-3); font-size: var(--fs-sm); }
 .sd-bar { display: flex; align-items: center; margin-bottom: calc(-1 * var(--sp-2)); }
 .sd-h { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-3); font-size: var(--fs-md); font-weight: 600; color: var(--text-2); }
 .sd-hw header { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; margin-bottom: var(--sp-3); font-size: var(--fs-md); }

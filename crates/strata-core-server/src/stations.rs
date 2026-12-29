@@ -8,6 +8,9 @@
 //! poste déclaré, sur les canaux donnés à ce poste. Un administrateur y passe de partout. Le relais dit
 //! ces canaux à chaque plugin (`x-strata-station-inputs`, `-outputs` : `*`, tous).
 //!
+//! Un ordinateur inconnu qui ouvre une page réservée aux postes (`[alone]` d'une fiche) reçoit un code ;
+//! un administrateur l'ajoute avec ce code, depuis n'importe où ([`Stations::knock`]).
+//!
 //! Les régies d'avant (des postes dans plusieurs régies, les canaux de chacune réglés dans les plugins)
 //! sont reprises au premier démarrage, dès que les plugins répondent ([`Stations::adopt`]).
 use axum::{
@@ -33,6 +36,25 @@ use crate::{
     auth::{self, CurrentUser},
     state::Shared,
 };
+
+/// Un ordinateur qui demande à être ajouté attend une heure au plus.
+const WAITS: u64 = 3_600_000;
+const KNOCKS: usize = 500;
+/// Ni 0 ni O, ni 1 ni I ni L : un code se lit à voix haute.
+const LETTERS: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+/// Un ordinateur qui attend d'être ajouté.
+struct Knock {
+    code: String,
+    hash: String,
+    ip: String,
+    at: u64,
+}
+
+/// « 7f2k 9q » → « 7F2K9Q ».
+fn plain_code(s: &str) -> String {
+    s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
+}
 
 /// Le cookie qui porte le secret du poste.
 pub const COOKIE: &str = "strata_station";
@@ -180,6 +202,7 @@ pub struct Stations {
     links: Mutex<Arc<Links>>,
     /// Les régies qui sont des studios : leur nom se règle dans le plugin Studio.
     studios: Mutex<Vec<String>>,
+    knocks: Mutex<Vec<Knock>>,
 }
 
 fn now_ms() -> u64 {
@@ -315,6 +338,7 @@ impl Stations {
             asked: Mutex::default(),
             links: Mutex::default(),
             studios: Mutex::default(),
+            knocks: Mutex::default(),
         }
     }
 
@@ -443,6 +467,42 @@ impl Stations {
         Some(st)
     }
 
+    /// Le code de cet ordinateur, le même tant qu'il attend ; et le secret à lui donner s'il est nouveau.
+    pub fn knock(&self, headers: &HeaderMap, ip: &str) -> (String, Option<String>) {
+        let mut l = self.knocks.lock().unwrap_or_else(|e| e.into_inner());
+        let now = now_ms();
+        l.retain(|k| now.saturating_sub(k.at) < WAITS);
+        let mine = auth::cookie(headers, COOKIE).map(|c| digest(&c));
+        if let Some(k) = l.iter_mut().find(|k| Some(&k.hash) == mine.as_ref()) {
+            k.at = now;
+            return (shown(&k.code), None);
+        }
+        // Trop d'attentes, dont peut-être beaucoup du même : les plus vieilles s'en vont.
+        while l.iter().filter(|k| k.ip == ip).count() >= 20 {
+            let i = l.iter().position(|k| k.ip == ip).unwrap_or(0);
+            l.remove(i);
+        }
+        if l.len() >= KNOCKS {
+            l.remove(0);
+        }
+        let code = loop {
+            let r = digest(&auth::new_token());
+            let c: String = (0..6).map(|i| LETTERS[usize::from_str_radix(&r[i * 4..i * 4 + 4], 16).unwrap_or(0) % LETTERS.len()] as char).collect();
+            if !l.iter().any(|k| k.code == c) {
+                break c;
+            }
+        };
+        let secret = auth::new_token();
+        l.push(Knock { code: code.clone(), hash: digest(&secret), ip: ip.into(), at: now });
+        (shown(&code), Some(secret))
+    }
+
+    /// L'ordinateur qui attend avec ce code.
+    fn answer(&self, code: &str) -> Option<String> {
+        let (code, now) = (plain_code(code), now_ms());
+        self.knocks.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.code == code && now.saturating_sub(k.at) < WAITS).map(|k| k.hash.clone())
+    }
+
     /// Un poste, par son id.
     pub fn get(&self, id: &str) -> Option<Station> {
         self.doc().stations.iter().find(|s| s.id == id).cloned()
@@ -504,16 +564,22 @@ impl Stations {
     }
 
     /// Déclare un poste (à la place de `old`, celui qu'était cet ordinateur).
-    fn declare(&self, b: Declare, old: Option<&str>) -> Result<(Station, String), String> {
+    fn declare(&self, b: Declare, old: Option<&str>) -> Result<(Station, Option<String>), String> {
         let name = short(&b.name, 60);
         if name.is_empty() {
             return Err("the station needs a name".into());
         }
-        let secret = auth::new_token();
+        // Ajouté par son code : il a déjà son secret.
+        let (hash, secret) = if b.code.trim().is_empty() {
+            let secret = auth::new_token();
+            (digest(&secret), Some(secret))
+        } else {
+            (self.answer(&b.code).ok_or("no computer waits with this code")?, None)
+        };
         let st = Station {
             id: strata_core::new_id(),
             name,
-            hash: digest(&secret),
+            hash,
             room: short(&b.room, 60),
             access: clean_access(b.access),
             rooms: Vec::new(),
@@ -524,6 +590,7 @@ impl Stations {
             doc.stations.push(st.clone());
             Ok(())
         })?;
+        self.knocks.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| k.hash != st.hash);
         Ok((st, secret))
     }
 
@@ -548,6 +615,10 @@ impl Stations {
             Ok(())
         })
     }
+}
+
+fn shown(code: &str) -> String {
+    format!("{}-{}", &code[..4], &code[4..])
 }
 
 /// Toutes les 5 s (la boucle des sources) : les liens du Routage relus, les plugins dont des postes
@@ -607,7 +678,7 @@ pub fn routes() -> Router<Shared> {
     Router::new().route("/api/station", get(this_station)).route("/api/stations", get(list).post(declare).put(save))
 }
 
-fn station_cookie(s: &Shared, headers: &HeaderMap, secret: &str) -> HeaderValue {
+pub fn station_cookie(s: &Shared, headers: &HeaderMap, secret: &str) -> HeaderValue {
     let max_age = if secret.is_empty() { 0 } else { 10 * 365 * 24 * 3600 };
     let secure = if auth::is_https(headers) { "; Secure" } else { "" };
     let domain = s.config.load().cookie_domain(auth::host(headers)).map(|d| format!("; Domain={d}")).unwrap_or_default();
@@ -631,6 +702,8 @@ async fn list(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: He
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Declare {
+    /// Le code affiché par l'ordinateur à ajouter ; vide : celui d'où l'on fait la demande.
+    code: String,
     name: String,
     room: String,
     access: Access,
@@ -656,12 +729,17 @@ struct Edit {
 /// Déclare cet ordinateur comme poste (il remplace le poste qu'il était peut-être).
 async fn declare(State(s): State<Shared>, CurrentUser(me): CurrentUser, headers: HeaderMap, Json(b): Json<Declare>) -> ApiResult<Response> {
     require(me.admin)?;
-    let old = s.stations.of(&headers).map(|st| st.id);
+    let old = s.stations.of(&headers).map(|st| st.id).filter(|_| b.code.trim().is_empty());
     let (st, secret) = s.stations.declare(b, old.as_deref()).map_err(bad)?;
     tracing::info!("poste {} déclaré par {}", st.name, me.username);
+    // Dans un studio : il y a l'antenne.
+    let (s2, id, room) = (s.clone(), st.id.clone(), st.room.clone());
+    crate::api::blocking(move || crate::studios::welcome(&s2, &id, &room)).await?;
     crate::access::changed(&s);
-    let mut res = Json(s.stations.view(&st)).into_response();
-    res.headers_mut().insert(header::SET_COOKIE, station_cookie(&s, &headers, &secret));
+    let mut res = Json(s.stations.view(&s.stations.get(&st.id).unwrap_or(st))).into_response();
+    if let Some(secret) = secret {
+        res.headers_mut().insert(header::SET_COOKIE, station_cookie(&s, &headers, &secret));
+    }
     Ok(res)
 }
 
@@ -705,12 +783,12 @@ mod tests {
     fn a_station_is_found_by_its_cookie_only() {
         let d = dir();
         let s = Stations::load(&d);
-        let b = |n: &str| Declare { name: n.into(), room: "Régie A".into(), access: acc(json!({"air": [" d:pgm ", "d:pgm"], " ": []})) };
+        let b = |n: &str| Declare { code: String::new(), name: n.into(), room: "Régie A".into(), access: acc(json!({"air": [" d:pgm ", "d:pgm"], " ": []})) };
         assert!(s.declare(b(" "), None).is_err());
         let (st, secret) = s.declare(b(" Poste 1 "), None).unwrap();
         assert_eq!((st.name.as_str(), st.access.clone()), ("Poste 1", acc(json!({"air": ["d:pgm"]}))));
         let with = |v: &str| HeaderMap::from_iter([(header::COOKIE, v.parse().unwrap())]);
-        let h = with(&format!("x=1; {COOKIE}={secret}"));
+        let h = with(&format!("x=1; {COOKIE}={}", secret.unwrap()));
         assert_eq!(s.of(&h).map(|x| x.id), Some(st.id.clone()));
         assert!(s.of(&with(&format!("{COOKIE}=nope"))).is_none());
         // Relu, enregistré, déclaré à nouveau (l'ancien s'en va), supprimé.
@@ -727,6 +805,27 @@ mod tests {
     }
 
     #[test]
+    fn a_computer_is_added_by_its_code() {
+        let d = dir();
+        let s = Stations::load(&d);
+        let with = |v: &str| HeaderMap::from_iter([(header::COOKIE, format!("{COOKIE}={v}").parse().unwrap())]);
+        let (code, secret) = s.knock(&HeaderMap::new(), "10.0.0.8");
+        let h = with(&secret.unwrap());
+        // Le même code tant qu'il attend ; pas encore un poste.
+        assert_eq!(s.knock(&h, "10.0.0.8"), (code.clone(), None));
+        assert!(s.of(&h).is_none());
+        let b = |code: &str| Declare { code: code.into(), name: "Tablette".into(), ..Declare::default() };
+        assert!(s.declare(b("ZZZZ-ZZ"), None).is_err());
+        let (st, none) = s.declare(b(&code.to_lowercase().replace('-', " ")), None).unwrap();
+        assert!(none.is_none() && s.of(&h).unwrap().id == st.id);
+        // Un code ne sert qu'une fois ; un ordinateur ne remplit pas la liste.
+        assert!(s.declare(b(&code), None).is_err());
+        (0..60).for_each(|_| drop(s.knock(&HeaderMap::new(), "10.0.0.9")));
+        assert_eq!(s.knocks.lock().unwrap().len(), 20);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_station_commands_the_channels_of_its_flows() {
         let d = dir();
         let s = Stations::load(&d);
@@ -738,7 +837,7 @@ mod tests {
         assert_eq!((t.id.as_str(), t.inputs, t.outputs), ("open", Some(vec![]), Some(vec![])));
         let t = s.told(None, true, &air);
         assert_eq!((t.id.as_str(), t.inputs, t.outputs), ("open", None, None));
-        let mk = |a: Value| s.declare(Declare { name: "P".into(), room: "Régie A".into(), access: acc(a) }, None).unwrap().0;
+        let mk = |a: Value| s.declare(Declare { code: String::new(), name: "P".into(), room: "Régie A".into(), access: acc(a) }, None).unwrap().0;
         // D'avant : une destination sur deux, un canal que rien ne relie, pas la source du recorder.
         let st = mk(json!({"air": ["i:probe/return"], "sound": ["d:son-b"]}));
         let t = s.told(Some(&st), false, &air);

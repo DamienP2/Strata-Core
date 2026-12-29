@@ -178,6 +178,7 @@ Garanties du Core :
 - Une modification (POST, PUT, DELETE…) ou un WebSocket envoyé par un autre site avec le cookie est
   refusé (`403`) avant d'arriver à l'appli.
 - Un chemin `[relay] public` passe **sans connexion et sans identité**, même si quelqu'un est connecté.
+- Un chemin `[alone] paths` s'ouvre sans connexion **depuis un poste déclaré** (voir « Un poste seul »).
 - Les réponses de l'appli sont rendues **telles quelles** : ses en-têtes de sécurité (CSP…) sont les
   siens.
 - Appli éteinte ou qui démarre : le Core répond `502` avec une page qui se recharge toute seule.
@@ -1592,13 +1593,14 @@ GET  <port><path>
                   "macros": [{"n": 0, "name": "Base"}]},
      "recorders": {"<enregistreur>": {"online": true, "detail": "…", "auth": false}},
      "lights":   {"online": true},
-     "screen":   {"online": true, "url": "/ecran/voltaire-7k2pqa"},
-     "page":     {"online": true, "url": "/studio/voltaire"}}}}
+     "desk":     {"online": true, "url": "/regie/voltaire"},
+     "page":     {"online": true, "url": "/studio/voltaire"},
+     "screen":   {"online": true, "url": "/retour/voltaire"}}}}
 POST <port><path>/screen   {"studio": "<id>"}   → l'écran de contrôle change d'adresse (Core ≥ 0.5.233)
 ```
 
-`url` : un chemin chez l'appli, que le Core complète ; l'écran de contrôle s'ouvre sans compte, à une adresse qui ne se
-devine pas ; `page` est la page de la tablette, avec un compte. `in:<entrée>` : une autre source reliée au studio, par
+`url` : un chemin chez l'appli, que le Core complète : la régie (`desk`), le contrôle (`page`) et l'écran de retour
+(`screen`) du studio, ouverts sans connexion aux postes déclarés (`[alone]`). `in:<entrée>` : une autre source reliée au studio, par
 l'`id` de son entrée (Core ≥ 0.5.233 ; `pc`, l'ordinateur d'avant, est toujours accepté).
 
 **Les lumières** (`node` et `cuecore` : Core ≥ 0.5.228). `ma3` : grandMA3 onPC ou console, par OSC ;
@@ -2036,6 +2038,25 @@ variables), pas encore un fichier d'import de Bitfocus Buttons.
 périphériques vus, clé masquée, état vivant ; `PUT` prend `{enabled, protocols, devices}`),
 `GET /api/control/<id>/key` (la clé, pour la copier), `POST /api/control/<id>/key` (une nouvelle).
 
+### Un poste seul : `[alone]`
+
+```toml
+[alone]                              # core = ">=0.5.234"
+paths = ["/studio/", "/api/"]        # les débuts de chemin qu'un poste ouvre sans que personne ne se connecte
+rights = ["studio.run"]              # ses droits dans l'appli (des [[rights]] de la fiche)
+asks = { call = ["call.invite"] }    # ce qu'il fait faire à d'autres plugins à travers elle : par plugin, ses droits là-bas
+```
+
+Pour une tablette posée dans un studio : personne ne s'y connecte. Un ordinateur déclaré dans *Exploitation ›
+Postes* ouvre ces chemins ; l'appli reçoit une identité (`X-Strata-User-Id: station:<id>`, le nom du poste dans
+`X-Strata-User-Name`), les droits de `rights` et l'antenne du poste (`X-Strata-Station-Outputs`), jamais
+administrateur. Le reste de l'appli demande toujours une personne ; quelqu'un de connecté sur ce poste reste
+lui-même.
+
+Un ordinateur inconnu qui ouvre une de ces pages voit un code (« 7F2K-9Q ») : un administrateur l'ajoute avec
+ce code dans *Postes › Ajouter un poste*, et la page s'ouvre. Rangé dans la régie d'un studio, il y a l'antenne.
+Par Strata Gate, ces chemins n'existent pas.
+
 ### Commander un autre plugin au nom d'une personne
 
 Un plugin qui en pilote d'autres (Control : un bouton lance un player d'Air) passe par le Core, depuis la
@@ -2050,7 +2071,8 @@ L'autre plugin reçoit la demande comme si la personne la faisait elle-même : s
 **dans ce plugin** (`X-Strata-Rights`) et ce que son poste met à l'antenne. Sa réponse est rendue telle
 quelle (statut et corps, 16 Mo au plus ; `502` s'il ne répond pas dans les 10 s, `404` s'il n'est pas
 actif, `403` si la personne ne le voit pas). Sans `user`, la demande est celle du Core : `GET` seulement,
-pour suivre un état. Jamais `/strata/…` au nom de quelqu'un.
+pour suivre un état. Jamais `/strata/…` au nom de quelqu'un. `user` peut être un poste seul (`station:<id>`,
+reçu tel quel) : il n'a alors que les droits de `[alone] asks` de la fiche de l'appli qui demande.
 
 ### Le garde-fou des ressources
 

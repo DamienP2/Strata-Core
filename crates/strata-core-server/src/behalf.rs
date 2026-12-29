@@ -2,7 +2,8 @@
 //!
 //! `POST /api/apps/{id}/ask`, depuis la machine, par une appli nommée (`X-Strata-App`) : le Core envoie
 //! la demande à l'appli `id` comme si la personne la faisait elle-même, avec ses droits dans cette appli
-//! et ce que son poste peut mettre à l'antenne. Sans personne : une lecture seulement, comme le Core.
+//! et ce que son poste peut mettre à l'antenne. Au nom d'un poste seul (`station:<id>`) : ce que la fiche
+//! de l'appli qui demande prévoit (`[alone] asks`). Sans personne : une lecture seulement, comme le Core.
 use axum::{
     body::Bytes,
     extract::{ConnectInfo, Path as UrlPath, State},
@@ -16,7 +17,7 @@ use serde_json::Value;
 use std::{net::SocketAddr, time::Duration};
 
 use crate::{
-    access::Who,
+    access::{Who, STATION},
     api::{bad, blocking, ApiResult},
     appconf,
     apps::Installed,
@@ -50,7 +51,7 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// Les en-têtes de la demande : la personne, ses droits, son poste.
-fn heads(s: &Shared, a: &Installed, b: &Ask) -> ApiResult<HeaderMap> {
+fn heads(s: &Shared, a: &Installed, b: &Ask, from: &str) -> ApiResult<HeaderMap> {
     let mut h = HeaderMap::new();
     if b.user.is_empty() {
         for (k, v) in Who::core().headers() {
@@ -61,6 +62,17 @@ fn heads(s: &Shared, a: &Installed, b: &Ask) -> ApiResult<HeaderMap> {
         relay::set(&mut h, "x-strata-rights", &all.join(","));
         return Ok(h);
     }
+    if let Some(id) = b.user.strip_prefix(STATION) {
+        let no = |m: &str| (StatusCode::FORBIDDEN, m.to_string());
+        let st = s.stations.get(id).ok_or_else(|| no("no such station"))?;
+        let asks = s.apps.get(from).and_then(|x| x.manifest.alone.clone()).and_then(|x| x.asks.get(&a.manifest.id).cloned());
+        let mut rights = asks.ok_or_else(|| no("a station alone cannot ask this app"))?;
+        rights.retain(|r| a.manifest.rights.iter().any(|x| x.id == *r));
+        // Ce qu'il fait à travers l'appli passe par l'antenne de celle-ci, déjà vérifiée par elle.
+        relay::station(s, &mut h, Some(&st), true, &a.manifest);
+        relay::alone(&mut h, &st, &rights);
+        return Ok(h);
+    }
     let u = s.auth.get(&b.user).filter(|u| !u.disabled).ok_or((StatusCode::FORBIDDEN, "no such person".to_string()))?;
     if !appconf::visible_to(&appconf::get(&s.data_dir, &a.manifest.id), u.admin, &u.groups) {
         return Err((StatusCode::FORBIDDEN, "this app is not open to this person".into()));
@@ -69,6 +81,14 @@ fn heads(s: &Shared, a: &Installed, b: &Ask) -> ApiResult<HeaderMap> {
     relay::station(s, &mut h, st.as_ref(), u.admin, &a.manifest);
     relay::person(s, &mut h, &a.manifest, &u);
     Ok(h)
+}
+
+fn name_of(s: &Shared, user: &str) -> String {
+    match user.strip_prefix(STATION) {
+        Some(id) => s.stations.get(id).map(|x| x.name),
+        None => s.auth.get(user).map(|u| u.username),
+    }
+    .unwrap_or_default()
 }
 
 fn send(port: u16, method: Method, b: &Ask, h: HeaderMap) -> Result<(StatusCode, String, Vec<u8>), String> {
@@ -112,9 +132,9 @@ async fn ask(
     if !b.user.is_empty() && b.path.starts_with("/strata/") {
         return Err((StatusCode::FORBIDDEN, "only the Core asks this".into()));
     }
-    let h = heads(&s, &a, &b)?;
+    let h = heads(&s, &a, &b, &from)?;
     if method != Method::GET {
-        tracing::info!("{from} → {id} {method} {} (au nom de {})", b.path, s.auth.get(&b.user).map(|u| u.username).unwrap_or_default());
+        tracing::info!("{from} → {id} {method} {} (au nom de {})", b.path, name_of(&s, &b.user));
     }
     let port = a.manifest.port;
     let (status, kind, body) = blocking(move || send(port, method, &b, h)).await?.map_err(|e| (StatusCode::BAD_GATEWAY, e))?;

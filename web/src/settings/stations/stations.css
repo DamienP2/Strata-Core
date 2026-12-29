@@ -54,3 +54,4 @@
   .pt-b .rt-pcard.first { margin-top: 0; }
   .pt-b .rt-plug-b .rt-row { height: 44px; }
 }
+.st-code { font: 600 var(--fs-lg) var(--mono, monospace); letter-spacing: .08em; }

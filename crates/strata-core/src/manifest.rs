@@ -18,6 +18,11 @@
 //! [relay]             # facultatif
 //! public = ["/output/"]  # chemins servis sans connexion (sorties pour un mélangeur…)
 //!
+//! [alone]             # facultatif : ce qu'un poste déclaré ouvre sans que personne ne se connecte
+//! paths = ["/studio/", "/api/"]      # ses chemins
+//! rights = ["studio.run"]            # les droits du poste dans l'appli
+//! asks = { call = ["call.invite"] }  # ce qu'il fait faire à d'autres plugins à travers elle
+//!
 //! [[storage]]         # facultatif : un espace où elle écrit ; le Core lui donne son dossier
 //! id = "clips"
 //! name = "Clips"
@@ -141,6 +146,9 @@ pub struct AppManifest {
     pub run: Option<Run>,
     #[serde(default)]
     pub relay: Relay,
+    /// Ce qu'un poste déclaré (Core › Postes) ouvre sans que personne ne se connecte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alone: Option<Alone>,
     /// Ses pages publiques peuvent passer par Strata Gate, vers Internet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<GateDecl>,
@@ -633,25 +641,52 @@ pub struct Relay {
 
 impl Relay {
     /// Ce chemin est-il public ?
-    /// Un chemin ambigu (`..`, `.`, `//`, `\`, ou ces signes encodés en %) n'est jamais public :
-    /// l'appli pourrait le ramener à une adresse privée (`/output/../api`).
     pub fn is_public(&self, path: &str) -> bool {
-        let lower = path.to_ascii_lowercase();
-        let ambiguous = path.contains("//")
-            || path.contains('\\')
-            || lower.contains("%2e")
-            || lower.contains("%2f")
-            || lower.contains("%5c")
-            || path.split('/').any(|seg| seg == "." || seg == "..");
-        if ambiguous {
-            return false;
-        }
-        self.public.iter().any(|p| {
-            // Sur une frontière de segment : `/health` couvre `/health` et `/health/…`, pas `/healthX`.
-            let base = p.trim_end_matches('/');
-            path == base || path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')) || (base.is_empty() && path.starts_with('/'))
-        })
+        under(&self.public, path)
     }
+}
+
+/// Ce qu'un poste déclaré ouvre sans que personne ne se connecte (une tablette de studio) : le Core le
+/// relaie au nom du poste, avec ces droits. Un ordinateur inconnu voit un code, à donner à un
+/// administrateur qui l'ajoute dans Postes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Alone {
+    /// Les débuts de chemin ouverts au poste.
+    pub paths: Vec<String>,
+    /// Ses droits dans l'appli (des `[[rights]]` de cette fiche).
+    #[serde(default)]
+    pub rights: Vec<String>,
+    /// Ce que le poste peut faire faire à d'autres plugins à travers celui-ci : par plugin, des droits
+    /// de ce plugin-là.
+    #[serde(default)]
+    pub asks: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Alone {
+    pub fn opens(&self, path: &str) -> bool {
+        under(&self.paths, path)
+    }
+}
+
+/// Ce chemin est-il sous l'un de ces débuts ?
+/// Un chemin ambigu (`..`, `.`, `//`, `\`, ou ces signes encodés en %) ne l'est jamais : l'appli
+/// pourrait le ramener à une adresse privée (`/output/../api`).
+fn under(starts: &[String], path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let ambiguous = path.contains("//")
+        || path.contains('\\')
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || path.split('/').any(|seg| seg == "." || seg == "..");
+    if ambiguous {
+        return false;
+    }
+    starts.iter().any(|p| {
+        // Sur une frontière de segment : `/health` couvre `/health` et `/health/…`, pas `/healthX`.
+        let base = p.trim_end_matches('/');
+        path == base || path.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')) || (base.is_empty() && path.starts_with('/'))
+    })
 }
 
 /// Le logo d'une appli (`logo.svg`) en adresse `data:`, qui voyage avec son nom partout où son
@@ -706,6 +741,14 @@ impl AppManifest {
         }
         if let Some(p) = self.relay.public.iter().find(|p| !p.starts_with('/') || p.len() < 2 || p.contains("..")) {
             return Err(format!("[relay] public paths start with / and are not / alone: {p:?}"));
+        }
+        if let Some(a) = &self.alone {
+            if a.paths.is_empty() || a.paths.iter().any(|p| !p.starts_with('/') || p.len() < 2 || p.contains("..") || p.starts_with("/strata")) {
+                return Err("[alone] paths start with / and are not / alone".into());
+            }
+            if let Some(r) = a.rights.iter().find(|r| !self.rights.iter().any(|x| x.id == **r)) {
+                return Err(format!("[alone] rights are declared in [[rights]]: {r:?}"));
+            }
         }
         if self.settings.as_deref().is_some_and(|p| !valid_path(p)) {
             return Err("settings must be a path (/strata/settings)".into());

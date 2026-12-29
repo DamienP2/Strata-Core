@@ -4,7 +4,8 @@
 // canal. La page ne change jamais le Routage.
 //
 // Rien n'est écrit tout de suite : chaque changement attend l'« Enregistrer » du Core (le réglage
-// `stations`, changes/kinds.ts). Seul un poste déclaré l'est aussitôt (le navigateur reçoit son cookie).
+// `stations`, changes/kinds.ts). Seul un poste ajouté l'est aussitôt : par le code qu'il affiche, ou cet
+// ordinateur (le navigateur reçoit son cookie).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clapperboard, Copy, Ellipsis, Laptop, Pencil, Plus, Trash2, Unlink } from 'lucide-react';
 import { Button, confirmDialog, Field, IconButton, Dropdown, Modal, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
@@ -184,7 +185,6 @@ export function StationsPage() {
     roomMenu,
     studio: (id) => !!state.studios?.includes(id),
   };
-  const known = !!state.here;
   return (
     <>
       <PageHero
@@ -200,17 +200,15 @@ export function StationsPage() {
             <Button className="wide" icon={<Plus size={14} />} onClick={() => void newRoom()}>
               {t('New control room')}
             </Button>
-            {!known && (
-              <Button variant="primary" className="wide" icon={<Plus size={14} />} onClick={() => setDeclaring(true)}>
-                {t('Declare this station')}
-              </Button>
-            )}
+            <Button variant="primary" className="wide" icon={<Plus size={14} />} onClick={() => setDeclaring(true)}>
+              {t('Add a station')}
+            </Button>
           </>
         }
         narrow={
           <>
             <IconButton tip={t('New control room')} size="md" icon={<Clapperboard size={16} />} onClick={() => void newRoom()} />
-            {!known && <IconButton tip={t('Declare this station')} primary size="md" icon={<Plus size={16} />} onClick={() => setDeclaring(true)} />}
+            <IconButton tip={t('Add a station')} primary size="md" icon={<Plus size={16} />} onClick={() => setDeclaring(true)} />
           </>
         }
       />
@@ -222,10 +220,10 @@ export function StationsPage() {
         <Declare
           v={v}
           onClose={() => setDeclaring(false)}
-          onDone={async (name, room, like) => {
+          onDone={async (code, name, room, like) => {
             const saved = state.rooms.includes(room) && doc.rooms.some((r) => r.id === room && r.name === room);
             const from = state.stations.find((x) => x.id === like);
-            const made = await api<{ id: string }>('POST', '/api/stations', { name, room: saved ? room : '', access: from?.access ?? {} });
+            const made = await api<{ id: string }>('POST', '/api/stations', { code, name, room: saved ? room : '', access: from?.access ?? {} });
             if (room && !saved) wait.current = { id: made.id, room };
             setSel(made.id);
             await st.reload();
@@ -236,16 +234,21 @@ export function StationsPage() {
   );
 }
 
-function Declare({ v, onClose, onDone }: { v: V; onClose: () => void; onDone: (name: string, room: string, like: string) => Promise<void> }) {
+function Declare({ v, onClose, onDone }: { v: V; onClose: () => void; onDone: (code: string, name: string, room: string, like: string) => Promise<void> }) {
+  const known = !!v.here;
+  // Un autre ordinateur, par le code qu'il affiche ; ou celui-ci, s'il n'est pas déjà un poste.
+  const [other, setOther] = useState(true);
+  const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [room, setRoom] = useState(v.doc.rooms[0]?.id ?? '');
   const [like, setLike] = useState('');
   const [busy, setBusy] = useState(false);
+  const ready = !!name.trim() && (!other || code.replace(/[^a-z0-9]/gi, '').length === 6);
   const go = async () => {
-    if (!name.trim() || busy) return;
+    if (!ready || busy) return;
     setBusy(true);
     try {
-      await onDone(name.trim(), room, like);
+      await onDone(other ? code : '', name.trim(), room, like);
       onClose();
     } catch (e) {
       toast(friendly(e), 'error');
@@ -254,19 +257,29 @@ function Declare({ v, onClose, onDone }: { v: V; onClose: () => void; onDone: (n
   };
   return (
     <Modal
-      title={t('Declare this station')}
+      title={t('Add a station')}
       size="s"
       onClose={onClose}
       onSubmit={() => void go()}
       footer={
         <>
           <Button onClick={onClose}>{t('Cancel')}</Button>
-          <Button variant="primary" type="submit" disabled={!name.trim() || busy}>
-            {t('Declare')}
+          <Button variant="primary" type="submit" disabled={!ready || busy}>
+            {t('Add')}
           </Button>
         </>
       }
     >
+      {!known && (
+        <Field label={t('Computer')}>
+          <Dropdown value={other ? 'code' : 'here'} onChange={(x) => setOther(x === 'code')} options={[{ value: 'code', label: t('Another one, by its code') }, { value: 'here', label: t('This computer') }]} />
+        </Field>
+      )}
+      {other && (
+        <Field label={t('Code shown on its screen')}>
+          <input value={code} maxLength={9} autoFocus autoComplete="off" spellCheck={false} placeholder="7F2K-9Q" className="st-code" onChange={(e) => setCode(e.target.value.toUpperCase())} />
+        </Field>
+      )}
       <Field label={t('Name')}>
         <input value={name} onChange={(e) => setName(e.target.value)} />
       </Field>

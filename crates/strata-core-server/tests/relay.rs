@@ -50,6 +50,7 @@ async fn fake_app() -> u16 {
     let app = Router::new()
         .route("/echo", any(echo))
         .route("/output/echo", any(echo))
+        .route("/alone/echo", any(echo))
         .route("/output/pgm", get(|| async { ([("content-security-policy", "default-src 'none'")], "program output").into_response() }))
         .route("/strata/home", get(|| async { Json(json!({"public": "/output/pgm"})) }))
         .route("/raw", get(raw));
@@ -109,7 +110,8 @@ async fn env() -> (Env, u16) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), r#"{"name":"Régie A","dnsName":"strata.test","scheme":"http"}"#).unwrap();
     let app_port = fake_app().await;
-    install(&dir, "demo", "Démo", app_port, "\n[relay]\npublic = [\"/output/\"]\n");
+    let alone = "\n[relay]\npublic = [\"/output/\"]\n\n[alone]\npaths = [\"/alone/\"]\nrights = [\"demo.run\"]\nasks = { demo = [\"demo.run\", \"demo.none\"] }\n\n[[rights]]\nid = \"demo.run\"\nname = \"Lancer\"\ndefault = false\n\n[[rights]]\nid = \"demo.none\"\nname = \"Régler\"\ndefault = false\n";
+    install(&dir, "demo", "Démo", app_port, alone);
     let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
     install(&dir, "off", "Éteinte", free, "");
     install(&dir, "sleepy", "Inactive", free + 1, "");
@@ -170,6 +172,40 @@ async fn only_a_station_goes_on_air() {
     assert!(ids(&body).contains(&"demo".into()) && ids(&body) == ids(&other));
 }
 
+/// Un poste déclaré ouvre seul les pages que l'appli lui ouvre ; un ordinateur inconnu voit un code.
+#[tokio::test]
+async fn a_station_opens_a_page_alone() {
+    let (e, _) = env().await;
+    let demo = "demo.strata.test";
+    let doc =
+        json!({"rooms": [], "stations": [{"id": "1", "name": "Tablette", "hash": HASH, "room": "", "access": {"demo": {"air": ["o:x"]}}, "createdAt": 1}]});
+    std::fs::write(e.dir.join("stations.json"), doc.to_string()).unwrap();
+    let (e, cookie) = again(e).await;
+    let html = ("accept", "text/html");
+    let here = ("cookie", "strata_station=secret");
+    let (st, _, body) = e.get(demo, "/alone/echo", &[here]).await;
+    let h = serde_json::from_str::<Value>(&body).unwrap()["headers"].clone();
+    assert_eq!((st, &h["x-strata-user-id"], &h["x-strata-user-name"]), (StatusCode::OK, &json!("station:1"), &json!("Tablette")));
+    assert_eq!((&h["x-strata-admin"], &h["x-strata-rights"]), (&json!("0"), &json!("demo.run")));
+    assert_eq!((&h["x-strata-station"], &h["x-strata-station-outputs"]), (&json!("1"), &json!("x")));
+    assert!(h.get("cookie").is_none_or(|c| !c.as_str().unwrap().contains("strata_station")), "{h}");
+    // Le reste de l'appli demande une personne ; une personne connectée reste elle-même.
+    assert_eq!(e.get(demo, "/raw", &[here]).await.0, StatusCode::UNAUTHORIZED);
+    let both = format!("{cookie}; strata_station=secret");
+    let (_, _, body) = e.get(demo, "/alone/echo", &[("cookie", &both)]).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["headers"]["x-strata-user"], json!("ann"));
+    // Un inconnu : un code, le même tant qu'il attend ; rien pour ce qui n'est pas une page.
+    let (st, h, body) = e.get(demo, "/alone/echo", &[html]).await;
+    let code = |b: &str| b.split("<b>").nth(1).unwrap().split("</b>").next().unwrap().to_string();
+    assert_eq!((st, code(&body).len()), (StatusCode::FORBIDDEN, 7));
+    let set = h["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let (_, h, again) = e.get(demo, "/alone/echo", &[html, ("cookie", &set)]).await;
+    assert!(code(&again) == code(&body) && h.get("set-cookie").is_none());
+    assert_eq!(e.get(demo, "/alone/echo", &[]).await.0, StatusCode::UNAUTHORIZED);
+    // Ailleurs dans l'appli, la connexion, comme avant.
+    assert!(e.get(demo, "/raw", &[html]).await.0.is_redirection());
+}
+
 /// Un plugin en commande un autre au nom d'une personne : ses droits, son poste ; rien sans elle.
 #[tokio::test]
 async fn a_plugin_asks_another_for_a_person() {
@@ -200,6 +236,12 @@ async fn a_plugin_asks_another_for_a_person() {
     // Un poste inconnu ne passe rien à l'antenne.
     let (_, v) = ask("demo", "demo", json!({"path": "/echo", "user": ann, "station": "zz"})).await;
     assert_eq!((&v["headers"]["x-strata-station"], &v["headers"]["x-strata-station-outputs"]), (&json!("open"), &json!("")));
+    // Un poste seul : ce que la fiche de l'appli qui demande prévoit.
+    let alone = json!({"method": "POST", "path": "/echo", "body": {}, "user": "station:1"});
+    let (st, v) = ask("demo", "demo", alone.clone()).await;
+    assert_eq!((st, &v["headers"]["x-strata-user"], &v["headers"]["x-strata-rights"]), (StatusCode::OK, &json!("Poste%201"), &json!("demo.run,demo.none")));
+    assert_eq!(ask("off", "demo", alone).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(ask("demo", "demo", json!({"path": "/echo", "user": "station:9"})).await.0, StatusCode::FORBIDDEN);
     // Sans personne : lire seulement.
     let (st, v) = ask("demo", "demo", json!({"path": "/echo"})).await;
     assert_eq!((st, &v["headers"]["x-strata-user-id"]), (StatusCode::OK, &json!("strata-core")));

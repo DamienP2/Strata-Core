@@ -17,6 +17,9 @@ use crate::{apps::Installed, auth::User, sso::enc, state::AppState};
 const KEEP: Duration = Duration::from_secs(30);
 const WAIT: Duration = Duration::from_millis(1500);
 
+/// Le début de l'id d'un poste seul (`X-Strata-User-Id`), jamais celui d'une personne.
+pub const STATION: &str = "station:";
+
 /// La personne, telle que les applis la voient (les en-têtes `X-Strata-*`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -35,6 +38,11 @@ impl Who {
     /// d'activation), en administrateur.
     pub fn core() -> Who {
         Who { id: "strata-core".into(), username: "strata-core".into(), name: "Strata Core".into(), admin: true, ..Who::default() }
+    }
+
+    /// Un poste déclaré, sans personne connectée.
+    pub fn station(st: &crate::stations::Station) -> Who {
+        Who { id: format!("{STATION}{}", st.id), username: st.name.clone(), name: st.name.clone(), lang: "fr".into(), ..Who::default() }
     }
 
     pub fn of(s: &AppState, u: &User) -> Who {
