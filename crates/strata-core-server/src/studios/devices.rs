@@ -41,6 +41,8 @@ pub struct Recorder {
     pub password: String,
     /// Ce qu'il reçoit : `pgm`, `clean`, ou une caméra ; `iso` : le mélangeur et toutes ses entrées.
     pub records: String,
+    /// La sortie AUX de l'ATEM qui l'alimente (0 : son câble ne change pas) : une émission choisit alors ce qu'il reçoit.
+    pub aux: u8,
 }
 
 /// Où vont les fichiers (un serveur de Réglages › Fichiers), et ce que les nouvelles émissions enregistrent.
@@ -196,6 +198,8 @@ pub fn mixer(m: Mixer, cams: &[String]) -> Result<Mixer, String> {
             || w.strip_prefix("call:").is_some_and(|n| n.parse::<u8>().is_ok_and(|n| n > 0))
             // Une autre source du studio, par l'identifiant de son entrée chez le plugin.
             || w.strip_prefix("in:").is_some_and(valid_id)
+            // Un HyperDeck qui lit les vidéos.
+            || w.strip_prefix("deck:").is_some_and(valid_id)
     };
     let mut seen = std::collections::HashSet::new();
     let mut inputs: Vec<Plug> = Vec::new();
@@ -237,6 +241,7 @@ pub fn recorders(l: Vec<Recorder>, cams: &[String], mixer: &Mixer) -> Result<Vec
             user: with(&r.user),
             password: if own { String::new() } else { r.password.chars().filter(|c| !c.is_control()).take(128).collect() },
             records: if ok { r.records } else { "pgm".into() },
+            aux: if own || mixer.kind != "atem" { 0 } else { r.aux.min(24) },
             id: r.id,
             kind: r.kind,
         });

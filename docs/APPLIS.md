@@ -1563,10 +1563,10 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
      "screen": "web" | "output",
      (depuis le Core 0.5.227 :)
      "mixer": {"kind": "" | "vmix" | "atem", "address": "…", "inputs": [{"n": 1, "key": "<GUID vMix>",
-               "what": "<caméra>" | "in:<entrée>" | "studio" | "mics" | "call:1"}]},
+               "what": "<caméra>" | "in:<entrée>" | "deck:<enregistreur>" | "studio" | "mics" | "call:1"}]},
      "store": {"server": "<serveur de fichiers>", "dir": "…", "records": ["pgm", "mp3", "clean", "cams", "mics", "vertical"]},
      "recorders": [{"id": "r-…", "kind": "hyperdeck" | "mixer", "name": "…", "address": "…", "user": "", "password": "",
-                    "records": "pgm" | "clean" | "<caméra>" | "iso"}],
+                    "records": "pgm" | "clean" | "<caméra>" | "iso", "aux": 0}],   (aux, Core 0.5.234 : la sortie AUX de l'ATEM qui l'alimente)
      "lights": {"kind": "" | "ma3" | "node" | "cuecore", "address": "…", "port": 0, "off": "",
                 "scenes": [{"id": "…", "name": "Débat", "sequence": 5, "cue": "1", "fade": 2000,
                             "looks": [{"fixture": "f-…", "level": 75, "white": 4300, "color": ""}]}],

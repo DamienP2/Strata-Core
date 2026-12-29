@@ -34,6 +34,7 @@ function carried(s: StudioDoc, others: { id: string; name: string }[]) {
     { value: '', label: t('Free') },
     ...s.cameras.map((c) => ({ value: c.id, label: c.name })),
     ...others.map((o) => ({ value: `in:${o.id}`, label: o.name })),
+    ...s.recorders.filter((r) => r.kind === 'hyperdeck').map((r) => ({ value: `deck:${r.id}`, label: r.name, sub: t('Playing a video') })),
     { value: 'studio', label: 'Studio', sub: t('Jingles, hold picture') },
     { value: 'mics', label: t('Microphones') },
     ...[1, 2, 3, 4].map((n) => ({ value: `call:${n}`, label: `Call ${n}` })),
@@ -132,7 +133,7 @@ export function RecordersCard({ s, edit, live, app }: Omit<Props, 'g'> & { app: 
   noteNames(servers.map((x) => [x.id, x.name] as const));
   const add = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const put = (kind: Recorder['kind'], name: string) => edit((x) => void x.recorders.push({ id: newId('r'), kind, name, address: '', user: '', password: '', records: 'pgm' }));
+    const put = (kind: Recorder['kind'], name: string) => edit((x) => void x.recorders.push({ id: newId('r'), kind, name, address: '', user: '', password: '', records: 'pgm', aux: 0 }));
     openContextMenu({ clientX: r.left, clientY: r.bottom + 4 }, [
       { label: 'HyperDeck', icon: <HardDrive size={14} />, onClick: () => put('hyperdeck', `HyperDeck ${s.recorders.filter((x) => x.kind === 'hyperdeck').length + 1}`) },
       ...(s.mixer.kind && !s.recorders.some((x) => x.kind === 'mixer') ? [{ label: s.mixer.kind === 'atem' ? 'ATEM' : 'vMix', icon: <SlidersHorizontal size={14} />, onClick: () => put('mixer', s.mixer.kind === 'atem' ? 'ATEM' : 'vMix') }] : []),
@@ -215,6 +216,11 @@ function Rec({ r, s, edit, live }: { r: Recorder } & Omit<Props, 'g'>) {
         <Field label={t('Recorded')}>
           <Dropdown value={r.records} options={what} onChange={(v) => set((x) => void (x.records = v))} />
         </Field>
+        {r.kind === 'hyperdeck' && s.mixer.kind === 'atem' && (
+          <Field label={t('Source')} hint={r.aux ? t('A show can choose what it records') : undefined}>
+            <Dropdown value={String(r.aux || 0)} options={[{ value: '0', label: t('A fixed cable') }, ...Array.from({ length: 24 }, (_, i) => ({ value: String(i + 1), label: `AUX ${i + 1}` }))]} onChange={(v) => set((x) => void (x.aux = Number(v)))} />
+          </Field>
+        )}
       </div>
       {(now?.auth || r.user || r.password) && (
         <div className="sd-two">

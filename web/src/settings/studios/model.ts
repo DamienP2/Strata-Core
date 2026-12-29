@@ -45,6 +45,8 @@ export interface Recorder {
   password: string;
   /** `pgm`, `clean`, une caméra ; `iso` : toutes les entrées du mélangeur. */
   records: string;
+  /** La sortie AUX de l'ATEM qui l'alimente (0 : son câble ne change pas). */
+  aux: number;
 }
 export type What = 'pgm' | 'mp3' | 'clean' | 'cams' | 'mics' | 'vertical';
 export interface Store {
