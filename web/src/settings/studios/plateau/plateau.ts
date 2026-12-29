@@ -656,6 +656,8 @@ export class Plateau {
     }
     if (this.loading === d.url) return;
     this.loading = d.url;
+    // Le décor d'usage ne se montre pas en attendant le vrai.
+    own(true);
     // Ses images par une balise : la page n'a pas à ouvrir ses connexions aux « blob: ».
     const l = new GLTFLoader().register((p) => {
       p.textureLoader = new T.TextureLoader(p.options.manager);
@@ -683,7 +685,9 @@ export class Plateau {
         this.load(this.model.decor);
       },
       () => {
-        if (this.loading === d.url) this.onDecor?.(null);
+        if (this.done || this.loading !== d.url) return;
+        own(false);
+        this.onDecor?.(null);
       },
     );
   }
