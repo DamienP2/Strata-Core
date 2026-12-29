@@ -612,6 +612,9 @@ pub struct Channel {
     /// sauf à l'entrée qui l'a déjà prise (`channel_offered`).
     #[serde(skip_serializing)]
     pub active: Option<bool>,
+    /// Ce canal n'a que du son (un retour d'oreillette), dans un plugin qui a des images.
+    #[serde(skip_serializing)]
+    pub audio: bool,
     /// Ce qui va ensemble : en face des entrées du même groupe (`inputs::Input`).
     #[serde(skip_serializing)]
     pub group: String,
@@ -690,6 +693,11 @@ pub fn channel_offered(key: &str, flows: &[ChannelFlow], taken: &[(String, Strin
     !flows.iter().any(|c| c.idle && c.plugin == plugin && c.channel == channel) || taken.iter().any(|(_, _, src)| src == key)
 }
 
+/// Ce canal n'a que du son, d'après ce que le plugin a dit.
+pub fn only_sound(flows: &[ChannelFlow], plugin: &str, channel: &str) -> bool {
+    flows.iter().any(|c| c.audio && c.plugin == plugin && c.channel == channel)
+}
+
 fn note_flows(app: &str, channels: &[Channel], audio: bool) {
     let l = channels
         .iter()
@@ -700,7 +708,7 @@ fn note_flows(app: &str, channels: &[Channel], audio: bool) {
                 name: c.name.clone(),
                 flow: c.flow.clone()?,
                 idle: c.active == Some(false),
-                audio,
+                audio: audio || c.audio,
             })
         })
         .collect();

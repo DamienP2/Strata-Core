@@ -403,7 +403,7 @@ pub fn build(w: &World) -> Value {
             outputs.extend(ch.iter().map(|(id, name, many)| {
                 json!({
                     "port": format!("o:{}/ch:{id}", p.id), "kind": "channel", "id": id, "name": name, "many": many,
-                    "kinds": p.kinds, "audio": p.audio, "feed": mirror_of(&w.dests, &w.flows, &p.id, id), "group": p.groups.get(id).map_or("", String::as_str), "block": p.in_block.get(id).map_or("", String::as_str),
+                    "kinds": p.kinds, "audio": p.audio || crate::dests::only_sound(&w.flows, &p.id, id), "feed": mirror_of(&w.dests, &w.flows, &p.id, id), "group": p.groups.get(id).map_or("", String::as_str), "block": p.in_block.get(id).map_or("", String::as_str),
                 })
             }));
         }
@@ -827,9 +827,10 @@ fn link(s: &Shared, who: &Who, b: &LinkBody) -> Result<Done, (StatusCode, String
             // Donnée au canal d'un plugin (avec ses autres sorties) ; une destination qu'il
             // n'alimente pas lui-même (ou un canal à une seule sortie) reçoit le flux du canal.
             // Un plugin qui n'a que du son n'a pas d'image à renvoyer ailleurs.
-            let sound = s.apps.get(p).and_then(|a| a.manifest.outputs).is_some_and(|o| o.audio);
-            let mirror = mirror_of(&all, &crate::dests::flows_known(), p, ch).filter(|_| !sound);
-            let direct = s.apps.get(p).is_some_and(|a| crate::dests::fits(&a.manifest, d));
+            let said = crate::dests::flows_known();
+            let sound = crate::dests::only_sound(&said, p, ch) || s.apps.get(p).and_then(|a| a.manifest.outputs).is_some_and(|o| o.audio);
+            let mirror = mirror_of(&all, &said, p, ch).filter(|_| !sound);
+            let direct = (!sound || d.audio_only) && s.apps.get(p).is_some_and(|a| crate::dests::fits(&a.manifest, d));
             let given = if direct {
                 let mut outs: Vec<String> = all.iter().filter(|d| d.plugin == p && d.channel == ch).map(|d| d.id.clone()).collect();
                 outs.push(id.to_string());

@@ -1679,7 +1679,8 @@ par le Core quand cette sortie est déjà réservée à l'appli sans canal (les 
 les canaux : rien ne change à l'antenne) ; `flow` (facultatif, Core ≥ 0.5.175) : le nom du flux MXL
 que le canal écrit (son image ; son son à côté, `<flow>/audio` ; avec `audio = true`, ce son seul,
 Core ≥ 0.5.208), qui fait du canal une source même
-sans sortie. Le flux peut ne pas exister encore, ou ne plus être écrit (un player au noir) : la
+sans sortie ; `audio: true` (Core ≥ 0.5.234) : ce canal n'a que du son (un retour d'oreillette), écrit dans
+`<flow>/audio`. Le flux peut ne pas exister encore, ou ne plus être écrit (un player au noir) : la
 source reste listée, `state` à `standby`, et reprend seule ; `active` (facultatif, Core ≥ 0.5.199) :
 `false`, rien ne s'y passe (un canal d'appel sans invité) : sa source n'est plus proposée, sauf si
 une entrée l'a déjà prise ; le canal, lui, reste dans le Routage ; `group`
