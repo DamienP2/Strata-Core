@@ -251,6 +251,12 @@ fn fetch(a: &Installed, path: &str, who: &Who) -> Option<Vec<Input>> {
     Some(l)
 }
 
+/// Les entrées d'un plugin, demandées maintenant ; `None` : il n'en déclare pas, ou ne répond pas.
+pub fn read(s: &AppState, a: &Installed) -> Option<Vec<Input>> {
+    let path = path_of(a).ok().filter(|_| running(s, a))?;
+    fetch(a, &path, &Who::core())
+}
+
 type Last = Option<(std::time::Instant, std::path::PathBuf, Vec<(String, Input)>)>;
 /// La dernière lecture de `taken`, oubliée quand une entrée change (`set`).
 static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);

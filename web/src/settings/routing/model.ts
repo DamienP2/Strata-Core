@@ -43,6 +43,8 @@ export interface PluginIn {
   add?: boolean;
   /** Ce qui va ensemble (un canal) : ses entrées et ses sorties face à face. */
   group?: string;
+  /** Dans un studio : ce que porte l'entrée (« Tout relier » n'y met que cela). */
+  role?: string;
 }
 
 /** Un canal : les types de destinations que le plugin alimente (vide : tous), `audio` (du son
@@ -65,6 +67,8 @@ export interface PluginNode {
   outputs: PluginOut[];
   /** Autant d'entrées qu'on relie de sources (un port « + » en plus). */
   multiple?: boolean;
+  /** Un titre au-dessus de chaque groupe : celui de ses entrées, celui de ses sorties. */
+  titles?: Record<string, [string, string]>;
 }
 
 export interface DestNode {
@@ -350,13 +354,34 @@ export function unlinkedSources(ix: Ix, scope: Scope): SourceNode[] {
   return scope.sources.filter((s) => !has.has(s.id) && s.enabled !== false && ins.some((i) => fits(ix, i.port, s.id, scope.routes)));
 }
 
+/** Une entrée réservée à un usage : une source de ce type seulement. */
+function suits(ix: Ix, i: PluginIn, from: string): boolean {
+  const s = ix.get(from);
+  const sound = s?.kind === 'audio' || !!s?.audio || !!s?.audioOnly;
+  const graphics = s?.plugin === 'graphics';
+  switch (i.role) {
+    case undefined:
+      return true;
+    case 'audio':
+      return sound;
+    case 'graphics':
+      return graphics;
+    case 'camera':
+      return !sound && !s?.plugin;
+    case 'other':
+      return !sound && !graphics;
+    default:
+      return false;
+  }
+}
+
 /** Relier ces sources à un plugin, dans l'ordre : chacune sur une entrée libre qui la prend, ou sur
  * le « + » d'un plugin à entrées multiples. Rien n'est remplacé ; sans place, une source n'y est pas. */
 export function linkPlan(ix: Ix, routes: Routes, plugin: PluginNode, from: string[]): LinkBody[] {
   const now = { ...routes };
   const out: LinkBody[] = [];
   for (const f of from) {
-    const i = plugin.inputs.find((p) => (p.add || (!now[p.port] && !p.busy)) && fits(ix, p.port, f, now));
+    const i = plugin.inputs.find((p) => (p.add || (!now[p.port] && !p.busy)) && suits(ix, p, f) && fits(ix, p.port, f, now));
     if (!i) continue;
     out.push({ to: i.port, from: f });
     if (!i.add) now[i.port] = f;
@@ -475,14 +500,17 @@ function placed<T>(list: { node: T; want: number }[]): Placed<T>[] {
  */
 /** La ligne de chaque port d'un plugin : les ports d'un même groupe face à face, un groupe après
  * l'autre ; puis la lecture seule. `starts` : la première ligne de chaque groupe. */
-export function portRows(p: PluginNode): { rows: Map<string, number>; starts: number[]; read: number } {
+export function portRows(p: PluginNode): { rows: Map<string, number>; starts: number[]; read: number; heads: { row: number; ins: string; outs: string }[] } {
+  const heads: { row: number; ins: string; outs: string }[] = [];
   const rows = new Map<string, number>();
   const starts: number[] = [];
   const groups = [...new Set([...p.inputs, ...p.outputs].map((x) => x.group ?? ''))];
   let line = 0;
   let ins = 0;
   for (const g of groups) {
-    starts.push(line);
+    const title = p.titles?.[g];
+    if (title) heads.push({ row: line++, ins: title[0], outs: title[1] });
+    else starts.push(line);
     const a = p.inputs.filter((x) => (x.group ?? '') === g);
     const b = p.outputs.filter((x) => (x.group ?? '') === g);
     a.forEach((x, i) => rows.set(x.port, line + i));
@@ -490,7 +518,7 @@ export function portRows(p: PluginNode): { rows: Map<string, number>; starts: nu
     if (a.length) ins = line + a.length;
     line += Math.max(a.length, b.length);
   }
-  return { rows, starts, read: groups.length > 1 ? line : ins };
+  return { rows, starts, read: groups.length > 1 ? line : ins, heads };
 }
 
 export function blocksOf(x: {

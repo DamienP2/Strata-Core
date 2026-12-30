@@ -9,6 +9,10 @@
 //! POST /api/studios/decor?name=…  un fichier GLB → {"file", "name", "size"} ; GET /api/studios/decor/{file}
 //! POST /api/studios/screen {"studio": "<id>"} : l'écran de contrôle change d'adresse
 //! GET  /api/studios/live   → {"studios": {"<id>": {"cameras": {…}, "controls": {…}, "screen": {…}, "page": {…}}}}
+//! GET  /api/studios/levels?studio=<id> → {"inputs": {"<entrée>": [dBFS par voie]}}
+//! GET  /api/studios/calls  → {"channels": [{"n", "guest"}], "waiting": [guest]} | null (sans Strata Call) ; guest : {"id", "name"}
+//! POST /api/studios/calls  {"guest": "<id>", "ch": 2} : l'invité prend ce canal (0 : il attend)
+//! GET  /api/studios/calls/{guest}/snap : son image (JPEG)
 //! ```
 //!
 //! Chez le plugin (`path` de `[studios]`) : `POST` la liste à chaque changement, `GET` ce qui est
@@ -42,10 +46,12 @@ use crate::{
     api::{bad, blocking, internal, require, ApiResult},
     apps::Installed,
     auth::{CurrentUser, MaybeUser},
+    sources::Source,
     state::{AppState, Shared},
 };
 
 mod devices;
+mod live;
 mod set;
 use devices::{Lights, Mixer, Power, Recorder, Store, MASK};
 
@@ -86,6 +92,30 @@ pub struct Control {
     pub address: String,
 }
 
+/// Une entrée prévue, en plus des caméras : toujours là chez le plugin, reliée ou non.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Line {
+    /// L'identifiant de son entrée chez le plugin.
+    pub id: String,
+    /// `audio` (du son seul), `call` (un invité à distance), `graphics` (l'habillage) ou `other`.
+    pub kind: String,
+    pub name: String,
+    /// Du son : les voies dont le studio se sert (0 : toutes).
+    pub first: u8,
+    pub last: u8,
+}
+
+const KINDS: [&str; 4] = ["audio", "call", "graphics", "other"];
+
+/// Le micro d'une place : une entrée du studio, et sa voie (0 : toutes) ; `input` vide : aucun.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Mic {
+    pub input: String,
+    pub channel: u8,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct Studio {
@@ -93,6 +123,10 @@ pub struct Studio {
     pub number: u32,
     pub name: String,
     pub cameras: Vec<Camera>,
+    /// Ses autres entrées ; `null` : pas encore reprises du plugin ([`adopt`]), qui garde alors les siennes.
+    pub lines: Option<Vec<Line>>,
+    /// Le micro de chaque place, dans l'ordre des places.
+    pub mics: Vec<Mic>,
     pub controls: Vec<Control>,
     /// L'écran de contrôle : `web` (une adresse à ouvrir) ou `output` (une sortie du serveur).
     pub screen: String,
@@ -221,6 +255,28 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
                 Camera { id: c.id, kind: "fixed".into(), name, x, z, h, ..Camera::default() }
             });
         }
+        let mut lines = s.lines;
+        for l in lines.iter_mut().flatten() {
+            if !valid_id(&l.id) || !cams.insert(l.id.clone()) || !KINDS.contains(&l.kind.as_str()) {
+                return Err(format!("{n}: an input has its own id and its kind"));
+            }
+            l.name = name(&l.name)?;
+            if l.kind != "audio" || l.first == 0 || l.last < l.first || l.last > 64 {
+                (l.first, l.last) = (0, 0);
+            }
+        }
+        if lines.as_ref().is_some_and(|l| l.len() > 64) {
+            return Err(format!("{n}: 64 inputs at most"));
+        }
+        let mut mics = s.mics;
+        mics.truncate(16);
+        for m in &mut mics {
+            let there = cameras.iter().any(|c| c.id == m.input) || lines.iter().flatten().any(|l| l.id == m.input);
+            if !there {
+                *m = Mic::default();
+            }
+            m.channel = m.channel.min(64);
+        }
         let mut own = std::collections::HashSet::new();
         let mut controls = Vec::new();
         for c in s.controls {
@@ -256,6 +312,8 @@ fn clean(list: Vec<Studio>) -> Result<Vec<Studio>, String> {
             screen: screen.into(),
             name: n,
             cameras,
+            lines,
+            mics,
             controls,
             mixer,
             lights,
@@ -323,9 +381,70 @@ fn ask(a: &Installed, path: &str, body: Option<Value>) -> Option<Value> {
     Some(serde_json::from_slice(&b).unwrap_or(Value::Null))
 }
 
+/// Ce qu'est une entrée que le plugin avait déjà, d'après sa source.
+fn kind_of(key: &str, sources: &[Source]) -> &'static str {
+    let from = crate::sources::output_of_key(key).map_or("", |x| x.0);
+    match (from, sources.iter().find(|x| x.key == key)) {
+        ("call", _) => "call",
+        ("graphics", _) => "graphics",
+        (_, Some(x)) if x.video.is_none() && !x.audio.is_empty() => "audio",
+        _ => "other",
+    }
+}
+
+/// Les entrées que le plugin avait avant qu'on en règle le nombre (Core 0.5.237) deviennent celles de
+/// chaque studio, sous le même identifiant : leurs liens et les émissions restent.
+fn adopt_lines(s: &AppState) {
+    static TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let mut l = s.studios.all();
+    if l.iter().all(|x| x.lines.is_some()) {
+        return;
+    }
+    // Un plugin à entrées multiples est d'avant : il garde les siennes.
+    let Some((a, _)) = app_of(s).filter(|(a, _)| a.active && !crate::inputs::multiple(a)) else { return };
+    let Some(own) = crate::inputs::read(s, &a) else { return };
+    // Une source pas encore vue : on ne sait pas ce qu'elle est. Au plus une minute.
+    let sources = crate::sources::recent(s);
+    let known = |i: &crate::inputs::Input| i.source.is_empty() || sources.iter().any(|x| x.key == i.source);
+    if !own.iter().all(known) && TRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {
+        return;
+    }
+    let cams: std::collections::HashSet<String> = l.iter().flat_map(|x| x.cameras.iter().map(|c| c.id.clone())).collect();
+    let first = l.first().map(|x| x.id.clone()).unwrap_or_default();
+    for st in l.iter_mut().filter(|x| x.lines.is_none()) {
+        let back = |id: &str| ["mpgm", "mclean"].iter().any(|k| id.strip_suffix(k).is_some_and(|x| x.is_empty() || x.ends_with('-')));
+        let mine = own.iter().filter(|i| i.block == st.id || (i.block.is_empty() && st.id == first));
+        let mine = mine.filter(|i| valid_id(&i.id) && !cams.contains(&i.id) && !back(&i.id) && !i.source.is_empty());
+        let line = |i: &crate::inputs::Input| {
+            // Une entrée ajoutée depuis le Routage n'a pas de nom à elle : celui de sa source.
+            let own = Some(i.name.trim()).filter(|n| !n.is_empty() && *n != "Source");
+            let of = sources.iter().find(|x| x.key == i.source).map(|x| x.name.trim());
+            let name = own.or(of).filter(|n| !n.is_empty()).unwrap_or("Source");
+            let kind = kind_of(&i.source, &sources);
+            // « Call · Call 1 » : le nom du plugin est déjà dit.
+            let name = if kind == "call" { name.rsplit(" · ").next().unwrap_or(name) } else { name };
+            Line { id: i.id.clone(), kind: kind.into(), name: name.chars().take(60).collect(), ..Line::default() }
+        };
+        st.lines = Some(mine.map(line).collect());
+    }
+    match clean(l).and_then(|l| s.studios.save(l)) {
+        Ok(()) => {
+            tracing::info!("studios : les entrées de {} sont maintenant réglées ici", a.manifest.name);
+            s.revs.bump("studios");
+        }
+        Err(e) => tracing::warn!("studios : {e}"),
+    }
+}
+
+/// Reprend ce que le plugin avait avant que le Core le règle.
+pub fn adopt(s: &AppState) {
+    adopt_cameras(s);
+    adopt_lines(s);
+}
+
 /// Au premier démarrage, le studio de départ prend pour caméras les images que le plugin reçoit déjà
 /// (pas celles d'un autre plugin : un invité à distance n'est pas une caméra).
-pub fn adopt(s: &AppState) {
+fn adopt_cameras(s: &AppState) {
     if !s.studios.fresh() {
         return;
     }
@@ -355,6 +474,9 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/studios", get(list).put(put))
         .route("/api/studios/live", get(live))
+        .route("/api/studios/levels", get(live::levels))
+        .route("/api/studios/calls", get(live::calls).post(live::place))
+        .route("/api/studios/calls/{guest}/snap", get(live::snap))
         .route("/api/studios/lights", post(lights))
         .route("/api/studios/screen", post(renew))
         .route("/api/studios/decor", post(add_decor).layer(DefaultBodyLimit::disable()))
@@ -511,7 +633,12 @@ struct Put {
 async fn put(State(s): State<Shared>, CurrentUser(me): CurrentUser, Json(b): Json<Put>) -> ApiResult<Json<Value>> {
     require(me.admin)?;
     let was = s.studios.all();
-    let next = clean(unhide(b.studios, &was)).map_err(bad)?;
+    let mut next = unhide(b.studios, &was);
+    // Une page d'avant ces entrées ne les efface pas.
+    for x in next.iter_mut().filter(|x| x.lines.is_none()) {
+        x.lines = was.iter().find(|y| y.id == x.id).and_then(|y| y.lines.clone());
+    }
+    let next = clean(next).map_err(bad)?;
     s.studios.save(next.clone()).map_err(bad)?;
     tracing::info!("studios enregistrés par {}", me.username);
     s.stations.set_studios(rooms(&s));
@@ -649,6 +776,28 @@ mod tests {
         // Une liste d'avant ces réglages.
         let old: Studio = serde_json::from_value(json!({ "id": "a", "number": 1, "name": "A" })).unwrap();
         assert!(old.power.auto && old.power.off.lights == "off" && old.store.records == devices::RECORDS[..5]);
+    }
+
+    #[test]
+    fn a_studio_has_the_inputs_it_is_given() {
+        let line = |id: &str, kind: &str| Line { id: id.into(), kind: kind.into(), name: format!(" {id} "), first: 3, last: 4 };
+        let mic = |i: &str| Mic { input: i.into(), channel: 2 };
+        let mut a = studio("a", 1, "Plateau");
+        assert_eq!(clean(vec![a.clone()]).unwrap()[0].lines, None);
+        a.cameras = vec![Camera { id: "c".into(), name: "Large".into(), ..Camera::default() }];
+        a.lines = Some(vec![line("m", "audio"), line("g", "graphics")]);
+        a.mics = vec![mic("m"), mic("gone"), mic("c")];
+        let x = &clean(vec![a.clone()]).unwrap()[0];
+        let l = x.lines.as_ref().unwrap();
+        // Seul du son a des voies à choisir.
+        assert_eq!(l.iter().map(|l| (l.name.as_str(), l.first, l.last)).collect::<Vec<_>>(), [("m", 3, 4), ("g", 0, 0)]);
+        assert_eq!(x.mics, [mic("m"), Mic::default(), mic("c")]);
+        for (id, kind) in [("c", "audio"), ("n", "tape"), ("a b", "call")] {
+            let mut b = a.clone();
+            b.lines = Some(vec![line(id, kind)]);
+            assert!(clean(vec![b]).is_err(), "{id} {kind}");
+        }
+        assert_eq!(["plugin/call/1", "plugin/graphics/main", "ndi/gone"].map(|k| kind_of(k, &[])), ["call", "graphics", "other"]);
     }
 
     #[test]

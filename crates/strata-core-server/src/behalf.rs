@@ -111,6 +111,21 @@ fn send(port: u16, method: Method, b: &Ask, h: HeaderMap) -> Result<(StatusCode,
     Ok((status, kind, body))
 }
 
+/// Une demande du Core à une appli, faite par cette personne depuis les réglages, avec ses droits.
+pub fn by(s: &Shared, u: &crate::auth::User, app: &str, method: Method, path: &str, body: Option<Value>) -> Result<Vec<u8>, String> {
+    let a = s.apps.get(app).filter(|a| a.active && a.compatible).ok_or("no such app")?;
+    let mut h = HeaderMap::new();
+    relay::station(s, &mut h, None, u.admin, &a.manifest);
+    relay::person(s, &mut h, &a.manifest, u);
+    let b = Ask { path: path.into(), body, ..Ask::default() };
+    let (st, _, out) = send(a.manifest.port, method, &b, h)?;
+    if st.is_success() {
+        Ok(out)
+    } else {
+        Err(String::from_utf8_lossy(&out).chars().take(300).collect())
+    }
+}
+
 async fn ask(
     State(s): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,

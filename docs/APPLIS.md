@@ -1574,6 +1574,9 @@ GET /api/studios                     (administrateur, ou l'appli elle-même : X-
                 "fixtures": [{"id": "f-…", "name": "Face Claire", "model": "…", "universe": 1, "address": 1,
                               "channels": ["dim", "cct", "gm", "0"], "white": [2800, 10000],
                               "shape": "" | "panel" | "spot" | "tube", "x": 1.9, "y": 2.75, "z": 1.4, "aim": "2"}]},
+     (depuis le Core 0.5.237 :)
+     "lines": [{"id": "l-…", "kind": "audio" | "call" | "graphics" | "other", "name": "Table", "first": 1, "last": 8}],
+     "mics": [{"input": "<entrée ou caméra>", "channel": 1}],
      "power": {"on":  {"lights": "" | "show" | "<ambiance>", "cameras": "" | "on", "mixer": "<preset ou macro>",
                        "mics": "" | "open", "recorders": "" | "check", "screen": "" | "on"},
                "off": {"lights": "" | "off" | "<ambiance>", "cameras": "" | "standby" | "home", "mixer": "…",
@@ -1602,6 +1605,16 @@ POST <port><path>/screen   {"studio": "<id>"}   → l'écran de contrôle change
 `url` : un chemin chez l'appli, que le Core complète : la régie (`desk`), le contrôle (`page`) et l'écran de retour
 (`screen`) du studio, ouverts sans connexion aux postes déclarés (`[alone]`). `in:<entrée>` : une autre source reliée au studio, par
 l'`id` de son entrée (Core ≥ 0.5.233 ; `pc`, l'ordinateur d'avant, est toujours accepté).
+
+**Les entrées** (Core ≥ 0.5.237). `lines` : ce qui est prévu en plus des caméras. `first` et `last` : les voies dont
+le studio se sert (0 : toutes). `mics` : le micro de chaque place, dans l'ordre (`input` vide : aucun ; `channel` 0 : toutes
+les voies). L'appli annonce dans `[inputs]` une entrée par caméra et une par `line`, sous le même `id`, reliée ou non ; elle
+ne déclare plus `multiple`. À la première mise à jour, le Core reprend dans `lines` les entrées reliées qu'elle
+avait déjà ; d'ici là `lines` est `null` et l'appli garde les siennes.
+
+```
+GET <port><path>/levels?studio=<id>   → {"inputs": {"<entrée>": [-18.2, -20.0]}}     (dBFS, une valeur par voie)
+```
 
 **Les lumières** (`node` et `cuecore` : Core ≥ 0.5.228). `ma3` : grandMA3 onPC ou console, par OSC ;
 une ambiance est la cue `cue` de la séquence `sequence`, `off` la commande qui éteint (vide : les

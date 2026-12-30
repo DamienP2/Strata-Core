@@ -136,6 +136,7 @@ header.rt-colh { align-items: stretch; overflow: hidden; column-gap: var(--sp-3)
 .rt-pname { min-width: 0; font-size: var(--fs-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt-add { flex: none; color: var(--text-3); }
 .rt-port.rt-read { cursor: default; }
+.rt-ttl { grid-column: 1 / -1; display: flex; align-items: flex-end; justify-content: space-between; height: 34px; box-sizing: border-box; padding: 0 var(--sp-3) 7px; color: var(--text-3); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
 
 /* ---------- Les liens : des traits, colorés selon leur état ---------- */
 .rt-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }

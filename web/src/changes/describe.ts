@@ -200,6 +200,11 @@ export const FIELDS: Record<string, string> = {
   extra: 'Pictures',
   mpgm: 'PGM',
   mclean: 'CLEAN',
+  lines: 'Lines',
+  first: 'First channel',
+  last: 'Last channel',
+  input: 'Input',
+  channel: 'Channel',
   mics: 'Microphones',
   gateway: 'Gateway',
   dns: 'DNS servers',
@@ -294,6 +299,8 @@ export function show(v: unknown, tr: (s: string) => string = (s) => s): string {
   if (Array.isArray(v)) {
     if (!v.length) return '—';
     const parts = v.map((x) => (x && typeof x === 'object' ? nameOf(x, '…', tr) : show(x, tr)));
+    // Des éléments sans nom (le micro de chaque place) : combien sont réglés.
+    if (parts.every((x) => x === '…')) return String(v.filter((x) => Object.values(x as object).some(Boolean)).length);
     const text = parts.join(', ');
     return text.length > 60 ? `${text.slice(0, 57)}…` : text;
   }

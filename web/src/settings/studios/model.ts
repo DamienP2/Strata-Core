@@ -109,6 +109,21 @@ export interface Power {
   auto: boolean;
   minutes: number;
 }
+/** Une entrée prévue en plus des caméras. */
+export type LineKind = 'audio' | 'call' | 'graphics' | 'other';
+export interface Line {
+  id: string;
+  kind: LineKind;
+  name: string;
+  /** Du son : les voies dont le studio se sert (0 : toutes). */
+  first: number;
+  last: number;
+}
+/** Le micro d'une place ('' : aucun ; voie 0 : toutes). */
+export interface Mic {
+  input: string;
+  channel: number;
+}
 export interface Control {
   id: string;
   kind: ControlKind;
@@ -124,6 +139,10 @@ export interface Studio {
   number: number;
   name: string;
   cameras: Camera[];
+  /** null : un plugin d'avant garde ses entrées lui-même. */
+  lines: Line[] | null;
+  /** Le micro de chaque place, dans l'ordre. */
+  mics: Mic[];
   controls: Control[];
   screen: 'web' | 'output';
   /** Avant la 0.5.233, gardé pour un plugin pas encore à jour. */
@@ -142,8 +161,12 @@ export interface CameraDoc extends Camera {
   /** Le port du Routage qui l'alimente ('' : rien). */
   source: string;
 }
-export interface StudioDoc extends Omit<Studio, 'cameras'> {
+export interface LineDoc extends Line {
+  source: string;
+}
+export interface StudioDoc extends Omit<Studio, 'cameras' | 'lines'> {
   cameras: CameraDoc[];
+  lines: LineDoc[] | null;
   /** La sortie du serveur qui prend l'écran de contrôle (`d:<id>`, '' : aucune). */
   output: string;
   /** La source de chacun ('' : rien). */
@@ -199,6 +222,8 @@ export const blank = (id: string, number: number, name: string): StudioDoc => ({
   number,
   name,
   cameras: [],
+  lines: [],
+  mics: [],
   controls: [],
   screen: 'web',
   mixer: { kind: '', address: '', inputs: [] },
@@ -232,6 +257,7 @@ export function screenPort(g: Graph, app: string, studio: string): string {
 /** Les autres sources reliées à un studio : ni ses caméras, ni les retours de son mélangeur, ni un invité de Call, ni
  * l'habillage. */
 export function othersOf(g: Graph, app: string, s: StudioDoc): { id: string; name: string }[] {
+  if (s.lines) return linesOf(s, 'other').map(({ id, name }) => ({ id, name }));
   const n = g.nodes.find((x) => x.type === 'plugin' && x.plugin === app && x.block === s.id);
   if (n?.type !== 'plugin') return [];
   const own = new Set([...s.cameras.map((c) => camPort(app, c.id)), ...EXTRAS.map((k) => extraPort(app, s.id, k))]);
@@ -252,6 +278,8 @@ export function docOf(s: StudiosState, g: Graph): StudiosDoc {
       return {
         ...x,
         cameras: x.cameras.map((c) => ({ ...c, source: from(camPort(app, c.id)) })),
+        lines: x.lines?.map((l) => ({ ...l, source: from(camPort(app, l.id)) })) ?? null,
+        mics: x.mics ?? [],
         // L'ordinateur d'avant est l'entrée `pc`, une source comme une autre.
         mixer: { ...x.mixer, inputs: x.mixer.inputs.map((p) => (p.what === 'pc' ? { ...p, what: `in:${x.id === HOME ? '' : `${x.id}-`}pc` } : p)) },
         extra: Object.fromEntries(EXTRAS.map((k) => [k, has(x) ? from(extraPort(app, x.id, k)) : ''])) as Record<Extra, string>,
@@ -263,14 +291,79 @@ export function docOf(s: StudiosState, g: Graph): StudiosDoc {
 
 /** Ce que le Core garde d'un studio de la page. */
 export const bodyOf = (d: StudiosDoc): Studio[] =>
-  d.studios.map(({ output: _o, extra: _e, cameras, ...x }) => ({ ...x, name: x.name.trim(), cameras: cameras.map(({ source: _s, ...c }) => ({ ...c, name: c.name.trim() })) }));
+  d.studios.map(({ output: _o, extra: _e, cameras, lines, ...x }) => ({
+    ...x,
+    name: x.name.trim(),
+    cameras: cameras.map(({ source: _s, ...c }) => ({ ...c, name: c.name.trim() })),
+    lines: lines?.map(({ source: _s, ...l }) => ({ ...l, name: l.name.trim() })) ?? null,
+  }));
+
+// ---------- L'équipement ----------
+
+export type Gear = 'cameras' | 'audio' | 'call' | 'graphics' | 'places' | 'other' | 'screens' | 'recorders';
+export const LINE_NAME: Record<LineKind, string> = { audio: 'Audio input {n}', call: 'Call {n}', graphics: 'Graphics {n}', other: 'Source {n}' };
+/** Au plus, de chaque. */
+export const MOST: Record<Gear, number> = { cameras: 32, audio: 16, call: 8, graphics: 8, places: 12, other: 12, screens: 8, recorders: 8 };
+
+export const linesOf = (s: StudioDoc, k: LineKind) => (s.lines ?? []).filter((l) => l.kind === k);
+/** Ce qui est prévu et n'a pas de source. */
+export const unlinked = (s: StudioDoc) => [...s.cameras, ...(s.lines ?? [])].filter((x) => !x.source).length;
+
+export function countOf(s: StudioDoc, k: Gear): number {
+  if (k === 'cameras' || k === 'recorders') return s[k].length;
+  if (k === 'places') return s.set.table.places.length;
+  return k === 'screens' ? s.set.screens.length : linesOf(s, k).length;
+}
+
+/** Ce qu'on perdrait en retirant le dernier (null : il n'a rien de réglé). `usual` : son nom de départ. */
+export function losing(s: StudioDoc, k: Gear, usual: (n: number) => string): string | null {
+  const n = countOf(s, k);
+  if (k === 'cameras') {
+    const c = s.cameras[n - 1];
+    return c && (c.source || c.address || c.h || c.name !== usual(n)) ? c.name : null;
+  }
+  if (k === 'places') return s.mics[n - 1]?.input ? usual(n) : null;
+  if (k === 'screens') return s.set.screens[n - 1]?.name ?? null;
+  if (k === 'recorders') {
+    const r = s.recorders[n - 1];
+    return r && (r.address || r.kind === 'mixer' || r.name !== usual(n)) ? r.name : null;
+  }
+  const l = linesOf(s, k)[n - 1];
+  return l && (l.source || l.name !== usual(n) || s.mics.some((m) => m.input === l.id)) ? l.name : null;
+}
+
+/** Une entrée s'en va : les micros des places qui y étaient n'en ont plus. */
+export function dropMics(s: StudioDoc) {
+  const has = (id: string) => s.cameras.some((c) => c.id === id) || !!s.lines?.some((l) => l.id === id);
+  s.mics = s.mics.slice(0, s.set.table.places.length).map((m) => (has(m.input) ? m : { input: '', channel: 0 }));
+}
+
+export function setMic(s: StudioDoc, seat: number, m: Mic) {
+  while (s.mics.length <= seat) s.mics.push({ input: '', channel: 0 });
+  s.mics[seat] = m;
+}
+
+/** Les voies d'une entrée son qu'on peut choisir ; `most` : ce qu'elle porte (0 : on ne sait pas). */
+export function ranges(most: number): [number, number][] {
+  const n = most || 16;
+  const by = (size: number) => Array.from({ length: Math.floor(n / size) }, (_, i): [number, number] => [i * size + 1, (i + 1) * size]);
+  return [...by(8), ...by(4), ...by(2), ...by(1)];
+}
+/** Les voies dont un micro peut se servir. */
+export const voices = (l: Pick<Line, 'first' | 'last'>, most: number): number[] => {
+  const [a, b] = l.first ? [l.first, l.last] : [1, most || 16];
+  return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+};
+
+/** Le canal de Strata Call derrière ce port (`o:call/ch:2` : « 2 »). */
+export const callOf = (port: string | undefined) => /^o:call\/ch:([^/]+)$/.exec(port ?? '')?.[1] ?? '';
 
 /** Ce qui manque avant d'enregistrer (null : rien). */
 export function wrong(d: StudiosDoc): 'number' | 'numbers' | 'name' | 'names' | 'channels' | 'cue' | null {
   const l = d.studios;
   if (l.some((x) => !Number.isInteger(x.number) || x.number < 1 || x.number > 999)) return 'number';
   if (new Set(l.map((x) => x.number)).size !== l.length) return 'numbers';
-  if (l.some((x) => !x.name.trim() || [...x.cameras, ...x.controls, ...x.recorders, ...x.lights.fixtures, ...x.lights.scenes, ...x.set.screens].some((c) => !c.name.trim()))) return 'name';
+  if (l.some((x) => !x.name.trim() || [...x.cameras, ...(x.lines ?? []), ...x.controls, ...x.recorders, ...x.lights.fixtures, ...x.lights.scenes, ...x.set.screens].some((c) => !c.name.trim()))) return 'name';
   if (new Set(l.map((x) => x.name.trim().toLowerCase())).size !== l.length) return 'names';
   if (l.some((x) => x.lights.kind === 'node' && x.lights.fixtures.some((f) => misplaced(f, x.lights.fixtures)))) return 'channels';
   if (l.some((x) => ['ma3', 'cuecore'].includes(x.lights.kind) && x.lights.scenes.some((c) => !c.cue || !c.sequence))) return 'cue';
@@ -280,9 +373,10 @@ export function wrong(d: StudiosDoc): 'number' | 'numbers' | 'name' | 'names' | 
 /** Les liens du Routage à faire ensuite : la source de chaque caméra, la sortie de l'écran de contrôle. */
 export function linksOf(next: StudiosDoc, base: StudiosDoc, app: string, screen: (studio: string) => string): LinkBody[] {
   const out: LinkBody[] = [];
-  const was = new Map(base.studios.flatMap((x) => x.cameras.map((c) => [c.id, c.source] as const)));
+  const inputs = (x: StudioDoc) => [...x.cameras, ...(x.lines ?? [])];
+  const was = new Map(base.studios.flatMap((x) => inputs(x).map((c) => [c.id, c.source] as const)));
   for (const x of next.studios) {
-    for (const c of x.cameras) if (c.source !== (was.get(c.id) ?? '')) out.push({ to: camPort(app, c.id), from: c.source });
+    for (const c of inputs(x)) if (c.source !== (was.get(c.id) ?? '')) out.push({ to: camPort(app, c.id), from: c.source });
     const before = base.studios.find((y) => y.id === x.id);
     for (const k of EXTRAS) if (has(x) && x.extra[k] !== (before?.extra[k] ?? '')) out.push({ to: extraPort(app, x.id, k), from: x.extra[k] });
     const old = before?.output ?? '';

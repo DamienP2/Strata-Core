@@ -1,9 +1,10 @@
 // La page Studios : les sources lues dans le Routage, ce qu'« Enregistrer » envoie. `npm test`.
 import assert from 'node:assert';
 import type { Graph } from '../src/settings/routing/model.ts';
-import { indexGraph, scopeTo } from '../src/settings/routing/model.ts';
+import { indexGraph, linkPlan, portRows, scopeTo, type PluginNode } from '../src/settings/routing/model.ts';
 import { allPorts, allFlows } from '../src/settings/stations/model.ts';
-import { blank, bodyOf, carry, docOf, extraPort, freeNumber, linksOf, othersOf, screenPort, wrong, type Fixture, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
+import { studioCard, withoutCall } from '../src/settings/studios/flux.ts';
+import { blank, bodyOf, carry, docOf, dropMics, losing, ranges, unlinked, voices, extraPort, freeNumber, linksOf, othersOf, screenPort, wrong, type Fixture, type Studio, type StudiosState } from '../src/settings/studios/model.ts';
 import { angleOf, around, lampKind, lampSpot, modelOf, moodOf, placedLamps, shade, spread } from '../src/settings/studios/plateau/set.ts';
 import { misplaced, MODELS, pieces, room } from '../src/settings/studios/fixtures.ts';
 
@@ -72,7 +73,7 @@ const wired = {
   nodes: [{ id: 'p:studio/b', type: 'plugin', plugin: 'studio', block: 'b', inputs: ['c2', 'b-pc', 'b-mpgm', 'x', 'free', 'guest', 'desk'].map(port), outputs: [] }, { id: 's:desk', type: 'source', audioOnly: true }],
   links: [['c2', 's:1'], ['b-pc', 's:2'], ['b-mpgm', 's:3'], ['x', 's:4'], ['guest', 'o:call/ch:1'], ['desk', 's:desk']].map(([to, from]) => ({ from, to: `i:studio/${to}`, kind: 'input' })),
 } as unknown as Graph;
-assert.deepEqual(othersOf(wired, 'studio', doc.studios[1]).map((o) => o.id), ['b-pc', 'x']);
+assert.deepEqual(othersOf(wired, 'studio', { ...doc.studios[1], lines: null }).map((o) => o.id), ['b-pc', 'x']);
 assert.equal(freeNumber(doc), 3);
 assert.equal(wrong(doc), null);
 for (const [fn, w] of [[(d) => (d.studios[1].number = 1), 'numbers'], [(d) => (d.studios[1].number = 0), 'number'], [(d) => (d.studios[1].name = ' plateau'), 'names'], [(d) => (d.studios[0].cameras[0].name = ''), 'name']] as [(d: typeof doc) => unknown, string][]) {
@@ -93,6 +94,33 @@ assert.equal(ix.get('o:studio/ch:b.pgm')?.full, 'Podcast · b.pgm');
 const apps = [{ id: 'studio', name: 'Studio', icon: '', prep: ['outputs' as const] }];
 assert.deepEqual(allPorts(g, apps, allFlows(g, apps)).studio.map((p) => p.name), ['Plateau · pgm', 'Plateau · screen', 'Podcast · b.pgm', 'Podcast · b.screen']);
 console.log('studios: ok');
+
+// L'équipement : ce qui est prévu et pas relié, ce qu'on perdrait en baissant un nombre, les voies d'une console.
+const eq = structuredClone(doc.studios[0]);
+const line = (id: string, kind: 'audio' | 'call' | 'graphics' | 'other', source = '') => ({ id, kind, name: `${kind} 1`, first: 0, last: 0, source });
+eq.lines = [line('son', 'audio', 's:son'), line('inv', 'call'), line('hab', 'graphics'), line('pc', 'other')];
+eq.mics = [{ input: 'son', channel: 2 }, { input: 'c1', channel: 0 }];
+const usual = (k: string) => (n: number) => `${k} ${n}`;
+assert.equal(unlinked(eq), 3);
+assert.deepEqual(othersOf(g, 'studio', eq), [{ id: 'pc', name: 'other 1' }]);
+assert.deepEqual([losing(eq, 'audio', usual('audio')), losing(eq, 'call', usual('call')), losing(eq, 'cameras', usual('c'))], ['audio 1', null, 'Claire']);
+eq.lines = eq.lines.slice(1);
+dropMics(eq);
+assert.deepEqual(eq.mics, [{ input: '', channel: 0 }, { input: 'c1', channel: 0 }]);
+assert.deepEqual([voices({ first: 9, last: 11 }, 16), ranges(4)], [[9, 10, 11], [[1, 4], [1, 2], [3, 4], [1, 1], [2, 2], [3, 3], [4, 4]]]);
+
+// Son Flux : rangé par usage sous des titres, sans les ports de Call ; « Tout relier » met chaque source à sa place.
+eq.lines = [line('inv', 'call'), line('son', 'audio'), line('hab', 'graphics')];
+const full = card('studio', 'Plateau', ['inv', 'son', 'c1', 'hab', 'mpgm'].map((x) => inp(x)), ['set-e1', 'pgm', 'retour-2'].map(out)) as unknown as PluginNode;
+const neat = studioCard(full, eq);
+assert.deepEqual([neat.inputs.map((i) => i.id), neat.outputs.map((o) => o.id)], [['c1', 'son', 'hab', 'mpgm'], ['pgm', 'set-e1']]);
+const at = portRows(neat);
+assert.deepEqual([at.heads.map((h) => h.row), at.starts, neat.inputs.map((i) => at.rows.get(i.port)), at.rows.get('o:studio/ch:set-e1')], [[0, 2, 4, 6], [], [1, 3, 5, 7], 3]);
+const src = (id: string, more = {}) => ({ id, type: 'source', key: id, kind: 'sdi', label: id, state: 'active', cause: '', nmos: false, feed: id, ...more });
+const all = indexGraph({ nodes: [src('s:a'), src('s:son', { audioOnly: true }), neat], links: [] } as unknown as Graph);
+assert.deepEqual(linkPlan(all, {}, neat, ['s:son', 's:a']).map((l) => [l.from, l.to]), [['s:son', 'i:studio/son'], ['s:a', 'i:studio/c1']]);
+const seen = withoutCall({ ...x, plugins: [neat], dests: [], routes: { 'i:studio/c1': 's:sdi/1', 'i:call/2': 'o:studio/ch:pgm', 'i:call/a2': 'o:studio/ch:retour-2' } } as unknown as Parameters<typeof withoutCall>[0]);
+assert.deepEqual(Object.keys(seen.routes), ['i:studio/c1']);
 
 // Le plan d'adressage : les places libres, les chevauchements, la grille.
 const fx = (id: string, address: number, n: number, universe = 1): Fixture => ({ id, name: id, model: '', universe, address, channels: Array(n).fill('dim'), white: [2700, 6500], shape: '', x: 0, y: 0, z: 0, aim: '' });

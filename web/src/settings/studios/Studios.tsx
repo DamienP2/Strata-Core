@@ -1,5 +1,5 @@
 // L'onglet Studios du plugin qui les fait tourner (`[studios]`). Chaque studio est un lieu : ses réglages (son nom,
-// son numéro, ses places, les adresses de ses trois pages), ses caméras, ses appareils (son mélangeur, ce qui enregistre, ce qui le commande, son écran de contrôle),
+// son numéro, son équipement, les adresses de ses trois pages), ses caméras, son audio, ses appareils (son mélangeur, ce qui enregistre, ce qui le commande, son écran de contrôle),
 // ses flux (son bloc du Routage), et ce qui se passe quand on l'allume et l'éteint. Rien n'est écrit tout de suite :
 // chaque changement attend l'« Enregistrer » du Core (le réglage `studios`), sauf dans Flux, qui est le
 // Routage.
@@ -10,7 +10,7 @@ import { copyText } from '../../copy';
 import { usePending } from '../../changes/store';
 import { useRememberedTab } from '../../remember';
 import { useResource } from '../../resource';
-import { FlowsTab } from '../AppFlows';
+import { FlowsTab, type Shape } from '../AppFlows';
 import { FlowPill } from '../flowState';
 import { Preview } from '../hardware/Inputs';
 import type { AppInfo } from '../Library';
@@ -19,15 +19,20 @@ import { KIND_LABEL, DST_KINDS, kindsOf, type DestNode, type Graph } from '../ro
 import type { StationsState } from '../stations/model';
 import { noteNames, snapDoc } from './data';
 import { MixerCard, Password, RecordersCard, Seen } from './Gear';
-import { blank, freeNumber, newId, type CameraDoc, type Control, type ControlKind, type Live, type Plug, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
+import { blank, freeNumber, newId, unlinked, type CameraDoc, type Control, type ControlKind, type Live, type Plug, type StudioDoc, type StudiosDoc, type StudiosState } from './model';
 import { LightsTab } from './Lights';
-import { setPlaces, SetTab } from './Set';
+import { SetTab } from './Set';
+import { AudioTab } from './Audio';
+import { CallBlock } from './Calls';
+import { Equipment } from './Equipment';
+import { studioCard, withoutCall } from './flux';
+import { Link } from './Link';
 import { PowerTab } from './Power';
 import { sourceOptions } from './sources';
 import './studios.css';
 
 type Icon = ComponentType<{ size?: number }>;
-const TABS = ['reglages', 'cameras', 'plateau', 'appareils', 'lumieres', 'flux', 'allumage'] as const;
+const TABS = ['reglages', 'cameras', 'audio', 'plateau', 'appareils', 'lumieres', 'flux', 'allumage'] as const;
 type StudioTab = (typeof TABS)[number];
 /** L'onglet gardé d'un studio. */
 export const STUDIO_TAB = 'studios.tab';
@@ -53,7 +58,9 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
   const add = () => {
     const number = freeNumber(doc);
     const id = newId('s');
-    p.edit((d) => void d.studios.push(blank(id, number, `Studio ${number}`)));
+    // Un plugin d'avant garde ses entrées lui-même.
+    const old = graph.data?.nodes.some((n) => n.type === 'plugin' && n.plugin === app.id && n.multiple);
+    p.edit((d) => void d.studios.push({ ...blank(id, number, `Studio ${number}`), ...(old ? { lines: null } : {}) }));
     setSel(id);
     setTab('reglages');
   };
@@ -76,7 +83,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
             <span className="acc-group-av">{x.number}</span>
             <span className="acc-group-txt">
               <b>{x.name}</b>
-              <small>{tn(x.cameras.length, '{n} camera', '{n} cameras')}</small>
+              {unlinked(x) ? <small className="warn">{tn(unlinked(x), '{n} to link', '{n} to link')}</small> : <small>{t('Ready')}</small>}
             </span>
             <IconButton tip={t('More')} ghost icon={<Ellipsis size={14} />} onClick={(e: React.MouseEvent) => (e.stopPropagation(), menu(e, x))} />
           </div>
@@ -100,6 +107,7 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
               items={[
                 { id: 'reglages', label: t('Settings') },
                 { id: 'cameras', label: t('Cameras') },
+                ...(s.lines ? [{ id: 'audio' as const, label: 'Audio' }] : []),
                 { id: 'plateau', label: t('Set') },
                 { id: 'appareils', label: t('Devices') },
                 { id: 'lumieres', label: t('Lights') },
@@ -108,17 +116,35 @@ export function StudiosPage({ app }: { app: Pick<AppInfo, 'id' | 'name'> }) {
               ]}
             />
           </div>
-          {tab === 'reglages' && <Place s={s} p={p} edit={edit} live={live.data} saved={saved} />}
+          {tab === 'reglages' && <Place s={s} p={p} edit={edit} live={live.data} saved={saved} all={doc.studios} g={graph.data} />}
+          {tab === 'audio' && <AudioTab s={s} edit={edit} g={graph.data} saved={saved} />}
           {tab === 'cameras' && <Cameras s={s} edit={edit} g={graph.data} live={live.data} />}
           {tab === 'plateau' && <SetTab s={s} edit={edit} />}
           {tab === 'appareils' && <Devices s={s} edit={edit} g={graph.data} live={live.data} app={app.id} />}
           {tab === 'lumieres' && <LightsTab s={s} edit={edit} live={live.data} />}
           {tab === 'allumage' && <PowerTab s={s} edit={edit} live={live.data} />}
-          {tab === 'flux' && (saved ? <FlowsTab app={app} block={s.id} /> : <p className="st-muted">{t('Save the studio to see its flows.')}</p>)}
+          {tab === 'flux' && (saved ? <Flux app={app} s={s} /> : <p className="st-muted">{t('Save the studio to see its flows.')}</p>)}
         </section>
       )}
     </div>
   );
+}
+
+// ---------- Ses flux ----------
+
+function Flux({ app, s }: { app: Pick<AppInfo, 'id' | 'name'>; s: StudioDoc }) {
+  const as = useMemo<Shape | undefined>(
+    () =>
+      s.lines
+        ? {
+            shape: (m) => ({ ...m, plugins: m.plugins.map((p) => (p.plugin === app.id && p.block === s.id ? studioCard(p, s) : p)) }),
+            trim: withoutCall,
+            below: (m) => <CallBlock s={s} app={app.id} m={m} />,
+          }
+        : undefined,
+    [app.id, s],
+  );
+  return <FlowsTab app={app} block={s.id} as={as} />;
 }
 
 // ---------- Le lieu ----------
@@ -142,7 +168,7 @@ function Count({ value, most, onChange }: { value: number; most: number; onChang
   );
 }
 
-function Place({ s, p, edit, live, saved }: { s: StudioDoc; p: Pend; edit: Edit; live: Live | null; saved: boolean }) {
+function Place({ s, p, edit, live, saved, all, g }: { s: StudioDoc; p: Pend; edit: Edit; live: Live | null; saved: boolean; all: StudioDoc[]; g: Graph }) {
   const at = (...path: (string | { id: string })[]) => ['studios', { id: s.id }, ...path];
   const now = live?.studios[s.id];
   const row = (I: Icon, name: string, x: { online?: boolean; url?: string } | undefined) => (
@@ -168,10 +194,11 @@ function Place({ s, p, edit, live, saved }: { s: StudioDoc; p: Pend; edit: Edit;
           <Field label={t('Number')} {...p.mark(at('number'))}>
             <Count value={s.number} most={999} onChange={(n) => edit((x) => void (x.number = n))} />
           </Field>
-          <Field label={t('Places at the table')} {...p.mark(at('set', 'table', 'places'))}>
-            <Count value={s.set.table.places.length} most={12} onChange={(n) => edit((x) => setPlaces(x, n))} />
-          </Field>
         </div>
+      </section>
+      <section>
+        <h3 className="sd-h">{t('Equipment')}</h3>
+        <Equipment s={s} all={all} edit={edit} g={g} />
       </section>
       <section>
         <h3 className="sd-h">{t('Its addresses')}</h3>
@@ -187,33 +214,14 @@ function Place({ s, p, edit, live, saved }: { s: StudioDoc; p: Pend; edit: Edit;
 // ---------- Ses caméras ----------
 
 function Cameras({ s, edit, g, live }: { s: StudioDoc; edit: Edit; g: Graph; live: Live | null }) {
-  const remove = async (c: CameraDoc) => {
-    if (!(await confirmDialog({ title: t('Remove {name}?', { name: c.name }), confirm: t('Remove'), danger: true }))) return;
-    edit((x) => void (x.cameras = x.cameras.filter((y) => y.id !== c.id)));
-  };
-  const add = () =>
-    edit((x) => {
-      let n = 1;
-      while (x.cameras.some((c) => c.name === t('Camera {n}', { n }))) n++;
-      x.cameras.push({ id: newId('c'), kind: 'ptz', name: t('Camera {n}', { n }), address: '', port: 0, user: '', password: '', x: 0, z: 0, h: 0, source: '' });
-    });
+  if (!s.cameras.length) return <p className="st-muted">{t('No camera. Their number is in Settings.')}</p>;
   return (
     <LivePreview.Provider value>
-      <div className="sd-bar">
-        <span className="st-spacer" />
-        <Button variant="primary" icon={<Plus size={14} />} disabled={s.cameras.length >= 32} onClick={add}>
-          {t('Add a camera')}
-        </Button>
+      <div className="sd-grid">
+        {s.cameras.map((c, i) => (
+          <Cam key={c.id} c={c} n={i + 1} g={g} plug={live?.studios[s.id]?.cameras?.[c.id]} set={(fn) => edit((x) => void x.cameras.filter((y) => y.id === c.id).forEach(fn))} />
+        ))}
       </div>
-      {s.cameras.length ? (
-        <div className="sd-grid">
-          {s.cameras.map((c) => (
-            <Cam key={c.id} c={c} g={g} plug={live?.studios[s.id]?.cameras?.[c.id]} set={(fn) => edit((x) => void x.cameras.filter((y) => y.id === c.id).forEach(fn))} remove={() => void remove(c)} />
-          ))}
-        </div>
-      ) : (
-        <p className="st-muted">{t('No camera in this studio yet.')}</p>
-      )}
     </LivePreview.Provider>
   );
 }
@@ -231,23 +239,25 @@ function Picture({ g, source, icon: I }: { g: Graph; source: string; icon: Icon 
   );
 }
 
-function Cam({ c, g, plug, set, remove }: { c: CameraDoc; g: Graph; plug?: Plug; set: (fn: (c: CameraDoc) => void) => void; remove: () => void }) {
+function Cam({ c, n, g, plug, set }: { c: CameraDoc; n: number; g: Graph; plug?: Plug; set: (fn: (c: CameraDoc) => void) => void }) {
   return (
     <article className="sd-cam">
-      <Picture g={g} source={c.source} icon={Video} />
+      <div className="sd-shot">
+        <Picture g={g} source={c.source} icon={Video} />
+        <em className="sd-n">{n}</em>
+        <Link g={g} source={c.source} />
+      </div>
       <div className="sd-row">
         <input aria-label={t('Name')} value={c.name} maxLength={60} onChange={(e) => set((x) => void (x.name = e.target.value))} />
-        {c.kind === 'ptz' && c.address && <Seen plug={plug} />}
-        <IconButton tip={t('Remove')} ghost icon={<Trash2 size={14} />} onClick={remove} />
+        <Segmented
+          value={c.kind}
+          options={[
+            { value: 'ptz', label: t('Motorized') },
+            { value: 'fixed', label: t('Fixed') },
+          ]}
+          onChange={(v) => set((x) => void (x.kind = v))}
+        />
       </div>
-      <Segmented
-        value={c.kind}
-        options={[
-          { value: 'ptz', label: t('Motorized') },
-          { value: 'fixed', label: t('Fixed') },
-        ]}
-        onChange={(v) => set((x) => void (x.kind = v))}
-      />
       <Field label={t('Picture')}>
         <Dropdown value={c.source} placeholder={t('Choose a source')} options={sourceOptions(g, c.source)} onChange={(v) => set((x) => void (x.source = v))} />
       </Field>
@@ -255,7 +265,7 @@ function Cam({ c, g, plug, set, remove }: { c: CameraDoc; g: Graph; plug?: Plug;
         <>
           <h4>
             {t('VISCA control')}
-            <span>{plug?.online ? plug.detail : ''}</span>
+            {c.address && <Seen plug={plug} />}
           </h4>
           <div className="sd-two port">
             <Field label={t('Address')}>
@@ -274,7 +284,7 @@ function Cam({ c, g, plug, set, remove }: { c: CameraDoc; g: Graph; plug?: Plug;
               <Password value={c.password} onChange={(v) => set((x) => void (x.password = v))} />
             </Field>
           </div>
-          {c.address && plug?.error && <small className="sd-err">{plug.error}</small>}
+          {c.address && (plug?.error ? <small className="sd-err">{plug.error}</small> : plug?.online && <small className="st-muted">{plug.detail}</small>)}
         </>
       )}
     </article>
